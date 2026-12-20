@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6675 - agent-write: machine JSON output and quiet mode
 - v0.1.6674 - Rename fuck_you() to close_all() across client, route and tests
 - v0.1.6673 - agent-write: unified diff input and dry-run diff output
 - v0.1.6672 - levels: heal a peer manager URL left on a foreign private LAN (goujawn usb0)

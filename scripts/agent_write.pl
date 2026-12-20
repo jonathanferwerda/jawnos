@@ -34,10 +34,14 @@ use FindBin qw($Bin);
 use Getopt::Long qw(GetOptions);
 use IO::Select;
 use JSON::PP ();
+use Digest::SHA qw(sha256_hex);
 use File::Temp qw(tempdir);
 use Symbol qw(gensym);
 
-my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $help);
+my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $json, $quiet, $help);
+my (@j_files, @j_tests, @j_help, @j_hints, @j_diff);
+my %j_tests_seen;
+my $j_test;
 GetOptions(
 	'patch'    => \$patch,
 	'batch'    => \$batch,
@@ -46,6 +50,8 @@ GetOptions(
 	'no-check' => \$no_check,
 	'no-hints' => \$no_hints,
 	'test'     => \$run_test,
+	'json'     => \$json,
+	'quiet'    => \$quiet,
 	'help|h'   => \$help,
 ) or usage(2);
 usage(0) if $help;
@@ -65,9 +71,9 @@ else {
 sub usage {
 	my ($code) = @_;
 	print <<'TXT';
-usage: perl scripts/agent_write.pl [--patch|--diff] [--dry-run] [--no-check] [--no-hints] [--test] PATH
-       perl scripts/agent_write.pl --batch [--dry-run] [--no-check] [--no-hints] [--test]
-  Reads the whole file from stdin, or with --patch a JSON list of {old,new,all?}
+usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--test] PATH
+       perl scripts/agent_write.pl --batch [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--test]
+  Reads the whole file from stdin, or with --patch a JSON list of {old,new}
   hunks, with --diff a unified diff for PATH, or with --batch a JSON array or
   {"files":[...]} of entries each with path plus content (whole file) or
   edits/patches (JSON hunk list). Resolves PATH inside the repo or its
@@ -75,13 +81,29 @@ usage: perl scripts/agent_write.pl [--patch|--diff] [--dry-run] [--no-check] [--
   tests/help/follow-up hints, and with --test the scoped test result. --patch,
   --diff and --batch are mutually exclusive. --dry-run validates and prints a
   bounded unified diff per changed file without writing, checking syntax or
-  running tests.
+  running tests. --json prints one JSON object and no human lines (refusals
+  become {"ok":false,"error":...} on stdout; a --test failure is ok:false with
+  error "scoped tests failed"); --quiet drops hunks and tests/help/hint lines
+  but keeps result and dry-run diff lines.
 TXT
 	exit $code;
 }
 
 sub fail {
 	my ($msg) = @_;
+	if ($json) {
+		print JSON::PP->new->utf8->canonical->encode({
+			ok => JSON::PP::false,
+			error => "$msg",
+			files => \@j_files,
+			tests => \@j_tests,
+			help => \@j_help,
+			hints => \@j_hints,
+			test => $j_test,
+			diff => (@j_diff ? join("\n", @j_diff) : undef),
+		}), "\n";
+		exit 1;
+	}
 	print STDERR "refused: $msg\n";
 	exit 1;
 }
@@ -495,6 +517,7 @@ sub print_dry_run_diff {
 	my $max_bytes = 12000;
 	my ($used, $printed) = (0, 0);
 	my $total = scalar @lines;
+	my $out = '';
 	for my $line (@lines) {
 		last if $printed >= $max_lines;
 		my $chunk = $line . "\n";
@@ -503,20 +526,21 @@ sub print_dry_run_diff {
 			if ($printed == 0 && $room > 0) {
 				$chunk = substr($chunk, 0, $room);
 				$chunk .= "\n" unless $chunk =~ /\n\z/;
-				print $chunk;
+				$out .= $chunk;
 				$used += length $chunk;
 				$printed++;
 			}
 			last;
 		}
-		print $chunk;
+		$out .= $chunk;
 		$used += length $chunk;
 		$printed++;
 	}
 	if ($printed < $total) {
-		print '... (diff truncated: ' . ($total - $printed) . " more line(s))\n";
+		$out .= '... (diff truncated: ' . ($total - $printed) . " more line(s))\n";
 	}
-	return;
+	print $out unless $json;
+	return $out;
 }
 
 sub syntax_problem {
@@ -628,6 +652,61 @@ sub prose_rel {
 	return $rel =~ m{^(?:docs/|.*\.md$|LICENSE$|\.agents/|\.shots/)};
 }
 
+sub note_test {
+	my ($t) = @_;
+	push @j_tests, $t unless $j_tests_seen{$t}++;
+}
+
+sub json_hunks {
+	my ($text, $hunks) = @_;
+	return [] unless $hunks && @$hunks;
+	my @lines = split /\n/, ($text // ''), -1;
+	pop @lines if @lines && $lines[-1] eq '';
+	my $n = scalar @lines;
+	my @out;
+	for my $h (@$hunks) {
+		my ($s, $e) = @$h;
+		my $sl = line_of_offset($text // '', $s);
+		my $el = $e > $s ? line_of_offset($text // '', $e - 1) : $sl;
+		$sl = 1 if $sl < 1;
+		$el = $sl if $el < $sl;
+		if ($n) {
+			$sl = $n if $sl > $n;
+			$el = $n if $el > $n;
+		}
+		push @out, { start => $sl, end => $el };
+	}
+	return \@out;
+}
+
+sub json_file_entry {
+	my ($rec) = @_;
+	my $text = defined $rec->{'new_text'} ? $rec->{'new_text'} : '';
+	return {
+		path => $rec->{'path_given'},
+		display => $rec->{'display'},
+		rel => $rec->{'rel'},
+		new => $rec->{'existed'} ? JSON::PP::false : JSON::PP::true,
+		changed => $rec->{'changed'} ? JSON::PP::true : JSON::PP::false,
+		bytes => length $text,
+		sha256 => sha256_hex($text),
+		hunks => json_hunks($text, $rec->{'hunks'}),
+	};
+}
+
+sub emit_json_success {
+	print JSON::PP->new->utf8->canonical->encode({
+		ok => JSON::PP::true,
+		files => \@j_files,
+		tests => \@j_tests,
+		help => \@j_help,
+		hints => \@j_hints,
+		test => $j_test,
+		diff => (@j_diff ? join("\n", @j_diff) : undef),
+	}), "\n";
+	return;
+}
+
 sub emit_hints {
 	my ($records) = @_;
 	my @tests;
@@ -637,6 +716,32 @@ sub emit_hints {
 			push @tests, $t unless $seen_t{$t}++;
 		}
 	}
+	note_test($_) for @tests;
+	my @help_lines;
+	my %seen_help;
+	for my $rec (@$records) {
+		my $root = $rec->{'root'};
+		next unless -f "$root/scripts/where.pl";
+		my ($wout) = run_in($root, 20, $^X, "$root/scripts/where.pl", $rec->{'rel'});
+		for my $line (split /\n/, ($wout // '')) {
+			next unless $line =~ /help::/;
+			$line =~ s/^\s+|\s+$//g;
+			next if $seen_help{$line}++;
+			push @help_lines, $line;
+			last;
+		}
+	}
+	push @j_help, @help_lines;
+	my @hints;
+	my %seen_h;
+	for my $rec (@$records) {
+		for my $hint (path_hints($rec->{'rel'}, $rec->{'is_new'}, $rec->{'previous'}, $rec->{'new_text'})) {
+			next if $seen_h{$hint}++;
+			push @hints, $hint;
+		}
+	}
+	push @j_hints, @hints;
+	return if $json || $quiet;
 	if (@tests) {
 		print 'tests: ' . join(', ', @tests) . "\n";
 	}
@@ -651,25 +756,11 @@ sub emit_hints {
 			print "tests: none claimed yet - add or update a t/ test with '# tests-for: $rel'\n";
 		}
 	}
-	my %seen_help;
-	for my $rec (@$records) {
-		my $root = $rec->{'root'};
-		next unless -f "$root/scripts/where.pl";
-		my ($wout) = run_in($root, 20, $^X, "$root/scripts/where.pl", $rec->{'rel'});
-		for my $line (split /\n/, ($wout // '')) {
-			next unless $line =~ /help::/;
-			$line =~ s/^\s+|\s+$//g;
-			next if $seen_help{$line}++;
-			print "help: $line\n";
-			last;
-		}
+	for my $line (@help_lines) {
+		print "help: $line\n";
 	}
-	my %seen_h;
-	for my $rec (@$records) {
-		for my $hint (path_hints($rec->{'rel'}, $rec->{'is_new'}, $rec->{'previous'}, $rec->{'new_text'})) {
-			next if $seen_h{$hint}++;
-			print "hint: $hint\n";
-		}
+	for my $hint (@hints) {
+		print "hint: $hint\n";
 	}
 	return;
 }
@@ -758,10 +849,6 @@ sub print_hunks {
 sub run_scoped_tests {
 	my ($records) = @_;
 	my $root = $records->[0]{'root'};
-	unless (-f "$root/scripts/tests_for.pl") {
-		print "test: skipped (tests_for.pl not present)\n";
-		return 0;
-	}
 	my @tests;
 	my %seen;
 	for my $rec (@$records) {
@@ -769,27 +856,37 @@ sub run_scoped_tests {
 			push @tests, $t unless $seen{$t}++;
 		}
 	}
+	note_test($_) for @tests;
+	unless (-f "$root/scripts/tests_for.pl") {
+		$j_test = { status => 'skipped', files => [], exit => 0, lines => [] };
+		print "test: skipped (tests_for.pl not present)\n" unless $json;
+		return 0;
+	}
 	unless (-f "$root/scripts/run_tests.pl") {
-		print "test: skipped (run_tests.pl not present)\n";
+		$j_test = { status => 'skipped', files => [@tests], exit => 0, lines => [] };
+		print "test: skipped (run_tests.pl not present)\n" unless $json;
 		return 0;
 	}
 	unless (@tests) {
-		print "test: none claimed (skipped)\n";
+		$j_test = { status => 'none', files => [], exit => 0, lines => [] };
+		print "test: none claimed (skipped)\n" unless $json;
 		return 0;
 	}
 	my ($out, $code, $timed_out) = run_in($root, 300, $^X, "$root/scripts/run_tests.pl", '--jobs', '2', @tests);
 	if ($timed_out) {
-		print "test: FAIL (timeout)\n";
+		$j_test = { status => 'fail', files => [@tests], exit => 1, lines => ['timeout'] };
+		print "test: FAIL (timeout)\n" unless $json;
 		return 1;
 	}
 	if ($code == 0) {
-		print 'test: PASS (' . scalar(@tests) . " file(s))\n";
+		$j_test = { status => 'pass', files => [@tests], exit => 0, lines => [] };
+		print 'test: PASS (' . scalar(@tests) . " file(s))\n" unless $json;
 		return 0;
 	}
-	print "test: FAIL (exit $code)\n";
 	my @lines = split /\n/, ($out // '');
 	my @fail = grep { /not ok|FAIL|Failed test|Result:\s*FAIL|Dubious|Looks like/i } @lines;
 	@fail = @lines unless @fail;
+	my @kept;
 	my $bytes = 0;
 	my $n = 0;
 	for my $l (@fail) {
@@ -797,9 +894,16 @@ sub run_scoped_tests {
 		$l = substr($l, 0, 500);
 		my $len = length($l) + 1;
 		last if $bytes + $len > 2000 && $n > 0;
-		print "  $l\n";
+		push @kept, $l;
 		$bytes += $len;
 		$n++;
+	}
+	$j_test = { status => 'fail', files => [@tests], exit => $code, lines => \@kept };
+	unless ($json) {
+		print "test: FAIL (exit $code)\n";
+		for my $l (@kept) {
+			print "  $l\n";
+		}
 	}
 	return 1;
 }
@@ -881,10 +985,15 @@ if ($batch) {
 	if ($dry_run) {
 		for my $plan (@plans) {
 			if (!$plan->{'changed'}) {
-				print "no change to $plan->{'display'}\n";
+				print "no change to $plan->{'display'}\n" unless $json;
 				next;
 			}
-			print_dry_run_diff($plan->{'rel'}, $plan->{'previous'}, $plan->{'new_text'}, $plan->{'existed'});
+			my $dt = print_dry_run_diff($plan->{'rel'}, $plan->{'previous'}, $plan->{'new_text'}, $plan->{'existed'});
+			push @j_diff, $dt if $json;
+		}
+		if ($json) {
+			@j_files = map { json_file_entry($_) } @plans;
+			emit_json_success();
 		}
 		exit 0;
 	}
@@ -922,20 +1031,26 @@ if ($batch) {
 		}
 	}
 
+	if ($json) {
+		@j_files = map { json_file_entry($_) } @plans;
+	}
 	my $budget = { 'lines' => 60, 'bytes' => 4000 };
 	for my $plan (@plans) {
 		if (!$plan->{'changed'}) {
-			print "no change to $plan->{'display'}\n";
+			print "no change to $plan->{'display'}\n" unless $json;
 			next;
 		}
 		my $bytes = length $plan->{'new_text'};
 		print "$plan->{'verb'} $bytes byte" . ($bytes == 1 ? '' : 's')
-			. " to $plan->{'display'} (" . ($plan->{'existed'} ? 'updated' : 'new') . ")\n";
+			. " to $plan->{'display'} (" . ($plan->{'existed'} ? 'updated' : 'new') . ")\n"
+			unless $json;
 	}
-	for my $plan (@plans) {
-		next unless $plan->{'changed'};
-		print_hunks($plan->{'display'}, $plan->{'new_text'}, $plan->{'hunks'}, $budget)
-			if $plan->{'hunks'} && @{ $plan->{'hunks'} };
+	unless ($json || $quiet) {
+		for my $plan (@plans) {
+			next unless $plan->{'changed'};
+			print_hunks($plan->{'display'}, $plan->{'new_text'}, $plan->{'hunks'}, $budget)
+				if $plan->{'hunks'} && @{ $plan->{'hunks'} };
+		}
 	}
 	my @records = map {
 		{
@@ -952,9 +1067,13 @@ if ($batch) {
 		emit_hints(\@records) unless $no_hints;
 		if ($run_test) {
 			my $failed = run_scoped_tests(\@records);
-			exit 1 if $failed;
+			if ($failed) {
+				fail('scoped tests failed') if $json;
+				exit 1;
+			}
 		}
 	}
+	emit_json_success() if $json;
 	exit 0;
 }
 
@@ -994,12 +1113,29 @@ else {
 }
 
 my $display = display_of($abs);
-if (defined $previous && $new_text eq $previous) {
-	print "no change to $display\n";
+my $path_given = $arg;
+my $changed = (defined $previous && $new_text eq $previous) ? 0 : 1;
+if (!$changed) {
+	print "no change to $display\n" unless $json;
+	if ($json) {
+		push @j_files, json_file_entry({
+			path_given => $path_given, display => $display, rel => $rel,
+			existed => $existed, changed => 0, new_text => $new_text, hunks => $hunks,
+		});
+		emit_json_success();
+	}
 	exit 0;
 }
 if ($dry_run) {
-	print_dry_run_diff($rel, $previous, $new_text, $existed);
+	my $dt = print_dry_run_diff($rel, $previous, $new_text, $existed);
+	push @j_diff, $dt if $json;
+	if ($json) {
+		push @j_files, json_file_entry({
+			path_given => $path_given, display => $display, rel => $rel,
+			existed => $existed, changed => 1, new_text => $new_text, hunks => $hunks,
+		});
+		emit_json_success();
+	}
 	exit 0;
 }
 
@@ -1020,11 +1156,19 @@ unless ($no_check) {
 
 my $verb = ($patch || $diff_mode) ? 'patched' : 'wrote';
 my $bytes = length $new_text;
-print "$verb $bytes byte" . ($bytes == 1 ? '' : 's') . " to $display (" . ($existed ? 'updated' : 'new') . ")\n";
+print "$verb $bytes byte" . ($bytes == 1 ? '' : 's') . " to $display (" . ($existed ? 'updated' : 'new') . ")\n"
+	unless $json;
 
-{
+if ($json) {
+	push @j_files, json_file_entry({
+		path_given => $path_given, display => $display, rel => $rel,
+		existed => $existed, changed => 1, new_text => $new_text, hunks => $hunks,
+	});
+}
+else {
 	my $budget = { 'lines' => 60, 'bytes' => 4000 };
-	print_hunks($display, $new_text, $hunks, $budget) if $hunks && @$hunks;
+	print_hunks($display, $new_text, $hunks, $budget)
+		if !$quiet && $hunks && @$hunks;
 }
 
 my $record = {
@@ -1039,6 +1183,10 @@ my $record = {
 emit_hints([$record]) unless $no_hints;
 if ($run_test) {
 	my $failed = run_scoped_tests([$record]);
-	exit 1 if $failed;
+	if ($failed) {
+		fail('scoped tests failed') if $json;
+		exit 1;
+	}
 }
+emit_json_success() if $json;
 exit 0;

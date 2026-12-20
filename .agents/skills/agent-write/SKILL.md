@@ -90,6 +90,19 @@ scripts are absent. A test failure exits non-zero but does **not** roll back the
 file. `--no-check` skips the syntax check; `--no-hints` skips the post-write
 lookups. `--patch` and `--batch` are mutually exclusive.
 
+`--json` prints exactly one JSON object to stdout and no human lines (stderr
+stays quiet where practical, including refusals); `--quiet` drops hunk context
+and the `tests:`/`help:`/`hint:` lines but keeps result lines, the `test:`
+status line and the dry-run diff. `--json` overrides `--quiet`. A `--json
+--test` failure exits non-zero with `ok:false`, `error:"scoped tests failed"`
+and `test.status:"fail"`. A refusal is `{"ok":false,"error":"..."}` on stdout
+with a non-zero exit; `diff` carries the dry-run diff text and is `null`
+otherwise:
+
+```json
+{"ok":true,"files":[{"path":"lib/Thing.pm","display":"jawnos/.worktrees/task/lib/Thing.pm","rel":"lib/Thing.pm","new":false,"changed":true,"bytes":120,"sha256":"...","hunks":[{"start":10,"end":12}]}],"tests":["t/thing.t"],"help":["help::..."],"hints":[],"test":null,"diff":null}
+```
+
 A heredoc is one terminal command. If the content is large, write it in parts:
 create the file with the first part, then append with `--patch` hunks or a small
 generator script.

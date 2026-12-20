@@ -17,6 +17,7 @@ use File::Temp qw(tempdir);
 use FindBin;
 use IO::Select;
 use JSON::PP ();
+use Digest::SHA qw(sha256_hex);
 use IPC::Open3 qw(open3);
 use Symbol qw(gensym);
 use Test::More;
@@ -438,5 +439,114 @@ like($out, qr/^--- a\/lib\/DryPatch\.txt$/m, 'batch dry-run shows the edited fil
 like($out, qr/^\+ONE$/m, 'batch dry-run shows the edited line');
 ok(!-e "$wt/lib/DryBatchNew.pm", 'batch dry-run creates nothing');
 is(read_raw("$wt/lib/DryPatch.txt"), "one\ntwo\nthree\n", 'batch dry-run leaves the edited file untouched');
+
+# --- --json single write -----------------------------------------------------
+my $jtext = "package JsonNew;\n1;\n";
+($code, $out, $err) = run_aw($wt, $jtext, '--json', 'lib/JsonNew.pm');
+is($code, 0, '--json write exits 0') or diag("stderr: $err");
+is($err, '', '--json write leaves stderr empty');
+my $jd = eval { JSON::PP->new->decode($out) };
+ok($jd && ref $jd eq 'HASH', '--json write prints one JSON object');
+ok($jd && $jd->{'ok'}, '--json write ok is true');
+is(scalar(@{ $jd->{'files'} // [] }), 1, '--json write lists one file');
+my $jf = $jd->{'files'}[0] // {};
+is($jf->{'path'}, 'lib/JsonNew.pm', '--json file path');
+like($jf->{'display'}, qr/JsonNew\.pm$/, '--json file display');
+is($jf->{'rel'}, 'lib/JsonNew.pm', '--json file rel');
+ok($jf->{'new'}, '--json file new is true');
+ok($jf->{'changed'}, '--json file changed is true');
+is($jf->{'bytes'}, length $jtext, '--json file bytes');
+like($jf->{'sha256'}, qr/^[0-9a-f]{64}$/, '--json file sha256 is 64 hex');
+is($jf->{'sha256'}, sha256_hex($jtext), '--json file sha256 matches content');
+is(ref $jd->{'tests'}, 'ARRAY', '--json tests is an array');
+ok(exists $jd->{'diff'}, '--json diff key is present');
+ok(!defined $jd->{'diff'}, '--json diff is null for a write');
+unlike($out, qr/^wrote /m, '--json output has no human result line');
+is(read_raw("$wt/lib/JsonNew.pm"), $jtext, '--json write wrote the file');
+
+# --- --json refusal ----------------------------------------------------------
+put_file("$wt/lib/Refuse.txt", "keep\n");
+($code, $out, $err) = run_aw($wt, '[{"old":"missing","new":"x"}]', '--json', '--patch', 'lib/Refuse.txt');
+isnt($code, 0, '--json refusal exits non-zero');
+my $jr = eval { JSON::PP->new->decode($out) };
+ok($jr && ref $jr eq 'HASH' && !$jr->{'ok'}, '--json refusal ok is false');
+like($jr->{'error'} // '', qr/not found|matched/, '--json refusal names the error');
+is($err, '', '--json refusal leaves stderr empty');
+is(read_raw("$wt/lib/Refuse.txt"), "keep\n", '--json refusal leaves file unchanged');
+($code, $out, $err) = run_aw($wt, '', '--json', '--diff', '--patch', 'lib/Refuse.txt');
+isnt($code, 0, '--json conflict exits non-zero');
+$jr = eval { JSON::PP->new->decode($out) };
+ok($jr && !$jr->{'ok'}, '--json conflict is a JSON refusal');
+is($err, '', '--json conflict leaves stderr empty');
+
+# --- --json --batch --test ---------------------------------------------------
+my $jb = JSON::PP->new->encode([
+	{ path => 'lib/JsonBatchNew.pm', content => "package JsonBatchNew;\n1;\n" },
+	{ path => 'lib/Thing.pm', edits => [{ old => "return 'thing';", new => "return 'json';" }] },
+	{ path => 'lib/Other.pm', content => "package Other;\n1;\n" },
+]);
+($code, $out, $err) = run_aw($wt, $jb, '--json', '--batch', '--test');
+is($code, 0, '--json --batch --test exits 0') or diag("stderr: $err");
+$jd = eval { JSON::PP->new->decode($out) };
+ok($jd && $jd->{'ok'}, '--json batch ok is true');
+is(scalar(@{ $jd->{'files'} // [] }), 3, '--json batch lists all files including unchanged');
+my ($unch) = grep { $_->{'rel'} eq 'lib/Other.pm' } @{ $jd->{'files'} // [] };
+ok($unch && !$unch->{'changed'}, '--json batch marks unchanged file changed false');
+ok($jd->{'test'} && ref $jd->{'test'} eq 'HASH', '--json batch has a test object');
+is($jd->{'test'}{'status'}, 'pass', '--json batch test status is pass');
+is($jd->{'test'}{'exit'}, 0, '--json batch test exit is 0');
+like(join(' ', @{ $jd->{'test'}{'files'} // [] }), qr/fake-things/, '--json batch test lists observed tests');
+is($err, '', '--json batch leaves stderr empty');
+
+# --- --json --dry-run --------------------------------------------------------
+put_file("$wt/lib/JsonDry.txt", "one\ntwo\nthree\n");
+($code, $out, $err) = run_aw($wt, '[{"old":"two","new":"TWO"}]', '--json', '--dry-run', '--patch', 'lib/JsonDry.txt');
+is($code, 0, '--json --dry-run exits 0') or diag("stderr: $err");
+$jd = eval { JSON::PP->new->decode($out) };
+ok($jd && $jd->{'ok'}, '--json dry-run ok is true');
+ok(defined $jd->{'diff'}, '--json dry-run includes diff text');
+like($jd->{'diff'} // '', qr/^--- a\/lib\/JsonDry\.txt$/m, '--json dry-run diff has the old header');
+like($jd->{'diff'} // '', qr/^\+TWO$/m, '--json dry-run diff has the added line');
+is(read_raw("$wt/lib/JsonDry.txt"), "one\ntwo\nthree\n", '--json dry-run leaves file unchanged');
+is($err, '', '--json dry-run leaves stderr empty');
+
+# --- --json --test failure ---------------------------------------------------
+put_file("$wt/lib/JsonTestFail.pm", "package JsonTestFail;\n1;\n");
+$ENV{AW_TEST_MODE} = 'fail';
+($code, $out, $err) = run_aw($wt, '[{"old":"1;","new":"1; # fail"}]', '--json', '--patch', '--test', 'lib/JsonTestFail.pm');
+delete $ENV{AW_TEST_MODE};
+isnt($code, 0, '--json --test failure exits non-zero');
+my $jfail = eval { JSON::PP->new->decode($out) };
+ok($jfail && ref $jfail eq 'HASH' && !$jfail->{'ok'}, '--json --test failure ok is false');
+is(($jfail->{'test'} // {})->{'status'}, 'fail', '--json --test failure reports status fail');
+like(join("\n", @{ ($jfail->{'test'} // {})->{'lines'} // [] }), qr/not ok|fake failure/, '--json --test failure includes failing lines');
+is($err, '', '--json --test failure leaves stderr empty');
+
+# --- --quiet -----------------------------------------------------------------
+make_path("$wt/templates/apps");
+put_file("$wt/templates/apps/Quiet.html.ep", "hi\n");
+($code, $out, $err) = run_aw($wt, '[{"old":"hi","new":"HI"}]', '--quiet', '--patch', 'templates/apps/Quiet.html.ep');
+is($code, 0, '--quiet patch exits 0') or diag("stderr: $err");
+like($out, qr/^patched \d+ bytes? to .*Quiet\.html\.ep/m, '--quiet patch keeps the result line');
+unlike($out, qr/^hunk /m, '--quiet patch suppresses hunk context');
+unlike($out, qr/^tests:/m, '--quiet patch suppresses tests line');
+unlike($out, qr/^help:/m, '--quiet patch suppresses help line');
+unlike($out, qr/^hint:/m, '--quiet patch suppresses hint line');
+is(read_raw("$wt/templates/apps/Quiet.html.ep"), "HI\n", '--quiet patch wrote the change');
+
+put_file("$wt/lib/QuietTest.pm", "package QuietTest;\nsub x { 1 }\n1;\n");
+($code, $out, $err) = run_aw($wt, '[{"old":"sub x { 1 }","new":"sub x { 2 }"}]', '--quiet', '--patch', '--test', 'lib/QuietTest.pm');
+is($code, 0, '--quiet --test exits 0') or diag("stderr: $err");
+like($out, qr/^patched /m, '--quiet --test keeps the result line');
+like($out, qr/^test: PASS/m, '--quiet --test keeps the test status line');
+unlike($out, qr/^hunk /m, '--quiet --test suppresses hunk context');
+unlike($out, qr/^tests:/m, '--quiet --test suppresses tests line');
+unlike($out, qr/^help:/m, '--quiet --test suppresses help line');
+
+# --- --help ------------------------------------------------------------------
+($code, $out, $err) = run_aw($wt, '', '--help');
+is($code, 0, '--help exits 0');
+like($out, qr/--json/, '--help mentions --json');
+like($out, qr/--quiet/, '--help mentions --quiet');
 
 done_testing();
