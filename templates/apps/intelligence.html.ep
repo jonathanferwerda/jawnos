@@ -16,7 +16,7 @@
 <% $active = 'overview' unless grep { $_ eq $active } @sections; %>
 <% my $render_section = sub {
 	my ($name) = @_;
-	return include('apps/intelligence/cost', ai_balance => $d->{'ai_balance'}) if $name eq 'cost';
+	return include('apps/intelligence/cost', ai_balance => $d->{'ai_balance'}, ai_subscription => $d->{'ai_subscription'}) if $name eq 'cost';
 	return include("apps/intelligence/$name",
 		intel => $d,
 		num => $num, pct => $pct, money => $money,

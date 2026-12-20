@@ -837,6 +837,42 @@ sub ai_providers {
 		qwen3.5-plus qwen3.6-plus qwen3.8-flash qwen3.8-max qwen3.8-omni-flash
 		amazon-ergo-1.0
 	/;
+	# Alibaba Token Plan (Personal) serves the OpenAI-compatible text models
+	# below at token-plan.ap-southeast-1.maas.aliyuncs.com, reached as
+	# alibaba_subscription:<id>. Image, video, audio and decision models are on
+	# their own endpoints and are not chat choices. The model ids are the live
+	# token-plan /models catalogue; auto picks an underlying model and has no
+	# fixed list price.
+	my @alibaba_subscription_models = qw/
+		auto qwen4-max qwen3.8-max qwen3.8-flash qwen3.7-max qwen3.7-plus qwen3.6-flash
+		deepseek-v4.1-flash-1214 deepseek-v4.1-flash-1017 deepseek-v4.1-flash
+		deepseek-v4-pro deepseek-v4-pro-0813 deepseek-v4-flash-0731
+		glm-5.4 glm-5.3 glm-5.2
+	/;
+	# Model Studio's published Singapore list price, USD per million input and
+	# output tokens. Ai3 converts them to Token Plan Credits and plan dollars
+	# (see ai_subscription_plan): the plan meters a model at 400 Credits per US$1
+	# of list price, so a Pro plan's $43 for 200,000 Credits prices a $0.30/M
+	# input token at $0.0000000858 (list USD/M * 0.086). Peak list prices are
+	# used; the limited-time night discount is not modelled.
+	my %alibaba_subscription_prices = (
+		'qwen4-max'                => [ 1.50, 4.50 ],
+		'qwen3.8-max'              => [ 2.00, 6.00 ],
+		'qwen3.8-flash'            => [ 0.15, 0.47 ],
+		'qwen3.7-max'              => [ 2.50, 7.50 ],
+		'qwen3.7-plus'             => [ 0.40, 1.60 ],
+		'qwen3.6-flash'            => [ 0.25, 1.50 ],
+		'qwen3.6-plus'             => [ 0.50, 3.00 ],   # docs' worked example; not in Personal /models
+		'deepseek-v4.1-flash-1214' => [ 0.30, 1.20 ],
+		'deepseek-v4.1-flash-1017' => [ 0.30, 1.20 ],
+		'deepseek-v4.1-flash'      => [ 0.30, 1.20 ],
+		'deepseek-v4-pro'          => [ 2.40, 4.80 ],
+		'deepseek-v4-pro-0813'     => [ 1.32, 3.96 ],
+		'deepseek-v4-flash-0731'   => [ 0.44, 1.32 ],
+		'glm-5.4'                  => [ 1.40, 4.40 ],
+		'glm-5.3'                  => [ 1.40, 4.40 ],
+		'glm-5.2'                  => [ 1.40, 4.40 ],
+	);
 	return [
 		{ id => 'ollama',     label => 'Ollama (local)',        keys => [ [ 'ollama_key', 'API key (optional)' ] ] },
 		{ id => 'cloudflare', label => 'Cloudflare Workers AI', keys => [ [ 'cloudflare_account', 'Account ID' ], [ 'cloudflare_token', 'API token' ] ] },
@@ -869,6 +905,15 @@ sub ai_providers {
 			# reach the same DeepSeek family it already uses through Ollama Cloud.
 			models => [ qw/qwen4-max qwen3.7-plus qwen3.8-flash qwen3.8-omni-flash deepseek-v4.1-flash/ ],
 			trial_models => [ qw/qwen4-max qwen3.7-plus qwen3.8-flash qwen3.8-omni-flash/ ] },
+		{ id => 'alibaba_subscription', label => 'Alibaba (subscription)', keys => [ [ 'alibaba_subscription_key', 'API key' ] ],
+			# Alibaba Token Plan (Personal) subscription: its dedicated sk-sp- key
+			# reaches the token-plan OpenAI-compatible gateway instead of the
+			# pay-as-you-go DashScope one. Billed in Credits: the Pro plan is $43 a
+			# month for 200,000 Credits. No free trial; the prices and plan are read
+			# by Ai3 to turn JawnOS token spend into Credits and dollars.
+			models => [ @alibaba_subscription_models ],
+			prices => \%alibaba_subscription_prices,
+			plan => { name => 'Token Plan Personal Pro', price_usd => 43, credits => 200000, credits_per_list_usd => 400 } },
 		{ id => 'mistral',    label => 'Mistral',               keys => [ [ 'mistral_key', 'API key' ] ],
 			models => [ qw/mistral-large-latest mistral-small-latest codestral-latest/ ] },
 		{ id => 'cohere',     label => 'Cohere',                keys => [ [ 'cohere_key', 'API key' ] ],
@@ -1022,7 +1067,7 @@ sub ai_model_provider {
 	# local daemon, so every device can use it. The name after the prefix is the
 	# upstream id (gemma4:31b), not the local :cloud alias.
 	return 'ollama_cloud' if $model =~ /^ollama_cloud:/;
-	return $1 if $model =~ /^([a-z]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba/;
+	return $1 if $model =~ /^([a-z_]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/;
 	return 'ollama';
 }
 
@@ -1050,7 +1095,7 @@ sub ai_model_paid {
 	# a provider may name models it serves at no charge (OpenCode's free ids); the
 	# bucket stays the provider's, so an account out of credit hides only the rest
 	my $provider = &ai_model_provider($model);
-	my ($name) = $model =~ /^[a-z]+:(.+)$/;
+	my ($name) = $model =~ /^[a-z_]+:(.+)$/;
 	$name = $model unless defined $name;
 	# OpenCode's own catalogue is authoritative once it has been read: a model it
 	# prices at 0 both ways is free, and one it no longer prices free is not. The
@@ -1079,7 +1124,7 @@ sub ai_model_trial {
 	my $provider = &ai_model_provider($model);
 	my ($p) = grep { ($_->{'id'} || '') eq $provider } @{ &ai_providers() };
 	return 0 unless $p && ref $p->{'trial_models'} eq 'ARRAY';
-	my ($name) = $model =~ /^[a-z]+:(.+)$/;
+	my ($name) = $model =~ /^[a-z_]+:(.+)$/;
 	$name = $model unless defined $name;
 	return (grep { $_ eq $name } @{ $p->{'trial_models'} }) ? 1 : 0;
 }

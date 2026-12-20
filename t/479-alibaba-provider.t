@@ -123,7 +123,7 @@ my $ai2 = read_file("$root/lib/JawnOS/Domain/Ai2.pm");
 like($ai2, qr/alibaba => 'https:\/\/dashscope-intl\.aliyuncs\.com\/compatible-mode\/v1\/chat\/completions'/,
 	'the DashScope compatible endpoint is wired');
 like($ai2, qr/alibaba => 'alibaba_key'/, 'and its key reaches the call');
-like($ai2, qr/qw\/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba\//,
+like($ai2, qr/qw\/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription\//,
 	'the alibaba: prefix is parsed');
 like($ai2, qr/ai_trial_exhausted\(\$body\)/,
 	'a used-up trial short-circuits the credit stand-down');

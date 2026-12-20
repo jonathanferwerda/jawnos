@@ -113,6 +113,97 @@
 		<% } %>
 	</div>
 </div>
+<%# Alibaba's Token Plan subscription is billed in Credits rather than
+   a money balance, so the Cost pill prices JawnOS's own token ledger at the
+   plan's rate: $43 for 200,000 Credits a month, with each model's published
+   list price metered at 400 Credits per US$1. Other tools on the same plan are
+   not in this ledger; the console holds the account-wide balance. %>
+<% my $sub = (ref $ai_subscription eq 'HASH') ? $ai_subscription : {}; %>
+<% my $sub_plan = (ref $sub->{'plan'} eq 'HASH') ? $sub->{'plan'} : {}; %>
+<% my $sub_wins = (ref $sub->{'windows'} eq 'HASH') ? $sub->{'windows'} : {}; %>
+<% my $sub_models = (ref $sub->{'models'} eq 'ARRAY') ? $sub->{'models'} : []; %>
+<% my $sub_unpriced = (ref $sub->{'unpriced'} eq 'ARRAY') ? $sub->{'unpriced'} : []; %>
+<% my $sub_num = sub { my $n = shift; $n = 0 unless defined $n && $n =~ /^-?\d+(?:\.\d+)?$/; my $t = sprintf('%.0f', $n); $t =~ s/(\d)(?=(\d{3})+(?!\d))/$1,/g; return $t; }; %>
+<% my $sub_credits = sub { my $n = shift; $n = 0 unless defined $n && $n =~ /^-?\d+(?:\.\d+)?$/; return $n >= 100 ? sprintf('%.1f', $n) : ($n >= 1 ? sprintf('%.2f', $n) : sprintf('%.4f', $n)); }; %>
+<% my $sub_price = $sub_plan->{'price_usd'} || 43; %>
+<% my $sub_quota = $sub_plan->{'credits'} || 200000; %>
+<% my $sub_credit_usd = $sub_plan->{'credit_usd'} || ($sub_price / $sub_quota); %>
+<% my $sub_per_list = $sub_plan->{'credits_per_list_usd'} || 400; %>
+<% my $sub_scale = $sub_per_list * $sub_credit_usd; %>
+<div class="intelligence_card intelligence_subscription">
+	<h4><%= $sub_plan->{'label'} || &subs::ui('Alibaba (subscription)') %><% if (length($sub_plan->{'name'} // '')) { %> · <%= $sub_plan->{'name'} %><% } %></h4>
+	<p class="intelligence_sub"><%= &subs::ui('The subscription is billed in Credits, not tokens; this prices JawnOS\'s own calls at the plan rate from the published model list prices.') %></p>
+	<% if (!$sub->{'registered'}) { %>
+		<p class="intelligence_sub"><%= &subs::ui('No Token Plan API key is set yet — add it under Configure → Plat, under Provider access, as Alibaba (subscription).') %></p>
+	<% } %>
+	<div class="intelligence_scroll">
+		<table>
+			<tbody>
+				<tr><th><%= &subs::ui('Monthly credit quota') %></th><td data-reading="intelligence.subscription.quota"><%= $sub_num->($sub_quota) %> <%= &subs::ui('credits') %></td><td class="intelligence_sub"><%= &subs::currency_money($sub_price) %> <%= &subs::ui('per month') %></td></tr>
+				<tr><th><%= &subs::ui('Plan credit price') %></th><td data-reading="intelligence.subscription.credit_usd"><%= sprintf('$%.6f', $sub_credit_usd) %> <%= &subs::ui('per credit') %></td><td class="intelligence_sub"><%= sprintf('%.0f', $sub_per_list) %> <%= &subs::ui('credits per $1 of list price') %></td></tr>
+				<tr><th><%= &subs::ui('Effective plan rate') %></th><td><%= sprintf('list USD/M × %.3f', $sub_scale) %></td><td class="intelligence_sub"><%= &subs::ui('peak list prices; the nightly discount is not modelled') %></td></tr>
+			</tbody>
+		</table>
+	</div>
+	<div class="intelligence_scroll">
+		<table>
+			<thead><tr>
+				<th><%= &subs::ui('JawnOS spend') %></th>
+				<th><%= &subs::ui('Tokens in') %></th>
+				<th><%= &subs::ui('Tokens out') %></th>
+				<th><%= &subs::ui('Calls') %></th>
+				<th><%= &subs::ui('Credits') %></th>
+				<th><%= &subs::ui('Cost') %></th>
+			</tr></thead>
+			<tbody>
+			<% foreach my $spec ( [ 'today', &subs::ui('Today') ], [ 'week', &subs::ui('7 days') ], [ 'month', &subs::ui('30 days') ] ) { %>
+				<% my ($key, $label) = @{$spec}; my $wd = (ref $sub_wins->{$key} eq 'HASH') ? $sub_wins->{$key} : {}; my $tt = (ref $wd->{'totals'} eq 'HASH') ? $wd->{'totals'} : {}; %>
+				<tr>
+					<td><%= $label %></td>
+					<td class="intelligence_num"><%= $sub_num->($tt->{'tokens_in'} || 0) %></td>
+					<td class="intelligence_num"><%= $sub_num->($tt->{'tokens_out'} || 0) %></td>
+					<td class="intelligence_num"><%= $sub_num->($tt->{'calls'} || 0) %></td>
+					<td class="intelligence_num" data-reading="intelligence.subscription.<%= $key %>.credits"><%= $sub_credits->($tt->{'credits'} || 0) %></td>
+					<td class="intelligence_num" data-reading="intelligence.subscription.<%= $key %>.usd"><%= &subs::currency_money($tt->{'usd'} || 0) %> USD</td>
+				</tr>
+			<% } %>
+			</tbody>
+		</table>
+	</div>
+	<h4 style="margin-top:10px;"><%= &subs::ui('By model, 30 days') %></h4>
+	<% if (@{$sub_models}) { %>
+		<div class="intelligence_scroll">
+			<table>
+				<thead><tr>
+					<th><%= &subs::ui('Model') %></th>
+					<th><%= &subs::ui('Tokens in') %></th>
+					<th><%= &subs::ui('Tokens out') %></th>
+					<th><%= &subs::ui('Cached') %></th>
+					<th><%= &subs::ui('Credits') %></th>
+					<th><%= &subs::ui('Cost') %></th>
+				</tr></thead>
+				<tbody>
+				<% foreach my $m ( @{$sub_models} ) { %>
+					<tr>
+						<td><%= $m->{'model'} %><% if (!$m->{'priced'}) { %> <span class="intelligence_sub"><%= &subs::ui('unpriced') %></span><% } %></td>
+						<td class="intelligence_num"><%= $sub_num->($m->{'tokens_in'} || 0) %></td>
+						<td class="intelligence_num"><%= $sub_num->($m->{'tokens_out'} || 0) %></td>
+						<td class="intelligence_num"><%= $sub_num->($m->{'tokens_cached'} || 0) %></td>
+						<td class="intelligence_num"><%= $m->{'priced'} ? $sub_credits->($m->{'credits'} || 0) : '—' %></td>
+						<td class="intelligence_num"><%= $m->{'priced'} ? &subs::currency_money($m->{'usd'} || 0) . ' USD' : '—' %></td>
+					</tr>
+				<% } %>
+				</tbody>
+			</table>
+		</div>
+		<% if (@{$sub_unpriced}) { %>
+			<p class="intelligence_sub"><%= &subs::ui('No published price for') %>: <%= join(', ', @{$sub_unpriced}) %></p>
+		<% } %>
+	<% } else { %>
+		<p class="intelligence_sub"><%= &subs::ui('No JawnOS calls on this subscription in the last 30 days.') %></p>
+	<% } %>
+	<p class="intelligence_sub"><%= &subs::ui('Credits above are estimated from JawnOS token usage; other tools on the same plan are not included, and the Alibaba console holds the account-wide balance.') %></p>
+</div>
 <%= include 'apps/intelligence/code_chart', chart => &subs::ai_code_chart($balance_report) %>
 <%# Two thresholds a person sets from the chart that shows them: an hour that
    costs more than this, or a runway shorter than this many days. The balance

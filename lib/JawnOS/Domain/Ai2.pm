@@ -1302,7 +1302,7 @@ sub _ai_model_context_provider {
 	return 'cloudflare'    if $model =~ /\A\@cf\//;
 	return 'ollama_remote' if $model =~ /\A\@[^\/]+\//;
 	return 'ollama_cloud'  if $model =~ /\Aollama_cloud:/;
-	return $1 if $model =~ /\A([a-z]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba/;
+	return $1 if $model =~ /\A([a-z_]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/;
 	return 'ollama';
 }
 
@@ -2125,8 +2125,8 @@ sub ai_chat_raw {
 	if ($model =~ /^\@cf/) { ($provider, $real) = ('cloudflare', $model); }
 	elsif ($model =~ /^\@([^\/]+)\/(.+)$/) { ($provider, $real) = ('ollama_remote', $2); }
 	elsif ($model =~ /^ollama_cloud:(.+)$/) { ($provider, $real) = ('ollama_cloud', $1); }
-	elsif ($model =~ /^([a-z]+):(.+)$/) {
-		if (grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba/) { ($provider, $real) = ($1, $2); }
+	elsif ($model =~ /^([a-z_]+):(.+)$/) {
+		if (grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/) { ($provider, $real) = ($1, $2); }
 	}
 
 	my $system = '';
@@ -2308,8 +2308,9 @@ sub ai_chat_raw {
 			deepseek => 'https://api.deepseek.com/chat/completions',
 			opencode => 'https://opencode.ai/inference/openai/v1/chat/completions',
 			alibaba => 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions',
+			alibaba_subscription => 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions',
 		);
-		my %key = ( openai => 'openai_key', xai => 'xai_key', mistral => 'mistral_key', cohere => 'cohere_key', groq => 'groq_key', openrouter => 'openrouter_key', deepseek => 'deepseek_key', opencode => 'opencode_key', alibaba => 'alibaba_key' );
+		my %key = ( openai => 'openai_key', xai => 'xai_key', mistral => 'mistral_key', cohere => 'cohere_key', groq => 'groq_key', openrouter => 'openrouter_key', deepseek => 'deepseek_key', opencode => 'opencode_key', alibaba => 'alibaba_key', alibaba_subscription => 'alibaba_subscription_key' );
 		$url = $ep{$provider};
 		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{ $key{$provider} }), 'Content-Type' => 'application/json' };
 		my $system_role = ($provider eq 'cohere') ? 'developer' : 'system';
@@ -2344,7 +2345,7 @@ sub ai_chat_raw {
 	# streaming-only option, and an unknown one is a 400 that would cost the call.
 	# It is added after the snapshot too, for the same reason as the stream flag:
 	# the retry is one plain body, where ai_usage_tokens reads the usage.
-	if ($wants_stream && $provider =~ /\A(?:openai|deepseek|openrouter|opencode|alibaba)\z/) {
+	if ($wants_stream && $provider =~ /\A(?:openai|deepseek|openrouter|opencode|alibaba|alibaba_subscription)\z/) {
 		$payload->{'stream_options'} = { include_usage => Mojo::JSON::true() };
 	}
 	if (length $level) {
@@ -3137,7 +3138,7 @@ sub evaluation_model_available {
 		return 0;
 	}
 	if ($provider ne 'ollama') {
-		my %key = ( openai => 'openai_key', anthropic => 'anthropic_key', google => 'google_key', xai => 'xai_key', mistral => 'mistral_key', cohere => 'cohere_key', groq => 'groq_key', openrouter => 'openrouter_key', deepseek => 'deepseek_key', opencode => 'opencode_key', alibaba => 'alibaba_key' );
+		my %key = ( openai => 'openai_key', anthropic => 'anthropic_key', google => 'google_key', xai => 'xai_key', mistral => 'mistral_key', cohere => 'cohere_key', groq => 'groq_key', openrouter => 'openrouter_key', deepseek => 'deepseek_key', opencode => 'opencode_key', alibaba => 'alibaba_key', alibaba_subscription => 'alibaba_subscription_key' );
 		my $setting = $key{$provider};
 		return 0 unless $setting;
 		my $settings = &subs::settings_grabber({ app => 'mail', settings => [ $setting ] });

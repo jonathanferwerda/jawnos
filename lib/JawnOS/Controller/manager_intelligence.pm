@@ -111,7 +111,10 @@ sub _intelligence_section_data {
 	}
 
 	if ($section eq 'cost') {
-		return { ai_balance => eval { &subs::ai_balance_report() } || { rows => [] } };
+		return {
+			ai_balance => eval { &subs::ai_balance_report() } || { rows => [] },
+			ai_subscription => eval { &subs::ai_subscription_report() } || {},
+		};
 	}
 
 	if ($section eq 'guide') {

@@ -48,6 +48,7 @@ my @KNOWN_PROVIDERS = (
 	[ 'cloudflare',    'Cloudflare' ],
 	[ 'deepseek',      'DeepSeek' ],
 	[ 'opencode',      'OpenCode' ],
+	[ 'alibaba_subscription', 'Alibaba (subscription)' ],
 	[ 'ollama',        'Ollama (local)' ],
 	[ 'ollama_remote', 'Ollama (peer)' ],
 );

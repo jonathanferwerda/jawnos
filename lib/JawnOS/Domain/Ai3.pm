@@ -329,6 +329,210 @@ sub ai_token_price {
 	return $per_k;
 }
 
+# The Alibaba Token Plan subscription's money conversion. The Personal Pro plan
+# is $43 a month for 200,000 Credits (2026-12), so one Credit is $0.000215 of
+# plan money. Alibaba meters a model at 400 Credits for each US$1 of its
+# published per-million-token list price (the Usage and quota worked example:
+# qwen3.6-plus at $0.50/M input, 8,349 input tokens = 1.67 Credits), so the
+# plan's effective USD per million tokens is list USD/M x 400 x price/credits =
+# list USD/M x 0.086. A cache hit is 10% of the input rate and a cache write
+# 125%, matching Model Studio's context-cache rules. Peak list prices are used;
+# the limited-time night discount is not modelled. Pure apart from reading the
+# provider catalog, so the figures can be pinned without a database.
+sub ai_subscription_plan {
+	my ($provider) = @_;
+	$provider = 'alibaba_subscription' unless defined $provider && length $provider;
+	my ($p) = grep { ($_->{'id'} || '') eq $provider } @{ &subs::ai_providers() };
+	my $raw = ($p && ref $p->{'plan'} eq 'HASH') ? $p->{'plan'} : {};
+	my $price = (defined $raw->{'price_usd'} && $raw->{'price_usd'} =~ /^\d+(?:\.\d+)?$/ && $raw->{'price_usd'} > 0)
+		? $raw->{'price_usd'} + 0 : 43;
+	my $credits = (defined $raw->{'credits'} && $raw->{'credits'} =~ /^\d+(?:\.\d+)?$/ && $raw->{'credits'} > 0)
+		? $raw->{'credits'} + 0 : 200000;
+	my $per_list = (defined $raw->{'credits_per_list_usd'} && $raw->{'credits_per_list_usd'} =~ /^\d+(?:\.\d+)?$/ && $raw->{'credits_per_list_usd'} > 0)
+		? $raw->{'credits_per_list_usd'} + 0 : 400;
+	return {
+		provider => $provider,
+		name => ($raw->{'name'} || 'Token Plan Personal Pro'),
+		label => (($p && $p->{'label'}) ? $p->{'label'} : 'Alibaba (subscription)'),
+		price_usd => $price,
+		credits => $credits,
+		credit_usd => $price / $credits,
+		credits_per_list_usd => $per_list,
+	};
+}
+
+# The plan's rates for one model, from the provider row's published list
+# prices. A bare model id is a ledger row's model (the provider is already
+# known), and a prefixed one must name alibaba_subscription; any other provider
+# prefix is not this plan. Undefined when the model has no published price
+# (auto picks an underlying model at run time).
+sub ai_subscription_rate {
+	my ($model) = @_;
+	return undef unless defined $model && !ref $model && length $model;
+	my $name = $model;
+	if ($name =~ /^([a-z_]+):(.+)$/) {
+		return undef unless $1 eq 'alibaba_subscription';
+		$name = $2;
+	}
+	my ($p) = grep { ($_->{'id'} || '') eq 'alibaba_subscription' } @{ &subs::ai_providers() };
+	return undef unless $p && ref $p->{'prices'} eq 'HASH';
+	my $list = $p->{'prices'}->{$name};
+	return undef unless ref $list eq 'ARRAY' && @{$list} >= 2;
+	my ($in, $out) = @{$list}[0, 1];
+	return undef unless defined $in && defined $out
+		&& $in =~ /^\d+(?:\.\d+)?$/ && $out =~ /^\d+(?:\.\d+)?$/;
+	$in += 0;
+	$out += 0;
+	my $plan = &ai_subscription_plan('alibaba_subscription');
+	my $per_list = $plan->{'credits_per_list_usd'};
+	my $scale = $per_list * $plan->{'credit_usd'};
+	return {
+		model => $name,
+		list_in_per_million => $in,
+		list_out_per_million => $out,
+		credits_in_per_million => $in * $per_list,
+		credits_out_per_million => $out * $per_list,
+		usd_in_per_million => $in * $scale,
+		usd_out_per_million => $out * $scale,
+		cached_multiplier => 0.10,
+		cache_write_multiplier => 1.25,
+		credit_usd => $plan->{'credit_usd'},
+		credits_per_list_usd => $per_list,
+	};
+}
+
+# The Credits and plan dollars one model call (or a rolled-up model row) costs.
+# cached and cache_write are subsets of tokens_in (as the ledger banks them), so
+# the remainder is regular input. Undefined when the model has no price.
+sub ai_subscription_cost {
+	my ($model, $in, $out, $cached, $cache_write) = @_;
+	my $rate = &ai_subscription_rate($model);
+	return undef unless $rate;
+	$in = (defined $in && $in =~ /^\d+(?:\.\d+)?$/) ? $in + 0 : 0;
+	$out = (defined $out && $out =~ /^\d+(?:\.\d+)?$/) ? $out + 0 : 0;
+	$cached = (defined $cached && $cached =~ /^\d+(?:\.\d+)?$/) ? $cached + 0 : 0;
+	$cache_write = (defined $cache_write && $cache_write =~ /^\d+(?:\.\d+)?$/) ? $cache_write + 0 : 0;
+	$cached = 0 if $cached < 0;
+	$cache_write = 0 if $cache_write < 0;
+	$cached = $in if $cached > $in;
+	$cache_write = $in - $cached if $cache_write > $in - $cached;
+	my $regular = $in - $cached - $cache_write;
+	my $credits = (
+		$regular * $rate->{'credits_in_per_million'}
+		+ $cached * $rate->{'credits_in_per_million'} * $rate->{'cached_multiplier'}
+		+ $cache_write * $rate->{'credits_in_per_million'} * $rate->{'cache_write_multiplier'}
+		+ $out * $rate->{'credits_out_per_million'}
+	) / 1_000_000;
+	return {
+		credits => $credits,
+		usd => $credits * $rate->{'credit_usd'},
+		rate => $rate,
+	};
+}
+
+# The JawnOS ledger's Token Plan spend, grouped by model, with the window's
+# optional starting minute key. A database missing the ledger answers an empty
+# spend rather than taking the cost panel down.
+sub ai_subscription_spend {
+	my ($since) = @_;
+	$since = '' unless defined $since && !ref $since;
+	my @rows;
+	my $results = eval {
+		&subs::db_query(
+			'select model, sum(coalesce(tokens_in, 0)) as tokens_in,'
+			. ' sum(coalesce(tokens_out, 0)) as tokens_out,'
+			. ' sum(coalesce(tokens_cached, 0)) as tokens_cached,'
+			. ' sum(coalesce(tokens_cache_write, 0)) as tokens_cache_write,'
+			. ' sum(coalesce(calls, 0)) as calls'
+			. ' from ai_spend where provider = ?'
+			. (length $since ? ' and minute >= ?' : '')
+			. ' group by model',
+			'alibaba_subscription', (length $since ? ($since) : ())
+		);
+	};
+	if ($results) {
+		my $hashes = eval { $results->hashes };
+		@rows = $hashes ? @{$hashes} : ();
+	}
+	my %totals = (
+		tokens_in => 0, tokens_out => 0, tokens_cached => 0,
+		tokens_cache_write => 0, calls => 0, credits => 0, usd => 0,
+	);
+	my @models;
+	foreach my $r (@rows) {
+		next unless ref $r eq 'HASH';
+		my $model = $r->{'model'} // '';
+		my $ti = ($r->{'tokens_in'} // 0) + 0;
+		my $to = ($r->{'tokens_out'} // 0) + 0;
+		my $tc = ($r->{'tokens_cached'} // 0) + 0;
+		my $cw = ($r->{'tokens_cache_write'} // 0) + 0;
+		my $calls = ($r->{'calls'} // 0) + 0;
+		my $cost = &ai_subscription_cost($model, $ti, $to, $tc, $cw);
+		my $credits = $cost ? $cost->{'credits'} : 0;
+		my $usd = $cost ? $cost->{'usd'} : 0;
+		push @models, {
+			model => $model,
+			tokens_in => $ti,
+			tokens_out => $to,
+			tokens_cached => $tc,
+			tokens_cache_write => $cw,
+			calls => $calls,
+			credits => $credits,
+			usd => $usd,
+			priced => ($cost ? 1 : 0),
+		};
+		$totals{'tokens_in'} += $ti;
+		$totals{'tokens_out'} += $to;
+		$totals{'tokens_cached'} += $tc;
+		$totals{'tokens_cache_write'} += $cw;
+		$totals{'calls'} += $calls;
+		$totals{'credits'} += $credits;
+		$totals{'usd'} += $usd;
+	}
+	@models = sort {
+		($b->{'usd'} <=> $a->{'usd'})
+			|| (($b->{'tokens_in'} + $b->{'tokens_out'}) <=> ($a->{'tokens_in'} + $a->{'tokens_out'}))
+			|| ($a->{'model'} cmp $b->{'model'})
+	} @models;
+	return {
+		provider => 'alibaba_subscription',
+		since => $since,
+		models => \@models,
+		totals => \%totals,
+		unpriced => [ map { $_->{'model'} } grep { !$_->{'priced'} } @models ],
+	};
+}
+
+# The Cost pill's subscription card: the plan's conversion figures and the
+# JawnOS spend for today, the last seven days and the last thirty. Alibaba does
+# not expose Token Plan Credits to an API key, so this prices the token ledger
+# at the plan's rate instead of pretending to read an account balance.
+sub ai_subscription_report {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $now = (defined $opt->{'now'} && $opt->{'now'} =~ /^\d+$/) ? $opt->{'now'} + 0 : &subs::rightNow();
+	my $plan = &ai_subscription_plan();
+	my ($p) = grep { ($_->{'id'} || '') eq $plan->{'provider'} } @{ &subs::ai_providers() };
+	my $registered = ($p && eval { &subs::ai_provider_registered($p) }) ? 1 : 0;
+	my $day = localtime(int($now / 1000));
+	my $today = ref $day ? $day->strftime('%Y-%m-%d') . ' 00:00' : '';
+	my $windows = {
+		today => &ai_subscription_spend($today),
+		week  => &ai_subscription_spend(&ai_minute_key($now - 7 * 86400000)),
+		month => &ai_subscription_spend(&ai_minute_key($now - 30 * 86400000)),
+	};
+	return {
+		provider => $plan->{'provider'},
+		plan => $plan,
+		registered => $registered,
+		at => $now,
+		windows => $windows,
+		models => $windows->{'month'}->{'models'},
+		totals => $windows->{'month'}->{'totals'},
+		unpriced => $windows->{'month'}->{'unpriced'},
+	};
+}
+
 # The balance document from ollama.com's GET /api/balance, as a Cost row. A
 # current plan reports the remaining included credits for the period, that
 # period's allowance, and any separate purchased credits; the row's available
@@ -729,6 +933,9 @@ sub ai_balance_capture {
 		}
 		$money{'opencode'} = $row;
 	}
+	# Alibaba's Token Plan does not expose its Credits to an API key; the Cost
+	# pill prices the subscription from the ledger instead (ai_subscription_report).
+	$money{'alibaba_subscription'} = { available => undef, currency => 'USD', note => 'Token Plan: no credit API' };
 	# every registered provider, in the panel's own order, with a balance where
 	# there is one; a provider with no account on file is not a row at all
 	my @rows;

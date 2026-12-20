@@ -320,7 +320,7 @@ is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, { ping => 1 }
 		'local Ollama defaults to unlimited too' );
 	is( subs::ai_provider_default_concurrency('openai'), 0, 'a hosted provider defaults to no cap' );
 	is( subs::ai_provider_concurrency('unknown_provider'), 0, 'an unknown provider is ungated' );
-	foreach my $pid (qw(ollama ollama_cloud cloudflare openai anthropic google xai deepseek alibaba mistral cohere groq openrouter opencode ollama_remote)) {
+	foreach my $pid (qw(ollama ollama_cloud cloudflare openai anthropic google xai deepseek alibaba alibaba_subscription mistral cohere groq openrouter opencode ollama_remote)) {
 		is( subs::ai_provider_default_concurrency($pid), 0, "$pid defaults to unlimited" );
 	}
 	$cfg{'ai_google_ping_seconds'} = '99999';

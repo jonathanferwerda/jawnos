@@ -501,6 +501,7 @@ function ideAgentModelGroup(m) {
 		xai: 'xAI (Grok)',
 		deepseek: 'DeepSeek',
 		alibaba: 'Alibaba (Qwen)',
+		alibaba_subscription: 'Alibaba (subscription)',
 		mistral: 'Mistral',
 		cohere: 'Cohere',
 		groq: 'Groq',

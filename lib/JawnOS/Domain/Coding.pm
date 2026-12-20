@@ -1765,7 +1765,7 @@ sub coding_model_thinks {
 	my $v = lc $model;
 	$v =~ s/^\@cf\///;
 	$v =~ s/^ollama_cloud://;
-	foreach my $p (qw(openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba)) {
+	foreach my $p (qw(openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription)) {
 		if ($v =~ /^\Q$p\E:(.*)$/) { $v = $1; last; }
 	}
 	return 1 if $v =~ /(?:^|[-_.\/])(?:o1|o3|o4|gpt-5|qwq|qwen[34]|glm|kimi|minimax|magistral|gpt-oss|deepseek-(?:r1|reasoner|v4-pro|v4(?:\.\d+)?-flash|flash)|reason|thinking)(?:$|[-_.:\/])/;

@@ -1218,6 +1218,7 @@ sub _choice_context {
 			deepseek   => 'deepseek_key',
 			opencode   => 'opencode_key',
 			alibaba    => 'alibaba_key',
+			alibaba_subscription => 'alibaba_subscription_key',
 			ollama_cloud => 'ollama_key',
 		},
 		bucket_ok => sub {
@@ -1300,8 +1301,8 @@ sub model_family {
 	my $name = $model;
 	$name =~ s/^\@cf\///;
 	$name =~ s/^\@[^\/]+\///;
-	if ($name =~ /^([a-z]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode/) {
-		$name =~ s/^[a-z]+://;
+	if ($name =~ /^([a-z_]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/) {
+		$name =~ s/^[a-z_]+://;
 	}
 	$name =~ s/:.*$//;
 	return $name;

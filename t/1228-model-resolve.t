@@ -36,7 +36,7 @@ local *subs::ai_model_provider = sub {
 	return 'cloudflare' if $m =~ /^\@cf/;
 	return 'ollama_remote' if $m =~ /^\@[^\/]+\/.+$/;
 	return 'ollama_cloud' if $m =~ /^ollama_cloud:/;
-	return $1 if $m =~ /^([a-z]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba/;
+	return $1 if $m =~ /^([a-z_]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/;
 	return 'ollama';
 };
 
