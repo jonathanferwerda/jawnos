@@ -70,6 +70,16 @@ Tools:
   through `PrivacyFilter` and is clipped at `max_bytes`. A missing file, index
   error or no matching section is reported plainly; use `jawnos_read` for exact
   ranges or the whole file.
+- `jawnos_help` — arguments `app` (required unless `schema` or `routes` is
+  given), optional `schema` (a table name, or `all` for every table and the
+  apps that use it), `routes` (boolean; full route rows for `app`). Runs
+  `scripts/agent_help.pl` and returns its generated technical brief (sources,
+  routes, tables, settings, tests and header comments), filtered and capped;
+  the brief is tier 2/3 fact, never hand-written.
+- `jawnos_tests` — arguments `paths` (required, non-empty array of repo paths;
+  a worktree prefix is dropped). Runs `scripts/tests_for.pl --json --files`
+  and lists the test files that claim those paths plus any path no test claims
+  (the full suite runs for an unmapped path), without running anything.
 - `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
   `timeout` seconds (1..300, default 60). Runs one shell command on the
   conversation host and returns its combined, capped output through
@@ -80,8 +90,8 @@ Tools:
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
   240). Runs a subagent loop in the calling worker thread with `jawnos_read`,
-  `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus` and
-  `jawnos_run` (shipping
+  `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
+  `jawnos_tests` and `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   shares the server's one `PrivacyFilter` state and placeholder numbering. The
@@ -91,7 +101,9 @@ Tools:
   restart; up to 8 run at once per server process. `JAWNOS_SUBAGENT_HOME` names
   the house checkout the bridge boots when it is not the script's parent (the
   worktree case); `JAWNOS_SUBAGENT_MODEL` points at a substitute model script
-  (tests use a fake one).
+  (tests use a fake one). `jawnos_run` in read scope is still a shell: shipping,
+  restart and git-mutation commands are refused, but it is not a filesystem
+  sandbox, so use a write scope with `paths` when edits are intended.
 
 All read-side output comes from one `PrivacyFilter` state per MCP process, so
 repeated reads use the same placeholders. The server handles requests
@@ -173,6 +185,8 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_where": true,
               "jawnos_semantic": true,
               "jawnos_focus": true,
+              "jawnos_help": true,
+              "jawnos_tests": true,
               "jawnos_run": true,
               "spawn_agent": true
             }
@@ -199,6 +213,8 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_where": { "default": "allow" },
         "mcp:jawnos-write:jawnos_semantic": { "default": "allow" },
         "mcp:jawnos-write:jawnos_focus": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_help": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_tests": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" }
       }

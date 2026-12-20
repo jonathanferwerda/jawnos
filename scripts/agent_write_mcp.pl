@@ -490,6 +490,39 @@ sub tool_list {
 			},
 		},
 		{
+			name => 'jawnos_help',
+			description => 'Read the generated technical brief for a JawnOS app, help topic or app '
+				. 'page (sources, routes, tables, settings, tests and header comments) without '
+				. 'grepping. Arguments: app (required unless schema is given), schema (a table '
+				. 'name, or "all" for every table and the apps that use it), routes (boolean; '
+				. 'full route rows for app). The brief comes from scripts/agent_help.pl '
+				. '(tier 2/3 facts, never hand-written).',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					app => { type => 'string' },
+					schema => { type => 'string' },
+					routes => { type => 'boolean' },
+				},
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
+			name => 'jawnos_tests',
+			description => 'List the tests that claim the given repo paths, without running them. '
+				. 'Arguments paths (required, non-empty array of repo paths; a worktree prefix '
+				. 'is dropped). Runs scripts/tests_for.pl --json --files and returns the test '
+				. 'files plus any path no test claims (the full suite runs for those).',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					paths => { type => 'array', items => { type => 'string' } },
+				},
+				required => ['paths'],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
 			name => 'jawnos_run',
 			description => 'Run one shell command on the conversation host through the JawnOS '
 				. 'privacy filter and return its combined output (capped). Optional cwd is a repo '
@@ -860,6 +893,93 @@ sub call_run_tool {
 	return (tool_result($text, ($code == 0 && !$timed_out) ? 0 : 1), undef);
 }
 
+sub call_help_tool {
+	my ($args) = @_;
+	my $e = check_keys($args, qw(app schema routes));
+	return _bad_arg($e) if defined $e;
+	my $app = $args->{app};
+	return _bad_arg('app must be a non-empty string')
+		if defined $app && (!is_str($app) || !length $app);
+	my $schema = $args->{schema};
+	if (defined $schema) {
+		return _bad_arg('schema must be a string') unless is_str($schema);
+		return _bad_arg('schema is too long') if length($schema) > 200;
+		return _bad_arg('schema must not start with -') if $schema =~ /^-/;
+	}
+	my $routes = $args->{routes};
+	return _bad_arg('routes must be a boolean') if defined $routes && !is_bool($routes);
+	my $want_routes = defined $routes && is_bool($routes) && $routes && "$routes" ne '0';
+	return _bad_arg('give an app, schema, or routes')
+		unless (defined $app && length $app) || defined $schema || $want_routes;
+	if ($want_routes && !(defined $app && length $app)) {
+		return _bad_arg('routes needs an app');
+	}
+	if (defined $app && length $app) {
+		return _bad_arg('app is too long') if length($app) > 300;
+		return _bad_arg('app must not start with -') if $app =~ /^-/;
+		return _bad_arg('app must be a name or template path') unless $app =~ m{^[A-Za-z0-9_.\-/]+$};
+		return _bad_arg('app must stay inside the repo')
+			if $app =~ m{(^|/)\.\.(/|$)} || $app =~ m{^/};
+	}
+	my @cmd = ($^X, "$REPO/scripts/agent_help.pl");
+	if (defined $schema) {
+		my $s = "$schema";
+		$s =~ s/^\s+|\s+$//g;
+		if (!length $s || lc($s) eq 'all') {
+			push @cmd, '--schema';
+		}
+		else {
+			return _bad_arg('schema must be a table name or "all"') unless $s =~ /^[A-Za-z0-9_]+$/;
+			push @cmd, "--schema=$s";
+		}
+	}
+	push @cmd, '--routes' if $want_routes;
+	push @cmd, $app if defined $app && length $app;
+	my ($code, $out, $err) = run_cmd_capture($REPO, 30, @cmd);
+	my $text = decode_text(length $out ? $out : $err);
+	$text = privacy_filter_text($text);
+	$text = clip_text($text, $MAX_OUT, 'brief truncated; use schema=TABLE or routes for detail');
+	return (tool_result($text || 'help found nothing', ($code != 0 && !length $out) ? 1 : 0), undef);
+}
+
+sub call_tests_tool {
+	my ($args) = @_;
+	my $e = check_keys($args, qw(paths));
+	return _bad_arg($e) if defined $e;
+	my $paths = $args->{paths};
+	return _bad_arg('paths must be a non-empty array of repo paths')
+		unless ref $paths eq 'ARRAY' && @$paths;
+	return _bad_arg('too many paths (max 50)') if @$paths > 50;
+	my @clean;
+	for my $p (@$paths) {
+		return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
+		my $n = focus_norm_rel(spawn_norm_path($p));
+		return _bad_arg("path not allowed: $p")
+			unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/ && $n !~ /^-/;
+		push @clean, $n;
+	}
+	my ($code, $out, $err) = run_cmd_capture($REPO, 30,
+		$^X, "$REPO/scripts/tests_for.pl", '--json', '--files', @clean);
+	my $raw = length $out ? $out : $err;
+	my $decoded = eval { $JSON->decode(decode_text($raw)) };
+	my $text;
+	if (ref $decoded eq 'HASH' && ref $decoded->{tests} eq 'ARRAY') {
+		my @lines = sprintf('tests for %d path(s) (%d):', scalar(@clean), scalar(@{ $decoded->{tests} }));
+		push @lines, @{ $decoded->{tests} };
+		if (ref $decoded->{unmapped} eq 'ARRAY' && @{ $decoded->{unmapped} }) {
+			push @lines, 'unmapped (no test claims these; the full suite runs): '
+				. join(', ', @{ $decoded->{unmapped} });
+		}
+		$text = join("\n", @lines);
+	}
+	else {
+		$text = decode_text($raw) || 'tests_for found nothing';
+	}
+	$text = privacy_filter_text($text);
+	$text = clip_text($text, $MAX_OUT, 'test list truncated');
+	return (tool_result($text, ($code != 0 && !length $out) ? 1 : 0), undef);
+}
+
 sub focus_norm_rel {
 	my ($p) = @_;
 	my $n = defined $p ? "$p" : '';
@@ -923,6 +1043,22 @@ sub call_focus_tool {
 	if (!@ranges) {
 		return (tool_result("no indexed sections of $rel match \"$query\"; use jawnos_read or jawnos_where outline", 0), undef);
 	}
+	# A large enclosing chunk (a whole function) can swallow the narrower
+	# chunks the query actually matched; keep the most specific ranges so a
+	# focused read stays focused, and drop only ranges that contain another.
+	my @narrow;
+	for my $i (0 .. $#ranges) {
+		my $r = $ranges[$i];
+		my $contains = 0;
+		for my $j (0 .. $#ranges) {
+			next if $j == $i;
+			my $o = $ranges[$j];
+			next if $o->[0] == $r->[0] && $o->[1] == $r->[1];
+			if ($r->[0] <= $o->[0] && $r->[1] >= $o->[1]) { $contains = 1; last; }
+		}
+		push @narrow, $r unless $contains;
+	}
+	@ranges = @narrow;
 	@ranges = sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @ranges;
 	my @merged;
 	for my $r (@ranges) {
@@ -1062,6 +1198,8 @@ sub spawn_system_prompt {
 		'{"action":"where","name":"..."} or {"action":"where","outline":"path"} - locate a symbol, route, help topic or file, or outline a file\'s declarations; optional "body":true and "context":N.',
 		'{"action":"semantic","query":"plain words","limit":8} - rank code chunks by meaning; the first move for a plain-words change.',
 		'{"action":"focus","path":"...","query":"plain words","limit":8} - read only the matching sections of one file (line-numbered).',
+		'{"action":"help","app":"...","schema":"table","routes":false} - generated brief for an app/topic or a schema table (omit schema and routes unless needed).',
+		'{"action":"tests","paths":["path1","path2"]} - list tests that claim those repo paths (before or after an edit).',
 		'{"action":"run","command":"...","cwd":"...","timeout":60} - one shell command for checks and searches; never commit, push, reset, or run a restart/land/bump/publish script.',
 	);
 	if ($write) {
@@ -1133,6 +1271,16 @@ sub spawn_action_call {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
 		return ('jawnos_semantic', \%a, undef);
+	}
+	if ($verb eq 'help') {
+		my %a;
+		for my $k (qw(app schema routes)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
+		return ('jawnos_help', \%a, undef);
+	}
+	if ($verb eq 'tests') {
+		my %a;
+		for my $k (qw(paths)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
+		return ('jawnos_tests', \%a, undef);
 	}
 	if ($verb eq 'focus') {
 		my %a;
@@ -1372,6 +1520,8 @@ sub call_tool {
 	return call_where_tool($args) if $name eq 'jawnos_where';
 	return call_semantic_tool($args) if $name eq 'jawnos_semantic';
 	return call_focus_tool($args) if $name eq 'jawnos_focus';
+	return call_help_tool($args) if $name eq 'jawnos_help';
+	return call_tests_tool($args) if $name eq 'jawnos_tests';
 	return call_run_tool($args) if $name eq 'jawnos_run';
 	return call_spawn_agent_tool($args) if $name eq 'spawn_agent';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
@@ -1545,6 +1695,8 @@ sub handle_line {
 					. 'grep only for a literal, string or comment. Use jawnos_read for '
 					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
 					. 'commands. Use jawnos_focus to read only the sections of one file related to a query. '
+					. 'Use jawnos_help for an app\'s generated technical brief and jawnos_tests for the '
+					. 'tests that claim paths. '
 					. 'Use spawn_agent to hand a self-contained investigation or scoped edit to a '
 					. 'subagent. Do not invoke scripts/where.pl or scripts/code_index.pl through '
 					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '

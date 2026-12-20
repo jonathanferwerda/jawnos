@@ -90,6 +90,7 @@ else {
 		{ path => 'lib/Long.pm', start => 10, end => 12, name => 'a', kind => 'sub', score => 0.9 },
 		{ path => 'lib/Long.pm', start => 13, end => 15, name => 'b', kind => 'sub', score => 0.8 },
 		{ path => 'lib/Long.pm', start => 40, end => 42, name => 'c', kind => 'sub', score => 0.7 },
+		{ path => 'lib/Long.pm', start => 10, end => 42, name => 'whole', kind => 'sub', score => 0.5 },
 		{ path => 'lib/Other.pm', start => 1, end => 2, name => 'd', kind => 'sub', score => 0.6 },
 	] };
 }

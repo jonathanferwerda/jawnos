@@ -4,7 +4,7 @@
 #   perl scripts/agent_subagent.pl --request FILE --result FILE
 #
 # Reads a JSON request { messages:[{role,content}], model?, fallback?,
-# thinking?, max_tokens?, role? } and writes a JSON answer
+# thinking?, max_tokens? } and writes a JSON answer
 # { ok, text, reasoning?, error? } to FILE. It boots the house
 # (perl/Manager.pl with PURPOSE empty, the way a bare script does) and makes one
 # model call with the Coding agent's configured model, fallback and thinking
