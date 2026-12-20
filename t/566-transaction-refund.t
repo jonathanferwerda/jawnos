@@ -67,7 +67,7 @@ like($mirror, qr/\$money\{\$f\} = \$money\{\$f\} \* -1/, 'an income refund is ne
 # --- the budget owns a refund line ------------------------------------------
 like($budget, qr/\brefund\s*=>\s*\[\]/, 'the budget tally has a refund bucket');
 like($budget, qr/elsif \(\$t->\{'movement'\} eq 'refund'\)/, 'and a refund branch');
-like($statement, qr/qw\/income expense refund transfer\//, 'the statement shows refunds as their own line');
+like($statement, qr/qw\/income expense refund transfer payment/, 'the statement shows refunds and bill payments as their own lines');
 
 # --- the accrual statements net refunds -------------------------------------
 like($accounting, qr/elsif \(\$movement eq 'refund'\)/, 'the journal posts a refund');

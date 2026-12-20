@@ -518,9 +518,11 @@ sub accounting_reports {
 	my $args = shift;
 	my $accounts = $args->{'accounts'} || [];
 	my ($from,$to) = (($args->{'from'} || 0) + 0, ($args->{'to'} || 0) + 0);
-	my $span = $to - $from;
+	# The window is inclusive at both ends, so the prior window ends on the
+	# instant before this one opens and neither window double-counts a row.
+	my $span = $to - $from + 1;
 	$span = 1 if $span <= 0;
-	my ($pfrom,$pto) = ($from - $span, $from);
+	my ($pfrom,$pto) = ($from - $span, $from - 1);
 	my $moves = &accounting_moves($accounts, $from, $to);
 	my $prior = &accounting_moves($accounts, $pfrom, $pto);
 	# the statements' accrual side is the journal; bring it up to date first
@@ -537,9 +539,9 @@ sub accounting_reports {
 	my @cogs_rows = @{$accrual->{'cogs'}};
 	# every account's own activity in the window, opening to closing
 	my @activity;
-	my ($cash_opening,$cash_closing,$cash_prior_opening) = (0,0,0);
+	my ($cash_opening,$cash_closing,$cash_prior_opening,$activity_adjustment) = (0,0,0,0);
 	foreach my $a ( sort @{$accounts} ) {
-		my $opening = &bank_ledger_balance($a, $from);
+		my $opening = &bank_ledger_balance($a, $from - 1);
 		my $closing = &bank_ledger_balance($a, $to);
 		my ($in,$out,$transfer) = (0,0,0);
 		foreach my $t ( @{$moves} ) {
@@ -554,8 +556,12 @@ sub accounting_reports {
 		}
 		$cash_opening += $opening;
 		$cash_closing += $closing;
-		$cash_prior_opening += &bank_ledger_balance($a, $pfrom);
-		push @activity, { app => $a, opening => $opening, in => $in, out => $out, transfer => $transfer, closing => $closing };
+		$cash_prior_opening += &bank_ledger_balance($a, $pfrom - 1);
+		# an inventory anchor restates the account; the residual is what makes
+		# opening plus the period's moves equal closing
+		my $adjustment = $closing - ($opening + $in - $out + $transfer);
+		$activity_adjustment += $adjustment;
+		push @activity, { app => $a, opening => $opening, in => $in, out => $out, transfer => $transfer, adjustment => $adjustment, closing => $closing };
 	}
 	# cash flow: the operating moves, the transfers' net, and whatever the
 	# inventory anchors changed (the residual is what makes it tie)
@@ -609,7 +615,7 @@ sub accounting_reports {
 		tax_in => $accrual->{'tax_in'},
 		tax_out => $accrual->{'tax_out'},
 		activity => \@activity,
-		activity_totals => { opening => $cash_opening, in => $op_in, out => $op_out, transfer => $transfers, closing => $cash_closing },
+		activity_totals => { opening => $cash_opening, in => $op_in, out => $op_out, transfer => $transfers, adjustment => $activity_adjustment, closing => $cash_closing },
 		assets => \@asset_rows,
 		liabilities => \@liability_rows,
 		assets_total => $assets,

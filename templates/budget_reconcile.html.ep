@@ -3,10 +3,10 @@
 	<h3><%= &subs::format_name($account) %> &mdash; <%= &subs::ui('Bank statement') %></h3>
 	<div class="budget_reconcile_meta">
 		<%= &subs::ui('File') %>: <%= $filename %> &middot; <%= &subs::ui('Lines') %>: <%= scalar @{$lines} %>
-		<% if ($parse_error) { %><div class="budget_reconcile_error" style="color:red;"><%= $parse_error %></div><% } %>
+		<% if ($parse_error) { %><div class="budget_reconcile_error accounting_bad"><%= $parse_error %></div><% } %>
 	</div>
-	<table style="width:100%;border:groove;">
-		<thead style="text-align:left;font-size:18px;">
+	<table class="accounting_statement">
+		<thead>
 			<th></th>
 			<th><%= &subs::ui('Date') %></th>
 			<th><%= &subs::ui('Description') %></th>
@@ -70,8 +70,8 @@
 
 	<h4><%= &subs::ui('In Budget, not on the statement') %></h4>
 	<% if (scalar @{$outstanding}) { %>
-		<table style="width:100%;border:groove;">
-			<thead style="text-align:left;">
+		<table class="accounting_statement">
+			<thead>
 				<th><%= &subs::ui('Date') %></th>
 				<th><%= &subs::ui('App') %></th>
 				<th><%= &subs::ui('Amount') %></th>
@@ -92,7 +92,7 @@
 		<div><%= &subs::ui('None') %></div>
 	<% } %>
 
-	<table class="budget_reconcile_summary" style="margin-top:10px;border:groove;">
+	<table class="budget_reconcile_summary accounting_statement accounting_statement_compact">
 		<tr><td><%= &subs::ui('Matched') %></td><td><%= $matched_count %></td><td><%= &subs::price_formatter($matched_total) %></td></tr>
 		<% if ($covered_count) { %><tr><td><%= &subs::ui('Covered by the last inventory balance') %></td><td><%= $covered_count %></td><td><%= &subs::price_formatter($covered_total) %></td></tr><% } %>
 		<tr><td><%= &subs::ui('Not matched') %></td><td><%= $unmatched_count %></td><td><%= &subs::price_formatter($unmatched_total) %></td></tr>
@@ -120,5 +120,5 @@
 			<button id="budget_reconcile_mark" watch_key="<%= $watch_key || '' %>" share_id="<%= $share_id || '' %>" hint="<%= &subs::ui('Remember this recording as reviewed without changing the ledger') %>"><%= &subs::ui('Mark reviewed') %></button>
 		<% } %>
 	</div>
-	<p style="max-width:60%;"><%= &subs::ui('Reconciling writes the statement ending balance as an inventory balance for the account, so the Budget balance becomes the bank\'s. Lines left set to Record are added as transactions first; unticking a line leaves it alone.') %></p>
+	<p class="accounting_note"><%= &subs::ui('Reconciling writes the statement ending balance as an inventory balance for the account, so the Budget balance becomes the bank\'s. Lines left set to Record are added as transactions first; unticking a line leaves it alone.') %></p>
 </div>

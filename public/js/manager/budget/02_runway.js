@@ -38,6 +38,9 @@ function budgetRunwayValue(bucket) {
 
 function budgetRunwayNet(bucket) {
 	if (bucket.kind == 'past') { return numeral(bucket.actual_net).value() || 0; }
+	if (bucket.kind == 'current') {
+		return (numeral(bucket.actual_net).value() || 0) + (numeral(bucket.projected_net).value() || 0);
+	}
 	return numeral(bucket.projected_net).value() || 0;
 }
 
@@ -399,7 +402,7 @@ $(document).on('mousemove touchmove', '#budget_runway_canvas', function(event) {
 	var hit = budgetRunwayIndex(this, event);
 	if (hit.index === budgetRunwayHover) { return; }
 	budgetRunwayHover = hit.index;
-	budgetTipShow('#budget_runway_tip', budgetRunwayTip(hit.index), hit.point);
+	budgetTipShow(budgetWindowFor(this), '#budget_runway_tip', budgetRunwayTip(hit.index), hit.point);
 });
 
 $(document).on('mouseleave', '#budget_runway_canvas', function() {

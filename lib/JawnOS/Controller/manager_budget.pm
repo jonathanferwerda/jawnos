@@ -108,7 +108,12 @@ sub action_21514 {
 	}
 	my $display_categorization = $settings->{'display_categorization'};
 	my $scope = $settings->{'scope'} || 'hour';
+	my @ledger_movements = qw/income expense refund transfer payment advance payable/;
+	my %known_movement = map { $_ => 1 } ('all', @ledger_movements);
 	my $movement = eval { decode_json $c->param('movement') || $settings->{'movement'} } || ['all'];
+	$movement = [$movement] unless ref $movement eq 'ARRAY';
+	$movement = [ grep { $known_movement{$_} } @{$movement} ];
+	$movement = ['all'] unless scalar @{$movement};
 
 	my $project = eval { decode_json $c->param('projects') || $settings->{'projects'} } || ['all'];
 	my $account = eval { decode_json $c->param('accounts') || $settings->{'accounts'} } || ['all'];
@@ -182,7 +187,10 @@ sub action_21514 {
 			timestamp => $timestamp,
 			periods => $settings->{'when_multiplier'} || 1
 		});
-		$t2_comp = '<';
+		# father_time's far edge is the next period's first instant; the window is
+		# inclusive, so stop on its last millisecond. The label, the statement
+		# bounds and the chart stops then all mean the same instant.
+		$t2 = $t2 - 1 if $t2 > $bt;
 	}
 	my $total_duration = $t2 - $bt;
 	my $last_inventory = $bt;
@@ -252,69 +260,89 @@ sub action_21514 {
 		}
 		push @{$documents}, @{$docr};
 	}
-	my $transactions;
+	my @all_transactions;
 	foreach my $accounting ( @{$accounts}) {
 		next if $acc->{$accounting->{'app'}};
 		$accounting->{'balance'} = 0;
+		$accounting->{'starting_balance'} = 0;
+		$accounting->{'delta'} = 0;
+		$accounting->{'journals'} = [];
 		$accounting->{'settings'} = &subs::settings_grabber({ app => $accounting->{'app'} });
 		my $inventory = &subs::db_query('select * from appointments where app=? and type=? and movement=? order by timestamp', $accounting->{'app'}, 'transaction','inventory');
 		my $inv = $inventory->hashes;
-		my $final_t = {};
+		my $last_anchor = $bt;
 		foreach my $i ( @{$inv} ) {
 			if ($i->{'timestamp'} < $bt) {
 				$accounting->{'balance'} = $i->{'amount'};
 				$accounting->{'starting_balance'} = $i->{'amount'};
 				push @{$accounting->{'journals'}}, { amount => $accounting->{'balance'}, timestamp => $i->{'timestamp'} };
-				$last_inventory = $i->{'timestamp'};
-				$final_t = $i;
-				$final_t->{'timestamp'} = $bt;
+				$last_anchor = $i->{'timestamp'};
 			}
 		}
-#		push @{$transactions}, $final_t if $final_t->{'timestamp'};
 		# the money moves now come from the warehouse ledger; the balance anchors
 		# (inventory-movement appointments) are kept where they are for now, so the
 		# statement is unchanged while the money it tallies lives on the ledger
 		my $money_moves = &subs::db_query("select * from warehouse where kind = 'money' and type = 'transaction' and account = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
-			$accounting->{'app'},$last_inventory,$t2)->hashes;
+			$accounting->{'app'},$last_anchor,$t2)->hashes;
 		# Only a transaction-type inventory row is a money anchor. A washroom
 		# stop (type 'stop', movement 'inventory') may carry the Koho account,
-		# but it has no amount and must not reset the running balance.
+		# but it has no amount and must not reset the running balance. Anchors
+		# before the window were already read above, so only window anchors are
+		# fetched here - reading from the last anchor repeated it.
 		my $money_anchors = &subs::db_query("select * from appointments where account = ? and type = ? and movement = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
-			$accounting->{'app'}, 'transaction', 'inventory', $last_inventory,$t2)->hashes;
-		push @{$transactions}, sort { $a->{'timestamp'} <=> $b->{'timestamp'} } (@{$money_moves}, @{$money_anchors});
-		if (grep { $_ eq 'all' } @{$movement}) {
-
-		}
-		else {
-			my $transactionality = [];
-			foreach my $m ( @{$movement} ) {
-				push @{$transactionality}, grep { $_->{'type'} eq $m } @{$transactions};
-			}
-			$transactions = $transactionality;
-		}
-		$last_inventory = $bt;
+			$accounting->{'app'}, 'transaction', 'inventory', $bt,$t2)->hashes;
+		push @all_transactions, sort { $a->{'timestamp'} <=> $b->{'timestamp'} } (@{$money_moves}, @{$money_anchors});
 		$acc->{$accounting->{'app'}} = $accounting;
 	}
-	unless ( grep { $_ eq 'all' } @{$project} ) {
-		my $tp = [];
-		foreach my $tr ( @{$project} ) {
-			push @{$tp}, grep { $_->{'project'} eq $tr } @{$transactions};
-		}
-		$transactions = $tp;
-	}
-
-	foreach my $t ( @{$transactions} ) {
-		if ($t->{'movement'} eq 'inventory') {
-			$acc->{$t->{'account'}}->{'balance'} = $t->{'amount'};
-			push @{$acc->{$t->{'account'}}->{'journals'}}, { amount => $acc->{$t->{'account'}}->{'balance'}, timestamp => $t->{'timestamp'} };
-			$last_inventory = $t->{'timestamp'};
+	@all_transactions = sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @all_transactions;
+	# The running balance and the balance chart read every money move in the
+	# window; the movement and project choices narrow the ledger rows only, so a
+	# filter can never change what an account holds.
+	my @window_transactions;
+	foreach my $t ( @all_transactions ) {
+		my $owner = $acc->{$t->{'account'}};
+		next unless $owner;
+		if (($t->{'movement'} || '') eq 'inventory') {
+			$owner->{'balance'} = $t->{'amount'};
+			push @{$owner->{'journals'}}, { amount => $owner->{'balance'}, timestamp => $t->{'timestamp'} };
 			next;
 		}
+		$owner->{'balance'} = ($owner->{'balance'} || 0) + ($t->{'total'} || 0);
+		push @{$owner->{'journals'}}, { amount => $owner->{'balance'}, timestamp => $t->{'timestamp'} };
+		if ($t->{'timestamp'} < $bt) {
+			$owner->{'starting_balance'} = $owner->{'balance'};
+		}
+		elsif ($t->{'timestamp'} >= $bt && $t->{'timestamp'} <= $t2) {
+			push @window_transactions, $t;
+		}
+	}
+	foreach my $accounting ( values %{$acc} ) {
+		next unless ref $accounting eq 'HASH';
+		$accounting->{'balance'} = ($accounting->{'balance'} || 0) + 0;
+		$accounting->{'starting_balance'} = ($accounting->{'starting_balance'} || 0) + 0;
+		$accounting->{'delta'} = $accounting->{'balance'} - $accounting->{'starting_balance'};
+	}
+	my $transactions = [ @window_transactions ];
+	unless (grep { $_ eq 'all' } @{$movement}) {
+		my %wanted = map { $_ => 1 } @{$movement};
+		$transactions = [ grep { $wanted{$_->{'movement'} || ''} } @{$transactions} ];
+	}
+	unless ( grep { $_ eq 'all' } @{$project} ) {
+		my %wanted = map { $_ => 1 } @{$project};
+		$transactions = [ grep { $wanted{$_->{'project'} || ''} } @{$transactions} ];
+	}
+	my $ledger_count = scalar @{$transactions};
+
+	foreach my $t ( @{$transactions} ) {
+		next if ($t->{'movement'} || '') eq 'inventory';
 		$tally->{$t->{'app'}} = {
 			income => [],
 			expense => [],
 			transfer => [],
 			refund => [],
+			payment => [],
+			advance => [],
+			payable => [],
 			totals => {},
 			settings => &subs::settings_grabber({ app => $t->{'app' } })
 		} unless $tally->{$t->{'app'}};
@@ -340,17 +368,14 @@ sub action_21514 {
 			expense => [],
 			transfer => [],
 			refund => [],
+			payment => [],
+			advance => [],
+			payable => [],
 			totals => { },
 			settings => &subs::settings_grabber({ app => $pushable })
 		} unless $tally->{$pushable};
 
-	#	$t->{'movement'} = 'expense' unless $t->{'movement'};
-		$acc->{$t->{'account'}}->{'balance'} = $acc->{$t->{'account'}}->{'balance'} + $t->{'total'};
-		push @{$acc->{$t->{'account'}}->{'journals'}}, { amount => $acc->{$t->{'account'}}->{'balance'}, timestamp => $t->{'timestamp'} };
-		if ($t->{'timestamp'} < $bt) {
-			$acc->{$t->{'account'}}->{'starting_balance'} = $acc->{$t->{'account'}}->{'balance'};
-		}
-		elsif ($t->{'timestamp'} >= $bt && $t->{'timestamp'} <= $t2) {
+		{
 			foreach my $dolla (@dollas) {
 				for (my $ca = 0; $ca <= scalar @categories; $ca++) {
 					my $cat = $categories[$ca];
@@ -420,6 +445,25 @@ sub action_21514 {
 					$totals->{'refund'}->{$col} += $t->{$col} unless $t->{$col} =~ /[a-zA-Z]/ || $t->{$col} !~ /[0-9]/;
 				}
 			}
+			elsif ($t->{'movement'} eq 'payment') {
+				$t->{'t'} = 'payment';
+				$t->{'occurences'} = 1;
+				$t->{'duration'} = (abs $t->{'duration'}) * -1;
+				# a bill payment is money leaving the account; its expense was
+				# already booked when the bill was entered
+				foreach my $col ( @columns ) {
+					$totals->{'payment'}->{$col} += $t->{$col} unless $t->{$col} =~ /[a-zA-Z]/ || $t->{$col} !~ /[0-9]/;
+				}
+			}
+			elsif ($t->{'movement'} eq 'advance' || $t->{'movement'} eq 'payable') {
+				my $mv = $t->{'movement'};
+				$t->{'t'} = $mv;
+				$t->{'occurences'} = 1;
+				$t->{'duration'} = abs $t->{'duration'};
+				foreach my $col ( @columns ) {
+					$totals->{$mv}->{$col} += $t->{$col} unless $t->{$col} =~ /[a-zA-Z]/ || $t->{$col} !~ /[0-9]/;
+				}
+			}
 			foreach my $col ( @columns ) {
 				unless ($t->{$col} =~ /[a-zA-Z]/ || $t->{$col} !~ /[0-9]/) {
 					$totals->{'total'}->{$col} += $t->{$col};
@@ -430,9 +474,15 @@ sub action_21514 {
 			@{$tally->{$pushable}->{$t->{'movement'}}} = sort { $b->{'timestamp'} <=> $a->{'timestamp'} } @{$tally->{$pushable}->{$t->{'movement'}}};
 		}
 	}
-	foreach my $d ( keys %{$gb::transaction_types} ) {
-		$totals->{$d}->{'duration_percent'} = &subs::percent_formatter(abs $totals->{$d}->{'duration'} / $total_duration);
-		$totals->{$d}->{'duration'} = &subs::duration_sayer(abs $totals->{$d}->{'duration'} / 1000);
+	my @duration_movements = keys %{$gb::transaction_types};
+	foreach my $extra ( @ledger_movements ) {
+		push @duration_movements, $extra unless grep { $_ eq $extra } @duration_movements;
+	}
+	foreach my $d ( @duration_movements ) {
+		$totals->{$d} ||= {};
+		my $duration = $totals->{$d}->{'duration'} || 0;
+		$totals->{$d}->{'duration_percent'} = $total_duration > 0 ? &subs::percent_formatter(abs($duration) / $total_duration) : '0.000%';
+		$totals->{$d}->{'duration'} = &subs::duration_sayer(abs($duration) / 1000);
 	}
 	foreach my $app ( keys %{$tally} ) {
 		foreach my $dr ( keys %{$gb::budget_modes} ) {
@@ -522,7 +572,9 @@ sub action_21514 {
 		all_accounts => $all_accounts,
 		account => $account,
 		tally => $tally,
-		transactions => $transactions,
+		transactions => [ @window_transactions ],
+		ledger_count => $ledger_count,
+		movements => \@ledger_movements,
 		documents => $documents,
 		budgets => $budgets,
 		all_projects => $all_projects,

@@ -25,6 +25,8 @@ function budgetNewState() {
 		id: '',
 		configTimeout: null,
 		chartResponse: null,
+		chartKind: 'balances',
+		chartModel: null,
 		hover: -1,
 		timeStops: [],
 		settingsOpen: false,
@@ -221,7 +223,8 @@ function budgetChartInk() {
 		panel: read('--panel', '#ffffff'),
 		accent: read('--accent', '#3b7ddd'),
 		good: read('--runway-good', '#2f7d4f'),
-		bad: read('--runway-bad', '#b3453f')
+		bad: read('--runway-bad', '#b3453f'),
+		font: (css.fontFamily && css.fontFamily.trim().length) ? css.fontFamily : 'sans-serif'
 	};
 }
 
@@ -325,130 +328,255 @@ function budgetTipShow(win, selector, html, point) {
 	tip.css({ left: left, top: top });
 }
 
-function budgetAccountCanvasWriter(response, win) {
-	if (!response || !response.accounts) { return; }
-	var w = budgetWindowFor(win);
-	var g = budgetSelect(w, '#budget_account_canvas')[0];
-	if (!g || !g.getContext) { return; }
-	var st = budgetState(w) || budgetScratchState();
-	st.chartResponse = response;
+function budgetChartKind(st) {
+	return (st && st.chartKind) ? st.chartKind : 'balances';
+}
 
-	var increments = Math.round(numeral(budgetSelect(w, '.budget_config[config="increments"]').val()).value() || 30);
+function budgetChartAttr(value) {
+	return budgetTipEscape(value).replace(/"/g, '&quot;');
+}
+
+function budgetChartSyncPills(win, kind) {
+	budgetSelect(win, '.budget_chart_pill').each(function() {
+		var on = $(this).attr('data-budget-chart') === kind;
+		$(this).toggleClass('budget_chart_pill_on', on).attr('aria-pressed', on ? 'true' : 'false');
+	});
+}
+
+function budgetChartToggleAccount(win, name) {
+	if (!name || name === 'total') { return; }
+	var w = budgetWind(win);
+	var st = budgetState(w);
+	if (!st || !st.chartResponse || !st.chartResponse.accounts) { return; }
+	var account = st.chartResponse.accounts[name];
+	if (!account) { return; }
+	account.graphable = (account.graphable === 'no') ? 'yes' : 'no';
+	var off = account.graphable === 'no';
+	budgetSelect(w, '.budget_account').each(function() {
+		if ($(this).attr('account') !== name) { return; }
+		$(this).toggleClass('budget_account_off', off).attr('aria-pressed', off ? 'false' : 'true');
+	});
+	budgetSelect(w, '.budget_legend_toggle').each(function() {
+		if ($(this).attr('data-account') !== name) { return; }
+		$(this).toggleClass('budget_legend_off', off).attr('aria-pressed', off ? 'false' : 'true');
+	});
+	budgetAccountCanvasWriter(st.chartResponse, w);
+}
+
+function budgetChartBuild(response, st, win) {
+	var increments = Math.round(numeral(budgetSelect(win, '.budget_config[config="increments"]').val()).value() || 30);
 	if (!(increments > 0)) { increments = 30; }
 	var start = numeral(response.start).value() || 0;
 	var end = numeral(response.end).value() || 0;
-	var allotment = (end - start) / increments;
-	if (!(allotment > 0)) { $(g).hide(); return; }
-
-	st.timeStops = [];
+	var span = end - start;
+	var allotment = span / increments;
+	var model = {
+		increments: increments, start: start, end: end, span: span, allotment: allotment,
+		stops: [], series: [], totals: [], low: 0, high: 0, hasBalances: false,
+		netLow: 0, netHigh: 0, hasNet: false,
+		spending: [], spendingTotal: 0, hasSpending: false
+	};
+	if (!(span > 0) || !(allotment > 0)) { return model; }
 	for (var i = 0; i < increments; i++) {
-		st.timeStops.push({
-			uuid: 'budget-stop-' + i,
+		model.stops.push({
 			start: start + allotment * i,
-			end: start + allotment * (i + 1) - 1,
-			series: {}
+			end: (i === increments - 1) ? end : (start + allotment * (i + 1) - 1),
+			series: {}, total: 0, in: 0, out: 0, net: 0
 		});
 	}
-	var timeStops = st.timeStops;
-
-	var series = [];
-	var low = 0;
-	var high = 0;
-	var any = false;
-	$.each(response.accounts, function(name, account) {
-		if (!account || name == 'gallery') { return; }
+	var accounts = response.accounts || {};
+	$.each(accounts, function(name, account) {
+		if (!account || name === 'all' || name === 'gallery') { return; }
 		var journals = account.journals || [];
-		// an account the period never touched is not a flat line at zero; it is
-		// simply not on this chart
 		if (!journals.length && !numeral(account.starting_balance).value()) { return; }
 		var value = numeral(account.starting_balance || 0).value() || 0;
 		var at = 0;
 		var points = [];
-		for (var s = 0; s < timeStops.length; s++) {
-			while (at < journals.length && numeral(journals[at].timestamp).value() <= timeStops[s].end) {
+		for (var s = 0; s < model.stops.length; s++) {
+			while (at < journals.length && numeral(journals[at].timestamp).value() <= model.stops[s].end) {
 				value = numeral(journals[at].amount).value() || 0;
 				at++;
 			}
 			points.push(value);
-			timeStops[s].series[name] = value;
-			if (value < low) { low = value; }
-			if (value > high) { high = value; }
-			if (value) { any = true; }
+			model.stops[s].series[name] = value;
+			if (value < model.low) { model.low = value; }
+			if (value > model.high) { model.high = value; }
+			if (value) { model.hasBalances = true; }
 		}
-		if (journals.length) { any = true; }
-		series.push({ name: name, account: account, points: points });
+		if (journals.length) { model.hasBalances = true; }
+		model.series.push({ name: name, account: account, points: points });
 	});
-	if (!series.length || !any) { $(g).hide(); return; }
-
-	// the total is the sum of the accounts at each stop, whether or not a line is
-	// switched off, so hiding one does not move the headline
-	var totals = [];
-	for (var s = 0; s < timeStops.length; s++) {
+	for (var t = 0; t < model.stops.length; t++) {
 		var sum = 0;
-		$.each(series, function(i, row) {
-			sum += row.points[s] || 0;
-		});
-		totals.push(sum);
-		timeStops[s].total = sum;
-		if (sum < low) { low = sum; }
-		if (sum > high) { high = sum; }
+		$.each(model.series, function(i, row) { sum += row.points[t] || 0; });
+		model.totals.push(sum);
+		model.stops[t].total = sum;
+		if (sum < model.low) { model.low = sum; }
+		if (sum > model.high) { model.high = sum; }
 	}
+	var spending = {};
+	var txns = response.transactions || [];
+	for (var x = 0; x < txns.length; x++) {
+		var tr = txns[x];
+		if (!tr) { continue; }
+		var movement = tr.movement || '';
+		if (movement === 'inventory' || movement === 'transfer') { continue; }
+		var ts = numeral(tr.timestamp).value() || 0;
+		if (ts < start || ts > end) { continue; }
+		var total = numeral(tr.total).value() || 0;
+		if (!total) { continue; }
+		var idx = Math.floor((ts - start) / allotment);
+		if (idx < 0) { idx = 0; }
+		if (idx >= increments) { idx = increments - 1; }
+		var stop = model.stops[idx];
+		stop.net += total;
+		if (total > 0) { stop.in += total; } else { stop.out += total; }
+		if (stop.net < model.netLow) { model.netLow = stop.net; }
+		if (stop.net > model.netHigh) { model.netHigh = stop.net; }
+		if (total < 0) {
+			var app = tr.app || 'unknown';
+			spending[app] = (spending[app] || 0) - total;
+		}
+	}
+	$.each(model.stops, function(i, stop) {
+		if (stop.in || stop.out || stop.net) { model.hasNet = true; }
+	});
+	var rows = [];
+	$.each(spending, function(app, amount) {
+		if (amount > 0.004) { rows.push({ app: app, amount: amount }); model.spendingTotal += amount; }
+	});
+	rows.sort(function(a, b) { return b.amount - a.amount; });
+	if (rows.length > 8) {
+		var other = 0;
+		for (var r = 8; r < rows.length; r++) { other += rows[r].amount; }
+		rows = rows.slice(0, 8);
+		rows.push({ app: jawnosT('Other'), amount: other, other: true });
+	}
+	model.spending = rows;
+	model.hasSpending = rows.length > 0;
+	return model;
+}
 
-	$(g).show();
-	// a panel or window resize redraws the chart at its new size from the last
-	// answer; the response is read at call time so this stays current
+function budgetAccountCanvasWriter(response, win) {
+	if (!response) { return; }
+	var w = budgetWindowFor(win);
+	var g = budgetSelect(w, '#budget_account_canvas')[0];
+	var st = budgetState(w) || budgetScratchState();
+	st.chartResponse = response;
+	budgetChartResponse = response;
+	if (!g || !g.getContext) { return; }
+	if (!response.accounts) { response.accounts = {}; }
+	st.chartModel = budgetChartBuild(response, st, w);
+	st.timeStops = st.chartModel.stops || [];
+	timeStops = st.timeStops;
+	st.hover = -1;
+	budgetChartSyncPills(w, budgetChartKind(st));
+	budgetChartLegend(w, st);
+	budgetChartPaint(w);
 	jawnosCanvasResizeWatch(g, function() {
+		var owner = budgetWindowFor(g);
+		var state = budgetState(owner);
+		if (state && state.chartResponse) { budgetAccountCanvasWriter(state.chartResponse, owner); return; }
 		if (budgetChartResponse) { budgetAccountCanvasWriter(budgetChartResponse); }
 	});
-	var paper = budgetChartPaper(g);
-	if (!paper) { return; }
-	var ctx = paper.ctx;
-	var wide = paper.wide;
-	var tall = paper.tall;
-	var ink = budgetChartInk();
-	var plotW = Math.max(10, wide - budgetChartPad.left - budgetChartPad.right);
-	var plotH = Math.max(10, tall - budgetChartPad.top - budgetChartPad.bottom);
-	if (low > 0) { low = 0; }
-	if (high < low) { high = low + 1; }
-	if (high == low) { high = low + 1; }
-	var range = high - low;
-	var yOf = function(value) { return budgetChartPad.top + plotH - ((value - low) / range) * plotH; };
-	var xOf = function(index) { return budgetChartPad.left + (plotW * (index + 0.5)) / increments; };
+}
 
-	ctx.font = '400 10px Arial, sans-serif';
+function budgetChartEmpty(ctx, wide, tall, ink, text) {
+	ctx.fillStyle = ink.muted;
+	ctx.font = '400 13px ' + ink.font;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(text, wide / 2, tall / 2);
+}
+
+function budgetChartDrawTimeFrame(ctx, wide, tall, ink, model, low, high, yOf, xOf) {
+	var pad = budgetChartPad;
+	var plotW = Math.max(10, wide - pad.left - pad.right);
+	var plotH = Math.max(10, tall - pad.top - pad.bottom);
+	ctx.font = '400 10px ' + ink.font;
 	ctx.textBaseline = 'middle';
 	$.each(budgetTicks(low, high, 4), function(i, value) {
 		var gy = Math.round(yOf(value)) + 0.5;
 		ctx.strokeStyle = ink.line;
-		ctx.globalAlpha = 0.6;
+		ctx.globalAlpha = 0.55;
 		ctx.beginPath();
-		ctx.moveTo(budgetChartPad.left, gy);
-		ctx.lineTo(wide - budgetChartPad.right, gy);
+		ctx.moveTo(pad.left, gy);
+		ctx.lineTo(wide - pad.right, gy);
 		ctx.stroke();
 		ctx.globalAlpha = 1;
 		ctx.fillStyle = ink.muted;
 		ctx.textAlign = 'right';
-		ctx.fillText(budgetMoney(value), budgetChartPad.left - 8, gy);
+		ctx.fillText(budgetMoney(value), pad.left - 8, gy);
 	});
 	if (low < 0 && high > 0) {
 		ctx.strokeStyle = ink.ink;
-		ctx.globalAlpha = 0.45;
+		ctx.globalAlpha = 0.35;
 		ctx.beginPath();
-		ctx.moveTo(budgetChartPad.left, Math.round(yOf(0)) + 0.5);
-		ctx.lineTo(wide - budgetChartPad.right, Math.round(yOf(0)) + 0.5);
+		ctx.moveTo(pad.left, Math.round(yOf(0)) + 0.5);
+		ctx.lineTo(wide - pad.right, Math.round(yOf(0)) + 0.5);
 		ctx.stroke();
 		ctx.globalAlpha = 1;
 	}
-
-	var span = end - start;
-	var every = Math.max(1, Math.ceil(increments / Math.max(2, Math.floor(plotW / 90))));
+	var every = Math.max(1, Math.ceil(model.increments / Math.max(2, Math.floor(plotW / 90))));
 	ctx.fillStyle = ink.muted;
 	ctx.textAlign = 'center';
 	ctx.textBaseline = 'top';
-	for (var label = 0; label < increments; label += every) {
-		ctx.fillText(budgetChartLabel(timeStops[label].start, span), xOf(label), budgetChartPad.top + plotH + 7);
+	for (var label = 0; label < model.increments; label += every) {
+		ctx.fillText(budgetChartLabel(model.stops[label].start, model.span), xOf(label), pad.top + plotH + 7);
 	}
+}
 
+function budgetChartPaint(w) {
+	var win = budgetWind(w);
+	var g = budgetSelect(win, '#budget_account_canvas')[0];
+	if (!g || !g.getContext) { return; }
+	var st = budgetState(win) || budgetScratchState();
+	var kind = budgetChartKind(st);
+	budgetChartSyncPills(win, kind);
+	var paper = budgetChartPaper(g);
+	if (!paper) { return; }
+	var model = st.chartModel;
+	if (!model) { budgetChartEmpty(paper.ctx, paper.wide, paper.tall, budgetChartInk(), jawnosT('No activity in this period.')); return; }
+	if (kind === 'spending') { budgetChartPaintSpending(paper, model, st, budgetChartInk()); return; }
+	if (kind === 'net') { budgetChartPaintNet(paper, model, st, budgetChartInk()); return; }
+	budgetChartPaintBalances(paper, model, st, budgetChartInk());
+}
+
+function budgetChartPaintBalances(paper, model, st, ink) {
+	var ctx = paper.ctx, wide = paper.wide, tall = paper.tall;
+	if (!model.stops.length || !model.hasBalances) { budgetChartEmpty(ctx, wide, tall, ink, jawnosT('No account activity in this period.')); return; }
+	var pad = budgetChartPad;
+	var plotW = Math.max(10, wide - pad.left - pad.right);
+	var plotH = Math.max(10, tall - pad.top - pad.bottom);
+	var low = model.low, high = model.high;
+	if (low > 0) { low = 0; }
+	if (high < low) { high = low + 1; }
+	if (high === low) { high = low + 1; }
+	var range = high - low;
+	var yOf = function(value) { return pad.top + plotH - ((value - low) / range) * plotH; };
+	var xOf = function(index) { return pad.left + (plotW * (index + 0.5)) / model.increments; };
+	var step = plotW / model.increments;
+	if (st.hover >= 0 && st.hover < model.increments) {
+		ctx.save();
+		ctx.fillStyle = ink.accent;
+		ctx.globalAlpha = 0.07;
+		ctx.fillRect(pad.left + step * st.hover, pad.top, step, plotH);
+		ctx.restore();
+	}
+	budgetChartDrawTimeFrame(ctx, wide, tall, ink, model, low, high, yOf, xOf);
+	ctx.save();
+	ctx.beginPath();
+	$.each(model.totals, function(i, value) {
+		if (i === 0) { ctx.moveTo(xOf(i), yOf(value)); }
+		else { ctx.lineTo(xOf(i), yOf(value)); }
+	});
+	ctx.lineTo(xOf(model.increments - 1), pad.top + plotH);
+	ctx.lineTo(xOf(0), pad.top + plotH);
+	ctx.closePath();
+	ctx.fillStyle = ink.accent;
+	ctx.globalAlpha = 0.10;
+	ctx.fill();
+	ctx.restore();
 	ctx.lineJoin = 'round';
 	ctx.lineCap = 'round';
 	var draw = function(points, colour, width, alpha) {
@@ -465,19 +593,154 @@ function budgetAccountCanvasWriter(response, win) {
 		ctx.stroke();
 		ctx.restore();
 	};
-	$.each(series, function(i, row) {
+	$.each(model.series, function(i, row) {
 		if (row.account.graphable == 'no') { return; }
 		var colour = (row.account.settings && row.account.settings.colour) ? row.account.settings.colour : ink.muted;
-		draw(row.points, colour, 1.4, 0.9);
+		draw(row.points, colour, 1.1, 0.55);
 	});
-	if (series.length > 1) { draw(totals, ink.accent, 2.4, 1); }
-
-	for (var mark = 0; mark < increments; mark += Math.max(1, Math.floor(increments / 10))) {
+	draw(model.totals, ink.accent, 2.2, 1);
+	if (st.hover >= 0 && st.hover < model.increments) {
+		ctx.save();
 		ctx.fillStyle = ink.accent;
 		ctx.beginPath();
-		ctx.arc(xOf(mark), yOf(totals[mark]), 2, 0, Math.PI * 2);
+		ctx.arc(xOf(st.hover), yOf(model.totals[st.hover]), 3, 0, Math.PI * 2);
 		ctx.fill();
+		ctx.restore();
 	}
+}
+
+function budgetChartPaintNet(paper, model, st, ink) {
+	var ctx = paper.ctx, wide = paper.wide, tall = paper.tall;
+	if (!model.stops.length || !model.hasNet) { budgetChartEmpty(ctx, wide, tall, ink, jawnosT('No income or spending in this period.')); return; }
+	var pad = budgetChartPad;
+	var plotW = Math.max(10, wide - pad.left - pad.right);
+	var plotH = Math.max(10, tall - pad.top - pad.bottom);
+	var low = Math.min(0, model.netLow);
+	var high = Math.max(0, model.netHigh);
+	if (high <= low) { high = low + 1; }
+	var range = high - low;
+	var yOf = function(value) { return pad.top + plotH - ((value - low) / range) * plotH; };
+	var xOf = function(index) { return pad.left + (plotW * (index + 0.5)) / model.increments; };
+	var step = plotW / model.increments;
+	if (st.hover >= 0 && st.hover < model.increments) {
+		ctx.save();
+		ctx.fillStyle = ink.accent;
+		ctx.globalAlpha = 0.07;
+		ctx.fillRect(pad.left + step * st.hover, pad.top, step, plotH);
+		ctx.restore();
+	}
+	budgetChartDrawTimeFrame(ctx, wide, tall, ink, model, low, high, yOf, xOf);
+	var zeroY = yOf(0);
+	var width = Math.max(2, Math.min(26, step * 0.56));
+	$.each(model.stops, function(i, stop) {
+		var value = stop.net || 0;
+		if (!value) { return; }
+		var top = value >= 0 ? yOf(value) : zeroY;
+		var height = Math.max(1, Math.abs(yOf(value) - zeroY));
+		ctx.save();
+		ctx.globalAlpha = 0.78;
+		ctx.fillStyle = value >= 0 ? ink.good : ink.bad;
+		ctx.fillRect(xOf(i) - width / 2, top, width, height);
+		ctx.restore();
+	});
+}
+
+function budgetChartFitText(ctx, text, maxWidth) {
+	if (ctx.measureText(text).width <= maxWidth) { return text; }
+	var out = text;
+	while (out.length > 1 && ctx.measureText(out + '...').width > maxWidth) { out = out.slice(0, -1); }
+	return out + '...';
+}
+
+function budgetChartPaintSpending(paper, model, st, ink) {
+	var ctx = paper.ctx, wide = paper.wide, tall = paper.tall;
+	if (!model || !model.hasSpending) { budgetChartEmpty(ctx, wide, tall, ink, jawnosT('No spending in this period.')); return; }
+	var rows = model.spending;
+	var count = rows.length;
+	var left = 8, right = 8, top = 10, bottom = 10;
+	var rowH = Math.max(18, (tall - top - bottom) / count);
+	var labelW = Math.min(170, Math.max(76, wide * 0.28));
+	var valueW = Math.min(110, Math.max(64, wide * 0.18));
+	var barLeft = left + labelW + 10;
+	var barRight = wide - right - valueW;
+	var plotW = Math.max(20, barRight - barLeft);
+	var max = rows[0].amount || 1;
+	var barH = Math.max(8, Math.min(18, rowH * 0.56));
+	ctx.font = '500 12px ' + ink.font;
+	ctx.textBaseline = 'middle';
+	$.each(rows, function(i, row) {
+		var y = top + rowH * (i + 0.5);
+		if (st.hover === i) {
+			ctx.save();
+			ctx.fillStyle = ink.accent;
+			ctx.globalAlpha = 0.08;
+			ctx.fillRect(0, y - rowH / 2, wide, rowH);
+			ctx.restore();
+		}
+		ctx.fillStyle = ink.ink;
+		ctx.textAlign = 'left';
+		var shown = row.other ? row.app : format_name(row.app || '');
+		var label = budgetChartFitText(ctx, shown, labelW);
+		ctx.fillText(label, left, y);
+		ctx.save();
+		ctx.fillStyle = ink.line;
+		ctx.globalAlpha = 0.45;
+		ctx.fillRect(barLeft, y - barH / 2, plotW, barH);
+		ctx.restore();
+		var fillW = Math.max(1, plotW * (row.amount / max));
+		ctx.save();
+		ctx.fillStyle = row.other ? ink.muted : ink.accent;
+		ctx.globalAlpha = 0.82;
+		ctx.fillRect(barLeft, y - barH / 2, fillW, barH);
+		ctx.restore();
+		ctx.fillStyle = ink.ink;
+		ctx.font = '600 12px ' + ink.font;
+		ctx.textAlign = 'right';
+		ctx.fillText(budgetMoneyFull(row.amount), wide - right, y);
+		ctx.font = '500 12px ' + ink.font;
+	});
+}
+
+function budgetChartLegend(win, st) {
+	var box = budgetSelect(win, '#budget_chart_legend');
+	var kind = budgetChartKind(st);
+	var hint = budgetSelect(win, '.budget_chart_hint');
+	if (hint.length) {
+		hint.text(kind === 'spending' ? jawnosT('Hover a bar for its total.') : jawnosT('Hover a point for its figures; click it to show that period.'));
+	}
+	if (!box.length) { return; }
+	var model = st.chartModel;
+	if (!model) { box.html(''); return; }
+	var ink = budgetChartInk();
+	var html = '';
+	if (kind === 'balances') {
+		if (model.hasBalances) {
+			html += '<span class="budget_legend_item"><span class="budget_tip_swatch" style="background:' + ink.accent + '"></span>' + jawnosT('Total') + '</span>';
+			$.each(model.series, function(i, row) {
+				var colour = (row.account.settings && row.account.settings.colour) ? row.account.settings.colour : ink.muted;
+				var off = row.account.graphable == 'no';
+				html += '<button type="button" class="budget_legend_item budget_legend_toggle' + (off ? ' budget_legend_off' : '') + '" data-account="' + budgetChartAttr(row.name) + '" aria-pressed="' + (off ? 'false' : 'true') + '">' +
+					'<span class="budget_tip_swatch" style="background:' + budgetChartAttr(colour) + '"></span>' +
+					budgetTipEscape(format_name(row.name)) + '</button>';
+			});
+		}
+	}
+	else if (kind === 'net') {
+		var gain = 0, loss = 0;
+		$.each(model.stops, function(i, stop) { gain += stop.in || 0; loss += stop.out || 0; });
+		if (model.hasNet) {
+			html += '<span class="budget_legend_item"><span class="budget_tip_swatch" style="background:' + ink.good + '"></span>' + jawnosT('Gain') + ' <b>' + budgetMoneyFull(gain) + '</b></span>';
+			html += '<span class="budget_legend_item"><span class="budget_tip_swatch" style="background:' + ink.bad + '"></span>' + jawnosT('Loss') + ' <b>' + budgetMoneyFull(Math.abs(loss)) + '</b></span>';
+			html += '<span class="budget_legend_item"><b>' + jawnosT('Net') + ' ' + budgetMoneyFull(gain + loss) + '</b></span>';
+			html += '<span class="budget_legend_item budget_legend_note">' + jawnosT('Transfers excluded') + '</span>';
+		}
+	}
+	else if (kind === 'spending') {
+		if (model.hasSpending) {
+			html += '<span class="budget_legend_item">' + jawnosT('Spent') + ' <b>' + budgetMoneyFull(model.spendingTotal) + '</b></span>';
+		}
+	}
+	box.html(html);
 }
 
 // An account name is the person's own text, and the tooltip is built as an HTML
@@ -487,9 +750,9 @@ function budgetTipEscape(value) {
 	return $('<div>').text(value == null ? '' : String(value)).html();
 }
 
-function budgetStopTip(index) {
-	var stop = timeStops[index];
-	var response = budgetChartResponse || {};
+function budgetStopTip(st, index) {
+	var stop = st.timeStops[index];
+	var response = st.chartResponse || {};
 	var span = (numeral(response.end).value() || 0) - (numeral(response.start).value() || 0);
 	var html = '<div class="budget_tip_when">' + budgetChartLabel(stop.start, span) + '</div>';
 	var minimum = 0;
@@ -507,46 +770,110 @@ function budgetStopTip(index) {
 	return html;
 }
 
+function budgetNetTip(st, index) {
+	var stop = st.timeStops[index];
+	var response = st.chartResponse || {};
+	var span = (numeral(response.end).value() || 0) - (numeral(response.start).value() || 0);
+	var html = '<div class="budget_tip_when">' + budgetChartLabel(stop.start, span) + '</div>';
+	html += '<div class="budget_tip_row"><span class="budget_tip_swatch" style="background:' + budgetChartInk().good + '"></span>' + jawnosT('In') + '<b>' + budgetMoneyFull(stop.in || 0) + '</b></div>';
+	html += '<div class="budget_tip_row"><span class="budget_tip_swatch" style="background:' + budgetChartInk().bad + '"></span>' + jawnosT('Out') + '<b>' + budgetMoneyFull(stop.out || 0) + '</b></div>';
+	var net = stop.net || 0;
+	html += '<div class="budget_tip_row budget_tip_total"><b>' + jawnosT('Net') + ' ' + budgetMoneyFull(net) + '</b></div>';
+	html += '<div class="budget_tip_hint">' + jawnosT('Click to open this period') + '</div>';
+	return html;
+}
+
+function budgetSpendingTip(st, index) {
+	var model = st.chartModel || {};
+	var row = (model.spending || [])[index];
+	if (!row) { return ''; }
+	var share = model.spendingTotal > 0 ? Math.round((row.amount / model.spendingTotal) * 1000) / 10 : 0;
+	var name = row.other ? row.app : format_name(row.app);
+	var html = '<div class="budget_tip_when">' + budgetTipEscape(name) + '</div>';
+	html += '<div class="budget_tip_row">' + jawnosT('Spent') + '<b>' + budgetMoneyFull(row.amount) + '</b></div>';
+	html += '<div class="budget_tip_row">' + jawnosT('Share') + '<b>' + share + '%</b></div>';
+	return html;
+}
+
+function budgetSpendingIndex(canvas, event, count) {
+	var point = budgetChartPointer(canvas, event);
+	var tall = Math.round(numeral($(canvas).css('height')).value()) || 0;
+	var top = 10, bottom = 10;
+	var plotH = Math.max(10, tall - top - bottom);
+	var index = Math.floor(((point.y - top) / plotH) * count);
+	if (index < 0) { index = 0; }
+	if (index >= count) { index = count - 1; }
+	return { index: index, point: point };
+}
+
 $(document).on('mousemove touchmove', '#budget_account_canvas', function(event) {
-	if (!timeStops.length) { return; }
-	var hit = budgetChartIndex(this, event, timeStops.length);
-	if (hit.index === budgetChartHover) { return; }
-	budgetChartHover = hit.index;
-	budgetTipShow('#budget_account_information', budgetStopTip(hit.index), hit.point);
+	var w = budgetWindowFor(this);
+	var st = budgetState(w);
+	if (!st || !st.chartModel) { return; }
+	var kind = budgetChartKind(st);
+	var model = st.chartModel;
+	var hit;
+	if (kind === 'spending') {
+		if (!model.hasSpending) { return; }
+		hit = budgetSpendingIndex(this, event, model.spending.length);
+	}
+	else {
+		if (!model.increments) { return; }
+		if (kind === 'net' && !model.hasNet) { return; }
+		if (kind !== 'net' && !model.hasBalances) { return; }
+		hit = budgetChartIndex(this, event, model.increments);
+	}
+	if (hit.index === st.hover) { return; }
+	st.hover = hit.index;
+	budgetChartPaint(w);
+	var html = kind === 'spending' ? budgetSpendingTip(st, hit.index) : (kind === 'net' ? budgetNetTip(st, hit.index) : budgetStopTip(st, hit.index));
+	budgetTipShow(w, '#budget_account_information', html, hit.point);
 });
 
 $(document).on('mouseleave', '#budget_account_canvas', function() {
-	budgetChartHover = -1;
-	$('#budget_account_information').hide();
+	var w = budgetWindowFor(this);
+	var st = budgetState(w);
+	if (st && st.hover !== -1) {
+		st.hover = -1;
+		budgetChartPaint(w);
+	}
+	budgetSelect(w, '#budget_account_information').hide();
 });
 
-// A click names a period: the same chart, redrawn for the stop under the pointer.
+// A click on a time chart names a period: the chart is redrawn for the stop
+// under the pointer, which is the period the hover was only describing.
 $(document).on('click', '#budget_account_canvas', function(event) {
-	if (!timeStops.length) { return; }
-	var hit = budgetChartIndex(this, event, timeStops.length);
-	var stop = timeStops[hit.index];
+	var w = budgetWindowFor(this);
+	var st = budgetState(w);
+	if (!st || !st.chartModel) { return; }
+	budgetSelect(w, '#budget_account_information').hide();
+	if (budgetChartKind(st) === 'spending') { return; }
+	if (!st.timeStops.length) { return; }
+	var hit = budgetChartIndex(this, event, st.timeStops.length);
+	var stop = st.timeStops[hit.index];
 	if (!stop) { return; }
-	$('#budget_account_information').hide();
 	budgetInit({ period: { start: Math.round(stop.start), end: Math.round(stop.end) } });
 });
 
-$(document).on('click', '.budget_account', function() {
-	var ba = $(this);
-	var i = ba.attr('account');
-	var data = JSON.parse($('#budget_json_data').text());
-	if (!data.accounts[i]) {
-		data.accounts[i] = {'graphable': 'yes' };
-	}
-	if (data.accounts[i]['graphable'] == 'no') {
-		data.accounts[i]['graphable'] = 'yes';
-		ba.css({ 'color': ba.attr('colour') });
-	} else {
-		data.accounts[i]['graphable'] = 'no';
-		ba.css({ 'color': 'lightgrey' });
-	}
-	var jdata = JSON.stringify(data);
-	$('#budget_json_data').text(jdata);
-	budgetAccountCanvasWriter(data);
+$(document).on('click', '.budget_chart_pill', function() {
+	var kind = $(this).attr('data-budget-chart');
+	if (!kind) { return; }
+	var w = budgetWindowFor(this);
+	var st = budgetState(w);
+	if (!st || st.chartKind === kind) { return; }
+	st.chartKind = kind;
+	st.hover = -1;
+	budgetSelect(w, '#budget_account_information').hide();
+	budgetChartSyncPills(w, kind);
+	if (st.chartResponse) { budgetAccountCanvasWriter(st.chartResponse, w); }
+});
+
+$(document).on('click', '.budget_account, .budget_legend_toggle', function(event) {
+	event.preventDefault();
+	var name = $(this).attr('account');
+	if (!name) { name = $(this).attr('data-account'); }
+	if (!name || name === 'total') { return; }
+	budgetChartToggleAccount(budgetWindowFor(this), name);
 });
 
 $(document).on('click', '#budget_settings_toggle', function() {

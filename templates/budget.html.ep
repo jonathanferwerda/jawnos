@@ -1,7 +1,7 @@
 <% no warnings 'uninitialized'; %>
-<div id="budget_<%= $timestamp %>" style="width: 100%; height:100%;background-color:var(--panel);overflow:scroll;">
-	<div id="budget_header" style="vertical-align:top;">
-		<select class="budget_config" config="display" style="vertical-align:top;">
+<div id="budget_<%= $timestamp %>" class="budget_view">
+	<div id="budget_header" class="budget_toolbar">
+		<select class="budget_config budget_toolbar_select" config="display" aria-label="<%= &subs::ui('Display') %>">
 			<% foreach my $d ( @{$displays} ) { %>
 				<option value="<%= $d->[0] %>" <% if ($d->[0] eq $display) { %>selected<% } %>><%= $d->[1] %></option>
 			<% } %>
@@ -9,7 +9,7 @@
 		<img src="<%= &subs::icon_for('/images/decipherable/gear.png') %>" hint="Configure" class="little_thumb hover" id="budget_settings_toggle">
 		<% if ($display eq 'statement') { %>
 			<% if ( scalar keys %{$settings->{$display . '_displays'}} > 0) { %>
-				<select id="budget_display" class="budget_config" budget_display="<%= $display %>" config="<%= $display %>_display" style="vertical-align:top;">
+				<select id="budget_display" class="budget_config" budget_display="<%= $display %>" config="<%= $display %>_display" aria-label="<%= &subs::ui('Saved display') %>">
 					<option value="" <% if ($settings->{$display . '_display'} eq '') { %>selected<% } %>></option>
 					<% foreach my $sd ( sort keys %{$settings->{$display . '_displays'}} ) { %>
 						<option value="<%= $sd %>" <% if ($sd eq $settings->{$display . '_display'}) { %>selected<% } %>><%= &subs::format_name($sd) %></option>

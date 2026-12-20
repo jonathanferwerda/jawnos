@@ -348,7 +348,7 @@
 		box.id = 'jawnos_gaze_cal';
 		box.setAttribute('aria-hidden', 'true');
 		box.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(8,8,8,.94);'
-			+ 'z-index:2147483647;display:none;cursor:default;';
+			+ 'z-index:2147483647;display:none;cursor:var(--jawnos-cursor-default, default);';
 		var hint = document.createElement('div');
 		hint.id = 'jawnos_gaze_cal_hint';
 		hint.style.cssText = 'position:absolute;left:0;right:0;top:18px;text-align:center;color:#ededed;'

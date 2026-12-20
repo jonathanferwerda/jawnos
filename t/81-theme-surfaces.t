@@ -67,14 +67,16 @@ like($ledger, qr/--budget-colour:<%= \$tally/,
 	'ledger rows carry their colour as --budget-colour');
 unlike($ledger, qr/background-color:<%= \$tally/,
 	'no ledger row or cell paints an inline background-color any more');
-like($ledger, qr/class="budget_cell"/, 'the coloured budget cells are scoped');
+like($ledger, qr/class="budget_cell/, 'the coloured budget cells are scoped');
 
-like($css, qr/\.budget_row, \.budget_detail_row, \.budget_cell \{\s*background-color: var\(--budget-colour/s,
-	'ledger rows and cells take their own colour, or none');
-like($css, qr/\.budget_row, \.budget_detail_row, \.budget_cell \{[^}]*color: var\(--ink\)/s,
+like($css, qr/\.budget_row > td:first-child \{ box-shadow: inset 3px 0 0 var\(--budget-colour/s,
+	'ledger rows use the app colour as a slim accent instead of a full-row fill');
+like($css, qr/\.budget_ledger \{[^}]*color: var\(--ink\)/s,
 	'the ledger reads in the theme ink');
-like($css, qr/body\.dark_theme \.budget_row,\s*body\.dark_theme \.budget_detail_row,\s*body\.dark_theme \.budget_cell \{[^}]*background-image: linear-gradient\(rgba\(27, 29, 33, \.82\)/s,
-	'a dark theme washes the ledger fill so the figures stay readable');
+like($css, qr/\.budget_ledger_section \{[^}]*background-color: var\(--panel-2\)/s,
+	'the ledger sits on the theme panel surface');
+like($css, qr/body\.dark_theme \.budget_ledger_section,[^}]*background-color: var\(--panel-2\)/s,
+	'and keeps the panel surface in a dark theme');
 
 # --- the theme's text token -------------------------------------------------
 # The theme's text token is --ink (:root and body.dark_theme, universal.css).

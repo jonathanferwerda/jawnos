@@ -104,7 +104,7 @@
 					<tr class="runway_row runway_row_<%= $b->{'kind'} %>" bucket="<%= $b->{'index'} %>">
 						<td><%= $b->{'label'} %></td>
 						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.in"><%= $b->{'actual_in'} ? &subs::price_formatter($b->{'actual_in'}) : '' %></td>
-						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.out"><%= $b->{'actual_out'} ? &subs::price_formatter($b->{'actual_out'}) : '' %></td>
+						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.out"><%= $b->{'actual_out'} ? &subs::price_formatter(-$b->{'actual_out'}) : '' %></td>
 						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.planned"><%= $b->{'planned_net'} ? &subs::price_formatter($b->{'planned_net'}) : '' %></td>
 						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.bills"><%= $b->{'bills_net'} ? &subs::price_formatter($b->{'bills_net'}) : '' %></td>
 						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.balance"><%= &subs::price_formatter(defined $b->{'projected_balance'} ? $b->{'projected_balance'} : $b->{'balance'}) %></td>

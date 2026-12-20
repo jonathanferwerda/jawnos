@@ -5290,32 +5290,212 @@ body.dark_theme .task_item_new {
 body.dark_theme .task_admin_table,
 body.dark_theme .task_settings_table { background-color: var(--panel); }
 
-/* ---------------- Accounting: the ledger's coloured rows ---------------------
-   The ledger paints a row (and the budget cells in it) with the app's colour,
-   which is picked for a light desktop. On a dark one the fill stayed light while
-   the ink followed the theme, so a row was light text on a light ground. The
-   colour arrives as --budget-colour and the dark theme lays the panel's wash
-   over it, keeping each app's hue as a tint and the figures readable. The
-   report's rows, columns and numbers are untouched. */
-.budget_ledger { color: var(--ink); border-color: var(--line); }
-.budget_row, .budget_detail_row, .budget_cell {
-	background-color: var(--budget-colour, transparent);
-	color: var(--ink);
+/* ---------------- Accounting: the ledger and the statement tables ------------
+   The ledger used to be one oversized table of underlined 20-26px text on a
+   browser groove border. It now reads as a set of quiet cards on the theme's
+   surfaces: the app's colour is a slim accent on the row instead of a full-row
+   fill, the figures are tabular, and the detail rows sit indented underneath
+   their summary. The statement tables share the same compact surface. */
+.budget_view {
+	width: 100%; height: 100%; box-sizing: border-box;
+	background-color: var(--panel); color: var(--ink);
+	overflow: auto; padding: 10px 12px 16px;
 }
-body.dark_theme .budget_row,
-body.dark_theme .budget_detail_row,
-body.dark_theme .budget_cell {
-	background-image: linear-gradient(rgba(27, 29, 33, .82), rgba(27, 29, 33, .82));
-	color: var(--ink);
+#budget_header {
+	display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+	margin-bottom: 8px;
 }
+#budget_header select {
+	min-width: 150px;
+}
+.accounting_heading { margin: 10px 0 2px; font-size: 18px; font-weight: 600; }
+.accounting_subtitle { color: var(--ink-muted); font-size: 12px; margin: 0 0 2px; }
+.accounting_note { color: var(--ink-muted); font-size: 12px; line-height: 1.45; margin-top: 6px; max-width: 76%; }
+.accounting_note.tight { margin-top: 4px; }
+.accounting_note.muted, .accounting_muted { color: var(--ink-muted); opacity: 1; }
+.accounting_good { color: var(--runway-good); }
+.accounting_bad { color: var(--runway-bad); }
+.accounting_verdict { font-weight: 700; margin-top: 6px; }
+.accounting_statement {
+	width: 100%; border-collapse: collapse; margin-top: 10px;
+	color: var(--ink); font-size: 13px;
+	background-color: var(--panel-2);
+	border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .7);
+	overflow: hidden;
+}
+.accounting_statement th, .accounting_statement td {
+	padding: 7px 10px; border-bottom: 1px solid var(--line);
+	text-align: left; vertical-align: top;
+}
+.accounting_statement thead th {
+	font-size: 11px; font-weight: 600; letter-spacing: .04em;
+	text-transform: uppercase; color: var(--ink-muted);
+	background-color: var(--panel);
+}
+.accounting_statement tbody th {
+	font-size: 11px; font-weight: 600; letter-spacing: .04em;
+	text-transform: uppercase; color: var(--ink-muted);
+	background-color: var(--panel);
+	border-top: 1px solid var(--line);
+}
+.accounting_statement tr:last-child td { border-bottom: none; }
+.accounting_statement td[style*="text-align:right"] { font-variant-numeric: tabular-nums; }
+.accounting_total td { background-color: var(--panel); font-weight: 600; }
+.accounting_grand_total td { border-top: 2px solid var(--line); }
+.accounting_statement_compact td, .accounting_statement_compact th { padding: 5px 8px; }
 
+.budget_accounts_card, .budget_chart_card {
+	background-color: var(--panel-2); border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .8);
+	padding: 10px 12px; margin: 0 0 10px;
+	color: var(--ink);
+}
+.budget_accounts_head {
+	display: flex; align-items: flex-end; justify-content: space-between;
+	gap: 10px; flex-wrap: wrap; margin-bottom: 8px;
+}
+.budget_card_title { margin: 0; font-size: 14px; font-weight: 600; }
+.budget_card_sub, .budget_card_meta { color: var(--ink-muted); font-size: 12px; }
+.budget_table_scroll, .budget_ledger_scroll { overflow-x: auto; }
+.budget_accounts_table {
+	width: 100%; border-collapse: collapse; font-size: 13px;
+	background-color: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .55);
+	overflow: hidden;
+}
+.budget_accounts_table th, .budget_accounts_table td {
+	padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left;
+}
+.budget_accounts_table thead th {
+	font-size: 11px; font-weight: 600; letter-spacing: .04em;
+	text-transform: uppercase; color: var(--ink-muted);
+}
+.budget_accounts_table tbody tr:last-child td { border-bottom: none; }
+.budget_accounts_table .budget_num,
+.budget_ledger .budget_num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.budget_accounts_row:hover { background-color: var(--panel-2); }
+.budget_accounts_total td {
+	font-weight: 600; background-color: var(--panel-2);
+	border-top: 1px solid var(--line);
+}
+.budget_negative { color: var(--runway-bad); }
+.budget_positive { color: var(--runway-good); }
+.budget_account_toggle {
+	display: inline-flex; align-items: center; gap: 7px;
+	background: none; border: 0 !important; padding: 0; margin: 0;
+	min-height: 0; min-width: 0; font: inherit; color: var(--ink);
+	text-align: left; cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.budget_account_toggle:hover { background: transparent; }
+.budget_account_toggle:hover .budget_account_name { text-decoration: underline; }
+.budget_account_dot {
+	display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+	background-color: var(--budget-account-colour, var(--ink-muted));
+	flex: 0 0 auto;
+}
+.budget_account_off { opacity: .45; }
+.budget_account_off .budget_account_name { text-decoration: line-through; }
+
+.budget_chart_head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.budget_chart_tabs { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.budget_chart_pill {
+	font: inherit; font-size: 12px; min-height: 26px; padding: 3px 10px;
+	color: var(--ink); background-color: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.budget_chart_pill:hover { border-color: var(--accent-line, var(--accent)); }
+.budget_chart_pill_on, .budget_chart_pill_on:hover {
+	background-color: var(--accent-soft); border-color: var(--accent-line, var(--accent));
+	color: var(--accent-line, var(--accent)); font-weight: 600;
+}
+.budget_chart_wrap { position: relative; }
+.budget_chart_canvas {
+	display: block; width: 100%; height: 230px;
+	border-radius: calc(var(--jawnos-corner, 12px) * .45);
+}
+.budget_chart_foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 4px; }
+.budget_chart_legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--ink-muted); }
+.budget_chart_hint { color: var(--ink-muted); font-size: 11px; margin-left: auto; }
+.budget_legend_item {
+	display: inline-flex; align-items: center; gap: 4px;
+	color: var(--ink-muted); font: inherit; font-size: 12px;
+	background: none; border: 0 !important; padding: 0; margin: 0; min-height: 0; min-width: 0;
+	cursor: var(--jawnos-cursor-default, default);
+}
+.budget_legend_item:hover { background: transparent; }
+.budget_legend_item b { color: var(--ink); font-weight: 600; }
+button.budget_legend_toggle { cursor: var(--jawnos-cursor-pointer, pointer); }
+.budget_legend_toggle:hover { color: var(--ink); text-decoration: underline; }
+.budget_legend_off { opacity: .45; text-decoration: line-through; }
+.budget_legend_note { font-style: italic; opacity: .75; }
+
+.budget_ledger_card { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.budget_ledger_head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.budget_ledger_head h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.budget_ledger_sub, .budget_ledger_meta { color: var(--ink-muted); font-size: 12px; }
+.budget_ledger_section {
+	background-color: var(--panel-2); border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .65); overflow: hidden;
+}
+.budget_ledger_section_head {
+	display: flex; align-items: baseline; justify-content: space-between;
+	gap: 10px; padding: 8px 12px; background-color: var(--panel);
+	border-bottom: 1px solid var(--line);
+}
+.budget_ledger_section_title {
+	margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .05em;
+	text-transform: uppercase; color: var(--ink-muted);
+}
+.budget_ledger_section_total { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.budget_ledger { width: 100%; border-collapse: collapse; color: var(--ink); font-size: 13px; }
+.budget_ledger th, .budget_ledger td {
+	padding: 7px 10px; border-bottom: 1px solid var(--line);
+	text-align: left; vertical-align: middle;
+}
+.budget_ledger thead th {
+	font-size: 11px; font-weight: 600; letter-spacing: .04em;
+	text-transform: uppercase; color: var(--ink-muted);
+	background-color: var(--panel-2);
+}
+.budget_ledger tbody tr:last-child td { border-bottom: none; }
+.budget_row { cursor: var(--jawnos-cursor-pointer, pointer); font-weight: 600; }
+.budget_row:hover { background-color: var(--panel); }
+.budget_row > td:first-child { box-shadow: inset 3px 0 0 var(--budget-colour, transparent); }
+.budget_app_name { display: inline-flex; align-items: center; gap: 5px; }
+.budget_app_name::before {
+	content: '\25B8'; display: inline-block; width: 12px;
+	color: var(--ink-muted); transition: transform .12s ease;
+}
+.budget_row[status="open"] .budget_app_name::before { transform: rotate(90deg); }
+.budget_detail_row { font-size: 12.5px; color: var(--ink); background-color: var(--panel-2); }
+.budget_detail_row td:first-child { padding-left: 26px; }
+.budget_detail_row:hover { background-color: var(--panel); }
+.budget_cell { background-color: transparent; color: var(--ink); }
+.budget_ledger_total_row td {
+	font-weight: 600; background-color: var(--panel);
+	border-top: 1px solid var(--line);
+}
+.budget_ledger_total_row td:first-child {
+	font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+	color: var(--ink-muted);
+}
+.budget_ledger_grand_total { border-color: var(--accent-line, var(--line)); }
+.budget_ledger_grand_total .budget_ledger_total_row td { border-top: 0; }
+body.dark_theme .budget_accounts_card,
+body.dark_theme .budget_chart_card,
+body.dark_theme .budget_ledger_section,
+body.dark_theme .accounting_statement { background-color: var(--panel-2); }
 /* ---------------- Accounting: the charts and the Runway view ----------------
    The balance chart was drawn in black on a stretched buffer; both charts now
    read their ink, grid and fills from the theme variables, so they follow a
    light or a dark desktop. The tooltip is one surface for both, and a click on a
-   period opens it rather than the hover merely naming it. */
-#budget_account_canvas { display: block; margin: 6px 0 0; }
-.budget_chart_hint { color: var(--ink-muted); font-size: 11px; margin: 2px 0 8px; }
+   period opens it rather than the hover merely naming it. The statement chart
+   card carries pills for the balance, net gain/loss and spending views. */
+#budget_account_canvas { display: block; margin: 0; }
 #budget_account_information, #budget_runway_tip {
 	position: fixed;
 	z-index: 60; pointer-events: none;
@@ -5329,9 +5509,8 @@ body.dark_theme .budget_cell {
 .budget_tip_row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .budget_tip_row b { font-weight: 600; }
 .budget_tip_total { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 3px; }
-.budget_tip_swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.budget_tip_swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; flex: 0 0 auto; }
 .budget_tip_hint { color: var(--ink-muted); font-size: 11px; margin-top: 4px; }
-
 /* ---------------- Budget: the configuration panel ----------------------------
    The gear opens a settings form that used to be plain markup: every field in
    one undifferentiated column, inputs at the browser's default width, and

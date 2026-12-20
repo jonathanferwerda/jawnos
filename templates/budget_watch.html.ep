@@ -9,8 +9,8 @@
 <% } else { %>
 	<% my $count = scalar @{$files}; %>
 	<div class="budget_watch_count"><%= $count %> <%= &subs::ui($count == 1 ? 'recording' : 'recordings') %></div>
-	<table class="budget_watch_table" style="width:100%;border:groove;border-collapse:collapse;margin-top:6px;">
-		<thead style="text-align:left;">
+	<table class="budget_watch_table accounting_statement">
+		<thead>
 			<th><%= &subs::ui('Machine') %></th>
 			<th><%= &subs::ui('Folder') %></th>
 			<th><%= &subs::ui('Recording') %></th>
