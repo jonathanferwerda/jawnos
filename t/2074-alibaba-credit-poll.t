@@ -47,7 +47,11 @@ my $root = "$FindBin::Bin/..";
 	local *subs::db_query = sub { my ($sql, @args) = @_; $updated_sql = $sql; $updated_args = \@args; return 1 };
 	local *subs::ai_balance_push = sub { return 1 };
 	my @saved_provider;
-	local *subs::setting_grabber = sub { return '__all' };
+	local *subs::setting_grabber = sub {
+		my ($q) = @_;
+		return '__all' if (($q->{'setting'} || '') eq 'ai_balance_provider');
+		return undef;
+	};
 	local *subs::setting_setter = sub { my ($row) = @_; push @saved_provider, $row; return $row };
 
 	my $result = subs::ai_alibaba_credits_poll({ force => 1 });
