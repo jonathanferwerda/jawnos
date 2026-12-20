@@ -31,7 +31,10 @@ EOF
 ```
 
 Patch an existing file with a JSON list of hunks (`old` must match exactly once
-unless the hunk sets `"all": true`; empty `new` deletes the matched text):
+unless the hunk sets `"all": true`; empty `new` deletes the matched text). After
+a patch it prints each changed hunk with 3 lines of context and line numbers
+(truncated to 60 lines / 4000 bytes), so you can see the result without opening
+the file:
 
 ```sh
 perl scripts/agent_write.pl --patch jawnos/.worktrees/<task>/lib/JawnOS/Domain/Thing.pm <<'JSON'
@@ -39,10 +42,32 @@ perl scripts/agent_write.pl --patch jawnos/.worktrees/<task>/lib/JawnOS/Domain/T
 JSON
 ```
 
+Several files in one all-or-nothing call with `--batch`: stdin is a JSON array
+(or `{"files":[...]}`); each entry has `path` plus either `content` (whole
+file) or `edits`/`patches` (hunk list). Every entry is resolved and computed
+before anything is written; a bad entry writes nothing, and a syntax failure
+restores every existing file and removes every new one. Output gives one result
+line and bounded hunk context per file, deduped hints, and one union test run:
+
+```sh
+perl scripts/agent_write.pl --batch --test <<'JSON'
+[
+  {"path":"jawnos/.worktrees/<task>/lib/New.pm","content":"package New;\n1;\n"},
+  {"path":"jawnos/.worktrees/<task>/lib/Thing.pm","edits":[{"old":"old","new":"new"}]}
+]
+JSON
+```
+
+`--test` runs the scoped tests after the write (the same tests listed in
+`tests:`), printing `test: PASS (N file(s))`, `test: FAIL (exit N)` with capped
+failing lines, `test: none claimed (skipped)`, or `test: skipped (...)` when the
+scripts are absent. A test failure exits non-zero but does **not** roll back the
+file. `--no-check` skips the syntax check; `--no-hints` skips the post-write
+lookups. `--patch` and `--batch` are mutually exclusive.
+
 A heredoc is one terminal command. If the content is large, write it in parts:
 create the file with the first part, then append with `--patch` hunks or a small
-generator script. `--no-check` skips the syntax check; `--no-hints` skips the
-post-write lookups.
+generator script.
 
 ## What it does
 
@@ -64,8 +89,9 @@ post-write lookups.
 
 - Add or update the test and the app's help topic in the **same commit** as the
   behaviour change (`AGENTS.md`, Tests/Help rules). Run the returned tests with
-  `perl scripts/run_tests.pl --jobs 2 <tests>` before the commit, then
-  `perl scripts/land_enqueue.pl --trunk working --wait` from the worktree.
+  `perl scripts/run_tests.pl --jobs 2 <tests>` (or pass `--test`) before the
+  commit, then `perl scripts/land_enqueue.pl --trunk working --wait` from the
+  worktree.
 - Do not edit the indexes (`run/code_index.db`, `run/semantic_index.json`): the
   code index follows the landed trunk (`code_index_due`) and the semantic index
   follows live help on its slow-loop tick. Use `read` by symbol, `semantic` and

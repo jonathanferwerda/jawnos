@@ -8,6 +8,9 @@
 #   perl scripts/agent_write.pl --patch PATH <<'JSON'  # hunk edits from stdin
 #   [{"old":"...","new":"..."}]                        # optional "all":true
 #   JSON
+#   perl scripts/agent_write.pl --batch <<'JSON'       # several files at once
+#   [{"path":"...","content":"..."},{"path":"...","edits":[{"old":"...","new":"..."}]}]
+#   JSON
 #
 # Zed's editor tools can answer "path not found" or "parent directory doesn't
 # exist" for a file inside a gitignored .worktrees/<task> checkout. This script
@@ -16,7 +19,7 @@
 # in the primary checkout, writes atomically, checks Perl/JSON syntax and rolls
 # a broken write back, then prints the tests that observe the file, the help
 # topic covering it, and path-specific follow-ups. --no-check skips the syntax
-# check; --no-hints skips the post-write lookups.
+# check; --no-hints skips the post-write lookups; --test runs the scoped tests.
 
 use strict;
 use warnings;
@@ -33,24 +36,38 @@ use IO::Select;
 use JSON::PP ();
 use Symbol qw(gensym);
 
-my ($patch, $no_check, $no_hints, $help);
+my ($patch, $batch, $no_check, $no_hints, $run_test, $help);
 GetOptions(
 	'patch'    => \$patch,
+	'batch'    => \$batch,
 	'no-check' => \$no_check,
 	'no-hints' => \$no_hints,
+	'test'     => \$run_test,
 	'help|h'   => \$help,
 ) or usage(2);
 usage(0) if $help;
-my $arg = shift @ARGV;
-usage(2) unless defined $arg && length $arg && !@ARGV;
+fail('--patch and --batch are mutually exclusive') if $patch && $batch;
+
+my $arg;
+if ($batch) {
+	usage(2) if @ARGV;
+}
+else {
+	$arg = shift @ARGV;
+	usage(2) unless defined $arg && length $arg && !@ARGV;
+}
 
 sub usage {
 	my ($code) = @_;
 	print <<'TXT';
-usage: perl scripts/agent_write.pl [--patch] [--no-check] [--no-hints] PATH
+usage: perl scripts/agent_write.pl [--patch] [--no-check] [--no-hints] [--test] PATH
+       perl scripts/agent_write.pl --batch [--no-check] [--no-hints] [--test]
   Reads the whole file from stdin, or with --patch a JSON list of {old,new,all?}
-  hunks, resolves PATH inside the repo or its worktrees, writes atomically,
-  checks syntax, and prints tests/help/follow-up hints.
+  hunks, or with --batch a JSON array or {"files":[...]} of entries each with
+  path plus content (whole file) or edits/patches (JSON hunk list). Resolves
+  PATH inside the repo or its worktrees, writes atomically, checks syntax, and
+  prints hunks (for patches), tests/help/follow-up hints, and with --test the
+  scoped test result. --patch and --batch are mutually exclusive.
 TXT
 	exit $code;
 }
@@ -281,44 +298,52 @@ sub write_atomic {
 	return '';
 }
 
+# Apply hunk edits, also returning the changed spans as [start,end) offsets in
+# the resulting text so a patch can print its hunks with context.
 sub apply_edits {
 	my ($text, $edits) = @_;
+	my @hunks;
 	for my $n (0 .. $#$edits) {
 		my $e = $edits->[$n];
-		return (undef, "edit " . ($n + 1) . ' must be an object with old and new') unless ref $e eq 'HASH';
-		return (undef, "edit " . ($n + 1) . ' needs a non-empty old string')
+		return (undef, "edit " . ($n + 1) . ' must be an object with old and new', []) unless ref $e eq 'HASH';
+		return (undef, "edit " . ($n + 1) . ' needs a non-empty old string', [])
 			unless defined $e->{'old'} && length "$e->{'old'}";
-		return (undef, "edit " . ($n + 1) . ' needs a new string') unless defined $e->{'new'};
+		return (undef, "edit " . ($n + 1) . ' needs a new string', []) unless defined $e->{'new'};
 		my $old = "$e->{'old'}";
 		my $new = "$e->{'new'}";
 		utf8::encode($old) if utf8::is_utf8($old);
 		utf8::encode($new) if utf8::is_utf8($new);
-		my $count = 0;
+		my @pos;
 		my $pos = 0;
 		while (($pos = index($text, $old, $pos)) >= 0) {
-			$count++;
+			push @pos, $pos;
 			$pos += length $old;
 		}
-		return (undef, "edit " . ($n + 1) . ' old text was not found') unless $count;
-		if ($count > 1 && !$e->{'all'}) {
-			return (undef, "edit " . ($n + 1) . " matched $count times; include more context or set \"all\": true");
+		return (undef, "edit " . ($n + 1) . ' old text was not found', []) unless @pos;
+		if (@pos > 1 && !$e->{'all'}) {
+			return (undef, "edit " . ($n + 1) . " matched " . scalar(@pos) . " times; include more context or set \"all\": true", []);
 		}
-		if ($e->{'all'}) {
-			my $out = '';
-			my $p = 0;
-			while (($pos = index($text, $old, $p)) >= 0) {
-				$out .= substr($text, $p, $pos - $p) . $new;
-				$p = $pos + length $old;
+		my $oldlen = length $old;
+		my $newlen = length $new;
+		my $delta = $newlen - $oldlen;
+		my @targets = $e->{'all'} ? reverse @pos : ($pos[0]);
+		for my $at (@targets) {
+			for my $h (@hunks) {
+				next if $h->[1] <= $at;
+				if ($h->[0] >= $at + $oldlen) {
+					$h->[0] += $delta;
+					$h->[1] += $delta;
+				}
+				else {
+					$h->[0] += $delta if $h->[0] > $at;
+					$h->[1] += $delta if $h->[1] > $at + $oldlen;
+				}
 			}
-			$out .= substr($text, $p);
-			$text = $out;
-		}
-		else {
-			my $at = index($text, $old);
-			$text = substr($text, 0, $at) . $new . substr($text, $at + length $old);
+			$text = substr($text, 0, $at) . $new . substr($text, $at + $oldlen);
+			push @hunks, [$at, $at + $newlen];
 		}
 	}
-	return ($text, '');
+	return ($text, '', \@hunks);
 }
 
 sub syntax_problem {
@@ -404,12 +429,350 @@ sub path_hints {
 	return @hints;
 }
 
+# tests_for.pl --list-for, cached so hints and --test share one lookup per file.
+my %tests_for_cache;
+sub tests_for_rel {
+	my ($root, $rel) = @_;
+	my $key = "$root\0$rel";
+	return @{ $tests_for_cache{$key} } if exists $tests_for_cache{$key};
+	my @tests;
+	my %seen;
+	if (-f "$root/scripts/tests_for.pl") {
+		my ($tout) = run_in($root, 20, $^X, "$root/scripts/tests_for.pl", '--list-for', $rel);
+		for my $line (split /\n/, ($tout // '')) {
+			if ($line =~ m{^\s*(t/[\w./-]+\.t)\b}) {
+				push @tests, $1 unless $seen{$1}++;
+				last if @tests >= 8;
+			}
+		}
+	}
+	$tests_for_cache{$key} = \@tests;
+	return @tests;
+}
+
+sub prose_rel {
+	my ($rel) = @_;
+	return $rel =~ m{^(?:docs/|.*\.md$|LICENSE$|\.agents/|\.shots/)};
+}
+
+sub emit_hints {
+	my ($records) = @_;
+	my @tests;
+	my %seen_t;
+	for my $rec (@$records) {
+		for my $t (tests_for_rel($rec->{'root'}, $rec->{'rel'})) {
+			push @tests, $t unless $seen_t{$t}++;
+		}
+	}
+	if (@tests) {
+		print 'tests: ' . join(', ', @tests) . "\n";
+	}
+	else {
+		my @prose = grep { prose_rel($_->{'rel'}) } @$records;
+		if (@prose == @$records) {
+			print "tests: none (prose, skill or scratch)\n";
+		}
+		elsif (grep { -f "$_->{'root'}/scripts/tests_for.pl" } @$records) {
+			my ($non) = grep { !prose_rel($_->{'rel'}) } @$records;
+			my $rel = $non ? $non->{'rel'} : $records->[0]{'rel'};
+			print "tests: none claimed yet - add or update a t/ test with '# tests-for: $rel'\n";
+		}
+	}
+	my %seen_help;
+	for my $rec (@$records) {
+		my $root = $rec->{'root'};
+		next unless -f "$root/scripts/where.pl";
+		my ($wout) = run_in($root, 20, $^X, "$root/scripts/where.pl", $rec->{'rel'});
+		for my $line (split /\n/, ($wout // '')) {
+			next unless $line =~ /help::/;
+			$line =~ s/^\s+|\s+$//g;
+			next if $seen_help{$line}++;
+			print "help: $line\n";
+			last;
+		}
+	}
+	my %seen_h;
+	for my $rec (@$records) {
+		for my $hint (path_hints($rec->{'rel'}, $rec->{'is_new'}, $rec->{'previous'}, $rec->{'new_text'})) {
+			next if $seen_h{$hint}++;
+			print "hint: $hint\n";
+		}
+	}
+	return;
+}
+
+sub line_of_offset {
+	my ($text, $off) = @_;
+	$off = 0 if !defined $off || $off < 0;
+	my $prefix = substr($text, 0, $off);
+	return 1 + ($prefix =~ tr/\n//);
+}
+
+sub print_hunks {
+	my ($display, $text, $hunks, $budget) = @_;
+	return unless $hunks && @$hunks;
+	return if $budget->{'lines'} <= 0 || $budget->{'bytes'} <= 0;
+	my @lines = split /\n/, $text, -1;
+	pop @lines if @lines && $lines[-1] eq '';
+	my $n = scalar @lines;
+	return unless $n;
+	my %changed;
+	my @wins;
+	for my $h (@$hunks) {
+		my ($s, $e) = @$h;
+		my $sl = line_of_offset($text, $s);
+		my $el = $e > $s ? line_of_offset($text, $e - 1) : $sl;
+		$sl = 1 if $sl < 1;
+		$sl = $n if $sl > $n;
+		$el = 1 if $el < 1;
+		$el = $n if $el > $n;
+		$el = $sl if $el < $sl;
+		$changed{$_} = 1 for $sl .. $el;
+		my $a = $sl - 3;
+		$a = 1 if $a < 1;
+		my $b = $el + 3;
+		$b = $n if $b > $n;
+		push @wins, [$a, $b];
+	}
+	@wins = sort { $a->[0] <=> $b->[0] } @wins;
+	my @merged;
+	for my $w (@wins) {
+		if (@merged && $w->[0] <= $merged[-1][1] + 1) {
+			$merged[-1][1] = $w->[1] if $w->[1] > $merged[-1][1];
+		}
+		else {
+			push @merged, [@$w];
+		}
+	}
+	my $header = "hunk $display:\n";
+	if ($budget->{'lines'} <= 0 || $budget->{'bytes'} < length $header) {
+		$budget->{'lines'} = 0;
+		$budget->{'bytes'} = 0;
+		return;
+	}
+	print $header;
+	$budget->{'lines'}--;
+	$budget->{'bytes'} -= length $header;
+	my $stopped = 0;
+	for my $w (@merged) {
+		for my $ln ($w->[0] .. $w->[1]) {
+			my $mark = $changed{$ln} ? '>' : ' ';
+			my $line = sprintf('%s%4d: %s', $mark, $ln, $lines[$ln - 1]);
+			my $len = length($line) + 1;
+			if ($budget->{'lines'} <= 1 || $budget->{'bytes'} < $len) {
+				$stopped = 1;
+				last;
+			}
+			print "$line\n";
+			$budget->{'lines'}--;
+			$budget->{'bytes'} -= $len;
+		}
+		last if $stopped;
+	}
+	if ($stopped) {
+		my $tl = "  ... (hunk output truncated)\n";
+		if ($budget->{'lines'} > 0 && $budget->{'bytes'} >= length $tl) {
+			print $tl;
+			$budget->{'lines'}--;
+			$budget->{'bytes'} -= length $tl;
+		}
+	}
+	$budget->{'lines'} = 0 if $budget->{'lines'} < 0;
+	$budget->{'bytes'} = 0 if $budget->{'bytes'} < 0;
+	return;
+}
+
+sub run_scoped_tests {
+	my ($records) = @_;
+	my $root = $records->[0]{'root'};
+	unless (-f "$root/scripts/tests_for.pl") {
+		print "test: skipped (tests_for.pl not present)\n";
+		return 0;
+	}
+	my @tests;
+	my %seen;
+	for my $rec (@$records) {
+		for my $t (tests_for_rel($rec->{'root'}, $rec->{'rel'})) {
+			push @tests, $t unless $seen{$t}++;
+		}
+	}
+	unless (-f "$root/scripts/run_tests.pl") {
+		print "test: skipped (run_tests.pl not present)\n";
+		return 0;
+	}
+	unless (@tests) {
+		print "test: none claimed (skipped)\n";
+		return 0;
+	}
+	my ($out, $code, $timed_out) = run_in($root, 300, $^X, "$root/scripts/run_tests.pl", '--jobs', '2', @tests);
+	if ($timed_out) {
+		print "test: FAIL (timeout)\n";
+		return 1;
+	}
+	if ($code == 0) {
+		print 'test: PASS (' . scalar(@tests) . " file(s))\n";
+		return 0;
+	}
+	print "test: FAIL (exit $code)\n";
+	my @lines = split /\n/, ($out // '');
+	my @fail = grep { /not ok|FAIL|Failed test|Result:\s*FAIL|Dubious|Looks like/i } @lines;
+	@fail = @lines unless @fail;
+	my $bytes = 0;
+	my $n = 0;
+	for my $l (@fail) {
+		last if $n >= 40;
+		$l = substr($l, 0, 500);
+		my $len = length($l) + 1;
+		last if $bytes + $len > 2000 && $n > 0;
+		print "  $l\n";
+		$bytes += $len;
+		$n++;
+	}
+	return 1;
+}
+
 my $stdin = do {
 	binmode(STDIN);
 	local $/;
 	my $d = <STDIN>;
 	defined $d ? $d : '';
 };
+
+if ($batch) {
+	my $data = eval { JSON::PP->new->utf8->decode($stdin) };
+	fail('--batch expects JSON on stdin (an array or {"files":[...]})') if $@ || !defined $data;
+	my $entries;
+	if (ref $data eq 'ARRAY') { $entries = $data; }
+	elsif (ref $data eq 'HASH' && ref $data->{'files'} eq 'ARRAY') { $entries = $data->{'files'}; }
+	fail('--batch expects a JSON array or {"files":[...]}') unless defined $entries;
+	fail('--batch needs a non-empty list of files') unless @$entries;
+
+	my @plans;
+	for my $i (0 .. $#$entries) {
+		my $e = $entries->[$i];
+		fail("batch entry $i must be an object with path and content or edits") unless ref $e eq 'HASH';
+		my $p = $e->{'path'};
+		fail("batch entry $i needs a path") unless defined $p && !ref $p && length "$p";
+		utf8::encode($p) if utf8::is_utf8($p);
+		my $label = "batch entry $i ($p)";
+		my ($target, $why) = resolve_target($p);
+		fail("$label: $why") unless $target;
+		my $abs = $target->{'abs'};
+		my $root = $target->{'root'};
+		my $rel = $target->{'rel'};
+		my $existed = -f $abs ? 1 : 0;
+		my $previous = $existed ? read_raw($abs) : undef;
+		my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
+		my $has_content = exists $e->{'content'};
+		my $edits = exists $e->{'edits'} ? $e->{'edits'} : $e->{'patches'};
+		my $has_edits = defined $edits;
+		fail("$label has both content and edits") if $has_content && $has_edits;
+		fail("$label needs content or edits") unless $has_content || $has_edits;
+
+		my $new_text;
+		my @hunks;
+		my $verb;
+		if ($has_content) {
+			fail("$label: content must be a string") if ref $e->{'content'};
+			$new_text = defined $e->{'content'} ? "$e->{'content'}" : '';
+			utf8::encode($new_text) if utf8::is_utf8($new_text);
+			$verb = 'wrote';
+		}
+		else {
+			fail("$label: edits need an existing file: $rel (use content to create one)") unless $existed;
+			fail("$label: edits must be a non-empty list of {old,new} hunks")
+				unless ref $edits eq 'ARRAY' && @$edits;
+			my ($nt, $err, $hs) = apply_edits($previous // '', $edits);
+			fail("$label: $err") if length $err;
+			$new_text = $nt;
+			@hunks = @$hs;
+			$verb = 'patched';
+		}
+		push @plans, {
+			index => $i,
+			path_given => "$p",
+			abs => $abs,
+			root => $root,
+			rel => $rel,
+			display => display_of($abs),
+			existed => $existed,
+			previous => $previous,
+			mode => $mode,
+			new_text => $new_text,
+			hunks => \@hunks,
+			verb => $verb,
+			changed => (!defined $previous || $new_text ne $previous) ? 1 : 0,
+		};
+	}
+
+	my @written;
+	my $rollback = sub {
+		for my $plan (reverse @written) {
+			if ($plan->{'existed'}) {
+				write_atomic($plan->{'abs'}, $plan->{'previous'}, $plan->{'mode'});
+			}
+			else {
+				unlink $plan->{'abs'};
+			}
+		}
+	};
+
+	for my $plan (@plans) {
+		next unless $plan->{'changed'};
+		my $werr = write_atomic($plan->{'abs'}, $plan->{'new_text'}, $plan->{'mode'});
+		if (length $werr) {
+			$rollback->();
+			fail("batch entry $plan->{'index'} ($plan->{'path_given'}): $werr");
+		}
+		push @written, $plan;
+	}
+
+	unless ($no_check) {
+		for my $plan (@plans) {
+			next unless $plan->{'changed'};
+			my $problem = syntax_problem($plan->{'abs'}, $plan->{'new_text'}, $plan->{'root'});
+			if (length $problem) {
+				$rollback->();
+				fail("batch entry $plan->{'index'} ($plan->{'path_given'}): writing $plan->{'rel'} breaks it: $problem; all files were restored");
+			}
+		}
+	}
+
+	my $budget = { 'lines' => 60, 'bytes' => 4000 };
+	for my $plan (@plans) {
+		if (!$plan->{'changed'}) {
+			print "no change to $plan->{'display'}\n";
+			next;
+		}
+		my $bytes = length $plan->{'new_text'};
+		print "$plan->{'verb'} $bytes byte" . ($bytes == 1 ? '' : 's')
+			. " to $plan->{'display'} (" . ($plan->{'existed'} ? 'updated' : 'new') . ")\n";
+	}
+	for my $plan (@plans) {
+		next unless $plan->{'changed'};
+		print_hunks($plan->{'display'}, $plan->{'new_text'}, $plan->{'hunks'}, $budget)
+			if $plan->{'hunks'} && @{ $plan->{'hunks'} };
+	}
+	my @records = map {
+		{
+			display => $_->{'display'},
+			rel => $_->{'rel'},
+			root => $_->{'root'},
+			existed => $_->{'existed'},
+			is_new => !$_->{'existed'},
+			previous => $_->{'previous'},
+			new_text => $_->{'new_text'},
+		}
+	} grep { $_->{'changed'} } @plans;
+	if (@records) {
+		emit_hints(\@records) unless $no_hints;
+		if ($run_test) {
+			my $failed = run_scoped_tests(\@records);
+			exit 1 if $failed;
+		}
+	}
+	exit 0;
+}
 
 my ($target, $why) = resolve_target($arg);
 fail($why) unless $target;
@@ -421,15 +784,17 @@ my $previous = $existed ? read_raw($abs) : undef;
 my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
 
 my $new_text;
+my $hunks = [];
 if ($patch) {
 	fail("--patch needs an existing file: $rel (write the whole file from stdin to create one)") unless $existed;
 	my $edits = eval { JSON::PP->new->utf8->decode($stdin) };
 	fail('--patch expects JSON on stdin (a list of {old,new,all?} hunks)') if $@ || !defined $edits;
 	$edits = $edits->{'edits'} if ref $edits eq 'HASH' && ref $edits->{'edits'} eq 'ARRAY';
 	fail('--patch expects a non-empty list of {old,new} hunks') unless ref $edits eq 'ARRAY' && @$edits;
-	my ($new_text_p, $edit_error) = apply_edits($previous // '', $edits);
+	my ($new_text_p, $edit_error, $hs) = apply_edits($previous // '', $edits);
 	fail($edit_error) if length $edit_error;
 	$new_text = $new_text_p;
+	$hunks = $hs;
 }
 else {
 	$new_text = $stdin;
@@ -460,38 +825,23 @@ my $verb = $patch ? 'patched' : 'wrote';
 my $bytes = length $new_text;
 print "$verb $bytes byte" . ($bytes == 1 ? '' : 's') . " to $display (" . ($existed ? 'updated' : 'new') . ")\n";
 
-unless ($no_hints) {
-	my @tests;
-	if (-f "$root/scripts/tests_for.pl") {
-		my ($tout) = run_in($root, 20, $^X, "$root/scripts/tests_for.pl", '--list-for', $rel);
-		my %seen_t;
-		for my $line (split /\n/, ($tout // '')) {
-			if ($line =~ m{^\s*(t/[\w./-]+\.t)\b}) {
-				push @tests, $1 unless $seen_t{$1}++;
-				last if @tests >= 8;
-			}
-		}
-	}
-	if (@tests) {
-		print 'tests: ' . join(', ', @tests) . "\n";
-	}
-	elsif ($rel =~ m{^(?:docs/|.*\.md$|LICENSE$|\.agents/|\.shots/)}) {
-		print "tests: none (prose, skill or scratch)\n";
-	}
-	elsif (-f "$root/scripts/tests_for.pl") {
-		print "tests: none claimed yet - add or update a t/ test with '# tests-for: $rel'\n";
-	}
-	if (-f "$root/scripts/where.pl") {
-		my ($wout) = run_in($root, 20, $^X, "$root/scripts/where.pl", $rel);
-		for my $line (split /\n/, ($wout // '')) {
-			next unless $line =~ /help::/;
-			$line =~ s/^\s+|\s+$//g;
-			print "help: $line\n";
-			last;
-		}
-	}
-	for my $hint (path_hints($rel, !$existed, $previous, $new_text)) {
-		print "hint: $hint\n";
-	}
+{
+	my $budget = { 'lines' => 60, 'bytes' => 4000 };
+	print_hunks($display, $new_text, $hunks, $budget) if $hunks && @$hunks;
+}
+
+my $record = {
+	display => $display,
+	rel => $rel,
+	root => $root,
+	existed => $existed,
+	is_new => !$existed,
+	previous => $previous,
+	new_text => $new_text,
+};
+emit_hints([$record]) unless $no_hints;
+if ($run_test) {
+	my $failed = run_scoped_tests([$record]);
+	exit 1 if $failed;
 }
 exit 0;

@@ -16,6 +16,7 @@ use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use FindBin;
 use IO::Select;
+use JSON::PP ();
 use IPC::Open3 qw(open3);
 use Symbol qw(gensym);
 use Test::More;
@@ -73,8 +74,39 @@ put_file("$repo/lib/Other.pm", "package Other;\n1;\n");
 copy("$root/scripts/agent_write.pl", "$repo/scripts/agent_write.pl")
 	or die "copy agent_write.pl: $!";
 chmod(0755, "$repo/scripts/agent_write.pl");
-put_file("$repo/scripts/tests_for.pl", "#!/usr/bin/perl\nprint \"t/fake-things.t tests for \$ARGV[-1]\\n\";\n");
+put_file("$repo/scripts/tests_for.pl", <<'FAKE');
+#!/usr/bin/perl
+my $rel = $ARGV[-1] // '';
+if (my $log = $ENV{AW_TESTS_FOR_LOG}) {
+	open(my $fh, '>>', $log) or die "open $log: $!";
+	print $fh "$rel\n";
+	close $fh;
+}
+exit 0 if $rel =~ /NoTest/;
+print "t/fake-things.t tests for $rel\n";
+print "t/fake-other.t tests for $rel\n" if $rel =~ /BatchB/;
+FAKE
 chmod(0755, "$repo/scripts/tests_for.pl");
+put_file("$repo/scripts/run_tests.pl", <<'FAKE');
+#!/usr/bin/perl
+if (my $log = $ENV{AW_TEST_LOG}) {
+	open(my $fh, '>>', $log) or die "open $log: $!";
+	print $fh join(' ', @ARGV) . "\n";
+	close $fh;
+}
+my $mode = $ENV{AW_TEST_MODE} // 'pass';
+if ($mode eq 'fail') {
+	print "1..80\n";
+	for my $i (1..80) {
+		print "not ok $i - fake failure $i\n";
+	}
+	exit 1;
+}
+print "1..1\n";
+print "ok 1 - fake pass\n";
+exit 0;
+FAKE
+chmod(0755, "$repo/scripts/run_tests.pl");
 put_file("$repo/scripts/where.pl", "#!/usr/bin/perl\nprint \"named by help::things perl/help/topics_things.pl:12\\n\";\n");
 chmod(0755, "$repo/scripts/where.pl");
 
@@ -198,5 +230,123 @@ chmod(0755, "$wt/lib/Mode.pl");
 ($code, $out, $err) = run_aw($wt, "1;\n", 'lib/Mode.pl');
 is($code, 0, 'an existing script updates') or diag("stderr: $err");
 is((stat("$wt/lib/Mode.pl"))[2] & 07777, 0755, 'the executable mode is kept');
+
+# --- patch prints bounded hunk context with line numbers ---------------------
+put_file("$wt/lib/Hunk.txt", "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\n");
+($code, $out, $err) = run_aw($wt,
+	'[{"old":"line4","new":"FOUR"},{"old":"line8","new":"EIGHT"}]',
+	'--patch', 'lib/Hunk.txt');
+is($code, 0, 'a multi-edit patch writes') or diag("stderr: $err");
+like($out, qr/^>\s*4: FOUR$/m, 'hunk shows the first changed line with its number');
+like($out, qr/^>\s*8: EIGHT$/m, 'hunk shows the second changed line with its number');
+like($out, qr/^\s+3: line3$/m, 'hunk shows context lines with line numbers');
+like($out, qr/^\s+5: line5$/m, 'hunk shows post-change context');
+
+my $big_in = join('', map { "row$_\n" } 1 .. 100);
+put_file("$wt/lib/HunkBig.txt", $big_in);
+my @big_edits = map { qq({"old":"row$_\\n","new":"ROW $_\\n"}) } 1 .. 80;
+my $big_json = '[' . join(',', @big_edits) . ']';
+($code, $out, $err) = run_aw($wt, $big_json, '--patch', 'lib/HunkBig.txt');
+is($code, 0, 'a large multi-hunk patch writes') or diag("stderr: $err");
+like($out, qr/^>\s*1: ROW 1$/m, 'bounded hunk output starts with the first change');
+like($out, qr/truncated/, 'oversized hunk output says it was truncated');
+my @hunk_lines = grep { /^[ >]\s*\d+: / } split /\n/, $out;
+cmp_ok(scalar(@hunk_lines), '<=', 60, 'hunk context output is capped');
+cmp_ok(length($out), '<=', 8000, 'total output stays bounded');
+
+# --- --test runs scoped tests and reports pass/fail/none ---------------------
+my $test_log = "$tmp/test-run.log";
+my $tfor_log = "$tmp/tests-for.log";
+{
+	local $ENV{AW_TEST_LOG} = $test_log;
+	local $ENV{AW_TESTS_FOR_LOG} = $tfor_log;
+	local $ENV{AW_TEST_MODE} = 'pass';
+	($code, $out, $err) = run_aw($wt, "package T;\n1;\n", '--test', 'lib/TestPass.pm');
+	is($code, 0, '--test passes') or diag("stderr: $err\n$out");
+	like($out, qr/test: PASS \(1 file\(s\)\)/, '--test prints a PASS summary');
+	like($out, qr/tests: t\/fake-things\.t/, 'hints still list the tests');
+	my @tfor = grep { length } split /\n/, read_raw($tfor_log);
+	is(scalar(@tfor), 1, 'tests_for.pl is run once per file when hints and --test both need it');
+	like(read_raw($test_log), qr/--jobs 2 t\/fake-things\.t/, 'runs run_tests.pl with --jobs 2 and the test');
+}
+put_file("$wt/lib/TestFail.pm", "package T;\n1;\n");
+{
+	local $ENV{AW_TEST_MODE} = 'fail';
+	($code, $out, $err) = run_aw($wt,
+		"package T;\nsub extra { return 2; }\n1;\n", '--test', 'lib/TestFail.pm');
+	isnt($code, 0, '--test failure exits non-zero');
+	like($out, qr/test: FAIL \(exit 1\)/, '--test prints a FAIL summary');
+	like($out, qr/not ok 1 - fake failure 1/, '--test prints failing lines');
+	unlike($out, qr/not ok 80 - fake failure 80/, 'failure output is capped');
+	my @fail_lines = grep { /^\s+not ok/ } split /\n/, $out;
+	cmp_ok(scalar(@fail_lines), '<=', 40, 'failure lines are capped at 40');
+	like(read_raw("$wt/lib/TestFail.pm"), qr/sub extra/,
+		'a test failure does not roll back the written file');
+}
+{
+	local $ENV{AW_TEST_MODE} = 'pass';
+	($code, $out, $err) = run_aw($wt, "package NoTest;\n1;\n", '--test', 'lib/NoTest.pm');
+	is($code, 0, '--test with no claimed tests exits 0');
+	like($out, qr/test: none claimed \(skipped\)/, '--test says none claimed');
+}
+
+# --- --batch writes new and patched files, hunks and union tests -------------
+put_file("$wt/lib/BatchB.pm", "one\ntwo\nthree\n");
+my $batch_json = JSON::PP->new->encode([
+	{ path => 'lib/BatchNew.pm', content => "package BatchNew;\n1;\n" },
+	{ path => 'lib/BatchB.pm', edits => [{ old => 'two', new => 'TWO' }] },
+]);
+my $batch_log = "$tmp/batch-run.log";
+{
+	local $ENV{AW_TEST_LOG} = $batch_log;
+	local $ENV{AW_TEST_MODE} = 'pass';
+	($code, $out, $err) = run_aw($wt, $batch_json, '--batch', '--test');
+	is($code, 0, '--batch writes multiple files') or diag("stderr: $err\n$out");
+	like($out, qr/wrote \d+ bytes to .*BatchNew\.pm \(new\)/, 'batch result line for the new file');
+	like($out, qr/patched \d+ bytes to .*BatchB\.pm \(updated\)/, 'batch result line for the patched file');
+	like($out, qr/^>\s*2: TWO$/m, 'batch prints bounded hunk context');
+	like($out, qr/tests: .*fake-things\.t.*fake-other\.t/, 'batch prints deduped union tests');
+	like($out, qr/test: PASS \(2 file\(s\)\)/, 'batch runs the union tests once');
+	is(read_raw("$wt/lib/BatchNew.pm"), "package BatchNew;\n1;\n", 'batch new file content');
+	is(read_raw("$wt/lib/BatchB.pm"), "one\nTWO\nthree\n", 'batch patched file content');
+	my @log_lines = grep { length } split /\n/, read_raw($batch_log);
+	is(scalar(@log_lines), 1, 'batch runs run_tests.pl once');
+	like($log_lines[0] // '', qr/--jobs 2 t\/fake-things\.t t\/fake-other\.t/,
+		'batch passes the union of tests to run_tests.pl');
+}
+
+# --- --batch is all-or-nothing on a bad entry -------------------------------
+put_file("$wt/lib/BatchKeep.pm", "keep\n");
+my $bad_batch = JSON::PP->new->encode([
+	{ path => 'lib/BatchGood.pm', content => "package BatchGood;\n1;\n" },
+	{ path => 'lib/BatchKeep.pm', edits => [{ old => 'missing text', new => 'x' }] },
+]);
+($code, $out, $err) = run_aw($wt, $bad_batch, '--batch');
+isnt($code, 0, 'batch refuses a bad entry');
+like($err, qr/batch entry 1 \(lib\/BatchKeep\.pm\)/, 'names the bad entry index and path');
+ok(!-e "$wt/lib/BatchGood.pm", 'no file is written when an entry is invalid');
+is(read_raw("$wt/lib/BatchKeep.pm"), "keep\n", 'the existing file is untouched on a bad entry');
+
+# --- --batch rolls back every file when a syntax check fails ----------------
+my $syn_old = "package SynOld;\n1;\n";
+put_file("$wt/lib/SynOld.pm", $syn_old);
+my $syn_batch = JSON::PP->new->encode([
+	{ path => 'lib/SynOld.pm', content => "package SynOld;\nsub ok { return 1; }\n1;\n" },
+	{ path => 'lib/SynBad.pm', content => "package SynBad;\nsub {\n" },
+]);
+($code, $out, $err) = run_aw($wt, $syn_batch, '--batch');
+isnt($code, 0, 'a batch syntax failure exits non-zero');
+like($err, qr/batch entry 1 \(lib\/SynBad\.pm\).*breaks it/s, 'names the failing entry index and path');
+is(read_raw("$wt/lib/SynOld.pm"), $syn_old, 'the existing file is restored across the batch');
+ok(!-e "$wt/lib/SynBad.pm", 'the new file is removed across the batch');
+
+# --- flag conflict and help text --------------------------------------------
+($code, $out, $err) = run_aw($wt, '[]', '--patch', '--batch', 'lib/x.pm');
+isnt($code, 0, '--patch and --batch are mutually exclusive');
+like($err, qr/mutually exclusive/, 'names the flag conflict');
+($code, $out, $err) = run_aw($wt, '', '--help');
+is($code, 0, '--help exits 0');
+like($out, qr/--batch/, 'help describes --batch');
+like($out, qr/--test/, 'help describes --test');
 
 done_testing();
