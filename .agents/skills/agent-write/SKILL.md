@@ -5,6 +5,10 @@ description: Writing or patching a file in a JawnOS worktree through scripts/age
 
 # Writing a worktree file
 
+If the `jawnos_write` / `jawnos_patch` MCP tools are available (see
+`docs/agent-write-mcp.md`), prefer them; otherwise use
+`scripts/agent_write.pl` via terminal as documented below.
+
 Zed's `edit_file` and `write_file` resolve through the project snapshot, which
 excludes gitignored trees. A file under `.worktrees/<task>/` often answers
 `Can't edit file: path not found` (or `Can't create file: parent directory

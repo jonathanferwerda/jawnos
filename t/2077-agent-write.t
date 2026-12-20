@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: scripts/agent_write.pl .agents/skills/agent-write/SKILL.md AGENTS.md
+# tests-for: scripts/agent_write.pl scripts/agent_write_mcp.pl docs/agent-write-mcp.md .agents/skills/agent-write/SKILL.md AGENTS.md
 # covers:    scripts/agent_write.pl writes and patches inside a worktree from the
 #           path shape agents use (jawnos/.worktrees/<task>/...), refuses a
 #           primary-checkout source write, rolls a broken syntax write back, and
@@ -75,6 +75,9 @@ put_file("$repo/lib/Other.pm", "package Other;\n1;\n");
 copy("$root/scripts/agent_write.pl", "$repo/scripts/agent_write.pl")
 	or die "copy agent_write.pl: $!";
 chmod(0755, "$repo/scripts/agent_write.pl");
+copy("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl")
+	or die "copy agent_write_mcp.pl: $!";
+chmod(0755, "$repo/scripts/agent_write_mcp.pl");
 put_file("$repo/scripts/tests_for.pl", <<'FAKE');
 #!/usr/bin/perl
 my $rel = $ARGV[-1] // '';
@@ -143,6 +146,46 @@ sub run_aw {
 	waitpid($pid, 0);
 	return ($? >> 8, $so, $se);
 }
+sub run_mcp {
+	my ($cwd, $stdin) = @_;
+	my $old = getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = open3($in, $out, $err, $^X, "$repo/scripts/agent_write_mcp.pl");
+	chdir($old);
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		binmode($in, ':raw');
+		print $in $stdin if defined $stdin;
+		close $in;
+	}
+	my $sel = IO::Select->new($out, $err);
+	my ($so, $se) = ('', '');
+	my $out_fd = fileno($out);
+	while ($sel->count) {
+		for my $fh ($sel->can_read(10)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			if (fileno($fh) == $out_fd) { $so .= $chunk } else { $se .= $chunk }
+		}
+	}
+	waitpid($pid, 0);
+	my $code = $? >> 8;
+	my @msgs;
+	for my $line (split /\n/, $so) {
+		next unless $line =~ /\S/;
+		my $msg = eval { JSON::PP->new->utf8->decode($line) };
+		push @msgs, defined $msg ? $msg : { parse_error => $@ };
+	}
+	return ($code, \@msgs, $se);
+}
+
+sub mcp_line {
+	return JSON::PP->new->utf8->encode($_[0]) . "\n";
+}
+
 
 # --- whole file in a new worktree path, named the way the editor names it ----
 my ($code, $out, $err) = run_aw($repo, "package New;\n1;\n", 'jawnos/.worktrees/task/lib/New.pm');
@@ -682,5 +725,164 @@ unlike($out, qr/non-fixture (?:email|phone)/, 'fixture contacts add no contact h
 ($code, $out, $err) = run_aw($wt, "package things;\n1;\n", 'perl/gb/app_actions.jawncode');
 is($code, 0, 'writing a jawncode source succeeds') or diag("stderr: $err");
 like($out, qr/^hint: .*jawncode_emit_registry\.pl/m, 'jawncode hint names the emit command');
+
+# --- MCP stdio server --------------------------------------------------------
+ok(-x "$repo/scripts/agent_write_mcp.pl", 'agent_write_mcp.pl is copied executable');
+
+my $mres;
+($code, $mres, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 1, method => 'initialize',
+	params => {
+		protocolVersion => '2025-03-26',
+		capabilities => {},
+		clientInfo => { name => 't', version => '1' },
+	},
+}));
+is($code, 0, 'MCP initialize exits 0') or diag("stderr: $err");
+is(scalar(@$mres), 1, 'MCP initialize answers one line');
+is($mres->[0]{jsonrpc}, '2.0', 'MCP initialize jsonrpc version');
+is($mres->[0]{id}, 1, 'MCP initialize echoes id');
+is($mres->[0]{result}{protocolVersion}, '2025-03-26', 'MCP initialize echoes client protocolVersion');
+is_deeply($mres->[0]{result}{capabilities}, { tools => {} }, 'MCP initialize advertises tools capability');
+is($mres->[0]{result}{serverInfo}{name}, 'jawnos-write', 'MCP initialize server name');
+is($mres->[0]{result}{serverInfo}{version}, '1.0.0', 'MCP initialize server version');
+
+($code, $mres, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 2, method => 'initialize', params => {} }));
+is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults protocolVersion');
+
+my $mlist;
+($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
+my $tools = $mlist->[0]{result}{tools};
+is(scalar(@$tools), 2, 'MCP tools/list returns two tools');
+my %tool_by_name = map { $_->{name} => $_ } @$tools;
+ok($tool_by_name{jawnos_write}, 'MCP tools/list has jawnos_write');
+ok($tool_by_name{jawnos_patch}, 'MCP tools/list has jawnos_patch');
+is_deeply($tool_by_name{jawnos_write}{inputSchema}{required}, ['path', 'content'], 'jawnos_write schema requires path and content');
+is_deeply($tool_by_name{jawnos_patch}{inputSchema}{required}, ['path'], 'jawnos_patch schema requires path');
+ok(!$tool_by_name{jawnos_write}{inputSchema}{additionalProperties}, 'jawnos_write schema forbids extra properties');
+ok(!$tool_by_name{jawnos_patch}{inputSchema}{additionalProperties}, 'jawnos_patch schema forbids extra properties');
+
+# write a worktree file
+my $mcall;
+($code, $mcall, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 4, method => 'tools/call',
+	params => {
+		name => 'jawnos_write',
+		arguments => {
+			path => 'jawnos/.worktrees/task/lib/McpNew.pm',
+			content => "package McpNew;\n1;\n",
+		},
+	},
+}));
+is($code, 0, 'MCP write call exits 0') or diag("stderr: $err");
+ok(!$mcall->[0]{result}{isError}, 'MCP write reports isError false');
+my $wjson = eval { JSON::PP->new->decode($mcall->[0]{result}{content}[0]{text}) };
+ok($wjson && $wjson->{ok}, 'MCP write returns parseable JSON ok true')
+	or diag("text: " . ($mcall->[0]{result}{content}[0]{text} // ''));
+is($wjson->{files}[0]{rel}, 'lib/McpNew.pm', 'MCP write JSON names the written file');
+is(read_raw("$wt/lib/McpNew.pm"), "package McpNew;\n1;\n", 'MCP write wrote the worktree file');
+
+# patch edits
+put_file("$wt/lib/McpPatch.pm", "package McpPatch;\nmy \$x = 1;\n1;\n");
+my $mpatch;
+($code, $mpatch, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 5, method => 'tools/call',
+	params => {
+		name => 'jawnos_patch',
+		arguments => {
+			path => 'jawnos/.worktrees/task/lib/McpPatch.pm',
+			edits => [{ old => 'my $x = 1;', new => 'my $x = 2;' }],
+		},
+	},
+}));
+is($code, 0, 'MCP patch edits call exits 0') or diag("stderr: $err");
+ok(!$mpatch->[0]{result}{isError}, 'MCP patch edits reports isError false');
+my $pjson = eval { JSON::PP->new->decode($mpatch->[0]{result}{content}[0]{text}) };
+ok($pjson && $pjson->{ok}, 'MCP patch edits returns parseable JSON ok true')
+	or diag("text: " . ($mpatch->[0]{result}{content}[0]{text} // ''));
+like(read_raw("$wt/lib/McpPatch.pm"), qr/^my \$x = 2;$/m, 'MCP patch edits the worktree file');
+
+# patch unified diff
+my $mcp_diff = <<'DIFF';
+--- a/lib/McpPatch.pm
++++ b/lib/McpPatch.pm
+@@ -1,3 +1,3 @@
+ package McpPatch;
+-my $x = 2;
++my $x = 3;
+ 1;
+DIFF
+($code, $mpatch, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 6, method => 'tools/call',
+	params => {
+		name => 'jawnos_patch',
+		arguments => {
+			path => 'jawnos/.worktrees/task/lib/McpPatch.pm',
+			diff => $mcp_diff,
+		},
+	},
+}));
+is($code, 0, 'MCP patch diff call exits 0') or diag("stderr: $err");
+ok(!$mpatch->[0]{result}{isError}, 'MCP patch diff reports isError false');
+$pjson = eval { JSON::PP->new->decode($mpatch->[0]{result}{content}[0]{text}) };
+ok($pjson && $pjson->{ok}, 'MCP patch diff returns parseable JSON ok true')
+	or diag("text: " . ($mpatch->[0]{result}{content}[0]{text} // ''));
+like(read_raw("$wt/lib/McpPatch.pm"), qr/^my \$x = 3;$/m, 'MCP patch diff edits the worktree file');
+
+# refusal in the primary checkout
+my $thing_before = read_raw("$repo/lib/Thing.pm");
+my $mrefuse;
+($code, $mrefuse, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 7, method => 'tools/call',
+	params => {
+		name => 'jawnos_write',
+		arguments => {
+			path => 'lib/Thing.pm',
+			content => "package Thing;\nsub thing { return 'changed' }\n1;\n",
+		},
+	},
+}));
+is($code, 0, 'MCP refusal call still exits 0');
+ok($mrefuse->[0]{result}{isError}, 'MCP refusal reports isError true');
+my $rjson = eval { JSON::PP->new->decode($mrefuse->[0]{result}{content}[0]{text}) };
+ok($rjson && !$rjson->{ok}, 'MCP refusal returns parseable JSON ok false')
+	or diag("text: " . ($mrefuse->[0]{result}{content}[0]{text} // ''));
+is(read_raw("$repo/lib/Thing.pm"), $thing_before, 'MCP refusal leaves the primary checkout file unchanged');
+
+# unknown tool and bad params
+my $merr;
+($code, $merr, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 8, method => 'tools/call',
+	params => { name => 'jawnos_nope', arguments => {} },
+}));
+is($merr->[0]{error}{code}, -32602, 'unknown tool returns -32602');
+ok(!exists $merr->[0]{result}, 'unknown tool has no result');
+
+($code, $merr, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 9, method => 'tools/call',
+	params => { name => 'jawnos_patch', arguments => { path => 'lib/Thing.pm' } },
+}));
+is($merr->[0]{error}{code}, -32602, 'patch without edits or diff returns -32602');
+
+($code, $merr, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 10, method => 'tools/call',
+	params => { name => 'jawnos_write', arguments => [ 'not-an-object' ] },
+}));
+is($merr->[0]{error}{code}, -32602, 'non-object arguments returns -32602');
+
+# malformed line and notifications
+my $mbad;
+($code, $mbad, $err) = run_mcp($repo, "{not json\n");
+is($mbad->[0]{error}{code}, -32700, 'malformed line returns -32700');
+is($mbad->[0]{error}{message}, 'parse error', 'malformed line message is parse error');
+ok(!exists $mbad->[0]{result}, 'malformed line has no result');
+
+my $mnotif;
+($code, $mnotif, $err) = run_mcp($repo,
+	"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"
+	. mcp_line({ jsonrpc => '2.0', id => 11, method => 'ping' }));
+is(scalar(@$mnotif), 1, 'notification produces no response line');
+is($mnotif->[0]{id}, 11, 'the following ping is answered');
+is_deeply($mnotif->[0]{result}, {}, 'ping returns empty result');
 
 done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6678 - agent-write: stdio MCP server with write and patch tools plus Zed profile docs
 - v0.1.6677 - agent-write: preflight guards for generated targets, secrets, labels and fixtures
 - v0.1.6676 - agent-write: sha256 stale-write guard and duplicate batch path refusal
 - v0.1.6675 - agent-write: machine JSON output and quiet mode
