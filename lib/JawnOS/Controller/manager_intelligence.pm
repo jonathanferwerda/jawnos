@@ -369,6 +369,12 @@ sub action_92008 {
 			app => '__president', setting => 'alibaba_subscription_credits_at',
 			device => 'all', value => $at,
 		});
+		if (length $value) {
+			&subs::setting_setter({
+				app => '__president', setting => 'ai_balance_provider',
+				device => 'all', value => 'alibaba_subscription',
+			});
+		}
 		1;
 	};
 	unless ($saved) {

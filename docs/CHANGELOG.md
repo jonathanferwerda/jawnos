@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6648 - alibaba: open the balance chart on the subscription when Credits are saved
 - v0.1.6647 - accessibility: keep the Koho row's time in Eastern, not noon
 - v0.1.6646 - eye tracking: phone pointer bridge and real-display calibration
 - v0.1.6645 - appointments: read details around the record the window shows

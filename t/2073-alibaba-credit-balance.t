@@ -157,13 +157,14 @@ my $root = "$FindBin::Bin/..";
 	is($c->{'json'}{'credits'}, 200000, 'the answer echoes the figure');
 	like($c->{'json'}{'remaining_credits'}, qr/^199900$/, 'and the captured remaining Credits');
 	is($c->{'json'}{'at'}, 1700000000000, 'with the save instant');
-	is(scalar @saved, 2, 'both settings are written');
+	is(scalar @saved, 3, 'the figure, its instant and the chart selection are written');
 	is_deeply([ map { $_->{'setting'} } @saved ],
-		[ 'alibaba_subscription_credits', 'alibaba_subscription_credits_at' ],
-		'the figure and its instant');
-	is_deeply([ map { $_->{'device'} } @saved ], [ 'all', 'all' ], 'as house-wide settings');
+		[ 'alibaba_subscription_credits', 'alibaba_subscription_credits_at', 'ai_balance_provider' ],
+		'the figure and its instant, then the chart account');
+	is_deeply([ map { $_->{'device'} } @saved ], [ 'all', 'all', 'all' ], 'as house-wide settings');
 	is($saved[0]->{'value'}, '200000', 'the figure is stored plain');
 	is($saved[1]->{'value'}, '1700000000000', 'and the instant in milliseconds');
+	is($saved[2]->{'value'}, 'alibaba_subscription', 'and the chart opens on the subscription');
 	is($captured, 1, 'saving captures a fresh balance reading');
 
 	@saved = (); $captured = 0;

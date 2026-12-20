@@ -122,6 +122,7 @@
 #intelligence .intelligence_cost_fields { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:13px; }
 #intelligence .intelligence_cost_fields label { display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap; }
 #intelligence .intelligence_cost_fields input { font:inherit; font-size:13px; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); padding:3px 6px; }
+#intelligence .intelligence_subscription_credits_save { font:inherit; font-size:13px; color:inherit; background:var(--panel-2, var(--panel)); border:1px solid var(--line); border-radius:999px; padding:2px 10px; cursor:var(--jawnos-cursor-pointer, pointer); }
 #intelligence .intelligence_note { min-height: 1.2em; opacity: .8; flex: 0 0 auto; }
 #intelligence table { width: 100%; border-collapse: collapse; font-size: 14px; }
 #intelligence th, #intelligence td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
