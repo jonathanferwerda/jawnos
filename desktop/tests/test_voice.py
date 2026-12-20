@@ -35,6 +35,8 @@ class PhraseTests(unittest.TestCase):
                          "play music")
         self.assertEqual(voice.strip_wake_phrase("Hey John, play music"),
                          "play music")
+        self.assertEqual(voice.strip_wake_phrase("Hey, Jon. Stop the wake word."),
+                         "Stop the wake word.")
 
     def test_the_phrase_alone_is_empty(self):
         self.assertEqual(voice.strip_wake_phrase("Hey Jawn."), "")
@@ -213,6 +215,29 @@ class EndpointTests(unittest.TestCase):
         self.assertLess(self.daemon.floor, 90.0)
         self.daemon._learn_floor(1000)
         self.assertLess(self.daemon.floor, 100.0)
+
+    def test_vad_and_follow_captures_count_short_speech_at_once(self):
+        self.daemon.settings["notify"] = 0
+        self.daemon.floor = 450.0
+        now = [1000.0]
+        with mock.patch.object(voice.time, "monotonic", side_effect=lambda: now[0]), \
+                mock.patch.object(self.daemon, "_partial_kick"):
+            self.daemon.settings["mode"] = "vad"
+            self.daemon._start_capture("wake")
+            self.assertEqual(self.daemon.capture_phrase_until,
+                             self.daemon.capture_started)
+            now[0] = 1000.05
+            self.daemon._capture_frame(b"\x00" * voice.FRAME_BYTES, 2000.0)
+            self.assertTrue(self.daemon.capture_speech)
+            self.daemon._cancel_capture()
+            self.daemon.settings["mode"] = "hey_jawn"
+            self.daemon._start_capture("follow")
+            self.assertEqual(self.daemon.capture_phrase_until,
+                             self.daemon.capture_started)
+            now[0] = 1000.10
+            self.daemon._capture_frame(b"\x00" * voice.FRAME_BYTES, 2000.0)
+            self.assertTrue(self.daemon.capture_speech)
+            self.daemon._cancel_capture()
 
     def test_a_noisy_room_still_ends_the_capture_on_silence(self):
         self.daemon.settings["notify"] = 0

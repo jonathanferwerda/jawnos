@@ -148,8 +148,8 @@ is(JawnOS::Domain::Voice::voice_settings()->{mode}, 'vad', 'stored as any speech
 my $wake_again = JawnOS::Domain::Voice::voice_control('enable', { mode => 'hey_jawn' });
 ok($wake_again->{ok}, 'resuming the wake word saves');
 is(JawnOS::Domain::Voice::voice_settings()->{mode}, 'hey_jawn', 'and requires the phrase again');
-for my $q ('stop the wake word', 'turn off the wake word', 'stop saying hey jawn',
-		'no wake word', 'stop requiring the wake phrase') {
+for my $q ('stop the wake word', 'Hey, Jon. Stop the wake word.', 'turn off the wake word',
+		'stop saying hey jawn', 'no wake word', 'stop requiring the wake phrase') {
 	my $plan = help::wake_word_plan($q);
 	is(ref $plan, 'HASH', "plan for stop wake word: $q");
 	is($plan && $plan->{mode}, 'vad', "it switches to any speech: $q");

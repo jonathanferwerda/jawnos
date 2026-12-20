@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-20
+
+- v0.1.6637 - voice: count short any-speech commands at once; fix focus-on window targets
+
 ## 2026-12-19
 - v0.1.6636 - eye tracking: mouse-as-gaze POC gated by the owner face profile
 - v0.1.6635 - guide: scroll amounts, link/click targets, wake-word stop and start

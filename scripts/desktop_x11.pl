@@ -376,6 +376,9 @@ sub match_window {
 	my $t = lc trim($target // '');
 	$t =~ s/^(?:the|a|an|my)\s+//;
 	$t =~ s/\s+window$// if $t =~ /\s/;
+	# The speech-to-text ear writes these names its own way.
+	$t =~ s/\b(?:john|jon|jawn)\s+os\b/jawnos/g;
+	$t =~ s/\b(?:z|zed)\s+editor\b/zed/g;
 	$t = trim($t);
 	my @list = ref $windows eq 'ARRAY' ? @{$windows} : ();
 	unless (length $t) {

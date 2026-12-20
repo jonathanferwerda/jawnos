@@ -3947,6 +3947,10 @@ sub wake_word_plan {
 	return undef unless defined $question && length "$question";
 	my $norm = _data_plan_normal($question);
 	return undef unless length $norm;
+	# A wake-word clip can still carry a misheard door in front of the command
+	# ("Hey, Jon. Stop the wake word."); drop it here too so every listener gets
+	# the same phrase without depending on its own transcriber.
+	$norm =~ s/^(?:hey\s+|ok\s+|okay\s+|hi\s+)?(?:jawn|john|jon|jahn|jaunt)\s+//;
 	my $tail = qr/(?:\s+(?:please|now|again|for\s+now|for\s+me|ongoing))*\z/;
 	my $wake = qr/(?:hey\s+jawn|wake\s+(?:word|phrase))/;
 	if ($norm =~ /\A(?:please\s+)?(?:stop|turn\s+off|disable|shut\s+off)\s+(?:the\s+)?wake\s+listener$tail/
@@ -7615,6 +7619,7 @@ sub window_intent_plan {
 	$target = defined $target ? "$target" : '';
 	$target =~ s/^\s+|\s+$//g;
 	$target =~ s/[.!?,;:]+$//;
+	$target =~ s/^on\s+//;
 	$target =~ s/^(?:the|a|an|my)\s+//;
 	if ($verb eq 'restore' && length $target && $target !~ /^(?:that|this|it|window|current|active)$/
 		&& $raw !~ /\bwindow\b/) {

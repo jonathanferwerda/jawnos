@@ -311,8 +311,8 @@ def save_settings(settings):
 # --------------------------------------------------------------------------
 
 _WAKE_PHRASE = re.compile(
-    r"^\s*(?:(?:hey|ok|okay|hi)[\s,]+(?:jawn|john|jahn|jaunt)"
-    r"|(?:jawn|john)\s+do)\b[\s,!.?:;\-]*",
+    r"^\s*(?:(?:hey|ok|okay|hi)[\s,]+(?:jawn|john|jon|jahn|jaunt)"
+    r"|(?:jawn|john|jon)\s+do)\b[\s,!.?:;\-]*",
     re.IGNORECASE)
 
 # Whisper drops the "Hey" often enough that the door arrives as a bare
@@ -321,7 +321,7 @@ _WAKE_PHRASE = re.compile(
 # Paul is playing"), and "John's birthday" is left alone, since an apostrophe
 # is not in the separator set.
 _BARE_WAKE = re.compile(
-    r"^\s*(?:jawn|john|jahn|jaunt)\s*[,.!?:;\-]+\s*", re.IGNORECASE)
+    r"^\s*(?:jawn|john|jon|jahn|jaunt)\s*[,.!?:;\-]+\s*", re.IGNORECASE)
 
 # Whisper also hears the phrase as a short sentence about who John is ("You're
 # John. Pause the music."). Only the punctuated form is the door, so "You're
@@ -1557,7 +1557,11 @@ class Daemon:
         self.capture_started = time.monotonic()
         self.capture_speech = False
         self.capture_silence = 0.0
-        self.capture_phrase_until = self.capture_started + 0.9
+        # The wake phrase rides in the pre-roll; any-speech (vad) and follow-up
+        # captures have no phrase to wait out, so a short command counts at once.
+        vad = str(self.settings.get("mode") or "") == "vad"
+        grace = 0.9 if reason == "wake" and not vad else 0.0
+        self.capture_phrase_until = self.capture_started + grace
         self.speech_run = 0
         self.follow_until = 0.0
         with self.partial_lock:
@@ -1566,7 +1570,7 @@ class Daemon:
             self.partial_audio_s = 0.0
             self.partial_done_at = 0.0
             self.capture_seq += 1
-        self.partial_next_at = self.capture_started + 0.9
+        self.partial_next_at = self.capture_started + (0.45 if grace == 0.0 else 0.9)
         self.partial_tail = False
         self.log.info("capture started (%s)", reason)
 
@@ -1594,11 +1598,13 @@ class Daemon:
         if self.claim_wait_finish:
             return
         self.capture.extend(frame)
-        elapsed = time.monotonic() - self.capture_started
+        now = time.monotonic()
+        elapsed = now - self.capture_started
         # The wake phrase itself rides in the pre-roll. Give its tail a moment
         # to pass before counting speech, or "hey jawn" alone would look like a
         # command and the pause before the real question would end the clip.
-        if elapsed >= 0.9:
+        # Any-speech and follow-up captures have no phrase and count immediately.
+        if now >= self.capture_phrase_until:
             if self._speech(level):
                 self.capture_speech = True
                 self.capture_silence = 0.0
@@ -1607,7 +1613,6 @@ class Daemon:
                 self.partial_tail = False
             else:
                 self.capture_silence += FRAME_MS / 1000.0
-        now = time.monotonic()
         silence = max(200, int(self.settings.get("silence_ms") or 1000)) / 1000.0
         longest = max(2000, int(self.settings.get("max_utterance_ms") or 12000)) / 1000.0
         if self.capture_speech:

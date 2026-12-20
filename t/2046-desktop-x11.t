@@ -127,6 +127,8 @@ my $wins_fixture = write_json_file('desktop_windows.json', {
 		  left => 0, top => 0, width => 1200, height => 800, active => 0 },
 		{ id => 20, app => 'Zed', class => 'zed', title => 'jawnos - Zed',
 		  left => 100, top => 50, width => 900, height => 700, active => 1 },
+		{ id => 30, app => 'JawnOS', class => 'jawnos-desktop', title => 'JawnOS',
+		  left => 0, top => 0, width => 1920, height => 1080, active => 0 },
 	],
 });
 {
@@ -134,7 +136,7 @@ my $wins_fixture = write_json_file('desktop_windows.json', {
 	is($rc, 0, 'fixture windows mode exits cleanly');
 	ok($json->{'ok'}, 'fixture windows mode reports ok');
 	my $wins = ref $json->{'windows'} eq 'ARRAY' ? $json->{'windows'} : [];
-	is(scalar @{$wins}, 2, 'both windows are listed');
+	is(scalar @{$wins}, 3, 'all three windows are listed');
 	is($wins->[1]{'app'}, 'Zed', 'with the app name');
 	is($wins->[1]{'active'}, 1, 'and its active flag');
 	is_deeply($wins->[1]{'window_bounds'}, [ 100, 50, 1000, 750 ], 'and its screen bounds');
@@ -165,6 +167,10 @@ my $wins_fixture = write_json_file('desktop_windows.json', {
 	($rc, $json) = run_script('--act', 'activate', '--target', 'chromium', '--fixture', $wins_fixture);
 	is($json->{'window'}{'id'}, 10, 'activate matches a window by app name');
 	is_deeply($json->{'commands'}[0], [ 'xdotool', 'windowraise', 10 ], 'raising it first');
+	($rc, $json) = run_script('--act', 'activate', '--target', 'z editor', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 20, 'z editor matches the Zed window');
+	($rc, $json) = run_script('--act', 'activate', '--target', 'john os', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 30, 'john os matches the JawnOS window');
 	($rc, $json) = run_script('--act', 'minimize', '--target', 'gimp', '--fixture', $wins_fixture);
 	ok(!$json->{'ok'}, 'an unknown window is a failure');
 	like($json->{'error'}, qr/could not find a window matching "gimp"/, 'naming the target');
@@ -409,6 +415,11 @@ my $x11_window = {
 	$p = help::window_intent_plan('bring zed to the front');
 	is($p->{'do'}, 'activate', 'bring ... to the front activates');
 	is($p->{'resource_id'}, 'zed', 'its target');
+	$p = help::window_intent_plan('focus on chromium');
+	is($p->{'do'}, 'activate', 'focus on ... activates');
+	is($p->{'resource_id'}, 'chromium', 'dropping the word on');
+	$p = help::window_intent_plan('focus on the z editor');
+	is($p->{'resource_id'}, 'z editor', 'and keeping the editor name');
 	ok(!defined help::window_intent_plan('restore the backup'), 'an ordinary restore sentence is not a window plan');
 
 	my $a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'minimize', target => 'zed' });
