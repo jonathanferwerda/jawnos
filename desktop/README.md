@@ -554,9 +554,11 @@ virtual display GPU**, or with **only a weak integrated Intel GPU** (the
 pre-Ice Lake HD/UHD generations Chromium blocklists, Skylake HD 530 included —
 forcing those onto the GPU path runs them out of GL memory under the video
 engine's textures), gets the software path instead
-(`--disable-gpu --disable-gpu-compositing`), so Chromium does not spin a
-failing GPU process (the live image under QEMU otherwise logs ZINK/Vulkan
-and DRM errors); the page still renders. Discrete AMD/NVIDIA cards and
+(`--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader
+--enable-unsafe-swiftshader`), so Chromium does not spin a failing GPU process
+(the live image under QEMU otherwise logs ZINK/Vulkan and DRM errors); the page
+still renders, and ANGLE's SwiftShader still gives WebGL pages a software context
+so features such as the camera-gesture recognizer work. Discrete AMD/NVIDIA cards and
 modern integrated Intel (Iris/Iris Xe and newer) keep the GPU path, so a
 machine with a real GPU still opens on it, and in a hybrid machine the
 discrete card wins the choice. `JAWNOS_GPU=1` forces the GPU flags even on a
@@ -575,8 +577,9 @@ names the software rasteriser instead:
 
 `~/.config/jawnos/qt.env` is the Qt escape hatch (`KEY=VALUE` per line, `#`
 comments; the real environment always wins). `JAWNOS_GPU=0` there asks for the
-software path (`--disable-gpu --disable-gpu-compositing`), and any extra
-Chromium flag can be added with `QTWEBENGINE_CHROMIUM_FLAGS=...`. `webkit.env`'s
+software path (`--disable-gpu --disable-gpu-compositing --use-gl=angle
+--use-angle=swiftshader --enable-unsafe-swiftshader`), and any extra Chromium flag
+can be added with `QTWEBENGINE_CHROMIUM_FLAGS=...`. `webkit.env`'s
 non-`WEBKIT_*` keys are honoured too, so `JAWNOS_GPU` and `LIBVA_DRIVER_NAME`
 still work there; its `WEBKIT_*` switches mean nothing to Chromium and are
 skipped.

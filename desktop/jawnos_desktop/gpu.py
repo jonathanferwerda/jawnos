@@ -22,9 +22,12 @@ Two knobs are set here, both before Qt WebEngine initialises:
     HD/UHD generations Chromium blocklists -- the Table's Skylake HD 530
     among them, which ran out of GL memory mid-session under the video
     engine's textures), gets the software path (``--disable-gpu`` and
-    ``--disable-gpu-compositing``) instead, so Chromium does not spin a
-    failing GPU process; the page still renders, on integrated graphics
-    machines included. Discrete cards (AMD, NVIDIA) and modern integrated
+    ``--disable-gpu-compositing`` plus the ANGLE SwiftShader WebGL flags
+    ``--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader``) instead,
+    so Chromium does not spin a failing hardware GPU process while WebGL pages
+    (the camera-gesture recognizer among them) still get a context; the page
+    still renders, on integrated graphics machines included. Discrete cards
+    (AMD, NVIDIA) and modern integrated
     Intel (Iris/Iris Xe and newer) keep the GPU path, so a machine with a
     real GPU still opens on it. Append-only: a flag the user
     or an environment already set is never replaced, and ``--disable-gpu`` in
@@ -92,7 +95,13 @@ _VA_DRIVER_SUFFIX = "_drv_video.so"
 # Mesa drivers and directly address the two things the old workarounds were
 # about -- using the card at all, and keeping raster work off the CPU under load.
 _GPU_FLAGS = ("--ignore-gpu-blocklist", "--enable-gpu-rasterization")
-_SOFTWARE_FLAGS = ("--disable-gpu", "--disable-gpu-compositing")
+# Software compositing without a hardware GPU process, with ANGLE's SwiftShader
+# giving WebGL a software context (MediaPipe camera gestures need one). The
+# --disable-gpu flags alone leave no WebGL context at all.
+_SOFTWARE_FLAGS = (
+    "--disable-gpu", "--disable-gpu-compositing",
+    "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+)
 
 # Integrated Intel device-id ranges too weak for Chromium's GPU path: the
 # Sandy Bridge through Comet Lake HD/UHD generations (0x0100, Haswell

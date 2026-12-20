@@ -1810,6 +1810,8 @@ like($gpu, qr/startswith\("WEBKIT_"\)/,
 	'webkit.env\'s WebKit-only switches are not copied into Chromium');
 like($gpu, qr/qt\.env/, 'qt.env is the Qt escape hatch');
 like($gpu, qr/--disable-gpu/, 'and JAWNOS_GPU=0 can ask for software rendering');
+like($gpu, qr/--use-gl=angle.*--use-angle=swiftshader.*--enable-unsafe-swiftshader/,
+	'the software path keeps a SwiftShader WebGL context for WebGL pages');
 like($gpu, qr/WebRtcHideLocalIpsWithMdns/,
 	'the remote screen turns off mDNS hiding of host ICE candidates');
 like($gpu, qr/def without_mdns_hiding/,
@@ -2425,17 +2427,17 @@ for name, (cards, nodes, drivers, env) in cases.items():
     out[name] = [e.get("LIBVA_DRIVER_NAME"), e.get("QTWEBENGINE_CHROMIUM_FLAGS")]
 print(json.dumps(out))
 ' 2>&1`;
-	like($matrix, qr/"intel": \["iHD", "--disable-gpu --disable-gpu-compositing"\]/,
+	like($matrix, qr/"intel": \["iHD", "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 		'a weak integrated Intel (Skylake HD 530, the Table) picks iHD decode but the software path');
-	like($matrix, qr/"intel_i965": \["i965", "--disable-gpu --disable-gpu-compositing"\]/,
+	like($matrix, qr/"intel_i965": \["i965", "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 		'older Intel falls back to i965, still software-rendered');
-	like($matrix, qr/"intel_no_driver": \[null, "--disable-gpu --disable-gpu-compositing"\]/,
+	like($matrix, qr/"intel_no_driver": \[null, "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 		'with no Intel VA driver the variable is left unset');
 	like($matrix, qr/"intel_modern": \["iHD", "--ignore-gpu-blocklist --enable-gpu-rasterization"\]/,
 		'a modern integrated Intel (Iris Xe) keeps the GPU path');
 	like($matrix, qr/"intel_forced": \["iHD", "--ignore-gpu-blocklist --enable-gpu-rasterization"\]/,
 		'JAWNOS_GPU=1 forces the GPU path even on a weak integrated Intel');
-	like($matrix, qr/"intel_auto": \["iHD", "--disable-gpu --disable-gpu-compositing"\]/,
+	like($matrix, qr/"intel_auto": \["iHD", "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 		'JAWNOS_GPU=auto is the heuristic, not a force');
 	like($matrix, qr/"hybrid": \["iHD", "--ignore-gpu-blocklist/,
 		'a discrete card beside a weak Intel keeps the GPU path');
@@ -2448,18 +2450,18 @@ print(json.dumps(out))
 	like($matrix, qr/"nvidia_no_driver": \[null, "--ignore-gpu-blocklist/,
 		'and nouveau (no shim) is left unset');
 	for my $virt (qw(virtio bochs vmware vbox qxl)) {
-		like($matrix, qr/"$virt": \[null, "--disable-gpu --disable-gpu-compositing"\]/,
+		like($matrix, qr/"$virt": \[null, "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 			"a virtual $virt GPU gets the software path, not a failing GPU process");
 	}
-	like($matrix, qr/"no_node": \[null, "--disable-gpu --disable-gpu-compositing"\]/,
+	like($matrix, qr/"no_node": \[null, "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 		'no render node means software rendering');
 	like($matrix, qr/"force_virtual": \[null, "--ignore-gpu-blocklist/,
 		'JAWNOS_GPU=1 forces the GPU path even on a virtual card');
-	like($matrix, qr/"gpu_zero": \["iHD", "--disable-gpu --disable-gpu-compositing"\]/,
+	like($matrix, qr/"gpu_zero": \["iHD", "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 		'JAWNOS_GPU=0 asks for software rendering');
 	like($matrix, qr/"disable_gpu": \["iHD", "--disable-gpu --from-real"\]/,
 		'an existing --disable-gpu is never touched');
-	like($matrix, qr/"real_driver": \["i965", "--disable-gpu --disable-gpu-compositing"\]/,
+	like($matrix, qr/"real_driver": \["i965", "--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"\]/,
 		'a driver chosen by the real environment wins over auto-detection');
 	like($matrix, qr/"unknown": \[null, "--ignore-gpu-blocklist/,
 		'an unknown vendor is not guessed, but keeps the GPU path');
