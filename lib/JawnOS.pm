@@ -582,8 +582,10 @@ sub startup {
 	# The browser DOS player is WebAssembly. Mojolicious' type table has no
 	# entry for it, and a streamed compile needs the wasm type, so a browser
 	# would otherwise fetch the 1.5 MB emulator as octets and compile it the
-	# slow way.
+	# slow way. The vendored MediaPipe gesture loader (docs/THIRD-PARTY.md 2.27)
+	# is fetched with import() from an .mjs module, which octets would refuse.
 	$self->types->type(wasm => 'application/wasm');
+	$self->types->type(mjs  => 'application/javascript; charset=UTF-8');
 
 	# A ROM is not a form field: a dropped game can be a disc image or a zip, so
 	# the request cap the rest of the manager lives under (Mojo's 16 MB) is

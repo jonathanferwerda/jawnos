@@ -244,6 +244,7 @@ our @manager_bundle_files = qw(
 	/js/manager/face_tracking.js
 	/js/manager/eye_tracking.js
 	/js/manager/gaze_tracking.js
+	/js/manager/guide_feedback.js
 	/js/manager/clock.js
 	/js/manager/help.js
 	/js/manager/page_agent.js

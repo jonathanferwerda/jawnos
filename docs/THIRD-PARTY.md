@@ -59,6 +59,8 @@ runtime archives carry their own licences (see 2.15).
 | 2.24 | pdf-lib 1.17.1 | https://github.com/Hopding/pdf-lib | **MIT** | `public/js/office/vendor/pdf-lib.min.js` (bundled, unmodified) |
 | 2.25 | face-api.js 0.22.2 (with TensorFlow.js 1.7.0 core) | https://github.com/justadudewhohacks/face-api.js | **MIT** (face-api.js); **Apache-2.0** (TensorFlow.js) | `public/js/vendor/face-api/face-api.min.js` (bundled, unmodified) |
 | 2.26 | face-api.js Tiny Face Detector, Face Landmark 68 and Face Recognition models | https://github.com/justadudewhohacks/face-api.js (`weights/`) | **MIT** | `public/js/vendor/face-api/weights/` (bundled, unmodified) |
+| 2.27 | MediaPipe Tasks Vision JavaScript 0.10.14 (ESM bundle + wasm loader) | https://github.com/google-ai-edge/mediapipe (npm `@mediapipe/tasks-vision`) | **Apache-2.0** | `public/js/vendor/mediapipe/vision_bundle.mjs`, `wasm/` (bundled, unmodified); text in `LICENSE-mediapipe.txt` |
+| 2.28 | MediaPipe Gesture Recognizer model (float16 v1) | https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task | **Apache-2.0** | `public/js/vendor/mediapipe/gesture_recognizer.task` (bundled, unmodified) |
 
 ### 2.1 Piper TTS engine
 

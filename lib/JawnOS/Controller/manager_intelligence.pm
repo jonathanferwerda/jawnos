@@ -74,6 +74,7 @@ sub _intelligence_guide_data {
 		guide_app_hosts_on   => (&subs::guide_app_hosts_enabled() ? 1 : 0),
 		guide_weather_clothes => _health_guide_weather_clothes_on(),
 		guide_env_pad        => _health_guide_env_pad_on(),
+		guide_camera_feedback => _health_guide_camera_feedback_on(),
 		thejawn_companion    => _health_thejawn_companion_on(),
 		thejawn_companion_size => _health_thejawn_companion_size(),
 	};
@@ -706,6 +707,14 @@ sub action_92407 {
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
+	if ($op eq 'guide_camera_feedback') {
+		# Rate a Guide answer by showing the camera a thumb: house-wide like the
+		# weather switch, so every screen offers the gesture after an answer.
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'guide_camera_feedback', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
 	if ($op eq 'guide_character') {
 		my $value = &subs::guide_character_normalize($c->param('value'));
 		&subs::setting_setter({ app => 'health', setting => 'guide_character', value => $value, device => 'all' });
@@ -733,6 +742,17 @@ sub action_92407 {
 		return;
 	}
 	$c->render(json => { ok => 0, error => 'bad op' });
+}
+
+# The camera-gesture rating switch is house-wide like the weather one: every
+# screen offers the thumbs gesture after a Guide answer, and it is off until a
+# person ticks it in the Guide panel. guide_feedback.js reads the layout global
+# and asks /manager/intelligence/guide (op=guide_camera_feedback) on a change.
+sub _health_guide_camera_feedback_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback', device => 'all' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
 # The house's owner person row for a face profile: the principal resolved to

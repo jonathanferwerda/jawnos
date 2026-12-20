@@ -121,6 +121,17 @@ sub desk_bootstrap_stable {
 		$b{$eye_setting} = (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 	}
 
+	# The Guide panel's camera-gesture rating switch: house-wide (the same row
+	# guide_feedback.js writes), so every screen offers the gesture after an
+	# answer; default off until a person ticks it.
+	my $guide_camera_feedback = eval {
+		&subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback', device => 'all' })
+	};
+	$guide_camera_feedback = eval {
+		&subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback' })
+	} unless defined $guide_camera_feedback && !ref $guide_camera_feedback && length $guide_camera_feedback;
+	$b{'guide_camera_feedback'} = (defined $guide_camera_feedback && !ref $guide_camera_feedback && $guide_camera_feedback eq 'on') ? 1 : 0;
+
 	$b{'ai_model_favourites_json'} = encode_json(eval { &subs::ai_model_favourites() } || []);
 
 	my $revision = &subs::code_revision();
