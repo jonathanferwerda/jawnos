@@ -809,6 +809,7 @@ is($mres->[0]{result}{serverInfo}{name}, 'jawnos-write', 'MCP initialize server 
 is($mres->[0]{result}{serverInfo}{version}, '1.0.0', 'MCP initialize server version');
 like($mres->[0]{result}{instructions} // '', qr/jawnos_where.*jawnos_semantic/s, 'MCP initialize tells agents to use the locator and semantic tools first');
 like($mres->[0]{result}{instructions} // '', qr/Do not invoke scripts\/where\.pl or scripts\/code_index\.pl/, 'and not to shell out to the raw scripts');
+like($mres->[0]{result}{instructions} // '', qr/jawnos_privacy_scope.*agent\s+thread/s, 'and to give each agent thread its own privacy scope');
 
 ($code, $mres, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 2, method => 'initialize', params => {} }));
 is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults protocolVersion');
@@ -816,8 +817,12 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 11, 'MCP tools/list returns eleven tools');
+is(scalar(@$tools), 12, 'MCP tools/list returns twelve tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
+ok($tool_by_name{jawnos_privacy_scope}, 'MCP tools/list has jawnos_privacy_scope');
+like($tool_by_name{jawnos_privacy_scope}{description}, qr/unique identifier used only by this thread/i, 'jawnos_privacy_scope asks for a thread-unique id');
+ok($tool_by_name{jawnos_read}{inputSchema}{properties}{scope}, 'jawnos_read schema accepts a scope');
+ok($tool_by_name{jawnos_write}{inputSchema}{properties}{scope}, 'jawnos_write schema accepts a scope');
 ok($tool_by_name{jawnos_write}, 'MCP tools/list has jawnos_write');
 ok($tool_by_name{jawnos_patch}, 'MCP tools/list has jawnos_patch');
 ok($tool_by_name{jawnos_read}, 'MCP tools/list has jawnos_read');
@@ -1003,6 +1008,49 @@ unlike($mread_text, qr/vagina|jane\@example\.com/, 'jawnos_read hides both value
 my $mgrep_text = $mread->[1]{result}{content}[0]{text} // '';
 like($mgrep_text, qr/Leak\.pm:3:.*\[\[ANATOMY_1\]\]/, 'jawnos_grep filters the matched line');
 unlike($mgrep_text, qr/vagina/, 'jawnos_grep hides the matched term');
+
+# --- a thread scope persists its sealed vault across server processes --------
+{
+	local $ENV{JAWNOS_PRIVACY_VAULT_DIR} = "$tmp/privacy-vault";
+	local $ENV{JAWNOS_HOUSE_KEY_FILE} = "$tmp/privacy-house.key";
+	my $mscope = 'thread-scope-' . int(rand(1_000_000));
+	my ($c1, $m1, $e1) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 60, method => 'initialize', params => { clientInfo => { name => 'zed' } } },
+		{ jsonrpc => '2.0', id => 61, method => 'tools/call', params => { name => 'jawnos_privacy_scope', arguments => { id => $mscope } } },
+		{ jsonrpc => '2.0', id => 62, method => 'tools/call', params => { name => 'jawnos_read', arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm', scope => $mscope } } },
+	);
+	is($c1, 0, 'scoped MCP session exits 0') or diag("stderr: $e1");
+	my $scope_text = $m1->[1]{result}{content}[0]{text} // '';
+	like($scope_text, qr/privacy scope: \Q$mscope\E/, 'jawnos_privacy_scope adopts the thread id');
+	like($scope_text, qr/vault: on/, 'and reports the sealed vault');
+	my $read_text = $m1->[2]{result}{content}[0]{text} // '';
+	my ($tok) = $read_text =~ /(\[\[EMAIL_[0-9A-F]+\]\])/;
+	ok(defined $tok, 'a scoped read returns a stable hex placeholder');
+	unlike($read_text, qr/jane\@example\.com/, 'the raw email stays hidden');
+	my ($c2, $m2, $e2) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 63, method => 'tools/call', params => { name => 'jawnos_read', arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm', scope => $mscope } } });
+	my $read2 = $m2->[0]{result}{content}[0]{text} // '';
+	my ($tok2) = $read2 =~ /(\[\[EMAIL_[0-9A-F]+\]\])/;
+	is($tok2, $tok, 'a second server process keeps the same token for the scope');
+	my @vfiles = glob("$tmp/privacy-vault/*.sealed");
+	is(scalar(@vfiles), 1, 'one sealed vault file exists for the scope');
+	my $vblob = read_raw($vfiles[0]);
+	like($vblob, qr/^PV1:/, 'the vault file is a sealed blob');
+	unlike($vblob, qr/jane\@example\.com/, 'and carries no raw private value');
+	my $dest = "$tmp/scope-restored.txt";
+	my ($c3, $m3, $e3) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 64, method => 'tools/call', params => { name => 'jawnos_run', arguments => { command => "printf %s '$tok' > $dest", scope => $mscope } } });
+	is($c3, 0, 'scoped jawnos_run exits 0') or diag("stderr: $e3");
+	like(read_raw($dest), qr/jane\@example\.com/, 'a scoped placeholder restores in a later tool call');
+	my ($c4, $m4, $e4) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 65, method => 'tools/call', params => { name => 'jawnos_read', arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm', scope => 'other-thread-' . $mscope } } });
+	my $read4 = $m4->[0]{result}{content}[0]{text} // '';
+	my ($tok4) = $read4 =~ /(\[\[EMAIL_[0-9A-F]+\]\])/;
+	isnt($tok4, $tok, 'another scope gives the same value a different token');
+	my ($c5, $m5, $e5) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 66, method => 'tools/call', params => { name => 'jawnos_read', arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm', scope => 'no' } } });
+	ok($m5->[0]{error}, 'an invalid scope id is refused');
+}
 ok(!$mread->[2]{result}{isError}, 'jawnos_patch accepts placeholder old/new text');
 like(read_raw("$wt/lib/Leak.pm"), qr/my \$word = 'vagina'; # kept/, 'jawnos_patch restores placeholders before writing');
 unlike(read_raw("$wt/lib/Leak.pm"), qr/\[\[ANATOMY_1\]\]/, 'the file never receives a placeholder');

@@ -4228,8 +4228,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $pf_ready = eval { require './lib/JawnOS/Domain/PrivacyFilter.pm'; 1 }
 			|| eval { require 'JawnOS/Domain/PrivacyFilter.pm'; 1 };
 		my $privacy_policy = $pf_ready ? eval { &subs::privacy_filter_policy('tool', 'coding_assistant', {}) } : {};
+		my $privacy_scope = (ref $opt eq 'HASH' && defined $opt->{'privacy_scope'} && !ref $opt->{'privacy_scope'})
+			? "$opt->{'privacy_scope'}" : undef;
 		my $privacy_state = ($pf_ready && ref $privacy_policy eq 'HASH' && $privacy_policy->{'enabled'})
-			? &subs::privacy_filter_start($privacy_policy) : undef;
+			? &subs::privacy_filter_start($privacy_policy, $privacy_scope) : undef;
 		my $secret_col = sub {
 			return &subs::privacy_filter_column_secret($_[0]) if $pf_ready;
 			my $c = lc(defined $_[0] ? "$_[0]" : '');
@@ -4266,6 +4268,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $out = $rows
 			? join("\n", @lines) . "\n($rows row" . ($rows == 1 ? '' : 's') . ($more ? ' shown; capped at ' . $max_rows : '') . ')'
 			: 'no rows';
+		eval { &subs::privacy_filter_flush($privacy_state) } if $privacy_state;
 		my $privacy_report = $privacy_state ? &subs::privacy_filter_report($privacy_state) : undef;
 		$out .= "\n(privacy filter: " . $privacy_report->{'replaced'} . ' value(s) replaced with placeholders; do not guess hidden values)'
 			if $privacy_report && $privacy_report->{'replaced'};
@@ -5163,6 +5166,10 @@ sub coding_system_prompt {
 	# batch rules are stated here in both phases: semantic alone, locate not
 	# grep for a named symbol, and which verbs may batch (in order).
 	$system .= "\nBatch rules: semantic goes alone in its own turn (never with grep); to find a named symbol use locate with body:true rather than grep (grep is for literals); batch only the read/check verbs plus write/patch/test/run/terminal, which execute in order.\n";
+	my $privacy_scope = eval { &subs::coding_privacy_scope($conversation) } // '';
+	if (length $privacy_scope) {
+		$system .= "\nPrivacy scope for this thread: $privacy_scope. Private values appear as stable placeholders such as [[EMAIL_3FA9C1D2]] that only this thread\'s sealed vault resolves for your tools; subagents inherit the scope. Include the scope id in any subagent brief or handoff, and pass it as the scope on MCP tools acting for this thread. Never write a raw hidden value into a brief.\n";
+	}
 	# No clock here: a changing line at the head of a request invalidates the
 	# whole prefix cache. The run appends coding_time_line to its instruction,
 	# after the history, where it costs nothing to change.

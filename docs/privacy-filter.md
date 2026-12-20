@@ -16,7 +16,9 @@ anatomical words.
 | `profanity` | common English swearing, slurs and masked spellings | `[expletive]` |
 | `custom` | terms in the house setting's `extra_terms` | `[[CUSTOM_1]]` (restored in the reply) |
 
-Numbered placeholders are unique per value within one call. The provider sees
+Numbered placeholders are unique per value within one call. In a scoped agent
+thread (see below) a value gets a stable HMAC token such as `[[EMAIL_3FA9C1D2]]`
+that is the same across calls, processes and inherited subagents. The provider sees
 only the placeholder; the reply is mapped back locally in `ai_response_text`,
 `ai_response_reasoning` and the live streaming sink, so Guide and Evaluation
 still answer naturally. Underscores are boundaries too, so a code identifier
@@ -63,6 +65,46 @@ embedding endpoints (which index local text as before).
   upstream. `--sql` rejects anything but one `SELECT`/`WITH ... SELECT`, opens
   the database read-only, caps rows and redacts secret columns.
 
+## Scoped vault (agent threads)
+
+An agent thread can name its own **privacy scope** — a unique identifier used
+only by that thread — so placeholders survive across calls, tool chains and
+subagent handoffs without ever leaking a raw value to the provider.
+
+- **Where the scope comes from.** The MCP server has `jawnos_privacy_scope`
+  (pass the thread's unique id, or omit it and the server mints one); every MCP
+  tool accepts an optional `scope` argument and defaults to the active scope.
+  A Coding conversation derives a stable scope from its conversation name
+  (`coding_privacy_scope`) and passes it to every model call, `sql`/tool call
+  and subagent. A child inherits the parent's scope through the handoff; it
+  must not start a fresh one when it needs to resolve the parent's tokens.
+- **Stable tokens.** In a scoped state a restorable value becomes
+  `[[PREFIX_XXXXXXXX]]` (uppercase hex, e.g. `[[EMAIL_3FA9C1D2]]`), derived by
+  HMAC from the scope key and the value. The same value keeps the same token in
+  any order or process; another scope gives it a different token, so a token
+  from one thread can never restore to another thread's value. Unscoped calls
+  keep the numbered tokens (`jane@example.com`).
+- **Sealed at rest.** The token→value map is written to
+  `$XDG_STATE_HOME/jawnos/privacy-vault/<hash>.sealed` (else
+  `~/.local/state/jawnos/privacy-vault/`), mode 0600, as a `PV1:` blob: PBKDF2
+  (10000, SHA-256) over the machine house key (`~/.house.key`) plus the scope
+  id, AES-256-GCM with the scope bound into the AAD. Only the placeholder map is
+  stored; secrets and profanity are fixed labels and are never persisted. It
+  lives outside `~/.president`, which `./jawn` wipes at boot, and is never put
+  in the database, sync or backups.
+- **Temporary.** A sliding expiry (default TTL 4h, under 5h) refreshes at most
+  every 30 min while the thread is active, so a conversation lasting past 12h
+  stays alive while idle scopes are dropped. An expired or unreadable vault is
+  dropped and replaced, old vault files past the TTL are swept, and
+  `privacy_vault_purge` removes one; the status call reports entries and expiry
+  without revealing values.
+- **Threat model.** The scope id is a locator, not a secret — it may appear in
+  the prompt and in a subagent brief. The seal key comes from the machine's
+  `~/.house.key`, which never leaves the machine; a copied vault file or
+  another scope cannot open it. The vault still holds plaintext in the agent
+  process's memory, so it is not a boundary against code running as the same OS
+  user.
+
 ## Settings
 
 The setting lives in app `__president`, key `privacy_filter`, as JSON. It is
@@ -80,6 +122,7 @@ categories, personal and anatomy restored, local Ollama untouched).
     "secret": 0, "personal": 1, "profanity": 0, "anatomy": 1, "custom": 1
   },
   "extra_terms": ["Project X"],
+  "vault": { "enabled": 1, "ttl": 14400, "refresh": 1800 },
   "providers": {
     "alibaba": { "categories": { "anatomy": 1 } }
   }
@@ -92,6 +135,10 @@ categories, personal and anatomy restored, local Ollama untouched).
   uses numbered placeholders (restorable) or a fixed readable label.
 - `extra_terms`: words or phrases to hide as `[[CUSTOM_n]]`; a good place for
   names you do not want sent to a provider.
+- `vault`: the scoped agent-thread vault. `ttl` is the idle lifetime in seconds
+  (clamped under 5h, default 4h); `refresh` is how often activity slides the
+  expiry forward (default 1800s, at least 30s); `enabled => 0` keeps scoped
+  tokens stable in memory only and never writes a file.
 - `providers`: per-provider overrides keyed by provider id (`alibaba`,
   `alibaba_subscription`, `openai`, `ollama_cloud`, custom endpoints as
   `custom_<name>`, ...). `*` is the fallback. Custom OpenAI-compatible
@@ -107,11 +154,21 @@ the default applies everywhere without writing a row.
 
 - `subs::privacy_filter_policy` - provider/local decision and merged config.
 - `subs::privacy_filter_start` / `apply` / `restore` / `report` - one filter
-  state per call; `apply` returns filtered text, `restore` maps numbered tokens
-  back, `report` carries counts only (never hidden values).
-- `subs::privacy_filter_outbound` - filters a system prompt plus messages.
+  state per call (or one scoped state per thread); `apply` returns filtered
+  text, `restore` maps tokens back, `report` carries counts only (never hidden
+  values).
+- `subs::privacy_filter_outbound` - filters a system prompt plus messages and
+  takes the scope from `opt->{privacy_scope}`.
+- `subs::privacy_filter_flush` - saves a dirty scoped vault and slides its
+  expiry when the refresh interval has passed.
+- `subs::privacy_vault_scope_new` / `privacy_vault_scope_valid` /
+  `privacy_scope_for_thread` - scope ids; `privacy_vault_status` /
+  `privacy_vault_purge` - read status without values / remove a scope's file.
 - `subs::privacy_filter_stream_push` / `finish` / `reset` - streaming restore.
 - `subs::privacy_filter_column_secret` - whole-column secret/PII check.
-- `scripts/privacy_filter.pl` - the CLI for the outside agent.
+- `scripts/agent_write_mcp.pl` - the CLI for the outside agent; per-scope
+  states, `jawnos_privacy_scope` and the `scope` argument on every tool.
+- `lib/JawnOS/Domain/Coding.pm` - `coding_privacy_scope`; the run, its tools
+  and its subagents carry `privacy_scope`.
 
-Tests: `t/1365-privacy-filter.t`.
+Tests: `t/1365-privacy-filter.t` and `t/2077-agent-write.t`.

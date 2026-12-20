@@ -26,7 +26,9 @@ subs::preload($_) for qw(
 	privacy_filter_policy privacy_filter_start privacy_filter_apply
 	privacy_filter_restore privacy_filter_report privacy_filter_outbound
 	privacy_filter_text privacy_filter_stream_push privacy_filter_stream_finish
-	privacy_filter_stream_reset privacy_filter_column_secret
+	privacy_filter_stream_reset privacy_filter_column_secret privacy_filter_flush
+	privacy_vault_scope_new privacy_vault_scope_valid privacy_vault_status
+	privacy_vault_purge privacy_scope_for_thread _pv_file _pv_open _pv_scope_secret
 	ai_chat_raw ai_response_text ai_response_reasoning ai_response_parts
 	ai_wire_message ai_wire_cache_mark ai_chat_output_budget ai_thinking_level
 	ai_provider_slot_acquire ai_model_bucket
@@ -354,6 +356,96 @@ sub run_script {
 	is($bcode, 1, 'the CLI SQL mode refuses a write');
 	my $berr = eval { decode_json($bout) };
 	like(($berr ? $berr->{'error'} : $bout), qr/only SELECT or WITH/, 'and says why');
+}
+
+# ---------------------------------------------------------------- scoped vault
+{
+	my $vdir = tempdir(CLEANUP => 1);
+	local $ENV{JAWNOS_PRIVACY_VAULT_DIR} = "$vdir/vault";
+	local $ENV{JAWNOS_HOUSE_KEY_FILE} = "$vdir/house.key";
+	my $p = policy('alibaba', { privacy_filter => { vault => { enabled => 1, ttl => 120, refresh => 30 } } });
+	my $scope = subs::privacy_vault_scope_new();
+	ok(length($scope) >= 16, 'a private scope id can be minted');
+	is(subs::privacy_vault_scope_valid($scope), $scope, 'and validates as a scope');
+	is(subs::privacy_vault_scope_valid('no'), '', 'a too-short scope is refused');
+	my $s1 = subs::privacy_filter_start($p, $scope);
+	is($s1->{'scope'}, $scope, 'the filter state carries its scope');
+	my $out = subs::privacy_filter_apply($s1, 'mail jane@example.com now');
+	like($out, qr/\[\[EMAIL_[0-9A-F]{8}\]\]/, 'a scoped value gets a stable hex placeholder');
+	unlike($out, qr/jane\@example\.com/, 'the scoped filter hides the value');
+	subs::privacy_filter_flush($s1);
+	my $file = subs::_pv_file($scope);
+	ok(-f $file, 'the vault file exists under the state dir');
+	is(sprintf('%o', (stat($file))[2] & 07777), '600', 'the vault file is owner-only');
+	my $blob = '';
+	{ open(my $fh, '<', $file) or die "open vault: $!"; local $/; $blob = <$fh>; close $fh; }
+	like($blob, qr/^PV1:/, 'the vault is a sealed blob');
+	unlike($blob, qr/jane\@example\.com/, 'the raw value is not stored in the clear');
+	my ($tok) = $out =~ /(\[\[EMAIL_[0-9A-F]+\]\])/;
+	my $s2 = subs::privacy_filter_start($p, $scope);
+	is(subs::privacy_filter_restore("about $tok", $s2), 'about jane@example.com',
+		'a fresh state with the same scope restores the placeholder from the vault');
+	is($s2->{'restore_map'}{$tok}, 'jane@example.com', 'the vault loads into a fresh state map');
+	is(subs::privacy_filter_apply($s2, 'mail jane@example.com now'), $out,
+		'the same value keeps the same token across calls and processes');
+	my $other = subs::privacy_vault_scope_new();
+	my $s3 = subs::privacy_filter_start($p, $other);
+	my $out3 = subs::privacy_filter_apply($s3, 'mail jane@example.com now');
+	my ($tok3) = $out3 =~ /(\[\[EMAIL_[0-9A-F]+\]\])/;
+	isnt($tok3, $tok, 'another scope gives the same value a different token');
+	my $status = subs::privacy_vault_status($scope, $p);
+	ok($status->{'ok'}, 'the vault status opens the scope');
+	is($status->{'entries'}, 1, 'and counts one stored value');
+	ok($status->{'expires'} > time(), 'the expiry is in the future');
+	my $stolen = subs::_pv_open(subs::_pv_scope_secret($other), $other, $blob);
+	is($stolen, undef, 'a different scope key cannot open the vault');
+	# a corrupt/unreadable vault is dropped and replaced, never stuck
+	my $cscope = subs::privacy_vault_scope_new();
+	my $cs1 = subs::privacy_filter_start($p, $cscope);
+	subs::privacy_filter_apply($cs1, 'mail jane@example.com now');
+	subs::privacy_filter_flush($cs1);
+	my $cfile = subs::_pv_file($cscope);
+	{ open(my $cfh, '>', $cfile) or die "open corrupt vault: $!"; print $cfh 'PV1:not-a-real-blob'; close $cfh; }
+	my $cs2 = subs::privacy_filter_start($p, $cscope);
+	is(scalar(keys %{ $cs2->{'restore_map'} || {} }), 0, 'an unreadable vault starts fresh');
+	ok(!-e $cfile, 'and the bad file is dropped');
+	subs::privacy_filter_apply($cs2, 'mail jane@example.com now');
+	subs::privacy_filter_flush($cs2);
+	ok(-f $cfile, 'a new vault is written on the next activity');
+	ok(subs::privacy_vault_purge($cscope), 'the replacement vault purges cleanly');
+	ok(subs::privacy_vault_purge($scope), 'purging the scope removes its vault');
+	ok(!-e $file, 'and the file is gone');
+	is(subs::privacy_scope_for_thread('coding', 'thread-a'), subs::privacy_scope_for_thread('coding', 'thread-a'),
+		'a thread scope is stable');
+	isnt(subs::privacy_scope_for_thread('coding', 'thread-a'), subs::privacy_scope_for_thread('coding', 'thread-b'),
+		'and unique per thread');
+
+	# activity slides the expiry forward after the refresh interval
+	my $rp = policy('alibaba');
+	$rp->{'vault'} = { enabled => 1, ttl => 5, refresh => 1 };
+	my $rscope = subs::privacy_vault_scope_new();
+	my $r1 = subs::privacy_filter_start($rp, $rscope);
+	subs::privacy_filter_apply($r1, 'mail jane@example.com now');
+	subs::privacy_filter_flush($r1);
+	my $e1 = subs::privacy_vault_status($rscope, $rp)->{'expires'};
+	select(undef, undef, undef, 1.2);
+	my $r2 = subs::privacy_filter_start($rp, $rscope);
+	subs::privacy_filter_apply($r2, 'still talking');
+	subs::privacy_filter_flush($r2);
+	my $e2 = subs::privacy_vault_status($rscope, $rp)->{'expires'};
+	ok($e2 > $e1, 'thread activity refreshes the vault expiry after the refresh interval');
+
+	# an idle scope past its TTL is dropped rather than resurrected
+	my $sp = policy('alibaba');
+	$sp->{'vault'} = { enabled => 1, ttl => 1, refresh => 1 };
+	my $escope = subs::privacy_vault_scope_new();
+	my $es1 = subs::privacy_filter_start($sp, $escope);
+	subs::privacy_filter_apply($es1, 'mail jane@example.com now');
+	subs::privacy_filter_flush($es1);
+	select(undef, undef, undef, 1.2);
+	my $es2 = subs::privacy_filter_start($sp, $escope);
+	is(scalar(keys %{ $es2->{'restore_map'} || {} }), 0, 'an expired vault is dropped, not resurrected');
+	ok(!-e subs::_pv_file($escope), 'and its file is removed');
 }
 
 done_testing();

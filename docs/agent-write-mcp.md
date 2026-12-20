@@ -43,9 +43,12 @@ Tools:
   string), plus optional `test`, `dry_run`, `expect_sha256`. Patches an existing
   file like `--patch` / `--diff`.
 - `jawnos_read` — arguments `path` (required), optional `offset` (1-based line),
-  `limit` (line count), `max_bytes`. Reads the file or range through
+  `limit` (line count), `max_bytes`, `scope`. Reads the file or range through
   `PrivacyFilter`; secret/personal/anatomy/profanity terms become fixed or
-  numbered placeholders, never the raw value. Each returned line is prefixed
+- `jawnos_read` — arguments `path` (required), optional `offset` (1-based line),
+  `limit` (line count), `max_bytes`, `scope`. Reads the file or range through
+  `PrivacyFilter`; secret/personal/anatomy/profanity terms become fixed or
+  placeholder tokens, never the raw value. Each returned line is prefixed
   with its 1-based line number and a tab.
 - `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`,
   `include` (filename glob), `max_matches` (default 50, max 200),
@@ -81,20 +84,22 @@ Tools:
   and lists the test files that claim those paths plus any path no test claims
   (the full suite runs for an unmapped path), without running anything.
 - `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
-  `timeout` seconds (1..300, default 60). Runs one shell command on the
+  `timeout` seconds (1..300, default 60), `scope`. Runs one shell command on the
   conversation host and returns its combined, capped output through
   `PrivacyFilter`, so commands like `perl scripts/guide_audit.pl --days 7` or
   `perl scripts/tests_for.pl ... --run` work without exposing raw private or
-  censor-triggering text. Exit status is reported.
+  censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
 - `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
-  240). Runs a subagent loop in the calling worker thread with `jawnos_read`,
+  240), `privacy_scope` (the thread's privacy scope id; defaults to the active
+  scope). Runs a subagent loop in the calling worker thread with `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
   `jawnos_tests` and `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
-  shares the server's one `PrivacyFilter` state and placeholder numbering. The
+  inherits the thread's privacy scope and placeholder vault, and the same tokens
+  resolve across parent and child. The
   model comes from the Coding agent's configured model via
   `scripts/agent_subagent.pl` (booting `perl/Manager.pl` once per turn). A
   subagent cannot see this thread, start another subagent, commit, push or
@@ -104,9 +109,23 @@ Tools:
   (tests use a fake one). `jawnos_run` in read scope is still a shell: shipping,
   restart and git-mutation commands are refused, but it is not a filesystem
   sandbox, so use a write scope with `paths` when edits are intended.
+- `jawnos_privacy_scope` — arguments `id` (optional; omit to mint a random one).
+  Sets the active scope for this MCP process and returns the id, vault state and
+  expiry. Call it once at the start of each agent thread with a unique id, then
+  pass that `scope` on every tool call and in every subagent brief.
 
-All read-side output comes from one `PrivacyFilter` state per MCP process, so
-repeated reads use the same placeholders. The server handles requests
+All read-side output comes from a `PrivacyFilter` state keyed by the thread's
+`scope` (the active one set by `jawnos_privacy_scope`, or the `scope` argument
+on the call), so repeated reads use the same placeholders and a restarted
+server or a subagent given the same scope keeps them. Without a scope the
+server keeps one process-wide state with numbered placeholders and no vault.
+A scope with the vault enabled gives values stable HMAC tokens and stores the
+token→value map in a sealed, temporary vault under
+`$XDG_STATE_HOME/jawnos/privacy-vault/` (else
+`~/.local/state/jawnos/privacy-vault/`), encrypted with `~/.house.key` and
+bound to the scope id. The expiry slides on activity (default 4h idle, refreshed
+at most every 30 min); the vault never enters `~/.president`, the database,
+sync or backups. The server handles requests
 concurrently: each `tools/call` runs in a worker thread while the main loop keeps
 reading stdin, so a long `jawnos_run` does not block another agent's read or
 write. Responses are serialized under a mutex and matched by JSON-RPC `id` (they
@@ -120,7 +139,7 @@ calls lock all their targets in sorted path order. `jawnos_write` and `jawnos_pa
 restore those placeholders back to the original terms before invoking
 `agent_write.pl`, and the write/patch result text is filtered on the way back to
 the agent, so an edit never writes a placeholder and the agent never sees the
-raw term.
+raw term. The same restore runs on a `jawnos_run` command before it executes.
 
 Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `files` (with `path`, `display`, `rel`, `sha256`, `hunks`), `tests`,

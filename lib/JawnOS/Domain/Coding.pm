@@ -1464,6 +1464,19 @@ sub coding_conversation_key {
 	return length $conversation ? $conversation : 'coding';
 }
 
+# The thread's privacy scope: one stable, thread-unique identifier used for its
+# sealed placeholder vault. Subagents inherit it through the run options, so
+# the same value keeps the same token across the parent, the children and every
+# tool call while another thread never shares the map.
+sub coding_privacy_scope {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $scope = eval { &subs::privacy_scope_for_thread('coding', $name) };
+	return $scope if defined $scope && !ref $scope && length $scope;
+	require Digest::SHA;
+	return substr(Digest::SHA::sha256_hex("jawnos-coding-scope\0" . $name), 0, 32);
+}
+
 # One conversation's model, thinking and host choices. A conversation that never
 # chose any of them answers with the house's coding role, so an old thread keeps
 # behaving as it did and only a deliberate choice departs from the default.
@@ -3424,6 +3437,8 @@ sub coding_model_ping {
 		slot_wait            => 3,
 	);
 	$ping_opt{'run'} = $opt->{'run'} if defined $opt->{'run'} && length "$opt->{'run'}";
+	$ping_opt{'privacy_scope'} = $opt->{'privacy_scope'}
+		if defined $opt->{'privacy_scope'} && length "$opt->{'privacy_scope'}";
 	my $ok = eval {
 		# A keep-warm ping is silent: a transient failure must not be spoken aloud.
 		no warnings 'once';
@@ -4117,7 +4132,7 @@ sub coding_run_subagent {
 			return 0 if !$force && !&coding_ping_due($child_last_warm, $now, $child_ping_seconds);
 			$child_last_warm = $now;
 			return &coding_model_ping($opt->{'model'}, $child_keep_system, $child_keep_history,
-				$child_keep_thinking, { run => $opt->{'run'}, why => $why });
+				$child_keep_thinking, { run => $opt->{'run'}, why => $why, privacy_scope => $opt->{'privacy_scope'} });
 		};
 		my $turns = 0;
 		my $child_parse_fail_streak = 0;
@@ -4165,7 +4180,7 @@ sub coding_run_subagent {
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $child_call_win->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1, cache_note => $child_cache_note }
+				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1, cache_note => $child_cache_note, privacy_scope => $opt->{'privacy_scope'} }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -4182,7 +4197,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)' }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -4213,7 +4228,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)' }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -4268,7 +4283,7 @@ sub coding_run_subagent {
 					my @items;
 					foreach my $batch_idx (0 .. $#{$batch_list}) {
 						my $sub = $batch_list->[$batch_idx];
-						my $sobs = &Manager::coding_execute(undef, $sub, \%touched, { ping => $child_ping });
+						my $sobs = &Manager::coding_execute(undef, $sub, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'} });
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
 						# Labelled like the combined answer the model sees, so the
 						# stored step itself shows it rode in a batch - unlabelled,
@@ -4295,14 +4310,14 @@ sub coding_run_subagent {
 					$write_ok = 0 unless &coding_child_write_ok($p, \@paths);
 				}
 				$obs = $write_ok
-					? &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping })
+					? &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'} })
 					: 'refused: that path is not one of this subagent\'s allowed paths';
 			}
 			elsif (&coding_child_allowed($verb)) {
 				if ($verb eq 'run' && !&coding_child_run_ok($act->{'command'})) {
 					$obs = 'refused: a subagent may not ship or restart the tree';
 				}
-				else { $obs = &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping }); }
+				else { $obs = &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'} }); }
 			}
 			else {
 				$obs = 'refused: a subagent may not ' . ($verb || 'do that')
@@ -5675,6 +5690,10 @@ sub coding_run_job {
 		my $thinking = &subs::coding_conversation_thinking($config);
 		die "No Coding model is set (Configure \x{2192} Platform).\n" unless length $model;
 		$state->{'model'} = $model;
+		# This thread's privacy scope: one stable id shared with its subagents
+		# and tool calls, so the sealed placeholder vault keeps the same tokens
+		# across calls and across processes.
+		my $privacy_scope = &coding_privacy_scope($conversation);
 		# The prior thread tells us whether this is a first ask or a follow-up. A
 		# follow-up already has the context, so the new hint is for a vague first
 		# ask; the carried window below decides if the prior hint stays.
@@ -5792,7 +5811,7 @@ sub coding_run_job {
 			return 0 if !$force && !&coding_ping_due($last_warm, $now, $ping_seconds);
 			$last_warm = $now;
 			return &coding_model_ping($model, $keep_system, $keep_history, $keep_thinking,
-				{ run => $id, why => $why });
+				{ run => $id, why => $why, privacy_scope => $privacy_scope });
 		};
 		# The carried window also carries the level its last call ran at: start
 		# this pass in that slot, so its first request extends the predecessor in
@@ -5995,7 +6014,7 @@ sub coding_run_job {
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $call_win->{'text'} },
 				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-				$turn_thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1, cache_note => $cache_note }
+				$turn_thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1, cache_note => $cache_note, privacy_scope => $privacy_scope }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -6017,7 +6036,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)' }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)', privacy_scope => $privacy_scope }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -6076,7 +6095,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)' }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)', privacy_scope => $privacy_scope }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -6221,6 +6240,7 @@ sub coding_run_job {
 						count        => $children,
 						max          => $child_max,
 						run          => $id,
+						privacy_scope => $privacy_scope,
 						conversation => $conversation,
 						phase        => $phase,
 						system       => $system_full,
@@ -6306,13 +6326,13 @@ sub coding_run_job {
 							# unless the thread auto-approves, then run confirmed.
 							my $bwhy = &subs::coding_terminal_destructive($sub->{'command'} // '');
 							if (length $bwhy && &coding_conversation_auto_approve($conversation)) {
-								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1, ping => $ping_run });
+								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1, ping => $ping_run, privacy_scope => $privacy_scope });
 							}
 							elsif (length $bwhy) {
 								$staged_turn{ $tries - 1 } = 1;
 								my $bverdict = &coding_await_terminal($id, $conversation, $sub, $bwhy, undef, $ping_run);
 								if ($bverdict eq 'approved') {
-									$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1, ping => $ping_run });
+									$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1, ping => $ping_run, privacy_scope => $privacy_scope });
 								}
 								elsif ($bverdict eq 'rejected') {
 									$sobs = 'refused: the person declined that command, so nothing ran.';
@@ -6323,11 +6343,11 @@ sub coding_run_job {
 								}
 							}
 							else {
-								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run });
+								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run, privacy_scope => $privacy_scope });
 							}
 						}
 						else {
-							$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run });
+							$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run, privacy_scope => $privacy_scope });
 							if (($sub->{'action'} // '') eq 'run' && defined $sobs && $sobs =~ /^refused:/) {
 								$sobs = &subs::coding_tool_run_refusal($sobs);
 								$refused_step_verb = 'run';
@@ -6450,7 +6470,7 @@ sub coding_run_job {
 						$lookup_state{'seen'} = 1;
 					}
 					$obs = &Manager::coding_execute(undef, $action, \%touched,
-						{ access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run });
+						{ access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run, privacy_scope => $privacy_scope });
 					# A run command that missed its whitelist is the same loop
 					# in another shape: harden it and count it like any other
 					# refused tool. The second one ends the run.

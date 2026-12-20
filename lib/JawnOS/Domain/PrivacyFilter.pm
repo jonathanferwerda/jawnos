@@ -46,7 +46,11 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 no warnings 'experimental::args_array_with_signatures';
 
-use JSON::PP qw(decode_json);
+use Digest::SHA qw(hmac_sha256_hex sha256_hex);
+use Fcntl qw(:flock O_CREAT O_EXCL O_RDWR O_WRONLY);
+use File::Path qw(make_path);
+use JSON::PP qw(decode_json encode_json);
+use MIME::Base64 qw(decode_base64 encode_base64);
 
 our $PRIVACY_FILTER_SCHEMA = 1;
 
@@ -256,6 +260,7 @@ $pf_merge_config = sub {
 	$out{'restore'} = { %{ ref $base->{'restore'} eq 'HASH' ? $base->{'restore'} : {} } };
 	$out{'extra_terms'} = [ @{ ref $base->{'extra_terms'} eq 'ARRAY' ? $base->{'extra_terms'} : [] } ];
 	$out{'providers'} = { %{ ref $base->{'providers'} eq 'HASH' ? $base->{'providers'} : {} } };
+	$out{'vault'} = { %{ ref $base->{'vault'} eq 'HASH' ? $base->{'vault'} : { enabled => 1, ttl => 14400, refresh => 1800 } } };
 	if (exists $over->{'enabled'}) {
 		$out{'enabled'} = _pf_bool($over->{'enabled'}, 1);
 	}
@@ -299,6 +304,30 @@ $pf_merge_config = sub {
 			$out{'providers'}{lc $name} = $over->{'providers'}{$name};
 		}
 	}
+	if (exists $over->{'vault'}) {
+		my $v = $over->{'vault'};
+		if (!ref $v) {
+			$out{'vault'}{'enabled'} = _pf_bool($v, 1);
+		}
+		elsif (ref $v eq 'HASH') {
+			if (exists $v->{'enabled'}) {
+				$out{'vault'}{'enabled'} = _pf_bool($v->{'enabled'}, $out{'vault'}{'enabled'});
+			}
+			if (defined $v->{'ttl'} && !ref $v->{'ttl'} && $v->{'ttl'} =~ /^\d+$/) {
+				my $ttl = $v->{'ttl'} + 0;
+				$ttl = 60 if $ttl < 60;
+				$ttl = 17400 if $ttl > 17400;
+				$out{'vault'}{'ttl'} = $ttl;
+			}
+			if (defined $v->{'refresh'} && !ref $v->{'refresh'} && $v->{'refresh'} =~ /^\d+$/) {
+				my $r = $v->{'refresh'} + 0;
+				$r = 30 if $r < 30;
+				my $ttl = $out{'vault'}{'ttl'} || 14400;
+				$r = $ttl if $r > $ttl;
+				$out{'vault'}{'refresh'} = $r;
+			}
+		}
+	}
 	return \%out;
 };
 
@@ -310,6 +339,7 @@ sub privacy_filter_defaults() {
 		restore     => { %DEFAULT_RESTORE },
 		extra_terms => [],
 		providers   => {},
+		vault       => { enabled => 1, ttl => 14400, refresh => 1800 },
 	};
 }
 
@@ -376,16 +406,358 @@ sub privacy_filter_policy($provider, $role, $opt) {
 			map { $_ => (_pf_bool($cfg->{'restore'}{$_}, $DEFAULT_RESTORE{$_}) ? 1 : 0) } @CATEGORIES
 		},
 		extra_terms => [ @{ ref $cfg->{'extra_terms'} eq 'ARRAY' ? $cfg->{'extra_terms'} : [] } ],
+		vault       => _pf_vault_cfg($cfg),
 	};
+}
+
+# ---- scoped privacy vault ---------------------------------------------------
+# A thread-scoped placeholder map, sealed at rest with this machine's house
+# key (~/.house.key). The scope id is a locator, not a secret: the seal key
+# comes from the key file and the id is bound into the AAD, so another thread
+# or another machine cannot open the file by naming the scope. Files live
+# under the XDG state dir, because ~/.president is wiped at boot. The expiry
+# slides on activity: a live thread keeps its map, an idle one is dropped
+# after the TTL (under five hours).
+my $PV_PREFIX = 'PV1:';
+my $PV_AAD = 'jawnos-privacy-vault-v1';
+my $PV_DEFAULT_TTL = 14400;
+my $PV_DEFAULT_REFRESH = 1800;
+
+sub _pf_vault_cfg {
+	my ($policy) = @_;
+	my $v = (ref $policy eq 'HASH' && ref $policy->{'vault'} eq 'HASH') ? $policy->{'vault'} : {};
+	my $ttl = (defined $v->{'ttl'} && !ref $v->{'ttl'} && $v->{'ttl'} =~ /^\d+$/) ? $v->{'ttl'} + 0 : $PV_DEFAULT_TTL;
+	$ttl = 1 if $ttl < 1;
+	$ttl = 17400 if $ttl > 17400;
+	my $refresh = (defined $v->{'refresh'} && !ref $v->{'refresh'} && $v->{'refresh'} =~ /^\d+$/) ? $v->{'refresh'} + 0 : $PV_DEFAULT_REFRESH;
+	$refresh = 1 if $refresh < 1;
+	$refresh = $ttl if $refresh > $ttl;
+	return {
+		enabled => _pf_bool($v->{'enabled'}, 1) ? 1 : 0,
+		ttl     => $ttl,
+		refresh => $refresh,
+	};
+}
+
+sub _pv_state_dir {
+	my $override = $ENV{'JAWNOS_PRIVACY_VAULT_DIR'};
+	return $override if defined $override && length $override;
+	my $base = $ENV{'XDG_STATE_HOME'};
+	$base = '' unless defined $base && length $base;
+	$base = "$ENV{'HOME'}/.local/state" unless length $base || !(defined $ENV{'HOME'} && length $ENV{'HOME'});
+	return '' unless length $base;
+	return "$base/jawnos/privacy-vault";
+}
+
+sub _pv_file {
+	my ($scope) = @_;
+	return '' unless defined $scope && length $scope;
+	my $dir = _pv_state_dir();
+	return '' unless length $dir;
+	return $dir . '/' . sha256_hex("jawnos-privacy-scope\0" . $scope) . '.sealed';
+}
+
+sub _pv_house_key {
+	my $override = $ENV{'JAWNOS_HOUSE_KEY_FILE'};
+	my $home = (defined $ENV{'HOME'} && length $ENV{'HOME'}) ? $ENV{'HOME'} : '';
+	my $path = (defined $override && length $override) ? $override
+		: (length $home ? "$home/.house.key" : '');
+	return undef unless length $path;
+	my $read = sub {
+		return '' unless -e $path;
+		my $key = '';
+		if (open(my $fh, '<', $path)) { local $/; $key = <$fh>; close $fh; }
+		$key = '' unless defined $key;
+		$key =~ s/\s+//g;
+		return length $key ? $key : '';
+	};
+	my $key = $read->();
+	return $key if length $key;
+	return undef if -e $path;
+	my $raw = '';
+	if (eval { require Crypt::PRNG; $raw = Crypt::PRNG::random_bytes(32); 1 }) { }
+	elsif (open(my $r, '<', '/dev/urandom')) { binmode $r; read($r, $raw, 32); close $r; }
+	return undef unless defined $raw && length($raw) >= 16;
+	my $fresh = unpack('H*', $raw);
+	my $ok = eval {
+		sysopen(my $fh, $path, O_CREAT | O_EXCL | O_WRONLY, 0600) or die "open: $!";
+		print $fh $fresh;
+		close $fh;
+		1;
+	};
+	return $fresh if $ok;
+	# Another process made the key first; use it rather than drawing another.
+	$key = $read->();
+	return length $key ? $key : undef;
+}
+
+sub privacy_vault_scope_new {
+	my $raw = '';
+	if (eval { require Crypt::PRNG; $raw = Crypt::PRNG::random_bytes(16); 1 }) { }
+	elsif (open(my $r, '<', '/dev/urandom')) { binmode $r; read($r, $raw, 16); close $r; }
+	return unpack('H*', $raw) if defined $raw && length($raw) >= 8;
+	return substr(sha256_hex(join("\0", time(), $$, rand(), {})), 0, 32);
+}
+
+sub privacy_vault_scope_valid {
+	my ($scope) = @_;
+	return '' unless defined $scope && !ref $scope && length $scope;
+	$scope = "$scope";
+	return '' unless $scope =~ /^[A-Za-z0-9._:-]{4,120}$/;
+	return $scope;
+}
+
+# A stable scope id for a named agent thread (for example a Coding
+# conversation). Unique per thread on this machine and stable across runs.
+sub privacy_scope_for_thread {
+	my ($kind, $name) = @_;
+	$kind = (defined $kind && !ref $kind) ? "$kind" : '';
+	$name = (defined $name && !ref $name) ? "$name" : '';
+	$kind =~ s/[^A-Za-z0-9._-]/_/g;
+	$name =~ s/[^A-Za-z0-9._-]/_/g;
+	# A stable thread locator, not a secret: key rotation must not rename a
+	# live thread's scope. The seal key still comes from the house key.
+	return substr(sha256_hex("jawnos-thread-scope-v2\0" . $kind . "\0" . $name), 0, 32);
+}
+
+sub _pv_seal {
+	my ($secret, $scope, $plain) = @_;
+	return undef unless defined $plain && defined $scope && length $scope;
+	return undef unless defined $secret && length $secret;
+	my $ok = eval {
+		require Crypt::KeyDerivation;
+		require Crypt::AuthEnc::GCM;
+		require Crypt::PRNG;
+		1;
+	};
+	return undef unless $ok;
+	my $salt = Crypt::PRNG::random_bytes(16);
+	my $iv = Crypt::PRNG::random_bytes(12);
+	my $key = eval { Crypt::KeyDerivation::pbkdf2($secret, $salt, 10000, 'SHA256', 32) };
+	return undef unless defined $key && length($key) == 32;
+	my ($ct, $tag) = eval {
+		Crypt::AuthEnc::GCM::gcm_encrypt_authenticate('AES', $key, $iv, $PV_AAD . "\0" . $scope, $plain);
+	};
+	return undef unless defined $ct && defined $tag;
+	return $PV_PREFIX . encode_base64($salt . $iv . $tag . $ct, '');
+}
+
+sub _pv_open {
+	my ($secret, $scope, $blob) = @_;
+	return undef unless defined $blob && index($blob, $PV_PREFIX) == 0;
+	return undef unless defined $scope && length $scope;
+	return undef unless defined $secret && length $secret;
+	my $ok = eval { require Crypt::KeyDerivation; require Crypt::AuthEnc::GCM; 1 };
+	return undef unless $ok;
+	my $raw = eval { decode_base64(substr($blob, length $PV_PREFIX)) };
+	return undef unless defined $raw && length($raw) >= 44;
+	my ($salt, $iv, $tag, $ct) = (substr($raw, 0, 16), substr($raw, 16, 12), substr($raw, 28, 16), substr($raw, 44));
+	my $key = eval { Crypt::KeyDerivation::pbkdf2($secret, $salt, 10000, 'SHA256', 32) };
+	return undef unless defined $key && length($key) == 32;
+	my $plain = eval {
+		Crypt::AuthEnc::GCM::gcm_decrypt_verify('AES', $key, $iv, $PV_AAD . "\0" . $scope, $ct, $tag);
+	};
+	return defined $plain ? $plain : undef;
+}
+
+sub _pv_scope_secret {
+	my ($scope) = @_;
+	my $house = _pv_house_key();
+	return undef unless defined $house && length $house;
+	return $house . "\0" . $PV_AAD . "\0" . $scope;
+}
+
+sub _pv_scope_key {
+	my ($scope) = @_;
+	my $secret = _pv_scope_secret($scope);
+	$secret = 'jawnos-no-house-key' . "\0" . $PV_AAD . "\0" . $scope unless defined $secret && length $secret;
+	return $secret;
+}
+
+sub _pv_read {
+	my ($scope) = @_;
+	my $file = _pv_file($scope);
+	return undef unless length $file && -f $file;
+	my $blob = '';
+	if (open(my $fh, '<', $file)) { local $/; $blob = <$fh>; close $fh; }
+	return undef unless defined $blob && length $blob;
+	my $secret = _pv_scope_secret($scope);
+	return undef unless defined $secret;
+	my $plain = _pv_open($secret, $scope, $blob);
+	return undef unless defined $plain;
+	my $data = eval { decode_json($plain) };
+	return undef unless ref $data eq 'HASH' && ref $data->{'entries'} eq 'HASH';
+	return $data;
+}
+
+sub _pv_merge_entries {
+	my ($state, $entries) = @_;
+	return unless ref $state eq 'HASH' && ref $entries eq 'HASH';
+	$state->{'restore_map'} = {} unless ref $state->{'restore_map'} eq 'HASH';
+	$state->{'seen'} = {} unless ref $state->{'seen'} eq 'HASH';
+	for my $tok (keys %$entries) {
+		next unless $tok =~ /^\[\[([A-Z]+)_[0-9A-Fa-f]+\]\]$/;
+		my $e = $entries->{$tok};
+		next unless ref $e eq 'HASH' && defined $e->{'val'} && !ref $e->{'val'};
+		my $val = $e->{'val'};
+		my $prefix = $1;
+		$state->{'restore_map'}{$tok} = $val;
+		$state->{'seen'}{ $prefix . "\0" . $val } = $tok;
+	}
+	return;
+}
+
+sub _pv_reload_into {
+	my ($state) = @_;
+	return unless ref $state eq 'HASH' && defined $state->{'scope'} && !$state->{'vault_broken'};
+	my $data = _pv_read($state->{'scope'});
+	return unless ref $data eq 'HASH';
+	_pv_merge_entries($state, $data->{'entries'});
+	return;
+}
+
+# Old vault files left by threads that are never reopened are swept by age:
+# mtime is the last write or refresh, and the maximum TTL is under 5h.
+sub _pv_sweep {
+	my ($dir) = @_;
+	return unless defined $dir && length $dir && -d $dir;
+	my $cutoff = time() - 18000;
+	for my $path (glob("$dir/*.sealed")) {
+		my $mtime = (stat($path))[9];
+		next unless defined $mtime && $mtime < $cutoff;
+		unlink $path;
+	}
+	return;
+}
+
+sub _pv_write {
+	my ($state) = @_;
+	return 0 unless ref $state eq 'HASH' && defined $state->{'scope'};
+	my $scope = $state->{'scope'};
+	my $cfg = $state->{'vault_cfg'} || { enabled => 0, ttl => $PV_DEFAULT_TTL };
+	return 0 unless $cfg->{'enabled'} && !$state->{'vault_broken'};
+	my $secret = _pv_scope_secret($scope);
+	return 0 unless defined $secret;
+	my $file = _pv_file($scope);
+	return 0 unless length $file;
+	my $dir = $file;
+	$dir =~ s{/[^/]+\z}{};
+	eval { make_path($dir, { mode => 0700 }) } unless -d $dir;
+	return 0 unless -d $dir;
+	my $lock = $file . '.lock';
+	sysopen(my $lfh, $lock, O_CREAT | O_RDWR, 0600) or return 0;
+	flock($lfh, LOCK_EX) or do { close $lfh; return 0 };
+	my $disk = (-f $file) ? _pv_read($scope) : undef;
+	# An unreadable file (a rotated house key, a corrupt blob) cannot be used;
+	# replace it with the live map instead of leaving the scope stuck.
+	my %entries;
+	if (ref $disk eq 'HASH' && ref $disk->{'entries'} eq 'HASH') {
+		for my $tok (keys %{ $disk->{'entries'} }) {
+			my $e = $disk->{'entries'}{$tok};
+			next unless ref $e eq 'HASH' && defined $e->{'val'} && !ref $e->{'val'};
+			$entries{$tok} = { cat => (defined $e->{'cat'} ? "$e->{'cat'}" : ''), val => "$e->{'val'}" };
+		}
+	}
+	my $map = ref $state->{'restore_map'} eq 'HASH' ? $state->{'restore_map'} : {};
+	for my $tok (keys %$map) {
+		next unless $tok =~ /^\[\[([A-Z]+)_[0-9A-Fa-f]+\]\]$/;
+		my $val = $map->{$tok};
+		next unless defined $val && !ref $val;
+		$entries{$tok} = { cat => lc($1), val => "$val" };
+	}
+	my $now = time;
+	my $created = (ref $disk eq 'HASH' && $disk->{'created'}) ? $disk->{'created'} + 0 : ($state->{'vault_created'} || $now);
+	my $doc = {
+		v       => 1,
+		scope   => $scope,
+		created => $created,
+		touched => $now,
+		expires => $now + $cfg->{'ttl'},
+		entries => \%entries,
+	};
+	my $json = eval { JSON::PP->new->utf8->canonical->encode($doc) };
+	if (!defined $json) { flock($lfh, LOCK_UN); close $lfh; return 0; }
+	my $blob = _pv_seal($secret, $scope, $json);
+	if (!defined $blob) { flock($lfh, LOCK_UN); close $lfh; return 0; }
+	my $tmp = $file . '.tmp.' . $$;
+	my $ok = eval {
+		sysopen(my $fh, $tmp, O_CREAT | O_EXCL | O_WRONLY, 0600) or die "open: $!";
+		print $fh $blob;
+		close $fh;
+		chmod 0600, $tmp;
+		rename($tmp, $file) or die "rename: $!";
+		1;
+	};
+	if (!$ok) { unlink $tmp; flock($lfh, LOCK_UN); close $lfh; return 0; }
+	flock($lfh, LOCK_UN);
+	close $lfh;
+	$state->{'vault_created'} = $created;
+	$state->{'vault_touched'} = $now;
+	$state->{'vault_expires'} = $doc->{'expires'};
+	$state->{'vault_dirty'} = 0;
+	_pv_sweep($dir);
+	return 1;
+}
+
+sub privacy_filter_flush {
+	my ($state) = @_;
+	return 0 unless ref $state eq 'HASH' && defined $state->{'scope'};
+	my $cfg = $state->{'vault_cfg'};
+	return 0 unless ref $cfg eq 'HASH' && $cfg->{'enabled'} && !$state->{'vault_broken'};
+	my $now = time;
+	my $dirty = $state->{'vault_dirty'} ? 1 : 0;
+	my $due = ($state->{'vault_created'} && ($now - ($state->{'vault_touched'} || 0) >= $cfg->{'refresh'})) ? 1 : 0;
+	return 0 unless $dirty || $due;
+	return _pv_write($state);
+}
+
+sub privacy_vault_status {
+	my ($scope, $policy) = @_;
+	my $sid = privacy_vault_scope_valid($scope);
+	my $cfg = _pf_vault_cfg($policy);
+	my %out = (
+		ok      => 0,
+		scope   => $sid,
+		enabled => $cfg->{'enabled'} ? 1 : 0,
+		ttl     => $cfg->{'ttl'},
+		refresh => $cfg->{'refresh'},
+	);
+	return \%out unless length $sid;
+	my $file = _pv_file($sid);
+	return \%out unless length $file && -f $file;
+	my $data = _pv_read($sid);
+	unless (ref $data eq 'HASH') {
+		$out{'error'} = 'the vault could not be opened';
+		return \%out;
+	}
+	my $now = time;
+	$out{'ok'} = 1;
+	$out{'entries'} = scalar keys %{ $data->{'entries'} || {} };
+	$out{'created'} = ($data->{'created'} || 0) + 0;
+	$out{'touched'} = ($data->{'touched'} || 0) + 0;
+	$out{'expires'} = ($data->{'expires'} || 0) + 0;
+	$out{'expired'} = ($out{'expires'} && $now >= $out{'expires'}) ? 1 : 0;
+	return \%out;
+}
+
+sub privacy_vault_purge {
+	my ($scope) = @_;
+	my $sid = privacy_vault_scope_valid($scope);
+	return 0 unless length $sid;
+	my $file = _pv_file($sid);
+	return 0 unless length $file;
+	my $removed = (-f $file && unlink $file) ? 1 : 0;
+	unlink($file . '.lock');
+	return $removed;
 }
 
 # ---- filter state -----------------------------------------------------------
 
-sub privacy_filter_start($policy) {
+sub privacy_filter_start($policy, $scope = undef) {
 	$policy = privacy_filter_policy('tool', '', {}) unless ref $policy eq 'HASH';
 	my @extra = @{ ref $policy->{'extra_terms'} eq 'ARRAY' ? $policy->{'extra_terms'} : [] };
 	my $extra_re = @extra ? _pf_words_regex(@extra) : undef;
-	return {
+	my $state = {
 		policy      => $policy,
 		seen        => {},
 		restore_map => {},
@@ -395,6 +767,35 @@ sub privacy_filter_start($policy) {
 		extra_re    => $extra_re,
 		stream      => {},
 	};
+	my $sid = privacy_vault_scope_valid($scope);
+	return $state unless length $sid;
+	$state->{'scope'} = $sid;
+	$state->{'scope_key'} = _pv_scope_key($sid);
+	my $cfg = _pf_vault_cfg($policy);
+	$state->{'vault_cfg'} = $cfg;
+	return $state unless $cfg->{'enabled'};
+	my $secret = _pv_scope_secret($sid);
+	return $state unless defined $secret;
+	my $now = time;
+	my $file = _pv_file($sid);
+	if (length $file && -f $file) {
+		my $data = _pv_read($sid);
+		if (ref $data ne 'HASH') {
+			# Unreadable or corrupt: drop it and start a fresh map.
+			unlink $file;
+		}
+		elsif (($data->{'expires'} || 0) && $now >= $data->{'expires'}) {
+			# Idle past the TTL: drop it rather than resurrect old values.
+			unlink $file;
+		}
+		else {
+			_pv_merge_entries($state, $data->{'entries'});
+			$state->{'vault_created'} = ($data->{'created'} || $now) + 0;
+			$state->{'vault_touched'} = ($data->{'touched'} || 0) + 0;
+			$state->{'vault_expires'} = ($data->{'expires'} || 0) + 0;
+		}
+	}
+	return $state;
 }
 
 sub _pf_count {
@@ -413,11 +814,22 @@ sub _pf_take {
 		my $key = $prefix . "\0" . $value;
 		my $ph = $state->{'seen'}{$key};
 		unless (defined $ph) {
-			my $n = ($state->{'next'}{$prefix} || 0) + 1;
-			$state->{'next'}{$prefix} = $n;
-			$ph = '[[' . $prefix . '_' . $n . ']]';
+			if (defined $state->{'scope_key'} && length $state->{'scope_key'}) {
+				my $hex = uc substr(hmac_sha256_hex($state->{'scope_key'}, $key), 0, 8);
+				$ph = '[[' . $prefix . '_' . $hex . ']]';
+				if (exists $state->{'restore_map'}{$ph} && $state->{'restore_map'}{$ph} ne $value) {
+					$hex = uc substr(hmac_sha256_hex($state->{'scope_key'}, $key), 0, 12);
+					$ph = '[[' . $prefix . '_' . $hex . ']]';
+				}
+			}
+			else {
+				my $n = ($state->{'next'}{$prefix} || 0) + 1;
+				$state->{'next'}{$prefix} = $n;
+				$ph = '[[' . $prefix . '_' . $n . ']]';
+			}
 			$state->{'seen'}{$key} = $ph;
 			$state->{'restore_map'}{$ph} = $value;
+			$state->{'vault_dirty'} = 1 if defined $state->{'scope'};
 		}
 		return $ph;
 	}
@@ -499,9 +911,12 @@ sub privacy_filter_apply($state, $text) {
 
 sub privacy_filter_restore($text, $state_or_map) {
 	return $text unless defined $text && !ref $text;
-	my $map = ref $state_or_map eq 'HASH' ? ($state_or_map->{'restore_map'} || $state_or_map) : {};
-	return $text unless ref $map eq 'HASH' && %$map;
-	$text =~ s/(\[\[\s*([A-Za-z][A-Za-z0-9]*_\d+)\s*\]\])/{ my $k = '[[' . uc $2 . ']]'; exists $map->{$k} ? $map->{$k} : $1 }/ge;
+	my $state = ref $state_or_map eq 'HASH' ? $state_or_map : undef;
+	my $map = $state ? ($state->{'restore_map'} || $state) : {};
+	return $text unless ref $map eq 'HASH' && (%$map || ($state && $state->{'scope'}));
+	delete $state->{'vault_reload_tried'} if $state && $state->{'scope'};
+	my $resolved = 0;
+	$text =~ s/(\[\[\s*([A-Za-z][A-Za-z0-9]*_[0-9A-Fa-f]+)\s*\]\])/{ my $k = '[[' . uc $2 . ']]'; my $v = $map->{$k}; unless (defined $v) { if ($state && $state->{'scope'} && !$resolved && !$state->{'vault_reload_tried'}) { $resolved = 1; $state->{'vault_reload_tried'} = 1; _pv_reload_into($state); $map = $state->{'restore_map'} || $map; $v = $map->{$k}; } } defined $v ? $v : $1 }/ge;
 	return $text;
 }
 
@@ -520,7 +935,8 @@ sub privacy_filter_report($state) {
 sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 	my $policy = privacy_filter_policy($provider, $role, $opt);
 	return (undef, $$system_ref, $messages) unless $policy->{'enabled'};
-	my $state = privacy_filter_start($policy);
+	my $scope = ref $opt eq 'HASH' ? $opt->{'privacy_scope'} : undef;
+	my $state = privacy_filter_start($policy, $scope);
 	my $system = (defined $$system_ref && !ref $$system_ref)
 		? privacy_filter_apply($state, $$system_ref)
 		: $$system_ref;
@@ -533,6 +949,7 @@ sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 			push @out, $m;
 		}
 	}
+	privacy_filter_flush($state);
 	return ($state, $system, \@out);
 }
 
@@ -581,6 +998,7 @@ sub privacy_filter_stream_push($state, $kind, $piece, $sink) {
 }
 
 sub privacy_filter_stream_finish($state, $sink) {
+	privacy_filter_flush($state) if ref $state eq 'HASH';
 	return unless ref $state eq 'HASH' && ref $sink eq 'CODE';
 	my $bufs = $state->{'stream'} || {};
 	for my $kind (qw(text reasoning)) {

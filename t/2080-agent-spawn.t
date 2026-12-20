@@ -239,12 +239,13 @@ my ($code, $mlist, $err) = run_mcp_steps($repo,
 	{ jsonrpc => '2.0', id => 1, method => 'tools/list' });
 is($code, 0, 'tools/list exits 0') or diag("stderr: $err");
 my $tools = $mlist->[0]{result}{tools} || [];
-is(scalar(@$tools), 11, 'tools/list includes spawn_agent');
+is(scalar(@$tools), 12, 'tools/list includes spawn_agent and jawnos_privacy_scope');
 my %by_name = map { $_->{name} => $_ } @$tools;
 ok($by_name{jawnos_focus}, 'jawnos_focus is listed');
 ok($by_name{jawnos_help}, 'jawnos_help is listed');
 ok($by_name{jawnos_tests}, 'jawnos_tests is listed');
 ok($by_name{spawn_agent}, 'spawn_agent is listed');
+ok($by_name{jawnos_privacy_scope}, 'jawnos_privacy_scope is listed');
 is_deeply($by_name{spawn_agent}{inputSchema}{required}, ['task'], 'spawn_agent requires task');
 is_deeply($by_name{spawn_agent}{inputSchema}{properties}{scope}{enum}, ['read', 'write'], 'spawn_agent scope is read or write');
 like($by_name{spawn_agent}{description} // '', qr/cannot see this thread/, 'spawn_agent says the brief must be self-contained');

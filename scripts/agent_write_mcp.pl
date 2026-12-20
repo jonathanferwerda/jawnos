@@ -48,25 +48,51 @@ my $SPAWN_LOCK :shared;
 my $SPAWN_LIMIT = 8;
 my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
 
-# Every read-side tool returns text through the privacy filter. One state for the
-# server process keeps numbered placeholders consistent across reads, and
-# jawnos_write / jawnos_patch restore them before touching the tree, so a model
-# can edit code without ever seeing the hidden term.
-my $PRIVACY_STATE;
-my $PRIVACY_READY :shared;
+# Every read-side tool returns text through the privacy filter. A scope is the
+# unique identifier for one agent thread: placeholders and the sealed vault are
+# per scope, so repeated reads in the thread keep the same tokens and a
+# subagent given the same scope inherits them. Without a scope the server keeps
+# the old per-process state with no vault. jawnos_write / jawnos_patch restore
+# placeholders before touching the tree, so a model can edit code without ever
+# seeing the hidden term.
+my %PRIVACY_STATES :shared;
+my $PRIVACY_SCOPE :shared = '';
+my $PRIVACY_LOAD :shared = 0;
 my $PRIVACY_LOCK :shared;
 my $OUTPUT_LOCK :shared;
 my @WORKERS;
 
+sub privacy_scope_valid {
+	my ($scope) = @_;
+	return undef unless defined $scope && !ref $scope && length $scope;
+	$scope = "$scope";
+	return undef unless $scope =~ /^[A-Za-z0-9._:-]{4,120}$/;
+	return $scope;
+}
+sub privacy_scope_arg {
+	my ($args) = @_;
+	return undef unless ref $args eq 'HASH' && exists $args->{'scope'};
+	return privacy_scope_valid($args->{'scope'});
+}
+sub privacy_scope_mint {
+	eval { require $PRIVACY_MODULE unless defined &subs::privacy_filter_start; 1 };
+	my $id = eval { &subs::privacy_vault_scope_new() };
+	return $id if defined $id && !ref $id && privacy_scope_valid($id);
+	my $fallback = eval { require Digest::SHA; Digest::SHA::sha256_hex(join("\0", time(), $$, rand(), {})) };
+	return substr(defined $fallback ? $fallback : ('0' x 32), 0, 32);
+}
 sub privacy_state {
+	my ($scope) = @_;
+	my $explicit = privacy_scope_valid($scope);
+	my $use = defined $explicit ? $explicit : (defined $PRIVACY_SCOPE ? "$PRIVACY_SCOPE" : '');
 	lock($PRIVACY_LOCK);
-	return $PRIVACY_STATE if $PRIVACY_STATE;
-	return undef if $PRIVACY_READY;
-	$PRIVACY_READY = 1;
+	return $PRIVACY_STATES{$use} if exists $PRIVACY_STATES{$use} && $PRIVACY_STATES{$use};
+	return undef if $PRIVACY_LOAD < 0;
 	unless (defined &subs::privacy_filter_start) {
 		return undef unless -f $PRIVACY_MODULE;
-		eval { require $PRIVACY_MODULE; 1 } or return undef;
+		unless (eval { require $PRIVACY_MODULE; 1 }) { $PRIVACY_LOAD = -1; return undef; }
 	}
+	$PRIVACY_LOAD = 1;
 	my $policy = eval {
 		subs::privacy_filter_policy('tool', 'agent_mcp', {
 			privacy_filter => {
@@ -81,31 +107,40 @@ sub privacy_state {
 		enabled => 1,
 		categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
 		restore => { secret => 0, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
+		vault => { enabled => 1, ttl => 14400, refresh => 1800 },
 	};
-	my $state = eval { subs::privacy_filter_start($policy) };
+	my $state = eval { subs::privacy_filter_start($policy, length $use ? $use : undef) };
 	return undef unless ref $state eq 'HASH';
 	# threads::shared cannot hold a compiled Regexp; the MCP policy has no
 	# extra_terms, so drop extra_re rather than let it stop shared state.
 	delete $state->{'extra_re'};
-	$PRIVACY_STATE = shared_clone($state);
-	return $PRIVACY_STATE;
+	$PRIVACY_STATES{$use} = shared_clone($state);
+	return $PRIVACY_STATES{$use};
+}
+sub privacy_flush_state {
+	my ($state) = @_;
+	return unless ref $state eq 'HASH';
+	eval { subs::privacy_filter_flush($state) } if defined &subs::privacy_filter_flush;
+	return;
 }
 sub privacy_filter_text {
-	my ($text) = @_;
+	my ($text, $scope) = @_;
 	return $text unless defined $text && !ref $text && length $text;
-	my $state = privacy_state();
+	my $state = privacy_state($scope);
 	return $text unless $state;
 	lock($PRIVACY_LOCK);
 	my $out = eval { subs::privacy_filter_apply($state, $text) };
+	privacy_flush_state($state);
 	return defined $out ? $out : $text;
 }
 sub privacy_restore_text {
-	my ($text) = @_;
+	my ($text, $scope) = @_;
 	return $text unless defined $text && !ref $text && length $text;
-	my $state = privacy_state();
+	my $state = privacy_state($scope);
 	return $text unless $state;
 	lock($PRIVACY_LOCK);
 	my $out = eval { subs::privacy_filter_restore($text, $state) };
+	privacy_flush_state($state);
 	return defined $out ? $out : $text;
 }
 
@@ -354,6 +389,7 @@ sub tool_list {
 					test => { type => 'boolean' },
 					dry_run => { type => 'boolean' },
 					expect_sha256 => { type => 'string' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['path', 'content'],
 				additionalProperties => JSON::PP::false(),
@@ -384,6 +420,7 @@ sub tool_list {
 					test => { type => 'boolean' },
 					dry_run => { type => 'boolean' },
 					expect_sha256 => { type => 'string' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['path'],
 				additionalProperties => JSON::PP::false(),
@@ -403,6 +440,7 @@ sub tool_list {
 					offset => { type => 'integer' },
 					limit => { type => 'integer' },
 					max_bytes => { type => 'integer' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['path'],
 				additionalProperties => JSON::PP::false(),
@@ -427,6 +465,7 @@ sub tool_list {
 					include => { type => 'string' },
 					max_matches => { type => 'integer' },
 					case_sensitive => { type => 'boolean' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['pattern'],
 				additionalProperties => JSON::PP::false(),
@@ -447,6 +486,7 @@ sub tool_list {
 					body => { type => 'boolean' },
 					context => { type => 'integer' },
 					terse => { type => 'boolean' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				additionalProperties => JSON::PP::false(),
 			},
@@ -466,6 +506,7 @@ sub tool_list {
 					limit => { type => 'integer' },
 					path => { type => 'string' },
 					paths => { type => 'array', items => { type => 'string' } },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['query'],
 				additionalProperties => JSON::PP::false(),
@@ -486,6 +527,7 @@ sub tool_list {
 					query => { type => 'string' },
 					limit => { type => 'integer' },
 					max_bytes => { type => 'integer' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['path', 'query'],
 				additionalProperties => JSON::PP::false(),
@@ -505,6 +547,7 @@ sub tool_list {
 					app => { type => 'string' },
 					schema => { type => 'string' },
 					routes => { type => 'boolean' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				additionalProperties => JSON::PP::false(),
 			},
@@ -519,6 +562,7 @@ sub tool_list {
 				type => 'object',
 				properties => {
 					paths => { type => 'array', items => { type => 'string' } },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['paths'],
 				additionalProperties => JSON::PP::false(),
@@ -538,6 +582,7 @@ sub tool_list {
 					command => { type => 'string' },
 					cwd => { type => 'string' },
 					timeout => { type => 'integer' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['command'],
 				additionalProperties => JSON::PP::false(),
@@ -562,8 +607,20 @@ sub tool_list {
 					paths => { type => 'array', items => { type => 'string' } },
 					max_turns => { type => 'integer' },
 					timeout => { type => 'integer' },
+					privacy_scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; defaults to the active scope so the subagent inherits the thread vault' },
 				},
 				required => ['task'],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
+			name => 'jawnos_privacy_scope',
+			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					id => { type => 'string', description => 'A unique id for this agent thread (4-120 chars of letters, digits, . _ : -); omit to mint a random one' },
+				},
 				additionalProperties => JSON::PP::false(),
 			},
 		},
@@ -614,7 +671,7 @@ sub tool_result {
 }
 
 sub run_child {
-	my ($args, $stdin_bytes) = @_;
+	my ($args, $stdin_bytes, $scope) = @_;
 	my @cmd = cwd_cmd($REPO, $^X, $WRITE, @$args);
 	my ($in, $out, $err);
 	my $pid;
@@ -668,7 +725,7 @@ sub run_child {
 	my $raw = length($so) ? $so : $se;
 	my $text = eval { Encode::decode('UTF-8', $raw, Encode::FB_CROAK) };
 	$text = Encode::decode('UTF-8', $raw) unless defined $text;
-	$text = privacy_filter_text($text);
+	$text = privacy_filter_text($text, $scope);
 	return tool_result($text, $status == 0 ? 0 : 1);
 }
 
@@ -689,7 +746,8 @@ sub _int_arg {
 
 sub call_read_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(path offset limit max_bytes));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(path offset limit max_bytes scope));
 	return _bad_arg($e) if defined $e;
 	my $path = $args->{path};
 	return _bad_arg('path must be a non-empty string') unless is_str($path) && length $path;
@@ -718,7 +776,7 @@ sub call_read_tool {
 	my $end = defined $limit ? $start + $limit - 1 : $total;
 	$end = $total if $end > $total;
 	my $body = join("\n", @lines[$start - 1 .. $end - 1]);
-	$body = privacy_filter_text($body);
+	$body = privacy_filter_text($body, $scope);
 	my @shown = split /\n/, $body, -1;
 	$body = join("\n", map { ($start + $_) . "\t" . $shown[$_] } 0 .. $#shown);
 	$body = clip_text($body, $cap, 'truncated; use offset/limit to read more');
@@ -727,7 +785,8 @@ sub call_read_tool {
 
 sub call_grep_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(pattern path include max_matches case_sensitive));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(pattern path include max_matches case_sensitive scope));
 	return _bad_arg($e) if defined $e;
 	my $pattern = $args->{pattern};
 	return _bad_arg('pattern must be a non-empty string')
@@ -804,7 +863,7 @@ sub call_grep_tool {
 		for my $i (0 .. $#lines) {
 			next unless $lines[$i] =~ $re;
 			if (@matches >= $max || $bytes >= $MAX_GREP) { $truncated = 1; last FILE; }
-			my $shown = privacy_filter_text($lines[$i]);
+			my $shown = privacy_filter_text($lines[$i], $scope);
 			$shown = substr($shown, 0, 500) . '...' if length($shown) > 500;
 			my $row = $f . ':' . ($i + 1) . ': ' . $shown;
 			push @matches, $row;
@@ -828,7 +887,8 @@ sub call_grep_tool {
 
 sub call_where_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(name outline body context terse));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(name outline body context terse scope));
 	return _bad_arg($e) if defined $e;
 	my $name = $args->{name};
 	my $outline = $args->{outline};
@@ -862,17 +922,19 @@ sub call_where_tool {
 	my ($code, $out, $err) = run_cmd_capture($REPO, 30, @cmd);
 	my $text = length($out) ? $out : $err;
 	$text = decode_text($text);
-	$text = privacy_filter_text($text);
+	$text = privacy_filter_text($text, $scope);
 	return (tool_result($text || 'where found nothing', ($code != 0 && !length($out)) ? 1 : 0), undef);
 }
 
 sub call_run_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(command cwd timeout));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(command cwd timeout scope));
 	return _bad_arg($e) if defined $e;
 	my $cmd = $args->{command};
 	return _bad_arg('command must be a non-empty string')
 		unless is_str($cmd) && length $cmd && length($cmd) <= 8000;
+	$cmd = privacy_restore_text($cmd, $scope);
 	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 1, 300);
 	return _bad_arg($te) if defined $te;
 	$timeout //= 60;
@@ -888,7 +950,7 @@ sub call_run_tool {
 	my $text = decode_text($out);
 	my $eout = decode_text($err);
 	$text .= (length($text) && length($eout) ? "\n" : '') . $eout if length $eout;
-	$text = privacy_filter_text($text);
+	$text = privacy_filter_text($text, $scope);
 	$text = clip_text($text, $MAX_OUT, 'output truncated');
 	if (!length $text && $code != 0) { $text = "(no output; exit $code)"; }
 	elsif (length $text && $code != 0) { $text .= "\n(exit $code)"; }
@@ -897,7 +959,8 @@ sub call_run_tool {
 
 sub call_help_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(app schema routes));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(app schema routes scope));
 	return _bad_arg($e) if defined $e;
 	my $app = $args->{app};
 	return _bad_arg('app must be a non-empty string')
@@ -939,14 +1002,15 @@ sub call_help_tool {
 	push @cmd, $app if defined $app && length $app;
 	my ($code, $out, $err) = run_cmd_capture($REPO, 30, @cmd);
 	my $text = decode_text(length $out ? $out : $err);
-	$text = privacy_filter_text($text);
+	$text = privacy_filter_text($text, $scope);
 	$text = clip_text($text, $MAX_OUT, 'brief truncated; use schema=TABLE or routes for detail');
 	return (tool_result($text || 'help found nothing', ($code != 0 && !length $out) ? 1 : 0), undef);
 }
 
 sub call_tests_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(paths));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(paths scope));
 	return _bad_arg($e) if defined $e;
 	my $paths = $args->{paths};
 	return _bad_arg('paths must be a non-empty array of repo paths')
@@ -977,7 +1041,7 @@ sub call_tests_tool {
 	else {
 		$text = decode_text($raw) || 'tests_for found nothing';
 	}
-	$text = privacy_filter_text($text);
+	$text = privacy_filter_text($text, $scope);
 	$text = clip_text($text, $MAX_OUT, 'test list truncated');
 	return (tool_result($text, ($code != 0 && !length $out) ? 1 : 0), undef);
 }
@@ -993,7 +1057,8 @@ sub focus_norm_rel {
 
 sub call_focus_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(path query limit max_bytes));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(path query limit max_bytes scope));
 	return _bad_arg($e) if defined $e;
 	my $path = $args->{path};
 	return _bad_arg('path must be a non-empty string') unless is_str($path) && length $path;
@@ -1029,7 +1094,7 @@ sub call_focus_tool {
 	if (!(ref $decoded eq 'HASH' && $decoded->{ok})) {
 		my $error = (ref $decoded eq 'HASH' && defined $decoded->{error})
 			? $decoded->{error} : (decode_text($rawout) || 'focus query failed');
-		return (tool_result(privacy_filter_text($error), 1), undef);
+		return (tool_result(privacy_filter_text($error, $scope), 1), undef);
 	}
 	my @ranges;
 	for my $row (@{ $decoded->{matches} || [] }) {
@@ -1082,14 +1147,15 @@ sub call_focus_tool {
 			push @out_lines, $n . "\t" . ($lines[$n - 1] // '');
 		}
 	}
-	my $body = privacy_filter_text(join("\n", @out_lines));
+	my $body = privacy_filter_text(join("\n", @out_lines), $scope);
 	$body = clip_text($body, $cap, 'truncated; use jawnos_read for a range');
 	return (tool_result($body, 0), undef);
 }
 
 sub call_semantic_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(query limit path paths));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(query limit path paths scope));
 	return _bad_arg($e) if defined $e;
 	my $query = $args->{query};
 	return _bad_arg('query must be a non-empty string')
@@ -1126,7 +1192,7 @@ sub call_semantic_tool {
 		my @lines = ('code index (' . ($decoded->{model} // '') . '):');
 		for my $row (@{ $decoded->{matches} || [] }) {
 			next unless ref $row eq 'HASH';
-			my $name = privacy_filter_text($row->{name} // '');
+			my $name = privacy_filter_text($row->{name} // '', $scope);
 			push @lines, sprintf('%.3f  %s:%s-%s  %s %s',
 				$row->{score} // 0, $row->{path} // '', $row->{start} // '',
 				$row->{end} // '', $row->{kind} // '', $name);
@@ -1134,7 +1200,7 @@ sub call_semantic_tool {
 		return (tool_result(join("\n", @lines), 0), undef);
 	}
 	my $error = (ref $decoded eq 'HASH' && defined $decoded->{error}) ? $decoded->{error} : ($text || 'semantic query failed');
-	$error = privacy_filter_text($error);
+	$error = privacy_filter_text($error, $scope);
 	return (tool_result($error, 1), undef);
 }
 
@@ -1190,7 +1256,7 @@ sub spawn_run_ok {
 }
 
 sub spawn_system_prompt {
-	my ($scope, $paths) = @_;
+	my ($scope, $paths, $privacy_scope) = @_;
 	my $write = $scope eq 'write';
 	my @lines = (
 		'You are a subagent in the JawnOS repository. Do only the task given below. Do not ask questions and never commit, push, restart or start another agent. Do not use XML or tool-call tags; every reply is plain JSON.',
@@ -1211,7 +1277,11 @@ sub spawn_system_prompt {
 	}
 	push @lines,
 		'{"action":"done","text":"short summary of what you found or changed"} - finish the task.',
-		'Rules: hidden values appear as placeholders like jane@example.com; copy them exactly in any edit. Read only what you need and keep the final summary short and factual. '
+		'Rules: hidden values appear as placeholders like jane@example.com or [[EMAIL_3FA9C1D2]]; copy them exactly in any edit. '
+		. (defined $privacy_scope && length $privacy_scope
+			? 'Privacy scope: ' . $privacy_scope . ' - tool calls carry it automatically; do not switch it. '
+			: '')
+		. 'Read only what you need and keep the final summary short and factual. '
 		. 'Scope: ' . $scope . '. '
 		. (@$paths ? ('Allowed paths: ' . join(', ', @$paths) . '.') : 'Read-only: do not write or patch files.');
 	return join("\n", @lines) . "\n";
@@ -1346,10 +1416,10 @@ sub spawn_model_call {
 	if (ref $decoded eq 'HASH') {
 		return ($decoded->{text}, undef) if $decoded->{ok};
 		my $e = (defined $decoded->{error} && length $decoded->{error}) ? "$decoded->{error}" : 'the model call failed';
-		return (undef, privacy_filter_text($e));
+		return (undef, privacy_filter_text($e, $opt->{privacy_scope}));
 	}
 	my $text = decode_text(length $out ? $out : $err);
-	$text = privacy_filter_text($text);
+	$text = privacy_filter_text($text, $opt->{privacy_scope});
 	$text =~ s/^\s+|\s+$//g;
 	$text = substr($text, 0, 800);
 	return (undef, length $text ? $text : 'the model call failed (exit ' . $code . ')');
@@ -1361,7 +1431,7 @@ sub spawn_loop {
 	my @paths = @{ $opt->{paths} || [] };
 	my $deadline = time() + $opt->{timeout};
 	my $messages = [
-		{ role => 'system', content => spawn_system_prompt($scope, \@paths) },
+		{ role => 'system', content => spawn_system_prompt($scope, \@paths, $opt->{privacy_scope}) },
 		{ role => 'user', content => 'TASK: ' . $opt->{task} . "\n\nWorking folder: " . $opt->{cwd}
 			. "\nReply with one JSON action per turn; finish with {\"action\":\"done\",\"text\":\"...\"}." },
 	];
@@ -1392,6 +1462,9 @@ sub spawn_loop {
 			last;
 		}
 		my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths);
+		if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
+			$targs->{scope} = $opt->{privacy_scope};
+		}
 		my $obs;
 		if (defined $refusal) {
 			$obs = $refusal;
@@ -1450,8 +1523,18 @@ sub spawn_run {
 
 sub call_spawn_agent_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(task scope paths max_turns timeout));
+	my $e = check_keys($args, qw(task scope paths max_turns timeout privacy_scope));
 	return _bad_arg($e) if defined $e;
+	my $privacy_scope;
+	if (defined $args->{privacy_scope}) {
+		$privacy_scope = privacy_scope_valid($args->{privacy_scope});
+		return _bad_arg('privacy_scope must be 4-120 characters of letters, digits, . _ : -')
+			unless defined $privacy_scope;
+	}
+	unless (defined $privacy_scope) {
+		lock($PRIVACY_LOCK);
+		$privacy_scope = defined $PRIVACY_SCOPE && length $PRIVACY_SCOPE ? "$PRIVACY_SCOPE" : undef;
+	}
 	my $depth = defined $ENV{'JAWNOS_SUBAGENT_DEPTH'} ? $ENV{'JAWNOS_SUBAGENT_DEPTH'} : 0;
 	if ($depth =~ /^\d+$/ && $depth >= 1) {
 		return (tool_result('refused: a subagent may not start another subagent', 1), undef);
@@ -1489,8 +1572,9 @@ sub call_spawn_agent_tool {
 	}
 	my $cwd = getcwd() || $REPO;
 	my $opt = {
-		task => privacy_filter_text($task),
+		task => privacy_filter_text($task, $privacy_scope),
 		scope => $scope,
+		privacy_scope => $privacy_scope,
 		paths => [ @paths ],
 		max_turns => $max_turns,
 		timeout => $timeout,
@@ -1507,16 +1591,53 @@ sub call_spawn_agent_tool {
 		my $why = "$err";
 		$why =~ s/\s+$//;
 		$why = 'the subagent failed' unless length $why;
-		return (tool_result(privacy_filter_text($why), 1), undef);
+		return (tool_result(privacy_filter_text($why, $privacy_scope), 1), undef);
 	}
 	my ($ok, $text) = @res ? @res : (0, 'the subagent failed');
 	$text = '' unless defined $text;
-	$text = privacy_filter_text($text);
+	$text = privacy_filter_text($text, $privacy_scope);
 	return (tool_result($text, $ok ? 0 : 1), undef);
+
+}
+
+sub call_privacy_scope_tool {
+	my ($args) = @_;
+	my $e = check_keys($args, qw(id));
+	return _bad_arg($e) if defined $e;
+	my $id = $args->{id};
+	if (defined $id && (!is_str($id) || !length $id)) {
+		return _bad_arg('id must be a non-empty string');
+	}
+	my $scope = defined $id ? privacy_scope_valid($id) : privacy_scope_mint();
+	unless (defined $scope) {
+		return _bad_arg('id must be 4-120 characters of letters, digits, . _ : -');
+	}
+	{
+		lock($PRIVACY_LOCK);
+		$PRIVACY_SCOPE = $scope;
+	}
+	my $state = privacy_state($scope);
+	my $status = eval { subs::privacy_vault_status($scope) } || {};
+	my $vault = (ref $status eq 'HASH' && $status->{'enabled'}) ? 'on' : 'off';
+	my $entries = (ref $status eq 'HASH' ? ($status->{'entries'} // 0) : 0);
+	my $ttl = (ref $status eq 'HASH' ? ($status->{'ttl'} // 0) : 0);
+	my $refresh = (ref $status eq 'HASH' ? ($status->{'refresh'} // 0) : 0);
+	my $expires = (ref $status eq 'HASH' ? ($status->{'expires'} // 0) : 0);
+	my $text = "privacy scope: $scope\n"
+		. "Pass scope: $scope on every jawnos_* call in this agent thread, and include it in every subagent brief so the child inherits this thread.\n"
+		. "vault: $vault" . ($state && $vault eq 'on' ? ", entries: $entries" : '')
+		. ($ttl ? ", idle TTL ${ttl}s, refresh every ${refresh}s" : '')
+		. ($expires ? ", expires at $expires" : '')
+		. "\n";
+	return (tool_result($text, 0), undef);
 }
 
 sub call_tool {
 	my ($name, $args) = @_;
+	if (ref $args eq 'HASH' && exists $args->{'scope'} && !defined privacy_scope_valid($args->{'scope'})) {
+		return (undef, { code => -32602, message => 'scope must be 4-120 characters of letters, digits, . _ : -' });
+	}
+	return call_privacy_scope_tool($args) if $name eq 'jawnos_privacy_scope';
 	return call_read_tool($args) if $name eq 'jawnos_read';
 	return call_grep_tool($args) if $name eq 'jawnos_grep';
 	return call_where_tool($args) if $name eq 'jawnos_where';
@@ -1529,7 +1650,8 @@ sub call_tool {
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
 		unless $name eq 'jawnos_write' || $name eq 'jawnos_patch';
 
-	my $e = check_keys($args, qw(path content test dry_run expect_sha256 edits diff));
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(path content test dry_run expect_sha256 edits diff scope));
 	return (undef, { code => -32602, message => $e }) if defined $e;
 
 	my $path = $args->{path};
@@ -1553,17 +1675,17 @@ sub call_tool {
 	push @cmd, '--expect-sha256', $args->{expect_sha256} if exists $args->{expect_sha256};
 
 	if ($name eq 'jawnos_write') {
-		my $ce = check_keys($args, qw(path content test dry_run expect_sha256));
+		my $ce = check_keys($args, qw(path content test dry_run expect_sha256 scope));
 		return (undef, { code => -32602, message => $ce }) if defined $ce;
 		my $content = $args->{content};
 		return (undef, { code => -32602, message => 'content must be a string' })
 			unless is_str($content);
-		$content = privacy_restore_text($content);
+		$content = privacy_restore_text($content, $scope);
 		push @cmd, $path;
-		return (run_child(\@cmd, Encode::encode('UTF-8', $content)), undef);
+		return (run_child(\@cmd, Encode::encode('UTF-8', $content), $scope), undef);
 	}
 
-	my $pe = check_keys($args, qw(path edits diff test dry_run expect_sha256));
+	my $pe = check_keys($args, qw(path edits diff test dry_run expect_sha256 scope));
 	return (undef, { code => -32602, message => $pe }) if defined $pe;
 	my $has_edits = exists $args->{edits} && defined $args->{edits};
 	my $has_diff = exists $args->{diff} && defined $args->{diff};
@@ -1588,8 +1710,8 @@ sub call_tool {
 			if (exists $h->{all} && !is_bool($h->{all})) {
 				return (undef, { code => -32602, message => "edits[$i].all must be a boolean" });
 			}
-			$h->{old} = privacy_restore_text($h->{old});
-			$h->{new} = privacy_restore_text($h->{new});
+			$h->{old} = privacy_restore_text($h->{old}, $scope);
+			$h->{new} = privacy_restore_text($h->{new}, $scope);
 		}
 		$stdin_bytes = $JSON->encode($edits);
 		push @cmd, '--patch', $path;
@@ -1598,11 +1720,11 @@ sub call_tool {
 		my $diff = $args->{diff};
 		return (undef, { code => -32602, message => 'diff must be a non-empty string' })
 			unless is_str($diff) && length $diff;
-		$diff = privacy_restore_text($diff);
+		$diff = privacy_restore_text($diff, $scope);
 		$stdin_bytes = Encode::encode('UTF-8', $diff);
 		push @cmd, '--diff', $path;
 	}
-	return (run_child(\@cmd, $stdin_bytes), undef);
+	return (run_child(\@cmd, $stdin_bytes, $scope), undef);
 }
 
 sub respond {
@@ -1878,7 +2000,10 @@ sub handle_line {
 					. 'Use jawnos_help for an app\'s generated technical brief and jawnos_tests for the '
 					. 'tests that claim paths. '
 					. 'Use spawn_agent to hand a self-contained investigation or scoped edit to a '
-					. 'subagent. Do not invoke scripts/where.pl or scripts/code_index.pl through '
+					. 'subagent. Call jawnos_privacy_scope first with a unique identifier for this agent '
+					. 'thread (or omit id to mint one), pass scope on every jawnos_* call, and include '
+					. 'the scope id in every subagent brief so the child inherits this thread\'s sealed '
+					. 'placeholder vault. Do not invoke scripts/where.pl or scripts/code_index.pl through '
 					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '
 					. 'the agent caller.',
 			},

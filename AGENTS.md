@@ -68,6 +68,33 @@ credentials into a commit, log or tracked file.
 
 ---
 
+## Privacy scope (agent threads)
+
+Every agent thread has its own **scope id** — a unique identifier used only by that thread.
+
+- **MCP (Zed agent):** call `jawnos_privacy_scope` first with a unique id for this thread (or omit
+  `id` and the server mints one). Pass that `scope` on every `jawnos_read`, `jawnos_grep`,
+  `jawnos_where`, `jawnos_semantic`, `jawnos_run`, `jawnos_write` and `jawnos_patch` call, and
+  include the scope id in every subagent brief so the child inherits this thread's map. Never
+  reuse another thread's id.
+- **Coding agent:** each conversation derives its own stable scope automatically
+  (`coding_privacy_scope`); the system prompt names it. Subagents inherit it through the run
+  options, so placeholders resolve across the parent, children and tools.
+- **What it holds:** in a scoped thread a value gets a stable HMAC token such as
+  `[[EMAIL_3FA9C1D2]]` (unscoped calls keep numbered tokens). The token→value map lives in a
+  sealed, temporary vault under `$XDG_STATE_HOME/jawnos/privacy-vault/` (else
+  `~/.local/state/jawnos/privacy-vault/`), encrypted with `~/.house.key` and bound to the scope id.
+  It is **outside `~/.president`**, which `./jawn` wipes at boot. The vault drops after 4h idle
+  (`vault.ttl`, under 5h), slides its expiry forward on activity (refreshed at most every 30 min,
+  `vault.refresh`), and is never synced or backed up. Secrets and profanity stay fixed labels and
+  are never stored.
+- **Handoffs:** a subagent inherits the parent's scope id; do not give a child a new id when it
+  must resolve the parent's placeholders. Never put a raw hidden value in a brief or a tool
+  argument — pass the placeholder and let the tool restore it. The scope id is a locator, not a
+  secret; the house key is the secret.
+
+---
+
 ## RULE 1 — Stop and ask after 3 attempts
 
 If you cannot find a file (or the right place for one) after **3 attempts** (searches, globs, path
