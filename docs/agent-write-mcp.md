@@ -36,6 +36,12 @@ Tools:
   `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer.
 - `jawnos_semantic` — arguments `query` (required), `limit` (1..20). Queries the
   code semantic index and returns filtered symbol lines.
+- `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
+  `timeout` seconds (1..300, default 60). Runs one shell command on the
+  conversation host and returns its combined, capped output through
+  `PrivacyFilter`, so commands like `perl scripts/guide_audit.pl --days 7` or
+  `perl scripts/tests_for.pl ... --run` work without exposing raw private or
+  censor-triggering text. Exit status is reported.
 
 All read-side output comes from one `PrivacyFilter` state per MCP process, so
 repeated reads use the same placeholders. `jawnos_write` and `jawnos_patch`
@@ -100,7 +106,8 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_read": true,
               "jawnos_grep": true,
               "jawnos_where": true,
-              "jawnos_semantic": true
+              "jawnos_semantic": true,
+              "jawnos_run": true
             }
           }
         }
@@ -123,7 +130,8 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_read": { "default": "allow" },
         "mcp:jawnos-write:jawnos_grep": { "default": "allow" },
         "mcp:jawnos-write:jawnos_where": { "default": "allow" },
-        "mcp:jawnos-write:jawnos_semantic": { "default": "allow" }
+        "mcp:jawnos-write:jawnos_semantic": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_run": { "default": "allow" }
       }
     }
   }

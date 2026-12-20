@@ -755,7 +755,7 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 6, 'MCP tools/list returns six tools');
+is(scalar(@$tools), 7, 'MCP tools/list returns seven tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_write}, 'MCP tools/list has jawnos_write');
 ok($tool_by_name{jawnos_patch}, 'MCP tools/list has jawnos_patch');
@@ -763,6 +763,8 @@ ok($tool_by_name{jawnos_read}, 'MCP tools/list has jawnos_read');
 ok($tool_by_name{jawnos_grep}, 'MCP tools/list has jawnos_grep');
 ok($tool_by_name{jawnos_where}, 'MCP tools/list has jawnos_where');
 ok($tool_by_name{jawnos_semantic}, 'MCP tools/list has jawnos_semantic');
+ok($tool_by_name{jawnos_run}, 'MCP tools/list has jawnos_run');
+is_deeply($tool_by_name{jawnos_run}{inputSchema}{required}, ['command'], 'jawnos_run schema requires command');
 is_deeply($tool_by_name{jawnos_read}{inputSchema}{required}, ['path'], 'jawnos_read schema requires path');
 is_deeply($tool_by_name{jawnos_grep}{inputSchema}{required}, ['pattern'], 'jawnos_grep schema requires pattern');
 is_deeply($tool_by_name{jawnos_semantic}{inputSchema}{required}, ['query'], 'jawnos_semantic schema requires query');
@@ -924,5 +926,13 @@ unlike($mpatch_text, qr/vagina/, 'the patch result returned to the agent is filt
 	params => { name => 'jawnos_where', arguments => { name => 'thing' } } }));
 is($code, 0, 'MCP where call exits 0');
 like($mread->[0]{result}{content}[0]{text} // '', qr/help::things/, 'jawnos_where returns the locator answer');
+
+($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',
+	params => { name => 'jawnos_run', arguments => { command => q{printf "mail jane@example.com about vagina\n"} } } }));
+is($code, 0, 'MCP run call exits 0');
+my $mrun_text = $mread->[0]{result}{content}[0]{text} // '';
+unlike($mrun_text, qr/jane\@example\.com|vagina/, 'jawnos_run filters command output');
+like($mrun_text, qr/\[\[EMAIL_1\]\]/, 'jawnos_run gives an email placeholder');
+like($mrun_text, qr/\[\[ANATOMY_1\]\]/, 'jawnos_run gives an anatomy placeholder');
 
 done_testing();

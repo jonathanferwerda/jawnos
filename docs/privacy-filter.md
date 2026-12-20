@@ -37,7 +37,8 @@ embedding endpoints (which index local text as before).
   columns whole and filters every cell value; the result reports how many
   values were replaced.
 - **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
-  `jawnos_grep`, `jawnos_where` and `jawnos_semantic`; all output is filtered.
+  `jawnos_grep`, `jawnos_where`, `jawnos_semantic` and `jawnos_run`; all output
+  is filtered. `jawnos_run` is the filtered shell for audits/tests.
   One filter state per MCP process lets `jawnos_write`/`jawnos_patch` restore
   placeholders before writing, so an agent can edit a filtered file without
   ever seeing the hidden term. The Zed profile disables native `read_file`,

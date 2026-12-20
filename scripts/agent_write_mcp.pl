@@ -401,6 +401,23 @@ sub tool_list {
 				additionalProperties => JSON::PP::false(),
 			},
 		},
+		{
+			name => 'jawnos_run',
+			description => 'Run one shell command on the conversation host through the JawnOS '
+				. 'privacy filter and return its combined output (capped). Optional cwd is a repo '
+				. 'folder; timeout is seconds (default 60, max 300). Commands that read code '
+				. 'produce filtered placeholders, not raw private or censor-triggering terms.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					command => { type => 'string' },
+					cwd => { type => 'string' },
+					timeout => { type => 'integer' },
+				},
+				required => ['command'],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
 	];
 }
 
@@ -662,6 +679,35 @@ sub call_where_tool {
 	return (tool_result($text || 'where found nothing', ($code != 0 && !length($out)) ? 1 : 0), undef);
 }
 
+sub call_run_tool {
+	my ($args) = @_;
+	my $e = check_keys($args, qw(command cwd timeout));
+	return _bad_arg($e) if defined $e;
+	my $cmd = $args->{command};
+	return _bad_arg('command must be a non-empty string')
+		unless is_str($cmd) && length $cmd && length($cmd) <= 8000;
+	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 1, 300);
+	return _bad_arg($te) if defined $te;
+	$timeout //= 60;
+	my $cwd = $REPO;
+	if (defined $args->{cwd}) {
+		return _bad_arg('cwd must be a string') unless is_str($args->{cwd}) && length $args->{cwd};
+		my ($abs, $root, $rel) = resolve_read_path($args->{cwd});
+		return (tool_result($abs || 'cannot resolve cwd', 1), undef) unless defined $abs && length $abs;
+		return (tool_result("not a folder: $rel", 1), undef) unless -d $abs;
+		$cwd = $abs;
+	}
+	my ($code, $out, $err, $timed_out) = run_cmd_capture($cwd, $timeout, '/bin/sh', '-c', $cmd);
+	my $text = decode_text($out);
+	my $eout = decode_text($err);
+	$text .= (length($text) && length($eout) ? "\n" : '') . $eout if length $eout;
+	$text = privacy_filter_text($text);
+	$text = clip_text($text, $MAX_OUT, 'output truncated');
+	if (!length $text && $code != 0) { $text = "(no output; exit $code)"; }
+	elsif (length $text && $code != 0) { $text .= "\n(exit $code)"; }
+	return (tool_result($text, ($code == 0 && !$timed_out) ? 0 : 1), undef);
+}
+
 sub call_semantic_tool {
 	my ($args) = @_;
 	my $e = check_keys($args, qw(query limit));
@@ -699,6 +745,7 @@ sub call_tool {
 	return call_grep_tool($args) if $name eq 'jawnos_grep';
 	return call_where_tool($args) if $name eq 'jawnos_where';
 	return call_semantic_tool($args) if $name eq 'jawnos_semantic';
+	return call_run_tool($args) if $name eq 'jawnos_run';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
 		unless $name eq 'jawnos_write' || $name eq 'jawnos_patch';
 
