@@ -28,7 +28,7 @@ use utf8;
 use Cwd qw(abs_path getcwd);
 use File::Basename qw(basename dirname);
 use File::Path qw(make_path);
-use Fcntl;
+use Fcntl qw(:DEFAULT :flock);
 use IPC::Open3 ();
 use FindBin qw($Bin);
 use Getopt::Long qw(GetOptions);
@@ -170,6 +170,7 @@ sub git_top {
 
 my $script_root = abs_path("$Bin/..") // "$Bin/..";
 my $primary = git_top($script_root) || $script_root;
+my $git_common = '';
 {
 	my ($common) = run_in(undef, 5, 'git', '-C', $primary, 'rev-parse', '--git-common-dir');
 	$common = '' unless defined $common;
@@ -178,8 +179,10 @@ my $primary = git_top($script_root) || $script_root;
 		$common = "$primary/$common" unless $common =~ m{^/};
 		my $dir = abs_path(dirname($common));
 		$primary = $dir if defined $dir && length $dir;
+		$git_common = abs_path($common) // $common;
 	}
 }
+$git_common = abs_path("$primary/.git") // "$primary/.git" unless length $git_common;
 my $primary_real = abs_path($primary) // $primary;
 
 my @wt_roots;
@@ -319,6 +322,44 @@ sub read_raw {
 	my $buf = <$fh>;
 	close $fh;
 	return defined $buf ? $buf : '';
+}
+
+sub lock_paths {
+	my (@paths) = @_;
+	my %seen;
+	my @sorted = sort grep { defined && length && !$seen{$_}++ } @paths;
+	return [] unless @sorted;
+	my $dir = "$git_common/jawnos-agent-write-locks";
+	eval { make_path($dir) } unless -d $dir;
+	fail("cannot create the edit lock folder: $dir") unless -d $dir;
+	my @handles;
+	for my $path (@sorted) {
+		my $lock = "$dir/" . sha256_hex($path) . '.lock';
+		my $fh;
+		unless (sysopen($fh, $lock, O_RDWR() | O_CREAT(), 0666)) {
+			my $why = $!;
+			close $_ for @handles;
+			fail("cannot open the edit lock for $path: $why");
+		}
+		unless (flock($fh, LOCK_EX)) {
+			my $why = $!;
+			close $fh;
+			close $_ for @handles;
+			fail("cannot lock $path for editing: $why");
+		}
+		push @handles, $fh;
+	}
+	return \@handles;
+}
+
+sub unlock_paths {
+	my ($handles) = @_;
+	return unless ref $handles eq 'ARRAY';
+	for my $fh (reverse @$handles) {
+		eval { flock($fh, LOCK_UN); close $fh; };
+	}
+	@$handles = ();
+	return;
 }
 
 sub write_atomic {
@@ -1052,7 +1093,7 @@ if ($batch) {
 	fail('--batch expects a JSON array or {"files":[...]}') unless defined $entries;
 	fail('--batch needs a non-empty list of files') unless @$entries;
 
-	my @plans;
+	my @prepared;
 	my %seen_path;
 	for my $i (0 .. $#$entries) {
 		my $e = $entries->[$i];
@@ -1064,15 +1105,33 @@ if ($batch) {
 		my ($target, $why) = resolve_target($p);
 		fail("$label: $why") unless $target;
 		my $abs = $target->{'abs'};
-		my $root = $target->{'root'};
-		my $rel = $target->{'rel'};
-		my $existed = -f $abs ? 1 : 0;
-		my $previous = $existed ? read_raw($abs) : undef;
-		my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
 		if (exists $seen_path{$abs}) {
 			fail("$label: duplicate path already named by entry $seen_path{$abs}");
 		}
 		$seen_path{$abs} = $i;
+		push @prepared, {
+			index => $i,
+			entry => $e,
+			path_given => "$p",
+			label => $label,
+			abs => $abs,
+			root => $target->{'root'},
+			rel => $target->{'rel'},
+		};
+	}
+	my $batch_locks = $dry_run ? [] : lock_paths(map { $_->{'abs'} } @prepared);
+	my @plans;
+	for my $item (@prepared) {
+		my $e = $item->{'entry'};
+		my $i = $item->{'index'};
+		my $p = $item->{'path_given'};
+		my $label = $item->{'label'};
+		my $abs = $item->{'abs'};
+		my $root = $item->{'root'};
+		my $rel = $item->{'rel'};
+		my $existed = -f $abs ? 1 : 0;
+		my $previous = $existed ? read_raw($abs) : undef;
+		my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
 		if (exists $e->{'expect_sha256'}) {
 			my $want = $e->{'expect_sha256'};
 			fail("$label: expect_sha256 must be a string") if !defined $want || ref $want;
@@ -1176,6 +1235,7 @@ if ($batch) {
 			}
 		}
 	}
+	unlock_paths($batch_locks);
 
 	if ($json) {
 		@j_files = map { json_file_entry($_) } @plans;
@@ -1228,6 +1288,7 @@ fail($why) unless $target;
 my $abs = $target->{'abs'};
 my $root = $target->{'root'};
 my $rel = $target->{'rel'};
+my $locks = $dry_run ? [] : lock_paths($abs);
 my $existed = -f $abs ? 1 : 0;
 my $previous = $existed ? read_raw($abs) : undef;
 my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
@@ -1310,6 +1371,7 @@ unless ($no_check) {
 		fail("writing $rel breaks it: $problem; the file was removed");
 	}
 }
+unlock_paths($locks);
 
 my $verb = ($patch || $diff_mode) ? 'patched' : 'wrote';
 my $bytes = length $new_text;

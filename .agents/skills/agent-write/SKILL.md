@@ -149,6 +149,10 @@ command.
   `database/jawnos.db`, `.shots/ticket.txt`).
 - Refuses a tracked source write in the primary checkout (worktrees only;
   `.shots/` and gitignored files are exempt) and names the worktree command.
+- Locks every target file with a cross-process `flock` under
+  `<git-common-dir>/jawnos-agent-write-locks/` before reading it and holds the
+  lock through the write and syntax check, so concurrent edits to the same file
+  serialize instead of racing. Batch calls lock all targets in sorted order.
 - Writes atomically (temp file + rename), preserves the file mode, refuses a
   symlink destination, and creates missing parent directories.
 - Checks `.pm`/`.pl`/`.t` with `perl -Ilib -c` and `.json` with a JSON parse;

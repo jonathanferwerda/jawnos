@@ -14,6 +14,7 @@ use File::Basename qw(dirname);
 use File::Copy qw(copy);
 use File::Path qw(make_path);
 use File::Temp qw(tempdir);
+use Fcntl qw(:DEFAULT :flock);
 use FindBin;
 use IO::Select;
 use JSON::PP ();
@@ -999,5 +1000,37 @@ ok(($pos{31} // 99) < ($pos{30} // -1), 'jawnos_read completes while jawnos_run 
 ok(($pos{32} // 99) < ($pos{30} // -1), 'ping completes while jawnos_run is still sleeping');
 my ($conc_run) = grep { $_->{id} && $_->{id} == 30 } @$mconc;
 like($conc_run->{result}{content}[0]{text} // '', qr/slow-done/, 'the slow run still returns its output');
+
+# --- concurrent edits to the same file serialize on a cross-process lock -----
+my $locked = "$wt/lib/Locked.pm";
+put_file($locked, "package Locked;\nmy \$n = 0;\n1;\n");
+my $lock_dir = "$repo/.git/jawnos-agent-write-locks";
+make_path($lock_dir) unless -d $lock_dir;
+my $lock_file = "$lock_dir/" . sha256_hex(abs_path($locked)) . '.lock';
+sysopen(my $lock_fh, $lock_file, O_RDWR() | O_CREAT(), 0666)
+	or die "open $lock_file: $!";
+flock($lock_fh, LOCK_EX) or die "lock $lock_file: $!";
+my $lock_in;
+my $lock_out = gensym();
+my $lock_err = gensym();
+my $lock_pid = open3($lock_in, $lock_out, $lock_err, $^X, "$repo/scripts/agent_write.pl",
+	'--patch', 'jawnos/.worktrees/task/lib/Locked.pm');
+{
+	local $SIG{PIPE} = 'IGNORE';
+	print $lock_in '[{"old":"my $n = 0;","new":"my $n = 1;"}]';
+	close $lock_in;
+}
+select(undef, undef, undef, 0.4);
+my $early = waitpid($lock_pid, 1);
+is($early, 0, 'a second edit waits while the target file is locked');
+flock($lock_fh, LOCK_UN) or die "unlock $lock_file: $!";
+close $lock_fh;
+my $waited = $early == 0 ? waitpid($lock_pid, 0) : $early;
+my $lock_code = $? >> 8;
+my $lock_so = do { local $/; <$lock_out> };
+my $lock_se = do { local $/; <$lock_err> };
+is($lock_code, 0, 'the waiting edit succeeds after the lock is released')
+	or diag("stderr: $lock_se");
+like(read_raw($locked), qr/^my \$n = 1;$/m, 'the waiting edit applied after the lock was released');
 
 done_testing();
