@@ -4041,7 +4041,13 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			return 'sql error: ' . substr($why, 0, 300);
 		}
 		my $cols = $stmt->{'NAME'} || [];
+		my $pf_ready = eval { require './lib/JawnOS/Domain/PrivacyFilter.pm'; 1 }
+			|| eval { require 'JawnOS/Domain/PrivacyFilter.pm'; 1 };
+		my $privacy_policy = $pf_ready ? eval { &subs::privacy_filter_policy('tool', 'coding_assistant', {}) } : {};
+		my $privacy_state = ($pf_ready && ref $privacy_policy eq 'HASH' && $privacy_policy->{'enabled'})
+			? &subs::privacy_filter_start($privacy_policy) : undef;
 		my $secret_col = sub {
+			return &subs::privacy_filter_column_secret($_[0]) if $pf_ready;
 			my $c = lc(defined $_[0] ? "$_[0]" : '');
 			return $c =~ /pass(?:word|phrase)?|secret|token|credential|privkey|private_key|pin_hash|pin_salt|cookie|ws_auth|payload|api_key|^key$|enc_file|salt/ ? 1 : 0;
 		};
@@ -4055,7 +4061,13 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my @vals;
 			for my $i (0 .. $#$row) {
 				my $c = $cols->[$i] // '';
-				my $v = $secret_col->($c) ? '[redacted]' : (defined $row->[$i] ? "$row->[$i]" : 'NULL');
+				my $v;
+				if ($secret_col->($c)) { $v = '[redacted]'; }
+				elsif (!defined $row->[$i]) { $v = 'NULL'; }
+				else {
+					$v = "$row->[$i]";
+					$v = &subs::privacy_filter_apply($privacy_state, $v) if $privacy_state;
+				}
 				$v =~ s/\x00//g;
 				$v =~ s/\r?\n/ /g;
 				$v =~ s/\|/\\|/g;
@@ -4070,6 +4082,9 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $out = $rows
 			? join("\n", @lines) . "\n($rows row" . ($rows == 1 ? '' : 's') . ($more ? ' shown; capped at ' . $max_rows : '') . ')'
 			: 'no rows';
+		my $privacy_report = $privacy_state ? &subs::privacy_filter_report($privacy_state) : undef;
+		$out .= "\n(privacy filter: " . $privacy_report->{'replaced'} . ' value(s) replaced with placeholders; do not guess hidden values)'
+			if $privacy_report && $privacy_report->{'replaced'};
 		return $coding_tool_cap->($out, 8000, 200);
 	}
 	if ($a eq 'web_search') {

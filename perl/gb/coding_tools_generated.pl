@@ -60,7 +60,7 @@ our @coding_tools_generated = (
 	},
 	{
 		name => 'sql',
-		desc => 'run one read-only SQL query (SELECT or WITH ... SELECT) against the conversation host\'s live ./database/jawnos.db; Guard and Off access only, and Sandbox refuses it. Give the query in "sql" (one statement, no semicolon, no write/DDL/PRAGMA/ATTACH). Results are capped at 195 rows and 8000 bytes; secret-looking columns are redacted. Use help "schema" first for table columns; never write the database directly',
+		desc => 'run one read-only SQL query (SELECT or WITH ... SELECT) against the conversation host\'s live ./database/jawnos.db; Guard and Off access only, and Sandbox refuses it. Give the query in "sql" (one statement, no semicolon, no write/DDL/PRAGMA/ATTACH). Results are capped at 195 rows and 8000 bytes; secret-looking columns are redacted and personal data, profanity and anatomical terms are replaced with privacy placeholders. Use help "schema" first for table columns; never write the database directly',
 		example => '{"action":"sql","sql":"select app, count(*) as n from appointments group by app order by n desc limit 10"}',
 		surfaces => [qw(coding)],
 	},

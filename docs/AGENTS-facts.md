@@ -42,6 +42,8 @@ question checks first, never rows or counts: `data_catalog_tables()`, `data_cata
 (house words like person, money or calendar to ranked tables/columns) and
 `data_catalog_column($t,$c)` (privacy `private`/`house`/`public` plus `time`/`unit` hints).
 
+**Outbound privacy filter.** `lib/JawnOS/Domain/PrivacyFilter.pm` filters model prompts in `ai_chat_raw` (remote providers by default; local and peer Ollama untouched), the Coding `sql` tool and `scripts/privacy_filter.pl` for the outside/Zed agent. Categories: `secret`, `personal` (email/phone/address/IDs/cards), `anatomy`, `profanity`, `custom` (`extra_terms`). Numbered placeholders (`[[EMAIL_1]]`, `[[ANATOMY_1]]`) restore locally in the reply; secrets and profanity use fixed labels. Setting: `__president/privacy_filter` JSON. Full reference: `docs/privacy-filter.md`.
+
 **Data plan registry.** `lib/JawnOS/Domain/DataPlanRegistry.pm` holds the phrase -> typed plan
 rules that `perl/help.pl` (`data_plan_question`, `money_spend_plan`) consults before its hard-coded
 phrases. A rule is closed JSON (`pattern` of `all`/`any`/`none` plus `slots`, a `data` plan or the

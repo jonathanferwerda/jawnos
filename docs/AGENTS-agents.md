@@ -92,7 +92,9 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   and, when the conversation's **Access** is Guard or Off, one `terminal` verb,
   `screen`, `webui`, and `sql`: one read-only SELECT/WITH against the live
   `./database/jawnos.db` (one statement, no writes/DDL/PRAGMA/ATTACH, capped at
-  195 rows, secret-looking columns redacted). Guard/Off also add `web_search`
+  195 rows, secret-looking columns redacted and cell values filtered for
+  personal data, profanity and anatomical terms; see `docs/privacy-filter.md`).
+  Guard/Off also add `web_search`
   (enabled engines flattened into up to 8 deduplicated title/URL/snippet
   results) and `web_fetch` (one public http(s) page through the same
   public-http/redirect guard and article allowlist as the Search reader, with
@@ -172,7 +174,7 @@ the same change.
 | `locate`, `help` (`schema`, `routes`, `list`, `index`) | `perl scripts/where.pl`, `perl scripts/agent_help.pl` |
 | `semantic` | `perl scripts/code_index.pl --query` |
 | `write`, `patch` | `write`, `edit` |
-| `sql` (read-only SELECT/WITH on the live db, Guard/Off) | `sqlite3 -readonly` |
+| `sql` (read-only SELECT/WITH on the live db, Guard/Off; values privacy-filtered) | `sqlite3 -readonly`, or `perl scripts/privacy_filter.pl --sql "..."` |
 | `web_search`, `web_fetch` (Guard/Off) | search engine / HTTP fetch through the shell (unrestricted) |
 | `run` (closed whitelist) | the shell (unrestricted) |
 | `terminal` (Guard: a destructive command is staged; Off: no guard; `"host"` runs on a known peer over `/manager/agent/host/exec`) | the shell (unrestricted), `ssh` for a one-off |

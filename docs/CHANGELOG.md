@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6681 - privacy filter: redact secrets, personal data, profanity and anatomy before providers
 - v0.1.6680 - guide: gesture engine, assignment panel and status line
 - v0.1.6679 - guide: camera gesture bindings, LLM-compiled actions and watch toggle
 - v0.1.6678 - agent-write: stdio MCP server with write and patch tools plus Zed profile docs

@@ -248,6 +248,7 @@ our %DOMAIN_MODULE;
 	# before it writes SQL. The private helpers are mapped too because AUTOLOAD is
 	# the only way a domain name is reached (t/91 pins both directions).
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataCatalog' for qw(data_catalog_tables data_catalog_table data_catalog_search data_catalog_column _data_catalog_table_known _data_catalog_columns _data_catalog_name_score _data_catalog_hit);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::PrivacyFilter' for qw(privacy_filter_defaults privacy_filter_config privacy_filter_settings privacy_filter_policy privacy_filter_start privacy_filter_apply privacy_filter_restore privacy_filter_report privacy_filter_outbound privacy_filter_text privacy_filter_stream_push privacy_filter_stream_finish privacy_filter_stream_reset privacy_filter_column_secret _pf_words_regex _pf_bool _pf_count _pf_take _pf_credential _pf_luhn _pf_card_take);
 
 	# The typed query engine: a caller's plan (table/metric/columns/filters/range)
 	# is validated against the catalogue, then built into a parameterized SELECT.

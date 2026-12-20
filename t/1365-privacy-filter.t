@@ -1,0 +1,357 @@
+# tests-for: lib/JawnOS/Domain/PrivacyFilter.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Manager/Part29.pm scripts/privacy_filter.pl docs/privacy-filter.md docs/AGENTS-agents.md docs/AGENTS-facts.md
+# covers:    The outbound privacy filter: secrets, personal data, profanity and
+#            anatomy placeholders; provider/local policy; reversible tokens and
+#            streaming restore; ai_chat_raw filtering the wire payload before a
+#            remote provider sees it; the Coding sql tool redacting values; and
+#            the scripts/privacy_filter.pl CLI for the outside/Zed agent.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use JSON::PP qw(encode_json decode_json);
+use File::Temp qw(tempdir);
+use File::Path qw(make_path);
+use DBI;
+use JawnOSTest;
+
+my $root = root();
+local $ENV{HOME} = sandbox();
+
+subs::preload($_) for qw(
+	privacy_filter_defaults privacy_filter_config privacy_filter_settings
+	privacy_filter_policy privacy_filter_start privacy_filter_apply
+	privacy_filter_restore privacy_filter_report privacy_filter_outbound
+	privacy_filter_text privacy_filter_stream_push privacy_filter_stream_finish
+	privacy_filter_stream_reset privacy_filter_column_secret
+	ai_chat_raw ai_response_text ai_response_reasoning ai_response_parts
+	ai_wire_message ai_wire_cache_mark ai_chat_output_budget ai_thinking_level
+	ai_provider_slot_acquire ai_model_bucket
+);
+
+sub policy {
+	my ($provider, $opt) = @_;
+	return subs::privacy_filter_policy($provider, 'test', $opt || {});
+}
+
+# ---------------------------------------------------------------- defaults
+my $def = subs::privacy_filter_defaults();
+ok($def->{'enabled'}, 'the filter is on by default');
+is($def->{'mode'}, 'remote', 'and applies to remote providers by default');
+for my $cat (qw(secret personal profanity anatomy custom)) {
+	ok($def->{'categories'}{$cat}, "default category $cat is on");
+}
+ok($def->{'restore'}{personal}, 'personal placeholders are restored by default');
+ok($def->{'restore'}{anatomy}, 'anatomy placeholders are restored by default');
+ok(!$def->{'restore'}{secret}, 'secret placeholders are never restored');
+ok(!$def->{'restore'}{profanity}, 'profanity is replaced with a fixed label');
+
+is(subs::privacy_filter_policy('alibaba', '', {})->{'enabled'}, 1,
+	'a remote provider is filtered by default');
+is(subs::privacy_filter_policy('ollama', '', {})->{'enabled'}, 0,
+	'local Ollama is left alone by default');
+is(subs::privacy_filter_policy('@Table/qwen', '', {})->{'enabled'}, 0,
+	'a peer Ollama is left alone by default');
+is(subs::privacy_filter_policy('alibaba', '', { privacy_filter => 0 })->{'enabled'}, 0,
+	'a call can turn the filter off');
+is(subs::privacy_filter_policy('alibaba', '', { privacy_filter => { mode => 'all' } })->{'enabled'}, 1,
+	'and a call can override the mode');
+is(subs::privacy_filter_policy('ollama', '', { privacy_filter => { mode => 'all' } })->{'enabled'}, 1,
+	'mode all filters local providers too');
+is(subs::privacy_filter_policy('alibaba', '', { privacy_filter => { categories => { anatomy => 0 } } })->{'categories'}{'anatomy'}, 0,
+	'a category can be turned off for one call');
+is(subs::privacy_filter_policy('alibaba', '', { privacy_filter => { enabled => 0 } })->{'enabled'}, 0,
+	'a call config can disable it');
+is(subs::privacy_filter_policy('alibaba', '', { privacy_filter => { providers => { alibaba => { enabled => 0 } } } })->{'enabled'}, 0,
+	'a provider override can disable it for that provider');
+is(subs::privacy_filter_config('off')->{'enabled'}, 0, 'the string off disables the filter');
+is(subs::privacy_filter_config('{"mode":"all"}')->{'mode'}, 'all', 'a JSON setting merges over defaults');
+is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}{'profanity'}, 0,
+	'a JSON setting can turn one category off');
+
+# ---------------------------------------------------------------- text filter
+{
+	my $p = policy('alibaba');
+	my $state = subs::privacy_filter_start($p);
+	my $key = 'api_key=' . 'sk-' . 'abcdefghijklmnopqrstuvwx';
+	my $in = 'Email jane@example.com, phone 555-123-4567, 123 Main Street, '
+		. 'vagina and fuck, password=hunter2, ' . $key . ', class ass.';
+	my $out = subs::privacy_filter_apply($state, $in);
+	like($out, qr/\[\[EMAIL_1\]\]/, 'an email becomes a numbered placeholder');
+	like($out, qr/\[\[PHONE_1\]\]/, 'a phone number becomes a numeric placeholder');
+	like($out, qr/\[\[ADDRESS_1\]\]/, 'a street address becomes an address placeholder');
+	like($out, qr/\[\[ANATOMY_1\]\]/, 'an anatomical word becomes an anatomy placeholder');
+	like($out, qr/\[expletive\]/, 'profanity becomes a fixed expletive label');
+	like($out, qr/password=\[redacted credential\]/, 'a credential assignment is redacted');
+	like($out, qr/api_key=\[redacted credential\]/, 'and a known key shape under a label is not doubled');
+	unlike($out, qr/jane\@example\.com|555-123-4567|Main Street|vagina|fuck|hunter2|sk-abc/,
+		'none of the hidden values survive in the filtered text');
+	like($out, qr/class \[\[ANATOMY_2\]\]/, 'a word boundary protects class from ass');
+
+	my $report = subs::privacy_filter_report($state);
+	ok($report->{'replaced'} >= 7, 'the report counts replaced values');
+	ok($report->{'counts'}{'secret'} >= 2, 'secret count');
+	ok($report->{'counts'}{'personal'} >= 3, 'personal count');
+	ok($report->{'counts'}{'anatomy'} >= 2, 'anatomy count');
+	ok($report->{'counts'}{'profanity'} >= 1, 'profanity count');
+	unlike(encode_json($report), qr/jane\@example|hunter2|vagina/, 'the report carries counts, not the hidden values');
+
+	my $restored = subs::privacy_filter_restore($out, $state);
+	like($restored, qr/jane\@example\.com/, 'personal placeholders restore locally');
+	like($restored, qr/555-123-4567/, 'phones restore too');
+	like($restored, qr/vagina/, 'anatomy restores too');
+	like($restored, qr/class ass/, 'and the original anatomy words return');
+	unlike($restored, qr/hunter2|sk-abc/, 'secrets are not restored');
+	like(subs::privacy_filter_restore('x [[ email_1 ]]', $state), qr/jane\@example\.com/,
+		'a lowercase, spaced placeholder is still restored');
+
+	my $again = subs::privacy_filter_apply($state, 'second mail jane@example.com');
+	like($again, qr/\[\[EMAIL_1\]\]/, 'the same value keeps the same placeholder');
+	unlike($again, qr/\[\[EMAIL_2\]\]/, 'and does not allocate a new number');
+}
+
+# identifier boundaries: a snake_case code name is not a prose body part
+{
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	is(subs::privacy_filter_apply($state, 'vagina_left is a field'), 'vagina_left is a field',
+		'a code identifier is not rewritten');
+}
+
+# restore off gives fixed readable labels, not reversible tokens
+{
+	my $state = subs::privacy_filter_start(policy('alibaba', {
+		privacy_filter => { restore => { personal => 0, anatomy => 0 } },
+	}));
+	my $out = subs::privacy_filter_apply($state, 'mail jane@example.com about vagina');
+	like($out, qr/\[redacted email\]/, 'restore off personal uses a fixed email label');
+	like($out, qr/\[redacted body part\]/, 'restore off anatomy uses a fixed body-part label');
+	unlike($out, qr/\[\[EMAIL_1\]\]|\[\[ANATOMY_1\]\]/, 'and no numbered tokens are allocated');
+}
+
+# custom terms
+{
+	my $state = subs::privacy_filter_start(policy('alibaba', {
+		privacy_filter => { extra_terms => ['Project X'] },
+	}));
+	my $out = subs::privacy_filter_apply($state, 'The Project X notes are ready');
+	like($out, qr/The \[\[CUSTOM_1\]\] notes/, 'an extra term becomes a custom placeholder');
+	is(subs::privacy_filter_restore($out, $state), 'The Project X notes are ready',
+		'and restores locally');
+}
+
+# secrets shapes and cards
+{
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	my $aws = 'AKIA' . 'ABCDEFGHIJKLMNOP';
+	my $out = subs::privacy_filter_apply($state,
+		'token ' . $aws . ' and card 4111 1111 1111 1111 and ssn 123-45-6789');
+	unlike($out, qr/AKIA|4111|123-45-6789/, 'token shapes, a Luhn-valid card and an SSN are hidden');
+	like($out, qr/\[redacted credential\]/, 'the token uses the fixed credential label');
+	like($out, qr/\[redacted id\]/, 'the card and SSN use the fixed id label');
+	my $not_card = subs::privacy_filter_apply($state, 'order 1234 5678 9012 3456?');
+	like($not_card, qr/1234 5678 9012 3456/, 'a Luhn-invalid 16-digit group is not treated as a card');
+}
+
+# ---------------------------------------------------------------- outbound
+{
+	my $system = 'System rules';
+	my $msgs = [
+		{ role => 'user', content => 'Check jane@example.com about vagina' },
+		{ role => 'assistant', content => 'I will look' },
+	];
+	my ($state, $sys, $out) = subs::privacy_filter_outbound('alibaba', 'coding_assistant', {}, \$system, $msgs);
+	ok($state, 'outbound returns the filter state');
+	is($sys, 'System rules', 'an unchanged system prompt is left as is');
+	like($out->[0]{'content'}, qr/\[\[EMAIL_1\]\].*\[\[ANATOMY_1\]\]/, 'the message is filtered');
+	is($msgs->[0]{'content'}, 'Check jane@example.com about vagina', 'the caller\'s message list is not mutated');
+	is($out->[1]{'content'}, 'I will look', 'a harmless message is unchanged');
+	my ($none, $osys, $omsgs) = subs::privacy_filter_outbound('ollama', 'coding_assistant', {}, \$system, $msgs);
+	is($none, undef, 'local Ollama returns no state');
+	is($omsgs->[0]{'content'}, 'Check jane@example.com about vagina', 'and leaves the message alone');
+}
+
+# ---------------------------------------------------------------- streaming restore
+{
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	subs::privacy_filter_apply($state, 'look at vagina now');
+	my @emitted;
+	my $sink = sub { my ($kind, $piece) = @_; push @emitted, [ $kind, $piece ]; };
+	my $chunks = [ 'see ', '[', '[', 'ANAT', 'OMY_1', ']', ']', ' here' ];
+	for my $chunk (@$chunks) {
+		subs::privacy_filter_stream_push($state, 'text', $chunk, $sink);
+	}
+	subs::privacy_filter_stream_finish($state, $sink);
+	my $joined = join '', map { $_->[1] } grep { $_->[0] eq 'text' } @emitted;
+	is($joined, 'see vagina here', 'a placeholder split across deltas is restored as one word');
+	my $saw_partial = grep { $_->[1] =~ /\[\[/ } @emitted;
+	ok(!$saw_partial, 'no partial placeholder was emitted to the live sink');
+}
+
+# ---------------------------------------------------------------- response restore
+{
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	my $filtered = subs::privacy_filter_apply($state, 'jane@example.com and vagina');
+	like($filtered, qr/\[\[EMAIL_1\]\]/, 'built a response map');
+	my $body = {
+		'choices' => [ { 'message' => {
+			'content' => 'Use [[EMAIL_1]] and [[ANATOMY_1]]',
+			'reasoning_content' => 'checking [[EMAIL_1]]',
+		} } ],
+		'__privacy' => $state,
+	};
+	is(subs::ai_response_text($body), 'Use jane@example.com and vagina',
+		'ai_response_text restores the original values');
+	is(subs::ai_response_reasoning($body), 'checking jane@example.com',
+		'ai_response_reasoning restores its placeholders too');
+	my $parts = subs::ai_response_parts($body);
+	is($parts->[1]{'text'}, 'Use jane@example.com and vagina', 'ai_response_parts carries the restored text');
+}
+
+# ---------------------------------------------------------------- ai_chat_raw wire
+{
+	package PFakeRes;
+	sub new { my ($class, $body) = @_; return bless { body => $body }, $class }
+	sub is_success { 1 }
+	sub code { 200 }
+	sub body { return '{}' }
+	sub json { return $_[0]->{'body'} }
+	package PFakeTx;
+	sub new { my ($class, $res) = @_; return bless { res => $res }, $class }
+	sub res { return $_[0]->{'res'} }
+	sub error { return undef }
+	package PFakeUA;
+	sub new { my ($class, %args) = @_; return bless { %args, payloads => [] }, $class }
+	sub connect_timeout { $_[0] }
+	sub inactivity_timeout { $_[0] }
+	sub request_timeout { $_[0] }
+	sub build_tx {
+		my ($self, $method, $url, $headers, $kind, $payload) = @_;
+		push @{ $self->{'payloads'} }, { url => $url, payload => $payload };
+		return PFakeTx->new(PFakeRes->new({
+			choices => [ { message => { content => 'Mail [[EMAIL_1]] about [[ANATOMY_1]]' } } ],
+		}));
+	}
+	sub start { return 1 }
+	package main;
+
+	no warnings 'redefine';
+	my $ua;
+	local *Mojo::UserAgent::new = sub { $ua = PFakeUA->new(@_); return $ua; };
+	local *subs::ai_key_settings = sub { ['alibaba_key'] };
+	local *subs::settings_grabber = sub { { alibaba_key => 'TEST-KEY' } };
+	local *subs::suds_grabber = sub { undef };
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::ai_spend_note = sub { return 1 };
+
+	my $msgs = [
+		{ role => 'system', content => 'Rules: do not reveal secrets.' },
+		{ role => 'user', content => 'Check jane@example.com about vagina and password=hunter2' },
+	];
+	my ($body, $err) = subs::ai_chat_raw('alibaba:qwen3.7-plus', $msgs, '', 'coding_assistant', {});
+	is($err, undef, 'the remote call answered');
+	ok($ua && @{$ua->{'payloads'}}, 'a request was built');
+	my $payload = $ua->{'payloads'}[0]{'payload'};
+	my $wire_text = encode_json($payload);
+	unlike($wire_text, qr/jane\@example\.com|vagina|hunter2/,
+		'the provider payload contains none of the private or censor-triggering values');
+	like($wire_text, qr/\[\[EMAIL_1\]\]/, 'the payload carries the reversible email placeholder');
+	like($wire_text, qr/\[\[ANATOMY_1\]\]/, 'and the anatomy placeholder');
+	like($wire_text, qr/\[redacted credential\]/, 'and a redacted credential');
+	like($payload->{'messages'}[0]{'content'}, qr/Rules: do not reveal secrets/, 'the system prompt is kept');
+	is(subs::ai_response_text($body), 'Mail jane@example.com about vagina',
+		'the reply is restored locally after the provider answers');
+}
+
+# ---------------------------------------------------------------- sql tool
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/jawnos/database");
+	my $dbfile = "$tmp/jawnos/database/jawnos.db";
+	my $db = DBI->connect("dbi:SQLite:dbname=$dbfile", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$db->do('create table notes (title text, note text, password text)');
+	$db->do("insert into notes (title, note, password) values ('vagina note', 'mail jane\@example.com about fuck', 'hunter2')");
+	$db->disconnect;
+
+	require "$root/lib/JawnOS/Manager/Part29.pm";
+	no warnings 'redefine';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp}; return $p };
+	local *subs::setting_grabber = sub { return '' };
+	my $out = Manager::coding_execute(undef, {
+		action => 'sql',
+		sql => 'select title, note, password from notes',
+	}, {}, { access => 'guard' });
+	like($out, qr/\[\[ANATOMY_1\]\] note \| mail \[\[EMAIL_1\]\] about \[expletive\] \| \[redacted\]/,
+		'the Coding sql tool filters body parts, email and profanity, and redacts the secret column');
+	like($out, qr/privacy filter: 3 value\(s\) replaced/, 'and reports how many values were filtered');
+	unlike($out, qr/vagina|jane\@example|hunter2|fuck/, 'none of the values leak through the tool');
+}
+
+# ---------------------------------------------------------------- column names
+ok(subs::privacy_filter_column_secret('password'), 'password column is secret');
+ok(subs::privacy_filter_column_secret('email_address'), 'email column is secret');
+ok(subs::privacy_filter_column_secret('api_key'), 'api_key is secret');
+ok(subs::privacy_filter_column_secret('phone'), 'phone is secret');
+ok(!subs::privacy_filter_column_secret('title'), 'a title is value-filtered, not whole-column redacted');
+ok(!subs::privacy_filter_column_secret('uuid'), 'uuid is not secret');
+ok(!subs::privacy_filter_column_secret('foreign_key'), 'foreign_key is not mistaken for a secret key');
+
+# ---------------------------------------------------------------- CLI
+sub run_script {
+	my (@args) = @_;
+	my $pid = open(my $fh, '-|', $^X, "$root/scripts/privacy_filter.pl", @args);
+	die "cannot run privacy_filter.pl: $!" unless $pid;
+	local $/;
+	my $out = <$fh> // '';
+	close $fh;
+	my $code = $? >> 8;
+	return ($code, $out);
+}
+
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $file = "$tmp/note.txt";
+	open(my $fh, '>', $file) or die $!;
+	print {$fh} "Mail jane\@example.com about vagina and fuck.\n";
+	close $fh;
+	my ($code, $out) = run_script('--file', $file, '--json');
+	is($code, 0, 'the CLI exits 0 on a text file');
+	my $json = eval { decode_json($out) };
+	ok(ref $json eq 'HASH' && $json->{'ok'}, 'the CLI emits JSON');
+	unlike($json->{'text'}, qr/jane\@example\.com|vagina|fuck/, 'the CLI output hides all three');
+	like($json->{'text'}, qr/\[redacted email\]/, 'with a readable email label');
+	like($json->{'text'}, qr/\[redacted body part\]/, 'and a body-part label');
+	like($json->{'text'}, qr/\[expletive\]/, 'and an expletive label');
+	ok($json->{'privacy'}{'replaced'} >= 3, 'the CLI reports how many values were hidden');
+
+	my ($rcode, $rout) = run_script('--file', $file, '--restore');
+	is($rcode, 0, '--restore exits 0');
+	like($rout, qr/jane\@example\.com.*vagina/, '--restore maps numbered tokens back for local inspection');
+
+	# SQL mode on a scratch database
+	my $db_file = "$tmp/scratch.db";
+	my $db = DBI->connect("dbi:SQLite:dbname=$db_file", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$db->do('create table notes (title text, note text, password text)');
+	$db->do("insert into notes (title, note, password) values ('vagina note', 'mail jane\@example.com', 'hunter2')");
+	$db->disconnect;
+	my ($scode, $sout) = run_script('--sql', 'select title, note, password from notes', '--db', $db_file, '--json');
+	is($scode, 0, 'the CLI SQL mode exits 0');
+	my $sjson = eval { decode_json($sout) };
+	ok(ref $sjson eq 'HASH' && $sjson->{'ok'}, 'SQL JSON result');
+	is($sjson->{'row_count'}, 1, 'one row returned');
+	my $row = $sjson->{'rows'}[0];
+	like($row->[0], qr/\[redacted body part\]/, 'a body part in a value is filtered');
+	like($row->[1], qr/\[redacted email\]/, 'an email in a non-secret column is filtered');
+	is($row->[2], '[redacted]', 'a secret column is redacted whole');
+
+	my ($bcode, $bout) = run_script('--sql', 'delete from notes', '--db', $db_file, '--json');
+	is($bcode, 1, 'the CLI SQL mode refuses a write');
+	my $berr = eval { decode_json($bout) };
+	like(($berr ? $berr->{'error'} : $bout), qr/only SELECT or WITH/, 'and says why');
+}
+
+done_testing();

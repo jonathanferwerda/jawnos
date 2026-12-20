@@ -819,7 +819,12 @@ sub ai_response_reasoning {
 	# Ollama: thinking beside the message, or at the top level as a fallback.
 	$add->($body->{'message'}->{'thinking'});
 	$add->($body->{'thinking'});
-	return join("\n\n", @pieces);
+	my $out = join("\n\n", @pieces);
+	if ($body->{'__privacy'}) {
+		eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_restore;
+		$out = &subs::privacy_filter_restore($out, $body->{'__privacy'});
+	}
+	return $out;
 }
 
 # The text out of any of the providers' reply shapes. A reasoning block is not
@@ -830,15 +835,21 @@ sub ai_response_reasoning {
 sub ai_response_text {
 	my ($body) = @_;
 	return '' unless ref $body eq 'HASH';
+	my $restore = sub {
+		my ($text) = @_;
+		return $text unless $body->{'__privacy'};
+		eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_restore;
+		return &subs::privacy_filter_restore($text, $body->{'__privacy'});
+	};
 	if (ref $body->{'content'} eq 'ARRAY') {
-		return join '', map { $_->{'text'} }
+		return $restore->(join '', map { $_->{'text'} }
 			grep { ref $_ eq 'HASH' && ($_->{'type'} || '') eq 'text' && defined $_->{'text'} }
-			@{ $body->{'content'} };
+			@{ $body->{'content'} });
 	}
 	if (ref $body->{'candidates'}->[0]->{'content'}->{'parts'} eq 'ARRAY') {
-		return join '', map { $_->{'text'} }
+		return $restore->(join '', map { $_->{'text'} }
 			grep { ref $_ eq 'HASH' && defined $_->{'text'} && !$_->{'thought'} }
-			@{ $body->{'candidates'}->[0]->{'content'}->{'parts'} };
+			@{ $body->{'candidates'}->[0]->{'content'}->{'parts'} });
 	}
 	# The shapes differ by provider; one of them may hold the words in a small
 	# object rather than a string (some Cloudflare chat replies do). Unwrap that
@@ -852,12 +863,12 @@ sub ai_response_text {
 		$body->{'choices'}->[0]->{'message'}->{'content'},
 	) {
 		next unless defined $v;
-		if (!ref $v) { next unless length $v; return $v; }
+		if (!ref $v) { next unless length $v; return $restore->($v); }
 		next unless ref $v eq 'HASH';
 		foreach my $k (qw/text content response answer/) {
 			my $inner = $v->{$k};
 			next unless defined $inner && !ref $inner && length $inner;
-			return $inner;
+			return $restore->($inner);
 		}
 	}
 	return '';
@@ -2135,6 +2146,16 @@ sub ai_chat_raw {
 		if (($m->{'role'} || '') eq 'system') { $system .= ($system ? "\n" : '') . $m->{'content'}; }
 		else { push @msgs, $m; }
 	}
+	# Privacy and censor-sensitive words are replaced before any remote provider
+	# sees the prompt. Local and peer Ollama keep the original unless the house
+	# setting says mode "all". The returned state carries the placeholder map so
+	# the reply can be restored locally in ai_response_text/ai_response_reasoning.
+	eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_outbound;
+	my ($privacy_state, $privacy_system, $privacy_msgs) = &subs::privacy_filter_outbound($provider, $role, $opt, \$system, \@msgs);
+	if ($privacy_state) {
+		$system = $privacy_system if defined $privacy_system;
+		@msgs = @{ $privacy_msgs || [] };
+	}
 	my @wire = map { &ai_wire_message($provider, $_) } @msgs;
 	# The history is a breakpoint of its own for the providers that need one; the
 	# system prompt's marker alone would still bill the growing conversation at
@@ -2220,6 +2241,7 @@ sub ai_chat_raw {
 			$bank{'cached'} = $cached;
 			$bank{'cache_write'} = $cache_write;
 			eval { &subs::ai_spend_note('ollama_remote', $in, $out, $model, $role, \%bank) };
+			$rbody->{'__privacy'} = $privacy_state if $privacy_state && $privacy_state->{'replaced'} && ref $rbody eq 'HASH';
 			return ($rbody, undef);
 		}
 		return (undef, &ai_peer_reply_error($device, $rres->code, $raw, $rbody));
@@ -2401,7 +2423,8 @@ sub ai_chat_raw {
 			my ($kind, $piece) = @$d;
 			if ($kind eq 'reasoning') { $stream_reasoning .= $piece }
 			else { $stream_text .= $piece }
-			$sink->($kind, $piece);
+			if ($privacy_state) { &subs::privacy_filter_stream_push($privacy_state, $kind, $piece, $sink); }
+			else { $sink->($kind, $piece); }
 		}
 	};
 	# A streamed reply never lands as one body, so its usage is picked out of the
@@ -2481,6 +2504,7 @@ sub ai_chat_raw {
 		# usage included, or its half-counted frame would be banked beside this one.
 		($streamed, $stream_sse, $stream_raw, $stream_text, $stream_reasoning, $stream_buffer) = (0, 0, '', '', '', '');
 		($stream_in, $stream_out, $stream_cached, $stream_write) = (undef, undef, undef, undef);
+		&subs::privacy_filter_stream_reset($privacy_state) if $privacy_state;
 		$res = $tx2->res unless $tx2->error;
 		$log->info('AI: ' . $model . ' answered 400 to the thinking knob (' . (length $level ? $level : 'off') . '); the call was retried without it') if defined $log;
 	}
@@ -2513,6 +2537,7 @@ sub ai_chat_raw {
 		$ua->start($tx3);
 		($streamed, $stream_sse, $stream_raw, $stream_text, $stream_reasoning, $stream_buffer) = (0, 0, '', '', '', '');
 		($stream_in, $stream_out, $stream_cached, $stream_write) = (undef, undef, undef, undef);
+		&subs::privacy_filter_stream_reset($privacy_state) if $privacy_state;
 		$res = $tx3->res unless $tx3->error;
 		$log->info('AI: ' . $model . ' answered 400 to the output ceiling; the call was retried with it adjusted') if defined $log;
 	}
@@ -2539,6 +2564,11 @@ sub ai_chat_raw {
 		}
 		return (undef, 'the model answered ' . $res->code . ': ' . substr($res->body || $stream_raw, 0, 200));
 	}
+	&subs::privacy_filter_stream_finish($privacy_state, $sink) if $privacy_state && $sink && $streamed;
+	if ($privacy_state && $streamed) {
+		$stream_text = &subs::privacy_filter_restore($stream_text, $privacy_state);
+		$stream_reasoning = &subs::privacy_filter_restore($stream_reasoning, $privacy_state);
+	}
 	my $body;
 	if ($streamed) {
 		$body = { '__streamed' => 1, 'text' => $stream_text, 'reasoning' => $stream_reasoning };
@@ -2549,6 +2579,7 @@ sub ai_chat_raw {
 	else {
 		$body = eval { return $res->json } || {};
 	}
+	$body->{'__privacy'} = $privacy_state if $privacy_state && !$streamed && $privacy_state->{'replaced'} && ref $body eq 'HASH';
 	# Account what the call cost, so the error watch can log its spend and stop
 	# when the day's purse is empty. A streamed reply has no final body, so its
 	# usage came out of the frames above; a whole reply is read from the body.
