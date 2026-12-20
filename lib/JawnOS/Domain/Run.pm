@@ -49,6 +49,9 @@ our $ai_spend_daily_ready;
 # Whether this process has tried the one-time ai_spend -> ai_spend_daily
 # backfill. The setting beside it makes the same guard hold across restarts.
 our $ai_spend_daily_backfilled;
+# Whether this process has tried the one-time fill of the rollup's cached share
+# from the retained per-call ledger. A setting beside it holds across restarts.
+our $ai_spend_daily_cached_backfilled;
 our $backfills_running;
 our $database;
 our $device;
@@ -724,6 +727,9 @@ sub ai_house_heartbeat {
 	# again. It is called outside the ledger-ready block so a heartbeat that ran
 	# before the daily table existed simply tries again next time.
 	&ai_spend_daily_backfill();
+	# The cached share arrived after the rollup did; fill it once from the
+	# per-call ledger the same way, so the long-range reads carry it too.
+	&ai_spend_daily_backfill_cached();
 }
 
 # The machines that can take AI work: those that published a model and were seen
@@ -1154,11 +1160,12 @@ sub ai_spend_daily_uuid {
 # SQLite adds to the row already holding the same natural key, so concurrent
 # callers cannot lose one another's tokens the way a read-then-write would. The
 # columns are the day's totals; `unmetered` counts calls that reported no usage,
-# so a zero-token day can still be told apart from a free one. A failure is
-# logged and swallowed - the per-call row is already banked, and a ledger write
-# must never take an AI call down.
+# so a zero-token day can still be told apart from a free one, and `cached` is
+# the share of `in` served from the provider's prefix cache (0 when unknown). A
+# failure is logged and swallowed - the per-call row is already banked, and a
+# ledger write must never take an AI call down.
 sub ai_spend_daily_add {
-	my ($machine, $day, $provider, $model, $role, $app, $in, $out, $calls, $unmetered) = @_;
+	my ($machine, $day, $provider, $model, $role, $app, $in, $out, $calls, $unmetered, $cached) = @_;
 	$machine = '' unless defined $machine;
 	$day = '' unless defined $day;
 	$provider = '' unless defined $provider;
@@ -1167,6 +1174,7 @@ sub ai_spend_daily_add {
 	$app = '' unless defined $app;
 	$in = (defined $in && $in =~ /^\d+$/) ? ($in + 0) : 0;
 	$out = (defined $out && $out =~ /^\d+$/) ? ($out + 0) : 0;
+	$cached = (defined $cached && $cached =~ /^\d+$/) ? ($cached + 0) : 0;
 	$calls = (defined $calls && $calls =~ /^\d+$/) ? ($calls + 0) : 0;
 	$unmetered = (defined $unmetered && $unmetered =~ /^\d+$/) ? ($unmetered + 0) : 0;
 	# A process that starts before the migration has no rollup table to write.
@@ -1184,17 +1192,18 @@ sub ai_spend_daily_add {
 	my $ok = eval {
 		&subs::db_query(
 			'insert into ai_spend_daily'
-			. ' (uuid, machine, day, provider, model, role, app, tokens_in, tokens_out, calls, unmetered, ost, server_time)'
-			. ' values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+			. ' (uuid, machine, day, provider, model, role, app, tokens_in, tokens_out, calls, unmetered, tokens_cached, ost, server_time)'
+			. ' values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
 			. ' on conflict(machine, day, provider, model, role, app) do update set'
 			. ' tokens_in = coalesce(ai_spend_daily.tokens_in, 0) + excluded.tokens_in,'
 			. ' tokens_out = coalesce(ai_spend_daily.tokens_out, 0) + excluded.tokens_out,'
 			. ' calls = coalesce(ai_spend_daily.calls, 0) + excluded.calls,'
 			. ' unmetered = coalesce(ai_spend_daily.unmetered, 0) + excluded.unmetered,'
+			. ' tokens_cached = coalesce(ai_spend_daily.tokens_cached, 0) + excluded.tokens_cached,'
 			. ' server_time = excluded.server_time,'
 			. ' ost = excluded.ost',
 			$uuid, $machine, $day, $provider, $model, $role, $app,
-			$in, $out, $calls, $unmetered, $now, $now,
+			$in, $out, $calls, $unmetered, $cached, $now, $now,
 		);
 	};
 	unless ($ok) {
@@ -1233,6 +1242,7 @@ sub ai_spend_daily_backfill {
 			. " coalesce(role, '') as role, coalesce(app, '') as app,"
 			. ' sum(coalesce(tokens_in, 0)) as tokens_in,'
 			. ' sum(coalesce(tokens_out, 0)) as tokens_out,'
+			. ' sum(coalesce(tokens_cached, 0)) as tokens_cached,'
 			. ' count(*) as calls,'
 			. ' sum(case when coalesce(metered, 1) = 0 then 1 else 0 end) as unmetered'
 			. " from ai_spend where minute is not null and minute != ''"
@@ -1242,11 +1252,59 @@ sub ai_spend_daily_backfill {
 	foreach my $r ( @{$rows} ) {
 		&ai_spend_daily_add(
 			$r->{'machine'}, $r->{'day'}, $r->{'provider'}, $r->{'model'}, $r->{'role'}, $r->{'app'},
-			$r->{'tokens_in'}, $r->{'tokens_out'}, $r->{'calls'}, $r->{'unmetered'},
+			$r->{'tokens_in'}, $r->{'tokens_out'}, $r->{'calls'}, $r->{'unmetered'}, $r->{'tokens_cached'},
 		);
 	}
 	eval { &subs::setting_setter({ app => '__president', setting => 'ai_spend_daily_backfilled', value => '1' }) };
 	$ai_spend_daily_backfilled = 1;
+	return 1;
+}
+
+# The rollup existed before tokens_cached did. Fill that column once from the
+# retained per-call ledger, matching each daily row by its natural key, so the
+# long-range reads carry the cached share of the days the ledger still holds.
+# The update takes the larger of the row's value and the ledger sum: a peer's
+# daily row may already carry more than this machine's ledger has synced. Rows
+# whose ledger days were pruned stay at 0, and a failed fill is retried on the
+# next heartbeat without marking the guard.
+sub ai_spend_daily_backfill_cached {
+	return 0 if $ai_spend_daily_cached_backfilled;
+	my $done = eval { &subs::setting_grabber({ app => '__president', setting => 'ai_spend_daily_cached_backfilled' }) };
+	if (defined $done && length $done && $done ne '0') {
+		$ai_spend_daily_cached_backfilled = 1;
+		return 0;
+	}
+	my $table = eval { &subs::db_query("select 1 from sqlite_master where type = 'table' and name = 'ai_spend_daily'")->hashes->[0] };
+	return 0 unless $table;
+	my $rows = eval {
+		&subs::db_query(
+			"select coalesce(machine, '') as machine, substr(minute, 1, 10) as day,"
+			. " coalesce(provider, '') as provider, coalesce(model, '') as model,"
+			. " coalesce(role, '') as role, coalesce(app, '') as app,"
+			. ' sum(coalesce(tokens_cached, 0)) as tokens_cached'
+			. " from ai_spend where minute is not null and minute != ''"
+			. ' group by machine, day, provider, model, role, app')->hashes;
+	};
+	return 0 unless $rows;
+	my $ok = 1;
+	foreach my $r ( @{$rows} ) {
+		my $wrote = eval {
+			&subs::db_query(
+				'update ai_spend_daily set tokens_cached = max(coalesce(tokens_cached, 0), cast(? as integer))'
+				. " where coalesce(machine, '') = ? and coalesce(day, '') = ?"
+				. " and coalesce(provider, '') = ? and coalesce(model, '') = ?"
+				. " and coalesce(role, '') = ? and coalesce(app, '') = ?",
+				$r->{'tokens_cached'} // 0,
+				$r->{'machine'}, $r->{'day'}, $r->{'provider'},
+				$r->{'model'}, $r->{'role'}, $r->{'app'},
+			);
+			1;
+		};
+		$ok = 0 unless $wrote;
+	}
+	return 0 unless $ok;
+	eval { &subs::setting_setter({ app => '__president', setting => 'ai_spend_daily_cached_backfilled', value => '1' }) };
+	$ai_spend_daily_cached_backfilled = 1;
 	return 1;
 }
 
@@ -1309,7 +1367,7 @@ sub ai_spend_note {
 	# not retract the per-call row that already landed.
 	&ai_spend_daily_add(
 		$machine, substr($minute, 0, 10), $provider, $model, $role, $app,
-		$in, $out, 1, ($metered ? 0 : 1),
+		$in, $out, 1, ($metered ? 0 : 1), $cached,
 	);
 	# A caller that names what a call is doing (a run's first call, a retry, a
 	# thinking-slot change, a compaction) gets a line when the cache hit is
@@ -1685,11 +1743,12 @@ sub ai_spend_sessions {
 }
 
 # The long-lived day rollup read the way the chart reads the per-call ledger: the
-# same provider -> bucket -> { tokens, calls, models } shape, grouped by the day
-# or the calendar month. The rollup has no money and no minute, so a window that
-# uses it shows tokens and calls but not the time in use; it is what keeps a
-# year-long window off the per-call table. An absent table (pre-migration) reads
-# as no tokens rather than taking the panel down.
+# same provider -> bucket -> { tokens, calls, cached, models } shape, grouped by
+# the day or the calendar month. `cached` is the share of input the provider
+# served from its prefix cache. The rollup has no money and no minute, so a
+# window that uses it shows tokens and calls but not the time in use; it is what
+# keeps a year-long window off the per-call table. An absent table
+# (pre-migration) reads as no tokens rather than taking the panel down.
 sub ai_spend_daily_buckets {
 	my ($granularity, $since_day, $until_day) = @_;
 	$granularity = 'day' unless defined $granularity && $granularity =~ /^(?:day|month)$/;
@@ -1703,6 +1762,7 @@ sub ai_spend_daily_buckets {
 			'select provider, model, ' . $key_sql
 			. ', sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0)) as tokens'
 			. ', sum(coalesce(calls, 0)) as calls'
+			. ', sum(coalesce(tokens_cached, 0)) as cached'
 			. ' from ai_spend_daily where ' . $where
 			. ' group by provider, model, k', @bind)->hashes;
 	} || [];
@@ -1712,9 +1772,10 @@ sub ai_spend_daily_buckets {
 		next unless length $key;
 		my $provider = $r->{'provider'} // '';
 		my $tokens = $r->{'tokens'} || 0;
-		my $bucket = $map{$provider}->{$key} ||= { tokens => 0, calls => 0, models => {} };
+		my $bucket = $map{$provider}->{$key} ||= { tokens => 0, calls => 0, cached => 0, models => {} };
 		$bucket->{'tokens'} += $tokens;
 		$bucket->{'calls'} += ($r->{'calls'} || 0);
+		$bucket->{'cached'} += ($r->{'cached'} || 0);
 		my $model = $r->{'model'} // '';
 		$bucket->{'models'}->{$model} = ($bucket->{'models'}->{$model} || 0) + $tokens if length $model;
 	}

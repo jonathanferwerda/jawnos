@@ -17,7 +17,10 @@ use Symbol qw(gensym);
 use threads;
 use threads::shared;
 
-my $JSON = JSON::PP->new->utf8;
+# Canonical key order makes tools/list byte-identical across server processes, so
+# a client that caches the tool prefix at the model provider keeps its hit after
+# a restart or a profile switch. The same encoder writes every response.
+my $JSON = JSON::PP->new->utf8->canonical;
 my $REPO = abs_path("$Bin/..");
 my $WRITE = "$Bin/agent_write.pl";
 my $MAX_LINE = 5 * 1024 * 1024;
@@ -845,7 +848,7 @@ sub call_tool {
 
 sub respond {
 	my ($msg) = @_;
-	my $line = JSON::PP->new->utf8->encode($msg) . "\n";
+	my $line = JSON::PP->new->utf8->canonical->encode($msg) . "\n";
 	lock($OUTPUT_LOCK);
 	my $off = 0;
 	my $len = length $line;

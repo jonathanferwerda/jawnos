@@ -121,6 +121,7 @@ package main;
 	is $args[8], 200, 'and out';
 	is $args[9], 1, 'counting the call';
 	is $args[10], 0, 'with nothing unmetered';
+	is $args[11], 0, 'and no cached share when the provider says nothing';
 
 	# A call that reported no usage is still recorded only when asked, and the
 	# rollup must count it as unmetered rather than as a free call.
@@ -132,6 +133,14 @@ package main;
 	is scalar @queries, 1, 'and still reaches the rollup';
 	is $queries[0]->[1 + 9], 1, 'which counts the call';
 	is $queries[0]->[1 + 10], 1, 'and marks one unmetered';
+
+	# The cache share rides the day row beside the call row.
+	(@inserted, @queries) = ();
+	ok subs::ai_spend_note('deepseek', 100, 5, 'deepseek-chat', 'coding_assistant',
+		{ app => 'help', cached => 64 }),
+		'a call that reports a cache hit banks it';
+	is $inserted[0]{'row'}{'tokens_cached'}, 64, 'the per-call row carries the cached share';
+	is $queries[0]->[1 + 11], 64, 'and the rollup row adds the same share';
 
 	# The five-argument call sites keep working unchanged.
 	(@inserted, @queries) = ();
@@ -178,7 +187,7 @@ package main;
 {
 	require DBI;
 	my $dbh = DBI->connect('dbi:SQLite::memory:', '', '', { RaiseError => 1, PrintError => 0 });
-	$dbh->do('create table ai_spend_daily (uuid text, machine text, day text, provider text, model text, role text, app text, tokens_in int, tokens_out int, calls int, unmetered int, ost text, server_time text)');
+	$dbh->do('create table ai_spend_daily (uuid text, machine text, day text, provider text, model text, role text, app text, tokens_in int, tokens_out int, calls int, unmetered int, tokens_cached int, ost text, server_time text)');
 	$dbh->do('create unique index idx_ai_spend_daily on ai_spend_daily (machine, day, provider, model, role, app)');
 	no warnings 'redefine';
 	local $subs::ai_spend_daily_ready = 1;
@@ -189,9 +198,9 @@ package main;
 		$sth->execute(@args);
 		return FakeRowSet->new($sth->fetchall_arrayref({}), $sth->rows);
 	};
-	ok subs::ai_spend_daily_add('machine-a', '2026-11-02', 'deepseek', 'm', 'r', 'help', 100, 50, 1, 0),
+	ok subs::ai_spend_daily_add('machine-a', '2026-11-02', 'deepseek', 'm', 'r', 'help', 100, 50, 1, 0, 20),
 		'the first call writes a rollup row';
-	ok subs::ai_spend_daily_add('machine-a', '2026-11-02', 'deepseek', 'm', 'r', 'help', 200, 70, 1, 0),
+	ok subs::ai_spend_daily_add('machine-a', '2026-11-02', 'deepseek', 'm', 'r', 'help', 200, 70, 1, 0, 30),
 		'a second call adds to the same row';
 	ok subs::ai_spend_daily_add('machine-a', '2026-11-02', 'deepseek', 'm', 'r', 'help', 0, 0, 1, 1),
 		'and an unmetered call counts without tokens';
@@ -200,6 +209,7 @@ package main;
 	my $row = $rows->[0];
 	is $row->{'tokens_in'}, 300, 'tokens in add up';
 	is $row->{'tokens_out'}, 120, 'and tokens out';
+	is $row->{'tokens_cached'}, 50, 'and the cached share adds up';
 	is $row->{'calls'}, 3, 'and the calls';
 	is $row->{'unmetered'}, 1, 'while unmetered calls are counted apart';
 	is $row->{'uuid'}, subs::ai_spend_daily_uuid('machine-a', '2026-11-02', 'deepseek', 'm', 'r', 'help'),
@@ -226,7 +236,8 @@ package main;
 		return FakeRowSet->new([ { c => 0 } ], 1) if $sql =~ /count\(\*\) as c from ai_spend_daily/;
 		return FakeRowSet->new([
 			{ machine => 'machine-a', day => '2026-11-01', provider => 'deepseek', model => 'm',
-				role => 'r', app => 'help', tokens_in => 100, tokens_out => 50, calls => 2, unmetered => 1 },
+				role => 'r', app => 'help', tokens_in => 100, tokens_out => 50, tokens_cached => 40,
+				calls => 2, unmetered => 1 },
 		], 1) if $sql =~ /from ai_spend where minute/;
 		push @upserts, [ $sql, @args ] if $sql =~ /insert into ai_spend_daily/;
 		return FakeRowSet->new([], 1);
@@ -242,6 +253,7 @@ package main;
 	is $args[8], 50, 'and out';
 	is $args[9], 2, 'and its calls';
 	is $args[10], 1, 'and its unmetered calls';
+	is $args[11], 40, 'and its cached share';
 	is $set, '1', 'and marks the backfill done';
 
 	(@upserts, @seen) = ();
@@ -255,14 +267,14 @@ package main;
 {
 	require DBI;
 	my $dbh = DBI->connect('dbi:SQLite::memory:', '', '', { RaiseError => 1, PrintError => 0 });
-	$dbh->do('create table ai_spend (uuid text, machine text, provider text, model text, role text, app text, minute text, tokens_in int, tokens_out int, calls int, metered int, ost text, server_time text)');
-	$dbh->do('create table ai_spend_daily (uuid text, machine text, day text, provider text, model text, role text, app text, tokens_in int, tokens_out int, calls int, unmetered int, ost text, server_time text)');
+	$dbh->do('create table ai_spend (uuid text, machine text, provider text, model text, role text, app text, minute text, tokens_in int, tokens_out int, tokens_cached int, calls int, metered int, ost text, server_time text)');
+	$dbh->do('create table ai_spend_daily (uuid text, machine text, day text, provider text, model text, role text, app text, tokens_in int, tokens_out int, calls int, unmetered int, tokens_cached int, ost text, server_time text)');
 	$dbh->do('create unique index idx_ai_spend_daily on ai_spend_daily (machine, day, provider, model, role, app)');
-	my $insert = $dbh->prepare('insert into ai_spend (machine, provider, model, role, app, minute, tokens_in, tokens_out, metered) values (?,?,?,?,?,?,?,?,?)');
-	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 10:00', 100, 50, 1);
-	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 11:00', 20, 10, 1);
-	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 12:00', 0, 0, 0);
-	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'mail', '2026-11-01 12:05', 5, 5, 1);
+	my $insert = $dbh->prepare('insert into ai_spend (machine, provider, model, role, app, minute, tokens_in, tokens_out, tokens_cached, metered) values (?,?,?,?,?,?,?,?,?,?)');
+	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 10:00', 100, 50, 10, 1);
+	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 11:00', 20, 10, 5, 1);
+	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 12:00', 0, 0, 0, 0);
+	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'mail', '2026-11-01 12:05', 5, 5, 4, 1);
 	no warnings 'redefine';
 	local $subs::ai_spend_daily_ready = 1;
 	local $subs::ai_spend_daily_backfilled = 0;
@@ -282,10 +294,45 @@ package main;
 	is $rows->[0]{'day'}, '2026-11-01', 'for the day in the minute key';
 	is $rows->[0]{'tokens_in'}, 120, 'with its tokens in summed';
 	is $rows->[0]{'tokens_out'}, 60, 'and its tokens out';
+	is $rows->[0]{'tokens_cached'}, 15, 'and its cached share';
 	is $rows->[0]{'calls'}, 3, 'and its calls';
 	is $rows->[0]{'unmetered'}, 1, 'counting the call that reported nothing';
 	is $rows->[1]{'app'}, 'mail', 'the other group is the mail app';
 	is $rows->[1]{'tokens_in'}, 5, 'with its own tokens';
+	is $rows->[1]{'tokens_cached'}, 4, 'and its own cached share';
+}
+
+# The cached share is filled into an older rollup once from the ledger.
+{
+	require DBI;
+	my $dbh = DBI->connect('dbi:SQLite::memory:', '', '', { RaiseError => 1, PrintError => 0 });
+	$dbh->do('create table ai_spend (machine text, provider text, model text, role text, app text, minute text, tokens_in int, tokens_out int, tokens_cached int)');
+	$dbh->do('create table ai_spend_daily (uuid text, machine text, day text, provider text, model text, role text, app text, tokens_in int, tokens_out int, calls int, unmetered int, tokens_cached int, ost text, server_time text)');
+	$dbh->do('create unique index idx_ai_spend_daily on ai_spend_daily (machine, day, provider, model, role, app)');
+	my $day_insert = $dbh->prepare('insert into ai_spend_daily (machine, day, provider, model, role, app, tokens_in, tokens_out, calls, tokens_cached) values (?,?,?,?,?,?,?,?,?,?)');
+	$day_insert->execute('machine-a', '2026-11-01', 'deepseek', 'm', 'r', 'help', 120, 60, 3, 0);
+	$day_insert->execute('machine-a', '2026-11-01', 'deepseek', 'm', 'r', 'mail', 5, 5, 1, 99);
+	my $insert = $dbh->prepare('insert into ai_spend (machine, provider, model, role, app, minute, tokens_in, tokens_out, tokens_cached) values (?,?,?,?,?,?,?,?,?)');
+	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 10:00', 100, 50, 10);
+	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'help', '2026-11-01 11:00', 20, 10, 5);
+	$insert->execute('machine-a', 'deepseek', 'm', 'r', 'mail', '2026-11-01 12:05', 5, 5, 4);
+	my ($set);
+	no warnings 'redefine';
+	local $subs::ai_spend_daily_cached_backfilled = 0;
+	local *subs::setting_grabber = sub { '' };
+	local *subs::setting_setter = sub { my ($h) = @_; $set = $h->{'value'}; return 1 };
+	local *subs::db_query = sub {
+		my ($sql, @args) = @_;
+		my $sth = $dbh->prepare($sql);
+		$sth->execute(@args);
+		return FakeRowSet->new($sth->fetchall_arrayref({}), $sth->rows);
+	};
+	is subs::ai_spend_daily_backfill_cached(), 1, 'the cached share is filled into an older rollup';
+	my $rows = $dbh->selectall_arrayref('select app, tokens_cached from ai_spend_daily order by app', { Slice => {} });
+	is $rows->[0]{'tokens_cached'}, 15, 'the help row takes the ledger sum';
+	is $rows->[1]{'tokens_cached'}, 99, 'a row already carrying more is left alone';
+	is $set, '1', 'and the fill is marked done';
+	is subs::ai_spend_daily_backfill_cached(), 0, 'a second call in the same process does nothing';
 }
 
 # A durable setting makes the guard survive a restart.
@@ -403,6 +450,7 @@ like $migrations, qr/alter table ai_spend add column metered/, 'and the metered 
 like $migrations, qr/idx_ai_spend_app on ai_spend \(app, minute\)/, 'and an app/minutes index';
 like $migrations, qr/idx_ai_spend_role on ai_spend \(role, minute\)/, 'and a role/minutes index';
 like $migrations, qr/create table if not exists ai_spend_daily/, 'the day rollup table is created';
+like $migrations, qr/alter table ai_spend_daily add column tokens_cached/, 'and the cached share is added for older installs';
 like $migrations, qr/create unique index if not exists idx_ai_spend_daily on ai_spend_daily \(machine, day, provider, model, role, app\)/,
 	'with its natural key made unique';
 

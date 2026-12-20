@@ -70,6 +70,11 @@ arguments and an unknown tool are JSON-RPC `-32602`. There is no
 authentication: the server is local stdio only, never executes a
 model-supplied command, and treats path and content as data.
 
+Every response is encoded with canonical JSON key order, so `tools/list` is
+byte-identical across server processes. The tool schema is part of the
+provider's cached prompt prefix, and a stable schema keeps that hit alive when
+the MCP server restarts or the Zed profile switches.
+
 ## Zed configuration
 
 Point the context server at the absolute path of this repo's script (replace
@@ -147,6 +152,13 @@ Optionally allow the MCP tools explicitly through tool permissions:
   }
 }
 ```
+
+Allow the write and patch tools here, not only in the profile: with the default
+`confirm` policy every edit waits for a click, and a pause longer than the
+provider's prefix-cache lifetime makes the next model call a full cache miss.
+The server's own payload is the same deterministic JSON on every call; the
+result is appended as new text, so it never invalidates the cached prefix
+itself.
 
 ## Caveats
 

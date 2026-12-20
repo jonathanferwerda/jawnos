@@ -232,18 +232,20 @@ package main;
 			{ provider => 'deepseek', role => 'eval_assistant', tokens => 300 },
 		]) if $sql =~ /group by provider, role/;
 		return FakeRowSet->new([
-			{ provider => 'deepseek',   model => 'm1', k => '2026-11', tokens => 150, calls => 4 },
-			{ provider => 'deepseek',   model => 'm2', k => '2026-11', tokens => 35,  calls => 1 },
-			{ provider => 'openrouter', model => 'm9', k => '2026-10', tokens => 10,  calls => 1 },
+			{ provider => 'deepseek',   model => 'm1', k => '2026-11', tokens => 150, calls => 4, cached => 120 },
+			{ provider => 'deepseek',   model => 'm2', k => '2026-11', tokens => 35,  calls => 1, cached => 30 },
+			{ provider => 'openrouter', model => 'm9', k => '2026-10', tokens => 10,  calls => 1, cached => 0 },
 		]);
 	};
 	my $months = &subs::ai_spend_daily_buckets('month', '2025-11-01', '2026-11-02');
 	my ($sql, @params) = @{ $seen[0] };
 	like $sql, qr/substr\(day, 1, 7\) as k/, 'the month read groups by the year and month of the day';
 	like $sql, qr/day >= \? and day <= \?/, 'bounded by the day range';
+	like $sql, qr/sum\(coalesce\(tokens_cached, 0\)\) as cached/, 'and reads the cached share';
 	is_deeply \@params, [ '2025-11-01', '2026-11-02' ], 'from the days it was given';
 	is $months->{'deepseek'}->{'2026-11'}->{'tokens'}, 185, 'a month adds its models in';
 	is $months->{'deepseek'}->{'2026-11'}->{'calls'}, 5, 'with its calls';
+	is $months->{'deepseek'}->{'2026-11'}->{'cached'}, 150, 'and its cached share';
 	is $months->{'deepseek'}->{'2026-11'}->{'models'}->{'m1'}, 150, 'and keeps each model';
 	is $months->{'deepseek'}->{'2026-11'}->{'models'}->{'m2'}, 35, 'for every model in the month';
 	is $months->{'openrouter'}->{'2026-10'}->{'tokens'}, 10, 'and providers stay apart';

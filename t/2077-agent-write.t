@@ -182,7 +182,7 @@ sub run_mcp {
 		my $msg = eval { JSON::PP->new->utf8->decode($line) };
 		push @msgs, defined $msg ? $msg : { parse_error => $@ };
 	}
-	return ($code, \@msgs, $se);
+	return ($code, \@msgs, $se, $so);
 }
 
 sub mcp_line {
@@ -823,6 +823,15 @@ is_deeply($tool_by_name{jawnos_write}{inputSchema}{required}, ['path', 'content'
 is_deeply($tool_by_name{jawnos_patch}{inputSchema}{required}, ['path'], 'jawnos_patch schema requires path');
 ok(!$tool_by_name{jawnos_write}{inputSchema}{additionalProperties}, 'jawnos_write schema forbids extra properties');
 ok(!$tool_by_name{jawnos_patch}{inputSchema}{additionalProperties}, 'jawnos_patch schema forbids extra properties');
+
+# The tool schema is the model's cached prefix: two fresh processes must emit
+# the exact same bytes, or a server restart costs the provider cache hit.
+my ($rc1, $rl1, $re1, $raw1) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 4, method => 'tools/list' }));
+my ($rc2, $rl2, $re2, $raw2) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 4, method => 'tools/list' }));
+is($rc1, 0, 'the first canonical tools/list process exits 0');
+is($rc2, 0, 'the second canonical tools/list process exits 0');
+is($raw1, $raw2, 'tools/list is byte-identical across fresh server processes');
+like($raw1, qr/^\{"id":4,"jsonrpc":"2\.0","result":/, 'tools/list JSON is canonical');
 
 # write a worktree file
 my $mcall;

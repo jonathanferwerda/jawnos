@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6694 - cache: carry tokens_cached in the day rollup; canonical MCP tools/list
 - v0.1.6693 - thejawn: listening ring follows Active mode and turns green on understanding
 - v0.1.6692 - downloads: the app release names 0.118.538 (jawnos-app-1536-0.118.538.apk)
 - v0.1.6691 - agent-write: serialize edits per target file with a cross-process lock

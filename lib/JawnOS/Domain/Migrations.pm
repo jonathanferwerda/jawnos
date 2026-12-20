@@ -578,11 +578,15 @@ sub update_database($data) {
 			app VARCHAR(100),
 			tokens_in INT,
 			tokens_out INT,
+			tokens_cached INT,
 			calls INT,
 			unmetered INT,
 			ost VARCHAR(255),
 			server_time VARCHAR(255)
 		)',
+		# A rollup written before the cached share was carried has no column;
+		# add it for existing installs (duplicate ADD COLUMN is tolerated).
+		'alter table ai_spend_daily add column tokens_cached INT',
 		'create unique index if not exists idx_ai_spend_daily on ai_spend_daily (machine, day, provider, model, role, app)',
 		# A chart reads the rollup by day range, and the unique key starts with the
 		# machine, so it cannot serve that read. The day index is what keeps a
