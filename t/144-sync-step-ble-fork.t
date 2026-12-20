@@ -36,10 +36,27 @@ is( subs::sync_bucket_band_for('settings_durable'), 3600000,
 	'the durable map is measured at the same hour' );
 is( subs::sync_bucket_band_for('appointments'), 3600000,
 	'appointments localise by the book too' );
+is( subs::sync_bucket_band_for('appointment_log'), 3600000,
+	'appointment_log localises by the hour so one new line reads its hour' );
 is( subs::sync_bucket_band_for('notes'), 7 * 24 * 60 * 60 * 1000,
 	'every other table keeps the weekly band' );
 cmp_ok( subs::sync_bucket_band_for('settings'), '>=', 3600000,
 	'the hourly band meets the peer floor' );
+
+# appointment_log is an append-only change log. A peer holding newer lines is
+# read from our watermark (only the missed lines); an older line a peer wrote
+# while offline falls to the hourly band map.
+{
+	my $mine = { appointment_log => { count => 10, sum => 100, max => 1000 } };
+	my $newer = { appointment_log => { count => 12, sum => 130, max => 2000 } };
+	my $plan = subs::sync_plan($mine, $newer, {}, {}, 1);
+	is($plan->{'appointment_log'}, 1000,
+		'an appointment_log with newer peer rows pulls from our watermark');
+	my $older = { appointment_log => { count => 10, sum => 90, max => 900 } };
+	my $backlog = subs::sync_plan($mine, $older, {}, {}, 1);
+	is($backlog->{'appointment_log'}, 0,
+		'and a peer line below our newest falls to the hourly band map');
+}
 
 # Every pull and every table decision is written to a machine-local JSONL
 # trace, so a 72-hour watch can answer "why did this machine read the whole
@@ -295,6 +312,10 @@ is_deeply( [ keys %{$absent_priority} ], ['notes'],
 	my $extra = { 3 => { count => 1, sum => 1, max => 1 } };
 	is_deeply( subs::sync_bucket_gaps($local, $extra, [3]), [3],
 		'a band we do not hold at all is still a gap' );
+	my $log_local = { 10 => { count => 3, sum => 30, max => 30 }, 11 => { count => 4, sum => 44, max => 44 } };
+	my $log_peer  = { 10 => { count => 3, sum => 30, max => 30 }, 11 => { count => 5, sum => 55, max => 55 } };
+	is_deeply( subs::sync_bucket_gaps($log_local, $log_peer, [11]), [11],
+		'an appointment_log hourly band with one new line reads just that hour' );
 }
 
 # The bridge client waits for the radio to acknowledge the write, and a watch

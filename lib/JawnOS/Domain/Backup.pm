@@ -1527,10 +1527,13 @@ sub sync_table_digest {
 # every use. At the weekly band one write moved the whole week's ~29k settings
 # or ~37k appointments. Both localise by the hour instead (a peer refuses any
 # band under one hour), so a change reads its own hour rather than the week.
+# appointment_log is a change log: its rows span about a day, so at the weekly
+# band the whole log was one bucket and a single new line re-read every row;
+# at the hourly band a line reads only its hour.
 sub sync_bucket_band_for {
 	my ($table) = @_;
 	return ($subs::sync_bucket_band_narrow || 3600000)
-		if defined $table && $table =~ /^(?:settings|settings_durable|appointments)$/;
+		if defined $table && $table =~ /^(?:settings|settings_durable|appointments|appointment_log)$/;
 	return $subs::sync_bucket_band || (7 * 24 * 60 * 60 * 1000);
 }
 

@@ -32,6 +32,9 @@ Read this before repairing appointments or restoring a database.
 
 ## A backfill re-stamped server_time
 
+- **A change log's band is its hour.** `appointment_log` used the weekly band, so the whole log
+  shared one bucket and one new line re-read every row; it now localises by the hour like settings
+  and appointments.
 - **A sync band is a server_time range; one bad write can collapse it.** On 2026-11-21 the settings
   backfill that matched every row also re-stamped 41k appointments to two server_time values, so the
   current week's band held 42k rows and every change read it again. `perl

@@ -136,6 +136,14 @@ sub sync_plan {
 			&& $seen_count == $bc
 			&& $seen_sum == $bs
 			&& $seen_max == $bm;
+		# appointment_log is an append-only change log: when the peer holds rows
+		# above our newest, those are the lines we missed - read from the
+		# watermark directly, not the whole log. An older row a peer wrote while
+		# offline still goes through the hourly band map below.
+		if ($t eq 'appointment_log' && $bm > $am) {
+			$plan{$t} = $am;
+			next;
+		}
 		my $since;
 		# A small divergence is not worth copying a whole table: the watermark
 		# catches new rows, and a migration (full=1) or the nightly pass can

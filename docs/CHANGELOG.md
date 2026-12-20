@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6667 - sync: appointment_log pulls missed lines from the watermark and localises by the hour
 - v0.1.6666 - guide audit: save guide_audit_marker and default the window after it
 - v0.1.6665 - chirp: move the ultrasonic mesh switches from Configure -> Misc to Configure -> Dev
 - v0.1.6664 - error watch: resolve absolute repo paths in the propose guard; point agents at agent-write
