@@ -390,7 +390,7 @@ sub studio_pedalboards_merge($left, $right) {
 # and CodingToolsAudit.pm, and with the audit_cadence_house_wide backfill.
 our %AUDIT_HOUSE_SETTING = map { $_ => 1 } qw(
 	where_audit_cadence where_audit_enabled
-	guide_audit_cadence guide_audit_enabled
+	guide_audit_cadence guide_audit_enabled guide_audit_marker
 	persona_audit_cadence persona_audit_enabled
 	refresh_rate_cadence refresh_rate_enabled
 	coding_tools_audit_cadence coding_tools_audit_enabled

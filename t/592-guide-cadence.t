@@ -183,6 +183,9 @@ FAKE
 	is($report->{'reason'}, 'test', 'with the reason it ran');
 	is($report->{'at'}, 1_000_000_000_000, 'stamped when it finished');
 	is($settings{'guide_audit_report'}{'device'}, 'machine-a', 'the report names this machine');
+	is($settings{'guide_audit_marker'}{'device'}, 'all', 'the audit marker lands on the house row');
+	is($settings{'guide_audit_marker'}{'app'}, '__president', 'in the house settings app');
+	is($store{'guide_audit_marker'}, 1_000_000_000_000, 'at the moment the audit ran');
 	my $completion = $report->{'completion'} || {};
 	is($completion->{'ok'}, 1, 'the completion audit rides on the same run');
 	is(scalar @{ $completion->{'findings'} || [] }, 1, 'carrying its findings');

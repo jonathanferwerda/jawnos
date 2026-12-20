@@ -128,6 +128,33 @@ sub guide_audit_device_labels {
 	return \%labels;
 }
 
+# When the Guide audit was last performed, house-wide. The marker dates the
+# window a later audit starts from: turns before it are already reviewed, so a
+# default audit looks only after it unless the caller names a window. The row
+# rides the `all` device like the audit cadence, so every machine refers to the
+# same moment. Returns 0 when no audit has run yet.
+sub guide_audit_marker {
+	my $v = &subs::setting_grabber({
+		app => '__president', setting => 'guide_audit_marker', device => 'all',
+	});
+	return (defined $v && !ref $v && "$v" =~ /^\d+$/ && $v > 0) ? 0 + $v : 0;
+}
+
+sub guide_audit_marker_set {
+	my ($when) = @_;
+	$when = &subs::rightNow()
+		unless defined $when && !ref $when && "$when" =~ /^\d+$/ && $when > 0;
+	my $saved = eval {
+		&subs::setting_setter({
+			app => '__president',
+			setting => 'guide_audit_marker',
+			device => 'all',
+			value => "$when",
+		});
+	};
+	return $saved ? 1 : 0;
+}
+
 # Read this machine's stored report. Settings carry the machine in `device`,
 # so a peer's report never replaces this machine's copy.
 sub guide_audit_report {
@@ -283,6 +310,13 @@ sub guide_audit_run {
 	$data->{'ok'}      = 1;
 	$data->{'reason'}  = $opt->{'reason'} || 'manual';
 	delete $data->{'error'};
+	# A successful report moves the audit marker to the moment it read. The
+	# script already writes its own marker when it runs directly; writing it
+	# here too keeps a banked report and the marker in step even when a test or
+	# an older script supplied the JSON.
+	my $marker = (defined $data->{'marker'} && "$data->{'marker'}" =~ /^\d+$/ && $data->{'marker'} > 0)
+		? 0 + $data->{'marker'} : $now;
+	&guide_audit_marker_set($marker);
 	my $banked = &guide_audit_bank($data);
 	&subs::log_writer('guide audit: the report could not be banked') unless $banked;
 	return $finish->($banked ? 1 : 0);

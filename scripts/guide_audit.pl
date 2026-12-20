@@ -15,12 +15,12 @@
 # path is enough or semantic retrieval (an embedding index, PDL) is warranted at
 # the volume they actually have.
 #
-# The report is strictly read-only: it reads guide_turn, the machine-local
-# guide_timing table and Pen's small answer-cache counter, prints, and writes
-# nothing to the database, a setting or a file. --mark is the one write path: it
-# records what the audit did about one bad turn ('worked' says code has been
-# worked on, 'corrected' says the call itself is corrected, 'open' clears the
-# mark) on that turn's own row and prints the result. The maths lives in
+# The report reads guide_turn, the machine-local guide_timing table and Pen's
+# small answer-cache counter, and writes only the house audit marker setting
+# (guide_audit_marker) so a later audit starts after this one unless a window is
+# named. --mark records what the audit did about one bad turn ('worked' says
+# code has been worked on, 'corrected' says the call itself is corrected,
+# 'open' clears the mark) on that turn's own row. The maths lives in
 # guide_audit_report() so a test can drive it with fixture rows and no database;
 # main() is the CLI.
 use strict;
@@ -104,6 +104,22 @@ sub _guide_audit_fix_note {
 	$s =~ s/\b((?:pass(?:word|wd)?|token|secret|pin|credential|api[ _-]?key|authorization))\b\s*[:=]\s*\S+/$1=[redacted]/gi;
 	$s = substr($s, 0, 252) . '...' if length($s) > 255;
 	return $s;
+}
+
+# A --since value: epoch milliseconds, or a local calendar date/time written
+# YYYY-MM-DD or YYYY-MM-DDT HH:MM[:SS]. Undef when it cannot be read.
+sub _guide_audit_since_ms {
+	my ($raw) = @_;
+	return undef unless defined $raw && !ref $raw;
+	my $s = "$raw";
+	$s =~ s/^\s+|\s+$//g;
+	return 0 + $s if $s =~ /^\d+$/;
+	if ($s =~ /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/) {
+		my ($y, $m, $d, $h, $mi, $sec) = ($1, $2, $3, $4 // 0, $5 // 0, $6 // 0);
+		my $epoch = eval { timelocal($sec, $mi, $h, $d, $m - 1, $y) };
+		return defined $epoch ? $epoch * 1000 : undef;
+	}
+	return undef;
 }
 
 # Make the house zone current for a block of calculations, and return the
@@ -285,6 +301,12 @@ sub guide_audit_report {
 	my $limit = (defined $opts{'limit'} && $opts{'limit'} =~ /^\d+$/ && $opts{'limit'} > 0)
 		? int($opts{'limit'}) : 10;
 	my $window_start = $now - $days * 86400 * 1000;
+	my $since_source = 'days';
+	if (defined $opts{'since'} && "$opts{'since'}" =~ /^\d+$/) {
+		$window_start = int($opts{'since'});
+		$since_source = (defined $opts{'since_source'} && "$opts{'since_source'}" =~ /^(?:days|since|marker|default)$/)
+			? "$opts{'since_source'}" : 'since';
+	}
 	my $zone = (defined $opts{'zone'} && !ref $opts{'zone'} && length $opts{'zone'})
 		? "$opts{'zone'}" : ($ENV{'TZ'} || 'UTC');
 
@@ -673,6 +695,8 @@ sub guide_audit_report {
 		generated_at => $now,
 		days => $days,
 		window_start => $window_start,
+		since => $window_start,
+		since_source => $since_source,
 		total => $total,
 		volume => {
 			surfaces => \%by_surface,
@@ -791,6 +815,8 @@ sub guide_audit_report {
 	};
 	$report->{'database'} = "$opts{'database'}" if defined $opts{'database'} && length $opts{'database'};
 	$report->{'limit'} = $limit;
+	$report->{'marker_before'} = 0 + $opts{'marker'}
+		if defined $opts{'marker'} && "$opts{'marker'}" =~ /^\d+$/ && $opts{'marker'} > 0;
 	$report->{'completion'} = $opts{'completion'} if ref $opts{'completion'} eq 'HASH';
 	$report->{'persona'} = $opts{'persona'} if ref $opts{'persona'} eq 'HASH';
 	$report->{'legacy'} = $opts{'legacy'} if ref $opts{'legacy'} eq 'HASH';
@@ -800,6 +826,18 @@ sub guide_audit_report {
 sub guide_audit_print {
 	my ($r) = @_;
 	printf "guide audit - last %d day(s)\n", $r->{'days'};
+	if (defined $r->{'since'} && $r->{'since'} =~ /^\d+$/) {
+		my $src = $r->{'since_source'} // 'days';
+		my $label = $src eq 'marker' ? 'since the last audit marker'
+			: $src eq 'since' ? 'since the requested time'
+			: "last $r->{'days'} day(s)";
+		printf "window from: %s (%s)\n",
+			strftime('%Y-%m-%d %H:%M:%S', localtime(int($r->{'since'} / 1000))), $label;
+	}
+	if (defined $r->{'marker'} && $r->{'marker'} =~ /^\d+$/ && $r->{'marker'} > 0) {
+		printf "audit marker: %s\n",
+			strftime('%Y-%m-%d %H:%M:%S', localtime(int($r->{'marker'} / 1000)));
+	}
 	printf "database: %s\n",
 		(defined $r->{'database'} && length $r->{'database'}) ? $r->{'database'} : '(unknown path)';
 	printf "turns in window: %d\n", $r->{'total'};
@@ -1114,7 +1152,57 @@ sub guide_audit_print {
 	print "  perl scripts/guide_test.pl --strict\n";
 	printf "  perl scripts/data_plan_audit.pl --days %d\n", $r->{'days'} // 7;
 	print "  qa/guide-replay/bench.pl --ledger\n";
-	print "\ndone - nothing written.\n";
+	print "\ndone - audit marker saved.\n";
+}
+
+# The house audit marker for a named --db store: read the `all` row when there
+# is one, and upsert it after a run so the next default audit starts here.
+sub _guide_audit_db_marker {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path;
+	my $rows = eval {
+		_guide_audit_db_rows($path,
+			q{select value from settings where app = '__president' and setting = 'guide_audit_marker' and (device = 'all' or device is null or device = '') order by cast(server_time as integer) desc limit 1});
+	};
+	return 0 unless ref $rows eq 'ARRAY' && @{$rows};
+	my $v = $rows->[0]{'value'};
+	return (defined $v && !ref $v && "$v" =~ /^\d+$/ && $v > 0) ? 0 + $v : 0;
+}
+
+sub _guide_audit_db_marker_set {
+	my ($path, $when) = @_;
+	return 0 unless defined $path && length $path
+		&& defined $when && !ref $when && "$when" =~ /^\d+$/ && $when > 0;
+	require DBI;
+	my $dbh = eval {
+		DBI->connect("dbi:SQLite:dbname=$path", '', '',
+			{ RaiseError => 1, PrintError => 0 });
+	};
+	return 0 unless $dbh;
+	my $ok = eval {
+		my $has = $dbh->selectall_arrayref("select name from pragma_table_info('settings')", { Slice => {} });
+		my %col = map { ($_->{'name'} // '') => 1 } grep { ref $_ eq 'HASH' } @{ ref $has eq 'ARRAY' ? $has : [] };
+		return 0 unless $col{'app'} && $col{'setting'} && $col{'value'};
+		my %set = ( value => "$when" );
+		$set{'timestamp'} = "$when" if $col{'timestamp'};
+		$set{'server_time'} = "$when" if $col{'server_time'};
+		my @keys = sort keys %set;
+		$dbh->do('update settings set ' . join(', ', map { "$_ = ?" } @keys)
+			. " where app = '__president' and setting = 'guide_audit_marker' and device = 'all'",
+			undef, @set{@keys});
+		my $changed = $dbh->selectrow_array('select changes()') || 0;
+		unless ($changed) {
+			my %ins = ( app => '__president', setting => 'guide_audit_marker', device => 'all', value => "$when" );
+			$ins{'timestamp'} = "$when" if $col{'timestamp'};
+			$ins{'server_time'} = "$when" if $col{'server_time'};
+			my @ikeys = sort keys %ins;
+			$dbh->do('insert into settings (' . join(', ', @ikeys) . ') values (' . join(', ', ('?') x @ikeys) . ')',
+				undef, @ins{@ikeys});
+		}
+		1;
+	};
+	eval { $dbh->disconnect };
+	return $ok ? 1 : 0;
 }
 
 # --mark against a named --db store uses a direct read-write handle so it never
@@ -1190,11 +1278,26 @@ sub _guide_audit_db_rows {
 sub main {
 	my (@argv) = @_;
 	my ($days, $limit, $json, $help, $db_opt) = (7, 10, 0, 0, '');
+	my ($days_given, $since_opt);
 	my ($mark, $mark_state, $note);
 	for (my $i = 0; $i < @argv; $i++) {
 		my $arg = $argv[$i];
-		if ($arg eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
-			$days = $argv[$i + 1];
+		if ($arg eq '--days') {
+			unless (defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/ && $argv[$i + 1] > 0) {
+				print STDERR "guide audit: --days needs a positive number\n";
+				return 2;
+			}
+			$days = $argv[++$i];
+			$days_given = 1;
+		}
+		elsif ($arg eq '--since' || $arg =~ /^--since=(.+)$/) {
+			my $raw = $arg =~ /^--since=(.+)$/ ? $1 : $argv[++$i];
+			my $ms = _guide_audit_since_ms($raw);
+			unless (defined $ms && $ms >= 0) {
+				print STDERR "guide audit: --since needs epoch milliseconds or YYYY-MM-DD\n";
+				return 2;
+			}
+			$since_opt = $ms;
 		}
 		elsif ($arg eq '--limit' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
 			$limit = $argv[$i + 1];
@@ -1259,10 +1362,13 @@ sub main {
 		print <<'USAGE';
 guide_audit.pl - the Guide's turn ledger, measured over the last N days
 
-  perl scripts/guide_audit.pl [--days N] [--limit N] [--db PATH] [--json]
+  perl scripts/guide_audit.pl [--days N | --since TIME] [--limit N] [--db PATH] [--json]
   perl scripts/guide_audit.pl --mark UUID=worked|corrected|open [--note TEXT] [--db PATH] [--json]
 
-  --days N    how many calendar days back to report (default 7)
+  --days N    how many calendar days back to report (default: since the last
+              audit marker, or 7 days when no audit has run yet)
+  --since TIME look from TIME (epoch milliseconds or YYYY-MM-DD) instead of the
+              audit marker; explicit windows do not use the marker
   --limit N   how many rows each top list shows (default 10)
   --db PATH   database to read (default the house's own database); also passed
               to the completion, persona and legacy audits
@@ -1294,7 +1400,8 @@ the companion read-only commands:
   perl scripts/guide_test.pl --strict
   perl scripts/data_plan_audit.pl --days N
   qa/guide-replay/bench.pl --ledger
-Writes nothing unless --mark is given.
+The report saves the house audit marker (guide_audit_marker) to now; --mark
+also updates one turn's fix mark. Nothing else is written.
 USAGE
 		return 0;
 	}
@@ -1347,7 +1454,33 @@ USAGE
 		return $ok ? 0 : 1;
 	}
 
-	my $since = $now - $days * 86400 * 1000;
+	my $marker = $using_override
+		? _guide_audit_db_marker($db_path)
+		: (eval { &subs::guide_audit_marker() } || 0);
+	$marker = 0 unless defined $marker && "$marker" =~ /^\d+$/ && $marker > 0;
+	my ($window_start, $since_source);
+	if (defined $since_opt) {
+		$window_start = $since_opt;
+		$since_source = 'since';
+	}
+	elsif ($days_given) {
+		$window_start = $now - $days * 86400 * 1000;
+		$since_source = 'days';
+	}
+	elsif ($marker > 0) {
+		$window_start = $marker;
+		$since_source = 'marker';
+	}
+	else {
+		$window_start = $now - $days * 86400 * 1000;
+		$since_source = 'default';
+	}
+	my $span_ms = $now - $window_start;
+	my $window_days = $since_source eq 'days' ? $days
+		: ($span_ms > 0 ? int($span_ms / 86400000 + 0.999) : 1);
+	$window_days = 1 if $window_days < 1;
+	$days = $window_days;
+	my $since = $window_start;
 	my $ledger_sql = q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? and coalesce(path, '') <> 'semantic_shadow' order by cast(timestamp as integer) desc};
 	my $timing_sql = q{select * from guide_timing where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc};
 	my ($rows, $timing_rows, $candidates, $pen_answer_cache, $local_device, $device_labels, $zone);
@@ -1505,6 +1638,9 @@ USAGE
 
 	my $report = guide_audit_report($rows, $now,
 		days => $days,
+		since => $window_start,
+		since_source => $since_source,
+		marker => $marker,
 		limit => $limit,
 		candidates => $candidates,
 		pen_answer_cache => $pen_answer_cache,
@@ -1517,6 +1653,11 @@ USAGE
 		persona => $persona,
 		legacy => $legacy,
 	);
+	$report->{'marker'} = $now;
+	my $marker_saved = $using_override
+		? _guide_audit_db_marker_set($db_path, $now)
+		: (eval { &subs::guide_audit_marker_set($now) } ? 1 : 0);
+	print STDERR "guide audit: the audit marker could not be saved\n" unless $marker_saved;
 
 	if ($json) {
 		print Mojo::JSON::encode_json($report), "\n";

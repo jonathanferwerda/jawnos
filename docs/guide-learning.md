@@ -161,8 +161,26 @@ perl scripts/guide_audit.pl --mark <turn-uuid>=open
 The report names each miss's turn uuid and its fix state, sorts open and worked
 misses ahead of corrected ones, counts them in `misses.fix` (`open` / `worked` /
 `corrected`), and the semantic-pressure verdict counts only unresolved (not
-corrected) misses. `--mark` is `guide_audit.pl`'s only write; without it the
-report stays read-only.
+corrected) misses. `--mark` updates that turn's fix mark; the report itself
+only writes the audit marker setting described below.
+
+## Audit marker
+
+The audit saves when it was last performed in the house setting
+`guide_audit_marker` (`__president`, device `all`) as epoch milliseconds.
+`subs::guide_audit_marker()` reads it and `subs::guide_audit_marker_set($when)`
+writes it; it rides the house-wide audit setting list in
+`Domain/Name.pm` alongside the cadence and master switch.
+
+A `guide_audit.pl` report with no window option starts at that marker when one
+is saved, so earlier turns are not reviewed again; with no marker it keeps the
+7-day default. `--days N` and `--since TIME` (epoch milliseconds or
+`YYYY-MM-DD`) name a window explicitly and ignore the marker for that report.
+Every successful report writes the marker to its own read time, and
+`guide_audit_run` writes it beside the banked report; `--mark` updates only the
+turn's fix mark. The JSON carries `since`, `since_source`
+(`marker`/`days`/`since`/`default`), `marker_before` and `marker`, and the
+human report prints the window start and audit marker.
 
 ## Completion audit
 
