@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Poll Alibaba Token Plan Credits through the signed-in Chromium profile.
+
+The Token Plan sk-sp API key does not expose the plan's remaining Credits. The
+Model Studio console does, through its usage-detail API. This helper reads the
+console session cookies from the local Chromium profile (decrypting them with
+the Chromium Safe Storage key from the desktop keyring), asks the console for
+its CSRF token, calls the personal usage endpoint and prints one JSON line:
+
+  {"ok": true, "used_credits": ..., "total_credits": ..., "remaining_credits": ...,
+   "percentage": ..., "reset_at": ..., "at": ..., "source": "chromium"}
+
+or {"ok": false, "error": "..."} with exit 0. No cookie or key is printed.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+CONSOLE_HOST = "modelstudio.console.alibabacloud.com"
+CONSOLE_URL = "https://%s/ap-southeast-1/subscription/token-plan/personal/usage-detail" % CONSOLE_HOST
+API_HOST = "bailian-singapore-cs.alibabacloud.com"
+API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage"
+REGION = "ap-southeast-1"
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+
+
+def cookie_paths():
+    home = os.path.expanduser("~")
+    bases = [
+        os.path.join(home, ".config", "chromium"),
+        os.path.join(home, ".config", "google-chrome"),
+        os.path.join(home, ".config", "chromium-browser"),
+        os.path.join(home, ".config", "BraveSoftware", "Brave-Browser"),
+        os.path.join(home, ".config", "microsoft-edge"),
+    ]
+    out = []
+    for base in bases:
+        for tail in (("Default", "Cookies"), ("Default", "Network", "Cookies"),
+                     ("Profile 1", "Cookies"), ("Profile 1", "Network", "Cookies")):
+            path = os.path.join(base, *tail)
+            if os.path.isfile(path):
+                out.append(path)
+    return out
+
+
+def keyring_passwords():
+    out = []
+    try:
+        if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            bus = "/run/user/%d/bus" % os.getuid()
+            if os.path.exists(bus):
+                os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + bus
+        import gi
+        gi.require_version("Secret", "1")
+        from gi.repository import Secret
+        service = Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None)
+        for col in service.get_collections():
+            for item in col.get_items():
+                label = item.get_label() or ""
+                attrs = item.get_attributes() or {}
+                if "Safe Storage" in label or attrs.get("application") in ("chromium", "chrome"):
+                    try:
+                        item.load_secret_sync(None)
+                        sec = item.get_secret().get()
+                        if sec:
+                            out.append(bytes(sec))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    out.append(b"peanuts")
+    seen = set()
+    uniq = []
+    for p in out:
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    return uniq
+
+
+def try_decrypt(enc, host, password):
+    try:
+        from cryptography.hazmat.backends import default_backend
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except Exception:
+        return None
+    if not enc or enc[:3] not in (b"v10", b"v11"):
+        return None
+    data = enc[3:]
+    if not data or len(data) % 16:
+        return None
+    key = hashlib.pbkdf2_hmac("sha1", password, b"saltysalt", 1, 16)
+    dec = Cipher(algorithms.AES(key), modes.CBC(b" " * 16), backend=default_backend()).decryptor()
+    try:
+        out = dec.update(data) + dec.finalize()
+    except Exception:
+        return None
+    pad = out[-1]
+    if pad < 1 or pad > 16 or out[-pad:] != bytes([pad]) * pad:
+        return None
+    plain = out[:-pad]
+    digest = hashlib.sha256(host.encode("utf-8")).digest()
+    if len(plain) >= 32 and plain[:32] == digest:
+        plain = plain[32:]
+    try:
+        return plain.decode("utf-8")
+    except Exception:
+        return None
+
+
+def read_cookies(path):
+    db = path
+    tmp = None
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True, timeout=3)
+        rows = con.execute(
+            "select host_key, name, value, encrypted_value from cookies "
+            "where host_key like '%alibabacloud%'"
+        ).fetchall()
+        con.close()
+    except Exception:
+        # Chromium may hold a write lock; read a copy of the cookie store.
+        tmpdir = tempfile.mkdtemp(prefix="jawnos-alibaba-credits-")
+        try:
+            for name in ("Cookies", "Cookies-wal", "Cookies-shm"):
+                src = os.path.join(os.path.dirname(path), name)
+                if os.path.isfile(src):
+                    shutil.copy2(src, os.path.join(tmpdir, name))
+            db = os.path.join(tmpdir, "Cookies")
+            con = sqlite3.connect(db, timeout=3)
+            rows = con.execute(
+                "select host_key, name, value, encrypted_value from cookies "
+                "where host_key like '%alibabacloud%'"
+            ).fetchall()
+            con.close()
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    passwords = keyring_passwords()
+    cookies = []
+    for host, name, value, enc in rows:
+        val = value if value else None
+        if val is None and enc:
+            for password in passwords:
+                val = try_decrypt(enc, host, password)
+                if val is not None:
+                    break
+        if val is not None:
+            cookies.append((host, name, val))
+    return cookies
+
+
+def cookie_header(cookies, host):
+    parts = []
+    for chost, name, value in cookies:
+        if chost == host or (chost.startswith(".") and (host == chost[1:] or host.endswith(chost))):
+            parts.append(name + "=" + value)
+    return "; ".join(parts)
+
+
+def http_post(url, headers, data):
+    req = urllib.request.Request(url, data=data.encode("utf-8"), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=25) as res:
+        return res.status, res.read().decode("utf-8", "replace"), res.geturl()
+
+
+def http_get(url, headers):
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    with urllib.request.urlopen(req, timeout=25) as res:
+        return res.status, res.read().decode("utf-8", "replace"), res.geturl()
+
+
+def find_credits(obj):
+    if isinstance(obj, dict):
+        if "per1MonthUsedCredits" in obj and "per1MonthTotalCredits" in obj:
+            return obj
+        for val in obj.values():
+            found = find_credits(val)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for val in obj:
+            found = find_credits(val)
+            if found:
+                return found
+    return None
+
+
+def poll():
+    paths = cookie_paths()
+    if not paths:
+        return {"ok": False, "error": "no Chromium cookie store found"}
+    cookies = []
+    for path in paths:
+        try:
+            cookies = read_cookies(path)
+        except Exception:
+            cookies = []
+        if cookies:
+            break
+    if not cookies:
+        return {"ok": False, "error": "no Alibaba session cookies found"}
+    # The page carries the per-session CSRF token used by the console API.
+    headers = {
+        "Cookie": cookie_header(cookies, CONSOLE_HOST),
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+    status, html, final_url = http_get(CONSOLE_URL, headers)
+    if "login" in final_url and "modelstudio.console" not in final_url:
+        return {"ok": False, "error": "Alibaba console session is not signed in"}
+    match = re.search(r"SEC_TOKEN\s*:\s*[\"']([^\"']+)[\"']", html)
+    if not match:
+        return {"ok": False, "error": "Alibaba console page did not carry a CSRF token"}
+    sec_token = match.group(1)
+    cur = re.search(r"CURRENT_PK\s*:\s*[\"']([^\"']+)[\"']", html)
+    main_uid = cur.group(1) if cur else ""
+    prod = re.search(r"AliyunProduct\s*:\s*[\"']([^\"']+)[\"']", html)
+    product = prod.group(1) if prod else "sfm_bailian"
+    ver = re.search(r"version\s*:\s*[\"']([0-9][0-9.]*)[\"']", html)
+    version = ver.group(1) if ver else "6.6.0"
+    cna = ""
+    for chost, name, value in cookies:
+        if name == "cna" and (chost == ".alibabacloud.com" or chost == "alibabacloud.com"):
+            cna = value
+            break
+    api_headers = {
+        "Cookie": cookie_header(cookies, API_HOST),
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": "https://" + CONSOLE_HOST,
+        "Referer": CONSOLE_URL,
+        "User-Agent": USER_AGENT,
+    }
+    corner = {
+        "feTraceId": str(uuid.uuid4()),
+        "feURL": CONSOLE_URL,
+        "protocol": "V2",
+        "console": "ONE_CONSOLE",
+        "domain": CONSOLE_HOST,
+        "consoleSite": "MODELSTUDIO_ALBABACLOUD",
+        "userNickName": "",
+        "userPrincipalName": "",
+        "xsp_lang": "en",
+        "mainUid": main_uid,
+        "X-Anonymous-Id": cna,
+    }
+    params = {
+        "Api": API,
+        "V": "1.0",
+        "Data": {"cornerstoneParam": corner},
+    }
+    body = urllib.parse.urlencode({
+        "sec_token": sec_token,
+        "region": REGION,
+        "params": json.dumps(params, separators=(",", ":")),
+    })
+    url = ("https://%s/data/api.json?action=IntlBroadScopeAspnGateway&product=%s&api=%s&_v=%s"
+           % (API_HOST, urllib.parse.quote(product, safe=""), urllib.parse.quote(API, safe=""), urllib.parse.quote(version, safe="")))
+    status, text, _ = http_post(url, api_headers, body)
+    if status != 200:
+        return {"ok": False, "error": "console API answered HTTP %d" % status}
+    try:
+        doc = json.loads(text)
+    except Exception:
+        return {"ok": False, "error": "console API returned non-JSON"}
+    credits = find_credits(doc)
+    if not credits:
+        return {"ok": False, "error": "console API reported no Token Plan usage"}
+    try:
+        used = float(credits.get("per1MonthUsedCredits"))
+        total = float(credits.get("per1MonthTotalCredits"))
+    except Exception:
+        return {"ok": False, "error": "console API returned unreadable Credits"}
+    if total <= 0 or used < 0:
+        return {"ok": False, "error": "console API returned invalid Credits"}
+    remaining = max(0.0, total - used)
+    reset = credits.get("per1MonthResetTime")
+    try:
+        reset_at = int(reset) if reset is not None else None
+    except Exception:
+        reset_at = None
+    return {
+        "ok": True,
+        "source": "chromium",
+        "at": int(time.time() * 1000),
+        "used_credits": used,
+        "total_credits": total,
+        "remaining_credits": remaining,
+        "percentage": (used / total) * 100.0,
+        "reset_at": reset_at,
+    }
+
+
+def main():
+    try:
+        result = poll()
+    except Exception as exc:
+        message = str(exc)
+        # Never echo a URL query or header into the answer.
+        result = {"ok": False, "error": ("poll failed: " + message)[:180]}
+    sys.stdout.write(json.dumps(result, separators=(",", ":")) + "\n")
+
+
+if __name__ == "__main__":
+    main()

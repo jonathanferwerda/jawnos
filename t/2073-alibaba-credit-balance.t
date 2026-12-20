@@ -203,6 +203,6 @@ my $js = read_file("$root/public/js/manager/intelligence.js");
 like($js, qr{url: '/manager/intelligence/subscription_credits'}, 'the browser posts to the Credits route');
 like($js, qr/function\(event\)/, 'the input handles the keyboard');
 my $help = read_file("$root/perl/help/topics_apps.pl");
-like($help, qr/takes the current Credits figure as an input/, 'the help describes the Credits input');
+like($help, qr/takes the current Credits figure as a manual input/, 'the help describes the Credits input');
 
 done_testing();

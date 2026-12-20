@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6651 - alibaba: poll the console's Token Plan Credits into the balance chart
 - v0.1.6650 - budget: UI audit with redrawn chart pills, themed ledger and calculation fixes
 - v0.1.6649 - downloads: the app release names 0.118.537 (jawnos-app-1535-0.118.537.apk)
 - v0.1.6648 - alibaba: open the balance chart on the subscription when Credits are saved

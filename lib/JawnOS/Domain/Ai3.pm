@@ -504,17 +504,102 @@ sub ai_subscription_spend {
 	};
 }
 
+# The Alibaba Token Plan Credits are not on its sk-sp API key, but the signed-in
+# Model Studio console's personal usage API reports the account's month: used
+# Credits, the month's total and when it resets (scripts/alibaba_credits.py reads
+# them through the machine's Chromium profile). Poll it from the machine that
+# holds that browser profile and put the result on the shared reading; the
+# elected balance reader can then chart the real remaining Credits even when it
+# is another machine. A failure keeps the last good reading.
+sub ai_alibaba_credits_poll {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $now = (defined $opt->{'now'} && $opt->{'now'} =~ /^\d+$/) ? $opt->{'now'} + 0 : &subs::rightNow();
+	return 0 unless eval { &subs::ai_provider_ready('alibaba_subscription') };
+	my $home = $ENV{'HOME'} || eval { &subs::home('~') } || '';
+	my @stores;
+	foreach my $base ( '.config/chromium', '.config/google-chrome', '.config/chromium-browser', '.config/BraveSoftware/Brave-Browser' ) {
+		foreach my $tail ( 'Default/Cookies', 'Default/Network/Cookies', 'Profile 1/Cookies', 'Profile 1/Network/Cookies' ) {
+			my $path = "$home/$base/$tail";
+			push @stores, $path if -f $path;
+		}
+	}
+	return 0 unless @stores;
+	my $script = File::Spec->catfile($CODE_ROOT, 'scripts', 'alibaba_credits.py');
+	return 0 unless -f $script;
+	my $cur = &ai_balance_report();
+	my $prev = (ref $cur->{'alibaba_credits'} eq 'HASH') ? $cur->{'alibaba_credits'} : undef;
+	return 0 if !$opt->{'force'} && $prev && ($prev->{'at'} || 0) + 0 > 0 && $now - ($prev->{'at'} || 0) < 4 * 60 * 1000;
+	my $run = eval {
+		&subs::subprocessor_command(['python3', $script, '--json'], {
+			name => 'alibaba credits', cwd => $CODE_ROOT, warranty => '35s',
+			stderr => '/dev/null', record => 0,
+		});
+	};
+	return 0 unless ref $run eq 'HASH' && $run->{'ok'};
+	my $doc = eval { decode_json($run->{'output'} // '') };
+	return 0 unless ref $doc eq 'HASH' && $doc->{'ok'};
+	my $used = (defined $doc->{'used_credits'} && $doc->{'used_credits'} =~ /^\d+(?:\.\d+)?$/) ? $doc->{'used_credits'} + 0 : undef;
+	my $total = (defined $doc->{'total_credits'} && $doc->{'total_credits'} =~ /^\d+(?:\.\d+)?$/) ? $doc->{'total_credits'} + 0 : undef;
+	return 0 unless defined $used && defined $total && $total > 0;
+	my $remaining = $total - $used;
+	$remaining = 0 if $remaining < 0;
+	my $pct = (defined $doc->{'percentage'} && $doc->{'percentage'} =~ /^\d+(?:\.\d+)?$/)
+		? $doc->{'percentage'} + 0 : ($used / $total) * 100;
+	my $poll = {
+		at => $now,
+		used_credits => $used,
+		total_credits => $total,
+		remaining_credits => $remaining,
+		percentage => $pct,
+		source => ($doc->{'source'} || 'chromium'),
+	};
+	$poll->{'reset_at'} = $doc->{'reset_at'} + 0
+		if defined $doc->{'reset_at'} && $doc->{'reset_at'} =~ /^\d+$/;
+	my $found = eval { &subs::db_select_simple('ai_balance_reading', ['uuid'], { uuid => 'ai_balance_reading' }) };
+	my $existing = $found ? $found->hashes->[0] : undef;
+	if ($existing && $existing->{'uuid'}) {
+		&subs::db_query(
+			"update ai_balance_reading set data = json_set(data, '\$.alibaba_credits', json(?)), timestamp = ?, server_time = ?"
+				. " where uuid = 'ai_balance_reading' and json_valid(data)",
+			encode_json($poll), $now, $now
+		);
+	}
+	else {
+		my $report = { %{ ref $cur eq 'HASH' ? $cur : {} }, alibaba_credits => $poll };
+		&subs::db_insert('ai_balance_reading', {
+			uuid => 'ai_balance_reading', data => encode_json($report),
+			timestamp => $now, server_time => $now,
+		});
+	}
+	# Make sure the Cost pill opens on this account rather than on an All-
+	# providers total that cannot include a Credits balance; a person's own
+	# choice of another provider is left alone.
+	my $shown = eval { &subs::setting_grabber({ app => '__president', setting => 'ai_balance_provider', device => 'all' }) };
+	$shown = defined $shown && !ref $shown ? "$shown" : '';
+	$shown =~ s/^\s+|\s+$//g;
+	$shown =~ s/^"(.*)"$/$1/s;
+	if (!length $shown || $shown eq '__all') {
+		eval { &subs::setting_setter({ app => '__president', setting => 'ai_balance_provider', device => 'all', value => 'alibaba_subscription' }) };
+	}
+	&ai_balance_push($now);
+	return { ok => 1, %{$poll} };
+}
+
 # The manual Credit balance. Alibaba does not expose Token Plan Credits to the
 # sk-sp- API key, so a person enters the figure the Alibaba console shows and the
-# elapsed Credits are estimated from the JawnOS ledger since that reading. The
-# remaining figure is what ai_balance_capture charts in CREDITS, so the Cost pill
-# shows the drop, the spending and the runway in the plan's own unit. Other tools
-# on the plan are not in this ledger; re-entering the console figure resyncs it.
+# elapsed Credits are estimated from the JawnOS ledger since that reading. When
+# the console poller has a reading (ai_alibaba_credits_poll), the newer of the
+# two wins; the polled balance already includes other tools on the plan, and the
+# ledger still trims JawnOS's own use since that reading. The remaining figure is
+# what ai_balance_capture charts in CREDITS, so the Cost pill shows the drop, the
+# spending and the runway in the plan's own unit.
 sub ai_subscription_balance {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
 	my $now = (defined $opt->{'now'} && $opt->{'now'} =~ /^\d+$/) ? $opt->{'now'} + 0 : &subs::rightNow();
 	my $plan = &ai_subscription_plan();
+	my $credit_usd = $plan->{'credit_usd'};
 	my $clean = sub {
 		my $v = shift;
 		return undef unless defined $v && !ref $v;
@@ -528,31 +613,52 @@ sub ai_subscription_balance {
 	$raw_credits =~ s/,//g if defined $raw_credits;
 	my $input = (defined $raw_credits && $raw_credits =~ /^\d+(?:\.\d+)?$/) ? $raw_credits + 0 : undef;
 	my $at = (defined $raw_at && $raw_at =~ /^\d+$/) ? $raw_at + 0 : undef;
-	my $credit_usd = $plan->{'credit_usd'};
-	return {
-		set => 0,
+	$at = $now if defined $input && (!defined $at || $at <= 0);
+	my $report = (ref $opt->{'report'} eq 'HASH') ? $opt->{'report'} : eval { &ai_balance_report() };
+	my $poll = (ref $report eq 'HASH' && ref $report->{'alibaba_credits'} eq 'HASH') ? $report->{'alibaba_credits'} : {};
+	my $poll_at = (defined $poll->{'at'} && $poll->{'at'} =~ /^\d+$/) ? $poll->{'at'} + 0 : undef;
+	my $poll_remaining = (defined $poll->{'remaining_credits'} && $poll->{'remaining_credits'} =~ /^-?\d+(?:\.\d+)?$/) ? $poll->{'remaining_credits'} + 0 : undef;
+	my $poll_used = (defined $poll->{'used_credits'} && $poll->{'used_credits'} =~ /^-?\d+(?:\.\d+)?$/) ? $poll->{'used_credits'} + 0 : undef;
+	my $poll_total = (defined $poll->{'total_credits'} && $poll->{'total_credits'} =~ /^-?\d+(?:\.\d+)?$/) ? $poll->{'total_credits'} + 0 : undef;
+	my $poll_reset = (defined $poll->{'reset_at'} && $poll->{'reset_at'} =~ /^\d+$/) ? $poll->{'reset_at'} + 0 : undef;
+	my $use_poll = defined $poll_at && defined $poll_remaining
+		&& (!defined $input || $poll_at >= ($at || 0));
+	my $common = {
 		provider => $plan->{'provider'},
 		credit_usd => $credit_usd,
-	} unless defined $input;
-	$at = $now unless defined $at && $at > 0;
-	my $spent = &ai_subscription_spend($at, 'server_time');
+		input_credits => $input,
+		input_at => $at,
+		poll => (defined $poll_at ? $poll : undef),
+	};
+	return { %{$common}, set => 0 } if !$use_poll && !defined $input;
+	my ($source, $baseline_at, $base_remaining) = $use_poll
+		? ('poll', $poll_at, $poll_remaining)
+		: ('manual', $at, $input);
+	my $spent = &ai_subscription_spend($baseline_at, 'server_time');
 	my $totals = (ref $spent->{'totals'} eq 'HASH') ? $spent->{'totals'} : {};
 	my $used = (defined $totals->{'credits'} && $totals->{'credits'} =~ /^-?\d+(?:\.\d+)?$/) ? $totals->{'credits'} + 0 : 0;
 	my $used_usd = (defined $totals->{'usd'} && $totals->{'usd'} =~ /^-?\d+(?:\.\d+)?$/) ? $totals->{'usd'} + 0 : $used * $credit_usd;
-	my $remaining = $input - $used;
+	my $remaining = $base_remaining - $used;
 	$remaining = 0 if $remaining < 0;
-	return {
+	my $out = {
+		%{$common},
 		set => 1,
-		provider => $plan->{'provider'},
-		input_credits => $input,
-		input_at => $at,
+		source => $source,
+		baseline_credits => $base_remaining,
+		baseline_at => $baseline_at,
 		used_credits => $used,
 		used_usd => $used_usd,
 		remaining_credits => $remaining,
 		remaining_usd => $remaining * $credit_usd,
-		credit_usd => $credit_usd,
 		models => $spent->{'models'} || [],
 	};
+	if ($use_poll) {
+		$out->{'poll_used_credits'} = $poll_used;
+		$out->{'poll_total_credits'} = $poll_total;
+		$out->{'poll_percentage'} = (defined $poll->{'percentage'} && $poll->{'percentage'} =~ /^-?\d+(?:\.\d+)?$/) ? $poll->{'percentage'} + 0 : undef;
+		$out->{'poll_reset_at'} = $poll_reset if defined $poll_reset;
+	}
+	return $out;
 }
 
 # The Cost pill's subscription card: the plan's conversion figures and the
@@ -573,6 +679,7 @@ sub ai_subscription_report {
 		week  => &ai_subscription_spend(&ai_minute_key($now - 7 * 86400000)),
 		month => &ai_subscription_spend(&ai_minute_key($now - 30 * 86400000)),
 	};
+	my $balance_report = eval { &ai_balance_report() } || {};
 	return {
 		provider => $plan->{'provider'},
 		plan => $plan,
@@ -582,7 +689,7 @@ sub ai_subscription_report {
 		models => $windows->{'month'}->{'models'},
 		totals => $windows->{'month'}->{'totals'},
 		unpriced => $windows->{'month'}->{'unpriced'},
-		balance => &ai_subscription_balance({ now => $now }),
+		balance => &ai_subscription_balance({ now => $now, report => $balance_report }),
 	};
 }
 
@@ -779,6 +886,17 @@ sub ai_balance_reading_union {
 	my %history = map { $_ => [ sort { $a->{'t'} <=> $b->{'t'} } @{ $slots{$_}{'points'} } ] } keys %slots;
 	my %out = %{$newer};
 	$out{'history'} = \%history;
+	# The Alibaba Credit poll rides the same row and can be written by another
+	# machine (the one with the signed-in browser), so carry the newer poll by
+	# its own instant rather than by the document's capture time.
+	my $lp = (ref $local->{'alibaba_credits'} eq 'HASH') ? $local->{'alibaba_credits'} : undef;
+	my $pp = (ref $peer->{'alibaba_credits'} eq 'HASH') ? $peer->{'alibaba_credits'} : undef;
+	my $poll_newer = $pp && (!$lp || (($pp->{'at'} || 0) + 0 >= ($lp->{'at'} || 0) + 0)) ? $pp : $lp;
+	my $poll_changed = 0;
+	if ($poll_newer) {
+		$poll_changed = 1 if !$lp || !$pp || (($lp->{'at'} || 0) + 0 != ($pp->{'at'} || 0) + 0);
+		$out{'alibaba_credits'} = $poll_newer;
+	}
 	# The codebase-growth points ride the same row. Union them by instant too, so
 	# a reader that moves to another machine cannot drop a count a peer already
 	# recorded; the newer document's `code.at` wins.
@@ -801,7 +919,7 @@ sub ai_balance_reading_union {
 	}
 	# A union that adds no point and carries no newer metadata is a no-op: leaving
 	# it alone is what stops two machines echoing the same row forever.
-	my $changed = ($added || $code_added) ? 1 : 0;
+	my $changed = ($added || $code_added || $poll_changed) ? 1 : 0;
 	if (!$changed && $newer == $peer) {
 		foreach my $k ( qw(at rows ollama_source) ) {
 			next unless exists $peer->{$k};
@@ -991,7 +1109,7 @@ sub ai_balance_capture {
 	# Credits, which the chart carries in its own CREDITS unit so the drop, the
 	# spending and the runway all read in the same measure.
 	{
-		my $sub_balance = &ai_subscription_balance({ now => $now });
+		my $sub_balance = &ai_subscription_balance({ now => $now, report => $cur });
 		if ($sub_balance->{'set'}) {
 			$money{'alibaba_subscription'} = {
 				available => $sub_balance->{'remaining_credits'},
@@ -1039,6 +1157,7 @@ sub ai_balance_capture {
 	# must carry it through untouched, or the count would vanish every ten
 	# minutes.
 	$report->{'code'} = $cur->{'code'} if ref $cur->{'code'} eq 'HASH';
+	$report->{'alibaba_credits'} = $cur->{'alibaba_credits'} if ref $cur->{'alibaba_credits'} eq 'HASH';
 	$report->{'ollama_source'} = $ollama_stamp if length $ollama_stamp;
 	# Update the one row in place and insert only when there is none, like
 	# cache_set: an update is one atomic statement, so a crash leaves either the
@@ -1076,6 +1195,10 @@ sub ai_balance_refresh {
 	# still reaches it. The settings table syncs slowly; the reading does not, and
 	# ai_ollama_balance_source follows what the reading carries.
 	eval { &ai_balance_source_publish() };
+	# Poll the Alibaba Token Plan Credits on the machine that holds the
+	# signed-in browser profile. It skips itself elsewhere, so the elected
+	# balance reader can be another machine and still chart the real balance.
+	eval { &ai_alibaba_credits_poll(); };
 	my $reader = eval { &crew::elect('ai.balance', live_ms => 8 * 60 * 1000) };
 	return 0 unless defined $reader && $reader eq (&subs::ai_house_me() // '');
 	my $cur = &ai_balance_report();
