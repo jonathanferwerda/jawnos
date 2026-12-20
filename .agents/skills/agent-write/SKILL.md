@@ -83,6 +83,23 @@ perl scripts/agent_write.pl --dry-run --patch jawnos/.worktrees/<task>/lib/Thing
 JSON
 ```
 
+Guard against a stale write with `--expect-sha256 HEX`: when the target exists
+its current sha256 must match HEX (case-insensitive) or nothing is written; a
+missing file is refused. A guarded write prints `sha256: <new hex>` (unless
+`--json`, where `files[].sha256` carries it) so a later call can chain on it.
+Batch entries take `expect_sha256` with the same rule, and duplicate target
+paths in one batch are refused:
+
+```sh
+perl scripts/agent_write.pl --expect-sha256 <hex> jawnos/.worktrees/<task>/lib/Thing.pm <<'EOF'
+package Thing;
+1;
+EOF
+perl scripts/agent_write.pl --batch <<'JSON'
+[{"path":"jawnos/.worktrees/<task>/lib/Thing.pm","content":"...\n","expect_sha256":"<hex>"}]
+JSON
+```
+
 `--test` runs the scoped tests after the write (the same tests listed in
 `tests:`), printing `test: PASS (N file(s))`, `test: FAIL (exit N)` with capped
 failing lines, `test: none claimed (skipped)`, or `test: skipped (...)` when the

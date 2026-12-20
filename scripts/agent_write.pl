@@ -38,7 +38,7 @@ use Digest::SHA qw(sha256_hex);
 use File::Temp qw(tempdir);
 use Symbol qw(gensym);
 
-my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $json, $quiet, $help);
+my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $json, $quiet, $help, $expect_sha256);
 my (@j_files, @j_tests, @j_help, @j_hints, @j_diff);
 my %j_tests_seen;
 my $j_test;
@@ -49,6 +49,7 @@ GetOptions(
 	'dry-run'  => \$dry_run,
 	'no-check' => \$no_check,
 	'no-hints' => \$no_hints,
+	'expect-sha256=s' => \$expect_sha256,
 	'test'     => \$run_test,
 	'json'     => \$json,
 	'quiet'    => \$quiet,
@@ -58,6 +59,7 @@ usage(0) if $help;
 fail('--patch and --batch are mutually exclusive') if $patch && $batch;
 fail('--diff and --patch are mutually exclusive') if $diff_mode && $patch;
 fail('--diff and --batch are mutually exclusive') if $diff_mode && $batch;
+fail('--expect-sha256 is for a single file; use expect_sha256 in --batch') if defined $expect_sha256 && $batch;
 
 my $arg;
 if ($batch) {
@@ -71,7 +73,7 @@ else {
 sub usage {
 	my ($code) = @_;
 	print <<'TXT';
-usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--test] PATH
+usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--test] [--expect-sha256 HEX] PATH
        perl scripts/agent_write.pl --batch [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--test]
   Reads the whole file from stdin, or with --patch a JSON list of {old,new}
   hunks, with --diff a unified diff for PATH, or with --batch a JSON array or
@@ -84,7 +86,10 @@ usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-ru
   running tests. --json prints one JSON object and no human lines (refusals
   become {"ok":false,"error":...} on stdout; a --test failure is ok:false with
   error "scoped tests failed"); --quiet drops hunks and tests/help/hint lines
-  but keeps result and dry-run diff lines.
+  but keeps result and dry-run diff lines. --expect-sha256 HEX refuses a stale
+  write unless the existing file's sha256 matches HEX (case-insensitive); a
+  successful guarded write prints sha256: <new hex>. In --batch each entry
+  accepts expect_sha256 with the same rule; duplicate target paths are refused.
 TXT
 	exit $code;
 }
@@ -925,6 +930,7 @@ if ($batch) {
 	fail('--batch needs a non-empty list of files') unless @$entries;
 
 	my @plans;
+	my %seen_path;
 	for my $i (0 .. $#$entries) {
 		my $e = $entries->[$i];
 		fail("batch entry $i must be an object with path and content or edits") unless ref $e eq 'HASH';
@@ -940,6 +946,18 @@ if ($batch) {
 		my $existed = -f $abs ? 1 : 0;
 		my $previous = $existed ? read_raw($abs) : undef;
 		my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
+		if (exists $seen_path{$abs}) {
+			fail("$label: duplicate path already named by entry $seen_path{$abs}");
+		}
+		$seen_path{$abs} = $i;
+		if (exists $e->{'expect_sha256'}) {
+			my $want = $e->{'expect_sha256'};
+			fail("$label: expect_sha256 must be a string") if !defined $want || ref $want;
+			fail("$label: expect-sha256 needs an existing file: $rel") unless $existed;
+			my $cur = lc sha256_hex($previous // '');
+			fail("$label: stale write: $rel current sha256 $cur != expected " . lc $want)
+				if $cur ne lc $want;
+		}
 		my $has_content = exists $e->{'content'};
 		my $edits = exists $e->{'edits'} ? $e->{'edits'} : $e->{'patches'};
 		my $has_edits = defined $edits;
@@ -1086,6 +1104,13 @@ my $existed = -f $abs ? 1 : 0;
 my $previous = $existed ? read_raw($abs) : undef;
 my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
 
+if (defined $expect_sha256) {
+	fail("--expect-sha256 needs an existing file: $rel") unless $existed;
+	my $cur = lc sha256_hex($previous // '');
+	my $want = lc $expect_sha256;
+	fail("stale write: $rel current sha256 $cur != expected $want") if $cur ne $want;
+}
+
 my $new_text;
 my $hunks = [];
 if ($patch) {
@@ -1158,6 +1183,9 @@ my $verb = ($patch || $diff_mode) ? 'patched' : 'wrote';
 my $bytes = length $new_text;
 print "$verb $bytes byte" . ($bytes == 1 ? '' : 's') . " to $display (" . ($existed ? 'updated' : 'new') . ")\n"
 	unless $json;
+if (defined $expect_sha256) {
+	print 'sha256: ', sha256_hex($new_text), "\n" unless $json;
+}
 
 if ($json) {
 	push @j_files, json_file_entry({

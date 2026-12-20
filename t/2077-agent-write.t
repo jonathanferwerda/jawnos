@@ -549,4 +549,67 @@ is($code, 0, '--help exits 0');
 like($out, qr/--json/, '--help mentions --json');
 like($out, qr/--quiet/, '--help mentions --quiet');
 
+# --- --expect-sha256 / batch expect_sha256 ----------------------------------
+put_file("$wt/lib/Guarded.pm", "package Guarded;\n1;\n");
+my $g0 = "package Guarded;\n1;\n";
+my $g0_sha = sha256_hex($g0);
+
+($code, $out, $err) = run_aw($wt, "package Guarded;\nsub g { 1 }\n1;\n",
+	"--expect-sha256", uc($g0_sha), "lib/Guarded.pm");
+is($code, 0, "--expect-sha256 (uppercase hex) writes on a matching hash") or diag("stderr: $err");
+my $g1 = "package Guarded;\nsub g { 1 }\n1;\n";
+is(read_raw("$wt/lib/Guarded.pm"), $g1, "guarded write updated the file");
+like($out, qr/^sha256: \Q@{[sha256_hex($g1)]}\E$/m, "guarded write prints the new sha256 line");
+
+my $before_stale = read_raw("$wt/lib/Guarded.pm");
+($code, $out, $err) = run_aw($wt, "changed\n", "--expect-sha256", "0" x 64, "lib/Guarded.pm");
+isnt($code, 0, "wrong --expect-sha256 is refused");
+like($out . $err, qr/stale write: lib\/Guarded\.pm current sha256 \S+ != expected/, "stale refusal names current and expected hash");
+is(read_raw("$wt/lib/Guarded.pm"), $before_stale, "wrong hash leaves the file unchanged");
+
+($code, $out, $err) = run_aw($wt, "package NewGuard;\n1;\n", "--expect-sha256", $g0_sha, "lib/NewGuard.pm");
+isnt($code, 0, "--expect-sha256 refuses a missing file");
+ok(!-e "$wt/lib/NewGuard.pm", "missing-file refusal writes nothing");
+like($out . $err, qr/--expect-sha256 needs an existing file: lib\/NewGuard\.pm/, "missing-file refusal names the file");
+
+my $batch_ok = JSON::PP->new->encode([
+	{ path => "lib/Guarded.pm", content => "package Guarded;\nsub g { 2 }\n1;\n", expect_sha256 => sha256_hex($before_stale) },
+]);
+($code, $out, $err) = run_aw($wt, $batch_ok, "--batch");
+is($code, 0, "batch expect_sha256 matching writes") or diag("stderr: $err");
+my $g2 = "package Guarded;\nsub g { 2 }\n1;\n";
+is(read_raw("$wt/lib/Guarded.pm"), $g2, "batch guarded write updated the file");
+
+put_file("$wt/lib/Untouched.pm", "package Untouched;\n1;\n");
+my $before_untouched = read_raw("$wt/lib/Untouched.pm");
+my $batch_wrong = JSON::PP->new->encode([
+	{ path => "lib/Untouched.pm", content => "package Untouched;\n2;\n" },
+	{ path => "lib/Guarded.pm", content => "package Guarded;\nsub g { 3 }\n1;\n", expect_sha256 => "0" x 64 },
+]);
+($code, $out, $err) = run_aw($wt, $batch_wrong, "--batch");
+isnt($code, 0, "batch wrong expect_sha256 is refused");
+like($out . $err, qr/batch entry 1 \(lib\/Guarded\.pm\): stale write/, "batch stale refusal names the entry and path");
+is(read_raw("$wt/lib/Untouched.pm"), $before_untouched, "batch stale refusal wrote nothing");
+is(read_raw("$wt/lib/Guarded.pm"), $g2, "batch stale refusal left the guarded file unchanged");
+
+my $batch_dup = JSON::PP->new->encode([
+	{ path => "lib/Untouched.pm", content => "package Untouched;\n3;\n" },
+	{ path => "lib/Untouched.pm", content => "package Untouched;\n4;\n" },
+]);
+($code, $out, $err) = run_aw($wt, $batch_dup, "--batch");
+isnt($code, 0, "batch duplicate target path is refused");
+like($out . $err, qr/batch entry 1 \(lib\/Untouched\.pm\): duplicate path already named by entry 0/, "batch duplicate names both entries");
+is(read_raw("$wt/lib/Untouched.pm"), $before_untouched, "batch duplicate writes nothing");
+
+my $g3 = "package Guarded;\nsub g { 4 }\n1;\n";
+($code, $out, $err) = run_aw($wt, $g3, "--json", "--expect-sha256", sha256_hex($g2), "lib/Guarded.pm");
+is($code, 0, "--json guarded write succeeds") or diag("stderr: $err");
+my $jguarded = eval { JSON::PP->new->decode($out) };
+ok($jguarded && $jguarded->{"ok"}, "--json guarded write reports ok");
+is(($jguarded->{"files"}[0] // {})->{"sha256"}, sha256_hex($g3), "--json guarded write keeps files[].sha256");
+unlike($out, qr/^sha256: /m, "--json guarded write prints no human sha256 line");
+
+($code, $out, $err) = run_aw($wt, "", "--help");
+like($out, qr/--expect-sha256/, "--help mentions --expect-sha256");
+
 done_testing();
