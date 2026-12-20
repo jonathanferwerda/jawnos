@@ -387,6 +387,32 @@ is(subs::scan_doc_kind("Total 4.43"), 'document', 'one money word alone is not e
 	is($second->{'rendered'}{'json'}{'claimed'}, 0, 'it is told the edge is already taken');
 }
 
+# --- the ledger migration does not warn on an existing column ---------------
+{
+	no warnings 'redefine';
+	local *subs::scan_house_publish = sub { return 0 };
+	my @sql;
+	my $has_target = 1;
+	local *subs::db_query = sub {
+		my ($q, @p) = @_;
+		push @sql, $q;
+		if ($q =~ /pragma_table_info/) {
+			return FakeRows->new($has_target ? [ { name => 'target' } ] : []);
+		}
+		return FakeRows->new([]);
+	};
+	local $subs::scan_ledger_ready = 0;
+	subs::scan_house_heartbeat();
+	ok(!grep({ /alter table scan_jobs/i } @sql),
+		'an existing scan_jobs target column is not added again');
+	@sql = ();
+	$has_target = 0;
+	$subs::scan_ledger_ready = 0;
+	subs::scan_house_heartbeat();
+	ok(scalar(grep({ /alter table scan_jobs add column target/i } @sql)) == 1,
+		'an old scan_jobs table gets the column once');
+}
+
 # --- the app's wiring -------------------------------------------------------
 my $scan_routes = read_file("$root/lib/JawnOS/Routes/manager_scan.pm");
 like($scan_routes, qr{'/manager/scan'}, 'the page has a route');

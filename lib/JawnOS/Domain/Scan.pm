@@ -41,8 +41,12 @@ sub scan_house_heartbeat {
 			eval { &db_query($sql) };
 		}
 		# A table created before the rule named a destination has no column for
-		# it; the add is a no-op on a table that already has one.
-		eval { &db_query('alter table scan_jobs add column target VARCHAR(25)') };
+		# it. Check first: SQLite prints a duplicate-column warning for a repeated
+		# ADD COLUMN instead of raising, so an eval does not quiet it.
+		my $has_target = eval { &db_query('select 1 from pragma_table_info(?) where name=?', 'scan_jobs', 'target')->hashes->[0] };
+		unless ($has_target) {
+			eval { &db_query('alter table scan_jobs add column target VARCHAR(25)') };
+		}
 		$scan_ledger_ready = 1;
 	}
 	return &scan_house_publish();
