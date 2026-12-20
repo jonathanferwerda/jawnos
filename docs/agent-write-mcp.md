@@ -133,10 +133,22 @@ Optionally allow the MCP tools explicitly through tool permissions:
 ## Caveats
 
 - **Where the server runs matters.** The script resolves its repo root from
-  its own location (`scripts/..`). For an SSH remote project, confirm whether
-  Zed launches context servers locally or on the remote host, and point
-  `args` at the checkout path on the machine where the server actually runs
-  (or copy/checkout the repo there).
+  its own location (`scripts/..`). Zed launches stdio context servers on the
+  **client** even for an SSH remote project, so a local `perl` command reads
+  the client checkout, not the remote one. For a remote workspace run the
+  server over SSH from the client settings, for example:
+
+  ```json
+  "jawnos-write": {
+    "command": "ssh",
+    "args": ["-T", "-o", "BatchMode=yes", "jawnos-dev", "perl",
+             "/home/jawn/jawnos/scripts/agent_write_mcp.pl"],
+    "env": {}
+  }
+  ```
+
+  Use the client's SSH host alias (`jawnos-dev` on the laptop, `dev` on the
+  table) and make sure key auth works with `BatchMode=yes`.
 - **Profile gating is policy, not interception.** A profile that leaves
   `terminal` or native `read_file`/`grep` enabled can still bypass the privacy
   filter and the write tool. Keep `read_file`, `grep` and `terminal` false for a

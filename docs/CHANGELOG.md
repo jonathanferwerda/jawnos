@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6688 - agent-write-mcp docs: note context servers run on the Zed client, use ssh for remote
 - v0.1.6687 - semantic index: keep version 3 so privacy-filtered docs rebuild incrementally
 - v0.1.6686 - privacy filter: gateway agent reads through MCP, where and semantic indexes
 - v0.1.6685 - desktop: keep a SwiftShader WebGL context on the software path
