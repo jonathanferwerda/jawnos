@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6653 - eye tracking: gaze-to-window hint on the Guide turn (slice 1)
 - v0.1.6652 - alibaba: read Token Plan Credits through the official GetSubscriptionStats AccessKey API
 - v0.1.6651 - alibaba: poll the console's Token Plan Credits into the balance chart
 - v0.1.6650 - budget: UI audit with redrawn chart pills, themed ledger and calculation fixes

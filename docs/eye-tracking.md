@@ -69,6 +69,39 @@ injected pointer for 1.5 seconds so the person can always take over; a pointer
 event at the window edge while the gaze target is outside the viewport is our
 own injected move leaving the page, so it does not count as a mouse takeover.
 
+## Looking at a window (slice 1)
+
+When the person asks the Guide something with Eye tracking on, a small
+in-memory log of the last camera gaze samples rides the turn so the Guide can
+be told which window the eyes were mostly on:
+
+- `public/js/manager/eye_tracking.js` keeps at most 24 camera samples in memory
+  (`gaze.log`, about 2.4 seconds at the 10 Hz tracker). `window.jawnosGazeTurn()`
+  returns up to 12 of them from the last 2.5 seconds as
+  `{ samples: [ { nx, ny }, ... ] }`, or nothing when fewer than 3 are fresh or
+  eye tracking is off. It is never written to storage and disappears when the
+  tracker stops.
+- The Help window, the window associates and the companion bubble send that
+  body as the `gaze` parameter on `POST /manager/help/act`.
+- `lib/JawnOS/Domain/GazeTarget.pm` parses it (`gaze_target_meta_from_json`,
+  bounded to 16 samples and clamped to the screen), checks the machine's
+  `health/eye_tracking` switch, asks `guide_device_window_list`
+  (`lib/JawnOS/Domain/GuideDevice.pm`, `scripts/desktop_x11.pl --windows` plus
+  the screen size) for the local windows and their rectangles, and resolves
+  by majority (`gaze_target_resolve`): the last window in stacking order that
+  contains each sample gets its vote, the leader must own at least 60% and at
+  least 2 samples with no tie. Minimized, private and zero-size windows never
+  vote. Anything else (no samples, too few, no screen or window list, all
+  outside, a tie) stays silent.
+- `gaze_target_prompt` adds one prompt line beside the voice speaker line:
+  `When they spoke their eyes were mostly on the "<title>" window (<app>)...`
+  and calls it a hint from the eyes, not proof.
+- The phone's bridge names one window at a time, so it declines the window
+  list for now and the hint stays silent there. Wayland desktops without an
+  X11 reader decline the same way.
+- No pointer move, click or stored sample is added by this slice; the gaze
+  pointer above is unchanged and still gated by the face unlock.
+
 ## What this does and does not do
 
 - Moving the pointer needs **both** switches on and a face matching the owner's

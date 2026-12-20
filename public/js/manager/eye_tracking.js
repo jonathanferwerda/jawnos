@@ -10,7 +10,7 @@
 (function () {
 	var FACE_FRESH_MS = 8000;
 	var INJECT_EVERY_MS = 66;
-	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [] };
+	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [], log: [] };
 	var ring = null;
 	var badge = null;
 	var lastEventAt = 0;
@@ -202,6 +202,13 @@
 		gaze.last = sample;
 		gaze.recent.push({ x: x, y: y });
 		if (gaze.recent.length > 4) { gaze.recent.shift(); }
+		// A short in-memory log of where the camera saw the eyes, for the Guide's
+		// turn context. It never leaves this array except as the next turn's
+		// few samples, and is not written to storage.
+		if (source === 'camera') {
+			gaze.log.push({ nx: sample.nx, ny: sample.ny, t: now });
+			if (gaze.log.length > 24) { gaze.log.shift(); }
+		}
 		eyeRender();
 		if (source === 'camera' && !gaze.locked && now >= gaze.suppressUntil) {
 			eyeInject(sample);
@@ -270,6 +277,7 @@
 	}
 
 	function eyeApply() {
+		if (!eyeOn()) { gaze.log = []; }
 		var eBox = document.getElementById('health_eye_tracking');
 		if (eBox) { eBox.checked = eyeOn(); }
 		var fBox = document.getElementById('health_face_tracking');
@@ -344,6 +352,31 @@
 		return true;
 	}
 
+	/* The last few camera gaze samples, in memory only, as a turn body the
+	   Guide's page sends with its question. Fewer than three samples is not a
+	   look at anything, so no body is sent then. No sample is stored. */
+	var GAZE_TURN_AGE_MS = 2500;
+	var GAZE_TURN_MIN = 3;
+	var GAZE_TURN_MAX = 12;
+	function eyeGazeTurn(opts) {
+		if (!eyeOn() || gaze.source !== 'camera') { return null; }
+		opts = opts || {};
+		var age = (typeof opts.maxAgeMs === 'number' && opts.maxAgeMs > 0) ? opts.maxAgeMs : GAZE_TURN_AGE_MS;
+		var cap = (typeof opts.maxCount === 'number' && opts.maxCount > 0) ? opts.maxCount : GAZE_TURN_MAX;
+		var now = Date.now();
+		var out = [];
+		for (var i = gaze.log.length - 1; i >= 0 && out.length < cap; i--) {
+			var s = gaze.log[i];
+			if (!s || !isFinite(s.nx) || !isFinite(s.ny)) { continue; }
+			if ((now - s.t) > age) { continue; }
+			out.push({ nx: s.nx, ny: s.ny });
+		}
+		if (out.length < GAZE_TURN_MIN) { return null; }
+		out.reverse();
+		return { samples: out };
+	}
+
+	window.jawnosGazeTurn = eyeGazeTurn;
 	window.jawnosEyeScreen = { screen: eyeScreen, toFraction: eyeToFraction, fromFraction: eyeFromFraction };
 	window.jawnosEyeTrackingSet = eyeSetState;
 	window.jawnosEyeTracking = {
@@ -354,6 +387,7 @@
 				gaze.source = src;
 				gaze.last = null;
 				gaze.recent = [];
+				gaze.log = [];
 				gaze.suppressUntil = 0;
 				eyeRender();
 			}

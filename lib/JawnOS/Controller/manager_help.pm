@@ -817,6 +817,11 @@ sub action_34818 {
 	# only when it does not raise the relation above the session's own.
 	my $speaker = &subs::voice_speaker_meta_from_json($c->param('speaker'));
 	$speaker = {} unless ref $speaker eq 'HASH';
+	# A short in-memory gaze log from the page, when eye tracking is on: the
+	# resolved window is a prompt hint like the voice speaker line, never a
+	# control target, and no sample is stored.
+	my $gaze_window = &subs::gaze_target_turn_context($c->param('gaze'));
+	$gaze_window = {} unless ref $gaze_window eq 'HASH';
 	my $conversation = $c->param('conversation') || $c->param('conversation_uuid') || $c->param('thread') || '';
 	# The ambient Guide thread (the desktop bubble, an acting turn with no named
 	# conversation) belongs to the character and the person, so Jawn and
@@ -2076,6 +2081,8 @@ sub action_34818 {
 	# silence here, exactly as on the watch.
 	my $speaker_line = &subs::voice_speaker_prompt({ speaker => $speaker });
 	$system .= $speaker_line if defined $speaker_line && length $speaker_line;
+	my $gaze_line = &subs::gaze_target_prompt({ gaze_window => $gaze_window });
+	$system .= $gaze_line if defined $gaze_line && length $gaze_line;
 	# The saved birthday, never the shipped seed config value: the seed
 	# answered "January 1st" to a person born in December.
 	my $own_bday_text = eval { &subs::guide_own_birthday_text() } || '';

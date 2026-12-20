@@ -3138,23 +3138,30 @@ function thejawnBubbleStep(n, seq, run) {
 	   slot) makes the server resolve a different avatar. */
 	var character = thejawnCompanionCharacterId();
 	if (context && typeof context === 'object' && character) { context.character = character; }
+	var bubble_data = {
+		transcript: JSON.stringify(thejawnBubbleWindow()),
+		context: JSON.stringify(context || {}),
+		topic: '',
+		conversation: 'thejawn_bubble',
+		model: model,
+		since: thejawnBubbleSince,
+		// The Guide's request timer reads this: the bubble is its own front
+		// door, and its thread name alone does not say who is speaking.
+		source: 'companion',
+		unlock: (context || {}).unlock || ''
+	};
+	// A few recent gaze samples, when eye tracking is on, so the Guide knows
+	// which window the person was looking at. No sample is stored.
+	if (typeof window.jawnosGazeTurn === 'function') {
+		var gaze_turn = window.jawnosGazeTurn();
+		if (gaze_turn) { bubble_data.gaze = JSON.stringify(gaze_turn); }
+	}
 	$.ajax({
 		url: '/manager/help/act',
 		type: 'POST',
 		dataType: 'json',
 		timeout: 20000,
-		data: {
-			transcript: JSON.stringify(thejawnBubbleWindow()),
-			context: JSON.stringify(context || {}),
-			topic: '',
-			conversation: 'thejawn_bubble',
-			model: model,
-			since: thejawnBubbleSince,
-			// The Guide's request timer reads this: the bubble is its own front
-			// door, and its thread name alone does not say who is speaking.
-			source: 'companion',
-			unlock: (context || {}).unlock || ''
-		},
+		data: bubble_data,
 		success: function (r) {
 			if (seq !== thejawnBubbleChatSeq) { return; }
 			if (r && r.error) { thejawnBubbleChatReply(String(r.error)); return; }

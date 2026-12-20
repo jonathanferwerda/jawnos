@@ -210,6 +210,14 @@ my $x11_window = sub {
 	return $run_x11->([ '--window', '--timeout', '4' ], 8, $fixture);
 };
 
+my $x11_windows = sub {
+	my ($args) = @_;
+	$args ||= {};
+	my $fixture = (ref $args eq 'HASH' && defined $args->{'fixture'} && !ref $args->{'fixture'})
+		? "$args->{'fixture'}" : undef;
+	return $run_x11->([ '--windows', '--timeout', '4' ], 8, $fixture);
+};
+
 my $desktop_probe = sub {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
@@ -319,6 +327,30 @@ my $screen_geometry = sub {
 	return (ref $g eq 'ARRAY' && $g->[0] && $g->[1] && $g->[0] > 0 && $g->[1] > 0)
 		? [ int($g->[0]), int($g->[1]) ] : [ 1920, 1080 ];
 };
+
+# The local screen's open windows with their rectangles, in screen pixels, for
+# the gaze hint. The desktop's X11 reader lists them; the phone's bridge names
+# one window at a time, so the phone declines here and the hint stays silent.
+sub guide_device_window_list($args = undef) {
+	$args = {} unless ref $args eq 'HASH';
+	if ($is_mobile->()) {
+		return { ok => 0, target => 'phone', error => 'The phone window list is not available.' };
+	}
+	my $x11 = $x11_windows->($args);
+	unless (ref $x11 eq 'HASH' && $x11->{'ok'}) {
+		my $msg = $clean->($x11->{'error'}, 300) || 'The desktop window list is not available.';
+		return { ok => 0, target => 'desktop', error => $msg };
+	}
+	my $screen = $screen_geometry->();
+	return {
+		ok => 1,
+		target => 'desktop',
+		backend => $x11->{'backend'} // 'x11',
+		(defined $x11->{'active_window_id'} ? (active_window_id => $x11->{'active_window_id'}) : ()),
+		windows => ref $x11->{'windows'} eq 'ARRAY' ? $x11->{'windows'} : [],
+		screen => { width => $screen->[0], height => $screen->[1] },
+	};
+}
 
 my $inject_batch = sub {
 	my ($batch) = @_;

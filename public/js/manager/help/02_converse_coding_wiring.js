@@ -514,6 +514,12 @@ function helpAgentStep(n, run) {
 	};
 	// A dictation just measured the voice; the same hint rides the whole run.
 	if (speaker) { data.speaker = JSON.stringify(speaker); }
+	// A few recent gaze samples, when eye tracking is on, so the Guide knows
+	// which window the person was looking at. No sample is stored.
+	if (typeof window.jawnosGazeTurn === 'function') {
+		var gaze_turn = window.jawnosGazeTurn();
+		if (gaze_turn) { data.gaze = JSON.stringify(gaze_turn); }
+	}
 	$.ajax({
 		url: '/manager/help/act',
 		type: 'POST',
