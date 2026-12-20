@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/ChirpAudio.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/ChirpTransport.pm perl/jobs.pl perl/President.pl
+# tests-for: lib/JawnOS/Domain/ChirpAudio.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/ChirpTransport.pm perl/jobs.pl perl/President.pl templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl docs/voice-inputs.md
 # covers:    The live edge of the ultrasonic mesh: the slot-paced tone profile, a
 #            capture scanner that finds a burst at an unknown offset, the house
 #            clock the slots are counted on, the send-slot phase, the merge that
@@ -559,5 +559,17 @@ is(subs::chirp_place_type(1), 'private', 'rating 1 names the private place');
 is(subs::chirp_place_type(2), 'public', 'rating 2 names the public place');
 is(subs::chirp_place_type(3), 'dangerous', 'rating 3 names the dangerous place');
 is(subs::chirp_place_type(0), '', 'no rating names no place');
+
+
+# --- Configure -> Misc carries the mesh switches -----------------------------
+my $misc_tpl = read_file("$root/templates/configure/misc_setting_list.html.ep");
+like($misc_tpl, qr/app="__president" setting="chirp_mesh" device="<%= \$dt %>"/,
+	'Configure -> Misc carries the chirp mesh switch on the __president row');
+like($misc_tpl, qr/app="__president" setting="chirp_send" device="<%= \$dt %>"/,
+	'and the beacon switch');
+like($misc_tpl, qr/Ultrasonic chirp mesh/, 'with its own section');
+my $conf_help = read_file("$root/perl/help/topics_configure.pl");
+like($conf_help, qr/Ultrasonic chirp mesh, in Misc/, 'the Configure topic explains the switch');
+like($conf_help, qr/Turn the mesh off on a device to hold no microphone or speaker/, 'and says what turning it off holds');
 
 done_testing();

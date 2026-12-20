@@ -690,6 +690,27 @@
 			</div>
 		</details>
 
+		<%# The ultrasonic chirp mesh opens the microphone in its slots and the
+		    beacon speaks once per period; unset reads as on. Give each device
+		    its own switch so a phone can stop listening without a private route. %>
+		<% my $chirp_mesh_stored = &subs::setting_grabber({ app => '__president', setting => 'chirp_mesh', device => $dt }); %>
+		<% my $chirp_mesh_on = (defined $chirp_mesh_stored && $chirp_mesh_stored =~ /^(?:off|no|0|false|disabled)$/i) ? 0 : 1; %>
+		<% my $chirp_send_stored = &subs::setting_grabber({ app => '__president', setting => 'chirp_send', device => $dt }); %>
+		<% my $chirp_send_on = (defined $chirp_send_stored && $chirp_send_stored =~ /^(?:off|no|0|false|disabled)$/i) ? 0 : 1; %>
+		<details class="cfg-acc cfg-acc-sub" data-acc="misc-<%= &subs::html_name($dt) %>-chirp-mesh">
+			<summary><%= &subs::ui('Ultrasonic chirp mesh') %></summary>
+			<%== &subs::help_note([
+				&subs::ui('The house devices find each other with short ultrasonic chirps: the listener opens the microphone in its slots and the beacon speaks once per period, and the Network P2P map draws the links.'),
+				&subs::ui('Off holds no microphone or speaker. Unset reads as on, so this device keeps the mesh until you turn it off here.'),
+			], topic => 'configure') %>
+			<div class="cfg-row">
+				<label><input type="checkbox" class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dt) %>.chirp_mesh" app="__president" setting="chirp_mesh" device="<%= $dt %>"<% if ($chirp_mesh_on) { %> checked<% } %>> <b><%= &subs::ui('Listen for and send chirps') %></b></label>
+			</div>
+			<div class="cfg-row">
+				<label><input type="checkbox" class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dt) %>.chirp_send" app="__president" setting="chirp_send" device="<%= $dt %>"<% if ($chirp_send_on) { %> checked<% } %>> <b><%= &subs::ui('Send the chirp beacon') %></b></label>
+			</div>
+		</details>
+
 	</div>
 <% } %>
 </div>

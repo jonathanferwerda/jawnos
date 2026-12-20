@@ -134,7 +134,9 @@ not blink. A stream whose name begins with `jawn-voice` (this listener) or
 capture — a call, a track — makes the chirp yield the microphone and close the
 broker for the pause. The trade: while `chirp_mesh` is on the capture stays open,
 so the indicator is steady rather than absent; turning `chirp_mesh` off holds no
-device.
+device. Configure -> Misc carries **Ultrasonic chirp mesh** per device, with
+**Listen for and send chirps** (`__president/chirp_mesh`, unset reads as on) and
+**Send the chirp beacon** (`__president/chirp_send`).
 
 **The chirp carries the place type.** A presence frame's first byte is the
 sender's place rating: 1 private, 2 public, 3 dangerous. The beacon derives it
