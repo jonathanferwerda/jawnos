@@ -947,6 +947,20 @@ sub _code_index_query_finish {
 	return $result;
 }
 
+# Normalise one repo path for the semantic query's path filter: trim spaces, a
+# leading './' or '/', a '.worktrees/<name>/' prefix and trailing '/'.
+sub _code_index_filter_path {
+	my ($p) = @_;
+	return '' unless defined $p && !ref $p;
+	$p = "$p";
+	$p =~ s/^\s+|\s+$//g;
+	$p =~ s{^\./}{};
+	$p =~ s{^/+}{};
+	$p =~ s{^\.worktrees/[^/]+/+}{};
+	$p =~ s{/+$}{};
+	return $p;
+}
+
 sub code_index_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -970,6 +984,23 @@ sub code_index_query {
 	my $sql = 'select id, path, name, kind, start, "end"' . ($has_words ? ', words' : '')
 		. ', dim, vector from chunk';
 	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }) || [];
+	my @filters;
+	if (ref $opts->{'paths'} eq 'ARRAY') {
+		foreach my $fp ( @{ $opts->{'paths'} } ) {
+			my $f = &_code_index_filter_path($fp);
+			push @filters, $f if length $f;
+		}
+	}
+	if (@filters) {
+		$rows = [ grep {
+			my $rp = $_->{'path'} // '';
+			grep { $rp eq $_ || index($rp, "$_/") == 0 } @filters;
+		} @$rows ];
+		unless (@$rows) {
+			$dbh->disconnect;
+			return &_code_index_query_finish($text, $opts, { ok => 1, model => $model, matches => [] });
+		}
+	}
 	# Embed the substantive prose, not the whole task: a sentence that says
 	# "add a test" or "do not commit" is not a description of the code.
 	my $privacy_state = _code_index_privacy_state();
@@ -1045,10 +1076,11 @@ sub code_index_query {
 	@scored = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @scored;
 	# Diversity: at most four chunks from one path (or the limit when smaller),
 	# then fill to the limit. A file can hold the edit site and its neighbours.
+	my $per_path_cap = @filters ? $limit : 4;
 	my (@kept, %per_path);
 	foreach my $row ( @scored ) {
 		my $p = $row->{'path'} // '';
-		next if ($per_path{$p} // 0) >= 4;
+		next if ($per_path{$p} // 0) >= $per_path_cap;
 		$per_path{$p}++;
 		push @kept, $row;
 		last if @kept >= $limit;

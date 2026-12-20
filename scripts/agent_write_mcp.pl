@@ -455,12 +455,15 @@ sub tool_list {
 				. 'plain-words task description. Returns ranked path:start-end kind name lines. Use '
 				. 'this first for a change described in plain words, before grepping or reading broadly; '
 				. 'it is the first move for a plain-words task, not a last resort. It runs the code index '
-				. 'and records the agent caller.',
+				. 'and records the agent caller. An optional path or paths filter narrows the '
+				. 'query to chunks under those repo paths (lifting the four-per-file cap).',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					query => { type => 'string' },
 					limit => { type => 'integer' },
+					path => { type => 'string' },
+					paths => { type => 'array', items => { type => 'string' } },
 				},
 				required => ['query'],
 				additionalProperties => JSON::PP::false(),
@@ -839,7 +842,7 @@ sub call_run_tool {
 
 sub call_semantic_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(query limit));
+	my $e = check_keys($args, qw(query limit path paths));
 	return _bad_arg($e) if defined $e;
 	my $query = $args->{query};
 	return _bad_arg('query must be a non-empty string')
@@ -847,8 +850,28 @@ sub call_semantic_tool {
 	my ($limit, $le) = _int_arg($args->{limit}, 'limit', 1, 20);
 	return _bad_arg($le) if defined $le;
 	$limit //= 8;
-	my ($code, $out, $err) = run_cmd_capture($REPO, 60,
-		$^X, "$REPO/scripts/code_index.pl", '--query', $query, '--limit', $limit);
+	my @raw_paths;
+	if (defined $args->{path}) {
+		return _bad_arg('path must be a non-empty string') unless is_str($args->{path}) && length $args->{path};
+		push @raw_paths, $args->{path};
+	}
+	if (defined $args->{paths}) {
+		return _bad_arg('paths must be an array of repo paths') unless ref $args->{paths} eq 'ARRAY';
+		for my $p (@{ $args->{paths} }) {
+			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
+			push @raw_paths, $p;
+		}
+	}
+	my @filters;
+	for my $p (@raw_paths) {
+		my $n = spawn_norm_path($p);
+		return _bad_arg("path not allowed: $p")
+			unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/;
+		push @filters, $n;
+	}
+	my @cmd = ($^X, "$REPO/scripts/code_index.pl", '--query', $query, '--limit', $limit);
+	push @cmd, '--paths', join(',', @filters) if @filters;
+	my ($code, $out, $err) = run_cmd_capture($REPO, 60, @cmd);
 	my $raw = length($out) ? $out : $err;
 	my $text = decode_text($raw);
 	my $decoded = eval { $JSON->decode($text) };
@@ -995,7 +1018,7 @@ sub spawn_action_call {
 	}
 	if ($verb eq 'semantic') {
 		my %a;
-		for my $k (qw(query limit)) {
+		for my $k (qw(query limit path paths)) {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
 		return ('jawnos_semantic', \%a, undef);

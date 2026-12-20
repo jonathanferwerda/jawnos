@@ -55,9 +55,12 @@ Tools:
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
   `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer; prefer
   this over grepping or shelling out.
-- `jawnos_semantic` — arguments `query` (required), `limit` (1..20). Queries the
-  code semantic index and returns filtered symbol lines; use it first for plain-words
-  changes, before grepping or reading broadly.
+- `jawnos_semantic` — arguments `query` (required), `limit` (1..20), optional
+  `path` (one repo file or folder) and `paths` (array of repo paths). Queries
+  the code semantic index and returns filtered symbol lines; use it first for
+  plain-words changes, before grepping or reading broadly. A `path` or `paths`
+  filter narrows the query to chunks under those paths and lifts the
+  four-chunks-per-file cap.
 - `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
   `timeout` seconds (1..300, default 60). Runs one shell command on the
   conversation host and returns its combined, capped output through

@@ -211,6 +211,7 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	make_path("$tmp/lib");
 	write_file("$tmp/lib/Menu.pm", "sub companionMenuShow {\n\treturn 'right-click the menu';\n}\n");
 	write_file("$tmp/lib/Calendar.pm", "sub calendarWidget {\n\treturn 'draw the month grid';\n}\n");
+	write_file("$tmp/lib/Many.pm", join('', map { "sub many_$_ {\n\treturn $_;\n}\n" } 1 .. 6));
 	local *subs::rightNow = sub { 'now' };
 	local *subs::_semantic_normalize = sub { };
 	local *subs::_semantic_embed = sub {
@@ -226,6 +227,19 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $found = subs::code_index_query('show the companion menu', { path => $db, limit => 2 });
 	ok($found->{'ok'}, 'the query runs');
 	is($found->{'matches'}[0]{'name'}, 'companionMenuShow', 'the lexical match ranks first');
+	my $only = subs::code_index_query('show the companion menu', { path => $db, limit => 4, paths => ['lib/Calendar.pm'] });
+	ok($only->{'ok'}, 'a path-filtered query runs');
+	is(scalar @{ $only->{'matches'} || [] }, 1, 'the path filter keeps only chunks in that file');
+	is($only->{'matches'}[0]{'name'}, 'calendarWidget', 'the match comes from the filtered file');
+	my $none = subs::code_index_query('show the companion menu', { path => $db, limit => 4, paths => ['lib/NoSuch.pm'] });
+	ok($none->{'ok'}, 'a path filter with no match still answers ok');
+	is(scalar @{ $none->{'matches'} || [] }, 0, 'a path filter with no match returns no chunks');
+	my $wt = subs::code_index_query('show the companion menu', { path => $db, limit => 4, paths => ['.worktrees/task/lib/Menu.pm'] });
+	ok(scalar(grep { ($_->{'name'} // '') eq 'companionMenuShow' } @{ $wt->{'matches'} || [] }), 'a worktree-prefixed path filter matches the indexed path');
+	my $many = subs::code_index_query('many', { path => $db, limit => 6, paths => ['lib/Many.pm'] });
+	is(scalar @{ $many->{'matches'} || [] }, 6, 'a path filter lets one file fill the whole limit');
+	my $many_all = subs::code_index_query('many', { path => $db, limit => 6 });
+	ok(scalar(grep { ($_->{'path'} // '') eq 'lib/Many.pm' } @{ $many_all->{'matches'} || [] }) <= 4, 'an unfiltered query keeps the four-per-file cap');
 }
 
 # --- exact-name lookup ---------------------------------------------------------

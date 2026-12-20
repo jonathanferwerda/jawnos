@@ -116,6 +116,14 @@ FAKE
 chmod(0755, "$repo/scripts/run_tests.pl");
 put_file("$repo/scripts/where.pl", "#!/usr/bin/perl\nprint \"named by help::things perl/help/topics_things.pl:12\\n\";\nprint \"agent=\" . (defined \$ENV{'JAWNOS_AGENT'} ? \$ENV{'JAWNOS_AGENT'} : '') . \"\\n\";\n");
 chmod(0755, "$repo/scripts/where.pl");
+put_file("$repo/scripts/code_index.pl", <<'FAKE');
+#!/usr/bin/perl
+use JSON::PP ();
+if (my $log = $ENV{AW_CODE_INDEX_LOG}) { open(my $fh, '>>', $log) or die "open $log: $!"; print $fh join("\0", @ARGV), "\n"; close $fh; }
+print JSON::PP->new->utf8->canonical->encode({ ok => 1, model => 'fake', matches => [] }), "\n";
+exit 0;
+FAKE
+chmod(0755, "$repo/scripts/code_index.pl");
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'test@example.com');
@@ -827,6 +835,9 @@ is_deeply($tool_by_name{jawnos_run}{inputSchema}{required}, ['command'], 'jawnos
 is_deeply($tool_by_name{jawnos_read}{inputSchema}{required}, ['path'], 'jawnos_read schema requires path');
 is_deeply($tool_by_name{jawnos_grep}{inputSchema}{required}, ['pattern'], 'jawnos_grep schema requires pattern');
 is_deeply($tool_by_name{jawnos_semantic}{inputSchema}{required}, ['query'], 'jawnos_semantic schema requires query');
+ok($tool_by_name{jawnos_semantic}{inputSchema}{properties}{path}, 'jawnos_semantic schema has path');
+ok($tool_by_name{jawnos_semantic}{inputSchema}{properties}{paths}, 'jawnos_semantic schema has paths');
+like($tool_by_name{jawnos_semantic}{description}, qr/path or paths filter narrows/, 'jawnos_semantic description names the path filter');
 is_deeply($tool_by_name{jawnos_write}{inputSchema}{required}, ['path', 'content'], 'jawnos_write schema requires path and content');
 is_deeply($tool_by_name{jawnos_patch}{inputSchema}{required}, ['path'], 'jawnos_patch schema requires path');
 ok(!$tool_by_name{jawnos_write}{inputSchema}{additionalProperties}, 'jawnos_write schema forbids extra properties');
@@ -996,6 +1007,16 @@ unlike($mpatch_text, qr/vagina/, 'the patch result returned to the agent is filt
 	params => { name => 'jawnos_where', arguments => { name => 'thing' } } }));
 is($code, 0, 'MCP where call exits 0');
 like($mread->[0]{result}{content}[0]{text} // '', qr/help::things/, 'jawnos_where returns the locator answer');
+
+{
+	my $semlog = "$tmp/sem.log";
+	local $ENV{AW_CODE_INDEX_LOG} = $semlog;
+	($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',
+		params => { name => 'jawnos_semantic', arguments => { query => 'where is the thing', paths => ['lib'] } } }));
+	is($code, 0, 'MCP semantic call exits 0');
+	like($mread->[0]{result}{content}[0]{text} // '', qr/code index \(fake\)/, 'jawnos_semantic returns the index answer');
+	like(read_raw($semlog), qr/--paths\0lib/s, 'jawnos_semantic passes --paths to code_index.pl');
+}
 
 my $mattr;
 ($code, $mattr, $err) = run_mcp_steps($repo,

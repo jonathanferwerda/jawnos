@@ -6,6 +6,7 @@
 #                               [--paths a,b] [--build-timeout N] [--connect-timeout N]
 #   perl scripts/code_index.pl --report [--root DIR]
 #   perl scripts/code_index.pl --query "where is the home spot chosen" [--limit N]
+#                               [--paths a,b] [--root DIR]
 #
 # The index lives at run/code_index.db (machine-local SQLite) and covers the
 # coding agent's surface by default. --build embeds only changed chunks, so a
@@ -41,7 +42,7 @@ GetOptions(
 
 if ($help || !($build || $report || (defined $query && length $query))) {
 	print "usage: $0 --build [--repo DIR] [--if-due] [--model M] [--paths a,b]\n"
-		. "       [--build-timeout N] [--connect-timeout N] | --report | --query TEXT [--limit N] [--root DIR]\n";
+		. "       [--build-timeout N] [--connect-timeout N] | --report | --query TEXT [--limit N] [--paths a,b] [--root DIR]\n";
 	exit 0;
 }
 
@@ -80,6 +81,12 @@ if ($report) {
 	exit($r->{'ok'} ? 0 : 1);
 }
 
-my $r = subs::code_index_query($query, { limit => $limit });
+my %qopt;
+$qopt{'limit'} = $limit if defined $limit;
+if (defined $paths && length $paths) {
+	my @filter = grep { length } split(/,/, $paths);
+	$qopt{'paths'} = \@filter if @filter;
+}
+my $r = subs::code_index_query($query, \%qopt);
 print $json->encode($r), "\n";
 exit($r->{'ok'} ? 0 : 1);
