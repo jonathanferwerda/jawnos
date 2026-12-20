@@ -203,6 +203,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
           "find_path": true,
           "list_directory": true,
           "diagnostics": true,
+          "skill": true,
           "terminal": false
         },
         "enable_all_context_servers": false,

@@ -10,14 +10,15 @@ too much at once, and reports without proving. Work the same request as a short 
 steps, one at a time:
 
 1. **Turn the ask into a checklist** (3-7 items), each with a file or symbol you can name. If a
-   needed name is unknown, ask the locator first (`jawnos_where` / `jawnos_semantic` through the MCP
-   server; Coding agent `locate` / `semantic`; otherwise `where.pl` / `code_index.pl --query`) before
-   planning; never design around a guess.
-2. **Do one step**: read the narrow range (`jawnos_read` or `read_file` with start/end,
-   `jawnos_where --body` / `where.pl --body`, an outline), make the smallest edit, and keep unrelated
-   cleanup out.
-3. **Verify it before moving on**: ask `perl scripts/tests_for.pl --files <changed>` for the tests
-   that observe the change, then run them (`perl scripts/run_tests.pl --jobs 2 <tests>`), or
+   needed name or app fact is unknown, ask the locator first (`jawnos_where` / `jawnos_semantic` /
+   `jawnos_help` through the MCP server; Coding agent `locate` / `semantic` / `help`; otherwise
+   `where.pl` / `code_index.pl --query`) before planning; never design around a guess.
+2. **Do one step**: read the narrow range (`jawnos_focus` for a large file when the MCP server is
+   available, else `jawnos_read` or `read_file` with start/end, `jawnos_where --body` /
+   `where.pl --body`, an outline), make the smallest edit, and keep unrelated cleanup out.
+3. **Verify it before moving on**: ask `jawnos_tests` (MCP) or `perl scripts/tests_for.pl --files
+   <changed>` for the tests that observe the change, then run them
+   (`perl scripts/run_tests.pl --jobs 2 <tests>`), or
    `perl -c` for a pure syntax check. A behaviour change adds or updates its `# tests-for:` test in
    the same step.
 4. **Report compactly**: what changed by area with `file:line`, the test command → result, and the

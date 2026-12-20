@@ -1,11 +1,22 @@
 {
   "file_scan_exclusions": [
+    "**/.worktrees",
     "**/.pio",
     "**/build",
+    "**/target",
+    "**/.shots",
+    "**/run",
+    "**/vendor",
+    "**/basemaps",
+    "**/public/radar",
     "**/database/backups",
+    "**/database/coding-runs",
+    "**/database/.thumbs",
+    "**/database/.icons",
     "**/database/*.db",
     "**/database/*.db-shm",
     "**/database/*.db-wal",
+    "**/desktop/mkosi/output",
     "**/voices",
     "**/releases",
     "**/node_modules",
@@ -21,7 +32,8 @@
     "Python": { "language_servers": ["..."] },
     "JSON": { "language_servers": ["..."] },
     "JSONC": { "language_servers": ["..."] },
-    "CSS": { "language_servers": ["..."] }
+    "CSS": { "language_servers": ["!tailwindcss-language-server", "..."] },
+    "HTML": { "language_servers": ["!tailwindcss-language-server", "..."] }
   },
   "lsp": {
     "perlnavigator-server": {
