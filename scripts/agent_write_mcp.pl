@@ -14,6 +14,8 @@ use IO::Select;
 use IPC::Open3 ();
 use JSON::PP ();
 use Symbol qw(gensym);
+use threads;
+use threads::shared;
 
 my $JSON = JSON::PP->new->utf8;
 my $REPO = abs_path("$Bin/..");
@@ -30,8 +32,16 @@ my $MAX_GREP = 40_000;
 # jawnos_write / jawnos_patch restore them before touching the tree, so a model
 # can edit code without ever seeing the hidden term.
 my $PRIVACY_STATE;
+my $PRIVACY_READY :shared;
+my $PRIVACY_LOCK :shared;
+my $OUTPUT_LOCK :shared;
+my @WORKERS;
+
 sub privacy_state {
+	lock($PRIVACY_LOCK);
 	return $PRIVACY_STATE if $PRIVACY_STATE;
+	return undef if $PRIVACY_READY;
+	$PRIVACY_READY = 1;
 	unless (defined &subs::privacy_filter_start) {
 		return undef unless -f $PRIVACY_MODULE;
 		eval { require $PRIVACY_MODULE; 1 } or return undef;
@@ -51,13 +61,20 @@ sub privacy_state {
 		categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
 		restore => { secret => 0, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
 	};
-	return $PRIVACY_STATE = eval { subs::privacy_filter_start($policy) };
+	my $state = eval { subs::privacy_filter_start($policy) };
+	return undef unless ref $state eq 'HASH';
+	# threads::shared cannot hold a compiled Regexp; the MCP policy has no
+	# extra_terms, so drop extra_re rather than let it stop shared state.
+	delete $state->{'extra_re'};
+	$PRIVACY_STATE = shared_clone($state);
+	return $PRIVACY_STATE;
 }
 sub privacy_filter_text {
 	my ($text) = @_;
 	return $text unless defined $text && !ref $text && length $text;
 	my $state = privacy_state();
 	return $text unless $state;
+	lock($PRIVACY_LOCK);
 	my $out = eval { subs::privacy_filter_apply($state, $text) };
 	return defined $out ? $out : $text;
 }
@@ -66,23 +83,27 @@ sub privacy_restore_text {
 	return $text unless defined $text && !ref $text && length $text;
 	my $state = privacy_state();
 	return $text unless $state;
+	lock($PRIVACY_LOCK);
 	my $out = eval { subs::privacy_filter_restore($text, $state) };
 	return defined $out ? $out : $text;
+}
+
+sub cwd_cmd {
+	my ($cwd, @cmd) = @_;
+	return @cmd unless defined $cwd && length $cwd;
+	return ('/bin/sh', '-c', 'cd "$1" || exit 127; shift; exec "$@"', 'sh', $cwd, @cmd);
 }
 
 sub run_cmd_capture {
 	my ($cwd, $timeout, @cmd) = @_;
 	my ($in, $out, $err) = (undef, gensym(), gensym());
-	my $old = getcwd();
 	my $pid;
 	{
 		local $SIG{PIPE} = 'IGNORE';
-		if (defined $cwd && length $cwd) {
-			return (1, '', '', 0) unless defined $old && chdir($cwd);
-		}
-		$pid = eval { IPC::Open3::open3($in, $out, $err, @cmd) };
+		return (1, '', "cannot chdir to $cwd", 0) if defined $cwd && length $cwd && !-d $cwd;
+		my @run = cwd_cmd($cwd, @cmd);
+		$pid = eval { IPC::Open3::open3($in, $out, $err, @run) };
 		my $oe = $@;
-		chdir($old) if defined $old && length $old;
 		return (1, '', "cannot start command: $oe", 0) unless $pid;
 	}
 	eval { close $in };
@@ -454,16 +475,13 @@ sub tool_result {
 
 sub run_child {
 	my ($args, $stdin_bytes) = @_;
-	my @cmd = ($^X, $WRITE, @$args);
+	my @cmd = cwd_cmd($REPO, $^X, $WRITE, @$args);
 	my ($in, $out, $err);
-	my $old = getcwd();
 	my $pid;
 	{
 		local $SIG{PIPE} = 'IGNORE';
-		return tool_result("cannot chdir to repo: $!", 1) unless defined $old && chdir($REPO);
 		$pid = eval { IPC::Open3::open3($in, $out, $err, @cmd) };
 		my $oe = $@;
-		chdir($old);
 		return tool_result("cannot start agent_write: $oe", 1) unless $pid;
 	}
 	{
@@ -827,7 +845,43 @@ sub call_tool {
 
 sub respond {
 	my ($msg) = @_;
-	print STDOUT $JSON->encode($msg), "\n";
+	my $line = JSON::PP->new->utf8->encode($msg) . "\n";
+	lock($OUTPUT_LOCK);
+	my $off = 0;
+	my $len = length $line;
+	while ($off < $len) {
+		my $n = syswrite(STDOUT, $line, $len - $off, $off);
+		last unless defined $n && $n > 0;
+		$off += $n;
+	}
+}
+
+sub answer_tool_call {
+	my ($id, $name, $args) = @_;
+	my ($result, $error) = eval { call_tool($name, $args) };
+	if ($@) {
+		my $err = "$@";
+		$err =~ s/\s+$//;
+		respond(jerr($id, -32603, length $err ? $err : 'internal error'));
+		return;
+	}
+	if ($error) {
+		respond(jerr($id, $error->{code}, $error->{message}));
+		return;
+	}
+	respond({ jsonrpc => '2.0', id => $id, result => $result });
+}
+
+sub reap_workers {
+	my @live;
+	for my $thr (@WORKERS) {
+		if (eval { $thr->is_joinable }) {
+			$thr->join;
+			next;
+		}
+		push @live, $thr;
+	}
+	@WORKERS = @live;
 }
 
 sub jerr {
@@ -895,17 +949,18 @@ sub handle_line {
 			respond(jerr($id, -32602, 'invalid params: arguments must be an object'));
 			return;
 		}
-		my ($result, $error) = call_tool($name, $args);
-		if ($error) {
-			respond(jerr($id, $error->{code}, $error->{message}));
+		my $thr = eval { threads->create(\&answer_tool_call, $id, $name, $args) };
+		if (!$thr) {
+			respond(jerr($id, -32603, 'cannot start request worker: ' . ($@ || 'threads unavailable')));
 			return;
 		}
-		respond({ jsonrpc => '2.0', id => $id, result => $result });
+		push @WORKERS, $thr;
 		return;
 	}
 	respond(jerr($id, -32601, 'method not found'));
 }
 
+privacy_state();
 my $buf = '';
 my $too_long = 0;
 while (1) {
@@ -937,8 +992,10 @@ while (1) {
 		$buf = '';
 		$too_long = 1;
 	}
+	reap_workers();
 }
 if (length($buf) && length($buf) <= $MAX_LINE) {
 	$buf =~ s/\r$//;
 	handle_line($buf);
 }
+for my $thr (@WORKERS) { $thr->join; }

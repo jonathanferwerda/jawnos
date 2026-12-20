@@ -44,7 +44,14 @@ Tools:
   censor-triggering text. Exit status is reported.
 
 All read-side output comes from one `PrivacyFilter` state per MCP process, so
-repeated reads use the same placeholders. `jawnos_write` and `jawnos_patch`
+repeated reads use the same placeholders. The server handles requests
+concurrently: each `tools/call` runs in a worker thread while the main loop keeps
+reading stdin, so a long `jawnos_run` does not block another agent's read or
+write. Responses are serialized under a mutex and matched by JSON-RPC `id` (they
+may arrive out of order), and the shared `PrivacyFilter` state and its apply /
+restore calls are mutex-protected so placeholders stay consistent. Subprocesses
+are launched with a `cd` wrapper instead of process-global `chdir`, so concurrent
+calls with different `cwd` values do not race. `jawnos_write` and `jawnos_patch`
 restore those placeholders back to the original terms before invoking
 `agent_write.pl`, and the write/patch result text is filtered on the way back to
 the agent, so an edit never writes a placeholder and the agent never sees the

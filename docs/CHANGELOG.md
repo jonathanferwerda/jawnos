@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6690 - agent-write-mcp: handle requests concurrently in worker threads
 - v0.1.6689 - agent-write-mcp: add filtered jawnos_run shell tool
 - v0.1.6688 - agent-write-mcp docs: note context servers run on the Zed client, use ssh for remote
 - v0.1.6687 - semantic index: keep version 3 so privacy-filtered docs rebuild incrementally

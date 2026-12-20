@@ -188,6 +188,56 @@ sub mcp_line {
 	return JSON::PP->new->utf8->encode($_[0]) . "\n";
 }
 
+sub run_mcp_steps {
+	my ($cwd, @requests) = @_;
+	my $old = getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = open3($in, $out, $err, $^X, "$repo/scripts/agent_write_mcp.pl");
+	chdir($old);
+	binmode($in, ':raw');
+	binmode($out, ':raw');
+	binmode($err, ':raw');
+	my $se = '';
+	my @msgs;
+	for my $req (@requests) {
+		my $line = mcp_line($req);
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($in, $line, length($line) - $off, $off);
+			die "write mcp request: $!" unless defined $n && $n > 0;
+			$off += $n;
+		}
+		my $buf = '';
+		my $sel = IO::Select->new($out, $err);
+		while ($buf !~ /\n/) {
+			my @ready = $sel->can_read(20);
+			die 'timed out waiting for MCP response' unless @ready;
+			for my $fh (@ready) {
+				my $n = sysread($fh, my $chunk, 65536);
+				if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+				if (fileno($fh) == fileno($out)) { $buf .= $chunk }
+				else { $se .= $chunk }
+			}
+		}
+		my $msg = eval { JSON::PP->new->utf8->decode($buf) };
+		push @msgs, defined $msg ? $msg : { parse_error => $@ };
+	}
+	close $in;
+	my $sel = IO::Select->new($out, $err);
+	while ($sel->count) {
+		for my $fh ($sel->can_read(10)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			$se .= $chunk if fileno($fh) == fileno($err);
+		}
+	}
+	waitpid($pid, 0);
+	return ($? >> 8, \@msgs, $se);
+}
+
 
 # --- whole file in a new worktree path, named the way the editor names it ----
 my ($code, $out, $err) = run_aw($repo, "package New;\n1;\n", 'jawnos/.worktrees/task/lib/New.pm');
@@ -899,14 +949,14 @@ is_deeply($mnotif->[0]{result}, {}, 'ping returns empty result');
 # --- MCP read-side tools go through the privacy filter ----------------------
 put_file("$wt/lib/Leak.pm", "package Leak;\nmy \$mail = 'jane\@example.com';\nmy \$word = 'vagina';\n1;\n");
 my $mread;
-($code, $mread, $err) = run_mcp($repo,
-	mcp_line({ jsonrpc => '2.0', id => 20, method => 'tools/call', params => { name => 'jawnos_read',
-		arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm' } } })
-	. mcp_line({ jsonrpc => '2.0', id => 21, method => 'tools/call', params => { name => 'jawnos_grep',
-		arguments => { pattern => 'vagina', path => 'jawnos/.worktrees/task/lib/Leak.pm' } } })
-	. mcp_line({ jsonrpc => '2.0', id => 22, method => 'tools/call', params => { name => 'jawnos_patch',
+($code, $mread, $err) = run_mcp_steps($repo,
+	{ jsonrpc => '2.0', id => 20, method => 'tools/call', params => { name => 'jawnos_read',
+		arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm' } } },
+	{ jsonrpc => '2.0', id => 21, method => 'tools/call', params => { name => 'jawnos_grep',
+		arguments => { pattern => 'vagina', path => 'jawnos/.worktrees/task/lib/Leak.pm' } } },
+	{ jsonrpc => '2.0', id => 22, method => 'tools/call', params => { name => 'jawnos_patch',
 		arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm',
-			edits => [{ old => "my \$word = '[[ANATOMY_1]]';", new => "my \$word = '[[ANATOMY_1]]'; # kept" }] } } })
+			edits => [{ old => "my \$word = '[[ANATOMY_1]]';", new => "my \$word = '[[ANATOMY_1]]'; # kept" }] } } },
 );
 is($code, 0, 'MCP read-side session exits 0') or diag("stderr: $err");
 my $mread_text = $mread->[0]{result}{content}[0]{text} // '';
@@ -934,5 +984,20 @@ my $mrun_text = $mread->[0]{result}{content}[0]{text} // '';
 unlike($mrun_text, qr/jane\@example\.com|vagina/, 'jawnos_run filters command output');
 like($mrun_text, qr/\[\[EMAIL_1\]\]/, 'jawnos_run gives an email placeholder');
 like($mrun_text, qr/\[\[ANATOMY_1\]\]/, 'jawnos_run gives an anatomy placeholder');
+
+# --- long tool calls run concurrently, not blocking other requests ---------
+my $mconc;
+($code, $mconc, $err) = run_mcp($repo,
+	mcp_line({ jsonrpc => '2.0', id => 30, method => 'tools/call', params => { name => 'jawnos_run',
+		arguments => { command => q{sleep 1; printf "slow-done\n"} } } })
+	. mcp_line({ jsonrpc => '2.0', id => 31, method => 'tools/call', params => { name => 'jawnos_read',
+		arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm' } } })
+	. mcp_line({ jsonrpc => '2.0', id => 32, method => 'ping' }));
+is($code, 0, 'MCP concurrent session exits 0') or diag("stderr: $err");
+my %pos = map { $mconc->[$_]{id} => $_ } 0 .. $#$mconc;
+ok(($pos{31} // 99) < ($pos{30} // -1), 'jawnos_read completes while jawnos_run is still sleeping');
+ok(($pos{32} // 99) < ($pos{30} // -1), 'ping completes while jawnos_run is still sleeping');
+my ($conc_run) = grep { $_->{id} && $_->{id} == 30 } @$mconc;
+like($conc_run->{result}{content}[0]{text} // '', qr/slow-done/, 'the slow run still returns its output');
 
 done_testing();
