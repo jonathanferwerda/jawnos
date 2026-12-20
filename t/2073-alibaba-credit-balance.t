@@ -157,14 +157,13 @@ my $root = "$FindBin::Bin/..";
 	is($c->{'json'}{'credits'}, 200000, 'the answer echoes the figure');
 	like($c->{'json'}{'remaining_credits'}, qr/^199900$/, 'and the captured remaining Credits');
 	is($c->{'json'}{'at'}, 1700000000000, 'with the save instant');
-	is(scalar @saved, 3, 'the figure, its instant and the chart selection are written');
+	is(scalar @saved, 2, 'the figure and its instant are written');
 	is_deeply([ map { $_->{'setting'} } @saved ],
-		[ 'alibaba_subscription_credits', 'alibaba_subscription_credits_at', 'ai_balance_provider' ],
-		'the figure and its instant, then the chart account');
-	is_deeply([ map { $_->{'device'} } @saved ], [ 'all', 'all', 'all' ], 'as house-wide settings');
+		[ 'alibaba_subscription_credits', 'alibaba_subscription_credits_at' ],
+		'the figure and its instant');
+	is_deeply([ map { $_->{'device'} } @saved ], [ 'all', 'all' ], 'as house-wide settings');
 	is($saved[0]->{'value'}, '200000', 'the figure is stored plain');
 	is($saved[1]->{'value'}, '1700000000000', 'and the instant in milliseconds');
-	is($saved[2]->{'value'}, 'alibaba_subscription', 'and the chart opens on the subscription');
 	is($captured, 1, 'saving captures a fresh balance reading');
 
 	@saved = (); $captured = 0;
@@ -202,6 +201,12 @@ like($tpl, qr/uc\(\$series->\{'source_currency'\} \|\| ''\) ne 'CREDITS'/, 'the 
 my $js = read_file("$root/public/js/manager/intelligence.js");
 like($js, qr{url: '/manager/intelligence/subscription_credits'}, 'the browser posts to the Credits route');
 like($js, qr/function\(event\)/, 'the input handles the keyboard');
+my $chartjs = read_file("$root/public/js/manager/configure/04_currency_backup.js");
+like($chartjs, qr/setting: 'ai_balance_provider'[^\n]*force: true/,
+	'the Balance drop provider picker forces its setting write');
+my $settingsjs = read_file("$root/public/js/universal/02_settings_ajax_hidden.js");
+like($settingsjs, qr/!setter\['force'\][^\n]*settingSetterSent/,
+	'and settingSetter can bypass its duplicate-send cache');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/takes the current Credits figure as a manual input/, 'the help describes the Credits input');
 

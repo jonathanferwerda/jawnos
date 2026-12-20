@@ -135,7 +135,7 @@
 	&subs::ui('The subscription is billed in Credits, not tokens; this prices JawnOS\'s own calls at the plan rate from the published model list prices.'),
 	&subs::ui('JawnOS reads the plan\'s Credits automatically by trying the AccessKey API when one is set (set it under Configure → Plat, beside the Alibaba (subscription) key), and falls back to this machine\'s signed-in browser when the API has no reading or no AccessKey is set. The box above is a manual resync: enter the Credits the console shows and JawnOS charts the drop from there until the next automatic read.'),
 	($sub_polled
-		? &subs::ui('The polled balance comes from Alibaba\'s Token Plan API (or the console through this machine\'s signed-in browser) and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading.')
+		? &subs::ui('The polled balance comes from Alibaba\'s Token Plan API (or the console through this machine\'s signed-in browser) and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading. The account-wide spend table reads drops from that history, so it includes Zed and the other tools; JawnOS\'s own token and model tables appear only when JawnOS calls this subscription.')
 		: &subs::ui('Credits above are estimated from JawnOS token usage; other tools on the same plan are not included, and the Alibaba console holds the account-wide balance.')),
 ]; %>
 <div class="intelligence_card intelligence_subscription">
@@ -198,6 +198,38 @@
 			</tbody>
 		</table>
 	</div>
+	<% my $sub_now = @sub_points ? $sub_points[-1]{'t'} : &subs::rightNow(); %>
+	<% my @sub_spend_windows; %>
+	<% foreach my $spec ( [ '1d', &subs::ui('24 hours') ], [ '1w', &subs::ui('7 days') ], [ '1m', &subs::ui('30 days') ] ) { %>
+		<% my ($win, $label) = @{$spec}; %>
+		<% my $wd = (@sub_points >= 2) ? &subs::ai_balance_window(\@sub_points, $win, $sub_now) : {}; %>
+		<% my $drop = $wd->{'consumption'} || 0; %>
+		<% my $usd = $drop * $sub_credit_usd; %>
+		<% my $base = &subs::currency_amount_base($usd, 'USD', $sub_base_ccy); %>
+		<% push @sub_spend_windows, { key => $win, label => $label, credits => $drop, usd => $usd, base => $base }; %>
+	<% } %>
+	<h4 style="margin-top:10px;"><%= &subs::ui('Account-wide spend') %> <%== &subs::help_note(&subs::ui('Drops read from the polled Credits balance, so they include Zed and every other tool on the plan. When the stored history is shorter than the window, the reading starts at the first poll. JawnOS\'s own token and model tables appear below only when JawnOS calls this subscription.'), topic => 'intelligence') %></h4>
+	<div class="intelligence_scroll">
+		<table>
+			<thead><tr>
+				<th><%= &subs::ui('Window') %></th>
+				<th><%= &subs::ui('Credits') %></th>
+				<th><%= &subs::ui('Cost') %></th>
+			</tr></thead>
+			<tbody>
+			<% foreach my $row ( @sub_spend_windows ) { %>
+				<tr>
+					<td><%= $row->{'label'} %></td>
+					<td class="intelligence_num" data-reading="intelligence.subscription.all.<%= $row->{'key'} %>.credits"><%= $sub_credits->($row->{'credits'}) %></td>
+					<td class="intelligence_num"><%= &subs::currency_money($row->{'usd'}) %> USD<% if (defined $row->{'base'}) { %> · <%= &subs::currency_money($row->{'base'}) %> <%= $sub_base_ccy %><% } %></td>
+				</tr>
+			<% } %>
+			</tbody>
+		</table>
+	</div>
+	<% my $sub_jawnos_calls = 0; %>
+	<% foreach my $key (qw(today week month)) { my $wd = (ref $sub_wins->{$key} eq 'HASH') ? $sub_wins->{$key} : {}; my $tt = (ref $wd->{'totals'} eq 'HASH') ? $wd->{'totals'} : {}; $sub_jawnos_calls += ($tt->{'calls'} || 0); } %>
+	<% if ($sub_jawnos_calls > 0 || @{$sub_models}) { %>
 	<div class="intelligence_scroll">
 		<table>
 			<thead><tr>
@@ -223,8 +255,8 @@
 			</tbody>
 		</table>
 	</div>
-	<h4 style="margin-top:10px;"><%= &subs::ui('By model, 30 days') %></h4>
 	<% if (@{$sub_models}) { %>
+		<h4 style="margin-top:10px;"><%= &subs::ui('By model, 30 days') %></h4>
 		<div class="intelligence_scroll">
 			<table>
 				<thead><tr>
@@ -252,8 +284,7 @@
 		<% if (@{$sub_unpriced}) { %>
 			<p class="intelligence_sub"><%= &subs::ui('No published price for') %>: <%= join(', ', @{$sub_unpriced}) %></p>
 		<% } %>
-	<% } else { %>
-		<p class="intelligence_sub"><%= &subs::ui('No JawnOS calls on this subscription in the last 30 days.') %></p>
+	<% } %>
 	<% } %>
 </div>
 <%= include 'apps/intelligence/code_chart', chart => &subs::ai_code_chart($balance_report) %>

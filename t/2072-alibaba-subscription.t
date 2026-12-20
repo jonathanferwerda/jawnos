@@ -172,7 +172,7 @@ like($controller, qr/ai_subscription => eval \{ &subs::ai_subscription_report\(\
 my $tpl = read_file("$root/templates/apps/intelligence/cost.html.ep");
 like($tpl, qr/intelligence_subscription/, 'the Cost pill renders the subscription card');
 like($tpl, qr/intelligence\.subscription\.credit_usd/, 'with the Credit price');
-like($tpl, qr/No JawnOS calls on this subscription/, 'and an empty-state line');
+like($tpl, qr/Account-wide spend/, 'and account-wide spend windows instead of an empty-state line');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/Alibaba \(subscription\)/, 'the Intelligence help names the subscription');
 my $fn = read_file("$root/perl/help/topics_functions.pl");

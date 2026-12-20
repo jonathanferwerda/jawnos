@@ -157,7 +157,7 @@ async function settingSetter(setter) {
 	var device = setter['device'];
 	var key = (device || '') + '\u0000' + app + '\u0000' + setting + '\u0000' + (setter['subsetting'] || '');
 	var encoded = (value === undefined || value === null) ? '' : String(value);
-	if (settingSetterSent[key] === encoded) {
+	if (!setter['force'] && settingSetterSent[key] === encoded) {
 		return Promise.resolve(null);
 	}
 	settingSetterSent[key] = encoded;

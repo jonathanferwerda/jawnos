@@ -196,6 +196,9 @@ like($tpl, qr/sub_poll->\{'reset_at'\}/, 'and reset time');
 like($tpl, qr/Account-wide drop/, 'the Alibaba card shows the account-wide drop');
 like($tpl, qr/ai_balance_sparkline/, 'and its own small chart');
 like($tpl, qr/help_note/, 'the long help paragraphs sit behind question-mark notes');
+like($tpl, qr/Account-wide spend/, 'the Alibaba card lists account-wide spend windows');
+like($tpl, qr/sub_jawnos_calls > 0/, 'JawnOS-only spend appears only when JawnOS calls the subscription');
+unlike($tpl, qr/No JawnOS calls on this subscription/, 'the empty JawnOS-only message is gone');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/signed-in Chromium profile/, 'the Intelligence help describes the console poll');
 

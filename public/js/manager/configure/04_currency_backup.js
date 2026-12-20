@@ -172,7 +172,7 @@ $(document).on('change', '.balance_provider', function () {
 	});
 	// The choice is one house setting, so another device opens the same view.
 	if (typeof settingSetter === 'function') {
-		settingSetter({ app: '__president', setting: 'ai_balance_provider', device: 'all', value: provider });
+		settingSetter({ app: '__president', setting: 'ai_balance_provider', device: 'all', value: provider, force: true });
 	}
 });
 
