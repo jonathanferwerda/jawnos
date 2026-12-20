@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6692 - downloads: the app release names 0.118.538 (jawnos-app-1536-0.118.538.apk)
 - v0.1.6691 - agent-write: serialize edits per target file with a cross-process lock
 - v0.1.6690 - agent-write-mcp: handle requests concurrently in worker threads
 - v0.1.6689 - agent-write-mcp: add filtered jawnos_run shell tool
