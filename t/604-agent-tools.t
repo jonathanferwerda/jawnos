@@ -10,6 +10,9 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use Cwd qw(abs_path);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
 use Test::More;
 use JawnOSTest;
 use File::Slurp qw(read_file);
@@ -226,6 +229,29 @@ sub fake_rows {
 		'../outside.pm',
 	);
 	ok( !subs::agent_tool_path_ok($_), "refused: $_" ) for @refused;
+
+	# ---- the propose guard resolves absolute paths the same way ----------
+	{
+		my $tmp = tempdir(CLEANUP => 1);
+		my $repo = "$tmp/repo";
+		make_path("$repo/lib");
+		no warnings 'redefine';
+		local *subs::error_watch_repo = sub { $repo };
+		is(subs::error_watch_rel("$repo/lib/Thing.pm"), 'lib/Thing.pm',
+			'an absolute propose path inside the repo becomes its relative name');
+		is(subs::error_watch_path("$repo/lib/Thing.pm"), "$repo/lib/Thing.pm",
+			'and the propose guard resolves it inside the repo');
+		ok(!defined subs::error_watch_path('/tmp/not-the-repo/file.pm'),
+			'an absolute propose path outside the repo is refused');
+		ok(!defined subs::error_watch_rel('/tmp/not-the-repo/file.pm'),
+			'and has no relative form');
+		ok(!defined subs::error_watch_path('/lib/Thing.pm'),
+			'a leading slash is an absolute path, not a repo-relative one');
+		is(subs::error_watch_rel("$repo/new/deep/file.pm"), 'new/deep/file.pm',
+			'a missing nested propose path keeps its suffix order');
+		ok(!defined subs::error_watch_path("$repo/.git/config"),
+			'an absolute protected propose path is still refused');
+	}
 
 	# ---- create / get / list ---------------------------------------------
 	my $made = subs::agent_tool_create({

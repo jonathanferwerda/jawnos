@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6664 - error watch: resolve absolute repo paths in the propose guard; point agents at agent-write
 - v0.1.6663 - intelligence: put Alibaba Credits drops on the chart at once and tuck help behind question marks
 - v0.1.6662 - coding agent: resolve absolute repo paths and order missing path suffixes
 - v0.1.6661 - chirp: add Configure -> Misc switches for the ultrasonic mesh and beacon

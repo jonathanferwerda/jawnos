@@ -10,6 +10,7 @@ no warnings 'experimental::signatures';
 no warnings 'experimental::args_array_with_signatures';
 
 use Clone qw(clone);
+use Cwd ();
 use Data::Dumper;
 use Date::Parse;
 use Digest::SHA qw(sha256_hex);
@@ -396,12 +397,41 @@ sub error_watch_rel {
 	my $rel = shift;
 	$rel = '' unless defined $rel;
 	$rel =~ s{^\./+}{};
+	if ($rel =~ m{^/}) {
+		# The same absolute-path rule as subs::coding_path: inside the repo
+		# it becomes its repo-relative name, and outside it is refused
+		# instead of being flattened into a folder under the repo.
+		my $repo = &error_watch_repo();
+		my @rest;
+		my $p = $rel;
+		$p =~ s{/+$}{} unless $p eq '/';
+		my $abs_real = '';
+		while (1) {
+			my $real = Cwd::abs_path($p);
+			if (defined $real && length $real) {
+				$abs_real = @rest ? "$real/" . join('/', @rest) : $real;
+				last;
+			}
+			last if $p eq '/' || $p eq '.';
+			my ($base) = $p =~ m{([^/]+)$};
+			last unless defined $base && length $base;
+			unshift @rest, $base;
+			$p =~ s{/[^/]+$}{};
+			$p = '/' unless length $p;
+		}
+		my $repo_real = Cwd::abs_path($repo);
+		$repo_real = $repo unless defined $repo_real && length $repo_real;
+		return undef unless length $abs_real && length $repo_real;
+		return undef unless $abs_real eq $repo_real || index($abs_real, "$repo_real/") == 0;
+		$rel = substr($abs_real, length $repo_real);
+	}
 	$rel =~ s{^/+}{};
 	return $rel;
 }
 
 sub error_watch_path {
 	my $rel = &error_watch_rel(shift);
+	return undef unless defined $rel;
 	return undef if $rel =~ /(^|\/)\.\.(\/|$)/;
 	return undef if $rel =~ /[\x00-\x1f"`\\\$;(){}|&<>]/;
 	return undef if $rel =~ m{^(?:\.git|\.secrets|\.president|releases|voices)(?:/|$)};

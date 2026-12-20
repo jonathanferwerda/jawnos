@@ -19,6 +19,9 @@ A low-token index of where things live. Read this before searching, then search 
 Every source write — edit, new file, delete — happens in a worktree; the primary checkout is
 read-only for agents, even a lone one. before the first edit:
 `git -C ~/jawnos worktree add .worktrees/<task> -b agent/<task> origin/working`, then work in it.
+If the editor's `edit_file`/`write_file` says `path not found` or `parent directory doesn't exist`
+under `.worktrees/`, do not fall back to `cat >`: use the `agent-write` skill / `perl
+scripts/agent_write.pl` (resolves the path, checks the write, prints tests/help follow-ups).
 
 ## Look it up — do not grep for it
 
