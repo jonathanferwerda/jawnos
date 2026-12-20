@@ -512,9 +512,27 @@
       },
       {
          "app" : "intelligence",
+         "do" : "eye_drag",
+         "name" : "intelligence_eye_drag",
+         "source" : "(define-capability (intelligence_eye_drag)\n  (words \"turn drag by dwelling on or off\")\n  (desc \"turn drag by dwelling on or off\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/intelligence/eye_drag\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you turn drag by dwelling on or off?\" \"please turn drag by dwelling on or off\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn drag by dwelling on or off. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (value string \"on to grab and drop by dwelling, off to stop\" required \"on or off\")\n  )\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"$value\")\n    (miss \"the drag setting did not change\")\n    (read_param app \"health\")\n    (read_param setting \"eye_drag\")\n  )\n  (does (app \"intelligence\" \"eye_drag\" (value $value)))\n)\n"
+      },
+      {
+         "app" : "intelligence",
+         "do" : "eye_edge",
+         "name" : "intelligence_eye_edge",
+         "source" : "(define-capability (intelligence_eye_edge)\n  (words \"turn edge push scrolling on or off\")\n  (desc \"turn edge push scrolling on or off\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/intelligence/eye_edge\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you turn edge push scrolling on or off?\" \"please turn edge push scrolling on or off\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn edge push scrolling on or off. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (value string \"on to scroll when the gaze rests at a screen edge, off to stop\" required \"on or off\")\n  )\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"$value\")\n    (miss \"the edge push setting did not change\")\n    (read_param app \"health\")\n    (read_param setting \"eye_edge\")\n  )\n  (does (app \"intelligence\" \"eye_edge\" (value $value)))\n)\n"
+      },
+      {
+         "app" : "intelligence",
          "do" : "eye_pointer",
          "name" : "intelligence_eye_pointer",
          "source" : "(define-capability (intelligence_eye_pointer)\n  (words \"attach or detach the gaze from the mouse pointer\")\n  (desc \"attach or detach the gaze from the mouse pointer\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/intelligence/eye_pointer\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you attach or detach the gaze from the mouse pointer?\" \"please attach or detach the gaze from the mouse pointer\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can attach or detach the gaze from the mouse pointer. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (value string \"on to move the mouse pointer with the eyes, off to leave the mouse alone\" required \"on or off\")\n  )\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"$value\")\n    (miss \"the gaze pointer setting did not change\")\n    (read_param app \"health\")\n    (read_param setting \"eye_pointer\")\n  )\n  (does (app \"intelligence\" \"eye_pointer\" (value $value)))\n)\n"
+      },
+      {
+         "app" : "intelligence",
+         "do" : "eye_right_click",
+         "name" : "intelligence_eye_right_click",
+         "source" : "(define-capability (intelligence_eye_right_click)\n  (words \"turn right-click by dwelling on or off\")\n  (desc \"turn right-click by dwelling on or off\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/intelligence/eye_right_click\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you turn right-click by dwelling on or off?\" \"please turn right-click by dwelling on or off\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn right-click by dwelling on or off. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (value string \"on to send a right click when dwelling, off for a left click\" required \"on or off\")\n  )\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"$value\")\n    (miss \"the right-click setting did not change\")\n    (read_param app \"health\")\n    (read_param setting \"eye_right_click\")\n  )\n  (does (app \"intelligence\" \"eye_right_click\" (value $value)))\n)\n"
       },
       {
          "app" : "intelligence",

@@ -20,7 +20,9 @@
 	var EDGE_BAND = 0.03;
 	var EDGE_DWELL_MS = 600;
 	var EDGE_STEP_MS = 300;
-	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [], log: [], dwell: null, pendingClick: null, edge: null };
+	// Drag: a held drag is let go when the samples stall this long.
+	var DRAG_STALE_MS = 1800;
+	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [], log: [], dwell: null, pendingInject: null, edge: null, drag: null };
 	var ring = null;
 	var badge = null;
 	var lastEventAt = 0;
@@ -33,6 +35,9 @@
 	function faceOn() { return !!window.jawnos_face_tracking; }
 	function eyeClickOn() { return !!window.jawnos_eye_click; }
 	function eyePointerOn() { return window.jawnos_eye_pointer === undefined ? true : !!window.jawnos_eye_pointer; }
+	function eyeEdgeOn() { return !!window.jawnos_eye_edge; }
+	function eyeDragOn() { return !!window.jawnos_eye_drag; }
+	function eyeRightClickOn() { return !!window.jawnos_eye_right_click; }
 	function eyeParams() {
 		return {
 			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
@@ -179,6 +184,7 @@
 		var btext = eyeT(gaze.source === 'camera' ? 'Eye tracking (camera)' : 'Eye tracking (mouse)') + ' · '
 			+ (gaze.locked ? eyeT('locked') : eyeT('unlocked'))
 			+ (!eyePointerOn() ? (' · ' + eyeT('pointer detached')) : '')
+			+ (gaze.drag ? (' · ' + eyeT('Drag held')) : '')
 			+ (gaze.locked && gaze.why ? (' · ' + gaze.why) : '');
 		if (b.textContent !== btext) { b.textContent = btext; }
 		var dwellPct = 0;
@@ -195,6 +201,7 @@
 			r.style.opacity = gaze.locked ? '0.6' : '1';
 			r.setAttribute('data-dwell', String(Math.round(dwellPct * 100)));
 			r.setAttribute('data-edge', (gaze.edge && gaze.edge.dir) ? gaze.edge.dir : '');
+			r.setAttribute('data-drag', gaze.drag ? '1' : '');
 			r.style.background = dwellPct > 0
 				? 'radial-gradient(circle, rgba(255,204,0,' + (0.10 + 0.35 * dwellPct).toFixed(2) + ') 0%, rgba(255,204,0,0) 72%)'
 				: '';
@@ -205,9 +212,10 @@
 		var paused = (gaze.source === 'camera' && Date.now() < gaze.suppressUntil)
 			? (' · ' + eyeT('Paused for the mouse')) : '';
 		var detached = !eyePointerOn() ? (' · ' + eyeT('Gaze pointer is off')) : '';
+		var dragging = gaze.drag ? (' · ' + eyeT('Dragging')) : '';
 		eyeStatus((gaze.locked ? eyeT('Eye tracking is locked') : active)
 			+ (gaze.why ? (': ' + gaze.why) : '')
-			+ paused + detached
+			+ paused + detached + dragging
 			+ (faceOn() ? (' · ' + eyeT('Samples') + ': ' + gaze.samples) : ''));
 	}
 
@@ -216,7 +224,7 @@
 	// enforces the same face lease and the dwell-click switch.
 	function eyeDwellReset() {
 		gaze.dwell = null;
-		gaze.pendingClick = null;
+		gaze.pendingInject = null;
 	}
 	function eyeDwellUpdate(sample) {
 		if (!sample || sample.source !== 'camera' || !eyeOn() || !eyeClickOn()) {
@@ -229,7 +237,7 @@
 			eyeDwellReset();
 			return;
 		}
-		if (eyePointerOn() && eyeEdgeDir(sample)) {
+		if (eyePointerOn() && eyeEdgeOn() && !gaze.drag && eyeEdgeDir(sample)) {
 			eyeDwellReset();
 			return;
 		}
@@ -247,8 +255,86 @@
 		if (gaze.dwell.fired) { return; }
 		if ((now - gaze.dwell.since) >= DWELL_MS) {
 			gaze.dwell.fired = true;
-			eyeInject(sample, true);
+			if (gaze.drag || (eyeDragOn() && eyePointerOn())) {
+				if (gaze.drag) { eyeDragRelease(sample, false); }
+				else { eyeDragStart(sample); }
+			} else {
+				eyeInject(sample, { click: true, button: eyeRightClickOn() ? 'right' : 'left' });
+			}
 		}
+	}
+
+	// Drag by dwelling: first dwell grabs the spot (button down), the next dwell
+	// drops it; the gaze moves the pointer while held. A held drag is let go when
+	// the face locks, the pointer detaches, the switch goes off, the mouse takes
+	// over, the session stalls or the page is hidden, so a button cannot stick.
+	function eyeDragReset() {
+		if (gaze.drag && gaze.drag.timer) { clearTimeout(gaze.drag.timer); }
+		gaze.drag = null;
+	}
+	function eyeDragTouch() {
+		if (!gaze.drag) { return; }
+		if (gaze.drag.timer) { clearTimeout(gaze.drag.timer); }
+		gaze.drag.timer = setTimeout(function () {
+			if (!gaze.drag) { return; }
+			eyeDragRelease(gaze.last, true);
+		}, DRAG_STALE_MS);
+	}
+	function eyeDragStart(sample) {
+		if (!sample || gaze.drag) { return; }
+		gaze.drag = { nx: sample.nx, ny: sample.ny, timer: null };
+		eyeDragTouch();
+		eyeInject(sample, { drag: 'start' });
+		eyeRender();
+	}
+	function eyeDragRelease(sample, immediate) {
+		if (!gaze.drag) { return; }
+		var d = gaze.drag;
+		eyeDragReset();
+		if (gaze.pendingInject && gaze.pendingInject.opts && gaze.pendingInject.opts.drag === 'start') {
+			gaze.pendingInject = null;
+		}
+		var body = $.extend({
+			drag: 'end',
+			nx: (sample && typeof sample.nx === 'number') ? sample.nx : d.nx,
+			ny: (sample && typeof sample.ny === 'number') ? sample.ny : d.ny,
+			from_x: d.nx, from_y: d.ny,
+		}, eyeParams());
+		if (immediate && navigator.sendBeacon) {
+			try {
+				var blob = new Blob([new URLSearchParams(body).toString()], { type: 'application/x-www-form-urlencoded' });
+				if (navigator.sendBeacon('/manager/intelligence/gaze', blob)) {
+					eyeRender();
+					return;
+				}
+			} catch (e) {}
+		}
+		$.ajax({
+			url: '/manager/intelligence/gaze',
+			type: 'POST',
+			data: body,
+			dataType: 'json',
+			timeout: 4000,
+			success: function (r) {
+				if (r && r.ok) { return; }
+				if (r && r.locked) { gaze.suppressUntil = Date.now() + 1500; }
+				if (r && r.error) { eyeStatus(r.error); }
+			},
+			error: function () { gaze.suppressUntil = Date.now() + 1500; }
+		});
+		eyeRender();
+	}
+	function eyeDragWatch(sample) {
+		if (!gaze.drag) { return; }
+		var gate = faceGateInfo();
+		var unlocked = !(gate.needed && !gate.ok);
+		if (!sample || sample.source !== 'camera' || !eyeOn() || !faceOn() || !eyeClickOn()
+			|| !eyeDragOn() || !eyePointerOn() || document.hidden || !unlocked
+			|| Date.now() < gaze.suppressUntil) {
+			eyeDragRelease(sample, false);
+			return;
+		}
+		eyeDragTouch();
 	}
 
 	// Edge push: resting the gaze in the outer band of the screen scrolls the
@@ -269,7 +355,7 @@
 	}
 	function eyeEdgeReset() { gaze.edge = null; }
 	function eyeEdgeUpdate(sample) {
-		if (!sample || sample.source !== 'camera' || !eyeOn() || !eyePointerOn()) {
+		if (!sample || sample.source !== 'camera' || !eyeOn() || !eyePointerOn() || !eyeEdgeOn() || gaze.drag) {
 			eyeEdgeReset();
 			return;
 		}
@@ -326,6 +412,7 @@
 		}
 		eyeDwellUpdate(sample);
 		eyeEdgeUpdate(sample);
+		eyeDragWatch(sample);
 		eyeRender();
 		if (source === 'camera' && !gaze.locked && now >= gaze.suppressUntil && eyePointerOn()) {
 			eyeInject(sample);
@@ -347,16 +434,19 @@
 		}
 	}
 
-	function eyeInject(sample, click) {
+	function eyeInject(sample, opts) {
+		if (opts === true) { opts = { click: true }; }
+		opts = opts || {};
 		if (!eyeOn() || !faceOn()) { return; }
 		if (!sample || typeof sample.nx !== 'number' || typeof sample.ny !== 'number') { return; }
+		var urgent = !!(opts.click || opts.drag);
 		var now = Date.now();
 		if (now < gaze.suppressUntil) { return; }
 		if (injectBusy) {
-			if (click) { gaze.pendingClick = sample; }
+			if (urgent) { gaze.pendingInject = { sample: sample, opts: opts }; }
 			return;
 		}
-		if (!click && (now - lastInjectAt) < INJECT_EVERY_MS) { return; }
+		if (!urgent && (now - lastInjectAt) < INJECT_EVERY_MS) { return; }
 		injectBusy = true;
 		lastInjectAt = now;
 		var s = eyeScreen();
@@ -366,7 +456,11 @@
 			// server hit-tests the eyes against the same extents the page used.
 			frame_w: Math.round(s.sw), frame_h: Math.round(s.sh),
 		}, eyeParams());
-		if (click) { body.click = 1; }
+		if (opts.click) {
+			body.click = 1;
+			if (opts.button === 'right') { body.button = 'right'; }
+		}
+		if (opts.drag) { body.drag = opts.drag; }
 		$.ajax({
 			url: '/manager/intelligence/gaze',
 			type: 'POST',
@@ -383,15 +477,16 @@
 			},
 			complete: function () {
 				injectBusy = false;
-				var pending = gaze.pendingClick;
-				gaze.pendingClick = null;
-				if (pending && Date.now() >= gaze.suppressUntil) { eyeInject(pending, true); }
+				var pending = gaze.pendingInject;
+				gaze.pendingInject = null;
+				if (pending && pending.opts && pending.opts.drag === 'start' && !gaze.drag) { pending = null; }
+				if (pending && Date.now() >= gaze.suppressUntil) { eyeInject(pending.sample, pending.opts); }
 			}
 		});
 	}
 
 	function eyePush(sample, dir) {
-		if (edgeBusy || !eyeOn() || !faceOn() || !eyePointerOn()) { return; }
+		if (edgeBusy || !eyeOn() || !faceOn() || !eyePointerOn() || !eyeEdgeOn() || gaze.drag) { return; }
 		if (Date.now() < gaze.suppressUntil) { return; }
 		edgeBusy = true;
 		var s = eyeScreen();
@@ -446,8 +541,17 @@
 		if (cBox) { cBox.checked = eyeClickOn(); }
 		var pBox = document.getElementById('health_eye_pointer');
 		if (pBox) { pBox.checked = eyePointerOn(); }
+		var rBox = document.getElementById('health_eye_right_click');
+		if (rBox) { rBox.checked = eyeRightClickOn(); }
+		var dBox = document.getElementById('health_eye_drag');
+		if (dBox) { dBox.checked = eyeDragOn(); }
+		var gBox = document.getElementById('health_eye_edge');
+		if (gBox) { gBox.checked = eyeEdgeOn(); }
 		if (!eyeOn() || !eyeClickOn()) { eyeDwellReset(); }
-		if (!eyePointerOn()) { eyeEdgeReset(); }
+		if (!eyePointerOn() || !eyeEdgeOn()) { eyeEdgeReset(); }
+		if (gaze.drag && (!eyeOn() || !eyeClickOn() || !eyeDragOn() || !eyePointerOn() || document.hidden)) {
+			eyeDragRelease(gaze.last, document.hidden);
+		}
 		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
 		// Facial recognition gates eye tracking; on its own it must not hold the
 		// camera open and run the 3-second face check (a phone got hot doing it).
@@ -478,6 +582,9 @@
 				else if (op === 'face_tracking') { window.jawnos_face_tracking = (r.value === 'on') ? 1 : 0; }
 				else if (op === 'eye_click') { window.jawnos_eye_click = (r.value === 'on') ? 1 : 0; }
 				else if (op === 'eye_pointer') { window.jawnos_eye_pointer = (r.value === 'on') ? 1 : 0; }
+				else if (op === 'eye_edge') { window.jawnos_eye_edge = (r.value === 'on') ? 1 : 0; }
+				else if (op === 'eye_drag') { window.jawnos_eye_drag = (r.value === 'on') ? 1 : 0; }
+				else if (op === 'eye_right_click') { window.jawnos_eye_right_click = (r.value === 'on') ? 1 : 0; }
 				eyeApply();
 				if (typeof done === 'function') { done(r); }
 			},
@@ -497,6 +604,7 @@
 			gaze.suppressUntil = Date.now() + 1500;
 			eyeDwellReset();
 			eyeEdgeReset();
+			eyeDragRelease(gaze.last, false);
 			eyeRender();
 			return true;
 		}
@@ -519,6 +627,7 @@
 					gaze.suppressUntil = Date.now() + 1500;
 					eyeDwellReset();
 					eyeEdgeReset();
+					eyeDragRelease(gaze.last, false);
 					eyeRender();
 				}
 			}
@@ -561,11 +670,35 @@
 		if (!eyePointerOn()) { eyeEdgeReset(); }
 		eyeApply();
 	};
+	window.jawnosEyeEdgeSet = function (value) {
+		var b = eyeBool(value);
+		if (b !== null) { window.jawnos_eye_edge = b; }
+		var box = document.getElementById('health_eye_edge');
+		if (box) { box.checked = !!window.jawnos_eye_edge; }
+		if (!eyeEdgeOn()) { eyeEdgeReset(); }
+		eyeApply();
+	};
+	window.jawnosEyeDragSet = function (value) {
+		var b = eyeBool(value);
+		if (b !== null) { window.jawnos_eye_drag = b; }
+		var box = document.getElementById('health_eye_drag');
+		if (box) { box.checked = !!window.jawnos_eye_drag; }
+		if (!eyeDragOn()) { eyeDragRelease(gaze.last, false); }
+		eyeApply();
+	};
+	window.jawnosEyeRightClickSet = function (value) {
+		var b = eyeBool(value);
+		if (b !== null) { window.jawnos_eye_right_click = b; }
+		var box = document.getElementById('health_eye_right_click');
+		if (box) { box.checked = !!window.jawnos_eye_right_click; }
+		eyeApply();
+	};
 	window.jawnosEyeTracking = {
 		sample: eyeSample,
 		setSource: function (src) {
 			src = (src === 'camera') ? 'camera' : 'mouse';
 			if (gaze.source !== src) {
+				if (gaze.drag) { eyeDragRelease(gaze.last, false); }
 				gaze.source = src;
 				gaze.last = null;
 				gaze.recent = [];
@@ -602,11 +735,24 @@
 			var box = this;
 			eyePost('eye_pointer', $(box).is(':checked') ? 'on' : 'off', box);
 		});
+		$(document).on('change', '#health_eye_edge', function () {
+			var box = this;
+			eyePost('eye_edge', $(box).is(':checked') ? 'on' : 'off', box);
+		});
+		$(document).on('change', '#health_eye_drag', function () {
+			var box = this;
+			eyePost('eye_drag', $(box).is(':checked') ? 'on' : 'off', box);
+		});
+		$(document).on('change', '#health_eye_right_click', function () {
+			var box = this;
+			eyePost('eye_right_click', $(box).is(':checked') ? 'on' : 'off', box);
+		});
 		$(function () { eyeApply(); });
 	}
 
 	window.addEventListener('resize', function () { eyeScreenCache.at = 0; });
 	document.addEventListener('visibilitychange', function () { eyeApply(); });
+	window.addEventListener('pagehide', function () { if (gaze.drag) { eyeDragRelease(gaze.last, true); } });
 	if (window.PointerEvent) {
 		document.addEventListener('pointermove', function (ev) {
 			if (!ev || typeof ev.clientX !== 'number') { return; }

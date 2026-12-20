@@ -184,6 +184,27 @@ sub _health_eye_pointer_on {
 	return (defined $value && !ref $value && $value eq 'off') ? 0 : 1;
 }
 
+# The three dwell and edge switches: all off until ticked, per machine with a
+# house fallback like the dwell-click switch.
+sub _health_eye_edge_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_edge' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_edge', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+sub _health_eye_drag_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_drag' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_drag', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+sub _health_eye_right_click_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_right_click' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_right_click', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
 # The facial-recognition gate: only a face matching the owner's enrolled profile
 # may control the tracked pointer. Per machine, house fallback.
 sub _health_face_tracking_on {

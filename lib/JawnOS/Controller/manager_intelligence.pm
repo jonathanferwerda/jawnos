@@ -60,6 +60,9 @@ sub _intelligence_guide_data {
 		face_tracking        => _health_face_tracking_on(),
 		eye_click            => _health_eye_click_on(),
 		eye_pointer          => _health_eye_pointer_on(),
+		eye_edge             => _health_eye_edge_on(),
+		eye_drag             => _health_eye_drag_on(),
+		eye_right_click      => _health_eye_right_click_on(),
 		face_profiles        => _health_face_profiles(),
 		subjects             => _health_subjects(),
 		guide_character      => $character,
@@ -747,7 +750,7 @@ sub action_92407 {
 		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
 		return;
 	}
-	if ($op eq 'eye_tracking' || $op eq 'face_tracking' || $op eq 'eye_click' || $op eq 'eye_pointer') {
+	if ($op eq 'eye_tracking' || $op eq 'face_tracking' || $op eq 'eye_click' || $op eq 'eye_pointer' || $op eq 'eye_edge' || $op eq 'eye_drag' || $op eq 'eye_right_click') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => $op, value => $value });
 		$c->render(json => { ok => 1, setting => $op, value => $value });
@@ -895,6 +898,16 @@ sub action_92409 {
 		$c->render(json => { ok => 0, error => &subs::ui('Only the owner may move the pointer with their eyes.') });
 		return;
 	}
+	my $drag = lc($c->param('drag') // '');
+	$drag = '' unless $drag =~ /^(?:start|end)$/;
+	my $here = eval { &subs::device_setter() } || '';
+	# Finishing a desktop drag always lets the button go, even if the switches,
+	# the gaze pointer or the face unlock changed mid-drag, so it cannot stick.
+	if ($drag eq 'end' && $here ne 'mobile') {
+		eval { &remote_input_apply([ { t => 'button', b => 'left', d => 0 } ]) };
+		$c->render(json => { ok => 1, released => 1, drag => 'end' });
+		return;
+	}
 	unless (_health_eye_tracking_on()) {
 		$c->render(json => { ok => 0, error => &subs::ui('Eye tracking is off.') });
 		return;
@@ -935,30 +948,36 @@ sub action_92409 {
 		my $raw_click = $c->param('click');
 		$click = 1 if defined $raw_click && !ref $raw_click && $raw_click =~ /^(?:1|on|yes|true)$/i;
 	}
-	if ($click && !_health_eye_click_on()) {
+	if ($drag) { $click = 0; }
+	if (($click || $drag eq 'start') && !_health_eye_click_on()) {
 		$c->render(json => { ok => 0, error => &subs::ui('Dwell click is off; the pointer only moves.') });
+		return;
+	}
+	# Right-click is an option on the dwell click, never a free choice.
+	my $button = (lc($c->param('button') // '') eq 'right' && _health_eye_right_click_on()) ? 'right' : 'left';
+	# Drag by dwelling: start holds the button down and end lifts it.
+	if ($drag eq 'start' && !_health_eye_drag_on()) {
+		$c->render(json => { ok => 0, error => &subs::ui('Drag by dwelling is off.') });
 		return;
 	}
 	# Edge push: the page marks which screen edge the gaze is resting on; the
 	# wheel event follows the move so scrolling lands where the eyes are. It
-	# rides the pointer-attached switch, never a detached gaze.
+	# needs its own switch and the pointer attached, and a drag suppresses it.
 	my $wheel = lc($c->param('wheel') // '');
 	$wheel = '' unless $wheel =~ /^(?:up|down|left|right)$/;
-	if ($click) { $wheel = ''; }
-	unless ($click) {
-		if (!_health_eye_pointer_on()) {
-			$c->render(json => { ok => 0, error => &subs::ui('Gaze pointer is off; the eyes do not move the mouse.') });
-			return;
-		}
+	if ($click || $drag) { $wheel = ''; }
+	if (!$click && $drag ne 'end' && !_health_eye_pointer_on()) {
+		$c->render(json => { ok => 0, error => &subs::ui('Gaze pointer is off; the eyes do not move the mouse.') });
+		return;
 	}
-	$wheel = '' if $wheel && !_health_eye_pointer_on();
-	my $here = eval { &subs::device_setter() } || '';
+	$wheel = '' if $wheel && (!_health_eye_pointer_on() || !_health_eye_edge_on());
 	if ($here eq 'mobile') {
 		if ($click) {
-			my $tapped = eval { &subs::device_call('pointer.click', { x => $nx, y => $ny }, 3) };
+			my $tapped = eval { &subs::device_call('pointer.click', { x => $nx, y => $ny, button => $button }, 3) };
 			if (ref $tapped eq 'HASH' && $tapped->{'ok'}) {
 				$c->render(json => {
 					ok => 1, applied => 1, target => 'phone', x => $nx, y => $ny, clicked => 1,
+					($button eq 'right' ? (button => 'right') : ()),
 					(defined $tapped->{'width'} ? (screen => [ $tapped->{'width'}, $tapped->{'height'} ]) : ()),
 				});
 				return;
@@ -970,10 +989,39 @@ sub action_92409 {
 			$c->render(json => { ok => 0, error => $msg, why => $why });
 			return;
 		}
+		if ($drag eq 'end') {
+			if (!_health_eye_drag_on()) {
+				$c->render(json => { ok => 1, cancelled => 1, drag => 'end' });
+				return;
+			}
+			my $num = sub { defined $_[0] && !ref $_[0] && "$_[0]" =~ /^-?(?:\d+(?:\.\d+)?|\.\d+)$/ ? 0 + $_[0] : undef };
+			my $fx = $num->($c->param('from_x'));
+			my $fy = $num->($c->param('from_y'));
+			$fx = $nx unless defined $fx;
+			$fy = $ny unless defined $fy;
+			$fx = 0 if $fx < 0; $fx = 1 if $fx > 1;
+			$fy = 0 if $fy < 0; $fy = 1 if $fy > 1;
+			my $dragged = eval { &subs::device_call('pointer.drag', { x => $fx, y => $fy, to_x => $nx, to_y => $ny }, 4) };
+			if (ref $dragged eq 'HASH' && $dragged->{'ok'}) {
+				$c->render(json => {
+					ok => 1, applied => 1, target => 'phone', dragged => 1, drag => 'end',
+					x => $nx, y => $ny,
+					(defined $dragged->{'width'} ? (screen => [ $dragged->{'width'}, $dragged->{'height'} ]) : ()),
+				});
+				return;
+			}
+			my $why = (ref $dragged eq 'HASH' && defined $dragged->{'error'}) ? "$dragged->{'error'}" : '';
+			my $msg = $why eq 'service_not_enabled'
+				? &subs::ui('Turn on the JawnOS accessibility service to drag with the eyes.')
+				: &subs::ui('The phone could not drag at the gaze point.');
+			$c->render(json => { ok => 0, error => $msg, why => $why });
+			return;
+		}
 		my $moved = eval { &subs::device_call('pointer.move', { x => $nx, y => $ny }, 3) };
 		if (ref $moved eq 'HASH' && $moved->{'ok'}) {
 			$c->render(json => {
 				ok => 1, applied => 1, target => 'phone', x => $nx, y => $ny,
+				($drag eq 'start' ? (dragging => 1) : ()),
 				(defined $moved->{'width'} ? (screen => [ $moved->{'width'}, $moved->{'height'} ]) : ()),
 			});
 			return;
@@ -987,7 +1035,13 @@ sub action_92409 {
 	}
 	my @events = ( { t => 'move', x => $nx, y => $ny } );
 	if ($click) {
-		push @events, { t => 'button', b => 'left', d => 1 }, { t => 'button', b => 'left', d => 0 };
+		push @events, { t => 'button', b => $button, d => 1 }, { t => 'button', b => $button, d => 0 };
+	}
+	elsif ($drag eq 'start') {
+		push @events, { t => 'button', b => 'left', d => 1 };
+	}
+	elsif ($drag eq 'end') {
+		push @events, { t => 'button', b => 'left', d => 0 };
 	}
 	elsif ($wheel eq 'down') { push @events, { t => 'wheel', dy => 1, dx => 0 }; }
 	elsif ($wheel eq 'up') { push @events, { t => 'wheel', dy => -1, dx => 0 }; }
@@ -1002,6 +1056,8 @@ sub action_92409 {
 	$c->render(json => {
 		ok => 1, applied => $applied, x => $nx, y => $ny,
 		($click ? (clicked => 1) : ()),
+		($click && $button eq 'right' ? (button => 'right') : ()),
+		($drag ? (drag => $drag, dragging => ($drag eq 'start' ? 1 : 0)) : ()),
 		($wheel ? (pushed => $wheel) : ()),
 	});
 }
@@ -1038,11 +1094,11 @@ sub action_92410 {
 	$c->render(json => { ok => 1, value => $value, eye_tracking => $value, face_tracking => $value });
 }
 
-# POST /manager/intelligence/eye_pointer
-# Attach or detach the gaze from the mouse pointer without turning eye tracking
-# off. Tells live pages through the eyePointer console command.
-sub action_92412 {
-	my $c = shift;
+# One Guide switch route: save a machine health setting and tell live pages
+# through the matching console command (the gaze pointer, edge, drag and
+# right-click switches share this shape).
+sub _health_eye_toggle_route {
+	my ($c, $setting, $command, $save_error) = @_;
 	my $raw = $c->param('value');
 	$raw = '' if !defined $raw || ref $raw;
 	my $value;
@@ -1052,13 +1108,33 @@ sub action_92412 {
 		$c->render(json => { ok => 0, error => 'value must be on or off' });
 		return;
 	}
-	my $saved = eval { &subs::setting_setter({ app => 'health', setting => 'eye_pointer', value => $value }) };
+	my $saved = eval { &subs::setting_setter({ app => 'health', setting => $setting, value => $value }) };
 	unless ($saved) {
-		$c->render(json => { ok => 0, error => 'the gaze pointer switch could not be saved' });
+		$c->render(json => { ok => 0, error => $save_error });
 		return;
 	}
-	eval { &Websocket::send('tab', { console => &Websocket::console_command('eyePointer', $value) }); };
+	eval { &Websocket::send('tab', { console => &Websocket::console_command($command, $value) }); };
 	$c->render(json => { ok => 1, value => $value });
+}
+
+# POST /manager/intelligence/eye_pointer
+sub action_92412 {
+	return _health_eye_toggle_route($_[0], 'eye_pointer', 'eyePointer', 'the gaze pointer switch could not be saved');
+}
+
+# POST /manager/intelligence/eye_edge
+sub action_92413 {
+	return _health_eye_toggle_route($_[0], 'eye_edge', 'eyeEdge', 'the edge push switch could not be saved');
+}
+
+# POST /manager/intelligence/eye_drag
+sub action_92414 {
+	return _health_eye_toggle_route($_[0], 'eye_drag', 'eyeDrag', 'the drag switch could not be saved');
+}
+
+# POST /manager/intelligence/eye_right_click
+sub action_92415 {
+	return _health_eye_toggle_route($_[0], 'eye_right_click', 'eyeRightClick', 'the right-click switch could not be saved');
 }
 
 # POST /manager/intelligence/gesture

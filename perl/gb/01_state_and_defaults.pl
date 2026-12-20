@@ -257,6 +257,9 @@ our @machine_setting_pairs = (
 	[ 'health', 'face_tracking' ],
 	[ 'health', 'eye_click' ],
 	[ 'health', 'eye_pointer' ],
+	[ 'health', 'eye_edge' ],
+	[ 'health', 'eye_drag' ],
+	[ 'health', 'eye_right_click' ],
 );
 
 our @misc_settings = qw/homepage homepage_content manager start_menu gate configure store store_header soundroom_sidebar_container mail_sidebar_container ide_sidebar_container pseudonym pseudonym_home box_office notifications console keyboard calculator walkboy delorean controller remote_control /;

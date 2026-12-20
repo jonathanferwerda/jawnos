@@ -146,12 +146,27 @@
 		<input type="checkbox" id="health_eye_pointer"<% if ($g->{eye_pointer}) { %> checked<% } %>>
 		<%= &subs::ui('Move the pointer with your eyes') %>
 	</label>
-	<div class="health_note"><%= &subs::ui('On by default: while your face is unlocked the eyes move the mouse pointer, and resting your gaze on a screen edge for a moment scrolls. Turn it off to detach the gaze from the mouse: the ring and the Guide\'s window hint still work, but the eyes do not move or click the pointer. The Guide can turn it on or off too.') %></div>
+	<div class="health_note"><%= &subs::ui('On by default: while your face is unlocked the eyes move the mouse pointer, and, when Scroll at the screen edge is ticked, resting your gaze at a screen edge scrolls. Turn it off to detach the gaze from the mouse: the ring and the Guide\'s window hint still work, but the eyes do not move or click the pointer. The Guide can turn it on or off too.') %></div>
 	<label class="health_source_toggle" for="health_eye_click">
 		<input type="checkbox" id="health_eye_click"<% if ($g->{eye_click}) { %> checked<% } %>>
 		<%= &subs::ui('Click by dwelling') %>
 	</label>
-	<div class="health_note"><%= &subs::ui('While your face is unlocked, hold your gaze on one spot for about a second to click it. The click goes through the same owner-face gate and still places the pointer at the gaze point even when Move the pointer with your eyes is off; the phone taps with the accessibility service.') %></div>
+	<div class="health_note"><%= &subs::ui('While your face is unlocked, hold your gaze on one spot for about a second to click it; Right-click by dwelling and Drag by dwelling change what a dwell does. The click goes through the same owner-face gate and still places the pointer at the gaze point even when Move the pointer with your eyes is off; the phone taps with the accessibility service.') %></div>
+	<label class="health_source_toggle" for="health_eye_right_click">
+		<input type="checkbox" id="health_eye_right_click"<% if ($g->{eye_right_click}) { %> checked<% } %>>
+		<%= &subs::ui('Right-click by dwelling') %>
+	</label>
+	<div class="health_note"><%= &subs::ui('When Click by dwelling is on, tick this to make a dwell send a right click instead of a left click. On the phone it is a long press at the gaze point.') %></div>
+	<label class="health_source_toggle" for="health_eye_drag">
+		<input type="checkbox" id="health_eye_drag"<% if ($g->{eye_drag}) { %> checked<% } %>>
+		<%= &subs::ui('Drag by dwelling') %>
+	</label>
+	<div class="health_note"><%= &subs::ui('When Click by dwelling is on, tick this to grab at the first dwell and drop at the next; the pointer follows your eyes while dragging, and a held drag is released when your face locks, the mouse takes over or the session ends. The phone replays the drag from the grab to the drop.') %></div>
+	<label class="health_source_toggle" for="health_eye_edge">
+		<input type="checkbox" id="health_eye_edge"<% if ($g->{eye_edge}) { %> checked<% } %>>
+		<%= &subs::ui('Scroll at the screen edge') %>
+	</label>
+	<div class="health_note"><%= &subs::ui('Off until you tick this: while Move the pointer with your eyes is on and your face is unlocked, resting your gaze near a screen edge for a moment scrolls that way. The outer edge band does not dwell-click.') %></div>
 	<div class="health_actions">
 		<button type="button" class="health_action" id="health_face_enroll"><%= &subs::ui('Capture and enrol') %></button>
 		<button type="button" class="health_action" id="health_face_stop" hidden><%= &subs::ui('Stop') %></button>

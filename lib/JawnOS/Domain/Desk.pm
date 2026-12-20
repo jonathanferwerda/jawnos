@@ -114,7 +114,7 @@ sub desk_bootstrap_stable {
 
 	# The Guide pill's eye-tracking and facial-recognition switches: the
 	# screen's own (machine) row first, then a house-wide fallback.
-	for my $eye_setting (qw(eye_tracking face_tracking eye_click)) {
+	for my $eye_setting (qw(eye_tracking face_tracking eye_click eye_edge eye_drag eye_right_click)) {
 		my $value = eval { &subs::setting_grabber({ app => 'health', setting => $eye_setting }) };
 		$value = eval { &subs::setting_grabber({ app => 'health', setting => $eye_setting, device => 'all' }) }
 			unless defined $value && !ref $value && length $value;

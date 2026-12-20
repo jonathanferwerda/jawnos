@@ -1248,5 +1248,80 @@ push @gb::app_actions_fallback, (
 			return 'The gaze is detached from the mouse; the pointer is yours.';
 		},
 	},
+	{
+		app => 'intelligence', do => 'eye_edge', kind => 'write',
+		method => 'post', route => '/manager/intelligence/eye_edge',
+		params => {
+			value => 'on to scroll when the gaze rests at a screen edge, off to stop',
+		},
+		required => { value => 'on or off' },
+		confirm => 'I can turn edge push scrolling on or off. Confirm it and I will.',
+		desc => 'turn edge push scrolling on or off',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => '$value',
+			read_params => { app => 'health', setting => 'eye_edge' },
+			miss => 'the edge push setting did not change',
+		},
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = ref $d eq 'HASH' ? $d : {};
+			$p = ref $p eq 'HASH' ? $p : {};
+			my $raw = length($d->{'value'} // '') ? $d->{'value'} : ($p->{'value'} // '');
+			return 'Edge push scrolling is on; looking at a screen edge scrolls.'
+				if $raw =~ /^(?:on|1|yes|true|start|enable)$/i;
+			return 'Edge push scrolling is off.';
+		},
+	},
+	{
+		app => 'intelligence', do => 'eye_drag', kind => 'write',
+		method => 'post', route => '/manager/intelligence/eye_drag',
+		params => {
+			value => 'on to grab and drop by dwelling, off to stop',
+		},
+		required => { value => 'on or off' },
+		confirm => 'I can turn drag by dwelling on or off. Confirm it and I will.',
+		desc => 'turn drag by dwelling on or off',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => '$value',
+			read_params => { app => 'health', setting => 'eye_drag' },
+			miss => 'the drag setting did not change',
+		},
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = ref $d eq 'HASH' ? $d : {};
+			$p = ref $p eq 'HASH' ? $p : {};
+			my $raw = length($d->{'value'} // '') ? $d->{'value'} : ($p->{'value'} // '');
+			return 'Drag by dwelling is on; dwell to grab and dwell again to drop.'
+				if $raw =~ /^(?:on|1|yes|true|start|enable)$/i;
+			return 'Drag by dwelling is off; a dwell clicks instead.';
+		},
+	},
+	{
+		app => 'intelligence', do => 'eye_right_click', kind => 'write',
+		method => 'post', route => '/manager/intelligence/eye_right_click',
+		params => {
+			value => 'on to send a right click when dwelling, off for a left click',
+		},
+		required => { value => 'on or off' },
+		confirm => 'I can turn right-click by dwelling on or off. Confirm it and I will.',
+		desc => 'turn right-click by dwelling on or off',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => '$value',
+			read_params => { app => 'health', setting => 'eye_right_click' },
+			miss => 'the right-click setting did not change',
+		},
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = ref $d eq 'HASH' ? $d : {};
+			$p = ref $p eq 'HASH' ? $p : {};
+			my $raw = length($d->{'value'} // '') ? $d->{'value'} : ($p->{'value'} // '');
+			return 'Right-click by dwelling is on; a dwell sends a right click.'
+				if $raw =~ /^(?:on|1|yes|true|start|enable)$/i;
+			return 'Right-click by dwelling is off; a dwell sends a left click.';
+		},
+	},
 
 );

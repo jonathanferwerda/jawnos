@@ -24,7 +24,7 @@ require './perl/gb/05_abilities_and_studio.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions relational/tree folders/job remote/start intelligence/eye_tracking intelligence/eye_pointer);
+my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions relational/tree folders/job remote/start intelligence/eye_tracking intelligence/eye_pointer intelligence/eye_edge intelligence/eye_drag intelligence/eye_right_click);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the system actions file declares entries');
 
@@ -117,6 +117,25 @@ like($eye_pointer_action->{'speech'}->({ value => 'on' }, {}), qr/move the point
 	'gaze pointer on says so');
 like($eye_pointer_action->{'speech'}->({ value => 'off' }, {}), qr/detached from the mouse/,
 	'gaze pointer off says so');
+# Edge push, drag and right-click are separate toggles.
+my $eye_edge_action = entry_is('intelligence/eye_edge', 'write', 'post',
+	'/manager/intelligence/eye_edge', 'edge push');
+like($eye_edge_action->{'speech'}->({ value => 'on' }, {}), qr/Edge push scrolling is on/,
+	'edge push on says so');
+like($eye_edge_action->{'speech'}->({ value => 'off' }, {}), qr/Edge push scrolling is off/,
+	'edge push off says so');
+my $eye_drag_action = entry_is('intelligence/eye_drag', 'write', 'post',
+	'/manager/intelligence/eye_drag', 'drag by dwelling');
+like($eye_drag_action->{'speech'}->({ value => 'on' }, {}), qr/Drag by dwelling is on/,
+	'drag on says so');
+like($eye_drag_action->{'speech'}->({ value => 'off' }, {}), qr/Drag by dwelling is off/,
+	'drag off says so');
+my $eye_right_action = entry_is('intelligence/eye_right_click', 'write', 'post',
+	'/manager/intelligence/eye_right_click', 'right-click by dwelling');
+like($eye_right_action->{'speech'}->({ value => 'on' }, {}), qr/Right-click by dwelling is on/,
+	'right-click on says so');
+like($eye_right_action->{'speech'}->({ value => 'off' }, {}), qr/Right-click by dwelling is off/,
+	'right-click off says so');
 
 # Embedded: the device's battery, its firmware, its pairing and its room count.
 entry_is('embedded/battery', 'read',  'get',  '/manager/embedded/device_query', 'embedded battery');

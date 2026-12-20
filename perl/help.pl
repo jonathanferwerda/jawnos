@@ -8046,6 +8046,43 @@ sub quick_reply_plan {
 # then the softer start/delayed and acknowledgment shapes. The voice calls the
 # same chain, so a spoken request the panel can fulfil without a model is
 # claimed there too instead of falling back to the model or failing.
+# "turn edge push off" / "drag by dwelling on" / "right-click with your eyes on":
+# the dwell and edge switches, separate from the master tracking and pointer.
+sub eye_gesture_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	return undef if $norm =~ /^(?:what|how|when|where|who|why|which|is|are|was|were|read|list|show|tell|explain|does|do|can|could|should|would)\b/;
+	my $do;
+	if ($norm =~ /\b(?:edge\s*(?:push(?:ing)?|scroll(?:ing)?)|screen\s*edge\s*(?:scroll(?:ing)?|push(?:ing)?)|(?:push(?:ing)?|scroll(?:ing)?)\s+(?:at\s+)?(?:the\s+)?(?:screen\s+)?edge)\b/) {
+		$do = 'eye_edge';
+	}
+	elsif ($norm =~ /\bdrag\b/ && $norm =~ /\b(?:dwell(?:ing)?|gaze|eyes?|mouse|pointer)\b/) {
+		$do = 'eye_drag';
+	}
+	elsif ($norm =~ /\bright\s*click\b/ && $norm =~ /\b(?:dwell(?:ing)?|gaze|eyes?|mouse|pointer)\b/) {
+		$do = 'eye_right_click';
+	}
+	return undef unless defined $do;
+	my $value;
+	if ($norm =~ /\b(?:turn|switch|put|set)\b.*\b(?:off|down)\b/
+		|| $norm =~ /\b(?:stop|disable|deactivate|halt|end)\b/
+		|| $norm =~ /\boff\b/) {
+		$value = 'off';
+	}
+	elsif ($norm =~ /\b(?:turn|switch|put|set)\b.*\b(?:on|up)\b/
+		|| $norm =~ /\b(?:start|enable|activate|begin|resume)\b/
+		|| $norm =~ /\bon\b/) {
+		$value = 'on';
+	}
+	return undef unless defined $value;
+	return {
+		action => 'app', app => 'intelligence', do => $do,
+		params => { value => $value }, final => 1,
+	};
+}
+
 # "detach the gaze from the mouse" / "move the pointer with your eyes":
 # attach or detach the eyes from the pointer without turning tracking off.
 # Only clear on/off shapes reach here; a question stays with the model.
@@ -8141,6 +8178,7 @@ sub guide_intent_plan {
 		|| &open_url_intent_plan($question)
 		|| &screen_intent_plan($question)
 		|| &window_intent_plan($question)
+		|| &eye_gesture_intent_plan($question)
 		|| &eye_pointer_intent_plan($question)
 		|| &eye_tracking_intent_plan($question)
 		|| &delayed_intent_plan($question)

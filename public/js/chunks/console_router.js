@@ -71,6 +71,37 @@ var jawnosConsoleCommands = {
 		else if (on === 'off') { window.jawnos_eye_pointer = 0; }
 		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
 	},
+	// The edge push, drag and right-click switches from the Guide/voice.
+	eyeEdge: function (a) {
+		if (typeof window.jawnosEyeEdgeSet === 'function') {
+			window.jawnosEyeEdgeSet(String(a[0] || ''));
+			return;
+		}
+		var on = String(a[0] || '');
+		if (on === 'on') { window.jawnos_eye_edge = 1; }
+		else if (on === 'off') { window.jawnos_eye_edge = 0; }
+		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
+	},
+	eyeDrag: function (a) {
+		if (typeof window.jawnosEyeDragSet === 'function') {
+			window.jawnosEyeDragSet(String(a[0] || ''));
+			return;
+		}
+		var on = String(a[0] || '');
+		if (on === 'on') { window.jawnos_eye_drag = 1; }
+		else if (on === 'off') { window.jawnos_eye_drag = 0; }
+		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
+	},
+	eyeRightClick: function (a) {
+		if (typeof window.jawnosEyeRightClickSet === 'function') {
+			window.jawnosEyeRightClickSet(String(a[0] || ''));
+			return;
+		}
+		var on = String(a[0] || '');
+		if (on === 'on') { window.jawnos_eye_right_click = 1; }
+		else if (on === 'off') { window.jawnos_eye_right_click = 0; }
+		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
+	},
 	appointmentDetailGrabber: function (a) {
 		if (typeof appointmentDetailGrabber === 'function') { appointmentDetailGrabber(String(a[0]), String(a[1])); }
 	},

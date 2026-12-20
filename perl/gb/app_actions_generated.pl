@@ -2488,6 +2488,87 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'intelligence',
+		do => 'eye_edge',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/intelligence/eye_edge',
+		desc => 'turn edge push scrolling on or off',
+		params => {
+			'value' => 'on to scroll when the gaze rests at a screen edge, off to stop',
+		},
+		required => {
+			'value' => 'on or off',
+		},
+		confirm => 'I can turn edge push scrolling on or off. Confirm it and I will.',
+		verify => {
+			'app' => 'configure',
+			'do' => 'setting_read',
+			'equals' => '$value',
+			'field' => 'value',
+			'miss' => 'the edge push setting did not change',
+			'read_params' => {
+				'app' => 'health',
+				'setting' => 'eye_edge',
+			},
+		},
+		speaks => 1,
+	},
+	{
+		app => 'intelligence',
+		do => 'eye_drag',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/intelligence/eye_drag',
+		desc => 'turn drag by dwelling on or off',
+		params => {
+			'value' => 'on to grab and drop by dwelling, off to stop',
+		},
+		required => {
+			'value' => 'on or off',
+		},
+		confirm => 'I can turn drag by dwelling on or off. Confirm it and I will.',
+		verify => {
+			'app' => 'configure',
+			'do' => 'setting_read',
+			'equals' => '$value',
+			'field' => 'value',
+			'miss' => 'the drag setting did not change',
+			'read_params' => {
+				'app' => 'health',
+				'setting' => 'eye_drag',
+			},
+		},
+		speaks => 1,
+	},
+	{
+		app => 'intelligence',
+		do => 'eye_right_click',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/intelligence/eye_right_click',
+		desc => 'turn right-click by dwelling on or off',
+		params => {
+			'value' => 'on to send a right click when dwelling, off for a left click',
+		},
+		required => {
+			'value' => 'on or off',
+		},
+		confirm => 'I can turn right-click by dwelling on or off. Confirm it and I will.',
+		verify => {
+			'app' => 'configure',
+			'do' => 'setting_read',
+			'equals' => '$value',
+			'field' => 'value',
+			'miss' => 'the right-click setting did not change',
+			'read_params' => {
+				'app' => 'health',
+				'setting' => 'eye_right_click',
+			},
+		},
+		speaks => 1,
+	},
+	{
 		app => 'market',
 		do => 'needs',
 		kind => 'read',
