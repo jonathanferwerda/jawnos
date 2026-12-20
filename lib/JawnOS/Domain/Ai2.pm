@@ -140,7 +140,8 @@ sub ai_catalogue_signature {
 		join(':', ($p->{'id'} || ''), ($p->{'label'} || ''),
 			join(',', @{ $p->{'models'} || [] }),
 			join(',', @{ $p->{'trial_models'} || [] }),
-			join(',', @{ $p->{'free_models'} || [] }));
+			join(',', @{ $p->{'free_models'} || [] }),
+			(ref $p->{'model_specs'} eq 'HASH' ? encode_json($p->{'model_specs'}) : ''));
 	} @{ &subs::ai_providers() };
 	my $blocked = eval { &ai_model_blocked() };
 	$text .= '|blocked:' . join(',', @{$blocked}) if ref $blocked eq 'ARRAY' && @{$blocked};
@@ -618,9 +619,12 @@ sub ai_model_catalogue {
 					push @names, grep { !$seen{$_}++ } @{ $live->{'models'} };
 				}
 			}
+			my $specs = ref $p->{'model_specs'} eq 'HASH' ? $p->{'model_specs'} : {};
 			foreach my $m ( @names ) {
 				my $value = $p->{'id'} . ':' . $m;
-				push @models, { value => $value, name => $m, caps => [ &ai_model_caps($p->{'id'}, $m, undef) ], paid => &ai_model_paid($value), trial => &subs::ai_model_trial($value), bucket => &ai_model_bucket($value) };
+				my $spec = ref $specs->{$m} eq 'HASH' ? $specs->{$m} : undef;
+				my $shown = ($spec && defined $spec->{'display_name'} && length $spec->{'display_name'}) ? $spec->{'display_name'} : $m;
+				push @models, { value => $value, name => $shown, caps => [ &ai_model_caps($p->{'id'}, $m, $spec) ], paid => &ai_model_paid($value), trial => &subs::ai_model_trial($value), bucket => &ai_model_bucket($value) };
 			}
 		}
 		@models = grep { my $m = $_; scalar( grep { $_ eq $cap } @{ $m->{'caps'} } ) } @models if $cap;
@@ -1313,7 +1317,11 @@ sub _ai_model_context_provider {
 	return 'cloudflare'    if $model =~ /\A\@cf\//;
 	return 'ollama_remote' if $model =~ /\A\@[^\/]+\//;
 	return 'ollama_cloud'  if $model =~ /\Aollama_cloud:/;
-	return $1 if $model =~ /\A([a-z_]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/;
+	if ($model =~ /\A([a-z][a-z0-9_]*):/) {
+		my $id = $1;
+		return $id if grep { $_ eq $id } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/;
+		return $id if &subs::ai_provider_is_custom($id);
+	}
 	return 'ollama';
 }
 
@@ -1379,6 +1387,11 @@ sub ai_model_context_window {
 	return 1000000 if $id =~ /:[\w.-]*cloud\b/i;
 	my $provider = &_ai_model_context_provider($model);
 	return 1000000 if $provider eq 'ollama_cloud';
+	if (&subs::ai_provider_is_custom($provider)) {
+		my $spec = eval { &subs::ai_custom_model_spec($model) };
+		return int($spec->{'max_tokens'})
+			if ref $spec eq 'HASH' && defined $spec->{'max_tokens'} && $spec->{'max_tokens'} =~ /^\d+$/ && $spec->{'max_tokens'} > 0;
+	}
 	# A hosted id carries its provider as a prefix (`openai:gpt-4o`); the family
 	# table is keyed by the model's own name. A local tag's prefix is part of the
 	# tag (`ollama:llama3.2` is the model's real name), so it stays.
@@ -1598,7 +1611,14 @@ sub ai_chat_output_budget {
 		%merged = %{$role_opt} if ref $role_opt eq 'HASH';
 	}
 	%merged = (%merged, %{$opt}) if ref $opt eq 'HASH';
-	return &ai_ollama_predict_budget($model, $role, \%merged, $thinking);
+	my $budget = &ai_ollama_predict_budget($model, $role, \%merged, $thinking);
+	my $spec = eval { &subs::ai_custom_model_spec($model) };
+	if (ref $spec eq 'HASH' && defined $spec->{'max_output_tokens'}
+		&& $spec->{'max_output_tokens'} =~ /^\d+$/ && $spec->{'max_output_tokens'} > 0
+		&& $budget > $spec->{'max_output_tokens'}) {
+		$budget = int($spec->{'max_output_tokens'});
+	}
+	return $budget;
 }
 
 # Ollama takes temperature in 0..2. Anything else is not a sane pin and is
@@ -2136,8 +2156,12 @@ sub ai_chat_raw {
 	if ($model =~ /^\@cf/) { ($provider, $real) = ('cloudflare', $model); }
 	elsif ($model =~ /^\@([^\/]+)\/(.+)$/) { ($provider, $real) = ('ollama_remote', $2); }
 	elsif ($model =~ /^ollama_cloud:(.+)$/) { ($provider, $real) = ('ollama_cloud', $1); }
-	elsif ($model =~ /^([a-z_]+):(.+)$/) {
-		if (grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/) { ($provider, $real) = ($1, $2); }
+	elsif ($model =~ /^([a-z][a-z0-9_]*):(.+)$/) {
+		if ((grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/) || &subs::ai_provider_is_custom($1)) { ($provider, $real) = ($1, $2); }
+	}
+	my $custom_spec = &subs::ai_provider_is_custom($provider) ? &subs::ai_custom_model_spec($model) : undef;
+	if (&subs::ai_provider_is_custom($provider) && !ref $custom_spec) {
+		return (undef, 'the ' . $provider . ' endpoint is not configured (Configure -> Plat -> AI -> Provider access)');
 	}
 
 	my $system = '';
@@ -2319,7 +2343,7 @@ sub ai_chat_raw {
 		$payload = &ai_ollama_cloud_payload($real, $system, \@wire, $opt, $role, $thinking);
 	}
 	else {
-		# the OpenAI-compatible crowd: openai, xai, mistral, groq, openrouter, deepseek, opencode, alibaba
+		# the OpenAI-compatible crowd: openai, xai, mistral, groq, openrouter, deepseek, opencode, alibaba, and any configured custom endpoint
 		my %ep = (
 			openai => 'https://api.openai.com/v1/chat/completions',
 			xai => 'https://api.x.ai/v1/chat/completions',
@@ -2333,14 +2357,27 @@ sub ai_chat_raw {
 			alibaba_subscription => 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions',
 		);
 		my %key = ( openai => 'openai_key', xai => 'xai_key', mistral => 'mistral_key', cohere => 'cohere_key', groq => 'groq_key', openrouter => 'openrouter_key', deepseek => 'deepseek_key', opencode => 'opencode_key', alibaba => 'alibaba_key', alibaba_subscription => 'alibaba_subscription_key' );
-		$url = $ep{$provider};
-		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{ $key{$provider} }), 'Content-Type' => 'application/json' };
 		my $system_role = ($provider eq 'cohere') ? 'developer' : 'system';
-		# Without an explicit ceiling these providers answer to their own
-		# default, which on several is small enough to cut a Coding action
-		# in half. A provider that refuses the field (OpenAI's reasoning
-		# models want max_completion_tokens) is retried without it below.
-		$payload = { model => $real, max_tokens => $out_budget, messages => [ { role => $system_role, content => $system }, @wire ], stream => \0 };
+		if (ref $custom_spec eq 'HASH') {
+			my $endpoint = $custom_spec->{'endpoint'} || {};
+			$url = &subs::ai_custom_endpoint_url($endpoint->{'base_url'}, 'chat/completions');
+			my $key_setting = $endpoint->{'key_setting'};
+			$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{ $key_setting }), 'Content-Type' => 'application/json' };
+			my $caps = ref $custom_spec->{'capabilities'} eq 'HASH' ? $custom_spec->{'capabilities'} : {};
+			$payload = { model => $real, messages => [ { role => $system_role, content => $system }, @wire ], stream => \0 };
+			# max_tokens only where the endpoint says it understands the field
+			$payload->{'max_tokens'} = $out_budget unless exists $caps->{'max_tokens_parameter'} && !$caps->{'max_tokens_parameter'};
+			$payload->{'prompt_cache_key'} = 'jawnos:' . ($role || 'ai') . ':' . $real if $caps->{'prompt_cache_key'};
+		}
+		else {
+			$url = $ep{$provider};
+			$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{ $key{$provider} }), 'Content-Type' => 'application/json' };
+			# Without an explicit ceiling these providers answer to their own
+			# default, which on several is small enough to cut a Coding action
+			# in half. A provider that refuses the field (OpenAI's reasoning
+			# models want max_completion_tokens) is retried without it below.
+			$payload = { model => $real, max_tokens => $out_budget, messages => [ { role => $system_role, content => $system }, @wire ], stream => \0 };
+		}
 	}
 
 	# Say the cache marker where the provider needs it. The marker must go on
@@ -2400,6 +2437,11 @@ sub ai_chat_raw {
 			# without below
 			$payload->{'reasoning_effort'} = ($level eq 'max' ? 'high' : $level);
 		}
+	}
+	elsif (ref $custom_spec eq 'HASH' && defined $custom_spec->{'reasoning_effort'}
+		&& !ref $custom_spec->{'reasoning_effort'} && $custom_spec->{'reasoning_effort'} =~ /\S/
+		&& $custom_spec->{'reasoning_effort'} !~ /^(?:none|off|false|0)$/i) {
+		$payload->{'reasoning_effort'} = $custom_spec->{'reasoning_effort'};
 	}
 	# Ollama takes one rule, local or cloud, set level or none. No level leaves the
 	# daemon's own default, and a reasoning model's default is to think: a Guide
@@ -2496,7 +2538,7 @@ sub ai_chat_raw {
 	# A model that does not understand the thinking knob (an older local model, a
 	# provider that never adopted the field) must not cost the call: put the same
 	# request on the wire again without it and carry on.
-	my $carried_think = (length $level || exists $payload->{'think'}) ? 1 : 0;
+	my $carried_think = (length $level || exists $payload->{'think'} || exists $payload->{'reasoning_effort'}) ? 1 : 0;
 	if ($carried_think && !$res->is_success && $res->code == 400 && ($res->body || '') =~ /reason|think|unknown|unrecognized|unsupported|invalid/i) {
 		my $tx2 = $ua->build_tx(POST => $url => $headers => json => $payload_plain);
 		$ua->start($tx2);
@@ -2924,6 +2966,15 @@ sub ai_thinking_level {
 sub ai_model_thinks {
 	my ($model) = @_;
 	return 0 unless defined $model && length $model;
+	if ($model =~ /^custom_[a-z0-9_]+:/) {
+		my $custom = eval { &subs::ai_custom_model_spec($model) };
+		if (ref $custom eq 'HASH') {
+			my $eff = $custom->{'reasoning_effort'};
+			return 1 if defined $eff && !ref $eff && $eff =~ /\S/ && $eff !~ /^(?:none|off|false|0)$/i;
+			my $c = ref $custom->{'capabilities'} eq 'HASH' ? $custom->{'capabilities'} : {};
+			return 1 if $c->{'interleaved_reasoning'} || $c->{'reasoning'};
+		}
+	}
 	my $v = lc $model;
 	$v =~ s/^\@cf\///;   # Cloudflare's own @cf/... ids
 	$v =~ s/^ollama_cloud://;   # the direct cloud transport's prefix
@@ -3167,6 +3218,9 @@ sub evaluation_model_available {
 			return 1 if $m eq $bare;
 		}
 		return 0;
+	}
+	if (&subs::ai_provider_is_custom($provider)) {
+		return &ai_provider_ready($provider) ? 1 : 0;
 	}
 	if ($provider ne 'ollama') {
 		my %key = ( openai => 'openai_key', anthropic => 'anthropic_key', google => 'google_key', xai => 'xai_key', mistral => 'mistral_key', cohere => 'cohere_key', groq => 'groq_key', openrouter => 'openrouter_key', deepseek => 'deepseek_key', opencode => 'opencode_key', alibaba => 'alibaba_key', alibaba_subscription => 'alibaba_subscription_key' );

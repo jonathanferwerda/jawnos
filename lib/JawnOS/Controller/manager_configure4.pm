@@ -368,7 +368,7 @@ sub action_19033 {
 
 		$value = encode_json $measures;
 	}
-	if (grep { $setting eq $_ } qw/ollama_key cloudflare_token openai_key anthropic_key xai_key google_key mistral_key cohere_key groq_key openrouter_key deepseek_key opencode_key alibaba_key alibaba_subscription_key/ ) {
+	if ((grep { $setting eq $_ } qw/ollama_key cloudflare_token openai_key anthropic_key xai_key google_key mistral_key cohere_key groq_key openrouter_key deepseek_key opencode_key alibaba_key alibaba_subscription_key/) || $setting =~ /^custom_[a-z0-9_]+_key$/) {
 		# Never log the key: these two lines used to write the plaintext and then
 		# its ciphertext into ~/manager.log on every save.
 		$value = &subs::note_encrypter(&subs::suds_grabber(), $value);
@@ -406,6 +406,29 @@ sub action_19033 {
 		&subs::name_change_apply($app, $new_app, $choices) if scalar keys %{$choices};
 	}
 	my $setting_data = { app => $app, setting => $setting, value => $value, timestamp => $timestamp, source => 'panel' };
+	if ($setting eq 'ai_custom_endpoints') {
+		my $clean = &subs::ai_custom_endpoints_clean($value, 1);
+		unless ($clean->{'ok'}) {
+			$c->render(json => { ok => 0, error => $clean->{'error'} || 'the endpoint list is not valid' });
+			return;
+		}
+		my @cfg = map {
+			{ name => $_->{'name'}, label => $_->{'label'}, base_url => $_->{'base_url'}, models => $_->{'models'} }
+		} @{ $clean->{'endpoints'} || [] };
+		$value = encode_json(\@cfg);
+		$setting_data->{'app'} = 'mail';
+		$setting_data->{'value'} = $value;
+		my $suds = &subs::suds_grabber();
+		foreach my $key_setting ( sort keys %{ $clean->{'keys'} || {} } ) {
+			my $raw = $clean->{'keys'}{$key_setting};
+			next unless defined $raw && length $raw;
+			my $enc = &subs::note_encrypter($suds, $raw);
+			&subs::setting_setter({ app => 'mail', setting => $key_setting, value => $enc, source => 'panel' });
+		}
+		&subs::setting_setter($setting_data);
+		$c->render(json => { ok => 1, endpoints => \@cfg });
+		return;
+	}
 	# an appointment type's theme and its warranty are properties of the type, not
 	# of the machine that happened to set them, and the Silence box is one answer
 	# for the whole house: keep each on the house-wide row. The same list is what

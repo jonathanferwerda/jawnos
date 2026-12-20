@@ -93,7 +93,10 @@ categories, personal and anatomy restored, local Ollama untouched).
 - `extra_terms`: words or phrases to hide as `[[CUSTOM_n]]`; a good place for
   names you do not want sent to a provider.
 - `providers`: per-provider overrides keyed by provider id (`alibaba`,
-  `alibaba_subscription`, `openai`, `ollama_cloud`, ...). `*` is the fallback.
+  `alibaba_subscription`, `openai`, `ollama_cloud`, custom endpoints as
+  `custom_<name>`, ...). `*` is the fallback. Custom OpenAI-compatible
+  endpoints added under Configure -> Plat -> AI are remote providers, so the
+  default filter applies to them and each can carry its own override.
 - A single call can pass `privacy_filter => 0` or a partial config hash in its
   `opt` to disable or override it for that call.
 

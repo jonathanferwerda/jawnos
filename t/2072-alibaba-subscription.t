@@ -119,6 +119,7 @@ cmp_ok(abs($write->{'credits'} - 0.2), '<', 1e-12, 'a cache write is billed at 1
 	no warnings 'redefine', 'once';
 	local *subs::db_query = sub {
 		my ($sql) = @_;
+		return SpendRows->new([]) if $sql =~ /from settings where/;
 		like($sql, qr/from ai_spend where provider = \?/, 'the spend reads the subscription provider');
 		return SpendRows->new([
 			{ model => 'auto', tokens_in => 100, tokens_out => 0, tokens_cached => 0, tokens_cache_write => 0, calls => 1 },

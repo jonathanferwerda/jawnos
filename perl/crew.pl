@@ -1199,6 +1199,26 @@ sub _choice_context {
 	my $cloud = eval { &subs::ai_ollama_cloud_models() };
 	my @cloud = ref $cloud eq 'ARRAY' ? @{$cloud} : ();
 	my $cloud_installed = _cloud_installed_seats();
+	my %provider_keys = (
+		openai     => 'openai_key',
+		anthropic  => 'anthropic_key',
+		google     => 'google_key',
+		xai        => 'xai_key',
+		mistral    => 'mistral_key',
+		cohere     => 'cohere_key',
+		groq       => 'groq_key',
+		openrouter => 'openrouter_key',
+		deepseek   => 'deepseek_key',
+		opencode   => 'opencode_key',
+		alibaba    => 'alibaba_key',
+		alibaba_subscription => 'alibaba_subscription_key',
+		ollama_cloud => 'ollama_key',
+	);
+	foreach my $p ( @{ ( eval { &subs::ai_providers() } || [] ) } ) {
+		next unless ref $p eq 'HASH' && defined $p->{'id'} && !ref $p->{'id'} && length $p->{'id'};
+		my $k = ref $p->{'keys'} eq 'ARRAY' && ref $p->{'keys'}[0] eq 'ARRAY' ? $p->{'keys'}[0][0] : undef;
+		$provider_keys{ $p->{'id'} } = $k if defined $k && length $k;
+	}
 	return {
 		abilities => $abilities,
 		adverts   => \%adverts,
@@ -1206,21 +1226,7 @@ sub _choice_context {
 		cloud_models => \@cloud,
 		cloud_installed => $cloud_installed,
 		keys      => \%keys,
-		provider_keys => {
-			openai     => 'openai_key',
-			anthropic  => 'anthropic_key',
-			google     => 'google_key',
-			xai        => 'xai_key',
-			mistral    => 'mistral_key',
-			cohere     => 'cohere_key',
-			groq       => 'groq_key',
-			openrouter => 'openrouter_key',
-			deepseek   => 'deepseek_key',
-			opencode   => 'opencode_key',
-			alibaba    => 'alibaba_key',
-			alibaba_subscription => 'alibaba_subscription_key',
-			ollama_cloud => 'ollama_key',
-		},
+		provider_keys => \%provider_keys,
 		bucket_ok => sub {
 			my ($bucket) = @_;
 			return 1 unless defined $bucket && length $bucket;
@@ -1301,8 +1307,8 @@ sub model_family {
 	my $name = $model;
 	$name =~ s/^\@cf\///;
 	$name =~ s/^\@[^\/]+\///;
-	if ($name =~ /^([a-z_]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/) {
-		$name =~ s/^[a-z_]+://;
+	if ($name =~ /^([a-z][a-z0-9_]*):/ && ((grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/) || &subs::ai_provider_is_custom($1))) {
+		$name =~ s/^[a-z][a-z0-9_]*://;
 	}
 	$name =~ s/:.*$//;
 	return $name;

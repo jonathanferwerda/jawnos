@@ -100,14 +100,26 @@ sub ai_transcribe_cloud_result {
 		return ($text // '', undef);
 	}
 	# openai-compatible transcription: groq, openai, mistral (any provider whose
-	# /audio/transcriptions speaks the same multipart shape)
+	# /audio/transcriptions speaks the same multipart shape), and any custom
+	# OpenAI-compatible endpoint.
 	my ($provider, $real) = ('groq', $model);
-	if ($model =~ /^([a-z]+):(.+)$/) { ($provider, $real) = ($1, $2); }
-	my %ep = ( openai => 'https://api.openai.com/v1/audio/transcriptions', groq => 'https://api.groq.com/openai/v1/audio/transcriptions' );
-	return (undef, 'no transcription endpoint for ' . $provider) unless $ep{$provider};
-	my $url = $ep{$provider};
-	my %key = ( openai => 'openai_key', groq => 'groq_key' );
-	my $key = $secret->($settings->{ $key{$provider} });
+	if ($model =~ /^([a-z][a-z0-9_]*):(.+)$/) { ($provider, $real) = ($1, $2); }
+	my ($url, $key_setting);
+	if (&subs::ai_provider_is_custom($provider)) {
+		my $spec = &subs::ai_custom_model_spec($model);
+		return (undef, 'no transcription endpoint for ' . $model) unless ref $spec eq 'HASH';
+		my $endpoint = $spec->{'endpoint'} || {};
+		$url = &subs::ai_custom_endpoint_url($endpoint->{'base_url'}, 'audio/transcriptions');
+		$key_setting = $endpoint->{'key_setting'};
+	}
+	else {
+		my %ep = ( openai => 'https://api.openai.com/v1/audio/transcriptions', groq => 'https://api.groq.com/openai/v1/audio/transcriptions' );
+		return (undef, 'no transcription endpoint for ' . $provider) unless $ep{$provider};
+		$url = $ep{$provider};
+		my %key = ( openai => 'openai_key', groq => 'groq_key' );
+		$key_setting = $key{$provider};
+	}
+	my $key = $secret->($settings->{ $key_setting });
 	return (undef, 'no ' . $provider . ' key is set (Configure, Plat, Provider access)') unless $key;
 	# A test clip is a WAV; a phone's real clip is webm. Name the file by its own
 	# header, so a provider that trusts the name still sees the right container.

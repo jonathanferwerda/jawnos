@@ -96,6 +96,37 @@ $(document).on('keydown', '.alibaba_access_key_id, .alibaba_access_key_secret', 
 	}
 });
 
+// Configure -> Plat -> AI: the OpenAI-compatible endpoint list is JSON. Save
+// validates and normalises it on the manager, extracting any api_key into the
+// encrypted custom_<name>_key setting, then redraws Plat so the new provider
+// cards and key fields appear at once.
+$(document).on('click', '.ai_custom_endpoints_save', function() {
+	var button = $(this);
+	var input = $('#ai_custom_endpoints_input');
+	var status = $('#ai_custom_endpoints_status');
+	button.prop('disabled', true);
+	status.text(typeof jawnosT === 'function' ? jawnosT('Saving...') : 'Saving...').css('color', '');
+	$.ajax({
+		url: '/manager/configure',
+		type: 'POST',
+		dataType: 'json',
+		data: { app: 'mail', setting: 'ai_custom_endpoints', value: input.val(), timestamp: Date.now() },
+		success: function(response) {
+			button.prop('disabled', false);
+			if (!response || !response.ok) {
+				status.text((response && response.error) ? response.error : (typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.')).css('color', '#e5484d');
+				return;
+			}
+			status.text(typeof jawnosT === 'function' ? jawnosT('Saved.') : 'Saved.').css('color', '');
+			if ($('#plat_setting').length) { $('#plat_setting').trigger('click'); }
+		},
+		error: function() {
+			button.prop('disabled', false);
+			status.text(typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.').css('color', '#e5484d');
+		}
+	});
+});
+
 // the thinking choice rides beside an agent's model and is shown only while the
 // chosen model is one that reasons; each option carries what it thinks, so the
 // row moves with the pick (the stored level is kept either way). The fallback

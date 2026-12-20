@@ -1762,12 +1762,22 @@ sub coding_project_for_path {
 sub coding_model_thinks {
 	my ($model) = @_;
 	return 0 unless defined $model && length $model;
+	if ($model =~ /^custom_[a-z0-9_]+:/) {
+		my $spec = eval { &subs::ai_custom_model_spec($model) };
+		if (ref $spec eq 'HASH') {
+			my $eff = $spec->{'reasoning_effort'};
+			return 1 if defined $eff && !ref $eff && $eff =~ /\S/ && $eff !~ /^(?:none|off|false|0)$/i;
+			my $c = ref $spec->{'capabilities'} eq 'HASH' ? $spec->{'capabilities'} : {};
+			return 1 if $c->{'interleaved_reasoning'} || $c->{'reasoning'};
+		}
+	}
 	my $v = lc $model;
 	$v =~ s/^\@cf\///;
 	$v =~ s/^ollama_cloud://;
 	foreach my $p (qw(openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription)) {
 		if ($v =~ /^\Q$p\E:(.*)$/) { $v = $1; last; }
 	}
+	$v =~ s/^custom_[a-z0-9_]+://;
 	return 1 if $v =~ /(?:^|[-_.\/])(?:o1|o3|o4|gpt-5|qwq|qwen[34]|glm|kimi|minimax|magistral|gpt-oss|deepseek-(?:r1|reasoner|v4-pro|v4(?:\.\d+)?-flash|flash)|reason|thinking)(?:$|[-_.:\/])/;
 	return 1 if $v =~ /^claude/ && $v =~ /(?:3[.-]7|[4-9])/;
 	return 1 if $v =~ /^(?:gemini-(?:2\.5|3)|grok-(?:3|4))/;

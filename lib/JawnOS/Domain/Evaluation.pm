@@ -915,7 +915,7 @@ sub ai_image_edit {
 	};
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
 	my $provider = &subs::ai_model_provider($model);
-	my ($real) = $model =~ /^[a-z_]+:(.+)$/ ? ($1) : ($model);
+	my ($real) = $model =~ /^[a-z][a-z0-9_]*:(.+)$/ ? ($1) : ($model);
 
 	# OpenAI's edit endpoint takes the picture as a multipart file, never base64.
 	if ($provider eq 'openai' && $real =~ /gpt-image/i) {
@@ -1108,8 +1108,8 @@ sub ai_tts_provider {
 	return () unless defined $model && length $model;
 	return ('cloudflare', $model) if $model =~ /^\@cf/;
 	my ($provider, $real) = ('openai', $model);
-	if ($model =~ /^([a-z]+):(.+)$/) { ($provider, $real) = ($1, $2); }
-	return () unless $provider eq 'openai' || $provider eq 'groq' || $provider eq 'cloudflare';
+	if ($model =~ /^([a-z][a-z0-9_]*):(.+)$/) { ($provider, $real) = ($1, $2); }
+	return () unless $provider eq 'openai' || $provider eq 'groq' || $provider eq 'cloudflare' || &subs::ai_provider_is_custom($provider);
 	# Groq retired the PlayAI speech model in favour of Orpheus. A house that
 	# still carries text_to_audio_assistant = groq:playai-tts (the value the Plat
 	# page wrote) keeps its spoken replies by asking for the current model; the
@@ -1214,6 +1214,21 @@ sub ai_tts_options {
 				};
 			}
 		}
+		foreach my $p ( @{ &subs::ai_providers() } ) {
+			my $pid = $p->{'id'} || '';
+			next unless &subs::ai_provider_is_custom($pid);
+			next unless eval { &subs::ai_provider_ready($pid) };
+			my $specs = ref $p->{'model_specs'} eq 'HASH' ? $p->{'model_specs'} : {};
+			foreach my $name ( @{ $p->{'models'} || [] } ) {
+				my $spec = $specs->{$name};
+				my @caps = &subs::ai_model_caps($pid, $name, $spec);
+				next unless grep { $_ eq 'audio-gen' } @caps;
+				push @out, {
+					value => $pid . ':' . $name,
+					label => ($p->{'label'} || $pid) . ' · ' . (($spec && $spec->{'display_name'}) ? $spec->{'display_name'} : $name),
+				};
+			}
+		}
 		\@out;
 	};
 	return ref $options eq 'ARRAY' ? $options : [];
@@ -1303,13 +1318,25 @@ sub ai_text_to_speech_spec {
 	my ($provider, $real) = &ai_tts_provider($model);
 	# The spec stays the OpenAI-compatible shape; Cloudflare builds its own
 	# request in ai_text_to_speech_request below.
-	return () unless $provider && ($provider eq 'openai' || $provider eq 'groq');
-	my %endpoint = (
-		openai => 'https://api.openai.com/v1/audio/speech',
-		groq   => 'https://api.groq.com/openai/v1/audio/speech',
-	);
-	my %key = ( openai => 'openai_key', groq => 'groq_key' );
-	return ($provider, $real, $endpoint{$provider}, $key{$provider}, &ai_tts_openai_payload($provider, $real, $text, $opts));
+	return () unless $provider && ($provider eq 'openai' || $provider eq 'groq' || &subs::ai_provider_is_custom($provider));
+	my ($url, $key_setting);
+	if (&subs::ai_provider_is_custom($provider)) {
+		my $spec = &subs::ai_custom_model_spec($model);
+		return () unless ref $spec eq 'HASH';
+		my $endpoint = $spec->{'endpoint'} || {};
+		$url = &subs::ai_custom_endpoint_url($endpoint->{'base_url'}, 'audio/speech');
+		$key_setting = $endpoint->{'key_setting'};
+	}
+	else {
+		my %endpoint = (
+			openai => 'https://api.openai.com/v1/audio/speech',
+			groq   => 'https://api.groq.com/openai/v1/audio/speech',
+		);
+		my %key = ( openai => 'openai_key', groq => 'groq_key' );
+		$url = $endpoint{$provider};
+		$key_setting = $key{$provider};
+	}
+	return ($provider, $real, $url, $key_setting, &ai_tts_openai_payload($provider, $real, $text, $opts));
 }
 
 # One speech request as data: where to POST, the headers, the payload and how
@@ -1343,12 +1370,22 @@ sub ai_text_to_speech_request {
 			decode   => 'json_audio',
 		};
 	}
-	my %endpoint = (
-		openai => 'https://api.openai.com/v1/audio/speech',
-		groq   => 'https://api.groq.com/openai/v1/audio/speech',
-	);
-	return () unless $endpoint{$provider};
-	my %key = ( openai => 'openai_key', groq => 'groq_key' );
+	my (%endpoint, %key);
+	if (&subs::ai_provider_is_custom($provider)) {
+		my $spec = &subs::ai_custom_model_spec($model);
+		return () unless ref $spec eq 'HASH';
+		my $ep = $spec->{'endpoint'} || {};
+		$endpoint{$provider} = &subs::ai_custom_endpoint_url($ep->{'base_url'}, 'audio/speech');
+		$key{$provider} = $ep->{'key_setting'};
+	}
+	else {
+		%endpoint = (
+			openai => 'https://api.openai.com/v1/audio/speech',
+			groq   => 'https://api.groq.com/openai/v1/audio/speech',
+		);
+		return () unless $endpoint{$provider};
+		%key = ( openai => 'openai_key', groq => 'groq_key' );
+	}
 	my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ $key{$provider} ] }) } || {};
 	my $token = $secret->($settings->{ $key{$provider} });
 	return () unless defined $token && length $token;

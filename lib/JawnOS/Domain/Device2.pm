@@ -796,6 +796,242 @@ sub measure_contrasts {
 	return \@out;
 }
 
+# ---- OpenAI-compatible custom endpoints -----------------------------------
+# A person adds an endpoint under Configure -> Plat -> AI as JSON:
+#   [ { "name": "my-endpoint", "label": "My Endpoint",
+#       "base_url": "https://api.example.com/v1",
+#       "models": [ { "name": "...", "display_name": "...",
+#                     "max_tokens": 1000000, "max_output_tokens": 32000,
+#                     "reasoning_effort": "medium",
+#                     "capabilities": { "tools": true, "images": true,
+#                       "parallel_tool_calls": true, "prompt_cache_key": true,
+#                       "chat_completions": true, "interleaved_reasoning": true,
+#                       "max_tokens_parameter": true } } ] } ]
+# Each endpoint becomes provider id custom_<name> with its key in the ordinary
+# secret setting custom_<name>_key, and each model is addressed as
+# custom_<name>:<model> so it lists, routes and filters like every other
+# provider. Invalid entries are skipped on read; the save route validates.
+
+sub ai_provider_is_custom {
+	my ($id) = @_;
+	return (defined $id && !ref $id && $id =~ /^custom_[a-z0-9_]+$/) ? 1 : 0;
+}
+
+# Normalise the endpoint setting. With $strict true a malformed entry is an
+# error the save route can show; on read it is skipped so one bad row cannot
+# take the whole panel down.
+sub ai_custom_endpoints_clean {
+	my ($raw, $strict) = @_;
+	my $fail = sub {
+		my ($msg) = @_;
+		return { ok => 0, error => $msg } if $strict;
+		return { ok => 1, endpoints => [], keys => {} };
+	};
+	my $doc = $raw;
+	if (defined $raw && !ref $raw && length "$raw") {
+		my $text = "$raw";
+		$text = encode_utf8($text) if utf8::is_utf8($text);
+		$doc = eval { decode_json($text) };
+		return $fail->('the endpoint list is not valid JSON') if $@ || !defined $doc;
+	}
+	return $fail->('the endpoint list is not valid JSON') unless defined $doc && (ref $doc eq 'ARRAY' || ref $doc eq 'HASH');
+	my @entries = ref $doc eq 'ARRAY' ? @{$doc}
+		: (ref $doc->{'endpoints'} eq 'ARRAY' ? @{ $doc->{'endpoints'} } : ($doc));
+	my (@out, %keys, %seen);
+	foreach my $entry ( @entries ) {
+		next unless ref $entry eq 'HASH';
+		my $name = defined $entry->{'name'} ? $entry->{'name'} : ($entry->{'id'} // '');
+		$name = '' if ref $name;
+		$name = "$name";
+		$name =~ s/^\s+|\s+$//g;
+		$name =~ s/^custom_//i;
+		my $slug = lc $name;
+		$slug =~ s/[^a-z0-9]+/_/g;
+		$slug =~ s/^_+|_+$//g;
+		$slug =~ s/_+/_/g;
+		if (!length $slug) {
+			return $fail->('every endpoint needs a name') if $strict;
+			next;
+		}
+		if ($seen{$slug}++) {
+			return $fail->('the endpoint name ' . $slug . ' is used twice') if $strict;
+			next;
+		}
+		my $label = defined $entry->{'label'} ? $entry->{'label'} : ($entry->{'display_name'} // $name);
+		$label = '' if ref $label;
+		$label = "$label";
+		$label =~ s/^\s+|\s+$//g;
+		$label = $slug unless length $label;
+		my $base = defined $entry->{'base_url'} ? $entry->{'base_url'} : ($entry->{'url'} // '');
+		$base = '' if ref $base;
+		$base = "$base";
+		$base =~ s/^\s+|\s+$//g;
+		$base =~ s/\/+$//;
+		unless ($base =~ m{^https?://[^\s/]+}i) {
+			return $fail->('the endpoint ' . $slug . ' needs a base_url beginning with http:// or https://') if $strict;
+			next;
+		}
+		my @models_raw = ref $entry->{'models'} eq 'ARRAY' ? @{ $entry->{'models'} } : ();
+		my (@models, %model_seen);
+		foreach my $m ( @models_raw ) {
+			my $spec;
+			if (!ref $m) {
+				$m = "$m";
+				$m =~ s/^\s+|\s+$//g;
+				next unless length $m;
+				$spec = { name => $m, display_name => $m };
+			}
+			elsif (ref $m eq 'HASH') {
+				my $nm = defined $m->{'name'} ? $m->{'name'} : ($m->{'id'} // ($m->{'model'} // ''));
+				$nm = '' if ref $nm;
+				$nm = "$nm";
+				$nm =~ s/^\s+|\s+$//g;
+				if (!length $nm) {
+					return $fail->('every model of ' . $slug . ' needs a name') if $strict;
+					next;
+				}
+				my $display = (defined $m->{'display_name'} && !ref $m->{'display_name'} && length $m->{'display_name'})
+					? "$m->{'display_name'}" : $nm;
+				$display =~ s/^\s+|\s+$//g;
+				$spec = { name => $nm, display_name => $display };
+				foreach my $num (qw/max_tokens max_output_tokens/) {
+					my $v = $m->{$num};
+					$spec->{$num} = int($v + 0) if defined $v && !ref $v && "$v" =~ /^\d+$/ && $v > 0;
+				}
+				if (defined $m->{'reasoning_effort'} && !ref $m->{'reasoning_effort'}) {
+					my $eff = "$m->{'reasoning_effort'}";
+					$eff =~ s/^\s+|\s+$//g;
+					$spec->{'reasoning_effort'} = $eff if length $eff;
+				}
+				my %caps;
+				if (ref $m->{'capabilities'} eq 'HASH') {
+					foreach my $k ( keys %{ $m->{'capabilities'} } ) {
+						my $v = $m->{'capabilities'}{$k};
+						next if ref $v && !JSON::PP::is_bool($v);
+						$caps{$k} = ref $v ? ($v ? 1 : 0)
+							: (($v && "$v" !~ /^(?:0|false|off|no)$/i) ? 1 : 0);
+					}
+				}
+				$spec->{'capabilities'} = \%caps if %caps;
+			}
+			next unless $spec;
+			if ($model_seen{ $spec->{'name'} }++) {
+				return $fail->('the model ' . $spec->{'name'} . ' is listed twice for ' . $slug) if $strict;
+				next;
+			}
+			push @models, $spec;
+		}
+		unless (@models) {
+			return $fail->('the endpoint ' . $slug . ' needs at least one model') if $strict;
+			next;
+		}
+		my $id = 'custom_' . $slug;
+		my $api_key = defined $entry->{'api_key'} ? $entry->{'api_key'} : $entry->{'key'};
+		$api_key = undef if defined $api_key && ref $api_key;
+		$keys{$id . '_key'} = "$api_key" if defined $api_key && length "$api_key";
+		push @out, {
+			id => $id,
+			name => $slug,
+			label => $label,
+			base_url => $base,
+			key_setting => $id . '_key',
+			models => \@models,
+		};
+	}
+	if ($strict && !@out) {
+		return $fail->('add at least one endpoint with a name, a base_url and a model');
+	}
+	return { ok => 1, endpoints => \@out, keys => \%keys };
+}
+
+# The configured endpoints, normalised (lenient on read).
+sub ai_custom_endpoints {
+	my $read = sub {
+		my ($device) = @_;
+		my %opts;
+		if (defined &subs::setting_grabber) {
+			%opts = ( app => 'mail', setting => 'ai_custom_endpoints' );
+			$opts{'device'} = $device if defined $device && length $device;
+			return eval { &subs::setting_grabber(\%opts) };
+		}
+		%opts = ( app => 'mail', settings => ['ai_custom_endpoints'] );
+		$opts{'device'} = $device if defined $device && length $device;
+		my $values = eval { &subs::settings_grabber(\%opts) };
+		return ref $values eq 'HASH' ? $values->{'ai_custom_endpoints'} : undef;
+	};
+	my $raw = $read->();
+	if (!defined $raw || (!ref $raw && !length "$raw")) {
+		$raw = $read->('all');
+	}
+	my $clean = &ai_custom_endpoints_clean($raw, 0);
+	return ref $clean->{'endpoints'} eq 'ARRAY' ? $clean->{'endpoints'} : [];
+}
+
+# One custom model, with its endpoint and capabilities, or undef.
+sub ai_custom_model_spec {
+	my ($model) = @_;
+	return undef unless defined $model && !ref $model && length $model;
+	my ($provider, $name) = $model =~ /^([a-z][a-z0-9_]*):(.+)$/;
+	return undef unless defined $provider && &ai_provider_is_custom($provider) && defined $name && length $name;
+	my ($ep) = grep { ($_->{'id'} || '') eq $provider } @{ &ai_custom_endpoints() };
+	return undef unless $ep;
+	my ($m) = grep { ($_->{'name'} || '') eq $name } @{ $ep->{'models'} || [] };
+	return undef unless $m;
+	return { %$m, provider => $provider, endpoint => $ep };
+}
+
+# The URL for one endpoint path. A base ending in /chat/completions (or the
+# audio path being asked for) is used as given; a bare host gets /v1; anything
+# else appends the path.
+sub ai_custom_endpoint_url {
+	my ($base, $path) = @_;
+	return '' unless defined $base && !ref $base && length $base;
+	$base =~ s/^\s+|\s+$//g;
+	$base =~ s/\/+$//;
+	$path = '' unless defined $path && !ref $path;
+	$path =~ s/^\/+//;
+	$path = 'chat/completions' unless length $path;
+	return $base if $base =~ m{/\Q$path\E$}i;
+	return $base . '/v1/' . $path if $base =~ m{^https?://[^/]+$}i;
+	return $base . '/' . $path;
+}
+
+# Capabilities for a custom model: the name guess supplies the base and the
+# capability flags override it, so images => true adds vision and false removes
+# it. Optional names let an endpoint serve the other roles too.
+sub _ai_custom_model_caps {
+	my ($spec, $name) = @_;
+	$name = (ref $spec eq 'HASH' && defined $spec->{'name'} && length $spec->{'name'}) ? $spec->{'name'}
+		: (defined $name ? $name : '');
+	my @caps = &ai_model_caps_by_name($name);
+	my $c = (ref $spec eq 'HASH' && ref $spec->{'capabilities'} eq 'HASH') ? $spec->{'capabilities'} : {};
+	my $set = sub {
+		my ($cap, $on) = @_;
+		@caps = grep { $_ ne $cap } @caps;
+		push @caps, $cap if $on;
+	};
+	$set->('chat', $c->{'chat_completions'} ? 1 : 0) if exists $c->{'chat_completions'};
+	$set->('vision', $c->{'images'} ? 1 : 0) if exists $c->{'images'};
+	if (exists $c->{'audio'} || exists $c->{'transcription'}) {
+		$set->('audio', ($c->{'audio'} || $c->{'transcription'}) ? 1 : 0);
+	}
+	if (exists $c->{'image_generation'} || exists $c->{'image'}) {
+		$set->('image', ($c->{'image_generation'} || $c->{'image'}) ? 1 : 0);
+	}
+	if (exists $c->{'image_editing'} || exists $c->{'image_edit'}) {
+		$set->('image-edit', ($c->{'image_editing'} || $c->{'image_edit'}) ? 1 : 0);
+	}
+	if (exists $c->{'audio_generation'} || exists $c->{'audio_gen'} || exists $c->{'tts'}) {
+		$set->('audio-gen', ($c->{'audio_generation'} || $c->{'audio_gen'} || $c->{'tts'}) ? 1 : 0);
+	}
+	if (exists $c->{'video_generation'} || exists $c->{'video_gen'}) {
+		$set->('video-gen', ($c->{'video_generation'} || $c->{'video_gen'}) ? 1 : 0);
+	}
+	my %seen;
+	@caps = grep { !$seen{$_}++ } @caps;
+	return @caps;
+}
+
 # Every AI provider the Platform panel can point a model at, and the models each
 # offers. A model is chosen by id: a bare name goes to the local Ollama,
 # @cf/... to Cloudflare, and everything else is "provider:model".
@@ -931,7 +1167,32 @@ sub ai_providers {
 			# ways is free and those ids are named in free_models.
 			models => [ @opencode_models, @opencode_free ],
 			free_models => \@opencode_free },
+		@{ &ai_providers_custom() },
 	];
+}
+
+# The custom OpenAI-compatible endpoints as provider rows, in the same shape
+# the built-in providers take. A provider's models stay a name list and its
+# per-model metadata sits in model_specs, so the catalogue and caps reader can
+# show display_name and carry max_tokens, reasoning_effort and capabilities.
+sub ai_providers_custom {
+	my @out;
+	foreach my $ep ( @{ &ai_custom_endpoints() } ) {
+		my %specs;
+		foreach my $m ( @{ $ep->{'models'} || [] } ) {
+			$specs{ $m->{'name'} } = $m if defined $m->{'name'} && length $m->{'name'};
+		}
+		push @out, {
+			id => $ep->{'id'},
+			label => $ep->{'label'},
+			keys => [ [ $ep->{'key_setting'}, 'API key' ] ],
+			models => [ map { $_->{'name'} } @{ $ep->{'models'} || [] } ],
+			model_specs => \%specs,
+			base_url => $ep->{'base_url'},
+			custom => 1,
+		};
+	}
+	return \@out;
 }
 
 # Every setting name that holds a secret, so a panel can tell a key from a value.
@@ -1036,6 +1297,14 @@ sub ai_model_caps {
 		push @caps, 'vision' if $c{'vision'};
 		return @caps if @caps;
 	}
+	if (defined $provider && &ai_provider_is_custom($provider)) {
+		my $spec = (ref $meta eq 'HASH' && ref $meta->{'capabilities'} eq 'HASH')
+			? $meta : &ai_custom_model_spec($provider . ':' . (defined $name ? $name : ''));
+		return &_ai_custom_model_caps($spec, $name) if ref $spec eq 'HASH';
+	}
+	elsif (ref $meta eq 'HASH' && ref $meta->{'capabilities'} eq 'HASH') {
+		return &_ai_custom_model_caps($meta, $name);
+	}
 	my $task = '';
 	if (ref $meta eq 'HASH' && defined $meta->{'task'}) {
 		# Cloudflare's search returns task as an object { id, name } in some versions
@@ -1067,7 +1336,11 @@ sub ai_model_provider {
 	# local daemon, so every device can use it. The name after the prefix is the
 	# upstream id (gemma4:31b), not the local :cloud alias.
 	return 'ollama_cloud' if $model =~ /^ollama_cloud:/;
-	return $1 if $model =~ /^([a-z_]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/;
+	if ($model =~ /^([a-z][a-z0-9_]*):/) {
+		my $id = $1;
+		return $id if grep { $_ eq $id } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription/;
+		return $id if &ai_provider_is_custom($id);
+	}
 	return 'ollama';
 }
 
@@ -1095,7 +1368,7 @@ sub ai_model_paid {
 	# a provider may name models it serves at no charge (OpenCode's free ids); the
 	# bucket stays the provider's, so an account out of credit hides only the rest
 	my $provider = &ai_model_provider($model);
-	my ($name) = $model =~ /^[a-z_]+:(.+)$/;
+	my ($name) = $model =~ /^[a-z][a-z0-9_]*:(.+)$/;
 	$name = $model unless defined $name;
 	# OpenCode's own catalogue is authoritative once it has been read: a model it
 	# prices at 0 both ways is free, and one it no longer prices free is not. The
@@ -1124,7 +1397,7 @@ sub ai_model_trial {
 	my $provider = &ai_model_provider($model);
 	my ($p) = grep { ($_->{'id'} || '') eq $provider } @{ &ai_providers() };
 	return 0 unless $p && ref $p->{'trial_models'} eq 'ARRAY';
-	my ($name) = $model =~ /^[a-z_]+:(.+)$/;
+	my ($name) = $model =~ /^[a-z][a-z0-9_]*:(.+)$/;
 	$name = $model unless defined $name;
 	return (grep { $_ eq $name } @{ $p->{'trial_models'} }) ? 1 : 0;
 }

@@ -44,6 +44,8 @@ question checks first, never rows or counts: `data_catalog_tables()`, `data_cata
 
 **Outbound privacy filter.** `lib/JawnOS/Domain/PrivacyFilter.pm` filters model prompts in `ai_chat_raw` (remote providers by default; local and peer Ollama untouched), the Coding `sql` tool and `scripts/privacy_filter.pl` for the outside/Zed agent. Categories: `secret`, `personal` (email/phone/address/IDs/cards), `anatomy`, `profanity`, `custom` (`extra_terms`). Numbered placeholders (`[[EMAIL_1]]`, `[[ANATOMY_1]]`) restore locally in the reply; secrets and profanity use fixed labels. Setting: `__president/privacy_filter` JSON. Full reference: `docs/privacy-filter.md`.
 
+**Custom OpenAI-compatible endpoints.** Configure -> Plat -> AI -> Provider access carries a JSON list in `mail/ai_custom_endpoints` (`name`, `label`, `base_url`, `models` with `name`, `display_name`, `max_tokens`, `max_output_tokens`, `reasoning_effort`, `capabilities`), with each endpoint's key in the secret setting `custom_<name>_key`. `Device2` turns them into providers (`custom_<name>`, models `custom_<name>:<model>`) so the catalogue, Crew placement, privacy filter (remote by default) and every role picker see them; `ai_custom_model_spec` exposes the metadata to `Ai2` (context window, output cap, thinking, payload capabilities) and `Ai.pm`/`Evaluation.pm` (transcription and speech endpoints).
+
 **Data plan registry.** `lib/JawnOS/Domain/DataPlanRegistry.pm` holds the phrase -> typed plan
 rules that `perl/help.pl` (`data_plan_question`, `money_spend_plan`) consults before its hard-coded
 phrases. A rule is closed JSON (`pattern` of `all`/`any`/`none` plus `slots`, a `data` plan or the
