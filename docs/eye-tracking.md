@@ -23,8 +23,9 @@ carries the eye-tracking controls and one face profile section:
   asks the shell for full screen (the Qt shell grants it), then shows nine dots
   spanning 4%-96% of the screen in turn; the person looks at each and the script
   fits a linear map from the eye measurements to **screen fractions** (using
-  `window.screen.width/height` and the window's `screenX/screenY`, not the
-  window size). Only the fitted coefficients are kept, in this browser's
+  `window.screen.width/height` and the window's `screenX/screenY` on desktop,
+  or the Android app's `window.JawnDisplay.metrics()` full display and WebView
+  rect in physical pixels on the phone, not the window size). Only the fitted coefficients are kept, in this browser's
   `localStorage` under `jawnos_eye_gaze_cal_v1`; no video or sample is stored.
   Esc cancels.
 - **Start/stop from the Guide**: the Guide has the jawncode action
@@ -41,7 +42,7 @@ Routes (`lib/JawnOS/Routes/manager_intelligence.pm`):
 | --- | --- |
 | `POST /manager/intelligence/guide` | `op=eye_tracking` / `op=face_tracking`, `value=on|off`; writes the machine's `health` setting row |
 | `POST /manager/intelligence/face` | `op=enroll` / `op=forget` (owner only), `op=verify` (owner only; compares against the owner's profiles only and, on a match, arms the short-lived unlock) |
-| `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) |
+| `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) on desktop or `device_call('pointer.move')` on the phone |
 | `POST /manager/intelligence/eye_tracking` | `value=on|off`; turns Eye tracking and its Facial recognition gate together and tells live pages through the `eyeTracking` console command (the Guide's jawncode action `intelligence/eye_tracking`) |
 
 The Manager runs as a prefork pool, so the face unlock is not a worker's memory
@@ -77,8 +78,11 @@ own injected move leaving the page, so it does not count as a mouse takeover.
   never unlocks the house or any other action.
 - Pointer moves are injected on the desktop through `perl/remote_input.pl`
   (`remote_input::inject_batch`, `move`) on X11 (`xdotool`) and Wayland
-  (`dotool`/`ydotool`). The phone has no OS pointer injection; the route answers
-  that the machine cannot move the pointer.
+  (`dotool`/`ydotool`). On the phone (Android) the route calls the jawnos-app
+  device bridge `pointer.move`; the app's `JawnAccessibilityService` draws a
+  small yellow gaze dot in a `TYPE_ACCESSIBILITY_OVERLAY` window and hides it
+  when the gaze stops. It needs the JawnOS accessibility service turned on; no
+  draw-over permission is needed.
 - Calibration and tracking are live-only apart from the stored coefficients.
   No tracker sample is stored.
 - Gaze does not click yet; it only moves the pointer. Dwell-click or edge push
@@ -87,6 +91,25 @@ own injected move leaving the page, so it does not count as a mouse takeover.
   `JawnWebViewActivity` load the same bundles; Android's WebView already grants
   `getUserMedia` video capture via its `onPermissionRequest` and `CAMERA`
   permission, and the desktop shell grants `MediaVideoCapture` to house origins.
+
+## On the phone (jawnos-app)
+
+- `JawnWebViewActivity` registers `window.JawnDisplay.metrics()` (the full
+  display in physical pixels plus the WebView's own location and size) so
+  calibration maps its dots to real screen fractions between the system bars.
+  `DeviceService` also answers `display.metrics` and exposes `pointer.move` /
+  `pointer.hide`; `JawnAccessibilityService` is the overlay cursor.
+- The Guide and voice actions are the same: `intelligence/eye_tracking` turns
+  the two switches on/off for the phone and sends the live `eyeTracking`
+  console command; the phone route then drives the native cursor. The gaze
+  route's accessibility error says "Turn on the JawnOS accessibility service
+  to move the phone pointer." when the service is off.
+- The tracker runs in the JawnOS WebView page, so the JawnOS app must be the
+  foreground page (or the WebView must stay running) for the camera and gaze
+  feed; leaving the app pauses the page. The overlay pointer is drawn by the
+  accessibility service over whatever is on screen.
+- `JawnPointerMath` is the pure fraction-to-pixel clamp in the app repo,
+  pinned by `JawnPointerMathTest` in its `scripts/t/sensors.t`.
 
 ## Testing
 

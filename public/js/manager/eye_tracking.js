@@ -31,12 +31,59 @@
 		var next = text || '';
 		if (el && el.textContent !== next) { el.textContent = next; }
 	}
+	var eyeScreenCache = { at: 0, value: null };
+	function eyeNativeMetrics() {
+		try {
+			if (window.JawnDisplay && typeof window.JawnDisplay.metrics === 'function') {
+				var raw = window.JawnDisplay.metrics();
+				var m = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+				if (m && Number(m.width) > 0 && Number(m.height) > 0) { return m; }
+			}
+		} catch (e) {}
+		return null;
+	}
 	function eyeScreen() {
-		var sw = (window.screen && window.screen.width) ? window.screen.width : (window.innerWidth || 1);
-		var sh = (window.screen && window.screen.height) ? window.screen.height : (window.innerHeight || 1);
-		var sx = (typeof window.screenX === 'number') ? window.screenX : (window.screenLeft || 0);
-		var sy = (typeof window.screenY === 'number') ? window.screenY : (window.screenTop || 0);
-		return { sx: sx, sy: sy, sw: sw || 1, sh: sh || 1 };
+		var now = Date.now();
+		if (!eyeScreenCache.value || (now - eyeScreenCache.at) > 1000) {
+			var cssW = window.innerWidth || 1;
+			var cssH = window.innerHeight || 1;
+			var n = eyeNativeMetrics();
+			if (n) {
+				var pw = Number(n.pageWidth) > 0 ? Number(n.pageWidth) : cssW;
+				var ph = Number(n.pageHeight) > 0 ? Number(n.pageHeight) : cssH;
+				eyeScreenCache.value = {
+					sx: Number(n.pageLeft) || 0,
+					sy: Number(n.pageTop) || 0,
+					sw: Number(n.width),
+					sh: Number(n.height),
+					scaleX: pw / cssW,
+					scaleY: ph / cssH,
+					native: true
+				};
+			} else {
+				var sw = (window.screen && window.screen.width) ? window.screen.width : cssW;
+				var sh = (window.screen && window.screen.height) ? window.screen.height : cssH;
+				var sx = (typeof window.screenX === 'number') ? window.screenX : (window.screenLeft || 0);
+				var sy = (typeof window.screenY === 'number') ? window.screenY : (window.screenTop || 0);
+				eyeScreenCache.value = { sx: sx, sy: sy, sw: sw || 1, sh: sh || 1, scaleX: 1, scaleY: 1, native: false };
+			}
+			eyeScreenCache.at = now;
+		}
+		return eyeScreenCache.value;
+	}
+	function eyeToFraction(cx, cy) {
+		var s = eyeScreen();
+		return {
+			nx: eyeClamp((s.sx + cx * (s.scaleX || 1)) / s.sw),
+			ny: eyeClamp((s.sy + cy * (s.scaleY || 1)) / s.sh)
+		};
+	}
+	function eyeFromFraction(nx, ny) {
+		var s = eyeScreen();
+		return {
+			x: (nx * s.sw - s.sx) / (s.scaleX || 1),
+			y: (ny * s.sh - s.sy) / (s.scaleY || 1)
+		};
 	}
 	function eyeClamp(v) {
 		v = Number(v);
@@ -139,9 +186,9 @@
 			gaze.source = 'camera';
 			gaze.suppressUntil = 0;
 		}
-		var scr = eyeScreen();
-		var nx = (typeof opts.nx === 'number') ? opts.nx : (scr.sx + x) / scr.sw;
-		var ny = (typeof opts.ny === 'number') ? opts.ny : (scr.sy + y) / scr.sh;
+		var frac = eyeToFraction(x, y);
+		var nx = (typeof opts.nx === 'number') ? opts.nx : frac.nx;
+		var ny = (typeof opts.ny === 'number') ? opts.ny : frac.ny;
 		var now = Date.now();
 		var sample = {
 			x: x, y: y,
@@ -297,6 +344,7 @@
 		return true;
 	}
 
+	window.jawnosEyeScreen = { screen: eyeScreen, toFraction: eyeToFraction, fromFraction: eyeFromFraction };
 	window.jawnosEyeTrackingSet = eyeSetState;
 	window.jawnosEyeTracking = {
 		sample: eyeSample,
@@ -331,6 +379,7 @@
 		$(function () { eyeApply(); });
 	}
 
+	window.addEventListener('resize', function () { eyeScreenCache.at = 0; });
 	if (window.PointerEvent) {
 		document.addEventListener('pointermove', function (ev) {
 			if (!ev || typeof ev.clientX !== 'number') { return; }

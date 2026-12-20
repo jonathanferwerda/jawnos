@@ -60,6 +60,9 @@
 		return { sx: sx, sy: sy, sw: sw || 1, sh: sh || 1 };
 	}
 	function gazeScreenPoint(cx, cy) {
+		if (window.jawnosEyeScreen && typeof window.jawnosEyeScreen.toFraction === 'function') {
+			return window.jawnosEyeScreen.toFraction(cx, cy);
+		}
 		var s = gazeScreen();
 		return { nx: gazeClamp((s.sx + cx) / s.sw), ny: gazeClamp((s.sy + cy) / s.sh) };
 	}
@@ -254,9 +257,14 @@
 			ny = state.ema.ny + a * (ny - state.ema.ny);
 		}
 		state.ema = { nx: nx, ny: ny };
-		var s = gazeScreen();
-		var px = nx * s.sw - s.sx;
-		var py = ny * s.sh - s.sy;
+		var pt;
+		if (window.jawnosEyeScreen && typeof window.jawnosEyeScreen.fromFraction === 'function') {
+			pt = window.jawnosEyeScreen.fromFraction(nx, ny);
+		} else {
+			var s = gazeScreen();
+			pt = { x: nx * s.sw - s.sx, y: ny * s.sh - s.sy };
+		}
+		var px = pt.x, py = pt.y;
 		if (window.jawnosEyeTracking && typeof window.jawnosEyeTracking.sample === 'function') {
 			window.jawnosEyeTracking.sample(px, py, null, { source: 'camera', nx: nx, ny: ny });
 		}

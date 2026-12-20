@@ -811,6 +811,23 @@ sub action_92409 {
 	$nx = 1 if $nx > 1;
 	$ny = 0 if $ny < 0;
 	$ny = 1 if $ny > 1;
+	my $here = eval { &subs::device_setter() } || '';
+	if ($here eq 'mobile') {
+		my $moved = eval { &subs::device_call('pointer.move', { x => $nx, y => $ny }, 3) };
+		if (ref $moved eq 'HASH' && $moved->{'ok'}) {
+			$c->render(json => {
+				ok => 1, applied => 1, target => 'phone', x => $nx, y => $ny,
+				(defined $moved->{'width'} ? (screen => [ $moved->{'width'}, $moved->{'height'} ]) : ()),
+			});
+			return;
+		}
+		my $why = (ref $moved eq 'HASH' && defined $moved->{'error'}) ? "$moved->{'error'}" : '';
+		my $msg = $why eq 'service_not_enabled'
+			? &subs::ui('Turn on the JawnOS accessibility service to move the phone pointer.')
+			: &subs::ui('The phone could not move the pointer.');
+		$c->render(json => { ok => 0, error => $msg, why => $why });
+		return;
+	}
 	my $applied = eval { &remote_input_apply([ { t => 'move', x => $nx, y => $ny } ]) };
 	$applied = 0 unless defined $applied && $applied > 0;
 	unless ($applied) {
@@ -841,6 +858,12 @@ sub action_92410 {
 	unless ($saved_eye && $saved_face) {
 		$c->render(json => { ok => 0, error => 'the eye tracking switch could not be saved' });
 		return;
+	}
+	if ($value eq 'off') {
+		eval {
+			my $here = &subs::device_setter() || '';
+			&subs::device_call('pointer.hide', {}, 2) if $here eq 'mobile';
+		};
 	}
 	eval { &Websocket::send('tab', { console => &Websocket::console_command('eyeTracking', $value, $value) }); };
 	$c->render(json => { ok => 1, value => $value, eye_tracking => $value, face_tracking => $value });

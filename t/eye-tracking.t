@@ -84,6 +84,12 @@ like($gaze_js, qr/CAL_FRAC = \[0\.04, 0\.5, 0\.96\]/, 'calibration spans the ful
 like($controller, qr/^sub action_92409\b/m, 'action_92409 is defined');
 like($controller, qr/face_print_unlock_check/, 'the gaze route checks the short-lived face unlock');
 like($controller, qr/&remote_input_apply\(\[ \{ t => 'move'/, 'the gaze route injects a normalized pointer move');
+like($controller, qr/pointer\.move/, 'the gaze route has a phone pointer bridge');
+like($controller, qr/pointer\.hide/, 'stopping eye tracking hides the phone cursor');
+like($controller, qr/accessibility service to move the phone pointer/, 'a phone without the accessibility service says so');
+like($eye_js, qr/JawnDisplay/, 'the page reads the native display metrics on the phone');
+like($eye_js, qr/window\.jawnosEyeScreen/, 'and shares the screen mapping');
+like($gaze_js, qr/window\.jawnosEyeScreen/, 'the gaze script uses that screen mapping');
 like($controller, qr/Only the owner may move the pointer with their eyes/, 'only the owner may drive the pointer with their eyes');
 like($controller, qr/Facial recognition is off; the pointer stays locked/, 'facial recognition is required for pointer movement');
 like($controller, qr/Only the owner may change a face profile/, 'the face write checks the principal');
@@ -247,6 +253,18 @@ sub run_eye {
 	local *subs::formatted_time = sub { return 'when' };
 	local *subs::home = sub { my ($path) = @_; $path =~ s{^~}{$sandbox}; return $path; };
 
+	my $route_device = 'computer';
+	my $phone_reply;
+	my @phone_calls;
+	local *subs::device_setter = sub { return $route_device; };
+	local *subs::device_call = sub {
+		my ($method, $args) = @_;
+		push @phone_calls, [ $method, { %{ (ref $args eq 'HASH' ? $args : {}) } } ];
+		return $phone_reply if defined $phone_reply && $method eq 'pointer.move';
+		return { ok => 1, x => 1, y => 1, width => 1080, height => 2340 } if $method eq 'pointer.move';
+		return { ok => 1 } if $method eq 'pointer.hide';
+		return undef;
+	};
 	my %switches = (eye_tracking => 'on', face_tracking => 'on');
 	local *subs::setting_grabber = sub {
 		my ($opts) = @_;
@@ -344,6 +362,27 @@ sub run_eye {
 	ok(!$after_denied->{'ok'} && $after_denied->{'locked'}, 'a mismatched face clears the lease');
 	$verified = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near), device_uuid => 'gaze-desk');
 	ok($verified->{'ok'} && $verified->{'unlock'}, 'the owner can arm the pointer again');
+
+	# The phone routes the same gaze point through the app's pointer bridge.
+	my $before_desktop = scalar @injected;
+	$route_device = 'mobile';
+	my $phone = run_gaze(nx => 0.25, ny => 0.75, device_uuid => 'gaze-desk');
+	ok($phone->{'ok'}, 'the gaze route moves the phone cursor');
+	is($phone->{'target'}, 'phone', 'and says it was the phone');
+	is($phone_calls[-1][0], 'pointer.move', 'through the Android pointer bridge');
+	is_deeply($phone_calls[-1][1], { x => 0.25, y => 0.75 }, 'with the screen fraction');
+	is_deeply($phone->{'screen'}, [1080, 2340], 'and the phone display is reported');
+	is(scalar @injected, $before_desktop, 'the desktop injector is not used on the phone');
+	$phone_reply = { ok => 0, error => 'service_not_enabled' };
+	my $no_service = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
+	ok(!$no_service->{'ok'}, 'no accessibility service refuses the phone pointer');
+	like($no_service->{'error'}, qr/accessibility service/, 'and says which service');
+	$phone_reply = undef;
+	@phone_calls = ();
+	my $stop_phone = run_eye(value => 'off');
+	ok($stop_phone->{'ok'}, 'the Guide can stop eye tracking on the phone');
+	ok((grep { $_->[0] eq 'pointer.hide' } @phone_calls), 'and hides the phone cursor');
+	$route_device = 'computer';
 
 	$switches{'face_tracking'} = 'off';
 	my $face_off = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
