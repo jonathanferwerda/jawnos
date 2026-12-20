@@ -59,6 +59,7 @@ sub _intelligence_guide_data {
 		eye_tracking         => _health_eye_tracking_on(),
 		face_tracking        => _health_face_tracking_on(),
 		eye_click            => _health_eye_click_on(),
+		eye_pointer          => _health_eye_pointer_on(),
 		face_profiles        => _health_face_profiles(),
 		subjects             => _health_subjects(),
 		guide_character      => $character,
@@ -746,7 +747,7 @@ sub action_92407 {
 		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
 		return;
 	}
-	if ($op eq 'eye_tracking' || $op eq 'face_tracking' || $op eq 'eye_click') {
+	if ($op eq 'eye_tracking' || $op eq 'face_tracking' || $op eq 'eye_click' || $op eq 'eye_pointer') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => $op, value => $value });
 		$c->render(json => { ok => 1, setting => $op, value => $value });
@@ -938,10 +939,35 @@ sub action_92409 {
 		$c->render(json => { ok => 0, error => &subs::ui('Dwell click is off; the pointer only moves.') });
 		return;
 	}
+	# Edge push: the page marks which screen edge the gaze is resting on; the
+	# wheel event follows the move so scrolling lands where the eyes are. It
+	# rides the pointer-attached switch, never a detached gaze.
+	my $wheel = lc($c->param('wheel') // '');
+	$wheel = '' unless $wheel =~ /^(?:up|down|left|right)$/;
+	if ($click) { $wheel = ''; }
+	unless ($click) {
+		if (!_health_eye_pointer_on()) {
+			$c->render(json => { ok => 0, error => &subs::ui('Gaze pointer is off; the eyes do not move the mouse.') });
+			return;
+		}
+	}
+	$wheel = '' if $wheel && !_health_eye_pointer_on();
 	my $here = eval { &subs::device_setter() } || '';
 	if ($here eq 'mobile') {
 		if ($click) {
-			$c->render(json => { ok => 0, error => &subs::ui('The phone can move the pointer but cannot click with the eyes yet.') });
+			my $tapped = eval { &subs::device_call('pointer.click', { x => $nx, y => $ny }, 3) };
+			if (ref $tapped eq 'HASH' && $tapped->{'ok'}) {
+				$c->render(json => {
+					ok => 1, applied => 1, target => 'phone', x => $nx, y => $ny, clicked => 1,
+					(defined $tapped->{'width'} ? (screen => [ $tapped->{'width'}, $tapped->{'height'} ]) : ()),
+				});
+				return;
+			}
+			my $why = (ref $tapped eq 'HASH' && defined $tapped->{'error'}) ? "$tapped->{'error'}" : '';
+			my $msg = $why eq 'service_not_enabled'
+				? &subs::ui('Turn on the JawnOS accessibility service to click at the gaze point.')
+				: &subs::ui('The phone could not click at the gaze point.');
+			$c->render(json => { ok => 0, error => $msg, why => $why });
 			return;
 		}
 		my $moved = eval { &subs::device_call('pointer.move', { x => $nx, y => $ny }, 3) };
@@ -963,6 +989,10 @@ sub action_92409 {
 	if ($click) {
 		push @events, { t => 'button', b => 'left', d => 1 }, { t => 'button', b => 'left', d => 0 };
 	}
+	elsif ($wheel eq 'down') { push @events, { t => 'wheel', dy => 1, dx => 0 }; }
+	elsif ($wheel eq 'up') { push @events, { t => 'wheel', dy => -1, dx => 0 }; }
+	elsif ($wheel eq 'right') { push @events, { t => 'wheel', dy => 0, dx => 1 }; }
+	elsif ($wheel eq 'left') { push @events, { t => 'wheel', dy => 0, dx => -1 }; }
 	my $applied = eval { &remote_input_apply(\@events) };
 	$applied = 0 unless defined $applied && $applied > 0;
 	unless ($applied) {
@@ -972,6 +1002,7 @@ sub action_92409 {
 	$c->render(json => {
 		ok => 1, applied => $applied, x => $nx, y => $ny,
 		($click ? (clicked => 1) : ()),
+		($wheel ? (pushed => $wheel) : ()),
 	});
 }
 
@@ -1005,6 +1036,29 @@ sub action_92410 {
 	}
 	eval { &Websocket::send('tab', { console => &Websocket::console_command('eyeTracking', $value, $value) }); };
 	$c->render(json => { ok => 1, value => $value, eye_tracking => $value, face_tracking => $value });
+}
+
+# POST /manager/intelligence/eye_pointer
+# Attach or detach the gaze from the mouse pointer without turning eye tracking
+# off. Tells live pages through the eyePointer console command.
+sub action_92412 {
+	my $c = shift;
+	my $raw = $c->param('value');
+	$raw = '' if !defined $raw || ref $raw;
+	my $value;
+	if ($raw =~ /^(?:on|1|yes|true|start|enable|attach)$/i) { $value = 'on'; }
+	elsif ($raw =~ /^(?:off|0|no|false|stop|disable|detach)$/i) { $value = 'off'; }
+	unless (defined $value) {
+		$c->render(json => { ok => 0, error => 'value must be on or off' });
+		return;
+	}
+	my $saved = eval { &subs::setting_setter({ app => 'health', setting => 'eye_pointer', value => $value }) };
+	unless ($saved) {
+		$c->render(json => { ok => 0, error => 'the gaze pointer switch could not be saved' });
+		return;
+	}
+	eval { &Websocket::send('tab', { console => &Websocket::console_command('eyePointer', $value) }); };
+	$c->render(json => { ok => 1, value => $value });
 }
 
 # POST /manager/intelligence/gesture

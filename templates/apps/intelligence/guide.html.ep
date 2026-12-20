@@ -142,11 +142,16 @@
 		<%= &subs::ui('Facial recognition') %>
 	</label>
 	<div class="health_note"><%= &subs::ui('Facial recognition is required for eye-controlled pointer movement: only the owner\'s face unlocks the pointer, and it locks again when your face does not match or goes away. Enrol your face below; a face profile is a measurement, not a password: it never unlocks anything else, and a picture is never kept.') %></div>
+	<label class="health_source_toggle" for="health_eye_pointer">
+		<input type="checkbox" id="health_eye_pointer"<% if ($g->{eye_pointer}) { %> checked<% } %>>
+		<%= &subs::ui('Move the pointer with your eyes') %>
+	</label>
+	<div class="health_note"><%= &subs::ui('On by default: while your face is unlocked the eyes move the mouse pointer, and resting your gaze on a screen edge for a moment scrolls. Turn it off to detach the gaze from the mouse: the ring and the Guide\'s window hint still work, but the eyes do not move or click the pointer. The Guide can turn it on or off too.') %></div>
 	<label class="health_source_toggle" for="health_eye_click">
 		<input type="checkbox" id="health_eye_click"<% if ($g->{eye_click}) { %> checked<% } %>>
 		<%= &subs::ui('Click by dwelling') %>
 	</label>
-	<div class="health_note"><%= &subs::ui('While the pointer is unlocked, hold your gaze on one spot for about a second to click it. The click goes through the same owner-face gate as the pointer; it is off until you tick this, and the phone can move the pointer but not click with the eyes yet.') %></div>
+	<div class="health_note"><%= &subs::ui('While your face is unlocked, hold your gaze on one spot for about a second to click it. The click goes through the same owner-face gate and still places the pointer at the gaze point even when Move the pointer with your eyes is off; the phone taps with the accessibility service.') %></div>
 	<div class="health_actions">
 		<button type="button" class="health_action" id="health_face_enroll"><%= &subs::ui('Capture and enrol') %></button>
 		<button type="button" class="health_action" id="health_face_stop" hidden><%= &subs::ui('Stop') %></button>

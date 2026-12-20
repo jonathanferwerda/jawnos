@@ -11,12 +11,20 @@ carries the eye-tracking controls and one face profile section:
   by itself. The tracked point is drawn as a ring
   (`#jawnos_gaze_ring`) and a small lock-state badge (`#jawnos_gaze_badge`), and
   is dispatched as a `jawnos:gaze` event and `window.jawnosGaze`.
+- **Move the pointer with your eyes** (`health/eye_pointer`, a machine
+  setting, **on** by default): when on, the unlocked gaze moves the mouse
+  pointer, scrolls at the screen edge and dwell-clicks; when off, eye tracking
+  still draws the gaze ring and feeds the Guide's window hint, but the eyes do
+  not move or click the pointer. The Guide and voice can toggle it with
+  `intelligence/eye_pointer`. See "Gaze pointer detached and edge push (slice
+  4)" below.
 - **Click by dwelling** (`health/eye_click`, a machine setting, off by
   default): while the pointer is unlocked, holding the gaze on one spot for
   about a second fills the ring (`data-dwell`) and sends a left click with the
-  same gaze post. The server also checks the switch and the same face lease;
-  the phone can move the pointer but declines clicks for now. See "Dwell click
-  (slice 3)" below.
+  same gaze post. The server also checks the switch and the same face lease; a
+  click still places the pointer at the gaze point when Move the pointer with
+  your eyes is off, and the phone taps the screen at that point through the
+  accessibility service. See "Dwell click (slice 3)" below.
 - **Facial recognition**: the gate, and it is required for pointer movement.
   `public/js/manager/face_tracking.js` loads the vendored face-api.js
   (`public/js/vendor/face-api/`, see `docs/THIRD-PARTY.md`) only when a face is
@@ -46,15 +54,22 @@ carries the eye-tracking controls and one face profile section:
   `eyeTracking` console command to every live page, so the camera and gaze loop
   start or stop without a reload. Clear phrases ("start eye tracking", "turn eye
   tracking off", "stop the eye tracker") are also an intent plan in `perl/help.pl`.
+- **Detach from the mouse from the Guide**: a second jawncode action
+  `intelligence/eye_pointer` posts `value=on|off` to
+  `POST /manager/intelligence/eye_pointer`, writes the machine's
+  `health/eye_pointer` row and sends the `eyePointer` console command. Clear
+  phrases ("detach the gaze from the mouse", "move the pointer with your eyes",
+  "gaze pointer on/off") are an intent plan too.
 
 Routes (`lib/JawnOS/Routes/manager_intelligence.pm`):
 
 | Route | What it does |
 | --- | --- |
-| `POST /manager/intelligence/guide` | `op=eye_tracking` / `op=face_tracking` / `op=eye_click`, `value=on|off`; writes the machine's `health` setting row |
+| `POST /manager/intelligence/guide` | `op=eye_tracking` / `op=face_tracking` / `op=eye_click` / `op=eye_pointer`, `value=on|off`; writes the machine's `health` setting row |
 | `POST /manager/intelligence/face` | `op=enroll` / `op=forget` (owner only), `op=verify` (owner only; compares against the owner's profiles only and, on a match, arms the short-lived unlock) |
-| `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) on desktop or `device_call('pointer.move')` on the phone. Optional `click=1` (only with `health/eye_click` on) adds a left click on desktop and is declined on the phone |
+| `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) on desktop or `device_call('pointer.move')` on the phone. A plain move or `wheel=up|down|left|right` needs `health/eye_pointer` on; `click=1` needs `health/eye_click` on and adds a left click on desktop or `device_call('pointer.click')` on the phone |
 | `POST /manager/intelligence/eye_tracking` | `value=on|off`; turns Eye tracking and its Facial recognition gate together and tells live pages through the `eyeTracking` console command (the Guide's jawncode action `intelligence/eye_tracking`) |
+| `POST /manager/intelligence/eye_pointer` | `value=on|off`; writes `health/eye_pointer` and tells live pages through the `eyePointer` console command (the Guide's jawncode action `intelligence/eye_pointer`) |
 
 The Manager runs as a prefork pool, so the face unlock is not a worker's memory
 flag: `face_print_unlock_grant` / `face_print_unlock_check` /
@@ -150,10 +165,40 @@ Gaze can click an opt-in spot by dwelling on it:
 - `POST /manager/intelligence/gaze` accepts optional `click=1` only when
   `health/eye_click` is on, after the same owner, switch and face-unlock checks
   as a move. On desktop it injects a move followed by left button down and up
-  (`remote_input_apply`). On the phone it declines with a clear message, since
-  the app's pointer bridge only moves the cursor yet.
+  (`remote_input_apply`). On the phone it calls `device_call('pointer.click')`,
+  where the app taps the screen at the gaze point with `dispatchGesture`.
 - No sample, click or dwell is stored, and the click is still gated by the
   owner's face at the server as well as in the page.
+
+## Gaze pointer detached and edge push (slice 4)
+
+- **Move the pointer with your eyes** (`health/eye_pointer`, machine setting,
+  on unless explicitly `off`; `#health_eye_pointer`, `jawnos_eye_pointer`) lets
+  the gaze be detached from the mouse without turning tracking off. The page
+  (`public/js/manager/eye_tracking.js`, `eyePointerOn()`) skips the continuous
+  gaze posts, dwell clicks still post `click=1`, and the ring and badge say the
+  pointer is detached. The server enforces the same split in `action_92409`: a
+  move or wheel is refused while detached, a click is allowed when
+  `health/eye_click` is on.
+- **Guide/voice**: the jawncode action `intelligence/eye_pointer` in
+  `perl/gb/app_actions.jawncode` and its fallback row in
+  `perl/gb/11_voice_actions_system.pl` post `value=on|off` to
+  `POST /manager/intelligence/eye_pointer` (`action_92412`), which writes the
+  machine setting and broadcasts the `eyePointer` console command
+  (`public/js/chunks/console_router.js`, `window.jawnosEyePointerSet`). Clear
+  shapes in `perl/help.pl` (`eye_pointer_intent_plan`) cover attaching and
+  detaching the gaze, gaze pointer on/off and moving the pointer with your eyes;
+  phrases about the master switch stay with eye tracking.
+- **Edge push**: while the gaze is unlocked and attached, a sample resting in
+  the outer 0.03 screen-fraction band for 600 ms posts
+  `wheel=up|down|left|right` every 300 ms (`eyeEdgeUpdate` / `eyeEdgeDir`); the
+  server injects a move plus the matching wheel event on desktop. The outer band
+  does not dwell-click. The phone ignores the wheel and moves the cursor as
+  before.
+- **Phone click**: `POST /manager/intelligence/gaze` with `click=1` now calls
+  the app's `pointer.click` bridge on the phone, and the Android
+  `JawnAccessibilityService` taps the gaze point with `dispatchGesture` (the
+  service declares `canPerformGestures`).
 
 ## Looking at a window (slice 1)
 
@@ -191,11 +236,12 @@ be told which window the eyes were mostly on:
 
 ## What this does and does not do
 
-- Moving the pointer needs **both** switches on and a face matching the owner's
-  enrolled profile at the server as well as in the page. Another person, a
-  mismatched face, or a missing face keeps the pointer locked. The face profile
-  is still a measurement, not a password: a photograph is not prevented, and it
-  never unlocks the house or any other action.
+- Moving the pointer needs **both** switches on, **Move the pointer with your
+  eyes** on (it is on by default) and a face matching the owner's enrolled
+  profile at the server as well as in the page. Another person, a mismatched
+  face, or a missing face keeps the pointer locked. The face profile is still a
+  measurement, not a password: a photograph is not prevented, and it never
+  unlocks the house or any other action.
 - Facial recognition alone never holds the camera open: the gate loop starts
   only while **Eye tracking** is also on and the page is visible, and stops when
   the page is hidden or either switch goes off. Enrolling a face still opens the
@@ -204,16 +250,19 @@ be told which window the eyes were mostly on:
 - Pointer moves are injected on the desktop through `perl/remote_input.pl`
   (`remote_input::inject_batch`, `move`) on X11 (`xdotool`) and Wayland
   (`dotool`/`ydotool`). On the phone (Android) the route calls the jawnos-app
-  device bridge `pointer.move`; the app's `JawnAccessibilityService` draws a
-  small yellow gaze dot in a `TYPE_ACCESSIBILITY_OVERLAY` window and hides it
-  when the gaze stops. It needs the JawnOS accessibility service turned on; no
-  draw-over permission is needed.
+  device bridge `pointer.move` / `pointer.click`; the app's
+  `JawnAccessibilityService` draws a small yellow gaze dot in a
+  `TYPE_ACCESSIBILITY_OVERLAY` window, hides it when the gaze stops, and taps
+  the gaze point with `dispatchGesture` when the route asks for `pointer.click`.
+  It needs the JawnOS accessibility service turned on; no draw-over permission
+  is needed.
 - Calibration and tracking are live-only apart from the stored coefficients.
   No tracker sample is stored.
 - Gaze clicks only by dwelling, and only when **Click by dwelling** is on: a
   held gaze sends one left click through the same owner-face gate. The phone
-  moves the cursor but does not click yet. Edge push, right-click and drag are
-  later slices.
+  taps the screen at the gaze point through the app. Edge push scrolls on the
+  desktop when the gaze rests in the outer band. Right-click and drag are later
+  slices.
 - The desktop app (Qt WebEngine or the WebKitGTK fallback) and the Android app's
   `JawnWebViewActivity` load the same bundles; Android's WebView already grants
   `getUserMedia` video capture via its `onPermissionRequest` and `CAMERA`
@@ -225,12 +274,15 @@ be told which window the eyes were mostly on:
   display in physical pixels plus the WebView's own location and size) so
   calibration maps its dots to real screen fractions between the system bars.
   `DeviceService` also answers `display.metrics` and exposes `pointer.move` /
-  `pointer.hide`; `JawnAccessibilityService` is the overlay cursor.
+  `pointer.hide` / `pointer.click`; `JawnAccessibilityService` is the overlay
+  cursor and the gesture tapper.
 - The Guide and voice actions are the same: `intelligence/eye_tracking` turns
   the two switches on/off for the phone and sends the live `eyeTracking`
-  console command; the phone route then drives the native cursor. The gaze
-  route's accessibility error says "Turn on the JawnOS accessibility service
-  to move the phone pointer." when the service is off.
+  console command; `intelligence/eye_pointer` attaches or detaches the gaze and
+  sends `eyePointer`; the phone route then drives the native cursor or taps it.
+  The gaze route's accessibility errors say "Turn on the JawnOS accessibility
+  service to move the phone pointer." or "Turn on the JawnOS accessibility
+  service to click at the gaze point." when the service is off.
 - The tracker runs in the JawnOS WebView page, so the JawnOS app must be the
   foreground page (or the WebView must stay running) for the camera and gaze
   feed; leaving the app pauses the page. The overlay pointer is drawn by the
@@ -243,7 +295,8 @@ be told which window the eyes were mostly on:
 - `perl scripts/run_tests.pl --jobs 2 t/eye-tracking.t` exercises the sealed
   profile, distance matching, the short-lived unlock lease, owner-only
   enrol/forget/verify, the gaze route gating and clamping, the dwell-click
-  setting and click injection, and the template/script wiring.
+  setting and click injection, the gaze-pointer switch, edge push, the phone
+  tap, and the template/script wiring.
 - Vendor smoke check (no camera): load
   `/js/vendor/face-api/face-api.min.js`, load the three nets from
   `/js/vendor/face-api/weights`, run one `detectSingleFace` on a blank canvas.

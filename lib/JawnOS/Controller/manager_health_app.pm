@@ -174,6 +174,16 @@ sub _health_eye_click_on {
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
+# The gaze-pointer switch: on by default so existing installations keep moving
+# the mouse with their eyes; only an explicit off (machine or house) detaches
+# the gaze, leaving the ring and the Guide hint but not the pointer.
+sub _health_eye_pointer_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'off') ? 0 : 1;
+}
+
 # The facial-recognition gate: only a face matching the owner's enrolled profile
 # may control the tracked pointer. Per machine, house fallback.
 sub _health_face_tracking_on {

@@ -25,6 +25,7 @@ sub routes {
 		[92409, 'post', '/manager/intelligence/gaze', 'action_92409'],
 		[92410, 'post', '/manager/intelligence/eye_tracking', 'action_92410'],
 		[92411, 'post', '/manager/intelligence/gesture', 'action_92411'],
+		[92412, 'post', '/manager/intelligence/eye_pointer', 'action_92412'],
 	);
 }
 

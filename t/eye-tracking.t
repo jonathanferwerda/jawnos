@@ -78,11 +78,16 @@ like($routes, qr/\[92408,\s*'post',\s*'\/manager\/intelligence\/face',\s*'action
 like($controller, qr/^sub action_92408\b/m, 'action_92408 is defined');
 like($routes, qr/\[92409,\s*'post',\s*'\/manager\/intelligence\/gaze',\s*'action_92409'\]/, 'the gaze route is registered');
 like($routes, qr/\[92410,\s*'post',\s*'\/manager\/intelligence\/eye_tracking',\s*'action_92410'\]/, 'the Guide eye-tracking route is registered');
+like($routes, qr/\[92412,\s*'post',\s*'\/manager\/intelligence\/eye_pointer',\s*'action_92412'\]/, 'the Guide gaze-pointer route is registered');
 like($controller, qr/^sub action_92410\b/m, 'action_92410 is defined');
+like($controller, qr/^sub action_92412\b/m, 'action_92412 is defined');
 like($controller, qr/console_command\('eyeTracking'/, 'the start/stop route tells live pages which way it went');
+like($controller, qr/console_command\('eyePointer'/, 'the gaze-pointer route tells live pages too');
 like($console_js, qr/eyeTracking: function/, 'the console router knows the eyeTracking command');
 like($console_js, qr/jawnosEyeTrackingSet/, 'and calls the page setter');
+like($console_js, qr/eyePointer: function/, 'the console router knows the eyePointer command');
 like($eye_js, qr/window\.jawnosEyeTrackingSet = eyeSetState/, 'the page can switch eye tracking on or off live');
+like($eye_js, qr/window\.jawnosEyePointerSet = function/, 'the page can attach or detach the gaze live');
 like($eye_js, qr/A gaze point outside the viewport/, 'a boundary pointermove does not pause an edge gaze');
 like($gaze_js, qr/CAL_FRAC = \[0\.04, 0\.5, 0\.96\]/, 'calibration spans the full screen');
 like($controller, qr/^sub action_92409\b/m, 'action_92409 is defined');
@@ -91,14 +96,25 @@ like($controller, qr/\{ t => 'move', x => \$nx, y => \$ny \}/, 'the gaze route i
 like($controller, qr/\{ t => 'button', b => 'left', d => 1 \}, \{ t => 'button', b => 'left', d => 0 \}/, 'a dwell click presses and releases the left button after the move');
 like($controller, qr/Dwell click is off; the pointer only moves/, 'the gaze route refuses a click while dwell click is off');
 like($controller, qr/_health_eye_click_on/, 'the gaze route reads the dwell-click switch');
-like($controller, qr/cannot click with the eyes yet/, 'the phone declines a gaze click for now');
+like($controller, qr/_health_eye_pointer_on/, 'the gaze route reads the gaze-pointer switch');
+like($controller, qr/Gaze pointer is off; the eyes do not move the mouse/, 'the gaze route refuses a move while the gaze is detached');
+like($controller, qr/pointer\.click/, 'the gaze route clicks at the gaze point on the phone');
+like($controller, qr/accessibility service to click at the gaze point/, 'a phone without the accessibility service says so for a click');
+like($controller, qr/\{ t => 'wheel', dy => 1, dx => 0 \}/, 'edge push injects a downward wheel');
 like($health_ctl, qr/^sub _health_eye_click_on\b/m, 'the dwell-click reader is defined');
+like($health_ctl, qr/^sub _health_eye_pointer_on\b/m, 'the gaze-pointer reader is defined');
 like($desk, qr/eye_click/, 'the desk bootstrap carries the dwell-click switch');
+like($desk, qr/eye_pointer/, 'the desk bootstrap carries the gaze-pointer switch');
 like($gb, qr/\[\s*'health',\s*'eye_click'\s*\]/, 'eye_click is a machine setting');
+like($gb, qr/\[\s*'health',\s*'eye_pointer'\s*\]/, 'eye_pointer is a machine setting');
 like($template, qr/id="health_eye_click"/, 'the Guide panel draws the Click by dwelling switch');
 like($template, qr/Click by dwelling/, 'the switch says what it does');
+like($template, qr/id="health_eye_pointer"/, 'the Guide panel draws the Move the pointer with your eyes switch');
+like($template, qr/Move the pointer with your eyes/, 'the pointer switch says what it does');
 like($layout, qr/var jawnos_eye_click = <%= \$desk->\{'eye_click'\}/, 'the page carries the dwell-click switch');
+like($layout, qr/var jawnos_eye_pointer = <%= \$desk->\{'eye_pointer'\}/, 'the page carries the gaze-pointer switch');
 like($help, qr/Click by dwelling/, 'the help topic explains dwell click');
+like($help, qr/Move the pointer with your eyes/, 'the help topic explains the gaze-pointer switch');
 like($controller, qr/pointer\.move/, 'the gaze route has a phone pointer bridge');
 like($controller, qr/pointer\.hide/, 'stopping eye tracking hides the phone cursor');
 like($controller, qr/accessibility service to move the phone pointer/, 'a phone without the accessibility service says so');
@@ -109,7 +125,7 @@ like($controller, qr/Only the owner may move the pointer with their eyes/, 'only
 like($controller, qr/Facial recognition is off; the pointer stays locked/, 'facial recognition is required for pointer movement');
 like($controller, qr/Only the owner may change a face profile/, 'the face write checks the principal');
 like($controller, qr/if \(\$op eq 'enroll' \|\| \$op eq 'forget' \|\| \$op eq 'verify'\)/, 'enrol, forget and verify are owner-only');
-like($controller, qr/if \(\$op eq 'eye_tracking' \|\| \$op eq 'face_tracking' \|\| \$op eq 'eye_click'\)/, 'the guide route switches the eye controls');
+like($controller, qr/if \(\$op eq 'eye_tracking' \|\| \$op eq 'face_tracking' \|\| \$op eq 'eye_click' \|\| \$op eq 'eye_pointer'\)/, 'the guide route switches the eye controls');
 like($controller, qr/only_person_uuid\s*=>\s*\$owner->\{'uuid'\}/, 'verify compares against the owner only');
 like($health_ctl, qr/^sub _health_face_profiles\b/m, 'the profiles view helper is defined');
 like($health_ctl, qr/^sub _health_eye_tracking_on\b/m, 'the eye-tracking reader is defined');
@@ -149,6 +165,13 @@ like($eye_js, qr/data-dwell/, 'and shows the dwell progress on the ring');
 like($eye_js, qr/if \(click\) \{ body\.click = 1; \}/, 'a fired dwell posts click=1 to the gaze route');
 like($eye_js, qr/window\.jawnos_eye_click/, 'the page reads the dwell-click switch');
 like($eye_js, qr/'#health_eye_click'/, 'the Guide panel switch posts its change');
+like($eye_js, qr/function eyePointerOn\(\)/, 'the page reads the gaze-pointer switch');
+like($eye_js, qr/'#health_eye_pointer'/, 'the pointer switch posts its change');
+like($eye_js, qr/var EDGE_BAND = 0\.03;/, 'edge push uses a narrow screen-edge band');
+like($eye_js, qr/var EDGE_DWELL_MS = 600;/, 'edge push starts after a short rest');
+like($eye_js, qr/function eyeEdgeDir/, 'the page picks the nearest screen edge');
+like($eye_js, qr/wheel: dir/, 'edge push posts the wheel direction');
+like($eye_js, qr/eyePointerOn\(\) && eyeEdgeDir\(sample\)/, 'the outer edge band does not dwell-click');
 like($eye_js, qr/Paused for the mouse/, 'the physical mouse pauses the eye pointer');
 like($eye_js, qr/setSource:/, 'the camera script can switch the tracker source');
 like($gaze_js, qr/detectSingleFace/, 'the gaze script detects a face frame');
@@ -323,6 +346,12 @@ sub run_eye {
 	Manager::action_92410($c);
 	return $c->rendered_json();
 }
+sub run_eye_pointer {
+	my (%params) = @_;
+	my $c = FaceController->new(%params);
+	Manager::action_92412($c);
+	return $c->rendered_json();
+}
 
 {
 	local *subs::voice_funnel_self_app = sub { return $route_owner };
@@ -339,12 +368,13 @@ sub run_eye {
 	local *subs::device_call = sub {
 		my ($method, $args) = @_;
 		push @phone_calls, [ $method, { %{ (ref $args eq 'HASH' ? $args : {}) } } ];
-		return $phone_reply if defined $phone_reply && $method eq 'pointer.move';
+		return $phone_reply if defined $phone_reply && ($method eq 'pointer.move' || $method eq 'pointer.click');
 		return { ok => 1, x => 1, y => 1, width => 1080, height => 2340 } if $method eq 'pointer.move';
+		return { ok => 1, x => 1, y => 1, width => 1080, height => 2340 } if $method eq 'pointer.click';
 		return { ok => 1 } if $method eq 'pointer.hide';
 		return undef;
 	};
-	my %switches = (eye_tracking => 'on', face_tracking => 'on', eye_click => 'off');
+	my %switches = (eye_tracking => 'on', face_tracking => 'on', eye_click => 'off', eye_pointer => 'on');
 	local *subs::setting_grabber = sub {
 		my ($opts) = @_;
 		$opts ||= {};
@@ -385,6 +415,13 @@ sub run_eye {
 	is_deeply([ map { [ $_->{'app'}, $_->{'setting'}, $_->{'value'} ] } @settings ],
 		[ [ 'health', 'eye_click', 'on' ] ], 'the dwell-click setting is a machine row');
 
+	@settings = ();
+	my $pointer_setting = run_guide(op => 'eye_pointer', value => 'off');
+	ok($pointer_setting->{'ok'}, 'the Move the pointer with your eyes switch saves');
+	is($pointer_setting->{'value'}, 'off', 'and answers off');
+	is_deeply([ map { [ $_->{'app'}, $_->{'setting'}, $_->{'value'} ] } @settings ],
+		[ [ 'health', 'eye_pointer', 'off' ] ], 'the gaze-pointer setting is a machine row');
+
 	# The Guide's start/stop action: both switches and the live page get the word.
 	my @broadcasts;
 	local *Websocket::send = sub {
@@ -416,6 +453,21 @@ sub run_eye {
 		'it turns both switches on together');
 	my $bad_eye = run_eye(value => 'maybe');
 	ok(!$bad_eye->{'ok'}, 'an unknown eye-tracking value is refused');
+
+	@settings = ();
+	@broadcasts = ();
+	my $detach_route = run_eye_pointer(value => 'detach');
+	ok($detach_route->{'ok'}, 'the Guide gaze-pointer route detaches the gaze');
+	is($detach_route->{'value'}, 'off', 'and answers off');
+	is_deeply([ map { [ $_->{'app'}, $_->{'setting'}, $_->{'value'} ] } @settings ],
+		[ [ 'health', 'eye_pointer', 'off' ] ], 'the gaze-pointer setting is a machine row');
+	is_deeply($broadcasts[-1]{'msg'},
+		{ console => { cmd => 'eyePointer', args => [ 'off' ] } },
+		'and tells live pages with the eyePointer console command');
+	my $attach_route = run_eye_pointer(value => 'attach');
+	ok($attach_route->{'ok'} && $attach_route->{'value'} eq 'on', 'and attaches it again');
+	my $bad_pointer = run_eye_pointer(value => 'maybe');
+	ok(!$bad_pointer->{'ok'}, 'an unknown gaze-pointer value is refused');
 
 	# Clear the two profile rows enrolled above, then use the route end to end.
 	for my $row ( @{ &subs::face_print_list() } ) {
@@ -452,6 +504,27 @@ sub run_eye {
 	my $plain_after = run_gaze(nx => 0.5, ny => 0.25, device_uuid => 'gaze-desk');
 	ok($plain_after->{'ok'} && !defined $plain_after->{'clicked'}, 'a move without click stays a move');
 	is_deeply($injected[-1], [ { t => 'move', x => 0.5, y => 0.25 } ], 'and injects just the move');
+	$switches{'eye_pointer'} = 'off';
+	my $detached = run_gaze(nx => 0.5, ny => 0.25, device_uuid => 'gaze-desk');
+	ok(!$detached->{'ok'}, 'a gaze move is refused while the gaze is detached from the mouse');
+	like($detached->{'error'}, qr/Gaze pointer is off/, 'and says the gaze pointer is off');
+	my $detached_click = run_gaze(nx => 0.5, ny => 0.25, click => 1, device_uuid => 'gaze-desk');
+	ok($detached_click->{'ok'} && $detached_click->{'clicked'}, 'a dwell click still works while the gaze is detached');
+	is_deeply($injected[-1], [
+		{ t => 'move', x => 0.5, y => 0.25 },
+		{ t => 'button', b => 'left', d => 1 },
+		{ t => 'button', b => 'left', d => 0 },
+	], 'and clicks at the gaze point without continuous pointer movement');
+	$switches{'eye_pointer'} = 'on';
+	my $pushed = run_gaze(nx => 0.5, ny => 0.99, wheel => 'down', device_uuid => 'gaze-desk');
+	ok($pushed->{'ok'}, 'edge push scrolls at the gaze point');
+	is($pushed->{'pushed'}, 'down', 'and says which way it pushed');
+	is_deeply($injected[-1], [
+		{ t => 'move', x => 0.5, y => 0.99 },
+		{ t => 'wheel', dy => 1, dx => 0 },
+	], 'the wheel follows the move in one batch');
+	my $bad_wheel = run_gaze(nx => 0.5, ny => 0.99, wheel => 'sideways', device_uuid => 'gaze-desk');
+	ok(!defined $bad_wheel->{'pushed'}, 'an unknown edge direction is ignored');
 	my $no_point = run_gaze(nx => 'abc', ny => 0.5, device_uuid => 'gaze-desk');
 	ok(!$no_point->{'ok'}, 'a malformed gaze point is refused');
 	my $wrong_device = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'another-device');
@@ -477,13 +550,19 @@ sub run_eye {
 	is(scalar @injected, $before_desktop, 'the desktop injector is not used on the phone');
 	my $before_phone_click = scalar @phone_calls;
 	my $phone_click = run_gaze(nx => 0.25, ny => 0.75, click => 1, device_uuid => 'gaze-desk');
-	ok(!$phone_click->{'ok'}, 'the phone declines a gaze click');
-	like($phone_click->{'error'}, qr/cannot click with the eyes yet/, 'and says the phone cannot click with the eyes yet');
-	is(scalar @phone_calls, $before_phone_click, 'without calling the phone pointer bridge');
+	ok($phone_click->{'ok'}, 'the gaze route taps the phone at the gaze point');
+	is($phone_click->{'clicked'}, 1, 'and says it clicked');
+	is($phone_calls[-1][0], 'pointer.click', 'through the Android pointer click bridge');
+	is_deeply($phone_calls[-1][1], { x => 0.25, y => 0.75 }, 'with the screen fraction');
+	is_deeply($phone_click->{'screen'}, [1080, 2340], 'and the phone display is reported');
+	is(scalar @phone_calls, $before_phone_click + 1, 'one phone bridge call for the tap');
 	$phone_reply = { ok => 0, error => 'service_not_enabled' };
 	my $no_service = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
 	ok(!$no_service->{'ok'}, 'no accessibility service refuses the phone pointer');
 	like($no_service->{'error'}, qr/accessibility service/, 'and says which service');
+	my $no_service_click = run_gaze(nx => 0.5, ny => 0.5, click => 1, device_uuid => 'gaze-desk');
+	ok(!$no_service_click->{'ok'}, 'and refuses the phone tap too');
+	like($no_service_click->{'error'}, qr/accessibility service to click/, 'with a click-specific message');
 	$phone_reply = undef;
 	@phone_calls = ();
 	my $stop_phone = run_eye(value => 'off');
@@ -568,6 +647,24 @@ ok(ref $on_plan eq 'HASH' && ($on_plan->{'action'} // '') eq 'app'
 	'a clear start eye tracking becomes the Guide app action on');
 ok(!defined help::eye_tracking_intent_plan('how does eye tracking work'),
 	'a question about eye tracking is not a toggle');
+my $detach_plan = help::guide_intent_plan('detach the gaze from the mouse', app => '');
+ok(ref $detach_plan eq 'HASH' && ($detach_plan->{'do'} // '') eq 'eye_pointer'
+	&& ($detach_plan->{'params'}{'value'} // '') eq 'off',
+	'a clear detach gaze becomes the Guide gaze-pointer action off');
+my $attach_plan = help::guide_intent_plan('move the pointer with your eyes', app => '');
+ok(ref $attach_plan eq 'HASH' && ($attach_plan->{'do'} // '') eq 'eye_pointer'
+	&& ($attach_plan->{'params'}{'value'} // '') eq 'on',
+	'a clear attach gaze becomes the Guide gaze-pointer action on');
+my $stop_mouse_plan = help::guide_intent_plan('stop moving the mouse with my eyes', app => '');
+ok(ref $stop_mouse_plan eq 'HASH' && ($stop_mouse_plan->{'do'} // '') eq 'eye_pointer'
+	&& ($stop_mouse_plan->{'params'}{'value'} // '') eq 'off',
+	'stop moving the mouse with my eyes detaches the gaze');
+my $master_plan = help::guide_intent_plan('turn eye tracking off for the mouse pointer', app => '');
+ok(ref $master_plan eq 'HASH' && ($master_plan->{'do'} // '') eq 'eye_tracking'
+	&& ($master_plan->{'params'}{'value'} // '') eq 'off',
+	'a phrase about eye tracking stays the master switch');
+ok(!defined help::eye_pointer_intent_plan('how does the gaze pointer work'),
+	'a question about the gaze pointer is not a toggle');
 
 # ------------------------------------------- the Guide template renders
 my $guide_src = read_file("$root/templates/apps/intelligence/guide.html.ep");
@@ -580,6 +677,7 @@ my $guide_html = eval {
 			eye_tracking => 1,
 			face_tracking => 1,
 			eye_click => 1,
+			eye_pointer => 1,
 			face_profiles => [ { uuid => 'fp1', name => 'Face Owner Test', when => 'today' } ],
 			subjects => [], voice_profiles => [], persona_grants => [], persona_versions => [],
 		} });
@@ -588,6 +686,7 @@ is($@, '', 'the Guide template renders without dying') or diag($@);
 like($guide_html // '', qr/id="health_eye_tracking"[^>]*checked/, 'the eye-tracking switch starts checked');
 like($guide_html // '', qr/id="health_face_tracking"[^>]*checked/, 'the facial-recognition switch starts checked');
 like($guide_html // '', qr/id="health_eye_click"[^>]*checked/, 'the dwell-click switch starts checked');
+like($guide_html // '', qr/id="health_eye_pointer"[^>]*checked/, 'the pointer switch starts checked');
 like($guide_html // '', qr/id="health_face_enroll"/, 'the enrol button is drawn');
 like($guide_html // '', qr/class="health_remove health_face_forget" data-uuid="fp1"/, 'an enrolled face is listed with Forget');
 like($guide_html // '', qr/health_face_profiles/, 'the profile list is drawn');

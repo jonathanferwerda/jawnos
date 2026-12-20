@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6701 - eye tracking: gaze pointer toggle, edge push and phone tap
 - v0.1.6700 - downloads: the app release names 0.118.539 (jawnos-app-1537-0.118.539.apk)
 - v0.1.6699 - domain: map the code-index path filter helper in Loader
 - agent-write-mcp: add jawnos_focus and bounce XML subagent replies

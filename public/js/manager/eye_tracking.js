@@ -16,17 +16,23 @@
 	// Dwell click: hold one spot this long (screen fractions) to click it.
 	var DWELL_MS = 1200;
 	var DWELL_RADIUS = 0.035;
-	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [], log: [], dwell: null, pendingClick: null };
+	// Edge push: rest the gaze in this band (screen fractions) to scroll.
+	var EDGE_BAND = 0.03;
+	var EDGE_DWELL_MS = 600;
+	var EDGE_STEP_MS = 300;
+	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [], log: [], dwell: null, pendingClick: null, edge: null };
 	var ring = null;
 	var badge = null;
 	var lastEventAt = 0;
 	var injectBusy = false;
 	var lastInjectAt = 0;
+	var edgeBusy = false;
 
 	function eyeT(s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; }
 	function eyeOn() { return !!window.jawnos_eye_tracking; }
 	function faceOn() { return !!window.jawnos_face_tracking; }
 	function eyeClickOn() { return !!window.jawnos_eye_click; }
+	function eyePointerOn() { return window.jawnos_eye_pointer === undefined ? true : !!window.jawnos_eye_pointer; }
 	function eyeParams() {
 		return {
 			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
@@ -172,6 +178,7 @@
 		b.style.display = 'block';
 		var btext = eyeT(gaze.source === 'camera' ? 'Eye tracking (camera)' : 'Eye tracking (mouse)') + ' · '
 			+ (gaze.locked ? eyeT('locked') : eyeT('unlocked'))
+			+ (!eyePointerOn() ? (' · ' + eyeT('pointer detached')) : '')
 			+ (gaze.locked && gaze.why ? (' · ' + gaze.why) : '');
 		if (b.textContent !== btext) { b.textContent = btext; }
 		var dwellPct = 0;
@@ -187,6 +194,7 @@
 			r.style.borderColor = gaze.locked ? '#9a9a9a' : '#ffcc00';
 			r.style.opacity = gaze.locked ? '0.6' : '1';
 			r.setAttribute('data-dwell', String(Math.round(dwellPct * 100)));
+			r.setAttribute('data-edge', (gaze.edge && gaze.edge.dir) ? gaze.edge.dir : '');
 			r.style.background = dwellPct > 0
 				? 'radial-gradient(circle, rgba(255,204,0,' + (0.10 + 0.35 * dwellPct).toFixed(2) + ') 0%, rgba(255,204,0,0) 72%)'
 				: '';
@@ -196,9 +204,10 @@
 			: eyeT('Eye tracking is active (mouse test)');
 		var paused = (gaze.source === 'camera' && Date.now() < gaze.suppressUntil)
 			? (' · ' + eyeT('Paused for the mouse')) : '';
+		var detached = !eyePointerOn() ? (' · ' + eyeT('Gaze pointer is off')) : '';
 		eyeStatus((gaze.locked ? eyeT('Eye tracking is locked') : active)
 			+ (gaze.why ? (': ' + gaze.why) : '')
-			+ paused
+			+ paused + detached
 			+ (faceOn() ? (' · ' + eyeT('Samples') + ': ' + gaze.samples) : ''));
 	}
 
@@ -220,6 +229,10 @@
 			eyeDwellReset();
 			return;
 		}
+		if (eyePointerOn() && eyeEdgeDir(sample)) {
+			eyeDwellReset();
+			return;
+		}
 		var now = sample.t;
 		if (!gaze.dwell) {
 			gaze.dwell = { nx: sample.nx, ny: sample.ny, since: now, fired: false };
@@ -236,6 +249,47 @@
 			gaze.dwell.fired = true;
 			eyeInject(sample, true);
 		}
+	}
+
+	// Edge push: resting the gaze in the outer band of the screen scrolls the
+	// content under it (the wheel follows the same gaze point). Only while the
+	// gaze is attached to the pointer and unlocked; moving out of the band stops
+	// it, and the outer band does not dwell-click.
+	function eyeEdgeDir(sample) {
+		if (!sample || typeof sample.nx !== 'number' || typeof sample.ny !== 'number') { return null; }
+		var nx = eyeClamp(sample.nx);
+		var ny = eyeClamp(sample.ny);
+		var dl = nx, dr = 1 - nx, dt = ny, db = 1 - ny;
+		var m = Math.min(dl, dr, dt, db);
+		if (m > EDGE_BAND) { return null; }
+		if (m === dl) { return 'left'; }
+		if (m === dr) { return 'right'; }
+		if (m === dt) { return 'up'; }
+		return 'down';
+	}
+	function eyeEdgeReset() { gaze.edge = null; }
+	function eyeEdgeUpdate(sample) {
+		if (!sample || sample.source !== 'camera' || !eyeOn() || !eyePointerOn()) {
+			eyeEdgeReset();
+			return;
+		}
+		var gate = faceGateInfo();
+		var unlocked = !(gate.needed && !gate.ok);
+		if (!faceOn() || document.hidden || !unlocked || Date.now() < gaze.suppressUntil) {
+			eyeEdgeReset();
+			return;
+		}
+		var dir = eyeEdgeDir(sample);
+		if (!dir) { eyeEdgeReset(); return; }
+		var now = sample.t;
+		if (!gaze.edge || gaze.edge.dir !== dir) {
+			gaze.edge = { dir: dir, since: now, last: 0 };
+			return;
+		}
+		if ((now - gaze.edge.since) < EDGE_DWELL_MS) { return; }
+		if (gaze.edge.last && (now - gaze.edge.last) < EDGE_STEP_MS) { return; }
+		gaze.edge.last = now;
+		eyePush(sample, dir);
 	}
 
 	function eyeSample(x, y, ev, opts) {
@@ -271,8 +325,9 @@
 			if (gaze.log.length > 24) { gaze.log.shift(); }
 		}
 		eyeDwellUpdate(sample);
+		eyeEdgeUpdate(sample);
 		eyeRender();
-		if (source === 'camera' && !gaze.locked && now >= gaze.suppressUntil) {
+		if (source === 'camera' && !gaze.locked && now >= gaze.suppressUntil && eyePointerOn()) {
 			eyeInject(sample);
 		}
 		if (now - lastEventAt >= 50) {
@@ -335,6 +390,31 @@
 		});
 	}
 
+	function eyePush(sample, dir) {
+		if (edgeBusy || !eyeOn() || !faceOn() || !eyePointerOn()) { return; }
+		if (Date.now() < gaze.suppressUntil) { return; }
+		edgeBusy = true;
+		var s = eyeScreen();
+		$.ajax({
+			url: '/manager/intelligence/gaze',
+			type: 'POST',
+			data: $.extend({
+				nx: sample.nx, ny: sample.ny,
+				frame_w: Math.round(s.sw), frame_h: Math.round(s.sh),
+				wheel: dir,
+			}, eyeParams()),
+			dataType: 'json',
+			timeout: 4000,
+			success: function (r) {
+				if (r && r.ok) { return; }
+				if (r && r.locked) { gaze.suppressUntil = Date.now() + 1500; }
+				if (r && r.error) { eyeStatus(r.error); }
+			},
+			error: function () { gaze.suppressUntil = Date.now() + 1500; },
+			complete: function () { edgeBusy = false; }
+		});
+	}
+
 	function eyeBool(v) {
 		if (v === true || v === 1 || v === '1' || v === 'on') { return 1; }
 		if (v === false || v === 0 || v === '0' || v === 'off') { return 0; }
@@ -364,7 +444,10 @@
 		if (fBox) { fBox.checked = faceOn(); }
 		var cBox = document.getElementById('health_eye_click');
 		if (cBox) { cBox.checked = eyeClickOn(); }
+		var pBox = document.getElementById('health_eye_pointer');
+		if (pBox) { pBox.checked = eyePointerOn(); }
 		if (!eyeOn() || !eyeClickOn()) { eyeDwellReset(); }
+		if (!eyePointerOn()) { eyeEdgeReset(); }
 		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
 		// Facial recognition gates eye tracking; on its own it must not hold the
 		// camera open and run the 3-second face check (a phone got hot doing it).
@@ -394,6 +477,7 @@
 				if (op === 'eye_tracking') { window.jawnos_eye_tracking = (r.value === 'on') ? 1 : 0; }
 				else if (op === 'face_tracking') { window.jawnos_face_tracking = (r.value === 'on') ? 1 : 0; }
 				else if (op === 'eye_click') { window.jawnos_eye_click = (r.value === 'on') ? 1 : 0; }
+				else if (op === 'eye_pointer') { window.jawnos_eye_pointer = (r.value === 'on') ? 1 : 0; }
 				eyeApply();
 				if (typeof done === 'function') { done(r); }
 			},
@@ -412,6 +496,7 @@
 		if (ev && ev.type === 'pointerdown') {
 			gaze.suppressUntil = Date.now() + 1500;
 			eyeDwellReset();
+			eyeEdgeReset();
 			eyeRender();
 			return true;
 		}
@@ -433,6 +518,7 @@
 				if (!near) {
 					gaze.suppressUntil = Date.now() + 1500;
 					eyeDwellReset();
+					eyeEdgeReset();
 					eyeRender();
 				}
 			}
@@ -467,6 +553,14 @@
 	window.jawnosGazeTurn = eyeGazeTurn;
 	window.jawnosEyeScreen = { screen: eyeScreen, toFraction: eyeToFraction, fromFraction: eyeFromFraction };
 	window.jawnosEyeTrackingSet = eyeSetState;
+	window.jawnosEyePointerSet = function (value) {
+		var b = eyeBool(value);
+		if (b !== null) { window.jawnos_eye_pointer = b; }
+		var box = document.getElementById('health_eye_pointer');
+		if (box) { box.checked = !!window.jawnos_eye_pointer; }
+		if (!eyePointerOn()) { eyeEdgeReset(); }
+		eyeApply();
+	};
 	window.jawnosEyeTracking = {
 		sample: eyeSample,
 		setSource: function (src) {
@@ -478,6 +572,7 @@
 				gaze.log = [];
 				gaze.suppressUntil = 0;
 				eyeDwellReset();
+				eyeEdgeReset();
 				eyeRender();
 			}
 		},
@@ -502,6 +597,10 @@
 		$(document).on('change', '#health_eye_click', function () {
 			var box = this;
 			eyePost('eye_click', $(box).is(':checked') ? 'on' : 'off', box);
+		});
+		$(document).on('change', '#health_eye_pointer', function () {
+			var box = this;
+			eyePost('eye_pointer', $(box).is(':checked') ? 'on' : 'off', box);
 		});
 		$(function () { eyeApply(); });
 	}

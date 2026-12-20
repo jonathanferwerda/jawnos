@@ -121,6 +121,14 @@ sub desk_bootstrap_stable {
 		$b{$eye_setting} = (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 	}
 
+	# Gaze moves the pointer: on unless this screen or the house turned it off,
+	# so ticking Eye tracking and Facial recognition still moves the pointer as
+	# before; detaching keeps the gaze ring and the Guide's window hint.
+	my $eye_pointer = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer' }) };
+	$eye_pointer = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer', device => 'all' }) }
+		unless defined $eye_pointer && !ref $eye_pointer && length $eye_pointer;
+	$b{'eye_pointer'} = (defined $eye_pointer && !ref $eye_pointer && $eye_pointer eq 'off') ? 0 : 1;
+
 	# The Guide panel's camera-gesture rating switch: house-wide (the same row
 	# guide_feedback.js writes), so every screen offers the gesture after an
 	# answer; default off until a person ticks it.

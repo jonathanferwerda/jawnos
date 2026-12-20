@@ -8046,6 +8046,45 @@ sub quick_reply_plan {
 # then the softer start/delayed and acknowledgment shapes. The voice calls the
 # same chain, so a spoken request the panel can fulfil without a model is
 # claimed there too instead of falling back to the model or failing.
+# "detach the gaze from the mouse" / "move the pointer with your eyes":
+# attach or detach the eyes from the pointer without turning tracking off.
+# Only clear on/off shapes reach here; a question stays with the model.
+sub eye_pointer_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	my $about = $norm =~ /\b(?:mouse|pointer|cursor)\b/
+		|| $norm =~ /\b(?:gaze|eyes?|eye\s*track(?:ing|er))\s+(?:attached|binding|bound|tied|linked|detached|unattached)\b/;
+	return undef unless $about;
+	return undef if $norm =~ /^(?:what|how|when|where|who|why|which|is|are|was|were|read|list|show|tell|explain|does|do|can|could|should|would)\b/;
+	return undef unless $norm =~ /\b(?:gaze|eyes?|eye\s*track(?:ing|er))\b/
+		|| $norm =~ /\b(?:attach|detach|bind|unbind|tie|untie|connect|disconnect|link|unlink)\b/;
+	# A phrase about the master Eye tracking switch stays with eye_tracking.
+	return undef if $norm =~ /\beye\s*track(?:ing|er)\b/
+		&& $norm !~ /\b(?:attach|detach|bind|unbind|tie|untie|connect|disconnect|link|unlink|move|drive|control)\b/;
+	my $value;
+	if ($norm =~ /\b(?:detach|unbind|untie|disconnect|unlink|separate|unattach)\b/
+		|| $norm =~ /\b(?:gaze|eye)\s+(?:mouse|pointer|cursor)\s+off\b/
+		|| $norm =~ /\b(?:turn|switch|put|set)\b.*\b(?:off|down)\b/
+		|| $norm =~ /\b(?:stop|disable|deactivate|halt|end)\b/
+		|| $norm =~ /\b(?:do\s*not|don\s*t)\s+(?:move|drive|control)\s+(?:the\s+)?(?:mouse|pointer|cursor)\b/) {
+		$value = 'off';
+	}
+	elsif ($norm =~ /\b(?:attach|bind|tie|connect|link)\b/
+		|| $norm =~ /\b(?:gaze|eye)\s+(?:mouse|pointer|cursor)\s+on\b/
+		|| $norm =~ /\b(?:turn|switch|put|set)\b.*\b(?:on|up)\b/
+		|| $norm =~ /\b(?:start|enable|activate|begin|resume)\b/
+		|| $norm =~ /\b(?:move|drive|control)\s+(?:the\s+)?(?:mouse|pointer|cursor)\s+with\s+(?:my\s+|your\s+)?eyes?\b/) {
+		$value = 'on';
+	}
+	return undef unless defined $value;
+	return {
+		action => 'app', app => 'intelligence', do => 'eye_pointer',
+		params => { value => $value }, final => 1,
+	};
+}
+
 # "start eye tracking" / "stop eye tracking": the Guide pill's camera pointer.
 # Only clear on/off shapes reach here; a question about eye tracking stays with
 # the model, and the face gate still decides whose eyes may move the pointer.
@@ -8054,7 +8093,7 @@ sub eye_tracking_intent_plan {
 	return undef unless defined $question && length "$question";
 	my $norm = _data_plan_normal($question);
 	return undef unless length $norm;
-	return undef unless $norm =~ /\b(?:eye\s*track(?:ing|er)|gaze\s+(?:control|pointer))\b/;
+	return undef unless $norm =~ /\b(?:eye\s*track(?:ing|er)|gaze\s+control)\b/;
 	return undef if $norm =~ /^(?:what|how|when|where|who|why|which|is|are|was|were|read|list|show|tell|explain|does|do|can|could|should|would)\b/;
 	my $value;
 	if ($norm =~ /\beye\s*track(?:ing|er)\s+off\b/
@@ -8102,6 +8141,7 @@ sub guide_intent_plan {
 		|| &open_url_intent_plan($question)
 		|| &screen_intent_plan($question)
 		|| &window_intent_plan($question)
+		|| &eye_pointer_intent_plan($question)
 		|| &eye_tracking_intent_plan($question)
 		|| &delayed_intent_plan($question)
 		|| &stop_intent_plan($question)

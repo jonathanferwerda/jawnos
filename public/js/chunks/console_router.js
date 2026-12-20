@@ -59,6 +59,18 @@ var jawnosConsoleCommands = {
 		else if (face === 'off') { window.jawnos_face_tracking = 0; }
 		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
 	},
+	// A Guide/settings change to the gaze pointer: detach or attach the eyes to
+	// the mouse without turning eye tracking off.
+	eyePointer: function (a) {
+		if (typeof window.jawnosEyePointerSet === 'function') {
+			window.jawnosEyePointerSet(String(a[0] || ''));
+			return;
+		}
+		var on = String(a[0] || '');
+		if (on === 'on') { window.jawnos_eye_pointer = 1; }
+		else if (on === 'off') { window.jawnos_eye_pointer = 0; }
+		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
+	},
 	appointmentDetailGrabber: function (a) {
 		if (typeof appointmentDetailGrabber === 'function') { appointmentDetailGrabber(String(a[0]), String(a[1])); }
 	},

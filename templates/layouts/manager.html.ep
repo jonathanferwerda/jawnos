@@ -36,6 +36,7 @@
 			var jawnos_eye_tracking = <%= $desk->{'eye_tracking'} ? 1 : 0 %>;
 			var jawnos_face_tracking = <%= $desk->{'face_tracking'} ? 1 : 0 %>;
 			var jawnos_eye_click = <%= $desk->{'eye_click'} ? 1 : 0 %>;
+			var jawnos_eye_pointer = <%= $desk->{'eye_pointer'} ? 1 : 0 %>;
 			// The Guide panel's camera-gesture rating switch (house-wide): when it
 			// is on, guide_feedback.js watches for a verdict bar and reads a 👍/👎
 			// shown to the camera. Off by default; no camera opens while it is off.

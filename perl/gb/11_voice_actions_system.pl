@@ -1213,7 +1213,7 @@ push @gb::app_actions_fallback, (
 			read_params => { app => 'health', setting => 'eye_tracking' },
 			miss => 'the eye tracking setting did not change',
 		},
-		speech => sub {
+			speech => sub {
 			my ($d, $p) = @_;
 			$d = ref $d eq 'HASH' ? $d : {};
 			$p = ref $p eq 'HASH' ? $p : {};
@@ -1221,6 +1221,31 @@ push @gb::app_actions_fallback, (
 			return 'Eye tracking is on. Only your face unlocks the pointer.'
 				if $raw =~ /^(?:on|1|yes|true|start|enable)$/i;
 			return 'Eye tracking is off; the pointer is yours again.';
+		},
+	},
+	{
+		app => 'intelligence', do => 'eye_pointer', kind => 'write',
+		method => 'post', route => '/manager/intelligence/eye_pointer',
+		params => {
+			value => 'on to move the mouse pointer with the eyes, off to leave the mouse alone',
+		},
+		required => { value => 'on or off' },
+		confirm => 'I can attach or detach the gaze from the mouse pointer. Confirm it and I will.',
+		desc => 'attach or detach the gaze from the mouse pointer',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => '$value',
+			read_params => { app => 'health', setting => 'eye_pointer' },
+			miss => 'the gaze pointer setting did not change',
+		},
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = ref $d eq 'HASH' ? $d : {};
+			$p = ref $p eq 'HASH' ? $p : {};
+			my $raw = length($d->{'value'} // '') ? $d->{'value'} : ($p->{'value'} // '');
+			return 'The eyes move the pointer again.'
+				if $raw =~ /^(?:on|1|yes|true|start|enable|attach)$/i;
+			return 'The gaze is detached from the mouse; the pointer is yours.';
 		},
 	},
 

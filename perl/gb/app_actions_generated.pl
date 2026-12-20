@@ -2461,6 +2461,33 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'intelligence',
+		do => 'eye_pointer',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/intelligence/eye_pointer',
+		desc => 'attach or detach the gaze from the mouse pointer',
+		params => {
+			'value' => 'on to move the mouse pointer with the eyes, off to leave the mouse alone',
+		},
+		required => {
+			'value' => 'on or off',
+		},
+		confirm => 'I can attach or detach the gaze from the mouse pointer. Confirm it and I will.',
+		verify => {
+			'app' => 'configure',
+			'do' => 'setting_read',
+			'equals' => '$value',
+			'field' => 'value',
+			'miss' => 'the gaze pointer setting did not change',
+			'read_params' => {
+				'app' => 'health',
+				'setting' => 'eye_pointer',
+			},
+		},
+		speaks => 1,
+	},
+	{
 		app => 'market',
 		do => 'needs',
 		kind => 'read',
