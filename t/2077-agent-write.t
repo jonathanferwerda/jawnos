@@ -612,4 +612,75 @@ unlike($out, qr/^sha256: /m, "--json guarded write prints no human sha256 line")
 ($code, $out, $err) = run_aw($wt, "", "--help");
 like($out, qr/--expect-sha256/, "--help mentions --expect-sha256");
 
+
+# --- preflight hard refusals: generated/protected targets -------------------
+make_path("$wt/perl/gb", "$wt/docs", "$wt/perl/language");
+put_file("$wt/VERSION", "1.0.0\n");
+put_file("$wt/docs/CHANGELOG.md", "# changelog\n");
+put_file("$wt/perl/gb/app_actions_generated.pl", "# generated\n");
+for my $case (
+	[ 'perl/gb/app_actions_generated.pl', qr/generated jawncode registry.*jawncode_emit_registry\.pl/, "$wt/perl/gb/app_actions_generated.pl" ],
+	[ 'VERSION', qr/version_bump\.pl/, "$wt/VERSION" ],
+	[ 'docs/CHANGELOG.md', qr/lander writes docs\/CHANGELOG\.md/, "$wt/docs/CHANGELOG.md" ],
+) {
+	my ($path, $re, $full) = @$case;
+	my $before = read_raw($full);
+	($code, $out, $err) = run_aw($wt, "changed content\n", $path);
+	isnt($code, 0, "refuses generated/protected target $path");
+	like($out . $err, $re, "refusal for $path names the right action");
+	is(read_raw($full), $before, "$path is unchanged after refusal");
+}
+
+# --- preflight hard refusal: secret literal ---------------------------------
+($code, $out, $err) = run_aw($wt, "package Secret;\nmy \$k = 'AKIAABCDEFGHIJKLMNOP';\n1;\n", 'lib/Secret.pm');
+isnt($code, 0, 'a secret literal refuses the write');
+ok(!-e "$wt/lib/Secret.pm", 'secret refusal creates no file');
+like($out . $err, qr/secret literal \(AWS access key\) at line 2; not written/, 'secret refusal names the kind and line');
+unlike($out . $err, qr/AKIA/, 'secret refusal never echoes the matched value');
+
+my $batch_secret = JSON::PP->new->encode([
+	{ path => 'lib/SecretBatchOk.pm', content => "package SecretBatchOk;\n1;\n" },
+	{ path => 'lib/SecretBatchBad.pm', content => "package SecretBatchBad;\nmy \$k = 'AKIAABCDEFGHIJKLMNOP';\n1;\n" },
+]);
+($code, $out, $err) = run_aw($wt, $batch_secret, '--batch');
+isnt($code, 0, 'batch refuses a secret literal');
+ok(!-e "$wt/lib/SecretBatchOk.pm", 'batch secret refusal writes no earlier entry');
+ok(!-e "$wt/lib/SecretBatchBad.pm", 'batch secret refusal creates no bad entry');
+like($out . $err, qr/batch entry 1 \(lib\/SecretBatchBad\.pm\): content looks like a secret literal \(AWS access key\) at line 2/, 'batch secret refusal names the entry, path, kind and line');
+
+# --- preflight hint: new core labels in language catalogs -------------------
+put_file("$wt/perl/language/en.pl", "our %lang = (\n\t'new_label' => 'New',\n);\n1;\n");
+put_file("$wt/perl/language/fr.pl", "our %lang = (\n);\n1;\n");
+($code, $out, $err) = run_aw($wt, "package LangDemo;\nsub demo { return subs::lang('new_label') }\n1;\n", 'lib/LangDemo.pm');
+is($code, 0, 'writing a new label succeeds') or diag("stderr: $err");
+like($out, qr/^hint: new core label 'new_label' missing from language catalogs: fr\b/m, 'missing-label hint names the key and fr');
+
+put_file("$wt/perl/language/en.pl", "our %lang = (\n\t'new_label' => 'New',\n\t'both_label' => 'Both',\n);\n1;\n");
+put_file("$wt/perl/language/fr.pl", "our %lang = (\n\t'new_label' => 'Nouveau',\n\t'both_label' => 'Deux',\n);\n1;\n");
+($code, $out, $err) = run_aw($wt, "package LangDemo2;\nsub demo2 { return subs::lang('both_label') }\n1;\n", 'lib/LangDemo2.pm');
+is($code, 0, 'writing a label present in every catalog succeeds') or diag("stderr: $err");
+unlike($out, qr/^hint: .*new core label 'both_label'/m, 'no missing-label hint when every catalog has the key');
+
+($code, $out, $err) = run_aw($wt, "package LangDyn;\nsub demo3 { my \$x = 'dyn'; return subs::lang(\$x) }\n1;\n", 'lib/LangDyn.pm');
+is($code, 0, 'writing a dynamic subs::lang call succeeds') or diag("stderr: $err");
+unlike($out, qr/^hint: .*new core label/m, 'a dynamic subs::lang key adds no label hint');
+
+# --- preflight hint: non-fixture contacts -----------------------------------
+my $bad_contact = "package Contact;\n" . '# person@realcompany.com' . "\n" . '# 250-555-1212' . "\n1;\n";
+($code, $out, $err) = run_aw($wt, $bad_contact, 'lib/Contact.pm');
+is($code, 0, 'non-fixture contacts are written with a hint') or diag("stderr: $err");
+like($out, qr/^hint: non-fixture email address added at line 2 \(AGENTS\.md fixtures rule\)/m, 'email hint names the line, not the address');
+like($out, qr/^hint: non-fixture phone number added at line 3 \(AGENTS\.md fixtures rule\)/m, 'phone hint names the line, not the number');
+unlike($out, qr/realcompany|250-555-1212/, 'contact hints never echo the values');
+
+my $good_contact = "package ContactOk;\n" . '# testing@example.com' . "\n" . '# 5199188319' . "\n" . '# 555 123 4567' . "\n1;\n";
+($code, $out, $err) = run_aw($wt, $good_contact, 'lib/ContactOk.pm');
+is($code, 0, 'fixture contacts are written') or diag("stderr: $err");
+unlike($out, qr/non-fixture (?:email|phone)/, 'fixture contacts add no contact hint');
+
+# --- preflight hint: jawncode command ---------------------------------------
+($code, $out, $err) = run_aw($wt, "package things;\n1;\n", 'perl/gb/app_actions.jawncode');
+is($code, 0, 'writing a jawncode source succeeds') or diag("stderr: $err");
+like($out, qr/^hint: .*jawncode_emit_registry\.pl/m, 'jawncode hint names the emit command');
+
 done_testing();

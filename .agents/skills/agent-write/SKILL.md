@@ -124,6 +124,19 @@ A heredoc is one terminal command. If the content is large, write it in parts:
 create the file with the first part, then append with `--patch` hunks or a small
 generator script.
 
+## Preflight checks
+
+Before any write (single, `--patch`, `--diff`, `--batch` and `--dry-run`,
+all-or-nothing in a batch), the script refuses generated or protected targets
+(jawncode `*_generated.pl` registries, `VERSION`, `docs/CHANGELOG.md`,
+`.pio/` and `build/`) and high-confidence secret literals (private key headers,
+AWS/Alibaba/GitHub/OpenAI-style tokens) in changed content; it names the secret
+kind and line but never echoes the value. After a write it adds `hint:` lines
+for new core labels missing from the `perl/language/*.pl` catalogs, for
+non-fixture email or phone contacts added (`AGENTS.md` fixtures rule), and for
+jawncode changes the exact `perl scripts/jawncode_emit_registry.pl ... --guard`
+command.
+
 ## What it does
 
 - Resolves the path inside the repo or any registered worktree, strips a

@@ -281,6 +281,18 @@ sub resolve_target {
 	$rel =~ s{^/+}{};
 	return (undef, 'that path is the repo root') unless length $rel;
 	return (undef, 'that path is a folder') if -d $real;
+	if ($rel =~ m{^perl/gb/(?:app_actions|guide_tools|coding_tools|capability_policy)_generated\.pl$}) {
+		return (undef, "generated jawncode registry: edit the .jawncode source and run perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --coding-module-out --policy-out --policy-module-out and --guard ($rel)");
+	}
+	if ($rel eq 'VERSION') {
+		return (undef, "VERSION is bumped by scripts/version_bump.pl (or the lander), not edited by hand");
+	}
+	if ($rel eq 'docs/CHANGELOG.md') {
+		return (undef, "the lander writes docs/CHANGELOG.md");
+	}
+	if ($rel =~ m{^(?:\.pio|build)/}) {
+		return (undef, "generated build directory: do not write generated build output ($rel)");
+	}
 	for my $re (@FORBIDDEN) {
 		return (undef, "that path is not allowed ($rel)") if $rel =~ $re;
 	}
@@ -579,14 +591,125 @@ sub sub_names {
 	return @names;
 }
 
+my @SECRET_PATTERNS = (
+	[qr/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, 'private key header'],
+	[qr/(?<![A-Z0-9])AKIA[0-9A-Z]{16}(?![A-Z0-9])/, 'AWS access key'],
+	[qr/(?<![A-Za-z0-9])LTAI[0-9A-Za-z]{12,}/, 'Alibaba access key'],
+	[qr/(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{36}(?![A-Za-z0-9])/, 'GitHub token'],
+	[qr/(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}/, 'GitHub fine-grained token'],
+	[qr/(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/, 'OpenAI-style API key'],
+);
+
+# Lines of new_text that were added relative to old_text (all lines of a new
+# file; otherwise a line multiset subtraction). Returns [line_number, text].
+sub added_lines {
+	my ($old_text, $new_text, $is_new) = @_;
+	my $nt = defined $new_text ? $new_text : '';
+	my @new = split /\n/, $nt, -1;
+	my @added;
+	if ($is_new || !defined $old_text) {
+		for my $i (0 .. $#new) {
+			push @added, [ $i + 1, $new[$i] ];
+		}
+		return @added;
+	}
+	my %old_count;
+	$old_count{$_}++ for split /\n/, $old_text, -1;
+	for my $i (0 .. $#new) {
+		my $line = $new[$i];
+		if ($old_count{$line}) {
+			$old_count{$line}--;
+		}
+		else {
+			push @added, [ $i + 1, $line ];
+		}
+	}
+	return @added;
+}
+
+sub secret_problem {
+	my ($old_text, $new_text, $is_new) = @_;
+	for my $al (added_lines($old_text, $new_text, $is_new)) {
+		my ($no, $text) = @$al;
+		for my $pat (@SECRET_PATTERNS) {
+			return ($pat->[1], $no) if $text =~ $pat->[0];
+		}
+	}
+	return ();
+}
+
 sub path_hints {
-	my ($rel, $is_new, $old_text, $new_text) = @_;
+	my ($rel, $is_new, $old_text, $new_text, $root) = @_;
 	my @hints;
 	my %seen;
 	my $add = sub {
 		my ($h) = @_;
 		push @hints, $h unless $seen{$h}++;
 	};
+	my @added = added_lines($old_text, $new_text, $is_new);
+	{
+		my $extract_keys = sub {
+			my ($t) = @_;
+			my %k;
+			while (($t // '') =~ /subs::lang\(\s*(['"])([A-Za-z0-9_.-]+)\1\s*\)/g) {
+				$k{$2} = 1;
+			}
+			return %k;
+		};
+		my %old_keys = $extract_keys->($old_text);
+		my %new_keys = $extract_keys->($new_text);
+		my @added_keys = sort grep { !$old_keys{$_} } keys %new_keys;
+		if (@added_keys && defined $root && length $root && -d "$root/perl/language") {
+			my @catalogs = sort glob("$root/perl/language/*.pl");
+			if (@catalogs) {
+				my %cat_text;
+				for my $cat (@catalogs) {
+					(my $code = basename($cat)) =~ s/\.pl$//;
+					$cat_text{$code} = read_raw($cat);
+				}
+				for my $key (@added_keys) {
+					my $q = quotemeta($key);
+					my @missing = sort grep {
+						$cat_text{$_} !~ /(?:'$q'|"$q")\s*=>/
+					} keys %cat_text;
+					next unless @missing;
+					my @shown = splice(@missing, 0, 8);
+					my $more = @missing ? ', ...' : '';
+					$add->("new core label '$key' missing from language catalogs: " . join(', ', @shown) . "$more (add the key in all sixteen, docs/AGENTS-translation.md)");
+				}
+			}
+		}
+	}
+	{
+		my (@email_lines, @phone_lines);
+		my (%seen_email, %seen_phone);
+		for my $al (@added) {
+			my ($no, $line) = @$al;
+			while ($line =~ /([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g) {
+				my ($local, $domain) = (lc $1, lc $2);
+				my $ok = 0;
+				$ok = 1 if "$local\@$domain" eq 'jonathan.ferwerda@outlook.com';
+				$ok = 1 if $local =~ /email_test|email_tester|testing|testings|testingser/;
+				$ok = 1 if $domain =~ /\A(?:example\.com|example\.test|example\.invalid|example\.org|example\.net|jawnos\.local)\z/
+					|| $domain =~ /\Ajawnos\./;
+				push @email_lines, $no unless $ok || $seen_email{$no}++;
+			}
+			while ($line =~ /\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/g) {
+				my $digits = $&;
+				$digits =~ s/\D//g;
+				$digits =~ s/^1(?=\d{10}\z)//;
+				my $ok = $digits eq '5199188319' || $digits =~ /\A555/
+					|| $digits eq '2505001000' || $digits eq '1114433128';
+				push @phone_lines, $no unless $ok || $seen_phone{$no}++;
+			}
+		}
+		my $line_label = sub {
+			my @n = sort { $a <=> $b } @_;
+			return @n == 1 ? "line $n[0]" : 'lines ' . join(', ', @n);
+		};
+		$add->('non-fixture email address added at ' . $line_label->(@email_lines) . ' (AGENTS.md fixtures rule)') if @email_lines;
+		$add->('non-fixture phone number added at ' . $line_label->(@phone_lines) . ' (AGENTS.md fixtures rule)') if @phone_lines;
+	}
 	my %old_sub = map { $_ => 1 } sub_names($old_text // '');
 	my @new_subs = grep { !$old_sub{$_} } sub_names($new_text // '');
 	if (@new_subs && $rel =~ m{^lib/JawnOS/Manager/Part\d+\.pm$}) {
@@ -608,7 +731,7 @@ sub path_hints {
 		$add->('help topic change: run perl scripts/help_audit.pl and t/11-help.t');
 	}
 	if ($rel =~ m{^perl/gb/(?:app_actions|guide_tools|coding_tools|capability_policy)(?:_generated)?\.(?:jawncode|pl)$}) {
-		$add->('capability change: regenerate the jawncode registry + --guard; update t/628, t/631, t/639 (docs/jawncode.md)');
+		$add->('capability change: run perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --coding-module-out --policy-out --policy-module-out and --guard; update t/628, t/631, t/639 (docs/jawncode.md)');
 	}
 	if ($rel =~ m{^perl/language\.pl$}) {
 		$add->('core label change: add the key in all sixteen languages (docs/AGENTS-translation.md)');
@@ -740,7 +863,7 @@ sub emit_hints {
 	my @hints;
 	my %seen_h;
 	for my $rec (@$records) {
-		for my $hint (path_hints($rec->{'rel'}, $rec->{'is_new'}, $rec->{'previous'}, $rec->{'new_text'})) {
+		for my $hint (path_hints($rec->{'rel'}, $rec->{'is_new'}, $rec->{'previous'}, $rec->{'new_text'}, $rec->{'root'})) {
 			next if $seen_h{$hint}++;
 			push @hints, $hint;
 		}
@@ -983,6 +1106,11 @@ if ($batch) {
 			@hunks = @$hs;
 			$verb = 'patched';
 		}
+		my $changed = (!defined $previous || $new_text ne $previous) ? 1 : 0;
+		if ($changed) {
+			my ($skind, $sline) = secret_problem($previous, $new_text, !$existed);
+			fail("$label: content looks like a secret literal ($skind) at line $sline; not written") if defined $skind;
+		}
 		push @plans, {
 			index => $i,
 			path_given => "$p",
@@ -996,7 +1124,7 @@ if ($batch) {
 			new_text => $new_text,
 			hunks => \@hunks,
 			verb => $verb,
-			changed => (!defined $previous || $new_text ne $previous) ? 1 : 0,
+			changed => $changed,
 		};
 	}
 
@@ -1140,6 +1268,10 @@ else {
 my $display = display_of($abs);
 my $path_given = $arg;
 my $changed = (defined $previous && $new_text eq $previous) ? 0 : 1;
+if ($changed) {
+	my ($skind, $sline) = secret_problem($previous, $new_text, !$existed);
+	fail("content looks like a secret literal ($skind) at line $sline; not written") if defined $skind;
+}
 if (!$changed) {
 	print "no change to $display\n" unless $json;
 	if ($json) {
