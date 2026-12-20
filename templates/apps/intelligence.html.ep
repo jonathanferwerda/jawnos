@@ -98,6 +98,8 @@
 #intelligence .balance_projected { margin:4px 0 0; }
 #intelligence .balance_currency_note { margin:0; font-size:11.5px; opacity:.65; }
 #intelligence .balance_spark { display:block; width:100%; height:80px; color:var(--accent, currentColor); }
+#intelligence .intelligence_subscription_drop { margin:8px 0; }
+#intelligence .intelligence_subscription_drop .balance_spark { height:56px; }
 #intelligence .balance_rate { margin:4px 0 0; font-variant-numeric:tabular-nums; }
 #intelligence .balance_hours { margin:10px 0 0; }
 #intelligence .balance_hours_head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:13px; margin-bottom:3px; }

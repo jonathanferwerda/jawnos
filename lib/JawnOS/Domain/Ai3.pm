@@ -612,31 +612,41 @@ sub ai_alibaba_credits_poll {
 	};
 	$poll->{'reset_at'} = $doc->{'reset_at'} + 0
 		if defined $doc->{'reset_at'} && $doc->{'reset_at'} =~ /^\d+$/;
+	# Record the poll on the shared reading at once, with the row and chart point
+	# it implies. Waiting for the next ten-minute balance capture left the card
+	# showing new Credits while the line and bars still held the previous reading.
+	my $with_poll = { %{ ref $cur eq 'HASH' ? $cur : {} }, alibaba_credits => $poll };
+	my $sub_balance = &ai_subscription_balance({ now => $now, report => $with_poll });
+	my ($sub_provider) = grep { ($_->{'id'} || '') eq 'alibaba_subscription' } @{ &subs::ai_providers() };
+	my $sub_row = {
+		provider => 'alibaba_subscription',
+		label => (($sub_provider && $sub_provider->{'label'}) ? $sub_provider->{'label'} : 'Alibaba (subscription)'),
+		available => ($sub_balance->{'set'} ? $sub_balance->{'remaining_credits'} : undef),
+		currency => 'CREDITS',
+		note => ($sub_balance->{'set'} ? undef : 'enter current Alibaba Credits in the subscription card'),
+	};
+	my $rows = &ai_balance_rows_merge((ref $cur eq 'HASH' ? $cur->{'rows'} : undef), [ $sub_row ]);
+	my $history = &ai_balance_merge($with_poll, [ $sub_row ], $now, { keep_unlisted => 1 });
+	my $report = {
+		%{ ref $cur eq 'HASH' ? $cur : {} },
+		alibaba_credits => $poll,
+		rows => $rows,
+		history => $history,
+	};
+	$report->{'at'} = $now unless ($report->{'at'} || 0) > 0;
 	my $found = eval { &subs::db_select_simple('ai_balance_reading', ['uuid'], { uuid => 'ai_balance_reading' }) };
 	my $existing = $found ? $found->hashes->[0] : undef;
 	if ($existing && $existing->{'uuid'}) {
-		&subs::db_query(
-			"update ai_balance_reading set data = json_set(data, '\$.alibaba_credits', json(?)), timestamp = ?, server_time = ?"
-				. " where uuid = 'ai_balance_reading' and json_valid(data)",
-			encode_json($poll), $now, $now
-		);
+		&subs::db_update('ai_balance_reading', {
+			data => encode_json($report),
+			timestamp => $now, server_time => $now,
+		}, { uuid => 'ai_balance_reading' });
 	}
 	else {
-		my $report = { %{ ref $cur eq 'HASH' ? $cur : {} }, alibaba_credits => $poll };
 		&subs::db_insert('ai_balance_reading', {
 			uuid => 'ai_balance_reading', data => encode_json($report),
 			timestamp => $now, server_time => $now,
 		});
-	}
-	# Make sure the Cost pill opens on this account rather than on an All-
-	# providers total that cannot include a Credits balance; a person's own
-	# choice of another provider is left alone.
-	my $shown = eval { &subs::setting_grabber({ app => '__president', setting => 'ai_balance_provider', device => 'all' }) };
-	$shown = defined $shown && !ref $shown ? "$shown" : '';
-	$shown =~ s/^\s+|\s+$//g;
-	$shown =~ s/^"(.*)"$/$1/s;
-	if (!length $shown || $shown eq '__all') {
-		eval { &subs::setting_setter({ app => '__president', setting => 'ai_balance_provider', device => 'all', value => 'alibaba_subscription' }) };
 	}
 	&ai_balance_push($now);
 	return { ok => 1, %{$poll} };
@@ -814,12 +824,15 @@ sub ai_balance_thin_key {
 # (the Hour and Day bars' money), one an hour out to the week, one per three
 # hours out to the month, one a day out to the year, and nothing past 400 days.
 # A failed read is skipped rather than recorded as zero; a provider that leaves
-# the settings loses its line. A reading inside the same five minutes replaces
-# the last point instead of drawing a second one at the same minute.
+# the settings loses its line (unless the caller passes keep_unlisted for a
+# partial read such as one provider's Credit poll). A reading inside the same
+# five minutes replaces the last point instead of drawing a second one at the
+# same minute.
 sub ai_balance_merge {
-	my ($cur, $rows, $now) = @_;
+	my ($cur, $rows, $now, $opt) = @_;
 	$now = &subs::rightNow() unless defined $now;
 	$rows = [] unless ref $rows eq 'ARRAY';
+	$opt = {} unless ref $opt eq 'HASH';
 	# Copy the series rather than aliasing the caller's report: the merge thins
 	# and replaces points in place, and a pure helper must not edit its input.
 	my %history;
@@ -852,7 +865,7 @@ sub ai_balance_merge {
 	my $floor = $now - 400 * 24 * 60 * 60 * 1000;
 	my %listed = map { ($_->{'provider'} || '') => 1 } @{$rows};
 	foreach my $provider ( keys %history ) {
-		delete $history{$provider} unless $listed{$provider};
+		delete $history{$provider} unless $listed{$provider} || $opt->{'keep_unlisted'};
 	}
 	foreach my $row ( @{$rows} ) {
 		my $series = $history{ $row->{'provider'} };

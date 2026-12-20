@@ -536,7 +536,7 @@
 					<span class="cfg-note alibaba_access_key_note" style="margin:0;"></span>
 				</span>
 			</div>
-			<p class="cfg-note" style="margin:2px 0 6px;"><%= &subs::ui('Used only for the Token Plan GetSubscriptionStats API; the API key above is the model-call key. The API describes organization seats, so a Personal plan can return no reading and JawnOS falls back to the signed-in browser for the Credits.') %></p>
+			<div style="margin:2px 0 6px;"><%== &subs::help_note(&subs::ui('These AccessKey fields are used only for the Token Plan GetSubscriptionStats API; the API key above is the model-call key. The API describes organization seats, so a Personal plan can return no reading and JawnOS falls back to the signed-in browser for the Credits.'), topic => 'configure') %></div>
 			<% } %>
 			<% my @cfg_ids = ( $p->{'id'} || '' );
 			   push @cfg_ids, 'ollama_cloud' if ($p->{'id'} || '') eq 'ollama'; %>

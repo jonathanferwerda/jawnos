@@ -6,11 +6,8 @@
 <% my $balance_report = (ref $ai_balance eq 'HASH') ? $ai_balance : {}; %>
 <% my $ollama_source = &subs::ai_ollama_balance_source($balance_report); %>
 <div class="intelligence_card">
-	<h4><%= &subs::lang('configure.api_balances') %></h4>
-	<p class="intelligence_sub">
-		<%= &subs::ui('What is left on each provider account you have registered, where the provider reports it.') %>
-		<% if (!$balance_report->{'at'}) { %>Not read yet — this fills in a moment after boot.<% } %>
-	</p>
+	<h4><%= &subs::lang('configure.api_balances') %> <%== &subs::help_note(&subs::ui('What is left on each provider account you have registered, where the provider reports it.'), topic => 'intelligence') %></h4>
+	<% if (!$balance_report->{'at'}) { %><p class="intelligence_sub">Not read yet — this fills in a moment after boot.</p><% } %>
 	<%# Only an account on file is a row, and only a couple of those publish a
 	   balance, so the rest read — %>
 	<% my $balance_keys = &subs::settings_grabber({ app => 'mail', settings => [ &subs::ai_key_settings() ] }); %>
@@ -132,9 +129,17 @@
 <% my $sub_scale = $sub_per_list * $sub_credit_usd; %>
 <% my $sub_balance = (ref $sub->{'balance'} eq 'HASH') ? $sub->{'balance'} : {}; %>
 <% my $sub_poll = (ref $sub_balance->{'poll'} eq 'HASH') ? $sub_balance->{'poll'} : {}; %>
+<% my $sub_polled = (($sub_balance->{'source'} || '') eq 'poll' && $sub_poll->{'at'}) ? 1 : 0; %>
+<% my $sub_base_ccy = &subs::crypto_report_currency(); %>
+<% my $sub_help = [
+	&subs::ui('The subscription is billed in Credits, not tokens; this prices JawnOS\'s own calls at the plan rate from the published model list prices.'),
+	&subs::ui('JawnOS reads the plan\'s Credits automatically by trying the AccessKey API when one is set (set it under Configure → Plat, beside the Alibaba (subscription) key), and falls back to this machine\'s signed-in browser when the API has no reading or no AccessKey is set. The box above is a manual resync: enter the Credits the console shows and JawnOS charts the drop from there until the next automatic read.'),
+	($sub_polled
+		? &subs::ui('The polled balance comes from Alibaba\'s Token Plan API (or the console through this machine\'s signed-in browser) and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading.')
+		: &subs::ui('Credits above are estimated from JawnOS token usage; other tools on the same plan are not included, and the Alibaba console holds the account-wide balance.')),
+]; %>
 <div class="intelligence_card intelligence_subscription">
-	<h4><%= $sub_plan->{'label'} || &subs::ui('Alibaba (subscription)') %><% if (length($sub_plan->{'name'} // '')) { %> · <%= $sub_plan->{'name'} %><% } %></h4>
-	<p class="intelligence_sub"><%= &subs::ui('The subscription is billed in Credits, not tokens; this prices JawnOS\'s own calls at the plan rate from the published model list prices.') %></p>
+	<h4><%= $sub_plan->{'label'} || &subs::ui('Alibaba (subscription)') %><% if (length($sub_plan->{'name'} // '')) { %> · <%= $sub_plan->{'name'} %><% } %> <%== &subs::help_note($sub_help, topic => 'intelligence') %></h4>
 	<% if (!$sub->{'registered'}) { %>
 		<p class="intelligence_sub"><%= &subs::ui('No Token Plan API key is set yet — add it under Configure → Plat, under Provider access, as Alibaba (subscription).') %></p>
 	<% } %>
@@ -145,8 +150,7 @@
 		<button type="button" class="intelligence_subscription_credits_save"><%= &subs::ui('Save') %></button>
 		<span class="intelligence_sub intelligence_subscription_credits_note" role="status"></span>
 	</div>
-	<p class="intelligence_sub"><%= &subs::ui('JawnOS reads the plan\'s Credits automatically by trying the AccessKey API when one is set (set it under Configure → Plat, beside the Alibaba (subscription) key), and falls back to this machine\'s signed-in browser when the API has no reading or no AccessKey is set. The figure above is a manual resync: enter the Credits the console shows and JawnOS charts the drop from there until the next automatic read.') %></p>
-	<% if (($sub_balance->{'source'} || '') eq 'poll' && $sub_poll->{'at'}) { %>
+	<% if ($sub_polled) { %>
 		<p class="intelligence_sub intelligence_subscription_balance">
 			<%= ($sub_poll->{'source'} || '') eq 'accesskey' ? &subs::ui('Alibaba API') : &subs::ui('Alibaba console') %>: <%= $sub_credits->($sub_balance->{'poll_used_credits'} || 0) %> / <%= $sub_num->($sub_balance->{'poll_total_credits'} || 0) %> <%= &subs::ui('credits used') %>
 			(<%= sprintf('%.2f', $sub_balance->{'poll_percentage'} || 0) %>%)
@@ -163,6 +167,27 @@
 			· <%= &subs::ui('saved') %> <span class="time" timestamp="<%= $sub_balance->{'input_at'} %>"></span>
 			· <%= &subs::ui('JawnOS spent') %> <%= $sub_credits->($sub_balance->{'used_credits'} || 0) %> <%= &subs::ui('credits') %> (<%= &subs::currency_money($sub_balance->{'used_usd'} || 0) %> USD)
 		</p>
+	<% } %>
+	<% my $sub_hist = (ref $balance_report->{'history'} eq 'HASH' && ref $balance_report->{'history'}->{'alibaba_subscription'} eq 'ARRAY') ? $balance_report->{'history'}->{'alibaba_subscription'} : []; %>
+	<% my @sub_points = map { { t => $_->{'t'}, v => $_->{'v'} } } grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} } @{$sub_hist}; %>
+	<% if ($sub_polled && defined $sub_balance->{'remaining_credits'} && $sub_poll->{'at'}) { %>
+		<% push @sub_points, { t => $sub_poll->{'at'}, v => $sub_balance->{'remaining_credits'} } if !@sub_points || $sub_poll->{'at'} > $sub_points[-1]{'t'}; %>
+	<% } %>
+	<% @sub_points = sort { $a->{'t'} <=> $b->{'t'} } @sub_points; %>
+	<% if (@sub_points >= 2) { %>
+		<% my $sub_drop = $sub_points[0]{'v'} - $sub_points[-1]{'v'}; %>
+		<% my $sub_drop_usd = $sub_drop * $sub_credit_usd; %>
+		<% my $sub_drop_base = &subs::currency_amount_base($sub_drop_usd, 'USD', $sub_base_ccy); %>
+		<div class="intelligence_subscription_drop">
+			<p class="intelligence_sub">
+				<b><%= &subs::ui('Account-wide drop') %></b>:
+				<%= $sub_credits->($sub_drop) %> <%= &subs::ui('credits') %>
+				(<%= &subs::currency_money($sub_drop_usd) %> USD<% if (defined $sub_drop_base) { %> · <%= &subs::currency_money($sub_drop_base) %> <%= $sub_base_ccy %><% } %>)
+				· <%= $sub_num->($sub_points[0]{'v'}) %> → <%= $sub_num->($sub_points[-1]{'v'}) %> <%= &subs::ui('credits') %>
+				· <span class="time" timestamp="<%= $sub_points[-1]{'t'} %>"></span>
+			</p>
+			<%== &subs::ai_balance_sparkline(\@sub_points, $sub_points[0]{'t'}, $sub_points[-1]{'t'}, 320, 56) %>
+		</div>
 	<% } %>
 	<div class="intelligence_scroll">
 		<table>
@@ -229,11 +254,6 @@
 		<% } %>
 	<% } else { %>
 		<p class="intelligence_sub"><%= &subs::ui('No JawnOS calls on this subscription in the last 30 days.') %></p>
-	<% } %>
-	<% if (($sub_balance->{'source'} || '') eq 'poll') { %>
-		<p class="intelligence_sub"><%= &subs::ui('The polled balance comes from Alibaba\'s Token Plan API (or the console through this machine\'s signed-in browser) and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading.') %></p>
-	<% } else { %>
-		<p class="intelligence_sub"><%= &subs::ui('Credits above are estimated from JawnOS token usage; other tools on the same plan are not included, and the Alibaba console holds the account-wide balance.') %></p>
 	<% } %>
 </div>
 <%= include 'apps/intelligence/code_chart', chart => &subs::ai_code_chart($balance_report) %>

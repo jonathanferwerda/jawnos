@@ -28,10 +28,11 @@ my $root = "$FindBin::Bin/..";
 	write_file("$tmp/.config/chromium/Default/Cookies", "placeholder");
 	no warnings 'redefine', 'once';
 	local $ENV{'HOME'} = $tmp;
-	my ($runs, $written, $updated_sql, $updated_args);
+	my ($runs, $written, $updated_row, $updated_where);
 	local *subs::ai_provider_ready = sub { return 1 };
 	local *subs::rightNow = sub { return 1700000000000 };
 	local *subs::ai_balance_report = sub { return { at => 0, rows => [], history => {} } };
+	local *subs::cache_get = sub { return undef };
 	local *subs::subprocessor_command = sub {
 		$runs++;
 		return { ok => 1, output => encode_json({
@@ -43,8 +44,8 @@ my $root = "$FindBin::Bin/..";
 	};
 	local *subs::db_select_simple = sub { return PollRows->new([]) };
 	local *subs::db_insert = sub { my ($table, $row) = @_; $written = $row; return 1 };
-	local *subs::db_update = sub { my ($table, $row) = @_; $written = $row; return 1 };
-	local *subs::db_query = sub { my ($sql, @args) = @_; $updated_sql = $sql; $updated_args = \@args; return 1 };
+	local *subs::db_update = sub { my ($table, $row, $where) = @_; $updated_row = $row; $updated_where = $where; $written = $row; return 1 };
+	local *subs::db_query = sub { return 1 };
 	local *subs::ai_balance_push = sub { return 1 };
 	my @saved_provider;
 	local *subs::setting_grabber = sub {
@@ -64,20 +65,38 @@ my $root = "$FindBin::Bin/..";
 	ok($written && ref $written->{'data'} eq '', 'the shared reading is written');
 	my $doc = eval { Mojo::JSON::decode_json($written->{'data'}) } || {};
 	is($doc->{'alibaba_credits'}->{'total_credits'}, 200000, 'with the polled Credits on the row');
+	my ($sub_row) = grep { ($_->{'provider'} || '') eq 'alibaba_subscription' } @{ $doc->{'rows'} || [] };
+	ok($sub_row, 'the poll adds the subscription row at once');
+	cmp_ok(abs(($sub_row->{'available'} || 0) - 198922.91), '<', 1e-6, 'with the polled remainder');
+	my $hist = ($doc->{'history'} || {})->{'alibaba_subscription'} || [];
+	ok(@{$hist}, 'and a chart point straight away');
+	cmp_ok(abs(($hist->[-1]{'v'} || 0) - 198922.91), '<', 1e-6, 'carrying the new remainder');
+	is($hist->[-1]{'t'}, 1700000000000, 'at the poll instant');
+	is($doc->{'at'}, 1700000000000, 'and a fresh reading is stamped');
 
-	is_deeply([ map { $_->{'setting'} } @saved_provider ], [ 'ai_balance_provider' ], 'the chart opens on the subscription');
-	is($saved_provider[0]->{'value'}, 'alibaba_subscription', 'when the chart was on All providers');
+	is(scalar @saved_provider, 0, 'a poll leaves the chosen chart provider alone');
 
-	# An existing shared row is updated key-by-key, not overwritten.
-	my $cur = { at => 1, rows => [], history => {} };
+	# An existing shared row is updated, and a partial poll keeps other providers.
+	my $cur = {
+		at => 1,
+		rows => [ { provider => 'ollama', label => 'Ollama', available => 5, currency => 'USD' } ],
+		history => { ollama => [ { t => 1000, v => 5, c => 'USD' } ] },
+	};
 	local *subs::ai_balance_report = sub { return $cur };
 	local *subs::db_select_simple = sub { return PollRows->new([ { uuid => 'ai_balance_reading' } ]) };
 	$written = undef;
 	$runs = 0;
 	subs::ai_alibaba_credits_poll({ force => 1 });
-	like($updated_sql // '', qr/json_set\(data, '\$\.alibaba_credits', json\(\?\)\)/,
-		'a poll updates only the Credits key');
-	is($updated_args->[1], 1700000000000, 'and stamps the poll instant');
+	ok($updated_row, 'an existing reading is updated');
+	is($updated_row->{'timestamp'}, 1700000000000, 'stamped with the poll instant');
+	my $upd = eval { Mojo::JSON::decode_json($updated_row->{'data'}) } || {};
+	is($upd->{'alibaba_credits'}->{'total_credits'}, 200000, 'with the polled Credits');
+	my @upd_rows = map { $_->{'provider'} || '' } @{ $upd->{'rows'} || [] };
+	ok((grep { $_ eq 'ollama' } @upd_rows), 'other provider rows are kept');
+	ok((grep { $_ eq 'alibaba_subscription' } @upd_rows), 'with the subscription beside them');
+	ok(@{ ($upd->{'history'} || {})->{'ollama'} || [] }, 'other history lines are kept');
+	ok(@{ ($upd->{'history'} || {})->{'alibaba_subscription'} || [] }, 'and the subscription gets its point');
+	is($upd->{'at'}, 1, 'the shared capture time is left to the full reader');
 
 	# A poll inside four minutes is skipped; a failed poll changes nothing.
 	$cur = { at => 1, rows => [], history => {}, alibaba_credits => { at => 1700000000000 } };
@@ -158,6 +177,8 @@ like($ai3, qr/sub ai_alibaba_credits_poll\b/, 'the poll helper exists');
 like($ai3, qr/eval \{ &ai_alibaba_credits_poll\(\); \};/, 'refresh polls on every machine holding the browser profile');
 like($ai3, qr/\$report->\{'alibaba_credits'\} = \$cur->\{'alibaba_credits'\}/, 'balance capture preserves the polled reading');
 like($ai3, qr/alibaba_credits.*?newer poll/s, 'the reading union carries the newer poll');
+like($ai3, qr/keep_unlisted => 1/, 'a partial poll merge keeps the other provider lines');
+unlike($ai3, qr/setting_setter\(\{ app => '__president', setting => 'ai_balance_provider'/, 'the poll no longer forces the chart provider');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/\bai_alibaba_credits_poll\b/, 'the domain loader maps the poll helper');
 my $script = read_file("$root/scripts/alibaba_credits.py");
@@ -172,6 +193,9 @@ like($tpl, qr/poll_used_credits/, 'the Cost card shows the console used Credits'
 like($tpl, qr/poll_total_credits/, 'and total');
 like($tpl, qr/poll_percentage/, 'and percentage');
 like($tpl, qr/sub_poll->\{'reset_at'\}/, 'and reset time');
+like($tpl, qr/Account-wide drop/, 'the Alibaba card shows the account-wide drop');
+like($tpl, qr/ai_balance_sparkline/, 'and its own small chart');
+like($tpl, qr/help_note/, 'the long help paragraphs sit behind question-mark notes');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/signed-in Chromium profile/, 'the Intelligence help describes the console poll');
 
