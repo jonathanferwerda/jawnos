@@ -5,6 +5,12 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6699 - domain: map the code-index path filter helper in Loader
+- agent-write-mcp: add jawnos_focus and bounce XML subagent replies
+- semantic: optional path/paths filter for code index queries
+- spawn_agent: run subagent turns without thinking
+- agent-write-mcp: number lines in jawnos_read output
+- agent-write-mcp: add spawn_agent for scoped subagents
 - v0.1.6698 - tests: capture only the ledger query in the Alibaba credit balance test
 - eye tracking: dwell click (slice 3)
 - v0.1.6697 - Tighten locator use: bounce grep in every access mode, mirror in MCP
