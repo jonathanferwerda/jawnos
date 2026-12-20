@@ -846,6 +846,9 @@ sub accessibility_action($args = undef) {
 # e-transfer row's description).
 sub accessibility_libro_lines($text) {
 	require Time::Local;
+	# Screen dates are the person's clock: adopt the house zone (Eastern by
+	# default) so noon lands on noon Eastern even when the server runs UTC.
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my %month = (
 		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
 		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
@@ -894,6 +897,7 @@ sub accessibility_libro_lines($text) {
 		$file_balance = $newest->{'balance'};
 	}
 	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'description'} cmp $b->{'description'} } @lines;
+	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return (\@lines, $file_balance);
 }
 
@@ -910,7 +914,8 @@ sub accessibility_koho_lines($text) {
 		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
 		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
 	);
-	my ($date_ts, @lines);
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my ($date_day, $date_mon, $date_year, @lines);
 	foreach my $raw ( split /\n/, (defined $text ? $text : '') ) {
 		my $line = $raw;
 		$line =~ s/\r$//;
@@ -921,11 +926,10 @@ sub accessibility_koho_lines($text) {
 			my $day = $2 + 0;
 			my $year = $3 + 0;
 			next unless $m && $day >= 1 && $day <= 31 && $year >= 1970;
-			my $ts = eval { Time::Local::timelocal(0, 0, 12, $day, $m - 1, $year) };
-			$date_ts = defined $ts ? $ts * 1000 : undef;
+			($date_day, $date_mon, $date_year) = ($day, $m - 1, $year);
 			next;
 		}
-		next unless defined $date_ts;
+		next unless defined $date_day;
 		my $body = $line;
 		$body =~ s/\s+Pay\s+Later\s*$//i;
 		next unless $body =~ /([+-]?)\s*\$\s*([0-9][0-9,]*\.[0-9]{2})\s*$/;
@@ -937,6 +941,20 @@ sub accessibility_koho_lines($text) {
 		$amount = -$amount if $sign eq '' || $sign eq '-';
 		$body = substr($body, 0, $amount_start);
 		$body =~ s/\s+$//g;
+		# The row carries its own clock ("9:08 pm"); keep it instead of stamping
+		# the whole day at noon. A row without a readable time still gets noon.
+		my ($hour, $min) = (12, 0);
+		if ($body =~ /\b(\d{1,2}):(\d{2})\s*([AaPp])\.?[Mm]\.?\b/) {
+			my ($h, $mi, $ap) = ($1 + 0, $2 + 0, lc $3);
+			if ($h >= 1 && $h <= 12 && $mi >= 0 && $mi <= 59) {
+				$hour = $h % 12;
+				$hour += 12 if $ap eq 'p';
+				$min = $mi;
+			}
+		}
+		my $ts = eval { Time::Local::timelocal(0, $min, $hour, $date_day, $date_mon, $date_year) };
+		next unless defined $ts;
+		my $row_ts = $ts * 1000;
 		my $description = $body;
 		if ($description =~ /^(.*)\s+\d{1,2}:\d{2}\s*(?:[AaPp]\.?[Mm]\.?)?\s+.*$/) {
 			$description = $1;
@@ -947,13 +965,14 @@ sub accessibility_koho_lines($text) {
 		$description =~ s/^\s+|\s+$//g;
 		next unless length $description;
 		push @lines, {
-			timestamp   => $date_ts,
+			timestamp   => $row_ts,
 			amount      => $amount,
 			description => $description,
 			type        => ($description =~ /\be[\s-]?transfer\b|\btransfer\b/i ? 'Transfer' : ''),
 		};
 	}
 	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'description'} cmp $b->{'description'} } @lines;
+	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return (\@lines, undef);
 }
 
@@ -1008,6 +1027,7 @@ sub accessibility_suggestions_write($data) {
 # statement matcher can consume either parser.
 sub accessibility_generic_lines($text) {
 	require Time::Local;
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my %month = (
 		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
 		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
@@ -1115,6 +1135,7 @@ sub accessibility_generic_lines($text) {
 		}
 	}
 	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'description'} cmp $b->{'description'} } @lines;
+	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return (\@lines, $file_balance);
 }
 

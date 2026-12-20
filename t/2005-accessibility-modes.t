@@ -24,7 +24,7 @@ require "$root/lib/JawnOS/Manager/Part21.pm";
 require "$root/lib/JawnOS/Controller/manager_help.pm";
 require "$root/lib/JawnOS/Controller/manager_misc6.pm";
 require "$root/lib/JawnOS/AccessibilityBridge.pm";
-subs::preload($_) for qw(rightNow setting_grabber setting_setter device_setter log_writer account_for signatorial_designer device_call translate_engine language say_it unformat_name);
+subs::preload($_) for qw(rightNow setting_grabber setting_setter device_setter log_writer account_for signatorial_designer device_call translate_engine language say_it unformat_name clock_zone_house clock_zone_adopt);
 
 # --- generic screen-line parser ----------------------------------------------
 my $generic = <<'TXT';
@@ -79,6 +79,16 @@ ok(!defined $kbal, 'Koho Spend Activity rows carry no running balance');
 is($klines->[0]->{'description'}, 'Cover Bundle Fee (refund)', 'Koho rows are oldest-first with the time and category stripped');
 my ($kfee) = grep { $_->{'description'} eq 'Pay Later Fee Payment' && $_->{'amount'} == -15 } @{$klines};
 ok($kfee, 'a bare Koho amount is money out');
+require Time::Local;
+is($kfee->{'timestamp'}, Time::Local::timegm(0, 40, 17, 18, 11, 2026) * 1000,
+	'a 12:40 pm Eastern Koho row is 17:40 UTC that day');
+my ($kam) = grep { $_->{'description'} eq 'Pay Later Principal Payment' && $_->{'amount'} == -15.39 } @{$klines};
+is($kam->{'timestamp'}, Time::Local::timegm(0, 15, 9, 9, 11, 2026) * 1000,
+	'a 4:15 am Eastern Koho row is 09:15 UTC that day');
+my ($atim) = subs::accessibility_koho_lines("December 19, 2026\nAlibaba Cloud 9:08 pm • Other \$63.10\n");
+is($atim->[0]->{'timestamp'}, Time::Local::timegm(0, 8, 2, 20, 11, 2026) * 1000,
+	'a 9:08 pm Eastern Koho row is 02:08 UTC the next day');
+is($atim->[0]->{'description'}, 'Alibaba Cloud', 'the row time still leaves the description clean');
 my ($ketransfer) = grep { $_->{'description'} eq 'E-Transfer From: Jonathan Ferwerda' } @{$klines};
 is($ketransfer->{'amount'}, 215, 'a leading + on the Koho screen is money in');
 is($ketransfer->{'type'}, 'Transfer', 'a Koho e-transfer row carries the transfer type');
