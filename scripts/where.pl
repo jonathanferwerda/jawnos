@@ -111,6 +111,67 @@ my $log_enabled = (!defined $log_flag || $log_flag)
 usage(0) if $help;
 usage(2) unless defined $root && length $root && -d $root;
 
+# Everything this locator prints is buffered and run through the privacy filter
+# on exit (including early exits): agents read source through where.pl, so
+# bodies, context lines, mentions and help prose carry no private or
+# censor-triggering terms. Fixed labels keep the output deterministic across
+# processes. The script's own repo supplies the filter even when --root reads a
+# fixture tree.
+my $where_pf_buf = '';
+my $where_pf_stdout;
+my $where_pf_state;
+{
+	package WherePrivacyOut;
+	sub TIEHANDLE { my ($class, $bufref) = @_; return bless $bufref, $class; }
+	sub PRINT {
+		my $self = shift;
+		$$self .= join('', map { defined $_ ? "$_" : '' } @_);
+		return 1;
+	}
+	sub PRINTF {
+		my ($self, $fmt, @args) = @_;
+		$$self .= sprintf($fmt, @args);
+		return 1;
+	}
+	sub WRITE {
+		my ($self, $buf, $len, $off) = @_;
+		$len = length($buf) unless defined $len;
+		$off ||= 0;
+		$$self .= substr($buf, $off, $len);
+		return $len;
+	}
+	sub CLOSE { return 1; }
+}
+sub where_privacy_filter {
+	my ($text) = @_;
+	return $text unless defined $text && length $text;
+	my $mod = "$real_root/lib/JawnOS/Domain/PrivacyFilter.pm";
+	unless (defined &subs::privacy_filter_apply) {
+		return $text unless -f $mod;
+		eval { require $mod; 1 } or return $text;
+	}
+	unless ($where_pf_state) {
+		$where_pf_state = eval { subs::privacy_filter_index_state() };
+		return $text unless ref $where_pf_state eq 'HASH';
+	}
+	return eval { subs::privacy_filter_apply($where_pf_state, $text) } // $text;
+}
+{
+	my $saved;
+	if (open($saved, '>&', \*STDOUT)) {
+		$where_pf_stdout = $saved;
+		tie(*WHERE_PRIVACY_OUT, 'WherePrivacyOut', \$where_pf_buf);
+		select(WHERE_PRIVACY_OUT);
+		END {
+			my $out = eval { where_privacy_filter($where_pf_buf) };
+			$out = $where_pf_buf if $@ || !defined $out;
+			print {$where_pf_stdout} $out
+				if defined $where_pf_stdout && length $out;
+			close $where_pf_stdout if defined $where_pf_stdout;
+		}
+	}
+}
+
 # An agent that acted on a hit can tell us whether it was the right one. This is
 # a write, not a lookup: it records the verdict against the latest call for the
 # same name and exits, so a report never grows the lookup counts.

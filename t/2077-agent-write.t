@@ -42,7 +42,7 @@ plan skip_all => 'git is required' unless length $git;
 my $tmp = tempdir(CLEANUP => 1);
 my $repo = "$tmp/jawnos";
 my $wt = "$repo/.worktrees/task";
-make_path("$repo/scripts", "$repo/lib", "$repo/t");
+make_path("$repo/scripts", "$repo/lib", "$repo/lib/JawnOS/Domain", "$repo/t");
 
 sub put_file {
 	my ($path, $content) = @_;
@@ -78,6 +78,8 @@ chmod(0755, "$repo/scripts/agent_write.pl");
 copy("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl")
 	or die "copy agent_write_mcp.pl: $!";
 chmod(0755, "$repo/scripts/agent_write_mcp.pl");
+copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
+	or die "copy PrivacyFilter.pm: $!";
 put_file("$repo/scripts/tests_for.pl", <<'FAKE');
 #!/usr/bin/perl
 my $rel = $ARGV[-1] // '';
@@ -753,10 +755,17 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 2, 'MCP tools/list returns two tools');
+is(scalar(@$tools), 6, 'MCP tools/list returns six tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_write}, 'MCP tools/list has jawnos_write');
 ok($tool_by_name{jawnos_patch}, 'MCP tools/list has jawnos_patch');
+ok($tool_by_name{jawnos_read}, 'MCP tools/list has jawnos_read');
+ok($tool_by_name{jawnos_grep}, 'MCP tools/list has jawnos_grep');
+ok($tool_by_name{jawnos_where}, 'MCP tools/list has jawnos_where');
+ok($tool_by_name{jawnos_semantic}, 'MCP tools/list has jawnos_semantic');
+is_deeply($tool_by_name{jawnos_read}{inputSchema}{required}, ['path'], 'jawnos_read schema requires path');
+is_deeply($tool_by_name{jawnos_grep}{inputSchema}{required}, ['pattern'], 'jawnos_grep schema requires pattern');
+is_deeply($tool_by_name{jawnos_semantic}{inputSchema}{required}, ['query'], 'jawnos_semantic schema requires query');
 is_deeply($tool_by_name{jawnos_write}{inputSchema}{required}, ['path', 'content'], 'jawnos_write schema requires path and content');
 is_deeply($tool_by_name{jawnos_patch}{inputSchema}{required}, ['path'], 'jawnos_patch schema requires path');
 ok(!$tool_by_name{jawnos_write}{inputSchema}{additionalProperties}, 'jawnos_write schema forbids extra properties');
@@ -884,5 +893,36 @@ my $mnotif;
 is(scalar(@$mnotif), 1, 'notification produces no response line');
 is($mnotif->[0]{id}, 11, 'the following ping is answered');
 is_deeply($mnotif->[0]{result}, {}, 'ping returns empty result');
+
+# --- MCP read-side tools go through the privacy filter ----------------------
+put_file("$wt/lib/Leak.pm", "package Leak;\nmy \$mail = 'jane\@example.com';\nmy \$word = 'vagina';\n1;\n");
+my $mread;
+($code, $mread, $err) = run_mcp($repo,
+	mcp_line({ jsonrpc => '2.0', id => 20, method => 'tools/call', params => { name => 'jawnos_read',
+		arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm' } } })
+	. mcp_line({ jsonrpc => '2.0', id => 21, method => 'tools/call', params => { name => 'jawnos_grep',
+		arguments => { pattern => 'vagina', path => 'jawnos/.worktrees/task/lib/Leak.pm' } } })
+	. mcp_line({ jsonrpc => '2.0', id => 22, method => 'tools/call', params => { name => 'jawnos_patch',
+		arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm',
+			edits => [{ old => "my \$word = '[[ANATOMY_1]]';", new => "my \$word = '[[ANATOMY_1]]'; # kept" }] } } })
+);
+is($code, 0, 'MCP read-side session exits 0') or diag("stderr: $err");
+my $mread_text = $mread->[0]{result}{content}[0]{text} // '';
+like($mread_text, qr/\[\[ANATOMY_1\]\]/, 'jawnos_read returns an anatomy placeholder');
+like($mread_text, qr/\[\[EMAIL_1\]\]/, 'jawnos_read returns an email placeholder');
+unlike($mread_text, qr/vagina|jane\@example\.com/, 'jawnos_read hides both values');
+my $mgrep_text = $mread->[1]{result}{content}[0]{text} // '';
+like($mgrep_text, qr/Leak\.pm:3:.*\[\[ANATOMY_1\]\]/, 'jawnos_grep filters the matched line');
+unlike($mgrep_text, qr/vagina/, 'jawnos_grep hides the matched term');
+ok(!$mread->[2]{result}{isError}, 'jawnos_patch accepts placeholder old/new text');
+like(read_raw("$wt/lib/Leak.pm"), qr/my \$word = 'vagina'; # kept/, 'jawnos_patch restores placeholders before writing');
+unlike(read_raw("$wt/lib/Leak.pm"), qr/\[\[ANATOMY_1\]\]/, 'the file never receives a placeholder');
+my $mpatch_text = $mread->[2]{result}{content}[0]{text} // '';
+unlike($mpatch_text, qr/vagina/, 'the patch result returned to the agent is filtered too');
+
+($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 23, method => 'tools/call',
+	params => { name => 'jawnos_where', arguments => { name => 'thing' } } }));
+is($code, 0, 'MCP where call exits 0');
+like($mread->[0]{result}{content}[0]{text} // '', qr/help::things/, 'jawnos_where returns the locator answer');
 
 done_testing();

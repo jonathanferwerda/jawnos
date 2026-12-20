@@ -21,7 +21,9 @@ package subs;
 # [[EMAIL_1]] or [[ANATOMY_4]], and the reply can be mapped back locally before
 # the person sees it, so the provider never needed the original value. Categories
 # whose restore default is off use fixed labels ([redacted credential],
-# [expletive], [redacted id]) and are never mapped back.
+# [expletive], [redacted id]) and are never mapped back. Indexes and locator
+# output use fixed labels too (privacy_filter_index_state), so the same word
+# always becomes the same token across builds and processes.
 #
 # Policy: the default applies to every remote provider; local and peer Ollama are
 # left alone unless the setting says mode "all". A setting is JSON in
@@ -78,17 +80,17 @@ my %FIXED_TOKEN = (
 # agent sends it to a censoring provider.
 
 my @ANATOMY_WORDS = (
-	'penis', 'penises', 'dick', 'dicks', 'cock', 'cocks', 'prick', 'pricks',
+	'penis', 'penises', 'penile', 'dick', 'dicks', 'cock', 'cocks', 'prick', 'pricks',
 	'schlong', 'wang', 'johnson', 'pecker',
-	'testicle', 'testicles', 'testis', 'testes', 'balls', 'ballsack', 'ball sack',
-	'scrotum', 'scrotums', 'nuts',
-	'vagina', 'vaginas', 'pussy', 'pussies', 'cunt', 'cunts', 'twat', 'twats',
-	'vulva', 'vulvas', 'labia', 'clitoris', 'clitorises', 'clit', 'clits',
+	'testicle', 'testicles', 'testicular', 'testis', 'testes', 'balls', 'ballsack', 'ball sack',
+	'scrotum', 'scrotums', 'scrotal', 'nuts',
+	'vagina', 'vaginas', 'vaginal', 'pussy', 'pussies', 'cunt', 'cunts', 'twat', 'twats',
+	'vulva', 'vulvas', 'vulvar', 'labia', 'clitoris', 'clitorises', 'clitoral', 'clit', 'clits',
 	'snatch', 'fanny', 'vajayjay', 'coochie', 'cooch',
 	'privates', 'private parts', 'private area', 'genitals', 'genitalia',
 	'genital', 'groin', 'crotch', 'perineum', 'pubic', 'pubic area',
 	'vaginal opening', 'glans', 'urethra',
-	'breast', 'breasts', 'boob', 'boobs', 'booby', 'boobies', 'tit', 'tits',
+	'breast', 'breasts', 'mammary', 'boob', 'boobs', 'booby', 'boobies', 'tit', 'tits',
 	'titties', 'nipple', 'nipples', 'areola', 'areolas',
 	'butt', 'butts', 'buttock', 'buttocks', 'arse', 'ass', 'asses', 'arsehole',
 	'asshole', 'assholes', 'bum', 'buns', 'booty',
@@ -125,7 +127,7 @@ my @PROFANITY_WORDS = (
 # Masked spellings and leetspeak that a plain word list misses. Kept separate
 # so the literal list above stays editable without editing regex escapes.
 my $PROFANITY_MASKED_RE = qr{
-	(?<![A-Za-z0-9_])
+	(?<![A-Za-z0-9])
 	(?:
 		f[\*@!]ck(?:ing|er|ed|s)?
 		| sh[\*@!]t(?:ty|ting|s)?
@@ -134,7 +136,7 @@ my $PROFANITY_MASKED_RE = qr{
 		| a[\*@!]s{1,2}hole(?:s)?
 		| p[\*@!]ss(?:ed|ing)?
 	)
-	(?![A-Za-z0-9_])
+	(?![A-Za-z0-9])
 }ix;
 
 sub _pf_words_regex {
@@ -152,7 +154,7 @@ sub _pf_words_regex {
 	return () unless @parts;
 	@parts = sort { length($b) <=> length($a) } @parts;
 	my $alt = join('|', @parts);
-	return qr/(?<![A-Za-z0-9_])(?:$alt)(?![A-Za-z0-9_])/i;
+	return qr/(?<![A-Za-z0-9])(?:$alt)(?![A-Za-z0-9])/i;
 }
 
 my $ANATOMY_RE = _pf_words_regex(@ANATOMY_WORDS);
@@ -539,6 +541,21 @@ sub privacy_filter_text($text, $policy) {
 	my $state = privacy_filter_start($policy);
 	my $out = privacy_filter_apply($state, $text);
 	return ($out, privacy_filter_report($state));
+}
+
+# A fixed-label filter state for indexes and locator/CLI output: every category
+# is on and no category uses numbered placeholders, so the same term becomes
+# the same token in every run, independent of ordering or numbering.
+sub privacy_filter_index_state() {
+	my $policy = privacy_filter_policy('tool', 'index', {
+		privacy_filter => {
+			enabled    => 1,
+			mode       => 'all',
+			categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
+			restore    => { secret => 0, personal => 0, profanity => 0, anatomy => 0, custom => 0 },
+		},
+	});
+	return privacy_filter_start($policy);
 }
 
 # Streaming restore: hold a trailing possible placeholder ([ or [[...) until the

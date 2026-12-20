@@ -29,7 +29,7 @@ our $CODE_INDEX_WINDOWS_MAX = 7;
 # Bumped when the chunk text changes shape. code_index_due and the report compare
 # it, so a new chunker re-chunks once (reusing the vectors it already has) instead
 # of being skipped forever on an unchanged tree.
-our $CODE_INDEX_CHUNKER = 2;
+our $CODE_INDEX_CHUNKER = 3;
 our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
 
@@ -201,13 +201,36 @@ sub _code_index_chunk_words {
 	return join(' ', @out);
 }
 
+# --- privacy ----------------------------------------------------------------
+# The index is consumed by agents, so the text it stores and returns goes
+# through the same outbound filter as a model wire. Fixed labels (no numbered
+# placeholders) keep one term identical across chunks, builds and queries, so a
+# filtered query still finds a filtered chunk. Loaded lazily so a plain
+# code_index_chunk_file caller works without the app boot.
+my $CODE_INDEX_PRIVACY_FILE = do { my $f = __FILE__; $f =~ s{/[^/]+$}{}; "$f/PrivacyFilter.pm" };
+sub _code_index_privacy_state {
+	return undef unless -f $CODE_INDEX_PRIVACY_FILE;
+	unless (defined &subs::privacy_filter_index_state) {
+		eval { require $CODE_INDEX_PRIVACY_FILE; 1 } or return undef;
+	}
+	return eval { subs::privacy_filter_index_state() };
+}
+sub _code_index_privacy_text {
+	my ($state, $text) = @_;
+	return $text unless ref $state eq 'HASH' && defined $text && !ref $text && length $text;
+	my $out = eval { &subs::privacy_filter_apply($state, $text) };
+	return defined $out ? $out : $text;
+}
+
 # --- chunking ---------------------------------------------------------------
 # One primary chunk per top-level Perl sub / JS function: a header, the doc
 # comment, and the body, capped - plus window chunks (name~2, ...) past the
 # cap for long bodies. Pure: a path and its text in, chunk hashes out.
 sub code_index_chunk_file {
-	my ($path, $text) = @_;
+	my ($path, $text, $privacy_state) = @_;
 	return [] unless defined $path && defined $text && length $text;
+	$privacy_state = _code_index_privacy_state() unless ref $privacy_state eq 'HASH';
+	$text = _code_index_privacy_text($privacy_state, $text);
 	my @lines = split /\n/, $text, -1;
 	my @out;
 	my %seen;
@@ -356,12 +379,13 @@ sub code_index_chunks {
 	}
 	my %seen;
 	@files = grep { !$seen{$_}++ } @files;
+	my $privacy_state = _code_index_privacy_state();
 	my @chunks;
 	foreach my $file ( sort @files ) {
 		my $rel = $file;
 		$rel =~ s{^\Q$repo\E/+}{};
 		my $text = eval { File::Slurp::read_file($file) } // '';
-		push @chunks, @{ &code_index_chunk_file($rel, $text) };
+		push @chunks, @{ &code_index_chunk_file($rel, $text, $privacy_state) };
 	}
 	return \@chunks;
 }
@@ -781,7 +805,8 @@ sub code_index_query {
 	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }) || [];
 	# Embed the substantive prose, not the whole task: a sentence that says
 	# "add a test" or "do not commit" is not a description of the code.
-	my $query_text = &_code_index_query_text($text);
+	my $privacy_state = _code_index_privacy_state();
+	my $query_text = _code_index_privacy_text($privacy_state, &_code_index_query_text($text));
 	my @terms = &_code_index_query_terms($query_text);
 	# BM25 candidates from the FTS5 mirror, when it exists. The raw score is
 	# -bm25 (higher is better); it is normalised to 0..1 below. A missing table
@@ -827,7 +852,9 @@ sub code_index_query {
 		next unless @vec && @vec == @query;
 		my $dot = 0;
 		$dot += $vec[$_] * $query[$_] for 0 .. $#query;
-		my $lex = &_code_index_lexical_score(\@terms, $row->{'words'}, $row->{'path'}, $row->{'name'});
+		my $pname = _code_index_privacy_text($privacy_state, $row->{'name'} // '');
+		my $pwords = _code_index_privacy_text($privacy_state, $row->{'words'} // '');
+		my $lex = &_code_index_lexical_score(\@terms, $pwords, $row->{'path'}, $pname);
 		my $score;
 		if ($hybrid) {
 			my $fts_norm = 0;
@@ -843,7 +870,7 @@ sub code_index_query {
 		}
 		next if $score < $min_score;
 		push @scored, {
-			id => $row->{'id'}, path => $row->{'path'}, name => $row->{'name'},
+			id => $row->{'id'}, path => $row->{'path'}, name => $pname,
 			kind => $row->{'kind'}, start => $row->{'start'}, end => $row->{'end'},
 			score => $score,
 		};
@@ -877,6 +904,8 @@ sub code_index_get_by_name {
 	my $name = $opts->{'name'} // '';
 	$name = "$name";
 	return { ok => 0, error => 'no name' } unless length $name;
+	my $privacy_state = _code_index_privacy_state();
+	$name = _code_index_privacy_text($privacy_state, $name);
 	my $path = $opts->{'path'} // &code_index_path();
 	my $dbh = &_code_index_db($path, 0);
 	return { ok => 0, error => 'the code index is not built' } unless $dbh;
@@ -891,6 +920,9 @@ sub code_index_get_by_name {
 			{ Slice => {} }, @args);
 	};
 	return { ok => 0, error => 'the code index is not built' } if $@ || !defined $rows;
+	for my $row ( @$rows ) {
+		$row->{'name'} = _code_index_privacy_text($privacy_state, $row->{'name'} // '');
+	}
 	return { ok => 1, matches => $rows };
 }
 
@@ -929,6 +961,8 @@ sub code_index_context {
 		my $file = eval { File::Slurp::read_file($abs) } // '';
 		my $range = &coding_read_range($file, $start, $end - $start + 1);
 		next unless defined $range && length $range;
+		my $privacy_state = _code_index_privacy_state();
+		$range = _code_index_privacy_text($privacy_state, $range);
 		if (length $range > $max_chars) {
 			# Keep the end of the function visible: a tail of ~300 chars after
 			# the marker, so the closing logic is not cut away.
@@ -937,7 +971,8 @@ sub code_index_context {
 			$head = 1 if $head < 1;
 			$range = substr($range, 0, $head) . "\n... [trimmed] ...\n" . substr($range, -$tail);
 		}
-		push @out, $path . ':' . $start . '-' . $end . ' ' . ($row->{'name'} // '') . "\n" . $range;
+		push @out, $path . ':' . $start . '-' . $end . ' '
+			. _code_index_privacy_text($privacy_state, $row->{'name'} // '') . "\n" . $range;
 	}
 	return '' unless @out;
 	return "Likely code for this task (from the code index; this is the code as it stands):\n"

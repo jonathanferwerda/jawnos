@@ -19,8 +19,9 @@ anatomical words.
 Numbered placeholders are unique per value within one call. The provider sees
 only the placeholder; the reply is mapped back locally in `ai_response_text`,
 `ai_response_reasoning` and the live streaming sink, so Guide and Evaluation
-still answer naturally. Values are matched on word boundaries, so a code
-identifier such as `vagina_left` is left alone.
+still answer naturally. Underscores are boundaries too, so a code identifier
+such as `vagina_left` is filtered (`[redacted body part]_left` in index mode,
+`[[ANATOMY_1]]_left` with a restore map in the MCP server).
 
 Not covered automatically: person names in free text (add them as
 `extra_terms`), non-English word lists (add terms with `extra_terms`), and the
@@ -35,6 +36,16 @@ embedding endpoints (which index local text as before).
 - **Coding `sql` tool:** `lib/JawnOS/Manager/Part29.pm` redacts secret/PII
   columns whole and filters every cell value; the result reports how many
   values were replaced.
+- **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
+  `jawnos_grep`, `jawnos_where` and `jawnos_semantic`; all output is filtered.
+  One filter state per MCP process lets `jawnos_write`/`jawnos_patch` restore
+  placeholders before writing, so an agent can edit a filtered file without
+  ever seeing the hidden term. The Zed profile disables native `read_file`,
+  `grep` and `terminal` so the MCP path is the only source read.
+- **Locator and indexes:** `scripts/where.pl` buffers all output and filters it
+  on exit. `CodeIndex`, `MemoryIndex`, `EvaluationIndex` and the help
+  `Semantic` index tokenise/embed fixed-label filtered text and queries; their
+  versions/chunker were bumped so an existing index rebuilds once.
 - **Outside/Zed tool:** `scripts/privacy_filter.pl` filters text or runs one
   read-only SELECT and prints filtered rows. Pipe database output through it
   before handing it to a provider:

@@ -113,11 +113,13 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 	unlike($again, qr/\[\[EMAIL_2\]\]/, 'and does not allocate a new number');
 }
 
-# identifier boundaries: a snake_case code name is not a prose body part
+# underscores are boundaries too: a snake_case identifier still carries the term
 {
 	my $state = subs::privacy_filter_start(policy('alibaba'));
-	is(subs::privacy_filter_apply($state, 'vagina_left is a field'), 'vagina_left is a field',
-		'a code identifier is not rewritten');
+	my $out = subs::privacy_filter_apply($state, 'vagina_left is a field');
+	like($out, qr/^\[\[ANATOMY_\d+\]\]_left is a field$/, 'a snake_case identifier is filtered');
+	is(subs::privacy_filter_restore($out, $state), 'vagina_left is a field',
+		'and restores to the original identifier');
 }
 
 # restore off gives fixed readable labels, not reversible tokens

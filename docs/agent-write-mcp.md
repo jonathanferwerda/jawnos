@@ -1,11 +1,12 @@
-# Agent-write MCP server
+# Agent-write and privacy-read MCP server
 
 Zed's native `edit_file` and `write_file` tools resolve through the project
 snapshot, which excludes gitignored trees, and Zed has no pre-write hook that
-could reroute them through `scripts/agent_write.pl`. The closest deterministic
-setup is a small stdio MCP server that exposes the same worktree-aware write
-path as MCP tools, plus an agent profile that disables the native file tools
-and enables only those MCP tools.
+could reroute them through `scripts/agent_write.pl`. The read tools have the
+same problem: native `read_file`, `grep` and `terminal` would hand source code
+to the model unfiltered. The closest deterministic setup is a small stdio MCP
+server that exposes the worktree-aware write path plus filtered read tools, and
+an agent profile that disables the native file and terminal tools.
 
 ## What the server offers
 
@@ -23,12 +24,32 @@ Tools:
   (non-empty array of `{old, new, all?}`) or `diff` (non-empty unified diff
   string), plus optional `test`, `dry_run`, `expect_sha256`. Patches an existing
   file like `--patch` / `--diff`.
+- `jawnos_read` — arguments `path` (required), optional `offset` (1-based line),
+  `limit` (line count), `max_bytes`. Reads the file or range through
+  `PrivacyFilter`; secret/personal/anatomy/profanity terms become fixed or
+  numbered placeholders, never the raw value.
+- `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`,
+  `include` (filename glob), `max_matches` (default 50, max 200),
+  `case_sensitive`. Searches repo or worktree files and filters every matched
+  line.
+- `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
+  `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer.
+- `jawnos_semantic` — arguments `query` (required), `limit` (1..20). Queries the
+  code semantic index and returns filtered symbol lines.
 
-Each tool result's text is the tool's JSON object (or stderr on a crash):
+All read-side output comes from one `PrivacyFilter` state per MCP process, so
+repeated reads use the same placeholders. `jawnos_write` and `jawnos_patch`
+restore those placeholders back to the original terms before invoking
+`agent_write.pl`, and the write/patch result text is filtered on the way back to
+the agent, so an edit never writes a placeholder and the agent never sees the
+raw term.
+
+Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `files` (with `path`, `display`, `rel`, `sha256`, `hunks`), `tests`,
-`help`, `hints`, `test`, `diff`. A refusal or non-zero exit from
-`agent_write.pl` is returned as a tool result with `isError: true` and JSON
-`{"ok":false,"error":"..."}` on stdout; it is not a JSON-RPC error. Bad
+`help`, `hints`, `test`, `diff`; the read-side tools return plain filtered text.
+A refusal or non-zero exit from `agent_write.pl` is returned as a tool result
+with `isError: true` and JSON `{"ok":false,"error":"..."}` on stdout; it is not
+a JSON-RPC error. Bad
 arguments and an unknown tool are JSON-RPC `-32602`. There is no
 authentication: the server is local stdio only, never executes a
 model-supplied command, and treats path and content as data.
@@ -63,19 +84,23 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
         "tools": {
           "edit_file": false,
           "write_file": false,
-          "read_file": true,
-          "grep": true,
+          "read_file": false,
+          "grep": false,
           "find_path": true,
           "list_directory": true,
           "diagnostics": true,
-          "terminal": true
+          "terminal": false
         },
         "enable_all_context_servers": false,
         "context_servers": {
           "jawnos-write": {
             "tools": {
               "jawnos_write": true,
-              "jawnos_patch": true
+              "jawnos_patch": true,
+              "jawnos_read": true,
+              "jawnos_grep": true,
+              "jawnos_where": true,
+              "jawnos_semantic": true
             }
           }
         }
@@ -94,7 +119,11 @@ Optionally allow the MCP tools explicitly through tool permissions:
     "tool_permissions": {
       "tools": {
         "mcp:jawnos-write:jawnos_write": { "default": "allow" },
-        "mcp:jawnos-write:jawnos_patch": { "default": "allow" }
+        "mcp:jawnos-write:jawnos_patch": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_read": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_grep": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_where": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_semantic": { "default": "allow" }
       }
     }
   }
@@ -109,8 +138,11 @@ Optionally allow the MCP tools explicitly through tool permissions:
   `args` at the checkout path on the machine where the server actually runs
   (or copy/checkout the repo there).
 - **Profile gating is policy, not interception.** A profile that leaves
-  `terminal` enabled can still bypass the write tool with shell redirection.
-  Disable `terminal` as well if you want a strict write path.
+  `terminal` or native `read_file`/`grep` enabled can still bypass the privacy
+  filter and the write tool. Keep `read_file`, `grep` and `terminal` false for a
+  strict read-and-write path; the MCP read tools are the only way source reaches
+the model. `find_path`, `list_directory` and `diagnostics` carry paths and
+messages, not file bodies.
 - **No pre-write interception exists** in Zed for the native file tools. The
   `agent-write` skill and `scripts/agent_write.pl` remain the fallback when
   MCP tools are unavailable.

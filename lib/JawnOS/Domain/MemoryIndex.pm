@@ -32,7 +32,7 @@ use Fcntl qw(:flock);
 use Time::HiRes qw(time);
 
 our $MEMORY_INDEX_MODEL       = 'granite-embedding:278m';
-our $MEMORY_INDEX_VERSION     = 1;
+our $MEMORY_INDEX_VERSION     = 2;
 our $MEMORY_INDEX_MAX_CHARS   = 1200;
 our $MEMORY_INDEX_OVERLAP     = 120;
 # A chunk is one bounded part plus its header, so it can never hold more than
@@ -96,6 +96,23 @@ sub memory_index_model {
 sub memory_index_text_hash {
 	my ($text) = @_;
 	return sha256_hex(defined $text ? $text : '');
+}
+
+# The index stores text an agent can retrieve, so the stored chunk and any
+# excerpt returned from a live row go through the same fixed-label filter.
+my $MEMORY_INDEX_PRIVACY_FILE = do { my $f = __FILE__; $f =~ s{/[^/]+$}{}; "$f/PrivacyFilter.pm" };
+sub _memory_index_privacy_state {
+	return undef unless -f $MEMORY_INDEX_PRIVACY_FILE;
+	unless (defined &subs::privacy_filter_index_state) {
+		eval { require $MEMORY_INDEX_PRIVACY_FILE; 1 } or return undef;
+	}
+	return eval { subs::privacy_filter_index_state() };
+}
+sub _memory_index_privacy_text {
+	my ($state, $text) = @_;
+	return $text unless ref $state eq 'HASH' && defined $text && !ref $text && length $text;
+	my $out = eval { &subs::privacy_filter_apply($state, $text) };
+	return defined $out ? $out : $text;
 }
 
 # A note is readable when it is the person's own plain text. The stored form
@@ -322,6 +339,7 @@ sub memory_index_chunks {
 	}
 
 	my @chunks;
+	my $privacy_state = _memory_index_privacy_state();
 	foreach my $doc ( @docs ) {
 		next unless length($doc->{'uuid'} // '');
 		my $header = $doc->{'source'} eq 'appointment'
@@ -330,7 +348,10 @@ sub memory_index_chunks {
 				. ' on ' . (&memory_index_when($doc->{'ts'}) || 'an unknown date') . ': '
 			: 'Note' . (length($doc->{'app'} // '') ? ' (' . $doc->{'app'} . ')' : '')
 				. ' on ' . (&memory_index_when($doc->{'ts'}) || 'an unknown date') . ': ';
-		my $parts = &memory_index_split_text($doc->{'text'});
+		$header = _memory_index_privacy_text($privacy_state, $header);
+		my $doc_title = _memory_index_privacy_text($privacy_state, $doc->{'title'} // '');
+		my $doc_text = _memory_index_privacy_text($privacy_state, $doc->{'text'});
+		my $parts = &memory_index_split_text($doc_text);
 		my $seq = 0;
 		foreach my $part ( @{$parts} ) {
 			next unless defined $part && length $part;
@@ -343,10 +364,10 @@ sub memory_index_chunks {
 				app      => $doc->{'app'},
 				ts       => 0 + $doc->{'ts'},
 				seq      => $seq,
-				title    => $doc->{'title'},
+				title    => $doc_title,
 				text     => $text,
 				excerpt  => &memory_index_excerpt($part),
-				words    => &memory_index_words($text . ' ' . $doc->{'title'}),
+				words    => &memory_index_words($text . ' ' . $doc_title),
 				hash     => &memory_index_text_hash($text),
 			};
 			$seq++;
@@ -616,6 +637,8 @@ sub memory_index_query {
 	$limit = 1 if $limit < 1;
 	$limit = 20 if $limit > 20;
 	my $min_score = defined $opts->{'min_score'} ? $opts->{'min_score'} + 0 : 0;
+	my $privacy_state = _memory_index_privacy_state();
+	$text = _memory_index_privacy_text($privacy_state, $text);
 	my $rows = $dbh->selectall_arrayref('select id, source, uuid, app, ts, seq, title, excerpt, words, dim, vector from chunk', { Slice => {} }) || [];
 	my $fts = &_memory_index_fts_present($dbh);
 	my %bm25;
@@ -717,7 +740,9 @@ sub memory_index_query {
 		}
 		push @out, {
 			source => $live->{'source'}, uuid => $live->{'uuid'}, app => $live->{'app'},
-			ts => $live->{'ts'}, title => $live->{'title'}, excerpt => $live->{'excerpt'},
+			ts => $live->{'ts'},
+			title => _memory_index_privacy_text($privacy_state, $live->{'title'} // ''),
+			excerpt => _memory_index_privacy_text($privacy_state, $live->{'excerpt'} // ''),
 			when => $live->{'when'}, score => $row->{'score'},
 		};
 	}
@@ -751,6 +776,7 @@ sub memory_index_due {
 	my $report = &memory_index_report($opts);
 	return 1 unless ref $report eq 'HASH' && $report->{'ok'};
 	return 1 if (($report->{'model'} // '') ne &memory_index_model());
+	return 1 if (($report->{'version'} // 0) + 0) != $MEMORY_INDEX_VERSION;
 	return 1 if ($report->{'chunks'} // 0) == 0;
 	my $source = &memory_index_source_watermark($opts);
 	my $built = 0 + ($report->{'source_watermark'} // 0);

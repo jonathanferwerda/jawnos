@@ -32,7 +32,7 @@ use Mojo::JSON qw(encode_json decode_json);
 
 # The row shape gained action_kind in version 3, so an older file is ignored
 # and rebuilt rather than read with every action treated as a write.
-our $SEMANTIC_VERSION = 3;
+our $SEMANTIC_VERSION = 4;
 our $SEMANTIC_DIM = 512;
 our $SEMANTIC_THRESHOLD = 0.04;
 our $SEMANTIC_MARGIN = 0.005;
@@ -130,6 +130,24 @@ sub semantic_index_path {
 	my $dir = eval { &runtime_dir() } || '';
 	$dir = '.' unless length $dir;
 	return $dir . '/semantic_index.json';
+}
+
+# The help/health/learned documents and queries are also agent-readable, so
+# their text goes through the fixed-label privacy filter before tokenising or
+# embedding. Fixed labels keep a filtered query matching a filtered document.
+my $SEMANTIC_PRIVACY_FILE = do { my $f = __FILE__; $f =~ s{/[^/]+$}{}; "$f/PrivacyFilter.pm" };
+sub _semantic_privacy_state {
+	return undef unless -f $SEMANTIC_PRIVACY_FILE;
+	unless (defined &subs::privacy_filter_index_state) {
+		eval { require $SEMANTIC_PRIVACY_FILE; 1 } or return undef;
+	}
+	return eval { subs::privacy_filter_index_state() };
+}
+sub _semantic_privacy_text {
+	my ($state, $text) = @_;
+	return $text unless ref $state eq 'HASH' && defined $text && !ref $text && length $text;
+	my $out = eval { &subs::privacy_filter_apply($state, $text) };
+	return defined $out ? $out : $text;
 }
 
 # A word's stem: the crude suffix strip that lets "sales" find "sale" and
@@ -238,6 +256,8 @@ sub _semantic_doc_fields {
 # the same help topic the lexical matcher reads, never a second copy.
 sub semantic_documents {
 	my @docs;
+	my $privacy_state = _semantic_privacy_state();
+	my $clean = sub { _semantic_privacy_text($privacy_state, $_[0] // '') };
 	&_semantic_registry_ensure();
 	my $catalog = eval { &voice_funnel_catalog() } || [];
 	foreach my $entry (@{$catalog}) {
@@ -246,17 +266,19 @@ sub semantic_documents {
 		next unless length $id;
 		my $topic = eval { help::get($id) };
 		$topic = {} unless ref $topic eq 'HASH';
-		my $title = $topic->{'title'} // $entry->{'title'} // $id;
-		my $summary = $topic->{'summary'} // $entry->{'summary'} // '';
+		my $title = $clean->($topic->{'title'} // $entry->{'title'} // $id);
+		my $summary = $clean->($topic->{'summary'} // $entry->{'summary'} // '');
+		my @aliases = map { $clean->($_) } grep { defined && !ref } @{ $entry->{'aliases'} || [] };
+		my @parts = map { $clean->($_) } grep { defined && !ref && length }
+			(@{ $topic->{'body'} || [] }, @{ $topic->{'steps'} || [] }, ($topic->{'prompt'} // ''));
 		my %head;
 		$head{$_} += 1 for keys %{ &semantic_tokens($title) };
 		$head{$_} += 1 for keys %{ &semantic_tokens($summary) };
-		foreach my $alias (@{ $entry->{'aliases'} || [] }) {
+		foreach my $alias (@aliases) {
 			$head{$_} += 2 for keys %{ &semantic_tokens($alias) };
 		}
 		my %body;
-		foreach my $part (@{ $topic->{'body'} || [] }, @{ $topic->{'steps'} || [] }, ($topic->{'prompt'} // '')) {
-			next unless defined $part && length $part;
+		foreach my $part (@parts) {
 			$body{$_} += 1 for keys %{ &semantic_tokens($part) };
 		}
 		next unless %head || %body;
@@ -266,10 +288,10 @@ sub semantic_documents {
 		# declared aliases are the words a person actually says, and a long
 		# body must not push them off the end.
 		my $text = join(' ', grep { defined && length }
-			$title, $summary, @{ $entry->{'aliases'} || [] },
-			$title, $summary, @{ $entry->{'aliases'} || [] },
-			@{ $topic->{'body'} || [] }, @{ $topic->{'steps'} || [] },
-			($topic->{'prompt'} // ''));
+			$title, $summary, @aliases,
+			$title, $summary, @aliases,
+			@parts);
+		$text = $clean->($text);
 		push @docs, {
 			id => $id,
 			app => ($entry->{'app'} // $topic->{'app'} // ''),
@@ -290,21 +312,21 @@ sub semantic_documents {
 		my $do = $act->{'do'} // '';
 		next unless length $app && length $do;
 		next if $seen_action{ $app . '/' . $do }++;
-		my $desc = $act->{'desc'} // '';
+		my $desc = $clean->($act->{'desc'} // '');
 		my $action_kind = (($act->{'kind'} // '') eq 'write') ? 'write' : 'read';
-		my $head_text = join(' ', $app, split(/_/, $do), $desc);
+		my $head_text = $clean->(join(' ', $app, split(/_/, $do), $desc));
 		my %head;
 		$head{$_} += 1 for keys %{ &semantic_tokens($head_text) };
 		my @body_parts = ($desc);
 		my $params = ref $act->{'params'} eq 'HASH' ? $act->{'params'} : {};
 		foreach my $name (sort keys %{$params}) {
 			my $info = $params->{$name};
-			push @body_parts, join(' ', $name, (defined $info && !ref $info ? "$info" : ''));
+			push @body_parts, $clean->(join(' ', $name, (defined $info && !ref $info ? "$info" : '')));
 		}
 		my %body;
 		$body{$_} += 1 for keys %{ &semantic_tokens(join(' ', grep { defined && length } @body_parts)) };
 		next unless %head || %body;
-		my $text = join(' ', grep { defined && length } $head_text, $head_text, @body_parts);
+		my $text = $clean->(join(' ', grep { defined && length } $head_text, $head_text, @body_parts));
 		$text = substr($text, 0, 4000) if length($text) > 4000;
 		push @docs, {
 			id => 'action:' . $app . '/' . $do,
@@ -331,6 +353,8 @@ sub semantic_documents {
 # second lookup.
 sub semantic_health_vocabulary_documents {
 	return [] unless defined &subs::health_vocabulary_terms;
+	my $privacy_state = _semantic_privacy_state();
+	my $clean = sub { _semantic_privacy_text($privacy_state, $_[0] // '') };
 	my $terms = eval { &subs::health_vocabulary_terms() } || [];
 	my @docs;
 	foreach my $term ( @{$terms} ) {
@@ -338,15 +362,15 @@ sub semantic_health_vocabulary_documents {
 		my $id = $term->{'id'} // '';
 		my $kind_of = $term->{'kind_of'} // '';
 		next unless length $id && length $kind_of;
-		my @aliases = grep { defined && !ref && length } @{ $term->{'aliases'} || [] };
-		my $title = $term->{'label'} // $id;
-		my $head_text = join(' ', $title, @aliases);
+		my @aliases = map { $clean->($_) } grep { defined && !ref && length } @{ $term->{'aliases'} || [] };
+		my $title = $clean->($term->{'label'} // $id);
+		my $head_text = $clean->(join(' ', $title, @aliases));
 		my %head;
 		$head{$_} += 1 for keys %{ &semantic_tokens($head_text) };
-		my $body_text = join(' ', grep { defined && !ref && length }
+		my $body_text = $clean->(join(' ', grep { defined && !ref && length }
 			$title, @aliases, $term->{'kind'} // '', $term->{'zone'} // '',
 			$term->{'weather'} // '', $term->{'subtype'} // '',
-			'health feel feeling body');
+			'health feel feeling body'));
 		my %body;
 		$body{$_} += 1 for keys %{ &semantic_tokens($body_text) };
 		next unless %head || %body;
@@ -367,7 +391,7 @@ sub semantic_health_vocabulary_documents {
 			title => $title,
 			head => \%head,
 			body => \%body,
-			text => join(' ', $head_text, $head_text, $body_text),
+			text => $clean->(join(' ', $head_text, $head_text, $body_text)),
 		};
 	}
 	return \@docs;
@@ -411,6 +435,8 @@ sub _semantic_learned_do {
 sub semantic_learned_documents {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
+	my $privacy_state = _semantic_privacy_state();
+	my $clean = sub { _semantic_privacy_text($privacy_state, $_[0] // '') };
 	my $days = int($opts->{'days'} // $SEMANTIC_LEARNED_DAYS);
 	$days = 1 if $days < 1;
 	my $limit = int($opts->{'limit'} // $SEMANTIC_LEARNED_LIMIT);
@@ -436,12 +462,13 @@ sub semantic_learned_documents {
 	my %seen;
 	foreach my $row (@{$rows}) {
 		next unless ref $row eq 'HASH';
-		my $question = $row->{'question'} // '';
+		my $question = $clean->($row->{'question'} // '');
 		next unless length $question;
 		my $action = $row->{'action'} // '';
 		next unless length $action;
 		my $app = $row->{'action_app'} // '';
 		$app = $row->{'window_app'} // '' unless length $app;
+		$app = $clean->($app);
 		next unless length $app;
 		# The action column names the verb ("app" for an app action); the exact
 		# action is the `do` inside action_args. Read only that key: a param, a
@@ -449,7 +476,7 @@ sub semantic_learned_documents {
 		my $do = &_semantic_learned_do($row->{'action_args'});
 		my @qtok = sort keys %{ &semantic_tokens($question) };
 		next unless @qtok;
-		my $label = length($do) ? $do : $action;
+		my $label = $clean->(length($do) ? $do : $action);
 		my $key = $label . "\x1f" . $app . "\x1f" . join(' ', @qtok);
 		next if $seen{$key}++;
 		my %head;
@@ -467,7 +494,7 @@ sub semantic_learned_documents {
 			action_kind => length($do) ? &_semantic_action_kind($app, $do) : '',
 			head => \%head,
 			body => \%body,
-			text => join(' ', $title, $app, $question),
+			text => $clean->(join(' ', $title, $app, $question)),
 			weight => $SEMANTIC_LEARNED_WEIGHT,
 		};
 	}
@@ -837,6 +864,8 @@ sub semantic_load {
 sub semantic_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
+	my $privacy_state = _semantic_privacy_state();
+	$text = _semantic_privacy_text($privacy_state, defined $text ? "$text" : '');
 	my $explicit_index = ref $opts->{'index'} eq 'HASH';
 	my $index = $explicit_index ? $opts->{'index'} : &semantic_load($opts->{'path'});
 	return { ok => 0, error => 'no semantic index' } unless ref $index eq 'HASH';
@@ -936,9 +965,9 @@ sub semantic_query {
 		push @rows, {
 			id => ($doc->{'id'} // ''),
 			app => ($doc->{'app'} // ''),
-			title => ($doc->{'title'} // ''),
+			title => _semantic_privacy_text($privacy_state, $doc->{'title'} // ''),
 			kind => ($doc->{'kind'} // ''),
-			action => ($doc->{'action'} // ''),
+			action => _semantic_privacy_text($privacy_state, $doc->{'action'} // ''),
 			action_kind => ($doc->{'action_kind'} // ''),
 			score => $scores[$i] + 0,
 		};
@@ -977,12 +1006,13 @@ sub semantic_rerank_rows {
 	$opts = {} unless ref $opts eq 'HASH';
 	return { ok => 0, error => 'no candidates to re-rank' }
 		unless ref $rows eq 'ARRAY' && @{$rows} > 1;
-	$question = defined $question ? "$question" : '';
+	my $privacy_state = _semantic_privacy_state();
+	$question = _semantic_privacy_text($privacy_state, defined $question ? "$question" : '');
 	return { ok => 0, error => 'no question to re-rank by' } unless length $question;
 	my @texts = ($question);
 	foreach my $row (@{$rows}) {
 		next unless ref $row eq 'HASH';
-		push @texts, (defined $row->{'text'} ? "$row->{'text'}" : '');
+		push @texts, _semantic_privacy_text($privacy_state, defined $row->{'text'} ? "$row->{'text'}" : '');
 	}
 	return { ok => 0, error => 'a candidate has no text' } unless @texts == @{$rows} + 1;
 	# A caller (or a test) may inject the embedder; otherwise the same
