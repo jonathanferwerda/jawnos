@@ -51,6 +51,9 @@ like($overlay, qr{filter: none}, 'the filtered SVG shadow is not paid for in the
 like($overlay, qr{jawn_overlay_listening::before}, 'the overlay has the WebUI listening dot');
 like($overlay, qr{jawn_overlay_listening::after}, 'the overlay has the WebUI listening ring');
 like($overlay, qr{jawn_overlay_hearing::before}, 'hearing turns the overlay dot orange');
+like($overlay, qr!body\[data-status="active"\] #jawn_companion_overlay\.jawn_overlay_listening::after!, 'only Active mode animates the overlay ring');
+like($overlay, qr!jawn_overlay_listening::after \{[^}]*animation: none!, 'Calm and Idle keep the overlay ring solid');
+like($overlay, qr!jawn_overlay_understood::after \{[^}]*#35d461!, 'understanding turns the overlay ring green');
 like($overlay, qr{\@keyframes jawn_overlay_dot}, 'the overlay dot carries the WebUI pulse');
 unlike($overlay, qr{content: "● Listening"}, 'the overlay has no text listening badge');
 
@@ -80,6 +83,9 @@ like($js, qr{/manager/dictate\?lang=en&punctuate=1}, 'the clip is transcribed by
 like($js, qr{bridge\.heard}, 'the local transcript becomes the same Guide turn as a recognised phrase');
 like($js, qr{bridge\.fallback}, 'the ring and Stop label follow the recorder too');
 like($js, qr{bridge\.hearing}, 'the native ring follows the WebUI hearing state');
+like($js, qr{jawn_overlay_understood}, 'the overlay applies the understood state');
+like($js, qr{bridge\.understood}, 'the native ring follows the understood state');
+like($js, qr{bridge\.status}, 'the native ring follows the Active/Calm/Idle status');
 like($js, qr{bridge\.inset}, 'the overlay page hands the padding to the native clamp');
 like($js, qr{metrics\.insetLeft}, 'the native window reports the padding back for spot clamping');
 like($js, qr{thejawnOverlayOverPx}, 'overlay spots clamp by the visible figure, not the box');

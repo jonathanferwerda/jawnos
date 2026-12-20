@@ -434,28 +434,46 @@
 
 	/* The voice listener on the desk: a small dot and a ring while it is
 	   armed, a faster ring/dot while the question is recorded. All words
-	   live in his speech bubble; nothing textual hangs above his face. */
+	   live in his speech bubble; nothing textual hangs above his face.
+	   Active mode pulses the ring; Calm and Idle keep it a solid ring that
+	   still changes colour as he listens (yellow, orange while hearing,
+	   green once he understands the words). */
 	#thejawn_companion.thejawn_companion_listening::before {
 		content: ""; position: absolute; z-index: 2; top: -2px; right: -2px;
 		width: 10px; height: 10px; border-radius: 50%;
 		background: #ffd400; border: 1px solid #141414;
 		box-shadow: 0 0 0 2px rgba(255,212,0,.28);
-		animation: thejawn_voice_dot 1.8s ease-in-out infinite;
+		animation: none;
 		pointer-events: none;
+	}
+	#thejawn_companion[data-status="active"].thejawn_companion_listening::before {
+		animation: thejawn_voice_dot 1.8s ease-in-out infinite;
 	}
 	#thejawn_companion.thejawn_companion_listening.thejawn_companion_hearing::before {
 		background: #ff8c00;
+		box-shadow: 0 0 0 2px rgba(255,140,0,.28);
+	}
+	#thejawn_companion.thejawn_companion_listening.thejawn_companion_understood::before {
+		background: #35d461;
+		box-shadow: 0 0 0 2px rgba(53,212,97,.30);
 	}
 	#thejawn_companion.thejawn_companion_listening::after {
 		content: ""; position: absolute; z-index: 2; top: -4px; right: -4px; bottom: -4px; left: -4px;
 		border: 2px solid #ffd400; border-radius: 50%;
 		box-shadow: 0 0 14px rgba(255,212,0,.85);
-		animation: thejawn_voice_pulse 1.8s ease-in-out infinite;
+		opacity: 1;
+		animation: none;
 		pointer-events: none;
+	}
+	#thejawn_companion[data-status="active"].thejawn_companion_listening::after {
+		animation: thejawn_voice_pulse 1.8s ease-in-out infinite;
 	}
 	#thejawn_companion.thejawn_companion_listening.thejawn_companion_hearing::after {
 		border-color: #ff8c00; box-shadow: 0 0 20px rgba(255,140,0,.9);
 		animation-duration: .55s;
+	}
+	#thejawn_companion.thejawn_companion_listening.thejawn_companion_understood::after {
+		border-color: #35d461; box-shadow: 0 0 20px rgba(53,212,97,.9);
 	}
 	@keyframes thejawn_voice_dot {
 		0%, 100% { opacity: .65; transform: scale(.9); }

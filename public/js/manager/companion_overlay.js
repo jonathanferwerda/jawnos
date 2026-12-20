@@ -374,8 +374,10 @@ function thejawnOverlayApplyVoice(reading) {
 	if (!host) { return; }
 	var listening = !!(reading && reading.listening);
 	var hearing = !!(reading && reading.hearing);
+	var understood = !!(reading && reading.understood);
 	host.classList.toggle('jawn_overlay_listening', listening);
 	host.classList.toggle('jawn_overlay_hearing', hearing);
+	host.classList.toggle('jawn_overlay_understood', understood);
 	/* The page's own ring is clipped by the small transparent window; the
 	   native window draws the same dot and ring around the face. */
 	var bridge = thejawnOverlayBridge();
@@ -384,6 +386,9 @@ function thejawnOverlayApplyVoice(reading) {
 	}
 	if (bridge && typeof bridge.hearing === 'function') {
 		try { bridge.hearing(hearing); } catch (e) { /* the ring is native */ }
+	}
+	if (bridge && typeof bridge.understood === 'function') {
+		try { bridge.understood(understood); } catch (e) { /* the ring is native */ }
 	}
 }
 
@@ -534,6 +539,9 @@ function thejawnOverlayStateTick() {
 			if (state.greetings && bridge && typeof bridge.greetings === 'function') {
 				try { bridge.greetings(JSON.stringify(state.greetings)); } catch (e) { /* keep the face */ }
 			}
+			if (bridge && typeof bridge.status === 'function') {
+				try { bridge.status(String(state.status || 'active')); } catch (e) { /* keep the face */ }
+			}
 			var key = [state.version || '', state.on ? 1 : 0, state.character, state.size, state.status, state.mood].join('|');
 			if (!thejawnOverlayStateKey) { thejawnOverlayStateKey = key; return; }
 			if (key === thejawnOverlayStateKey) { return; }
@@ -590,6 +598,9 @@ function thejawnOverlayMount() {
 	}
 
 	var status = thejawnOverlayBody('data-status') || 'active';
+	if (bridge && typeof bridge.status === 'function') {
+		try { bridge.status(status); } catch (e) { /* the native ring still has its default */ }
+	}
 	var mood = thejawnOverlayBody('data-mood') || 'calm';
 	var character = String(svg.getAttribute('data-character') || thejawnOverlayBody('data-character') || 'jawn');
 	var outfit = (character === 'jawn' && typeof thejawnOutfitForDay === 'function')

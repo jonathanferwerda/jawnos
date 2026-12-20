@@ -62,31 +62,49 @@
 		}
 		/* The listener's dot and ring, the same language as the page
 		   companion (templates/manager.html.ep): a small dot at the top
-		   right and a pulsing ring around the face, with no text badge. */
+		   right and a ring around the face, with no text badge. Active mode
+		   pulses it; Calm and Idle keep it solid, still changing colour as
+		   he listens (yellow, orange while hearing, green once understood). */
 		#jawn_companion_overlay.jawn_overlay_listening::before {
 			content: ""; position: absolute; z-index: 2;
 			top: -2px; right: -2px; width: 10px; height: 10px;
 			border-radius: 50%;
 			background: #ffd400; border: 1px solid #141414;
 			box-shadow: 0 0 0 2px rgba(255,212,0,.28);
-			animation: jawn_overlay_dot 1.8s ease-in-out infinite;
+			animation: none;
 			pointer-events: none;
+		}
+		body[data-status="active"] #jawn_companion_overlay.jawn_overlay_listening::before {
+			animation: jawn_overlay_dot 1.8s ease-in-out infinite;
 		}
 		#jawn_companion_overlay.jawn_overlay_listening.jawn_overlay_hearing::before {
 			background: #ff8c00;
+			box-shadow: 0 0 0 2px rgba(255,140,0,.28);
+		}
+		#jawn_companion_overlay.jawn_overlay_listening.jawn_overlay_understood::before {
+			background: #35d461;
+			box-shadow: 0 0 0 2px rgba(53,212,97,.30);
 		}
 		#jawn_companion_overlay.jawn_overlay_listening::after {
 			content: ""; position: absolute; z-index: 2;
 			top: -4px; right: -4px; bottom: -4px; left: -4px;
 			border: 2px solid #ffd400; border-radius: 50%;
 			box-shadow: 0 0 14px rgba(255,212,0,.85);
-			animation: jawn_overlay_pulse 1.8s ease-in-out infinite;
+			opacity: 1;
+			animation: none;
 			pointer-events: none;
+		}
+		body[data-status="active"] #jawn_companion_overlay.jawn_overlay_listening::after {
+			animation: jawn_overlay_pulse 1.8s ease-in-out infinite;
 		}
 		#jawn_companion_overlay.jawn_overlay_listening.jawn_overlay_hearing::after {
 			border-color: #ff8c00;
 			box-shadow: 0 0 20px rgba(255,140,0,.9);
 			animation-duration: .55s;
+		}
+		#jawn_companion_overlay.jawn_overlay_listening.jawn_overlay_understood::after {
+			border-color: #35d461;
+			box-shadow: 0 0 20px rgba(53,212,97,.9);
 		}
 		@keyframes jawn_overlay_dot {
 			0%, 100% { opacity: .65; transform: scale(.9); }

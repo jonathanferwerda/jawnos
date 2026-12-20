@@ -116,10 +116,12 @@ BUBBLE_W = 320
 BUBBLE_R = 12
 VOICE_YELLOW = (255, 212, 0)
 VOICE_ORANGE = (255, 140, 0)
+VOICE_GREEN = (53, 212, 97)
 # The listening ring's pulse is 1.8 s (0.55 s while hearing): redrawing at
 # 30 fps cost a measurable idle core while the face sat still. 10 fps for the
 # calm ring and 15 fps while capturing/speaking is smooth enough; a hidden
-# window does not animate at all.
+# window does not animate at all. Only Active mode pulses the ring; Calm and
+# Idle keep it a solid ring that still changes colour as he listens.
 PULSE_IDLE_MS = 100
 PULSE_ACTIVE_MS = 70
 
@@ -1024,6 +1026,7 @@ class FloatingJawn:
         self.pointer_listener = 0
         self.pointer_last_at = 0.0
         self.capturing = False
+        self.understood = False
         self.was_capturing = False
         self.was_busy = False
         self.blink_timer = 0
@@ -1464,12 +1467,21 @@ class FloatingJawn:
         px, py, pw, ph = rect
         elapsed = max(0.0, time.monotonic() - (self.voice_started or 0.0))
         hearing = bool(self.capturing)
+        understood = bool(self.understood) and not hearing
+        active = self.status == "active"
         # Ring (::after): inset -4px, 2px solid, 50% radius, pulse 1.8s (.55s
-        # while hearing), opacity .4 -> 1, scale .98 -> 1.04.
+        # while hearing), opacity .4 -> 1, scale .98 -> 1.04. Calm and Idle
+        # keep it solid: full opacity, no scale pulse, colour still follows
+        # listening (yellow, orange while hearing, green once understood).
         rdur = 0.55 if hearing else 1.8
-        r_alpha = _keyframe(elapsed / rdur, 0.4, 1.0)
-        r_scale = _keyframe(elapsed / rdur, 0.98, 1.04)
-        rcol = VOICE_ORANGE if hearing else VOICE_YELLOW
+        if active:
+            r_alpha = _keyframe(elapsed / rdur, 0.4, 1.0)
+            r_scale = _keyframe(elapsed / rdur, 0.98, 1.04)
+        else:
+            r_alpha = 1.0
+            r_scale = 1.0
+        rcol = (VOICE_GREEN if understood
+                else (VOICE_ORANGE if hearing else VOICE_YELLOW))
         rr, rg, rb = (rcol[0] / 255.0, rcol[1] / 255.0, rcol[2] / 255.0)
         cx, cy = px + pw / 2.0, py + ph / 2.0
         rx, ry = pw / 2.0 + 4.0, ph / 2.0 + 4.0
@@ -1491,10 +1503,15 @@ class FloatingJawn:
         cr.restore()
 
         # Dot (::before): 12px outer at top -2px/right -2px, yellow (orange
-        # while hearing), pulse 1.8s, opacity .65 -> 1, scale .9 -> 1.1.
-        d_alpha = _keyframe(elapsed / 1.8, 0.65, 1.0)
-        d_scale = _keyframe(elapsed / 1.8, 0.9, 1.1)
-        dcol = VOICE_ORANGE if hearing else VOICE_YELLOW
+        # while hearing, green once understood), pulse 1.8s in Active mode,
+        # opacity .65 -> 1, scale .9 -> 1.1; solid in Calm and Idle.
+        if active:
+            d_alpha = _keyframe(elapsed / 1.8, 0.65, 1.0)
+            d_scale = _keyframe(elapsed / 1.8, 0.9, 1.1)
+        else:
+            d_alpha = 1.0
+            d_scale = 1.0
+        dcol = rcol
         dr, dg, db = (dcol[0] / 255.0, dcol[1] / 255.0, dcol[2] / 255.0)
         dcx, dcy = px + pw - 4.0, py + 4.0
         cr.save()
@@ -1502,7 +1519,7 @@ class FloatingJawn:
         cr.scale(d_scale, d_scale)
         cr.translate(-dcx, -dcy)
         ellipse_path(cr, dcx, dcy, 8, 8)
-        cr.set_source_rgba(1.0, 212 / 255.0, 0.0, 0.28 * d_alpha)
+        cr.set_source_rgba(dr, dg, db, 0.28 * d_alpha)
         cr.fill()
         ellipse_path(cr, dcx, dcy, 6, 6)
         cr.set_source_rgb(20 / 255.0, 20 / 255.0, 20 / 255.0)
@@ -4162,6 +4179,8 @@ class FloatingJawn:
         was_listening = self.listening
         self.listening = bool(listening)
         self.capturing = bool(capturing) if self.listening else False
+        self.understood = bool(busy and self.listening and not self.capturing
+                               and not self.speaking)
         self._apply_face()
         if not self.listening:
             self._stop_pulse()

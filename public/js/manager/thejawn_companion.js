@@ -5914,7 +5914,7 @@ function thejawnVoiceState(data) {
 	var bubble = el.find('.thejawn_bubble');
 	if (state === 'reply') {
 		thejawnVoiceReplyAt = Date.now();
-		el.removeClass('thejawn_companion_hearing');
+		el.removeClass('thejawn_companion_hearing thejawn_companion_understood');
 		bubble.attr('data-voice', 'reply');
 		thejawnBubbleShowLocal(text || '', false);
 		if (text && typeof thejawnFaceAnnounceSpeaking === 'function') {
@@ -5923,30 +5923,43 @@ function thejawnVoiceState(data) {
 		return;
 	}
 	if (state === 'error') {
-		el.removeClass('thejawn_companion_hearing');
+		el.removeClass('thejawn_companion_hearing thejawn_companion_understood');
 		bubble.attr('data-voice', 'error');
 		thejawnBubbleShowLocal(text || 'I could not listen.', false);
 		return;
 	}
 	if (state === 'wake') {
+		el.removeClass('thejawn_companion_understood');
 		el.addClass('thejawn_companion_hearing');
 		return;
 	}
-	if (state === 'heard') {
+	if (state === 'partial') {
+		el.removeClass('thejawn_companion_understood');
 		el.addClass('thejawn_companion_hearing');
+		if (thejawnVoiceReplyAt && Date.now() - thejawnVoiceReplyAt < 8000
+				&& bubble.attr('data-voice') === 'reply') {
+			return;
+		}
+		bubble.attr('data-voice', state);
+		if (text) { thejawnBubbleShowLocal(text, false); }
+		return;
+	}
+	if (state === 'heard') {
+		el.removeClass('thejawn_companion_hearing');
+		el.addClass('thejawn_companion_understood');
 		bubble.attr('data-voice', state);
 		thejawnBubbleShowLocal(text || 'I heard you.', false);
 		thejawnBubblePlace(el);
 		clearTimeout(thejawnVoiceCloseTimer);
 		thejawnVoiceCloseTimer = setTimeout(function () {
-			el.removeClass('thejawn_companion_hearing');
+			el.removeClass('thejawn_companion_understood');
 		}, 8000);
 		return;
 	}
 	/* listening: the ring and dot carry it; no status bubble opens. A fresh
 	   answer stays readable for a few seconds before its own idle clock
 	   settles it back to the face. */
-	el.removeClass('thejawn_companion_hearing');
+	el.removeClass('thejawn_companion_hearing thejawn_companion_understood');
 	if (thejawnVoiceReplyAt && Date.now() - thejawnVoiceReplyAt < 8000
 			&& bubble.attr('data-voice') === 'reply') {
 		return;
@@ -5987,7 +6000,7 @@ function thejawnVoiceCleanup() {
 	clearTimeout(thejawnVoiceCloseTimer);
 	var el = thejawnCompanionEl();
 	el.attr('data-voice-on', '0');
-	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood');
 	el.removeAttr('data-voice-armed');
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);
@@ -6004,7 +6017,7 @@ function thejawnVoiceStop() {
 	thejawnVoiceActive = false;
 	if (typeof thejawnFaceAnnounceSpeaking === 'function') { thejawnFaceAnnounceSpeaking(false, 0, ''); }
 	var el = thejawnCompanionEl();
-	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood');
 	el.removeAttr('data-voice-armed');
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);
@@ -6538,7 +6551,7 @@ function thejawnVoiceAdoptNative() {
 	}
 	el.attr('data-voice-native', '1');
 	el.attr('data-on', 'off');
-	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood');
 	el.removeAttr('data-voice-armed');
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);
