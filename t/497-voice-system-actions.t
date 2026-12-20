@@ -24,7 +24,7 @@ require './perl/gb/05_abilities_and_studio.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions relational/tree folders/job remote/start);
+my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions relational/tree folders/job remote/start intelligence/eye_tracking);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the system actions file declares entries');
 
@@ -102,6 +102,14 @@ entry_is('ide/save',         'write', 'post', '/manager/ide/save',         'IDE 
 entry_is('process_monitor/read', 'read', 'get', '/manager/process_monitor/data', 'process monitor read');
 entry_is('search/web',       'read',  'get',  '/manager/search/web',       'search web');
 entry_is('studio/transport', 'write', 'post', '/manager/studio/transport', 'studio transport');
+
+# Eye tracking: the Guide and the voice can start and stop the camera pointer.
+my $eye_action = entry_is('intelligence/eye_tracking', 'write', 'post',
+	'/manager/intelligence/eye_tracking', 'eye tracking');
+like($eye_action->{'speech'}->({ value => 'on' }, {}), qr/Eye tracking is on/,
+	'eye tracking on says so');
+like($eye_action->{'speech'}->({ value => 'off' }, {}), qr/Eye tracking is off/,
+	'eye tracking off says so');
 
 # Embedded: the device's battery, its firmware, its pairing and its room count.
 entry_is('embedded/battery', 'read',  'get',  '/manager/embedded/device_query', 'embedded battery');

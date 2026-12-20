@@ -511,6 +511,12 @@
          "source" : "(define-capability (ide_save)\n  (words \"save a file from the IDE\")\n  (desc \"save a file from the IDE\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/ide/save\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you save a file from the IDE?\" \"please save a file from the IDE\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can save that file in the IDE. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (content string \"the whole file content\" required \"the file content\")\n    (file string \"the file path to save\" required \"the file to save\")\n    (timestamp string \"the editor timestamp, optional\")\n  )\n  (does (app \"ide\" \"save\" (content $content) (file $file) (timestamp $timestamp)))\n)\n"
       },
       {
+         "app" : "intelligence",
+         "do" : "eye_tracking",
+         "name" : "intelligence_eye_tracking",
+         "source" : "(define-capability (intelligence_eye_tracking)\n  (words \"turn eye tracking on or off for the mouse pointer\")\n  (desc \"turn eye tracking on or off for the mouse pointer\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/intelligence/eye_tracking\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you turn eye tracking on or off for the mouse pointer?\" \"please turn eye tracking on or off for the mouse pointer\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn eye tracking on or off. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (value string \"on to start eye tracking with the owner face gate, off to stop\" required \"on or off\")\n  )\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"$value\")\n    (miss \"the eye tracking setting did not change\")\n    (read_param app \"health\")\n    (read_param setting \"eye_tracking\")\n  )\n  (does (app \"intelligence\" \"eye_tracking\" (value $value)))\n)\n"
+      },
+      {
          "app" : "inventory",
          "do" : "usage",
          "name" : "inventory_usage",

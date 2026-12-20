@@ -2434,6 +2434,33 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'intelligence',
+		do => 'eye_tracking',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/intelligence/eye_tracking',
+		desc => 'turn eye tracking on or off for the mouse pointer',
+		params => {
+			'value' => 'on to start eye tracking with the owner face gate, off to stop',
+		},
+		required => {
+			'value' => 'on or off',
+		},
+		confirm => 'I can turn eye tracking on or off. Confirm it and I will.',
+		verify => {
+			'app' => 'configure',
+			'do' => 'setting_read',
+			'equals' => '$value',
+			'field' => 'value',
+			'miss' => 'the eye tracking setting did not change',
+			'read_params' => {
+				'app' => 'health',
+				'setting' => 'eye_tracking',
+			},
+		},
+		speaks => 1,
+	},
+	{
 		app => 'market',
 		do => 'needs',
 		kind => 'read',

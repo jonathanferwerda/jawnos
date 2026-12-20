@@ -112,7 +112,7 @@
 	</label>
 	<div class="health_note"><%= &subs::ui('A chair, a table or a window in each character\'s first place.') %></div>
 	<div class="health_note"><%= &subs::ui('Eye tracking') %></div>
-	<div class="health_note"><%= &subs::ui('Eye tracking moves the mouse pointer with your eyes. Turn on Eye tracking and Facial recognition, enrol your face below, then press Calibrate eyes and look at each dot in turn. The camera reads your eyes and the pointer follows them only while your face matches the owner\'s profile. Press Esc to cancel calibration.') %></div>
+	<div class="health_note"><%= &subs::ui('Eye tracking moves the mouse pointer with your eyes. Turn on Eye tracking and Facial recognition, enrol your face below, then press Calibrate eyes: the window goes full screen and you look at each dot in turn. The camera reads your eyes and the pointer follows them only while your face matches the owner\'s profile. Press Esc to cancel calibration. You can also ask the Guide to turn eye tracking on or off.') %></div>
 	<label class="health_source_toggle" for="health_eye_tracking">
 		<input type="checkbox" id="health_eye_tracking"<% if ($g->{eye_tracking}) { %> checked<% } %>>
 		<%= &subs::ui('Eye tracking') %>

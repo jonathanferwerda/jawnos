@@ -15,7 +15,7 @@
 	var TICK_MS = 100;
 	var SETTLE_MS = 650;
 	var COLLECT_N = 8;
-	var CAL_FRAC = [0.12, 0.5, 0.88];
+	var CAL_FRAC = [0.04, 0.5, 0.96];
 	var CAL_TOTAL = 9;
 	var FEATURES = 8;
 	var state = {

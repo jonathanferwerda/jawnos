@@ -201,6 +201,27 @@
 		});
 	}
 
+	function eyeBool(v) {
+		if (v === true || v === 1 || v === '1' || v === 'on') { return 1; }
+		if (v === false || v === 0 || v === '0' || v === 'off') { return 0; }
+		return null;
+	}
+	function eyeSetState(on, face) {
+		var e = eyeBool(on);
+		if (e !== null) {
+			window.jawnos_eye_tracking = e;
+			var eBox = document.getElementById('health_eye_tracking');
+			if (eBox) { eBox.checked = !!e; }
+		}
+		var f = eyeBool(face);
+		if (f !== null) {
+			window.jawnos_face_tracking = f;
+			var fBox = document.getElementById('health_face_tracking');
+			if (fBox) { fBox.checked = !!f; }
+		}
+		eyeApply();
+	}
+
 	function eyeApply() {
 		var eBox = document.getElementById('health_eye_tracking');
 		if (eBox) { eBox.checked = eyeOn(); }
@@ -252,21 +273,31 @@
 			eyeRender();
 			return true;
 		}
-		if (ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number') {
-			var near = false;
-			for (var i = 0; i < gaze.recent.length; i++) {
-				var dx = ev.clientX - gaze.recent[i].x;
-				var dy = ev.clientY - gaze.recent[i].y;
-				if ((dx * dx + dy * dy) <= (24 * 24)) { near = true; break; }
-			}
-			if (!near) {
-				gaze.suppressUntil = Date.now() + 1500;
-				eyeRender();
+		if (ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number' && gaze.recent.length) {
+			// A gaze point outside the viewport makes the browser deliver a
+			// boundary pointermove at the window edge; that is our own injected
+			// move leaving the page, not the person taking the mouse.
+			var latest = gaze.recent[gaze.recent.length - 1];
+			var vw = window.innerWidth || 0;
+			var vh = window.innerHeight || 0;
+			var outside = latest.x < 0 || latest.y < 0 || latest.x > vw || latest.y > vh;
+			if (!outside) {
+				var near = false;
+				for (var i = 0; i < gaze.recent.length; i++) {
+					var dx = ev.clientX - gaze.recent[i].x;
+					var dy = ev.clientY - gaze.recent[i].y;
+					if ((dx * dx + dy * dy) <= (24 * 24)) { near = true; break; }
+				}
+				if (!near) {
+					gaze.suppressUntil = Date.now() + 1500;
+					eyeRender();
+				}
 			}
 		}
 		return true;
 	}
 
+	window.jawnosEyeTrackingSet = eyeSetState;
 	window.jawnosEyeTracking = {
 		sample: eyeSample,
 		setSource: function (src) {

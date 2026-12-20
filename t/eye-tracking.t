@@ -1,4 +1,4 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/FacePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep public/js/manager/eye_tracking.js public/js/manager/face_tracking.js public/js/manager/gaze_tracking.js public/js/manager/intelligence.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/01_state_and_defaults.pl perl/help/topics_apps.pl scripts/people_dedupe.pl
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/FacePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep public/js/manager/eye_tracking.js public/js/manager/face_tracking.js public/js/manager/gaze_tracking.js public/js/manager/intelligence.js public/js/chunks/console_router.js perl/help.pl perl/gb/11_voice_actions_system.pl perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/01_state_and_defaults.pl perl/help/topics_apps.pl scripts/people_dedupe.pl
 # covers:    The Guide pill's eye tracking and its facial-recognition gate: the
 #            Guide panel's two switches and calibration controls, the sealed
 #            face profile (enrol, list, match by distance, forget), the
@@ -49,6 +49,7 @@ my $layout = read_file("$root/templates/layouts/manager.html.ep");
 my $eye_js = read_file("$root/public/js/manager/eye_tracking.js");
 my $face_js = read_file("$root/public/js/manager/face_tracking.js");
 my $gaze_js = read_file("$root/public/js/manager/gaze_tracking.js");
+my $console_js = read_file("$root/public/js/chunks/console_router.js");
 my $intel_js = read_file("$root/public/js/manager/intelligence.js");
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 my $gb = read_file("$root/perl/gb/01_state_and_defaults.pl");
@@ -72,6 +73,14 @@ like($dedupe, qr/\[\s*'face_profile',\s*'person_uuid'\s*\]/, 'people dedupe know
 like($routes, qr/\[92408,\s*'post',\s*'\/manager\/intelligence\/face',\s*'action_92408'\]/, 'the face route is registered');
 like($controller, qr/^sub action_92408\b/m, 'action_92408 is defined');
 like($routes, qr/\[92409,\s*'post',\s*'\/manager\/intelligence\/gaze',\s*'action_92409'\]/, 'the gaze route is registered');
+like($routes, qr/\[92410,\s*'post',\s*'\/manager\/intelligence\/eye_tracking',\s*'action_92410'\]/, 'the Guide eye-tracking route is registered');
+like($controller, qr/^sub action_92410\b/m, 'action_92410 is defined');
+like($controller, qr/console_command\('eyeTracking'/, 'the start/stop route tells live pages which way it went');
+like($console_js, qr/eyeTracking: function/, 'the console router knows the eyeTracking command');
+like($console_js, qr/jawnosEyeTrackingSet/, 'and calls the page setter');
+like($eye_js, qr/window\.jawnosEyeTrackingSet = eyeSetState/, 'the page can switch eye tracking on or off live');
+like($eye_js, qr/A gaze point outside the viewport/, 'a boundary pointermove does not pause an edge gaze');
+like($gaze_js, qr/CAL_FRAC = \[0\.04, 0\.5, 0\.96\]/, 'calibration spans the full screen');
 like($controller, qr/^sub action_92409\b/m, 'action_92409 is defined');
 like($controller, qr/face_print_unlock_check/, 'the gaze route checks the short-lived face unlock');
 like($controller, qr/&remote_input_apply\(\[ \{ t => 'move'/, 'the gaze route injects a normalized pointer move');
@@ -136,6 +145,8 @@ like($help, qr/Eye tracking/, 'the topic explains the eye-tracking switch');
 like($help, qr/Calibrate eyes/, 'the topic explains the calibration button');
 like($help, qr/short-lived unlock/, 'the topic says the server keeps the same unlock');
 like($help, qr/gaze_tracking\.js/, 'the topic names the gaze script');
+like($help, qr/The Guide can start or stop it too/, 'the topic says the Guide can toggle eye tracking');
+like($template, qr/You can also ask the Guide to turn eye tracking on or off/, 'the panel says the Guide can toggle it');
 like($help, qr/Facial recognition/, 'the topic explains the facial-recognition switch');
 like($help, qr/never unlocks the house/, 'and keeps the profile honest about what it is not');
 
@@ -221,6 +232,12 @@ sub run_gaze {
 	Manager::action_92409($c);
 	return $c->rendered_json();
 }
+sub run_eye {
+	my (%params) = @_;
+	my $c = FaceController->new(%params);
+	Manager::action_92410($c);
+	return $c->rendered_json();
+}
 
 {
 	local *subs::voice_funnel_self_app = sub { return $route_owner };
@@ -263,6 +280,38 @@ sub run_gaze {
 		[ [ 'health', 'eye_tracking', 'on' ], [ 'health', 'face_tracking', 'off' ] ],
 		'the rows the readers ask for are the rows written');
 	is_deeply([ map { scalar keys %{$_} } @settings ], [ 3, 3 ], 'no device key means the machine row');
+
+	# The Guide's start/stop action: both switches and the live page get the word.
+	my @broadcasts;
+	local *Websocket::send = sub {
+		my ($app, $msg) = @_;
+		push @broadcasts, { app => $app, msg => $msg };
+		return 1;
+	};
+	local *Websocket::console_command = sub {
+		my ($cmd, @args) = @_;
+		return { cmd => $cmd, args => \@args };
+	};
+	@settings = ();
+	my $stopped = run_eye(value => 'off');
+	ok($stopped->{'ok'}, 'the Guide eye-tracking route stops the tracker');
+	is($stopped->{'value'}, 'off', 'and answers off');
+	is_deeply([ map { [ $_->{'app'}, $_->{'setting'}, $_->{'value'} ] } @settings ],
+		[ [ 'health', 'eye_tracking', 'off' ], [ 'health', 'face_tracking', 'off' ] ],
+		'it turns both Eye tracking and its Facial recognition gate off');
+	is($broadcasts[-1]{'app'}, 'tab', 'the live pages are told');
+	is_deeply($broadcasts[-1]{'msg'},
+		{ console => { cmd => 'eyeTracking', args => [ 'off', 'off' ] } },
+		'with the eyeTracking console command');
+	@settings = ();
+	my $started = run_eye(value => 'on');
+	ok($started->{'ok'}, 'the Guide eye-tracking route starts the tracker');
+	is($started->{'value'}, 'on', 'and answers on');
+	is_deeply([ map { [ $_->{'app'}, $_->{'setting'}, $_->{'value'} ] } @settings ],
+		[ [ 'health', 'eye_tracking', 'on' ], [ 'health', 'face_tracking', 'on' ] ],
+		'it turns both switches on together');
+	my $bad_eye = run_eye(value => 'maybe');
+	ok(!$bad_eye->{'ok'}, 'an unknown eye-tracking value is refused');
 
 	# Clear the two profile rows enrolled above, then use the route end to end.
 	for my $row ( @{ &subs::face_print_list() } ) {
@@ -357,6 +406,22 @@ sub run_gaze {
 	my $after = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near));
 	ok($after->{'ok'} && !$after->{'verified'}, 'with no profile the owner is locked');
 }
+
+# ------------------------------------------- the Guide intent
+require './perl/help.pl' unless defined &help::guide_intent_plan;
+my $off_plan = help::guide_intent_plan('stop eye tracking', app => '');
+ok(ref $off_plan eq 'HASH' && ($off_plan->{'action'} // '') eq 'app'
+	&& ($off_plan->{'app'} // '') eq 'intelligence'
+	&& ($off_plan->{'do'} // '') eq 'eye_tracking'
+	&& ($off_plan->{'params'}{'value'} // '') eq 'off',
+	'a clear stop eye tracking becomes the Guide app action off');
+my $on_plan = help::guide_intent_plan('turn eye tracking on', app => '');
+ok(ref $on_plan eq 'HASH' && ($on_plan->{'action'} // '') eq 'app'
+	&& ($on_plan->{'do'} // '') eq 'eye_tracking'
+	&& ($on_plan->{'params'}{'value'} // '') eq 'on',
+	'a clear start eye tracking becomes the Guide app action on');
+ok(!defined help::eye_tracking_intent_plan('how does eye tracking work'),
+	'a question about eye tracking is not a toggle');
 
 # ------------------------------------------- the Guide template renders
 my $guide_src = read_file("$root/templates/apps/intelligence/guide.html.ep");

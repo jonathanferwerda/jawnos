@@ -1198,5 +1198,30 @@ push @gb::app_actions_fallback, (
 			return 'I could not start dictation.';
 		},
 	},
+	{
+		app => 'intelligence', do => 'eye_tracking', kind => 'write',
+		method => 'post', route => '/manager/intelligence/eye_tracking',
+		params => {
+			value => 'on to start eye tracking with the owner face gate, off to stop',
+		},
+		required => { value => 'on or off' },
+		confirm => 'I can turn eye tracking on or off. Confirm it and I will.',
+		desc => 'turn eye tracking on or off for the mouse pointer',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => '$value',
+			read_params => { app => 'health', setting => 'eye_tracking' },
+			miss => 'the eye tracking setting did not change',
+		},
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = ref $d eq 'HASH' ? $d : {};
+			$p = ref $p eq 'HASH' ? $p : {};
+			my $raw = length($d->{'value'} // '') ? $d->{'value'} : ($p->{'value'} // '');
+			return 'Eye tracking is on. Only your face unlocks the pointer.'
+				if $raw =~ /^(?:on|1|yes|true|start|enable)$/i;
+			return 'Eye tracking is off; the pointer is yours again.';
+		},
+	},
 
 );

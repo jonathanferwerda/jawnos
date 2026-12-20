@@ -773,4 +773,30 @@ sub action_92409 {
 	$c->render(json => { ok => 1, applied => $applied, x => $nx, y => $ny });
 }
 
+# POST /manager/intelligence/eye_tracking
+# The Guide's own start/stop switch: one value turns Eye tracking and its
+# mandatory Facial recognition gate on or off, then tells every live page so
+# the camera and gaze loop start/stop without a reload. The face gate still
+# decides whose eyes may move the pointer.
+sub action_92410 {
+	my $c = shift;
+	my $raw = $c->param('value');
+	$raw = '' if !defined $raw || ref $raw;
+	my $value;
+	if ($raw =~ /^(?:on|1|yes|true|start|enable)$/i) { $value = 'on'; }
+	elsif ($raw =~ /^(?:off|0|no|false|stop|disable)$/i) { $value = 'off'; }
+	unless (defined $value) {
+		$c->render(json => { ok => 0, error => 'value must be on or off' });
+		return;
+	}
+	my $saved_eye = eval { &subs::setting_setter({ app => 'health', setting => 'eye_tracking', value => $value }) };
+	my $saved_face = eval { &subs::setting_setter({ app => 'health', setting => 'face_tracking', value => $value }) };
+	unless ($saved_eye && $saved_face) {
+		$c->render(json => { ok => 0, error => 'the eye tracking switch could not be saved' });
+		return;
+	}
+	eval { &Websocket::send('tab', { console => &Websocket::console_command('eyeTracking', $value, $value) }); };
+	$c->render(json => { ok => 1, value => $value, eye_tracking => $value, face_tracking => $value });
+}
+
 1;

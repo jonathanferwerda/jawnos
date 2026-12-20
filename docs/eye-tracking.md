@@ -20,11 +20,20 @@ carries the eye-tracking controls and one face profile section:
 - **Capture and enrol** / **Forget**: one face profile per enrolment for the
   house's owner (principal). Only the owner may enrol, forget or verify.
 - **Calibrate eyes** / **Forget calibration**: `public/js/manager/gaze_tracking.js`
-  shows nine dots in turn (full screen when the shell allows it); the person
-  looks at each and the script fits a linear map from the eye measurements to
-  screen fractions. Only the fitted coefficients are kept, in this browser's
+  asks the shell for full screen (the Qt shell grants it), then shows nine dots
+  spanning 4%-96% of the screen in turn; the person looks at each and the script
+  fits a linear map from the eye measurements to **screen fractions** (using
+  `window.screen.width/height` and the window's `screenX/screenY`, not the
+  window size). Only the fitted coefficients are kept, in this browser's
   `localStorage` under `jawnos_eye_gaze_cal_v1`; no video or sample is stored.
   Esc cancels.
+- **Start/stop from the Guide**: the Guide has the jawncode action
+  `intelligence/eye_tracking` (`perl/gb/app_actions.jawncode`), which posts
+  `value=on|off` to `POST /manager/intelligence/eye_tracking`. That route turns
+  both the Eye tracking and Facial recognition switches together and sends the
+  `eyeTracking` console command to every live page, so the camera and gaze loop
+  start or stop without a reload. Clear phrases ("start eye tracking", "turn eye
+  tracking off", "stop the eye tracker") are also an intent plan in `perl/help.pl`.
 
 Routes (`lib/JawnOS/Routes/manager_intelligence.pm`):
 
@@ -33,6 +42,7 @@ Routes (`lib/JawnOS/Routes/manager_intelligence.pm`):
 | `POST /manager/intelligence/guide` | `op=eye_tracking` / `op=face_tracking`, `value=on|off`; writes the machine's `health` setting row |
 | `POST /manager/intelligence/face` | `op=enroll` / `op=forget` (owner only), `op=verify` (owner only; compares against the owner's profiles only and, on a match, arms the short-lived unlock) |
 | `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) |
+| `POST /manager/intelligence/eye_tracking` | `value=on|off`; turns Eye tracking and its Facial recognition gate together and tells live pages through the `eyeTracking` console command (the Guide's jawncode action `intelligence/eye_tracking`) |
 
 The Manager runs as a prefork pool, so the face unlock is not a worker's memory
 flag: `face_print_unlock_grant` / `face_print_unlock_check` /
@@ -54,7 +64,9 @@ eye's landmark box is measured, normalized by the eye width, and combined with
 the face box position and scale (8 features). A 3x3 calibration fits each screen
 axis by least squares (with a small ridge), and the resulting screen fraction is
 smoothed and handed to `eye_tracking.js`. Moving the physical mouse pauses the
-injected pointer for 1.5 seconds so the person can always take over.
+injected pointer for 1.5 seconds so the person can always take over; a pointer
+event at the window edge while the gaze target is outside the viewport is our
+own injected move leaving the page, so it does not count as a mouse takeover.
 
 ## What this does and does not do
 

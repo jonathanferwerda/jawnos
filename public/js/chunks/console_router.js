@@ -44,6 +44,21 @@ var jawnosConsoleCommands = {
 			window.jawnosWebuiDomReport(String(a[0] || ''), String(a[1] || ''), String(a[2] || ''));
 		}
 	},
+	// A Guide/settings change to Eye tracking: sync both switches on the live
+	// page and let eye_tracking.js start or stop the camera gaze without a reload.
+	eyeTracking: function (a) {
+		if (typeof window.jawnosEyeTrackingSet === 'function') {
+			window.jawnosEyeTrackingSet(String(a[0] || ''), String(a[1] || ''));
+			return;
+		}
+		var on = String(a[0] || '');
+		if (on === 'on') { window.jawnos_eye_tracking = 1; }
+		else if (on === 'off') { window.jawnos_eye_tracking = 0; }
+		var face = String(a[1] || '');
+		if (face === 'on') { window.jawnos_face_tracking = 1; }
+		else if (face === 'off') { window.jawnos_face_tracking = 0; }
+		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
+	},
 	appointmentDetailGrabber: function (a) {
 		if (typeof appointmentDetailGrabber === 'function') { appointmentDetailGrabber(String(a[0]), String(a[1])); }
 	},
