@@ -32,7 +32,7 @@ use Mojo::JSON qw(encode_json decode_json);
 
 # The row shape gained action_kind in version 3, so an older file is ignored
 # and rebuilt rather than read with every action treated as a write.
-our $SEMANTIC_VERSION = 4;
+our $SEMANTIC_VERSION = 3;
 our $SEMANTIC_DIM = 512;
 our $SEMANTIC_THRESHOLD = 0.04;
 our $SEMANTIC_MARGIN = 0.005;

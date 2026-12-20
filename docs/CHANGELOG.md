@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6687 - semantic index: keep version 3 so privacy-filtered docs rebuild incrementally
 - v0.1.6686 - privacy filter: gateway agent reads through MCP, where and semantic indexes
 - v0.1.6685 - desktop: keep a SwiftShader WebGL context on the software path
 - v0.1.6684 - guide gestures: accurate status during the watch gap
