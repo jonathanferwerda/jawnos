@@ -980,6 +980,8 @@ is($code, 0, 'MCP read-side session exits 0') or diag("stderr: $err");
 my $mread_text = $mread->[0]{result}{content}[0]{text} // '';
 like($mread_text, qr/\[\[ANATOMY_1\]\]/, 'jawnos_read returns an anatomy placeholder');
 like($mread_text, qr/\[\[EMAIL_1\]\]/, 'jawnos_read returns an email placeholder');
+like($mread_text, qr/^1\tpackage Leak;$/m, 'jawnos_read prefixes each line with its 1-based line number');
+like($mread_text, qr/^2\t.*\[\[EMAIL_1\]\]/m, 'line numbers survive the privacy filter');
 unlike($mread_text, qr/vagina|jane\@example\.com/, 'jawnos_read hides both values');
 my $mgrep_text = $mread->[1]{result}{content}[0]{text} // '';
 like($mgrep_text, qr/Leak\.pm:3:.*\[\[ANATOMY_1\]\]/, 'jawnos_grep filters the matched line');

@@ -392,7 +392,8 @@ sub tool_list {
 			description => 'Read a repo file or line range through the JawnOS privacy filter. '
 				. 'Hidden values appear as placeholders ([[EMAIL_1]], [[ANATOMY_1]]) instead of the '
 				. 'original text; jawnos_write and jawnos_patch restore those placeholders before '
-				. 'touching the tree. Use offset (1-based line) and limit to read a slice.',
+				. 'touching the tree. Use offset (1-based line) and limit to read a slice. '
+				. 'Each returned line is prefixed with its 1-based line number and a tab.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -660,6 +661,8 @@ sub call_read_tool {
 	$end = $total if $end > $total;
 	my $body = join("\n", @lines[$start - 1 .. $end - 1]);
 	$body = privacy_filter_text($body);
+	my @shown = split /\n/, $body, -1;
+	$body = join("\n", map { ($start + $_) . "\t" . $shown[$_] } 0 .. $#shown);
 	$body = clip_text($body, $cap, 'truncated; use offset/limit to read more');
 	return (tool_result($body, 0), undef);
 }

@@ -45,7 +45,8 @@ Tools:
 - `jawnos_read` — arguments `path` (required), optional `offset` (1-based line),
   `limit` (line count), `max_bytes`. Reads the file or range through
   `PrivacyFilter`; secret/personal/anatomy/profanity terms become fixed or
-  numbered placeholders, never the raw value.
+  numbered placeholders, never the raw value. Each returned line is prefixed
+  with its 1-based line number and a tab.
 - `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`,
   `include` (filename glob), `max_matches` (default 50, max 200),
   `case_sensitive`. Searches repo or worktree files and filters every matched
