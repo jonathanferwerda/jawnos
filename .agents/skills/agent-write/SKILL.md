@@ -58,6 +58,31 @@ perl scripts/agent_write.pl --batch --test <<'JSON'
 JSON
 ```
 
+Apply a standard unified diff (one hunk per `{old,new}`) to an existing file
+with `--diff`; a bad or malformed hunk writes nothing:
+
+```sh
+perl scripts/agent_write.pl --diff jawnos/.worktrees/<task>/lib/Thing.pm <<'DIFF'
+--- a/lib/Thing.pm
++++ b/lib/Thing.pm
+@@ -10,3 +10,3 @@
+ context
+-old line
++new line
+ context
+DIFF
+```
+
+Add `--dry-run` to any single-file, `--patch`, `--batch` or `--diff` call to
+validate and print a bounded unified diff per changed file without writing,
+checking syntax or running tests:
+
+```sh
+perl scripts/agent_write.pl --dry-run --patch jawnos/.worktrees/<task>/lib/Thing.pm <<'JSON'
+[{"old":"old text","new":"new text"}]
+JSON
+```
+
 `--test` runs the scoped tests after the write (the same tests listed in
 `tests:`), printing `test: PASS (N file(s))`, `test: FAIL (exit N)` with capped
 failing lines, `test: none claimed (skipped)`, or `test: skipped (...)` when the

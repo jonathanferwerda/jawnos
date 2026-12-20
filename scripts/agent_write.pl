@@ -34,12 +34,15 @@ use FindBin qw($Bin);
 use Getopt::Long qw(GetOptions);
 use IO::Select;
 use JSON::PP ();
+use File::Temp qw(tempdir);
 use Symbol qw(gensym);
 
-my ($patch, $batch, $no_check, $no_hints, $run_test, $help);
+my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $help);
 GetOptions(
 	'patch'    => \$patch,
 	'batch'    => \$batch,
+	'diff'     => \$diff_mode,
+	'dry-run'  => \$dry_run,
 	'no-check' => \$no_check,
 	'no-hints' => \$no_hints,
 	'test'     => \$run_test,
@@ -47,6 +50,8 @@ GetOptions(
 ) or usage(2);
 usage(0) if $help;
 fail('--patch and --batch are mutually exclusive') if $patch && $batch;
+fail('--diff and --patch are mutually exclusive') if $diff_mode && $patch;
+fail('--diff and --batch are mutually exclusive') if $diff_mode && $batch;
 
 my $arg;
 if ($batch) {
@@ -60,14 +65,17 @@ else {
 sub usage {
 	my ($code) = @_;
 	print <<'TXT';
-usage: perl scripts/agent_write.pl [--patch] [--no-check] [--no-hints] [--test] PATH
-       perl scripts/agent_write.pl --batch [--no-check] [--no-hints] [--test]
+usage: perl scripts/agent_write.pl [--patch|--diff] [--dry-run] [--no-check] [--no-hints] [--test] PATH
+       perl scripts/agent_write.pl --batch [--dry-run] [--no-check] [--no-hints] [--test]
   Reads the whole file from stdin, or with --patch a JSON list of {old,new,all?}
-  hunks, or with --batch a JSON array or {"files":[...]} of entries each with
-  path plus content (whole file) or edits/patches (JSON hunk list). Resolves
-  PATH inside the repo or its worktrees, writes atomically, checks syntax, and
-  prints hunks (for patches), tests/help/follow-up hints, and with --test the
-  scoped test result. --patch and --batch are mutually exclusive.
+  hunks, with --diff a unified diff for PATH, or with --batch a JSON array or
+  {"files":[...]} of entries each with path plus content (whole file) or
+  edits/patches (JSON hunk list). Resolves PATH inside the repo or its
+  worktrees, writes atomically, checks syntax, and prints hunks (for patches),
+  tests/help/follow-up hints, and with --test the scoped test result. --patch,
+  --diff and --batch are mutually exclusive. --dry-run validates and prints a
+  bounded unified diff per changed file without writing, checking syntax or
+  running tests.
 TXT
 	exit $code;
 }
@@ -344,6 +352,171 @@ sub apply_edits {
 		}
 	}
 	return ($text, '', \@hunks);
+}
+
+# Parse a unified diff into {old,new} edits, one per hunk. Accepts git-style
+# headers, plain diff -u, and "\ No newline at end of file" markers.
+sub parse_unified_diff {
+	my ($diff) = @_;
+	$diff = '' unless defined $diff;
+	my @raw = $diff =~ /([^\n]*\n|[^\n]+)/g;
+	my @edits;
+	my $cur;
+	my ($old_n, $new_n) = (0, 0);
+	my $last;
+	for my $raw (@raw) {
+		my $line = $raw;
+		my $has_nl = $line =~ s/\n\z// ? 1 : 0;
+		if ($cur) {
+			if ($line =~ /^\\ No newline at end of file/) {
+				return (undef, 'malformed diff: stray "No newline" marker') unless $last;
+				chop($cur->{'old'}) if $last ne '+' && length($cur->{'old'}) && substr($cur->{'old'}, -1) eq "\n";
+				chop($cur->{'new'}) if $last ne '-' && length($cur->{'new'}) && substr($cur->{'new'}, -1) eq "\n";
+				next;
+			}
+			my $tag = substr($line, 0, 1);
+			if ($tag eq ' ' && $old_n > 0 && $new_n > 0) {
+				my $body = substr($line, 1) . ($has_nl ? "\n" : '');
+				$cur->{'old'} .= $body;
+				$cur->{'new'} .= $body;
+				$old_n--; $new_n--; $last = ' ';
+			}
+			elsif ($tag eq '-' && $old_n > 0) {
+				$cur->{'old'} .= substr($line, 1) . ($has_nl ? "\n" : '');
+				$old_n--; $last = '-';
+			}
+			elsif ($tag eq '+' && $new_n > 0) {
+				$cur->{'new'} .= substr($line, 1) . ($has_nl ? "\n" : '');
+				$new_n--; $last = '+';
+			}
+			else {
+				return (undef, "malformed diff: unexpected hunk line: $line");
+			}
+			if ($old_n == 0 && $new_n == 0) {
+				return (undef, 'malformed diff: hunk has no old text') unless length $cur->{'old'};
+				push @edits, $cur;
+				$cur = undef;
+				$last = undef;
+			}
+			next;
+		}
+		next if $line eq '';
+		if ($line =~ /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/) {
+			$old_n = defined $2 ? $2 : 1;
+			$new_n = defined $4 ? $4 : 1;
+			$cur = { old => '', new => '' };
+			$last = undef;
+			next;
+		}
+		next if $line =~ /^(?:diff --git |index |--- |\+\+\+ |new file mode |deleted file mode |old mode |new mode |similarity index |dissimilarity index |rename from |rename to )/;
+		return (undef, "malformed diff: unexpected line: $line");
+	}
+	return (undef, 'malformed diff: unterminated hunk') if $cur;
+	return (undef, 'diff contains no hunks') unless @edits;
+	return (\@edits, '');
+}
+
+sub new_file_diff {
+	my ($rel, $content) = @_;
+	$content = '' unless defined $content;
+	my @lines = split /\n/, $content, -1;
+	my $no_eol = 0;
+	if (@lines && $lines[-1] eq '') { pop @lines; }
+	elsif (@lines) { $no_eol = 1; }
+	my $out = "--- /dev/null\n+++ b/$rel\n";
+	my $n = scalar @lines;
+	if (!$n) {
+		return $out . "@@ -0,0 +0,0 @@\n";
+	}
+	$out .= "@@ -0,0 +1,$n @@\n";
+	for my $line (@lines) {
+		$out .= '+' . $line . "\n";
+	}
+	$out .= "\\ No newline at end of file\n" if $no_eol;
+	return $out;
+}
+
+sub fallback_existing_diff {
+	my ($rel, $old, $new) = @_;
+	$old = '' unless defined $old;
+	$new = '' unless defined $new;
+	my @o = split /\n/, $old, -1;
+	my @n = split /\n/, $new, -1;
+	my ($o_eol, $n_eol) = (1, 1);
+	if (@o && $o[-1] eq '') { pop @o; } else { $o_eol = 0; }
+	if (@n && $n[-1] eq '') { pop @n; } else { $n_eol = 0; }
+	my $on = scalar @o;
+	my $nn = scalar @n;
+	my $out = "--- a/$rel\n+++ b/$rel\n";
+	if ($on) {
+		$out .= "@@ -1,$on +" . ($nn ? "1,$nn" : '0,0') . " @@\n";
+	}
+	else {
+		$out .= "@@ -0,0 +" . ($nn ? "1,$nn" : '0,0') . " @@\n";
+	}
+	for my $i (0 .. $#o) {
+		$out .= '-' . $o[$i] . "\n";
+		$out .= "\\ No newline at end of file\n" if $i == $#o && !$o_eol;
+	}
+	for my $i (0 .. $#n) {
+		$out .= '+' . $n[$i] . "\n";
+		$out .= "\\ No newline at end of file\n" if $i == $#n && !$n_eol;
+	}
+	return $out;
+}
+
+sub unified_diff_for {
+	my ($rel, $previous, $new_text, $existed) = @_;
+	return new_file_diff($rel, $new_text) unless $existed;
+	my $old = defined $previous ? $previous : '';
+	my $new = defined $new_text ? $new_text : '';
+	my $dir = eval { tempdir(CLEANUP => 1) };
+	return fallback_existing_diff($rel, $old, $new) unless $dir && -d $dir;
+	my $oldf = "$dir/old";
+	my $newf = "$dir/new";
+	open(my $ofh, '>:raw', $oldf) or return fallback_existing_diff($rel, $old, $new);
+	print $ofh $old;
+	close $ofh;
+	open(my $nfh, '>:raw', $newf) or return fallback_existing_diff($rel, $old, $new);
+	print $nfh $new;
+	close $nfh;
+	my ($out, $code, $timed_out) = run_capture(30, 'diff', '-u',
+		'--label', "a/$rel", '--label', "b/$rel", $oldf, $newf);
+	return fallback_existing_diff($rel, $old, $new) if $timed_out || $code > 1;
+	return $out;
+}
+
+sub print_dry_run_diff {
+	my ($rel, $previous, $new_text, $existed) = @_;
+	my $text = unified_diff_for($rel, $previous, $new_text, $existed);
+	my @lines = split /\n/, $text, -1;
+	pop @lines while @lines && $lines[-1] eq '';
+	my $max_lines = 300;
+	my $max_bytes = 12000;
+	my ($used, $printed) = (0, 0);
+	my $total = scalar @lines;
+	for my $line (@lines) {
+		last if $printed >= $max_lines;
+		my $chunk = $line . "\n";
+		if ($used + length($chunk) > $max_bytes) {
+			my $room = $max_bytes - $used;
+			if ($printed == 0 && $room > 0) {
+				$chunk = substr($chunk, 0, $room);
+				$chunk .= "\n" unless $chunk =~ /\n\z/;
+				print $chunk;
+				$used += length $chunk;
+				$printed++;
+			}
+			last;
+		}
+		print $chunk;
+		$used += length $chunk;
+		$printed++;
+	}
+	if ($printed < $total) {
+		print '... (diff truncated: ' . ($total - $printed) . " more line(s))\n";
+	}
+	return;
 }
 
 sub syntax_problem {
@@ -705,6 +878,17 @@ if ($batch) {
 		};
 	}
 
+	if ($dry_run) {
+		for my $plan (@plans) {
+			if (!$plan->{'changed'}) {
+				print "no change to $plan->{'display'}\n";
+				next;
+			}
+			print_dry_run_diff($plan->{'rel'}, $plan->{'previous'}, $plan->{'new_text'}, $plan->{'existed'});
+		}
+		exit 0;
+	}
+
 	my @written;
 	my $rollback = sub {
 		for my $plan (reverse @written) {
@@ -796,6 +980,15 @@ if ($patch) {
 	$new_text = $new_text_p;
 	$hunks = $hs;
 }
+elsif ($diff_mode) {
+	fail("--diff needs an existing file: $rel (write the whole file from stdin to create one)") unless $existed;
+	my ($edits, $parse_error) = parse_unified_diff($stdin);
+	fail($parse_error) if length $parse_error;
+	my ($new_text_p, $edit_error, $hs) = apply_edits($previous // '', $edits);
+	fail($edit_error) if length $edit_error;
+	$new_text = $new_text_p;
+	$hunks = $hs;
+}
 else {
 	$new_text = $stdin;
 }
@@ -803,6 +996,10 @@ else {
 my $display = display_of($abs);
 if (defined $previous && $new_text eq $previous) {
 	print "no change to $display\n";
+	exit 0;
+}
+if ($dry_run) {
+	print_dry_run_diff($rel, $previous, $new_text, $existed);
 	exit 0;
 }
 
@@ -821,7 +1018,7 @@ unless ($no_check) {
 	}
 }
 
-my $verb = $patch ? 'patched' : 'wrote';
+my $verb = ($patch || $diff_mode) ? 'patched' : 'wrote';
 my $bytes = length $new_text;
 print "$verb $bytes byte" . ($bytes == 1 ? '' : 's') . " to $display (" . ($existed ? 'updated' : 'new') . ")\n";
 

@@ -348,5 +348,95 @@ like($err, qr/mutually exclusive/, 'names the flag conflict');
 is($code, 0, '--help exits 0');
 like($out, qr/--batch/, 'help describes --batch');
 like($out, qr/--test/, 'help describes --test');
+like($out, qr/--diff/, 'help describes --diff');
+like($out, qr/--dry-run/, 'help describes --dry-run');
+
+# --- --diff applies a multi-hunk unified diff -------------------------------
+my $diff_base = join('', map { "row$_\n" } 1 .. 12);
+put_file("$wt/lib/DiffFile.txt", $diff_base);
+my $unified = <<'DIFF';
+--- a/lib/DiffFile.txt
++++ b/lib/DiffFile.txt
+@@ -1,4 +1,4 @@
+ row1
+-row2
++ROW2
+ row3
+ row4
+@@ -8,5 +8,5 @@
+ row8
+-row9
++ROW9
+ row10
+ row11
+ row12
+DIFF
+($code, $out, $err) = run_aw($wt, $unified, '--diff', 'lib/DiffFile.txt');
+is($code, 0, '--diff applies a unified diff') or diag("stderr: $err");
+is(read_raw("$wt/lib/DiffFile.txt"),
+	join('', map { $_ == 2 ? "ROW2\n" : $_ == 9 ? "ROW9\n" : "row$_\n" } 1 .. 12),
+	'both hunks were applied');
+like($out, qr/patched \d+ bytes to .*DiffFile\.txt \(updated\)/, '--diff reports a patch');
+
+# --- --diff with a bad hunk writes nothing -----------------------------------
+put_file("$wt/lib/DiffBad.txt", "keep1\nkeep2\n");
+my $bad_diff = <<'DIFF';
+--- a/lib/DiffBad.txt
++++ b/lib/DiffBad.txt
+@@ -1,2 +1,2 @@
+ missing
+-keep2
++CHANGED
+DIFF
+($code, $out, $err) = run_aw($wt, $bad_diff, '--diff', 'lib/DiffBad.txt');
+isnt($code, 0, '--diff refuses a hunk that does not match');
+is(read_raw("$wt/lib/DiffBad.txt"), "keep1\nkeep2\n", 'nothing was written for a bad diff');
+my $malformed_diff = "--- a/lib/DiffBad.txt\n+++ b/lib/DiffBad.txt\nnot a hunk\n";
+($code, $out, $err) = run_aw($wt, $malformed_diff, '--diff', 'lib/DiffBad.txt');
+isnt($code, 0, '--diff refuses a malformed diff');
+like($err, qr/malformed diff/, 'names the malformed diff');
+is(read_raw("$wt/lib/DiffBad.txt"), "keep1\nkeep2\n", 'malformed diff leaves the file alone');
+
+# --- --diff conflicts with --patch and --batch -------------------------------
+($code, $out, $err) = run_aw($wt, '', '--diff', '--patch', 'lib/DiffBad.txt');
+isnt($code, 0, '--diff and --patch are mutually exclusive');
+like($err, qr/--diff and --patch are mutually exclusive/, 'names the diff/patch conflict');
+($code, $out, $err) = run_aw($wt, '[]', '--diff', '--batch', 'lib/DiffBad.txt');
+isnt($code, 0, '--diff and --batch are mutually exclusive');
+like($err, qr/--diff and --batch are mutually exclusive/, 'names the diff/batch conflict');
+
+# --- --dry-run shows diffs and writes nothing --------------------------------
+put_file("$wt/lib/DryPatch.txt", "one\ntwo\nthree\n");
+($code, $out, $err) = run_aw($wt,
+	'[{"old":"two","new":"TWO"}]', '--dry-run', '--patch', 'lib/DryPatch.txt');
+is($code, 0, '--dry-run --patch exits 0') or diag("stderr: $err");
+like($out, qr/^--- a\/lib\/DryPatch\.txt$/m, 'dry-run patch shows the old header');
+like($out, qr/^\+\+\+ b\/lib\/DryPatch\.txt$/m, 'dry-run patch shows the new header');
+like($out, qr/^@@ /m, 'dry-run patch shows a hunk header');
+like($out, qr/^\+TWO$/m, 'dry-run patch shows the added line');
+unlike($out, qr/patched \d+ bytes/, 'dry-run patch does not claim a write');
+is(read_raw("$wt/lib/DryPatch.txt"), "one\ntwo\nthree\n", 'dry-run patch leaves the file untouched');
+
+($code, $out, $err) = run_aw($wt, "package DryNew;\n1;\n", '--dry-run', 'lib/DryNew.pm');
+is($code, 0, '--dry-run new file exits 0') or diag("stderr: $err");
+like($out, qr/^--- \/dev\/null$/m, 'dry-run new file uses /dev/null as old');
+like($out, qr/^\+\+\+ b\/lib\/DryNew\.pm$/m, 'dry-run new file names the new path');
+like($out, qr/^\+package DryNew;$/m, 'dry-run new file shows added lines');
+ok(!-e "$wt/lib/DryNew.pm", 'dry-run new file is not created');
+($code, $out, $err) = run_aw($wt, "package DryBroken;\nsub {\n", '--dry-run', 'lib/DryBroken.pm');
+is($code, 0, 'dry-run skips the syntax check');
+ok(!-e "$wt/lib/DryBroken.pm", 'dry-run broken new file is not created');
+
+my $dry_batch = JSON::PP->new->encode([
+	{ path => 'lib/DryBatchNew.pm', content => "package DryBatchNew;\n1;\n" },
+	{ path => 'lib/DryPatch.txt', edits => [{ old => 'one', new => 'ONE' }] },
+]);
+($code, $out, $err) = run_aw($wt, $dry_batch, '--batch', '--dry-run');
+is($code, 0, '--batch --dry-run exits 0') or diag("stderr: $err");
+like($out, qr/^\+\+\+ b\/lib\/DryBatchNew\.pm$/m, 'batch dry-run shows the new file diff');
+like($out, qr/^--- a\/lib\/DryPatch\.txt$/m, 'batch dry-run shows the edited file diff');
+like($out, qr/^\+ONE$/m, 'batch dry-run shows the edited line');
+ok(!-e "$wt/lib/DryBatchNew.pm", 'batch dry-run creates nothing');
+is(read_raw("$wt/lib/DryPatch.txt"), "one\ntwo\nthree\n", 'batch dry-run leaves the edited file untouched');
 
 done_testing();
