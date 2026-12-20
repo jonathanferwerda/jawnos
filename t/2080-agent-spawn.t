@@ -151,6 +151,11 @@ elsif ($mode eq 'unknown') {
 		? $plain->encode({ action => 'spawn_agent', task => 'nested' })
 		: $plain->encode({ action => 'done', text => 'OBS:' . $last });
 }
+elsif ($mode eq 'xml') {
+	$text = $turns == 0
+		? "<invoke name=\"read\">\n<parameter name=\"path\">lib/Thing.pm</parameter>\n</invoke>"
+		: $plain->encode({ action => 'done', text => 'XML:' . ($last =~ /one JSON/ ? 'BOUNCED' : 'NO') });
+}
 else {
 	$text = $plain->encode({ action => 'done', text => 'MODE ' . $mode });
 }
@@ -234,8 +239,9 @@ my ($code, $mlist, $err) = run_mcp_steps($repo,
 	{ jsonrpc => '2.0', id => 1, method => 'tools/list' });
 is($code, 0, 'tools/list exits 0') or diag("stderr: $err");
 my $tools = $mlist->[0]{result}{tools} || [];
-is(scalar(@$tools), 8, 'tools/list includes spawn_agent');
+is(scalar(@$tools), 9, 'tools/list includes spawn_agent');
 my %by_name = map { $_->{name} => $_ } @$tools;
+ok($by_name{jawnos_focus}, 'jawnos_focus is listed');
 ok($by_name{spawn_agent}, 'spawn_agent is listed');
 is_deeply($by_name{spawn_agent}{inputSchema}{required}, ['task'], 'spawn_agent requires task');
 is_deeply($by_name{spawn_agent}{inputSchema}{properties}{scope}{enum}, ['read', 'write'], 'spawn_agent scope is read or write');
@@ -263,6 +269,13 @@ like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restart
 	my ($c, $r) = spawn_call(12, { task => 'Read the thing.' }, 'bad_json');
 	is($r->{result}{isError}, 0, 'bad JSON action recovers');
 	is($r->{result}{content}[0]{text} // '', 'AFTER_RETRY', 'the retried turn completes the task');
+}
+
+# --- an XML tool-call reply is bounced back to a JSON action ---------------
+{
+	my ($c, $r) = spawn_call(120, { task => 'Read the thing.' }, 'xml');
+	is($r->{result}{isError}, 0, 'an XML tool-call reply does not end the spawn');
+	is($r->{result}{content}[0]{text} // '', 'XML:BOUNCED', 'the XML reply is bounced back to JSON');
 }
 
 # --- an unknown action (including a nested spawn) is refused -----------------

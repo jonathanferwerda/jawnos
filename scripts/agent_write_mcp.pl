@@ -470,6 +470,26 @@ sub tool_list {
 			},
 		},
 		{
+			name => 'jawnos_focus',
+			description => 'Read only the sections of one file related to a query. Runs the semantic '
+				. 'index for that file and returns the matching line ranges, each line prefixed '
+				. 'with its 1-based line number and a tab, under a header naming the ranges and '
+				. 'how many lines were omitted. Arguments path (required), query (required), '
+				. 'limit (1..20, default 8), max_bytes. Use it to look at a large file without '
+				. 'reading all of it; use jawnos_read for whole files or exact ranges.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					path => { type => 'string' },
+					query => { type => 'string' },
+					limit => { type => 'integer' },
+					max_bytes => { type => 'integer' },
+				},
+				required => ['path', 'query'],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
 			name => 'jawnos_run',
 			description => 'Run one shell command on the conversation host through the JawnOS '
 				. 'privacy filter and return its combined output (capped). Optional cwd is a repo '
@@ -840,6 +860,95 @@ sub call_run_tool {
 	return (tool_result($text, ($code == 0 && !$timed_out) ? 0 : 1), undef);
 }
 
+sub focus_norm_rel {
+	my ($p) = @_;
+	my $n = defined $p ? "$p" : '';
+	$n =~ s/^\s+|\s+$//g;
+	$n =~ s{^\.worktrees/[^/]+/+}{};
+	$n =~ s{/+$}{};
+	return $n;
+}
+
+sub call_focus_tool {
+	my ($args) = @_;
+	my $e = check_keys($args, qw(path query limit max_bytes));
+	return _bad_arg($e) if defined $e;
+	my $path = $args->{path};
+	return _bad_arg('path must be a non-empty string') unless is_str($path) && length $path;
+	my $query = $args->{query};
+	return _bad_arg('query must be a non-empty string')
+		unless is_str($query) && length $query && length($query) <= 400;
+	my ($limit, $le) = _int_arg($args->{limit}, 'limit', 1, 20);
+	return _bad_arg($le) if defined $le;
+	$limit //= 8;
+	my ($cap, $ce) = _int_arg($args->{max_bytes}, 'max_bytes', 1000, 200000);
+	return _bad_arg($ce) if defined $ce;
+	$cap //= $MAX_READ;
+	my ($abs, $root, $rel) = resolve_read_path($path);
+	return (tool_result($abs || 'cannot read that path', 1), undef) unless defined $abs && length $abs;
+	return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
+	return (tool_result("cannot read $rel: too large", 1), undef) if -s $abs > 5_000_000;
+	open(my $fh, '<:raw', $abs) or return (tool_result("cannot read $rel: $!", 1), undef);
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	$raw = '' unless defined $raw;
+	return (tool_result("$rel is a binary file", 1), undef) if index($raw, "\0") >= 0;
+	my $text = decode_text($raw);
+	my @lines = split /\n/, $text, -1;
+	my $total = scalar @lines;
+	my $filter = focus_norm_rel($rel);
+	my $cmd_filter = focus_norm_rel(spawn_norm_path($path));
+	$cmd_filter = $filter unless length $cmd_filter;
+	my ($code, $out, $err) = run_cmd_capture($REPO, 60,
+		$^X, "$REPO/scripts/code_index.pl", '--query', $query, '--limit', $limit, '--paths', $cmd_filter);
+	my $rawout = length($out) ? $out : $err;
+	my $decoded = eval { $JSON->decode(decode_text($rawout)) };
+	if (!(ref $decoded eq 'HASH' && $decoded->{ok})) {
+		my $error = (ref $decoded eq 'HASH' && defined $decoded->{error})
+			? $decoded->{error} : (decode_text($rawout) || 'focus query failed');
+		return (tool_result(privacy_filter_text($error), 1), undef);
+	}
+	my @ranges;
+	for my $row (@{ $decoded->{matches} || [] }) {
+		next unless ref $row eq 'HASH';
+		next unless focus_norm_rel($row->{path}) eq $filter;
+		my $s = int($row->{start} // 0);
+		my $e2 = int($row->{end} // 0);
+		next if $s < 1;
+		$e2 = $total if $e2 > $total;
+		next if $e2 < $s;
+		push @ranges, [ $s, $e2 ];
+	}
+	if (!@ranges) {
+		return (tool_result("no indexed sections of $rel match \"$query\"; use jawnos_read or jawnos_where outline", 0), undef);
+	}
+	@ranges = sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @ranges;
+	my @merged;
+	for my $r (@ranges) {
+		if (@merged && $r->[0] <= $merged[-1][1] + 1) {
+			$merged[-1][1] = $r->[1] if $r->[1] > $merged[-1][1];
+		} else {
+			push @merged, [ @$r ];
+		}
+	}
+	my $shown = 0;
+	$shown += $_->[1] - $_->[0] + 1 for @merged;
+	my $omitted = $total - $shown;
+	$omitted = 0 if $omitted < 0;
+	my $head = sprintf('%s: lines %s of %d (%d lines omitted)',
+		$rel, join(', ', map { $_->[0] . '-' . $_->[1] } @merged), $total, $omitted);
+	my @out_lines = ($head);
+	for my $r (@merged) {
+		for my $n ($r->[0] .. $r->[1]) {
+			push @out_lines, $n . "\t" . ($lines[$n - 1] // '');
+		}
+	}
+	my $body = privacy_filter_text(join("\n", @out_lines));
+	$body = clip_text($body, $cap, 'truncated; use jawnos_read for a range');
+	return (tool_result($body, 0), undef);
+}
+
 sub call_semantic_tool {
 	my ($args) = @_;
 	my $e = check_keys($args, qw(query limit path paths));
@@ -946,12 +1055,13 @@ sub spawn_system_prompt {
 	my ($scope, $paths) = @_;
 	my $write = $scope eq 'write';
 	my @lines = (
-		'You are a subagent in the JawnOS repository. Do only the task given below. Do not ask questions and never commit, push, restart or start another agent.',
+		'You are a subagent in the JawnOS repository. Do only the task given below. Do not ask questions and never commit, push, restart or start another agent. Do not use XML or tool-call tags; every reply is plain JSON.',
 		'Reply with exactly one JSON object on one line per turn and nothing else. Each object is one action:',
 		'{"action":"read","path":"...","offset":1,"limit":100} - read a file or line range (offset is 1-based; limit is lines; optional max_bytes).',
 		'{"action":"grep","pattern":"...","path":"...","include":"*.pm","max_matches":20} - regex search over text files; ask "where" first for a named symbol and never grep a bare identifier before that.',
 		'{"action":"where","name":"..."} or {"action":"where","outline":"path"} - locate a symbol, route, help topic or file, or outline a file\'s declarations; optional "body":true and "context":N.',
 		'{"action":"semantic","query":"plain words","limit":8} - rank code chunks by meaning; the first move for a plain-words change.',
+		'{"action":"focus","path":"...","query":"plain words","limit":8} - read only the matching sections of one file (line-numbered).',
 		'{"action":"run","command":"...","cwd":"...","timeout":60} - one shell command for checks and searches; never commit, push, reset, or run a restart/land/bump/publish script.',
 	);
 	if ($write) {
@@ -987,6 +1097,7 @@ sub spawn_looks_action {
 	$text = '' unless defined $text;
 	return 1 if $text =~ /"action"\s*:/;
 	return 1 if $text =~ /^\s*```/;
+	return 1 if $text =~ /<\s*(?:invoke|tool_call|function_call|parameter)\b/i;
 	return 0;
 }
 
@@ -1022,6 +1133,11 @@ sub spawn_action_call {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
 		return ('jawnos_semantic', \%a, undef);
+	}
+	if ($verb eq 'focus') {
+		my %a;
+		for my $k (qw(path query limit max_bytes)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
+		return ('jawnos_focus', \%a, undef);
 	}
 	if ($verb eq 'run' || $verb eq 'terminal') {
 		my %a;
@@ -1110,7 +1226,7 @@ sub spawn_loop {
 		my $act = spawn_parse_action($reply);
 		if (!$act) {
 			if (spawn_looks_action($reply) && $turns < $opt->{max_turns}) {
-				push @$messages, { role => 'user', content => 'Your previous reply was not one complete JSON action object. Reply with exactly one JSON object on one line and nothing else.' };
+				push @$messages, { role => 'user', content => 'Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one JSON object on one line and nothing else.' };
 				next;
 			}
 			$final = "$reply";
@@ -1255,6 +1371,7 @@ sub call_tool {
 	return call_grep_tool($args) if $name eq 'jawnos_grep';
 	return call_where_tool($args) if $name eq 'jawnos_where';
 	return call_semantic_tool($args) if $name eq 'jawnos_semantic';
+	return call_focus_tool($args) if $name eq 'jawnos_focus';
 	return call_run_tool($args) if $name eq 'jawnos_run';
 	return call_spawn_agent_tool($args) if $name eq 'spawn_agent';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
@@ -1427,7 +1544,8 @@ sub handle_line {
 					. 'pattern that is a bare identifier is refused once until jawnos_where answers it - '
 					. 'grep only for a literal, string or comment. Use jawnos_read for '
 					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
-					. 'commands. Use spawn_agent to hand a self-contained investigation or scoped edit to a '
+					. 'commands. Use jawnos_focus to read only the sections of one file related to a query. '
+					. 'Use spawn_agent to hand a self-contained investigation or scoped edit to a '
 					. 'subagent. Do not invoke scripts/where.pl or scripts/code_index.pl through '
 					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '
 					. 'the agent caller.',

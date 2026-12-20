@@ -61,6 +61,15 @@ Tools:
   plain-words changes, before grepping or reading broadly. A `path` or `paths`
   filter narrows the query to chunks under those paths and lifts the
   four-chunks-per-file cap.
+- `jawnos_focus` — arguments `path` (required), `query` (required), `limit`
+  (1..20, default 8), `max_bytes`. Reads only the sections of that one file
+  related to the query: runs the semantic index for the file, merges nearby
+  ranges and returns them with 1-based line numbers and a tab, under a header
+  naming the ranges and how many lines were omitted (for example
+  `lib/Foo.pm: lines 10-15, 40-42 of 60 (51 lines omitted)`). Output goes
+  through `PrivacyFilter` and is clipped at `max_bytes`. A missing file, index
+  error or no matching section is reported plainly; use `jawnos_read` for exact
+  ranges or the whole file.
 - `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
   `timeout` seconds (1..300, default 60). Runs one shell command on the
   conversation host and returns its combined, capped output through
@@ -71,7 +80,8 @@ Tools:
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
   240). Runs a subagent loop in the calling worker thread with `jawnos_read`,
-  `jawnos_grep`, `jawnos_where`, `jawnos_semantic` and `jawnos_run` (shipping
+  `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus` and
+  `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   shares the server's one `PrivacyFilter` state and placeholder numbering. The
@@ -162,6 +172,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_grep": true,
               "jawnos_where": true,
               "jawnos_semantic": true,
+              "jawnos_focus": true,
               "jawnos_run": true,
               "spawn_agent": true
             }
@@ -187,6 +198,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_grep": { "default": "allow" },
         "mcp:jawnos-write:jawnos_where": { "default": "allow" },
         "mcp:jawnos-write:jawnos_semantic": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_focus": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" }
       }
