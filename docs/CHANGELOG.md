@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6672 - levels: heal a peer manager URL left on a foreign private LAN (goujawn usb0)
 - v0.1.6671 - guide: rate answers with a camera thumbs up or down (toggle in Guide panel)
 - v0.1.6670 - agent-write: scoped --test, patch hunk context and all-or-nothing --batch
 - v0.1.6669 - intelligence: show account-wide Alibaba spend and keep the chart provider choice

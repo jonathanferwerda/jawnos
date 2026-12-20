@@ -433,6 +433,26 @@ sub system_usage_sample {
 	};
 }
 
+# A stored manager on a private LAN this machine is not attached to (a peer's
+# USB tether address, a subnet it left) is not a route here. Rewrite the row to
+# the best literal this machine can compute, even while the peer is down, so
+# the card and the direct readers stop naming the foreign address.
+sub levels_peer_manager_heal {
+	my ($rm) = @_;
+	return 0 unless ref $rm eq 'HASH';
+	my $stored = $rm->{'manager'} || '';
+	my ($host) = ($stored =~ m{^https?://([^/:]+)});
+	return 0 unless defined $host && length $host;
+	return 0 unless &subs::peer_host_is_literal($host)
+		&& &subs::peer_address_rank($host) == 0
+		&& !&subs::peer_on_our_lan($host);
+	my $live = &subs::peer_live_manager($rm) || '';
+	return 0 unless $live =~ m{^https?://} && $live ne $stored;
+	&subs::peer_manager_remember($rm, $live);
+	$rm->{'manager'} = $live;
+	return 1;
+}
+
 sub house_levels_sync {
 	my $opts = shift || {};
 	my ($connect_timeout, $inactivity_timeout) = $opts->{'fast'} ? (2, 3) : (6, 10);
@@ -482,6 +502,7 @@ sub house_levels_sync {
 	foreach my $rm ( @{ &db_select('remote_machines')->hashes || [] } ) {
 		my $rsig = $rm->{'signatorial'} || '';
 		next unless $rsig && $rsig ne $me;
+		&levels_peer_manager_heal($rm);
 		my $recent = (($rm->{'server_time'} || 0) + 15 * 60 * 1000) > &rightNow();
 		next unless ($rm->{'connection'} || '') eq 'active' || $recent;
 		my $stored_manager = $rm->{'manager'} || '';

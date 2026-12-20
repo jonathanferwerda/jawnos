@@ -22,7 +22,7 @@ use JawnOSTest;
 	peer_literal_manager peer_live_manager peer_manager_host peer_manager_url
 	peer_presence_probe peer_manager_remember peer_on_our_lan remote_relay_routes db_update
 	peer_data_hydrate peer_secure_url remote_relay_request remote_useragent_maker
-	remote_machine_lister signatorial_designer log_writer));
+	remote_machine_lister signatorial_designer log_writer levels_peer_manager_heal));
 
 # Run one assertion inside a known local network. This is the only input that
 # decides whether a peer's LAN literal is a route or a leftover.
@@ -248,6 +248,31 @@ my $remote = do {
 };
 like($remote, qr/peer_live_manager\(\$rm\).*?peer_manager_remember/s,
 	'remote_useragent_maker persists a resolved live manager');
+
+# --- a stale USB-tether manager is healed while the peer is away ------------
+# The goujawn row stored its USB gadget address 192.168.7.2; this machine is
+# not on that subnet, so the row is rewritten to the tailnet it can reach even
+# though the peer's manager is down.
+{
+	my $gou = {
+		uuid => 'gou-uuid', signatorial => 'gou-sig',
+		ip => '192.168.1.100', tailnet_ip => '100.64.0.5', port => 45545,
+		manager => 'https://192.168.7.2:45545',
+		network => '{"lan":{"ip":"192.168.1.100","port":"45545"},"usb0":{"ip":"192.168.7.2","port":"45545"},"tailscale0":{"ip":"100.64.0.5","port":"45545"}}',
+	};
+	my @heal;
+	&as_machine_at('192.168.1.50', sub {
+		no warnings qw(redefine once);
+		local *subs::db_update = sub { push @heal, [@_]; return 1 };
+		ok(subs::levels_peer_manager_heal($gou), 'a foreign-LAN manager is healed while the peer is away');
+		is($heal[0]->[1]->{'manager'}, 'https://100.64.0.5:45545',
+			'rewritten to the route this machine can compute');
+		is($gou->{'manager'}, 'https://100.64.0.5:45545', 'and the row in hand is updated');
+		@heal = ();
+		ok(!subs::levels_peer_manager_heal($gou), 'a tailnet manager is left alone');
+		is(scalar @heal, 0, 'with no write');
+	});
+}
 
 # --- a row with no data blob learns its database from the handshake ---------
 # The hub was joined through a tunnel with an empty `data`, so it had no
