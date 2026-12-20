@@ -373,6 +373,15 @@ function appointmentDetailsGrabber(a,source,time_machine_override) {
 		// the walkman may read this app at a moment of its own, leaving the
 		// house's time machine where it stands
 		var time_machine = (typeof time_machine_override == 'undefined' || time_machine_override === null) ? localStorage.getItem('time_machine') : time_machine_override;
+		// With no time machine pinned, read around the record the window is
+		// showing: Date.now() would leave a past sale or bank line outside a
+		// small scope (a ledger app opened after its last transaction read as
+		// an empty list).
+		if (!time_machine || !String(time_machine).replace(/^\s+|\s+$/g, '').length) {
+			var shown = $(a).closest('.appointment').attr('last');
+			var shown_ts = parseInt(shown, 10);
+			if (isFinite(shown_ts) && shown_ts > 0) { timestamp = shown_ts; }
+		}
 		var sorts = localStorage.getItem('sorts');
 		var scope = localStorage.getItem('scope');
 		var filter = localStorage.getItem('filter');

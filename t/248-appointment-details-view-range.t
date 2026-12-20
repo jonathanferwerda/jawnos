@@ -24,6 +24,8 @@ like($log, qr/my \$t2 = \(\$t1 \+ \$timestamp\);\s*\n\s*# the panel's own header
 
 like($log, qr/my \$tint = \$pre_epoch \? "cast\(timestamp as integer\)" : 'timestamp';\s*\n\s*my \$stopint/,
 	'the details window is the appointment\'s own clock, not the sort column');
+like($log, qr/elsif \(defined \$data->\{'filter'\} && length \$data->\{'filter'\} && \$data->\{'filter'\} ne 'all'\)/,
+	'a missing or empty filter reads every type instead of an empty one');
 
 # --- the panel wears them at the top, in the house's time reading -----------
 like($details, qr/class="detail_quantity"[^>]*>.*?<\/b> <span class="detail_view_range">\(<span class="time"/s,

@@ -40,6 +40,10 @@ like($edit, qr/function appointmentDetailsGrabber\(a,source,time_machine_overrid
 	'the details reader takes an optional time machine');
 like($edit, qr/typeof time_machine_override == 'undefined' \|\| time_machine_override === null\) \? localStorage\.getItem\('time_machine'\) : time_machine_override/,
 	'it falls back to the house clock only when the walkman names no moment');
+like($edit, qr/if \(!time_machine \|\| !String\(time_machine\)[^\n]*\) \{\s*\n\s*var shown = \$\(a\)\.closest\('\.appointment'\)\.attr\('last'\);/s,
+	'with no time machine pinned it reads around the record the window shows');
+like($edit, qr/if \(isFinite\(shown_ts\) && shown_ts > 0\) \{ timestamp = shown_ts; \}/,
+	'and keeps the clock when the window names no record');
 
 # --- the tick in the walkman's Configure ------------------------------------
 like($config, qr/setting_grabber\(\{ app => 'keyboard', setting => 'appt_walkman_global' \}\)/,

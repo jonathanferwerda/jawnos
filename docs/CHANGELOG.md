@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6645 - appointments: read details around the record the window shows
 - v0.1.6644 - alibaba: manual Credits input drives the subscription balance chart
 - v0.1.6643 - eye tracking: Guide start/stop jawncode, full-screen calibration and edge handoff
 - v0.1.6642 - alibaba: add Token Plan subscription provider and token-to-dollar cost tracking

@@ -353,7 +353,7 @@ sub log_reader {
 		if ($data->{'uuid'}) {
 			$results = &subs::db_raw("select * from appointments where app=? and uuid=? order by server_time DESC", $chosen_app, $data->{'uuid'});
 		}
-		elsif ($data->{'filter'} ne 'all') {
+		elsif (defined $data->{'filter'} && length $data->{'filter'} && $data->{'filter'} ne 'all') {
 			$results = &subs::db_raw("select * from appointments where app=? and type=? and $presence order by timestamp DESC", $chosen_app, $data->{'filter'}, @presence);
 		}
 		else {
