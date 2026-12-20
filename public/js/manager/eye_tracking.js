@@ -283,7 +283,9 @@
 		var fBox = document.getElementById('health_face_tracking');
 		if (fBox) { fBox.checked = faceOn(); }
 		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
-		if (faceOn()) {
+		// Facial recognition gates eye tracking; on its own it must not hold the
+		// camera open and run the 3-second face check (a phone got hot doing it).
+		if (eyeOn() && faceOn() && !document.hidden) {
 			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.start === 'function') {
 				window.jawnosFaceGate.start();
 			}
@@ -414,6 +416,7 @@
 	}
 
 	window.addEventListener('resize', function () { eyeScreenCache.at = 0; });
+	document.addEventListener('visibilitychange', function () { eyeApply(); });
 	if (window.PointerEvent) {
 		document.addEventListener('pointermove', function (ev) {
 			if (!ev || typeof ev.clientX !== 'number') { return; }

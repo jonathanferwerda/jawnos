@@ -154,6 +154,12 @@ like($help, qr/gaze_tracking\.js/, 'the topic names the gaze script');
 like($help, qr/The Guide can start or stop it too/, 'the topic says the Guide can toggle eye tracking');
 like($template, qr/You can also ask the Guide to turn eye tracking on or off/, 'the panel says the Guide can toggle it');
 like($help, qr/Facial recognition/, 'the topic explains the facial-recognition switch');
+like($eye_js, qr/if \(eyeOn\(\) && faceOn\(\) && !document\.hidden\)/,
+	'the face gate runs only while eye tracking and facial recognition are both on and the page is shown');
+like($eye_js, qr/document\.addEventListener\('visibilitychange', function \(\) \{ eyeApply\(\); \}\)/,
+	'the page stops the face camera when it is hidden');
+like($face_js, qr/if \(document\.hidden\) \{ return; \}/, 'the verify loop declines to start while the page is hidden');
+like($help, qr/Facial recognition on its own does not run the camera/, 'the topic says facial recognition alone does not open the camera');
 like($help, qr/never unlocks the house/, 'and keeps the profile honest about what it is not');
 
 # ------------------------------------------------------- a face measurement

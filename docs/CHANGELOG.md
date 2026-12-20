@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6658 - eye tracking: facial recognition alone no longer holds the camera; stop when page hidden
 - v0.1.6657 - budget/guide: rebuild the factory seed for the guide_turn audit mark columns
 - budget/guide: fix 0.00 account balances and add Guide audit marks
 - v0.1.6656 - scan: do not re-add an existing scan_jobs.target column (SQLite warning)

@@ -109,6 +109,11 @@ be told which window the eyes were mostly on:
   mismatched face, or a missing face keeps the pointer locked. The face profile
   is still a measurement, not a password: a photograph is not prevented, and it
   never unlocks the house or any other action.
+- Facial recognition alone never holds the camera open: the gate loop starts
+  only while **Eye tracking** is also on and the page is visible, and stops when
+  the page is hidden or either switch goes off. Enrolling a face still opens the
+  camera for that press. Without the gate check the phone kept the camera and
+  the face nets running every three seconds with eye tracking off.
 - Pointer moves are injected on the desktop through `perl/remote_input.pl`
   (`remote_input::inject_batch`, `move`) on X11 (`xdotool`) and Wayland
   (`dotool`/`ydotool`). On the phone (Android) the route calls the jawnos-app

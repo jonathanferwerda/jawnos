@@ -257,6 +257,7 @@
 	function faceStartVerify() {
 		faceState.wantVerify = true;
 		if (faceState.starting) { return; }
+		if (document.hidden) { return; }
 		if (faceState.verifyTimer && faceState.stream) { return; }
 		faceState.starting = true;
 		faceLoad().then(function () { return faceOpenCamera(); }).then(function () {
