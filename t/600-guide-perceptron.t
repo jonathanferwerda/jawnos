@@ -71,6 +71,10 @@ my @clear = (
 	[ 'how much money do i have available?',     { mode => 'available' } ],
 	[ 'available cash',                          { mode => 'available' } ],
 	[ 'how much money do i have?',               { mode => 'available' } ],
+	[ "what's the available balance of koho?",   { mode => 'available', account => 'koho' } ],
+	[ "what's my deepseek balance?",             { mode => 'provider', account => 'deepseek' } ],
+	[ "what's my ollama balance?",               { mode => 'provider', account => 'ollama' } ],
+	[ "that's the balance, what's the available balance?", { mode => 'available' } ],
 	[ "what's my balance?",                      { mode => 'balance' } ],
 );
 for my $case (@clear) {
@@ -105,6 +109,12 @@ is_deeply(subs::_guide_fast_params('money', 'how much money is in the koho accou
 	{ mode => 'balance', account => 'koho' }, 'the fast path carries a named account');
 is_deeply(subs::_guide_fast_params('money', "what's my balance"),
 	{ mode => 'balance' }, 'a plain balance is every account');
+is_deeply(subs::_guide_fast_params('money', "what's the available balance of koho?"),
+	{ mode => 'available', account => 'koho' }, 'available keeps the named account too');
+is_deeply(subs::_guide_fast_params('money', "what's my deepseek balance?"),
+	{ mode => 'provider', account => 'deepseek' }, 'a provider name selects the provider balance');
+is_deeply(subs::_guide_fast_params('money', "what's my ollama balance?"),
+	{ mode => 'provider', account => 'ollama' }, 'another provider name works too');
 is(subs::_guide_fast_params('money', 'what did i spend'), undef,
 	'a wrong figure never takes the learned default');
 is(subs::_guide_fast_params('money', 'how much money do i have'), undef,
@@ -267,6 +277,10 @@ my @acts = (
 	[ 'how much money do i have available?',     { mode => 'available' } ],
 	[ 'available cash',                          { mode => 'available' } ],
 	[ 'how much money do i have?',               { mode => 'available' } ],
+	[ "what's the available balance of koho?",   { mode => 'available', account => 'koho' } ],
+	[ "what's my deepseek balance?",             { mode => 'provider', account => 'deepseek' } ],
+	[ "what's my ollama balance?",               { mode => 'provider', account => 'ollama' } ],
+	[ "that's the balance, what's the available balance?", { mode => 'available' } ],
 	[ "what's my balance?",                      { mode => 'balance' } ],
 );
 for my $case (@acts) {
@@ -282,7 +296,11 @@ for my $case (@acts) {
 					? &subs::unformat_name($action->{'account'}) : 'all';
 				return $cap->{'speech'}->({ reports => { activity => [ { app => $app, closing => 102.37 } ] } }, {});
 			}
-			return 'You have 102.37 available.';
+			my $named = (defined $action->{'account'} && length $action->{'account'})
+				? &subs::format_name(&subs::unformat_name($action->{'account'})) : '';
+			return length $named
+				? "You have 102.37 available in $named."
+				: 'You have 102.37 available.';
 		};
 		my $c = act_controller($q);
 		Manager::action_34818($c);

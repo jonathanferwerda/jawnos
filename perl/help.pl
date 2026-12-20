@@ -7593,6 +7593,10 @@ sub window_intent_plan {
 	$raw =~ s/\x{2018}|\x{2019}/'/g;
 	$raw =~ s/^\s+|\s+$//g;
 	$raw =~ s/[.!?]+\s*$//;
+	# Spoken turns arrive with filler in front of the command ("So minimize
+	# zed", "Hey Jawn, focus on chromium"). A closed set of discourse words is
+	# stripped before the polite prefix; none of them can start a window verb.
+	1 while $raw =~ s/^(?:please|hey|hi|hello|ok|okay|so|well|now|and|then|um|uh|hmm|jawn|john|jon)\b[\s,;:.!?-]*//;
 	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
 	my ($verb, $target);
 	if ($raw =~ /^(?:minimize|minimise)(?:\s+(.*))?$/) {
@@ -7619,8 +7623,9 @@ sub window_intent_plan {
 	$target = defined $target ? "$target" : '';
 	$target =~ s/^\s+|\s+$//g;
 	$target =~ s/[.!?,;:]+$//;
-	$target =~ s/^on\s+//;
-	$target =~ s/^(?:the|a|an|my)\s+//;
+	$target =~ s/\s+(?:please|now|thanks|thank\s+you)$//i;
+	1 while $target =~ s/^on\s+// || $target =~ s/^(?:the|a|an|my)\s+//;
+	$target =~ s/^\s+|\s+$//g;
 	if ($verb eq 'restore' && length $target && $target !~ /^(?:that|this|it|window|current|active)$/
 		&& $raw !~ /\bwindow\b/) {
 		return undef;
@@ -8868,8 +8873,10 @@ $brief_rule
   then open what the result points at. If find returns an app, pass that exact app
   name to open_gallery - do not hand open_gallery a free-text name instead.
 - For a money question - how much is available, an account balance, spending, bills
-  or how long it lasts - use money. Never use find for money: it searches names and
-  records, not the ledger.
+  or how long it lasts - use money. An AI provider's own balance (Ollama, DeepSeek,
+  OpenRouter, OpenCode and the rest) is money with mode provider and account set
+  to the provider. Never use find for money: it searches names and records, not the
+  ledger.
 $data_rule
 - The moment an OBSERVATION shows the thing they asked to see or do is now on
   screen, STOP and reply with done - for example

@@ -1314,9 +1314,26 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		# ollama, deepseek, openrouter and opencode each publish (or refuse) a
 		# balance, and the synced reading is already captured elsewhere. Speak the
 		# one requested; never fall through to the Accounting routes for it.
+		# A model that answered "what's my deepseek balance?" with mode balance
+		# and the provider name still reaches its provider row here instead of
+		# asking the Accounting ledger for an account it does not keep.
+		my $account_text = (defined $action->{'account'} && !ref $action->{'account'}
+			&& $action->{'account'} =~ /\S/) ? "$action->{'account'}" : '';
+		my $account_slug = length $account_text ? &subs::unformat_name($account_text) : '';
+		$account_slug =~ s/^\s+|\s+$//g if length $account_slug;
+		if ($mode eq 'balance' && length $account_slug) {
+			my $preport = eval { &subs::ai_balance_report() } || {};
+			my @prows = grep { ref $_ eq 'HASH' } @{ $preport->{'rows'} || [] };
+			if (grep {
+				lc($_->{'provider'} // '') eq $account_slug
+					|| lc($_->{'label'} // '') eq $account_slug
+			} @prows) {
+				$mode = 'provider';
+				$account_text = $account_slug;
+			}
+		}
 		if ($mode eq 'provider') {
-			my $want = (defined $action->{'account'} && $action->{'account'} =~ /\S/)
-				? &subs::unformat_name($action->{'account'}) : '';
+			my $want = length $account_text ? $account_slug : '';
 			$want =~ s/^\s+|\s+$//g;
 			my $report = eval { &subs::ai_balance_report() } || {};
 			my @rows = grep { ref $_ eq 'HASH' } @{ $report->{'rows'} || [] };

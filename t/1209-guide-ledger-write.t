@@ -99,7 +99,11 @@ subs::preload('render_in_subprocess');
 	ok(ref $dated eq 'HASH', 'a past transaction is a plan');
 	is($dated->{'params'}{'account'}, 'cash', 'a named account wins');
 	is($dated->{'params'}{'total'}, '270.00', 'its amount is recorded');
+	is($dated->{'params'}{'amount'}, '270.00', 'and its pre-tax amount rides beside the total');
 	ok(defined $dated->{'params'}{'timestamp'}, 'its moment is read');
+	my $dated_entry = help::app_action_find('budget', 'record_spend');
+	ok(ref $dated_entry eq 'HASH' && $dated_entry->{'params'}{'amount'},
+		'record_spend declares amount, so the model-shaped action is accepted');
 }
 
 # ------------------------------------------------------- a date in the words

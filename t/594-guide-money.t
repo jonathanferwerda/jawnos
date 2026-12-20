@@ -162,6 +162,16 @@ sub run_money {
 	my $missing = Manager::guide_verb_execute(FakeMoneyController->new,
 		{ action => 'money', mode => 'provider', account => 'nope' });
 	like($missing, qr/no nope provider balance/i, 'an unknown provider is named');
+
+	# A model that chose balance for a provider still reads the provider row
+	# rather than asking the Accounting ledger for an account it does not keep.
+	@calls = ();
+	my $sent = Manager::guide_verb_execute(FakeMoneyController->new,
+		{ action => 'money', mode => 'balance', account => 'deepseek' });
+	like($sent, qr/12\.50 USD/, 'a provider name sent as a balance reads the provider balance');
+	is(scalar @calls, 0, 'and never reaches the Accounting routes');
+	my ($real) = run_money(mode => 'balance', account => 'cash');
+	is($calls[-1]{'do'}, 'account_balance', 'a real account still reads the ledger');
 }
 
 done_testing();

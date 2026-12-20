@@ -171,6 +171,12 @@ my $wins_fixture = write_json_file('desktop_windows.json', {
 	is($json->{'window'}{'id'}, 20, 'z editor matches the Zed window');
 	($rc, $json) = run_script('--act', 'activate', '--target', 'john os', '--fixture', $wins_fixture);
 	is($json->{'window'}{'id'}, 30, 'john os matches the JawnOS window');
+	($rc, $json) = run_script('--act', 'activate', '--target', 'on the z editor', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 20, 'a target with on the still matches the Zed window');
+	($rc, $json) = run_script('--act', 'minimize', '--target', 'said editor', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 20, 'said editor is heard as zed editor and matches');
+	($rc, $json) = run_script('--act', 'minimize', '--target', 'said', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 20, 'a bare said is heard as zed and matches');
 	($rc, $json) = run_script('--act', 'minimize', '--target', 'gimp', '--fixture', $wins_fixture);
 	ok(!$json->{'ok'}, 'an unknown window is a failure');
 	like($json->{'error'}, qr/could not find a window matching "gimp"/, 'naming the target');
@@ -420,6 +426,18 @@ my $x11_window = {
 	is($p->{'resource_id'}, 'chromium', 'dropping the word on');
 	$p = help::window_intent_plan('focus on the z editor');
 	is($p->{'resource_id'}, 'z editor', 'and keeping the editor name');
+	$p = help::window_intent_plan('Focus on the Z editor.');
+	is($p->{'do'}, 'activate', 'a capitalized focus sentence still activates');
+	is($p->{'resource_id'}, 'z editor', 'and drops on and the from the target');
+	$p = help::window_intent_plan('So minimize z editor.');
+	is($p->{'do'}, 'minimize', 'spoken filler before the command still parses');
+	is($p->{'resource_id'}, 'z editor', 'with its window name');
+	$p = help::window_intent_plan('minimize zed please.');
+	is($p->{'resource_id'}, 'zed', 'trailing please is dropped from the target');
+	$p = help::window_intent_plan('minimize said editor.');
+	is($p->{'resource_id'}, 'said editor', 'a misheard editor name is kept for the X11 matcher');
+	$p = help::window_intent_plan('Focus on John OS.');
+	is($p->{'resource_id'}, 'john os', 'and john os is kept for the matcher');
 	ok(!defined help::window_intent_plan('restore the backup'), 'an ordinary restore sentence is not a window plan');
 
 	my $a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'minimize', target => 'zed' });

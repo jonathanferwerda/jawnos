@@ -4191,7 +4191,7 @@ sub _guide_money_account {
 # The provider accounts the money tool can read a balance from even when the
 # ledger has no such account. The knowledge-data side adds the provider mode;
 # naming the provider here is enough for the rule to choose it.
-my %GUIDE_MONEY_PROVIDER = map { $_ => 1 } qw(ollama deepseek openrouter opencode);
+my %GUIDE_MONEY_PROVIDER = map { $_ => 1 } qw(ollama deepseek openrouter opencode cloudflare groq alibaba alibaba_subscription);
 
 # Whether a name is a real ledger account, compared as the slug the ledger keys
 # it by ("libro chequing" -> "libro_chequing"). The account rows are the
@@ -4220,17 +4220,27 @@ sub _guide_money_account_valid {
 sub _guide_money_params {
 	my ($flat, $has) = @_;
 	$has = {} unless ref $has eq 'HASH';
+	my $available = $has->{'available'} ? 1 : 0;
 	my $account = &_guide_money_account($flat);
 	if (defined $account && length $account) {
 		my $name = lc $account;
-		return { mode => 'available' } if $name =~ /^(?:available|available balance|the available balance)$/;
 		my $slug = $name;
 		$slug =~ s/[^a-z0-9]+/_/g;
 		$slug =~ s/^_+|_+$//g;
 		return { mode => 'provider', account => $slug } if $GUIDE_MONEY_PROVIDER{$slug};
-		return { mode => 'balance', account => $account } if &_guide_money_account_valid($account);
+		return { mode => 'available' } if $name =~ /^(?:available|available balance|the available balance)$/;
+		my $valid = &_guide_money_account_valid($account);
+		# "the available balance of koho" asks for the available figure of a
+		# named account: keep both the mode and the account instead of letting
+		# the account phrase turn it back into the closing balance.
+		if ($available) {
+			return $valid
+				? { mode => 'available', account => $account }
+				: { mode => 'available' };
+		}
+		return { mode => 'balance', account => $account } if $valid;
 	}
-	return { mode => 'available' } if $has->{'available'};
+	return { mode => 'available' } if $available;
 	return { mode => 'balance', account => 'cash' } if $has->{'cash'};
 	return { mode => 'balance' } if $has->{'balance'};
 	return undef;

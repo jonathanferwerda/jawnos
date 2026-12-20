@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6660 - guide: available keeps its account, provider balances read the provider, and noisy window targets parse
 - v0.1.6659 - agent-write: worktree write tool and skill with tests/help hints
 - v0.1.6658 - eye tracking: facial recognition alone no longer holds the camera; stop when page hidden
 - v0.1.6657 - budget/guide: rebuild the factory seed for the guide_turn audit mark columns
