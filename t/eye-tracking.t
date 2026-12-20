@@ -1,10 +1,11 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/FacePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep public/js/manager/eye_tracking.js public/js/manager/face_tracking.js public/js/manager/intelligence.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/01_state_and_defaults.pl perl/help/topics_apps.pl scripts/people_dedupe.pl
-# covers:    The Guide pill's eye-tracking proof of concept (mouse movement as
-#            the gaze point) and its facial-recognition gate: the Guide panel's
-#            two switches, the sealed face profile (enrol, list, match by
-#            distance, forget), the owner-only write boundary, the browser
-#            script that posts a descriptor and draws the tracked ring, and the
-#            machine settings/bootstrap wiring.
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/FacePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep public/js/manager/eye_tracking.js public/js/manager/face_tracking.js public/js/manager/gaze_tracking.js public/js/manager/intelligence.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/01_state_and_defaults.pl perl/help/topics_apps.pl scripts/people_dedupe.pl
+# covers:    The Guide pill's eye tracking and its facial-recognition gate: the
+#            Guide panel's two switches and calibration controls, the sealed
+#            face profile (enrol, list, match by distance, forget), the
+#            owner-only write boundary and short-lived unlock lease, the gaze
+#            pointer route, the browser scripts that measure a face and eyes,
+#            calibrate the screen and move the pointer, and the machine
+#            settings/bootstrap wiring.
 
 use strict;
 use warnings;
@@ -47,6 +48,7 @@ my $template = read_file("$root/templates/apps/intelligence/guide.html.ep");
 my $layout = read_file("$root/templates/layouts/manager.html.ep");
 my $eye_js = read_file("$root/public/js/manager/eye_tracking.js");
 my $face_js = read_file("$root/public/js/manager/face_tracking.js");
+my $gaze_js = read_file("$root/public/js/manager/gaze_tracking.js");
 my $intel_js = read_file("$root/public/js/manager/intelligence.js");
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 my $gb = read_file("$root/perl/gb/01_state_and_defaults.pl");
@@ -60,7 +62,7 @@ like($schema, qr/create index if not exists idx1_face_profile on face_profile \(
 like($migrations, qr/create table if not exists face_profile \(/i, 'the migration creates the face profile table');
 like($migrations, qr/create index if not exists idx1_face_profile on face_profile \(person_uuid\)/i, 'the migration indexes person');
 
-for my $sub (qw(face_print_enroll face_print_list face_print_delete face_print_match face_print_distance face_print_threshold)) {
+for my $sub (qw(face_print_enroll face_print_list face_print_delete face_print_match face_print_distance face_print_threshold face_print_unlock_grant face_print_unlock_check face_print_unlock_clear)) {
 	like($loader, qr/\b\Q$sub\E\b/, "$sub is registered in the domain loader");
 	like($face_pm, qr/^sub \Q$sub\E\b/m, "$sub is defined in FacePrint.pm");
 }
@@ -69,8 +71,14 @@ like($dedupe, qr/\[\s*'face_profile',\s*'person_uuid'\s*\]/, 'people dedupe know
 
 like($routes, qr/\[92408,\s*'post',\s*'\/manager\/intelligence\/face',\s*'action_92408'\]/, 'the face route is registered');
 like($controller, qr/^sub action_92408\b/m, 'action_92408 is defined');
+like($routes, qr/\[92409,\s*'post',\s*'\/manager\/intelligence\/gaze',\s*'action_92409'\]/, 'the gaze route is registered');
+like($controller, qr/^sub action_92409\b/m, 'action_92409 is defined');
+like($controller, qr/face_print_unlock_check/, 'the gaze route checks the short-lived face unlock');
+like($controller, qr/&remote_input_apply\(\[ \{ t => 'move'/, 'the gaze route injects a normalized pointer move');
+like($controller, qr/Only the owner may move the pointer with their eyes/, 'only the owner may drive the pointer with their eyes');
+like($controller, qr/Facial recognition is off; the pointer stays locked/, 'facial recognition is required for pointer movement');
 like($controller, qr/Only the owner may change a face profile/, 'the face write checks the principal');
-like($controller, qr/if \(\$op eq 'enroll' \|\| \$op eq 'forget'\)/, 'enrol and forget are owner-only');
+like($controller, qr/if \(\$op eq 'enroll' \|\| \$op eq 'forget' \|\| \$op eq 'verify'\)/, 'enrol, forget and verify are owner-only');
 like($controller, qr/if \(\$op eq 'eye_tracking' \|\| \$op eq 'face_tracking'\)/, 'the guide route switches both controls');
 like($controller, qr/only_person_uuid\s*=>\s*\$owner->\{'uuid'\}/, 'verify compares against the owner only');
 like($health_ctl, qr/^sub _health_face_profiles\b/m, 'the profiles view helper is defined');
@@ -93,6 +101,7 @@ like($layout, qr/var jawnos_eye_tracking = <%= \$desk->\{'eye_tracking'\}/, 'the
 like($layout, qr/var jawnos_face_tracking = <%= \$desk->\{'face_tracking'\}/, 'the page carries the facial-recognition switch');
 
 like($core, qr{/js/manager/eye_tracking\.js}, 'eye_tracking.js is in the manager bundle');
+like($core, qr{/js/manager/gaze_tracking\.js}, 'gaze_tracking.js is in the manager bundle');
 like($core, qr{/js/manager/face_tracking\.js}, 'face_tracking.js is in the manager bundle');
 like($intel_js, qr/jawnosEyeTrackingGuideReady/, 'the Guide section wakes the tracking script');
 like($eye_js, qr{/manager/intelligence/guide}, 'the switches post to the guide route');
@@ -101,14 +110,32 @@ like($eye_js, qr/addEventListener\('pointermove'/, 'pointer movement is the mous
 like($eye_js, qr/jawnos:gaze/, 'the tracked point is dispatched as jawnos:gaze');
 like($eye_js, qr/jawnos_gaze_ring/, 'the POC draws the tracked ring');
 like($eye_js, qr/jawnos_gaze_badge/, 'and the lock-state badge');
+like($eye_js, qr{/manager/intelligence/gaze}, 'the tracker posts the gaze point to the gaze route');
+like($eye_js, qr/source === 'camera'/, 'a camera gaze source can drive the tracker');
+like($eye_js, qr/Paused for the mouse/, 'the physical mouse pauses the eye pointer');
+like($eye_js, qr/setSource:/, 'the camera script can switch the tracker source');
+like($gaze_js, qr/detectSingleFace/, 'the gaze script detects a face frame');
+like($gaze_js, qr/withFaceLandmarks/, 'and measures its eye landmarks');
+like($gaze_js, qr/jawnos_eye_gaze_cal_v1/, 'the calibration is kept in this browser');
+like($gaze_js, qr/localStorage/, 'with localStorage');
+like($gaze_js, qr/requestFullscreen/, 'calibration uses the full screen when it can');
+like($gaze_js, qr/health_eye_calibrate/, 'the Guide panel starts calibration');
+like($gaze_js, qr/health_eye_cal_clear/, 'and can forget the calibration');
+like($gaze_js, qr/source: 'camera'/, 'the camera point feeds the same gaze seam');
+like($gaze_js, qr/gazeSolve/, 'a least-squares fit maps eyes to the screen');
 like($face_js, qr{/manager/intelligence/face}, 'the face script posts to the face route');
 like($face_js, qr{/js/vendor/face-api/face-api\.min\.js}, 'it loads the vendored face reader');
 like($face_js, qr/withFaceDescriptor/, 'and measures a face descriptor');
 like($face_js, qr/op: 'verify'/, 'the gate posts the verify op');
+like($face_js, qr/ensureCamera: faceEnsureCamera/, 'the gate shares its one camera stream with the gaze script');
+like($face_js, qr/could not unlock the pointer/, 'a verified face that cannot be armed stays locked');
 like($face_js, qr/op: 'enroll'/, 'enrol posts the enroll op');
 like($help, qr/eye_tracking\.js/, 'the help topic names the eye-tracking script');
 like($help, qr/face_tracking\.js/, 'the help topic names the face script');
 like($help, qr/Eye tracking/, 'the topic explains the eye-tracking switch');
+like($help, qr/Calibrate eyes/, 'the topic explains the calibration button');
+like($help, qr/short-lived unlock/, 'the topic says the server keeps the same unlock');
+like($help, qr/gaze_tracking\.js/, 'the topic names the gaze script');
 like($help, qr/Facial recognition/, 'the topic explains the facial-recognition switch');
 like($help, qr/never unlocks the house/, 'and keeps the profile honest about what it is not');
 
@@ -188,6 +215,12 @@ sub run_face {
 	Manager::action_92408($c);
 	return $c->rendered_json();
 }
+sub run_gaze {
+	my (%params) = @_;
+	my $c = FaceController->new(%params);
+	Manager::action_92409($c);
+	return $c->rendered_json();
+}
 
 {
 	local *subs::voice_funnel_self_app = sub { return $route_owner };
@@ -195,6 +228,23 @@ sub run_face {
 	local *subs::self_person_for_session = sub { return $_[0] };
 	local *subs::ui = sub { return $_[0] // '' };
 	local *subs::formatted_time = sub { return 'when' };
+	local *subs::home = sub { my ($path) = @_; $path =~ s{^~}{$sandbox}; return $path; };
+
+	my %switches = (eye_tracking => 'on', face_tracking => 'on');
+	local *subs::setting_grabber = sub {
+		my ($opts) = @_;
+		$opts ||= {};
+		return $switches{$opts->{'setting'}} if ($opts->{'app'} || '') eq 'health'
+			&& exists $switches{$opts->{'setting'}};
+		return undef;
+	};
+	my @injected;
+	local *Manager::remote_input_apply = sub {
+		my ($events) = @_;
+		my @copy = map { { %{$_} } } @{ (ref $events eq 'ARRAY' ? $events : []) };
+		push @injected, \@copy;
+		return scalar @copy;
+	};
 
 	my @settings;
 	local *subs::setting_setter = sub {
@@ -223,16 +273,72 @@ sub run_face {
 	is($posted->{'name'}, 'Face Owner Test', 'for the house owner');
 	is(scalar @{ $posted->{'profiles'} || [] }, 1, 'and returns the profile list');
 
-	my $verified = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near));
+	my $verified = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near), device_uuid => 'gaze-desk');
 	ok($verified->{'ok'} && $verified->{'verified'}, 'the verify op unlocks the owner');
-	my $denied = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@far));
+	ok($verified->{'unlock'}, 'a verified owner face arms the pointer lease');
+	my $moved = run_gaze(nx => 0.5, ny => 0.25, device_uuid => 'gaze-desk');
+	ok($moved->{'ok'}, 'the gaze route moves the pointer');
+	is($moved->{'applied'}, 1, 'one move was injected');
+	is_deeply($injected[-1], [ { t => 'move', x => 0.5, y => 0.25 } ], 'the normalized point reaches the desktop input');
+	my $clamped = run_gaze(nx => -5, ny => 9, device_uuid => 'gaze-desk');
+	ok($clamped->{'ok'}, 'out-of-range coordinates are clamped, not refused');
+	is_deeply($injected[-1], [ { t => 'move', x => 0, y => 1 } ], 'the point is clamped to the screen');
+	my $no_point = run_gaze(nx => 'abc', ny => 0.5, device_uuid => 'gaze-desk');
+	ok(!$no_point->{'ok'}, 'a malformed gaze point is refused');
+	my $wrong_device = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'another-device');
+	ok(!$wrong_device->{'ok'} && $wrong_device->{'locked'}, 'another device has no lease');
+	my $denied = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@far), device_uuid => 'gaze-desk');
 	ok($denied->{'ok'} && !$denied->{'verified'}, 'a stranger stays locked');
 	ok(!defined $denied->{'name'}, 'and is not named');
+	ok(!$denied->{'unlock'}, 'a stranger does not arm the pointer lease');
+	my $after_denied = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
+	ok(!$after_denied->{'ok'} && $after_denied->{'locked'}, 'a mismatched face clears the lease');
+	$verified = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near), device_uuid => 'gaze-desk');
+	ok($verified->{'ok'} && $verified->{'unlock'}, 'the owner can arm the pointer again');
+
+	$switches{'face_tracking'} = 'off';
+	my $face_off = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
+	ok(!$face_off->{'ok'}, 'the pointer stays locked while Facial recognition is off');
+	$switches{'face_tracking'} = 'on';
+	$switches{'eye_tracking'} = 'off';
+	my $eye_off = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
+	ok(!$eye_off->{'ok'}, 'the pointer stays locked while Eye tracking is off');
+	$switches{'eye_tracking'} = 'on';
+	$route_actor = 'face_other_test';
+	my $guest = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
+	ok(!$guest->{'ok'}, 'another person cannot drive the gaze pointer');
+	like($guest->{'error'}, qr/Only the owner/, 'the owner is the door to the pointer');
+	$route_actor = 'face_owner_test';
+
+	# The lease itself: per device, per person, short-lived and lock-protected.
+	ok(!&subs::face_print_unlock_check({ device => 'unit', person_uuid => $owner->{'uuid'} }), 'no lease is armed before a match');
+	my $granted = &subs::face_print_unlock_grant({ device => 'unit', person_uuid => $owner->{'uuid'} });
+	ok($granted->{'ok'}, 'a lease can be armed');
+	ok(&subs::face_print_unlock_check({ device => 'unit', person_uuid => $owner->{'uuid'} }), 'the matching device and person are unlocked');
+	ok(!&subs::face_print_unlock_check({ device => 'unit-2', person_uuid => $owner->{'uuid'} }), 'another device is still locked');
+	ok(!&subs::face_print_unlock_check({ device => 'unit', person_uuid => $other->{'uuid'} }), 'another person is still locked');
+	&subs::face_print_unlock_grant({ device => 'short', person_uuid => $owner->{'uuid'}, ttl => 0.02 });
+	select(undef, undef, undef, 0.06);
+	ok(!&subs::face_print_unlock_check({ device => 'short', person_uuid => $owner->{'uuid'} }), 'an expired lease stops the pointer');
+	&subs::face_print_unlock_clear({ device => 'unit' });
+	ok(!&subs::face_print_unlock_check({ device => 'unit', person_uuid => $owner->{'uuid'} }), 'clearing the device drops its lease');
+	&subs::face_print_unlock_grant({ device => 'p1', person_uuid => $owner->{'uuid'} });
+	&subs::face_print_unlock_grant({ device => 'p2', person_uuid => $owner->{'uuid'} });
+	&subs::face_print_unlock_clear({ person_uuid => $owner->{'uuid'} });
+	ok(!&subs::face_print_unlock_check({ device => 'p1', person_uuid => $owner->{'uuid'} })
+		&& !&subs::face_print_unlock_check({ device => 'p2', person_uuid => $owner->{'uuid'} }),
+		'clearing a person drops every device lease');
+	&subs::face_print_unlock_grant({ device => 'all1', person_uuid => $owner->{'uuid'} });
+	&subs::face_print_unlock_clear({});
+	ok(!&subs::face_print_unlock_check({ device => 'all1', person_uuid => $owner->{'uuid'} }), 'clearing all drops every lease');
 
 	my $bad = run_face(op => 'verify', embedding => 'not json');
 	ok(!$bad->{'ok'}, 'a malformed measurement is refused');
 
 	$route_actor = 'face_other_test';
+	my $refused_verify = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near), device_uuid => 'gaze-desk');
+	ok(!$refused_verify->{'ok'}, 'another person cannot use the face gate');
+	like($refused_verify->{'error'}, qr/Only the owner/, 'the face gate is the owner\'s');
 	my $refused = run_face(op => 'enroll', embedding => JSON::PP::encode_json(\@base));
 	ok(!$refused->{'ok'}, 'another person cannot enrol a face');
 	like($refused->{'error'}, qr/Only the owner/, 'the principal is the door');
@@ -245,6 +351,8 @@ sub run_face {
 	my $profile = ($posted->{'profiles'} || [])->[0] || {};
 	my $forgotten = run_face(op => 'forget', uuid => $profile->{'uuid'});
 	ok($forgotten->{'ok'}, 'Forget removes the profile');
+	my $after_forget = run_gaze(nx => 0.5, ny => 0.5, device_uuid => 'gaze-desk');
+	ok(!$after_forget->{'ok'} && $after_forget->{'locked'}, 'forgetting the face profile locks the pointer');
 	is(scalar @{ $forgotten->{'profiles'} || [] }, 0, 'and the list comes back empty');
 	my $after = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near));
 	ok($after->{'ok'} && !$after->{'verified'}, 'with no profile the owner is locked');

@@ -1,19 +1,21 @@
 /* The Guide pill's eye-tracking proof of concept.
 
-   Until the camera reads eyes, the mouse stands in for them: while Eye
-   tracking is on, pointer movement is the tracked gaze point. Facial
-   recognition (face_tracking.js) gates it: when the Facial recognition
-   switch is on, the tracked point unlocks only while the owner's face matches
-   the enrolled profile. The POC draws a ring at the tracked point and a small
-   badge with the lock state, and dispatches a `jawnos:gaze` event so a later
-   eye-driven control can read the same feed. */
+   While Eye tracking is on, pointer movement is the tracked gaze point until a
+   camera gaze source feeds the same tracker (gaze_tracking.js). The tracked
+   point draws a ring and a small badge with the lock state, and dispatches a
+   `jawnos:gaze` event. Facial recognition gates it: the tracked point unlocks
+   only while the owner's face matches the enrolled profile, and the OS pointer
+   moves only while unlocked and the server holds the same face match. */
 
 (function () {
 	var FACE_FRESH_MS = 8000;
-	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse' };
+	var INJECT_EVERY_MS = 66;
+	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [] };
 	var ring = null;
 	var badge = null;
 	var lastEventAt = 0;
+	var injectBusy = false;
+	var lastInjectAt = 0;
 
 	function eyeT(s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; }
 	function eyeOn() { return !!window.jawnos_eye_tracking; }
@@ -26,7 +28,20 @@
 	}
 	function eyeStatus(text) {
 		var el = document.getElementById('health_eye_status');
-		if (el) { el.textContent = text || ''; }
+		var next = text || '';
+		if (el && el.textContent !== next) { el.textContent = next; }
+	}
+	function eyeScreen() {
+		var sw = (window.screen && window.screen.width) ? window.screen.width : (window.innerWidth || 1);
+		var sh = (window.screen && window.screen.height) ? window.screen.height : (window.innerHeight || 1);
+		var sx = (typeof window.screenX === 'number') ? window.screenX : (window.screenLeft || 0);
+		var sy = (typeof window.screenY === 'number') ? window.screenY : (window.screenTop || 0);
+		return { sx: sx, sy: sy, sw: sw || 1, sh: sh || 1 };
+	}
+	function eyeClamp(v) {
+		v = Number(v);
+		if (!isFinite(v)) { return 0; }
+		return v < 0 ? 0 : (v > 1 ? 1 : v);
 	}
 	function ensureRing() {
 		if (ring && ring.parentNode) { return ring; }
@@ -54,7 +69,7 @@
 	}
 
 	function faceGateInfo() {
-		if (!faceOn()) { return { needed: false, ok: true, text: '' }; }
+		if (!faceOn()) { return { needed: true, ok: false, text: eyeT('Facial recognition is off.') }; }
 		var gate = (window.jawnosFaceGate && typeof window.jawnosFaceGate.state === 'function')
 			? window.jawnosFaceGate.state() : null;
 		if (!gate) { return { needed: true, ok: false, text: eyeT('Face check is not ready.') }; }
@@ -91,9 +106,10 @@
 		gaze.why = gate.needed ? gate.text : '';
 		var b = ensureBadge();
 		b.style.display = 'block';
-		b.textContent = eyeT('Eye tracking (mouse)') + ' · '
+		var btext = eyeT(gaze.source === 'camera' ? 'Eye tracking (camera)' : 'Eye tracking (mouse)') + ' · '
 			+ (gaze.locked ? eyeT('locked') : eyeT('unlocked'))
 			+ (gaze.locked && gaze.why ? (' · ' + gaze.why) : '');
+		if (b.textContent !== btext) { b.textContent = btext; }
 		if (gaze.last) {
 			var r = ensureRing();
 			r.style.display = 'block';
@@ -103,27 +119,46 @@
 			r.style.borderColor = gaze.locked ? '#9a9a9a' : '#ffcc00';
 			r.style.opacity = gaze.locked ? '0.6' : '1';
 		}
-		eyeStatus((gaze.locked ? eyeT('Eye tracking is locked') : eyeT('Eye tracking is active (mouse test)'))
+		var active = gaze.source === 'camera'
+			? eyeT('Eye tracking is active (camera)')
+			: eyeT('Eye tracking is active (mouse test)');
+		var paused = (gaze.source === 'camera' && Date.now() < gaze.suppressUntil)
+			? (' · ' + eyeT('Paused for the mouse')) : '';
+		eyeStatus((gaze.locked ? eyeT('Eye tracking is locked') : active)
 			+ (gaze.why ? (': ' + gaze.why) : '')
+			+ paused
 			+ (faceOn() ? (' · ' + eyeT('Samples') + ': ' + gaze.samples) : ''));
 	}
 
-	function eyeSample(x, y, ev) {
+	function eyeSample(x, y, ev, opts) {
 		if (!eyeOn()) { return; }
-		var w = window.innerWidth || 1;
-		var h = window.innerHeight || 1;
+		opts = opts || {};
+		var source = (opts.source === 'camera') ? 'camera' : 'mouse';
+		if (source === 'mouse' && gaze.source === 'camera') { return; }
+		if (source === 'camera' && gaze.source !== 'camera') {
+			gaze.source = 'camera';
+			gaze.suppressUntil = 0;
+		}
+		var scr = eyeScreen();
+		var nx = (typeof opts.nx === 'number') ? opts.nx : (scr.sx + x) / scr.sw;
+		var ny = (typeof opts.ny === 'number') ? opts.ny : (scr.sy + y) / scr.sh;
 		var now = Date.now();
 		var sample = {
 			x: x, y: y,
-			nx: Math.max(0, Math.min(1, x / w)),
-			ny: Math.max(0, Math.min(1, y / h)),
+			nx: eyeClamp(nx),
+			ny: eyeClamp(ny),
 			t: now,
-			source: gaze.source,
-			pointerType: (ev && ev.pointerType) ? ev.pointerType : 'mouse',
+			source: source,
+			pointerType: (ev && ev.pointerType) ? ev.pointerType : (source === 'camera' ? 'gaze' : 'mouse'),
 			samples: ++gaze.samples
 		};
 		gaze.last = sample;
+		gaze.recent.push({ x: x, y: y });
+		if (gaze.recent.length > 4) { gaze.recent.shift(); }
 		eyeRender();
+		if (source === 'camera' && !gaze.locked && now >= gaze.suppressUntil) {
+			eyeInject(sample);
+		}
 		if (now - lastEventAt >= 50) {
 			lastEventAt = now;
 			sample.locked = gaze.locked;
@@ -141,11 +176,37 @@
 		}
 	}
 
+	function eyeInject(sample) {
+		if (!eyeOn() || !faceOn()) { return; }
+		if (!sample || typeof sample.nx !== 'number' || typeof sample.ny !== 'number') { return; }
+		var now = Date.now();
+		if (now < gaze.suppressUntil || injectBusy || (now - lastInjectAt) < INJECT_EVERY_MS) { return; }
+		injectBusy = true;
+		lastInjectAt = now;
+		$.ajax({
+			url: '/manager/intelligence/gaze',
+			type: 'POST',
+			data: $.extend({ nx: sample.nx, ny: sample.ny }, eyeParams()),
+			dataType: 'json',
+			timeout: 4000,
+			success: function (r) {
+				if (r && r.ok) { return; }
+				if (r && r.locked) { gaze.suppressUntil = Date.now() + 1500; }
+				if (r && r.error) { eyeStatus(r.error); }
+			},
+			error: function () {
+				gaze.suppressUntil = Date.now() + 1500;
+			},
+			complete: function () { injectBusy = false; }
+		});
+	}
+
 	function eyeApply() {
 		var eBox = document.getElementById('health_eye_tracking');
 		if (eBox) { eBox.checked = eyeOn(); }
 		var fBox = document.getElementById('health_face_tracking');
 		if (fBox) { fBox.checked = faceOn(); }
+		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
 		if (faceOn()) {
 			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.start === 'function') {
 				window.jawnosFaceGate.start();
@@ -181,6 +242,47 @@
 		});
 	}
 
+	// A physical pointer is the person taking over from the eyes: pause the
+	// camera pointer for a moment instead of fighting the injected moves. Our
+	// own injected moves land on the same point and stay inside this radius.
+	function eyePointerLocal(ev) {
+		if (gaze.source !== 'camera') { return false; }
+		if (ev && ev.type === 'pointerdown') {
+			gaze.suppressUntil = Date.now() + 1500;
+			eyeRender();
+			return true;
+		}
+		if (ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number') {
+			var near = false;
+			for (var i = 0; i < gaze.recent.length; i++) {
+				var dx = ev.clientX - gaze.recent[i].x;
+				var dy = ev.clientY - gaze.recent[i].y;
+				if ((dx * dx + dy * dy) <= (24 * 24)) { near = true; break; }
+			}
+			if (!near) {
+				gaze.suppressUntil = Date.now() + 1500;
+				eyeRender();
+			}
+		}
+		return true;
+	}
+
+	window.jawnosEyeTracking = {
+		sample: eyeSample,
+		setSource: function (src) {
+			src = (src === 'camera') ? 'camera' : 'mouse';
+			if (gaze.source !== src) {
+				gaze.source = src;
+				gaze.last = null;
+				gaze.recent = [];
+				gaze.suppressUntil = 0;
+				eyeRender();
+			}
+		},
+		source: function () { return gaze.source; },
+		state: function () { return gaze; },
+		status: eyeStatus
+	};
 	window.jawnosEyeTrackingFaceUpdate = function () { eyeRender(); };
 	window.jawnosEyeTrackingGuideReady = function () { eyeApply(); };
 	window.jawnosEyeTrackingApply = function () { eyeApply(); };
@@ -200,18 +302,26 @@
 
 	if (window.PointerEvent) {
 		document.addEventListener('pointermove', function (ev) {
-			if (ev && typeof ev.clientX === 'number') { eyeSample(ev.clientX, ev.clientY, ev); }
+			if (!ev || typeof ev.clientX !== 'number') { return; }
+			if (eyePointerLocal(ev)) { return; }
+			eyeSample(ev.clientX, ev.clientY, ev);
 		}, true);
 		document.addEventListener('pointerdown', function (ev) {
-			if (ev && typeof ev.clientX === 'number') { eyeSample(ev.clientX, ev.clientY, ev); }
+			if (!ev || typeof ev.clientX !== 'number') { return; }
+			if (eyePointerLocal(ev)) { return; }
+			eyeSample(ev.clientX, ev.clientY, ev);
 		}, true);
 	} else {
 		document.addEventListener('mousemove', function (ev) {
-			if (ev && typeof ev.clientX === 'number') { eyeSample(ev.clientX, ev.clientY, ev); }
+			if (!ev || typeof ev.clientX !== 'number') { return; }
+			if (eyePointerLocal(ev)) { return; }
+			eyeSample(ev.clientX, ev.clientY, ev);
 		}, true);
 		document.addEventListener('touchmove', function (ev) {
 			var t = (ev.touches && ev.touches[0]) || null;
-			if (t) { eyeSample(t.clientX, t.clientY, ev); }
+			if (!t) { return; }
+			if (eyePointerLocal({ type: ev.type, clientX: t.clientX, clientY: t.clientY })) { return; }
+			eyeSample(t.clientX, t.clientY, ev);
 		}, { passive: true, capture: true });
 	}
 })();

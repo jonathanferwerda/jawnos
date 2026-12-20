@@ -1,70 +1,93 @@
-# Eye tracking (mouse proof of concept) and the facial gate
+# Eye tracking and the facial gate
 
 The Guide pill in Intelligence (`templates/apps/intelligence/guide.html.ep`)
-carries two switches and one profile section:
+carries the eye-tracking controls and one face profile section:
 
-- **Eye tracking** (`health/eye_tracking`, a machine setting): the proof of
-  concept. Until the camera reads eyes, the mouse stands in for them: while the
-  switch is on, `public/js/manager/eye_tracking.js` turns every `pointermove` /
-  `pointerdown` into a tracked gaze point, draws a ring at it (`#jawnos_gaze_ring`)
-  and a small lock-state badge (`#jawnos_gaze_badge`), and dispatches a
-  `jawnos:gaze` event (the seam a camera gaze source feeds later). The tracked
-  point is also exposed as `window.jawnosGaze`.
-- **Facial recognition** (`health/face_tracking`, a machine setting): the gate.
-  With it on, the tracked point is unlocked only while the owner's face matches
-  the enrolled profile. The ring is solid yellow when unlocked and grey, dashed
-  and labelled locked otherwise.
+- **Eye tracking** (`health/eye_tracking`, a machine setting): turns the
+  tracker on. With **Facial recognition** (`health/face_tracking`, also a
+  machine setting) on and a calibration saved, the camera reads the eyes and the
+  OS pointer follows them. The tracked point is drawn as a ring
+  (`#jawnos_gaze_ring`) and a small lock-state badge (`#jawnos_gaze_badge`), and
+  is dispatched as a `jawnos:gaze` event and `window.jawnosGaze`.
+- **Facial recognition**: the gate, and it is required for pointer movement.
+  `public/js/manager/face_tracking.js` loads the vendored face-api.js
+  (`public/js/vendor/face-api/`, see `docs/THIRD-PARTY.md`) only when a face is
+  needed, opens the camera through `getUserMedia`, measures one 128-number
+  descriptor and posts only that vector. No picture is uploaded or kept. The
+  server seals the vector in `face_profile` (`lib/JawnOS/Domain/FacePrint.pm`)
+  and compares a new descriptor by euclidean distance (threshold 0.55 by
+  default, `face/face_threshold` overrides it).
 - **Capture and enrol** / **Forget**: one face profile per enrolment for the
-  house's owner (principal). `public/js/manager/face_tracking.js` loads the
-  vendored face-api.js (`public/js/vendor/face-api/`, see `docs/THIRD-PARTY.md`)
-  only when a face is needed, opens the camera through `getUserMedia`, measures
-  one 128-number descriptor and posts only that vector. No picture is uploaded
-  or kept. The server seals the vector in `face_profile`
-  (`lib/JawnOS/Domain/FacePrint.pm`) and compares a new descriptor by euclidean
-  distance (threshold 0.55 by default, `face/face_threshold` overrides it).
+  house's owner (principal). Only the owner may enrol, forget or verify.
+- **Calibrate eyes** / **Forget calibration**: `public/js/manager/gaze_tracking.js`
+  shows nine dots in turn (full screen when the shell allows it); the person
+  looks at each and the script fits a linear map from the eye measurements to
+  screen fractions. Only the fitted coefficients are kept, in this browser's
+  `localStorage` under `jawnos_eye_gaze_cal_v1`; no video or sample is stored.
+  Esc cancels.
 
 Routes (`lib/JawnOS/Routes/manager_intelligence.pm`):
 
 | Route | What it does |
 | --- | --- |
 | `POST /manager/intelligence/guide` | `op=eye_tracking` / `op=face_tracking`, `value=on|off`; writes the machine's `health` setting row |
-| `POST /manager/intelligence/face` | `op=enroll` / `op=forget` (owner only), `op=verify` (compares against the owner's profiles only) |
+| `POST /manager/intelligence/face` | `op=enroll` / `op=forget` (owner only), `op=verify` (owner only; compares against the owner's profiles only and, on a match, arms the short-lived unlock) |
+| `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) |
 
-The page reads the two switches in `lib/JawnOS/Domain/Desk.pm` and
+The Manager runs as a prefork pool, so the face unlock is not a worker's memory
+flag: `face_print_unlock_grant` / `face_print_unlock_check` /
+`face_print_unlock_clear` keep a locked lease built from a verified owner face
+for 8 seconds per device in `~/.president/gaze_unlock.json`. A mismatch clears
+it, and enrolling or forgetting a profile clears it too. The page reads the two
+switches in `lib/JawnOS/Domain/Desk.pm` and
 `templates/layouts/manager.html.ep` (`jawnos_eye_tracking`,
-`jawnos_face_tracking`), and `public/js/manager/intelligence.js` calls
+`jawnos_face_tracking`); `public/js/manager/intelligence.js` calls
 `jawnosEyeTrackingGuideReady()` when the Guide pill loads.
 
-## What the proof of concept does and does not do
+## How the gaze point is measured
 
-- Both apps render the same Manager page: the desktop app (Qt WebEngine or the
-  WebKitGTK fallback) and the Android app's `JawnWebViewActivity` load the same
-  bundles, so this one page script covers both. Android's WebView already
-  grants `getUserMedia` video capture via its `onPermissionRequest` and
-  `CAMERA` permission; the desktop shell already grants `MediaVideoCapture` to
-  house origins.
-- The mouse is the input source in this step, so the OS pointer is not moved
-  by the tracker. Moving the OS pointer from a camera gaze source is the next
-  slice: `perl/remote_input.pl` (`remote_input::inject_batch`, `move`) can
-  inject a pointer move on X11 (`xdotool`) and Wayland (`dotool`/`ydotool`) once
-  the source is eyes, gated server-side by the same face match.
-- The face profile is a measurement, not a password. It gates this
-  proof-of-concept control on the machine and never unlocks the house or any
-  other action. A photograph of the owner is not prevented by this POC; do not
-  treat it as a security boundary.
-- No tracker samples are stored; the POC is live-only (ring, badge, status line
-  and the `jawnos:gaze` event).
+`public/js/manager/gaze_tracking.js` uses the same one camera stream and the
+same face-api.js nets that the face gate already owns (`jawnosFaceGate.ensureCamera`).
+Each frame is drawn to a 320x240 canvas and `detectSingleFace(...).withFaceLandmarks()`
+gives the 68 landmarks. For each eye, the dark iris/pupil centroid inside the
+eye's landmark box is measured, normalized by the eye width, and combined with
+the face box position and scale (8 features). A 3x3 calibration fits each screen
+axis by least squares (with a small ridge), and the resulting screen fraction is
+smoothed and handed to `eye_tracking.js`. Moving the physical mouse pauses the
+injected pointer for 1.5 seconds so the person can always take over.
+
+## What this does and does not do
+
+- Moving the pointer needs **both** switches on and a face matching the owner's
+  enrolled profile at the server as well as in the page. Another person, a
+  mismatched face, or a missing face keeps the pointer locked. The face profile
+  is still a measurement, not a password: a photograph is not prevented, and it
+  never unlocks the house or any other action.
+- Pointer moves are injected on the desktop through `perl/remote_input.pl`
+  (`remote_input::inject_batch`, `move`) on X11 (`xdotool`) and Wayland
+  (`dotool`/`ydotool`). The phone has no OS pointer injection; the route answers
+  that the machine cannot move the pointer.
+- Calibration and tracking are live-only apart from the stored coefficients.
+  No tracker sample is stored.
+- Gaze does not click yet; it only moves the pointer. Dwell-click or edge push
+  is a later slice.
+- The desktop app (Qt WebEngine or the WebKitGTK fallback) and the Android app's
+  `JawnWebViewActivity` load the same bundles; Android's WebView already grants
+  `getUserMedia` video capture via its `onPermissionRequest` and `CAMERA`
+  permission, and the desktop shell grants `MediaVideoCapture` to house origins.
 
 ## Testing
 
 - `perl scripts/run_tests.pl --jobs 2 t/eye-tracking.t` exercises the sealed
-  profile, distance matching, owner-only enrol/forget, the verify path and the
+  profile, distance matching, the short-lived unlock lease, owner-only
+  enrol/forget/verify, the gaze route gating and clamping, and the
   template/script wiring.
 - Vendor smoke check (no camera): load
   `/js/vendor/face-api/face-api.min.js`, load the three nets from
   `/js/vendor/face-api/weights`, run one `detectSingleFace` on a blank canvas.
   Verified in headless Chromium: `OK backend=webgl result=none`.
-- Live: open the desktop app or the Android app, Intelligence → Guide, press
-  Capture and enrol (allow the camera), tick Eye tracking and Facial
-  recognition, and move the pointer. Cover the camera or show another face and
-  the ring locks within a few seconds.
+- Live: open the desktop app, Intelligence → Guide, press Capture and enrol
+  (allow the camera), tick Eye tracking and Facial recognition, press Calibrate
+  eyes and look at each dot. Then look around the screen and the pointer follows
+  while your face is unlocked. Cover the camera or show another face and the
+  ring locks and the pointer stops within a few seconds.

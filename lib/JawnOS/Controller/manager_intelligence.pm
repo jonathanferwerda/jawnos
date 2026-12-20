@@ -637,9 +637,12 @@ sub action_92408 {
 	my $raw = $c->param('embedding') // '';
 	$raw = '' if ref $raw;
 
-	if ($op eq 'enroll' || $op eq 'forget') {
+	if ($op eq 'enroll' || $op eq 'forget' || $op eq 'verify') {
 		unless (length $principal && $actor eq $principal) {
-			$c->render(json => { ok => 0, error => &subs::ui('Only the owner may change a face profile.') });
+			my $deny = ($op eq 'verify')
+				? &subs::ui('Only the owner may use the face gate.')
+				: &subs::ui('Only the owner may change a face profile.');
+			$c->render(json => { ok => 0, error => $deny });
 			return;
 		}
 	}
@@ -652,6 +655,7 @@ sub action_92408 {
 		}
 		my $gone = eval { &subs::face_print_delete({ uuid => $uuid }) };
 		$gone = { ok => 0, error => 'the profile could not be removed' } unless ref $gone eq 'HASH';
+		eval { &subs::face_print_unlock_clear({}) } if $gone->{'ok'};
 		$c->render(json => { %{$gone}, profiles => _health_face_profiles() });
 		return;
 	}
@@ -687,13 +691,83 @@ sub action_92408 {
 			});
 		};
 		$saved = { ok => 0, error => 'the face profile could not be saved' } unless ref $saved eq 'HASH';
+		eval { &subs::face_print_unlock_clear({ person_uuid => $owner->{'uuid'} }) } if $saved->{'ok'};
 		$c->render(json => { %{$saved}, profiles => _health_face_profiles() });
 		return;
 	}
 
 	my $match = eval { &subs::face_print_match($embedding, { only_person_uuid => $owner->{'uuid'} }) };
 	$match = { ok => 0, error => 'the face could not be compared' } unless ref $match eq 'HASH';
-	$c->render(json => { %{$match}, owner => ($owner->{'name'} // ''), profiles => scalar @{ _health_face_profiles() } });
+	my $device = $c->param('device_uuid') || '';
+	$device = '' if ref $device;
+	my $unlock = 0;
+	if ($match->{'ok'} && $match->{'verified'}) {
+		my $grant = eval { &subs::face_print_unlock_grant({ device => $device, person_uuid => $owner->{'uuid'} }) };
+		$unlock = (ref $grant eq 'HASH' && $grant->{'ok'}) ? 1 : 0;
+	}
+	else {
+		eval { &subs::face_print_unlock_clear({ device => $device }) };
+	}
+	$c->render(json => {
+		%{$match},
+		owner => ($owner->{'name'} // ''),
+		profiles => scalar @{ _health_face_profiles() },
+		unlock => $unlock,
+	});
+}
+
+# POST /manager/intelligence/gaze
+# One gaze sample from the page: move the OS pointer to the screen fraction
+# (nx, ny). Only the owner's unlocked face may drive it. The Manager is
+# preforked, so the face match is the short-lived lease FacePrint keeps on disk,
+# not a flag in one worker's memory.
+sub action_92409 {
+	my $c = shift;
+	my $principal = _health_persona_principal();
+	my $actor = _health_persona_who($c);
+	unless (length $principal && $actor eq $principal) {
+		$c->render(json => { ok => 0, error => &subs::ui('Only the owner may move the pointer with their eyes.') });
+		return;
+	}
+	unless (_health_eye_tracking_on()) {
+		$c->render(json => { ok => 0, error => &subs::ui('Eye tracking is off.') });
+		return;
+	}
+	unless (_health_face_tracking_on()) {
+		$c->render(json => { ok => 0, error => &subs::ui('Facial recognition is off; the pointer stays locked.') });
+		return;
+	}
+	my $owner = _health_face_owner_row();
+	unless (ref $owner eq 'HASH' && length($owner->{'uuid'} // '')) {
+		$c->render(json => { ok => 0, error => &subs::ui('The house has no owner face to match.') });
+		return;
+	}
+	my $device = $c->param('device_uuid') || '';
+	$device = '' if ref $device;
+	my $unlocked = eval { &subs::face_print_unlock_check({ device => $device, person_uuid => $owner->{'uuid'} }) };
+	unless ($unlocked) {
+		$c->render(json => { ok => 0, locked => 1, error => &subs::ui('The face check has not unlocked the pointer.') });
+		return;
+	}
+	my ($nx, $ny) = ($c->param('nx'), $c->param('ny'));
+	unless (defined $nx && !ref $nx && defined $ny && !ref $ny
+		&& "$nx" =~ /^-?(?:\d+(?:\.\d+)?|\.\d+)$/ && "$ny" =~ /^-?(?:\d+(?:\.\d+)?|\.\d+)$/) {
+		$c->render(json => { ok => 0, error => 'no gaze point' });
+		return;
+	}
+	$nx = 0 + $nx;
+	$ny = 0 + $ny;
+	$nx = 0 if $nx < 0;
+	$nx = 1 if $nx > 1;
+	$ny = 0 if $ny < 0;
+	$ny = 1 if $ny > 1;
+	my $applied = eval { &remote_input_apply([ { t => 'move', x => $nx, y => $ny } ]) };
+	$applied = 0 unless defined $applied && $applied > 0;
+	unless ($applied) {
+		$c->render(json => { ok => 0, error => &subs::ui('This machine cannot move the pointer.') });
+		return;
+	}
+	$c->render(json => { ok => 1, applied => $applied, x => $nx, y => $ny });
 }
 
 1;

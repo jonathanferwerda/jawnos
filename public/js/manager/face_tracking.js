@@ -172,6 +172,10 @@
 		return faceState.opening;
 	}
 
+	function faceEnsureCamera() {
+		return faceLoad().then(function () { return faceOpenCamera(); });
+	}
+
 	function faceCloseCamera() {
 		if (faceState.video) {
 			try { faceState.video.srcObject = null; } catch (e) {}
@@ -227,7 +231,9 @@
 					faceGateSet('error', (r && r.error) || faceT('The face could not be checked.'));
 					return r;
 				}
-				if (r.verified) {
+				if (r.verified && r.unlock === 0) {
+					faceGateSet('error', faceT('The face check could not unlock the pointer.'), r.distance, r.percent);
+				} else if (r.verified) {
 					faceGateSet('verified', '', r.distance, r.percent);
 				} else {
 					faceGateSet('mismatch', faceT('That face does not match your profile.'), r.distance, r.percent);
@@ -339,6 +345,8 @@
 
 	window.jawnosFaceGate = {
 		load: faceLoad,
+		ensureCamera: faceEnsureCamera,
+		video: function () { return faceState.video; },
 		start: faceStartVerify,
 		stop: faceStopVerify,
 		verifyNow: faceVerifyOnce,

@@ -13,6 +13,11 @@ package subs;
 use strict;
 use warnings;
 use Mojo::JSON qw(encode_json decode_json);
+use Fcntl qw(:flock);
+use File::Basename qw(dirname);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use Time::HiRes ();
 
 our $FACE_PRINT_DEFAULT_MODEL = 'face-api-128';
 # face-api.js's own recognition threshold is a euclidean distance of 0.6; the
@@ -258,5 +263,161 @@ sub face_print_match {
 		owner_only  => (length $only ? 1 : 0),
 	};
 }
+
+
+# The gaze unlock lease: a verified owner face arms the pointer for a few
+# seconds on this machine. The Manager is preforked, so the lease is a small
+# locked file under ~/.president that every worker sees, not a memory flag. It
+# is a presence signal, never a password: an expired or cleared lease simply
+# stops the pointer until the next match.
+our $FACE_PRINT_UNLOCK_TTL = 8;
+our $FACE_PRINT_UNLOCK_FILE = '~/.president/gaze_unlock.json';
+
+sub _face_print_unlock_path {
+	my $path = eval { &home($FACE_PRINT_UNLOCK_FILE) };
+	$path = $FACE_PRINT_UNLOCK_FILE unless defined $path && length $path;
+	return $path;
+}
+
+# One key per device; the browser posts its device_uuid and the lease is per
+# machine, not per tab, so a second tab of the same screen shares the presence.
+sub _face_print_unlock_key {
+	my ($device) = @_;
+	$device = '' unless defined $device && !ref $device;
+	$device =~ s/[^A-Za-z0-9_.-]+//g;
+	$device = substr($device, 0, 80);
+	return length $device ? $device : 'local';
+}
+
+sub _face_print_unlock_read {
+	my ($path) = @_;
+	my $raw = eval { read_file($path) };
+	my $data = eval { decode_json($raw // '') };
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub _face_print_unlock_write {
+	my ($path, $data) = @_;
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $tmp = $path . '.tmp.' . $$;
+	my $json = eval { encode_json($data) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		write_file($tmp, $json);
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+		1;
+	};
+	unlink $tmp unless $ok;
+	return $ok ? 1 : 0;
+}
+
+sub _face_print_unlock_edit {
+	my ($edit) = @_;
+	my $path = &_face_print_unlock_path();
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $lock;
+	my $locked = eval {
+		open($lock, '>>', $path . '.lock') or die;
+		chmod 0600, $path . '.lock';
+		flock($lock, LOCK_EX) or die;
+		1;
+	};
+	my $data = &_face_print_unlock_read($path);
+	my $res = eval { $edit->($data) };
+	$res = { ok => 0, error => 'unlock edit' } unless ref $res eq 'HASH';
+	&_face_print_unlock_write($path, $data) if $res->{'write'};
+	if ($locked) {
+		flock($lock, LOCK_UN);
+		close $lock;
+	}
+	return $res;
+}
+
+# Arm the pointer for one device after a verified owner face match.
+sub face_print_unlock_grant {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $device = &_face_print_unlock_key($args->{'device'});
+	my $person = (defined $args->{'person_uuid'} && !ref $args->{'person_uuid'})
+		? "$args->{'person_uuid'}" : '';
+	return { ok => 0, error => 'no owner to unlock' } unless length $person;
+	my $ttl = (defined $args->{'ttl'} && !ref $args->{'ttl'} && $args->{'ttl'} =~ /^\d+(?:\.\d+)?$/)
+		? 0 + $args->{'ttl'} : $FACE_PRINT_UNLOCK_TTL;
+	$ttl = $FACE_PRINT_UNLOCK_TTL if $ttl <= 0;
+	$ttl = 60 if $ttl > 60;
+	my $now = Time::HiRes::time();
+	my $res = &_face_print_unlock_edit(sub {
+		my ($data) = @_;
+		$data->{'devices'} = {} unless ref $data->{'devices'} eq 'HASH';
+		for my $k (keys %{ $data->{'devices'} }) {
+			my $row = $data->{'devices'}->{$k};
+			delete $data->{'devices'}->{$k}
+				unless ref $row eq 'HASH' && ($row->{'until'} // 0) > $now;
+		}
+		$data->{'devices'}->{$device} = {
+			person_uuid => $person,
+			at          => $now,
+			until       => $now + $ttl,
+		};
+		return { ok => 1, write => 1 };
+	});
+	return { ok => 1, until => $now + $ttl } if $res->{'ok'};
+	return { ok => 0, error => $res->{'error'} || 'the face unlock could not be saved' };
+}
+
+# Is this device's lease live and for this person? Read-only on the state.
+sub face_print_unlock_check {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $device = &_face_print_unlock_key($args->{'device'});
+	my $person = (defined $args->{'person_uuid'} && !ref $args->{'person_uuid'})
+		? "$args->{'person_uuid'}" : '';
+	return 0 unless length $person;
+	my $now = Time::HiRes::time();
+	my $ok = 0;
+	&_face_print_unlock_edit(sub {
+		my ($data) = @_;
+		my $devices = ref $data->{'devices'} eq 'HASH' ? $data->{'devices'} : {};
+		my $row = $devices->{$device};
+		$ok = (ref $row eq 'HASH' && ($row->{'until'} // 0) > $now
+			&& ($row->{'person_uuid'} // '') eq $person) ? 1 : 0;
+		return { ok => 1, write => 0 };
+	});
+	return $ok;
+}
+
+# Drop a device's lease, one person's leases, or every lease.
+sub face_print_unlock_clear {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $device = (defined $args->{'device'} && !ref $args->{'device'} && length "$args->{'device'}")
+		? &_face_print_unlock_key($args->{'device'}) : '';
+	my $person = (defined $args->{'person_uuid'} && !ref $args->{'person_uuid'})
+		? "$args->{'person_uuid'}" : '';
+	my $res = &_face_print_unlock_edit(sub {
+		my ($data) = @_;
+		my $devices = ref $data->{'devices'} eq 'HASH' ? $data->{'devices'} : {};
+		if (length $device) {
+			delete $devices->{$device};
+		}
+		elsif (length $person) {
+			for my $k (keys %{$devices}) {
+				my $row = $devices->{$k};
+				delete $devices->{$k} if ref $row eq 'HASH' && ($row->{'person_uuid'} // '') eq $person;
+			}
+		}
+		else {
+			$devices = {};
+		}
+		$data->{'devices'} = $devices;
+		return { ok => 1, write => 1 };
+	});
+	return { ok => 1 } if $res->{'ok'};
+	return { ok => 0, error => 'the face unlock could not be cleared' };
+}
+
 
 1;

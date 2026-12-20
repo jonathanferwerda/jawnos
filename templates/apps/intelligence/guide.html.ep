@@ -112,7 +112,7 @@
 	</label>
 	<div class="health_note"><%= &subs::ui('A chair, a table or a window in each character\'s first place.') %></div>
 	<div class="health_note"><%= &subs::ui('Eye tracking') %></div>
-	<div class="health_note"><%= &subs::ui('Proof of concept: the mouse stands in for your eyes. While Eye tracking is on, the desk tracks the pointer as the gaze point and draws a ring on it.') %></div>
+	<div class="health_note"><%= &subs::ui('Eye tracking moves the mouse pointer with your eyes. Turn on Eye tracking and Facial recognition, enrol your face below, then press Calibrate eyes and look at each dot in turn. The camera reads your eyes and the pointer follows them only while your face matches the owner\'s profile. Press Esc to cancel calibration.') %></div>
 	<label class="health_source_toggle" for="health_eye_tracking">
 		<input type="checkbox" id="health_eye_tracking"<% if ($g->{eye_tracking}) { %> checked<% } %>>
 		<%= &subs::ui('Eye tracking') %>
@@ -121,13 +121,18 @@
 		<input type="checkbox" id="health_face_tracking"<% if ($g->{face_tracking}) { %> checked<% } %>>
 		<%= &subs::ui('Facial recognition') %>
 	</label>
-	<div class="health_note"><%= &subs::ui('With Facial recognition on, only the owner\'s face unlocks the tracked point: enrol your face below and the ring unlocks only while your face matches. A face profile is a measurement, not a password: it never unlocks anything else, and a picture is never kept.') %></div>
+	<div class="health_note"><%= &subs::ui('Facial recognition is required for eye-controlled pointer movement: only the owner\'s face unlocks the pointer, and it locks again when your face does not match or goes away. Enrol your face below; a face profile is a measurement, not a password: it never unlocks anything else, and a picture is never kept.') %></div>
 	<div class="health_actions">
 		<button type="button" class="health_action" id="health_face_enroll"><%= &subs::ui('Capture and enrol') %></button>
 		<button type="button" class="health_action" id="health_face_stop" hidden><%= &subs::ui('Stop') %></button>
 	</div>
 	<div class="health_note" id="health_face_note" role="status" aria-live="polite"></div>
 	<div class="health_note" id="health_eye_status" role="status" aria-live="polite"></div>
+	<div class="health_actions">
+		<button type="button" class="health_action" id="health_eye_calibrate"><%= &subs::ui('Calibrate eyes') %></button>
+		<button type="button" class="health_action" id="health_eye_cal_clear"><%= &subs::ui('Forget calibration') %></button>
+	</div>
+	<div class="health_note" id="health_eye_cal_note" role="status" aria-live="polite"></div>
 	<div id="health_face_profiles" class="health_list">
 <% if (@{$gfaceprofiles}) {
      foreach my $fp ( @{$gfaceprofiles} ) {
