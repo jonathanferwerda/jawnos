@@ -3151,7 +3151,9 @@ function thejawnBubbleStep(n, seq, run) {
 		unlock: (context || {}).unlock || ''
 	};
 	// A few recent gaze samples, when eye tracking is on, so the Guide knows
-	// which window the person was looking at. No sample is stored.
+	// which window the person was looking at. No sample is stored. Submitting
+	// the turn refreshes the bounded camera session to cover the answer too.
+	if (typeof window.jawnosFaceTurnSession === 'function') { window.jawnosFaceTurnSession(); }
 	if (typeof window.jawnosGazeTurn === 'function') {
 		var gaze_turn = window.jawnosGazeTurn();
 		if (gaze_turn) { bubble_data.gaze = JSON.stringify(gaze_turn); }

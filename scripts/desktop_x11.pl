@@ -534,7 +534,13 @@ sub live_windows {
 				$geo->{'left'} + $geo->{'width'}, $geo->{'top'} + $geo->{'height'} ],
 		};
 	}
-	return { ok => 1, backend => 'x11', service_connected => 1, active_window_id => $active_id, windows => \@wins };
+	my $screen_run = run_capture($timeout, $xdotool, 'getdisplaygeometry');
+	my $screen = parse_screen_size($screen_run->{'stdout'});
+	return {
+		ok => 1, backend => 'x11', service_connected => 1,
+		active_window_id => $active_id, windows => \@wins,
+		(defined $screen ? (screen => $screen) : ()),
+	};
 }
 
 sub do_windows {
@@ -543,7 +549,13 @@ sub do_windows {
 		return $loaded if !$loaded->{'ok'};
 		my $wins = fixture_windows($loaded->{'data'});
 		my ($active) = map { $_->{'id'} } grep { $_->{'active'} } @{$wins};
-		return { ok => 1, backend => 'x11', active_window_id => ($active || 0), windows => $wins };
+		my $fixture_screen = ref $loaded->{'data'} eq 'HASH' && ref $loaded->{'data'}{'screen'} eq 'HASH'
+			? parse_screen_size("$loaded->{'data'}{'screen'}{'width'} $loaded->{'data'}{'screen'}{'height'}")
+			: undef;
+		return {
+			ok => 1, backend => 'x11', active_window_id => ($active || 0), windows => $wins,
+			(defined $fixture_screen ? (screen => $fixture_screen) : ()),
+		};
 	}
 	return live_windows();
 }

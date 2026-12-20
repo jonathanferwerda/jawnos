@@ -6,7 +6,9 @@ carries the eye-tracking controls and one face profile section:
 - **Eye tracking** (`health/eye_tracking`, a machine setting): turns the
   tracker on. With **Facial recognition** (`health/face_tracking`, also a
   machine setting) on and a calibration saved, the camera reads the eyes and the
-  OS pointer follows them. The tracked point is drawn as a ring
+  OS pointer follows them — but only during a bounded camera session (slice 2,
+  below): ticking the switches on does not open the camera or move the pointer
+  by itself. The tracked point is drawn as a ring
   (`#jawnos_gaze_ring`) and a small lock-state badge (`#jawnos_gaze_badge`), and
   is dispatched as a `jawnos:gaze` event and `window.jawnosGaze`.
 - **Facial recognition**: the gate, and it is required for pointer movement.
@@ -20,14 +22,17 @@ carries the eye-tracking controls and one face profile section:
 - **Capture and enrol** / **Forget**: one face profile per enrolment for the
   house's owner (principal). Only the owner may enrol, forget or verify.
 - **Calibrate eyes** / **Forget calibration**: `public/js/manager/gaze_tracking.js`
-  asks the shell for full screen (the Qt shell grants it), then shows nine dots
-  spanning 4%-96% of the screen in turn; the person looks at each and the script
+  asks the shell for full screen (the Qt shell grants it), opens a long bounded
+  camera session that covers the whole run, then shows nine dots spanning
+  4%-96% of the **full-screen frame** (the display when fullscreen; otherwise
+  the larger extent of the reported screen and the window); the person looks at each and the script
   fits a linear map from the eye measurements to **screen fractions** (using
   `window.screen.width/height` and the window's `screenX/screenY` on desktop,
   or the Android app's `window.JawnDisplay.metrics()` full display and WebView
   rect in physical pixels on the phone, not the window size). Only the fitted coefficients are kept, in this browser's
   `localStorage` under `jawnos_eye_gaze_cal_v1`; no video or sample is stored.
-  Esc cancels.
+  Esc cancels. When calibration ends, is cancelled or fails it releases its
+  session, so the stream closes unless another session still needs it.
 - **Start/stop from the Guide**: the Guide has the jawncode action
   `intelligence/eye_tracking` (`perl/gb/app_actions.jawncode`), which posts
   `value=on|off` to `POST /manager/intelligence/eye_tracking`. That route turns
@@ -69,6 +74,57 @@ injected pointer for 1.5 seconds so the person can always take over; a pointer
 event at the window edge while the gaze target is outside the viewport is our
 own injected move leaving the page, so it does not count as a mouse takeover.
 
+## Bounded camera sessions (slice 2)
+
+The camera runs in sessions instead of whenever the switches are on, so the two
+toggles no longer drain the battery:
+
+- `window.jawnosFaceGate.session(ms)` returns a Promise for the one shared
+  `<video>` element (rejecting with an `Error` when there is no camera). It
+  opens the existing stream for at most `ms` (clamped to 500-30000 ms, default
+  12000), performs **one** face descriptor verify at session start when the gate
+  is wanted (`jawnos_face_tracking` on), and skips the verify entirely when it
+  is off — a caller such as the feedback agent gets a plain camera session with
+  its own toggle. Calling `session(ms)` again while a session runs extends the
+  timer and reuses the open stream (never a second `getUserMedia`).
+- `sessionEnd()` ends the caller's session and closes the stream if nothing
+  else (an enrol, a calibration hold, another session) needs it;
+  `sessionActive()` reports whether one is live. The expiry timer closes the
+  stream by itself when the last session runs out.
+- There is no default always-on path: toggling Facial recognition or Eye
+  tracking calls `start()`/`stop()` only as compatibility shims (they mark the
+  gate wanted/idle and never open the camera or schedule a verify interval).
+- Sessions open from the Guide turn paths through `window.jawnosFaceTurnSession(ms)`
+  (~12 s, refreshed on submit): dictation/listening start
+  (`public/js/manager/help/02_converse_coding_wiring.js`, `helpListenToggle`)
+  and each submitted turn (`helpAgentStep`, the associate in
+  `public/js/chunks/assistant.js`, `thejawnBubbleStep` in
+  `public/js/manager/thejawn_companion.js`, and the empty-Send listen in
+  `public/js/manager/help/01_music_speech.js`).
+- The gaze loop (`gaze_tracking.js`) runs only while a session (or a
+  calibration) is active: it stops when the session ends and restarts on a new
+  one, so **the eye pointer moves only during a session**. Slice 1's in-memory
+  `gaze.log` is unchanged and keeps filling only while camera gaze is active —
+  which now means only during sessions.
+
+## Gaze prefers the full screen
+
+Gaze fractions always span the **full display**, never the smaller WebUI window:
+
+- On the phone `window.JawnDisplay.metrics()` remains the full display.
+- On desktop without native metrics, `eyeScreen()` takes the larger extent of
+  `window.screen.width/height` and the window chrome (`outerWidth/outerHeight`),
+  and `gaze_tracking.js` places calibration dots over that same frame (in
+  fullscreen calibration, the whole display).
+- Each injected gaze point carries `frame_w`/`frame_h` (the page's full-screen
+  extents in device px) and each gaze body may carry
+  `display: {width, height}`; the server hit-tests against those extents when
+  present (`gaze_target_turn_context`), so on a scaled display the resolver uses
+  the same frame the fractions were measured over and cannot name a neighbouring
+  window. `scripts/desktop_x11.pl --windows` now reports the X11 display size
+  alongside the windows, and `guide_device_window_list` prefers it over
+  `remote_input::screen_geometry()` for exactly this alignment.
+
 ## Looking at a window (slice 1)
 
 When the person asks the Guide something with Eye tracking on, a small
@@ -76,7 +132,8 @@ in-memory log of the last camera gaze samples rides the turn so the Guide can
 be told which window the eyes were mostly on:
 
 - `public/js/manager/eye_tracking.js` keeps at most 24 camera samples in memory
-  (`gaze.log`, about 2.4 seconds at the 10 Hz tracker). `window.jawnosGazeTurn()`
+  (`gaze.log`, about 2.4 seconds at the 10 Hz tracker, which now runs only
+  during a camera session). `window.jawnosGazeTurn()`
   returns up to 12 of them from the last 2.5 seconds as
   `{ samples: [ { nx, ny }, ... ] }`, or nothing when fewer than 3 are fresh or
   eye tracking is off. It is never written to storage and disappears when the

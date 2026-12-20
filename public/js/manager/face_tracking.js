@@ -2,7 +2,10 @@
 
    face-api.js and its three small nets are vendored under
    /js/vendor/face-api and fetched only when a face is needed: an enrol, or the
-   periodic gate check while Facial recognition is on. Only the 128-number
+   one check at the start of a bounded camera session. Ticking Facial
+   recognition or Eye tracking on does NOT open the camera; the stream runs in
+   sessions (`jawnosFaceGate.session(ms)`) that a Guide turn or a calibration
+   opens, and closes when the last one ends. Only the 128-number
    descriptor leaves the page; no picture is uploaded or kept. The server
    compares it with the owner's sealed profile and answers verified or not. */
 
@@ -17,6 +20,9 @@
 		opening: null,
 		starting: false,
 		verifying: false,
+		sessionTimer: null,
+		sessionUntil: 0,
+		sessions: 0,
 		verifyTimer: null,
 		wantVerify: false,
 		enrolling: false,
@@ -249,35 +255,123 @@
 		});
 	}
 
-	function faceSchedule() {
-		if (faceState.verifyTimer) { return; }
-		faceState.verifyTimer = setInterval(function () { faceVerifyOnce(false); }, 3000);
+	// Bounded camera duty cycle. There is no default always-on path any more:
+	// a session opens the ONE shared stream for at most SESSION_MAX_MS, runs one
+	// face verify at its start when the gate is wanted (Facial recognition on),
+	// and closes the stream when the last session ends and nothing else (an
+	// enrol, a calibration hold, another session) still needs it. A session
+	// works with Facial recognition off too (the feedback agent opens one with
+	// its own toggle); then the verify is skipped and the stream simply opens.
+	var SESSION_MIN_MS = 500;
+	var SESSION_MAX_MS = 30000;
+	var SESSION_DEFAULT_MS = 12000;
+	// Calibration (gaze_tracking.js) holds the stream outside the gate's own
+	// accounting; it releases the hold before ending its session so the close
+	// decision sees an idle calibration.
+	function faceCalibrationHold() {
+		var cal = window.jawnosGazeCalibration;
+		return !!(cal && typeof cal.state === 'function' && (cal.state() || {}).calibrating);
+	}
+	function faceSessionEndTimer() {
+		if (faceState.sessionTimer) { clearTimeout(faceState.sessionTimer); faceState.sessionTimer = null; }
+	}
+	function faceNeedCamera() {
+		return !!(faceState.enrolling || faceState.sessions > 0 || faceCalibrationHold());
+	}
+	function faceCloseIfIdle() {
+		if (!faceNeedCamera()) { faceCloseCamera(); }
+	}
+	function faceArmSessionTimer() {
+		faceSessionEndTimer();
+		if (faceState.sessions <= 0) { return; }
+		var wait = faceState.sessionUntil - Date.now();
+		if (wait < 0) { wait = 0; }
+		faceState.sessionTimer = setTimeout(function () {
+			faceState.sessionTimer = null;
+			faceState.sessions = 0;
+			faceState.sessionUntil = 0;
+			faceCloseIfIdle();
+			if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
+		}, wait);
+	}
+	function faceOpenForSessions(video) {
+		if (faceState.sessions > 0) { faceArmSessionTimer(); }
+		if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
+		return video;
+	}
+	function faceSession(ms) {
+		var n = Number(ms);
+		if (!isFinite(n) || n <= 0) { n = SESSION_DEFAULT_MS; }
+		n = Math.max(SESSION_MIN_MS, Math.min(SESSION_MAX_MS, Math.round(n)));
+		// Upstream rule: a hidden page never opens the camera; an open stream is
+		// left to the session timer.
+		if (document.hidden && !faceState.stream) {
+			return Promise.reject(new Error(faceT('The page is hidden.')));
+		}
+		faceState.sessions++;
+		var until = Date.now() + n;
+		faceState.sessionUntil = (until > faceState.sessionUntil) ? until : faceState.sessionUntil;
+		faceArmSessionTimer();
+		// The gate wants a face for this session: verify once at its start when
+		// Facial recognition is on, and reuse a fresh check across the steps of one
+		// turn. With it off this is just a camera session and the face nets are
+		// not loaded at all.
+		var want = !!window.jawnos_face_tracking;
+		var fresh = faceState.gate.state === 'verified' && faceState.gate.at
+			&& (Date.now() - faceState.gate.at) <= 8000;
+		if (want && !fresh && faceState.gate.state !== 'checking') {
+			faceGateSet('checking', faceT('Checking for your face…'));
+		}
+		var opened = want
+			? faceLoad().then(function () { return faceOpenCamera(); })
+			: faceOpenCamera();
+		return opened.then(function (video) {
+			if (!want || fresh) { return faceOpenForSessions(video); }
+			var p = faceVerifyOnce(true).then(function () { return video; });
+			// Never keep the caller waiting on the network for the video element.
+			return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(video); }, 4000); })])
+				.then(function (v) { return faceOpenForSessions(v); });
+		}, function (err) {
+			faceState.sessions = Math.max(0, faceState.sessions - 1);
+			if (faceState.sessions <= 0) { faceState.sessionUntil = 0; }
+			faceArmSessionTimer();
+			throw (err instanceof Error) ? err : new Error((err && err.message) ? err.message : faceT('This window cannot reach a camera.'));
+		});
+	}
+	function faceSessionEnd() {
+		if (faceState.sessions > 0) { faceState.sessions--; }
+		if (faceState.sessions <= 0) {
+			faceState.sessions = 0;
+			faceState.sessionUntil = 0;
+			faceSessionEndTimer();
+			faceCloseIfIdle();
+		} else {
+			faceArmSessionTimer();
+		}
+		if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
+	}
+	function faceSessionActive() {
+		if (faceState.sessions > 0 && faceState.sessionUntil > Date.now()) { return true; }
+		if (faceState.sessions > 0) {
+			faceState.sessions = 0;
+			faceState.sessionUntil = 0;
+			faceSessionEndTimer();
+			faceCloseIfIdle();
+		}
+		return false;
 	}
 
+	// Compatibility shim only: ticking Facial recognition (or Eye tracking) on
+	// marks the gate as wanted but never opens the camera and never schedules a
+	// permanent verify interval. Camera time comes from session(ms).
 	function faceStartVerify() {
-		faceState.wantVerify = true;
-		if (faceState.starting) { return; }
 		if (document.hidden) { return; }
-		if (faceState.verifyTimer && faceState.stream) { return; }
-		faceState.starting = true;
-		faceLoad().then(function () { return faceOpenCamera(); }).then(function () {
-			faceState.starting = false;
-			if (!faceState.wantVerify) {
-				if (!faceState.enrolling) { faceCloseCamera(); }
-				return;
-			}
-			faceSchedule();
-			faceVerifyOnce(false);
-		}).catch(function (err) {
-			faceState.starting = false;
-			faceState.wantVerify = true;
-			faceGateSet('error', (err && err.message) ? err.message : faceT('The face check is unavailable.'));
-		});
+		faceState.wantVerify = true;
+
 	}
 
 	function faceStopVerify() {
 		faceState.wantVerify = false;
-		if (faceState.verifyTimer) { clearInterval(faceState.verifyTimer); faceState.verifyTimer = null; }
 		faceGateSet('idle', '');
 		if (!faceState.enrolling) { faceCloseCamera(); }
 	}
@@ -344,6 +438,19 @@
 		faceEnrollFinish(faceT('Stopped.'));
 	}
 
+	// One call for a turn path: open (or extend) a bounded camera session so the
+	// gaze samples and the pointer exist for the length of the exchange. Silent
+	// when this window has no face gate at all.
+	function faceTurnSession(ms) {
+		try {
+			if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') { return null; }
+			var p = window.jawnosFaceGate.session(ms);
+			if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+			return p;
+		} catch (e) { return null; }
+	}
+	window.jawnosFaceTurnSession = faceTurnSession;
+
 	window.jawnosFaceGate = {
 		load: faceLoad,
 		ensureCamera: faceEnsureCamera,
@@ -353,6 +460,9 @@
 		verifyNow: faceVerifyOnce,
 		enroll: faceEnroll,
 		stopEnroll: faceEnrollStop,
+		session: faceSession,
+		sessionEnd: faceSessionEnd,
+		sessionActive: faceSessionActive,
 		state: function () { return faceState.gate; },
 		profilesRender: faceProfilesRender
 	};

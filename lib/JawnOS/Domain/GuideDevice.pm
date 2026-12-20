@@ -341,14 +341,23 @@ sub guide_device_window_list($args = undef) {
 		my $msg = $clean->($x11->{'error'}, 300) || 'The desktop window list is not available.';
 		return { ok => 0, target => 'desktop', error => $msg };
 	}
-	my $screen = $screen_geometry->();
+	# The gaze fractions span the FULL display, so hit-test on the same frame
+	# the window rectangles come from: the X11 reader reports the display it
+	# listed, which is exact when a scaled desktop reports a different size than
+	# remote_input's fallback reading. Fall back to $screen_geometry only when
+	# the list carries no screen.
+	my $fallback = $screen_geometry->();
+	my $xs = ref $x11->{'screen'} eq 'HASH' ? $x11->{'screen'} : {};
+	my ($xw, $xh) = ($xs->{'width'}, $xs->{'height'});
+	my ($w, $h) = (defined $xw && $xw =~ /^\d+$/ && $xw > 0 && defined $xh && $xh =~ /^\d+$/ && $xh > 0)
+		? (int($xw), int($xh)) : ($fallback->[0], $fallback->[1]);
 	return {
 		ok => 1,
 		target => 'desktop',
 		backend => $x11->{'backend'} // 'x11',
 		(defined $x11->{'active_window_id'} ? (active_window_id => $x11->{'active_window_id'}) : ()),
 		windows => ref $x11->{'windows'} eq 'ARRAY' ? $x11->{'windows'} : [],
-		screen => { width => $screen->[0], height => $screen->[1] },
+		screen => { width => $w, height => $h },
 	};
 }
 

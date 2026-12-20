@@ -74,6 +74,9 @@ function helpListenToggle(onText, el) {
 	var win = helpWindowFor(el);
 	if (win.length) { helpActiveWindow = win; }
 	if (jawnClipListening()) { jawnClipStop(); return; }
+	// Dictation starts here: open (or extend) the bounded camera session so the
+	// eyes are sampled for the turn that follows.
+	if (typeof window.jawnosFaceTurnSession === 'function') { window.jawnosFaceTurnSession(); }
 	if (typeof jawnSpeechOemListening === 'function' && jawnSpeechOemListening()) { jawnSpeechOemStop(); return; }
 	helpShowChat(true, win);
 	var fill = onText || function (text) { win.find('.help_question').val(text); };
@@ -515,7 +518,9 @@ function helpAgentStep(n, run) {
 	// A dictation just measured the voice; the same hint rides the whole run.
 	if (speaker) { data.speaker = JSON.stringify(speaker); }
 	// A few recent gaze samples, when eye tracking is on, so the Guide knows
-	// which window the person was looking at. No sample is stored.
+	// which window the person was looking at. No sample is stored. Submitting
+	// the turn refreshes the bounded camera session to cover the answer too.
+	if (typeof window.jawnosFaceTurnSession === 'function') { window.jawnosFaceTurnSession(); }
 	if (typeof window.jawnosGazeTurn === 'function') {
 		var gaze_turn = window.jawnosGazeTurn();
 		if (gaze_turn) { data.gaze = JSON.stringify(gaze_turn); }

@@ -4,7 +4,9 @@
    turns the 68 face landmarks into two eye measurements, learns a 3x3
    calibration on the screen, and feeds the tracked screen point to
    eye_tracking.js. The pointer moves only while the owner's face is unlocked;
-   the server enforces the same face lease. No picture and no tracker sample is
+   the server enforces the same face lease. The camera gaze loop runs only
+   during a bounded camera session (`jawnosFaceGate.session(ms)`) or a
+   calibration, never whenever the two switches happen to be on. No picture and no tracker sample is
    stored: only the calibration coefficients stay in this browser's
    localStorage. */
 
@@ -17,6 +19,7 @@
 	var COLLECT_N = 8;
 	var CAL_FRAC = [0.04, 0.5, 0.96];
 	var CAL_TOTAL = 9;
+	var CAL_SESSION_MS = 120000;
 	var FEATURES = 8;
 	var state = {
 		running: false,
@@ -58,6 +61,34 @@
 		var sx = (typeof window.screenX === 'number') ? window.screenX : (window.screenLeft || 0);
 		var sy = (typeof window.screenY === 'number') ? window.screenY : (window.screenTop || 0);
 		return { sx: sx, sy: sy, sw: sw || 1, sh: sh || 1 };
+	}
+	// The one camera stream lives in face_tracking.js and is now duty-cycled in
+	// bounded sessions; the gaze loop joins them instead of holding the camera
+	// open on its own. A session ending stops the loop; a new one restarts it.
+	function gazeSessionActive() {
+		var gate = window.jawnosFaceGate;
+		return !!(gate && typeof gate.sessionActive === 'function' && gate.sessionActive());
+	}
+	// Calibration holds the shared stream through its ensureCamera call; it ends
+	// its own session last so the close decision sees an idle calibration.
+	function gazeCalSession(ms) {
+		var gate = window.jawnosFaceGate;
+		if (!gate || typeof gate.session !== 'function') { return null; }
+		var p = gate.session(ms);
+		if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+		return p;
+	}
+	function gazeCalSessionEnd() {
+		var gate = window.jawnosFaceGate;
+		if (gate && typeof gate.sessionEnd === 'function') { gate.sessionEnd(); }
+	}
+	// The frame the calibration dots span. Calibration asks for fullscreen, so
+	// its viewport is the whole display when the shell grants it; if fullscreen
+	// is refused the overlay can only draw inside the window, so the dots stay
+	// inside what is visible. Either way gazeScreenPoint maps them to full-screen
+	// fractions through eyeScreen(), never to the WebUI window as the frame.
+	function gazeFrame() {
+		return { w: window.innerWidth || 1, h: window.innerHeight || 1 };
 	}
 	function gazeScreenPoint(cx, cy) {
 		if (window.jawnosEyeScreen && typeof window.jawnosEyeScreen.toFraction === 'function') {
@@ -313,11 +344,15 @@
 			gazeNote(gazeT('The camera is not available.'));
 			return;
 		}
+		// Only a live session (or a calibration) may hold the camera and run the
+		// loop; the toggles alone leave the camera closed.
+		if (!state.calibrating && !gazeSessionActive()) { return; }
 		state.starting = true;
 		window.jawnosEyeTracking.setSource('camera');
 		gate.ensureCamera().then(function (video) {
 			state.starting = false;
 			if (!gazeOn() || !gazeFaceOn() || document.hidden || !(state.cal || state.calibrating)) { return; }
+			if (!state.calibrating && !gazeSessionActive()) { return; }
 			state.video = video;
 			if (state.running) { return; }
 			state.running = true;
@@ -372,8 +407,9 @@
 		gazeCalOverlay().style.display = 'block';
 		state.calHint.textContent = gazeT('Calibration') + ' ' + (i + 1) + '/' + CAL_TOTAL + ' · '
 			+ gazeT('Look at the dot. Press Esc to cancel.');
-		var cx = Math.round((window.innerWidth || 1) * CAL_FRAC[i % 3]);
-		var cy = Math.round((window.innerHeight || 1) * CAL_FRAC[Math.floor(i / 3)]);
+		var frame = gazeFrame();
+		var cx = Math.round(frame.w * CAL_FRAC[i % 3]);
+		var cy = Math.round(frame.h * CAL_FRAC[Math.floor(i / 3)]);
 		state.calDot.style.display = 'block';
 		state.calDot.style.left = cx + 'px';
 		state.calDot.style.top = cy + 'px';
@@ -406,6 +442,9 @@
 		if (wasFs && document.exitFullscreen) {
 			try { document.exitFullscreen(); } catch (e) {}
 		}
+		// Calibration is done with the camera: end its session so the gate
+		// closes the stream unless another session still needs it.
+		gazeCalSessionEnd();
 	}
 	function gazeCalFinish() {
 		var c = state.calibrating;
@@ -435,7 +474,12 @@
 		if (window.jawnosEyeTracking) { window.jawnosEyeTracking.setSource('camera'); }
 		gazeNote(gazeT('Calibrating') + '…');
 		var gate = window.jawnosFaceGate;
-		if (gate && typeof gate.ensureCamera === 'function') {
+		if (gate && typeof gate.session === 'function') {
+			// The session covers the whole calibration; the cap is a safety net if
+			// this tab is backgrounded mid-run without the cancel path firing.
+			gazeCalSession(CAL_SESSION_MS);
+			gazeStart();
+		} else if (gate && typeof gate.ensureCamera === 'function') {
 			gate.ensureCamera().then(function () { gazeStart(); }).catch(function (err) {
 				gazeCalClose();
 				gazeNote((err && err.message) ? err.message : gazeT('The camera is not available.'));
@@ -489,7 +533,7 @@
 		if (state.calibrating && (!gazeOn() || !gazeFaceOn())) { gazeCalClose(); }
 		gazeStateNote();
 		if (!gazeOn() || !gazeFaceOn() || document.hidden) { gazeStop(); return; }
-		if (state.calibrating || state.cal) { gazeStart(); } else { gazeStop(); }
+		if (state.calibrating || (state.cal && gazeSessionActive())) { gazeStart(); } else { gazeStop(); }
 	}
 	function gazeForgetCal() {
 		state.cal = null;

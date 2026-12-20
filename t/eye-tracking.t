@@ -54,6 +54,10 @@ my $intel_js = read_file("$root/public/js/manager/intelligence.js");
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 my $gb = read_file("$root/perl/gb/01_state_and_defaults.pl");
 my $help = read_file("$root/perl/help/topics_apps.pl");
+my $music_speech_js = read_file("$root/public/js/manager/help/01_music_speech.js");
+my $wire_js = read_file("$root/public/js/manager/help/02_converse_coding_wiring.js");
+my $assistant_js = read_file("$root/public/js/chunks/assistant.js");
+my $companion_js = read_file("$root/public/js/manager/thejawn_companion.js");
 
 like($schema, qr/create table if not exists face_profile \(/i, 'schema.sql carries the face profile table');
 for my $column (qw(uuid person_uuid embedding dim model source created timestamp server_time ost)) {
@@ -143,6 +147,57 @@ like($face_js, qr{/js/vendor/face-api/face-api\.min\.js}, 'it loads the vendored
 like($face_js, qr/withFaceDescriptor/, 'and measures a face descriptor');
 like($face_js, qr/op: 'verify'/, 'the gate posts the verify op');
 like($face_js, qr/ensureCamera: faceEnsureCamera/, 'the gate shares its one camera stream with the gaze script');
+
+# ---- slice 2: the camera runs in bounded sessions, never always-on ----------
+like($face_js, qr/session: faceSession/, 'the gate exports session(ms)');
+like($face_js, qr/sessionEnd: faceSessionEnd/, 'and sessionEnd()');
+like($face_js, qr/sessionActive: faceSessionActive/, 'and sessionActive()');
+unlike($face_js, qr/setInterval/, 'no permanent verify interval remains');
+unlike($face_js, qr/verifyTimer\s*=\s*setInterval/, 'the 3 s faceVerifyOnce loop is gone');
+like($face_js, qr/SESSION_MAX_MS = 30000/, 'a session is capped at thirty seconds');
+like($face_js, qr/SESSION_MIN_MS = 500/, 'and floored at half a second');
+like($face_js, qr/function faceSession\(ms\) \{/, 'session(ms) clamps and opens the one stream');
+like($face_js, qr/faceState\.sessions\+\+;/, 'a repeated session reuses the open stream instead of a second getUserMedia');
+like($face_js, qr/faceVerifyOnce\(true\)/, 'one face verify runs at session start when the gate is wanted');
+like($face_js, qr/var want = !!window\.jawnos_face_tracking;/, 'with Facial recognition off the session skips the verify');
+like($face_js, qr/function faceCloseIfIdle/, 'the stream closes when nothing needs it');
+like($face_js, qr/enrolling \|\| faceState\.sessions > 0 \|\| faceCalibrationHold/, 'an enrol, a live session or a calibration keeps it open');
+# The default always-on path is removed: marking the gate wanted opens nothing.
+my ($start_fn) = $face_js =~ /(function faceStartVerify\(\) \{.*?
+	\})/s;
+ok(defined $start_fn && length $start_fn, 'the compatibility start() helper is defined');
+unlike($start_fn || '', qr/faceOpenCamera|faceLoad|faceSchedule|setInterval/,
+	'toggling Facial recognition on does not open the camera or schedule a verify loop');
+my ($stop_fn) = $face_js =~ /(function faceStopVerify\(\) \{.*?
+	\})/s;
+unlike($stop_fn || '', qr/setInterval|faceSchedule/, 'and stopping leaves no interval to clear');
+like($face_js, qr/window\.jawnosFaceTurnSession = faceTurnSession/,
+	'the page exposes one session call for the Guide turn paths');
+# The gaze loop joins sessions: it starts only during one, and calibration ends
+# its own session so the camera closes afterwards.
+like($gaze_js, qr/gate\.sessionActive/, 'the gaze loop asks the gate for a live session');
+like($gaze_js, qr/state\.calibrating \|\| \(state\.cal && gazeSessionActive\(\)\)/,
+	'the loop runs only during a session or a calibration');
+like($gaze_js, qr/gazeCalSession\(CAL_SESSION_MS\)/, 'calibration opens a camera session covering its run');
+like($gaze_js, qr/function gazeCalClose\(\) \{.*gazeCalSessionEnd\(\);/s,
+	'ending, cancelling or failing calibration releases the camera');
+like($gaze_js, qr/frame\.w \* CAL_FRAC/, 'calibration dots span the visible frame');
+like($gaze_js, qr/function gazeFrame\(\) \{.*window\.innerWidth \|\| 1/s,
+	'in fullscreen the viewport is the full display; otherwise the dots stay inside it');
+like($eye_js, qr/Math\.max\(sw, Number\(window\.outerWidth\)/,
+	'the eye frame takes the larger of the screen and the window');
+like($eye_js, qr/frame_w: Math\.round\(s\.sw\)/, 'each gaze point carries its full-screen frame width');
+# Gaze samples exist around a turn because the turn paths open a session.
+like($music_speech_js, qr/window\.jawnosFaceTurnSession\(\)/, 'listening through an empty Send opens a session');
+like($wire_js, qr/function helpListenToggle\(onText, el\) \{.*?jawnosFaceTurnSession/s,
+	'dictation start opens a session');
+for my $turn_file ([\$wire_js, 'data\\.gaze', 'the Help turn'],
+	[\$assistant_js, 'data\\.gaze', 'an associate turn'],
+	[\$companion_js, 'bubble_data\\.gaze', 'the companion bubble']) {
+	my ($ref, $field, $what) = @{$turn_file};
+	like(${$ref}, qr/window\.jawnosFaceTurnSession\(\)/, "$what opens its camera session");
+	like(${$ref}, qr/jawnosFaceTurnSession.*jawnosGazeTurn/s, "$what refreshes it before sending gaze");
+}
 like($face_js, qr/could not unlock the pointer/, 'a verified face that cannot be armed stays locked');
 like($face_js, qr/op: 'enroll'/, 'enrol posts the enroll op');
 like($help, qr/eye_tracking\.js/, 'the help topic names the eye-tracking script');

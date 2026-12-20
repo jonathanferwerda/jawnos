@@ -40,8 +40,10 @@ my $gaze_num = sub {
 };
 
 # Parse the optional `gaze` parameter a page may send with a Guide turn. Its
-# body is {"samples":[{"nx":0.42,"ny":0.31}, ...]} in screen fractions, capped
-# and clamped. A bad body is the empty hash, so a forged or oversized value
+# body is {"samples":[{"nx":0.42,"ny":0.31}, ...]} in full-screen fractions,
+# capped and clamped, plus an optional "display":{"width","height"} naming the
+# device-pixel frame those fractions span (the slice-2 shape; absent from a
+# slice-1 body). A bad body is the empty hash, so a forged or oversized value
 # changes nothing.
 sub gaze_target_meta_from_json {
 	my ($json) = @_;
@@ -66,7 +68,22 @@ sub gaze_target_meta_from_json {
 			ny => 0 + sprintf('%.4f', $ny),
 		};
 	}
-	return @samples ? { samples => \@samples } : {};
+	return {} unless @samples;
+	my $out = { samples => \@samples };
+	# The full-screen frame the fractions were measured against. Optional and
+	# bounded; an unknown key or a bad size is dropped, never fatal.
+	my $display = ref $data->{'display'} eq 'HASH' ? $data->{'display'} : undef;
+	if ($display) {
+		my $dw = $gaze_num->($display->{'width'});
+		my $dh = $gaze_num->($display->{'height'});
+		if (defined $dw && defined $dh && $dw > 0 && $dh > 0) {
+			$out->{'display'} = {
+				width  => int($dw > 16384 ? 16384 : $dw),
+				height => int($dh > 16384 ? 16384 : $dh),
+			};
+		}
+	}
+	return $out;
 }
 
 sub _gaze_window_bounds {
@@ -102,10 +119,15 @@ sub _gaze_median {
 }
 
 # Pure gaze-to-window resolver. $args:
-#   samples => [ { nx, ny }, ... ]   screen fractions, 0..1
+#   samples => [ { nx, ny }, ... ]   screen fractions, 0..1 over the FULL
+#                                    display, never the WebUI window
 #   windows => [ { id, title, app, active, minimized, private,
 #                  window_bounds => [left, top, right, bottom] (screen pixels) } ]
-#   screen  => { width, height }     screen pixels
+#   screen  => { width, height }     screen pixels; when the gaze body carries
+#                                    the page's full-screen frame, callers pass
+#                                    that instead so both sides divide by the
+#                                    same extents (a scaled display would
+#                                    otherwise shift every fraction)
 # Returns { ok => 1, window => {...}, votes, samples, confidence, percent,
 # median => [nx, ny] } when one window owns most samples and the lead is clear;
 # otherwise { ok => 0, reason => 'no_samples' | 'too_few_samples' | 'no_screen'
@@ -289,9 +311,35 @@ sub gaze_target_enabled {
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
+# The full-screen frame the fractions span. The window list's own screen size
+# wins whenever it is usable (it comes from the X11 display the rectangles were
+# read against); only when the list reports none does the page's frame apply —
+# the body's optional display first, then the caller-supplied frame from the
+# gaze post's frame_w/frame_h. A bad or missing size on either side never makes
+# the resolver guess.
+sub gaze_target_screen_frame {
+	my ($meta, $opts, $list) = @_;
+	my $ls = ref $list eq 'HASH' ? $list->{'screen'} : undef;
+	if (ref $ls eq 'HASH') {
+		my $w = $gaze_num->($ls->{'width'});
+		my $h = $gaze_num->($ls->{'height'});
+		return $ls if defined $w && defined $h && $w > 0 && $h > 0;
+	}
+	foreach my $cand ($meta->{'display'}, (ref $opts eq 'HASH' ? $opts->{'frame'} : undef)) {
+		next unless ref $cand eq 'HASH';
+		my $w = $gaze_num->($cand->{'width'});
+		my $h = $gaze_num->($cand->{'height'});
+		return { width => $w, height => $h } if defined $w && defined $h && $w > 0 && $h > 0;
+	}
+	return $list->{'screen'};
+}
+
 # The whole turn-side step: parse the page's gaze log, honour the switch, ask
 # the local screen for its windows, resolve and return the compact hint hash.
 # Any missing piece answers the empty hash, so the prompt is unchanged.
+# $opts may carry the gaze route's frame as { frame => { width, height } } (the
+# full-screen extents the page measured, from its `frame_w`/`frame_h` post); a
+# body that names its own display wins over it.
 sub gaze_target_turn_context {
 	my ($json, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -306,7 +354,12 @@ sub gaze_target_turn_context {
 	my $res = gaze_target_resolve({
 		samples => $meta->{'samples'},
 		windows => $list->{'windows'},
-		screen  => $list->{'screen'},
+		# Gaze fractions always span the full screen. When the page reported the
+		# frame it measured against (its body's display, or the gaze route's
+		# frame), hit-test on those extents rather than the server's own reading
+		# of the display; that keeps a scaled desktop's CSS versus device pixels
+		# from pointing at a neighbouring window.
+		screen => gaze_target_screen_frame($meta, $opts, $list),
 	});
 	return {} unless ref $res eq 'HASH' && $res->{'ok'};
 	return gaze_target_window_meta($res);

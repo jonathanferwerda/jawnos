@@ -724,7 +724,9 @@ function assistantGuideStep(panel, n, run) {
 	// A dictation just measured the voice; the same hint rides the whole run.
 	if (speaker) { data.speaker = JSON.stringify(speaker); }
 	// A few recent gaze samples, when eye tracking is on, so the Guide knows
-	// which window the person was looking at. No sample is stored.
+	// which window the person was looking at. No sample is stored. Submitting
+	// the turn refreshes the bounded camera session to cover the answer too.
+	if (typeof window.jawnosFaceTurnSession === 'function') { window.jawnosFaceTurnSession(); }
 	if (typeof window.jawnosGazeTurn === 'function') {
 		var gaze_turn = window.jawnosGazeTurn();
 		if (gaze_turn) { data.gaze = JSON.stringify(gaze_turn); }

@@ -1,7 +1,10 @@
 /* The Guide pill's eye-tracking proof of concept.
 
    While Eye tracking is on, pointer movement is the tracked gaze point until a
-   camera gaze source feeds the same tracker (gaze_tracking.js). The tracked
+   camera gaze source feeds the same tracker (gaze_tracking.js). That camera
+   gaze — and with it the OS pointer — runs only during a bounded camera
+   session (`jawnosFaceGate.session(ms)`), not whenever the switches are on.
+   The tracked
    point draws a ring and a small badge with the lock state, and dispatches a
    `jawnos:gaze` event. Facial recognition gates it: the tracked point unlocks
    only while the owner's face matches the enrolled profile, and the OS pointer
@@ -61,8 +64,18 @@
 					native: true
 				};
 			} else {
-				var sw = (window.screen && window.screen.width) ? window.screen.width : cssW;
-				var sh = (window.screen && window.screen.height) ? window.screen.height : cssH;
+				// Gaze works in the full-display frame, never the WebUI window: take
+				// the larger extent of the reported screen and the window chrome. On
+				// a scaled desktop `screen.width` may be CSS pixels while the X11
+				// hit-test uses device pixels; when an outer size exceeds it, that is
+				// the real display extent.
+				var scr = window.screen || {};
+				var sw = Number(scr.width) || 0;
+				var sh = Number(scr.height) || 0;
+				sw = Math.max(sw, Number(window.outerWidth) || 0);
+				sh = Math.max(sh, Number(window.outerHeight) || 0);
+				if (!(sw > 0)) { sw = cssW; }
+				if (!(sh > 0)) { sh = cssH; }
 				var sx = (typeof window.screenX === 'number') ? window.screenX : (window.screenLeft || 0);
 				var sy = (typeof window.screenY === 'number') ? window.screenY : (window.screenTop || 0);
 				eyeScreenCache.value = { sx: sx, sy: sy, sw: sw || 1, sh: sh || 1, scaleX: 1, scaleY: 1, native: false };
@@ -237,10 +250,16 @@
 		if (now < gaze.suppressUntil || injectBusy || (now - lastInjectAt) < INJECT_EVERY_MS) { return; }
 		injectBusy = true;
 		lastInjectAt = now;
+		var s = eyeScreen();
 		$.ajax({
 			url: '/manager/intelligence/gaze',
 			type: 'POST',
-			data: $.extend({ nx: sample.nx, ny: sample.ny }, eyeParams()),
+			data: $.extend({
+				nx: sample.nx, ny: sample.ny,
+				// The full-screen frame these fractions span (device px), so the
+				// server hit-tests the eyes against the same extents the page used.
+				frame_w: Math.round(s.sw), frame_h: Math.round(s.sh),
+			}, eyeParams()),
 			dataType: 'json',
 			timeout: 4000,
 			success: function (r) {

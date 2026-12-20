@@ -106,7 +106,10 @@ function helpAsk(el) {
 		return;
 	}
 	if (!q) {
-		// an empty Send means "listen": record a clip, transcribe it, then ask
+		// an empty Send means "listen": record a clip, transcribe it, then ask.
+		// A bounded camera session covers the dictation and the answer, so the
+		// gaze samples exist for this turn; the toggles alone never open it.
+		if (typeof window.jawnosFaceTurnSession === 'function') { window.jawnosFaceTurnSession(); }
 		helpListenToggle(function (text) { win.find('.help_question').val(text); helpAsk(win); }, win);
 		return;
 	}
