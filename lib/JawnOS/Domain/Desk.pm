@@ -132,6 +132,17 @@ sub desk_bootstrap_stable {
 	} unless defined $guide_camera_feedback && !ref $guide_camera_feedback && length $guide_camera_feedback;
 	$b{'guide_camera_feedback'} = (defined $guide_camera_feedback && !ref $guide_camera_feedback && $guide_camera_feedback eq 'on') ? 1 : 0;
 
+	# The Guide panel's camera-gesture bindings switch: house-wide like the
+	# rating switch, off until a person ticks it. When on, the page watches for
+	# the gestures bound in __president/guide_gestures.
+	my $guide_gestures_watch = eval {
+		&subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch', device => 'all' })
+	};
+	$guide_gestures_watch = eval {
+		&subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch' })
+	} unless defined $guide_gestures_watch && !ref $guide_gestures_watch && length $guide_gestures_watch;
+	$b{'guide_gestures_watch'} = (defined $guide_gestures_watch && !ref $guide_gestures_watch && $guide_gestures_watch eq 'on') ? 1 : 0;
+
 	$b{'ai_model_favourites_json'} = encode_json(eval { &subs::ai_model_favourites() } || []);
 
 	my $revision = &subs::code_revision();

@@ -75,6 +75,8 @@ sub _intelligence_guide_data {
 		guide_weather_clothes => _health_guide_weather_clothes_on(),
 		guide_env_pad        => _health_guide_env_pad_on(),
 		guide_camera_feedback => _health_guide_camera_feedback_on(),
+		guide_gestures_watch  => _health_guide_gestures_watch_on(),
+		guide_gestures        => &subs::guide_gestures_read(),
 		thejawn_companion    => _health_thejawn_companion_on(),
 		thejawn_companion_size => _health_thejawn_companion_size(),
 	};
@@ -715,6 +717,14 @@ sub action_92407 {
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
+	if ($op eq 'guide_gestures_watch') {
+		# Watch for the camera gestures bound in the Guide panel. House-wide like
+		# the rating switch so every screen shares the same bindings and toggle.
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'guide_gestures_watch', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
 	if ($op eq 'guide_character') {
 		my $value = &subs::guide_character_normalize($c->param('value'));
 		&subs::setting_setter({ app => 'health', setting => 'guide_character', value => $value, device => 'all' });
@@ -751,6 +761,16 @@ sub action_92407 {
 sub _health_guide_camera_feedback_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback', device => 'all' }) };
 	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
+# The camera-gesture bindings switch is house-wide like the rating one: off
+# until a person ticks it in the Guide panel. The layout carries the global and
+# the page posts op=guide_gestures_watch to this controller's guide route.
+sub _health_guide_gestures_watch_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch', device => 'all' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch' }) }
 		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
@@ -961,6 +981,37 @@ sub action_92410 {
 	}
 	eval { &Websocket::send('tab', { console => &Websocket::console_command('eyeTracking', $value, $value) }); };
 	$c->render(json => { ok => 1, value => $value, eye_tracking => $value, face_tracking => $value });
+}
+
+# POST /manager/intelligence/gesture
+# Save one camera-gesture binding: a built-in action, or a typed instruction the
+# domain compiles through the Guide's model for the `guide` action. The client
+# never sends `compiled`; the domain derives it from the instruction.
+sub action_92411 {
+	my $c = shift;
+	my $gesture = $c->param('gesture');
+	my $action = $c->param('action');
+	my $text = $c->param('text');
+	unless (defined $gesture && !ref $gesture && defined $action && !ref $action
+		&& (!defined $text || !ref $text)) {
+		$c->render(json => { ok => 0, error => 'bad gesture request' });
+		return;
+	}
+	my $saved = eval { &subs::guide_gesture_bind($gesture, $action, $text) };
+	$saved = { ok => 0, error => 'the gesture binding could not be saved' }
+		unless ref $saved eq 'HASH';
+	if ($saved->{'ok'}) {
+		$c->render(json => {
+			ok       => 1,
+			gesture  => $saved->{'gesture'},
+			action   => $saved->{'action'},
+			text     => $saved->{'text'},
+			compiled => $saved->{'compiled'},
+			rows     => $saved->{'rows'},
+		});
+		return;
+	}
+	$c->render(json => { ok => 0, error => $saved->{'error'} || 'the gesture binding could not be saved' });
 }
 
 1;

@@ -39,6 +39,9 @@
 			// is on, guide_feedback.js watches for a verdict bar and reads a 👍/👎
 			// shown to the camera. Off by default; no camera opens while it is off.
 			var jawnos_guide_camera_feedback = <%= $desk->{'guide_camera_feedback'} ? 1 : 0 %>;
+			// Camera-gesture bindings switch (house-wide): when on, the page watches
+			// for the gestures bound in the Guide panel and runs their actions.
+			var jawnos_guide_gestures_watch = <%= $desk->{'guide_gestures_watch'} ? 1 : 0 %>;
 			// LLMs the person has starred; every model picker draws a Favourites
 			// list first and toggles stars onto this house-wide setting.
 			var jawnos_model_favourites = <%== $desk->{'ai_model_favourites_json'} %>;
