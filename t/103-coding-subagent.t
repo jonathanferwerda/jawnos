@@ -9,6 +9,7 @@ use strict;
 use warnings;
 use utf8;
 
+use Cwd qw(abs_path);
 use FindBin;
 use lib "$FindBin::Bin/../lib";
 use File::Slurp qw(read_file);
@@ -257,6 +258,40 @@ ok(!&subs::coding_child_limit_ok(1, 0, 10), 'a child at depth 1 may not start on
 	my $handed = &subs::coding_path('alias/fine.txt');
 	is($handed, &subs::coding_real_path("$root/lib/fine.txt"),
 		'the path handed back is the resolved one, so a swap cannot redirect the write');
+}
+
+# An absolute path is a real path: inside the repo it becomes its repo-relative
+# name, and outside the repo it is refused instead of being flattened into a
+# folder under the repo. A missing multi-level suffix keeps its order.
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $repo = "$dir/repo";
+	mkdir $repo or die 'mkdir repo';
+	mkdir "$repo/lib" or die 'mkdir lib';
+	my $repo_real = abs_path($repo);
+	put("$repo/lib/fine.txt", "x\n");
+	my $fine_real = abs_path("$repo/lib/fine.txt");
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	is(&subs::coding_real_path("$repo/out/deep/file.pm"), "$repo_real/out/deep/file.pm",
+		'a missing multi-level suffix keeps its order');
+	is(&subs::coding_path("$repo/lib/fine.txt"), $fine_real,
+		'an absolute path inside the repo resolves to that file');
+	is(&subs::coding_path("$repo/lib/new/deep/file.pm"), "$repo_real/lib/new/deep/file.pm",
+		'an absolute path for a new nested file resolves inside the repo');
+	is(&subs::coding_path($repo), $repo_real, 'the repo root absolute path resolves to the root');
+	ok(!defined &subs::coding_path('/lib/fine.txt'),
+		'a leading slash is an absolute path, not a repo-relative one');
+	ok(!defined &subs::coding_path('/tmp/not-the-repo/file.pm'),
+		'an absolute path outside the repo is refused');
+	ok(!defined &subs::coding_path("$repo/../outside/file.pm"),
+		'an absolute path with .. is refused');
+	symlink("$repo/lib", "$repo/alias") or die 'symlink alias';
+	is(&subs::coding_path("$repo/alias/fine.txt"), $fine_real,
+		'an absolute path through an in-repo symlink resolves to the real file');
+	mkdir "$repo/.git" or die 'mkdir .git';
+	ok(!defined &subs::coding_path("$repo/.git/config"),
+		'an absolute protected path is still refused');
 }
 
 # The write itself: whole, and never through a symlink.

@@ -439,6 +439,28 @@ subtest 'read by symbol returns exactly that sub, live' => sub {
 	unlike($big_hit, qr/end-marker/, 'and does not claim the lines it did not return');
 };
 
+# --- absolute paths inside the repo resolve through the tools ---------------
+subtest 'absolute paths inside the repo resolve through the tools' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib");
+	write_file("$repo/lib/Thing.pm", "package Thing;\nour \$v = 1;\n1;\n");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local *subs::coding_verify_text = sub { '' };
+
+	my $read = act({ action => 'read', path => "$repo/lib/Thing.pm" });
+	like($read, qr/our \$v = 1;/, 'read accepts an absolute path inside the repo');
+	my $patched = act({ action => 'patch', path => "$repo/lib/Thing.pm",
+		old => 'our $v = 1;', new => 'our $v = 2;' });
+	like($patched, qr/^patched /, 'patch accepts an absolute path inside the repo');
+	like(read_file("$repo/lib/Thing.pm"), qr/our \$v = 2;/, 'and writes the repo file');
+	like(act({ action => 'read', path => '/etc/passwd' }), qr/^refused:/,
+		'a path outside the repo is still refused');
+};
+
 # --- a write or patch that fails its checks is rolled back -------------------
 # The A/B run left a damaged file behind because the verifier only named the
 # breakage. A failed check now restores the previous content (or removes a file

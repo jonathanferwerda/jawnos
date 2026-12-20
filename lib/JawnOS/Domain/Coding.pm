@@ -3882,7 +3882,7 @@ sub coding_real_path {
 	while (1) {
 		my $real = Cwd::abs_path($p);
 		if (defined $real && length $real) {
-			return @rest ? "$real/" . join('/', reverse @rest) : $real;
+			return @rest ? "$real/" . join('/', @rest) : $real;
 		}
 		last if $p eq '/' || $p eq '.';
 		my ($base) = $p =~ m{([^/]+)$};
