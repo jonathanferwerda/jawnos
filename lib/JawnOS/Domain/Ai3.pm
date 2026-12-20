@@ -434,8 +434,9 @@ sub ai_subscription_cost {
 # optional starting minute key. A database missing the ledger answers an empty
 # spend rather than taking the cost panel down.
 sub ai_subscription_spend {
-	my ($since) = @_;
+	my ($since, $by) = @_;
 	$since = '' unless defined $since && !ref $since;
+	$by = ($by // '') eq 'server_time' ? 'server_time' : 'minute';
 	my @rows;
 	my $results = eval {
 		&subs::db_query(
@@ -445,7 +446,7 @@ sub ai_subscription_spend {
 			. ' sum(coalesce(tokens_cache_write, 0)) as tokens_cache_write,'
 			. ' sum(coalesce(calls, 0)) as calls'
 			. ' from ai_spend where provider = ?'
-			. (length $since ? ' and minute >= ?' : '')
+			. (length $since ? ($by eq 'server_time' ? ' and server_time >= ?' : ' and minute >= ?') : '')
 			. ' group by model',
 			'alibaba_subscription', (length $since ? ($since) : ())
 		);
@@ -503,6 +504,57 @@ sub ai_subscription_spend {
 	};
 }
 
+# The manual Credit balance. Alibaba does not expose Token Plan Credits to the
+# sk-sp- API key, so a person enters the figure the Alibaba console shows and the
+# elapsed Credits are estimated from the JawnOS ledger since that reading. The
+# remaining figure is what ai_balance_capture charts in CREDITS, so the Cost pill
+# shows the drop, the spending and the runway in the plan's own unit. Other tools
+# on the plan are not in this ledger; re-entering the console figure resyncs it.
+sub ai_subscription_balance {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $now = (defined $opt->{'now'} && $opt->{'now'} =~ /^\d+$/) ? $opt->{'now'} + 0 : &subs::rightNow();
+	my $plan = &ai_subscription_plan();
+	my $clean = sub {
+		my $v = shift;
+		return undef unless defined $v && !ref $v;
+		$v = "$v";
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/^"(.*)"$/$1/s;
+		return $v;
+	};
+	my $raw_credits = $clean->(eval { &subs::setting_grabber({ app => '__president', setting => 'alibaba_subscription_credits', device => 'all' }) });
+	my $raw_at = $clean->(eval { &subs::setting_grabber({ app => '__president', setting => 'alibaba_subscription_credits_at', device => 'all' }) });
+	$raw_credits =~ s/,//g if defined $raw_credits;
+	my $input = (defined $raw_credits && $raw_credits =~ /^\d+(?:\.\d+)?$/) ? $raw_credits + 0 : undef;
+	my $at = (defined $raw_at && $raw_at =~ /^\d+$/) ? $raw_at + 0 : undef;
+	my $credit_usd = $plan->{'credit_usd'};
+	return {
+		set => 0,
+		provider => $plan->{'provider'},
+		credit_usd => $credit_usd,
+	} unless defined $input;
+	$at = $now unless defined $at && $at > 0;
+	my $spent = &ai_subscription_spend($at, 'server_time');
+	my $totals = (ref $spent->{'totals'} eq 'HASH') ? $spent->{'totals'} : {};
+	my $used = (defined $totals->{'credits'} && $totals->{'credits'} =~ /^-?\d+(?:\.\d+)?$/) ? $totals->{'credits'} + 0 : 0;
+	my $used_usd = (defined $totals->{'usd'} && $totals->{'usd'} =~ /^-?\d+(?:\.\d+)?$/) ? $totals->{'usd'} + 0 : $used * $credit_usd;
+	my $remaining = $input - $used;
+	$remaining = 0 if $remaining < 0;
+	return {
+		set => 1,
+		provider => $plan->{'provider'},
+		input_credits => $input,
+		input_at => $at,
+		used_credits => $used,
+		used_usd => $used_usd,
+		remaining_credits => $remaining,
+		remaining_usd => $remaining * $credit_usd,
+		credit_usd => $credit_usd,
+		models => $spent->{'models'} || [],
+	};
+}
+
 # The Cost pill's subscription card: the plan's conversion figures and the
 # JawnOS spend for today, the last seven days and the last thirty. Alibaba does
 # not expose Token Plan Credits to an API key, so this prices the token ledger
@@ -530,6 +582,7 @@ sub ai_subscription_report {
 		models => $windows->{'month'}->{'models'},
 		totals => $windows->{'month'}->{'totals'},
 		unpriced => $windows->{'month'}->{'unpriced'},
+		balance => &ai_subscription_balance({ now => $now }),
 	};
 }
 
@@ -933,9 +986,26 @@ sub ai_balance_capture {
 		}
 		$money{'opencode'} = $row;
 	}
-	# Alibaba's Token Plan does not expose its Credits to an API key; the Cost
-	# pill prices the subscription from the ledger instead (ai_subscription_report).
-	$money{'alibaba_subscription'} = { available => undef, currency => 'USD', note => 'Token Plan: no credit API' };
+	# Alibaba's Token Plan does not expose its Credits to an API key. A manual
+	# console figure plus JawnOS's priced ledger gives the estimated remaining
+	# Credits, which the chart carries in its own CREDITS unit so the drop, the
+	# spending and the runway all read in the same measure.
+	{
+		my $sub_balance = &ai_subscription_balance({ now => $now });
+		if ($sub_balance->{'set'}) {
+			$money{'alibaba_subscription'} = {
+				available => $sub_balance->{'remaining_credits'},
+				currency  => 'CREDITS',
+			};
+		}
+		else {
+			$money{'alibaba_subscription'} = {
+				available => undef,
+				currency  => 'CREDITS',
+				note      => 'enter current Alibaba Credits in the subscription card',
+			};
+		}
+	}
 	# every registered provider, in the panel's own order, with a balance where
 	# there is one; a provider with no account on file is not a row at all
 	my @rows;
@@ -2320,6 +2390,9 @@ sub ai_alert_check {
 	foreach my $series ( @{ $chart->{'series'} } ) {
 		# The total repeats every account's fall; an alert is per account.
 		next if ($series->{'provider'} || '') eq '__all';
+		# Token Plan Credits are not house-currency spending; the dollar alert
+		# thresholds do not compare against them.
+		next if uc($series->{'currency'} || '') eq 'CREDITS';
 		my $day = $series->{'windows'}->{'1d'} || {};
 		my $buckets = (ref $day->{'bars'} eq 'HASH' && ref $day->{'bars'}->{'buckets'} eq 'ARRAY') ? $day->{'bars'}->{'buckets'} : [];
 		my $complete = @{$buckets} >= 2 ? $buckets->[-2] : undef;

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6644 - alibaba: manual Credits input drives the subscription balance chart
 - v0.1.6643 - eye tracking: Guide start/stop jawncode, full-screen calibration and edge handoff
 - v0.1.6642 - alibaba: add Token Plan subscription provider and token-to-dollar cost tracking
 - v0.1.6641 - downloads: the app release names 0.118.536 (jawnos-app-1534-0.118.536.apk)

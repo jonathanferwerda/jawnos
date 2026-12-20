@@ -88,7 +88,7 @@
 						<% } %>
 						<% if ($series->{'converted'}) { %>
 							<span class="intelligence_sub balance_currency_note" data-template="<%= &subs::lang('configure.balance_in_currency', '{0}') %>"><%= &subs::lang('configure.balance_in_currency', $balance_chart->{'base'}) %></span>
-						<% } elsif (($series->{'source_currency'} || '') ne $balance_chart->{'base'}) { %>
+						<% } elsif (($series->{'source_currency'} || '') ne $balance_chart->{'base'} && uc($series->{'source_currency'} || '') ne 'CREDITS') { %>
 							<span class="intelligence_sub balance_currency_note"><%= &subs::lang('configure.balance_no_rate', $balance_chart->{'base'}, $series->{'source_currency'}) %></span>
 						<% } %>
 					</span>
@@ -130,11 +130,28 @@
 <% my $sub_credit_usd = $sub_plan->{'credit_usd'} || ($sub_price / $sub_quota); %>
 <% my $sub_per_list = $sub_plan->{'credits_per_list_usd'} || 400; %>
 <% my $sub_scale = $sub_per_list * $sub_credit_usd; %>
+<% my $sub_balance = (ref $sub->{'balance'} eq 'HASH') ? $sub->{'balance'} : {}; %>
 <div class="intelligence_card intelligence_subscription">
 	<h4><%= $sub_plan->{'label'} || &subs::ui('Alibaba (subscription)') %><% if (length($sub_plan->{'name'} // '')) { %> · <%= $sub_plan->{'name'} %><% } %></h4>
 	<p class="intelligence_sub"><%= &subs::ui('The subscription is billed in Credits, not tokens; this prices JawnOS\'s own calls at the plan rate from the published model list prices.') %></p>
 	<% if (!$sub->{'registered'}) { %>
 		<p class="intelligence_sub"><%= &subs::ui('No Token Plan API key is set yet — add it under Configure → Plat, under Provider access, as Alibaba (subscription).') %></p>
+	<% } %>
+	<div class="intelligence_cost_fields intelligence_subscription_credits_row">
+		<label hint="<%= &subs::ui('Enter the Credits the Alibaba console shows; JawnOS subtracts its own token spend from there.') %>"><%= &subs::ui('Current Alibaba Credits') %>
+			<input type="text" class="intelligence_subscription_credits" value="<%= $sub_balance->{'set'} ? $sub_balance->{'input_credits'} : '' %>" placeholder="200000" size="10" inputmode="decimal" autocomplete="off">
+		</label>
+		<button type="button" class="intelligence_subscription_credits_save"><%= &subs::ui('Save') %></button>
+		<span class="intelligence_sub intelligence_subscription_credits_note" role="status"></span>
+	</div>
+	<p class="intelligence_sub"><%= &subs::ui('Enter the Credits the Alibaba console shows. JawnOS subtracts its own token spend from that figure and charts the drop; other tools on the plan are not included, so re-enter the console figure to resync.') %></p>
+	<% if ($sub_balance->{'set'}) { %>
+		<p class="intelligence_sub intelligence_subscription_balance">
+			<%= &subs::ui('Estimated remaining') %>: <b data-reading="intelligence.subscription.remaining_credits"><%= $sub_num->($sub_balance->{'remaining_credits'} || 0) %></b> <%= &subs::ui('credits') %>
+			(<%= &subs::currency_money($sub_balance->{'remaining_usd'} || 0) %> USD)
+			· <%= &subs::ui('saved') %> <span class="time" timestamp="<%= $sub_balance->{'input_at'} %>"></span>
+			· <%= &subs::ui('JawnOS spent') %> <%= $sub_credits->($sub_balance->{'used_credits'} || 0) %> <%= &subs::ui('credits') %> (<%= &subs::currency_money($sub_balance->{'used_usd'} || 0) %> USD)
+		</p>
 	<% } %>
 	<div class="intelligence_scroll">
 		<table>

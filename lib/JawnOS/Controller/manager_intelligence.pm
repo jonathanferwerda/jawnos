@@ -338,6 +338,53 @@ sub action_92007 {
 	$c->render(json => { ok => 1, source => $source, at => $report->{'at'} });
 }
 
+# POST /manager/intelligence/subscription_credits
+#
+# The manual Credit balance for Alibaba's Token Plan. The API key cannot read
+# the console's remaining Credits, so a person enters the figure the console
+# shows; it is stamped with this instant and a fresh balance capture records it
+# (with the estimated remaining Credits) so the Cost pill's chart starts there.
+# A blank box clears the figure.
+sub action_92008 {
+	my $c = shift;
+	my $raw = $c->param('credits');
+	$raw = '' unless defined $raw && !ref $raw;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/,//g;
+	my ($value, $at) = ('', '');
+	if (length $raw) {
+		unless ($raw =~ /^\d+(?:\.\d+)?$/) {
+			$c->render(json => { ok => 0, error => &subs::ui('Enter a non-negative number of Credits.') });
+			return;
+		}
+		$value = $raw;
+		$at = '' . &subs::rightNow();
+	}
+	my $saved = eval {
+		&subs::setting_setter({
+			app => '__president', setting => 'alibaba_subscription_credits',
+			device => 'all', value => $value,
+		});
+		&subs::setting_setter({
+			app => '__president', setting => 'alibaba_subscription_credits_at',
+			device => 'all', value => $at,
+		});
+		1;
+	};
+	unless ($saved) {
+		$c->render(json => { ok => 0, error => &subs::ui('Could not save the Credits.') });
+		return;
+	}
+	eval { &subs::ai_balance_capture() };
+	my $balance = eval { &subs::ai_subscription_balance() } || {};
+	$c->render(json => {
+		ok               => 1,
+		credits          => (length $value ? $value + 0 : undef),
+		at               => (length $at ? $at + 0 : undef),
+		remaining_credits => $balance->{'remaining_credits'},
+	});
+}
+
 # GET /manager/intelligence/persona
 # The Guide pill's read: the resolved persona, every stored version, the active
 # uuid, the mood, the doing line and the Guide monitor. Read-only, and open like

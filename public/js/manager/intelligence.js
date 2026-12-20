@@ -879,6 +879,43 @@ $(document).on('change', '#intelligence .intelligence_ollama_source', function()
 	});
 });
 
+// The Alibaba Token Plan has no balance API: a person enters the Credits the
+// console shows, the server stamps it and captures a fresh balance reading,
+// and the Cost pill reloads so the chart starts from that figure and shows the
+// drop, the spending and the runway in Credits.
+$(document).on('click', '#intelligence .intelligence_subscription_credits_save', function() {
+	var button = $(this);
+	var card = button.closest('.intelligence_subscription');
+	var input = card.find('.intelligence_subscription_credits');
+	var note = card.find('.intelligence_subscription_credits_note');
+	button.prop('disabled', true);
+	$.ajax({
+		url: '/manager/intelligence/subscription_credits',
+		type: 'POST',
+		data: { credits: $.trim(input.val()) },
+		dataType: 'json',
+		success: function(response) {
+			button.prop('disabled', false);
+			if (!response || !response.ok) {
+				note.text(response && response.error ? response.error : (typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.'));
+				return;
+			}
+			intelligenceSectionLoad('cost');
+		},
+		error: function() {
+			button.prop('disabled', false);
+			note.text(typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.');
+		}
+	});
+});
+
+$(document).on('keydown', '#intelligence .intelligence_subscription_credits', function(event) {
+	if (event.key === 'Enter') {
+		event.preventDefault();
+		$(this).closest('.intelligence_subscription').find('.intelligence_subscription_credits_save').trigger('click');
+	}
+});
+
 $(document).on('click', '#intelligence .intelligence_section_pill', function() {
 	var name = $(this).attr('data-section');
 	if (!name) { return; }
