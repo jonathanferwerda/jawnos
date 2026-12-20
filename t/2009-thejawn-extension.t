@@ -574,10 +574,14 @@ sub run_save {
 	is($c->{'json'}{'ok'}, 0, 'a missing op is refused');
 	like($c->{'json'}{'error'}, qr/Unknown action/, 'the unknown-action error is clear');
 
-	my $c2 = ExtCtl->new(op => 'reconcile');
+	my $seen_arg;
+	local *Manager::accessibility_ledger_check = sub { $seen_arg = $_[0]; return { ok => 1, suggestions => [], count => 0 } };
+	my $c2 = ExtCtl->new(op => 'reconcile', package => 'ca.koho', account => 'koho');
 	Manager::action_37764($c2);
 	is($c2->{'json'}{'ok'}, 1, 'reconcile succeeds');
 	like($c2->{'json'}{'text'}, qr/match/i, 'a clean reconcile reports the match');
+	is($seen_arg->{'package'}, 'ca.koho', 'reconcile passes the context package to the ledger check');
+	is($seen_arg->{'account'}, 'koho', 'reconcile passes the context account to the ledger check');
 
 	my $sugs = [
 		{ title => 'Record expense: Coffee' },
@@ -636,6 +640,15 @@ sub run_save {
 	Manager::action_37764($c9);
 	is($c9->{'json'}{'ok'}, 0, 'a thrown transcript save fails');
 	like($c9->{'json'}{'error'}, qr/boom/, 'the thrown error is surfaced');
+}
+
+{
+	my $seen;
+	local *Manager::accessibility_ledger_check = sub { $seen = $_[0]; return { ok => 1 } };
+	my $c = ExtCtl->new(package => 'ca.koho', account => 'koho');
+	Manager::action_37757($c);
+	is($seen->{'package'}, 'ca.koho', 'the manual ledger check passes the package');
+	is($seen->{'account'}, 'koho', 'the manual ledger check passes the account');
 }
 
 # --- 7. shared conversation thread --------------------------------------------

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6639 - fix: reconcile the companion's tracked app instead of defaulting to Libro
 - v0.1.6638 - guide: stop the open/close prompt example from opening Configure
 - v0.1.6637 - voice: count short any-speech commands at once; fix focus-on window targets
 

@@ -368,6 +368,18 @@ like($offer_sug->{'title'}, qr/Meet at noon/, 'the offer previews the picked tex
 	my ($ke) = grep { $_->{'description'} eq 'E-Transfer From: Jonathan Ferwerda' } @{$captured || []};
 	is($ke->{'amount'}, 215, 'the ledger check sees a Koho + amount as money in');
 	ok($suggestions_written, 'a direct ledger check still writes the suggestion payload');
+	local *subs::device_setter = sub { return 'mobile' };
+	local *subs::accessibility_bridge_call = sub { return { ok => 1, result => {} } };
+	my $missing_koho = Manager::accessibility_ledger_check({ package => 'ca.koho' });
+	is($missing_koho->{'ok'}, 0, 'a missing Koho snapshot fails');
+	is($missing_koho->{'error'}, 'No screen snapshot yet.', 'a missing Koho snapshot does not blame Libro');
+	my $missing_libro = Manager::accessibility_ledger_check({ package => 'ca.libro.android' });
+	is($missing_libro->{'error'}, 'No Libro screen snapshot yet.', 'a missing Libro snapshot keeps its Libro message');
+	local *subs::device_setter = sub { return 'desktop' };
+	local *subs::accessibility_linux_supported = sub { return 1 };
+	local *subs::accessibility_linux_snapshot = sub { return { ok => 1, text => '' } };
+	my $linux_koho = Manager::accessibility_ledger_check({ package => 'ca.koho' });
+	is($linux_koho->{'error'}, 'No screen snapshot yet.', 'a missing Linux Koho snapshot does not blame Libro');
 }
 
 # --- routes, controller actions, UI and help -----------------------------------

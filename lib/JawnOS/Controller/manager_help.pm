@@ -5186,7 +5186,11 @@ sub action_37723 {
 # screen matches the ledger; deltas become companion suggestions.
 sub action_37757 {
 	my $c = shift;
-	my $result = eval { &Manager::accessibility_ledger_check({}) };
+	my %arg = (
+		package => (defined $c->param('package') && !ref $c->param('package')) ? $c->param('package') . '' : '',
+		account => (defined $c->param('account') && !ref $c->param('account')) ? $c->param('account') . '' : '',
+	);
+	my $result = eval { &Manager::accessibility_ledger_check(\%arg) };
 	$result = { ok => 0, error => ($@ || 'the ledger check failed') } unless ref $result eq 'HASH';
 	$c->render(json => $result);
 }
@@ -5396,9 +5400,13 @@ sub action_37764 {
 	my $text = $c->param('text');
 	$text = undef if ref $text;
 	my $to = (defined $c->param('to') && !ref $c->param('to')) ? $c->param('to') . '' : '';
+	my $account = (defined $c->param('account') && !ref $c->param('account')) ? $c->param('account') . '' : '';
 	my $result;
 	if ($op eq 'reconcile') {
-		$result = eval { &Manager::accessibility_ledger_check({}) };
+		my %arg;
+		$arg{'package'} = $package if length $package;
+		$arg{'account'} = $account if length $account;
+		$result = eval { &Manager::accessibility_ledger_check(\%arg) };
 		$result = { ok => 0, error => ($@ || 'the ledger check failed') } unless ref $result eq 'HASH';
 		if ($result->{'ok'}) {
 			my $sugs = ref $result->{'suggestions'} eq 'ARRAY' ? $result->{'suggestions'} : [];

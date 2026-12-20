@@ -1132,7 +1132,7 @@ sub accessibility_ledger_check {
 			$lopts{'package'} = $package if length $package && $package ne 'ca.libro.android';
 			my $linux = &subs::accessibility_linux_snapshot(\%lopts);
 			return { ok => 0, error => $linux->{'error'} || 'Linux accessibility service did not answer' } unless $linux->{'ok'};
-			return { ok => 0, error => 'No Libro screen snapshot yet.' } unless length($linux->{'text'} || '');
+			return { ok => 0, error => (($package =~ /^ca\.libro(?:\.|$)/i) ? 'No Libro screen snapshot yet.' : 'No screen snapshot yet.') } unless length($linux->{'text'} || '');
 			$text = $linux->{'text'};
 			$snapshot_at = $linux->{'at'} unless defined $snapshot_at;
 			$package = $linux->{'package'} if defined $linux->{'package'} && length $linux->{'package'};
