@@ -75,6 +75,7 @@ agent reads the file. The map stays lean; the skill carries the steps and the de
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
 - `desktop-webui-diagnostics` — structured diagnostics of the running jawnos-desktop page: live snapshot, Qt DevTools port, Qt probe; no screenshots (`docs/AGENTS-web.md`, `scripts/desktop_webui_probe.js`).
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
+- `agent-write` — writing or patching a worktree file through `scripts/agent_write.pl` when the editor's edit_file/write_file cannot find the path, with tests/help follow-ups.
 - `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.
 - `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output format).
 

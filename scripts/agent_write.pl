@@ -1,0 +1,497 @@
+#!/usr/bin/perl
+
+# Write or patch one file for an agent working in a worktree.
+#
+#   perl scripts/agent_write.pl PATH <<'EOF'           # whole file from stdin
+#   ...content...
+#   EOF
+#   perl scripts/agent_write.pl --patch PATH <<'JSON'  # hunk edits from stdin
+#   [{"old":"...","new":"..."}]                        # optional "all":true
+#   JSON
+#
+# Zed's editor tools can answer "path not found" or "parent directory doesn't
+# exist" for a file inside a gitignored .worktrees/<task> checkout. This script
+# resolves the path the way agents name it (jawnos/.worktrees/<task>/..., an
+# absolute path, or relative to the checkout it runs in), refuses a source write
+# in the primary checkout, writes atomically, checks Perl/JSON syntax and rolls
+# a broken write back, then prints the tests that observe the file, the help
+# topic covering it, and path-specific follow-ups. --no-check skips the syntax
+# check; --no-hints skips the post-write lookups.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path getcwd);
+use File::Basename qw(basename dirname);
+use File::Path qw(make_path);
+use Fcntl;
+use IPC::Open3 ();
+use FindBin qw($Bin);
+use Getopt::Long qw(GetOptions);
+use IO::Select;
+use JSON::PP ();
+use Symbol qw(gensym);
+
+my ($patch, $no_check, $no_hints, $help);
+GetOptions(
+	'patch'    => \$patch,
+	'no-check' => \$no_check,
+	'no-hints' => \$no_hints,
+	'help|h'   => \$help,
+) or usage(2);
+usage(0) if $help;
+my $arg = shift @ARGV;
+usage(2) unless defined $arg && length $arg && !@ARGV;
+
+sub usage {
+	my ($code) = @_;
+	print <<'TXT';
+usage: perl scripts/agent_write.pl [--patch] [--no-check] [--no-hints] PATH
+  Reads the whole file from stdin, or with --patch a JSON list of {old,new,all?}
+  hunks, resolves PATH inside the repo or its worktrees, writes atomically,
+  checks syntax, and prints tests/help/follow-up hints.
+TXT
+	exit $code;
+}
+
+sub fail {
+	my ($msg) = @_;
+	print STDERR "refused: $msg\n";
+	exit 1;
+}
+
+# Run an argv list without a shell, merging stdout and stderr and bounding it.
+sub run_capture {
+	my ($timeout, @cmd) = @_;
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = eval { IPC::Open3::open3($in, $out, $err, @cmd) };
+	return ('', 127, 0) unless $pid;
+	close $in;
+	my $sel = IO::Select->new($out, $err);
+	my $buf = '';
+	my $deadline = $timeout ? time() + $timeout : 0;
+	my $timed_out = 0;
+	while ($sel->count) {
+		my $wait = 1;
+		if ($deadline) {
+			my $left = $deadline - time();
+			if ($left <= 0) { $timed_out = 1; last; }
+			$wait = $left < 1 ? $left : 1;
+		}
+		for my $fh ($sel->can_read($wait)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			$buf .= $chunk if length($buf) < 2_000_000;
+		}
+	}
+	if ($timed_out) {
+		kill 'TERM', $pid;
+		select(undef, undef, undef, 0.1);
+		kill 'KILL', $pid;
+	}
+	waitpid($pid, 0);
+	return ($buf, $? >> 8, $timed_out);
+}
+
+sub run_in {
+	my ($cwd, $timeout, @cmd) = @_;
+	my $old = getcwd();
+	my $ok = (!defined $cwd || !length $cwd) ? 1 : chdir($cwd);
+	my @r = $ok ? run_capture($timeout, @cmd) : ('', 1, 0);
+	chdir($old) if defined $old && length $old;
+	return @r;
+}
+
+sub git_top {
+	my ($dir) = @_;
+	return '' unless defined $dir && length $dir && -d $dir;
+	my ($out, $code) = run_in(undef, 5, 'git', '-C', $dir, 'rev-parse', '--show-toplevel');
+	return '' unless $code == 0;
+	$out =~ s/^\s+|\s+$//g;
+	return '' unless length $out;
+	my $real = abs_path($out);
+	return defined $real && length $real ? $real : $out;
+}
+
+my $script_root = abs_path("$Bin/..") // "$Bin/..";
+my $primary = git_top($script_root) || $script_root;
+{
+	my ($common) = run_in(undef, 5, 'git', '-C', $primary, 'rev-parse', '--git-common-dir');
+	$common = '' unless defined $common;
+	$common =~ s/^\s+|\s+$//g;
+	if (length $common) {
+		$common = "$primary/$common" unless $common =~ m{^/};
+		my $dir = abs_path(dirname($common));
+		$primary = $dir if defined $dir && length $dir;
+	}
+}
+my $primary_real = abs_path($primary) // $primary;
+
+my @wt_roots;
+{
+	my ($out) = run_in(undef, 5, 'git', '-C', $primary, 'worktree', 'list', '--porcelain');
+	for my $line (split /\n/, ($out // '')) {
+		next unless $line =~ /^worktree\s+(.+)$/;
+		my $p = $1;
+		my $real = abs_path($p);
+		push @wt_roots, (defined $real && length $real ? $real : $p);
+	}
+}
+@wt_roots = grep { length } @wt_roots;
+push @wt_roots, $primary_real unless grep { $_ eq $primary_real } @wt_roots;
+
+sub real_path {
+	my ($abs) = @_;
+	$abs = defined $_[0] ? "$_[0]" : '';
+	return '' unless length $abs;
+	my @rest;
+	my $p = $abs;
+	$p =~ s{/+$}{} unless $p eq '/';
+	while (1) {
+		my $real = abs_path($p);
+		if (defined $real && length $real) {
+			return @rest ? "$real/" . join('/', @rest) : $real;
+		}
+		last if $p eq '/' || $p eq '.';
+		my ($base) = $p =~ m{([^/]+)$};
+		last unless defined $base && length $base;
+		unshift @rest, $base;
+		$p =~ s{/[^/]+$}{};
+		$p = '/' unless length $p;
+	}
+	return '';
+}
+
+sub clean_rel {
+	my ($p) = @_;
+	return undef unless defined $p;
+	return undef if $p =~ /[\x00-\x1f]/;
+	$p =~ s{^\./+}{};
+	$p =~ s{^/+}{};
+	$p =~ s{/+$}{};
+	my @parts = grep { length && $_ ne '.' } split m{/+}, $p;
+	return undef if grep { $_ eq '..' } @parts;
+	return join('/', @parts);
+}
+
+sub git_ignored {
+	my ($dir, $rel) = @_;
+	my ($out, $code) = run_in(undef, 5, 'git', '-C', $dir, 'check-ignore', '-q', '--', $rel);
+	return $code == 0 ? 1 : 0;
+}
+
+my @FORBIDDEN = (
+	qr{^(?:\.git|\.secrets|\.president|releases|voices)(?:/|$)},
+	qr{(?:^|/)\.env(?:$|\.)},
+	qr{(?:^|/)(?:jawnos\.db(?:-wal|-shm)?|initial\.enc)$},
+	qr{^config\.json$},
+	qr{^\.shots/ticket\.txt$},
+);
+
+sub resolve_target {
+	my ($given) = @_;
+	my $p = defined $given ? "$given" : '';
+	$p =~ s{^\./+}{};
+	my $abs;
+	if ($p =~ m{^/}) {
+		my $norm = clean_rel($p);
+		return (undef, 'path may not contain .. or control characters') unless defined $norm && length $norm;
+		$abs = '/' . $norm;
+	}
+	else {
+		my $base = $primary;
+		my $cwd_top = git_top(getcwd()) || '';
+		$base = $cwd_top if length $cwd_top && $cwd_top ne $primary;
+		my $q = $p;
+		my $pname = basename($primary);
+		if (length $pname && $q =~ s{^\Q$pname\E/+}{}) {
+			$base = $primary;
+		}
+		elsif ($q =~ m{^\.worktrees/}) {
+			$base = $primary;
+		}
+		my $norm = clean_rel($q);
+		return (undef, 'path may not contain .. or control characters') unless defined $norm && length $norm;
+		$abs = "$base/$norm";
+	}
+	my @parts = grep { length && $_ ne '.' } split m{/+}, $abs;
+	$abs = '/' . join('/', @parts);
+	my $real = real_path($abs);
+	return (undef, 'could not resolve that path') unless length $real;
+	my ($root) = sort { length($b) <=> length($a) } grep {
+		$real eq $_ || index($real, "$_/") == 0
+	} @wt_roots;
+	return (undef, 'that path is outside the repo and its worktrees') unless defined $root;
+	my $rel = substr($real, length($root));
+	$rel =~ s{^/+}{};
+	return (undef, 'that path is the repo root') unless length $rel;
+	return (undef, 'that path is a folder') if -d $real;
+	for my $re (@FORBIDDEN) {
+		return (undef, "that path is not allowed ($rel)") if $rel =~ $re;
+	}
+	if ($root eq $primary_real && !git_ignored($primary_real, $rel)) {
+		return (undef, "$rel is in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add .worktrees/<task> -b agent/<task> origin/working), run the thread there, and write there instead. (.shots/ and gitignored files are exempt.)");
+	}
+	return (undef, 'that path is a symlink, which the agent may not write through') if -l $abs;
+	return ({ abs => $real, root => $root, rel => $rel }, '');
+}
+
+sub display_of {
+	my ($abs) = @_;
+	my $parent = dirname($primary_real);
+	if (length $parent && index($abs, "$primary_real/") == 0) {
+		return substr($abs, length($parent) + 1);
+	}
+	return $abs;
+}
+
+sub read_raw {
+	my ($abs) = @_;
+	open(my $fh, '<:raw', $abs) or return '';
+	local $/;
+	my $buf = <$fh>;
+	close $fh;
+	return defined $buf ? $buf : '';
+}
+
+sub write_atomic {
+	my ($abs, $content, $mode) = @_;
+	$content = '' unless defined $content;
+	my $dir = dirname($abs);
+	unless (-d $dir) {
+		eval { make_path($dir) };
+		return 'could not make that folder' unless -d $dir;
+	}
+	my $bytes = $content;
+	utf8::encode($bytes) if utf8::is_utf8($bytes);
+	my $tmp = $abs . '.jawn-tmp-' . $$;
+	my $flags = O_WRONLY() | O_CREAT() | O_EXCL();
+	$flags |= Fcntl::O_NOFOLLOW() if defined &Fcntl::O_NOFOLLOW;
+	my $fh;
+	unless (sysopen($fh, $tmp, $flags, 0666)) { return 'could not write that file'; }
+	binmode($fh);
+	chmod($mode & 07777, $tmp) if defined $mode;
+	my $ok = print $fh $bytes;
+	$ok = 0 unless close($fh);
+	unless ($ok) { unlink $tmp; return 'could not write that file'; }
+	unless (rename($tmp, $abs)) { unlink $tmp; return 'could not write that file'; }
+	return '';
+}
+
+sub apply_edits {
+	my ($text, $edits) = @_;
+	for my $n (0 .. $#$edits) {
+		my $e = $edits->[$n];
+		return (undef, "edit " . ($n + 1) . ' must be an object with old and new') unless ref $e eq 'HASH';
+		return (undef, "edit " . ($n + 1) . ' needs a non-empty old string')
+			unless defined $e->{'old'} && length "$e->{'old'}";
+		return (undef, "edit " . ($n + 1) . ' needs a new string') unless defined $e->{'new'};
+		my $old = "$e->{'old'}";
+		my $new = "$e->{'new'}";
+		utf8::encode($old) if utf8::is_utf8($old);
+		utf8::encode($new) if utf8::is_utf8($new);
+		my $count = 0;
+		my $pos = 0;
+		while (($pos = index($text, $old, $pos)) >= 0) {
+			$count++;
+			$pos += length $old;
+		}
+		return (undef, "edit " . ($n + 1) . ' old text was not found') unless $count;
+		if ($count > 1 && !$e->{'all'}) {
+			return (undef, "edit " . ($n + 1) . " matched $count times; include more context or set \"all\": true");
+		}
+		if ($e->{'all'}) {
+			my $out = '';
+			my $p = 0;
+			while (($pos = index($text, $old, $p)) >= 0) {
+				$out .= substr($text, $p, $pos - $p) . $new;
+				$p = $pos + length $old;
+			}
+			$out .= substr($text, $p);
+			$text = $out;
+		}
+		else {
+			my $at = index($text, $old);
+			$text = substr($text, 0, $at) . $new . substr($text, $at + length $old);
+		}
+	}
+	return ($text, '');
+}
+
+sub syntax_problem {
+	my ($abs, $content, $root) = @_;
+	return '' if $abs =~ /\.(?:md|txt|ep|js|mjs|cjs|css|html|svg|png|jpg|webp|sh|py|jawncode)$/;
+	if ($abs =~ /\.(?:pm|pl|t)$/) {
+		my ($out, $code, $timed_out) = run_in($root, 30, $^X, '-Ilib', '-c', $abs);
+		return '' if $code == 0 && !$timed_out;
+		return 'compile timed out' if $timed_out;
+		my ($line) = grep { /\S/ } split /\n/, ($out // '');
+		$line = 'perl -c failed' unless defined $line;
+		$line =~ s/^\s+|\s+$//g;
+		return substr($line, 0, 300);
+	}
+	if ($abs =~ /\.json$/) {
+		my $ok = eval { JSON::PP->new->utf8->decode($content); 1 };
+		return '' if $ok;
+		my $why = $@ || 'invalid JSON';
+		$why =~ s/\s+/ /g;
+		return substr($why, 0, 200);
+	}
+	return '';
+}
+
+sub sub_names {
+	my ($text) = @_;
+	my @names;
+	while ($text =~ /^\s*sub\s+([A-Za-z_][A-Za-z0-9_]*)/mg) {
+		push @names, $1 unless $1 eq '__ANON__';
+	}
+	return @names;
+}
+
+sub path_hints {
+	my ($rel, $is_new, $old_text, $new_text) = @_;
+	my @hints;
+	my %seen;
+	my $add = sub {
+		my ($h) = @_;
+		push @hints, $h unless $seen{$h}++;
+	};
+	my %old_sub = map { $_ => 1 } sub_names($old_text // '');
+	my @new_subs = grep { !$old_sub{$_} } sub_names($new_text // '');
+	if (@new_subs && $rel =~ m{^lib/JawnOS/Manager/Part\d+\.pm$}) {
+		$add->('new Manager helper: add it to lib/JawnOS/Manager/Index.pm (%SUB) and lib/JawnOS/Manager/Declarations.pm (t/54)');
+	}
+	if (@new_subs && $rel =~ m{^lib/JawnOS/Domain/[^/]+\.pm$}) {
+		$add->('new domain sub: add it to lib/JawnOS/Domain/Loader.pm qw(...) (t/91)');
+	}
+	if (@new_subs && $rel =~ m{^lib/JawnOS/Controller/[^/]+\.pm$}) {
+		$add->('new route action: add its row in lib/JawnOS/Routes/ (t/58)');
+	}
+	if ($is_new && $rel =~ m{^templates/apps/[^/]+\.html\.ep$}) {
+		$add->('new app page: add a help topic with app => <name> (t/11)');
+	}
+	if ($rel =~ m{^templates/} || $rel =~ m{^public/js/manager/}) {
+		$add->("UI change: update the app's help topic in the on-screen words (t/11, docs/AGENTS-web.md)");
+	}
+	if ($rel =~ m{^perl/help/topics_[^/]+\.pl$}) {
+		$add->('help topic change: run perl scripts/help_audit.pl and t/11-help.t');
+	}
+	if ($rel =~ m{^perl/gb/(?:app_actions|guide_tools|coding_tools|capability_policy)(?:_generated)?\.(?:jawncode|pl)$}) {
+		$add->('capability change: regenerate the jawncode registry + --guard; update t/628, t/631, t/639 (docs/jawncode.md)');
+	}
+	if ($rel =~ m{^perl/language\.pl$}) {
+		$add->('core label change: add the key in all sixteen languages (docs/AGENTS-translation.md)');
+	}
+	if ($rel =~ m{^public/icons/}) {
+		$add->('icon change: run perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only --min-bytes 0');
+	}
+	if ($rel =~ m{^(?:jp|jt|jw)/}) {
+		$add->('firmware change: build, bump and stage before commit (skill firmware-ota, docs/AGENTS-firmware.md)');
+	}
+	if ($is_new && $rel =~ m{^scripts/tools/}) {
+		$add->('new script in scripts/tools: add its row to scripts/tools/README.md');
+	}
+	if ($is_new && $rel =~ m{^t/[\w./-]+\.t$}) {
+		$add->("new test: add a '# tests-for:' header naming the source file");
+	}
+	elsif ($is_new && $rel =~ m{^(?:lib|perl|templates|public|scripts|desktop|engine|firmware|installer|qa|remote)/}) {
+		$add->("new file: claim it in a test with '# tests-for: $rel' (t/99-untested.t)");
+	}
+	return @hints;
+}
+
+my $stdin = do {
+	binmode(STDIN);
+	local $/;
+	my $d = <STDIN>;
+	defined $d ? $d : '';
+};
+
+my ($target, $why) = resolve_target($arg);
+fail($why) unless $target;
+my $abs = $target->{'abs'};
+my $root = $target->{'root'};
+my $rel = $target->{'rel'};
+my $existed = -f $abs ? 1 : 0;
+my $previous = $existed ? read_raw($abs) : undef;
+my $mode = $existed ? ((stat($abs))[2] & 07777) : undef;
+
+my $new_text;
+if ($patch) {
+	fail("--patch needs an existing file: $rel (write the whole file from stdin to create one)") unless $existed;
+	my $edits = eval { JSON::PP->new->utf8->decode($stdin) };
+	fail('--patch expects JSON on stdin (a list of {old,new,all?} hunks)') if $@ || !defined $edits;
+	$edits = $edits->{'edits'} if ref $edits eq 'HASH' && ref $edits->{'edits'} eq 'ARRAY';
+	fail('--patch expects a non-empty list of {old,new} hunks') unless ref $edits eq 'ARRAY' && @$edits;
+	my ($new_text_p, $edit_error) = apply_edits($previous // '', $edits);
+	fail($edit_error) if length $edit_error;
+	$new_text = $new_text_p;
+}
+else {
+	$new_text = $stdin;
+}
+
+my $display = display_of($abs);
+if (defined $previous && $new_text eq $previous) {
+	print "no change to $display\n";
+	exit 0;
+}
+
+my $write_error = write_atomic($abs, $new_text, $mode);
+fail($write_error) if length $write_error;
+
+unless ($no_check) {
+	my $problem = syntax_problem($abs, $new_text, $root);
+	if (length $problem) {
+		if ($existed) {
+			write_atomic($abs, $previous, $mode);
+			fail("writing $rel breaks it: $problem; the file was restored to its previous content");
+		}
+		unlink $abs;
+		fail("writing $rel breaks it: $problem; the file was removed");
+	}
+}
+
+my $verb = $patch ? 'patched' : 'wrote';
+my $bytes = length $new_text;
+print "$verb $bytes byte" . ($bytes == 1 ? '' : 's') . " to $display (" . ($existed ? 'updated' : 'new') . ")\n";
+
+unless ($no_hints) {
+	my @tests;
+	if (-f "$root/scripts/tests_for.pl") {
+		my ($tout) = run_in($root, 20, $^X, "$root/scripts/tests_for.pl", '--list-for', $rel);
+		my %seen_t;
+		for my $line (split /\n/, ($tout // '')) {
+			if ($line =~ m{^\s*(t/[\w./-]+\.t)\b}) {
+				push @tests, $1 unless $seen_t{$1}++;
+				last if @tests >= 8;
+			}
+		}
+	}
+	if (@tests) {
+		print 'tests: ' . join(', ', @tests) . "\n";
+	}
+	elsif ($rel =~ m{^(?:docs/|.*\.md$|LICENSE$|\.agents/|\.shots/)}) {
+		print "tests: none (prose, skill or scratch)\n";
+	}
+	elsif (-f "$root/scripts/tests_for.pl") {
+		print "tests: none claimed yet - add or update a t/ test with '# tests-for: $rel'\n";
+	}
+	if (-f "$root/scripts/where.pl") {
+		my ($wout) = run_in($root, 20, $^X, "$root/scripts/where.pl", $rel);
+		for my $line (split /\n/, ($wout // '')) {
+			next unless $line =~ /help::/;
+			$line =~ s/^\s+|\s+$//g;
+			print "help: $line\n";
+			last;
+		}
+	}
+	for my $hint (path_hints($rel, !$existed, $previous, $new_text)) {
+		print "hint: $hint\n";
+	}
+}
+exit 0;
