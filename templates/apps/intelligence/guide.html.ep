@@ -30,6 +30,26 @@
 		warmth => 'Warm', directness => 'Direct', humor => 'Funny',
 		formality => 'Formal', verbosity => 'Wordy', initiative => 'Quick to offer',
    );
+   my $ggestures = ref $g->{guide_gestures} eq 'ARRAY' && @{ $g->{guide_gestures} } ? $g->{guide_gestures} : [
+		{ gesture => 'Thumb_Up', action => 'rate_good', text => '', compiled => '' },
+		{ gesture => 'Thumb_Down', action => 'rate_bad', text => '', compiled => '' },
+		{ gesture => 'Wave', action => 'wake', text => '', compiled => '' },
+		{ gesture => 'Middle_Finger', action => 'close_all', text => '', compiled => '' },
+		{ gesture => 'A_OK', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Nod', action => 'yes', text => '', compiled => '' },
+		{ gesture => 'Shake', action => 'no', text => '', compiled => '' },
+   ];
+   my %gg_labels = (
+		Thumb_Up => &subs::ui('Thumbs up'), Thumb_Down => &subs::ui('Thumbs down'), Wave => &subs::ui('Wave hello'),
+		Middle_Finger => &subs::ui('Middle finger'), A_OK => &subs::ui('A-OK'), Nod => &subs::ui('Nod yes'), Shake => &subs::ui('Shake head no'),
+   );
+   my %gg_actions = (
+		none => &subs::ui('Do nothing'), rate_good => &subs::ui('Rate the answer good'), rate_bad => &subs::ui('Rate the answer bad'),
+		wake => &subs::ui('Wake the Guide'), close_all => &subs::ui('Close all windows'), yes => &subs::ui('Answer yes'),
+		no => &subs::ui('Answer no'), guide => &subs::ui('Ask the Guide'),
+   );
+   my @gg_action_order = qw(none rate_good rate_bad wake close_all yes no guide);
+   my $ggwatch = $g->{guide_gestures_watch} ? 1 : 0;
 %>
 <div id="intelligence_guide">
 	<div class="intelligence_guide_stage">
@@ -131,8 +151,36 @@
 		<%= &subs::ui('Rate answers with a camera gesture') %>
 	</label>
 	<div class="health_note"><%= &subs::ui('After the Guide answers, show the camera a thumbs-up or thumbs-down while the short rating window is open. The page reads the gesture in this browser and presses that thumb for you; no picture is uploaded or kept, and the camera opens only for those few seconds.') %></div>
+	<label class="health_source_toggle" for="health_guide_gestures_watch">
+		<input type="checkbox" id="health_guide_gestures_watch"<% if ($ggwatch) { %> checked<% } %>>
+		<%= &subs::ui('Watch for camera gestures') %>
+	</label>
+	<div class="health_note"><%= &subs::ui('While watching, the camera opens in short duty-cycled windows of about six seconds every fifteen seconds, and it uses battery while it watches. When this switch is off the camera never opens for gestures. No picture is uploaded or kept.') %></div>
+	<div class="health_note"><%= &subs::ui('Assign each camera gesture an action. A gesture is read in this browser only while a window is open; nothing is uploaded or stored. Ask the Guide compiles your typed sentence through the Guide\'s model into a saved action.') %></div>
+	<div id="health_gesture_rows">
+<% foreach my $gr ( @{$ggestures} ) {
+     next unless ref $gr eq 'HASH';
+     my $ggid = $gr->{gesture} || '';
+     my $ggact = $gr->{action} || 'none';
+     my $ggtext = defined $gr->{text} ? $gr->{text} : '';
+     my $ggcomp = !defined $gr->{compiled} ? '' : (ref $gr->{compiled} ? encode_json($gr->{compiled}) : $gr->{compiled});
+%>
+		<div class="health_gesture_row" data-gesture="<%= $ggid %>" data-action="<%= $ggact %>" data-text="<%= $ggtext %>" data-compiled="<%= $ggcomp %>" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0;">
+			<span class="health_gesture_name" style="min-width:110px;"><%= $gg_labels{$ggid} || $ggid %></span>
+			<select class="health_input guide_gesture_action" aria-label="<%= $gg_labels{$ggid} || $ggid %>">
+<% foreach my $ga ( @gg_action_order ) { %>
+				<option value="<%= $ga %>"<%= $ggact eq $ga ? ' selected' : '' %>><%= $gg_actions{$ga} %></option>
+<% } %>
+			</select>
+			<input type="text" class="health_input guide_gesture_text" maxlength="300" placeholder="<%= &subs::ui('What should the Guide do?') %>" value="<%= $ggtext %>">
+			<button type="button" class="health_action guide_gesture_save"><%= &subs::ui('Save') %></button>
+		</div>
+<% } %>
+	</div>
+	<div class="health_note" id="health_gesture_note" role="status" aria-live="polite"></div>
 	<div class="health_note" id="health_face_note" role="status" aria-live="polite"></div>
 	<div class="health_note" id="health_eye_status" role="status" aria-live="polite"></div>
+	<div class="health_note" id="health_gesture_status" role="status" aria-live="polite"></div>
 	<div class="health_actions">
 		<button type="button" class="health_action" id="health_eye_calibrate"><%= &subs::ui('Calibrate eyes') %></button>
 		<button type="button" class="health_action" id="health_eye_cal_clear"><%= &subs::ui('Forget calibration') %></button>

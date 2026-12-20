@@ -58,10 +58,13 @@ like($guide, qr/&subs::ui\('Rate answers with a camera gesture'\)/,
 	'the label is a translatable on-screen sentence');
 like($guide, qr/the camera opens only for those few seconds/,
 	'the panel note says the camera opens only briefly');
+like($guide, qr/id="health_guide_gestures_watch"/, 'the panel carries the gesture watch switch');
+like($guide, qr/id="health_gesture_status"/, 'the panel carries the gesture status line');
+like($guide, qr/id="health_gesture_note"/, 'the panel carries the gesture save note');
 
 # --- the help topic ------------------------------------------------------------
-like($topics, qr/'Eye tracking', 'Facial recognition', 'Rate answers with a camera gesture', 'Capture and enrol'/,
-	'the intelligence controls list names the new toggle in panel order');
+like($topics, qr/'Eye tracking', 'Facial recognition', 'Rate answers with a camera gesture', 'Watch for camera gestures'/,
+	'the intelligence controls list names the camera toggles in panel order');
 like($topics, qr/Rate answers with a camera gesture lets you answer the thumbs under a Guide reply/,
 	'the topic describes the gesture in the on-screen words');
 
@@ -79,36 +82,42 @@ like($js, qr/\.assistant_thumbs/, 'it knows the Associate panel bar');
 # Toggle guard: no window, and no observer work, while the switch is off.
 like($js, qr/function feedbackOn\(\) \{ return !!window\.jawnos_guide_camera_feedback; \}/,
 	'the switch reads the layout global');
-like($js, qr/if \(windowActive \|\| !feedbackOn\(\)\) \{ return; \}/,
-	'openWindow refuses while the toggle is off');
+like($js, qr/function startWindow\(ms, bar, kind\)/,
+	'one unified window function opens bounded sessions');
+like($js, qr/if \(windowActive \|\| !feedbackOn\(\)\) \{/, 
+	'pending work and rating windows respect the feedback switch');
 like($js, qr/if \(!feedbackOn\(\) \|\| !node \|\| node\.nodeType !== 1\) \{ return; \}/,
 	'a mutation is ignored while the toggle is off');
 # The camera session: borrowed, bounded, always ended, never opened directly.
 like($js, qr/typeof window\.jawnosFaceGate\.session !== 'function'/,
 	'the script stays dormant when the gate publishes no session API');
-like($js, qr/window\.jawnosFaceGate\.session\(SESSION_MS\)/,
+like($js, qr/window\.jawnosFaceGate\.session\(dur\)/,
 	'the window asks the gate for a bounded session');
+like($js, qr/startWindow\(WATCH_WINDOW_MS, null, 'watch'\)/,
+	'watch mode opens a bounded watch window');
 like($js, qr/typeof window\.jawnosFaceGate\.sessionEnd === 'function'/,
 	'the close goes through sessionEnd when the gate offers it');
 my $endwin = () = ($js =~ /endWindow\(/g);
-cmp_ok($endwin, '>=', 5,
+cmp_ok($endwin, '>=', 8,
 	'every exit path (detect, timeout, model failure, toggle off) ends the window');
 unlike($js, qr/getUserMedia/, 'the script never opens the camera itself');
 my $media = () = ($js =~ /navigator\.mediaDevices/g);
 is($media, 0, 'no mediaDevices access at all');
 # Storage: nothing kept, no frames.
-unlike($js, qr/window\.localStorage|window\.sessionStorage|indexedDB\.open|document\.cookie\s*=|createObjectURL|drawImage/,
-	'no storage call, blob URL or frame copy anywhere in the script');
+unlike($js, qr/window\.localStorage|window\.sessionStorage|indexedDB\.open|document\.cookie\s*=|createObjectURL/,
+	'no storage call or blob URL anywhere in the script');
+like($js, qr/ctx\.drawImage\(video, 0, 0, fw, fh\)/, 'the face sampler draws a small downscaled frame in memory');
+unlike($js, qr/appendChild\(faceCanvas\)|toDataURL|toBlob/, 'the face canvas is never kept, appended or encoded');
 # Verdict: press the bar's own span so the existing handler posts.
-like($js, qr/var verdict = \(name === 'Thumb_Up'\) \? 'good' : 'bad';/,
-	'Thumb_Up maps to the good span and Thumb_Down to bad');
+like($js, qr/var verdict = \(action === 'rate_good'\) \? 'good' : 'bad';/,
+	'rate_good maps to the good span and rate_bad to bad');
 like($js, qr/bar\.querySelector\('span\[verdict="' \+ verdict \+ '"\]'\)/,
 	'the press targets the bar\'s own verdict span');
 like($js, qr/span\.click\(\);/, 'it dispatches a real click so the page handler does the POST');
 unlike($js, qr{\$\.post\('/manager/help/feedback'}, 'the script never posts the verdict itself');
 like($js, qr/\$\.post\('\/manager\/intelligence\/guide', \{ op: 'guide_camera_feedback', value: value \}/,
 	'the panel change handler posts the op like eye_tracking.js');
-like($js, qr/setStatus\(bar, gfT\('Show 👍 or 👎 to the camera'\)\)/,
+like($js, qr/setBarStatus\(bar, gfT\('Show 👍 or 👎 to the camera'\)\)/,
 	'the open window shows its status note in on-screen words');
 # Local-only model: vendored paths, VIDEO mode, no CDN.
 like($js, qr{'/js/vendor/mediapipe/vision_bundle\.mjs'}, 'the recognizer loads from the vendored copy');
@@ -119,6 +128,30 @@ like($js, qr/tryCreate\(fileset, 'GPU'\)\.catch\(function \(\) \{ return tryCrea
 	'a GPU failure falls back to the CPU delegate');
 unlike($js, qr{https?://}, 'no runtime CDN dependency in the script');
 like($js, qr/TODO\(model\)/, 'a named TODO marks the degrade path if the model files go missing');
+
+like($js, qr/\$\.post\('\/manager\/intelligence\/guide', \{ op: 'guide_gestures_watch', value: value \}/,
+	'the watch switch posts its op to the guide route');
+like($js, qr/\$\.post\('\/manager\/intelligence\/gesture', \{ gesture: gesture, action: action, text: text \}/,
+	'the Save button posts the row binding to the gesture route');
+like($js, qr/window\.jawnos_guide_gestures_watch = on;/,
+	'the watch switch keeps the layout global in step with the reply');
+like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'one watch window is six seconds');
+like($js, qr/var WATCH_WAIT_MS = 9000;/, 'the watch waits nine seconds between windows');
+like($js, qr/visibilityState === 'hidden'/, 'a hidden page stops the watch cycle');
+like($js, qr/window\.close_all\(\)/, 'close_all dispatches the middle-finger action');
+like($js, qr/window\.thejawnCompanionConverse\(\)/, 'wake tries the companion first');
+like($js, qr/'\.help_pending_confirm'/, 'yes answers a held pending change');
+like($js, qr/'\/manager\/help\/pending\/confirm'/, 'yes falls back to the pending confirm route');
+like($js, qr/window\.helpDoAction\(action, function \(obs, friendly\)/,
+	'a compiled Guide action runs through the existing browser executor');
+like($js, qr/action\.action === 'say'/,
+	'a compiled say action is shown in the status line instead of executed');
+like($js, qr/function jawnosHandGesture\(label, score, landmarks, aspect\)/,
+	'the hand-landmark gesture helper is exported as a pure seam');
+like($js, qr/function jawnosWaveState\(prev, x, y, t\)/,
+	'the wave motion helper is exported as a pure seam');
+like($js, qr/function jawnosHeadGestureState\(prev, x, y, t\)/,
+	'the head motion helper is exported as a pure seam');
 
 # --- pure seam: the confirmation state machine ----------------------------------
 my $node = `command -v node 2>/dev/null`;

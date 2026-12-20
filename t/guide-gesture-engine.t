@@ -1,0 +1,330 @@
+# tests-for: public/js/manager/guide_feedback.js public/js/manager/manager/05_start_menu.js templates/apps/intelligence/guide.html.ep perl/help/topics_apps.pl docs/guide-feedback-gesture.md t/guide-gesture-engine.t
+# covers:    the camera gesture engine and its Guide panel: the seven row
+#            bindings (gesture/action ids, text, compiled), the watch switch
+#            and status line, the help topic, the gesture route posts, the
+#            unified bounded camera window and 6s/9s duty cycle, action
+#            dispatch (rate, wake, close_all, yes/no, compiled Guide action),
+#            the close_all/fuck_you shim, privacy guards, and functional node
+#            tests of the pure helpers jawnosHandGesture, jawnosWaveState,
+#            jawnosHeadGestureState, jawnosGestureConfirmState and
+#            jawnosFeedbackTogglePatch.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use RepoSource;
+
+my $root = repo_root();
+sub slurp { my ($f) = @_; return read_file("$root/$f", binmode => ':utf8') }
+
+my $guide  = slurp('templates/apps/intelligence/guide.html.ep');
+my $topics = slurp('perl/help/topics_apps.pl');
+my $js     = slurp('public/js/manager/guide_feedback.js');
+my $start  = slurp('public/js/manager/manager/05_start_menu.js');
+my $doc    = slurp('docs/guide-feedback-gesture.md');
+
+# --- the panel: IDs, labels, options and data attributes --------------------
+like($guide, qr/<div class="health_note" id="health_gesture_status" role="status" aria-live="polite"><\/div>/,
+	'the requested gesture status line exists beside the eye status');
+like($guide, qr/id="health_eye_status"[^\n]*\n[^\n]*health_gesture_status/,
+	'the gesture status line sits next to the eye status line');
+like($guide, qr/<input type="checkbox" id="health_guide_gestures_watch"<% if \(\$ggwatch\) \{ %> checked<% \} %>>/,
+	'the watch switch is bound to the Guide pill data');
+like($guide, qr/&subs::ui\('Watch for camera gestures'\)/,
+	'the watch switch label is translatable');
+like($guide, qr/short duty-cycled windows/, 'the note explains the duty-cycled camera windows');
+like($guide, qr/uses battery/, 'the note explains battery use');
+like($guide, qr/never opens for gestures/, 'the note says the camera is off while the switch is off');
+like($guide, qr/No picture is uploaded or kept/, 'the note states nothing is uploaded or stored');
+like($guide, qr/Ask the Guide compiles your typed sentence/, 'the note explains the LLM compile');
+like($guide, qr/id="health_gesture_rows"/, 'the rows live in the gesture rows container');
+like($guide, qr/class="health_gesture_row" data-gesture="<%= \$ggid %>" data-action="<%= \$ggact %>" data-text="<%= \$ggtext %>" data-compiled="<%= \$ggcomp %>"/,
+	'each row carries data-gesture/action/text/compiled');
+like($guide, qr/class="health_input guide_gesture_action"/, 'each row has the action picker');
+like($guide, qr/class="health_input guide_gesture_text" maxlength="300"/, 'each row has the 300-char instruction box');
+like($guide, qr/placeholder="<%= &subs::ui\('What should the Guide do\?'\) %>"/, 'the instruction box placeholder is translatable');
+like($guide, qr/class="health_action guide_gesture_save"><%= &subs::ui\('Save'\) %>/, 'each row has its Save button');
+like($guide, qr/id="health_gesture_note"/, 'the save/compile note exists');
+for my $gid (qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake)) {
+	like($guide, qr/gesture => '\Q$gid\E'/, "the fallback catalog carries $gid");
+}
+for my $label ('Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger', 'A-OK', 'Nod yes', 'Shake head no') {
+	like($guide, qr/\Q$label\E/, "the gesture label '$label' is on screen");
+}
+for my $act (qw(none rate_good rate_bad wake close_all yes no guide)) {
+	like($guide, qr/\b\Q$act\E\b/, "the action id $act is offered");
+}
+for my $label ('Do nothing', 'Rate the answer good', 'Rate the answer bad', 'Wake the Guide', 'Close all windows', 'Answer yes', 'Answer no', 'Ask the Guide') {
+	like($guide, qr/\Q$label\E/, "the action label '$label' is on screen");
+}
+
+# --- the help topic ----------------------------------------------------------
+for my $label ('Watch for camera gestures', 'Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger',
+	'A-OK', 'Nod yes', 'Shake head no', 'Do nothing', 'Rate the answer good', 'Rate the answer bad',
+	'Wake the Guide', 'Close all windows', 'Answer yes', 'Answer no', 'Ask the Guide', 'Save',
+	'What should the Guide do?') {
+	like($topics, qr/'\Q$label\E'/, "the help controls list names '$label'");
+}
+like($topics, qr/public\/js\/manager\/guide_feedback\.js/,
+	'the intelligence topic lists guide_feedback.js among its files');
+like($topics, qr/seven gestures/, 'the topic describes the seven gestures');
+like($topics, qr/Wave hello can wake the Guide/, 'the topic says the wave wakes the Guide');
+like($topics, qr/Middle finger runs close_all\(\)/, 'the topic says the middle finger closes every window');
+like($topics, qr/Nod yes and Shake head no answer yes or no/, 'the topic says nod/shake answer yes/no');
+like($topics, qr/Thumbs up and Thumbs down rate the answer good or bad/, 'the topic says thumbs rate the answer');
+like($topics, qr/Ask the Guide sends your typed sentence through the Guide/,
+	'the topic says Ask the Guide compiles a typed sentence');
+like($topics, qr/six seconds long every fifteen seconds/, 'the topic documents the watch duty cycle');
+like($topics, qr/Nothing is uploaded or stored/, 'the topic states the privacy rule');
+
+# --- the engine wiring --------------------------------------------------------
+like($js, qr/var SESSION_MS = 7000;/, 'a rating window is seven seconds');
+like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'a watch window is six seconds');
+like($js, qr/var WATCH_WAIT_MS = 9000;/, 'the watch waits nine seconds between windows');
+like($js, qr/var SAMPLE_MS = 200;/, 'hand sampling is about five hertz');
+like($js, qr/var FACE_SAMPLE_MS = 400;/, 'face sampling is about two and a half hertz');
+like($js, qr/var COOLDOWN_MS = 2500;/, 'each gesture has a 2.5 s cooldown');
+like($js, qr/function startWindow\(ms, bar, kind\)/,
+	'one camera window function handles both rating and watch windows');
+like($js, qr/if \(windowActive\) \{[\s\S]{0,260}activeBar = bar;/,
+	'an open window is reused and remembers an arriving verdict bar');
+like($js, qr/window\.jawnosFaceGate\.session\(dur\)/,
+	'the window borrows the shared camera through the gate');
+like($js, qr/typeof window\.jawnosFaceGate\.session !== 'function'/,
+	'the gate API is guarded with typeof');
+like($js, qr/typeof window\.jawnosFaceGate\.sessionEnd === 'function'/,
+	'the session end is guarded with typeof');
+like($js, qr/window\.jawnosFaceGate\.sessionEnd\(\)/, 'every exit closes the gate session');
+like($js, qr/function scheduleNextWindow\(\)/, 'the watch cycle schedules the next bounded window');
+like($js, qr/documentHidden\(\)/, 'the watch is suppressed while the page is hidden');
+like($js, qr/addEventListener\('visibilitychange'/, 'a hidden page stops the watch');
+like($js, qr/pendingBars\.length < 4/, 'pending verdict bars are capped');
+unlike($js, qr/getUserMedia/, 'the script never opens a camera itself');
+is((() = ($js =~ /navigator\.mediaDevices/g)), 0, 'no mediaDevices access at all');
+unlike($js, qr/window\.localStorage|window\.sessionStorage|indexedDB\.open|document\.cookie\s*=|createObjectURL/,
+	'no browser storage or blob URL anywhere in the script');
+like($js, qr/faceCanvas = document\.createElement\('canvas'\)/, 'a small face canvas is used in memory');
+like($js, qr/ctx\.drawImage\(video, 0, 0, fw, fh\)/, 'the face frame is downscaled before detection');
+unlike($js, qr/appendChild\(faceCanvas\)|toDataURL|toBlob/, 'the face canvas is never kept, appended or encoded');
+like($js, qr/faceapi\.detectSingleFace\(faceCanvas, opts\)\.withFaceLandmarks\(\)/,
+	'head landmarks come from face-api detectSingleFace with landmarks');
+like($js, qr/inputSize: 160, scoreThreshold: 0\.4/, 'face detection uses the 160 px, 0.4 options');
+like($js, qr/var nose = lm\[30\];/, 'head motion reads the nose tip landmark 30');
+like($js, qr/detectSingleFace[\s\S]{0,400}if \(!res \|\| !res\.landmarks\) \{ headPrev = null; return; \}/,
+	'no face found resets the head state quietly');
+like($js, qr/window\.jawnosFaceGate\.load\(\)/, 'face landmarks load through the gate');
+like($js, qr/gate\.load\(\)[\s\S]{0,400}\.catch\(/, 'face model failures are caught');
+like($js, qr/needFaceGestures\(\)/, 'head recognition runs only when a nod/shake binding is active');
+like($js, qr/recognizeForVideo\(video, performance\.now\(\)\)/, 'hand recognition samples the video at 5 Hz');
+like($js, qr/runningMode: 'VIDEO'/, 'the recognizer runs in VIDEO mode');
+like($js, qr/'\/js\/vendor\/mediapipe\/vision_bundle\.mjs'/, 'the recognizer uses the vendored bundle');
+like($js, qr/'\/js\/vendor\/mediapipe\/gesture_recognizer\.task'/, 'the recognizer uses the vendored model');
+like($js, qr/TODO\(model\)/, 'a named TODO documents the missing-model degrade path');
+unlike($js, qr{https?://}, 'no runtime CDN dependency in the script');
+
+# status strings
+like($js, qr/gfT\('Camera gestures are off\.'\)/, 'the idle status says gestures are off');
+like($js, qr/gfT\('Watching for a gesture…'\)/, 'an open window says it is watching');
+like($js, qr/gfT\('The camera gesture is unavailable\.'\)/, 'the camera-unavailable status exists');
+like($js, qr/gfT\('The gesture model is unavailable\.'\)/, 'the model-unavailable status exists');
+like($js, qr/gfT\('Show 👍 or 👎 to the camera'\)/, 'a rating window prompts for a thumb');
+like($js, qr/gfT\('Thumbs up noted\.'\)/, 'the verdict bar note is translatable');
+
+# action dispatch and routes
+like($js, qr/\$\.post\('\/manager\/intelligence\/guide', \{ op: 'guide_camera_feedback', value: value \}/,
+	'the rating toggle posts its op');
+like($js, qr/\$\.post\('\/manager\/intelligence\/guide', \{ op: 'guide_gestures_watch', value: value \}/,
+	'the watch toggle posts its op');
+like($js, qr/\$\.post\('\/manager\/intelligence\/gesture', \{ gesture: gesture, action: action, text: text \}/,
+	'Save posts gesture/action/text to the gesture route');
+like($js, qr/window\.jawnos_guide_gestures_watch = on;/, 'the reply updates the watch global');
+like($js, qr/window\.jawnos_guide_gestures_watch = 0;/, 'turning the watch off updates the global at once');
+like($js, qr/'\/manager\/help\/pending'/, 'yes/no falls back to GET /manager/help/pending');
+like($js, qr/'\/manager\/help\/pending\/confirm'/, 'yes posts the pending confirm route');
+like($js, qr/'\/manager\/help\/pending\/cancel'/, 'no posts the pending cancel route');
+like($js, qr/'\.help_pending_confirm'/, 'yes clicks a visible pending confirm button');
+like($js, qr/'\.help_pending_cancel'/, 'no clicks a visible pending cancel button');
+like($js, qr/'\.assistant_staged_approve'/, 'yes falls back to the staged approve button');
+like($js, qr/'\.assistant_staged_delete'/, 'no falls back to the staged delete button');
+like($js, qr/span\[verdict="' \+ verdict \+ '"\]/, 'rating presses the bar own verdict span');
+like($js, qr/span\.click\(\);/, 'the verdict press is a real click');
+unlike($js, qr{\$\.post\('/manager/help/feedback'}, 'the verdict POST stays in the page handler');
+like($js, qr/window\.thejawnCompanionConverse\(\)/, 'wake tries the companion first');
+like($js, qr/window\.jawnConversationWake\(\)/, 'wake falls back to the Help window conversation');
+like($js, qr/window\.assistantOpen\(\)/, 'wake falls back to the associate panel');
+like($js, qr/window\.close_all\(\)/, 'the close_all action calls close_all');
+like($js, qr/window\.fuck_you\(\)/, 'close_all keeps the old function fallback');
+like($js, qr/window\.helpDoAction\(action, function \(obs, friendly\)/,
+	'a compiled action runs through helpDoAction');
+like($js, qr/action\.action === 'say'/, 'compiled say shows text instead of executing it');
+like($js, qr/The Guide could not run that here\./, 'the unavailable executor status exists');
+like($js, qr/JSON\.parse\(compiled\)/, 'the compiled action is parsed as JSON');
+unlike($js, qr/eval\(|new Function\(/, 'the script never evaluates saved text as JavaScript');
+like($js, qr/function setStatus\(text\)/, 'setStatus updates the gesture status line');
+like($js, qr/getElementById\('health_gesture_status'\)/, 'the status line is health_gesture_status');
+like($js, qr/getElementById\('health_gesture_note'\)/, 'the save note is health_gesture_note');
+like($js, qr/#health_gesture_rows \.health_gesture_row/, 'bindings are read from the DOM rows');
+like($js, qr/Thumb_Up: \{ action: 'rate_good'/, 'the fallback bindings match the contract');
+
+# --- start menu: close_all and the delegating shim ---------------------------
+like($start, qr/function close_all\(\) \{/, 'the close implementation is named close_all');
+like($start, qr/function fuck_you\(\) \{ return close_all\(\); \}/,
+	'fuck_you still delegates to close_all for old callers');
+like($start, qr/\$\(document\)\.on\('click', '\.fuck_you', function\(\) \{[\s\S]{0,80}close_all\(\);/
+	, 'the .fuck_you click handler still closes all windows');
+like($start, qr/\$\(document\)\.on\('click', '\.close_all', function\(\) \{[\s\S]{0,80}close_all\(\);/
+	, 'the .close_all click handler is kept');
+
+# --- the doc ------------------------------------------------------------------
+like($doc, qr/Seven gestures|seven gestures/i, 'the doc names the seven gestures');
+like($doc, qr/Middle_Finger/, 'the doc names Middle_Finger');
+like($doc, qr/A_OK/, 'the doc names A_OK');
+like($doc, qr/Wave/, 'the doc names Wave');
+like($doc, qr/Nod/, 'the doc names Nod');
+like($doc, qr/Shake/, 'the doc names Shake');
+like($doc, qr/6 s on \/ 9 s wait|6 s on/, 'the doc gives the watch duty cycle');
+like($doc, qr/close_all\(\)/, 'the doc explains middle finger -> close_all()');
+like($doc, qr/compiled/, 'the doc explains the compiled Guide action');
+like($doc, qr/No picture is uploaded/, 'the doc states the privacy rule');
+like($doc, qr/dark room/, 'the doc notes the dark-room face-landmark limit');
+like($doc, qr/jawnosHandGesture/, 'the doc names the exported pure helpers');
+
+# --- functional node tests of the pure helpers --------------------------------
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+my $have_node = ($node && -x $node) ? 1 : 0;
+SKIP: {
+	skip 'node not installed', 18 unless $have_node;
+
+	my $sandbox = <<'JS';
+var fs = require('fs'), vm = require('vm');
+var src = fs.readFileSync(process.argv[2], 'utf8');
+var jq = function () { return { on: function () {}, is: function () { return false; }, prop: function () {} }; };
+jq.fn = {}; jq.ajax = function () {};
+var sandbox = {
+	$: jq, jQuery: jq,
+	window: {},
+	document: { readyState: 'complete', addEventListener: function () {},
+		querySelectorAll: function () { return []; },
+		createElement: function () { return { style: {}, setAttribute: function () {} }; },
+		body: {} },
+	performance: { now: function () { return 0; } },
+	import: function () { return Promise.reject(new Error('no module in node')); },
+	Promise: Promise, WeakSet: WeakSet, setTimeout: setTimeout, clearTimeout: clearTimeout,
+	MutationObserver: undefined,
+};
+sandbox.self = sandbox.window;
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+try { vm.runInContext(src, sandbox, { filename: 'guide_feedback.js' }); }
+catch (e) { console.log('LOAD_FAIL ' + e.message); process.exit(1); }
+var W = sandbox.window;
+var hand = W.jawnosHandGesture, wave = W.jawnosWaveState, head = W.jawnosHeadGestureState;
+var feed = W.jawnosGestureConfirmState, patch = W.jawnosFeedbackTogglePatch;
+if (typeof hand !== 'function' || typeof wave !== 'function' || typeof head !== 'function'
+	|| typeof feed !== 'function' || typeof patch !== 'function') {
+	console.log('MISSING_SEAM'); process.exit(1);
+}
+var out = [];
+function pt(x, y) { return { x: x, y: y, z: 0 }; }
+// A right hand pointing up: wrist (0.5,0.9), MCPs at y~0.6, extended tips at y<=0.42.
+function baseHand() {
+	var lm = [];
+	for (var i = 0; i < 21; i++) { lm[i] = pt(0.5, 0.7); }
+	lm[0] = pt(0.5, 0.9);
+	lm[2] = pt(0.36, 0.78); lm[3] = pt(0.32, 0.72); lm[4] = pt(0.28, 0.66);
+	lm[5] = pt(0.42, 0.62); lm[6] = pt(0.42, 0.48); lm[8] = pt(0.42, 0.34);
+	lm[9] = pt(0.50, 0.60); lm[10] = pt(0.50, 0.45); lm[12] = pt(0.50, 0.30);
+	lm[13] = pt(0.58, 0.62); lm[14] = pt(0.58, 0.48); lm[16] = pt(0.58, 0.34);
+	lm[17] = pt(0.64, 0.66); lm[18] = pt(0.64, 0.53); lm[20] = pt(0.64, 0.42);
+	lm[1] = pt(0.46, 0.82);
+	lm[7] = pt(0.42, 0.41); lm[11] = pt(0.50, 0.38); lm[15] = pt(0.58, 0.41); lm[19] = pt(0.64, 0.47);
+	return lm;
+}
+// Middle finger only: fold index, ring and pinky.
+var mf = baseHand();
+mf[6] = pt(0.42, 0.60); mf[8] = pt(0.44, 0.66);
+mf[14] = pt(0.58, 0.60); mf[16] = pt(0.56, 0.66);
+mf[18] = pt(0.64, 0.64); mf[20] = pt(0.63, 0.70);
+out.push('MF=' + hand('', 0, mf, 1));
+// A-OK: index tip touches thumb tip, the other three fingers extended.
+var ok = baseHand();
+ok[4] = pt(0.30, 0.62); ok[8] = pt(0.30, 0.62); ok[6] = pt(0.36, 0.56);
+out.push('OK=' + hand('', 0, ok, 1));
+out.push('THUMB=' + hand('Thumb_Up', 0.9, null, 1));
+out.push('THUMB_LOW=' + hand('Thumb_Up', 0.4, null, 1));
+out.push('PALM=' + hand('Open_Palm', 0.8, null, 1));
+out.push('FIST=' + hand('Closed_Fist', 0.9, baseHand(), 1));
+// Wave: sideways oscillation across four samples fires once.
+var w = null;
+w = wave(w, 0.20, 0.50, 0); w = wave(w, 0.35, 0.50, 100);
+w = wave(w, 0.20, 0.50, 200);
+out.push('WAVE_PRE=' + w.wave);
+w = wave(w, 0.35, 0.50, 300);
+out.push('WAVE=' + w.wave);
+// Wave rejects vertical drift.
+var wd = null;
+wd = wave(wd, 0.20, 0.40, 0); wd = wave(wd, 0.35, 0.55, 100);
+wd = wave(wd, 0.20, 0.42, 200); wd = wave(wd, 0.35, 0.55, 300);
+out.push('WAVE_DRIFT=' + wd.wave);
+// Wave rejects too small an amplitude.
+var ws = null;
+ws = wave(ws, 0.49, 0.50, 0); ws = wave(ws, 0.52, 0.50, 100);
+ws = wave(ws, 0.49, 0.50, 200); ws = wave(ws, 0.52, 0.50, 300);
+out.push('WAVE_SMALL=' + ws.wave);
+// Nod: vertical oscillation, little horizontal range.
+var nd = null;
+nd = head(nd, 0.50, 0.50, 0); nd = head(nd, 0.50, 0.58, 100);
+nd = head(nd, 0.50, 0.50, 200);
+out.push('NOD_PRE=' + nd.gesture);
+nd = head(nd, 0.50, 0.58, 300);
+out.push('NOD=' + nd.gesture);
+// Shake: horizontal mirror.
+var sh = null;
+sh = head(sh, 0.50, 0.50, 0); sh = head(sh, 0.58, 0.50, 100);
+sh = head(sh, 0.50, 0.50, 200); sh = head(sh, 0.58, 0.50, 300);
+out.push('SHAKE=' + sh.gesture);
+// Confirm state: Middle_Finger and A_OK are static; others reset.
+var s = feed(null, 'Middle_Finger', 0.9, 3, 0.7); s = feed(s, 'Middle_Finger', 0.9, 3, 0.7);
+out.push('MF_STREAK=' + s.streak + ':' + s.confirmed);
+s = feed(s, 'Middle_Finger', 0.9, 3, 0.7);
+out.push('MF_CONFIRM=' + s.confirmed);
+s = feed({ label: 'A_OK', streak: 2, confirmed: '' }, 'A_OK', 0.8, 3, 0.7);
+out.push('OK_CONFIRM=' + s.confirmed);
+s = feed({ label: 'Thumb_Up', streak: 2, confirmed: '' }, 'Wave', 0.9, 3, 0.7);
+out.push('WAVE_RESETS=' + s.streak);
+out.push('PATCH=' + patch({ ok: 1, value: 'on' }) + ',' + patch({ ok: 1, value: 'off' }) + ',' + patch(undefined));
+console.log(out.join('\n'));
+JS
+	my ($sh, $spath) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $sh $sandbox;
+	close $sh;
+	my $out = `$node "$spath" "$root/public/js/manager/guide_feedback.js" 2>&1`;
+	my @lines = split /\n/, ($out // '');
+	is($lines[0], 'MF=Middle_Finger', 'middle finger extended alone is derived from landmarks');
+	is($lines[1], 'OK=A_OK', 'touching thumb and index with three fingers out is A_OK');
+	is($lines[2], 'THUMB=Thumb_Up', 'built-in Thumb_Up is recognized');
+	is($lines[3], 'THUMB_LOW=', 'a low-score thumb is ignored');
+	is($lines[4], 'PALM=Open_Palm', 'Open_Palm is offered as the wave candidate');
+	is($lines[5], 'FIST=', 'an open palm landmark shape is not mistaken for a fist gesture');
+	is($lines[6], 'WAVE_PRE=false', 'a wave needs its second reversal before firing');
+	is($lines[7], 'WAVE=true', 'two horizontal reversals with amplitude fire the wave');
+	is($lines[8], 'WAVE_DRIFT=false', 'vertical drift prevents a wave');
+	is($lines[9], 'WAVE_SMALL=false', 'too small a horizontal sweep prevents a wave');
+	is($lines[10], 'NOD_PRE=', 'a nod needs its second vertical reversal');
+	is($lines[11], 'NOD=Nod', 'two vertical reversals with no horizontal range are a nod');
+	is($lines[12], 'SHAKE=Shake', 'two horizontal reversals with no vertical range are a shake');
+	is($lines[13], 'MF_STREAK=2:', 'two middle-finger samples are still waiting');
+	is($lines[14], 'MF_CONFIRM=Middle_Finger', 'three middle-finger samples confirm');
+	is($lines[15], 'OK_CONFIRM=A_OK', 'A_OK confirms on its third sample');
+	is($lines[16], 'WAVE_RESETS=0', 'a motion gesture breaks the static streak');
+	is($lines[17], 'PATCH=1,0,0', 'the toggle patch follows an ok reply and defaults off');
+}
+
+done_testing();

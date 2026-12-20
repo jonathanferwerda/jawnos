@@ -1,96 +1,163 @@
-# Camera-gesture feedback on Guide answers
+# Camera gestures on the Guide
 
-A person who is looking at the Guide's answer can rate it without reaching for
-the mouse: show the camera a thumbs-up or a thumbs-down while the short rating
-window is open, and the page presses that thumb for them.
+The Guide panel (Intelligence) can read seven gestures in this browser and
+assign each one an action. A person who is looking at the Guide's answer can
+rate it without reaching for the mouse, wave to wake the Guide, close every
+window with a middle finger, or hold a nod or a shake to answer a pending
+change yes or no. Everything is recognised locally and nothing is uploaded.
 
-## The toggle
+## The panel
 
-- Setting: `health / guide_camera_feedback`, values `on`/`off`, **house-wide**
-  (`device => 'all'`, like `guide_weather_clothes`) and **off by default**.
-- Panel: Intelligence → Guide → "Rate answers with a camera gesture"
-  (`#health_guide_camera_feedback`) in `templates/apps/intelligence/guide.html.ep`.
-- Route: `POST /manager/intelligence/guide` with `op=guide_camera_feedback`
-  (`lib/JawnOS/Controller/manager_intelligence.pm`).
-- Bootstrap: `desk_bootstrap_stable()` in `lib/JawnOS/Domain/Desk.pm` reads the
-  house row (with a legacy per-device fallback) and the layout stamps
-  `window.jawnos_guide_camera_feedback = 0|1`
-  (`templates/layouts/manager.html.ep`).
-- The change handler lives in `public/js/manager/guide_feedback.js` and mirrors
-  the eye-tracking toggle in `eye_tracking.js`: post `op/value`, keep the global
-  in step with the reply, roll the checkbox back on a failed post.
+`templates/apps/intelligence/guide.html.ep` carries the switches and the
+assignment table:
 
-## The trigger
+- **Rate answers with a camera gesture** (`#health_guide_camera_feedback`) —
+  setting `health / guide_camera_feedback`, house-wide (`device => 'all'`) and
+  off by default. When it is on, a fresh verdict bar under an answer opens one
+  short rating window (7 s). Bootstrap and layout global:
+  `lib/JawnOS/Domain/Desk.pm`, `templates/layouts/manager.html.ep`
+  (`window.jawnos_guide_camera_feedback`).
+- **Watch for camera gestures** (`#health_guide_gestures_watch`) — setting
+  `health / guide_gestures_watch`, published as
+  `window.jawnos_guide_gestures_watch`. Toggling posts
+  `POST /manager/intelligence/guide` with
+  `{ op: 'guide_gestures_watch', value: 'on'|'off' }` and the reply
+  `{ ok, value }` keeps the global and the watch loop in step.
+- **The seven rows** live in `#health_gesture_rows`. Each
+  `.health_gesture_row` carries `data-gesture`, `data-action`, `data-text` and
+  `data-compiled`, plus a `<select class="health_input guide_gesture_action">`
+  (the eight action ids), a
+  `<input class="health_input guide_gesture_text" maxlength="300">` and a
+  `<button class="health_action guide_gesture_save">Save</button>`. Saving posts
+  `POST /manager/intelligence/gesture` with `{ gesture, action, text }`; the
+  reply `{ ok: 1, gesture, action, text, compiled, rows }` updates the row's
+  data attributes (and the row list when `rows` is present). For `guide` the
+  server runs the typed instruction through the Guide's model and returns the
+  compiled JSON action in `compiled`; errors return `{ ok: 0, error }` and are
+  shown in `#health_gesture_note` and the status line.
+- **The status line** `#health_gesture_status` (beside `#health_eye_status`)
+  says when gestures are off, when the camera is watching for a gesture, which
+  gesture fired and what happened, or that the camera/model is unavailable.
+  `#health_gesture_note` carries save/compile feedback.
+- The help topic (`perl/help/topics_apps.pl`, Intelligence) names every
+  control and describes the gestures.
 
-`guide_feedback.js` never edits the chat code. A document-level
-`MutationObserver` watches for a verdict bar appearing — either a
-`.help_chat_vote` pair inside `.help_chat_log` (the Help window, built by
-`helpGuideAnswer`) or an `.assistant_thumbs` block (an Associate panel, built by
-`assistantGuideAnswer`). Each bar is offered exactly one window (a WeakSet plus
-the turn uuid). When a bar appears **and the toggle is on**, the script shows a
-small status note beside it ("Show 👍 or 👎 to the camera") and opens a session.
+## The gestures
 
-## The session window
+The rows appear in catalog order:
 
-The camera belongs to `face_tracking.js`. This script only borrows it through
-the gate's bounded-session API, guarded with `typeof` checks so the whole
+| Gesture id | On screen | How it is derived | Default action |
+| --- | --- | --- | --- |
+| `Thumb_Up` | Thumbs up | recognizer's built-in `Thumb_Up` label (score floor 0.5, 3-in-a-row confirm at 0.7) | `rate_good` |
+| `Thumb_Down` | Thumbs down | recognizer's built-in `Thumb_Down` label | `rate_bad` |
+| `Wave` | Wave hello | recognizer's `Open_Palm` label (score >= 0.5) **and** wrist (`landmark 0`) oscillating sideways: 2 direction reversals, amplitude >= 0.10, vertical drift <= 0.08 inside 1.5 s (`jawnosWaveState`) | `wake` |
+| `Middle_Finger` | Middle finger | 21 hand landmarks: middle finger (tip 12/PIP 10/MCP 9) extended by distance-to-wrist while index, ring and pinky are not extended; thumb either way (`jawnosHandGesture`) | `close_all` |
+| `A_OK` | A-OK | landmarks: thumb tip (4) and index tip (8) within 0.45 hand scale with middle, ring and pinky extended | `none` |
+| `Nod` | Nod yes | face-api nose tip (`landmark 30`) normalized in the detection box: >= 2 vertical reversals, amplitude >= 0.05, horizontal range <= 0.06 inside 1.6 s (`jawnosHeadGestureState`) | `yes` |
+| `Shake` | Shake head no | the horizontal mirror of `Nod` (x amplitude >= 0.05, y range <= 0.06) | `no` |
+
+Static hand gestures use the 3-in-a-row confirmation state machine
+(`jawnosGestureConfirmState`, 3 samples at >= 0.7). `Wave`, `Nod` and `Shake`
+are one-shot events from their motion state machines. Every gesture has a
+2.5 s per-gesture cooldown so one movement fires once. The pure helpers are
+exported on `window` (`jawnosHandGesture`, `jawnosWaveState`,
+`jawnosHeadGestureState`, `jawnosGestureConfirmState`,
+`jawnosFeedbackTogglePatch`) and are tested under node.
+
+Recognition is local: MediaPipe Tasks Vision (Gesture Recognizer,
+`@mediapipe/tasks-vision@0.10.14`) is vendored under
+`public/js/vendor/mediapipe/` (ESM bundle, wasm loaders/binaries and the
+`gesture_recognizer.task` float16 v1 model, ~8.4 MB). The bundle is imported
+lazily only while a window is open (`runningMode: 'VIDEO'`, one hand, GPU with
+CPU fallback). Head landmarks use face-api through
+`window.jawnosFaceGate.load()`, called only when a Nod/Shake binding is not
+`none`. A frame is drawn to a small 160 px canvas reused in memory and
+discarded after the detection; `detectSingleFace(canvas, { inputSize: 160,
+scoreThreshold: 0.4 }).withFaceLandmarks()`. If no face is found the head state
+resets quietly.
+
+## Actions
+
+The eight action ids and what they do:
+
+- `none` — do nothing (status notes it).
+- `rate_good` / `rate_bad` — press the current/latest verdict bar's own
+  `span[verdict="good"|"bad"]` with `.click()`, so the existing page handler
+  still posts `/manager/help/feedback`; no bar means the status says no answer
+  is waiting. Pressing a verdict ends a rating window early to save battery.
+- `wake` — wake the Guide: `thejawnCompanionConverse()` if available, else
+  `jawnConversationWake()` when a Help window exists, else `assistantOpen()` +
+  `assistantConversationOn(panel)` + `assistantConversationListen(panel)`.
+- `close_all` — calls `window.close_all()` (the renamed former `fuck_you()`;
+  `fuck_you()` remains as a delegating shim and the `.fuck_you` click handler
+  keeps working). `close_all()` closes every window through each app's own
+  close path and posts `/manager/close_all`.
+- `yes` / `no` — answer a held change: click a visible
+  `.help_pending_confirm` / `.help_pending_cancel` if present, else a visible
+  `.assistant_staged_approve` / `.assistant_staged_delete`, else
+  `GET /manager/help/pending` and POST the first action's id to
+  `/manager/help/pending/confirm` or `/cancel`. Status "Confirmed." /
+  "Cancelled." or "Nothing is waiting for a yes."
+- `guide` — parse the binding's `compiled` JSON action. `action: 'say'` shows
+  its `text` in the status line; any other action calls the browser executor
+  `helpDoAction(action, cb)` when available and shows the friendly/observed
+  result (bounded). The saved instruction text is never executed as
+  JavaScript.
+
+## One camera window and the watch duty cycle
+
+The camera belongs to `face_tracking.js`; this script borrows the one shared
+stream through the gate's bounded-session API, guarded with `typeof` so the
 feature stays dormant when the API is absent:
 
 - `window.jawnosFaceGate.session(ms)` — resolves with the shared `<video>` and
-  keeps the camera open for at most `ms` (we ask for 7000 ms), closing itself
-  after;
-- `window.jawnosFaceGate.sessionEnd()` — called on detection, timeout, model
-  failure or toggle-off, so no path leaves the camera open.
+  keeps the camera open for at most `ms`, closing itself after;
+- `window.jawnosFaceGate.sessionEnd()` — called on every exit path (timeout,
+  action done, model error, toggle off, hidden page), so no path leaves the
+  camera open.
 
-Frames are read from the borrowed video about five times a second
-(`SAMPLE_MS = 200`). Never does this script call `getUserMedia` itself.
+Never does this script call the browser's camera API itself.
 
-## Recognition
+Only one window is active at a time. A **rating window** is 7 s and opens when
+a fresh verdict bar appears and the rating switch is on. A **watch window** is
+6 s and, while "Watch for camera gestures" is on and the page is visible,
+repeats on a **6 s on / 9 s wait** duty cycle (a 15 s period, 40% duty). On a
+hidden page, or when the switch goes off, the window ends (`sessionEnd()`) and
+timers are cancelled. A verdict bar arriving during a watch window reuses it
+and remembers the bar; extra pending bars are capped at 4. Hand landmarks are
+sampled about 5 Hz (`200 ms`), face landmarks about 2.5 Hz (`400 ms`).
 
-Gesture recognition is **local**: MediaPipe Tasks Vision (Gesture Recognizer,
-`@mediapipe/tasks-vision@0.10.14`) is vendored under
-`public/js/vendor/mediapipe/` — the ESM bundle, both wasm loaders (SIMD and
-nosimd), the wasm binaries and the `gesture_recognizer.task` float16 v1 model
-(~8.4 MB). There is no runtime CDN dependency; the bundle is loaded with a
-dynamic `import()` only while a window is open, and the recognizer runs in
-`runningMode: 'VIDEO'` with one hand.
+## Privacy, battery and limits
 
-The built-in labels `Thumb_Up` and `Thumb_Down` feed a small pure state machine,
-`jawnosGestureConfirmState(prev, name, score, need, min)`: the same label must
-appear three samples in a row at a score of 0.7 or better before anything
-happens. A confirmed thumb **dispatches a click on the bar's own
-`span[verdict="good"|"bad"]`**, so `help.js`'s delegated handler still POSTs to
-`/manager/help/feedback` with its full payload (turn, action, plan offer) and
-the existing gesture/plan behaviour is unchanged. If the model files are missing
-or fail to load, the window closes with a note and nothing is detected — the
-detection is never faked.
-
-## Privacy and battery
-
-- The camera opens only for the few seconds after an answer, and only when the
-  switch is on; off means no observer work and no camera at all.
-- No picture is uploaded and none is kept: frames are consumed sample by sample
-  in the page, nothing is written to localStorage or IndexedDB, and no canvas of
-  a frame survives the sample.
-- The verdict that is stored is the same single bit a mouse click would store.
-
-## Limits
-
-- One window at a time across the page; a second bar that appears during an open
-  window is not offered one (its thumbs stay clickable as usual).
-- Only the two static thumbs are recognised; 🤟✌️ etc. are ignored deliberately.
-- Qt WebEngine (the desktop app) may refuse WASM or the media capture inside the
-  session window; the seam degrades to "camera gesture unavailable" and the
-  manual thumbs always work.
-- The gaze-to-window slice and eye tracking share the same camera owner but run
-  their own loops; this script never touches the pointer.
+- The camera opens only inside the bounded windows; off means no window and no
+  camera. The watch switch uses battery by design (6 s every 15 s), which is
+  why it is off by default and separate from the rating switch.
+- No picture is uploaded and none is kept: frames are read sample by sample
+  from the borrowed video and dropped, the face canvas is memory-only, and
+  nothing is written to any browser storage. The only thing stored is the
+  binding (gesture → action/text/compiled JSON) on the server.
+- The verdict stored is the same bit a mouse click would store.
+- Face landmarks degrade in a dark room or with the head partly out of frame;
+  hand landmarks need the hand in view and reasonably lit. Built-in labels
+  still work when landmarks are noisy.
+- Qt WebEngine (the desktop app) may refuse WASM or media capture; the seam
+  degrades to "camera gesture unavailable" / "gesture model unavailable" and
+  the manual controls always work.
+- The gaze-to-window slice and eye tracking share the same camera owner but
+  run their own loops; this script never touches the pointer.
 
 ## Tests
 
-- `t/guide-feedback-gesture.t` — the setting bootstrap, route op, template
-  checkbox, layout global, help-topic controls and description, bundle entry,
-  JS wiring assertions (observer, toggle guard, session calls, no
-  `getUserMedia`, no storage, click on the verdict span), the pure confirmation
-  state machine under a node sandbox, and the vendored files and licence rows.
+- `t/guide-feedback-gesture.t` — the existing rating switch (setting, route
+  op, template checkbox, layout global, help topic controls/description,
+  bundle entry, JS wiring, vendored files and licence rows) plus the gesture
+  panel, watch op, engine wiring, action dispatch and pure helpers under node.
+- `t/guide-gesture-engine.t` — the gesture engine and panel specifics: DOM
+  ids/labels/options/data attributes, help topic, `close_all`/`fuck_you`
+  delegation, route payloads, duty cycle, privacy guards, and functional node
+  tests of `jawnosHandGesture`, `jawnosWaveState`,
+  `jawnosHeadGestureState`, `jawnosGestureConfirmState` and
+  `jawnosFeedbackTogglePatch`.
 - Existing suites that observe the neighbourhood: `t/11-help.t`,
-  `t/63-js-parts.t`, `t/268-csp.t`, `t/99-untested.t`, `t/2022-inline-handlers.t`.
+  `t/63-js-parts.t`, `t/268-csp.t`, `t/99-untested.t`,
+  `t/2022-inline-handlers.t`.

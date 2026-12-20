@@ -97,6 +97,13 @@ $(document).on('click', '.close_all', function() {
 	close_all();
 });
 
+// Old callers and templates still say fuck_you; it is close_all now.
+$(document).on('click', '.fuck_you', function() {
+	close_all();
+});
+
+function fuck_you() { return close_all(); }
+
 var lastClose = Date.now();
 function close_all() {
 	var timestamp = Date.now();
