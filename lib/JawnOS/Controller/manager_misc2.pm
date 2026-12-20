@@ -181,7 +181,7 @@ sub action_7767 {
 	$c->render(json => &subs::debrief_read($ticket_uuid));
 }
 
-# POST /manager/fuck_you
+# POST /manager/close_all
 sub action_7783 {
 	my $c = shift;
 	my $timestamp = $c->param('timestamp');
@@ -200,8 +200,8 @@ sub action_7783 {
 			);
 		};
 	}
-	&Websocket::send('server',{ not_me => 1, browser_tab_id => $browser_tab_id, 'console' => 'fuck_you();', timestamp => $timestamp });
-	$c->render('text' => 'fuck yeah!');
+	&Websocket::send('server',{ not_me => 1, browser_tab_id => $browser_tab_id, 'console' => 'close_all();', timestamp => $timestamp });
+	$c->render('text' => 'closed.');
 }
 
 # GET /manager/network

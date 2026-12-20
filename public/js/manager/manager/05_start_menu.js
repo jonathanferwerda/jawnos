@@ -93,17 +93,17 @@ $(document).on('click', '.share', function() {
 
 
 
-$(document).on('click', '.fuck_you', function() {
-	fuck_you();
+$(document).on('click', '.close_all', function() {
+	close_all();
 });
 
-var fucks = Date.now();
-function fuck_you() {
+var lastClose = Date.now();
+function close_all() {
 	var timestamp = Date.now();
-	if (timestamp < (fucks + 1000)) {
+	if (timestamp < (lastClose + 1000)) {
 		return;
 	}
-	fucks = Date.now();
+	lastClose = Date.now();
 	var bt = $('#browser_toggle');
 	$('#search').val('');
 	// Close each window through its own close path so its app lets go (Music's
@@ -167,7 +167,7 @@ function fuck_you() {
 	//	continent_cancel(i);
 	});
 	$.ajax({
-		url: '/manager/fuck_you',
+		url: '/manager/close_all',
 		type: 'POST',
 		data: { timestamp: timestamp, browser_tab_id: sessionStorage.getItem('browser_tab_id') || '' }
 	});

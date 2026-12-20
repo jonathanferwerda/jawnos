@@ -63,9 +63,9 @@ our %ACCESS_CORE = map { $_ => 1 } qw(
 	activity agent_tools ago ai_chat app_download app_measure_delete app_measures app_release
 	app_release_sync app_section apps assistant backup backup_serve
 	cache_delete cache_get cache_set calculate clipboard_getter clipboard_setter
-	clone_app clothesline clothesline_rail debrief debrief_grabber delete_app
+	clone_app close_all clothesline clothesline_rail debrief debrief_grabber delete_app
 	delete_file delete_whole_app device_ws dictate download_file edit_app file
-	fuck_you home home_plates home_status icons js_error keyboard keyup_search
+	home home_plates home_status icons js_error keyboard keyup_search
 	lock_session notifications ollama_chat ollama_models palette past_life_recall
 	peer_speed president qrcode_generator random_word register_grabber relay reset resolve
 	rsync_pack rsync_unpack say say_it search search_engine_grabber search_index

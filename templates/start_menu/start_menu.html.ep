@@ -325,7 +325,7 @@
 				<span class="start_menu_more_label"><%= &subs::ui('Navigation') %></span>
 			</button>
 			<button type="button" class="start_menu_more_item" role="menuitem" aria-label="<%= &subs::ui('Bird') %>">
-				<img class="jonathan little_thumb fuck_you start_menu_corner" hint="Flip the bird" src="<%= &subs::icon_for('/images/decipherable/the bird.png') %>" jawnos_icon="/images/decipherable/the bird.png" alt="">
+				<img class="jonathan little_thumb close_all start_menu_corner" hint="Flip the bird" src="<%= &subs::icon_for('/images/decipherable/the bird.png') %>" jawnos_icon="/images/decipherable/the bird.png" alt="">
 				<span class="start_menu_more_label"><%= &subs::ui('Bird') %></span>
 			</button>
 

@@ -294,8 +294,8 @@ var jawnosConsoleCommands = {
 	boxOffice: function () {
 		if ($('#box_office').is(':visible') && typeof boxOffice === 'function') { boxOffice(); }
 	},
-	fuckYou: function () {
-		if (typeof fuck_you === 'function') { fuck_you(); }
+	closeAll: function () {
+		if (typeof close_all === 'function') { close_all(); }
 	},
 	reload: function () {
 		location.reload();
@@ -525,7 +525,7 @@ var jawnosConsoleExact = {
 	'calculator();': ['calculator', []],
 	'marketScanArrived();': ['marketScanArrived', []],
 	'marketPhoneScanStop();': ['marketPhoneScanStop', []],
-	'fuck_you();': ['fuckYou', []],
+	'close_all();': ['closeAll', []],
 	'jawnosReloadIcons();': ['jawnosReloadIcons', []],
 	'jawnosPrivateRefresh(0);': ['jawnosPrivateRefresh', [0]],
 	'location.reload()': ['reload', []],

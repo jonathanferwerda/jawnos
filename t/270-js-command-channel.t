@@ -25,7 +25,7 @@ my @accept = (
 	q{$('#next_logo').trigger('click');},
 	q{$('#prev_logo').trigger('click');},
 	q{$('#music_toggle').trigger('click');},
-	q{$('.fuck_you').trigger('click');},
+	q{$('.close_all').trigger('click');},
 	"tree.sound.currentTime = tree.sound.currentTime + 25;\n",
 	"tree.sound.currentTime = tree.sound.currentTime - 15;\n",
 	# the same shapes without a trailing semicolon, and padded

@@ -422,14 +422,14 @@ function jawnosTaskbarKeyboardPins() {
 // window), keyed by a selector into the live menu.
 function jawnosTaskbarFootPinsFrom(root) {
 	var pins = [];
-	root.find('.leave, .site_type_manual_changer_toggle, #now_toggle, #assistant, #navigation_now, .fuck_you').each(function () {
+	root.find('.leave, .site_type_manual_changer_toggle, #now_toggle, #assistant, #navigation_now, .close_all').each(function () {
 		var img = $(this);
 		var id = img.attr('id');
 		var sel;
 		if (id) { sel = '#start_menu #' + id; }
 		else if (img.hasClass('leave')) { sel = '#start_menu .leave'; }
 		else if (img.hasClass('site_type_manual_changer_toggle')) { sel = '#start_menu .site_type_manual_changer_toggle'; }
-		else if (img.hasClass('fuck_you')) { sel = '#start_menu .fuck_you'; }
+		else if (img.hasClass('close_all')) { sel = '#start_menu .close_all'; }
 		else { return; }
 		if (pins.some(function (p) { return p.sel == sel; })) { return; }
 		var hint = img.attr('hint') || (id == 'assistant' ? 'Assistant' : (id || ''));

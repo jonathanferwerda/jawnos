@@ -11,7 +11,7 @@ sub routes {
 	[7767, 'get', '/manager/debrief_grabber', 'action_7767'],
 	[9001, 'get', '/manager/debrief', 'action_9001'],
 	[9002, 'post', '/manager/debrief', 'action_9002'],
-	[7783, 'post', '/manager/fuck_you', 'action_7783'],
+	[7783, 'post', '/manager/close_all', 'action_7783'],
 	[7845, 'get', '/manager/network', 'action_7845'],
 	[7846, 'get', '/manager/controller/snapshot', 'action_7846'],
 		[7847, 'get', '/manager/network/p2p', 'action_7847'],

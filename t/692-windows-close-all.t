@@ -62,7 +62,7 @@ like($help_js, qr/jawnAppWindowsCloseAll\(target\)/,
 # The bird used to remove `.wind` directly: app teardown never ran (the Music
 # player and its Android keepalive kept going with no window on the page), the
 # house roster kept naming the window, and the next tap had nothing to clear.
-my ($bird) = $menu =~ /(function fuck_you\(\) \{.*?\n\})/s;
+my ($bird) = $menu =~ /(function close_all\(\) \{.*?\n\})/s;
 ok($bird, 'the bird handler is found');
 like($bird, qr/\.find\('\.close_button'\)/, 'the bird presses each window\'s own close button');
 like($bird, qr/button\.trigger\('click'\)/, 'through the real close path');
@@ -75,10 +75,10 @@ like($bird, qr/browser_tab_id: sessionStorage\.getItem\('browser_tab_id'\)/,
 unlike($bird, qr/\['#left_view','\.wind'/, 'the bare .wind remove is gone');
 
 my $controller = source('lib/JawnOS/Controller/manager_misc2.pm');
-my ($fuck_route) = $controller =~ /(sub action_7783 \{.*?\n\})/s;
-ok($fuck_route, 'the server bird action is found');
-like($fuck_route, qr/update websockets set windows = \?/, 'the action clears the tab\'s saved window list');
-like($fuck_route, qr/browser_tab_id = \? and ticket_uuid = \?/, 'only for that tab and ticket');
+my ($close_route) = $controller =~ /(sub action_7783 \{.*?\n\})/s;
+ok($close_route, 'the server bird action is found');
+like($close_route, qr/update websockets set windows = \?/, 'the action clears the tab\'s saved window list');
+like($close_route, qr/browser_tab_id = \? and ticket_uuid = \?/, 'only for that tab and ticket');
 
 # startMenuToggle is a global function; the console now names it too so a
 # spoken or scripted turn can open the menu.

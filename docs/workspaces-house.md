@@ -250,11 +250,11 @@ desk as it was left without a hidden desk ever running unseen. A reload likewise
 the desk in front: parked records for other desks are skipped by the retriever until their desk
 is entered.
 
-Clearing the desk from the bird (`fuck_you`) closes every window through its own close path
+Clearing the desk from the bird (`close_all`) closes every window through its own close path
 (close button, app teardown, `window_closer`, media lock) and releases app teardown hooks whose
 window was already gone, so a detached Music player stops its audio and Android keepalive. It then
 writes this machine's empty rosters (`jawnosWorkspaceRosterClear`) and asks the server to clear the
-tab's saved `websockets` window list in `POST /manager/fuck_you`, so the switcher, the Guide and the
+tab's saved `websockets` window list in `POST /manager/close_all`, so the switcher, the Guide and the
 next reload do not bring back the windows just closed.
 
 ### Each machine owns its first desk; a remote desk is in addition
