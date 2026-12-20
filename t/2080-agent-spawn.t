@@ -1,0 +1,358 @@
+#!/usr/bin/perl
+# tests-for: scripts/agent_write_mcp.pl scripts/agent_subagent.pl docs/agent-write-mcp.md .agents/skills/agent-write/SKILL.md
+# covers:    the spawn_agent MCP tool runs a subagent loop over the filtered,
+#           worktree-aware tools, scopes writes to its paths, refuses recursion
+#           and shipping commands, and returns its final summary; the model
+#           bridge reports a bad request cleanly.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use FindBin;
+use IO::Select;
+use JSON::PP ();
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+
+my $git = '';
+for my $dir (split /:/, ($ENV{'PATH'} // '')) {
+	next unless length $dir;
+	if (-x "$dir/git") { $git = "$dir/git"; last; }
+}
+plan skip_all => 'git is required' unless length $git;
+
+my $tmp = tempdir(CLEANUP => 1);
+my $repo = "$tmp/jawnos";
+my $wt = "$repo/.worktrees/task";
+make_path("$repo/scripts", "$repo/lib", "$repo/lib/JawnOS/Domain", "$repo/t");
+
+sub put_file {
+	my ($path, $content) = @_;
+	open(my $fh, '>:raw', $path) or die "open $path: $!";
+	print $fh $content;
+	close $fh;
+}
+
+sub read_raw {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path) or return '';
+	local $/;
+	my $d = <$fh>;
+	close $fh;
+	return defined $d ? $d : '';
+}
+
+sub git_in {
+	my ($dir, @args) = @_;
+	my $old = Cwd::getcwd();
+	chdir($dir) or die "chdir $dir: $!";
+	my $rc = system({ $git } $git, @args);
+	chdir($old);
+	return $rc >> 8;
+}
+
+put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
+put_file("$repo/lib/Thing.pm", "package Thing;\nsub thing {\n\treturn 'thing';\n}\n1;\n");
+put_file("$repo/lib/Other.pm", "package Other;\n1;\n");
+for my $name (qw(agent_write.pl agent_write_mcp.pl agent_subagent.pl)) {
+	copy("$root/scripts/$name", "$repo/scripts/$name") or die "copy $name: $!";
+	chmod(0755, "$repo/scripts/$name");
+}
+copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
+	or die "copy PrivacyFilter.pm: $!";
+put_file("$repo/scripts/tests_for.pl", <<'FAKE');
+#!/usr/bin/perl
+exit 0;
+FAKE
+chmod(0755, "$repo/scripts/tests_for.pl");
+put_file("$repo/scripts/run_tests.pl", "#!/usr/bin/perl\nprint \"1..1\\nok 1 - fake pass\\n\";\nexit 0;\n");
+chmod(0755, "$repo/scripts/run_tests.pl");
+put_file("$repo/scripts/where.pl", "#!/usr/bin/perl\nprint \"named by help::things perl/help/topics_things.pl:12\\n\";\n");
+chmod(0755, "$repo/scripts/where.pl");
+
+is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
+git_in($repo, 'config', 'user.email', 'test@example.com');
+git_in($repo, 'config', 'user.name', 'Test');
+git_in($repo, 'checkout', '-q', '-b', 'working');
+git_in($repo, 'add', '.');
+is(git_in($repo, 'commit', '-q', '-m', 'seed'), 0, 'seed commit');
+is(git_in($repo, 'worktree', 'add', '.worktrees/task', '-b', 'agent/task'), 0, 'task worktree created');
+
+my $fake_model = "$tmp/fake_model.pl";
+put_file($fake_model, <<'FAKE');
+#!/usr/bin/perl
+use strict;
+use warnings;
+use utf8;
+
+use Getopt::Long qw(GetOptions);
+use JSON::PP ();
+
+my ($req_path, $res_path);
+GetOptions('request=s' => \$req_path, 'result=s' => \$res_path) or exit 2;
+my $J = JSON::PP->new->utf8;
+my $plain = JSON::PP->new->canonical;
+
+sub out {
+	my ($h) = @_;
+	open(my $fh, '>:raw', $res_path) or exit 1;
+	print $fh $J->encode($h), "\n";
+	close $fh;
+}
+
+my $mode = $ENV{'SPAWN_FAKE_MODE'} // 'read';
+if ($mode eq 'fail') {
+	out({ ok => 0, error => 'fake model down' });
+	exit 1;
+}
+open(my $fh, '<:raw', $req_path) or do { out({ ok => 0, error => 'no request' }); exit 1 };
+local $/;
+my $raw = <$fh>;
+close $fh;
+my $req = eval { $J->decode(defined $raw ? $raw : '') } || {};
+my $msgs = ref $req->{messages} eq 'ARRAY' ? $req->{messages} : [];
+my $turns = scalar grep { ($_->{role} // '') eq 'assistant' } @$msgs;
+my $last = @$msgs && ref $msgs->[-1] eq 'HASH' ? ($msgs->[-1]{content} // '') : '';
+my $text;
+if ($mode eq 'read') {
+	$text = $turns == 0
+		? $plain->encode({ action => 'read', path => 'lib/Thing.pm' })
+		: $plain->encode({ action => 'done', text => 'SAW:' . (index($last, 'thing') >= 0 ? 'thing' : 'nothing') });
+}
+elsif ($mode eq 'prose') {
+	$text = 'Plain prose summary with no JSON action.';
+}
+elsif ($mode eq 'write' || $mode eq 'write_outside' || $mode eq 'read_write') {
+	$text = $turns == 0
+		? $plain->encode({ action => 'write', path => '.worktrees/task/lib/Out.pm', content => "package Out;\n1;\n" })
+		: $plain->encode({ action => 'done', text => 'OBS:' . $last });
+}
+elsif ($mode eq 'run_blocked' || $mode eq 'run_git') {
+	my $cmd = $mode eq 'run_git' ? 'git commit -am x' : 'perl scripts/restart.pl';
+	$text = $turns == 0
+		? $plain->encode({ action => 'run', command => $cmd })
+		: $plain->encode({ action => 'done', text => 'OBS:' . $last });
+}
+elsif ($mode eq 'bad_json') {
+	$text = $turns == 0
+		? '{"action":"read","path":"lib/Thing.pm"'
+		: $plain->encode({ action => 'done', text => 'AFTER_RETRY' });
+}
+elsif ($mode eq 'unknown') {
+	$text = $turns == 0
+		? $plain->encode({ action => 'spawn_agent', task => 'nested' })
+		: $plain->encode({ action => 'done', text => 'OBS:' . $last });
+}
+else {
+	$text = $plain->encode({ action => 'done', text => 'MODE ' . $mode });
+}
+out({ ok => 1, text => $text });
+FAKE
+
+sub mcp_line {
+	return JSON::PP->new->utf8->encode($_[0]) . "\n";
+}
+
+sub run_mcp_steps {
+	my ($cwd, @requests) = @_;
+	my $old = Cwd::getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = open3($in, $out, $err, $^X, "$repo/scripts/agent_write_mcp.pl");
+	chdir($old);
+	binmode($in, ':raw');
+	binmode($out, ':raw');
+	binmode($err, ':raw');
+	my $se = '';
+	my @msgs;
+	for my $req (@requests) {
+		my $line = mcp_line($req);
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($in, $line, length($line) - $off, $off);
+			die "write mcp request: $!" unless defined $n && $n > 0;
+			$off += $n;
+		}
+		my $buf = '';
+		my $sel = IO::Select->new($out, $err);
+		while ($buf !~ /\n/) {
+			my @ready = $sel->can_read(25);
+			die 'timed out waiting for MCP response' unless @ready;
+			for my $fh (@ready) {
+				my $n = sysread($fh, my $chunk, 65536);
+				if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+				if (fileno($fh) == fileno($out)) { $buf .= $chunk }
+				else { $se .= $chunk }
+			}
+		}
+		my $msg = eval { JSON::PP->new->utf8->decode($buf) };
+		push @msgs, defined $msg ? $msg : { parse_error => $@ };
+	}
+	close $in;
+	my $sel = IO::Select->new($out, $err);
+	while ($sel->count) {
+		for my $fh ($sel->can_read(10)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			$se .= $chunk if fileno($fh) == fileno($err);
+		}
+	}
+	waitpid($pid, 0);
+	return ($? >> 8, \@msgs, $se);
+}
+
+sub spawn_call {
+	my ($id, $args, $mode, $env) = @_;
+	local $ENV{'SPAWN_FAKE_MODE'} = $mode;
+	local $ENV{'JAWNOS_SUBAGENT_MODEL'} = $fake_model;
+	my %restore;
+	for my $k (sort keys %{ $env || {} }) {
+		$restore{$k} = $ENV{$k};
+		$ENV{$k} = $env->{$k};
+	}
+	my ($code, $msgs, $err) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => $id, method => 'tools/call',
+		  params => { name => 'spawn_agent', arguments => $args } });
+	for my $k (sort keys %restore) {
+		if (defined $restore{$k}) { $ENV{$k} = $restore{$k} } else { delete $ENV{$k} }
+	}
+	return ($code, $msgs->[0], $err);
+}
+
+# --- the tool is listed and described for delegation -------------------------
+my ($code, $mlist, $err) = run_mcp_steps($repo,
+	{ jsonrpc => '2.0', id => 1, method => 'tools/list' });
+is($code, 0, 'tools/list exits 0') or diag("stderr: $err");
+my $tools = $mlist->[0]{result}{tools} || [];
+is(scalar(@$tools), 8, 'tools/list includes spawn_agent');
+my %by_name = map { $_->{name} => $_ } @$tools;
+ok($by_name{spawn_agent}, 'spawn_agent is listed');
+is_deeply($by_name{spawn_agent}{inputSchema}{required}, ['task'], 'spawn_agent requires task');
+is_deeply($by_name{spawn_agent}{inputSchema}{properties}{scope}{enum}, ['read', 'write'], 'spawn_agent scope is read or write');
+like($by_name{spawn_agent}{description} // '', qr/cannot see this thread/, 'spawn_agent says the brief must be self-contained');
+like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restarts or starts another subagent/, 'spawn_agent says a subagent cannot ship or recurse');
+
+# --- read scope: the subagent reads through the filtered tool and answers ----
+{
+	my ($c, $r) = spawn_call(10, { task => 'Look at the thing in lib/Thing.pm and report what it is.' }, 'read');
+	is($c, 0, 'read spawn exits 0');
+	ok(!$r->{error}, 'read spawn is not a JSON-RPC error');
+	is($r->{result}{isError}, 0, 'read spawn is not an error result');
+	is($r->{result}{content}[0]{text} // '', 'SAW:thing', 'subagent read the file and returned its summary');
+}
+
+# --- prose reply is accepted as the final answer -----------------------------
+{
+	my ($c, $r) = spawn_call(11, { task => 'Say something.' }, 'prose');
+	is($r->{result}{isError}, 0, 'a prose final answer is not an error');
+	like($r->{result}{content}[0]{text} // '', qr/Plain prose summary/, 'prose reply is returned as the summary');
+}
+
+# --- a malformed action gets one bounce, then finishes -----------------------
+{
+	my ($c, $r) = spawn_call(12, { task => 'Read the thing.' }, 'bad_json');
+	is($r->{result}{isError}, 0, 'bad JSON action recovers');
+	is($r->{result}{content}[0]{text} // '', 'AFTER_RETRY', 'the retried turn completes the task');
+}
+
+# --- an unknown action (including a nested spawn) is refused -----------------
+{
+	my ($c, $r) = spawn_call(13, { task => 'Try to nest.' }, 'unknown');
+	is($r->{result}{isError}, 0, 'unknown action does not fail the spawn');
+	like($r->{result}{content}[0]{text} // '', qr/refused: a subagent may not "spawn_agent"/, 'a subagent may not call spawn_agent');
+}
+
+# --- read scope refuses writes, and nothing lands in the worktree ------------
+{
+	unlink "$wt/lib/Out.pm";
+	my ($c, $r) = spawn_call(14, { task => 'Write a file.', scope => 'read' }, 'read_write');
+	is($r->{result}{isError}, 0, 'read-scope write attempt still completes');
+	like($r->{result}{content}[0]{text} // '', qr/read-only/, 'read scope tells the subagent it is read-only');
+	ok(!-e "$wt/lib/Out.pm", 'read scope wrote no file');
+}
+
+# --- write scope writes inside its paths -------------------------------------
+{
+	unlink "$wt/lib/Out.pm";
+	my ($c, $r) = spawn_call(15, {
+		task => 'Create the file.',
+		scope => 'write',
+		paths => ['.worktrees/task/lib'],
+	}, 'write');
+	is($r->{result}{isError}, 0, 'write spawn succeeds') or diag('got: ' . ($r->{result}{content}[0]{text} // ''));
+	ok(-f "$wt/lib/Out.pm", 'write scope wrote the file in the worktree');
+	is(read_raw("$wt/lib/Out.pm"), "package Out;\n1;\n", 'the written content is exact');
+	ok(!-e "$repo/lib/Out.pm", 'the primary checkout was not touched');
+}
+
+# --- write scope refuses a path outside its allowed paths --------------------
+{
+	unlink "$wt/lib/Out.pm";
+	my ($c, $r) = spawn_call(16, {
+		task => 'Create the file.',
+		scope => 'write',
+		paths => ['.worktrees/task/lib/Allowed.pm'],
+	}, 'write_outside');
+	is($r->{result}{isError}, 0, 'out-of-scope write attempt still completes');
+	like($r->{result}{content}[0]{text} // '', qr/not one of this subagent's allowed paths/, 'out-of-scope write is refused');
+	ok(!-e "$wt/lib/Out.pm", 'out-of-scope write wrote nothing');
+}
+
+# --- run refuses shipping and restarting commands ----------------------------
+for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart script'],
+              [18, 'run_git', qr/may not commit, push/, 'git commit']) {
+	my ($id, $mode, $re, $label) = @$case;
+	my ($c, $r) = spawn_call($id, { task => 'Do a forbidden command.' }, $mode);
+	is($r->{result}{isError}, 0, "$label attempt still completes");
+	like($r->{result}{content}[0]{text} // '', $re, "$label is refused");
+}
+
+# --- a failed model call is an error result with the reason ------------------
+{
+	my ($c, $r) = spawn_call(19, { task => 'Will fail.' }, 'fail');
+	is($c, 0, 'failed-model spawn exits 0');
+	is($r->{result}{isError}, 1, 'failed-model spawn is an error result');
+	like($r->{result}{content}[0]{text} // '', qr/fake model down/, 'the model error is returned');
+}
+
+# --- recursion is refused at the tool boundary and in bad arguments ----------
+{
+	my ($c, $r) = spawn_call(20, { task => 'Nested.' }, 'read', { JAWNOS_SUBAGENT_DEPTH => 1 });
+	is($r->{result}{isError}, 1, 'a depth-1 server refuses spawn_agent');
+	like($r->{result}{content}[0]{text} // '', qr/may not start another subagent/, 'the recursion refusal names the rule');
+}
+{
+	my ($c, $r) = spawn_call(21, { task => 'x', scope => 'write' }, 'read');
+	ok($r->{error}, 'write scope without paths is a JSON-RPC error');
+	is($r->{error}{code}, -32602, 'missing paths is -32602');
+	like($r->{error}{message} // '', qr/write scope needs a non-empty paths list/, 'the error says paths are required');
+}
+{
+	my ($c, $r) = spawn_call(22, { task => '' }, 'read');
+	ok($r->{error}, 'empty task is a JSON-RPC error');
+	is($r->{error}{code}, -32602, 'empty task is -32602');
+}
+
+# --- the bridge script fails cleanly on a missing request --------------------
+{
+	my $res = "$tmp/bridge-result.json";
+	my $code = system($^X, "$repo/scripts/agent_subagent.pl",
+		'--request', "$tmp/does-not-exist.json", '--result', $res);
+	my $rc = $code >> 8;
+	is($rc, 1, 'the bridge exits 1 on a missing request');
+	my $out = eval { JSON::PP->new->utf8->decode(read_raw($res)) } || {};
+	is($out->{ok}, 0, 'the bridge result says ok is false');
+	like($out->{error} // '', qr/cannot read request/, 'the bridge names the read failure');
+}
+
+done_testing();

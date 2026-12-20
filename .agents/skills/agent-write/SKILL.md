@@ -161,6 +161,18 @@ command.
   `scripts/where.pl <path>`, and path-specific `hint:` lines (name maps, help
   topic, jawncode, language, icons, firmware, new-file test claim).
 
+## Delegating to a subagent
+
+If the `spawn_agent` tool is available, hand one self-contained investigation
+or scoped edit to a subagent instead of reading a wide tree in the main thread:
+`{"task":"...","scope":"read"}` (the default) reads, searches and runs
+checks; `{"scope":"write","paths":["jawnos/.worktrees/<task>/lib/..."]}` also
+lets it write or patch inside those paths. A subagent starts with none of this
+thread's history, so put exact paths, symbols, constraints and the output
+format in `task`. It cannot spawn another agent, commit, push or restart. Run
+independent tasks as parallel `spawn_agent` calls on disjoint paths, then
+review and commit in the main thread.
+
 ## After the write
 
 - Add or update the test and the app's help topic in the **same commit** as the

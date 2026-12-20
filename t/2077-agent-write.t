@@ -808,7 +808,7 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 7, 'MCP tools/list returns seven tools');
+is(scalar(@$tools), 8, 'MCP tools/list returns eight tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_write}, 'MCP tools/list has jawnos_write');
 ok($tool_by_name{jawnos_patch}, 'MCP tools/list has jawnos_patch');
@@ -817,6 +817,7 @@ ok($tool_by_name{jawnos_grep}, 'MCP tools/list has jawnos_grep');
 ok($tool_by_name{jawnos_where}, 'MCP tools/list has jawnos_where');
 ok($tool_by_name{jawnos_semantic}, 'MCP tools/list has jawnos_semantic');
 ok($tool_by_name{jawnos_run}, 'MCP tools/list has jawnos_run');
+ok($tool_by_name{spawn_agent}, 'MCP tools/list has spawn_agent');
 like($tool_by_name{jawnos_where}{description}, qr/Prefer this tool over grepping or shelling out/, 'jawnos_where says to prefer the tool');
 like($tool_by_name{jawnos_semantic}{description}, qr/Use this first for a change described in plain words/, 'jawnos_semantic says to use it first for plain words');
 like($tool_by_name{jawnos_grep}{description}, qr/bare identifier pattern.*refused once until jawnos_where/s,

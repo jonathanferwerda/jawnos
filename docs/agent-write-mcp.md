@@ -13,7 +13,8 @@ an agent profile that disables the native file and terminal tools.
 `scripts/agent_write_mcp.pl` is a standalone, line-delimited JSON-RPC 2.0
 server over stdin/stdout (UTF-8). It needs only core Perl modules and runs
 `scripts/agent_write.pl` next to itself with `IPC::Open3` (list form, no
-shell), always passing `--json` and cwd = the repo root above `scripts/`.
+shell), always passing `--json` and cwd = the repo root above `scripts/`. The
+`spawn_agent` tool also runs `scripts/agent_subagent.pl` for each model call.
 
 Use the dedicated lookup tools rather than shelling out: `jawnos_where` before grepping for a
 name, route, help topic or file, and `jawnos_semantic` first for a change described in plain
@@ -62,6 +63,21 @@ Tools:
   `PrivacyFilter`, so commands like `perl scripts/guide_audit.pl --days 7` or
   `perl scripts/tests_for.pl ... --run` work without exposing raw private or
   censor-triggering text. Exit status is reported.
+- `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
+  default, or `write`), `paths` (repo paths it may write within; required for
+  `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
+  240). Runs a subagent loop in the calling worker thread with `jawnos_read`,
+  `jawnos_grep`, `jawnos_where`, `jawnos_semantic` and `jawnos_run` (shipping
+  and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
+  inside `paths` when `scope` is `write`. Tools run in process, so the subagent
+  shares the server's one `PrivacyFilter` state and placeholder numbering. The
+  model comes from the Coding agent's configured model via
+  `scripts/agent_subagent.pl` (booting `perl/Manager.pl` once per turn). A
+  subagent cannot see this thread, start another subagent, commit, push or
+  restart; up to 8 run at once per server process. `JAWNOS_SUBAGENT_HOME` names
+  the house checkout the bridge boots when it is not the script's parent (the
+  worktree case); `JAWNOS_SUBAGENT_MODEL` points at a substitute model script
+  (tests use a fake one).
 
 All read-side output comes from one `PrivacyFilter` state per MCP process, so
 repeated reads use the same placeholders. The server handles requests
@@ -142,7 +158,8 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_grep": true,
               "jawnos_where": true,
               "jawnos_semantic": true,
-              "jawnos_run": true
+              "jawnos_run": true,
+              "spawn_agent": true
             }
           }
         }
@@ -166,7 +183,8 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_grep": { "default": "allow" },
         "mcp:jawnos-write:jawnos_where": { "default": "allow" },
         "mcp:jawnos-write:jawnos_semantic": { "default": "allow" },
-        "mcp:jawnos-write:jawnos_run": { "default": "allow" }
+        "mcp:jawnos-write:jawnos_run": { "default": "allow" },
+        "mcp:jawnos-write:spawn_agent": { "default": "allow" }
       }
     }
   }

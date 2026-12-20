@@ -9,6 +9,7 @@ use utf8;
 
 use Cwd qw(abs_path getcwd);
 use Encode ();
+use File::Temp ();
 use File::Basename qw(basename dirname);
 use FindBin qw($Bin);
 use IO::Select;
@@ -37,6 +38,13 @@ my $CLIENT_NAME :shared = '';
 my %WHERE_LOOKED :shared;
 my %GREP_BOUNCED :shared;
 my $LOOKUP_LOCK :shared;
+# Subagents run inside a worker thread and call the tools in process, so they
+# share this server's privacy state and placeholder numbering. A cap keeps a
+# batch of spawn_agent calls from multiplying model spend without bound.
+my $SPAWN_ACTIVE :shared = 0;
+my $SPAWN_LOCK :shared;
+my $SPAWN_LIMIT = 8;
+my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
 
 # Every read-side tool returns text through the privacy filter. One state for the
 # server process keeps numbered placeholders consistent across reads, and
@@ -476,6 +484,30 @@ sub tool_list {
 				additionalProperties => JSON::PP::false(),
 			},
 		},
+		{
+			name => 'spawn_agent',
+			description => 'Run a subagent that does one self-contained task with the jawnos tools '
+				. 'and returns its short summary. A subagent cannot see this thread: put exact paths, '
+				. 'symbols, constraints and the required output format in task. scope "read" (the '
+				. 'default) lets it use jawnos_read, jawnos_grep, jawnos_where, jawnos_semantic and '
+				. 'jawnos_run for checks; scope "write" also needs paths (the repo paths it may write '
+				. 'within, the same way you would name them to jawnos_write) and lets it use jawnos_write '
+				. 'and jawnos_patch inside those paths. A subagent never commits, pushes, restarts or '
+				. 'starts another subagent. Send several spawn_agent calls in one message to run them in '
+				. 'parallel; keep them on disjoint paths.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					task => { type => 'string' },
+					scope => { type => 'string', enum => ['read', 'write'] },
+					paths => { type => 'array', items => { type => 'string' } },
+					max_turns => { type => 'integer' },
+					timeout => { type => 'integer' },
+				},
+				required => ['task'],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
 	];
 }
 
@@ -833,6 +865,364 @@ sub call_semantic_tool {
 	return (tool_result($error, 1), undef);
 }
 
+sub spawn_norm_path {
+	my ($p) = @_;
+	my $n = defined $p ? "$p" : '';
+	$n =~ s/^\s+|\s+$//g;
+	$n =~ s{^\./+}{};
+	$n =~ s{^/+}{};
+	my $pname = basename($PRIMARY);
+	if (length $pname) { $n =~ s{^\Q$pname\E/+}{} }
+	return $n;
+}
+
+# A write is allowed only under one of the spawn's paths and never in the
+# things no subagent may touch. The raw path and the resolved path (relative to
+# the worktree root) are both tested, so a caller may name paths either the way
+# the agent passes them to jawnos_write or worktree-relative.
+sub spawn_write_ok {
+	my ($path, $paths) = @_;
+	return 0 unless ref $paths eq 'ARRAY' && @$paths;
+	my $raw = spawn_norm_path($path);
+	return 0 unless length $raw;
+	return 0 if $raw =~ m{(^|/)\.\.(/|$)};
+	return 0 if $raw =~ m{[\x00-\x1f"`\\]};
+	my @deny = qw(.git .secrets .president voices VERSION database releases desktop/mkosi config.json);
+	foreach my $d (@deny) {
+		return 0 if $raw eq $d || index($raw, "$d/") == 0;
+	}
+	return 0 if $raw eq '.shots/ticket.txt';
+	my ($abs, $root, $rel) = resolve_read_path($path);
+	return 0 unless defined $abs && length $abs;
+	$rel = spawn_norm_path($rel);
+	foreach my $allowed (@$paths) {
+		next unless length $allowed;
+		return 1 if $allowed eq '.';
+		return 1 if $raw eq $allowed || index($raw, "$allowed/") == 0;
+		return 1 if length $rel && ($rel eq $allowed || index($rel, "$allowed/") == 0);
+	}
+	return 0;
+}
+
+sub spawn_run_ok {
+	my ($command) = @_;
+	my $c = defined $command ? "$command" : '';
+	$c =~ s/^\s+|\s+$//g;
+	return 0 if $c =~ m{\bgit\s+(?:commit|push|checkout|reset|clean|branch|tag|merge|rebase|worktree)\b};
+	for my $word (split /\s+/, $c) {
+		(my $base = $word) =~ s{.*/}{};
+		return 0 if $base =~ /^(?:restart|manager_killer|app_build|app_publish|git_bootstrap_update|git_peer_update|version_bump|land_enqueue|land_promote|agent_land)\.pl$/;
+	}
+	return 1;
+}
+
+sub spawn_system_prompt {
+	my ($scope, $paths) = @_;
+	my $write = $scope eq 'write';
+	my @lines = (
+		'You are a subagent in the JawnOS repository. Do only the task given below. Do not ask questions and never commit, push, restart or start another agent.',
+		'Reply with exactly one JSON object on one line per turn and nothing else. Each object is one action:',
+		'{"action":"read","path":"...","offset":1,"limit":100} - read a file or line range (offset is 1-based; limit is lines; optional max_bytes).',
+		'{"action":"grep","pattern":"...","path":"...","include":"*.pm","max_matches":20} - regex search over text files; ask "where" first for a named symbol and never grep a bare identifier before that.',
+		'{"action":"where","name":"..."} or {"action":"where","outline":"path"} - locate a symbol, route, help topic or file, or outline a file\'s declarations; optional "body":true and "context":N.',
+		'{"action":"semantic","query":"plain words","limit":8} - rank code chunks by meaning; the first move for a plain-words change.',
+		'{"action":"run","command":"...","cwd":"...","timeout":60} - one shell command for checks and searches; never commit, push, reset, or run a restart/land/bump/publish script.',
+	);
+	if ($write) {
+		push @lines,
+			'{"action":"write","path":"...","content":"..."} - write a whole file; path must be inside ALLOWED PATHS.',
+			'{"action":"patch","path":"...","edits":[{"old":"...","new":"..."}]} - patch a file; path must be inside ALLOWED PATHS; a "diff" unified diff is accepted instead of "edits".';
+	}
+	push @lines,
+		'{"action":"done","text":"short summary of what you found or changed"} - finish the task.',
+		'Rules: hidden values appear as placeholders like jane@example.com; copy them exactly in any edit. Read only what you need and keep the final summary short and factual. '
+		. 'Scope: ' . $scope . '. '
+		. (@$paths ? ('Allowed paths: ' . join(', ', @$paths) . '.') : 'Read-only: do not write or patch files.');
+	return join("\n", @lines) . "\n";
+}
+
+sub spawn_parse_action {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	my $t = $text;
+	$t =~ s/```(?:json)?//gi;
+	my $start = index($t, '{');
+	return undef if $start < 0;
+	my $end = rindex($t, '}');
+	return undef if $end < $start;
+	my $candidate = substr($t, $start, $end - $start + 1);
+	my $act = eval { $JSON->decode($candidate) };
+	return undef unless ref $act eq 'HASH';
+	return $act;
+}
+
+sub spawn_looks_action {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	return 1 if $text =~ /"action"\s*:/;
+	return 1 if $text =~ /^\s*```/;
+	return 0;
+}
+
+sub spawn_action_call {
+	my ($verb, $act, $scope, $paths) = @_;
+	$verb = lc(defined $verb ? "$verb" : '');
+	return (undef, undef, 'unknown action: use read, grep, where, semantic, run or done')
+		unless length $verb;
+	if ($verb eq 'read') {
+		my %a;
+		for my $k (qw(path offset limit max_bytes)) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		return ('jawnos_read', \%a, undef);
+	}
+	if ($verb eq 'grep') {
+		my %a;
+		for my $k (qw(pattern path include max_matches case_sensitive)) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		return ('jawnos_grep', \%a, undef);
+	}
+	if ($verb eq 'where') {
+		my %a;
+		for my $k (qw(name outline body context terse)) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		return ('jawnos_where', \%a, undef);
+	}
+	if ($verb eq 'semantic') {
+		my %a;
+		for my $k (qw(query limit)) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		return ('jawnos_semantic', \%a, undef);
+	}
+	if ($verb eq 'run' || $verb eq 'terminal') {
+		my %a;
+		for my $k (qw(command cwd timeout)) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		my $cmd = defined $a{command} ? "$a{command}" : '';
+		return (undef, undef, 'refused: a subagent may not commit, push, reset or run a restart/land/bump/publish script')
+			unless spawn_run_ok($cmd);
+		return ('jawnos_run', \%a, undef);
+	}
+	if ($verb eq 'write' || $verb eq 'patch') {
+		return (undef, undef, 'refused: this subagent is read-only (spawn it with scope "write" and paths to edit)')
+			unless $scope eq 'write';
+		my $path = defined $act->{path} ? "$act->{path}" : '';
+		return (undef, undef, "refused: that path is not one of this subagent's allowed paths")
+			unless spawn_write_ok($path, $paths);
+		my @keys = $verb eq 'write'
+			? qw(path content test dry_run expect_sha256)
+			: qw(path edits diff test dry_run expect_sha256);
+		my %a;
+		for my $k (@keys) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		return ($verb eq 'write' ? 'jawnos_write' : 'jawnos_patch', \%a, undef);
+	}
+	return (undef, undef, 'refused: a subagent may not "' . $verb . '"');
+}
+
+sub spawn_model_call {
+	my ($opt, $dir, $messages, $deadline) = @_;
+	my $req_file = "$dir/request.json";
+	my $res_file = "$dir/response.json";
+	my $req = { messages => $messages, max_tokens => $opt->{max_tokens} };
+	open(my $fh, '>:raw', $req_file) or return (undef, "cannot write the model request: $!");
+	print $fh $JSON->encode($req);
+	close $fh;
+	unlink $res_file if -e $res_file;
+	my $left = $deadline - time();
+	return (undef, 'the subagent ran out of time') if $left <= 0;
+	my $call_timeout = $left > 150 ? 150 : $left;
+	my $model_cmd = (defined $ENV{'JAWNOS_SUBAGENT_MODEL'} && length $ENV{'JAWNOS_SUBAGENT_MODEL'})
+		? $ENV{'JAWNOS_SUBAGENT_MODEL'} : $SUBAGENT_SCRIPT;
+	my ($code, $out, $err, $timed_out) = run_cmd_capture($REPO, $call_timeout,
+		$^X, $model_cmd, '--request', $req_file, '--result', $res_file);
+	return (undef, "the model call timed out after ${call_timeout}s") if $timed_out;
+	my $raw = '';
+	if (-f $res_file) {
+		open(my $rfh, '<:raw', $res_file) or return (undef, 'cannot read the model reply');
+		local $/;
+		$raw = <$rfh>;
+		close $rfh;
+		$raw = '' unless defined $raw;
+	}
+	my $decoded = length $raw ? eval { $JSON->decode($raw) } : undef;
+	if (ref $decoded eq 'HASH') {
+		return ($decoded->{text}, undef) if $decoded->{ok};
+		my $e = (defined $decoded->{error} && length $decoded->{error}) ? "$decoded->{error}" : 'the model call failed';
+		return (undef, privacy_filter_text($e));
+	}
+	my $text = decode_text(length $out ? $out : $err);
+	$text = privacy_filter_text($text);
+	$text =~ s/^\s+|\s+$//g;
+	$text = substr($text, 0, 800);
+	return (undef, length $text ? $text : 'the model call failed (exit ' . $code . ')');
+}
+
+sub spawn_loop {
+	my ($opt, $dir) = @_;
+	my $scope = $opt->{scope};
+	my @paths = @{ $opt->{paths} || [] };
+	my $deadline = time() + $opt->{timeout};
+	my $messages = [
+		{ role => 'system', content => spawn_system_prompt($scope, \@paths) },
+		{ role => 'user', content => 'TASK: ' . $opt->{task} . "\n\nWorking folder: " . $opt->{cwd}
+			. "\nReply with one JSON action per turn; finish with {\"action\":\"done\",\"text\":\"...\"}." },
+	];
+	my $last_obs = '';
+	my $turns = 0;
+	my ($final, $done);
+	while ($turns++ < $opt->{max_turns}) {
+		my ($reply, $merr) = spawn_model_call($opt, $dir, $messages, $deadline);
+		return (0, "the subagent's model call failed: " . (defined $merr ? $merr : 'unknown error'))
+			unless defined $reply;
+		push @$messages, { role => 'assistant', content => $reply };
+		my $act = spawn_parse_action($reply);
+		if (!$act) {
+			if (spawn_looks_action($reply) && $turns < $opt->{max_turns}) {
+				push @$messages, { role => 'user', content => 'Your previous reply was not one complete JSON action object. Reply with exactly one JSON object on one line and nothing else.' };
+				next;
+			}
+			$final = "$reply";
+			$final =~ s/^\s+|\s+$//g;
+			$done = 1;
+			last;
+		}
+		my $verb = (defined $act->{action} ? "$act->{action}" : '');
+		if (lc($verb) eq 'done' || lc($verb) eq 'say') {
+			$final = defined $act->{text} ? "$act->{text}"
+				: (defined $act->{summary} ? "$act->{summary}" : '');
+			$done = 1;
+			last;
+		}
+		my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths);
+		my $obs;
+		if (defined $refusal) {
+			$obs = $refusal;
+		}
+		elsif (!defined $tool) {
+			$obs = 'refused: that action did not map to a tool';
+		}
+		else {
+			my ($res, $terr) = call_tool($tool, $targs);
+			if ($terr) {
+				$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
+			}
+			else {
+				$obs = $res->{content}[0]{text};
+				$obs = '' unless defined $obs;
+				$obs = '(no output)' unless length $obs;
+			}
+		}
+		$obs = substr($obs, 0, 12_000) . "\n... [observation truncated]" if length($obs) > 12_000;
+		$last_obs = $obs;
+		push @$messages, { role => 'user', content => "OBSERVATION:\n" . $obs };
+		my $total = 0;
+		$total += length($_->{content}) for @$messages;
+		while ($total > 140_000 && scalar(@$messages) > 5) {
+			my @old = splice(@$messages, 2, 2);
+			$total -= length($_->{content}) for @old;
+		}
+	}
+	unless ($done) {
+		my $tail = length($last_obs) ? substr($last_obs, 0, 600) : '';
+		return (0, "the subagent used all $opt->{max_turns} turns without finishing"
+			. (length $tail ? "\nlast observation:\n$tail" : ''));
+	}
+	$final = defined $final ? "$final" : '';
+	$final =~ s/^\s+|\s+$//g;
+	$final = 'the subagent finished without a summary' unless length $final;
+	return (1, $final);
+}
+
+sub spawn_run {
+	my ($opt) = @_;
+	my $dir = File::Temp::tempdir('jawnos-spawn-XXXXXX', TMPDIR => 1, CLEANUP => 0);
+	return (0, 'cannot create a scratch folder for the subagent')
+		unless defined $dir && length $dir;
+	my ($ok, $text) = eval { spawn_loop($opt, $dir) };
+	my $err = $@;
+	unlink "$dir/request.json", "$dir/response.json";
+	rmdir $dir;
+	if ($err) {
+		my $e = "$err";
+		$e =~ s/\s+$//;
+		return (0, length $e ? $e : 'the subagent failed');
+	}
+	return ($ok ? 1 : 0, defined $text ? $text : '');
+}
+
+sub call_spawn_agent_tool {
+	my ($args) = @_;
+	my $e = check_keys($args, qw(task scope paths max_turns timeout));
+	return _bad_arg($e) if defined $e;
+	my $depth = defined $ENV{'JAWNOS_SUBAGENT_DEPTH'} ? $ENV{'JAWNOS_SUBAGENT_DEPTH'} : 0;
+	if ($depth =~ /^\d+$/ && $depth >= 1) {
+		return (tool_result('refused: a subagent may not start another subagent', 1), undef);
+	}
+	my $task = $args->{task};
+	return _bad_arg('task must be a non-empty string')
+		unless is_str($task) && length $task && length($task) <= 12000;
+	my $scope = defined $args->{scope} ? $args->{scope} : 'read';
+	return _bad_arg('scope must be "read" or "write"')
+		unless is_str($scope) && ($scope eq 'read' || $scope eq 'write');
+	my @paths;
+	if (defined $args->{paths}) {
+		return _bad_arg('paths must be an array of repo paths') unless ref $args->{paths} eq 'ARRAY';
+		for my $p (@{ $args->{paths} }) {
+			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
+			my $n = spawn_norm_path($p);
+			return _bad_arg("path not allowed: $p")
+				unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/;
+			push @paths, $n;
+		}
+	}
+	return _bad_arg('write scope needs a non-empty paths list') if $scope eq 'write' && !@paths;
+	my ($max_turns, $me) = _int_arg($args->{max_turns}, 'max_turns', 1, 24);
+	return _bad_arg($me) if defined $me;
+	$max_turns //= 12;
+	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 5, 600);
+	return _bad_arg($te) if defined $te;
+	$timeout //= 240;
+	{
+		lock($SPAWN_LOCK);
+		if ($SPAWN_ACTIVE >= $SPAWN_LIMIT) {
+			return (tool_result("refused: $SPAWN_LIMIT subagents are already running in this session", 1), undef);
+		}
+		$SPAWN_ACTIVE++;
+	}
+	my $cwd = getcwd() || $REPO;
+	my $opt = {
+		task => privacy_filter_text($task),
+		scope => $scope,
+		paths => [ @paths ],
+		max_turns => $max_turns,
+		timeout => $timeout,
+		cwd => $cwd,
+		max_tokens => 8192,
+	};
+	my @res = eval { spawn_run($opt) };
+	my $err = $@;
+	{
+		lock($SPAWN_LOCK);
+		$SPAWN_ACTIVE--;
+	}
+	if ($err) {
+		my $why = "$err";
+		$why =~ s/\s+$//;
+		$why = 'the subagent failed' unless length $why;
+		return (tool_result(privacy_filter_text($why), 1), undef);
+	}
+	my ($ok, $text) = @res ? @res : (0, 'the subagent failed');
+	$text = '' unless defined $text;
+	$text = privacy_filter_text($text);
+	return (tool_result($text, $ok ? 0 : 1), undef);
+}
+
 sub call_tool {
 	my ($name, $args) = @_;
 	return call_read_tool($args) if $name eq 'jawnos_read';
@@ -840,6 +1230,7 @@ sub call_tool {
 	return call_where_tool($args) if $name eq 'jawnos_where';
 	return call_semantic_tool($args) if $name eq 'jawnos_semantic';
 	return call_run_tool($args) if $name eq 'jawnos_run';
+	return call_spawn_agent_tool($args) if $name eq 'spawn_agent';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
 		unless $name eq 'jawnos_write' || $name eq 'jawnos_patch';
 
@@ -1010,7 +1401,8 @@ sub handle_line {
 					. 'pattern that is a bare identifier is refused once until jawnos_where answers it - '
 					. 'grep only for a literal, string or comment. Use jawnos_read for '
 					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
-					. 'commands. Do not invoke scripts/where.pl or scripts/code_index.pl through '
+					. 'commands. Use spawn_agent to hand a self-contained investigation or scoped edit to a '
+					. 'subagent. Do not invoke scripts/where.pl or scripts/code_index.pl through '
 					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '
 					. 'the agent caller.',
 			},
