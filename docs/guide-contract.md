@@ -42,21 +42,25 @@ six record verbs, the house verbs `stop` and `generate`, and the teaching verbs
 | `unalias` | `{"verb":"unalias","alias":"zzz"}` | forgets a word the person taught |
 
 `act` also has general shapes that need no app action: `open`, `close`,
-`play_music`, `remind`, `open_url` and `screen`. A reminder's `when` is the
+`play_music`, `remind`, `open_url`, `browser` and `screen`. A reminder's `when` is the
 person's own words, never an epoch.
 
 `open_url` opens `url` (an http or https address; a bare host with a dot is made
 https) in `browser` when named (including `jawnos-browse`, the JawnOS browser),
 or the system browser, on the desktop, and through the phone's `open.url`
 bridge on Android. `act` with `do: "browser"` works the JawnOS browser page:
-`action` (or `op`) is `read`, `click`, `fill`, `type`, `scroll`, `back`,
-`forward`, `reload`, `search` or `open`. A click, fill or type takes `target` (a
-key such as `b3` or `f1` from the last read, or a label matching exactly one
-control); fill and type take `text` (fill replaces the value, type appends to
-it); search takes `query`; open takes `url`; scroll takes `direction` and
-`amount`; `expect` may carry `url_contains`, `title_contains` or
-`text_contains`. The next turn receives a `BROWSER PAGE` block with the page's
-title, URL, keyed controls and visible text, which stays volatile for that
+`action` (or `op`) is `read`, `click`, `hover`, `fill`, `type`, `select`, `key`,
+`scroll`, `back`, `forward`, `reload`, `search` or `open`. A click, hover,
+fill, type or select takes `target` (a key such as `b3` or `f1` from the last
+read, or a label matching exactly one control); fill and type take `text` (fill
+replaces the value, type appends to it); select takes `text` as the option
+label or value; key takes `key` (Enter, Escape, Tab, Space, an arrow, Home,
+End, PageUp or PageDown) and optional `mods` (shift only; delete, backspace and
+ctrl/alt/meta need the person's confirmation and are refused); search takes
+`query`; open takes `url`; scroll takes `direction` and `amount`; `expect` may
+carry `url_contains`, `title_contains` or `text_contains`. The next turn
+receives a `BROWSER PAGE` block with the page's title, URL, keyed controls
+(including a select's options) and visible text, which stays volatile for that
 turn and is never stored. Destructive controls are refused, and a password or
 file field is never filled. `screen` with `action: "read"`
 returns the active screen's visible text and node ids. On the phone it uses the

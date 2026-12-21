@@ -413,6 +413,22 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 						  value => $req->{'text'} },
 					],
 				);
+			} elsif ($cmd eq 'hover') {
+				$ans = $read_snap->(action => 'hover', target => $req->{'target'},
+					label => 'Donnie Darko');
+			} elsif ($cmd eq 'select') {
+				$ans = $read_snap->(
+					action => 'select', target => $req->{'target'}, label => 'Quality',
+					controls => [
+						{ key => 'f1', role => 'select', label => 'Quality', field => 1,
+						  value => 'hd',
+						  options => [ { label => 'Auto', value => 'auto' },
+							       { label => 'HD', value => 'hd', selected => 1 } ] },
+					],
+				);
+			} elsif ($cmd eq 'key') {
+				$ans = $read_snap->(action => 'key', key => $req->{'key'},
+					mods => ref $req->{'mods'} eq 'ARRAY' ? $req->{'mods'} : []);
 			} elsif ($cmd eq 'click') {
 				if (($req->{'target'} // '') eq 'b3') {
 					$ans = { ok => 0, error => 'That control looks destructive ("Delete"); I will not press it without the person\'s confirmation.' };
@@ -513,6 +529,18 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		my $scrolled = subs::guide_device_browse({ do => 'scroll', direction => 'up', amount => 5 });
 		ok($scrolled->{'ok'}, 'browser scroll runs');
 		like($scrolled->{'speech'}, qr/^Scrolled up 5\./, 'and reports the direction and steps');
+		my $hovered = subs::guide_device_browse({ do => 'hover', target => 'b2' });
+		ok($hovered->{'ok'}, 'browser hover runs');
+		like($hovered->{'speech'}, qr/^Hovered b2 "Donnie Darko"\./, 'and names the hovered control');
+		my $selected = subs::guide_device_browse({ do => 'select', target => 'f1', text => 'HD' });
+		ok($selected->{'ok'}, 'browser select chooses an option');
+		like($selected->{'speech'}, qr/^Selected f1\./, 'and reports the list');
+		my $keyed = subs::guide_device_browse({ do => 'key', key => 'Enter', mods => 'shift' });
+		ok($keyed->{'ok'}, 'browser key sends a key');
+		like($keyed->{'speech'}, qr/^Pressed enter\./, 'and names the key');
+		my $no_key = subs::guide_device_browse({ do => 'key' });
+		ok(!$no_key->{'ok'}, 'a key action without a key fails');
+		like($no_key->{'speech'}, qr/Which key should I press\?/, 'asking which key');
 		my $reqs = $read_requests->();
 		is($reqs->[0]{'cmd'}, 'read', 'the first request was a read');
 		is($reqs->[1]{'cmd'}, 'read', 'the prompt snapshot was a read');
@@ -530,6 +558,13 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		is($reqs->[8]{'cmd'}, 'scroll', 'the scroll reached the socket');
 		is($reqs->[8]{'direction'}, 'up', 'with the direction');
 		is($reqs->[8]{'amount'}, 5, 'and the step count');
+		is($reqs->[9]{'cmd'}, 'hover', 'the hover reached the socket');
+		is($reqs->[9]{'target'}, 'b2', 'with its control');
+		is($reqs->[10]{'cmd'}, 'select', 'the select reached the socket');
+		is($reqs->[10]{'text'}, 'HD', 'with the option');
+		is($reqs->[11]{'cmd'}, 'key', 'the key reached the socket');
+		is($reqs->[11]{'key'}, 'enter', 'with the key name');
+		is($reqs->[11]{'mods'}[0], 'shift', 'and the shift modifier');
 		my $ctl = DeviceGuideCtl->new(param => {});
 		my $verb = Manager::guide_verb_execute($ctl, { action => 'browser', do => 'read' });
 		ok(ref $verb eq 'HASH' && $verb->{'ok'}, 'the Guide executor runs the browser action');

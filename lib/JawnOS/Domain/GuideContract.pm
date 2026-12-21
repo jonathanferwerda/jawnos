@@ -683,8 +683,8 @@ sub guide_contract_normalize {
 				refresh => 'reload', backward => 'back', raise => 'focus',
 			);
 			$sub = $alias{$sub} if defined $alias{$sub};
-			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, fill, type, scroll, back, forward, reload or focus.' }
-				unless $sub =~ /^(?:read|open|search|click|fill|type|scroll|back|forward|reload|focus)$/;
+			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, hover, fill, type, select, key, scroll, back, forward, reload or focus.' }
+				unless $sub =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus)$/;
 			my %browse = (action => 'browser', do => $sub);
 			my $target = '';
 			foreach my $bag ($action, $params) {
@@ -697,10 +697,12 @@ sub guide_contract_normalize {
 				last if length $target;
 			}
 			$target =~ s/^\s+|\s+$//g;
-			if ($sub eq 'click' || $sub eq 'fill' || $sub eq 'type') {
-				return { action => 'ask', text => ($sub eq 'click'
-					? 'Which browser control should I click?'
-					: 'Which browser field should I ' . $sub . '?') }
+			if ($sub eq 'click' || $sub eq 'hover' || $sub eq 'fill' || $sub eq 'type' || $sub eq 'select') {
+				my $asking = $sub eq 'click' ? 'Which browser control should I click?'
+					: $sub eq 'hover' ? 'Which browser control should I hover?'
+					: $sub eq 'select' ? 'Which browser list should I choose from?'
+					: ('Which browser field should I ' . $sub . '?');
+				return { action => 'ask', text => $asking }
 					unless length $target;
 				$browse{'target'} = substr($target, 0, 120);
 			}
@@ -718,6 +720,53 @@ sub guide_contract_normalize {
 				return { action => 'ask', text => 'What should I type?' }
 					unless defined $text_value && length $text_value;
 				$browse{'text'} = substr($text_value, 0, 2000);
+			}
+			if ($sub eq 'select') {
+				my $option;
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(text value option label)) {
+						my $v = $bag->{$k};
+						next unless defined $v && !ref $v && length "$v";
+						$option = "$v"; last;
+					}
+					last if defined $option;
+				}
+				return { action => 'ask', text => 'Which option should I choose?' }
+					unless defined $option && length $option;
+				$browse{'text'} = substr($option, 0, 200);
+			}
+			if ($sub eq 'key') {
+				my $key_name = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(key keyname key_name name)) {
+						my $v = $bag->{$k};
+						next unless defined $v && !ref $v && length "$v";
+						$key_name = "$v"; last;
+					}
+					last if length $key_name;
+				}
+				$key_name =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'Which key should I press?' } unless length $key_name;
+				$browse{'key'} = lc($key_name);
+				my $mods;
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					my $v = $bag->{'mods'} // $bag->{'modifiers'};
+					next unless defined $v;
+					if (ref $v eq 'ARRAY') {
+						$mods = join(' ', grep { defined && !ref } @{$v});
+					}
+					elsif (!ref $v) {
+						$mods = "$v";
+					}
+					last if defined $mods && length $mods;
+				}
+				if (defined $mods && length $mods) {
+					$mods =~ s/^\s+|\s+$//g;
+					$browse{'mods'} = substr($mods, 0, 60) if length $mods;
+				}
 			}
 			if ($sub eq 'open') {
 				my $url = '';

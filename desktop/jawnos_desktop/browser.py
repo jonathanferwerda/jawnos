@@ -219,6 +219,8 @@ try:  # pragma: no cover - the import result depends on the installed packages
         QFile,
         QIODevice,
         QObject,
+        QPoint,
+        QPointF,
         QStandardPaths,
         QTimer,
         QUrl,
@@ -229,7 +231,9 @@ try:  # pragma: no cover - the import result depends on the installed packages
     from PySide6.QtGui import (
         QDesktopServices,
         QIcon,
+        QKeyEvent,
         QKeySequence,
+        QMouseEvent,
         QShortcut,
     )
     from PySide6.QtWidgets import (
@@ -285,6 +289,7 @@ except Exception as _exc:  # pragma: no cover - only without PySide6/Qt WebEngin
     QWebEngineScript = QWebEngineSettings = QWebEngineView = None
     QWebEngineUrlRequestInterceptor = QWebEngineDownloadRequest = None
     QWebEnginePermission = QWebChannel = None
+    QKeyEvent = QMouseEvent = QPoint = QPointF = None
     _allow_screen_capture = _permission_host = None
     # Every name the module subclasses at import time has to exist even here, or
     # the import dies with a NameError and the clean "Qt is required" path is
@@ -483,6 +488,10 @@ _SNAPSHOT_JS = r"""
         label = el.getAttribute('name') || el.getAttribute('id') || '';
       }
       if (!label) { label = el.innerText || el.textContent || ''; }
+      if (!label && el.querySelector) {
+        var img = el.querySelector('img[alt]');
+        if (img) { label = img.getAttribute('alt') || ''; }
+      }
       if (!label) { label = el.getAttribute('alt') || ''; }
       return clean(label, 90);
     }
@@ -523,6 +532,16 @@ _SNAPSHOT_JS = r"""
       if (tag === 'a' && el.href) { item.href = clean(el.href, 300); }
       if (field && type !== 'file' && el.value !== undefined && el.value !== null) {
         item.value = clean(el.value, 140);
+      }
+      if (tag === 'select') {
+        var opts = [];
+        for (var k = 0; k < el.options.length && k < 30; k++) {
+          var o = el.options[k];
+          opts.push({ label: clean(o.textContent || '', 60),
+                      value: clean(o.value || '', 60),
+                      selected: !!o.selected });
+        }
+        item.options = opts;
       }
       if (is_toggle || tag === 'select') { item.checked = !!el.checked; }
       controls.push(item);
@@ -609,6 +628,22 @@ def snapshot_controls(raw, limit=SNAPSHOT_MAX_CONTROLS):
             entry["value"] = value
         if "checked" in item:
             entry["checked"] = bool(item.get("checked"))
+        raw_options = item.get("options")
+        if isinstance(raw_options, list):
+            options = []
+            for option in raw_options[:30]:
+                if not isinstance(option, dict):
+                    continue
+                label = control_clean_text(option.get("label"), 60)
+                opt_value = control_clean_text(option.get("value"), 60)
+                if not label and not opt_value:
+                    continue
+                clean_option = {"label": label, "value": opt_value}
+                if option.get("selected"):
+                    clean_option["selected"] = True
+                options.append(clean_option)
+            if options:
+                entry["options"] = options
         out.append(entry)
     return out
 
@@ -692,13 +727,71 @@ def control_is_destructive(control):
     return bool(_CONTROL_DESTRUCTIVE.search(text))
 
 
+# Closed keyboard vocabulary for a browser key. Delete/Backspace and the
+# machine-level modifiers need the person's own confirmation, so they are not
+# sent by this capability; fill replaces text without deleting by key.
+_CONTROL_KEYS = {
+    "enter": "enter", "return": "enter",
+    "escape": "escape", "esc": "escape",
+    "tab": "tab", "space": "space",
+    "arrowup": "up", "up": "up",
+    "arrowdown": "down", "down": "down",
+    "arrowleft": "left", "left": "left",
+    "arrowright": "right", "right": "right",
+    "home": "home", "end": "end",
+    "pageup": "pageup", "pagedown": "pagedown",
+}
+_CONTROL_KEYS_REFUSED = {
+    "delete": "Deleting with delete or backspace needs the person's confirmation; use fill to replace the field's text.",
+    "del": "Deleting with delete or backspace needs the person's confirmation; use fill to replace the field's text.",
+    "backspace": "Deleting with delete or backspace needs the person's confirmation; use fill to replace the field's text.",
+}
+
+
+def control_key_parse(raw_key, raw_mods=None):
+    """Normalise a browser key request -> (request, error)."""
+    if not isinstance(raw_key, str) or not raw_key.strip():
+        return None, "missing key"
+    name = "".join(raw_key.split()).lower()
+    if name in _CONTROL_KEYS_REFUSED:
+        return None, _CONTROL_KEYS_REFUSED[name]
+    canonical = _CONTROL_KEYS.get(name)
+    if not canonical:
+        return None, ("I do not know that key. Use Enter, Escape, Tab, Space, "
+                      "the arrows, Home, End, PageUp, PageDown, or shift with one.")
+    mods = ""
+    if isinstance(raw_mods, str):
+        mods = raw_mods
+    elif isinstance(raw_mods, list):
+        mods = " ".join(str(m) for m in raw_mods if isinstance(m, str))
+    elif raw_mods is not None:
+        return None, "mods must be a word or a list"
+    held = []
+    for part in mods.replace("+", " ").replace(",", " ").split():
+        m = part.strip().lower()
+        if not m:
+            continue
+        if m in ("ctrl", "control", "alt", "meta", "cmd", "command"):
+            return None, ("Pressing with ctrl, alt or meta changes the machine "
+                          "rather than the page; I need a confirmation before I send it.")
+        if m in ("shift",):
+            if m not in held:
+                held.append(m)
+            continue
+        return None, "Only shift can be held with a browser key."
+    request = {"cmd": "key", "key": canonical}
+    if held:
+        request["mods"] = held
+    return request, None
+
+
 def control_parse_request(raw):
     """Validate one control request line -> (request, error).
 
     Only the small closed vocabulary is accepted: open/navigate (an http or
     https address, optionally in a new tab), search (the browser's own search),
-    click, fill/type, scroll, back, forward, reload, focus, read/snapshot and
-    ping. Anything else is refused before it reaches a page.
+    click, hover, fill/type, select, key, scroll, back, forward, reload, focus,
+    read/snapshot and ping. Anything else is refused before it reaches a page.
     """
     if not isinstance(raw, str):
         return None, "empty request"
@@ -768,6 +861,37 @@ def control_parse_request(raw):
             return None, "text is too long"
         request = {"cmd": cmd, "target": control_clean_text(target, 120),
                    "text": text}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "hover":
+        target = payload.get("target")
+        if not isinstance(target, str) or not target.strip():
+            return None, "missing target"
+        request = {"cmd": "hover", "target": control_clean_text(target, 120)}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "select":
+        target = payload.get("target")
+        if not isinstance(target, str) or not target.strip():
+            return None, "missing target"
+        raw_option = payload.get("text") if "text" in payload else payload.get("value")
+        if not isinstance(raw_option, str) or not raw_option.strip():
+            return None, "missing option"
+        if len(raw_option) > 200:
+            return None, "option is too long"
+        request = {"cmd": "select", "target": control_clean_text(target, 120),
+                   "text": control_clean_text(raw_option, 200)}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "key":
+        raw_key = payload.get("key") if "key" in payload else payload.get("name")
+        raw_mods = payload.get("mods") if "mods" in payload else payload.get("modifiers")
+        request, key_error = control_key_parse(raw_key, raw_mods)
+        if key_error:
+            return None, key_error
         if expect:
             request["expect"] = expect
         return request, None
@@ -3805,6 +3929,9 @@ class BrowserWindow(_MainWindowBase):
             if result == "no_option":
                 respond({"ok": False, "error": "That option is not in the list."})
                 return
+            if result == "not_select":
+                respond({"ok": False, "error": "That control is not a list of options."})
+                return
             text = str(result or "")
             if text != "ok":
                 respond({"ok": False,
@@ -3839,21 +3966,101 @@ class BrowserWindow(_MainWindowBase):
             return None
         return control
 
+    def _control_click_point(self, tab, data):
+        """Deliver a trusted mouse press/release at the control's centre."""
+        if not isinstance(data, dict) or QMouseEvent is None or QPoint is None:
+            return False
+        try:
+            px = float(data.get("x") or 0)
+            py = float(data.get("y") or 0)
+            vw = float(data.get("w") or 0)
+            vh = float(data.get("h") or 0)
+            proxy = tab.view.focusProxy() or tab.view
+            if vw <= 0 or vh <= 0 or proxy is None:
+                return False
+            lx = max(1, min(proxy.width() - 1, int(px / vw * proxy.width())))
+            ly = max(1, min(proxy.height() - 1, int(py / vh * proxy.height())))
+            move = QMouseEvent(
+                QEvent.Type.MouseMove, QPointF(lx, ly),
+                proxy.mapToGlobal(QPoint(lx, ly)),
+                Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier)
+            QApplication.sendEvent(proxy, move)
+            for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+                ev = QMouseEvent(
+                    kind, QPointF(lx, ly), proxy.mapToGlobal(QPoint(lx, ly)),
+                    Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier)
+                QApplication.sendEvent(proxy, ev)
+            return True
+        except Exception:
+            return False
+
     def _control_click(self, target, respond, expect=None):
         control = self._control_target(target, respond)
         if control is None:
             return
         key = control["key"]
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+        meta = {"action": "click", "target": key,
+                "label": control.get("label") or ""}
         script = (
             "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
             "if(!el)return 'missing';if(el.disabled)return 'disabled';"
-            "if(el.focus){try{el.focus();}catch(e){}}el.click();return 'ok';}"
+            "var r=el.getBoundingClientRect();"
+            "if(r.width<=0||r.height<=0){try{el.scrollIntoView({block:'center',inline:'center'});}"
+            "catch(e){}r=el.getBoundingClientRect();}"
+            "if(r.width<=0||r.height<=0)return 'invisible';"
+            "return JSON.stringify({ok:1,x:r.left+r.width/2,y:r.top+r.height/2,"
+            "w:window.innerWidth,h:window.innerHeight});}"
             "catch(e){return 'error:'+String(e);}})()" % key
         )
-        self._control_run_script(
-            script, respond, expect=expect,
-            meta={"action": "click", "target": key,
-                  "label": control.get("label") or ""})
+
+        def fallback_after(result):
+            if result != "ok":
+                respond({"ok": False, "error": "The page did not accept that action."})
+                return
+            self._control_settle(respond, expect=expect, meta=meta)
+
+        def after(result):
+            if result is None or result == "missing":
+                respond({"ok": False,
+                         "error": "That control is no longer on the page; read the page again."})
+                return
+            if result == "disabled":
+                respond({"ok": False, "error": "That control is disabled."})
+                return
+            if result == "invisible":
+                respond({"ok": False, "error": "That control is not visible on the page."})
+                return
+            text = str(result or "")
+            if text.startswith("error"):
+                respond({"ok": False, "error": "The page did not accept that action."})
+                return
+            try:
+                data = json.loads(text)
+            except (ValueError, TypeError):
+                data = None
+            if self._control_click_point(tab, data):
+                self._control_settle(respond, expect=expect, meta=meta)
+                return
+            fallback = (
+                "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+                "if(!el)return 'missing';el.click();return 'ok';}"
+                "catch(e){return 'error';}})()" % key
+            )
+            try:
+                tab.page.runJavaScript(fallback, fallback_after)
+            except Exception:
+                respond({"ok": False, "error": "The page could not run that action."})
+
+        try:
+            tab.page.runJavaScript(script, after)
+        except Exception:
+            respond({"ok": False, "error": "The page could not run that action."})
 
     def _control_fill(self, target, text, append, respond, expect=None):
         control = self._control_target(target, respond, want_field=True)
@@ -3884,6 +4091,139 @@ class BrowserWindow(_MainWindowBase):
             script, respond, expect=expect,
             meta={"action": "type" if append else "fill", "target": key,
                   "label": control.get("label") or ""})
+
+    def _control_select(self, target, text, respond, expect=None):
+        control = self._control_target(target, respond, want_field=True)
+        if control is None:
+            return
+        if (control.get("role") or "") != "select":
+            respond({"ok": False, "error": "That control is not a list of options."})
+            return
+        key = control["key"]
+        script = (
+            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+            "if(!el)return 'missing';if((el.tagName||'').toLowerCase()!=='select')return 'not_select';"
+            "if(el.disabled)return 'disabled';var want=String(%s).trim();"
+            "var found=null;for(var i=0;i<el.options.length;i++){var o=el.options[i];"
+            "if(String(o.value)===want||String(o.textContent||'').trim()===want){found=o;break;}}"
+            "if(!found){for(var j=0;j<el.options.length;j++){var p=el.options[j];"
+            "if(String(p.value).toLowerCase()===want.toLowerCase()||"
+            "String(p.textContent||'').trim().toLowerCase()===want.toLowerCase()){found=p;break;}}}"
+            "if(!found)return 'no_option';found.selected=true;el.value=found.value;"
+            "el.dispatchEvent(new Event('input',{bubbles:true}));"
+            "el.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';}"
+            "catch(e){return 'error:'+String(e);}})()"
+        ) % (key, json.dumps(text))
+        self._control_run_script(
+            script, respond, expect=expect,
+            meta={"action": "select", "target": key,
+                  "label": control.get("label") or ""})
+
+    def _control_hover(self, target, respond, expect=None):
+        control = self._control_target(target, respond)
+        if control is None:
+            return
+        key = control["key"]
+        script = (
+            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+            "if(!el)return 'missing';var r=el.getBoundingClientRect();"
+            "var opts={bubbles:true,cancelable:true,view:window,"
+            "clientX:r.left+r.width/2,clientY:r.top+r.height/2};"
+            "['pointerover','mouseover','mouseenter','mousemove'].forEach(function(t){"
+            "try{el.dispatchEvent(new MouseEvent(t,opts));}catch(e){}});"
+            "return JSON.stringify({ok:1,x:r.left+r.width/2,y:r.top+r.height/2,"
+            "w:window.innerWidth,h:window.innerHeight});}"
+            "catch(e){return 'error:'+String(e);}})()" % key
+        )
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+
+        def after(result):
+            if result is None or result == "missing":
+                respond({"ok": False,
+                         "error": "That control is no longer on the page; read the page again."})
+                return
+            text = str(result or "")
+            if text.startswith("error"):
+                respond({"ok": False, "error": "The page did not accept that action."})
+                return
+            try:
+                data = json.loads(text)
+            except (ValueError, TypeError):
+                data = None
+            if isinstance(data, dict) and QMouseEvent is not None and QPoint is not None:
+                try:
+                    px = float(data.get("x") or 0)
+                    py = float(data.get("y") or 0)
+                    vw = float(data.get("w") or 0)
+                    vh = float(data.get("h") or 0)
+                    proxy = tab.view.focusProxy() or tab.view
+                    if vw > 0 and vh > 0 and proxy is not None:
+                        lx = max(1, min(proxy.width() - 1, int(px / vw * proxy.width())))
+                        ly = max(1, min(proxy.height() - 1, int(py / vh * proxy.height())))
+                        ev = QMouseEvent(
+                            QEvent.Type.MouseMove, QPointF(lx, ly),
+                            proxy.mapToGlobal(QPoint(lx, ly)),
+                            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.NoModifier)
+                        QApplication.sendEvent(proxy, ev)
+                except Exception:
+                    pass
+            self._control_settle(
+                respond, expect=expect,
+                meta={"action": "hover", "target": key,
+                      "label": control.get("label") or ""})
+
+        try:
+            tab.page.runJavaScript(script, after)
+        except Exception:
+            respond({"ok": False, "error": "The page could not run that action."})
+
+    def _control_key(self, key, mods, respond, expect=None):
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+        if QKeyEvent is None:
+            respond({"ok": False, "error": "The page cannot take a key on this build."})
+            return
+        spec = {
+            "enter": ("Key_Return", "\r"),
+            "escape": ("Key_Escape", ""),
+            "tab": ("Key_Tab", ""),
+            "space": ("Key_Space", " "),
+            "up": ("Key_Up", ""),
+            "down": ("Key_Down", ""),
+            "left": ("Key_Left", ""),
+            "right": ("Key_Right", ""),
+            "home": ("Key_Home", ""),
+            "end": ("Key_End", ""),
+            "pageup": ("Key_PageUp", ""),
+            "pagedown": ("Key_PageDown", ""),
+        }.get(key)
+        if spec is None:
+            respond({"ok": False, "error": "I do not know that key."})
+            return
+        qkey = getattr(Qt.Key, spec[0], None)
+        if qkey is None:
+            respond({"ok": False, "error": "That key is not available on this build."})
+            return
+        modifiers = Qt.KeyboardModifier.NoModifier
+        if "shift" in (mods or []):
+            modifiers = Qt.KeyboardModifier.ShiftModifier
+        try:
+            target = tab.view.focusProxy() or tab.view
+            for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                event = QKeyEvent(kind, qkey, modifiers, spec[1])
+                QApplication.sendEvent(target, event)
+        except Exception:
+            respond({"ok": False, "error": "The page did not accept that key."})
+            return
+        self._control_settle(
+            respond, expect=expect,
+            meta={"action": "key", "key": key, "mods": list(mods or [])})
 
     def _control_scroll(self, direction, amount, respond, expect=None):
         delta = (1 if direction == "down" else -1) * int(amount) * 400
@@ -3959,6 +4299,14 @@ class BrowserWindow(_MainWindowBase):
         elif cmd in ("fill", "type"):
             self._control_fill(request.get("target") or "", request.get("text") or "",
                                cmd == "type", respond, expect=expect)
+        elif cmd == "hover":
+            self._control_hover(request.get("target") or "", respond, expect=expect)
+        elif cmd == "select":
+            self._control_select(request.get("target") or "",
+                                 request.get("text") or "", respond, expect=expect)
+        elif cmd == "key":
+            self._control_key(request.get("key") or "",
+                              request.get("mods") or [], respond, expect=expect)
         elif cmd == "scroll":
             self._control_scroll(request.get("direction") or "down",
                                  request.get("amount") or 3, respond, expect=expect)

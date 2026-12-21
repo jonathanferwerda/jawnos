@@ -109,6 +109,48 @@ class RequestValidationTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(request["expect"]["url_contains"], "tubitv")
 
+    def test_hover_select_and_key_requests(self):
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "hover", "target": "b2"}))
+        self.assertIsNone(error)
+        self.assertEqual(request, {"cmd": "hover", "target": "b2"})
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "select", "target": "f2", "text": "HD"}))
+        self.assertIsNone(error)
+        self.assertEqual(request, {"cmd": "select", "target": "f2", "text": "HD"})
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "select", "target": "f2", "value": "hd"}))
+        self.assertIsNone(error)
+        self.assertEqual(request["text"], "hd")
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "key", "key": "Enter"}))
+        self.assertIsNone(error)
+        self.assertEqual(request, {"cmd": "key", "key": "enter"})
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "key", "key": "Tab", "mods": "shift"}))
+        self.assertIsNone(error)
+        self.assertEqual(request, {"cmd": "key", "key": "tab", "mods": ["shift"]})
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "key", "name": "down", "modifiers": ["shift"]}))
+        self.assertIsNone(error)
+        self.assertEqual(request["key"], "down")
+        cases = [
+            {"cmd": "key"},
+            {"cmd": "key", "key": "f13"},
+            {"cmd": "key", "key": "Delete"},
+            {"cmd": "key", "key": "Backspace"},
+            {"cmd": "key", "key": "a", "mods": "ctrl"},
+            {"cmd": "key", "key": "a", "mods": "alt"},
+            {"cmd": "key", "key": "tab", "mods": "super"},
+            {"cmd": "hover"},
+            {"cmd": "select", "target": "f2"},
+            {"cmd": "select", "text": "HD"},
+        ]
+        for payload in cases:
+            request, error = browser.control_parse_request(json.dumps(payload))
+            self.assertIsNone(request, payload)
+            self.assertTrue(error, payload)
+
     def test_action_requests_need_their_fields(self):
         cases = [
             {"cmd": "click"},
@@ -171,6 +213,22 @@ class RequestValidationTests(unittest.TestCase):
         self.assertEqual(out[2]["href"], "https://tubitv.com/movies/1")
         self.assertTrue(out[2]["checked"])
         self.assertEqual(len(browser.snapshot_controls(raw, limit=1)), 1)
+
+    def test_snapshot_controls_keep_select_options(self):
+        raw = [{
+            "key": "f2", "role": "select", "label": "Quality", "field": True,
+            "value": "auto", "options": [
+                {"label": "Auto", "value": "auto", "selected": True},
+                {"label": "HD", "value": "hd"},
+                {"label": "", "value": ""},
+                "bad option",
+            ],
+        }]
+        out = browser.snapshot_controls(raw)
+        self.assertEqual(out[0]["role"], "select")
+        self.assertEqual([o["value"] for o in out[0]["options"]], ["auto", "hd"])
+        self.assertTrue(out[0]["options"][0]["selected"])
+        self.assertNotIn("selected", out[0]["options"][1])
 
     def test_resolve_control_target_by_key_or_unique_label(self):
         controls = [

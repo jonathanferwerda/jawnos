@@ -426,7 +426,9 @@ function helpActionLabel(a) {
 		var b_op = String(a.do || 'read').replace(/_/g, ' ');
 		if (b_op === 'read') { return 'Reading the browser page…'; }
 		if (b_op === 'click') { return 'Clicking “' + (a.target || 'the control') + '”…'; }
-		if (b_op === 'fill' || b_op === 'type') { return 'Typing in the browser…'; }
+		if (b_op === 'hover') { return 'Hovering “' + (a.target || 'the control') + '”…'; }
+		if (b_op === 'fill' || b_op === 'type' || b_op === 'select') { return 'Working the browser form…'; }
+		if (b_op === 'key') { return 'Pressing ' + (a.key || 'a key') + '…'; }
 		if (b_op === 'search') { return 'Searching the web…'; }
 		if (b_op === 'open') { return 'Opening ' + (a.url || 'the address') + '…'; }
 		return 'Working in the browser…';

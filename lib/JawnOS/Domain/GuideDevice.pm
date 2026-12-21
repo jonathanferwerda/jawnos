@@ -293,6 +293,21 @@ my $browse_prompt = sub {
 				$line .= ' = "' . $clean->($c->{'value'}, 120) . '"';
 			}
 			$line .= $c->{'checked'} ? ' [checked]' : '' if exists $c->{'checked'};
+			if (ref $c->{'options'} eq 'ARRAY' && @{ $c->{'options'} }) {
+				my @options;
+				foreach my $opt ( @{ $c->{'options'} } ) {
+					last if @options >= 12;
+					next unless ref $opt eq 'HASH';
+					my $label = $clean->($opt->{'label'}, 40);
+					my $value = $clean->($opt->{'value'}, 40);
+					next unless length $label || length $value;
+					my $text = length $label ? $label : $value;
+					$text .= '=' . $value if length $value && $value ne $label;
+					$text .= '*' if $opt->{'selected'};
+					push @options, $text;
+				}
+				$line .= ' options: ' . join(' | ', @options) if @options;
+			}
 			push @lines, $line;
 		}
 	}
@@ -348,9 +363,9 @@ sub guide_device_browse_snapshot($opts = undef) {
 }
 
 # The Guide's browser action. A closed vocabulary: read, open, search, click,
-# fill, type, scroll, back, forward, reload and focus. open/search starts the
-# JawnOS browser when it is not running; every action returns a fresh read, and
-# the page text stays volatile for this answer only.
+# hover, fill, type, select, key, scroll, back, forward, reload and focus.
+# open/search starts the JawnOS browser when it is not running; every action
+# returns a fresh read, and the page text stays volatile for this answer only.
 sub guide_device_browse($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $do = lc($clean->($args->{'do'} // $args->{'action'} // $args->{'op'}, 40));
@@ -365,7 +380,7 @@ sub guide_device_browse($args = undef) {
 	);
 	$do = $alias{$do} if defined $alias{$do};
 	return $browse_error->('I do not know that browser action.')
-		unless $do =~ /^(?:read|open|search|click|fill|type|scroll|back|forward|reload|focus)$/;
+		unless $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus)$/;
 	my $expect;
 	if (ref $args->{'expect'} eq 'HASH') {
 		$expect = { %{ $args->{'expect'} } };
@@ -375,7 +390,7 @@ sub guide_device_browse($args = undef) {
 		$expect = { %{$decoded} } if ref $decoded eq 'HASH';
 	}
 	my %request = (cmd => $do);
-	if ($expect && %{$expect} && $do =~ /^(?:read|open|search|click|fill|type|scroll|back|forward|reload)$/) {
+	if ($expect && %{$expect} && $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload)$/) {
 		my %clean_expect;
 		foreach my $k (qw(url_contains title_contains text_contains)) {
 			my $v = $expect->{$k};
@@ -384,10 +399,34 @@ sub guide_device_browse($args = undef) {
 		}
 		$request{'expect'} = \%clean_expect if %clean_expect;
 	}
-	if ($do eq 'click') {
-		my $target = $clean->($args->{'target'} // $args->{'key'} // $args->{'control'}, 120);
-		return $browse_error->('Which control should I click?') unless length $target;
+	if ($do eq 'click' || $do eq 'hover' || $do eq 'select') {
+		my $target = $clean->($args->{'target'} // $args->{'control'} // $args->{'key'}, 120);
+		my $asking = $do eq 'click' ? 'Which control should I click?'
+			: $do eq 'hover' ? 'Which control should I hover?'
+			: 'Which list should I choose from?';
+		return $browse_error->($asking) unless length $target;
 		$request{'target'} = $target;
+		if ($do eq 'select') {
+			my $option = defined $args->{'text'} && !ref $args->{'text'} ? "$args->{'text'}"
+				: defined $args->{'value'} && !ref $args->{'value'} ? "$args->{'value'}" : '';
+			return $browse_error->('Which option should I choose?')
+				unless length $clean->($option, 200);
+			$request{'text'} = substr($option, 0, 200);
+		}
+	}
+	elsif ($do eq 'key') {
+		my $key_name = $clean->($args->{'key'} // $args->{'name'} // $args->{'key_name'}, 40);
+		return $browse_error->('Which key should I press?') unless length $key_name;
+		my $mods = $args->{'mods'} // $args->{'modifiers'};
+		my $mod_text = '';
+		if (ref $mods eq 'ARRAY') {
+			$mod_text = join(' ', map { $clean->($_, 20) } @{$mods});
+		}
+		elsif (defined $mods && !ref $mods) {
+			$mod_text = $clean->($mods, 60);
+		}
+		$request{'key'} = lc($key_name);
+		$request{'mods'} = [ split ' ', lc($mod_text) ] if length $mod_text;
 	}
 	elsif ($do eq 'fill' || $do eq 'type') {
 		my $target = $clean->($args->{'target'} // $args->{'key'} // $args->{'control'}, 120);
@@ -468,6 +507,16 @@ sub guide_device_browse($args = undef) {
 	}
 	elsif ($act eq 'fill' || $act eq 'type') {
 		$prefix = ($act eq 'fill' ? 'Filled ' : 'Typed into ') . $clean->($answer->{'target'}, 16) . '.';
+	}
+	elsif ($act eq 'hover') {
+		$prefix = 'Hovered ' . $clean->($answer->{'target'}, 16)
+			. (length($answer->{'label'} // '') ? ' "' . $clean->($answer->{'label'}, 60) . '"' : '') . '.';
+	}
+	elsif ($act eq 'select') {
+		$prefix = 'Selected ' . $clean->($answer->{'target'}, 16) . '.';
+	}
+	elsif ($act eq 'key') {
+		$prefix = 'Pressed ' . $clean->($answer->{'key'}, 20) . '.';
 	}
 	elsif ($act eq 'scroll') {
 		$prefix = 'Scrolled ' . $clean->($answer->{'direction'}, 10) . ' '

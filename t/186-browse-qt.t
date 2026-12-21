@@ -190,6 +190,20 @@ like($src, qr/def control_is_destructive\(control\):/,
 	'destructive controls are refused');
 like($src, qr/def _control_click\(self, target, respond, expect=None\):/,
 	'click runs a fixed script against one keyed control');
+like($src, qr/def _control_hover\(self, target, respond, expect=None\):/,
+	'hover sends the hover events and moves the pointer to the control');
+like($src, qr/def _control_select\(self, target, text, respond, expect=None\):/,
+	'select chooses an option from a keyed list');
+like($src, qr/def _control_key\(self, key, mods, respond, expect=None\):/,
+	'key sends a real key event to the page view');
+like($src, qr/def control_key_parse\(raw_key, raw_mods=None\):/,
+	'with a closed key vocabulary');
+like($src, qr/Deleting with delete or backspace needs the person's confirmation/,
+	'delete and backspace need confirmation');
+like($src, qr/Pressing with ctrl, alt or meta changes the machine/,
+	'ctrl, alt and meta need confirmation');
+like($src, qr/item\.options = opts/,
+	'and a select lists its options in the snapshot');
 like($src, qr/def _control_fill\(self, target, text, append, respond, expect=None\):/,
 	'fill and type set a field value');
 like($src, qr/def _control_scroll\(self, direction, amount, respond, expect=None\):/,
@@ -571,7 +585,7 @@ PY
 # ---- control socket: keyed controls, fill, click, expect, refusal --------
 
 SKIP: {
-	my $asserts = 11;
+	my $asserts = 20;
 	skip 'xvfb-run is not installed', $asserts unless $xvfb;
 	skip 'PySide6 with Qt WebEngine is not installed', $asserts unless $have_qt;
 
@@ -604,12 +618,21 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 FORM = (b'<html><head><title>Form Page</title></head><body>'
-        b'<input id="q" name="q" aria-label="Search" value="">'
+        b'<form id="f" onsubmit="event.preventDefault(); document.title='
+        b'\'submitted \'+document.getElementById(\'q\').value;">'
+        b'<input id="q" name="q" aria-label="Search" value=""></form>'
         b'<button id="go" onclick="document.getElementById(\'out\').textContent='
         b'\'Clicked \'+document.getElementById(\'q\').value;'
         b'document.title=\'Found \'+document.getElementById(\'q\').value;">Search</button>'
         b'<a href="/two">Next page</a>'
+        b'<a href="/two"><img alt="Donnie Darko poster" width="40" height="20" '
+        b'src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></a>'
         b'<button id="del">Delete</button>'
+        b'<select id="quality" aria-label="Quality">'
+        b'<option value="auto">Auto</option><option value="hd">HD</option></select>'
+        b'<div id="hoverme" role="button" aria-label="Hover me" '
+        b'onmouseover="document.getElementById(\'hov\').textContent=\'hovered\'">Hover</div>'
+        b'<div id="hov">no</div>'
         b'<div id="out">none</div></body></html>')
 TWO = b'<html><head><title>Two</title></head><body>Second page</body></html>'
 
@@ -664,6 +687,8 @@ def client():
     bkey = key_for(controls, 'button', 'Search')
     dkey = key_for(controls, 'button', 'Delete')
     nkey = key_for(controls, 'link', 'Next page')
+    skey = key_for(controls, 'select', 'Quality')
+    hkey = key_for(controls, 'button', 'Hover me')
     filled = browser.control_request(
         {'cmd': 'fill', 'target': fkey, 'text': 'Donnie Darko'}, timeout=6)
     result['fill_value'] = next((c.get('value') for c in filled.get('controls') or []
@@ -672,6 +697,16 @@ def client():
         {'cmd': 'type', 'target': fkey, 'text': '!'}, timeout=6)
     result['type_value'] = next((c.get('value') for c in typed.get('controls') or []
                                  if c.get('key') == fkey), '')
+    selected = browser.control_request(
+        {'cmd': 'select', 'target': skey, 'text': 'HD'}, timeout=6)
+    sel_ctl = next((c for c in selected.get('controls') or []
+                    if c.get('key') == skey), {})
+    result['select_value'] = sel_ctl.get('value')
+    result['select_options'] = [[o.get('label'), o.get('value'), bool(o.get('selected'))]
+                                for o in sel_ctl.get('options') or []]
+    missing = browser.control_request(
+        {'cmd': 'select', 'target': skey, 'text': '4K'}, timeout=6)
+    result['select_missing_ok'] = missing.get('ok')
     clicked = browser.control_request(
         {'cmd': 'click', 'target': bkey,
          'expect': {'title_contains': 'Found Donnie Darko'}}, timeout=6)
@@ -682,6 +717,22 @@ def client():
         {'cmd': 'click', 'target': dkey}, timeout=6)
     result['delete_ok'] = refused.get('ok')
     result['delete_error'] = refused.get('error', '')
+    hovered = browser.control_request(
+        {'cmd': 'hover', 'target': hkey}, timeout=6)
+    result['hover_ok'] = hovered.get('ok')
+    result['hover_text'] = hovered.get('text')
+    browser.control_request(
+        {'cmd': 'fill', 'target': fkey, 'text': 'Donnie Darko!'}, timeout=6)
+    keyed = browser.control_request({'cmd': 'key', 'key': 'Enter'}, timeout=6)
+    result['key_ok'] = keyed.get('ok')
+    result['key_title'] = keyed.get('title')
+    key_del = browser.control_request({'cmd': 'key', 'key': 'Delete'}, timeout=6)
+    result['key_delete_ok'] = key_del.get('ok')
+    result['key_delete_error'] = key_del.get('error', '')
+    key_ctrl = browser.control_request(
+        {'cmd': 'key', 'key': 'Tab', 'mods': 'ctrl'}, timeout=6)
+    result['key_ctrl_ok'] = key_ctrl.get('ok')
+    result['key_ctrl_error'] = key_ctrl.get('error', '')
     scrolled = browser.control_request(
         {'cmd': 'scroll', 'direction': 'down', 'amount': 2}, timeout=6)
     result['scroll_ok'] = scrolled.get('ok')
@@ -718,14 +769,26 @@ PY
 	like($out, qr/"textbox", "Search"/, 'the snapshot names the text field');
 	like($out, qr/"button", "Search"/, 'and the button');
 	like($out, qr/"link", "Next page"/, 'and the link');
+	like($out, qr/"link", "Donnie Darko poster"/, 'and a link named by its image alt text');
 	like($out, qr/"fill_value": "Donnie Darko"/, 'fill sets the field value');
 	like($out, qr/"type_value": "Donnie Darko!"/, 'type appends to it');
+	like($out, qr/"select_value": "hd"/, 'select chooses an option by its label');
+	like($out, qr/\["HD", "hd", true\]/, 'and the snapshot lists the options');
+	like($out, qr/"select_missing_ok": false/, 'a missing option is refused');
 	like($out, qr/"click_title": "Found Donnie Darko!"/,
 		'click fires the page handler and returns the new title');
 	like($out, qr/"click_verified": 1.*"click_text": "[^"]*Clicked Donnie Darko!/s,
 		'and the expectation is checked against the fresh page text');
 	like($out, qr/"delete_ok": false.*destructive/s,
 		'a destructive control is refused');
+	like($out, qr/"hover_ok": true/, 'hover succeeds');
+	like($out, qr/"hover_text": "[^"]*hovered/s, 'and triggers the page handler');
+	like($out, qr/"key_ok": true.*"key_title": "submitted Donnie Darko!"/s,
+		'key Enter submits the focused form');
+	like($out, qr/"key_delete_ok": false, "key_delete_error": "[^"]*confirmation/s,
+		'a delete key needs confirmation');
+	like($out, qr/"key_ctrl_ok": false, "key_ctrl_error": "[^"]*confirmation/s,
+		'ctrl with a key needs confirmation');
 	like($out, qr/"scroll_ok": true/, 'scroll succeeds');
 	like($out, qr/"nav_title": "Two"/, 'a link click navigates');
 }

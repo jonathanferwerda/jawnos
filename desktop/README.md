@@ -764,9 +764,10 @@ a user-only local socket (`$XDG_STATE_HOME/jawnos/browse-control.sock`, mode
 0600, or `$JAWNOS_BROWSE_SOCKET`) and exits, so the same signed-in profile and
 history stay in one place. The socket also serves the Guide's page snapshot
 (`read`: URL, title, loading state, capped visible text and keyed controls) and
-its closed action set (`click`, `fill`, `type`, `scroll`, `back`, `forward`,
-`reload`, `search`, `open`), with a fresh read after every action; destructive
-controls and password or file fields are refused. It is out of band — no page
+its closed action set (`click`, `hover`, `fill`, `type`, `select`, `key`,
+`scroll`, `back`, `forward`, `reload`, `search`, `open`), with a fresh read
+after every action; destructive controls, password or file fields, delete /
+backspace and ctrl/alt/meta keys are refused. It is out of band — no page
 can see or call it — and the measure and check modes never join it. The
 contract is `docs/internet-contract.md` section 12.
 

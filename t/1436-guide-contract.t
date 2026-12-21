@@ -166,6 +166,20 @@ my $dir = tempdir(CLEANUP => 1);
 	is($a->{'query'}, 'Donnie Darko Tubi', 'with the query');
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'scroll', direction => 'up' });
 	is($a->{'direction'}, 'up', 'browser scroll carries its direction');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'hover', target => 'b2' });
+	is($a->{'do'}, 'hover', 'browser hover carries hover');
+	is($a->{'target'}, 'b2', 'with its control');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'select',
+		target => 'f2', text => 'HD' });
+	is($a->{'do'}, 'select', 'browser select carries select');
+	is($a->{'text'}, 'HD', 'with the option');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'key',
+		key => 'Enter', mods => 'shift' });
+	is($a->{'do'}, 'key', 'browser key carries key');
+	is($a->{'key'}, 'enter', 'with the key name lowered');
+	is($a->{'mods'}, 'shift', 'and the modifier');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'key' });
+	is($a->{'action'}, 'ask', 'a browser key with no key asks');
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'click' });
 	is($a->{'action'}, 'ask', 'a browser click with no target asks');
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'open' });
