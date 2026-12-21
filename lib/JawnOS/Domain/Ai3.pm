@@ -362,27 +362,30 @@ sub ai_subscription_plan {
 }
 
 # The rate from one balance or picker currency to another. Fiat pairs come from
-# the same snapshot the rest of the house uses; Token Plan Credits are plan
-# money, one Credit being the plan's price per Credit in USD, converted on
-# through USD to the target. Returns undef when no rate is loaded, so a caller
-# keeps its own figure rather than guessing. Pure apart from the rate snapshot
-# and the provider catalog, so the chart and the Cost card agree.
+# the same snapshot the rest of the house uses; plan credits are plan money,
+# one credit being the plan's price per credit in USD, converted on through USD
+# to the target. Alibaba's Token Plan uses CREDITS; Command Code's plan credits
+# use CMDCREDITS, because their credit values differ by plan. Returns undef when
+# no rate is loaded, so a caller keeps its own figure rather than guessing.
+# Pure apart from the rate snapshot, the catalogs and the shared reading, so the
+# chart and the Cost card agree.
 sub ai_currency_rate {
 	my ($from, $to) = @_;
 	$from = uc($from || '');
 	$to = uc($to || '');
 	return undef unless length $from && length $to;
 	return 1 if $from eq $to;
-	if ($from eq 'CREDITS') {
-		my $plan = &ai_subscription_plan('alibaba_subscription');
-		my $credit_usd = $plan->{'credit_usd'};
+	if ($from eq 'CREDITS' || $from eq 'CMDCREDITS') {
+		my $credit_usd = ($from eq 'CMDCREDITS')
+			? &ai_command_code_credit_usd()
+			: &ai_subscription_plan('alibaba_subscription')->{'credit_usd'};
 		return undef unless defined $credit_usd && $credit_usd > 0;
 		return $credit_usd if $to eq 'USD';
 		my $usd = &exchange_rate('USD', $to);
 		return (defined $usd && $usd > 0) ? $credit_usd * $usd : undef;
 	}
-	if ($to eq 'CREDITS') {
-		my $rate = &ai_currency_rate('CREDITS', $from);
+	if ($to eq 'CREDITS' || $to eq 'CMDCREDITS') {
+		my $rate = &ai_currency_rate($to, $from);
 		return (defined $rate && $rate > 0) ? 1 / $rate : undef;
 	}
 	return &exchange_rate($from, $to);
@@ -814,11 +817,66 @@ sub ai_command_code_balance_url {
 	return lc($scheme) . '://' . lc($host) . '/v1/billing/credits';
 }
 
+# The plan's price and credit pool, from Command Code's published plans and the
+# CLI's own plan table. A credit is plan money: on GOAT $10 buys 70 credits, so
+# one credit is $0.142857 of the plan; on a $100-allowance model those same 70
+# credits stretch to up to $100 of list-price usage. An unknown plan falls back
+# to GOAT so a readable credits balance still has a conversion.
+our %ai_command_code_plan = (
+	'individual-go'     => { label => 'Go',        price_usd => 1,   credits => 10 },
+	'individual-go-v1'  => { label => 'Go',        price_usd => 1,   credits => 10 },
+	'individual-goat'   => { label => 'GOAT',      price_usd => 10,  credits => 70 },
+	'individual-pro'    => { label => 'Pro',       price_usd => 20,  credits => 30 },
+	'individual-pro-v1' => { label => 'Pro',       price_usd => 20,  credits => 80 },
+	'individual-max'    => { label => 'Max',       price_usd => 100, credits => 150 },
+	'individual-ultra'  => { label => 'Max 20x',   price_usd => 200, credits => 300 },
+	'teams-pro'         => { label => 'Teams Pro', price_usd => 40,  credits => 40 },
+);
+
+sub ai_command_code_plan {
+	my ($plan_id) = @_;
+	my $id = defined $plan_id && !ref $plan_id ? lc($plan_id) : '';
+	$id = 'individual-goat' unless length $id && exists $ai_command_code_plan{$id};
+	my $p = $ai_command_code_plan{$id};
+	my $price = $p->{'price_usd'} + 0;
+	my $credits = $p->{'credits'} + 0;
+	return {
+		plan_id => $id,
+		label => $p->{'label'},
+		price_usd => $price,
+		credits => $credits,
+		credit_usd => ($credits > 0 ? $price / $credits : undef),
+	};
+}
+
+# The dollar value of one Command Code plan credit. The balance row carries the
+# rate it was read under, so a plan change or a synced reading moves the
+# conversion with it; with no reading yet, fall back to the GOAT plan.
+sub ai_command_code_credit_usd {
+	my $report = eval { &ai_balance_report() };
+	if (ref $report eq 'HASH' && ref $report->{'rows'} eq 'ARRAY') {
+		foreach my $row ( @{ $report->{'rows'} } ) {
+			next unless uc($row->{'currency'} || '') eq 'CMDCREDITS';
+			my $v = $row->{'credit_usd'};
+			return $v + 0 if defined $v && $v =~ /^\d+(?:\.\d+)?$/ && $v > 0;
+		}
+	}
+	my $plan = &ai_command_code_plan();
+	return $plan->{'credit_usd'};
+}
+
 # The Command Code billing document as a Cost row: monthly, purchased and free
-# credits are all money a person can still spend, so the available figure is
-# their sum. Pure, so a test pins the shapes.
+# credits are their sum, carried in Command Code's own credit unit so the Cost
+# picker can show the plan-dollar conversion like Alibaba's Credits. Pure, so a
+# test pins the shapes.
 sub ai_command_code_balance_row {
-	my ($doc, $code) = @_;
+	my ($doc, $code, $plan) = @_;
+	$plan = &ai_command_code_plan(ref $plan eq 'HASH' ? $plan->{'plan_id'} : $plan);
+	my %meta = (
+		currency => 'CMDCREDITS',
+		plan => $plan->{'plan_id'},
+		credit_usd => $plan->{'credit_usd'},
+	);
 	my $money = sub {
 		my ($v) = @_;
 		return (defined $v && $v =~ /^-?\d+(?:\.\d+)?$/) ? $v + 0 : undef;
@@ -829,14 +887,23 @@ sub ai_command_code_balance_row {
 		if (grep { defined } @vals) {
 			my $total = 0;
 			$total += ($_ // 0) for @vals;
-			return { available => $total, currency => 'USD' };
+			return { %meta, available => $total };
 		}
-		return { available => undef, currency => 'USD', note => 'no balance reported' };
+		return { %meta, available => undef, note => 'no balance reported' };
 	}
 	my $note = (defined $code && ($code == 401 || $code == 403))
 		? 'the API key was refused'
 		: 'could not read balance';
-	return { available => undef, currency => 'USD', note => $note };
+	return { %meta, available => undef, note => $note };
+}
+
+# One pseudo-currency per provider's plan credits, because a unit's dollar value
+# differs by plan. Alibaba keeps CREDITS; Command Code's plan credits are
+# CMDCREDITS. Pure, so the picker and the chart agree.
+sub ai_credit_currency {
+	my ($code) = @_;
+	$code = uc($code || '');
+	return ($code eq 'CREDITS' || $code eq 'CMDCREDITS') ? 1 : 0;
 }
 
 # The thinning bucket a balance point falls in, relative to $now. Points inside
@@ -1242,11 +1309,25 @@ sub ai_balance_capture {
 		next unless length $url;
 		my $key_setting = (ref $p->{'keys'} eq 'ARRAY' && ref $p->{'keys'}[0] eq 'ARRAY') ? $p->{'keys'}[0][0] : '';
 		my $key = $key_setting ? $secret->($settings->{ $key_setting }) : '';
-		my $row = { available => undef, currency => 'USD', note => 'no key' };
+		my $plan_id;
+		my ($prev) = grep { ($_->{'provider'} // '') eq $id }
+			@{ (ref $cur eq 'HASH' && ref $cur->{'rows'} eq 'ARRAY') ? $cur->{'rows'} : [] };
+		$plan_id = $prev->{'plan'} if ref $prev eq 'HASH' && defined $prev->{'plan'};
+		my $plan = &ai_command_code_plan($plan_id);
+		my $row = {
+			available => undef, currency => 'CMDCREDITS', note => 'no key',
+			plan => $plan->{'plan_id'}, credit_usd => $plan->{'credit_usd'},
+		};
 		if (length $key) {
 			my $tx = eval { $ua->get($url => { 'Authorization' => "Bearer $key" }) };
 			my $d = ($tx && !$tx->error && $tx->res->is_success) ? eval { decode_json($tx->res->body) } : undef;
-			$row = &ai_command_code_balance_row($d, ($tx && $tx->res) ? $tx->res->code : undef);
+			my $sub_url = $url;
+			$sub_url =~ s{/credits$}{/subscriptions};
+			my $stx = eval { $ua->get($sub_url => { 'Authorization' => "Bearer $key" }) };
+			my $sd = ($stx && !$stx->error && $stx->res->is_success) ? eval { decode_json($stx->res->body) } : undef;
+			$plan_id = $sd->{'data'}{'planId'}
+				if ref $sd eq 'HASH' && ref $sd->{'data'} eq 'HASH' && defined $sd->{'data'}{'planId'};
+			$row = &ai_command_code_balance_row($d, ($tx && $tx->res) ? $tx->res->code : undef, $plan_id);
 		}
 		$money{$id} = $row;
 	}
@@ -1261,13 +1342,16 @@ sub ai_balance_capture {
 		my $label = ($p->{'id'} eq 'ollama' && $ollama_source eq 'cloud')
 			? 'Ollama (ollama.com)'
 			: $p->{'label'};
-		push @rows, {
+		my %row = (
 			provider  => $p->{'id'},
 			label     => $label,
 			available => $m ? $m->{'available'} : undef,
 			currency  => $m ? $m->{'currency'} : undef,
 			note      => $m ? $m->{'note'} : 'no balance API',
-		};
+		);
+		$row{'plan'} = $m->{'plan'} if $m && defined $m->{'plan'};
+		$row{'credit_usd'} = $m->{'credit_usd'} if $m && defined $m->{'credit_usd'};
+		push @rows, \%row;
 	}
 	# Keep the rows this machine did not refresh (it may hold only some keys, or
 	# none on a manual read), then fold the fresh ones into the history.
@@ -2642,6 +2726,7 @@ sub ai_alert_check {
 		# Token Plan Credits are not house-currency spending; the dollar alert
 		# thresholds do not compare against them.
 		next if uc($series->{'currency'} || '') eq 'CREDITS';
+		next if uc($series->{'currency'} || '') eq 'CMDCREDITS';
 		my $day = $series->{'windows'}->{'1d'} || {};
 		my $buckets = (ref $day->{'bars'} eq 'HASH' && ref $day->{'bars'}->{'buckets'} eq 'ARRAY') ? $day->{'bars'}->{'buckets'} : [];
 		my $complete = @{$buckets} >= 2 ? $buckets->[-2] : undef;
@@ -2777,7 +2862,7 @@ sub currency_options {
 	my $add = sub {
 		my ($code, $given_rate) = @_;
 		$code = uc($code || '');
-		return unless $code eq 'CREDITS' || $code =~ /^[A-Z]{3}$/;
+		return unless &ai_credit_currency($code) || $code =~ /^[A-Z]{3}$/;
 		return if $seen{$code}++;
 		my $rate = $given_rate;
 		if (!defined $rate) {
@@ -2787,14 +2872,15 @@ sub currency_options {
 			else { return; }
 		}
 		return unless defined $rate && $rate > 0;
-		push @codes, { code => $code, rate => $rate };
+		push @codes, { code => $code, rate => $rate,
+			label => ((&ai_credit_currency($code) && $code ne 'CREDITS') ? &subs::ui('Command Code credits') : $code) };
 	};
 	$add->($base);
-	if ($from eq 'CREDITS') {
-		# Express Credits as a unit beside the fiat currencies, in Credits per
-		# one base unit, so the picker can show the same balance either way.
-		my $base_per_credit = &ai_currency_rate('CREDITS', $base);
-		$add->('CREDITS', 1 / $base_per_credit) if defined $base_per_credit && $base_per_credit > 0;
+	if (&ai_credit_currency($from)) {
+		# Express plan credits as a unit beside the fiat currencies, in credits
+		# per one base unit, so the picker can show the same balance either way.
+		my $base_per_credit = &ai_currency_rate($from, $base);
+		$add->($from, 1 / $base_per_credit) if defined $base_per_credit && $base_per_credit > 0;
 	}
 	else {
 		$add->($from) if length $from;
@@ -2812,7 +2898,7 @@ sub currency_amount_base {
 	$to = uc($to || &crypto_report_currency());
 	$from = $to unless length $from;
 	return $amount if $from eq $to;
-	my $rate = ($from eq 'CREDITS' || $to eq 'CREDITS')
+	my $rate = (&ai_credit_currency($from) || &ai_credit_currency($to))
 		? &ai_currency_rate($from, $to)
 		: &exchange_rate($from, $to);
 	return (defined $rate && $rate > 0) ? $amount * $rate : undef;

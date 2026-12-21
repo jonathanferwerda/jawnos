@@ -12,7 +12,7 @@
 		<span class="currency_value"><%= &subs::currency_money($base_amount) %></span>
 		<select class="currency_picker" aria-label="<%= &subs::lang('configure.currency') %>">
 			<% foreach my $c ( @{$codes} ) { %>
-				<option value="<%= $c->{'code'} %>" data-rate="<%= sprintf('%.10f', $c->{'rate'}) %>"<% if ($c->{'code'} eq $base) { %> selected<% } %>><%= $c->{'code'} %></option>
+				<option value="<%= $c->{'code'} %>" data-rate="<%= sprintf('%.10f', $c->{'rate'}) %>"<% if ($c->{'code'} eq $base) { %> selected<% } %>><%= $c->{'label'} || $c->{'code'} %></option>
 			<% } %>
 		</select>
 	</span>

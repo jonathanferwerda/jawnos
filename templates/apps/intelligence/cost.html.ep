@@ -85,7 +85,7 @@
 						<% } %>
 						<% if ($series->{'converted'}) { %>
 							<span class="intelligence_sub balance_currency_note" data-template="<%= &subs::lang('configure.balance_in_currency', '{0}') %>"><%= &subs::lang('configure.balance_in_currency', $balance_chart->{'base'}) %></span>
-						<% } elsif (($series->{'source_currency'} || '') ne $balance_chart->{'base'} && uc($series->{'source_currency'} || '') ne 'CREDITS') { %>
+						<% } elsif (($series->{'source_currency'} || '') ne $balance_chart->{'base'} && !&subs::ai_credit_currency($series->{'source_currency'} || '')) { %>
 							<span class="intelligence_sub balance_currency_note"><%= &subs::lang('configure.balance_no_rate', $balance_chart->{'base'}, $series->{'source_currency'}) %></span>
 						<% } %>
 					</span>

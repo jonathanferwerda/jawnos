@@ -202,7 +202,7 @@ like($controller, qr/ai_balance_capture/, 'and captures the balance row');
 my $tpl = read_file("$root/templates/apps/intelligence/cost.html.ep");
 like($tpl, qr/intelligence_subscription_credits/, 'the Cost card carries the Credits input');
 like($tpl, qr/intelligence_subscription_credits_save/, 'with a save button');
-like($tpl, qr/uc\(\$series->\{'source_currency'\} \|\| ''\) ne 'CREDITS'/, 'the chart suppresses the no-rate note for Credits');
+like($tpl, qr/!&subs::ai_credit_currency\(\$series->\{'source_currency'\} \|\| ''\)/, 'the chart suppresses the no-rate note for plan credits');
 my $js = read_file("$root/public/js/manager/intelligence.js");
 like($js, qr{url: '/manager/intelligence/subscription_credits'}, 'the browser posts to the Credits route');
 like($js, qr/function\(event\)/, 'the input handles the keyboard');

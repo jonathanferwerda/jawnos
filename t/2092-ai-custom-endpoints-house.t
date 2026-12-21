@@ -1,8 +1,9 @@
-# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Accounting.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_functions.pl perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Accounting.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Domain/Loader.pm templates/configure/currency_amount.html.ep templates/apps/intelligence/cost.html.ep perl/help/topics_functions.pl perl/help/topics_apps.pl
 # covers:    The custom OpenAI-compatible endpoint list and its API key are
 #            house-wide (device = 'all'), legacy per-device rows keep working
 #            until the backfill/save moves them, and Command Code's Provider API
-#            reports a dollar balance instead of "no balance API".
+#            reports plan credits with a plan-dollar conversion instead of
+#            "no balance API".
 
 use strict;
 use warnings;
@@ -18,6 +19,8 @@ use JawnOSTest;
 subs::preload($_) for qw(
 	ai_house_setting setting_grabber settings_grabber ai_custom_endpoints
 	ai_provider_is_custom ai_command_code_balance_url ai_command_code_balance_row
+	ai_command_code_plan ai_command_code_credit_usd ai_credit_currency
+	ai_currency_rate currency_options currency_amount_base
 	ai_balance_capture backfills setting_house_row_shared
 );
 
@@ -43,6 +46,10 @@ sub new { bless { calls => [] }, $_[0] }
 sub get {
 	my ($self, $url, $headers) = @_;
 	push @{ $self->{'calls'} }, { url => $url, headers => $headers };
+	if ($url =~ m{/subscriptions$}) {
+		return FakeBalanceTx->new(FakeBalanceRes->new(
+			'{"success":true,"data":{"planId":"individual-goat","status":"active"}}', 200));
+	}
 	return FakeBalanceTx->new(FakeBalanceRes->new(
 		'{"credits":{"monthlyCredits":69.98,"purchasedCredits":0,"freeCredits":0}}', 200));
 }
@@ -177,17 +184,57 @@ is(subs::ai_command_code_balance_url('https://api.commandcode.ai/provider/v1'),
 	'a Command Code endpoint maps to its billing credits API');
 is(subs::ai_command_code_balance_url('https://api.example.com/v1'), '',
 	'an ordinary custom endpoint has no balance API');
+my $plan = subs::ai_command_code_plan('individual-goat');
+	is($plan->{'plan_id'}, 'individual-goat', 'GOAT is a known Command Code plan');
+	is($plan->{'price_usd'}, 10, 'GOAT costs $10 a month');
+	is($plan->{'credits'}, 70, 'and gives 70 plan credits');
+	cmp_ok(abs($plan->{'credit_usd'} - (10 / 70)), '<', 1e-9, 'one credit is $10 / 70');
+	is(subs::ai_command_code_plan('unknown')->{'plan_id'}, 'individual-goat',
+		'an unknown plan falls back to GOAT for the conversion');
+ok(subs::ai_credit_currency('CREDITS'), 'Alibaba plan credits use CREDITS');
+ok(subs::ai_credit_currency('CMDCREDITS'), 'Command Code plan credits use CMDCREDITS');
+ok(!subs::ai_credit_currency('USD'), 'a fiat currency is not a plan credit');
+{
+	no warnings 'redefine';
+	local *subs::ai_command_code_credit_usd = sub { return 10 / 70 };
+	local *subs::exchange_rate = sub { return ($_[0] eq 'USD' && $_[1] eq 'CAD') ? 1.4 : undef };
+	cmp_ok(abs(subs::ai_currency_rate('CMDCREDITS', 'USD') - (10 / 70)), '<', 1e-9,
+		'Command Code credits convert to plan dollars');
+	cmp_ok(abs(subs::ai_currency_rate('USD', 'CMDCREDITS') - 7), '<', 1e-9,
+		'and back at seven credits per plan dollar');
+	cmp_ok(abs(subs::ai_currency_rate('CMDCREDITS', 'CAD') - ((10 / 70) * 1.4)), '<', 1e-9,
+		'through USD to another fiat currency');
+	cmp_ok(abs(subs::currency_amount_base(69.98, 'CMDCREDITS', 'USD') - (69.98 * 10 / 70)), '<', 1e-6,
+		'the Cost row converts its credits to plan dollars');
+}
+{
+	no warnings 'redefine';
+	local *subs::crypto_report_currency = sub { return 'USD' };
+	local *subs::crypto_rates_read = sub {
+		return { base => 'USD', at => 1, rates => { USD => 1, CAD => 1.4 } };
+	};
+	local *subs::ai_command_code_credit_usd = sub { return 10 / 70 };
+	my ($base, $codes) = subs::currency_options('CMDCREDITS');
+	is($base, 'USD', 'the picker names the house currency');
+	my ($cc) = grep { $_->{'code'} eq 'CMDCREDITS' } @{$codes};
+	ok($cc, 'and offers Command Code credits beside it');
+	cmp_ok(abs($cc->{'rate'} - 7), '<', 1e-9, 'at seven credits per house dollar');
+	is($cc->{'label'}, 'Command Code credits', 'with a readable label');
+}
 my $row = subs::ai_command_code_balance_row(
 	{ credits => { monthlyCredits => 69.98, purchasedCredits => 5, freeCredits => 0.5 } }, 200);
 	cmp_ok(abs($row->{'available'} - 75.48), '<', 1e-9,
 		'monthly, purchased and free credits are one available balance');
-	is($row->{'currency'}, 'USD', 'the Command Code balance is in dollars');
+	is($row->{'currency'}, 'CMDCREDITS', 'the Command Code balance is in plan credits');
+	is($row->{'plan'}, 'individual-goat', 'with the GOAT plan');
+	cmp_ok(abs($row->{'credit_usd'} - (10 / 70)), '<', 1e-9, 'and its plan credit rate');
 	ok(!defined $row->{'note'}, 'a readable balance needs no note');
 my $zero = subs::ai_command_code_balance_row(
 	{ credits => { monthlyCredits => 0, purchasedCredits => 0, freeCredits => 0 } }, 200);
 	is($zero->{'available'}, 0, 'a zero balance is still a readable figure');
 my $refused = subs::ai_command_code_balance_row(undef, 401);
 	like($refused->{'note'}, qr/key/i, 'a refused key names the key');
+	is($refused->{'currency'}, 'CMDCREDITS', 'and still names its credit unit');
 my $unreadable = subs::ai_command_code_balance_row({}, 200);
 	like($unreadable->{'note'}, qr/could not read/i, 'an unknown document says it could not read');
 
@@ -226,13 +273,19 @@ my $unreadable = subs::ai_command_code_balance_row({}, 200);
 	my $doc = JSON::PP::decode_json($written->{'data'});
 	my ($cc) = grep { ($_->{'provider'} // '') eq 'custom_command_code' } @{ $doc->{'rows'} || [] };
 	ok($cc, 'the custom endpoint has a balance row');
-	is($cc->{'currency'}, 'USD', 'in dollars');
+	is($cc->{'currency'}, 'CMDCREDITS', 'in Command Code plan credits');
 	cmp_ok(abs($cc->{'available'} - 69.98), '<', 0.001, 'with the credits API sum');
+	is($cc->{'plan'}, 'individual-goat', 'with the plan the subscription names');
+	cmp_ok(abs($cc->{'credit_usd'} - (10 / 70)), '<', 1e-9, 'and its plan credit rate');
 	ok(!defined $cc->{'note'}, 'and not as no balance API');
 	is($ua->{'calls'}[0]{'url'}, 'https://api.commandcode.ai/v1/billing/credits',
 		'it asked the Command Code billing endpoint');
 	is($ua->{'calls'}[0]{'headers'}{'Authorization'}, 'Bearer fixture-key',
 		'with the endpoint API key');
+	is($ua->{'calls'}[1]{'url'}, 'https://api.commandcode.ai/v1/billing/subscriptions',
+		'and the subscription endpoint for the plan');
+	is($ua->{'calls'}[1]{'headers'}{'Authorization'}, 'Bearer fixture-key',
+		'with the same key');
 }
 
 done_testing();
