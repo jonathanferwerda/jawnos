@@ -1366,31 +1366,45 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		}
 		my ($app, $do) = ('budget', 'runway');
 		my %params = (display => 'runway');
+		# The accounts to read. A list of names totals them (mode balance sums the
+		# closing balances); one name reads that account; none reads every account,
+		# independent of whatever scope the Budget app happens to be saved on.
+		my @want_accounts;
+		my $add_account = sub {
+			my ($name) = @_;
+			return unless defined $name && !ref $name && $name =~ /\S/;
+			$name =~ s/^\s+|\s+$//g;
+			# The ledger keys an account by its app slug; the rule carries the
+			# person's words ("libro chequing"), so normalize at this boundary.
+			$name = &subs::unformat_name($name) if length $name;
+			push @want_accounts, $name if length $name;
+		};
+		if (ref $action->{'accounts'} eq 'ARRAY') {
+			$add_account->($_) for @{ $action->{'accounts'} };
+		}
+		elsif (defined $action->{'accounts'} && !ref $action->{'accounts'} && $action->{'accounts'} =~ /\S/) {
+			my $raw = $action->{'accounts'};
+			my $decoded = eval { decode_json($raw) };
+			my @list = ref $decoded eq 'ARRAY' ? @{$decoded} : split /\s*,\s*|\s+and\s+/, $raw;
+			$add_account->($_) for @list;
+		}
+		elsif (defined $action->{'account'} && $action->{'account'} =~ /\S/) {
+			$add_account->($action->{'account'});
+		}
+		my $accounts_json = @want_accounts ? encode_json( [ @want_accounts ] ) : '["all"]';
 		# Available and runway read the same cash view. A named account narrows it
-		# to that one; a bare request reads every account, independent of whatever
-		# scope the Budget app happens to be saved on.
+		# to that one; a bare request reads every account.
 		if ($mode eq 'available' || $mode eq 'runway') {
-			my $acct = (defined $action->{'account'} && $action->{'account'} =~ /\S/)
-				? &subs::unformat_name($action->{'account'}) : '';
-			$acct =~ s/^\s+|\s+$//g;
-			$params{'accounts'} = length $acct ? encode_json([ $acct ]) : '["all"]';
+			$params{'accounts'} = $accounts_json;
 		}
 		if ($mode eq 'balance') {
 			$do = 'account_balance';
-			# A named account reads just that one; without it every account. The
+			# A named account reads just that one; several named accounts are
+			# summed by the answer; without one every account is summed. The
 			# timestamp is now, not the app's saved scope/time_when: the balance is
 			# the latest inventory anchor plus every later movement up to this
 			# instant, and a stale window ends before the anchor and reads 0.00.
-			my $accounts = '["all"]';
-			if (defined $action->{'account'} && $action->{'account'} =~ /\S/) {
-				my $name = $action->{'account'};
-				$name =~ s/^\s+|\s+$//g;
-				# The ledger keys an account by its app slug; the rule carries the
-				# person's words ("libro chequing"), so normalize at this boundary.
-				$name = &subs::unformat_name($name) if length $name;
-				$accounts = encode_json([ $name ]);
-			}
-			%params = (display => 'account_activity', accounts => $accounts,
+			%params = (display => 'account_activity', accounts => $accounts_json,
 				timestamp => &subs::rightNow());
 		}
 		elsif ($mode eq 'net_worth') {
@@ -1803,7 +1817,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		brief   => { path => '/manager/help/brief',     keys => [] },
 		agenda  => { path => '/manager/help/agenda',    keys => [qw(period which)] },
 		recall  => { path => '/manager/help/recall',    keys => [qw(mode when period app person)] },
-		inventory_query => { path => '/manager/help/inventory_query', keys => [qw(app mode display calc length scope movement period count timestamp)] },
+		inventory_query => { path => '/manager/help/inventory_query', keys => [qw(app mode display calc length scope movement period count timestamp from to)] },
 		warehouse_query => { path => '/manager/help/warehouse_query', keys => [qw(mode item place search vendor period target count under timestamp)] },
 		budget_query => { path => '/manager/help/budget_query', keys => [qw(app mode display length scope period count movement timestamp)] },
 		accounting_query => { path => '/manager/help/accounting_query', keys => [qw(mode account vendor app project movement group period count timestamp)] },

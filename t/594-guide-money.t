@@ -15,6 +15,7 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::JSON qw(decode_json);
 use JawnOSTest;
 
 require './perl/gb/03_engines_and_tools.pl';
@@ -66,6 +67,12 @@ sub run_money {
 	is($call->{'do'}, 'account_balance', 'balance chooses account_balance');
 	is($call->{'params'}{'display'}, 'account_activity', 'and the activity view');
 	is($call->{'params'}{'accounts'}, '["all"]', 'and every account');
+}
+{
+	my ($out, $call) = run_money(mode => 'balance', accounts => [ 'cash', 'libro chequing' ]);
+	is($call->{'do'}, 'account_balance', 'a list of accounts reads the account activity');
+	is_deeply(decode_json($call->{'params'}{'accounts'}), [ 'cash', 'libro_chequing' ],
+		'and normalizes every named account to its ledger key');
 }
 {
 	my ($out, $call) = run_money(mode => 'spend', period => 'week', vendor => 'Store');

@@ -1946,7 +1946,7 @@
   (speech builtin)
   (slots
     (limit string "the CPU speed limit, 25 to 100 percent")
-    (plan string "auto, powersaver, balanced or performance" required "the power plan to save")
+    (plan string "auto, saver, balanced or performance" required "the power plan to save")
     (source string "ac or battery (the source the plan is for)")
   )
   (does (app "power" "plan" (limit $limit) (plan $plan) (source $source)))

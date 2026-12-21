@@ -2243,6 +2243,10 @@ sub guide_rows_announce_now {
 my %GUIDE_TERMINAL_READ = map { $_ => 1 } qw(
 	money records recall travel weather history person place measure agenda task note brief where_when data
 	screen_context
+	inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query
+	news_query store_query office_query music_query people_query travel_query appointments_query
+	studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query
+	security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query
 );
 
 sub guide_terminal_read {
@@ -4215,7 +4219,9 @@ sub _guide_money_account_valid {
 # The money parameters a clear balance/available question selects, or undef.
 # "available" wins over a word that only looked like an account ("the available
 # balance"), a provider name selects the provider mode, and an account that
-# names no ledger row is dropped rather than read as zero. The remaining words
+# names no ledger row is dropped rather than read as zero. A general "how much
+# money" reads every account and the answer sums them; one named account reads
+# just that account, and several named accounts are summed. The remaining words
 # pick the default figure.
 sub _guide_money_params {
 	my ($flat, $has) = @_;
@@ -4224,11 +4230,33 @@ sub _guide_money_params {
 	my $account = &_guide_money_account($flat);
 	if (defined $account && length $account) {
 		my $name = lc $account;
+		$name =~ s/^\s+|\s+$//g;
 		my $slug = $name;
 		$slug =~ s/[^a-z0-9]+/_/g;
 		$slug =~ s/^_+|_+$//g;
 		return { mode => 'provider', account => $slug } if $GUIDE_MONEY_PROVIDER{$slug};
 		return { mode => 'available' } if $name =~ /^(?:available|available balance|the available balance)$/;
+		if ($name =~ /^(?:(?:all|my|our|the)\s+)?accounts?$|^every\s+account$|^all$/) {
+			return $available ? { mode => 'available' } : { mode => 'balance' };
+		}
+		# One question can name several accounts to total ("cash and libro
+		# chequing"). Every name must be a real ledger account; a mix with an
+		# unknown name declines instead of reading a partial total as all of it.
+		my @parts = grep { length } map {
+			my $p = lc $_;
+			$p =~ s/^\s+|\s+$//g;
+			$p;
+		} split /\s+and\s+|\s*&\s*|\s*,\s*/, $name;
+		if (@parts > 1) {
+			my @valid;
+			foreach my $part (@parts) {
+				return undef unless &_guide_money_account_valid($part);
+				push @valid, $part;
+			}
+			return $available
+				? { mode => 'available', accounts => \@valid }
+				: { mode => 'balance', accounts => \@valid };
+		}
 		my $valid = &_guide_money_account_valid($account);
 		# "the available balance of koho" asks for the available figure of a
 		# named account: keep both the mode and the account instead of letting
@@ -4243,6 +4271,9 @@ sub _guide_money_params {
 	return { mode => 'available' } if $available;
 	return { mode => 'balance', account => 'cash' } if $has->{'cash'};
 	return { mode => 'balance' } if $has->{'balance'};
+	# A general "how much money do I have" reads the sum of the accounts. A
+	# bare "how much cash" above still names the cash account on its own.
+	return { mode => 'balance' } if $flat =~ /\bhow\s+much\s+(?:money|cash)\b/;
 	return undef;
 }
 
@@ -4423,7 +4454,7 @@ sub guide_turn_action_rule {
 	}
 	my $money = &_guide_money_params($flat, \%has);
 	return { action => 'money', params => $money } if $money;
-	return { action => 'money', params => { mode => 'available' } }
+	return { action => 'money', params => { mode => 'balance' } }
 		if $flat =~ /\bhow\s+much\s+money\b/;
 	return undef;
 }

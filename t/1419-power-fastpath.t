@@ -227,6 +227,9 @@ foreach my $case (@claimed) {
 	ok($plan && $plan->{'do'} eq 'plan', 'the battery plan stages the declared plan action');
 	is($plan->{'params'}{'plan'} // '', 'saver', 'the battery plan carries the plan');
 	is($plan->{'params'}{'source'} // '', 'battery', 'the battery plan carries the source');
+	$plan = help::power_intent_plan('go to power saver power mode.');
+	ok($plan && $plan->{'do'} eq 'plan', 'a power mode sentence stages the declared plan action');
+	is($plan->{'params'}{'plan'} // '', 'saver', 'and carries the canonical saver plan');
 	$plan = help::power_intent_plan('set the battery cpu limit to 60');
 	ok($plan && $plan->{'do'} eq 'plan', 'the limit-only command stages the saved plan with the limit');
 	is($plan->{'params'}{'plan'} // '', 'saver', 'the limit-only command reads the saved plan');

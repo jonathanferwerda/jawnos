@@ -992,7 +992,7 @@ function helpDoAction(a, cb, turn, panel) {
 		return;
 	}
 	if (a.action === 'inventory_query') {
-		$.get('/manager/help/inventory_query', { app: a.app || '', mode: a.mode || '', display: a.display || '', calc: a.calc || '', length: a.length || '', scope: a.scope || '', movement: a.movement || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+		$.get('/manager/help/inventory_query', { app: a.app || '', mode: a.mode || '', display: a.display || '', calc: a.calc || '', length: a.length || '', scope: a.scope || '', movement: a.movement || '', period: a.period || '', count: a.count || '', timestamp: a.timestamp || '', from: a.from || '', to: a.to || '' }, function (r) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that inventory.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read that inventory.', '', { ok: false }); });

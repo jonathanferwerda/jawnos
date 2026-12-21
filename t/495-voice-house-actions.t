@@ -288,8 +288,8 @@ like($spend->{'speech'}->({ error => 'no account' }, {}), qr/could not record th
 like($balance->{'speech'}->({ reports => { activity => [
 	{ app => 'cash', closing => 120.5 },
 	{ app => 'bank', closing => 300 },
-] } }, {}), qr/Cash at 120\.50, Bank at 300\.00/,
-	'the balance names each account and its closing figure');
+] } }, {}), qr/total balance is 420\.50/,
+	'the balance sums several accounts into one total');
 like($balance->{'speech'}->({ reports => { activity => [] } }, {}), qr/could not read the balance/,
 	'an empty account view says it could not read');
 

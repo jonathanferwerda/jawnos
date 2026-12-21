@@ -201,6 +201,9 @@ write_file("$sys/class/power_supply/AC/online", "0\n");
 	is($capped->{'config'}{'ac'}{'plan'}, 'performance', 'the other card stays as it was');
 	my $bad = subs::power_plan_set('battery', 'turbo');
 	is($bad->{'ok'}, 0, 'an explicitly named unknown plan is still refused');
+	my $legacy = subs::power_plan_set('battery', 'powersaver', 85);
+	ok($legacy->{'ok'}, 'the old powersaver spelling is accepted');
+	is($legacy->{'config'}{'battery'}{'plan'}, 'saver', 'and stored as the canonical saver plan');
 	# The rest of the file expects the battery performance/85 pair and a
 	# balanced mains plan.
 	subs::power_plan_set('ac', 'balanced', 100);

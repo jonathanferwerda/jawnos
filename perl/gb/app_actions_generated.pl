@@ -1580,7 +1580,7 @@ our @app_actions_generated = (
 		desc => 'save the power plan and CPU limit for one power source',
 		params => {
 			'limit' => 'the CPU speed limit, 25 to 100 percent',
-			'plan' => 'auto, powersaver, balanced or performance',
+			'plan' => 'auto, saver, balanced or performance',
 			'source' => 'ac or battery (the source the plan is for)',
 		},
 		required => {

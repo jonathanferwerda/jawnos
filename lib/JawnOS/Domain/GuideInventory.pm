@@ -256,7 +256,8 @@ sub _guide_inventory_unit_for {
 
 # Answer one inventory question. $args: app (required, in the person's words),
 # mode, display, calc, length, scope, movement, period, count, timestamp
-# (epoch milliseconds the question is anchored at; now when it is not given).
+# (epoch milliseconds the question is anchored at; now when it is not given),
+# and optional from/to epoch-millisecond bounds for a custom window.
 # Returns { ok, speech } or { ok => 0, error }. See t/1353 for the hundred
 # questions this answers.
 sub guide_inventory_answer {
@@ -547,6 +548,21 @@ sub guide_inventory_answer {
 		$current = $run;
 		my $unit_word = sub { $_[0] . ' ' . $length . ($_[0] == 1 ? '' : 's') };
 		return { ok => 1, speech => $name . "'s current streak is " . $unit_word->($current) . '; its longest streak is ' . $unit_word->($longest) . '.' };
+	}
+
+	# An explicit "since" lower bound reads [from, to] (to defaults to the anchor)
+	# instead of a calendar bucket, so "since 9pm last night" counts the whole
+	# span rather than the whole day.
+	my $from = _guide_inventory_num($args->{'from'});
+	my $to = _guide_inventory_num($args->{'to'});
+	if ($mode eq 'statistic' && defined $from && $from > 0) {
+		$to = $anchor unless defined $to && $to > $from;
+		my $detail = _guide_inventory_detail($rows, $from, $to, $display, $anchor);
+		my $value = _guide_inventory_calc_value($detail, $calc);
+		my $when_label = 'since ' . _guide_inventory_when($from);
+		return { ok => 1, speech => $name . ' has nothing recorded ' . $when_label . '.' } unless defined $value;
+		my $calc_word = { sum => 'totals', count => 'is', average => 'averages', high => 'tops at', low => 'bottoms at' }->{$calc} || 'is';
+		return { ok => 1, speech => $name . ' ' . $label . ' ' . $when_label . ' ' . $calc_word . ' ' . $fmt->($value) . '.' };
 	}
 
 	# The remaining modes read one window (or a run of windows) of one length:

@@ -3268,7 +3268,11 @@ sub action_36856 {
 	}
 	my $turn_error = (!$ok && defined $observation && !ref $observation && length $observation)
 		? $observation : undef;
-	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome, undef, $turn_error, $verify_miss)
+	# A terminal read answers in its observation; keep that answer on the turn
+	# so the ledger and the completion audit see what the person was told.
+	my $turn_answer = ($terminal && $ok && defined $observation && !ref $observation && length $observation)
+		? $observation : undef;
+	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome, $turn_answer, $turn_error, $verify_miss)
 		if defined $turn && length $turn;
 	# The turn's own question, surface, window, device, person and conversation
 	# name the cache key. It is computed once so a failed read can clear the entry
@@ -3618,6 +3622,8 @@ sub action_37727 {
 			period => $c->param('period') || '',
 			count => $c->param('count') || '',
 			timestamp => $c->param('timestamp') || '',
+			from => $c->param('from') || '',
+			to => $c->param('to') || '',
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that inventory.') })

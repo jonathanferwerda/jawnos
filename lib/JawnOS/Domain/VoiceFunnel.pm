@@ -1745,6 +1745,26 @@ sub _voice_funnel_inventory_params {
 		|| $low =~ /\bwhen did i (?:first|last)\b|\bwhen is my next\b/;
 	return undef unless $trigger;
 
+	# "since <moment>" is a custom lower bound, read by the time machine's own
+	# resolver (the interface behind /manager/ago) rather than folded into a
+	# calendar bucket. "9pm last night" is put in the day-word-first order the
+	# resolver reads, so the whole span is counted instead of just today.
+	my $since_from;
+	if ($low =~ /\bsince\s+(.+?)\s*[?.!]*$/) {
+		my $spoken = $1;
+		$spoken =~ s/\s+$//g;
+		my $when = lc $spoken;
+		$when =~ s/\blast\s+night\b/yesterday/g;
+		$when =~ s/^(\d{1,2}(?::\d{2})?\s*(?:am|pm)?|noon|midnight)\s+(yesterday|today|tonight|tomorrow)$/$2 at $1/;
+		$when =~ s/\s+/ /g;
+		$when =~ s/^\s+|\s+$//g;
+		my $now = eval { &subs::rightNow() } || (time * 1000);
+		my $ms = eval { &Manager::time_machine_read($when, $now, 1, 1) };
+		return undef unless defined $ms && $ms > 0 && $ms < $now;
+		$since_from = $ms;
+		$low =~ s/\s*\bsince\s+\Q$spoken\E\s*[?.!]*$//i;
+		$low =~ s/\s+$//g;
+	}
 	my $per = _voice_funnel_fast_period($low);
 
 	# The app: worked names first (of programming, spend time on X), then the
@@ -1930,6 +1950,7 @@ sub _voice_funnel_inventory_params {
 		$args->{'movement'} = $movement;
 	}
 
+	$args->{'from'} = $since_from if defined $since_from;
 	return $args;
 }
 

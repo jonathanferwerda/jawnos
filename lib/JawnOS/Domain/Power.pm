@@ -1044,6 +1044,7 @@ sub power_plans_for_source {
 sub power_apply_plan {
 	my ($source, $plan, $limit, $boost) = @_;
 	$source = 'battery' unless defined $source && $source eq 'ac';
+	$plan = 'saver' if defined $plan && lc($plan) eq 'powersaver';
 	$plan = 'auto' unless &power_plan_valid($plan);
 	$limit = &power_limit_round($limit);
 	$boost = &power_plans_for_source(&power_config(), $source)->{'boost'} unless defined $boost;
@@ -1110,6 +1111,9 @@ sub power_apply_plan {
 # other is kept as that source has it.
 sub power_plan_set {
 	my ($source, $plan, $limit, $boost) = @_;
+	# The old capability description called the saver plan "powersaver"; accept
+	# that spelling at the door and store the canonical id.
+	$plan = 'saver' if defined $plan && lc($plan) eq 'powersaver';
 	if (!defined $source || !length $source || $source eq 'live') {
 		my $battery = &power_battery_read();
 		$source = (!$battery->{'present'} || $battery->{'ac'}) ? 'ac' : 'battery';

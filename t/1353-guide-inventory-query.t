@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/GuideInventory.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl public/js/manager/help.js
+# tests-for: lib/JawnOS/Domain/GuideInventory.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl public/js/manager/help.js
 # covers:    the Guide's inventory_query tool: one hundred questions about the
 #           data /manager/inventory/details shows - the panel cards, every
 #           display (occurences, duration, quantity, total, amount, steps,
@@ -30,6 +30,7 @@ require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 require 'JawnOS/Controller/manager_help.pm';
+require 'JawnOS/Domain/VoiceFunnel.pm';
 
 # ------------------------------------------------------------ fixture DB
 my ($fh, $dbfile) = tempfile('jawnos-invquery-XXXXXX', TMPDIR => 1, UNLINK => 1);
@@ -237,6 +238,8 @@ ok($tool, 'the runtime registry holds inventory_query');
 ok($tool && ($tool->{'desc'} // '') =~ /inventory panel/, 'its words name the inventory panel');
 ok($tool && ($tool->{'args'} // {})->{'display'}, 'it takes a display');
 ok($tool && ($tool->{'args'} // {})->{'movement'}, 'and a movement filter');
+ok($tool && ($tool->{'args'} // {})->{'from'}, 'and a custom window start');
+ok($tool && ($tool->{'args'} // {})->{'to'}, 'and a custom window end');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'inventory_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
 is($fallback->{'example'} // '', $tool->{'example'} // $fallback->{'example'}, 'fallback and runtime agree on the example') if $tool && $fallback;
@@ -282,5 +285,36 @@ $c->req->url->query({ mode => 'summary' });
 $body = $c->res->json;
 ok($body && !$body->{'ok'}, 'a call with no app is an error, not a guess');
 like($body->{'error'} // '', qr/Name the app/, 'and says what is missing');
+
+# ------------------------------------------------------------ a custom since window
+{
+	my $since = &subs::guide_inventory_answer({
+		app => 'testing', timestamp => $now, mode => 'statistic', display => 'duration',
+		from => ts(2026, 11, 7, 10), to => $now,
+	});
+	ok($since->{'ok'}, 'a since window answers');
+	like($since->{'speech'}, qr/since Saturday, November 07, 2026 at 10:00 AM totals 3h/,
+		'and counts only the span from the moment asked');
+	my $time_machine_spec;
+	{
+		local *subs::rightNow = sub { $now };
+		local *subs::_voice_funnel_fast_visible = sub { 1 };
+		local *Manager::time_machine_read = sub {
+			my ($spec, $ts, $deep, $time_only) = @_;
+			$time_machine_spec = [ $spec, $ts, $deep, $time_only ];
+			return ts(2026, 11, 7, 9) if $spec eq 'yesterday at 9pm';
+			return undef;
+		};
+		my $p = &subs::_voice_funnel_inventory_params('how much time have i spent testing since 9pm last night?', {});
+		ok($p && ref $p eq 'HASH', 'the voice funnel parses a since phrase');
+		is($p->{'app'} // '', 'testing', 'for the app');
+		is($p->{'display'} // '', 'duration', 'and duration');
+		is($p->{'from'} // '', ts(2026, 11, 7, 9), 'with the moment the time machine read');
+		is($time_machine_spec->[0] // '', 'yesterday at 9pm', 'time_machine_read read the normalized phrase');
+		is($time_machine_spec->[3] // '', 1, 'time-only, so it can never create anything');
+	}
+	like(read_file('public/js/manager/help.js'), qr/from: a\.from \|\| '', to: a\.to \|\| ''/,
+		'the browser forwards the custom window bounds');
+}
 
 done_testing();

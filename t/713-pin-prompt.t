@@ -75,7 +75,7 @@ my @pin_rows = (
 	ok($r->{'ok'}, 'a clear-intent prompt compiles');
 	is($r->{'source'}, 'rule', 'it came from the deterministic rule, not a model');
 	is($r->{'action'}->{'action'}, 'money', 'the compiled action is money');
-	is($r->{'action'}->{'mode'}, 'available', 'its params are flattened beside the verb');
+	is($r->{'action'}->{'mode'}, 'balance', 'its params are flattened beside the verb');
 }
 
 # The fast shape is { action, params }, stored as { action, %params }.

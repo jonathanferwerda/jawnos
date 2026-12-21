@@ -812,6 +812,11 @@ function assistantGuideStep(panel, n, run) {
 					assistantGuideAnswer(panel, friendly, r.turn, assistantLastUserLine(panel));
 					var spoke = assistantSpeak(friendly, assistantSpeechKindForAction(a, result));
 					if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
+					// A read that speaks its observation as its own answer ends here;
+					// report it so the ledger turn carries the answer and outcome.
+					if ((r && r.turn) && obs === friendly && !(result && result.staged)) {
+						$.post('/manager/help/outcome', { turn: r.turn, ok: 1, answer: friendly, outcome: (result && result.outcome) || 'verified' });
+					}
 					return;
 				}
 				// Stop on a held write, a read-back that matched, or a page action
@@ -823,6 +828,14 @@ function assistantGuideStep(panel, n, run) {
 					var stop_kind = result.staged ? 'question' : assistantSpeechKindForAction(a, result);
 					var stop_spoke = assistantSpeak(obs, stop_kind);
 					if (assistantTalking(panel)) { assistantConversationListen(panel, stop_spoke); }
+					return;
+				}
+				// A terminal read's observation is the answer the person asked for.
+				if (result.terminal && result.ok) {
+					assistantRemember(panel, 'assistant', obs);
+					assistantGuideAnswer(panel, obs, r && r.turn, assistantLastUserLine(panel));
+					var term_spoke = assistantSpeak(obs, assistantSpeechKindForAction(a, result));
+					if (assistantTalking(panel)) { assistantConversationListen(panel, term_spoke); }
 					return;
 				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)

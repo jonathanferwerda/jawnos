@@ -7341,7 +7341,7 @@ sub power_intent_plan {
 	$limit = $1 if $flat =~ /\b(?:limit|cap|ceiling)\b[^.]*?(\d{1,3})(?:\s*(?:%|percent))?(?![a-z0-9])/;
 	$limit = $1 if !defined $limit && $flat =~ /\b(\d{1,3})\s*(?:%|percent)\s*(?:limit|cap|ceiling)\b/;
 	$limit = $1 if !defined $limit && $flat =~ /\b(\d{1,3})\s*%\b/;
-	my $is_plan = $flat =~ /\b(?:power\s+)?(?:plan|profile)\b/ || $flat =~ /\bcpu\s+limit\b/ || defined $limit;
+	my $is_plan = $flat =~ /\b(?:power\s+)?(?:plan|profile|mode)\b/ || $flat =~ /\bcpu\s+limit\b/ || defined $limit;
 	return undef unless $is_plan;
 	return undef unless defined $plan || defined $source;
 	if (defined $limit) {

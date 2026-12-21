@@ -453,5 +453,28 @@ like($replied[0] // '', qr/I could not undo it: there is nothing to undo/, 'a fa
 	}
 }
 
+# ------------------------------------------------------------ money
+{
+	local *subs::guide_turn_action_rule = sub {
+		my ($opts) = @_;
+		is($opts->{'question'}, 'How much money do I have?', 'the money rule sees the spoken words');
+		return { action => 'money', params => { mode => 'balance' } };
+	};
+	my @money_calls;
+	local *Manager::guide_verb_execute = sub {
+		my ($c, $action, $opts) = @_;
+		push @money_calls, { %{ $action || {} } };
+		return 'The total balance is 123.45.';
+	};
+	$next_action = '{"action":"say","text":"the model should not be asked"}';
+	@replied = ();
+	$v = turn('How much money do I have?');
+	ok($v && $v->{'handled'}, 'a clear money question is handled by the brain');
+	is($v->{'action'}, 'money', 'as the money action');
+	is(scalar @money_calls, 1, 'and runs the money verb once');
+	is($money_calls[0]{'mode'}, 'balance', 'with the deterministic balance mode');
+	is($replied[0] // '', 'The total balance is 123.45.', 'and speaks the money answer');
+}
+
 done_testing();
 

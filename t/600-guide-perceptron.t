@@ -36,6 +36,9 @@ subs::update_database({});
 # accounts these cases name so the read reaches them.
 subs::db_query('delete from ledger_accounts');
 subs::db_insert('ledger_accounts', {
+	uuid => 'fixture-cash', code => '9000', name => 'Cash', app => 'cash', type => 'asset',
+});
+subs::db_insert('ledger_accounts', {
 	uuid => 'fixture-koho', code => '9001', name => 'Koho', app => 'koho', type => 'asset',
 });
 subs::db_insert('ledger_accounts', {
@@ -68,9 +71,11 @@ my @clear = (
 	[ "what's the balance of libro chequing?",   { mode => 'balance', account => 'libro chequing' } ],
 	[ 'libro chequing balance',                  { mode => 'balance', account => 'libro chequing' } ],
 	[ 'the balance of my libro chequing',        { mode => 'balance', account => 'libro chequing' } ],
+	[ 'how much money do i have in my accounts?', { mode => 'balance' } ],
+	[ 'how much money is in cash and libro chequing?', { mode => 'balance', accounts => [ 'cash', 'libro chequing' ] } ],
 	[ 'how much money do i have available?',     { mode => 'available' } ],
 	[ 'available cash',                          { mode => 'available' } ],
-	[ 'how much money do i have?',               { mode => 'available' } ],
+	[ 'how much money do i have?',               { mode => 'balance' } ],
 	[ "what's the available balance of koho?",   { mode => 'available', account => 'koho' } ],
 	[ "what's my deepseek balance?",             { mode => 'provider', account => 'deepseek' } ],
 	[ "what's my ollama balance?",               { mode => 'provider', account => 'ollama' } ],
@@ -117,8 +122,8 @@ is_deeply(subs::_guide_fast_params('money', "what's my ollama balance?"),
 	{ mode => 'provider', account => 'ollama' }, 'another provider name works too');
 is(subs::_guide_fast_params('money', 'what did i spend'), undef,
 	'a wrong figure never takes the learned default');
-is(subs::_guide_fast_params('money', 'how much money do i have'), undef,
-	'the bare money question is left to the rule, not the learned default');
+is_deeply(subs::_guide_fast_params('money', 'how much money do i have'),
+	{ mode => 'balance' }, 'the bare money question sums every account through the default too');
 
 # ------------------------------------------------------------ the perceptron, directly
 my @rows;
@@ -276,7 +281,7 @@ my @acts = (
 	[ 'libro chequing balance',                  { mode => 'balance', account => 'libro chequing' } ],
 	[ 'how much money do i have available?',     { mode => 'available' } ],
 	[ 'available cash',                          { mode => 'available' } ],
-	[ 'how much money do i have?',               { mode => 'available' } ],
+	[ 'how much money do i have?',               { mode => 'balance' } ],
 	[ "what's the available balance of koho?",   { mode => 'available', account => 'koho' } ],
 	[ "what's my deepseek balance?",             { mode => 'provider', account => 'deepseek' } ],
 	[ "what's my ollama balance?",               { mode => 'provider', account => 'ollama' } ],

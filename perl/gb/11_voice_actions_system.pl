@@ -43,7 +43,7 @@ push @gb::app_actions_fallback, (
 		method => 'post', route => '/manager/power/plan',
 		params => {
 			source => 'ac or battery (the source the plan is for)',
-			plan => 'auto, powersaver, balanced or performance',
+			plan => 'auto, saver, balanced or performance',
 			limit => 'the CPU speed limit, 25 to 100 percent',
 		},
 		required => { plan => 'the power plan to save' },

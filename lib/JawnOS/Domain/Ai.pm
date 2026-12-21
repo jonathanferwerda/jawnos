@@ -3268,6 +3268,17 @@ sub _voice_brain_turn {
 			$det_plan = \%out;
 			$det_source = 'intent';
 		}
+		# A clear money question uses the same deterministic balance rule as the
+		# typed Guide, so the voice totals the accounts instead of letting the
+		# model pick the single-account budget action.
+		if (!$det_plan && &subs::voice_verb_allowed($controls, 'money')) {
+			my $money_rule = eval { &subs::guide_turn_action_rule({ question => $text }) };
+			if (ref $money_rule eq 'HASH' && ($money_rule->{'action'} // '') eq 'money'
+				&& ref $money_rule->{'params'} eq 'HASH') {
+				$det_plan = { action => 'money', %{ $money_rule->{'params'} } };
+				$det_source = 'intent';
+			}
+		}
 	}
 	# Server-side setting writes and the birthday read run here, exactly as the
 	# typed Guide runs them. They are system changes, so the device's controls

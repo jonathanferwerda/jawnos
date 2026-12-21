@@ -516,16 +516,19 @@ push @gb::app_actions_fallback, (
 			$d = {} unless ref $d eq 'HASH';
 			my $reports = (ref $d->{'reports'} eq 'HASH') ? $d->{'reports'} : {};
 			my $activity = (ref $reports->{'activity'} eq 'ARRAY') ? $reports->{'activity'} : [];
-			my @bits;
+			my @rows;
 			foreach my $a ( @{$activity} ) {
-				last if @bits >= 4;
 				next unless ref $a eq 'HASH';
-				my $name = ($a->{'app'} // '') ne '' ? &subs::format_name($a->{'app'}) : 'the account';
 				next unless defined $a->{'closing'};
-				push @bits, $name . ' at ' . sprintf('%.2f', $a->{'closing'} + 0);
+				my $name = ($a->{'app'} // '') ne '' ? &subs::format_name($a->{'app'}) : 'the account';
+				push @rows, { name => $name, closing => $a->{'closing'} + 0 };
 			}
-			return 'I could not read the balance.' unless @bits;
-			return 'The balance is ' . join(', ', @bits) . '.';
+			return 'I could not read the balance.' unless @rows;
+			return 'The balance is ' . $rows[0]->{'name'} . ' at ' . sprintf('%.2f', $rows[0]->{'closing'}) . '.'
+				if @rows == 1;
+			my $total = 0;
+			$total += $_->{'closing'} foreach @rows;
+			return 'The total balance is ' . sprintf('%.2f', $total) . '.';
 		},
 	},
 	{
