@@ -639,6 +639,38 @@ class EndpointTests(unittest.TestCase):
         self.daemon._on_frame(loud, None)
         self.assertEqual(gate.fed[-1], loud)
 
+    def test_aec_does_not_silence_a_capture_in_progress(self):
+        class Aec:
+            def active(self):
+                return True
+
+        class Gate:
+            events = []
+            prob = 0
+            fed = []
+
+            def feed(self, frame):
+                self.fed.append(bytes(frame))
+                return True
+
+            def alive(self):
+                return True
+
+        gate = Gate()
+        self.daemon.aec = Aec()
+        self.daemon.gate = gate
+        self.daemon.settings["notify"] = 0
+        self.daemon.settings["duck"] = 0
+        self.daemon.settings["mode"] = "vad"
+        quiet = struct.pack("<160h", *([10, -10] * 80))
+        loud = struct.pack("<160h", *([1000, -1000] * 80))
+        self.daemon._start_capture("wake")
+        self.daemon._on_frame(quiet, None)
+        self.assertEqual(gate.fed[-1], quiet)
+        self.assertIn(quiet, bytes(self.daemon.capture))
+        self.daemon._on_frame(loud, None)
+        self.assertTrue(self.daemon.capture_speech)
+
     def test_a_delayed_wake_event_survives_the_level_gate(self):
         class Aec:
             def active(self):

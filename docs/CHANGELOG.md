@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6752 - voice: keep the capture out of the AEC residue gate
 - v0.1.6751 - CodeIndex: raw chunk text and resumable builds
 - v0.1.6750 - voice: spell the wake phrases for the guide transcriber
 - v0.1.6749 - voice: keep a delayed wake event through the level gate

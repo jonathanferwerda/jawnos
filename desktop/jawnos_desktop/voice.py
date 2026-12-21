@@ -2080,10 +2080,13 @@ class Daemon:
         if (mon_frame is not None
                 and self.settings.get("filter_machine", True)):
             suppressed = self.machine_filter.feed(frame, mon_frame)
-        elif self.aec.active():
+        elif self.aec.active() and self.capture is None:
             # The echo canceller leaves a quiet residual of the show; the VAD
             # feature front-end normalises that residue to full scale, so keep
             # anything under the room/echo floor out of the gate and pre-roll.
+            # Once a capture is open the person's speech is the clip: zeroing
+            # its quiet syllables corrupts the transcript and the endpoint (the
+            # canceller already removes the show).
             floor = self.floor if self.floor is not None else 0.0
             threshold = max(60.0, floor * 3.0)
             suppressed = speech_rms(frame) < threshold
