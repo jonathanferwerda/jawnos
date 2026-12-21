@@ -58,6 +58,14 @@ like($js, qr/class="music_subtitle_line"/, 'the line has its own span');
 like($style, qr/\.media_subtitle_overlay\.music_subtitle_overlay_thumb \{ z-index: 1300; \}/,
 	'the list thumbnail does not cover the line');
 like($style, qr/\.media_subtitle_overlay \.music_subtitle_line \{/, 'the line wraps inside the picture');
+like($js, qr/var zoom = \(pic\.offsetWidth > 0 && rect\.width > 0\) \? \(rect\.width \/ pic\.offsetWidth\) : 1;/,
+	'the overlay measures the window zoom before laying the line');
+like($js, qr/left: \(\(rect\.left - base\.left\) \/ zoom\)/, 'the picture rectangle is unscaled by that zoom');
+like($js, qr/size = Math\.max\(11, Math\.min\(34, rect\.width \* 0\.032\)\) \/ zoom;/, 'the type follows the unscaled width too');
+like($style, qr/\.media_subtitle_overlay \.music_subtitle_line \{[^}]*overflow-wrap: anywhere;/s,
+	'an unbroken word still wraps inside the picture');
+like($help, qr/even when the window or the page is zoomed/,
+	'the help says the line stays inside a zoomed window');
 like($help, qr/presented moment/, 'the help says the line follows the picture');
 like($help, qr/old line is cleared instead of left up/, 'and that a later film clears it');
 like($help, qr/fetches the sidecar and draws its cues over the engine picture/,
@@ -68,7 +76,7 @@ like($js, qr/var bar = el\.siblings\('\.media_controls\.music_player_bar'\);/,
 	'the placement reads the player bar beside the overlay');
 like($js, qr/var bar_up = !!\(bar\.length && !bar\.hasClass\('music_chrome_hidden'\)\);/,
 	'and knows whether its chrome is up');
-like($js, qr/bar_up \? '120px' : Math\.max\(12, Math\.round\(rect\.height \* 0\.04\)\)/,
+like($js, qr/bar_up \? '120px' : \(Math\.max\(12, Math\.round\(rect\.height \* 0\.04\)\) \/ zoom\)/,
 	'it clears the bar while up and sinks to the foot once the chrome slides away');
 like($help, qr/sits at the foot of the picture like the browser/,
 	'the help describes the foot placement');

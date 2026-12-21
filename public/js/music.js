@@ -5897,7 +5897,16 @@ function musicSubtitleOverlayPlace() {
 	var base = (parent && typeof parent.getBoundingClientRect === 'function')
 		? parent.getBoundingClientRect() : { left: 0, top: 0 };
 	var big = (typeof musicPictureBig === 'function') && musicPictureBig();
-	var size = Math.max(11, Math.min(34, rect.width * 0.032));
+	// A window zoom (Ctrl+Shift+plus/minus) or the Display zoom scales every CSS
+	// length painted inside it, while getBoundingClientRect() already reports the
+	// scaled box. Writing the measured pixels back as CSS lengths scales the box
+	// a second time, so it grows past the picture's right and foot and the line
+	// runs out of the video window. Divide by the picture's own zoom (its rect
+	// over its layout box), the same correction musicVideoMseGeometry makes for
+	// the engine picture. A browser that reports unscaled rects gives zoom 1.
+	var zoom = (pic.offsetWidth > 0 && rect.width > 0) ? (rect.width / pic.offsetWidth) : 1;
+	if (!(zoom > 0) || !isFinite(zoom)) { zoom = 1; }
+	var size = Math.max(11, Math.min(34, rect.width * 0.032)) / zoom;
 	// The line sits at the picture's foot, where the browser draws a track's own
 	// cues. While the player bar is up it clears the bar; once the chrome slides
 	// away in the theatre or a fullscreen it sinks to the bottom with the bar
@@ -5905,12 +5914,12 @@ function musicSubtitleOverlayPlace() {
 	var bar = el.siblings('.media_controls.music_player_bar');
 	var bar_up = !!(bar.length && !bar.hasClass('music_chrome_hidden'));
 	var pad = '6%';
-	if (big) { pad = bar_up ? '120px' : Math.max(12, Math.round(rect.height * 0.04)) + 'px'; }
+	if (big) { pad = bar_up ? '120px' : (Math.max(12, Math.round(rect.height * 0.04)) / zoom) + 'px'; }
 	el.css({
-		left: (rect.left - base.left) + 'px',
-		top: (rect.top - base.top) + 'px',
-		width: rect.width + 'px',
-		height: rect.height + 'px',
+		left: ((rect.left - base.left) / zoom) + 'px',
+		top: ((rect.top - base.top) / zoom) + 'px',
+		width: (rect.width / zoom) + 'px',
+		height: (rect.height / zoom) + 'px',
 		right: 'auto',
 		bottom: 'auto',
 		'font-size': size.toFixed(1) + 'px',

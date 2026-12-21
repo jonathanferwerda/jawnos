@@ -520,6 +520,7 @@
 			display: block;
 			max-width: 100%;
 			white-space: pre-line;
+			overflow-wrap: anywhere;
 		}
 		/* the music player's own bar: it wraps to two rows - the full-width seek
 		   on top, then the transport, shuffle/repeat, title, theatre and extras.
