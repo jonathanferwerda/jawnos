@@ -225,18 +225,19 @@ for my $w ($opt{'remote-only'} ? () : @records) {
 	}
 
 	# Activity is the newer of the directory and the last commit: an agent that
-	# only edited files moves the directory, one that only committed moves %ct. This
-	# is a buffer someone asks for, not the default: the work is landed and the tree
-	# is clean, so the only reason to wait is a person who wants the directory to
-	# stand a little longer.
+	# only edited files moves the directory, one that only committed moves %ct.
+	# -M is in days and the commit age is in hours, so both are kept in hours.
+	# This is a buffer someone asks for, not the default: the work is landed and
+	# the tree is clean, so the only reason to wait is a person who wants the
+	# directory to stand a little longer.
 	if ($opt{'older-than'} > 0) {
-		my $age_h = -M $path;
+		my $age_h = (-M $path) * 24;
 		my ($crc, $ct) = capture('git', '-C', $path, 'log', '-1', '--format=%ct');
 		if ($crc == 0 && (defined $ct) && $ct =~ /^\s*(\d+)/) {
 			my $commit_age = (time - $1) / 3600;
 			$age_h = $commit_age if !defined $age_h || $commit_age < $age_h;
 		}
-		if (!defined $age_h || $age_h * 24 < $opt{'older-than'}) {
+		if (!defined $age_h || $age_h < $opt{'older-than'}) {
 			say_line("idle    $path [$name] (younger than $opt{'older-than'} h)");
 			$kept++;
 			next;

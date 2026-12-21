@@ -209,6 +209,28 @@ like($out, qr/wip\s+\Q$wt_stash\E .*\(a stash is waiting in this repo\)/,
 	ok(-d $wt_check, 'the worktree with an open checkpoint survives --apply');
 	ok(-d $wt_det, 'the detached worktree with unmerged work survives --apply');
 
+# --- a recent commit keeps a worktree although the directory looks old ---
+# -M returns days and the commit age is hours; the idle buffer must compare
+# hours, not multiply the commit age by 24.
+my $wt_recent = "$dir/wt-recent";
+git($primary, 'checkout', '-q', '-b', 'agent/recent');
+write_file("$primary/recent.txt", "recent\n");
+git($primary, 'add', '.');
+{
+	local $ENV{'GIT_AUTHOR_DATE'}    = (time - 600) . ' +0000';
+	local $ENV{'GIT_COMMITTER_DATE'} = (time - 600) . ' +0000';
+	git($primary, 'commit', '-q', '-m', 'recent work');
+}
+git($primary, 'checkout', '-q', 'main');
+git($primary, 'merge', '-q', '--ff-only', 'agent/recent');
+git($primary, 'push', '-q', 'origin', 'main');
+git($primary, 'worktree', 'add', '-q', $wt_recent, 'agent/recent');
+utime(time - 3 * 86400, time - 3 * 86400, $wt_recent);
+($rc, $out) = gc($primary, '--apply', '--older-than', '1');
+like($out, qr/idle\s+\Q$wt_recent\E \[agent\/recent\] \(younger than 1 h/,
+	'a commit ten minutes old is kept although the directory is three days old');
+ok(-d $wt_recent, 'the recently committed worktree survives --apply');
+
 # --- backup branches on origin -------------------------------------------
 # The lander pushes a branch to origin before it waits for the gate. After the
 # landing that branch is redundant, and every one left behind is a "Compare &
