@@ -346,8 +346,20 @@ sub package_files {
 		@perl_extra_mention, @service_files)
 	{
 		my $text = slurp($file) // next;
+		next unless index($text, 'package') >= 0;
 		my %declared;
-		while ($text =~ /^\s*package\s+([A-Za-z_]\w*(?:::\w+)*)\s*;/mg) {
+		# An index scan for the literal first: a /m regex over every Perl file
+		# spent over a second per lookup, while index plus a line-start check
+		# reads the same declarations in a twentieth of the time.
+		my $pos = 0;
+		while (($pos = index($text, 'package', $pos)) >= 0) {
+			my $ls = rindex($text, "\n", $pos) + 1;
+			$ls = 0 if $ls < 0;
+			my $prefix = substr($text, $ls, $pos - $ls);
+			my $rest = substr($text, $pos, 500);
+			$pos += 7;
+			next unless $prefix =~ /^[ \t\r]*\z/;
+			next unless $rest =~ /^package\s+([A-Za-z_]\w*(?:::\w+)*)\s*;/;
 			push @{ $map{$1} }, $file unless $declared{$1}++;
 		}
 	}
@@ -709,13 +721,13 @@ sub lookup {
 	# one or two edits off a name that does exist: the nearest few print as `near`
 	# lines, so the agent's next call lands.
 	my $hits = 0;
-	my %declared;
 	for my $file (@mention_files) {
 		my $text = slurp($file) // next;
-		my $n    = 0;
+		# Most files do not contain the name; skip the line split for them.
+		next if index($text, $name) < 0;
+		my $n = 0;
 		for my $line (split /\n/, $text, -1) {
 			$n++;
-			$declared{$1} //= rel($file) . ":$n" if $line =~ /^\s*sub\s+(\w+)/;
 			next unless $line =~ /(?<![\w:])\Q$name\E(?!\w)/;
 			print '  ', rel($file), ":$n:", mention_text($line), "\n";
 			last if ++$hits >= $limit;
@@ -729,9 +741,29 @@ sub lookup {
 	$hits = phrase_mentions($name, $limit) unless $hits;
 	unless ($hits) {
 		warn "where: no $name in the tree (maps, subs, declarations, references)\n";
-		print_near($name, \%declared);
+		print_near($name, collect_declared());
 	}
 	return $hits;
+}
+
+# Candidate names for the `near` lines on a miss: every Perl sub the mention
+# files declare, with the line it sits on. Collected only when the miss needs
+# it, so the common lookup never pays for a declaration sweep.
+sub collect_declared {
+	my %declared;
+	for my $file (@mention_files) {
+		my $text = slurp($file) // next;
+		next unless $text =~ /^[ \t]*sub\s+\w+/m;
+		my $line = 1;
+		my $last = 0;
+		while ($text =~ /^[ \t]*sub\s+(\w+)/mg) {
+			my $pos = $-[0];
+			$line += (substr($text, $last, $pos - $last) =~ tr/\n//);
+			$last = $pos;
+			$declared{$1} //= rel($file) . ":$line";
+		}
+	}
+	return \%declared;
 }
 
 # When a guessed name is a phrase the source spells with a space or a hyphen,
@@ -752,7 +784,8 @@ sub phrase_mentions {
 	my @deferred;
 	for my $file (@mention_files) {
 		my $text = slurp($file) // next;
-		my $n    = 0;
+		next unless $text =~ $re;
+		my $n = 0;
 		for my $line (split /\n/, $text, -1) {
 			$n++;
 			# A generated line - the `our (...)` block every part repeats, a
@@ -1139,10 +1172,11 @@ sub route_action {
 
 	for my $file (@route_files) {
 		my $text = slurp($file) // next;
-		my $n    = 0;
+		next if index($text, $action) < 0;
+		my $n = 0;
 		for my $row (split /\n/, $text, -1) {
 			$n++;
-			next unless $row =~ /\b\Q$action\E\b/ && $row =~ /^\s*\[\s*\d+\s*,/;
+			next unless $row =~ /\b\Q$action\E\b/ && $row =~ /^\s*\[\s*\d+\s*,/;;
 			print '  route	', rel($file), ":$n	", route_row($row), "\n";
 			$hits++;
 		}
@@ -1208,7 +1242,8 @@ sub route_path {
 
 	for my $file (@route_files) {
 		my $text = slurp($file) // next;
-		my $n    = 0;
+		next if index($text, $path) < 0;
+		my $n = 0;
 		for my $row (split /\n/, $text, -1) {
 			$n++;
 			my ($method, $p, $action) =
@@ -1231,7 +1266,8 @@ sub route_path {
 	if (!$hits) {
 		for my $file (@service_files) {
 			my $text = slurp($file) // next;
-			my $n    = 0;
+			next if index($text, $path) < 0;
+			my $n = 0;
 			for my $line (split /\n/, $text, -1) {
 				$n++;
 				# A service registers either bare (`get '/watch/volume'`) or on
@@ -1258,7 +1294,8 @@ sub route_path {
 		$prefix =~ s{/+\z}{};
 		for my $file (@route_files) {
 			my $text = slurp($file) // next;
-			my $n    = 0;
+			next if index($text, $prefix) < 0;
+			my $n = 0;
 			for my $row (split /\n/, $text, -1) {
 				$n++;
 				my ($method, $p, $action) =
@@ -1309,7 +1346,8 @@ sub normalize {
 sub find_sub {
 	my ($file, $name) = @_;
 	my $text = slurp($file) or return;
-	my $n    = 0;
+	return unless index($text, $name) >= 0;
+	my $n = 0;
 	for my $line (split /\n/, $text, -1) {
 		$n++;
 		return $n if $line =~ /^\s*sub\s+\Q$name\E\b/;
@@ -1323,7 +1361,8 @@ sub find_sub {
 sub find_definition {
 	my ($file, $name, $weak) = @_;
 	my $text = slurp($file) or return;
-	my $n    = 0;
+	return unless index($text, $name) >= 0;
+	my $n = 0;
 	for my $line (split /\n/, $text, -1) {
 		$n++;
 		return $n if $weak
@@ -1876,13 +1915,16 @@ sub print_context {
 	}
 }
 
+my %slurp_cache;
+
 sub slurp {
 	my ($path) = @_;
-	open my $fh, '<', $path or return;
+	return $slurp_cache{$path} if exists $slurp_cache{$path};
+	open my $fh, '<', $path or return $slurp_cache{$path} = undef;
 	local $/;
 	my $text = <$fh>;
 	close $fh;
-	return $text;
+	return $slurp_cache{$path} = $text;
 }
 
 sub rel {
