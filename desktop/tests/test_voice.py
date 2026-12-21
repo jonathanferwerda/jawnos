@@ -181,6 +181,152 @@ class MachineAudioTests(unittest.TestCase):
         self.assertIn("--client-name=jawn-voice-monitor", cmds[0])
 
 
+class EchoCancelTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_state = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp.name, "state")
+
+    def tearDown(self):
+        if self.old_state is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = self.old_state
+        self.tmp.cleanup()
+
+    def test_start_loads_the_module_routes_streams_and_writes_the_marker(self):
+        calls = []
+        sources = {"mic-default"}
+
+        def pactl(*args, timeout=3):
+            calls.append(args)
+            if args[:2] == ("load-module", "module-echo-cancel"):
+                sources.add(voice.AEC_SOURCE)
+                return "42"
+            return ""
+
+        def sinks():
+            return ({"60": "master", "70": voice.AEC_SINK},
+                    {"master": "60", voice.AEC_SINK: "70"})
+
+        with mock.patch.object(voice, "_pactl", side_effect=pactl), \
+                mock.patch.object(voice.shutil, "which",
+                                  return_value="/usr/bin/pactl"), \
+                mock.patch.object(voice, "_pactl_defaults",
+                                  return_value=("master", "mic-default")), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  side_effect=lambda: set(sources)), \
+                mock.patch.object(voice, "_pactl_sinks", side_effect=sinks), \
+                mock.patch.object(voice, "_pactl_sink_inputs",
+                                  return_value=[("11", "60"), ("12", "99")]):
+            aec = voice.EchoCancel()
+            self.assertTrue(aec.start("", ""))
+        self.assertTrue(aec.active())
+        self.assertTrue(os.path.isfile(voice.aec_state_path()))
+        self.assertTrue(any(c[:2] == ("load-module", "module-echo-cancel")
+                            and "source_master=mic-default" in c
+                            and "sink_master=master" in c for c in calls))
+        self.assertIn(("move-sink-input", "11", voice.AEC_SINK), calls)
+        self.assertNotIn(("move-sink-input", "12", voice.AEC_SINK), calls)
+
+    def test_stop_moves_streams_back_and_unloads_the_module(self):
+        calls = []
+
+        def pactl(*args, timeout=3):
+            calls.append(args)
+            return ""
+
+        aec = voice.EchoCancel()
+        aec.module = "42"
+        aec.source = voice.AEC_SOURCE
+        aec.sink = voice.AEC_SINK
+        aec.master_sink = "master"
+        with mock.patch.object(voice, "_pactl", side_effect=pactl), \
+                mock.patch.object(voice, "_pactl_defaults",
+                                  return_value=("master", "mic-default")), \
+                mock.patch.object(voice, "_pactl_sinks",
+                                  return_value=({"60": "master", "70": voice.AEC_SINK},
+                                                {"master": "60", voice.AEC_SINK: "70"})), \
+                mock.patch.object(voice, "_pactl_sink_inputs",
+                                  return_value=[("11", "70"), ("12", "60")]):
+            aec.stop()
+        self.assertFalse(aec.active())
+        self.assertIn(("move-sink-input", "11", "master"), calls)
+        self.assertNotIn(("move-sink-input", "12", "master"), calls)
+        self.assertIn(("unload-module", "42"), calls)
+        self.assertFalse(os.path.exists(voice.aec_state_path()))
+
+    def test_recover_restores_streams_and_unloads_the_marked_module(self):
+        os.makedirs(os.path.dirname(voice.aec_state_path()), exist_ok=True)
+        with open(voice.aec_state_path(), "w", encoding="utf-8") as fh:
+            json.dump({"module": "77", "sink": voice.AEC_SINK,
+                       "master_sink": "master"}, fh)
+        calls = []
+
+        def pactl(*args, timeout=3):
+            calls.append(args)
+            if args[:3] == ("list", "short", "modules"):
+                return "77 module-echo-cancel source_name=" + voice.AEC_SOURCE
+            return ""
+
+        with mock.patch.object(voice, "_pactl", side_effect=pactl), \
+                mock.patch.object(voice, "_pactl_defaults",
+                                  return_value=("master", "mic-default")), \
+                mock.patch.object(voice, "_pactl_sinks",
+                                  return_value=({"60": "master", "70": voice.AEC_SINK},
+                                                {"master": "60", voice.AEC_SINK: "70"})), \
+                mock.patch.object(voice, "_pactl_sink_inputs",
+                                  return_value=[("11", voice.AEC_SINK), ("12", "60")]):
+            aec = voice.EchoCancel()
+            aec.recover()
+        self.assertIn(("move-sink-input", "11", "master"), calls)
+        self.assertIn(("unload-module", "77"), calls)
+        self.assertFalse(os.path.exists(voice.aec_state_path()))
+
+    def test_check_restarts_when_the_default_sink_or_source_changes(self):
+        aec = voice.EchoCancel()
+        aec.module = "42"
+        aec.source = voice.AEC_SOURCE
+        aec.master_sink = "master"
+        aec.master_source = "mic-default"
+        aec.follow_default_source = True
+        with mock.patch.object(voice, "_pactl_defaults",
+                               return_value=("other", "mic-default")), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  return_value={voice.AEC_SOURCE}), \
+                mock.patch.object(aec, "sync_streams") as sync:
+            self.assertFalse(aec.check())
+            sync.assert_not_called()
+        with mock.patch.object(voice, "_pactl_defaults",
+                               return_value=("master", "other-mic")), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  return_value={voice.AEC_SOURCE}), \
+                mock.patch.object(aec, "sync_streams") as sync:
+            self.assertFalse(aec.check())
+            sync.assert_not_called()
+        with mock.patch.object(voice, "_pactl_defaults",
+                               return_value=("master", "mic-default")), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  return_value={voice.AEC_SOURCE}), \
+                mock.patch.object(aec, "sync_streams") as sync:
+            self.assertTrue(aec.check())
+            sync.assert_called_once_with(force=True)
+
+    def test_a_named_microphone_does_not_follow_default_source_changes(self):
+        aec = voice.EchoCancel()
+        with mock.patch.object(voice.shutil, "which",
+                               return_value="/usr/bin/pactl"), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  return_value={"usb-mic", "alsa-mic"}), \
+                mock.patch.object(voice, "_pactl_defaults",
+                                  return_value=("master", "alsa-mic")):
+            source, follow, sink, default = aec._desired("usb-mic", "usb-mic")
+        self.assertEqual(source, "usb-mic")
+        self.assertFalse(follow)
+        self.assertEqual(sink, "master")
+        self.assertEqual(default, "alsa-mic")
+
+
 class ModelChoiceTests(unittest.TestCase):
     def test_selected_model_is_read(self):
         html = """<select id="help_model" class="x">

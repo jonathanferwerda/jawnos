@@ -39,13 +39,18 @@ slow room floor, so a laptop's steady microphone hum or ducked media no longer k
 capture open to the twelve-second maximum.
 
 With **Ignore sound playing on this machine** on (the `filter_machine` setting), the
-daemon also captures the sound server's monitor source and compares its short-time level
-envelope with the microphone every 100 ms; frames that are only the machine's own
-playback are fed to the wake gate and pre-roll as silence, so a TV show or song playing
-out of the speakers cannot open a capture in any-speech mode, while the person speaking
-over it raises the mic level above the predicted bleed and passes through. The check is
-a few thousand arithmetic ops a tick in pure Python, with no FFT and no second model; a
-machine without PulseAudio/PipeWire's monitor source runs without it.
+daemon first loads PipeWire/PulseAudio's WebRTC echo-cancel module with a private source
+and sink, moves the playback streams on the machine's default sink into that sink (it
+forwards them to the real sink, so nothing is silenced), and captures the cancelled
+source. The show or song is cancelled at any volume while the person's voice passes
+through, and a new playback stream is moved into the canceller within a few seconds; on
+stop or a route change the streams are moved back and the module is unloaded. A marker
+file lets the next start undo the routing after a crash (the module keeps forwarding
+audio meanwhile). Where the sound server has no echo-cancel module, the daemon falls
+back to capturing the monitor source and comparing short-time level envelopes with the
+microphone every 100 ms; machine-only frames are fed to the wake gate and pre-roll as
+silence while the person speaking over it passes through. The fallback is a few thousand
+arithmetic ops a tick in pure Python, with no FFT and no second model.
 
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
 the privacy default this file asked for. A wake claims the room through the house arbiter

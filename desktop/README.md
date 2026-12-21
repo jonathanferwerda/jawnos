@@ -201,16 +201,21 @@ microphone. A durable volume marker and a startup recovery put the volume back
 even if the daemon is restarted mid-capture.
 
 **Machine audio is filtered out of the gate.** With **Ignore sound playing on
-this machine** on, the daemon also reads the sound server's monitor source (the
-machine's own playback before the speakers) at 16 kHz and compares its short-time
-level envelope with the microphone every 100 ms. A TV show, film or song coming
-out of the machine's speakers follows the monitor at a steady lag and gain, so
-those frames are fed to the wake gate and the pre-roll as silence: media dialog
-cannot fire a wake or a capture in any-speech mode. When the person speaks over
-it the mic level rises above the predicted bleed (or the envelope correlation
-falls), so those frames pass through normally. It is a few thousand arithmetic
-ops a tick in pure Python, with no FFT and no extra model; a machine with no
-PulseAudio/PipeWire monitor simply runs without the filter.
+this machine** on, the daemon first asks PipeWire/PulseAudio for its WebRTC
+echo-cancel module: it loads a private canceller, moves the playback streams on
+this machine's default sink into the canceller's virtual sink (the module
+forwards them to the real sink, so nothing goes silent), captures the cancelled
+source instead of the raw microphone, and moves the streams back and unloads
+the module when the listener stops or the route changes. That cancels a show,
+film or song from the speakers at any volume while keeping the person's voice,
+and it covers a new playback stream within a few seconds. A marker file lets the
+next start restore the routing if the daemon crashes (the module keeps
+forwarding audio meanwhile). If the sound server has no echo-cancel module, the
+daemon falls back to reading the monitor source and comparing short-time level
+envelopes with the microphone every 100 ms: machine-only frames are fed to the
+wake gate and pre-roll as silence, while the person speaking over it passes
+through. The fallback is a few thousand arithmetic ops a tick in pure Python,
+with no FFT and no extra model.
 
 The spoken turn goes to the same `voice_brain` the watch and Pen page use, so it
 can act — play/pause, appointments, notes — and ask its own confirmation, not

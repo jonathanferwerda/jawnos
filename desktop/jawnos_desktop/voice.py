@@ -42,6 +42,8 @@ FRAME_SAMPLES = 160
 FRAME_BYTES = FRAME_SAMPLES * 2
 FRAME_MS = 10
 SILENCE_FRAME = b"\x00" * FRAME_BYTES
+AEC_SOURCE = "jawn_voice_aec_source"
+AEC_SINK = "jawn_voice_aec_sink"
 
 MODES = {
     "hey_jawn": "Hey Jawn",
@@ -117,6 +119,11 @@ def state_path():
 
 def duck_state_path():
     return os.path.join(core_paths.state_dir(), "voice-duck.json")
+
+
+def aec_state_path():
+    """The marker that lets a crash recovery undo the echo-cancel routing."""
+    return os.path.join(core_paths.state_dir(), "voice-aec.json")
 
 
 def mute_path():
@@ -755,6 +762,281 @@ def monitor_commands(device):
     return cmds
 
 
+def _pactl(*args, timeout=3):
+    """Run one pactl query/command and return its trimmed stdout, or ''."""
+    if not shutil.which("pactl"):
+        return ""
+    try:
+        done = subprocess.run(["pactl"] + [str(a) for a in args],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if done.returncode != 0:
+        return ""
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def _pactl_defaults():
+    """(default sink, default source) from one `pactl info` call."""
+    sink = source = ""
+    for line in _pactl("info", timeout=2).splitlines():
+        if line.startswith("Default Sink:"):
+            sink = line.split(":", 1)[1].strip()
+        elif line.startswith("Default Source:"):
+            source = line.split(":", 1)[1].strip()
+    return sink, source
+
+
+def _pactl_source_names():
+    names = set()
+    for line in _pactl("list", "short", "sources", timeout=2).splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            names.add(parts[1])
+    return names
+
+
+def _pactl_sinks():
+    """(id by name, name by id) for the current sinks."""
+    by_name = {}
+    by_id = {}
+    for line in _pactl("list", "short", "sinks", timeout=2).splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            by_id[parts[0]] = parts[1]
+            by_name[parts[1]] = parts[0]
+    return by_id, by_name
+
+
+def _pactl_sink_inputs():
+    """(stream id, sink id-or-name) for the playing streams."""
+    rows = []
+    for line in _pactl("list", "short", "sink-inputs", timeout=2).splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            rows.append((parts[0], parts[1]))
+    return rows
+
+
+class EchoCancel:
+    """WebRTC echo cancellation for the machine's own playback.
+
+    PipeWire/PulseAudio's echo-cancel module cancels whatever is played into
+    its virtual sink from the microphone. The listener moves the streams on
+    the machine's default sink into that virtual sink (the module forwards
+    them to the real sink, so sound is unchanged), captures the cancelled
+    source, and moves the streams back and unloads the module on stop. A
+    marker file lets the next start undo a session that crashed; while it is
+    broken the module still forwards audio, so the show is never silenced.
+    """
+
+    def __init__(self, log=None):
+        self.log = log
+        self.module = ""
+        self.source = AEC_SOURCE
+        self.sink = AEC_SINK
+        self.master_sink = ""
+        self.master_source = ""
+        self.follow_default_source = True
+        self.at = 0.0
+        self.sync_at = 0.0
+
+    def active(self):
+        return bool(self.module)
+
+    def _desired(self, input_setting="", resolved_input=""):
+        """(source master, follow default source, master sink, default source)."""
+        if not shutil.which("pactl"):
+            return "", True, "", ""
+        sources = _pactl_source_names()
+        master_sink, default_source = _pactl_defaults()
+        if not master_sink or not sources:
+            return "", True, master_sink, default_source
+        prior = str(resolved_input or "")
+        setting = str(input_setting or "")
+        source = ""
+        if prior and prior in sources:
+            source = prior
+        elif setting and setting != "engine" and setting in sources:
+            source = setting
+        follow = not bool(source)
+        if not source:
+            if default_source and default_source in sources:
+                source = default_source
+            else:
+                candidates = sorted(n for n in sources
+                                    if not n.endswith(".monitor"))
+                source = candidates[0] if candidates else ""
+        return source, follow, master_sink, default_source
+
+    def matches(self, input_setting="", resolved_input=""):
+        if not self.active():
+            return False
+        source, _follow, master_sink, _default = self._desired(
+            input_setting, resolved_input)
+        if not source or not master_sink:
+            return False
+        if source != self.master_source or master_sink != self.master_sink:
+            return False
+        return self.source in _pactl_source_names()
+
+    def _write_marker(self):
+        path = aec_state_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"module": self.module, "source": self.source,
+                           "sink": self.sink,
+                           "master_sink": self.master_sink,
+                           "master_source": self.master_source,
+                           "at": int(time.time())}, fh)
+                fh.write("\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except OSError as exc:
+            if self.log:
+                self.log.debug("could not write the echo-cancel marker: %s", exc)
+
+    def _clear_marker(self):
+        try:
+            os.unlink(aec_state_path())
+        except OSError:
+            pass
+
+    def _restore_streams(self, sink, master):
+        target = _pactl_defaults()[0] or master
+        if not target or not sink:
+            return
+        by_id, by_name = _pactl_sinks()
+        aec_id = by_name.get(sink, "")
+        for sid, sink_ref in _pactl_sink_inputs():
+            name = by_id.get(sink_ref, sink_ref)
+            if name == sink or (aec_id and sink_ref == aec_id):
+                _pactl("move-sink-input", sid, target, timeout=2)
+
+    def recover(self):
+        """Undo a module and routing a previous daemon left behind."""
+        path = aec_state_path()
+        data = None
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = None
+        if not isinstance(data, dict):
+            return
+        module = str(data.get("module") or "")
+        sink = str(data.get("sink") or AEC_SINK)
+        master = str(data.get("master_sink") or "")
+        self._restore_streams(sink, master)
+        if module:
+            _pactl("unload-module", module, timeout=3)
+        for line in _pactl("list", "short", "modules", timeout=3).splitlines():
+            parts = line.split()
+            if (len(parts) >= 3 and "module-echo-cancel" in parts[1]
+                    and (("source_name=" + AEC_SOURCE) in line
+                         or ("sink_name=" + sink) in line)):
+                _pactl("unload-module", parts[0], timeout=3)
+        self._clear_marker()
+        if self.log:
+            self.log.info("recovered a previous echo-cancel session")
+
+    def sync_streams(self, force=False):
+        """Keep playback streams on the default sink routed as AEC reference."""
+        if not self.active():
+            return
+        now = time.monotonic()
+        if not force and now - self.sync_at < 5.0:
+            return
+        self.sync_at = now
+        by_id, by_name = _pactl_sinks()
+        aec_id = by_name.get(self.sink, "")
+        master_id = by_name.get(self.master_sink, "")
+        if not aec_id:
+            return
+        for sid, sink_ref in _pactl_sink_inputs():
+            name = by_id.get(sink_ref, sink_ref)
+            if name == self.master_sink or (master_id and sink_ref == master_id):
+                _pactl("move-sink-input", sid, self.sink, timeout=2)
+
+    def check(self):
+        """Periodic health, default-device and new-stream sync."""
+        if not self.active():
+            return True
+        sink, source = _pactl_defaults()
+        if sink and sink != self.master_sink:
+            return False
+        if (source and self.follow_default_source
+                and self.master_source and source != self.master_source):
+            return False
+        if self.source not in _pactl_source_names():
+            return False
+        self.sync_streams(force=True)
+        return True
+
+    def start(self, input_setting="", resolved_input=""):
+        if self.active():
+            return True
+        self.recover()
+        source_master, follow, master_sink, _default = self._desired(
+            input_setting, resolved_input)
+        if not source_master or not master_sink:
+            return False
+        out = _pactl(
+            "load-module", "module-echo-cancel",
+            "use_master_format=1", "aec_method=webrtc",
+            "source_name=" + AEC_SOURCE, "sink_name=" + AEC_SINK,
+            "source_master=" + source_master, "sink_master=" + master_sink,
+            timeout=5)
+        if not out.isdigit():
+            if self.log:
+                self.log.info("echo cancellation could not start: %s",
+                              out or "no answer")
+            return False
+        self.module = out
+        self.source = AEC_SOURCE
+        self.sink = AEC_SINK
+        self.master_sink = master_sink
+        self.master_source = source_master
+        self.follow_default_source = follow
+        self.at = time.monotonic()
+        self.sync_at = 0.0
+        self._write_marker()
+        deadline = time.monotonic() + 2.0
+        ready = False
+        while time.monotonic() < deadline:
+            _by_id, by_name = _pactl_sinks()
+            if self.sink in by_name and self.source in _pactl_source_names():
+                ready = True
+                break
+            time.sleep(0.05)
+        if not ready:
+            if self.log:
+                self.log.info("the echo-cancel nodes did not appear; using the monitor filter")
+            self.stop()
+            return False
+        self.sync_streams(force=True)
+        if self.log:
+            self.log.info("echo cancelling machine audio from %s (module %s)",
+                          source_master, self.module)
+        return True
+
+    def stop(self):
+        if self.active() or self.master_sink:
+            self._restore_streams(self.sink, self.master_sink)
+            if self.module:
+                _pactl("unload-module", self.module, timeout=3)
+        self.module = ""
+        self.at = 0.0
+        self.sync_at = 0.0
+        self.master_sink = ""
+        self.master_source = ""
+        self.follow_default_source = True
+        self._clear_marker()
+
+
 def capture_commands(device=""):
     """Every way this machine can write 16 kHz mono s16le PCM to stdout.
 
@@ -1311,6 +1593,8 @@ class Daemon:
         self.monitor_last = None
         self.monitor_failed = False
         self.machine_filter = MachineAudioFilter(self.log)
+        self.aec = EchoCancel(self.log)
+        self.aec_check_at = 0.0
         self.state_at = 0.0
         self.state = {
             "ok": True, "running": False, "enabled": False, "mode": "",
@@ -1363,6 +1647,8 @@ class Daemon:
             "capturing": self.capture is not None,
             "speaking": bool(self.speaking),
             "conversation_active": bool(self.conversation_active),
+            "filter": ("echo" if self.aec.active()
+                       else ("monitor" if self.monitor else "")),
         })
         try:
             self.state = write_state(self.state)
@@ -1381,9 +1667,11 @@ class Daemon:
         threading.Thread(target=self._watch_desktop, daemon=True).start()
         self.log.info("voice daemon starting")
         Ducker.recover(self.log)
+        self.aec.recover()
         self._publish(running=True, error="")
         while not self.stop_event.is_set():
             if not self.settings.get("enabled"):
+                self._stop_aec()
                 self._close_audio()
                 if self.notified_on:
                     self.notified_on = False
@@ -1414,6 +1702,7 @@ class Daemon:
                 if not self._wait(3.0):
                     break
         self._unduck()
+        self._stop_aec()
         self._close_audio()
         self._publish(running=False, listening=False, gate_ready=False)
         if self.notified_on:
@@ -1439,6 +1728,58 @@ class Daemon:
             return False
         return True
 
+    def _open_microphone(self, device):
+        candidates = capture_commands(device)
+        if not candidates:
+            return False, ("no microphone tool found (install pipewire-utils, "
+                           "pulseaudio-utils or alsa-utils)")
+        for cmd in candidates:
+            self.log.info("listening on %s", cmd[0])
+            mic = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                bufsize=0)
+            try:
+                ready, _, _ = select.select([mic.stdout], [], [], 1.5)
+            except (OSError, ValueError):
+                ready = []
+            if ready:
+                # A `parec` with no server writes nothing and exits; give
+                # the status a beat to settle before trusting the handle.
+                time.sleep(0.02)
+            if ready and mic.poll() is None:
+                self.mic = mic
+                threading.Thread(target=self._drain_mic_errors,
+                                 daemon=True).start()
+                return True, ""
+            self.log.warning("%s produced no audio; trying the next input",
+                             cmd[0])
+            try:
+                mic.terminate()
+                mic.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                mic.kill()
+        return False, ("no microphone produced audio; check the input setting "
+                       "(`jawnosctl voice status`)")
+
+    def _ensure_aec(self):
+        if not self.settings.get("filter_machine", True):
+            self._stop_aec()
+            return
+        setting = self.settings.get("input") or ""
+        if self.aec.active() and self.aec.matches(setting, self.resolved_input):
+            return
+        if self.aec.active():
+            self._stop_aec()
+        if self.aec.start(setting, self.resolved_input):
+            self.log.info("listening through the echo-cancelled microphone")
+        else:
+            self.log.info("echo cancellation unavailable; using the monitor envelope filter")
+
+    def _stop_aec(self):
+        if self.aec.active():
+            self.aec.stop()
+            self.log.info("echo cancellation stopped; audio routing restored")
+
     def _ensure_audio(self):
         if self.mic is not None and self.mic.poll() is not None:
             self.mic = None
@@ -1448,40 +1789,17 @@ class Daemon:
                 self.engine = engine_summary(status)
             self.engine_at = time.monotonic()
             self.resolved_input = resolve_input(self.settings, self.engine)
-            candidates = capture_commands(self.resolved_input)
-            if not candidates:
-                raise VoiceError(
-                    "no microphone tool found (install pipewire-utils, "
-                    "pulseaudio-utils or alsa-utils)")
-            for cmd in candidates:
-                self.log.info("listening on %s", cmd[0])
-                mic = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    bufsize=0)
-                try:
-                    ready, _, _ = select.select([mic.stdout], [], [], 1.5)
-                except (OSError, ValueError):
-                    ready = []
-                if ready:
-                    # A `parec` with no server writes nothing and exits; give
-                    # the status a beat to settle before trusting the handle.
-                    time.sleep(0.02)
-                if ready and mic.poll() is None:
-                    self.mic = mic
-                    threading.Thread(target=self._drain_mic_errors,
-                                     daemon=True).start()
-                    break
-                self.log.warning("%s produced no audio; trying the next input",
-                                 cmd[0])
-                try:
-                    mic.terminate()
-                    mic.wait(timeout=2)
-                except (OSError, subprocess.SubprocessError):
-                    mic.kill()
-            else:
-                raise VoiceError(
-                    "no microphone produced audio; check the input setting "
-                    "(`jawnosctl voice status`)")
+            self._ensure_aec()
+            device = self.aec.source if self.aec.active() else self.resolved_input
+            ok, error = self._open_microphone(device)
+            if not ok and self.aec.active():
+                self.log.warning(
+                    "the echo-cancelled source did not open (%s); falling back "
+                    "to the microphone", error)
+                self._stop_aec()
+                ok, error = self._open_microphone(self.resolved_input)
+            if not ok:
+                raise VoiceError(error)
         if self.gate is None or not self.gate.alive():
             if self.gate is not None:
                 self.gate.stop()
@@ -1504,7 +1822,9 @@ class Daemon:
                 self.notified_on = True
                 self._notice("listening", 'Listening for "%s".' % MODES.get(
                     self.settings.get("mode"), "the wake word"), persistent=True)
-        if self.settings.get("filter_machine", True):
+        if self.aec.active():
+            self._close_monitor()
+        elif self.settings.get("filter_machine", True):
             self._ensure_monitor()
 
     def _ensure_monitor(self):
@@ -1619,6 +1939,12 @@ class Daemon:
             if now - self.state_at >= 5.0:
                 self.state_at = now
                 self._publish()
+            if self.aec.active() and now - self.aec_check_at >= 5.0:
+                self.aec_check_at = now
+                if not self.aec.check():
+                    self.log.info("the echo-cancel route changed; reopening audio")
+                    self._close_audio()
+                    return
             if (str(self.settings.get("input") or "") == "engine"
                     and now - self.engine_at >= 5.0):
                 self.engine_at = now

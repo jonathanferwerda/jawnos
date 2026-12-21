@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6734 - voice: cancel machine playback with PipeWire echo cancellation, keep monitor fallback
 - v0.1.6733 - sway desktop: disable Sway's default swaybg and include per-machine config.d
 - v0.1.6732 - agent_write --test uses the gate-tier test picker; hints share the selection
 - v0.1.6731 - guide audit: start at the saved marker, never default to --days 7
