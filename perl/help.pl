@@ -7672,6 +7672,58 @@ sub _browser_name_normalize {
 	return $b;
 }
 
+# "Go to tubi and find the red green show season 1 episode 4" is a clear
+# browser find, not a model question. A known site (a dotted domain or a small
+# alias list such as tubi -> tubitv.com) becomes a browser sitemap lookup in
+# the JawnOS browser, so the person does not have to name a browser or repeat
+# the site's domain. A bare word that is not an alias is left for the model.
+sub browser_sitemap_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $text = "$question";
+	$text =~ s/\x{2018}|\x{2019}/'/g;
+	$text =~ s/^\s+|\s+$//g;
+	$text =~ s/[.!?]+\s*$//;
+	$text =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//i;
+	$text =~ s/^\s+|\s+$//g;
+	my ($site, $query);
+	if ($text =~ /^(?:open|launch|start|go\s+to|visit)\s+(?:the\s+)?(.+?)\s*,?\s+(?:and\s+)?(?:find|look\s+for|search\s+for|search|watch)\s+(.+)$/i) {
+		($site, $query) = ($1, $2);
+	}
+	elsif ($text =~ /^(?:find|look\s+for|search\s+for|search|watch)\s+(.+?)\s+on\s+(?:the\s+)?(.+)$/i) {
+		($query, $site) = ($1, $2);
+	}
+	else {
+		return undef;
+	}
+	$site = lc $site;
+	$site =~ s/^\s+|\s+$//g;
+	$site =~ s/\s+/ /g;
+	$site =~ s/\s+(?:website|site|app|browser)$//;
+	$query =~ s/^\s+|\s+$//g;
+	$query =~ s/\s+/ /g;
+	$query =~ s/[?!.]+$//;
+	return undef unless length $site && length $query;
+	my %alias = (
+		'tubi' => 'tubitv.com',
+		'tubitv' => 'tubitv.com',
+		'tubi tv' => 'tubitv.com',
+		'tubitv tv' => 'tubitv.com',
+		'tubi.com' => 'tubitv.com',
+		'www.tubi.com' => 'tubitv.com',
+	);
+	my $domain = $alias{$site};
+	if (!defined $domain && $site =~ /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/\S*)?$/i) {
+		$domain = $site;
+	}
+	return undef unless defined $domain && length $domain;
+	return {
+		action => 'browser', do => 'sitemap',
+		site => $domain, query => $query,
+		final => 1,
+	};
+}
+
 sub open_url_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -8309,6 +8361,7 @@ sub guide_intent_plan {
 		|| &play_media_intent_plan($question)
 		|| &brightness_intent_plan($question)
 		|| &power_intent_plan($question)
+		|| &browser_sitemap_intent_plan($question)
 		|| &open_url_intent_plan($question)
 		|| &screen_intent_plan($question)
 		|| &window_intent_plan($question)

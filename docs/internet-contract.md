@@ -256,12 +256,17 @@ JSON line and exits instead of starting a second profile owner.
   `Sitemap:` lines and `/sitemap.xml` through `Web.pm` `web_sitemap_lookup`
   (public http(s) only, each redirect rechecked, bounded sitemaps/bytes/time;
   sitemap index followed, `<video:title>`/`<news:title>` or the URL slug used),
-  and opens the single exact title or slug match in the browser. Without an
-  exact match it names the closest matches and does not navigate. The lookup
-  is a page finder for the Guide, not a crawler or a stored index; a
-  successful answer is cached for 10 minutes (`cache` app `web`, context
-  `sitemap_` plus a hash of the site and lowercased title) so a repeat skips
-  the walk, while failures are not cached.
+  and opens the single exact title or slug match in the browser. Season and
+  episode qualifiers are left out of the title match (the answer keeps the
+  person's query). Without an exact match it names the closest matches and does
+  not navigate. The lookup is a page finder for the Guide, not a crawler or a
+  stored index; a successful answer is cached for 10 minutes (`cache` app
+  `web`, context `sitemap_` plus a hash of the site and lowercased title) so a
+  repeat skips the walk, while failures are not cached. A clear phrase such as
+  "go to tubi and find the red green show season 1 episode 4" plans
+  `browser` `sitemap` in the JawnOS browser through
+  `browser_sitemap_intent_plan` (`tubi` maps to `tubitv.com`; an explicit
+  dotted domain also works).
 - `--mode measure` and `--check` never forward or bind: the measure picker
   and the offscreen check stay their own windows. A launch whose URL is not
   http(s) starts its own window and shows the address error as before.

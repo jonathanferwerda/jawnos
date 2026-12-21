@@ -288,10 +288,19 @@ sub web_sitemap_lookup($site, $query, $opts = undef) {
 	unless (&url_public_http_ok($origin . '/')) {
 		return { ok => 0, error => 'That site is not a public http or https address.', matches => [] };
 	}
+	# A season or episode qualifier names a part of a title, not part of its
+	# name: leave it out so "The Red Green Show season 1 episode 4" still finds
+	# the show's own page. The result keeps the person's query.
+	my $title_query = $raw_query;
+	$title_query =~ s/\b(?:season|series)\s*\d+\b//gi;
+	$title_query =~ s/\b(?:episode|ep)\.?\s*\d+\b//gi;
+	$title_query =~ s/\bs\d+\s*e\d+\b//gi;
+	$title_query = $clean->($title_query, 300);
+	$title_query = $raw_query unless length $title_query;
 	# A short-lived answer cache: a repeated title lookup (the Guide retrying,
 	# or the same film asked twice) skips the sitemap walk entirely. The key is a
 	# hash of the site and the title's lowercased words.
-	my $cache_context = 'sitemap_' . md5_sum(lc($origin) . "\n" . lc($raw_query));
+	my $cache_context = 'sitemap_' . md5_sum(lc($origin) . "\n" . lc($title_query));
 	my $cached = eval { &subs::cache_get({ app => 'web', context => $cache_context }) };
 	if (ref $cached eq 'HASH' && $cached->{'ok'}) {
 		my %copy = %{$cached};
@@ -409,7 +418,7 @@ sub web_sitemap_lookup($site, $query, $opts = undef) {
 		$seg =~ s/^\s+|\s+$//g;
 		return ucfirst $seg;
 	};
-	my @q_tokens = $tokens->($raw_query);
+	my @q_tokens = $tokens->($title_query);
 	return { ok => 0, error => 'What should I find on the site?', matches => [] }
 		unless @q_tokens;
 	my @q_key = $key_tokens->(@q_tokens);

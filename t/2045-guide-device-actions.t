@@ -83,6 +83,26 @@ subs::preload($_) for qw(
 	is($p->{'url'}, 'https://example.com', 'opening the site there');
 
 	ok(!defined help::open_url_intent_plan('open music'), 'opening an ordinary app is not an open_url plan');
+
+	my $sitemap = help::browser_sitemap_intent_plan('go to tubi and find the red green show season 1 episode 4');
+	ok(ref $sitemap eq 'HASH', 'a find on a known site becomes a deterministic sitemap plan');
+	is($sitemap->{'action'}, 'browser', 'as the browser action');
+	is($sitemap->{'do'}, 'sitemap', 'using the sitemap lookup');
+	is($sitemap->{'site'}, 'tubitv.com', 'mapping tubi to its domain');
+	is($sitemap->{'query'}, 'the red green show season 1 episode 4', 'keeping the title in the person\'s words');
+	ok($sitemap->{'final'}, 'and the reply is final');
+	my $sitemap_planned = help::guide_intent_plan('go to tubi and find the red green show season 1 episode 4');
+	is($sitemap_planned->{'action'}, 'browser', 'the full intent chain reaches the browser sitemap plan');
+	is($sitemap_planned->{'do'}, 'sitemap', 'with do sitemap');
+	is($sitemap_planned->{'site'}, 'tubitv.com', 'and the mapped site');
+	my $on_sitemap = help::browser_sitemap_intent_plan('find Coraline on tubi');
+	is($on_sitemap->{'site'}, 'tubitv.com', 'a title search on a known site also maps its alias');
+	is($on_sitemap->{'query'}, 'Coraline', 'keeping the title');
+	my $domain_sitemap = help::browser_sitemap_intent_plan('open tubitv.com and find Coraline');
+	is($domain_sitemap->{'site'}, 'tubitv.com', 'a dotted site domain is used as given');
+	ok(!defined help::browser_sitemap_intent_plan('go to flurb and find Coraline'), 'an unknown bare site is left for the model');
+	ok(!defined help::browser_sitemap_intent_plan('go to facebook and find Dave Raes'), 'a mapped bare site is not forced into a sitemap lookup');
+	ok(!defined help::browser_sitemap_intent_plan('go to tubi'), 'a bare site with no find is not a sitemap plan');
 }
 
 # ------------------------------------------------------------ open_url: desktop
@@ -650,7 +670,8 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 				. qq{<url><loc>$base/movies/1/the-milky-way</loc><video:title><![CDATA[The Milky Way]]></video:title></url>}
 				. qq{<url><loc>$base/movies/2/deus-ex-machina-the-philosophy-of-donnie-darko</loc><video:title><![CDATA[Deus Ex Machina: The Philosophy of Donnie Darko]]></video:title></url>}
 				. qq{<url><loc>$base/movies/3/martial-arts-history-museum-biography-donnie-williams</loc><video:title><![CDATA[Martial Arts History Museum Biography: Donnie Williams]]></video:title></url>}
-				. qq{<url><loc>$base/movies/4/another-film</loc></url></urlset>} ],
+				. qq{<url><loc>$base/movies/4/another-film</loc></url>}
+				. qq{<url><loc>$base/movies/5/the-quiet-earth</loc><video:title><![CDATA[The Quiet Earth]]></video:title></url></urlset>} ],
 			'/sitemaps/person.xml' => [ 'application/xml',
 				qq{<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">}
 				. qq{<url><loc>$base/people/someone-else</loc></url></urlset>} ],
@@ -694,6 +715,11 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 			my $slug = subs::web_sitemap_lookup($base, 'Another Film');
 			is(scalar @{ $slug->{'exact'} }, 1, 'a URL slug names an entry with no video title');
 			is($slug->{'exact'}[0]{'url'}, "$base/movies/4/another-film", 'at the slug URL');
+			my $season = subs::web_sitemap_lookup($base, 'The Quiet Earth season 2 episode 3');
+			ok($season->{'ok'}, 'a season and episode qualifier still finds the title');
+			is(scalar @{ $season->{'exact'} }, 1, 'with one exact match');
+			is($season->{'exact'}[0]{'title'}, 'The Quiet Earth', 'for the title without the qualifier');
+			is($season->{'query'}, 'The Quiet Earth season 2 episode 3', 'keeping the person\'s query in the answer');
 			my $milky = subs::web_sitemap_lookup($base, 'Milky Way');
 			is(scalar @{ $milky->{'exact'} }, 1, 'an exact title ignores a leading article');
 			my $none = subs::web_sitemap_lookup($base, 'Donnie Darko');
