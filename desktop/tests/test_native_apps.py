@@ -49,6 +49,8 @@ class FixtureCase(unittest.TestCase):
         write(os.path.join(self.apps_dir, "term.desktop"), "[Desktop Entry]\n"
               "Type=Application\nName=Top\nExec=htop\nTerminal=true\n"
               "Categories=System;\n")
+        write(os.path.join(self.apps_dir, "jawnos.desktop"), "[Desktop Entry]\n"
+              "Type=Application\nName=JawnOS\nExec=jawnos-desktop\n")
         write(os.path.join(self.apps_dir, "sub", "nested.desktop"), "[Desktop Entry]\n"
               "Type=Application\nName=Nested\nExec=nested %k\n"
               "Categories=Network;\n")
@@ -81,6 +83,7 @@ class ScanTests(FixtureCase):
         self.assertNotIn("xfce", ids)
         self.assertNotIn("noexec", ids)
         self.assertNotIn("files", ids)   # hidden by the higher-precedence override
+        self.assertNotIn("jawnos", ids)   # the desktop's own launcher entry
         self.assertIn("sub-nested", ids)
 
     def test_shelf_categories(self):

@@ -21,6 +21,9 @@ import subprocess
 # own desktop file declares sway;wlroots; we add JawnOS for a session entry so
 # entries restricted to the JawnOS session still show.
 SESSIONS = ("sway", "wlroots", "jawnos")
+# The desktop's own entry would launch a second JawnOS window from its own
+# start menu; the house apps are already there.
+SELF_DESKTOP_IDS = ("jawnos", "jawnos-desktop")
 
 
 def _truthy(value):
@@ -129,7 +132,8 @@ def scan(app_dirs=None, sessions=SESSIONS):
                 path = os.path.join(root, filename)
                 rel = os.path.relpath(path, base)
                 desktop_id = rel[:-len(".desktop")].replace(os.sep, "-")
-                if not desktop_id or desktop_id in seen:
+                if (not desktop_id or desktop_id in seen
+                        or desktop_id in SELF_DESKTOP_IDS):
                     continue
                 seen.add(desktop_id)
                 app = parse_desktop(path, desktop_id, sessions=sessions)
