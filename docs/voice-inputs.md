@@ -44,7 +44,10 @@ and sink, moves the playback streams on the machine's default sink into that sin
 forwards them to the real sink, so nothing is silenced), and captures the cancelled
 source. The show or song is cancelled at any volume while the person's voice passes
 through, and a new playback stream is moved into the canceller within a few seconds; on
-stop or a route change the streams are moved back and the module is unloaded. A marker
+stop or a route change the streams are moved back and the module is unloaded. While the
+canceller runs, the microphone source volume is held at 30% (restored on stop) so a loud
+speaker cannot clip the captured echo, and a small level gate hides the canceller's quiet
+residue from the wake gate while near-end speech still passes. A marker
 file lets the next start undo the routing after a crash (the module keeps forwarding
 audio meanwhile). Where the sound server has no echo-cancel module, the daemon falls
 back to capturing the monitor source and comparing short-time level envelopes with the

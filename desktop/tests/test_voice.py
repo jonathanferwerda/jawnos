@@ -229,6 +229,38 @@ class EchoCancelTests(unittest.TestCase):
         self.assertIn(("move-sink-input", "11", voice.AEC_SINK), calls)
         self.assertNotIn(("move-sink-input", "12", voice.AEC_SINK), calls)
 
+    def test_start_lowers_the_mic_gain_and_stop_restores_it(self):
+        calls = []
+        sources = {"mic-default"}
+
+        def pactl(*args, timeout=3):
+            calls.append(args)
+            if args[:2] == ("load-module", "module-echo-cancel"):
+                sources.add(voice.AEC_SOURCE)
+                return "42"
+            if args[:1] == ("get-source-volume",):
+                return "Volume: front-left: 36700 / 56% / -15.11 dB"
+            return ""
+
+        with mock.patch.object(voice, "_pactl", side_effect=pactl), \
+                mock.patch.object(voice.shutil, "which",
+                                  return_value="/usr/bin/pactl"), \
+                mock.patch.object(voice, "_pactl_defaults",
+                                  return_value=("master", "mic-default")), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  side_effect=lambda: set(sources)), \
+                mock.patch.object(voice, "_pactl_sinks",
+                                  return_value=({"60": "master", "70": voice.AEC_SINK},
+                                                {"master": "60", voice.AEC_SINK: "70"})), \
+                mock.patch.object(voice, "_pactl_sink_inputs", return_value=[]):
+            aec = voice.EchoCancel()
+            self.assertTrue(aec.start("", ""))
+            self.assertIn(("set-source-volume", "mic-default", "30%"), calls)
+            self.assertEqual(aec.source_volume, 56)
+            aec.stop()
+        self.assertIn(("set-source-volume", "mic-default", "56%"), calls)
+        self.assertFalse(aec.active())
+
     def test_stop_moves_streams_back_and_unloads_the_module(self):
         calls = []
 
@@ -260,7 +292,9 @@ class EchoCancelTests(unittest.TestCase):
         os.makedirs(os.path.dirname(voice.aec_state_path()), exist_ok=True)
         with open(voice.aec_state_path(), "w", encoding="utf-8") as fh:
             json.dump({"module": "77", "sink": voice.AEC_SINK,
-                       "master_sink": "master"}, fh)
+                       "master_sink": "master",
+                       "master_source": "mic-default",
+                       "source_volume": 56}, fh)
         calls = []
 
         def pactl(*args, timeout=3):
@@ -275,11 +309,14 @@ class EchoCancelTests(unittest.TestCase):
                 mock.patch.object(voice, "_pactl_sinks",
                                   return_value=({"60": "master", "70": voice.AEC_SINK},
                                                 {"master": "60", voice.AEC_SINK: "70"})), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  return_value={"mic-default"}), \
                 mock.patch.object(voice, "_pactl_sink_inputs",
                                   return_value=[("11", voice.AEC_SINK), ("12", "60")]):
             aec = voice.EchoCancel()
             aec.recover()
         self.assertIn(("move-sink-input", "11", "master"), calls)
+        self.assertIn(("set-source-volume", "mic-default", "56%"), calls)
         self.assertIn(("unload-module", "77"), calls)
         self.assertFalse(os.path.exists(voice.aec_state_path()))
 
@@ -539,6 +576,34 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self.daemon.state.get("error"),
                          "No model is selected.")
         self.assertGreater(self.daemon.state.get("error_at") or 0, 0)
+
+    def test_aec_residual_below_the_gate_floor_is_silenced(self):
+        class Aec:
+            def active(self):
+                return True
+
+        class Gate:
+            events = []
+            prob = 0
+            fed = []
+
+            def feed(self, frame):
+                self.fed.append(bytes(frame))
+                return True
+
+            def alive(self):
+                return True
+
+        gate = Gate()
+        self.daemon.aec = Aec()
+        self.daemon.gate = gate
+        self.daemon.settings["notify"] = 0
+        quiet = struct.pack("<160h", *([10, -10] * 80))
+        loud = struct.pack("<160h", *([1000, -1000] * 80))
+        self.daemon._on_frame(quiet, None)
+        self.assertEqual(gate.fed[-1], voice.SILENCE_FRAME)
+        self.daemon._on_frame(loud, None)
+        self.assertEqual(gate.fed[-1], loud)
 
     def test_a_capture_with_no_speech_fails_with_nothing_heard(self):
         self.daemon.settings["notify"] = 0

@@ -44,6 +44,10 @@ FRAME_MS = 10
 SILENCE_FRAME = b"\x00" * FRAME_BYTES
 AEC_SOURCE = "jawn_voice_aec_source"
 AEC_SINK = "jawn_voice_aec_sink"
+# The built-in microphone clips over a loud speaker, and a clipped echo cannot
+# be cancelled. This gain is low enough to stay linear at 100% output while a
+# near-end voice still crosses the gate; the original is restored on stop.
+AEC_MIC_VOLUME = 30
 
 MODES = {
     "hey_jawn": "Hey Jawn",
@@ -819,6 +823,15 @@ def _pactl_sink_inputs():
     return rows
 
 
+def _source_volume_percent(name):
+    """The first channel percentage of a source, or None."""
+    if not name:
+        return None
+    text = _pactl("get-source-volume", name, timeout=2)
+    match = re.search(r"/\s*(\d+)%", text)
+    return int(match.group(1)) if match else None
+
+
 class EchoCancel:
     """WebRTC echo cancellation for the machine's own playback.
 
@@ -839,6 +852,7 @@ class EchoCancel:
         self.master_sink = ""
         self.master_source = ""
         self.follow_default_source = True
+        self.source_volume = None
         self.at = 0.0
         self.sync_at = 0.0
 
@@ -891,6 +905,7 @@ class EchoCancel:
                            "sink": self.sink,
                            "master_sink": self.master_sink,
                            "master_source": self.master_source,
+                           "source_volume": self.source_volume,
                            "at": int(time.time())}, fh)
                 fh.write("\n")
             os.chmod(tmp, 0o600)
@@ -930,7 +945,12 @@ class EchoCancel:
         module = str(data.get("module") or "")
         sink = str(data.get("sink") or AEC_SINK)
         master = str(data.get("master_sink") or "")
+        source = str(data.get("master_source") or "")
+        volume = data.get("source_volume")
         self._restore_streams(sink, master)
+        if source and isinstance(volume, int) and volume > 0:
+            if source in _pactl_source_names():
+                _pactl("set-source-volume", source, "%d%%" % volume, timeout=2)
         if module:
             _pactl("unload-module", module, timeout=3)
         for line in _pactl("list", "short", "modules", timeout=3).splitlines():
@@ -1001,9 +1021,15 @@ class EchoCancel:
         self.master_sink = master_sink
         self.master_source = source_master
         self.follow_default_source = follow
+        original = _source_volume_percent(source_master)
+        self.source_volume = (original if original is not None
+                              and original > AEC_MIC_VOLUME else None)
         self.at = time.monotonic()
         self.sync_at = 0.0
         self._write_marker()
+        if self.source_volume is not None:
+            _pactl("set-source-volume", source_master,
+                   "%d%%" % AEC_MIC_VOLUME, timeout=2)
         deadline = time.monotonic() + 2.0
         ready = False
         while time.monotonic() < deadline:
@@ -1026,6 +1052,10 @@ class EchoCancel:
     def stop(self):
         if self.active() or self.master_sink:
             self._restore_streams(self.sink, self.master_sink)
+            if (self.source_volume is not None and self.master_source
+                    and self.master_source in _pactl_source_names()):
+                _pactl("set-source-volume", self.master_source,
+                       "%d%%" % self.source_volume, timeout=2)
             if self.module:
                 _pactl("unload-module", self.module, timeout=3)
         self.module = ""
@@ -1033,6 +1063,7 @@ class EchoCancel:
         self.sync_at = 0.0
         self.master_sink = ""
         self.master_source = ""
+        self.source_volume = None
         self.follow_default_source = True
         self._clear_marker()
 
@@ -2043,6 +2074,13 @@ class Daemon:
         if (mon_frame is not None
                 and self.settings.get("filter_machine", True)):
             suppressed = self.machine_filter.feed(frame, mon_frame)
+        elif self.aec.active():
+            # The echo canceller leaves a quiet residual of the show; the VAD
+            # feature front-end normalises that residue to full scale, so keep
+            # anything under the room/echo floor out of the gate and pre-roll.
+            floor = self.floor if self.floor is not None else 0.0
+            threshold = max(80.0, floor * 3.0)
+            suppressed = speech_rms(frame) < threshold
         heard_frame = SILENCE_FRAME if suppressed else frame
         level = self._audio_level(heard_frame)
         self._learn_floor(level)

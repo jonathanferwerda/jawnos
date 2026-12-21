@@ -206,9 +206,13 @@ echo-cancel module: it loads a private canceller, moves the playback streams on
 this machine's default sink into the canceller's virtual sink (the module
 forwards them to the real sink, so nothing goes silent), captures the cancelled
 source instead of the raw microphone, and moves the streams back and unloads
-the module when the listener stops or the route changes. That cancels a show,
-film or song from the speakers at any volume while keeping the person's voice,
-and it covers a new playback stream within a few seconds. A marker file lets the
+the module when the listener stops or the route changes. While it is active the
+microphone's own capture volume is held at 30% (and put back on stop), because
+a microphone clipping on a loud speaker cannot be cancelled; a small level gate
+keeps the canceller's quiet residue out of the wake gate while near-end speech
+still passes. That cancels a show, film or song from the speakers at any volume
+while keeping the person's voice, and it covers a new playback stream within a
+few seconds. A marker file lets the
 next start restore the routing if the daemon crashes (the module keeps
 forwarding audio meanwhile). If the sound server has no echo-cancel module, the
 daemon falls back to reading the monitor source and comparing short-time level
