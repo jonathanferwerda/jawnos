@@ -83,20 +83,45 @@ put_file("$repo/scripts/tests_for.pl", <<'FAKE');
 #!/usr/bin/perl
 use strict;
 use warnings;
+use Cwd ();
 use JSON::PP ();
 my @args = @ARGV;
 if (my $log = $ENV{TESTS_LOG}) {
 	open(my $fh, '>>', $log) or die "open $log: $!";
-	print $fh join("\0", @args), "\n";
+	print $fh join("\0", Cwd::getcwd(), @args), "\n";
 	close $fh;
 }
+my $fail = grep { $_ eq 'lib/Fail.pm' } @args;
+my $empty = grep { $_ eq 'lib/Empty.pm' } @args;
 print JSON::PP->new->utf8->canonical->encode({
-	tests => ['t/one.t', 't/two.t'],
-	unmapped => ['lib/Other.pm'],
+	tests => $fail ? ['t/fail.t'] : $empty ? [] : ['t/one.t', 't/two.t'],
+	unmapped => $empty ? [] : ['lib/Other.pm'],
+	deferred => [],
 }), "\n";
 exit 0;
 FAKE
 chmod(0755, "$repo/scripts/tests_for.pl");
+put_file("$repo/scripts/run_tests.pl", <<'FAKE');
+#!/usr/bin/perl
+use strict;
+use warnings;
+use Cwd ();
+my @args = @ARGV;
+if (my $log = $ENV{RUN_LOG}) {
+	open(my $fh, '>>', $log) or die "open $log: $!";
+	print $fh join("\0", Cwd::getcwd(), @args), "\n";
+	close $fh;
+}
+if (grep { $_ eq 't/fail.t' } @args) {
+	print "not ok 1 - boom\n";
+	print "Result: FAIL (1 test file(s))\n";
+	exit 1;
+}
+print "2 files, 2 assertions, 0.1 s wallclock (HEAD fake)\n";
+print "Result: PASS\n";
+exit 0;
+FAKE
+chmod(0755, "$repo/scripts/run_tests.pl");
 
 put_file("$repo/scripts/where.pl", <<'FAKE');
 #!/usr/bin/perl
@@ -131,6 +156,27 @@ git_in($repo, 'config', 'user.name', 'Test');
 git_in($repo, 'checkout', '-q', '-b', 'working');
 git_in($repo, 'add', '.');
 is(git_in($repo, 'commit', '-q', '-m', 'seed'), 0, 'seed commit');
+is(git_in($repo, 'worktree', 'add', '-q', '-b', 'task', "$repo/.worktrees/task", 'working'), 0, 'task worktree created');
+put_file("$repo/.worktrees/task/scripts/tests_for.pl", <<'FAKE');
+#!/usr/bin/perl
+use strict;
+use warnings;
+use Cwd ();
+use JSON::PP ();
+my @args = @ARGV;
+if (my $log = $ENV{TESTS_LOG}) {
+	open(my $fh, '>>', $log) or die "open $log: $!";
+	print $fh join("\0", Cwd::getcwd(), @args), "\n";
+	close $fh;
+}
+print JSON::PP->new->utf8->canonical->encode({
+	tests => ['t/task.t'],
+	unmapped => [],
+	deferred => [],
+}), "\n";
+exit 0;
+FAKE
+chmod(0755, "$repo/.worktrees/task/scripts/tests_for.pl");
 
 sub mcp_line {
 	return JSON::PP->new->utf8->encode($_[0]) . "\n";
@@ -188,8 +234,10 @@ sub run_mcp_steps {
 
 my $help_log = "$tmp/help.log";
 my $tests_log = "$tmp/tests.log";
+my $run_log = "$tmp/run.log";
 local $ENV{HELP_LOG} = $help_log;
 local $ENV{TESTS_LOG} = $tests_log;
+local $ENV{RUN_LOG} = $run_log;
 
 my ($code, $msgs, $err) = run_mcp_steps($repo,
 	{ jsonrpc => '2.0', id => 1, method => 'tools/call',
@@ -205,7 +253,7 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	{ jsonrpc => '2.0', id => 6, method => 'tools/call',
 	  params => { name => 'jawnos_help', arguments => {} } },
 	{ jsonrpc => '2.0', id => 7, method => 'tools/call',
-	  params => { name => 'jawnos_tests', arguments => { paths => ['lib/Thing.pm', '.worktrees/task/lib/Other.pm'] } } },
+	  params => { name => 'jawnos_tests', arguments => { paths => ['lib/Thing.pm', 'lib/Other.pm'] } } },
 	{ jsonrpc => '2.0', id => 8, method => 'tools/call',
 	  params => { name => 'jawnos_tests', arguments => { paths => [] } } },
 	{ jsonrpc => '2.0', id => 9, method => 'tools/call',
@@ -231,15 +279,98 @@ ok($msgs->[5]{error}, 'help with no arguments is a JSON-RPC error');
 is($msgs->[6]{result}{isError}, 0, 'tests call is not an error');
 my $ttext = $msgs->[6]{result}{content}[0]{text} // '';
 like($ttext, qr/tests for 2 path\(s\) \(2\):/, 'jawnos_tests reports the path and test counts');
+like($ttext, qr/^root: primary checkout$/m, 'jawnos_tests names the checkout root');
 like($ttext, qr/^t\/one\.t$/m, 'jawnos_tests lists the first test');
 like($ttext, qr/^t\/two\.t$/m, 'jawnos_tests lists the second test');
 like($ttext, qr/unmapped .*lib\/Other\.pm/, 'jawnos_tests names the unclaimed path');
-like(read_raw($tests_log), qr/--json\0--files\0lib\/Thing\.pm\0lib\/Other\.pm/s,
-	'jawnos_tests strips the worktree prefix and passes the paths');
+like(read_raw($tests_log), qr/\Q$repo\E\0--json\0--gate\0--files\0lib\/Thing\.pm\0lib\/Other\.pm/s,
+	'jawnos_tests passes the paths in the primary checkout');
 
 ok($msgs->[7]{error}, 'empty paths is a JSON-RPC error');
 is($msgs->[7]{error}{code}, -32602, 'empty paths is -32602');
 ok($msgs->[8]{error}, 'a path starting with - is a JSON-RPC error');
+
+# --- a worktree's own picker, a cwd, and change selectors -------------------
+{
+	my $wt_log = "$tmp/tests-wt.log";
+	local $ENV{TESTS_LOG} = $wt_log;
+	my ($wc, $wmsgs) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 30, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/task', paths => ['lib/Thing.pm'] } } },
+		{ jsonrpc => '2.0', id => 31, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { paths => ['.worktrees/task/lib/Thing.pm'] } } },
+		{ jsonrpc => '2.0', id => 32, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/task' } } },
+		{ jsonrpc => '2.0', id => 33, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/task', range => 'HEAD~1..HEAD' } } },
+		{ jsonrpc => '2.0', id => 34, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/task', staged => JSON::PP::true() } } },
+		{ jsonrpc => '2.0', id => 35, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => 'lib', paths => ['.worktrees/task/lib/Thing.pm'] } } },
+	);
+	is($wc, 0, 'worktree tests session exits 0') or diag("stderr: $err");
+	for my $i (0 .. 4) {
+		my $text = $wmsgs->[$i]{result}{content}[0]{text} // '';
+		like($text, qr/^root: \.worktrees\/task$/m, "tests call $i names the worktree root");
+		like($text, qr/^t\/task\.t$/m, "tests call $i uses the worktree's own tests_for");
+	}
+	my $wtlog = read_raw($wt_log);
+	like($wtlog, qr/\Q$repo\E\/\.worktrees\/task\0--json\0--gate\0--files\0lib\/Thing\.pm\n/,
+		'cwd runs the worktree picker with the stripped path');
+	like($wtlog, qr/\0--json\0--gate\n/, 'a cwd-only call maps that checkout');
+	like($wtlog, qr/\0--json\0--gate\0--range\0HEAD~1\.\.HEAD\n/, 'a range reaches the picker');
+	like($wtlog, qr/\0--json\0--gate\0--staged\n/, 'a staged selection reaches the picker');
+	like($wmsgs->[2]{result}{content}[0]{text} // '', qr/tests for the working tree \(1\):/,
+		'a change selection names the working tree');
+	ok($wmsgs->[5]{error}, 'a path in another checkout is refused');
+	is($wmsgs->[5]{error}{code}, -32602, 'different-checkout path is -32602');
+}
+
+# --- run: pass, fail, no tests, and argument checks --------------------------
+{
+	local $ENV{TESTS_LOG} = "$tmp/tests-run.log";
+	my ($rc, $rmsgs) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 40, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/task', paths => ['lib/Thing.pm'], run => JSON::PP::true() } } },
+		{ jsonrpc => '2.0', id => 41, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { paths => ['lib/Fail.pm'], run => JSON::PP::true() } } },
+		{ jsonrpc => '2.0', id => 42, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { paths => ['lib/Empty.pm'], run => JSON::PP::true() } } },
+		{ jsonrpc => '2.0', id => 43, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { run => 'yes' } } },
+		{ jsonrpc => '2.0', id => 44, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { paths => ['lib/Thing.pm'], staged => JSON::PP::true() } } },
+		{ jsonrpc => '2.0', id => 45, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { range => '--output=/tmp/x' } } },
+		{ jsonrpc => '2.0', id => 46, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => 'nope' } } },
+	);
+	is($rc, 0, 'tests run session exits 0') or diag("stderr: $err");
+	is($rmsgs->[0]{result}{isError}, 0, 'a passing run is not an error');
+	my $rp = $rmsgs->[0]{result}{content}[0]{text} // '';
+	like($rp, qr/^root: \.worktrees\/task$/m, 'the run names the worktree root');
+	like($rp, qr/selected 1 test\(s\)/, 'the run reports the selection');
+	like($rp, qr/^\s+t\/task\.t$/m, 'and lists the test it ran');
+	like($rp, qr/Result: PASS/, 'and returns the runner summary');
+	like(read_raw($run_log), qr/\Q$repo\E\/\.worktrees\/task\0--quiet\0t\/task\.t\n/,
+		'the runner ran in the worktree with --quiet');
+
+	is($rmsgs->[1]{result}{isError}, 1, 'a failing run is a tool error');
+	my $rf = $rmsgs->[1]{result}{content}[0]{text} // '';
+	like($rf, qr/not ok 1 - boom/, 'a failure includes the failing assertion');
+	like($rf, qr/Result: FAIL/, 'and the runner result line');
+
+	is($rmsgs->[2]{result}{isError}, 0, 'an empty selection is not an error');
+	like($rmsgs->[2]{result}{content}[0]{text} // '', qr/no test needs to run for this change/,
+		'and says nothing needs to run');
+
+	ok($rmsgs->[3]{error}, 'a non-boolean run is a JSON-RPC error');
+	is($rmsgs->[3]{error}{code}, -32602, 'non-boolean run is -32602');
+	ok($rmsgs->[4]{error}, 'paths with staged is a JSON-RPC error');
+	ok($rmsgs->[5]{error}, 'a range starting with - is a JSON-RPC error');
+	ok($rmsgs->[6]{error}, 'a missing cwd is a JSON-RPC error');
+	like($rmsgs->[6]{error}{message} // '', qr/not a folder/, 'and says it is not a folder');
+}
 
 # --- read by symbol: one call returns the declaration body ------------------
 my ($rc, $rmsgs) = run_mcp_steps($repo,

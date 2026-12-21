@@ -56,8 +56,9 @@ they are sent to a remote embedding endpoint.
 - **Coding web tools:** `web_search` and `web_fetch` refuse a query or URL that
   the privacy filter would hide, before any external request is made.
 - **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
-  `jawnos_grep`, `jawnos_where`, `jawnos_semantic` and `jawnos_run`; all output
-  is filtered. `jawnos_run` is the filtered shell for audits/tests.
+  `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_tests` and `jawnos_run`; all output
+  is filtered. `jawnos_tests` lists or runs scoped tests and `jawnos_run` is the filtered
+  shell for ad-hoc audits/commands.
   One filter state per MCP process lets `jawnos_write`/`jawnos_patch` restore
   placeholders before writing, so an agent can edit a filtered file without
   ever seeing the hidden term. The Zed profile disables native `read_file`,
@@ -156,7 +157,9 @@ categories, personal and anatomy restored, local Ollama untouched).
 - `extra_terms`: words or phrases to hide as `[[CUSTOM_n]]`; a good place for
   names you do not want sent to a provider. Known person names from the house
   `people` table are merged in automatically when `known_names` is on (default);
-  set `known_names: 0` to turn that off.
+  set `known_names: 0` to turn that off. Fixture people rows (`test`, `testing`,
+  `Email Tester`, `phase1-test`, ...) are skipped, so test names and code words
+  such as `test`/`Test::More` stay readable in tool and locator output.
 - `media`: per-kind media policy for remote model calls. `image`, `video`, `files`
   and `documents` default to 1 (`media.image` also strips EXIF/text metadata from
   JPEG/PNG/WebP data and drops the media key when 0); `audio` defaults to 0, which
@@ -181,7 +184,8 @@ the default applies everywhere without writing a row.
 
 - `subs::privacy_filter_policy` - provider/local decision and merged config.
 - `subs::privacy_filter_known_names` - cached person names from `people` (or
-  the `JAWNOS_PRIVACY_NAMES` test hook), merged into `extra_terms`.
+  the `JAWNOS_PRIVACY_NAMES` test hook), merged into `extra_terms`; fixture rows
+  are skipped by `_pf_fixture_name`.
 - `subs::_pf_iban_valid` / `_pf_iban_take` - mod-97 validated IBAN hiding.
 - `subs::privacy_filter_start` / `apply` / `restore` / `report` - one filter
   state per call (or one scoped state per thread); `apply` returns filtered

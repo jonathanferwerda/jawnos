@@ -34,6 +34,7 @@ my $WRITE = "$Bin/agent_write.pl";
 my $MAX_LINE = 5 * 1024 * 1024;
 my $MAX_OUT = 50_000;
 my $TIMEOUT = 300;
+my $TEST_RUN_TIMEOUT = 1800;
 my $PRIVACY_MODULE = "$REPO/lib/JawnOS/Domain/PrivacyFilter.pm";
 $PRIVACY_MODULE = $ENV{'JAWNOS_PRIVACY_MODULE'} if defined $ENV{'JAWNOS_PRIVACY_MODULE'} && length $ENV{'JAWNOS_PRIVACY_MODULE'};
 my $MAX_READ = 60_000;
@@ -588,17 +589,25 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_tests',
-			description => 'List the tests that claim the given repo paths, without running them. '
-				. 'Arguments paths (required, non-empty array of repo paths; a worktree prefix '
-				. 'is dropped). Runs scripts/tests_for.pl --json --files and returns the test '
-				. 'files plus any path no test claims (the full suite runs for those).',
+			description => 'List or run the tests that claim repo paths or a change, in the checkout '
+				. 'you name. Arguments: paths (array of repo paths; a worktree prefix is dropped), '
+				. 'cwd (repo folder or worktree root), run (boolean; exercise the selected tests), '
+				. 'staged (boolean), range (commit range), scope. Without paths, staged or range it '
+				. 'maps the working tree vs HEAD plus untracked files. Runs that checkout\'s own '
+				. 'scripts/tests_for.pl (gate tier) and, with run, scripts/run_tests.pl --quiet, '
+				. 'through the shared test pool. The answer names the checkout root and any path no '
+				. 'test claims (the gate runs its t/00-load.t pin; promotion runs the full suite). '
+				. 'A long run yields with a job id; wait with jawnos_run and {"job":"..."}.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					paths => { type => 'array', items => { type => 'string' } },
+					cwd => { type => 'string' },
+					run => { type => 'boolean' },
+					staged => { type => 'boolean' },
+					range => { type => 'string' },
 					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
-				required => ['paths'],
 				additionalProperties => JSON::PP::false(),
 			},
 		},
@@ -631,7 +640,7 @@ sub tool_list {
 			description => 'Run a subagent that does one self-contained task with the jawnos tools '
 				. 'and returns its short summary. A subagent cannot see this thread: put exact paths, '
 				. 'symbols, constraints and the required output format in task. scope "read" (the '
-				. 'default) lets it use jawnos_read, jawnos_grep, jawnos_where, jawnos_semantic and '
+				. 'default) lets it use jawnos_read, jawnos_grep, jawnos_where, jawnos_semantic, jawnos_tests and '
 				. 'jawnos_run for checks; scope "write" also needs paths (the repo paths it may write '
 				. 'within, the same way you would name them to jawnos_write) and lets it use jawnos_write '
 				. 'and jawnos_patch inside those paths. A subagent never commits, pushes, restarts or '
@@ -1253,43 +1262,240 @@ sub call_help_tool {
 	return (tool_result($text || 'help found nothing', ($code != 0 && !length $out) ? 1 : 0), undef);
 }
 
+# The checkout root a tests call targets. cwd is a folder in the repo or a worktree;
+# a .worktrees/<task>/ path prefix names the worktree too; without either the
+# server's own checkout is used. The answer names the root so a wrong-tree run
+# is visible.
+sub tests_root_label {
+	my ($root) = @_;
+	my $r = defined $root ? "$root" : '';
+	return '' unless length $r;
+	$r =~ s{^\Q$PRIMARY_REAL\E/?}{};
+	return length $r ? $r : 'primary checkout';
+}
+
+sub tests_resolve_cwd {
+	my ($cwd) = @_;
+	return (undef, undef) unless defined $cwd;
+	return (undef, 'cwd must be a non-empty string') unless is_str($cwd) && length $cwd;
+	return (undef, 'cwd is too long') if length $cwd > 500;
+	my $q = "$cwd";
+	$q =~ s/^\s+|\s+$//g;
+	return (undef, 'cwd must be a non-empty string') unless length $q;
+	my $probe = $q;
+	unless ($probe =~ m{^/} || $probe =~ m{^\.worktrees/}) {
+		my $pname = basename($PRIMARY);
+		unless (length $pname && $probe =~ m{^\Q$pname\E(?:/|$)}) {
+			$probe = "$REPO/$probe";
+		}
+	}
+	my ($abs, $root, $rel) = resolve_read_path($probe);
+	return (undef, $abs || 'cannot resolve cwd') unless defined $abs && length $abs;
+	return (undef, "not a folder: $rel") unless -d $abs;
+	return ($root, undef);
+}
+
+sub tests_worktree_root {
+	my ($task) = @_;
+	return undef unless defined $task && length $task
+		&& $task !~ m{\.\.} && $task !~ /[\\\x00-\x1f"`]/;
+	my $real = real_path("$PRIMARY_REAL/.worktrees/$task");
+	return undef unless length $real && -d $real;
+	for my $r (@WT_ROOTS) {
+		return $r if $r eq $real;
+	}
+	return undef;
+}
+
+sub tests_clean_rel {
+	my ($p) = @_;
+	my $n = defined $p ? "$p" : '';
+	$n =~ s/^\s+|\s+$//g;
+	$n =~ s{^\./+}{};
+	$n =~ s{/+$}{};
+	return undef unless length $n;
+	return undef if $n =~ m{(^|/)\.\.(/|$)};
+	return undef if $n =~ /[\x00-\x1f"`\\]/ || $n =~ /^-/;
+	return $n;
+}
+
+sub tests_split_path {
+	my ($raw) = @_;
+	my $n = spawn_norm_path($raw);
+	if ($n =~ m{^\.worktrees/([^/]+)(?:/(.*))?$}) {
+		my ($task, $rel) = ($1, defined $2 ? $2 : '');
+		return ($task, $rel);
+	}
+	return (undef, $n);
+}
+
 sub call_tests_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(paths scope));
+	my $e = check_keys($args, qw(paths cwd run staged range scope));
 	return _bad_arg($e) if defined $e;
-	my $paths = $args->{paths};
-	return _bad_arg('paths must be a non-empty array of repo paths')
-		unless ref $paths eq 'ARRAY' && @$paths;
-	return _bad_arg('too many paths (max 50)') if @$paths > 50;
-	my @clean;
-	for my $p (@$paths) {
-		return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
-		my $n = focus_norm_rel(spawn_norm_path($p));
-		return _bad_arg("path not allowed: $p")
-			unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/ && $n !~ /^-/;
-		push @clean, $n;
+
+	return _bad_arg('run must be a boolean') if exists $args->{run} && !is_bool($args->{run});
+	my $run = exists $args->{run} && $args->{run} && "$args->{run}" ne '0' ? 1 : 0;
+	return _bad_arg('staged must be a boolean') if exists $args->{staged} && !is_bool($args->{staged});
+	my $staged = exists $args->{staged} && $args->{staged} && "$args->{staged}" ne '0' ? 1 : 0;
+
+	my $range;
+	if (exists $args->{range} && defined $args->{range}) {
+		$range = $args->{range};
+		return _bad_arg('range must be a non-empty string') unless is_str($range) && length $range;
+		return _bad_arg('range is too long') if length $range > 200;
+		return _bad_arg('range must be a commit range like A..B')
+			if $range =~ /^-/ || $range !~ m{^[A-Za-z0-9_./^~:@-]+$};
 	}
-	my ($code, $out, $err) = run_cmd_capture($REPO, 30,
-		$^X, "$REPO/scripts/tests_for.pl", '--json', '--files', @clean);
-	my $raw = length $out ? $out : $err;
-	my $decoded = eval { $JSON_CHARS->decode(decode_text($raw)) };
-	my $text;
-	if (ref $decoded eq 'HASH' && ref $decoded->{tests} eq 'ARRAY') {
-		my @lines = sprintf('tests for %d path(s) (%d):', scalar(@clean), scalar(@{ $decoded->{tests} }));
-		push @lines, @{ $decoded->{tests} };
-		if (ref $decoded->{unmapped} eq 'ARRAY' && @{ $decoded->{unmapped} }) {
-			push @lines, 'unmapped (no test claims these; the full suite runs): '
-				. join(', ', @{ $decoded->{unmapped} });
+
+	my $have_paths = exists $args->{paths};
+	my $selectors = ($have_paths ? 1 : 0) + ($staged ? 1 : 0) + (defined $range ? 1 : 0);
+	return _bad_arg('give only one of paths, staged or range') if $selectors > 1;
+
+	my @given;
+	if ($have_paths) {
+		my $paths = $args->{paths};
+		return _bad_arg('paths must be a non-empty array of repo paths')
+			unless ref $paths eq 'ARRAY' && @$paths;
+		return _bad_arg('too many paths (max 50)') if @$paths > 50;
+		for my $p (@$paths) {
+			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
+			push @given, $p;
 		}
-		$text = join("\n", @lines);
+	}
+
+	my ($cwd_root, $cwd_err) = tests_resolve_cwd($args->{cwd});
+	return _bad_arg($cwd_err) if defined $cwd_err;
+
+	my (@clean, %tasks);
+	for my $raw (@given) {
+		if ($raw =~ m{^/}) {
+			my ($abs, $root, $rel) = resolve_read_path($raw);
+			return _bad_arg("path not allowed: $raw") unless defined $abs && length $abs && defined $root && length $root;
+			my $clean = tests_clean_rel($rel);
+			return _bad_arg("path not allowed: $raw") unless defined $clean;
+			return _bad_arg("path is in a different checkout: $raw")
+				if defined $cwd_root && $cwd_root ne $root;
+			$tasks{$root} = 1;
+			push @clean, $clean;
+			next;
+		}
+		my ($task, $rel) = tests_split_path($raw);
+		my $clean = tests_clean_rel($rel);
+		return _bad_arg("path not allowed: $raw") unless defined $clean;
+		if (defined $task) {
+			my $root = tests_worktree_root($task);
+			return _bad_arg("no such worktree: .worktrees/$task") unless defined $root;
+			return _bad_arg("path is in a different checkout: $raw")
+				if defined $cwd_root && $cwd_root ne $root;
+			$tasks{$root} = 1;
+		}
+		push @clean, $clean;
+	}
+
+	my @task_roots = sort keys %tasks;
+	return _bad_arg('paths span more than one checkout; pass cwd') if @task_roots > 1;
+	my $root;
+	if (defined $cwd_root) {
+		$root = $cwd_root;
+	}
+	elsif (@task_roots) {
+		$root = $task_roots[0];
 	}
 	else {
-		$text = decode_text($raw) || 'tests_for found nothing';
+		$root = real_path($REPO) || $REPO;
 	}
-	$text = privacy_filter_text($text, $scope);
-	$text = clip_text($text, $MAX_OUT, 'test list truncated');
-	return (tool_result($text, ($code != 0 && !length $out) ? 1 : 0), undef);
+	return _bad_arg('the target checkout is not readable')
+		unless defined $root && length $root && -d $root;
+
+	my $root_label = tests_root_label($root);
+	my $tests_for = "$root/scripts/tests_for.pl";
+	my $run_tests = "$root/scripts/run_tests.pl";
+	return (tool_result("no tests_for.pl in $root_label", 1), undef) unless -f $tests_for;
+
+	my @sel;
+	my $what;
+	if (@clean) {
+		push @sel, '--files', @clean;
+		$what = scalar(@clean) . ' path(s)';
+	}
+	elsif ($staged) {
+		push @sel, '--staged';
+		$what = 'the staged change';
+	}
+	elsif (defined $range) {
+		push @sel, '--range', $range;
+		$what = "range $range";
+	}
+	else {
+		$what = 'the working tree';
+	}
+
+	my ($code, $out, $err) = run_cmd_capture($root, 30,
+		$^X, $tests_for, '--json', '--gate', @sel);
+	my $raw = length $out ? $out : $err;
+	my $decoded = eval { $JSON_CHARS->decode(decode_text($raw)) };
+	unless (ref $decoded eq 'HASH' && ref $decoded->{tests} eq 'ARRAY') {
+		my $t = decode_text($raw) || 'tests_for found nothing';
+		$t = privacy_filter_text($t, $scope);
+		$t = clip_text($t, $MAX_OUT, 'test list truncated');
+		return (tool_result($t, ($code != 0 && !length $out) ? 1 : 0), undef);
+	}
+
+	my @tests = @{ $decoded->{tests} };
+	my @unmapped = ref $decoded->{unmapped} eq 'ARRAY' ? @{ $decoded->{unmapped} } : ();
+	my @deferred = ref $decoded->{deferred} eq 'ARRAY' ? @{ $decoded->{deferred} } : ();
+	my @notes;
+	if (@unmapped) {
+		push @notes, 'unmapped (no test claims these; the gate runs the t/00-load.t pin, promotion runs the full suite): '
+			. join(', ', @unmapped);
+	}
+	if (@deferred) {
+		push @notes, 'deferred to promotion: ' . join(', ', @deferred);
+	}
+
+	my @lines = ('root: ' . $root_label);
+	unless ($run) {
+		push @lines, @clean
+			? sprintf('tests for %d path(s) (%d):', scalar(@clean), scalar(@tests))
+			: sprintf('tests for %s (%d):', $what, scalar(@tests));
+		push @lines, @tests;
+		push @lines, @notes;
+		my $text = privacy_filter_text(join("\n", @lines), $scope);
+		$text = clip_text($text, $MAX_OUT, 'test list truncated');
+		return (tool_result($text, ($code != 0 && !length $out) ? 1 : 0), undef);
+	}
+
+	return (tool_result("no run_tests.pl in $root_label", 1), undef) unless -f $run_tests;
+	unless (@tests) {
+		push @lines, sprintf('selected 0 test(s) for %s (gate tier)', $what);
+		push @lines, 'no test needs to run for this change';
+		my $text = privacy_filter_text(join("\n", @lines), $scope);
+		return (tool_result($text, 0), undef);
+	}
+	for my $t (@tests) {
+		return (tool_result("unsafe test name from tests_for: $t", 1), undef)
+			unless is_str($t) && $t =~ m{^t/[^/\x00-\x1f]+\.t$} && $t !~ m{\.\.};
+	}
+	push @lines, sprintf('selected %d test(s) for %s (gate tier)', scalar(@tests), $what);
+	my @show = @tests <= 25 ? @tests : @tests[0 .. 24];
+	push @lines, "  $_" for @show;
+	push @lines, '  ... and ' . (scalar(@tests) - 25) . ' more' if @tests > 25;
+	push @lines, @notes;
+
+	my ($rcode, $rout, $rerr, $rtimed) = run_cmd_capture($root, $TEST_RUN_TIMEOUT,
+		$^X, $run_tests, '--quiet', @tests);
+	my $rtext = decode_text($rout);
+	my $rerr_text = decode_text($rerr);
+	$rtext .= (length($rtext) && length($rerr_text) ? "\n" : '') . $rerr_text if length $rerr_text;
+	$rtext = "(no output; exit $rcode)" if !length $rtext && $rcode != 0;
+	$rtext .= "\n(exit $rcode)" if length $rtext && $rcode != 0;
+	$rtext .= "\n(timed out after ${TEST_RUN_TIMEOUT}s; the runner was stopped)" if $rtimed;
+	push @lines, $rtext if length $rtext;
+	my $text = privacy_filter_text(join("\n", @lines), $scope);
+	$text = clip_text($text, $MAX_OUT, 'test output truncated');
+	return (tool_result($text, ($rcode == 0 && !$rtimed) ? 0 : 1), undef);
 }
 
 sub focus_norm_rel {
@@ -1658,7 +1864,7 @@ sub spawn_system_prompt {
 		'{"action":"semantic","query":"plain words","limit":8} - rank code chunks by meaning; the first move for a plain-words change.',
 		'{"action":"focus","path":"...","query":"plain words","limit":8} - read only the matching sections of one file (line-numbered).',
 		'{"action":"help","app":"...","schema":"table","routes":false} - generated brief for an app/topic or a schema table (omit schema and routes unless needed).',
-		'{"action":"tests","paths":["path1","path2"]} - list tests that claim those repo paths (before or after an edit).',
+		'{"action":"tests","paths":["path1","path2"],"run":true,"cwd":"..."} - list the tests that claim those repo paths, or run them with "run":true ("cwd" picks the worktree), before or after an edit.',
 		'{"action":"run","command":"...","cwd":"...","timeout":60} - one shell command for checks and searches; never commit, push, reset, or run a restart/land/bump/publish script.',
 	);
 	if ($write) {
@@ -1742,7 +1948,7 @@ sub spawn_action_call {
 	}
 	if ($verb eq 'tests') {
 		my %a;
-		for my $k (qw(paths)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
+		for my $k (qw(paths cwd run staged range)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
 		return ('jawnos_tests', \%a, undef);
 	}
 	if ($verb eq 'focus') {
@@ -2357,6 +2563,16 @@ sub mcp_call_summary {
 		my $paths = $args->{'paths'};
 		$sum{'paths'} = scalar(@$paths) if ref $paths eq 'ARRAY';
 	}
+	elsif ($tool eq 'jawnos_tests') {
+		my $paths = $args->{'paths'};
+		$sum{'paths'} = scalar(@$paths) if ref $paths eq 'ARRAY';
+		my $cwd = $str->($args->{'cwd'});
+		$sum{'cwd'} = $cwd if defined $cwd;
+		$sum{'run'} = 1 if exists $args->{'run'} && is_bool($args->{'run'}) && $args->{'run'} && "$args->{'run'}" ne '0';
+		$sum{'staged'} = 1 if exists $args->{'staged'} && is_bool($args->{'staged'}) && $args->{'staged'} && "$args->{'staged'}" ne '0';
+		my $range = $str->($args->{'range'}, 200);
+		$sum{'range'} = $range if defined $range;
+	}
 	elsif ($tool eq 'jawnos_run') {
 		my $job = $str->($args->{'job'});
 		$sum{'job'} = $job if defined $job;
@@ -2460,6 +2676,8 @@ sub tool_can_yield {
 	return 0 if $name eq 'jawnos_run' && ref $args eq 'HASH' && defined $args->{'job'};
 	return 1 if $name eq 'jawnos_run' || $name eq 'spawn_agent';
 	return 1 if $name eq 'jawnos_write' || $name eq 'jawnos_patch';
+	return 1 if $name eq 'jawnos_tests' && ref $args eq 'HASH' && exists $args->{'run'}
+		&& is_bool($args->{'run'}) && $args->{'run'} && "$args->{'run'}" ne '0';
 	return 0;
 }
 
@@ -2763,8 +2981,8 @@ sub handle_line {
 					. 'grep only for a literal, string or comment. Use jawnos_read for '
 					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
 					. 'commands. Use jawnos_focus to read only the sections of one file related to a query. '
-					. 'Use jawnos_help for an app\'s generated technical brief and jawnos_tests for the '
-					. 'tests that claim paths. A long tool call yields with a job id before the provider\'s '
+					. 'Use jawnos_help for an app\'s generated technical brief and jawnos_tests to list or '
+					. 'run (run:true) the tests that claim paths or a change (cwd picks the worktree). A long tool call yields with a job id before the provider\'s '
 					. 'prompt cache expires: call jawnos_run with only {"job":"..."} to keep waiting and take a '
 					. 'model turn until the result arrives. '
 					. 'Use spawn_agent to hand a self-contained investigation or scoped edit to a '

@@ -16,11 +16,10 @@ steps, one at a time:
 2. **Do one step**: read the narrow range (`jawnos_focus` for a large file when the MCP server is
    available, else `jawnos_read` or `read_file` with start/end, `jawnos_where --body` /
    `where.pl --body`, an outline), make the smallest edit, and keep unrelated cleanup out.
-3. **Verify it before moving on**: ask `jawnos_tests` (MCP) or `perl scripts/tests_for.pl --files
-   <changed>` for the tests that observe the change, then run them
-   (`perl scripts/run_tests.pl --jobs 2 <tests>`), or
-   `perl -c` for a pure syntax check. A behaviour change adds or updates its `# tests-for:` test in
-   the same step.
+3. **Verify it before moving on**: ask `jawnos_tests` (MCP) with the changed paths, `cwd` for the
+   worktree and `run:true`, or `perl scripts/tests_for.pl --files <changed> --run` /
+   `perl scripts/run_tests.pl --jobs 2 <tests>`, or `perl -c` for a pure syntax check. A
+   behaviour change adds or updates its `# tests-for:` test in the same step.
 4. **Report compactly**: what changed by area with `file:line`, the test command → result, and the
    next step. Quote only failing lines or the decision hunk — never a whole file or a diff dump.
 5. **Keep going on your own** through the checklist until it is done. Stop only for real ambiguity,

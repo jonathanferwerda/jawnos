@@ -579,6 +579,23 @@ sub _pf_merge_extra_terms {
 
 my $PRIVACY_NAMES_CACHE;
 
+# Fixture people rows (test, testing, Email Tester, phase1-test, ...) are
+# test data, not names to hide: hiding "test" would mangle test names, TAP
+# lines and code words in tool and locator output.
+sub _pf_fixture_name {
+	my ($name) = @_;
+	return 0 unless defined $name && !ref $name;
+	my $n = lc "$name";
+	$n =~ s/[^a-z0-9]+/ /g;
+	$n =~ s/^\s+|\s+$//g;
+	return 1 if $n eq 'test' || $n eq 'testing' || $n eq 'testings' || $n eq 'testingser';
+	return 1 if $n =~ /^(?:email )?test(?:er|ing|ings|ingser)?$/;
+	return 1 if $n =~ /^phase ?\d+ ?test(?:er)?$/;
+	return 1 if $n =~ /^test (?:user|person|resident|citizen|account)$/;
+	return 1 if $n =~ /^email (?:test|tester|account|user)$/;
+	return 0;
+}
+
 # Known person names from the house's own people table (or the
 # JAWNOS_PRIVACY_NAMES test hook), merged into extra_terms so free-text names
 # are hidden without every caller editing the setting. Read-only and cached;
@@ -642,6 +659,7 @@ sub privacy_filter_known_names() {
 		$n =~ s/\s+/ /g;
 		next unless length $n;
 		next if $n =~ /^[\d\W_]+$/;
+		next if _pf_fixture_name($n);
 		$n = substr($n, 0, 120);
 		next if $seen{lc $n}++;
 		push @clean, $n;

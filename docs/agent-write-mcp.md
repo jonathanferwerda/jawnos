@@ -86,10 +86,18 @@ Tools:
   `scripts/agent_help.pl` and returns its generated technical brief (sources,
   routes, tables, settings, tests and header comments), filtered and capped;
   the brief is tier 2/3 fact, never hand-written.
-- `jawnos_tests` — arguments `paths` (required, non-empty array of repo paths;
-  a worktree prefix is dropped). Runs `scripts/tests_for.pl --json --files`
-  and lists the test files that claim those paths plus any path no test claims
-  (the full suite runs for an unmapped path), without running anything.
+- `jawnos_tests` — arguments `paths` (optional, non-empty array of repo paths;
+  a worktree prefix is dropped), `cwd` (repo folder or worktree root), `run`
+  (boolean; run the selected tests), `staged` (boolean), `range` (commit
+  range), `scope`. Maps the paths or the change (working tree vs HEAD plus
+  untracked by default) with the checkout's own `scripts/tests_for.pl --json
+  --gate`, and reports the checkout root, the test files, any unmapped path
+  (the gate runs its `t/00-load.t` pin; promotion runs the full suite) and
+  any audit deferred to promotion. With `run`, it then runs
+  `scripts/run_tests.pl --quiet` through the shared test pool and returns the
+  pass/fail summary and failing excerpts. `cwd` or a `.worktrees/<task>/`
+  path picks the worktree; without either it uses the server's checkout. A
+  long run yields with a job id; wait with `jawnos_run` and `{"job":"<id>"}`.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the
@@ -97,8 +105,9 @@ Tools:
   `PrivacyFilter`, so commands like `perl scripts/guide_audit.pl --days 7` or
   `perl scripts/tests_for.pl ... --run` work without exposing raw private or
   censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
-  A long `jawnos_run`, `spawn_agent` or tested `jawnos_write`/`jawnos_patch`
-  yields after about two minutes with a job id (`still running ... job <id>`);
+  A long `jawnos_run`, `jawnos_tests` run, `spawn_agent` or tested
+  `jawnos_write`/`jawnos_patch` yields after about two minutes with a job id
+  (`still running ... job <id>`);
   call `jawnos_run` with only `{"job":"<id>"}` to keep waiting, repeating
   until the result arrives. Each wait returns within the slice, so the agent
   takes a model turn and the provider's prompt-cache prefix stays warm. The
@@ -144,7 +153,7 @@ bound to the scope id. The expiry slides on activity (default 4h idle, refreshed
 at most every 30 min); the vault never enters `~/.president`, the database,
 sync or backups. The server handles requests
 concurrently: each `tools/call` runs in a worker thread while the main loop keeps
-reading stdin, so a long `jawnos_run` does not block another agent's read or
+reading stdin, so a long `jawnos_run` or test run does not block another agent's read or
 write. Responses are serialized under a mutex and matched by JSON-RPC `id` (they
 may arrive out of order), and the shared `PrivacyFilter` state and its apply /
 restore calls are mutex-protected so placeholders stay consistent. Subprocesses
@@ -188,7 +197,7 @@ byte-identical across server processes. The tool schema is part of the
 provider's cached prompt prefix, and a stable schema keeps that hit alive when
 the MCP server restarts or the Zed profile switches.
 
-A long `jawnos_run`, `spawn_agent` or tested write can outlast the provider's
+A long `jawnos_run`, `jawnos_tests` run, `spawn_agent` or tested write can outlast the provider's
 prompt-cache TTL. The model runs in the agent client (Zed on the laptop or
 table), so this server cannot replay the conversation prefix itself; instead a
 long tool yields with a job id before that TTL, and the client's next model

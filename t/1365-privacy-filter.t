@@ -286,6 +286,40 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 	ok(exists $audio_on->[0]{'audio'}, 'media.audio=1 keeps audio');
 }
 
+# fixture people rows are not known names: "test" must stay readable in test
+# output and code while a real person's name is still hidden.
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $db = "$dir/people.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('create table people (uuid text, name text, app text)');
+	my @names = ('test', 'testing', 'Email Tester', 'phase1-test', 'Jordan');
+	my $ins = $dbh->prepare('insert into people (uuid, name, app) values (?,?,?)');
+	for my $i (0 .. $#names) {
+		$ins->execute("id$i", $names[$i], '');
+	}
+	$dbh->disconnect;
+	my $script = "$dir/check.pl";
+	open(my $sfh, '>', $script) or die "open $script: $!";
+	print $sfh "use strict; use warnings;\n";
+	print $sfh "use lib q{$root/lib};\n";
+	print $sfh "require 'JawnOS/Domain/PrivacyFilter.pm';\n";
+	print $sfh "my \$p = subs::privacy_filter_policy('alibaba', 'test', {});\n";
+	print $sfh "my \$s = subs::privacy_filter_start(\$p);\n";
+	print $sfh "print subs::privacy_filter_apply(\$s, 'a test of Test::More for Jordan and Email Tester and phase1-test'), \"\\n\";\n";
+	close $sfh;
+	local $ENV{'JAWNOS_DB_FILE'} = $db;
+	local $ENV{'JAWNOS_PRIVACY_NAMES'};
+	open(my $cfh, '-|', $^X, $script) or die "run $script: $!";
+	my $out = do { local $/; <$cfh> } // '';
+	close $cfh;
+	like($out, qr/\btest\b/, 'a fixture person named test is not treated as a known name');
+	like($out, qr/Test::More/, 'so test names and TAP words survive');
+	like($out, qr/Email Tester/, 'a fixture person name is not hidden');
+	like($out, qr/phase1-test/, 'a phase fixture name is not hidden');
+	unlike($out, qr/Jordan/, 'a real known person name is still hidden');
+}
+
 # array message content is filtered in its text parts
 {
 	my $system = 'Rules';

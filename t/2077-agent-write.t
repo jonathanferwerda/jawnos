@@ -868,7 +868,9 @@ like($tool_by_name{jawnos_focus}{description}, qr/sections of one file related t
 is_deeply($tool_by_name{jawnos_focus}{inputSchema}{required}, ['path', 'query'], 'jawnos_focus schema requires path and query');
 ok($tool_by_name{jawnos_help}, 'MCP tools/list has jawnos_help');
 ok($tool_by_name{jawnos_tests}, 'MCP tools/list has jawnos_tests');
-is_deeply($tool_by_name{jawnos_tests}{inputSchema}{required}, ['paths'], 'jawnos_tests schema requires paths');
+is_deeply($tool_by_name{jawnos_tests}{inputSchema}{required}, undef, 'jawnos_tests schema has no required argument (paths, cwd or a change)');
+ok($tool_by_name{jawnos_tests}{inputSchema}{properties}{run}, 'jawnos_tests schema has run');
+ok($tool_by_name{jawnos_tests}{inputSchema}{properties}{cwd}, 'jawnos_tests schema has cwd');
 ok($tool_by_name{jawnos_run}, 'MCP tools/list has jawnos_run');
 ok($tool_by_name{spawn_agent}, 'MCP tools/list has spawn_agent');
 like($tool_by_name{jawnos_where}{description}, qr/Prefer this tool over grepping or shelling out/, 'jawnos_where says to prefer the tool');
