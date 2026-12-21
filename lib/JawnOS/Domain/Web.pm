@@ -285,6 +285,20 @@ sub web_sitemap_lookup($site, $query, $opts = undef) {
 	my $raw_query = $clean->($query, 300);
 	return { ok => 0, error => 'What should I find on the site?', matches => [] }
 		unless length $raw_query;
+	unless (&url_public_http_ok($origin . '/')) {
+		return { ok => 0, error => 'That site is not a public http or https address.', matches => [] };
+	}
+	# A short-lived answer cache: a repeated title lookup (the Guide retrying,
+	# or the same film asked twice) skips the sitemap walk entirely. The key is a
+	# hash of the site and the title's lowercased words.
+	my $cache_context = 'sitemap_' . md5_sum(lc($origin) . "\n" . lc($raw_query));
+	my $cached = eval { &subs::cache_get({ app => 'web', context => $cache_context }) };
+	if (ref $cached eq 'HASH' && $cached->{'ok'}) {
+		my %copy = %{$cached};
+		$copy{'query'} = $raw_query;
+		$copy{'cached'} = 1;
+		return \%copy;
+	}
 	my $MAX_SITEMAPS = 24;
 	my $MAX_PER_MAP = 20_000_000;
 	my $MAX_TOTAL = 160_000_000;
@@ -305,9 +319,15 @@ sub web_sitemap_lookup($site, $query, $opts = undef) {
 				unless &url_public_http_ok($current);
 			my $tx = eval { $ua->get($current, { 'Accept-Encoding' => 'gzip' }) };
 			return (undef, 'the sitemap did not answer') unless $tx;
-			$res = $tx->result;
+			# result croaks when the connection fails, it does not return undef.
+			$res = eval { $tx->result };
 			unless ($res) {
-				my $msg = $tx->error ? ($tx->error->{'message'} // '') : '';
+				my $msg = $@ ? "$@" : '';
+				$msg = $tx->error->{'message'} // ''
+					if !length($msg) && $tx->error;
+				$msg =~ s/\s+at\s+\S+\s+line\s+\d+.*//s;
+				$msg =~ s/\s+/ /g;
+				$msg =~ s/^\s+|\s+$//g;
 				return (undef, 'the sitemap did not answer' . (length $msg ? ": $msg" : ''));
 			}
 			last unless $res->is_redirect;
@@ -526,7 +546,7 @@ sub web_sitemap_lookup($site, $query, $opts = undef) {
 	} values %matches;
 	splice @sorted, 8 if @sorted > 8;
 	my @exact = grep { $_->{'exact'} } @sorted;
-	return {
+	my $result = {
 		ok => $scanned ? 1 : 0,
 		($scanned ? () : (error => 'I could not read a sitemap on ' . $origin
 			. (length $last_err ? " ($last_err)" : '') . '.')),
@@ -537,6 +557,10 @@ sub web_sitemap_lookup($site, $query, $opts = undef) {
 		scanned => $scanned,
 		truncated => $truncated,
 	};
+	if ($result->{'ok'}) {
+		eval { &subs::cache_set({ app => 'web', context => $cache_context, warranty => '-10m' }, $result) };
+	}
+	return $result;
 }
 
 sub headless_browser {

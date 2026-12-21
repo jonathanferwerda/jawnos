@@ -778,7 +778,8 @@ its closed action set (`click`, `hover`, `fill`, `type`, `select`, `key`,
 after every action; destructive controls, password or file fields, delete /
 backspace and ctrl/alt/meta keys are refused. `sitemap` resolves a title from the
 site's sitemap.xml (robots.txt and sitemap index followed) and opens an exact
-match, otherwise it names the closest matches. It is out of band — no page
+match, otherwise it names the closest matches; a successful lookup is cached
+for 10 minutes. It is out of band — no page
 can see or call it — and the measure and check modes never join it. The
 contract is `docs/internet-contract.md` section 12.
 

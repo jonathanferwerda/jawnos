@@ -39,7 +39,7 @@ subs::preload($_) for qw(
 	guide_device_open_url guide_device_browse guide_device_browse_snapshot
 	guide_device_screen_read guide_device_screen_action
 	accessibility_screen_context_summary accessibility_action device_call
-	device_setter setting_grabber rightNow
+	device_setter setting_grabber rightNow cache_get cache_set
 );
 
 # ------------------------------------------------------------ the browser intent
@@ -706,6 +706,19 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 			ok(!subs::web_sitemap_lookup('', 'Coraline')->{'ok'}, 'a missing site is refused');
 			ok(!subs::web_sitemap_lookup('ftp://example.com', 'Coraline')->{'ok'}, 'a non-http site is refused');
 			ok(!subs::web_sitemap_lookup($base, '')->{'ok'}, 'a missing title is refused');
+			# The lookups above filled the 10-minute answer cache. With the test
+			# server stopped, only a cache hit can still answer.
+			$stop->();
+			my $cached = subs::web_sitemap_lookup($base, 'coraline');
+			ok($cached->{'ok'}, 'a repeated sitemap lookup answers with the server stopped');
+			ok($cached->{'cached'}, 'and marks the result as cached');
+			is($cached->{'query'}, 'coraline', 'returning the query the caller asked');
+			is($cached->{'exact'}[0]{'url'}, "$base/movies/667315/coraline", 'with the same exact match');
+			my $other_site = subs::web_sitemap_lookup('http://localhost:' . $port, 'Coraline');
+			ok(!$other_site->{'cached'}, 'a different site is not served from another site\'s cache');
+			ok(!$other_site->{'ok'}, 'and tries the site itself');
+			my $uncached = subs::web_sitemap_lookup($base, 'Never Asked Before');
+			ok(!$uncached->{'ok'}, 'an uncached query still needs the site');
 		}
 		1;
 	};

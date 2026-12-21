@@ -61,7 +61,8 @@ ctrl/alt/meta need the person's confirmation and are refused); search takes
 `site` (a domain such as `tubitv.com`) and `query` (a title): it reads the
 public sitemap via `Web.pm`'s `web_sitemap_lookup` and opens the one exact
 title/slug match, or names the closest matches when there is no exact match;
-`expect` may carry `url_contains`, `title_contains` or `text_contains`. The next turn
+a successful lookup is cached for 10 minutes, so a repeated title skips the
+sitemap walk; `expect` may carry `url_contains`, `title_contains` or `text_contains`. The next turn
 receives a `BROWSER PAGE` block with the page's title, URL, keyed controls
 (including a select's options) and visible text, which stays volatile for that
 turn and is never stored. Destructive controls are refused, and a password or

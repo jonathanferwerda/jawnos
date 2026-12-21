@@ -258,7 +258,10 @@ JSON line and exits instead of starting a second profile owner.
   sitemap index followed, `<video:title>`/`<news:title>` or the URL slug used),
   and opens the single exact title or slug match in the browser. Without an
   exact match it names the closest matches and does not navigate. The lookup
-  is a page finder for the Guide, not a crawler or a stored index.
+  is a page finder for the Guide, not a crawler or a stored index; a
+  successful answer is cached for 10 minutes (`cache` app `web`, context
+  `sitemap_` plus a hash of the site and lowercased title) so a repeat skips
+  the walk, while failures are not cached.
 - `--mode measure` and `--check` never forward or bind: the measure picker
   and the offscreen check stay their own windows. A launch whose URL is not
   http(s) starts its own window and shows the address error as before.
