@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/Loader.pm templates/apps/health.html.ep public/js/manager/persona_voice.js public/js/manager/help/02_converse_coding_wiring.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/Loader.pm templates/apps/display.html.ep public/js/manager/persona_voice.js public/js/manager/display/06_accessibility.js public/js/manager/help/02_converse_coding_wiring.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
 # covers:    The Intelligence app enrols a voice from the Guide pill: the clip is
 #            converted to one 16 kHz mono WAV and embedded in the off-request
 #            child, the parent writes one sealed profile for the chosen person
@@ -47,8 +47,8 @@ like($ctl, qr/if \(\$op eq 'look'\)/, 'the switch has its own op');
 like($ctl, qr/if \(\$op eq 'forget'\)/, 'and forgetting has one');
 like($ctl, qr/voice_ready\s*=>\s*\$voice_state->\{'ready'\}/, 'the window renders whether the recorder is here');
 
-my $tpl = read_file("$root/templates/apps/intelligence/guide.html.ep");
-like($tpl, qr/id="health_voice_record"/, 'the pill draws the enrol button');
+my $tpl = read_file("$root/templates/apps/display.html.ep");
+like($tpl, qr/id="health_voice_record"/, 'the Accessibility card draws the enrol button');
 like($tpl, qr/id="health_voice_stop"/, 'and the stop button');
 like($tpl, qr/id="health_voice_person"/, 'the person picker');
 like($tpl, qr/id="health_voice_mic"/, 'the microphone label');
@@ -69,7 +69,10 @@ like($recorder, qr/opts\.onBlob\(blob\)/, 'the shared recorder hands a caller th
 
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 like($core, qr{/js/manager/persona_voice\.js}, 'the script is a bundle entry');
-like($core, qr{intelligence\s*=>\s*\[qw\([^)]*persona_voice\.js}, 'and Intelligence loads it in its chunk');
+like($core, qr{display\s*=>\s*\[qw\([^)]*persona_voice\.js}, 'and Display loads it in its chunk');
+my $display_ctl = read_file("$root/lib/JawnOS/Controller/manager_display_app.pm");
+like($display_ctl, qr/voice_ready\s*=>\s*\$voice_state->\{'ready'\}/, 'the Display page passes the voice recorder state');
+like($display_ctl, qr/voice_profiles\s*=>\s*\$voice_state->\{'profiles'\}/, 'and the voice profiles');
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/persona_voice\.js/, 'the help topic names the new script');

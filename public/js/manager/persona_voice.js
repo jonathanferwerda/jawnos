@@ -11,6 +11,11 @@
 var personaVoiceRecording = false;
 var personaVoiceTimer = null;
 
+function personaVoiceT(text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; }
+function personaVoiceEsc(text) {
+	return $('<div>').text(text === undefined || text === null ? '' : String(text)).html();
+}
+
 function personaVoiceNote(text) {
 	$('#health_voice_note').text(text || '');
 }
@@ -38,20 +43,20 @@ function personaVoiceProfiles(list) {
 	if (!box.length) { return; }
 	list = $.isArray(list) ? list : [];
 	if (!list.length) {
-		box.html('<div class="health_note">' + guideEsc(guideT('No voice profiles yet.')) + '</div>');
+		box.html('<div class="health_note">' + personaVoiceEsc(personaVoiceT('No voice profiles yet.')) + '</div>');
 		return;
 	}
 	var html = '';
 	for (var i = 0; i < list.length; i++) {
 		var p = (list[i] && typeof list[i] === 'object') ? list[i] : {};
 		html += '<div class="health_voice_profile">'
-			+ '<span class="health_voice_who">' + guideEsc(p.name || guideT('Unnamed')) + '</span>'
-			+ '<span class="health_voice_mic">' + guideEsc(p.mic || guideT('unnamed microphone')) + '</span>'
-			+ '<span class="health_voice_when">' + guideEsc(p.when || personaVoiceWhen(p.created)) + '</span>'
+			+ '<span class="health_voice_who">' + personaVoiceEsc(p.name || personaVoiceT('Unnamed')) + '</span>'
+			+ '<span class="health_voice_mic">' + personaVoiceEsc(p.mic || personaVoiceT('unnamed microphone')) + '</span>'
+			+ '<span class="health_voice_when">' + personaVoiceEsc(p.when || personaVoiceWhen(p.created)) + '</span>'
 			+ '<button type="button" class="health_remove health_voice_forget"'
-			+ ' data-uuid="' + guideEsc(p.uuid || '') + '"'
-			+ ' data-name="' + guideEsc(p.name || '') + '">'
-			+ guideEsc(guideT('Forget')) + '</button>'
+			+ ' data-uuid="' + personaVoiceEsc(p.uuid || '') + '"'
+			+ ' data-name="' + personaVoiceEsc(p.name || '') + '">'
+			+ personaVoiceEsc(personaVoiceT('Forget')) + '</button>'
 			+ '</div>';
 	}
 	box.html(html);
@@ -70,10 +75,10 @@ function personaVoiceStop() {
 // form.
 function personaVoiceEnrol(blob) {
 	if (!blob || !blob.size) {
-		personaVoiceNote(guideT('I did not catch any audio.'));
+		personaVoiceNote(personaVoiceT('I did not catch any audio.'));
 		return;
 	}
-	personaVoiceNote(guideT('Measuring the voice…'));
+	personaVoiceNote(personaVoiceT('Measuring the voice…'));
 	var query = $.param({
 		op: 'enroll',
 		person: $('#health_voice_person').val() || '',
@@ -91,15 +96,15 @@ function personaVoiceEnrol(blob) {
 		timeout: 120000,
 		success: function(r) {
 			if (!r || !r.ok) {
-				personaVoiceNote((r && r.error) || guideT('The voice could not be enrolled.'));
+				personaVoiceNote((r && r.error) || personaVoiceT('The voice could not be enrolled.'));
 				return;
 			}
-			var who = r.name || guideT('the chosen person');
-			personaVoiceNote(guideT('Enrolled') + ': ' + who + '.');
+			var who = r.name || personaVoiceT('the chosen person');
+			personaVoiceNote(personaVoiceT('Enrolled') + ': ' + who + '.');
 			personaVoiceProfiles(r.profiles || []);
 		},
 		error: function() {
-			personaVoiceNote(guideT('The voice could not be enrolled.'));
+			personaVoiceNote(personaVoiceT('The voice could not be enrolled.'));
 		}
 	});
 }
@@ -107,11 +112,11 @@ function personaVoiceEnrol(blob) {
 $(document).on('click', '#health_voice_record', function () {
 	if (personaVoiceRecording) { personaVoiceStop(); return; }
 	if (typeof jawnClipListen !== 'function') {
-		personaVoiceNote(guideT('This window cannot reach a microphone.'));
+		personaVoiceNote(personaVoiceT('This window cannot reach a microphone.'));
 		return;
 	}
 	var started = jawnClipListen({
-		owner: '#intelligence',
+		owner: '#display',
 		status: function (msg) { personaVoiceNote(msg); },
 		onstart: function () {
 			personaVoiceRecording = true;
@@ -129,7 +134,7 @@ $(document).on('click', '#health_voice_record', function () {
 		},
 		onBlob: function (blob) { personaVoiceEnrol(blob); }
 	});
-	if (!started) { personaVoiceNote(guideT('This window cannot reach a microphone.')); }
+	if (!started) { personaVoiceNote(personaVoiceT('This window cannot reach a microphone.')); }
 });
 
 $(document).on('click', '#health_voice_stop', function () {
@@ -143,14 +148,14 @@ $(document).on('click', '.health_voice_forget', function () {
 	var forget = function () {
 		personaVoicePost({ op: 'forget', uuid: uuid }, function (r) {
 			if (!r.ok) {
-				personaVoiceNote(r.error || guideT('The profile could not be forgotten.'));
+				personaVoiceNote(r.error || personaVoiceT('The profile could not be forgotten.'));
 				return;
 			}
-			personaVoiceNote(guideT('Forgotten.'));
+			personaVoiceNote(personaVoiceT('Forgotten.'));
 			personaVoiceProfiles(r.profiles || []);
 		});
 	};
-	var ask = guideT('Forget this voice profile') + (name ? (' - ' + name) : '') + '?';
+	var ask = personaVoiceT('Forget this voice profile') + (name ? (' - ' + name) : '') + '?';
 	if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, forget); }
 	else { forget(); }
 });
@@ -165,9 +170,9 @@ $(document).on('change', '#health_voice_look', function () {
 			// The server kept the old value, so the switch shows it rather than
 			// the press that did not land.
 			box.checked = !on;
-			personaVoiceNote(r.error || guideT('The switch could not be saved.'));
+			personaVoiceNote(r.error || personaVoiceT('The switch could not be saved.'));
 			return;
 		}
-		personaVoiceNote(on ? guideT('The Guide may name the speaker again.') : guideT('The Guide will not name the speaker.'));
+		personaVoiceNote(on ? personaVoiceT('The Guide may name the speaker again.') : personaVoiceT('The Guide will not name the speaker.'));
 	});
 });

@@ -1,4 +1,4 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/FacePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep public/js/manager/eye_tracking.js public/js/manager/face_tracking.js public/js/manager/gaze_tracking.js public/js/manager/intelligence.js public/js/chunks/console_router.js perl/help.pl perl/gb/11_voice_actions_system.pl perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/01_state_and_defaults.pl perl/help/topics_apps.pl scripts/people_dedupe.pl
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/FacePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/display.html.ep templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep public/js/manager/eye_tracking.js public/js/manager/face_tracking.js public/js/manager/gaze_tracking.js public/js/manager/display/06_accessibility.js public/js/manager/intelligence.js public/js/chunks/console_router.js perl/help.pl perl/gb/11_voice_actions_system.pl perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/01_state_and_defaults.pl perl/help/topics_apps.pl scripts/people_dedupe.pl
 # covers:    The Guide pill's eye tracking and its facial-recognition gate: the
 #            Guide panel's two switches and calibration controls, the sealed
 #            face profile (enrol, list, match by distance, forget), the
@@ -44,7 +44,8 @@ my $controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm"
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
 my $health_ctl = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
 my $desk = read_file("$root/lib/JawnOS/Domain/Desk.pm");
-my $template = read_file("$root/templates/apps/intelligence/guide.html.ep");
+my $template = read_file("$root/templates/apps/display.html.ep");
+my $display_ctl = read_file("$root/lib/JawnOS/Controller/manager_display_app.pm");
 my $layout = read_file("$root/templates/layouts/manager.html.ep");
 my $eye_js = read_file("$root/public/js/manager/eye_tracking.js");
 my $face_js = read_file("$root/public/js/manager/face_tracking.js");
@@ -140,15 +141,15 @@ like($gb, qr/\[\s*'health',\s*'eye_pointer'\s*\]/, 'eye_pointer is a machine set
 like($gb, qr/\[\s*'health',\s*'eye_edge'\s*\]/, 'eye_edge is a machine setting');
 like($gb, qr/\[\s*'health',\s*'eye_drag'\s*\]/, 'eye_drag is a machine setting');
 like($gb, qr/\[\s*'health',\s*'eye_right_click'\s*\]/, 'eye_right_click is a machine setting');
-like($template, qr/id="health_eye_click"/, 'the Guide panel draws the Click by dwelling switch');
+like($template, qr/id="health_eye_click"/, 'the Accessibility card draws the Click by dwelling switch');
 like($template, qr/Click by dwelling/, 'the switch says what it does');
-like($template, qr/id="health_eye_pointer"/, 'the Guide panel draws the Move the pointer with your eyes switch');
+like($template, qr/id="health_eye_pointer"/, 'the Accessibility card draws the Move the pointer with your eyes switch');
 like($template, qr/Move the pointer with your eyes/, 'the pointer switch says what it does');
-like($template, qr/id="health_eye_edge"/, 'the Guide panel draws the Scroll at the screen edge switch');
+like($template, qr/id="health_eye_edge"/, 'the Accessibility card draws the Scroll at the screen edge switch');
 like($template, qr/Scroll at the screen edge/, 'the edge switch says what it does');
-like($template, qr/id="health_eye_drag"/, 'the Guide panel draws the Drag by dwelling switch');
+like($template, qr/id="health_eye_drag"/, 'the Accessibility card draws the Drag by dwelling switch');
 like($template, qr/Drag by dwelling/, 'the drag switch says what it does');
-like($template, qr/id="health_eye_right_click"/, 'the Guide panel draws the Right-click by dwelling switch');
+like($template, qr/id="health_eye_right_click"/, 'the Accessibility card draws the Right-click by dwelling switch');
 like($template, qr/Right-click by dwelling/, 'the right-click switch says what it does');
 like($layout, qr/var jawnos_eye_click = <%= \$desk->\{'eye_click'\}/, 'the page carries the dwell-click switch');
 like($layout, qr/var jawnos_eye_pointer = <%= \$desk->\{'eye_pointer'\}/, 'the page carries the gaze-pointer switch');
@@ -180,12 +181,15 @@ like($desk, qr/face_tracking/, 'the desk bootstrap carries the facial-recognitio
 like($gb, qr/\[\s*'health',\s*'eye_tracking'\s*\]/, 'eye_tracking is a machine setting');
 like($gb, qr/\[\s*'health',\s*'face_tracking'\s*\]/, 'face_tracking is a machine setting');
 
-like($template, qr/id="health_eye_tracking"/, 'the Guide panel draws the Eye tracking switch');
-like($template, qr/id="health_face_tracking"/, 'the Guide panel draws the Facial recognition switch');
-like($template, qr/id="health_face_enroll"/, 'the Guide panel draws Capture and enrol');
-like($template, qr/id="health_face_stop"/, 'the Guide panel draws Stop');
-like($template, qr/id="health_face_profiles"/, 'the Guide panel draws the face profile list');
-like($template, qr/id="health_eye_status"/, 'the Guide panel draws the tracking status line');
+like($template, qr/id="health_eye_tracking"/, 'the Accessibility card draws the Eye tracking switch');
+like($template, qr/id="health_face_tracking"/, 'the Accessibility card draws the Facial recognition switch');
+like($template, qr/id="health_face_enroll"/, 'the Accessibility card draws Capture and enrol');
+like($template, qr/id="health_face_stop"/, 'the Accessibility card draws Stop');
+like($template, qr/id="health_face_profiles"/, 'the Accessibility card draws the face profile list');
+like($template, qr/id="health_eye_status"/, 'the Accessibility card draws the tracking status line');
+like($template, qr/class="display_help_q"/, 'the long gaze explanations sit behind a question mark');
+like($display_ctl, qr/eye_tracking\s*=>\s*_health_eye_tracking_on\(\)/, 'the Display page passes the eye-tracking switch');
+like($display_ctl, qr/face_profiles\s*=>\s*_health_face_profiles\(\)/, 'and the face profiles');
 like($template, qr/Capture and enrol/, 'the button says what it will do');
 like($template, qr/never unlocks anything else/, 'the note says a face profile is not a password');
 like($layout, qr/var jawnos_eye_tracking = <%= \$desk->\{'eye_tracking'\}/, 'the page carries the eye-tracking switch');
@@ -264,7 +268,16 @@ like($face_js, qr/faceState\.sessions\+\+;/, 'a repeated session reuses the open
 like($face_js, qr/faceVerifyOnce\(true\)/, 'one face verify runs at session start when the gate is wanted');
 like($face_js, qr/var want = !!window\.jawnos_face_tracking;/, 'with Facial recognition off the session skips the verify');
 like($face_js, qr/function faceCloseIfIdle/, 'the stream closes when nothing needs it');
-like($face_js, qr/enrolling \|\| faceState\.sessions > 0 \|\| faceCalibrationHold/, 'an enrol, a live session or a calibration keeps it open');
+like($face_js, qr/enrolling \|\| faceState\.sessions > 0 \|\| faceCalibrationHold\(\) \|\| faceHoldCount\(\) > 0/, 'an enrol, a live session, a calibration or a gaze hold keeps it open');
+like($face_js, qr/holdStart: faceHoldStart/, 'the gate exports a named camera hold');
+like($face_js, qr/holdStop: faceHoldStop/, 'and a matching release');
+like($face_js, qr/function faceHoldStart\(name\)/, 'the hold keeps the shared camera open without a session timer');
+like($face_js, qr/var FACE_VERIFY_EVERY_MS = 4500;/, 'the face gate re-verifies inside the server lease while holding');
+like($face_js, qr/function faceVerifyArm\(\)/, 'with a recursive timer rather than an interval');
+like($face_js, qr/faceState\.holds\[name\] = true;/, 'a hold is named so another camera user cannot close it');
+like($face_js, qr/if \(faceHoldActive\(\)\) \{ return true; \}/, 'sessionActive reports a live hold to the gaze loop');
+like($eye_js, qr/holdStart\('gaze'\)/, 'eye tracking holds the camera while both switches are on');
+like($eye_js, qr/holdStop\('gaze'\)/, 'and releases the hold when either switch goes off or the page hides');
 # The default always-on path is removed: marking the gate wanted opens nothing.
 my ($start_fn) = $face_js =~ /(function faceStartVerify\(\) \{.*?
 	\})/s;
@@ -310,7 +323,7 @@ like($help, qr/Calibrate eyes/, 'the topic explains the calibration button');
 like($help, qr/short-lived unlock/, 'the topic says the server keeps the same unlock');
 like($help, qr/gaze_tracking\.js/, 'the topic names the gaze script');
 like($help, qr/The Guide can start or stop it too/, 'the topic says the Guide can toggle eye tracking');
-like($template, qr/You can also ask the Guide to turn eye tracking on or off/, 'the panel says the Guide can toggle it');
+like($template, qr/You can also ask the Guide to turn eye tracking on or off/, 'the question-mark hint says the Guide can toggle it');
 like($help, qr/Facial recognition/, 'the topic explains the facial-recognition switch');
 like($eye_js, qr/if \(eyeOn\(\) && faceOn\(\) && !document\.hidden\)/,
 	'the face gate runs only while eye tracking and facial recognition are both on and the page is shown');
@@ -845,14 +858,14 @@ ok(ref $right_plan eq 'HASH' && ($right_plan->{'do'} // '') eq 'eye_right_click'
 ok(!defined help::eye_gesture_intent_plan('how does edge push work'),
 	'a question about edge push is not a toggle');
 
-# ------------------------------------------- the Guide template renders
-my $guide_src = read_file("$root/templates/apps/intelligence/guide.html.ep");
-my $guide_html = eval {
+# ------------------------------------------- the Display template renders
+my $display_src = read_file("$root/templates/apps/display.html.ep");
+my $display_html = eval {
 	Mojo::Template->new(vars => 1, auto_escape => 1,
-		prepend => "sub include { return '' }\nsub subs::icon_for { return defined \$_[0] ? \$_[0] : '' }\nsub subs::ui { return defined \$_[0] ? \$_[0] : '' }\n")
-		->render($guide_src, { intel => {
-			persona => { name => 'Jawn' },
-			guide_monitor => { turns => 0, surfaces => [] },
+		prepend => "sub include { return '' }\nsub subs::lang { return defined \$_[0] ? \$_[0] : '' }\nsub subs::ui { return defined \$_[0] ? \$_[0] : '' }\nsub subs::html_text { return defined \$_[0] ? \$_[0] : '' }\nsub subs::signatorial_designer { return 'me' }\nsub subs::device_setter { return 'computer' }\n")
+		->render($display_src, {
+			devices => [ 'me', 'computer' ], signatorial => 'me', current_device => 'me', machine_class => 'computer',
+			state => { me => {} }, landscapes => [], house => [],
 			eye_tracking => 1,
 			face_tracking => 1,
 			eye_click => 1,
@@ -861,19 +874,19 @@ my $guide_html = eval {
 			eye_drag => 1,
 			eye_right_click => 1,
 			face_profiles => [ { uuid => 'fp1', name => 'Face Owner Test', when => 'today' } ],
-			subjects => [], voice_profiles => [], persona_grants => [], persona_versions => [],
-		} });
+			subjects => [], voice_ready => 1, voice_why => '', voice_look => 1, voice_profiles => [],
+		});
 };
-is($@, '', 'the Guide template renders without dying') or diag($@);
-like($guide_html // '', qr/id="health_eye_tracking"[^>]*checked/, 'the eye-tracking switch starts checked');
-like($guide_html // '', qr/id="health_face_tracking"[^>]*checked/, 'the facial-recognition switch starts checked');
-like($guide_html // '', qr/id="health_eye_click"[^>]*checked/, 'the dwell-click switch starts checked');
-like($guide_html // '', qr/id="health_eye_pointer"[^>]*checked/, 'the pointer switch starts checked');
-like($guide_html // '', qr/id="health_eye_edge"[^>]*checked/, 'the edge switch starts checked');
-like($guide_html // '', qr/id="health_eye_drag"[^>]*checked/, 'the drag switch starts checked');
-like($guide_html // '', qr/id="health_eye_right_click"[^>]*checked/, 'the right-click switch starts checked');
-like($guide_html // '', qr/id="health_face_enroll"/, 'the enrol button is drawn');
-like($guide_html // '', qr/class="health_remove health_face_forget" data-uuid="fp1"/, 'an enrolled face is listed with Forget');
-like($guide_html // '', qr/health_face_profiles/, 'the profile list is drawn');
+is($@, '', 'the Display template renders without dying') or diag($@);
+like($display_html // '', qr/id="health_eye_tracking"[^>]*checked/, 'the eye-tracking switch starts checked');
+like($display_html // '', qr/id="health_face_tracking"[^>]*checked/, 'the facial-recognition switch starts checked');
+like($display_html // '', qr/id="health_eye_click"[^>]*checked/, 'the dwell-click switch starts checked');
+like($display_html // '', qr/id="health_eye_pointer"[^>]*checked/, 'the pointer switch starts checked');
+like($display_html // '', qr/id="health_eye_edge"[^>]*checked/, 'the edge switch starts checked');
+like($display_html // '', qr/id="health_eye_drag"[^>]*checked/, 'the drag switch starts checked');
+like($display_html // '', qr/id="health_eye_right_click"[^>]*checked/, 'the right-click switch starts checked');
+like($display_html // '', qr/id="health_face_enroll"/, 'the enrol button is drawn');
+like($display_html // '', qr/class="health_remove health_face_forget" data-uuid="fp1"/, 'an enrolled face is listed with Forget');
+like($display_html // '', qr/health_face_profiles/, 'the profile list is drawn');
 
 done_testing();

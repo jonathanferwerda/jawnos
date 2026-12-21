@@ -32,8 +32,10 @@ my $doc    = slurp('docs/guide-feedback-gesture.md');
 # --- the panel: IDs, labels, options and data attributes --------------------
 like($guide, qr/<div class="health_note" id="health_gesture_status" role="status" aria-live="polite"><\/div>/,
 	'the requested gesture status line exists beside the eye status');
-like($guide, qr/id="health_eye_status"[^\n]*\n[^\n]*health_gesture_status/,
-	'the gesture status line sits next to the eye status line');
+my $display_tpl = slurp('templates/apps/display.html.ep');
+like($display_tpl, qr/id="health_eye_status"/, 'the eye tracking status line lives in the Display Accessibility card');
+like($guide, qr/id="health_gesture_note"[^\n]*\n[^\n]*health_gesture_status/,
+	'the gesture status line sits next to the gesture save note');
 like($guide, qr/<input type="checkbox" id="health_guide_gestures_watch"<% if \(\$ggwatch\) \{ %> checked<% \} %>>/,
 	'the watch switch is bound to the Guide pill data');
 like($guide, qr/&subs::ui\('Watch for camera gestures'\)/,

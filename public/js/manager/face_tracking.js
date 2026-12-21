@@ -23,6 +23,7 @@
 		sessionTimer: null,
 		sessionUntil: 0,
 		sessions: 0,
+		holds: {},
 		verifyTimer: null,
 		wantVerify: false,
 		enrolling: false,
@@ -265,6 +266,9 @@
 	var SESSION_MIN_MS = 500;
 	var SESSION_MAX_MS = 30000;
 	var SESSION_DEFAULT_MS = 12000;
+	// While eye tracking holds the camera, re-check the owner face inside the
+	// server's short unlock lease so the pointer stays unlocked between checks.
+	var FACE_VERIFY_EVERY_MS = 4500;
 	// Calibration (gaze_tracking.js) holds the stream outside the gate's own
 	// accounting; it releases the hold before ending its session so the close
 	// decision sees an idle calibration.
@@ -275,8 +279,21 @@
 	function faceSessionEndTimer() {
 		if (faceState.sessionTimer) { clearTimeout(faceState.sessionTimer); faceState.sessionTimer = null; }
 	}
+	function faceHoldActive() {
+		for (var name in faceState.holds) {
+			if (Object.prototype.hasOwnProperty.call(faceState.holds, name) && faceState.holds[name]) { return true; }
+		}
+		return false;
+	}
+	function faceHoldCount() {
+		var n = 0;
+		for (var name in faceState.holds) {
+			if (Object.prototype.hasOwnProperty.call(faceState.holds, name) && faceState.holds[name]) { n++; }
+		}
+		return n;
+	}
 	function faceNeedCamera() {
-		return !!(faceState.enrolling || faceState.sessions > 0 || faceCalibrationHold());
+		return !!(faceState.enrolling || faceState.sessions > 0 || faceCalibrationHold() || faceHoldCount() > 0);
 	}
 	function faceCloseIfIdle() {
 		if (!faceNeedCamera()) { faceCloseCamera(); }
@@ -294,8 +311,22 @@
 			if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
 		}, wait);
 	}
+	function faceVerifyStopTimer() {
+		if (faceState.verifyTimer) { clearTimeout(faceState.verifyTimer); faceState.verifyTimer = null; }
+	}
+	function faceVerifyArm() {
+		if (faceState.verifyTimer) { return; }
+		if (document.hidden || !faceState.wantVerify || !faceNeedCamera()) { return; }
+		faceState.verifyTimer = setTimeout(function () {
+			faceState.verifyTimer = null;
+			if (document.hidden || !faceState.wantVerify || !faceNeedCamera()) { return; }
+			if (faceState.verifying) { faceVerifyArm(); return; }
+			faceVerifyOnce(false).then(function () { faceVerifyArm(); }, function () { faceVerifyArm(); });
+		}, FACE_VERIFY_EVERY_MS);
+	}
 	function faceOpenForSessions(video) {
 		if (faceState.sessions > 0) { faceArmSessionTimer(); }
+		faceVerifyArm();
 		if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
 		return video;
 	}
@@ -351,6 +382,7 @@
 		if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
 	}
 	function faceSessionActive() {
+		if (faceHoldActive()) { return true; }
 		if (faceState.sessions > 0 && faceState.sessionUntil > Date.now()) { return true; }
 		if (faceState.sessions > 0) {
 			faceState.sessions = 0;
@@ -360,6 +392,34 @@
 		}
 		return false;
 	}
+	// A hold is a named claim on the shared camera that does not expire with a
+	// session: the gaze owns one while Eye tracking and Facial recognition are
+	// on, so gesture windows and Guide turns open and close their own sessions
+	// over it without ever closing the stream or stopping the gaze loop.
+	function faceHoldStart(name) {
+		name = name || 'gaze';
+		if (faceState.holds[name]) { faceVerifyArm(); return Promise.resolve(faceState.video); }
+		faceState.holds[name] = true;
+		return faceEnsureCamera().then(function (video) {
+			if (!faceState.holds[name]) { faceCloseIfIdle(); return video; }
+			faceVerifyArm();
+			if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
+			return video;
+		}, function (err) {
+			delete faceState.holds[name];
+			faceCloseIfIdle();
+			if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
+			throw err;
+		});
+	}
+	function faceHoldStop(name) {
+		name = name || 'gaze';
+		if (!faceState.holds[name]) { return; }
+		delete faceState.holds[name];
+		if (!faceNeedCamera()) { faceVerifyStopTimer(); }
+		faceCloseIfIdle();
+		if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
+	}
 
 	// Compatibility shim only: ticking Facial recognition (or Eye tracking) on
 	// marks the gate as wanted but never opens the camera and never schedules a
@@ -367,13 +427,14 @@
 	function faceStartVerify() {
 		if (document.hidden) { return; }
 		faceState.wantVerify = true;
-
+		faceVerifyArm();
 	}
 
 	function faceStopVerify() {
 		faceState.wantVerify = false;
+		faceVerifyStopTimer();
 		faceGateSet('idle', '');
-		if (!faceState.enrolling) { faceCloseCamera(); }
+		faceCloseIfIdle();
 	}
 
 	function faceEnrollFinish(message) {
@@ -384,7 +445,7 @@
 		if (stop) { stop.setAttribute('hidden', 'hidden'); }
 		if (go) { go.removeAttribute('hidden'); }
 		if (message) { faceNote(message); }
-		if (!faceState.wantVerify) { faceCloseCamera(); }
+		faceCloseIfIdle();
 	}
 
 	function faceEnrollAttempt() {
@@ -463,6 +524,9 @@
 		session: faceSession,
 		sessionEnd: faceSessionEnd,
 		sessionActive: faceSessionActive,
+		holdStart: faceHoldStart,
+		holdStop: faceHoldStop,
+		holdActive: faceHoldActive,
 		state: function () { return faceState.gate; },
 		profilesRender: faceProfilesRender
 	};

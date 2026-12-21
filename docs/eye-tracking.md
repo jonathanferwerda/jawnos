@@ -1,14 +1,16 @@
 # Eye tracking and the facial gate
 
-The Guide pill in Intelligence (`templates/apps/intelligence/guide.html.ep`)
-carries the eye-tracking controls and one face profile section:
+The Accessibility pill in Display (`templates/apps/display.html.ep`) carries the
+eye-tracking, facial-recognition and voice-recognition controls, each with its
+long explanation behind a question mark. The camera gestures stay in the Guide
+pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
 
 - **Eye tracking** (`health/eye_tracking`, a machine setting): turns the
   tracker on. With **Facial recognition** (`health/face_tracking`, also a
   machine setting) on and a calibration saved, the camera reads the eyes and the
-  OS pointer follows them — but only during a bounded camera session (slice 2,
-  below): ticking the switches on does not open the camera or move the pointer
-  by itself. The tracked point is drawn as a ring
+  OS pointer follows them. While both switches are on and the page is visible,
+  eye tracking holds the shared camera stream continuously (see the gaze hold
+  below); turning either switch off or hiding the page closes it. The tracked point is drawn as a ring
   (`#jawnos_gaze_ring`) and a small lock-state badge (`#jawnos_gaze_badge`), and
   is dispatched as a `jawnos:gaze` event and `window.jawnosGaze`.
 - **Move the pointer with your eyes** (`health/eye_pointer`, a machine
@@ -37,6 +39,14 @@ carries the eye-tracking controls and one face profile section:
   the pointer with your eyes is on, resting the gaze in the outer 0.03 screen
   band scrolls that way on the desktop; the outer band does not dwell-click
   while edge push is on. The phone ignores the wheel.
+- **Gaze hold**: while Eye tracking and Facial recognition are on and the page
+  is visible, `eyeApply()` claims `window.jawnosFaceGate.holdStart('gaze')` and
+  releases it with `holdStop('gaze')` when either switch goes off or the page
+  hides. The hold keeps the ONE shared stream open without a session timer and
+  re-verifies the owner face every 4.5 s inside the server's 8 s unlock lease.
+  Gesture windows (`guide_feedback.js`) and Guide turns still open and close
+  their own bounded sessions over that stream: ending their session only drops
+  their own count and never closes the stream or stops the gaze loop.
 - **Facial recognition**: the gate, and it is required for pointer movement.
   `public/js/manager/face_tracking.js` loads the vendored face-api.js
   (`public/js/vendor/face-api/`, see `docs/THIRD-PARTY.md`) only when a face is
@@ -131,12 +141,17 @@ toggles no longer drain the battery:
   its own toggle. Calling `session(ms)` again while a session runs extends the
   timer and reuses the open stream (never a second `getUserMedia`).
 - `sessionEnd()` ends the caller's session and closes the stream if nothing
-  else (an enrol, a calibration hold, another session) needs it;
-  `sessionActive()` reports whether one is live. The expiry timer closes the
-  stream by itself when the last session runs out.
-- There is no default always-on path: toggling Facial recognition or Eye
-  tracking calls `start()`/`stop()` only as compatibility shims (they mark the
-  gate wanted/idle and never open the camera or schedule a verify interval).
+  else (an enrol, a calibration hold, a gaze hold, another session) needs it;
+  `sessionActive()` reports whether one is live or a hold is active. The expiry
+  timer closes the stream by itself when the last session runs out and no hold
+  remains.
+- `holdStart(name)` / `holdStop(name)` / `holdActive()` are the named holds that
+  do not expire with a session. Eye tracking owns `'gaze'` while both switches
+  are on and the page is visible; a periodic recursive timeout re-verifies the
+  owner face every 4.5 s so the pointer stays unlocked between checks.
+- Facial recognition alone still opens nothing: toggling it calls `start()` /
+  `stop()`, which mark the gate wanted/idle and only arm the verify timer when a
+  hold or a session actually needs the camera.
 - Sessions open from the Guide turn paths through `window.jawnosFaceTurnSession(ms)`
   (~12 s, refreshed on submit): dictation/listening start
   (`public/js/manager/help/02_converse_coding_wiring.js`, `helpListenToggle`)
@@ -144,11 +159,12 @@ toggles no longer drain the battery:
   `public/js/chunks/assistant.js`, `thejawnBubbleStep` in
   `public/js/manager/thejawn_companion.js`, and the empty-Send listen in
   `public/js/manager/help/01_music_speech.js`).
-- The gaze loop (`gaze_tracking.js`) runs only while a session (or a
-  calibration) is active: it stops when the session ends and restarts on a new
-  one, so **the eye pointer moves only during a session**. Slice 1's in-memory
-  `gaze.log` is unchanged and keeps filling only while camera gaze is active —
-  which now means only during sessions.
+- The gaze loop (`gaze_tracking.js`) runs while the gaze hold is active (or a
+  calibration is running): the hold makes `sessionActive()` true while Eye
+  tracking and Facial recognition are on, so the camera gaze and pointer keep
+  running continuously and are not stopped when a gesture window or Guide turn
+  closes its own session. Slice 1's in-memory `gaze.log` keeps filling only
+  while camera gaze is active, still bounded to 24 samples and never stored.
 
 ## Gaze prefers the full screen
 
@@ -274,7 +290,7 @@ be told which window the eyes were mostly on:
   face, or a missing face keeps the pointer locked. The face profile is still a
   measurement, not a password: a photograph is not prevented, and it never
   unlocks the house or any other action.
-- Facial recognition alone never holds the camera open: the gate loop starts
+- Facial recognition alone never holds the camera open: the gaze hold starts
   only while **Eye tracking** is also on and the page is visible, and stops when
   the page is hidden or either switch goes off. Enrolling a face still opens the
   camera for that press. Without the gate check the phone kept the camera and
@@ -339,8 +355,10 @@ be told which window the eyes were mostly on:
   `/js/vendor/face-api/face-api.min.js`, load the three nets from
   `/js/vendor/face-api/weights`, run one `detectSingleFace` on a blank canvas.
   Verified in headless Chromium: `OK backend=webgl result=none`.
-- Live: open the desktop app, Intelligence → Guide, press Capture and enrol
+- Live: open the desktop app, Display → Accessibility, press Capture and enrol
   (allow the camera), tick Eye tracking and Facial recognition, press Calibrate
   eyes and look at each dot. Then look around the screen and the pointer follows
-  while your face is unlocked. Cover the camera or show another face and the
-  ring locks and the pointer stops within a few seconds.
+  while your face is unlocked and keeps running past the old session length.
+  Cover the camera or show another face and the ring locks and the pointer stops
+  within a few seconds; a gesture watch window or a Guide turn ends without
+  stopping the gaze.

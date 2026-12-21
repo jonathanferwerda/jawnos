@@ -131,46 +131,7 @@
 		<%= &subs::ui('Give them a pad in their own place') %>
 	</label>
 	<div class="health_note"><%= &subs::ui('A chair, a table or a window in each character\'s first place.') %></div>
-	<div class="health_note"><%= &subs::ui('Eye tracking') %></div>
-	<div class="health_note"><%= &subs::ui('Eye tracking moves the mouse pointer with your eyes. Turn on Eye tracking and Facial recognition, enrol your face below, then press Calibrate eyes: the window goes full screen and you look at each dot in turn. The camera does not stay on: it wakes for a short session while you speak to the Guide or calibrate, then closes itself. During a session it reads your eyes and the pointer follows them only while your face matches the owner\'s profile; between sessions the pointer stays still. The calibration covers the whole display, not just the window. Press Esc to cancel calibration. You can also ask the Guide to turn eye tracking on or off. While it is on, a few recent gaze samples stay in memory and ride your question to the Guide so it knows which window you were looking at; that is only a hint and no sample is stored.') %></div>
-	<label class="health_source_toggle" for="health_eye_tracking">
-		<input type="checkbox" id="health_eye_tracking"<% if ($g->{eye_tracking}) { %> checked<% } %>>
-		<%= &subs::ui('Eye tracking') %>
-	</label>
-	<label class="health_source_toggle" for="health_face_tracking">
-		<input type="checkbox" id="health_face_tracking"<% if ($g->{face_tracking}) { %> checked<% } %>>
-		<%= &subs::ui('Facial recognition') %>
-	</label>
-	<div class="health_note"><%= &subs::ui('Facial recognition is required for eye-controlled pointer movement: only the owner\'s face unlocks the pointer, and it locks again when your face does not match or goes away. Enrol your face below; a face profile is a measurement, not a password: it never unlocks anything else, and a picture is never kept.') %></div>
-	<label class="health_source_toggle" for="health_eye_pointer">
-		<input type="checkbox" id="health_eye_pointer"<% if ($g->{eye_pointer}) { %> checked<% } %>>
-		<%= &subs::ui('Move the pointer with your eyes') %>
-	</label>
-	<div class="health_note"><%= &subs::ui('On by default: while your face is unlocked the eyes move the mouse pointer, and, when Scroll at the screen edge is ticked, resting your gaze at a screen edge scrolls. Turn it off to detach the gaze from the mouse: the ring and the Guide\'s window hint still work, but the eyes do not move or click the pointer. The Guide can turn it on or off too.') %></div>
-	<label class="health_source_toggle" for="health_eye_click">
-		<input type="checkbox" id="health_eye_click"<% if ($g->{eye_click}) { %> checked<% } %>>
-		<%= &subs::ui('Click by dwelling') %>
-	</label>
-	<div class="health_note"><%= &subs::ui('While your face is unlocked, hold your gaze on one spot for about a second to click it; Right-click by dwelling and Drag by dwelling change what a dwell does. The click goes through the same owner-face gate and still places the pointer at the gaze point even when Move the pointer with your eyes is off; the phone taps with the accessibility service.') %></div>
-	<label class="health_source_toggle" for="health_eye_right_click">
-		<input type="checkbox" id="health_eye_right_click"<% if ($g->{eye_right_click}) { %> checked<% } %>>
-		<%= &subs::ui('Right-click by dwelling') %>
-	</label>
-	<div class="health_note"><%= &subs::ui('When Click by dwelling is on, tick this to make a dwell send a right click instead of a left click. On the phone it is a long press at the gaze point.') %></div>
-	<label class="health_source_toggle" for="health_eye_drag">
-		<input type="checkbox" id="health_eye_drag"<% if ($g->{eye_drag}) { %> checked<% } %>>
-		<%= &subs::ui('Drag by dwelling') %>
-	</label>
-	<div class="health_note"><%= &subs::ui('When Click by dwelling is on, tick this to grab at the first dwell and drop at the next; the pointer follows your eyes while dragging, and a held drag is released when your face locks, the mouse takes over or the session ends. The phone replays the drag from the grab to the drop.') %></div>
-	<label class="health_source_toggle" for="health_eye_edge">
-		<input type="checkbox" id="health_eye_edge"<% if ($g->{eye_edge}) { %> checked<% } %>>
-		<%= &subs::ui('Scroll at the screen edge') %>
-	</label>
-	<div class="health_note"><%= &subs::ui('Off until you tick this: while Move the pointer with your eyes is on and your face is unlocked, resting your gaze near a screen edge for a moment scrolls that way. The outer edge band does not dwell-click.') %></div>
-	<div class="health_actions">
-		<button type="button" class="health_action" id="health_face_enroll"><%= &subs::ui('Capture and enrol') %></button>
-		<button type="button" class="health_action" id="health_face_stop" hidden><%= &subs::ui('Stop') %></button>
-	</div>
+	<div class="health_note"><%= &subs::ui('Camera gestures') %></div>
 	<label class="health_source_toggle" for="health_guide_camera_feedback">
 		<input type="checkbox" id="health_guide_camera_feedback"<% if ($g->{guide_camera_feedback}) { %> checked<% } %>>
 		<%= &subs::ui('Rate answers with a camera gesture') %>
@@ -203,67 +164,7 @@
 <% } %>
 	</div>
 	<div class="health_note" id="health_gesture_note" role="status" aria-live="polite"></div>
-	<div class="health_note" id="health_face_note" role="status" aria-live="polite"></div>
-	<div class="health_note" id="health_eye_status" role="status" aria-live="polite"></div>
 	<div class="health_note" id="health_gesture_status" role="status" aria-live="polite"></div>
-	<div class="health_actions">
-		<button type="button" class="health_action" id="health_eye_calibrate"><%= &subs::ui('Calibrate eyes') %></button>
-		<button type="button" class="health_action" id="health_eye_cal_clear"><%= &subs::ui('Forget calibration') %></button>
-	</div>
-	<div class="health_note" id="health_eye_cal_note" role="status" aria-live="polite"></div>
-	<div id="health_face_profiles" class="health_list">
-<% if (@{$gfaceprofiles}) {
-     foreach my $fp ( @{$gfaceprofiles} ) {
-       next unless ref $fp eq 'HASH';
-%>
-		<div class="health_voice_profile health_face_profile">
-			<span class="health_voice_who"><%= length($fp->{name} || '') ? $fp->{name} : &subs::ui('Unnamed') %></span>
-			<span class="health_voice_when"><%= $fp->{when} || '' %></span>
-			<button type="button" class="health_remove health_face_forget" data-uuid="<%= $fp->{uuid} || '' %>" data-name="<%= $fp->{name} || '' %>"><%= &subs::ui('Forget') %></button>
-		</div>
-<%   }
-   } else { %>
-		<div class="health_note"><%= &subs::ui('No face profiles yet.') %></div>
-<% } %>
-	</div>
-	<div class="health_note"><%= &subs::ui('Recognise your voice') %></div>
-	<div class="health_note"><%= &subs::ui('A voice profile is a measurement of your voice, not a password: it never unlocks anything and never answers for you. The Guide uses it only to guess who is speaking, and you can forget it here at any time. The recording is measured and dropped.') %></div>
-<% if (!$g->{voice_ready}) { %>
-	<div class="health_note" id="health_voice_why"><%= $g->{voice_why} %></div>
-<% } %>
-	<div class="health_voice_pick">
-		<select id="health_voice_person" class="health_input" aria-label="<%= &subs::ui('Whose voice') %>">
-<% foreach my $vs (@{$gsubjects}) { next unless ref $vs eq 'HASH'; %>
-			<option value="<%= $vs->{app} || '' %>"><%= $vs->{name} || '' %></option>
-<% } %>
-		</select>
-		<input type="text" id="health_voice_mic" class="health_input" maxlength="40" placeholder="<%= &subs::ui('microphone name, e.g. desk') %>">
-	</div>
-	<div class="health_actions">
-		<button type="button" class="health_action" id="health_voice_record"<%= $g->{voice_ready} ? '' : ' disabled' %>><%= &subs::ui('Record and enrol') %></button>
-		<button type="button" class="health_action" id="health_voice_stop" hidden><%= &subs::ui('Stop and enrol') %></button>
-	</div>
-	<div class="health_note" id="health_voice_note" role="status" aria-live="polite"></div>
-	<label class="health_source_toggle" for="health_voice_look">
-		<input type="checkbox" id="health_voice_look"<%= $g->{voice_look} ? ' checked' : '' %>>
-		<%= &subs::ui('Let the Guide tell who is speaking from the voice') %>
-	</label>
-	<div id="health_voice_profiles" class="health_list">
-<% if (@{$vprofiles}) {
-     foreach my $vp ( @{$vprofiles} ) {
-       next unless ref $vp eq 'HASH';
-%>
-		<div class="health_voice_profile">
-			<span class="health_voice_who"><%= length($vp->{name} || '') ? $vp->{name} : &subs::ui('Unnamed') %></span>
-			<span class="health_voice_mic"><%= length($vp->{mic} || '') ? $vp->{mic} : &subs::ui('unnamed microphone') %></span>
-			<span class="health_voice_when"><%= $vp->{when} || '' %></span>
-			<button type="button" class="health_remove health_voice_forget" data-uuid="<%= $vp->{uuid} || '' %>" data-name="<%= $vp->{name} || '' %>"><%= &subs::ui('Forget') %></button>
-		</div>
-<%   }
-   } else { %>
-		<div class="health_note"><%= &subs::ui('No voice profiles yet.') %></div>
-<% } %>
-	</div>
 	<div class="health_note"><%= &subs::ui('How the Guide has been doing, by surface: turns, landed, liked of rated, latency and model. This reads the existing Guide turns; it is not a new record.') %></div>
 	<div class="health_guide_monitor" id="health_guide_monitor">
 <% if (@gsurfaces) { %>

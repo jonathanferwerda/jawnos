@@ -4,6 +4,7 @@
    03_screensaver.js
    04_zoom.js
    05_restore.js
+   06_accessibility.js
 [[/js-split]] */
 
 // The Display app. Three cards gather the per-device display choices that used
@@ -179,6 +180,7 @@ function displayBind(el) {
 	displayWallpaperInit(w);
 	displayScreensaverInit(w);
 	displayZoomInit(w);
+	displayAccessibilityInit(w);
 }
 
 // The JSON object for one device, or an empty one while the page has not filled it.

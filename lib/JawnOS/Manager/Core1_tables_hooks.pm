@@ -311,7 +311,7 @@ our %manager_app_scripts = (
 	people          => [qw(/js/manager/people.js)],
 	notes           => [qw(/js/manager/notes.js)],
 	notifications   => [qw(/js/manager/notifications.js)],
-	intelligence    => [qw(/js/manager/intelligence.js /js/manager/guide.js /js/manager/persona_editor.js /js/manager/persona_voice.js)],
+	intelligence    => [qw(/js/manager/intelligence.js /js/manager/guide.js /js/manager/persona_editor.js)],
 	weather          => [qw(/js/manager/weather.js /js/manager/weather_history.js /js/manager/weather_automation.js /js/manager/weather_map.js /js/manager/weather_sources.js /js/manager/weather_radar.js)],
 	power            => [qw(/js/manager/power.js)],
 	sound            => [qw(/js/manager/sound.js)],
@@ -325,7 +325,7 @@ our %manager_app_scripts = (
 	# (thejawn_companion.js) mounts the same rig outside Health, so the module
 	# cannot wait for the Health chunk to arrive.
 	health          => [qw(/js/manager/health_canvas.js /js/manager/health.js /js/manager/health_environments.js /js/manager/health_history.js /js/manager/health_appointments.js /js/manager/health_wear.js /js/manager/health_profile.js /js/manager/health_wardrobe.js /js/manager/health_search.js)],
-	display         => [qw(/js/manager/display.js)],
+	display         => [qw(/js/manager/display.js /js/manager/persona_voice.js)],
 );
 
 # The entry functions core code may call before the app's own script is there

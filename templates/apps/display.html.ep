@@ -13,6 +13,10 @@
 <% my $current_wallpaper = $current_state->{'wallpaper'} || 'theme'; %>
 <% my $state_json = encode_json($state || {}); $state_json =~ s{<}{\\u003c}g; %>
 <% my $catalog_json = encode_json({ landscapes => ($landscapes || []), house => ($house || []) }); $catalog_json =~ s{<}{\\u003c}g; %>
+<% my $gfaceprofiles = ref $face_profiles eq 'ARRAY' ? $face_profiles : []; %>
+<% my $vprofiles = ref $voice_profiles eq 'ARRAY' ? $voice_profiles : []; %>
+<% my $gsubjects = ref $subjects eq 'ARRAY' ? $subjects : []; %>
+<% my $vready = $voice_ready ? 1 : 0; my $vwhy = defined $voice_why ? $voice_why : ''; my $vlook = $voice_look ? 1 : 0; %>
 <div id="display" class="display_app"
 	data-state="<%= &subs::html_text($state_json) %>"
 	data-catalog="<%= &subs::html_text($catalog_json) %>"
@@ -137,6 +141,71 @@
 	.display_slider_row input[type=range] { width: 100%; }
 	.display_slider_value { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
 	.display_empty { font-size: 12px; opacity: .65; }
+	.display_card h3 { display: flex; align-items: center; gap: 6px; }
+	.display_help_q {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 17px;
+		height: 17px;
+		border-radius: 50%;
+		border: 1px solid var(--line);
+		font-size: 11px;
+		font-weight: 700;
+		line-height: 1;
+		opacity: .7;
+		cursor: help;
+		flex: 0 0 auto;
+	}
+	.display_toggle_grid { display: flex; flex-direction: column; gap: 6px; }
+	#display .display_card label.display_toggle, #display .display_card label.health_source_toggle {
+		flex-direction: row;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+		margin: 0;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#display .display_card label.display_toggle input, #display .display_card label.health_source_toggle input { margin: 0; flex: 0 0 auto; }
+	.display_field_row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+	.display_field_row select, .display_field_row input[type=text] { flex: 1 1 120px; min-width: 90px; }
+	#display .health_note { margin: 0; font-size: 12px; line-height: 1.4; opacity: .75; }
+	#display .health_actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+	#display .health_action, #display .health_remove {
+		font: inherit;
+		font-size: 13px;
+		padding: 4px 12px;
+		border-radius: 999px;
+		border: 1px solid var(--line);
+		background: var(--panel-2, var(--panel));
+		color: var(--ink);
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#display .health_remove { font-size: 12px; padding: 2px 8px; }
+	#display .health_input {
+		font: inherit;
+		font-size: 13px;
+		padding: 5px 8px;
+		border-radius: calc(var(--jawnos-corner, 12px) * .5);
+		border: 1px solid var(--line);
+		background: var(--panel);
+		color: var(--ink);
+		min-width: 0;
+	}
+	#display .health_list { display: flex; flex-direction: column; gap: 2px; }
+	#display .health_voice_pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+	#display .health_voice_pick select, #display .health_voice_pick input { flex: 1 1 120px; min-width: 90px; }
+	#display .health_voice_profile {
+		display: flex;
+		gap: 8px;
+		align-items: baseline;
+		font-size: 13px;
+		padding: 3px 6px;
+		border-bottom: 1px solid var(--line);
+	}
+	#display .health_voice_who { font-weight: 600; }
+	#display .health_voice_mic { opacity: .75; font-size: 12px; }
+	#display .health_voice_when { opacity: .65; font-size: 12px; margin-left: auto; }
 </style>
 
 <%= include 'display/device_picker', devices => \@devices, signatorial => $me, current => $selected %>
@@ -231,7 +300,7 @@
 
 		<div class="display_slider_row">
 			<b><%= &subs::lang('display.opacity') %></b>
-			<input type="range" id="display_wallpaper_opacity" min="0" max="1" step="0.05" value="<%= defined $current_state->{'wallpaper_opacity'} && length $current_state->{'wallpaper_opacity'} ? &subs::html_text($current_state->{'wallpaper_opacity'}) : 1 %>">
+			<input type="range" id="display_wallpaper_opacity" aria-label="<%= &subs::lang('display.opacity') %>" min="0" max="1" step="0.05" value="<%= defined $current_state->{'wallpaper_opacity'} && length $current_state->{'wallpaper_opacity'} ? &subs::html_text($current_state->{'wallpaper_opacity'}) : 1 %>">
 			<span class="display_slider_value" id="display_wallpaper_opacity_value" data-reading="display.wallpaper.opacity"></span>
 		</div>
 
@@ -265,12 +334,115 @@
 		</div>
 	</section>
 
+	<section class="display_card" data-card="gaze" data-group="accessibility" style="display:none">
+		<h3><%= &subs::ui('Eye tracking') %> <span class="display_help_q" role="note" aria-label="<%= &subs::ui('About eye tracking') %>" hint="<%= &subs::ui('Eye tracking moves the mouse pointer with your eyes. Turn on Eye tracking and Facial recognition, enrol your face below, then press Calibrate eyes: the window goes full screen and you look at each dot in turn. The camera stays on while eye tracking is on: it reads your eyes and the pointer follows them only while your face matches the owner\'s profile. The calibration covers the whole display, not just the window. Press Esc to cancel calibration. You can also ask the Guide to turn eye tracking on or off. While it is on, a few recent gaze samples stay in memory and ride your question to the Guide so it knows which window you were looking at; that is only a hint and no sample is stored.') %>">?</span></h3>
+		<div class="display_toggle_grid">
+			<label class="health_source_toggle" for="health_eye_tracking">
+				<input type="checkbox" id="health_eye_tracking"<% if ($eye_tracking) { %> checked<% } %>>
+				<%= &subs::ui('Eye tracking') %>
+			</label>
+			<label class="health_source_toggle" for="health_eye_pointer">
+				<input type="checkbox" id="health_eye_pointer"<% if ($eye_pointer) { %> checked<% } %>>
+				<%= &subs::ui('Move the pointer with your eyes') %>
+			</label>
+			<label class="health_source_toggle" for="health_eye_click">
+				<input type="checkbox" id="health_eye_click"<% if ($eye_click) { %> checked<% } %>>
+				<%= &subs::ui('Click by dwelling') %>
+			</label>
+			<label class="health_source_toggle" for="health_eye_right_click">
+				<input type="checkbox" id="health_eye_right_click"<% if ($eye_right_click) { %> checked<% } %>>
+				<%= &subs::ui('Right-click by dwelling') %>
+			</label>
+			<label class="health_source_toggle" for="health_eye_drag">
+				<input type="checkbox" id="health_eye_drag"<% if ($eye_drag) { %> checked<% } %>>
+				<%= &subs::ui('Drag by dwelling') %>
+			</label>
+			<label class="health_source_toggle" for="health_eye_edge">
+				<input type="checkbox" id="health_eye_edge"<% if ($eye_edge) { %> checked<% } %>>
+				<%= &subs::ui('Scroll at the screen edge') %>
+			</label>
+		</div>
+		<div class="health_actions">
+			<button type="button" class="health_action" id="health_eye_calibrate"><%= &subs::ui('Calibrate eyes') %></button>
+			<button type="button" class="health_action" id="health_eye_cal_clear"><%= &subs::ui('Forget calibration') %></button>
+		</div>
+		<div class="health_note" id="health_eye_status" role="status" aria-live="polite"></div>
+		<div class="health_note" id="health_eye_cal_note" role="status" aria-live="polite"></div>
+	</section>
+
+	<section class="display_card" data-card="face" data-group="accessibility" style="display:none">
+		<h3><%= &subs::ui('Facial recognition') %> <span class="display_help_q" role="note" aria-label="<%= &subs::ui('About facial recognition') %>" hint="<%= &subs::ui('Facial recognition is required for eye-controlled pointer movement: only the owner\'s face unlocks the pointer, and it locks again when your face does not match or goes away. Enrol your face below; a face profile is a measurement, not a password: it never unlocks anything else, and a picture is never kept.') %>">?</span></h3>
+		<label class="health_source_toggle" for="health_face_tracking">
+			<input type="checkbox" id="health_face_tracking"<% if ($face_tracking) { %> checked<% } %>>
+			<%= &subs::ui('Facial recognition') %>
+		</label>
+		<div class="health_actions">
+			<button type="button" class="health_action" id="health_face_enroll"><%= &subs::ui('Capture and enrol') %></button>
+			<button type="button" class="health_action" id="health_face_stop" hidden><%= &subs::ui('Stop') %></button>
+		</div>
+		<div class="health_note" id="health_face_note" role="status" aria-live="polite"></div>
+		<div id="health_face_profiles" class="health_list">
+<% if (@{$gfaceprofiles}) {
+     foreach my $fp ( @{$gfaceprofiles} ) {
+       next unless ref $fp eq 'HASH';
+%>
+			<div class="health_voice_profile health_face_profile">
+				<span class="health_voice_who"><%= length($fp->{name} || '') ? $fp->{name} : &subs::ui('Unnamed') %></span>
+				<span class="health_voice_when"><%= $fp->{when} || '' %></span>
+				<button type="button" class="health_remove health_face_forget" data-uuid="<%= $fp->{uuid} || '' %>" data-name="<%= $fp->{name} || '' %>"><%= &subs::ui('Forget') %></button>
+			</div>
+<%   }
+   } else { %>
+			<div class="health_note"><%= &subs::ui('No face profiles yet.') %></div>
+<% } %>
+		</div>
+	</section>
+
+	<section class="display_card" data-card="voice" data-group="accessibility" style="display:none">
+		<h3><%= &subs::ui('Recognise your voice') %> <span class="display_help_q" role="note" aria-label="<%= &subs::ui('About voice recognition') %>" hint="<%= &subs::ui('A voice profile is a measurement of your voice, not a password: it never unlocks anything and never answers for you. The Guide uses it only to guess who is speaking, and you can forget it here at any time. The recording is measured and dropped.') %>">?</span></h3>
+<% if (!$vready) { %>
+		<div class="health_note" id="health_voice_why"><%= $vwhy %></div>
+<% } %>
+		<div class="health_voice_pick">
+			<select id="health_voice_person" class="health_input" aria-label="<%= &subs::ui('Whose voice') %>">
+<% foreach my $vs (@{$gsubjects}) { next unless ref $vs eq 'HASH'; %>
+				<option value="<%= $vs->{app} || '' %>"><%= $vs->{name} || '' %></option>
+<% } %>
+			</select>
+			<input type="text" id="health_voice_mic" class="health_input" maxlength="40" aria-label="<%= &subs::ui('microphone name, e.g. desk') %>" placeholder="<%= &subs::ui('microphone name, e.g. desk') %>">
+		</div>
+		<div class="health_actions">
+			<button type="button" class="health_action" id="health_voice_record"<%= $vready ? '' : ' disabled' %>><%= &subs::ui('Record and enrol') %></button>
+			<button type="button" class="health_action" id="health_voice_stop" hidden><%= &subs::ui('Stop and enrol') %></button>
+		</div>
+		<div class="health_note" id="health_voice_note" role="status" aria-live="polite"></div>
+		<label class="health_source_toggle" for="health_voice_look">
+			<input type="checkbox" id="health_voice_look"<%= $vlook ? ' checked' : '' %>>
+			<%= &subs::ui('Let the Guide tell who is speaking from the voice') %>
+		</label>
+		<div id="health_voice_profiles" class="health_list">
+<% if (@{$vprofiles}) {
+     foreach my $vp ( @{$vprofiles} ) {
+       next unless ref $vp eq 'HASH';
+%>
+			<div class="health_voice_profile">
+				<span class="health_voice_who"><%= length($vp->{name} || '') ? $vp->{name} : &subs::ui('Unnamed') %></span>
+				<span class="health_voice_mic"><%= length($vp->{mic} || '') ? $vp->{mic} : &subs::ui('unnamed microphone') %></span>
+				<span class="health_voice_when"><%= $vp->{when} || '' %></span>
+				<button type="button" class="health_remove health_voice_forget" data-uuid="<%= $vp->{uuid} || '' %>" data-name="<%= $vp->{name} || '' %>"><%= &subs::ui('Forget') %></button>
+			</div>
+<%   }
+   } else { %>
+			<div class="health_note"><%= &subs::ui('No voice profiles yet.') %></div>
+<% } %>
+		</div>
+	</section>
+
 	<section class="display_card" data-card="zoom" data-group="accessibility" style="display:none">
-		<h3><%= &subs::ui('Accessibility') %></h3>
-		<p class="display_note"><%= &subs::ui('Scale the whole manager from 20% to 200%. The new scale lands when you let go of the slider and is saved for this device; windows are re-fitted to it, so nothing is cut off at the bottom.') %></p>
+		<h3><%= &subs::lang('display.zoom') %> <span class="display_help_q" role="note" aria-label="<%= &subs::ui('About zoom') %>" hint="<%= &subs::ui('Scale the whole manager from 20% to 200%. The new scale lands when you let go of the slider and is saved for this device; windows are re-fitted to it, so nothing is cut off at the bottom.') %>">?</span></h3>
 		<div class="display_slider_row">
 			<b><%= &subs::lang('display.zoom') %></b>
-			<input type="range" id="display_zoom" min="20" max="200" step="10" value="<%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>">
+			<input type="range" id="display_zoom" min="20" max="200" step="10" aria-label="<%= &subs::lang('display.zoom') %>" value="<%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>">
 			<span class="display_slider_value" id="display_zoom_value" data-reading="display.zoom"><%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>%</span>
 		</div>
 	</section>

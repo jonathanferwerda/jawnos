@@ -65,6 +65,7 @@ sub action_99900 {
 			ui_zoom => &subs::misc_setting('ui_zoom', $device) || 100,
 		};
 	}
+	my $voice_state = _health_voice_state();
 	my $contents = $c->render_to_string(
 		template => 'apps/display',
 		devices => \@devices,
@@ -74,6 +75,19 @@ sub action_99900 {
 		state => \%state,
 		landscapes => &subs::wallpaper_landscapes(),
 		house => &subs::wallpaper_house(),
+		eye_tracking => _health_eye_tracking_on(),
+		face_tracking => _health_face_tracking_on(),
+		eye_click => _health_eye_click_on(),
+		eye_pointer => _health_eye_pointer_on(),
+		eye_edge => _health_eye_edge_on(),
+		eye_drag => _health_eye_drag_on(),
+		eye_right_click => _health_eye_right_click_on(),
+		face_profiles => _health_face_profiles(),
+		voice_ready => $voice_state->{'ready'},
+		voice_why => $voice_state->{'why'},
+		voice_look => $voice_state->{'look'},
+		voice_profiles => $voice_state->{'profiles'},
+		subjects => _health_subjects(),
 	);
 	my $window = &window_maker({
 		user_agent => $c->param('user_agent'),

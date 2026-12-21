@@ -1,4 +1,4 @@
-# tests-for: templates/apps/health.html.ep templates/apps/intelligence/guide.html.ep
+# tests-for: templates/apps/health.html.ep templates/apps/intelligence/guide.html.ep templates/apps/display.html.ep
 # covers:    The Health page renders. t/297 compiles every template but never
 #            runs one, so the first version called encode_json without importing
 #            it and the route 500ed at render time. Executing the unlocked
@@ -187,10 +187,26 @@ like($guide_html // '', qr/<option value="semi-realistic"(?: hidden)?>Semi-reali
 like($guide_html // '', qr/data-character-style="cartoon"/, 'the Guide faces carry the chosen style');
 like($guide_html // '', qr/id="health_guide_shuffle_row"[^>]*hidden/, 'the shuffle cadence is hidden when the character is not Shuffle');
 like($guide_html // '', qr/<option value="froggoli"/, 'the cast is listed in the picker');
-like($guide_html // '', qr/id="health_voice_record"/, 'the voice enrol button is drawn');
-like($guide_html // '', qr/id="health_voice_person"/, 'with the person picker');
-like($guide_html // '', qr/id="health_voice_look"[^>]*checked/, 'and the naming switch starts checked');
-like($guide_html // '', qr/class="health_remove health_voice_forget" data-uuid="vp1"/, 'an enrolled profile is listed with Forget');
+# The Display Accessibility card carries the voice and gaze controls now.
+my $display_src = read_file("$root/templates/apps/display.html.ep");
+my $display_html = eval {
+	Mojo::Template->new(vars => 1, auto_escape => 1,
+		prepend => "sub include { return '' }\nsub subs::lang { return defined \$_[0] ? \$_[0] : '' }\nsub subs::ui { return defined \$_[0] ? \$_[0] : '' }\nsub subs::html_text { return defined \$_[0] ? \$_[0] : '' }\nsub subs::signatorial_designer { return 'me' }\nsub subs::device_setter { return 'computer' }\n")
+		->render($display_src, {
+			devices => [ 'me', 'computer' ], signatorial => 'me', current_device => 'me', machine_class => 'computer',
+			state => { me => {} }, landscapes => [], house => [],
+			eye_tracking => 1, face_tracking => 1, eye_click => 0, eye_pointer => 1, eye_edge => 0, eye_drag => 0, eye_right_click => 0,
+			face_profiles => [], voice_ready => 1, voice_why => '', voice_look => 1,
+			voice_profiles => [ { uuid => 'vp1', name => 'Jonathan', mic => 'desk', when => 'today' } ],
+			subjects => [ { app => 'me', name => 'Me' } ],
+		});
+};
+is($@, '', 'the Display template renders without dying') or diag($@);
+like($display_html // '', qr/id="health_voice_record"/, 'the Accessibility card draws the voice enrol button');
+like($display_html // '', qr/id="health_voice_person"/, 'with the person picker');
+like($display_html // '', qr/id="health_voice_look"[^>]*checked/, 'and the naming switch starts checked');
+like($display_html // '', qr/class="health_remove health_voice_forget" data-uuid="vp1"/, 'an enrolled profile is listed with Forget');
+like($display_html // '', qr/class="display_help_q"/, 'and long gaze hints sit behind a question mark');
 like($guide_html // '', qr/id="persona_name"[^>]*value="Jawn"/, 'the persona name is editable');
 like($guide_html // '', qr/id="persona_self_description"/, 'the self description is editable');
 like($guide_html // '', qr/id="persona_temperament"/, 'the temperament is editable');

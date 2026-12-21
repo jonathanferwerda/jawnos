@@ -554,13 +554,25 @@
 		}
 		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
 		// Facial recognition gates eye tracking; on its own it must not hold the
-		// camera open and run the 3-second face check (a phone got hot doing it).
+		// camera open. While both switches are on and the page is visible the gaze
+		// holds the shared stream continuously (and re-verifies the owner face
+		// inside the server's short lease), so gesture windows and Guide turns do
+		// not end the gaze when their own session closes.
 		if (eyeOn() && faceOn() && !document.hidden) {
 			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.start === 'function') {
 				window.jawnosFaceGate.start();
 			}
-		} else if (window.jawnosFaceGate && typeof window.jawnosFaceGate.stop === 'function') {
-			window.jawnosFaceGate.stop();
+			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.holdStart === 'function') {
+				var held = window.jawnosFaceGate.holdStart('gaze');
+				if (held && typeof held.catch === 'function') { held.catch(function () {}); }
+			}
+		} else {
+			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.holdStop === 'function') {
+				window.jawnosFaceGate.holdStop('gaze');
+			}
+			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.stop === 'function') {
+				window.jawnosFaceGate.stop();
+			}
 		}
 		eyeRender();
 	}

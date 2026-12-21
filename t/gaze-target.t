@@ -398,11 +398,11 @@ like($companion_js, qr/bubble_data\.gaze = JSON\.stringify\(gaze_turn\)/, 'and s
 my $doc = read_file("$root/docs/eye-tracking.md");
 like($doc, qr/## Looking at a window \(slice 1\)/, 'the eye-tracking doc describes this slice');
 like($doc, qr/## Bounded camera sessions \(slice 2\)/, 'and the camera duty-cycle slice');
-like($doc, qr/the eye pointer moves only during a session/, 'saying the pointer runs only during sessions');
+like($doc, qr/the camera gaze and pointer keep\s+running continuously/, 'saying the gaze holds the shared camera and keeps running');
 like($doc, qr/## Gaze prefers the full screen/, 'and the full-screen coordinate space');
 like($doc, qr/in memory|never written to storage/i, 'and says the samples are not stored');
-my $template = read_file("$root/templates/apps/intelligence/guide.html.ep");
-like($template, qr/ride your question to the Guide/, 'the Guide note mentions the look-at hint');
+my $template = read_file("$root/templates/apps/display.html.ep");
+like($template, qr/ride your question to the Guide/, 'the Accessibility eye-tracking hint mentions the look-at hint');
 my $topic = read_file("$root/perl/help/topics_apps.pl");
 like($topic, qr/window your eyes were mostly on/, 'the help topic mentions the look-at hint');
 

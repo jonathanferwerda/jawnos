@@ -387,7 +387,7 @@ like($timeshift_js, qr/appts\['__specs'\]\['wallpaper'\] = short_wallpaper/,
 	'including the live appts the graphicalize slide paints');
 like($timeshift_js, qr/backgroundPrinter\(response, response\)/,
 	'the nothing-new pass repaints the fresh pick instead of waiting for a full pass');
-my $wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
+$wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
 like($wallpaper_js, qr/displayWallpaperHold/, 'a pressed pick is held against an in-flight answer');
 like($wallpaper_js, qr/response\.appts\['__specs'\]\['wallpaper'\] = pick/,
 	'the optimistic pick is written into the live payload the timeline pan redraws from');
@@ -470,6 +470,22 @@ like($display_topics, qr/splits the screen at the middle of what you can see/,
 
 like($display_tpl, qr/<details class="display_wallpaper_group"/,
 	'and one collapsible group per wallpaper category');
+# --- the Accessibility pill carries the gaze, face and voice controls ---------
+like($display_tpl, qr/data-pill="accessibility"/, 'the Accessibility pill is drawn');
+like($display_tpl, qr/data-card="gaze" data-group="accessibility"/, 'the gaze card lives under Accessibility');
+like($display_tpl, qr/id="health_eye_tracking"/, 'with the Eye tracking switch');
+like($display_tpl, qr/id="health_face_tracking"/, 'and the Facial recognition switch in its own card');
+like($display_tpl, qr/id="health_voice_record"/, 'and the voice recognition controls');
+like($display_tpl, qr/class="display_help_q"/, 'long gaze help sits behind a question mark');
+like($display_tpl, qr/hint="<%= &subs::ui\(/, 'the question mark carries the help as a hint');
+like($display_tpl, qr/#display \.health_voice_profile/, 'the voice profile rows are styled in Display');
+like($controller, qr/eye_tracking\s*=>\s*_health_eye_tracking_on\(\)/, 'the Display controller passes the gaze switches');
+like($controller, qr/voice_ready\s*=>\s*\$voice_state->\{'ready'\}/, 'and the voice profile state');
+my $acc_js = read_file("$repo/public/js/manager/display/06_accessibility.js");
+like($acc_js, qr/function displayAccessibilityInit/, 'a Display part syncs the accessibility controls');
+like($acc_js, qr/jawnosEyeTrackingApply/, 'it brings the gaze switches in step');
+like($display_js, qr/displayAccessibilityInit\(w\);/, 'the window bind calls it');
+like(read_file("$repo/lib/JawnOS/Manager/Core1_tables_hooks.pm"), qr/display\s*=>\s*\[qw\([^)]*persona_voice\.js/, 'Display loads the voice recorder script in its chunk');
 like($display_tpl, qr/id="display_wallpaper_timeout"/, 'and the shuffle timeout select');
 my $misc_tpl = read_file("$repo/templates/configure/misc_setting_list.html.ep");
 like($misc_tpl, qr/id="theme_wallpaper"/, 'the theme editor names a wallpaper');

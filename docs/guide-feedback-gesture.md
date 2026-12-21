@@ -1,7 +1,8 @@
 # Camera gestures on the Guide
 
 The Guide panel (Intelligence) can read seven gestures in this browser and
-assign each one an action. A person who is looking at the Guide's answer can
+assign each one an action. The gaze, facial-recognition and voice-recognition
+controls live in Display → Accessibility (`templates/apps/display.html.ep`). A person who is looking at the Guide's answer can
 rate it without reaching for the mouse, wave to wake the Guide, close every
 window with a middle finger, or hold a nod or a shake to answer a pending
 change yes or no. Everything is recognised locally and nothing is uploaded.
@@ -144,7 +145,12 @@ sampled about 5 Hz (`200 ms`), face landmarks about 2.5 Hz (`400 ms`).
   degrades to "camera gesture unavailable" / "gesture model unavailable" and
   the manual controls always work.
 - The gaze-to-window slice and eye tracking share the same camera owner but
-  run their own loops; this script never touches the pointer.
+  run their own loops; this script never touches the pointer. While Eye tracking
+  and Facial recognition are on, `eye_tracking.js` holds a named camera hold
+  (`jawnosFaceGate.holdStart('gaze')`) that keeps the one stream open and
+  re-verifies the owner face every 4.5 s; a gesture window opens and ends its own
+  bounded session over that hold, so the gaze keeps running when the gesture
+  window closes and the gesture check keeps working while the gaze runs.
 
 ## Tests
 
