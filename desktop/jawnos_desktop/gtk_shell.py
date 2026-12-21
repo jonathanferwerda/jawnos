@@ -220,7 +220,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
 
-from . import gps, keepawake  # noqa: E402
+from . import gps, keepawake, native_apps  # noqa: E402
 
 
 def _context_get():
@@ -939,7 +939,7 @@ class WebViewPanel(Gtk.Box):
         action = message.get("action")
         if action not in ("app_pubkey", "app_sign", "media_state", "open_manager",
                           "rtc_sidecar", "screen_list", "screen_want",
-                          "screen_cancel"):
+                          "screen_cancel", "native_apps", "native_launch"):
             return False
         if action == "open_manager" and not self._can_open_windows:
             return False
@@ -950,6 +950,24 @@ class WebViewPanel(Gtk.Box):
         except ValueError:
             host = ""
         if host not in (self._manager_host, "127.0.0.1", "localhost", "::1"):
+            return False
+        if action in ("native_apps", "native_launch"):
+            msg_id = message.get("id") or ""
+            args = message.get("args") or {}
+            try:
+                if action == "native_apps":
+                    reply = {"ok": True, "apps": native_apps.catalog(None)}
+                else:
+                    reply = native_apps.launch(str(args.get("id") or ""))
+            except Exception:
+                reply = {"ok": False, "error": "unavailable"}
+            try:
+                self.view.evaluate_javascript(
+                    "window.__jawnAppResult && window.__jawnAppResult(%s, %s);"
+                    % (json.dumps(msg_id), json.dumps(reply)),
+                    -1, None, None, None, None, None)
+            except Exception:
+                pass
             return False
         if action == "media_state":
             self._js_media = {

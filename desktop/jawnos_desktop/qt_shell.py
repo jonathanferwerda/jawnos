@@ -48,7 +48,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, core, engine, errorpage, gps, gpu, theme, trust, video_native, webauthn
+from . import bridge, companion, core, engine, errorpage, gps, gpu, native_apps, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -1244,6 +1244,38 @@ def _allow_screen_capture(page, qt, allowed_hosts):
         page.desktopMediaRequested.connect(handle)
     except Exception:
         pass
+
+
+_native_icon_cache = {}
+
+
+def _native_icon_data(name):
+    """One desktop entry's icon, rendered through Qt's theme as a data URI."""
+    if not name:
+        return ""
+    if name in _native_icon_cache:
+        return _native_icon_cache[name]
+    data = ""
+    try:
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QIcon
+        if os.path.isabs(name) and os.path.exists(name):
+            icon = QIcon(name)
+        else:
+            icon = QIcon.fromTheme(name)
+        if not icon.isNull():
+            pixmap = icon.pixmap(32, 32)
+            if not pixmap.isNull():
+                blob = QByteArray()
+                buf = QBuffer(blob)
+                buf.open(QIODevice.OpenModeFlag.WriteOnly)
+                pixmap.save(buf, "PNG")
+                buf.close()
+                data = "data:image/png;base64," + bytes(blob.toBase64()).decode("ascii")
+    except Exception:
+        data = ""
+    _native_icon_cache[name] = data
+    return data
 
 
 def _allow_clipboard(page, qt):
@@ -2597,7 +2629,8 @@ def main(argv=None):
         if action not in ("app_pubkey", "app_sign", "media_state",
                           "open_manager", "browse", "screen_list",
                           "screen_want", "screen_cancel", "resume_fullscreen",
-                          "video_embed", "video_native", "rtc_sidecar"):
+                          "video_embed", "video_native", "rtc_sidecar",
+                          "native_apps", "native_launch"):
             return
         # Only the manager's own origin may use the bridge. A public page
         # loaded in this view must not be able to borrow the app's key.
@@ -2688,6 +2721,25 @@ def main(argv=None):
             if os.environ.get("JAWNOS_QT_DEBUG"):
                 sys.stderr.write("qt-native %s ok=%s error=%r\n" % (
                     message.get("op"), reply.get("ok"), reply.get("error")))
+            return
+        if action in ("native_apps", "native_launch"):
+            msg_id = message.get("id") or ""
+            args = message.get("args") or {}
+            try:
+                if action == "native_apps":
+                    reply = {"ok": True,
+                             "apps": native_apps.catalog(_native_icon_data)}
+                else:
+                    reply = native_apps.launch(str(args.get("id") or ""))
+            except Exception:
+                reply = {"ok": False, "error": "unavailable"}
+            if msg_id:
+                try:
+                    page_obj.runJavaScript(
+                        "window.__jawnAppResult && window.__jawnAppResult(%s, %s);"
+                        % (json.dumps(msg_id), json.dumps(reply)))
+                except Exception:
+                    pass
             return
         if action == "media_state":
             media["audio"] = bool(message.get("audio"))

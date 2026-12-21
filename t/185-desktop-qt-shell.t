@@ -247,8 +247,8 @@ unlike($browse, qr/video_host_js/,
 	'Browse, a real browser, does not advertise native video hosting');
 
 # The action is allowlisted and follows the existing __jawnAppResult reply.
-like($qt, qr/"resume_fullscreen",\s*\n\s*"video_embed", "video_native", "rtc_sidecar"\)/,
-	'video_embed, video_native (and the rtc sidecar) are allowlisted bridge actions');
+like($qt, qr/"resume_fullscreen",\s*\n\s*"video_embed", "video_native", "rtc_sidecar",\s*\n\s*"native_apps", "native_launch"\)/,
+	'video_embed, video_native, the rtc sidecar and native apps are allowlisted bridge actions');
 like($qt, qr/def video_embed_command\(message, view_obj\):/,
 	'one handler owns its four ops');
 like($qt, qr/state\["page"\]\.runJavaScript\(script\)/,

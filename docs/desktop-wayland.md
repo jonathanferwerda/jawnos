@@ -118,6 +118,15 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   `swaymsg [con_id=N] focus`. The bar itself, the floating voice widget,
   scratchpad and hidden windows are skipped. Tests: `t/2090-sway-window-list.t`,
   `desktop/tests/test_shell_windows.py`.
+- **Native apps in the start menu:** `desktop/jawnos_desktop/native_apps.py`
+  scans XDG `.desktop` entries, filters NoDisplay/Hidden/TryExec/OnlyShowIn,
+  maps freedesktop categories to the JawnOS shelves and launches by catalogue
+  id (never a raw command from the page; `Terminal=true` runs `foot -e`).
+  `qt_shell` exposes `native_apps` (rendering theme icons through Qt) and
+  `native_launch` on the bridge; `gtk_shell` exposes the same actions (icons
+  fall back to the house icon for now). The HTML start menu fetches the
+  catalogue once, adds the rows with favourites/recent, and launches on press.
+  Tests: `t/2091-sway-native-apps.t`, `desktop/tests/test_native_apps.py`.
 
 ## Building blocks to add
 
@@ -203,17 +212,18 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   `floating toggle` / `move scratchpad` / `scratchpad show`. No extra Wayland
   client library is needed for v1; a foreign-toplevel client is optional if
   push events are wanted independent of `swaymsg`.
-- **Catalogue:** scan XDG desktop entries (`/usr/share/applications`,
-  `~/.local/share/applications`, flatpak/snap exports), filter hidden/no-display,
-  resolve icons, launch via `gtk-launch`/`gio launch` from the session. `fuzzel`
-  already reads `.desktop` entries for the bar's launcher; the HTML start menu
-  gets the same catalogue.
+- **Catalogue:** `native_apps.py` scans XDG desktop entries
+  (`/usr/share/applications`, `~/.local/share/applications`, flatpak/snap
+  exports), filters hidden/no-display/TryExec/OnlyShowIn, maps shelf
+  categories, and launches `Exec` directly (field codes expanded; `foot -e`
+  for terminal apps). The Qt bridge renders the icons; the HTML start menu adds
+  the rows. Still open: icon rendering for the GTK engine and a desktop-entry
+  override for the bar's own `fuzzel` launcher.
 - **Taskbar:** `jawnos-shell` now renders the Sway window list alongside the
   bar (buttons focus the window via `swaymsg`). Still open: the HTML taskbar in
   the page showing the same native windows via the relay when the page is
-  visible, and the native app catalogue/launcher for the HTML start menu.
-  Dock/taskbar remains JawnOS's own — the replacement for the XFCE panel's
-  tasklist.
+  visible. Dock/taskbar remains JawnOS's own — the replacement for the XFCE
+  panel's tasklist.
 - **Workspaces:** Sway workspaces are the real desktops (the bar already lists
   them); JawnOS's in-page desks stay an in-page concept until we decide to
   align them. Product decision, not blocking the first slice.

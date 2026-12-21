@@ -493,6 +493,8 @@ function startMenuListify() {
 	main.find('.start_menu_item').has('#security_toggle').addClass('start_menu_lockdown_keep');
 	startMenuSort(main);
 	startMenuView();
+	startMenuNativeLoad();
+	startMenuNativeSync();
 }
 
 // The label a row reads: its own text when the template drew one, else the
@@ -558,6 +560,82 @@ function startMenuRowKey(item) {
 	var img = item.find('img').first();
 	return img.attr('data-start-menu-target') || img.attr('id') || img.attr('hint') || ($.trim(item.text()) || '');
 }
+
+// Native applications: the desktop shell's XDG catalogue (Zed, a terminal, a
+// browser, …) joins the same catalogue with the same rows. The list is fetched
+// once from the desktop bridge (a plain browser has no bridge and keeps the
+// house's own apps alone).
+var startMenuNativeApps = null;
+var startMenuNativeLoading = false;
+
+function startMenuNativeKey(id) {
+	return 'native-' + String(id || '').replace(/[^A-Za-z0-9_-]/g, '-');
+}
+
+function startMenuNativeLoad() {
+	if (startMenuNativeApps !== null || startMenuNativeLoading) { return; }
+	if (typeof jawnosDesktopCall !== 'function') { return; }
+	startMenuNativeLoading = true;
+	jawnosDesktopCall('native_apps', {}, 10000).then(function (res) {
+		startMenuNativeLoading = false;
+		startMenuNativeApps = (res && res.apps && res.apps.length) ? res.apps : [];
+		startMenuNativeSync();
+	}, function () {
+		startMenuNativeLoading = false;
+		startMenuNativeApps = [];
+	});
+}
+
+function startMenuNativeSync() {
+	if (!startMenuNativeApps) { return; }
+	var main = $('.start_menu_main_display');
+	if (!main.length) { return; }
+	main.find('.start_menu_item[data-native-id]').remove();
+	var group = main.find('.start_menu_all_group');
+	if (!group.length) { group = main; }
+	var forget_label = ($('#start_menu').attr('data-forget-label') || '').trim() || 'Forget';
+	$.each(startMenuNativeApps, function (i, app) {
+		if (!app || !app.id) { return; }
+		var id = String(app.id);
+		var name = String(app.name || id);
+		var item = $('<div class="start_menu_item"></div>')
+			.attr('data-native-id', id)
+			.attr('data-start-menu-key', startMenuNativeKey(id));
+		var open = $('<button type="button" class="start_menu_item_open start_menu_list"></button>')
+			.attr('aria-label', name);
+		if (app.comment) { open.attr('title', String(app.comment)); }
+		var img = $('<img class="start_menu_native_icon little_thumb" alt="" aria-hidden="true">')
+			.attr('data-native-id', id)
+			.attr('src', app.icon || '/images/decipherable/file.png')
+			.attr('category', app.category || 'accessories');
+		if (app.comment) { img.attr('title', String(app.comment)); }
+		open.append(img).append($('<span class="start_menu_item_text"></span>').text(name));
+		item.append(open);
+		var clear = $('<button type="button" class="start_menu_recent_clear"></button>')
+			.attr('aria-label', (forget_label + ' ' + name).trim()).text('✕');
+		item.append(clear);
+		item.append($('<button type="button" class="start_menu_favourite_toggle"></button>').text('☆'));
+		group.append(item);
+	});
+	startMenuSort(main);
+	startMenuView();
+}
+
+$(document).on('click', '.start_menu_item img[data-native-id]', function (e) {
+	var img = $(this);
+	// A Recent or Favourites copy carries data-start-menu-target and presses the
+	// catalogue row's own icon, so the launch happens once, there.
+	if (img.attr('data-start-menu-target')) { return; }
+	var id = String(img.attr('data-native-id') || '');
+	if (!id) { return; }
+	e.preventDefault();
+	e.stopPropagation();
+	$('#start_menu_toggle').attr('toggled', 'closed');
+	if (typeof startMenuCloser === 'function') { startMenuCloser(0); }
+	if (typeof jawnosDesktopCall === 'function') {
+		jawnosDesktopCall('native_launch', { id: id }, 10000).catch(function () {});
+	}
+});
 
 function startMenuRowCategory(item) {
 	return item.find('img').first().attr('category') || '';

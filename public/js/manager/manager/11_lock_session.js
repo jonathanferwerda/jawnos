@@ -56,7 +56,7 @@ $(document).on('click', '.enabler', function() {
 // refused by the app gate, which admits installed apps, not nested browsers).
 // The desktop app opens a real window at the peer and lets its app-required
 // page sign in with this install's key; a plain browser gets a new tab.
-function jawnosDesktopCall(action, args) {
+function jawnosDesktopCall(action, args, timeout_ms) {
 	return new Promise(function (resolve, reject) {
 		if (!window.JawnDesktop || !window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.jawnos) {
 			reject({ error: 'unavailable' }); return;
@@ -69,7 +69,7 @@ function jawnosDesktopCall(action, args) {
 			done = true;
 			window.__jawnAppResult = null;
 			reject({ error: 'timeout' });
-		}, 2500);
+		}, timeout_ms || 2500);
 		window.__jawnAppResult = function (rid, res) {
 			if (rid !== id || done) { return; }
 			done = true;
