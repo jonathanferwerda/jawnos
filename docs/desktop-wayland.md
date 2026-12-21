@@ -112,6 +112,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   anchored top+right, zone 0) and its 3 s `/manager/notifications/status` poll;
   the first batch seeds history and only new notices show, up to four. Tests:
   `t/2089-sway-native-notifications.t`, `desktop/tests/test_shell_notices.py`.
+- **Sway window list in the bar:** `sway_windows()` (pure helper in
+  `shell.py`) lists visible Sway windows and `Shell.apply_windows` draws one
+  taskbar button each (icon, elided app name, focused state); a press runs
+  `swaymsg [con_id=N] focus`. The bar itself, the floating voice widget,
+  scratchpad and hidden windows are skipped. Tests: `t/2090-sway-window-list.t`,
+  `desktop/tests/test_shell_windows.py`.
 
 ## Building blocks to add
 
@@ -202,10 +208,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   resolve icons, launch via `gtk-launch`/`gio launch` from the session. `fuzzel`
   already reads `.desktop` entries for the bar's launcher; the HTML start menu
   gets the same catalogue.
-- **Taskbar:** `jawnos-shell` gains the window list (Sway tree) alongside the
-  existing bar; the HTML taskbar in the page shows the same native windows via
-  the relay when the page is visible. Dock/taskbar remains JawnOS's own — the
-  replacement for the XFCE panel's tasklist.
+- **Taskbar:** `jawnos-shell` now renders the Sway window list alongside the
+  bar (buttons focus the window via `swaymsg`). Still open: the HTML taskbar in
+  the page showing the same native windows via the relay when the page is
+  visible, and the native app catalogue/launcher for the HTML start menu.
+  Dock/taskbar remains JawnOS's own — the replacement for the XFCE panel's
+  tasklist.
 - **Workspaces:** Sway workspaces are the real desktops (the bar already lists
   them); JawnOS's in-page desks stay an in-page concept until we decide to
   align them. Product decision, not blocking the first slice.
@@ -300,5 +308,5 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 - Notification press action on Sway (open the app in the page, or just
   dismiss)?
 - Lock/idle policy on Sway: `swaylock` only, or JawnOS's own lock plus DPMS?
-- Whether `jawnos-shell` grows the taskbar/window list or a sibling helper
-  owns the Sway IPC relay.
+- How the HTML page learns the Sway window list (a Manager route, the desktop
+  shell bridge, or `jawnos-shell` relaying its read).

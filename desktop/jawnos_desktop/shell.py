@@ -9,6 +9,7 @@ shows:
 * a launcher (fuzzel, or a Qt command dialog when fuzzel is not installed),
 * one button per Sway workspace (click switches; ``swaymsg workspace <name>``),
 * the focused app's icon and name (read from Sway's tree),
+* a window-list button per visible Sway window (press focuses it),
 * today's recorded app time (the manager's usage summary, every minute),
 * an optional now-playing line (``playerctl``, when present),
 * the clock and date.
@@ -90,6 +91,51 @@ def unseen_notices(notifications, seen):
         key = notice_key(notice)
         if key and key not in seen:
             out.append(notice)
+    return out
+
+
+# The bar itself and its notification overlay are layer-shell surfaces (never
+# in the tree); the floating Jawn is a tiny always-on widget, not a taskbar
+# window. Everything else visible on the current workspace gets a tile.
+TASKBAR_SKIP_APPS = ("jawnos-session", "jawnos-voice-widget")
+
+
+def sway_windows(tree, skip_apps=TASKBAR_SKIP_APPS):
+    """Visible Sway windows as taskbar rows, in tree order.
+
+    Each row: ``id`` (con_id), ``app`` (Wayland app_id or X11 class), ``name``,
+    ``focused`` and ``floating``. Scratchpad and hidden windows are left out.
+    """
+    if not isinstance(tree, dict):
+        return []
+    skip = set(skip_apps or ())
+    out = []
+
+    def walk(node):
+        if not isinstance(node, dict):
+            return
+        if node.get("type") in ("con", "floating_con"):
+            app_id = str(node.get("app_id") or "")
+            props = node.get("window_properties") or {}
+            klass = str(props.get("class") or props.get("instance") or "")
+            key = app_id or klass
+            if key and key not in skip \
+                    and node.get("scratchpad_state") in (None, "", "none") \
+                    and node.get("visible") is not False \
+                    and node.get("id"):
+                out.append({
+                    "id": node.get("id"),
+                    "app": key,
+                    "name": str(node.get("name") or key),
+                    "focused": bool(node.get("focused")),
+                    "floating": bool(node.get("type") == "floating_con"
+                                     or node.get("floating") in ("auto_on", "user_on")),
+                })
+        for k in ("nodes", "floating_nodes"):
+            for child in node.get(k) or []:
+                walk(child)
+
+    walk(tree)
     return out
 
 
@@ -302,6 +348,10 @@ QWidget#bar QPushButton#launcher {
     padding: 0 10px;
 }
 QWidget#bar QPushButton#launcher:hover { background-color: #e6b800; }
+QWidget#bar QPushButton[win="true"] { color: #cfcfcf; padding: 0 6px; }
+QWidget#bar QPushButton[win="true"][active="true"] {
+    background-color: #262626; color: #ffffff;
+}
 """
 
 # Native notification cards: the same near-black ground, a lighter rim and the
@@ -570,6 +620,7 @@ class _Signals(QObject):
     """Worker -> GUI hand-off (Qt queues these onto the GUI thread)."""
 
     sway = Signal(object, str, str)
+    windows = Signal(object)
     usage = Signal(str, bool)
     music = Signal(object)
     notices = Signal(object)
@@ -587,6 +638,7 @@ class Shell(QWidget):
         self.music_enabled = not args.no_music
         self.worker = None
         self._ws_signature = None
+        self._windows_sig = None
         self._icon_cache = {}
         self.using_layer_shell = False
         self.clock_timer = None
@@ -604,6 +656,7 @@ class Shell(QWidget):
         self._build()
 
         self.signals.sway.connect(self.apply_sway)
+        self.signals.windows.connect(self.apply_windows)
         self.signals.usage.connect(self.set_usage)
         self.signals.music.connect(self.set_music)
         self.signals.notices.connect(self.apply_notices)
@@ -680,6 +733,13 @@ class Shell(QWidget):
         app_layout.addWidget(self.app_label)
         left_box.addWidget(self.app_box)
 
+        self.windows_box = QWidget()
+        self.windows_layout = QHBoxLayout(self.windows_box)
+        self.windows_layout.setContentsMargins(0, 0, 0, 0)
+        self.windows_layout.setSpacing(2)
+        self.windows_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        left_box.addWidget(self.windows_box)
+
         outer.addWidget(left, 0, Qt.AlignmentFlag.AlignVCenter)
 
         right = QWidget()
@@ -745,6 +805,57 @@ class Shell(QWidget):
         if workspaces:
             self._render_workspaces(workspaces)
         self._render_app(key, title)
+
+    # ---- Sway: window list (taskbar) -------------------------------------
+
+    def apply_windows(self, windows):
+        """Render one taskbar button per visible Sway window."""
+        if not isinstance(windows, list):
+            return
+        signature = tuple(
+            (w.get("id"), w.get("app"), w.get("name"), bool(w.get("focused")))
+            for w in windows if isinstance(w, dict))
+        if signature == self._windows_sig:
+            return
+        self._windows_sig = signature
+        while self.windows_layout.count():
+            item = self.windows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for win in windows:
+            if not isinstance(win, dict):
+                continue
+            try:
+                con_id = int(win.get("id") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not con_id:
+                continue
+            app = str(win.get("app") or "")
+            name = str(win.get("name") or _pretty_app_name(app) or "window")
+            button = QPushButton()
+            button.setProperty("win", True)
+            button.setProperty("active", bool(win.get("focused")))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(name)
+            icon = self._icon_for(app)
+            if icon is not None and not icon.isNull():
+                button.setIcon(icon)
+            button.setText(self._elide(button, _pretty_app_name(app) or name, 18))
+            button.clicked.connect(
+                lambda checked=False, cid=con_id: self._focus_window(cid))
+            self.windows_layout.addWidget(button)
+
+    def _focus_window(self, con_id):
+        def focus():
+            try:
+                usage.swaymsg(["-t", "command", "[con_id=%d] focus" % int(con_id)])
+            except Exception as exc:
+                LOG.debug("focusing Sway window %s failed: %s", con_id, exc)
+
+        threading.Thread(target=focus, name="jawnos-shell-focus",
+                         daemon=True).start()
 
     def _render_workspaces(self, workspaces):
         clean = [w for w in workspaces if isinstance(w, dict)]
@@ -1147,6 +1258,7 @@ class _Worker(threading.Thread):
                 if isinstance(node, dict):
                     title = (node.get("name") or "").strip()
             self._emit(self.signals.sway, workspaces, key or "", title)
+            self._emit(self.signals.windows, sway_windows(tree))
         except Exception as exc:
             LOG.debug("Sway refresh failed: %s", exc)
 
