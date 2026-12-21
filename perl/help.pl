@@ -3858,7 +3858,9 @@ sub play_media_intent_plan {
 	return undef unless defined $question && length "$question";
 	my $norm = _data_plan_normal($question);
 	return undef unless length $norm;
-	return undef unless $norm =~ /(?<![a-z0-9])(?:play|put\s+on|listen\s+to|watch)\s+(.+)$/;
+	my $ask = $norm;
+	$ask =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|hey\s+\w+[\s,]+)//;
+	return undef unless $ask =~ /\A(?:play|put\s+on|listen\s+to|watch)\s+(.+)\z/;
 	my $query = $1;
 	$query =~ s/\s+$//g;
 	1 while $query =~ s/(?:^|\s)(?:right\s+now|for\s+me|please|now)$//;
