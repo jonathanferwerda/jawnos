@@ -242,7 +242,8 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_help": true,
               "jawnos_tests": true,
               "jawnos_run": true,
-              "spawn_agent": true
+              "spawn_agent": true,
+              "jawnos_privacy_scope": true
             }
           }
         }
@@ -270,7 +271,8 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_help": { "default": "allow" },
         "mcp:jawnos-write:jawnos_tests": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
-        "mcp:jawnos-write:spawn_agent": { "default": "allow" }
+        "mcp:jawnos-write:spawn_agent": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_privacy_scope": { "default": "allow" }
       }
     }
   }
