@@ -451,17 +451,25 @@ sub tool_list {
 				. 'Hidden values appear as placeholders ([[EMAIL_1]], [[ANATOMY_1]]) instead of the '
 				. 'original text; jawnos_write and jawnos_patch restore those placeholders before '
 				. 'touching the tree. Use offset (1-based line) and limit to read a slice. '
-				. 'Each returned line is prefixed with its 1-based line number and a tab.',
+				. 'Each returned line is prefixed with its 1-based line number and a tab. '
+				. 'Pass symbol with path (or symbol alone) to read one declaration body in a single '
+				. 'call: the outline from scripts/where.pl anchors the start line and the next '
+				. 'declaration (or the end of the file) ends it. A symbol alone must resolve to a '
+				. 'single file; an unknown symbol lists outline candidates and points at jawnos_where.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					path => { type => 'string' },
+					symbol => { type => 'string', description => 'Declaration name to read (with path or alone); give path or symbol' },
 					offset => { type => 'integer' },
 					limit => { type => 'integer' },
 					max_bytes => { type => 'integer' },
 					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
-				required => ['path'],
+				anyOf => [
+					{ required => ['path'] },
+					{ required => ['symbol'] },
+				],
 				additionalProperties => JSON::PP::false(),
 			},
 		},
@@ -818,13 +826,103 @@ sub _int_arg {
 	return ($n, undef);
 }
 
+sub symbol_valid {
+	my ($sym) = @_;
+	return 0 unless is_str($sym);
+	return 0 unless length $sym && length($sym) <= 120;
+	return $sym =~ /^[A-Za-z_\$][\w\$]*$/ ? 1 : 0;
+}
+
+# Read one declaration body: run the outline locator for the file and use the
+# row whose name equals $sym as the start, the line before the next outline row
+# (any kind) as the end, or the last line of the file.
+sub read_symbol_body {
+	my ($abs, $rel, $sym, $scope, $limit, $cap, $fallback_start) = @_;
+	return (tool_result("$rel is not readable: too large", 1), undef) if -s $abs > 5_000_000;
+	my ($code, $out, $err) = run_cmd_capture($REPO, 30,
+		$^X, "$REPO/scripts/where.pl", '--outline', $abs);
+	my $otext = decode_text(defined $out ? $out : '');
+	my @rows;
+	my @names;
+	for my $row (split /\n/, $otext) {
+		next unless $row =~ /^\s*(\d+)\t(\S+)(?:\s+(.*))?$/;
+		my ($line, $kind, $name) = (int($1), $2, defined $3 ? $3 : '');
+		$name =~ s/^\s+|\s+$//g;
+		push @rows, { line => $line, kind => $kind, name => $name };
+		push @names, $name if length $name;
+	}
+	@rows = sort { $a->{line} <=> $b->{line} } @rows;
+	my ($start, $idx);
+	for my $i (0 .. $#rows) {
+		if ($rows[$i]{name} eq $sym) { $start = $rows[$i]{line}; $idx = $i; last; }
+	}
+	if (!defined $start) {
+		if (defined $fallback_start && $fallback_start >= 1) {
+			$start = int($fallback_start);
+			for my $i (0 .. $#rows) {
+				if ($rows[$i]{line} > $start) { $idx = $i - 1; last; }
+			}
+			$idx = $#rows if !defined $idx;
+		}
+		else {
+			my $msg = "symbol '$sym' is not a declaration in $rel";
+			if (@names) {
+				my $n = @names < 12 ? @names : 12;
+				my $shown = join(', ', @names[0 .. $n - 1]);
+				$shown .= ', ...' if @names > 12;
+				$msg .= ". Outline symbols: $shown";
+			}
+			else {
+				$msg .= ' (the file has no declarations)';
+			}
+			$msg .= ". Try jawnos_where with {\"name\":\"$sym\"}.";
+			return (tool_result(privacy_filter_text($msg, $scope), 1), undef);
+		}
+	}
+	open(my $fh, '<:raw', $abs) or return (tool_result("cannot read $rel: $!", 1), undef);
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	$raw = '' unless defined $raw;
+	return (tool_result("$rel is a binary file", 1), undef) if index($raw, "\0") >= 0;
+	my $text = decode_text($raw);
+	my @lines = split /\n/, $text, -1;
+	my $total = scalar @lines;
+	$start = 1 if $start < 1;
+	return (tool_result("symbol '$sym' starts at line $start, past the end ($total lines) of $rel", 1), undef)
+		if $start > $total;
+	my $end = $total;
+	if (defined $idx && $idx >= 0 && $idx + 1 <= $#rows) {
+		my $next = $rows[$idx + 1]{line};
+		$end = $next - 1 if $next > $start;
+	}
+	$end = $total if $end > $total;
+	$end = $start + $limit - 1 if defined $limit && $start + $limit - 1 < $end;
+	my $body = join("\n", @lines[$start - 1 .. $end - 1]);
+	$body = privacy_filter_text($body, $scope);
+	my @shown = split /\n/, $body, -1;
+	$body = join("\n", map { ($start + $_) . "\t" . $shown[$_] } 0 .. $#shown);
+	$body = clip_text($body, $cap, 'truncated; use limit/max_bytes or a narrower read');
+	return (tool_result($body, 0), undef);
+}
+
 sub call_read_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(path offset limit max_bytes scope));
+	my $e = check_keys($args, qw(path symbol offset limit max_bytes scope));
 	return _bad_arg($e) if defined $e;
 	my $path = $args->{path};
-	return _bad_arg('path must be a non-empty string') unless is_str($path) && length $path;
+	my $symbol = $args->{symbol};
+	if (defined $path && (!is_str($path) || !length $path)) {
+		return _bad_arg('path must be a non-empty string');
+	}
+	if (defined $symbol && (!is_str($symbol) || !length $symbol)) {
+		return _bad_arg('symbol must be a non-empty string');
+	}
+	return _bad_arg('give path or symbol') unless defined $path || defined $symbol;
+	if (defined $symbol && !symbol_valid($symbol)) {
+		return _bad_arg('symbol must match /^[A-Za-z_\$][\w\$]*$/ and be at most 120 characters');
+	}
 	my ($offset, $oe) = _int_arg($args->{offset}, 'offset', 1, undef);
 	return _bad_arg($oe) if defined $oe;
 	my ($limit, $le) = _int_arg($args->{limit}, 'limit', 1, undef);
@@ -832,6 +930,43 @@ sub call_read_tool {
 	my ($cap, $ce) = _int_arg($args->{max_bytes}, 'max_bytes', 1000, 200000);
 	return _bad_arg($ce) if defined $ce;
 	$cap //= $MAX_READ;
+	if (defined $symbol) {
+		if (defined $path) {
+			my ($abs, $root, $rel) = resolve_read_path($path);
+			return (tool_result($abs || 'cannot read that path', 1), undef) unless defined $abs && length $abs;
+			return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
+			return read_symbol_body($abs, $rel, $symbol, $scope, $limit, $cap, undef);
+		}
+		my ($code, $out, $err) = run_cmd_capture($REPO, 30,
+			$^X, "$REPO/scripts/where.pl", $symbol, '--terse');
+		my $otext = decode_text(defined $out ? $out : '');
+		my (@hits, %seen);
+		for my $row (split /\n/, $otext) {
+			next unless $row =~ /^\s*([^:\s][^:]*):(\d+)(?:\s|$)/;
+			my ($p, $line) = ($1, int($2));
+			next if $seen{"$p:$line"}++;
+			push @hits, { path => $p, line => $line };
+		}
+		my %files = map { $_->{path} => 1 } @hits;
+		my @files = sort keys %files;
+		if (!@files) {
+			return (tool_result(privacy_filter_text("no declaration found for '$symbol'. Try jawnos_where with {\"name\":\"$symbol\"}.", $scope), 1), undef);
+		}
+		if (@files > 1) {
+			my $n = @hits < 8 ? scalar(@hits) : 8;
+			my @cands = map { $_->{path} . ':' . $_->{line} } @hits[0 .. $n - 1];
+			my $msg = "symbol '$symbol' matches " . scalar(@files) . ' files: ' . join(', ', @cands)
+				. (@hits > 8 ? ', ...' : '')
+				. '. Pass path with symbol to choose one.';
+			return (tool_result(privacy_filter_text($msg, $scope), 1), undef);
+		}
+		my $hit = $hits[0];
+		my ($abs, $root, $rel) = resolve_read_path($hit->{path});
+		return (tool_result(privacy_filter_text($abs || "cannot read $hit->{path}", $scope), 1), undef)
+			unless defined $abs && length $abs;
+		return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
+		return read_symbol_body($abs, $rel, $symbol, $scope, $limit, $cap, $hit->{line});
+	}
 	my ($abs, $root, $rel) = resolve_read_path($path);
 	return (tool_result($abs || 'cannot read that path', 1), undef) unless defined $abs && length $abs;
 	return (tool_result("no such file: $rel", 1), undef) unless -f $abs;

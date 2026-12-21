@@ -846,7 +846,8 @@ like($tool_by_name{jawnos_run}{description}, qr/"job"/, 'jawnos_run explains the
 ok($tool_by_name{jawnos_run}{inputSchema}{properties}{command}, 'jawnos_run schema has command');
 ok($tool_by_name{jawnos_run}{inputSchema}{properties}{job}, 'jawnos_run schema has job');
 ok(!exists $tool_by_name{jawnos_run}{inputSchema}{required}, 'jawnos_run requires neither command nor job in the schema because either alone is valid');
-is_deeply($tool_by_name{jawnos_read}{inputSchema}{required}, ['path'], 'jawnos_read schema requires path');
+is_deeply($tool_by_name{jawnos_read}{inputSchema}{anyOf}, [{ required => ['path'] }, { required => ['symbol'] }], 'jawnos_read schema accepts path or symbol');
+ok($tool_by_name{jawnos_read}{inputSchema}{properties}{symbol}, 'jawnos_read schema has symbol');
 is_deeply($tool_by_name{jawnos_grep}{inputSchema}{required}, ['pattern'], 'jawnos_grep schema requires pattern');
 is_deeply($tool_by_name{jawnos_semantic}{inputSchema}{required}, ['query'], 'jawnos_semantic schema requires query');
 ok($tool_by_name{jawnos_semantic}{inputSchema}{properties}{path}, 'jawnos_semantic schema has path');

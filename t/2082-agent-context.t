@@ -57,6 +57,7 @@ sub git_in {
 }
 
 put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
+put_file("$repo/lib/Thing.pm", "package Thing;\nsub thing {\n\treturn 1;\n}\nsub other {\n\treturn 2;\n}\n");
 copy("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl")
 	or die "copy agent_write_mcp.pl: $!";
 chmod(0755, "$repo/scripts/agent_write_mcp.pl");
@@ -96,6 +97,33 @@ print JSON::PP->new->utf8->canonical->encode({
 exit 0;
 FAKE
 chmod(0755, "$repo/scripts/tests_for.pl");
+
+put_file("$repo/scripts/where.pl", <<'FAKE');
+#!/usr/bin/perl
+use strict;
+use warnings;
+my @a = @ARGV;
+if (@a >= 2 && $a[0] eq '--outline') {
+	print "2\tsub thing\n5\tsub other\n";
+	exit 0;
+}
+if (@a && $a[0] eq 'dupe') {
+	print "lib/Thing.pm:2\nlib/Other.pm:5\n";
+	exit 0;
+}
+if (@a && $a[0] eq 'missing') {
+	warn "where: no missing\n";
+	exit 1;
+}
+if (@a && $a[0] eq 'thing') {
+	print "lib/Thing.pm:2\n";
+	exit 0;
+}
+print "lib/Thing.pm:2\n";
+exit 0;
+FAKE
+chmod(0755, "$repo/scripts/where.pl");
+put_file("$repo/lib/Other.pm", "package Other;\nsub other {\n\t1;\n}\n");
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'test@example.com');
@@ -212,5 +240,39 @@ like(read_raw($tests_log), qr/--json\0--files\0lib\/Thing\.pm\0lib\/Other\.pm/s,
 ok($msgs->[7]{error}, 'empty paths is a JSON-RPC error');
 is($msgs->[7]{error}{code}, -32602, 'empty paths is -32602');
 ok($msgs->[8]{error}, 'a path starting with - is a JSON-RPC error');
+
+# --- read by symbol: one call returns the declaration body ------------------
+my ($rc, $rmsgs) = run_mcp_steps($repo,
+	{ jsonrpc => '2.0', id => 10, method => 'tools/call',
+	  params => { name => 'jawnos_read', arguments => { path => 'lib/Thing.pm', symbol => 'thing' } } },
+	{ jsonrpc => '2.0', id => 11, method => 'tools/call',
+	  params => { name => 'jawnos_read', arguments => { symbol => 'thing' } } },
+	{ jsonrpc => '2.0', id => 12, method => 'tools/call',
+	  params => { name => 'jawnos_read', arguments => { path => 'lib/Thing.pm', symbol => 'nope' } } },
+	{ jsonrpc => '2.0', id => 13, method => 'tools/call',
+	  params => { name => 'jawnos_read', arguments => { symbol => 'bad-name' } } },
+	{ jsonrpc => '2.0', id => 14, method => 'tools/call',
+	  params => { name => 'jawnos_read', arguments => { symbol => 'dupe' } } },
+	{ jsonrpc => '2.0', id => 15, method => 'tools/call',
+	  params => { name => 'jawnos_read', arguments => {} } },
+);
+is($rc, 0, 'symbol read session exits 0') or diag("stderr: $err");
+is($rmsgs->[0]{result}{isError}, 0, 'path + symbol read succeeds');
+my $sym0 = $rmsgs->[0]{result}{content}[0]{text} // '';
+like($sym0, qr/^2\tsub thing \{/m, 'the symbol body starts at its declaration line with a line number');
+like($sym0, qr/^4\t\}/m, 'and includes the closing line');
+unlike($sym0, qr/sub other/, 'and stops before the next declaration');
+is($rmsgs->[1]{result}{isError}, 0, 'symbol alone resolves a single hit');
+like($rmsgs->[1]{result}{content}[0]{text} // '', qr/^2\tsub thing \{/m, 'and reads the same body');
+is($rmsgs->[2]{result}{isError}, 1, 'an unknown symbol is a tool error');
+like($rmsgs->[2]{result}{content}[0]{text} // '', qr/not a declaration.*Outline symbols: thing, other.*jawnos_where/s,
+	'the error names the outline symbols and points at jawnos_where');
+ok($rmsgs->[3]{error}, 'a bogus symbol name is a JSON-RPC error');
+is($rmsgs->[3]{error}{code}, -32602, 'bogus symbol name is -32602');
+is($rmsgs->[4]{result}{isError}, 1, 'a symbol matching several files is a tool error');
+like($rmsgs->[4]{result}{content}[0]{text} // '', qr/matches 2 files.*Pass path/s,
+	'and it lists candidates and asks for path');
+ok($rmsgs->[5]{error}, 'a read with neither path nor symbol is a JSON-RPC error');
+is($rmsgs->[5]{error}{code}, -32602, 'missing path/symbol is -32602');
 
 done_testing();
