@@ -367,11 +367,13 @@ my $URI_CRED_RE = qr{
 }x;
 
 my $CREDENTIAL_RE = qr{
-	(?<![A-Za-z0-9])["']?
+	(?<![A-Za-z0-9\$])["']?
 	((?:[A-Za-z0-9]+[_-]+)*
 		(?:password|passwd|passphrase|passcode|pass|pwd|pin|secret|token|api[\s_-]?key|apikey|
-		   credential|signatorial|authorization|set[\s_-]?cookie|cookie))
-	["']?\s*[:=]\s*
+		   credential|signatorial|authorization|set[\s_-]?cookie|cookie|authentication|auth|signature|sig|
+		   secret[\s_-]?access[\s_-]?key|secret[\s_-]?key|private[\s_-]?key|access[\s_-]?key|
+		   session[\s_-]?key|signing[\s_-]?key|master[\s_-]?key|encryption[\s_-]?key))
+	["']?\s*(?:=>|[:=])\s*
 	(?:
 		"((?:\\.|[^"\\])*)"
 		| '((?:\\.|[^'\\])*)'
@@ -407,7 +409,7 @@ $pf_merge_config = sub {
 	$out{'extra_terms'} = [ @{ ref $base->{'extra_terms'} eq 'ARRAY' ? $base->{'extra_terms'} : [] } ];
 	$out{'providers'} = { %{ ref $base->{'providers'} eq 'HASH' ? $base->{'providers'} : {} } };
 	$out{'vault'} = { %{ ref $base->{'vault'} eq 'HASH' ? $base->{'vault'} : { enabled => 1, ttl => 14400, refresh => 1800 } } };
-	$out{'media'} = { %{ ref $base->{'media'} eq 'HASH' ? $base->{'media'} : { image => 1, audio => 0 } } };
+	$out{'media'} = { %{ ref $base->{'media'} eq 'HASH' ? $base->{'media'} : { image => 1, audio => 0, video => 1, files => 1, documents => 1 } } };
 	if (exists $over->{'enabled'}) {
 		$out{'enabled'} = _pf_bool($over->{'enabled'}, 1);
 	}
@@ -449,8 +451,8 @@ $pf_merge_config = sub {
 		$out{'known_names'} = _pf_bool($over->{'known_names'}, 1);
 	}
 	if (ref $over->{'media'} eq 'HASH') {
-		for my $key (qw(image audio)) {
-			$out{'media'}{$key} = _pf_bool($over->{'media'}{$key}, $key eq 'image' ? 1 : 0)
+		for my $key (qw(image audio video files documents)) {
+			$out{'media'}{$key} = _pf_bool($over->{'media'}{$key}, $key eq 'audio' ? 0 : 1)
 				if exists $over->{'media'}{$key};
 		}
 	}
@@ -495,7 +497,7 @@ sub privacy_filter_defaults() {
 		restore     => { %DEFAULT_RESTORE },
 		extra_terms => [],
 		known_names => 1,
-		media       => { image => 1, audio => 0 },
+		media       => { image => 1, audio => 0, video => 1, files => 1, documents => 1 },
 		providers   => {},
 		vault       => { enabled => 1, ttl => 14400, refresh => 1800 },
 	};
@@ -696,8 +698,8 @@ sub privacy_filter_policy($provider, $role, $opt) {
 		},
 		extra_terms => $extra_terms,
 		media       => {
-			image => _pf_bool($cfg->{'media'}{'image'}, 1),
-			audio => _pf_bool($cfg->{'media'}{'audio'}, 0),
+			map { $_ => _pf_bool($cfg->{'media'}{$_}, $_ eq 'audio' ? 0 : 1) }
+				qw(image audio video files documents)
 		},
 		vault       => _pf_vault_cfg($cfg),
 	};
@@ -1135,6 +1137,128 @@ sub _pf_credential {
 	return $label . '=[redacted credential]';
 }
 
+sub _pf_credential_value_is_code {
+	my ($value) = @_;
+	return 0 unless defined $value;
+	$value = "$value";
+	$value =~ s/^\s+|\s+$//g;
+	return 1 unless length $value;
+	return 1 if $value =~ /^(?:sub|undef|null|nil|none|true|false|my|our|local|return|new|this|self|function|const|let|var|async|await|import|require|module|package|class|use|required|optional|enabled|disabled|allow|deny|strict|basic|bearer|digest|auto|always|never|default)\z/i;
+	return 1 if $value =~ /^\$[A-Za-z_]\w*(?:->|\{|\(|\[)/;
+	return 1 if $value =~ /(?:->|::|=>)/;
+	return 1 if $value =~ /^[A-Za-z_]\w*\s*\(/;
+	return 1 if $value =~ /^[{\[]/;
+	return 0;
+}
+
+sub _pf_credential_match {
+	my ($state, $label, $dq, $sq, $plain, $whole) = @_;
+	my $value = defined $dq ? $dq : defined $sq ? $sq : $plain;
+	return $whole if _pf_credential_value_is_code($value);
+	return _pf_credential($state, $label);
+}
+
+sub _pf_strip_image_metadata {
+	my ($data) = @_;
+	return $data unless defined $data && length $data;
+	if (length($data) >= 8 && substr($data, 0, 8) eq "\x89PNG\r\n\x1a\n") {
+		my $out = substr($data, 0, 8);
+		my $pos = 8;
+		my $len = length($data);
+		my $saw_end = 0;
+		while ($pos + 12 <= $len) {
+			my ($clen, $type) = unpack('N a4', substr($data, $pos, 8));
+			last if $clen > $len - $pos - 12;
+			my $chunk = substr($data, $pos, 12 + $clen);
+			$out .= $chunk unless $type =~ /^(?:eXIf|tEXt|zTXt|iTXt|tIME)$/;
+			$pos += 12 + $clen;
+			if ($type eq 'IEND') { $saw_end = 1; last; }
+		}
+		return $saw_end ? $out : $data;
+	}
+	if (length($data) >= 2 && substr($data, 0, 2) eq "\xFF\xD8") {
+		my $out = "\xFF\xD8";
+		my $pos = 2;
+		my $len = length($data);
+		while ($pos + 2 <= $len && ord(substr($data, $pos, 1)) == 0xFF) {
+			my $start = $pos;
+			$pos++ while $pos < $len && ord(substr($data, $pos, 1)) == 0xFF;
+			last if $pos >= $len;
+			my $marker = ord(substr($data, $pos, 1));
+			$pos++;
+			if ($marker == 0xDA) {
+				$out .= substr($data, $start);
+				return $out;
+			}
+			if ($marker == 0xD9) {
+				$out .= substr($data, $start, $pos - $start);
+				return $out;
+			}
+			last if $pos + 2 > $len;
+			my $seglen = unpack('n', substr($data, $pos, 2));
+			last if $seglen < 2 || $pos + $seglen > $len;
+			my $end = $pos + $seglen;
+			my $drop = ($marker == 0xE1 || $marker == 0xED || $marker == 0xFE);
+			$out .= substr($data, $start, $end - $start) unless $drop;
+			$pos = $end;
+		}
+		return $data;
+	}
+	if (length($data) >= 12 && substr($data, 0, 4) eq 'RIFF' && substr($data, 8, 4) eq 'WEBP') {
+		my $out = 'RIFF' . pack('V', 0) . 'WEBP';
+		my $pos = 12;
+		my $len = length($data);
+		my $saw = 0;
+		while ($pos + 8 <= $len) {
+			my $fourcc = substr($data, $pos, 4);
+			my $clen = unpack('V', substr($data, $pos + 4, 4));
+			my $padded = $clen + ($clen % 2);
+			last if $pos + 8 + $padded > $len;
+			my $chunk = substr($data, $pos, 8 + $padded);
+			$out .= $chunk unless $fourcc eq 'EXIF' || $fourcc =~ /^XMP\s?$/;
+			$pos += 8 + $padded;
+			$saw = 1;
+		}
+		return $data unless $saw;
+		substr($out, 4, 4) = pack('V', length($out) - 8);
+		return $out;
+	}
+	return $data;
+}
+
+sub _pf_clean_image_data {
+	my ($value) = @_;
+	return $value unless defined $value && !ref $value && length $value;
+	if ($value =~ /^data:([^;,]+)?(;base64)?,(.*)$/s && defined $2 && length $2) {
+		my ($mime, $body) = ($1, $3);
+		my $bytes = eval { decode_base64($body) };
+		return $value unless defined $bytes && length $bytes;
+		my $clean = _pf_strip_image_metadata($bytes);
+		return $value if $clean eq $bytes;
+		return 'data:' . (defined $mime ? $mime : '') . ';base64,' . encode_base64($clean, '');
+	}
+	my $bytes = eval { decode_base64($value) };
+	return $value unless defined $bytes && length $bytes;
+	my $clean = _pf_strip_image_metadata($bytes);
+	return $value if $clean eq $bytes;
+	return encode_base64($clean, '');
+}
+
+sub _pf_clean_image_media {
+	my ($value) = @_;
+	return _pf_clean_image_data($value) unless ref $value;
+	if (ref $value eq 'ARRAY') {
+		return [ map { _pf_clean_image_media($_) } @$value ];
+	}
+	if (ref $value eq 'HASH') {
+		my %copy = %$value;
+		$copy{'data'} = _pf_clean_image_data($copy{'data'})
+			if defined $copy{'data'} && !ref $copy{'data'};
+		return \%copy;
+	}
+	return $value;
+}
+
 sub _pf_luhn {
 	my ($digits) = @_;
 	$digits =~ s/\D+//g;
@@ -1193,7 +1317,7 @@ sub privacy_filter_apply($state, $text) {
 		# so a scheme token or a key shape inside a value is hidden once.
 		$out =~ s/($AUTH_SCHEME_RE)/_pf_take($state, 'SECRET', 'secret', '', 1)/ge;
 		$out =~ s/$URI_CRED_RE/$1 . _pf_take($state, 'SECRET', 'secret', '', 1) . '@'/ge;
-		$out =~ s/$CREDENTIAL_RE/_pf_credential($state, $1)/ge;
+		$out =~ s/$CREDENTIAL_RE/_pf_credential_match($state, $1, $2, $3, $4, $&)/ge;
 		for my $re (@SECRET_RES) {
 			$out =~ s/$re/_pf_take($state, 'SECRET', 'secret', '')/ge;
 		}
@@ -1274,6 +1398,15 @@ sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 	my $system = (defined $$system_ref && !ref $$system_ref)
 		? privacy_filter_apply($state, $$system_ref)
 		: $$system_ref;
+	my $media_cfg = ref $policy->{'media'} eq 'HASH' ? $policy->{'media'} : {};
+	my %media_kind = (
+		images => 'image', image => 'image', audio => 'audio',
+		video => 'video', files => 'files', documents => 'documents',
+	);
+	my $media_on = sub {
+		my ($kind) = @_;
+		return _pf_bool($media_cfg->{$kind}, $kind eq 'audio' ? 0 : 1);
+	};
 	my @out;
 	my $clean_content = sub {
 		my ($c) = @_;
@@ -1282,9 +1415,13 @@ sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 			my @parts;
 			for my $p (@$c) {
 				if (ref $p eq 'HASH') {
+					my $type = $p->{'type'} // '';
+					next if $type =~ /^image/i && !$media_on->('image');
+					next if $type =~ /^(?:input_)?audio/i && !$media_on->('audio');
+					next if $type =~ /^video/i && !$media_on->('video');
 					my %copy = %$p;
 					if (defined $copy{'text'} && !ref $copy{'text'}
-						&& ($copy{'type'} // '') !~ /^(?:image|input_audio|audio|document)/i) {
+						&& $type !~ /^(?:image|input_audio|audio|document)/i) {
 						$copy{'text'} = privacy_filter_apply($state, $copy{'text'});
 					}
 					push @parts, \%copy;
@@ -1299,8 +1436,18 @@ sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 		return $c;
 	};
 	for my $m ( ref $messages eq 'ARRAY' ? @$messages : () ) {
-		if (ref $m eq 'HASH' && defined $m->{'content'} && (!ref $m->{'content'} || ref $m->{'content'} eq 'ARRAY')) {
-			push @out, { %$m, 'content' => $clean_content->($m->{'content'}) };
+		if (ref $m eq 'HASH') {
+			my %copy = %$m;
+			for my $key (keys %media_kind) {
+				next unless exists $copy{$key};
+				my $kind = $media_kind{$key};
+				if (!$media_on->($kind)) { delete $copy{$key}; next; }
+				$copy{$key} = _pf_clean_image_media($copy{$key}) if $kind eq 'image';
+			}
+			if (defined $m->{'content'} && (!ref $m->{'content'} || ref $m->{'content'} eq 'ARRAY')) {
+				$copy{'content'} = $clean_content->($m->{'content'});
+			}
+			push @out, \%copy;
 		}
 		else {
 			push @out, $m;

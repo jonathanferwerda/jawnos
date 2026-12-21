@@ -5,8 +5,9 @@
 #   perl scripts/project_harness.pl --init DIR [--label L] [--base-ref R]
 #                                   [--no-index] [--force]
 #
-# Copies this tree's scripts/where.pl (the name locator) and
-# scripts/code_index.pl (the semantic index) into DIR/scripts/, writes a short
+# Copies this tree's scripts/where.pl (the name locator),
+# scripts/code_index.pl (the semantic index) and the privacy filter module into
+# DIR/scripts/ and DIR/lib/JawnOS/Domain/, writes a short
 # AGENTS.md there when the folder has none, and builds DIR's first semantic
 # index (run/code_index.db under DIR) unless --no-index is given. Existing
 # files are kept unless --force: a project's own where.pl and AGENTS.md are
@@ -70,6 +71,23 @@ foreach my $name (qw(where.pl code_index.pl)) {
 	copy($from, $to) or die "project_harness: cannot copy $name into $scripts: $!\n";
 	chmod 0755, $to;
 	print ($existed ? "updated $to\n" : "copied  $to\n");
+}
+
+# The locator and index apply the privacy filter; a foreign project has no
+# JawnOS lib tree, so carry the one module they load.
+{
+	my $from = "$root/lib/JawnOS/Domain/PrivacyFilter.pm";
+	my $to = "$target/lib/JawnOS/Domain/PrivacyFilter.pm";
+	if (-f $from) {
+		make_path("$target/lib/JawnOS/Domain");
+		if (!-e $to || $force) {
+			copy($from, $to) or die "project_harness: cannot copy PrivacyFilter.pm: $!\n";
+			print "copied  $to\n";
+		}
+		else {
+			print "kept    $to\n";
+		}
+	}
 }
 
 my $detected_test_command;

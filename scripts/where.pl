@@ -145,16 +145,18 @@ my $where_pf_state;
 sub where_privacy_filter {
 	my ($text) = @_;
 	return $text unless defined $text && length $text;
-	my $mod = "$real_root/lib/JawnOS/Domain/PrivacyFilter.pm";
+	my $mod = (defined $ENV{'JAWNOS_PRIVACY_MODULE'} && length $ENV{'JAWNOS_PRIVACY_MODULE'})
+		? $ENV{'JAWNOS_PRIVACY_MODULE'} : "$real_root/lib/JawnOS/Domain/PrivacyFilter.pm";
 	unless (defined &subs::privacy_filter_apply) {
-		return $text unless -f $mod;
-		eval { require $mod; 1 } or return $text;
+		return "[privacy filter unavailable: output withheld]\n" unless -f $mod;
+		eval { require $mod; 1 } or return "[privacy filter unavailable: output withheld]\n";
 	}
 	unless ($where_pf_state) {
 		$where_pf_state = eval { subs::privacy_filter_index_state() };
-		return $text unless ref $where_pf_state eq 'HASH';
+		return "[privacy filter unavailable: output withheld]\n" unless ref $where_pf_state eq 'HASH';
 	}
-	return eval { subs::privacy_filter_apply($where_pf_state, $text) } // $text;
+	my $out = eval { subs::privacy_filter_apply($where_pf_state, $text) };
+	return defined $out ? $out : "[privacy filter failed: output withheld]\n";
 }
 {
 	my $saved;
@@ -164,7 +166,7 @@ sub where_privacy_filter {
 		select(WHERE_PRIVACY_OUT);
 		END {
 			my $out = eval { where_privacy_filter($where_pf_buf) };
-			$out = $where_pf_buf if $@ || !defined $out;
+			$out = "[privacy filter failed: output withheld]\n" if $@ || !defined $out;
 			print {$where_pf_stdout} $out
 				if defined $where_pf_stdout && length $out;
 			close $where_pf_stdout if defined $where_pf_stdout;

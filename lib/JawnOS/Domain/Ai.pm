@@ -847,6 +847,13 @@ sub whisper_peer_transcribe {
 	# it on a peer that advertises the tool. The audio rides base64 on the wire.
 	# '' when no peer answers (the caller then tries its own fallback).
 	my ($raw, $lang) = @_;
+	eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_policy;
+	return '' unless defined &subs::privacy_filter_policy;
+	my $pf = eval { &subs::privacy_filter_policy('peer', 'transcription', {}) };
+	return '' unless ref $pf eq 'HASH';
+	if ($pf->{'enabled'} && !(ref $pf->{'media'} eq 'HASH' && $pf->{'media'}{'audio'})) {
+		return '';
+	}
 	my $timing = $subs::GUIDE_TIMING_CURRENT;
 	return '' if $whisper_no_peer;
 	my $peer_start = &subs::guide_timing_clock() if $timing;

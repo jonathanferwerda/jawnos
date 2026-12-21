@@ -301,6 +301,7 @@ is(subs::transcribe_local_engine('groq:whisper-large-v3'), undef, 'a cloud model
 {
 	my @sent;
 	local *subs::whisper_available = sub { 0 };
+	local *subs::privacy_filter_policy = sub { { enabled => 1, media => { audio => 1 } } };
 	local *crew::dispatch = sub {
 		my ($kind, $payload) = @_;
 		push @sent, [ $kind, $payload ];
@@ -609,6 +610,7 @@ foreach my $surface (qw(watch teletype)) {
 	{
 		local *subs::ai_role_models = sub { ('local:whisper.cpp', '') };
 		local *subs::whisper_available = sub { 0 };
+		local *subs::privacy_filter_policy = sub { { enabled => 1, media => { audio => 1 } } };
 		local *crew::dispatch = sub {
 			return { ok => 1, result => { text => "the peer heard the $surface clip" } };
 		};

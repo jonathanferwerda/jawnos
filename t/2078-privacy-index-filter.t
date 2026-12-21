@@ -169,4 +169,25 @@ subs::preload($_) for qw(
 	like($output, qr/\[redacted body part\]_thing/, 'and shows the fixed placeholder in the symbol name');
 }
 
+# where.pl fails closed when its privacy module cannot load
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $file = "$tmp/where-fail.pm";
+	open(my $fh, '>', $file) or die $!;
+	print {$fh} "package T;\nsub leak {\n\tmy \$x = 'jane\@example.com';\n}\n1;\n";
+	close $fh;
+	local $ENV{'JAWNOS_WHERE_LOG_OFF'} = 1;
+	local $ENV{'JAWNOS_PRIVACY_MODULE'} = '/nonexistent/PrivacyFilter.pm';
+	my $err = gensym();
+	my $pid = open3(my $in, my $out, $err, $^X, "$root/scripts/where.pl", '--outline', $file);
+	close $in;
+	local $/;
+	my $output = <$out> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	like($output, qr/output withheld/, 'where.pl withholds output when the privacy filter is unavailable');
+	unlike($output, qr/jane\@example\.com/, 'and leaks no raw value');
+}
+
 done_testing();

@@ -249,6 +249,11 @@ subtest 'web_search flattens enabled engines and marks the results untrusted' =>
 	local *Manager::search_web_matches = sub { die "engine down\n"; };
 	like(act({ action => 'web_search', query => 'x' }, { access => 'guard' }),
 		qr/^web search failed: engine down/, 'an engine failure is reported, not hidden');
+	@calls = ();
+	my $email = join('@', 'email_test', 'example.com');
+	my $pf = act({ action => 'web_search', query => 'find ' . $email }, { access => 'guard' });
+	like($pf, qr/^refused: .*private data/i, 'a query with hidden values is refused before search');
+	is(scalar(@calls), 0, 'and the search engine was not called');
 };
 
 subtest 'web_fetch returns readable text and links through the public-http reader' => sub {
@@ -279,13 +284,16 @@ subtest 'web_fetch returns readable text and links through the public-http reade
 	local *Manager::search_read_page = sub {
 		return { ok => 0, error => 'That address is not a public page.' };
 	};
-	like(act({ action => 'web_fetch', url => 'http://127.0.0.1/secret' }, { access => 'off' }),
+	like(act({ action => 'web_fetch', url => 'https://private.example/secret' }, { access => 'off' }),
 		qr/^web fetch refused: That address is not a public page\./,
 		'the public-http guard refusal is passed through');
 	like(act({ action => 'web_fetch', url => 'file:///etc/passwd' }, { access => 'off' }),
 		qr/^refused: web_fetch needs an http\(s\) "url"/, 'non-http URLs are refused before any fetch');
 	like(act({ action => 'web_fetch', url => 'https://example.com', host => 'peer-one' }, { access => 'off' }),
 		qr/^refused: web_fetch runs on the conversation host/, 'a remote host parameter is refused');
+	my $email = join('@', 'email_test', 'example.com');
+	my $pf = act({ action => 'web_fetch', url => 'https://example.com/' . $email }, { access => 'off' });
+	like($pf, qr/^refused: .*private data/i, 'a URL with hidden values is refused before fetch');
 };
 
 # --- remote console over the peer rail --------------------------------------

@@ -30,11 +30,13 @@ whole `Authorization: Bearer` / `Basic` headers and URI userinfo
 (`postgres://user:pass@host`) are hidden too.
 
 Not covered automatically: non-English word lists (add terms with `extra_terms`),
-image/vision content (the text prompt is filtered, the image bytes are not) and
-raw speech audio. Cloud transcription is refused while the filter is on unless
-the setting opts in with `media.audio: 1`; local whisper is unaffected. Embedding
-texts and queries are filtered with the fixed-label index state before they are
-sent to a remote embedding endpoint.
+image/vision content (the text prompt is filtered and image metadata is stripped
+for remote calls, but the pixels themselves are not redacted; `media.image: 0`
+drops images), and raw speech audio. Audio, video, files and documents media are
+dropped for remote calls unless the matching `media` flag is on; cloud and peer
+transcription are refused while `media.audio` is off. Local whisper is unaffected.
+Embedding texts and queries are filtered with the fixed-label index state before
+they are sent to a remote embedding endpoint.
 
 ## Where it runs
 
@@ -51,6 +53,8 @@ sent to a remote embedding endpoint.
 - **Coding `sql` tool:** `lib/JawnOS/Manager/Part29.pm` redacts secret/PII
   columns whole and filters every cell value and column header; the result
   reports how many values were replaced.
+- **Coding web tools:** `web_search` and `web_fetch` refuse a query or URL that
+  the privacy filter would hide, before any external request is made.
 - **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic` and `jawnos_run`; all output
   is filtered. `jawnos_run` is the filtered shell for audits/tests.
@@ -136,7 +140,7 @@ categories, personal and anatomy restored, local Ollama untouched).
   },
   "extra_terms": ["Project X"],
   "known_names": 1,
-  "media": { "image": 1, "audio": 0 },
+  "media": { "image": 1, "audio": 0, "video": 1, "files": 1, "documents": 1 },
   "vault": { "enabled": 1, "ttl": 14400, "refresh": 1800 },
   "providers": {
     "alibaba": { "categories": { "anatomy": 1 } }
@@ -153,10 +157,11 @@ categories, personal and anatomy restored, local Ollama untouched).
   names you do not want sent to a provider. Known person names from the house
   `people` table are merged in automatically when `known_names` is on (default);
   set `known_names: 0` to turn that off.
-- `media`: `image` (1 by default; the prompt is filtered, image bytes are not)
-  and `audio` (0 by default; when 0, `ai_transcribe_cloud_result` refuses to send
-  raw speech to a cloud provider and points at local whisper). Set
-  `media.audio: 1` to allow cloud transcription while the filter is on.
+- `media`: per-kind media policy for remote model calls. `image`, `video`, `files`
+  and `documents` default to 1 (`media.image` also strips EXIF/text metadata from
+  JPEG/PNG/WebP data and drops the media key when 0); `audio` defaults to 0, which
+  drops audio media and refuses cloud and peer speech transcription. Set
+  `media.audio: 1` to allow raw audio while the filter is on.
 - `vault`: the scoped agent-thread vault. `ttl` is the idle lifetime in seconds
   (clamped under 5h, default 4h); `refresh` is how often activity slides the
   expiry forward (default 1800s, at least 30s); `enabled => 0` keeps scoped

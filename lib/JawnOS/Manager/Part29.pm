@@ -3912,6 +3912,25 @@ our $coding_terminal_max_chars = 16384;
 
 # Run one coding action and hand back its observation as plain text. The verbs
 # are the same ones help::coding_prompt offers (gb::coding_tools).
+# Filter or refuse a query/URL before it leaves the machine for an external
+# service. Returns '' when clean, or the refusal reason when hidden data is present.
+my $coding_privacy_outbound = sub {
+	my ($role, $text) = @_;
+	return '' unless defined $text && !ref $text && length $text;
+	eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_policy;
+	return 'the privacy filter is unavailable; that request was not sent' unless defined &subs::privacy_filter_policy;
+	my $policy = eval { &subs::privacy_filter_policy('search', 'coding_assistant', {}) };
+	return 'the privacy filter could not start; that request was not sent' unless ref $policy eq 'HASH';
+	return '' unless $policy->{'enabled'};
+	my %fixed = %$policy;
+	$fixed{'restore'} = { map { $_ => 0 } qw(secret personal profanity anatomy custom) };
+	my ($out, $report) = eval { &subs::privacy_filter_text($text, \%fixed) };
+	return 'the privacy filter failed; that request was not sent'
+		unless defined $out && ref $report eq 'HASH';
+	return '' unless ($report->{'replaced'} || 0) || $out ne $text;
+	return 'privacy filter: that request contains private data (names, addresses, emails, phone numbers or other hidden values)';
+};
+
 sub coding_execute($c, $action, $touched, $opt = undef) {
 	my $a = $action->{'action'} // '';
 	# The run's keep-warm ping while a long command waits. The runner calls the
@@ -4620,6 +4639,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$query =~ s/^\s+|\s+$//g;
 		return 'refused: web_search needs a "query"' unless length $query;
 		$query = substr($query, 0, 300);
+		my $pf_refusal = $coding_privacy_outbound->('search', $query);
+		return 'refused: ' . $pf_refusal if length $pf_refusal;
 		my $limit = $action->{'limit'};
 		$limit = 8 unless defined $limit && !ref $limit && "$limit" =~ /^\d+$/;
 		$limit = 1 if $limit < 1;
@@ -4681,6 +4702,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$url =~ s/^\s+|\s+$//g;
 		return 'refused: web_fetch needs an http(s) "url"' unless $url =~ m{^https?://[^\s/]+}i;
 		return 'refused: that URL is longer than 2000 characters' if length $url > 2000;
+		my $pf_refusal = $coding_privacy_outbound->('fetch', $url);
+		return 'refused: ' . $pf_refusal if length $pf_refusal;
 		my $page = eval { search_read_page($url) };
 		if ($@) {
 			my $why = $@;

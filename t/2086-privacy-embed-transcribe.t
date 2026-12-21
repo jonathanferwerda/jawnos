@@ -87,4 +87,32 @@ local *subs::ai_provider_is_custom = sub { 0 };
 	is(scalar(@{ $ua->{posted} || [] }), 1, 'the audio was posted once');
 }
 
+# peer transcription follows the same raw-audio policy
+{
+	local $subs::GUIDE_TIMING_CURRENT = undef;
+	my @dispatched;
+	local *crew::dispatch = sub {
+		my ($name, $args) = @_;
+		push @dispatched, [ $name, $args ];
+		return { ok => 1, result => { text => 'peer text' } };
+	};
+	local *subs::privacy_filter_policy = sub { { enabled => 1, media => { audio => 0 } } };
+	is(subs::whisper_peer_transcribe('RIFFdata', 'en'), '',
+		'raw audio is not sent to a peer while media.audio is off');
+	is(scalar(@dispatched), 0, 'the peer was not dispatched');
+}
+{
+	local $subs::GUIDE_TIMING_CURRENT = undef;
+	my @dispatched;
+	local *crew::dispatch = sub {
+		my ($name, $args) = @_;
+		push @dispatched, [ $name, $args ];
+		return { ok => 1, result => { text => 'peer text' } };
+	};
+	local *subs::privacy_filter_policy = sub { { enabled => 1, media => { audio => 1 } } };
+	is(subs::whisper_peer_transcribe('RIFFdata', 'en'), 'peer text',
+		'media.audio=1 allows peer transcription');
+	is(scalar(@dispatched), 1, 'the peer received one dispatch');
+}
+
 done_testing();

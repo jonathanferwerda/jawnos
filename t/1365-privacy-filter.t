@@ -13,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use JSON::PP qw(encode_json decode_json);
+use MIME::Base64 qw(encode_base64 decode_base64);
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use DBI;
@@ -226,6 +227,63 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 	unlike($named, qr/Jordan|Alexandria/, 'known names from the environment are hidden');
 	my $os = subs::privacy_filter_start(subs::privacy_filter_policy('alibaba', 'test', { privacy_filter => { known_names => 0 } }));
 	like(subs::privacy_filter_apply($os, 'Jordan told Alexandria'), qr/Jordan/, 'known_names can be turned off');
+}
+
+# secret forms and code preservation
+{
+	my $state = subs::privacy_filter_start(policy('alibaba', { privacy_filter => { known_names => 0 } }));
+	my $out = subs::privacy_filter_apply($state,
+		'SECRET_KEY=abc123 PRIVATE_KEY=abc123 aws_secret_access_key=abc123 auth=abc123 sig=abc123 '
+		. 'password => "hunter2"');
+	unlike($out, qr/abc123|hunter2/, 'key-suffix, auth/sig and fat-comma secrets are hidden');
+	like($out, qr/\[redacted credential\]/, 'and use the fixed credential label');
+	my $code = 'my $secret = sub { 1 }; my $token = $secret->($x);';
+	is(subs::privacy_filter_apply($state, $code), $code, 'source expressions are not mistaken for secrets');
+	my $auth_code = "my \$auth = 'required';";
+	is(subs::privacy_filter_apply($state, $auth_code), $auth_code, 'a variable assignment is not treated as a secret');
+	my $pkg = 'Manager::action_7408';
+	is(subs::privacy_filter_apply($state, $pkg), $pkg, 'a package separator is not mistaken for IPv6');
+}
+
+# media policy and image metadata stripping
+{
+	my $png = "\x89PNG\r\n\x1a\n"
+		. pack('N', 13) . 'IHDR' . ("\0" x 13) . ("\0" x 4)
+		. pack('N', length('secret-location')) . 'tEXt' . 'secret-location' . ("\0" x 4)
+		. pack('N', 0) . 'IEND' . ("\0" x 4);
+	my $b64 = encode_base64($png, '');
+	my $system = 'Rules';
+	my $msgs = [ { role => 'user', content => 'look',
+		images => [ { data => $b64, mime => 'image/png' } ] } ];
+	my ($state, undef, $out) = subs::privacy_filter_outbound('openai', 'visual_assistant',
+		{ privacy_filter => { known_names => 0 } }, \$system, $msgs);
+	my $clean = decode_base64($out->[0]{'images'}[0]{'data'});
+	like($clean, qr/^\x89PNG/s, 'the image bytes survive');
+	unlike($clean, qr/secret-location/, 'image metadata is stripped before a remote model');
+	is($msgs->[0]{'images'}[0]{'data'}, $b64, 'the caller image is not mutated');
+
+	my $jpeg = "\xFF\xD8" . "\xFF\xE1" . pack('n', 8) . "Exif\0\0"
+		. "\xFF\xDA" . pack('n', 4) . "\0\0" . "\x11\x22\xFF\xD9";
+	my $jmsgs = [ { role => 'user', content => 'look',
+		images => [ { data => encode_base64($jpeg, ''), mime => 'image/jpeg' } ] } ];
+	my (undef, undef, $jout) = subs::privacy_filter_outbound('openai', 'visual_assistant',
+		{ privacy_filter => { known_names => 0 } }, \$system, $jmsgs);
+	my $jclean = decode_base64($jout->[0]{'images'}[0]{'data'});
+	like($jclean, qr/^\xFF\xD8/s, 'the JPEG bytes survive');
+	unlike($jclean, qr/Exif/, 'JPEG EXIF segments are stripped too');
+
+	my (undef, undef, $noimg) = subs::privacy_filter_outbound('openai', 'visual_assistant',
+		{ privacy_filter => { known_names => 0, media => { image => 0 } } }, \$system, $msgs);
+	ok(!exists $noimg->[0]{'images'}, 'media.image=0 drops images');
+
+	my $amsgs = [ { role => 'user', content => 'listen',
+		audio => [ { data => 'QUJD', mime => 'audio/wav' } ] } ];
+	my (undef, undef, $audio_off) = subs::privacy_filter_outbound('openai', 'test',
+		{ privacy_filter => { known_names => 0 } }, \$system, $amsgs);
+	ok(!exists $audio_off->[0]{'audio'}, 'media.audio=0 drops audio by default');
+	my (undef, undef, $audio_on) = subs::privacy_filter_outbound('openai', 'test',
+		{ privacy_filter => { known_names => 0, media => { audio => 1 } } }, \$system, $amsgs);
+	ok(exists $audio_on->[0]{'audio'}, 'media.audio=1 keeps audio');
 }
 
 # array message content is filtered in its text parts
