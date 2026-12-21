@@ -83,15 +83,39 @@ copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/Privac
 	or die "copy PrivacyFilter.pm: $!";
 put_file("$repo/scripts/tests_for.pl", <<'FAKE');
 #!/usr/bin/perl
-my $rel = $ARGV[-1] // '';
+use strict;
+use warnings;
+use JSON::PP ();
+my @args = @ARGV;
 if (my $log = $ENV{AW_TESTS_FOR_LOG}) {
 	open(my $fh, '>>', $log) or die "open $log: $!";
-	print $fh "$rel\n";
+	print $fh join(' ', @args), "\n";
 	close $fh;
 }
-exit 0 if $rel =~ /NoTest/;
-print "t/fake-things.t tests for $rel\n";
-print "t/fake-other.t tests for $rel\n" if $rel =~ /BatchB/;
+my @rels;
+for (my $i = 0; $i < @args; $i++) {
+	if ($args[$i] eq '--files') { push @rels, @args[$i + 1 .. $#args]; last; }
+}
+my @tests = ();
+if (grep { /NoTest/ } @rels) {
+	@tests = ();
+}
+elsif (grep { /ManyTests/ } @rels) {
+	@tests = map { "t/many-$_.t" } 1 .. 25;
+}
+else {
+	push @tests, 't/fake-things.t';
+	push @tests, 't/fake-other.t' if grep { /BatchB/ } @rels;
+}
+my @unmapped = grep { /GateNote/ } @rels;
+my @deferred = @unmapped ? ('t/99-untested.t') : ();
+print JSON::PP->new->utf8->canonical->encode({
+	tests => \@tests,
+	unmapped => \@unmapped,
+	deferred => \@deferred,
+	gate => 1,
+}), "\n";
+exit 0;
 FAKE
 chmod(0755, "$repo/scripts/tests_for.pl");
 put_file("$repo/scripts/run_tests.pl", <<'FAKE');
@@ -405,7 +429,9 @@ my $tfor_log = "$tmp/tests-for.log";
 	like($out, qr/test: PASS \(1 file\(s\)\)/, '--test prints a PASS summary');
 	like($out, qr/tests: t\/fake-things\.t/, 'hints still list the tests');
 	my @tfor = grep { length } split /\n/, read_raw($tfor_log);
-	is(scalar(@tfor), 1, 'tests_for.pl is run once per file when hints and --test both need it');
+	is(scalar(@tfor), 1, 'tests_for.pl runs once for hints and --test');
+	like($tfor[0] // '', qr/--json --gate --files lib\/TestPass\.pm/,
+		'it uses the gate picker and passes the path');
 	like(read_raw($test_log), qr/--jobs 2 t\/fake-things\.t/, 'runs run_tests.pl with --jobs 2 and the test');
 }
 put_file("$wt/lib/TestFail.pm", "package T;\n1;\n");
@@ -427,6 +453,20 @@ put_file("$wt/lib/TestFail.pm", "package T;\n1;\n");
 	($code, $out, $err) = run_aw($wt, "package NoTest;\n1;\n", '--test', 'lib/NoTest.pm');
 	is($code, 0, '--test with no claimed tests exits 0');
 	like($out, qr/test: none claimed \(skipped\)/, '--test says none claimed');
+}
+{
+	local $ENV{AW_TEST_MODE} = 'pass';
+	($code, $out, $err) = run_aw($wt, "package GateNote;\n1;\n", '--test', 'lib/GateNote.pm');
+	is($code, 0, '--test with gate notes exits 0') or diag("stderr: $err\n$out");
+	like($out, qr/^hint: no test claims lib\/GateNote\.pm/m, 'hints name an unmapped path');
+	like($out, qr/^hint: deferred to promotion: t\/99-untested\.t$/m, 'hints name a deferred audit');
+}
+{
+	local $ENV{AW_TEST_MODE} = 'pass';
+	($code, $out, $err) = run_aw($wt, "package ManyTests;\n1;\n", '--test', 'lib/ManyTests.pm');
+	is($code, 0, '--test with many tests exits 0') or diag("stderr: $err\n$out");
+	like($out, qr/tests: .*\(\+5 more\)/, 'the tests hint is capped with a count');
+	like($out, qr/^hint: test selection has 5 more test\(s\)/m, 'and a hint names the extra tests');
 }
 
 # --- --batch writes new and patched files, hunks and union tests -------------

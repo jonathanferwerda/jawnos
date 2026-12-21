@@ -41,6 +41,7 @@ use Symbol qw(gensym);
 my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $json, $quiet, $help, $expect_sha256);
 my (@j_files, @j_tests, @j_help, @j_hints, @j_diff);
 my %j_tests_seen;
+my $HINT_TEST_CAP = 20;
 my $j_test;
 GetOptions(
 	'patch'    => \$patch,
@@ -795,25 +796,61 @@ sub path_hints {
 	return @hints;
 }
 
-# tests_for.pl --list-for, cached so hints and --test share one lookup per file.
+# The gate-tier picker (scripts/tests_for.pl --json --gate --files), the same
+# selection tests_for.pl --run and the MCP jawnos_tests use. Cached per root
+# and path list so hints and --test share one lookup.
 my %tests_for_cache;
-sub tests_for_rel {
-	my ($root, $rel) = @_;
-	my $key = "$root\0$rel";
-	return @{ $tests_for_cache{$key} } if exists $tests_for_cache{$key};
-	my @tests;
-	my %seen;
-	if (-f "$root/scripts/tests_for.pl") {
-		my ($tout) = run_in($root, 20, $^X, "$root/scripts/tests_for.pl", '--list-for', $rel);
-		for my $line (split /\n/, ($tout // '')) {
-			if ($line =~ m{^\s*(t/[\w./-]+\.t)\b}) {
-				push @tests, $1 unless $seen{$1}++;
-				last if @tests >= 8;
+sub tests_for_selection {
+	my ($records) = @_;
+	my (@tests, @unmapped, @deferred);
+	my (%seen_t, %seen_u, %seen_d, %roots, @order);
+	for my $rec (@$records) {
+		my $root = $rec->{'root'};
+		next unless defined $root && length $root;
+		push @order, $root unless $roots{$root}++;
+	}
+	for my $root (@order) {
+		my (@rels, %seen_r);
+		for my $rec (@$records) {
+			next unless defined $rec->{'root'} && $rec->{'root'} eq $root;
+			my $rel = $rec->{'rel'};
+			next unless defined $rel && length $rel;
+			push @rels, $rel unless $seen_r{$rel}++;
+		}
+		next unless @rels;
+		my $key = $root . "\0" . join("\0", @rels);
+		my $res = $tests_for_cache{$key};
+		unless ($res) {
+			$res = { tests => [], unmapped => [], deferred => [] };
+			if (-f "$root/scripts/tests_for.pl") {
+				my ($tout) = run_in($root, 30,
+					$^X, "$root/scripts/tests_for.pl", '--json', '--gate', '--files', @rels);
+				my $decoded;
+				for my $line (reverse split /\n/, ($tout // '')) {
+					next unless $line =~ /^\s*\{/;
+					$decoded = eval { JSON::PP->new->utf8->decode($line) };
+					last if ref $decoded eq 'HASH';
+				}
+				if (ref $decoded eq 'HASH' && ref $decoded->{'tests'} eq 'ARRAY') {
+					for my $k (qw(tests unmapped deferred)) {
+						next unless ref $decoded->{$k} eq 'ARRAY';
+						$res->{$k} = [ grep { defined $_ && !ref $_ } @{ $decoded->{$k} } ];
+					}
+				}
 			}
+			$tests_for_cache{$key} = $res;
+		}
+		for my $t (@{ $res->{'tests'} }) {
+			push @tests, $t unless $seen_t{$t}++;
+		}
+		for my $u (@{ $res->{'unmapped'} }) {
+			push @unmapped, $u unless $seen_u{$u}++;
+		}
+		for my $d (@{ $res->{'deferred'} }) {
+			push @deferred, $d unless $seen_d{$d}++;
 		}
 	}
-	$tests_for_cache{$key} = \@tests;
-	return @tests;
+	return { tests => \@tests, unmapped => \@unmapped, deferred => \@deferred };
 }
 
 sub prose_rel {
@@ -878,14 +915,10 @@ sub emit_json_success {
 
 sub emit_hints {
 	my ($records) = @_;
-	my @tests;
-	my %seen_t;
-	for my $rec (@$records) {
-		for my $t (tests_for_rel($rec->{'root'}, $rec->{'rel'})) {
-			push @tests, $t unless $seen_t{$t}++;
-		}
-	}
-	note_test($_) for @tests;
+	my $selection = tests_for_selection($records);
+	my @tests = @{ $selection->{'tests'} };
+	my @shown = @tests > $HINT_TEST_CAP ? @tests[0 .. $HINT_TEST_CAP - 1] : @tests;
+	note_test($_) for @shown;
 	my @help_lines;
 	my %seen_help;
 	for my $rec (@$records) {
@@ -903,6 +936,22 @@ sub emit_hints {
 	push @j_help, @help_lines;
 	my @hints;
 	my %seen_h;
+	if (@tests > @shown) {
+		my $extra = scalar(@tests) - scalar(@shown);
+		my $h = "test selection has $extra more test(s); run scripts/tests_for.pl --json --gate --files ... for the full list";
+		$seen_h{$h}++;
+		push @hints, $h;
+	}
+	for my $u (@{ $selection->{'unmapped'} }) {
+		my $h = "no test claims $u; the gate runs its t/00-load.t pin (promotion runs the full suite)";
+		next if $seen_h{$h}++;
+		push @hints, $h;
+	}
+	for my $d (@{ $selection->{'deferred'} }) {
+		my $h = "deferred to promotion: $d";
+		next if $seen_h{$h}++;
+		push @hints, $h;
+	}
 	for my $rec (@$records) {
 		for my $hint (path_hints($rec->{'rel'}, $rec->{'is_new'}, $rec->{'previous'}, $rec->{'new_text'}, $rec->{'root'})) {
 			next if $seen_h{$hint}++;
@@ -911,8 +960,9 @@ sub emit_hints {
 	}
 	push @j_hints, @hints;
 	return if $json || $quiet;
-	if (@tests) {
-		print 'tests: ' . join(', ', @tests) . "\n";
+	if (@shown) {
+		print 'tests: ' . join(', ', @shown)
+			. (@tests > @shown ? ' (+' . (scalar(@tests) - scalar(@shown)) . ' more)' : '') . "\n";
 	}
 	else {
 		my @prose = grep { prose_rel($_->{'rel'}) } @$records;
@@ -1018,14 +1068,12 @@ sub print_hunks {
 sub run_scoped_tests {
 	my ($records) = @_;
 	my $root = $records->[0]{'root'};
-	my @tests;
-	my %seen;
-	for my $rec (@$records) {
-		for my $t (tests_for_rel($rec->{'root'}, $rec->{'rel'})) {
-			push @tests, $t unless $seen{$t}++;
-		}
+	my $selection = tests_for_selection($records);
+	my @tests = @{ $selection->{'tests'} };
+	for my $i (0 .. $#tests) {
+		last if $i >= $HINT_TEST_CAP;
+		note_test($tests[$i]);
 	}
-	note_test($_) for @tests;
 	unless (-f "$root/scripts/tests_for.pl") {
 		$j_test = { status => 'skipped', files => [], exit => 0, lines => [] };
 		print "test: skipped (tests_for.pl not present)\n" unless $json;

@@ -104,8 +104,10 @@ perl scripts/agent_write.pl --batch <<'JSON'
 JSON
 ```
 
-`--test` runs the scoped tests after the write (the same tests listed in
-`tests:`), printing `test: PASS (N file(s))`, `test: FAIL (exit N)` with capped
+`--test` runs the scoped tests after the write (the same gate-tier selection
+listed in `tests:`, from `scripts/tests_for.pl --json --gate --files`; whole-tree
+audits are deferred to promotion), printing `test: PASS (N file(s))`,
+`test: FAIL (exit N)` with capped
 failing lines, `test: none claimed (skipped)`, or `test: skipped (...)` when the
 scripts are absent. A test failure exits non-zero but does **not** roll back the
 file. `--no-check` skips the syntax check; `--no-hints` skips the post-write
@@ -157,9 +159,11 @@ command.
   symlink destination, and creates missing parent directories.
 - Checks `.pm`/`.pl`/`.t` with `perl -Ilib -c` and `.json` with a JSON parse;
   a broken write is restored (or removed if new) and exits non-zero.
-- Prints `tests:` from `scripts/tests_for.pl --list-for`, `help:` from
+- Prints `tests:` from `scripts/tests_for.pl --json --gate --files` (the gate
+  tier; up to 20 shown), `help:` from
   `scripts/where.pl <path>`, and path-specific `hint:` lines (name maps, help
-  topic, jawncode, language, icons, firmware, new-file test claim).
+  topic, jawncode, language, icons, firmware, new-file test claim,
+  unmapped/deferred selection notes).
 
 ## Delegating to a subagent
 

@@ -171,6 +171,9 @@ raw term. The same restore runs on a `jawnos_run` command before it executes.
 Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `files` (with `path`, `display`, `rel`, `sha256`, `hunks`), `tests`,
 `help`, `hints`, `test`, `diff`; the read-side tools return plain filtered text.
+The `test` option and the returned `tests` use the gate-tier picker
+(`scripts/tests_for.pl --json --gate --files`), the same selection as
+`jawnos_tests`.
 A refusal or non-zero exit from `agent_write.pl` is returned as a tool result
 with `isError: true` and JSON `{"ok":false,"error":"..."}` on stdout; it is not
 a JSON-RPC error. Bad
