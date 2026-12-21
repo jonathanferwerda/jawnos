@@ -49,6 +49,19 @@ my $SPAWN_LOCK :shared;
 my $SPAWN_LIMIT = 8;
 my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
 
+# Long tool calls yield instead of blocking the agent past the provider's
+# prefix-cache lifetime. The model runs in the agent client (Zed on the laptop
+# or table), so this server cannot replay the conversation prefix itself; when
+# a tool has run this long it returns "still running" with a job id, and the
+# next model turn (a jawnos_run {"job":...} wait) refreshes the provider's
+# cache before it expires. The interval matches the Coding agent's keep-warm
+# ping default. JAWNOS_MCP_KEEP_WARM_SECONDS overrides it for tests or a
+# tighter provider TTL; 0 turns yielding off.
+my $KEEP_WARM_DEFAULT = 120;
+my %JOBS :shared;
+my $JOBS_LOCK :shared;
+my $JOB_SEQ :shared = 0;
+
 # Every read-side tool returns text through the privacy filter. A scope is the
 # unique identifier for one agent thread: placeholders and the sealed vault are
 # per scope, so repeated reads in the thread keep the same tokens and a
@@ -576,16 +589,20 @@ sub tool_list {
 				. 'folder; timeout is seconds (default 60, max 300). Commands that read code '
 				. 'produce filtered placeholders, not raw private or censor-triggering terms. Do not '
 				. 'shell out to scripts/where.pl or scripts/code_index.pl; use jawnos_where and '
-				. 'jawnos_semantic so the lookup is recorded and attributed to the agent.',
+				. 'jawnos_semantic so the lookup is recorded and attributed to the agent. A long '
+				. 'tool call (this or spawn_agent or a tested write) yields after about two minutes '
+				. 'with a job id so the agent can take a model turn and keep its prompt cache warm: '
+				. 'call jawnos_run with only {"job":"..."} to keep waiting, and repeat until the '
+				. 'result arrives.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					command => { type => 'string' },
 					cwd => { type => 'string' },
 					timeout => { type => 'integer' },
+					job => { type => 'string', description => 'Job id from a long tool that answered "still running"; call with only job to keep waiting' },
 					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
-				required => ['command'],
 				additionalProperties => JSON::PP::false(),
 			},
 		},
@@ -930,8 +947,16 @@ sub call_where_tool {
 sub call_run_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(command cwd timeout scope));
+	my $e = check_keys($args, qw(command cwd timeout job scope));
 	return _bad_arg($e) if defined $e;
+	if (defined $args->{job}) {
+		my $job = $args->{job};
+		return _bad_arg('job must be a non-empty string')
+			unless is_str($job) && length $job && length($job) <= 120;
+		return _bad_arg('job cannot be combined with command, cwd or timeout')
+			if exists $args->{command} || exists $args->{cwd} || exists $args->{timeout};
+		return wait_job_tool($job, $scope);
+	}
 	my $cmd = $args->{command};
 	return _bad_arg('command must be a non-empty string')
 		unless is_str($cmd) && length $cmd && length($cmd) <= 8000;
@@ -1826,6 +1851,8 @@ sub mcp_call_summary {
 		$sum{'paths'} = scalar(@$paths) if ref $paths eq 'ARRAY';
 	}
 	elsif ($tool eq 'jawnos_run') {
+		my $job = $str->($args->{'job'});
+		$sum{'job'} = $job if defined $job;
 		my $cmd = $str->($args->{'command'}, 8000);
 		$sum{'command_bytes'} = length($cmd) if defined $cmd;
 		my $cwd = $str->($args->{'cwd'});
@@ -1906,7 +1933,195 @@ sub mcp_log_call {
 	return $done ? 1 : 0;
 }
 
-sub answer_tool_call {
+sub keep_warm_seconds {
+	my $v = $ENV{'JAWNOS_MCP_KEEP_WARM_SECONDS'};
+	return $KEEP_WARM_DEFAULT unless defined $v && $v =~ /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+	my $n = $v + 0;
+	return $n > 0 ? $n : 0;
+}
+
+sub keep_warm_text_seconds {
+	my ($s) = @_;
+	return sprintf('%.0f', $s) if $s >= 1 || $s == int($s);
+	return sprintf('%.1f', $s);
+}
+
+sub tool_can_yield {
+	my ($name, $args) = @_;
+	return 0 unless keep_warm_seconds() > 0;
+	return 0 if $name eq 'jawnos_privacy_scope';
+	return 0 if $name eq 'jawnos_run' && ref $args eq 'HASH' && defined $args->{'job'};
+	return 1 if $name eq 'jawnos_run' || $name eq 'spawn_agent';
+	return 1 if $name eq 'jawnos_write' || $name eq 'jawnos_patch';
+	return 0;
+}
+
+sub job_create {
+	my ($tool, $started) = @_;
+	lock($JOBS_LOCK);
+	$JOB_SEQ++;
+	my $id = sprintf('%x%04x%04x%04x', time(), $$ & 0xffff, $JOB_SEQ & 0xffff, int(rand(65536)));
+	$id .= 'x' while $JOBS{"$id:exists"};
+	$JOBS{"$id:exists"} = 1;
+	$JOBS{"$id:tool"} = defined $tool ? "$tool" : '';
+	$JOBS{"$id:started"} = $started;
+	$JOBS{"$id:done"} = 0;
+	return $id;
+}
+
+sub job_discard {
+	my ($id) = @_;
+	lock($JOBS_LOCK);
+	for my $k (qw(exists tool started done result error)) {
+		delete $JOBS{"$id:$k"};
+	}
+}
+
+sub job_state {
+	my ($id) = @_;
+	my %state;
+	{
+		lock($JOBS_LOCK);
+		return undef unless $JOBS{"$id:exists"};
+		$state{'done'} = $JOBS{"$id:done"} ? 1 : 0;
+		my $tool = $JOBS{"$id:tool"};
+		$state{'tool'} = defined $tool ? "$tool" : '';
+		my $started = $JOBS{"$id:started"};
+		$state{'started'} = defined $started ? $started + 0 : 0;
+	}
+	return \%state;
+}
+
+sub job_finish {
+	my ($id, $result, $error) = @_;
+	my $rj = defined $result ? $JSON->encode($result) : '';
+	my $ej = defined $error ? $JSON->encode($error) : '';
+	lock($JOBS_LOCK);
+	return unless $JOBS{"$id:exists"};
+	$JOBS{"$id:result"} = $rj;
+	$JOBS{"$id:error"} = $ej;
+	$JOBS{"$id:done"} = 1;
+}
+
+sub job_take {
+	my ($id) = @_;
+	my ($rj, $ej);
+	{
+		lock($JOBS_LOCK);
+		return undef unless $JOBS{"$id:exists"} && $JOBS{"$id:done"};
+		my $r = $JOBS{"$id:result"};
+		my $e = $JOBS{"$id:error"};
+		$rj = defined $r ? "$r" : '';
+		$ej = defined $e ? "$e" : '';
+		for my $k (qw(exists tool started done result error)) {
+			delete $JOBS{"$id:$k"};
+		}
+	}
+	if (length $ej) {
+		my $err = eval { $JSON->decode($ej) };
+		return { error => (ref $err eq 'HASH' ? $err : { code => -32603, message => 'internal error' }) };
+	}
+	my $res = length $rj ? eval { $JSON->decode($rj) } : undef;
+	return { result => (ref $res eq 'HASH' ? $res : tool_result('(no result)', 1)) };
+}
+
+sub job_running_text {
+	my ($job, $tool, $started, $slice) = @_;
+	my $elapsed = int(Time::HiRes::time() - $started);
+	my $sec = keep_warm_text_seconds($slice);
+	return "still running after ${elapsed}s ($tool, job $job).\n"
+		. "Call jawnos_run with {\"job\":\"$job\"} now, and again whenever it answers still running, until the result arrives.\n"
+		. "Each wait returns within ${sec}s so this agent takes a model turn and keeps its prompt cache warm. Reply with only that tool call; do not answer the user or stop while it runs.";
+}
+
+sub wait_job_tool {
+	my ($job, $scope) = @_;
+	my $slice = keep_warm_seconds();
+	my $deadline = Time::HiRes::time() + ($slice > 0 ? $slice : 0.05);
+	while (1) {
+		my $taken = job_take($job);
+		if ($taken) {
+			return (undef, $taken->{error}) if $taken->{error};
+			return ($taken->{result}, undef);
+		}
+		my $st = job_state($job);
+		return (undef, { code => -32602, message => "unknown job: $job" }) unless $st;
+		my $left = $deadline - Time::HiRes::time();
+		last if $left <= 0;
+		select(undef, undef, undef, $left < 0.02 ? $left : 0.02);
+	}
+	my $st = job_state($job);
+	return (undef, { code => -32602, message => "unknown job: $job" }) unless $st;
+	return (tool_result(job_running_text($job, $st->{tool}, $st->{started}, $slice), 0), undef);
+}
+
+sub job_runner {
+	my ($job, $name, $args, $started) = @_;
+	my ($result, $error);
+	my $ok = eval { ($result, $error) = call_tool($name, $args); 1 };
+	my $fatal = $@;
+	my $ms = int((Time::HiRes::time() - $started) * 1000 + 0.5);
+	if (!$ok) {
+		my $e = "$fatal";
+		$e =~ s/\s+$//;
+		$e = length $e ? $e : 'internal error';
+		mcp_log_call($name, $args, 0, 0, $ms, { error => 'internal' });
+		job_finish($job, undef, { code => -32603, message => $e });
+		return;
+	}
+	if ($error) {
+		mcp_log_call($name, $args, 0, 0, $ms,
+			{ error => ($error->{code} // -32603) . ': ' . ($error->{message} // '') });
+		job_finish($job, undef, $error);
+		return;
+	}
+	my $text = '';
+	if (ref $result eq 'HASH' && ref $result->{'content'} eq 'ARRAY' && ref $result->{'content'}[0] eq 'HASH') {
+		$text = $result->{'content'}[0]{'text'} // '';
+	}
+	my $bytes = 0;
+	eval { $bytes = length(Encode::encode('UTF-8', "$text")); };
+	$bytes = length("$text") unless $bytes;
+	my $is_err = (ref $result eq 'HASH' && $result->{'isError'}) ? 1 : 0;
+	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, undef);
+	job_finish($job, $result, undef);
+}
+
+sub answer_yielding_tool_call {
+	my ($id, $name, $args, $started) = @_;
+	my $slice = keep_warm_seconds();
+	my $job = job_create($name, $started);
+	my $inner = eval { threads->create(\&job_runner, $job, $name, $args, $started) };
+	if (!$inner) {
+		job_discard($job);
+		return answer_tool_call_sync($id, $name, $args);
+	}
+	my $deadline = $started + $slice;
+	while (1) {
+		my $taken = job_take($job);
+		if ($taken) {
+			if ($taken->{error}) {
+				respond(jerr($id, $taken->{error}{code}, $taken->{error}{message}));
+			}
+			else {
+				respond({ jsonrpc => '2.0', id => $id, result => $taken->{result} });
+			}
+			$inner->join;
+			return;
+		}
+		my $left = $deadline - Time::HiRes::time();
+		last if $left <= 0;
+		select(undef, undef, undef, $left < 0.02 ? $left : 0.02);
+	}
+	respond({
+		jsonrpc => '2.0',
+		id => $id,
+		result => tool_result(job_running_text($job, $name, $started, $slice), 0),
+	});
+	$inner->join;
+}
+
+sub answer_tool_call_sync {
 	my ($id, $name, $args) = @_;
 	my $started = Time::HiRes::time();
 	my ($result, $error) = eval { call_tool($name, $args) };
@@ -1933,6 +2148,14 @@ sub answer_tool_call {
 	$bytes = length("$text") unless $bytes;
 	my $is_err = (ref $result eq 'HASH' && $result->{'isError'}) ? 1 : 0;
 	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, undef);
+}
+
+sub answer_tool_call {
+	my ($id, $name, $args) = @_;
+	if (tool_can_yield($name, $args)) {
+		return answer_yielding_tool_call($id, $name, $args, Time::HiRes::time());
+	}
+	return answer_tool_call_sync($id, $name, $args);
 }
 
 sub reap_workers {
@@ -1999,7 +2222,9 @@ sub handle_line {
 					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
 					. 'commands. Use jawnos_focus to read only the sections of one file related to a query. '
 					. 'Use jawnos_help for an app\'s generated technical brief and jawnos_tests for the '
-					. 'tests that claim paths. '
+					. 'tests that claim paths. A long tool call yields with a job id before the provider\'s '
+					. 'prompt cache expires: call jawnos_run with only {"job":"..."} to keep waiting and take a '
+					. 'model turn until the result arrives. '
 					. 'Use spawn_agent to hand a self-contained investigation or scoped edit to a '
 					. 'subagent. Call jawnos_privacy_scope first with a unique identifier for this agent '
 					. 'thread (or omit id to mint one), pass scope on every jawnos_* call, and include '

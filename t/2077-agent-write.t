@@ -842,7 +842,10 @@ like($tool_by_name{jawnos_semantic}{description}, qr/Use this first for a change
 like($tool_by_name{jawnos_grep}{description}, qr/bare identifier pattern.*refused once until jawnos_where/s,
 	'jawnos_grep says a bare identifier is bounced to the locator');
 like($tool_by_name{jawnos_run}{description}, qr/Do not shell out to scripts\/where\.pl or scripts\/code_index\.pl/, 'jawnos_run warns off raw script calls');
-is_deeply($tool_by_name{jawnos_run}{inputSchema}{required}, ['command'], 'jawnos_run schema requires command');
+like($tool_by_name{jawnos_run}{description}, qr/"job"/, 'jawnos_run explains the job wait for long tools');
+ok($tool_by_name{jawnos_run}{inputSchema}{properties}{command}, 'jawnos_run schema has command');
+ok($tool_by_name{jawnos_run}{inputSchema}{properties}{job}, 'jawnos_run schema has job');
+ok(!exists $tool_by_name{jawnos_run}{inputSchema}{required}, 'jawnos_run requires neither command nor job in the schema because either alone is valid');
 is_deeply($tool_by_name{jawnos_read}{inputSchema}{required}, ['path'], 'jawnos_read schema requires path');
 is_deeply($tool_by_name{jawnos_grep}{inputSchema}{required}, ['pattern'], 'jawnos_grep schema requires pattern');
 is_deeply($tool_by_name{jawnos_semantic}{inputSchema}{required}, ['query'], 'jawnos_semantic schema requires query');
@@ -1148,6 +1151,81 @@ ok(($pos{31} // 99) < ($pos{30} // -1), 'jawnos_read completes while jawnos_run 
 ok(($pos{32} // 99) < ($pos{30} // -1), 'ping completes while jawnos_run is still sleeping');
 my ($conc_run) = grep { $_->{id} && $_->{id} == 30 } @$mconc;
 like($conc_run->{result}{content}[0]{text} // '', qr/slow-done/, 'the slow run still returns its output');
+
+# --- a long call yields so the agent takes a turn before the prompt cache expires
+{
+	local $ENV{'JAWNOS_MCP_KEEP_WARM_SECONDS'} = 0.4;
+	my $old = getcwd();
+	chdir($repo) or die "chdir $repo: $!";
+	my $yin;
+	my $yout = gensym();
+	my $yerr = gensym();
+	my $ypid = open3($yin, $yout, $yerr, $^X, "$repo/scripts/agent_write_mcp.pl");
+	chdir($old);
+	binmode($yin, ':raw');
+	binmode($yout, ':raw');
+	binmode($yerr, ':raw');
+	my $ybuf = '';
+	my $yse = '';
+	my $exchange = sub {
+		my ($req) = @_;
+		my $line = mcp_line($req);
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($yin, $line, length($line) - $off, $off);
+			die "write yield request: $!" unless defined $n && $n > 0;
+			$off += $n;
+		}
+		my $sel = IO::Select->new($yout, $yerr);
+		while ($ybuf !~ /\n/) {
+			my @ready = $sel->can_read(10);
+			die 'timed out waiting for yielding MCP response' unless @ready;
+			for my $fh (@ready) {
+				my $n = sysread($fh, my $chunk, 65536);
+				if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+				if (fileno($fh) == fileno($yout)) { $ybuf .= $chunk }
+				else { $yse .= $chunk }
+			}
+		}
+		my ($one, $rest) = split /\n/, $ybuf, 2;
+		$ybuf = defined $rest ? $rest : '';
+		return JSON::PP->new->utf8->decode($one);
+	};
+	my $r1 = $exchange->({ jsonrpc => '2.0', id => 90, method => 'tools/call', params => {
+		name => 'jawnos_run', arguments => { command => q{sleep 1.1; printf "warm-done\n"}, timeout => 10 } } });
+	my $t1 = $r1->{result}{content}[0]{text} // '';
+	ok(!$r1->{result}{isError}, 'the yielded answer is not an error');
+	like($t1, qr/still running after \d+s .*job [0-9a-fx]+/, 'a long run yields with a job id');
+	like($t1, qr/jawnos_run with \{"job":"[0-9a-fx]+"\}/, 'and tells the agent how to keep waiting');
+	like($t1, qr/prompt cache warm/, 'and why');
+	my ($job) = $t1 =~ /job ([0-9a-fx]+)/;
+	ok(defined $job && length $job, 'the job id is present');
+	my ($final, $saw_wait);
+	for my $i (0 .. 12) {
+		my $r = $exchange->({ jsonrpc => '2.0', id => 91 + $i, method => 'tools/call', params => {
+			name => 'jawnos_run', arguments => { job => ($job // 'missing') } } });
+		my $txt = $r->{result}{content}[0]{text} // '';
+		if ($txt =~ /warm-done/) { $final = $r; last; }
+		$saw_wait = 1 if $txt =~ /still running/;
+	}
+	ok($saw_wait, 'a wait that finishes early returns still running again');
+	ok($final, 'a later wait returns the final output');
+	like($final ? ($final->{result}{content}[0]{text} // '') : '', qr/warm-done/, 'the final result carries the command output');
+	my $rx = $exchange->({ jsonrpc => '2.0', id => 120, method => 'tools/call', params => {
+		name => 'jawnos_run', arguments => { job => 'no-such-job' } } });
+	ok($rx->{error}, 'an unknown job id is refused');
+	close $yin;
+	my $sel = IO::Select->new($yout, $yerr);
+	while ($sel->count) {
+		for my $fh ($sel->can_read(10)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			$yse .= $chunk if fileno($fh) == fileno($yerr);
+		}
+	}
+	waitpid($ypid, 0);
+	is($? >> 8, 0, 'the yielding MCP session exits 0') or diag("stderr: $yse");
+}
 
 # --- concurrent edits to the same file serialize on a cross-process lock -----
 my $locked = "$wt/lib/Locked.pm";

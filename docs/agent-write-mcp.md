@@ -83,12 +83,20 @@ Tools:
   a worktree prefix is dropped). Runs `scripts/tests_for.pl --json --files`
   and lists the test files that claim those paths plus any path no test claims
   (the full suite runs for an unmapped path), without running anything.
-- `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
-  `timeout` seconds (1..300, default 60), `scope`. Runs one shell command on the
+- `jawnos_run` — arguments `command` (required unless `job` is given), optional
+  `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
+  Runs one shell command on the
   conversation host and returns its combined, capped output through
   `PrivacyFilter`, so commands like `perl scripts/guide_audit.pl --days 7` or
   `perl scripts/tests_for.pl ... --run` work without exposing raw private or
   censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
+  A long `jawnos_run`, `spawn_agent` or tested `jawnos_write`/`jawnos_patch`
+  yields after about two minutes with a job id (`still running ... job <id>`);
+  call `jawnos_run` with only `{"job":"<id>"}` to keep waiting, repeating
+  until the result arrives. Each wait returns within the slice, so the agent
+  takes a model turn and the provider's prompt-cache prefix stays warm. The
+  slice is `JAWNOS_MCP_KEEP_WARM_SECONDS` (default 120; 0 turns yielding off).
+  A job wait cannot be combined with `command`, `cwd` or `timeout`.
 - `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
@@ -167,6 +175,13 @@ Every response is encoded with canonical JSON key order, so `tools/list` is
 byte-identical across server processes. The tool schema is part of the
 provider's cached prompt prefix, and a stable schema keeps that hit alive when
 the MCP server restarts or the Zed profile switches.
+
+A long `jawnos_run`, `spawn_agent` or tested write can outlast the provider's
+prompt-cache TTL. The model runs in the agent client (Zed on the laptop or
+table), so this server cannot replay the conversation prefix itself; instead a
+long tool yields with a job id before that TTL, and the client's next model
+turn (the `jawnos_run` job wait) refreshes the cache. The yielded call's
+`mcp_calls` row is written when the work finishes, with its real duration.
 
 ## Zed configuration
 
