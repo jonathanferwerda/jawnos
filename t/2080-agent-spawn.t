@@ -96,8 +96,8 @@ use utf8;
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 
-my ($req_path, $res_path);
-GetOptions('request=s' => \$req_path, 'result=s' => \$res_path) or exit 2;
+my ($req_path, $res_path, $serve);
+GetOptions('request=s' => \$req_path, 'result=s' => \$res_path, 'serve' => \$serve) or exit 2;
 my $J = JSON::PP->new->utf8;
 my $plain = JSON::PP->new->canonical;
 
@@ -108,12 +108,13 @@ sub out {
 	close $fh;
 }
 
+sub handle {
 my $mode = $ENV{'SPAWN_FAKE_MODE'} // 'read';
 if ($mode eq 'fail') {
 	out({ ok => 0, error => 'fake model down' });
-	exit 1;
+	return;
 }
-open(my $fh, '<:raw', $req_path) or do { out({ ok => 0, error => 'no request' }); exit 1 };
+open(my $fh, '<:raw', $req_path) or do { out({ ok => 0, error => 'no request' }); return };
 local $/;
 my $raw = <$fh>;
 close $fh;
@@ -160,6 +161,27 @@ else {
 	$text = $plain->encode({ action => 'done', text => 'MODE ' . $mode });
 }
 out({ ok => 1, text => $text });
+}
+
+if ($serve) {
+	if (defined $ENV{'SPAWN_FAKE_BOOTS'}) {
+		open(my $lfh, '>>', $ENV{'SPAWN_FAKE_BOOTS'});
+		print $lfh "$$\n" if $lfh;
+		close $lfh if $lfh;
+	}
+	$| = 1;
+	while (defined(my $line = <STDIN>)) {
+		$line =~ s/\r?\n$//;
+		next unless length $line;
+		my $job = eval { $J->decode($line) } or last;
+		next unless ref $job eq 'HASH' && defined $job->{request} && defined $job->{result};
+		$req_path = $job->{request};
+		$res_path = $job->{result};
+		handle();
+	}
+	exit 0;
+}
+handle();
 FAKE
 
 sub mcp_line {
@@ -357,6 +379,19 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	my ($c, $r) = spawn_call(22, { task => '' }, 'read');
 	ok($r->{error}, 'empty task is a JSON-RPC error');
 	is($r->{error}{code}, -32602, 'empty task is -32602');
+}
+
+# --- the model bridge boots once for the whole subagent ----------------------
+{
+	my $boots = "$tmp/bridge-boots.txt";
+	unlink $boots;
+	my ($c, $r) = spawn_call(23, { task => 'Read the thing.' }, 'read', { SPAWN_FAKE_BOOTS => $boots });
+	is($r->{result}{isError}, 0, 'a persistent-bridge spawn succeeds');
+	is($r->{result}{content}[0]{text} // '', 'SAW:thing', 'and the read turn reached the summary');
+	open(my $bfh, '<', $boots) or die "open $boots: $!";
+	my @boots = grep { /\S/ } <$bfh>;
+	close $bfh;
+	is(scalar(@boots), 1, 'the model bridge boots once across the subagent turns');
 }
 
 # --- the bridge script fails cleanly on a missing request --------------------

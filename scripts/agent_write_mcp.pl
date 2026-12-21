@@ -1413,8 +1413,101 @@ sub spawn_action_call {
 	return (undef, undef, 'refused: a subagent may not "' . $verb . '"');
 }
 
-sub spawn_model_call {
-	my ($opt, $dir, $messages, $deadline) = @_;
+sub spawn_bridge_diag {
+	my ($bridge) = @_;
+	return '' unless ref $bridge eq 'HASH' && defined $bridge->{'dir'};
+	my $log = "$bridge->{'dir'}/bridge.err";
+	return '' unless -f $log && -s $log < 200_000;
+	open(my $fh, '<:raw', $log) or return '';
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	$raw = '' unless defined $raw;
+	my $text = decode_text($raw);
+	$text =~ s/^\s+|\s+$//g;
+	$text = substr($text, -800) if length($text) > 800;
+	return $text;
+}
+
+# One persistent model bridge per subagent: the bridge boots perl/Manager.pl
+# once and answers a job line per turn, so a turn does not pay the house boot
+# again (it was most of an ~2.2s turn). stdout is discarded and stderr goes to
+# the scratch log; the answer arrives through the result file.
+sub spawn_bridge_open {
+	my ($dir) = @_;
+	my $model_cmd = (defined $ENV{'JAWNOS_SUBAGENT_MODEL'} && length $ENV{'JAWNOS_SUBAGENT_MODEL'})
+		? $ENV{'JAWNOS_SUBAGENT_MODEL'} : $SUBAGENT_SCRIPT;
+	my ($r, $w);
+	if (!pipe($r, $w)) {
+		return (undef, 'cannot open the model bridge pipe: ' . $!);
+	}
+	my $pid = fork();
+	if (!defined $pid) {
+		close $r;
+		close $w;
+		return (undef, 'cannot start the model bridge: ' . $!);
+	}
+	if (!$pid) {
+		close $w;
+		open(STDIN, '<&', $r) or do { require POSIX; POSIX::_exit(127) };
+		close $r;
+		open(STDOUT, '>', '/dev/null');
+		open(STDERR, '>>', "$dir/bridge.err") or open(STDERR, '>', '/dev/null');
+		chdir($REPO);
+		my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
+			? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
+		$ENV{'JAWNOS_AGENT'} = $agent;
+		exec($^X, $model_cmd, '--serve') or do { require POSIX; POSIX::_exit(127) };
+	}
+	close $r;
+	binmode($w, ':raw');
+	return ({ pid => $pid, in => $w, dir => $dir, dead => 0 }, undef);
+}
+
+sub spawn_bridge_close {
+	my ($bridge) = @_;
+	return unless ref $bridge eq 'HASH';
+	if ($bridge->{'in'}) {
+		eval { close($bridge->{'in'}) };
+		$bridge->{'in'} = undef;
+	}
+	my $pid = $bridge->{'pid'} || 0;
+	return unless $pid;
+	if (!$bridge->{'dead'}) {
+		for (1 .. 25) {
+			my $w = waitpid($pid, 1);
+			if ($w == $pid || $w == -1) {
+				$bridge->{'dead'} = 1;
+				$bridge->{'status'} = $?;
+				last;
+			}
+			select(undef, undef, undef, 0.02);
+		}
+	}
+	if (!$bridge->{'dead'}) {
+		kill 'TERM', $pid;
+		for (1 .. 20) {
+			my $w = waitpid($pid, 1);
+			if ($w == $pid || $w == -1) {
+				$bridge->{'dead'} = 1;
+				$bridge->{'status'} = $?;
+				last;
+			}
+			select(undef, undef, undef, 0.05);
+		}
+	}
+	if (!$bridge->{'dead'}) {
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+		$bridge->{'dead'} = 1;
+		$bridge->{'status'} = $?;
+	}
+	return;
+}
+
+sub spawn_bridge_call {
+	my ($bridge, $opt, $messages, $deadline) = @_;
+	my $dir = $bridge->{'dir'};
 	my $req_file = "$dir/request.json";
 	my $res_file = "$dir/response.json";
 	my $req = { messages => $messages, max_tokens => $opt->{max_tokens}, thinking => '' };
@@ -1425,30 +1518,70 @@ sub spawn_model_call {
 	my $left = $deadline - time();
 	return (undef, 'the subagent ran out of time') if $left <= 0;
 	my $call_timeout = $left > 150 ? 150 : $left;
-	my $model_cmd = (defined $ENV{'JAWNOS_SUBAGENT_MODEL'} && length $ENV{'JAWNOS_SUBAGENT_MODEL'})
-		? $ENV{'JAWNOS_SUBAGENT_MODEL'} : $SUBAGENT_SCRIPT;
-	my ($code, $out, $err, $timed_out) = run_cmd_capture($REPO, $call_timeout,
-		$^X, $model_cmd, '--request', $req_file, '--result', $res_file);
-	return (undef, "the model call timed out after ${call_timeout}s") if $timed_out;
-	my $raw = '';
-	if (-f $res_file) {
-		open(my $rfh, '<:raw', $res_file) or return (undef, 'cannot read the model reply');
-		local $/;
-		$raw = <$rfh>;
-		close $rfh;
-		$raw = '' unless defined $raw;
+	my $job = $JSON->encode({ request => $req_file, result => $res_file }) . "\n";
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		my $off = 0;
+		while ($off < length $job) {
+			my $n = syswrite($bridge->{'in'}, $job, length($job) - $off, $off);
+			last unless defined $n && $n > 0;
+			$off += $n;
+		}
+		return (undef, 'the model bridge stopped before taking the turn')
+			if $off < length $job;
 	}
-	my $decoded = length $raw ? eval { $JSON->decode($raw) } : undef;
+	my $until = time() + $call_timeout;
+	my $raw = '';
+	while (1) {
+		if (-f $res_file) {
+			my $tmp = '';
+			if (open(my $rfh, '<:raw', $res_file)) {
+				local $/;
+				$tmp = <$rfh>;
+				close $rfh;
+			}
+			$tmp = '' unless defined $tmp;
+			if (length $tmp && eval { ref $JSON->decode($tmp) eq 'HASH' }) {
+				$raw = $tmp;
+				last;
+			}
+		}
+		if (time() >= $until) {
+			spawn_bridge_close($bridge);
+			return (undef, "the model call timed out after ${call_timeout}s");
+		}
+		my $w = waitpid($bridge->{'pid'}, 1);
+		if ($w == $bridge->{'pid'}) {
+			$bridge->{'dead'} = 1;
+			$bridge->{'status'} = $?;
+		}
+		elsif ($w == -1) {
+			$bridge->{'dead'} = 1;
+		}
+		if ($bridge->{'dead'}) {
+			if (-f $res_file && open(my $rfh, '<:raw', $res_file)) {
+				local $/;
+				my $tmp = <$rfh>;
+				close $rfh;
+				if (defined $tmp && length $tmp && eval { ref $JSON->decode($tmp) eq 'HASH' }) {
+					$raw = $tmp;
+					last;
+				}
+			}
+			my $diag = spawn_bridge_diag($bridge);
+			$diag = privacy_filter_text($diag, $opt->{privacy_scope});
+			$diag =~ s/^\s+|\s+$//g;
+			return (undef, 'the model bridge stopped' . (length $diag ? ": $diag" : ''));
+		}
+		select(undef, undef, undef, 0.02);
+	}
+	my $decoded = eval { $JSON->decode($raw) };
 	if (ref $decoded eq 'HASH') {
 		return ($decoded->{text}, undef) if $decoded->{ok};
 		my $e = (defined $decoded->{error} && length $decoded->{error}) ? "$decoded->{error}" : 'the model call failed';
 		return (undef, privacy_filter_text($e, $opt->{privacy_scope}));
 	}
-	my $text = decode_text(length $out ? $out : $err);
-	$text = privacy_filter_text($text, $opt->{privacy_scope});
-	$text =~ s/^\s+|\s+$//g;
-	$text = substr($text, 0, 800);
-	return (undef, length $text ? $text : 'the model call failed (exit ' . $code . ')');
+	return (undef, 'the model call failed');
 }
 
 sub spawn_loop {
@@ -1456,6 +1589,9 @@ sub spawn_loop {
 	my $scope = $opt->{scope};
 	my @paths = @{ $opt->{paths} || [] };
 	my $deadline = time() + $opt->{timeout};
+	my ($bridge, $berr) = spawn_bridge_open($dir);
+	return (0, "the subagent's model call failed: " . (defined $berr ? $berr : 'unknown error'))
+		unless $bridge;
 	my $messages = [
 		{ role => 'system', content => spawn_system_prompt($scope, \@paths, $opt->{privacy_scope}) },
 		{ role => 'user', content => 'TASK: ' . $opt->{task} . "\n\nWorking folder: " . $opt->{cwd}
@@ -1465,9 +1601,11 @@ sub spawn_loop {
 	my $turns = 0;
 	my ($final, $done);
 	while ($turns++ < $opt->{max_turns}) {
-		my ($reply, $merr) = spawn_model_call($opt, $dir, $messages, $deadline);
-		return (0, "the subagent's model call failed: " . (defined $merr ? $merr : 'unknown error'))
-			unless defined $reply;
+		my ($reply, $merr) = spawn_bridge_call($bridge, $opt, $messages, $deadline);
+		unless (defined $reply) {
+			spawn_bridge_close($bridge);
+			return (0, "the subagent's model call failed: " . (defined $merr ? $merr : 'unknown error'));
+		}
 		push @$messages, { role => 'assistant', content => $reply };
 		my $act = spawn_parse_action($reply);
 		if (!$act) {
@@ -1519,6 +1657,7 @@ sub spawn_loop {
 			$total -= length($_->{content}) for @old;
 		}
 	}
+	spawn_bridge_close($bridge);
 	unless ($done) {
 		my $tail = length($last_obs) ? substr($last_obs, 0, 600) : '';
 		return (0, "the subagent used all $opt->{max_turns} turns without finishing"
@@ -1537,7 +1676,7 @@ sub spawn_run {
 		unless defined $dir && length $dir;
 	my ($ok, $text) = eval { spawn_loop($opt, $dir) };
 	my $err = $@;
-	unlink "$dir/request.json", "$dir/response.json";
+	unlink "$dir/request.json", "$dir/response.json", "$dir/bridge.err";
 	rmdir $dir;
 	if ($err) {
 		my $e = "$err";
@@ -2121,6 +2260,31 @@ sub answer_yielding_tool_call {
 	$inner->join;
 }
 
+# A short, sanitized reason for a tool-result error. A run records only its
+# exit status or timeout and a grep only a fixed reason, so the ledger never
+# gains command output, a pattern or a file body; other tools keep the first
+# 160 characters of their own message (already privacy-filtered when sent).
+sub result_error_summary {
+	my ($tool, $text) = @_;
+	return undef unless defined $text && length $text;
+	if ($tool eq 'jawnos_run') {
+		return 'timed out' if $text =~ /timed out after \d+s/;
+		return "exit $1" if $text =~ /\((?:no output; )?exit (-?\d+)\)\s*$/;
+		return 'command failed';
+	}
+	if ($tool eq 'jawnos_grep') {
+		return 'refused: name lookup first' if $text =~ /^refused:/;
+		return 'invalid pattern' if $text =~ /^invalid pattern/;
+		return 'no such file or folder' if $text =~ /^no such file or folder/;
+		return 'search failed' if $text =~ /^search failed/;
+		return 'grep failed';
+	}
+	my $why = mcp_ledger_chars($text, 160);
+	$why =~ s/\s+/ /g;
+	$why =~ s/^\s+|\s+$//g;
+	return length $why ? $why : undef;
+}
+
 sub answer_tool_call_sync {
 	my ($id, $name, $args) = @_;
 	my $started = Time::HiRes::time();
@@ -2147,7 +2311,12 @@ sub answer_tool_call_sync {
 	eval { $bytes = length(Encode::encode('UTF-8', "$text")); };
 	$bytes = length("$text") unless $bytes;
 	my $is_err = (ref $result eq 'HASH' && $result->{'isError'}) ? 1 : 0;
-	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, undef);
+	my $extra;
+	if ($is_err) {
+		my $why = result_error_summary($name, $text);
+		$extra = { error => $why } if defined $why && length $why;
+	}
+	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, $extra);
 }
 
 sub answer_tool_call {

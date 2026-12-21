@@ -147,7 +147,7 @@ my $run_cmd = 'printf SECRET_CMD_TOKEN';
 		{ jsonrpc => '2.0', id => 4, method => 'tools/call',
 		  params => { name => 'jawnos_read', arguments => { offset => 1 } } },
 		{ jsonrpc => '2.0', id => 5, method => 'tools/call',
-		  params => { name => 'jawnos_run', arguments => { command => 'exit 3' } } },
+		  params => { name => 'jawnos_run', arguments => { command => 'printf SECRET_FAIL_TOKEN; exit 3' } } },
 	);
 	is($code, 0, 'MCP session exits 0') or diag("stderr: $err");
 	is($msgs->[1]{result}{isError}, 0, 'jawnos_read succeeds');
@@ -195,7 +195,8 @@ my $run_cmd = 'printf SECRET_CMD_TOKEN';
 	like($rows->[1]{'context'}, qr/"command_bytes":23/, 'the size is the only command trace');
 
 	like($ctx[2]{'args'}{'error'}, qr/path must be/, 'a bad-args call records its error');
-	ok(!exists $ctx[3]{'args'}{'error'}, 'a failing command is marked ok=0, not as an rpc error');
+	is($ctx[3]{'args'}{'error'}, 'exit 3', 'a failing command records its exit status, not its output');
+	unlike($rows->[3]{'context'}, qr/SECRET_FAIL_TOKEN/, 'so a failing command output never enters the ledger');
 }
 
 # --- missing database: logging is skipped and the call still works ---------

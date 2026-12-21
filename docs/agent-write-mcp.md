@@ -14,7 +14,9 @@ an agent profile that disables the native file and terminal tools.
 server over stdin/stdout (UTF-8). It needs only core Perl modules and runs
 `scripts/agent_write.pl` next to itself with `IPC::Open3` (list form, no
 shell), always passing `--json` and cwd = the repo root above `scripts/`. The
-`spawn_agent` tool also runs `scripts/agent_subagent.pl` for each model call.
+`spawn_agent` tool also runs `scripts/agent_subagent.pl --serve` as one
+persistent model bridge per subagent, so the house boots once for the whole
+subagent rather than once per turn.
 
 Use the dedicated lookup tools rather than shelling out: `jawnos_where` before grepping for a
 name, route, help topic or file, and `jawnos_semantic` first for a change described in plain
@@ -109,7 +111,9 @@ Tools:
   inherits the thread's privacy scope and placeholder vault, and the same tokens
   resolve across parent and child. The
   model comes from the Coding agent's configured model via
-  `scripts/agent_subagent.pl` (booting `perl/Manager.pl` once per turn). A
+  `scripts/agent_subagent.pl --serve` (one bridge process boots
+  `perl/Manager.pl` once for the whole subagent; each turn is a job line and a
+  result file, so a turn does not pay the boot again). A
   subagent cannot see this thread, start another subagent, commit, push or
   restart; up to 8 run at once per server process. `JAWNOS_SUBAGENT_HOME` names
   the house checkout the bridge boots when it is not the script's parent (the
@@ -166,7 +170,10 @@ set): `uuid`, `machine`, `minute`, `tool`, `ok`, `out_bytes`, `ms`,
 `agent`, `client` and a sanitized argument summary - paths, ranges, counts and
 byte sizes for each tool; for `jawnos_run` it records `command_bytes`, `cwd`
 and `timeout`, never the command text, and it never stores a query, pattern
-or file body. The table is guarded end to end: a missing database or failed
+or file body. On a tool error the row carries a short `args.error` reason: the
+first 160 characters of the tool's own message; `jawnos_run` records only
+`exit N`, `timed out` or `command failed` and `jawnos_grep` only a fixed reason,
+so command output, patterns and file bodies never enter the ledger. The table is guarded end to end: a missing database or failed
 insert never fails the tool call, `JAWNOS_MCP_LOG_OFF` disables it, and
 `ai_spend_prune` ages rows out after 40 days like the locator ledgers it
 rides with.
