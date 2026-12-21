@@ -42,10 +42,13 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
 - **Guide** — `help.pl`, `POST /manager/help/ask`, `subs::evaluation_model_call`. Teaches the program
   and acts: opens apps, starts music, answers what happened, is happening, or will happen. Its memory
   is the Handbook: goals, plans and journals are records like everything else. The read-only speed and
-  quality report over its turn ledger is `perl scripts/guide_audit.pl --days 7` (`--json` for the
-  machine form); `perl scripts/guide_completion_audit.pl --days 7` is the completion/loop audit
-  (repeated failures, the six-step cap, a staged write re-staged on its confirmation, a staged write
-  for an app with a no-confirmation rule). The first says whether the lexical/fast path looks
+  quality report over its turn ledger is `perl scripts/guide_audit.pl` with **no `--days`** (`--json`
+  for the machine form): it starts at `guide_audit_marker`, so only turns since the last completed
+  audit are reviewed. Never default to `--days 7`, which ignores the marker and re-reviews turns
+  already audited and fixed. Its completion/loop audit (repeated failures, the six-step cap, a staged
+  write re-staged on its confirmation, a staged write for an app with a no-confirmation rule) is folded
+  into that report; run `perl scripts/guide_completion_audit.pl --since <marker>` only when you need it
+  alone. The first says whether the lexical/fast path looks
   sufficient or semantic retrieval is due. The thumbs feed `guide_turn.verdict`;
   `guide_turn_action_hint` names the action that worked for a similar rated question, and
   `guide_turn_lessons` appends the successful answers. `docs/guide-learning.md` records the loop, the

@@ -94,7 +94,7 @@ Three reads of the ledger are already wired into the Guide prompt:
 `help::actions_prompt` appends the action hint and then the lessons block
 (`perl/help.pl:1115-1125`), after the tool list and the rules, so neither can
 crowd out the vocabulary. The report over the same rows is
-`perl scripts/guide_audit.pl --days 7`: its sections are volume (surface and
+`perl scripts/guide_audit.pl` (no `--days`; it starts at the saved marker): its sections are volume (surface and
 path, now keeping `voice_brain`, `intent`, `draft`, `cache`, `data`, `feel` and
 `embedded` apart instead of folding them into `other`), speed, `== GUIDE TIMING`
 (the request timer's stage breakdown by front door and route), quality (verdict,
@@ -182,11 +182,19 @@ turn's fix mark. The JSON carries `since`, `since_source`
 (`marker`/`days`/`since`/`default`), `marker_before` and `marker`, and the
 human report prints the window start and audit marker.
 
+**For agents:** run `guide_audit.pl` with no `--days` so the report starts at the
+saved marker and only new turns are reviewed. Do not default to `--days 7`: that
+ignores the marker and re-reviews turns already audited and fixed. The
+2026-12-21 Guide audit was completed and its marker saved; the brightness,
+named-play and open-app fixes it produced landed in v0.1.6724, so a later run
+starts after them and must not redo those changes.
+
 ## Completion audit
 
 The ledger also answers the harder question: did the Guide finish?
-`perl scripts/guide_completion_audit.pl --days 7` is the read-only completion
-and loop audit. It flags a run that spent the six-action cap, repeated the same
+`perl scripts/guide_completion_audit.pl` is the read-only completion
+and loop audit; `guide_audit.pl` runs it on the saved marker window, so an
+ongoing agent audit uses that report rather than passing `--days 7`. It It flags a run that spent the six-action cap, repeated the same
 failed action shape, retried after a success, staged the same write again on
 the confirmation that should have run it, has no terminal `say`/`ask`/`done`,
 or staged a write for an app with a remembered no-confirmation rule. It also

@@ -202,8 +202,10 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   After a cross-machine restore, repair identity (own `devices` row, direct `remote_machines` peers, no source rows).
   The incident and the exact repair: `docs/AGENTS-records.md`.
 - **Audits are read-only** (`--json` for machine form); use before changing a model or loop:
-  `clothesline_audit.pl --days 7` (learned day), `guide_audit.pl --days 7` +
-  `guide_completion_audit.pl --days 7` (Guide turns/loops), `guide_timing.pl --days 1` (where a
+  `clothesline_audit.pl --days 7` (learned day), `guide_audit.pl` with **no `--days`** (it starts at
+  `guide_audit_marker` and folds in the completion/loop audit, so only turns since the last completed
+  audit are reviewed — never default to `--days 7`, which re-reviews turns already audited and fixed),
+  `guide_timing.pl --days 1` (where a
   Guide request's milliseconds went: whisper, prompt, model, ledger), `persona_audit.pl --days 7` (House
   character), `refresh_rate.pl --count 1000` (refresh rate), `guide_test.pl` (verify coverage:
   which writes have a read-back spec or an accepted reason). Configure → System shows each cadence.

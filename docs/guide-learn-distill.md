@@ -281,4 +281,5 @@ the benchmark and the LoRA experiment concluded.
 - The learned layer and its next steps: `docs/guide-learning.md`.
 - The fixture benchmark and its numbers: `docs/guide-learn-bench.md`.
 - The router fine-tune that was shelved: `docs/guide-router-lora.md`.
-- The ledger volume `--live` reads: `perl scripts/guide_audit.pl --days 7`.
+- The ledger volume `--live` reads: `perl scripts/guide_audit.pl` (no `--days`;
+  it starts at the audit marker).

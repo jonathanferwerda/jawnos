@@ -1366,7 +1366,9 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days
   perl scripts/guide_audit.pl --mark UUID=worked|corrected|open [--note TEXT] [--db PATH] [--json]
 
   --days N    how many calendar days back to report (default: since the last
-              audit marker, or 7 days when no audit has run yet)
+              audit marker, or 7 days when no audit has run yet). Do not pass
+              --days 7 by default: an explicit window ignores the marker and
+              re-reviews turns already audited and fixed.
   --since TIME look from TIME (epoch milliseconds or YYYY-MM-DD) instead of the
               audit marker; explicit windows do not use the marker
   --limit N   how many rows each top list shows (default 10)

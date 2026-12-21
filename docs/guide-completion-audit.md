@@ -44,6 +44,11 @@ therefore clean.
 
 ## Usage
 
+For an agent audit, run `perl scripts/guide_audit.pl` with no `--days`: it folds
+this audit on the saved `guide_audit_marker` window, so only new turns are
+reviewed. Do not default to `--days 7`, which ignores the marker and re-reviews
+turns already audited and fixed.
+
 ```sh
 # the last week, in the house's own words
 perl scripts/guide_completion_audit.pl --days 7

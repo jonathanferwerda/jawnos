@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6731 - guide audit: start at the saved marker, never default to --days 7
 - v0.1.6730 - sway desktop: start-menu client sends a POST body so the toggle route answers
 - v0.1.6729 - MCP: jawnos_tests lists and runs scoped tests; privacy filter skips fixture people
 - v0.1.6728 - inventory: UI audit with themed cards, charts, lookback matrix and period popup

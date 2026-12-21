@@ -191,7 +191,7 @@ The honest caveat: the fixture is hand-written, so every edge over the memory
 is optimistic, and the rich-feature loss is at least as much a fact about 42
 training rows as about the features themselves. The gate for acting on any of
 this is real `guide_turn` rows that were rated good or confirmed, which
-`perl scripts/guide_audit.pl --days 7` already counts. The live reading on
+`perl scripts/guide_audit.pl` (no `--days`; it starts at the audit marker) already counts. The live reading on
 12 Dec 2026 (57 labelled, 29% for the plain logistic) is the first real-turn
 signal, and it does not yet beat the memory by enough to switch; the fixture
 still cannot settle the choice between the plain perceptron and the plain

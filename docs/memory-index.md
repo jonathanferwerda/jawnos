@@ -148,7 +148,7 @@ rather than anecdotal.
 - The slow loop calls `memory_index_tick` (`perl/jobs.pl`, beside the semantic
   and code ticks). It builds on a server or computer only; `mail/memory_index_enabled`
   overrides that. A phone or tablet leaves the build to the house.
-- Measure the fallback on the house's own misses from `guide_audit.pl --days 7`
-  before adding mail or chat to the corpus.
+- Measure the fallback on the house's own misses from `guide_audit.pl` (no
+  `--days`; it starts at the audit marker) before adding mail or chat to the corpus.
 - A `recall`-shaped prompt block that cites the record by app and date, once
   the model path is ready to choose between `find`, `records` and memory.

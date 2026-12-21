@@ -102,8 +102,9 @@ Tools:
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the
   conversation host and returns its combined, capped output through
-  `PrivacyFilter`, so commands like `perl scripts/guide_audit.pl --days 7` or
-  `perl scripts/tests_for.pl ... --run` work without exposing raw private or
+  `PrivacyFilter`, so commands like `perl scripts/guide_audit.pl` (no `--days`
+  by default; it starts at the audit marker) or `perl scripts/tests_for.pl ...`
+  work without exposing raw private or
   censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
   A long `jawnos_run`, `jawnos_tests` run, `spawn_agent` or tested
   `jawnos_write`/`jawnos_patch` yields after about two minutes with a job id
