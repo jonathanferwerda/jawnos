@@ -181,7 +181,7 @@ $subs::whisper_probe = undef;
 	my $ffmpeg = `command -v ffmpeg 2>/dev/null`;
 	chomp $ffmpeg;
 	SKIP: {
-		skip 'no ffmpeg on PATH', 4 unless length $ffmpeg;
+		skip 'no ffmpeg on PATH', 6 unless length $ffmpeg;
 		my $dir = "$tmp/lang-probe";
 		make_path($dir);
 		my $args = "$dir/args";
@@ -203,6 +203,10 @@ $subs::whisper_probe = undef;
 			'an English clip transcribes');
 		like(read_file($args), qr{-m\s+\Q$root\E/models/ggml-base\.en-q5_1\.bin},
 			'with the English-only base.en-q5_1');
+		is(subs::whisper_cli_transcribe('RIFF-probe', 'en', undef, 'Hey Jawn, wake word'), 'probe',
+			'a prompted English clip transcribes');
+		like(read_file($args), qr/--prompt\s*\n\s*\QHey Jawn, wake word\E/,
+			'with the initial prompt on the whisper-cli command');
 		unlink "$root/models/ggml-base.en-q5_1.bin";
 	}
 }
@@ -601,6 +605,79 @@ is(subs::transcription_role_for('keyboard'), 'transcription_assistant',
 	is(subs::whisper_transcribe('RIFF', 'en', 'teletype'), 'heard', 'the deck clip is transcribed');
 	is($asked[0], 'transcription_teletype', 'through the deck own row');
 	&subs::setting_setter({ app => 'mail', setting => 'transcription_teletype', value => '' });
+}
+
+# The guide's English clips carry the house's wake vocabulary as the model's
+# initial prompt. base.en-q5_1 reads "enable the wake word" as "the way
+# forward" and "disable the wake word" as "the way quirt" without it.
+{
+	my @given;
+	{
+		local *subs::ai_role_models = sub { ('local:whisper.cpp', '') };
+		local *subs::whisper_available = sub { 1 };
+		local *subs::whisper_local_transcribe = sub { push @given, [@_]; return 'heard' };
+		is(subs::whisper_transcribe('RIFF', 'en', 'guide'), 'heard', 'the guide clip is transcribed');
+		is(subs::whisper_transcribe('RIFF', 'en', 'keyboard'), 'heard', 'the keyboard clip is transcribed');
+		is(subs::whisper_transcribe('RIFF', 'fr', 'guide'), 'heard', 'a French guide clip is transcribed');
+	}
+	like($given[0][2] // '', qr/wake word/, 'the English guide clip gets the wake-word prompt');
+	like($given[0][2] // '', qr/Hey Jawn/, 'and spells his name');
+	is($given[1][2], '', 'dictation keeps its own bias');
+	is($given[2][2], '', 'and a non-English clip is not given English phrases');
+}
+{
+	my ($server_prompt, $cli_prompt);
+	my $warm = "$root/models/ggml-base.en-q5_1.bin";
+	write_file($warm, 'base-en');
+	{
+		no warnings 'redefine';
+		local *subs::whisper_warm_model = sub { return $warm };
+		local *subs::whisper_server_transcribe = sub { $server_prompt = $_[2]; return 'server text' };
+		local *subs::whisper_cli_transcribe = sub { $cli_prompt = $_[3]; return 'cli text' };
+		local *subs::voice_silence_hallucination = sub { 0 };
+		is(subs::whisper_local_transcribe('RIFF', 'en', 'PROMPT'), 'server text',
+			'the warm server answers a prompted clip');
+		is($server_prompt, 'PROMPT', 'the warm server gets the prompt');
+	}
+	{
+		no warnings 'redefine';
+		local *subs::whisper_warm_model = sub { return $warm };
+		local *subs::whisper_server_transcribe = sub { return '' };
+		local *subs::whisper_cli_transcribe = sub { $cli_prompt = $_[3]; return 'cli text' };
+		local *subs::voice_silence_hallucination = sub { 0 };
+		is(subs::whisper_local_transcribe('RIFF', 'en', 'PROMPT'), 'cli text',
+			'the CLI answers when the server is down');
+		is($cli_prompt, 'PROMPT', 'and the CLI fallback gets the prompt');
+	}
+	unlink $warm;
+}
+{
+	package TWhisperPromptUA;
+	sub new { bless {}, shift }
+	sub post {
+		my (undef, $url, @args) = @_;
+		my %args = @args;
+		$TWhisperPromptUA::form = $args{'form'};
+		return TWhisperPromptTx->new();
+	}
+	package TWhisperPromptTx;
+	sub new { bless {}, shift }
+	sub error { undef }
+	sub res { bless {}, 'TWhisperPromptRes' }
+	package TWhisperPromptRes;
+	sub is_success { 1 }
+	sub json { { text => 'Hey Jawn' } }
+	package main;
+
+	no warnings 'redefine';
+	local *Mojo::UserAgent::new = sub { TWhisperPromptUA->new };
+	local *subs::whisper_server_wanted = sub { 0 };
+	local *subs::whisper_server_wav = sub { return 'RIFF-wav' };
+	local *IO::Socket::INET::new = sub { open(my $fh, '<', '/dev/null') or return; return $fh };
+	is(subs::whisper_server_transcribe('RIFF', 'en', 'Hey Jawn, wake word'), 'Hey Jawn',
+		'a prompted server answer is read');
+	is($TWhisperPromptUA::form->{'prompt'} // '', 'Hey Jawn, wake word',
+		'the prompt rides the form to the warm server');
 }
 
 # A watch or deck clip on a phone has no local engine: the house's whisper

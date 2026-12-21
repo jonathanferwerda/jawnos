@@ -365,7 +365,7 @@ sub whisper_server_wav {
 # A warm server keeps the model loaded, so a clip skips the model load the
 # one-shot CLI pays on every call. '' when it is not running or did not answer.
 sub whisper_server_transcribe {
-	my ($raw, $lang) = @_;
+	my ($raw, $lang, $prompt) = @_;
 	return '' unless defined $raw && length $raw;
 	my $timing = $subs::GUIDE_TIMING_CURRENT;
 	# Ask for the warm server even though this request may fall back to the CLI
@@ -400,6 +400,9 @@ sub whisper_server_transcribe {
 	# the keyboard's chosen layout names the language; whisper itself treats
 	# 'auto' as detect
 	$form->{'language'} = $lang if defined $lang && $lang =~ /^[a-z]{2,3}$/ && $lang ne 'auto';
+	# An initial prompt biases the small English model toward the house's
+	# wake phrases; whisper.cpp takes it as `prompt`.
+	$form->{'prompt'} = $prompt if defined $prompt && length $prompt;
 	my $server_start = &subs::guide_timing_clock() if $timing;
 	my $tx = eval {
 		$ua->post('http://127.0.0.1:' . &whisper_server_port() . '/inference' => form => $form);
@@ -418,7 +421,7 @@ sub whisper_server_transcribe {
 # The one-shot CLI path. It is also the local path on a machine whose warm
 # server is not up yet.
 sub whisper_cli_transcribe {
-	my ($raw, $lang, $wanted) = @_;
+	my ($raw, $lang, $wanted, $prompt) = @_;
 	return '' unless $raw;
 	require IPC::Open3;
 	require Symbol;
@@ -437,6 +440,8 @@ sub whisper_cli_transcribe {
 	my $timing = $subs::GUIDE_TIMING_CURRENT;
 	my $cli_start = &subs::guide_timing_clock() if $timing;
 	my $language = (defined $lang && $lang =~ /^[a-z]{2,3}$/ && $lang ne 'auto') ? ' -l ' . $lang : '';
+	my $prompt_arg = (defined $prompt && length $prompt)
+		? ' --prompt ' . &subs::shell_quote($prompt) : '';
 	# A screened call still has prompts to play while its name is read: base
 	# held ~3 of 4 ARM cores for 27 s and starved the Piper voice. Both stages
 	# yield with nice 19 so ffmpeg and whisper-cli give the CPU back to the call.
@@ -444,8 +449,8 @@ sub whisper_cli_transcribe {
 	# and a native binary is opened by the linker, because exec is refused.
 	my $runner = join(' ', map { &subs::shell_quote($_) } &whisper_launch_argv($bin));
 	my $cmd = sprintf(
-		'nice -n 19 ffmpeg -nostdin -loglevel error -i - -blocksize 4096 -f wav -ar 16000 -ac 1 -acodec pcm_s16le - | nice -n 19 %s -m %s%s --output-txt --file - 2>/dev/null',
-		$runner, &subs::shell_quote($model), $language
+		'nice -n 19 ffmpeg -nostdin -loglevel error -i - -blocksize 4096 -f wav -ar 16000 -ac 1 -acodec pcm_s16le - | nice -n 19 %s -m %s%s%s --output-txt --file - 2>/dev/null',
+		$runner, &subs::shell_quote($model), $language, $prompt_arg
 	);
 	my ($in, $out, $err);
 	$err = Symbol::gensym();
@@ -715,6 +720,20 @@ sub whisper_lang_is_english {
 	return $lang =~ /^en[-_]/ ? 1 : 0;
 }
 
+# The guide's spoken commands get the house's wake vocabulary as an initial
+# prompt. base.en-q5_1 reads a quick "enable the wake word" as "the way
+# forward" or "the rate worked" and "disable the wake word" as "the way
+# quirt"; the prompt spells Jawn and the wake phrases right (measured on the
+# laptop's microphone). English only, and only the guide surface, so
+# dictation and the call-name reader keep their own bias.
+sub _whisper_guide_prompt {
+	my ($consumer, $lang) = @_;
+	$consumer = defined $consumer ? lc $consumer : '';
+	return '' unless $consumer eq 'guide';
+	return '' unless &whisper_lang_is_english($lang);
+	return 'Hey Jawn, wake word, wake listener, enable the wake word, disable the wake word, turn the wake word on, turn the wake word off.';
+}
+
 # ggml-base.en.bin and ggml-small.en-q5_1.bin are English-only; the multilingual
 # files have no .en in the name.
 sub whisper_model_is_english {
@@ -935,11 +954,11 @@ sub whisper_local_transcribe {
 	# whisper.cpp alone: the warm server first (the model is already loaded),
 	# then the one-shot CLI. A stock silence line is not a transcript. An
 	# English-only warm model is skipped for an explicit non-English language.
-	my ($raw, $lang) = @_;
+	my ($raw, $lang, $prompt) = @_;
 	my $warm = &whisper_warm_model();
 	my $skip_warm = &whisper_model_is_english($warm) && !&whisper_lang_is_english($lang);
-	my $text = $skip_warm ? '' : &whisper_server_transcribe($raw, $lang);
-	$text = &whisper_cli_transcribe($raw, $lang) unless length $text;
+	my $text = $skip_warm ? '' : &whisper_server_transcribe($raw, $lang, $prompt);
+	$text = &whisper_cli_transcribe($raw, $lang, undef, $prompt) unless length $text;
 	return '' unless length $text;
 	if (&subs::voice_silence_hallucination($text)) {
 		$log->info('voice: dropping a stock silence transcript ("' . $text . '")') if $log;
@@ -1048,6 +1067,7 @@ sub whisper_transcribe {
 	my $total_start = &subs::guide_timing_clock() if $timing;
 	my $role = &transcription_role_for($consumer);
 	my ($primary, $fallback) = &ai_role_models($role);
+	my $prompt = &_whisper_guide_prompt($consumer, $lang);
 	&subs::guide_timing_mark($timing, 'whisper.role',
 			consumer => ($consumer // '')) if $timing;
 	my @order = grep { defined && length } ($primary, $fallback);
@@ -1063,7 +1083,7 @@ sub whisper_transcribe {
 			# The role names this machine; if the engine is not installed here, the
 			# house's own engine is the next best thing (the fallback model below is
 			# still tried when no peer answers).
-			$text = &whisper_available() ? $local->($raw, $lang) : &whisper_peer_transcribe($raw, $lang);
+			$text = &whisper_available() ? $local->($raw, $lang, $prompt) : &whisper_peer_transcribe($raw, $lang);
 		}
 		else {
 			$text = &ai_transcribe_cloud($engine, $raw, $lang);
@@ -1079,7 +1099,7 @@ sub whisper_transcribe {
 		&subs::guide_timing_span($timing, 'whisper.total', $total_start, ok => 0) if $timing;
 		return '';
 	}
-	my $text = &whisper_available() ? &whisper_local_transcribe($raw, $lang) : &whisper_peer_transcribe($raw, $lang);
+	my $text = &whisper_available() ? &whisper_local_transcribe($raw, $lang, $prompt) : &whisper_peer_transcribe($raw, $lang);
 	&subs::guide_timing_span($timing, 'whisper.total', $total_start,
 		ok => (length $text ? 1 : 0)) if $timing;
 	return $text;
