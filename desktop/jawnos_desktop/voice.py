@@ -2079,7 +2079,7 @@ class Daemon:
             # feature front-end normalises that residue to full scale, so keep
             # anything under the room/echo floor out of the gate and pre-roll.
             floor = self.floor if self.floor is not None else 0.0
-            threshold = max(80.0, floor * 3.0)
+            threshold = max(60.0, floor * 3.0)
             suppressed = speech_rms(frame) < threshold
         heard_frame = SILENCE_FRAME if suppressed else frame
         level = self._audio_level(heard_frame)
@@ -2159,6 +2159,12 @@ class Daemon:
 
     def _speech(self, level):
         floor = self.floor if self.floor is not None else 0.0
+        if self.aec.active():
+            # The echo-cancelled microphone runs at a lower gain so a loud
+            # speaker cannot clip it; the residual is gated out anyway, so the
+            # endpoint threshold must follow the quieter voice or a sentence
+            # gets cut off between syllables.
+            return level > floor + max(150.0, floor * 2.0)
         return level > floor + max(900.0, floor * 1.5)
 
     def _remember(self, frame):

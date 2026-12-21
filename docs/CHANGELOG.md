@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6741 - voice: follow the lower AEC mic gain in the speech endpoint
 - v0.1.6740 - sway desktop: fix native app catalogue default directory lookup
 - v0.1.6739 - sway desktop: native XDG apps in the start menu through the desktop bridge
 - v0.1.6738 - privacy: expand names, places, sensitive terms, MCP paths and script output filters

@@ -449,6 +449,40 @@ class EndpointTests(unittest.TestCase):
         self.assertTrue(self.daemon._speech(2000))
         self.assertFalse(self.daemon._speech(900))
 
+    def test_aec_speech_threshold_follows_the_lower_mic_gain(self):
+        class Aec:
+            def active(self):
+                return True
+
+        self.daemon.aec = Aec()
+        self.daemon.floor = 10.0
+        self.assertTrue(self.daemon._speech(300))
+        self.assertFalse(self.daemon._speech(100))
+
+    def test_aec_capture_does_not_cut_off_moderate_speech(self):
+        class Aec:
+            def active(self):
+                return True
+
+        self.daemon.aec = Aec()
+        self.daemon.floor = 10.0
+        self.daemon.settings["notify"] = 0
+        self.daemon.settings["silence_ms"] = 200
+        self.daemon.settings["max_utterance_ms"] = 5000
+        now = [1000.0]
+        frame = b"\x00" * voice.FRAME_BYTES
+        with mock.patch.object(voice.time, "monotonic",
+                               side_effect=lambda: now[0]), \
+                mock.patch.object(self.daemon, "_partial_kick"), \
+                mock.patch.object(self.daemon, "_finish_capture") as done:
+            self.daemon._start_capture_buffer("vad")
+            for _ in range(120):
+                now[0] += 0.01
+                self.daemon._capture_frame(frame, 300.0)
+        done.assert_not_called()
+        self.assertTrue(self.daemon.capture_speech)
+        self.assertEqual(self.daemon.capture_silence, 0.0)
+
     def test_the_floor_follows_down_and_climbs_slowly(self):
         self.daemon.floor = 300.0
         self.daemon._learn_floor(80)
