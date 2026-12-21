@@ -175,11 +175,15 @@ isnt($rbrc, 0, 'the rewritten-trunk branch is deleted too');
 is($brc, 0, 'the unmerged branch is untouched');
 
 # --- WIP that git status does not see is still WIP ------------------------
-# A stash is shared by every worktree (refs/stash is one ref), so it is checked
-# last and only here: while any stash waits, the sweep touches nothing.
+# A stash is shared by every worktree (refs/stash is one ref), so it stops the
+# sweep only for the branch its reflog subject names; a stash made on another
+# branch must not freeze a clean landed worktree.
+merged_branch('other');
+my $wt_other = "$dir/wt-other";
 my $wt_stash = "$dir/wt-stash";
 my $wt_check = "$dir/wt-check";
 my $wt_det   = "$dir/wt-detached";
+git($primary, 'worktree', 'add', '-q', $wt_other, 'agent/other');
 git($primary, 'worktree', 'add', '-q', $wt_stash, 'agent/stash');
 git($primary, 'worktree', 'add', '-q', $wt_check, 'agent/check');
 git($primary, 'worktree', 'add', '-q', '--detach', $wt_det, 'agent/unmerged');
@@ -199,8 +203,9 @@ git($wt_stash, 'add', '.');
 git($wt_stash, 'stash', 'push', '-q', '-m', 'wip');
 ($rc, $out) = gc($primary, '--apply');
 like($out, qr/wip\s+\Q$wt_stash\E .*\(a stash is waiting in this repo\)/,
-	'the stash alone stops the sweep');
+	'the stash alone stops the sweep for its own branch');
 	ok(-d $wt_stash, 'the worktree with a stash survives --apply');
+	ok(!-d $wt_other, 'a stash made on another branch does not freeze a landed worktree');
 	ok(-d $wt_check, 'the worktree with an open checkpoint survives --apply');
 	ok(-d $wt_det, 'the detached worktree with unmerged work survives --apply');
 

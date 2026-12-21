@@ -187,9 +187,20 @@ for my $w ($opt{'remote-only'} ? () : @records) {
 
 	# Work that is not a commit still counts as WIP: a stash, or the checkpoint
 	# an agent leaves while its task is open. Both live outside the tree git
-	# status sees, so neither would stop a sweep on its own.
-	my (undef, $stash) = git('-C', $path, 'stash', 'list');
-	if (length $stash) {
+	# status sees, so neither would stop a sweep on its own. A stash is shared
+	# by every worktree (one refs/stash for the repo), so only entries whose
+	# reflog subject names this worktree's branch count as its own; a stash made
+	# on another branch must not freeze every landed tree.
+	my $stash_branch = length $branch ? $branch : '(no branch)';
+	my (undef, $stash) = git('stash', 'list', '--format=%gs');
+	my $stash_mine = 0;
+	for my $s (split /\n/, $stash // '') {
+		if ($s =~ /^(?:WIP on|On) \Q$stash_branch\E:/) {
+			$stash_mine = 1;
+			last;
+		}
+	}
+	if ($stash_mine) {
 		say_line("wip     $path [$name] (a stash is waiting in this repo)");
 		$kept++;
 		next;

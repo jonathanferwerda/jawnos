@@ -471,11 +471,13 @@ rebase immediately before running the gate:
   so the files and the checkpoint are still there to look at and fix.
   `scripts/worktree_gc.pl` is the sweep for worktrees whose agent died: report-only by default,
   `--apply` to act, and it removes a worktree only when its branch is an ancestor of `origin/working`,
-  its tree is clean, and no process has its cwd in it. A landed one goes at the first sweep that
-  sees it; `--older-than H` asks for a buffer. It is the
-  `worktree_gc` utility job (daily pool, on by default), so a machine sweeps itself; run it by hand
-  with `perl scripts/worktree_gc.pl --apply`. It reports anything unfinished as `wip` and keeps it:
-  an unmerged branch or detached commit, a dirty tree, a waiting stash, an open
+  its tree is clean, and no process has its cwd in it. `--older-than H` asks for a buffer; a manual
+  run with no buffer takes a landed one at the first sweep that sees it. It is the
+  `worktree_gc` utility job (daily pool, on by default, with a one-hour idle buffer), so a machine
+  sweeps itself; run it by hand with `perl scripts/worktree_gc.pl --apply --older-than 1`. It
+  reports anything unfinished as `wip` and keeps it:
+  an unmerged branch or detached commit, a dirty tree, a stash made on this branch (refs/stash is
+  shared, so the reflog subject's branch decides whose stash it is), an open
   `.shots/AGENT-CHECKPOINT.md`, or a process standing in the worktree. That is what makes it safe to
   run while someone is mid-task. It also deletes `origin/agent/*` backup branches whose work is on the
   trunk (`--remote-only` for just that), which is what keeps GitHub's branch list clean. A worktree

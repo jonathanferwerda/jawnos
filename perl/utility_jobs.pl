@@ -982,15 +982,16 @@ sub utility_functions() {
 		};
 
 		# Retire agent worktrees whose work is landed. The sweep is
-		# conservative on purpose: an unmerged branch, a dirty tree, a stash, an
-		# open .shots checkpoint, or a process standing in the worktree is reported
-		# WIP and kept, so this is safe while someone is mid-task; a landed, clean
-		# one goes at the first sweep that sees it. --apply is required or it would
+		# conservative on purpose: an unmerged branch, a dirty tree, a stash that
+		# names this branch, an open .shots checkpoint, or a process standing in
+		# the worktree is reported WIP and kept, so this is safe while someone is
+		# mid-task. A landed, clean one goes after an hour of no activity, so a
+		# tree someone just touched is left alone; --apply is required or it would
 		# only ever report.
 		$gb::timeouts->{'worktree_gc'}->{'subroutine'} = sub {
 			my $repo = &subs::home('~/jawnos');
 			return undef unless -d "$repo/.git" && -f "$repo/scripts/worktree_gc.pl";
-			my $out = qx{cd "$repo" && $^X scripts/worktree_gc.pl --apply --trunk working 2>&1};
+			my $out = qx{cd "$repo" && $^X scripts/worktree_gc.pl --apply --trunk working --older-than 1 2>&1};
 			my ($summary) = $out =~ /^(# (?:removed|would remove).*)$/m;
 			return $summary;
 		};
