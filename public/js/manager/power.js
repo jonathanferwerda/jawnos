@@ -178,6 +178,12 @@ function powerBind(win) {
 	w.on('input', '#power_charge', function() {
 		powerPick(w, '#power_charge_value').text($(this).val() + '%');
 	});
+	w.on('change', '#power_brightness', function() {
+		powerBrightness($(this).val(), w);
+	});
+	w.on('input', '#power_brightness', function() {
+		powerPick(w, '#power_brightness_value').text($(this).val() + '%');
+	});
 	w.on('change', '#power_sleep_plan', function() {
 		$(this).data('picked', 1);
 		powerSleepFill($(this).val(), w);
@@ -339,6 +345,20 @@ function powerRender(status, win) {
 		powerPick(w, '#power_sleep_timeout').prop('disabled', false);
 		powerPick(w, '#power_sleep_note').text('');
 	}
+	var bright = status.brightness || {};
+	if (bright.supported) {
+		powerPick(w, '#power_brightness_row').show();
+		powerPick(w, '#power_brightness_note').hide();
+		if (!powerPick(w, '#power_brightness').is(':focus')) {
+			var bpct = (bright.percent === undefined || bright.percent === null) ? 100 : Math.round(parseFloat(bright.percent));
+			powerPick(w, '#power_brightness').val(String(bpct));
+			powerPick(w, '#power_brightness_value').text(bpct + '%');
+		}
+	}
+	else {
+		powerPick(w, '#power_brightness_row').hide();
+		powerPick(w, '#power_brightness_note').show();
+	}
 	var cpu = status.cpu || {};
 	if (cpu.supported) {
 		powerPick(w, '#power_cpu_note').hide();
@@ -447,6 +467,30 @@ function powerCharge(end, win) {
 		if (!result || !result.ok) {
 			powerPick(w, '#power_status').text((result && result.error) ? result.error : jawnosT('The charge limit could not be saved.'));
 			return;
+		}
+		powerLoad(w);
+	}, 'json');
+}
+
+function powerBrightness(percent, win) {
+	var w = powerWindowBind(win);
+	powerPick(w, '#power_brightness_value').text(percent + '%');
+	$.post('/manager/power/brightness', { percent: percent }, function(result) {
+		if (!result || !result.ok) {
+			powerPick(w, '#power_brightness_note').show().text((result && result.error) ? result.error : jawnosT('The brightness could not be set.'));
+			return;
+		}
+		if (result.supported === 0) {
+			powerPick(w, '#power_brightness_row').hide();
+			powerPick(w, '#power_brightness_note').show().text(jawnosT('Not available on this machine'));
+			return;
+		}
+		powerPick(w, '#power_brightness_note').hide();
+		var b = result.brightness || {};
+		if (b.supported && b.percent !== undefined && b.percent !== null) {
+			var bpct = Math.round(parseFloat(b.percent));
+			powerPick(w, '#power_brightness').val(String(bpct));
+			powerPick(w, '#power_brightness_value').text(bpct + '%');
 		}
 		powerLoad(w);
 	}, 'json');

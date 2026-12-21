@@ -13,6 +13,7 @@
 #   settings <screen> <sleep> <lid> <type>
 #   sleep <type>               type is suspend|hibernate|hybrid_sleep|suspend_then_hibernate
 #   charge <end>               end is the battery's charge limit, 50..100
+#   brightness [<percent>]     read the screen brightness, or set it 0..100
 #   takeover                   stop a competing power daemon
 #   restore <json>             put back the daemons a takeover recorded
 #   manager                    name the power daemon still running, if any
@@ -491,6 +492,71 @@ sub charge {
 	}) unless -w $path;
 	return failure('could not write ' . $path) unless write_value($path, $end);
 	return emit({ ok => 1, end => $end, path => $path });
+}
+
+# The screen backlight. The first backlight device with a brightness and
+# max_brightness pair is the panel; a desktop or a headless machine has none
+# and says so rather than failing. The percent the app speaks is the kernel's
+# own brightness over its max, rounded to a whole percent.
+sub backlight_dir {
+	my @dirs = grep { -d $_ && -e "$_/brightness" && -e "$_/max_brightness" }
+		sort glob("$ROOT/class/backlight/*");
+	return @dirs ? $dirs[0] : undef;
+}
+
+sub brightness_read {
+	my $dir = backlight_dir();
+	return { ok => 1, supported => 0, reason => 'this machine has no screen backlight' } unless $dir;
+	my $max = number("$dir/max_brightness");
+	my $raw = number("$dir/actual_brightness");
+	$raw = number("$dir/brightness") unless defined $raw;
+	return { ok => 1, supported => 0, reason => 'this backlight reports no brightness' }
+		unless defined $max && $max > 0 && defined $raw;
+	my $percent = int($raw * 100 / $max + 0.5);
+	$percent = 0 if $percent < 0;
+	$percent = 100 if $percent > 100;
+	return {
+		ok => 1,
+		supported => 1,
+		percent => $percent,
+		raw => $raw + 0,
+		max => $max + 0,
+		path => "$dir/brightness",
+	};
+}
+
+sub brightness_set {
+	my ($percent) = @_;
+	return failure('the brightness must be between 0 and 100')
+		unless defined $percent && $percent =~ /^\d{1,3}$/ && $percent >= 0 && $percent <= 100;
+	$percent += 0;
+	my $dir = backlight_dir();
+	return emit({ ok => 1, supported => 0, reason => 'this machine has no screen backlight' }) unless $dir;
+	my $max = number("$dir/max_brightness");
+	return emit({ ok => 1, supported => 0, reason => 'this backlight reports no maximum brightness' })
+		unless defined $max && $max > 0;
+	my $path = "$dir/brightness";
+	my $raw = int($percent * $max / 100 + 0.5);
+	$raw = 0 if $raw < 0;
+	$raw = $max if $raw > $max;
+	return emit({ ok => 1, dry_run => 1, supported => 1, percent => $percent,
+		write => [ { path => $path, value => $raw } ] }) if $DRY;
+	return emit({
+		ok => 0,
+		error => 'permission',
+		needs_sudo => 1,
+		targets => [$path],
+	}) unless -w $path;
+	return failure('could not write ' . $path) unless write_value($path, $raw);
+	my $after = brightness_read();
+	return emit({
+		ok => 1,
+		supported => 1,
+		percent => $after->{'percent'},
+		raw => $after->{'raw'},
+		max => $after->{'max'},
+		path => $path,
+	});
 }
 
 sub apply {
@@ -1285,6 +1351,10 @@ elsif ($command eq 'sleep') {
 }
 elsif ($command eq 'charge') {
 	charge(shift @ARGV);
+}
+elsif ($command eq 'brightness') {
+	my $arg = shift @ARGV;
+	defined $arg && length $arg ? brightness_set($arg) : emit(brightness_read());
 }
 elsif ($command eq 'limit') {
 	limit(shift @ARGV);

@@ -3612,8 +3612,18 @@ sub app_action_execute($c, $action, $opts) {
 	my %vals;
 	foreach my $k (sort keys %{$given}) {
 		next if $k eq 'unlock';
-		return { ok => 0, error => 'I do not know the "' . $k . '" value for that action.' }
-			unless $allowed{$k};
+		unless ($allowed{$k}) {
+			my $known = %allowed ? join(', ', sort keys %allowed) : '';
+			return {
+				ok => 0,
+				error => 'I do not know the "' . $k . '" value for '
+					. ($entry->{'app'} // $app) . '/' . ($entry->{'do'} // $do)
+					. ($k eq 'query' && ($entry->{'app'} // '') eq 'music'
+						? ' - use play_music with a query to play named media'
+						: '')
+					. (length $known ? ' (it takes ' . $known . ')' : ' (it takes no values)') . '.',
+			};
+		}
 		my $v = $given->{$k};
 		return { ok => 0, error => 'The "' . $k . '" value must be one line of text.' } if ref $v;
 		$v = '' unless defined $v;

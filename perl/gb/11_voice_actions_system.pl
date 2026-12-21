@@ -95,6 +95,43 @@ push @gb::app_actions_fallback, (
 		},
 	},
 
+	{
+		app => 'power', do => 'brightness', kind => 'read',
+		method => 'get', route => '/manager/power_status',
+		params => {},
+		desc => 'read the screen brightness',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $b = (ref $d->{'brightness'} eq 'HASH') ? $d->{'brightness'} : {};
+			return 'This machine has no screen brightness control.' unless $b->{'supported'};
+			my $pct = defined $b->{'percent'} ? int($b->{'percent'} + 0.5) : 0;
+			return 'The screen brightness is ' . $pct . ' percent.';
+		},
+	},
+	{
+		app => 'power', do => 'brightness_set', kind => 'write',
+		method => 'post', route => '/manager/power/brightness',
+		params => { percent => 'the screen brightness percentage, 0 to 100' },
+		required => { percent => 'the brightness percentage' },
+		confirm => 'I can set the screen brightness. Confirm it and I will.',
+		desc => 'set the screen brightness',
+		verify => { do => 'brightness', field => 'percent', equals => '$percent', miss => 'the screen brightness did not change' },
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			return 'This machine has no screen brightness control.'
+				if defined $d->{'supported'} && !$d->{'supported'};
+			my $b = (ref $d->{'brightness'} eq 'HASH') ? $d->{'brightness'} : {};
+			my $pct = defined $b->{'percent'} ? int($b->{'percent'} + 0.5)
+				: defined $d->{'percent'} ? int($d->{'percent'} + 0.5)
+				: defined $p->{'percent'} ? int($p->{'percent'} + 0.5) : undef;
+			return defined $pct
+				? 'The screen brightness is ' . $pct . ' percent.'
+				: 'I set the screen brightness.';
+		},
+	},
+
 	# ---- Notifications ---------------------------------------------------
 	{
 		app => 'notifications', do => 'list', kind => 'read',

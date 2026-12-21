@@ -1623,6 +1623,38 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'power',
+		do => 'brightness',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/power_status',
+		desc => 'read the screen brightness',
+		params => {},
+		speaks => 1,
+	},
+	{
+		app => 'power',
+		do => 'brightness_set',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/power/brightness',
+		desc => 'set the screen brightness',
+		params => {
+			'percent' => 'the screen brightness percentage, 0 to 100',
+		},
+		required => {
+			'percent' => 'the brightness percentage',
+		},
+		confirm => 'I can set the screen brightness. Confirm it and I will.',
+		verify => {
+			'do' => 'brightness',
+			'equals' => '$percent',
+			'field' => 'percent',
+			'miss' => 'the screen brightness did not change',
+		},
+		speaks => 1,
+	},
+	{
 		app => 'notifications',
 		do => 'list',
 		kind => 'read',

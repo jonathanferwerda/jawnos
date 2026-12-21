@@ -113,6 +113,16 @@ sub action_53017 {
 	$c->render(json => $result || { ok => 0, error => 'the charge limit could not be saved' });
 }
 
+# POST /manager/power/brightness
+#
+# The screen backlight's percent. A machine with no backlight answers
+# supported = 0 and the app hides the row rather than offering a dead control.
+sub action_58321 {
+	my $c = shift;
+	my $result = eval { &subs::power_brightness_set($c->param('percent')) };
+	$c->render(json => $result || { ok => 0, error => 'the brightness could not be set' });
+}
+
 # POST /manager/power/manage
 #
 # The master switch beside the management line. On applies the saved plan at

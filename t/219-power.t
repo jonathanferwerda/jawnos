@@ -37,6 +37,7 @@ make_path(
 	"$sys/class/hwmon/hwmon5",
 	"$sys/devices/platform/asus-nb-wmi",
 	"$sys/firmware/acpi",
+	"$sys/class/backlight/panel0",
 );
 write_file("$sys/firmware/acpi/platform_profile", "balanced\n");
 write_file("$sys/firmware/acpi/platform_profile_choices", "low-power balanced performance\n");
@@ -74,6 +75,8 @@ write_file("$sys/class/hwmon/hwmon5/name", "asus\n");
 write_file("$sys/class/hwmon/hwmon5/fan1_input", "5700\n");
 write_file("$sys/class/hwmon/hwmon5/fan1_label", "cpu_fan\n");
 write_file("$sys/devices/platform/asus-nb-wmi/throttle_thermal_policy", "1\n");
+write_file("$sys/class/backlight/panel0/brightness", "500\n");
+write_file("$sys/class/backlight/panel0/max_brightness", "1000\n");
 
 local $ENV{'JAWNOS_POWER_SYSFS'} = $sys;
 local $ENV{'JAWNOS_POWER_CONFIG_FILE'} = "$scratch/config.json";
@@ -664,6 +667,39 @@ SH
 	like($calls, qr/^start tlp$/m, 'a disabled daemon is only started');
 }
 
+# --- the screen brightness --------------------------------------------------
+# The backlight is read from sysfs and written only through the helper.
+{
+	my $bright = subs::power_brightness_read();
+	is($bright->{'supported'}, 1, 'a machine with a backlight reports brightness');
+	is($bright->{'percent'}, 50, 'the percentage is the kernel raw over its max');
+
+	my $raised = helper('brightness', '80');
+	ok($raised->{'ok'}, 'the brightness helper writes the backlight');
+	is($raised->{'percent'}, 80, 'and reports the percentage read back');
+	is(read_file("$sys/class/backlight/panel0/brightness"), "800\n", '80% of 1000 is 800');
+	is(subs::power_status()->{'brightness'}{'percent'}, 80, 'the status carries the brightness');
+
+	is(helper('brightness', '101')->{'ok'}, 0, 'a brightness over 100 is refused');
+	is(helper('brightness', '-5')->{'ok'}, 0, 'and a negative brightness is refused');
+
+	local $ENV{'JAWNOS_POWER_DRY_RUN'} = '';
+	my $set = subs::power_brightness_set('40');
+	ok($set->{'ok'}, 'the domain writer sets the brightness');
+	is($set->{'brightness'}{'percent'}, 40, 'and returns the read-back');
+	is(subs::power_brightness_set('abc')->{'ok'}, 0, 'the domain refuses a non-number');
+
+	my $none = "$scratch/nobacklight";
+	make_path("$none/class/power_supply/BAT0");
+	local $ENV{'JAWNOS_POWER_SYSFS'} = $none;
+	local $ENV{'JAWNOS_POWER_DRY_RUN'} = 1;
+	my $missing = subs::power_brightness_read();
+	is($missing->{'supported'}, 0, 'no backlight reports unsupported');
+	my $quiet = subs::power_brightness_set('50');
+	ok($quiet->{'ok'}, 'a write on a machine with no backlight is not an error');
+	is($quiet->{'brightness'}{'supported'}, 0, 'and the answer says unsupported');
+}
+
 # --- the route, the controller and the tier ---------------------------------
 {
 	my $routes = read_file("$root/lib/JawnOS/Routes/manager_power.pm");
@@ -675,6 +711,7 @@ SH
 	like($routes, qr{/manager/power/auto}, 'the automatic-switch route exists');
 	like($routes, qr{/manager/power/apply}, 'the apply route exists');
 	like($routes, qr{/manager/power/charge}, 'the charge-limit route exists');
+	like($routes, qr{/manager/power/brightness}, 'the brightness route exists');
 	like($routes, qr{/manager/power/manage}, 'the master-switch route exists');
 
 	my $controller = read_file("$root/lib/JawnOS/Controller/manager_power.pm");
@@ -684,6 +721,8 @@ SH
 	like($controller, qr/&subs::power_auto_set\(/, 'the automatic-switch action calls the domain');
 	like($controller, qr/&subs::power_apply_current\(/, 'the apply action calls the domain');
 	like($controller, qr/&subs::power_charge_set\(/, 'the charge-limit action calls the domain');
+	like($controller, qr/^sub action_58321\b/m, 'the brightness action exists');
+	like($controller, qr/&subs::power_brightness_set\(/, 'the brightness action calls the domain');
 	like($controller, qr/^sub action_53018\b/m, 'the master-switch action exists');
 	like($controller, qr/&subs::power_manage_set\(/, 'it calls the master switch in the domain');
 
@@ -694,6 +733,8 @@ SH
 		'the source switch is in the domain loader');
 	like($loader, qr/JawnOS::Domain::Power' for qw\([^)]*\bpower_charge_set\b/,
 		'the charge writer is in the domain loader');
+	like($loader, qr/JawnOS::Domain::Power' for qw\([^)]*\bpower_brightness_set\b/,
+		'the brightness writer is in the domain loader');
 	like($loader, qr/JawnOS::Domain::Power' for qw\([^)]*\bpower_takeover\b/,
 		'the daemon takeover is in the domain loader');
 	like($loader, qr/JawnOS::Domain::Power' for qw\([^)]*\bpower_manager\b/,
@@ -746,6 +787,8 @@ SH
 
 	my $template = read_file("$root/templates/apps/power.html.ep");
 	like($template, qr/&subs::power_actions\(\)/, 'the app asks what system power the machine offers');
+	like($template, qr/id="power_brightness"/, 'the Sleep and display card carries the brightness slider');
+	like(read_file("$root/public/js/manager/power.js"), qr/function powerBrightness/, 'the app posts the brightness');
 	like($template, qr/class="power_system_button"/, 'and draws the buttons');
 	my $power_js = read_file("$root/public/js/manager/power.js");
 	like($power_js, qr{url:\s*'/manager/power'}, 'a system power button posts to the fixed power route');

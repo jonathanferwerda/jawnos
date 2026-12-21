@@ -68,6 +68,20 @@ subs::db_query('delete from guide_turn');
 		'only music takes the open-and-play intent');
 	is(help::media_intent_plan('play jazz'), undef,
 		'a play with no app and no "and" stays with the model');
+
+	$got = help::play_media_intent_plan('play jazz');
+	is_deeply($got, { action => 'play_music', query => 'jazz', final => 1 },
+		'a named play is one play_music action, not an app action');
+
+	$got = help::play_media_intent_plan('Play Star Trek Season 2.');
+	is_deeply($got, { action => 'play_music', query => 'star trek season 2', final => 1 },
+		'a named show and season plays through play_music');
+
+	is(help::play_media_intent_plan('play something'), undef,
+		'a play that names nothing stays with the player');
+
+	is(help::play_media_intent_plan('play jazz and remind me to call mom'), undef,
+		'a play with a second write intent is not claimed');
 	is(help::media_intent_plan('open music'), undef,
 		'opening music alone is not the play intent');
 }
@@ -112,7 +126,8 @@ subs::db_query('delete from guide_turn');
 		'next without a media word is not the transport');
 	is(help::media_intent_plan('previous appointments this week'), undef,
 		'previous without chapter/episode/track is not the transport');
-	is(help::media_intent_plan('play jazz'), undef,
+	my $named_play = help::play_media_intent_plan('play jazz');
+	is($named_play && $named_play->{'action'}, 'play_music',
 		'a named play is not the bare transport');
 }
 
@@ -854,6 +869,25 @@ sub act {
 	my $bubble_js = read_file(root() . '/public/js/manager/thejawn_companion.js');
 	like($bubble_js, qr/thejawnBubbleAffirmative\(said\)\) \{ thejawnBubbleResolveStaged\('promote'/,
 		'a bare yes in the bubble promotes the staged proposal');
+}
+
+# ---- open_app takes the app the person named -------------------------------
+{
+	my $fixed = subs::guide_resolve_action(
+		{ action => 'open_app', app => 'configure' },
+		question => 'Open the music app.');
+	is($fixed->{'action'}, 'open_app', 'the open is still an open_app');
+	is($fixed->{'app'}, 'music', 'the app named in the question wins over a wrong model choice');
+
+	my $kept = subs::guide_resolve_action(
+		{ action => 'open_app', app => 'configure' },
+		question => 'open the configure window');
+	is($kept->{'app'}, 'configure', 'a request naming configure keeps it');
+
+	my $plan = subs::guide_resolve_action(
+		{ action => 'open_app', app => 'configure' },
+		question => 'close the configure window and open the music app');
+	is($plan->{'app'}, 'configure', 'a compound sentence is not rewritten by the simple shape');
 }
 
 done_testing();

@@ -336,7 +336,7 @@ battery_cache();
 		hibernate => qr/Hibernating is an action/,
 		shutdown => qr/Shutting down is an action/,
 		restart => qr/Restarting is an action/,
-		brightness => qr/Display app/,
+		brightness => qr/brightness action/,
 		phone_battery => qr/Phone/,
 		embedded_battery => qr/Embedded app/,
 	);

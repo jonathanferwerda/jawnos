@@ -29,7 +29,8 @@ package subs;
 #
 # Boundaries: the host computer's battery is this app's, but an embedded
 # board's, watch's or deck's battery stays Embedded's, a phone's own battery
-# stays Phone's, and screen brightness stays Display's. Sleep and rest
+# stays Phone's, and screen brightness is read by the power brightness action
+# rather than this stored record. Sleep and rest
 # questions (last night, a schedule, a diary) stay the Clock's and the
 # agenda's; the sleep mode here only speaks the stored Power settings. Every
 # machine power action - sleep now, suspend, hibernate, shut down, restart -
@@ -338,8 +339,8 @@ sub _guide_power_dropped {
 		shutdown      => 'Shutting down is an action, not a reading. The Power window\'s System power row performs it, and I never shut a machine down from words.',
 		restart       => 'Restarting is an action, not a reading. The Power window\'s System power row performs it, and I never restart a machine from words.',
 		power_off     => 'Powering off is an action, not a reading. The Power window\'s System power row performs it, and I never power a machine off from words.',
-		brightness    => 'Screen brightness is the Display app\'s, not a Power setting I can read.',
-		display       => 'Screen brightness is the Display app\'s, not a Power setting I can read.',
+		brightness    => 'Screen brightness is read by the power brightness action, not this stored power record.',
+		display       => 'Screen brightness is read by the power brightness action, not this stored power record.',
 		phone_battery => 'A phone\'s own battery reading is Phone\'s, not this machine\'s power record.',
 		embedded_battery => 'An embedded board\'s, watch\'s or deck\'s battery is the Embedded app\'s, not this machine\'s power record.',
 		board_battery => 'An embedded board\'s, watch\'s or deck\'s battery is the Embedded app\'s, not this machine\'s power record.',

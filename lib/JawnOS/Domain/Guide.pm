@@ -1008,6 +1008,32 @@ sub guide_resolve_action {
 		}
 	}
 	my %needs = map { $_ => 1 } qw/open_app update stop delete/;
+	# "open the music app" is a direct instruction: the app the person named in
+	# the question outranks a wrong app the model chose (it once opened
+	# Configure for "open the music app"). Only a plain open shape names it.
+	if ($a eq 'open_app' && defined $opts{'question'} && !ref $opts{'question'}) {
+		my $q = lc "$opts{'question'}";
+		$q =~ s/[\x{2018}\x{2019}]/'/g;
+		$q =~ s/\s+/ /g;
+		$q =~ s/^\s+|\s+$//g;
+		$q =~ s/[.!?]+\s*$//;
+		$q =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|hey\s+\w+[\s,]*\s*)//;
+		if ($q =~ /\A(?:open|launch|start)\s+(?:up\s+)?(?:the\s+)?(.+?)(?:\s+(?:app|window))?\z/) {
+			my $named = $1;
+			$named =~ s/^\s+|\s+$//g;
+			if (length $named && lc($named) ne lc($action->{'app'} // '')) {
+				my $pick = &guide_resolve_target($named, kind => 'app');
+				if (ref $pick eq 'HASH' && $pick->{'ok'} && ref $pick->{'target'} eq 'HASH'
+					&& length($pick->{'target'}->{'app'} // '')) {
+					$action->{'app'} = $pick->{'target'}->{'app'};
+					$action->{'app_uuid'} = $pick->{'target'}->{'uuid'}
+						if length($pick->{'target'}->{'uuid'} // '');
+					$action->{'app_label'} = &guide_target_label($pick->{'target'});
+					return $action;
+				}
+			}
+		}
+	}
 	my $text = $action->{'app'} || '';
 	return $action unless length $text;
 	return $action unless $needs{$a} || $a eq 'create' || $a eq 'generate';

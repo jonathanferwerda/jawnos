@@ -1745,6 +1745,37 @@ sub power_manager {
 	return &power_helper('manager');
 }
 
+# The screen backlight is read from sysfs here so the panel and a Guide read do
+# not need to spawn the helper for a one-line percentage. The helper is still
+# the only writer.
+sub power_brightness_read {
+	my $root = &power_sysfs_root();
+	my @dirs = grep { -d $_ && -e "$_/brightness" && -e "$_/max_brightness" }
+		sort glob("$root/class/backlight/*");
+	return { ok => 1, supported => 0, reason => 'this machine has no screen backlight' } unless @dirs;
+	my $dir = $dirs[0];
+	my $max = &power_number("$dir/max_brightness");
+	my $raw = &power_number("$dir/actual_brightness");
+	$raw = &power_number("$dir/brightness") unless defined $raw;
+	return { ok => 1, supported => 0, reason => 'this backlight reports no brightness' }
+		unless defined $max && $max > 0 && defined $raw;
+	my $percent = int($raw * 100 / $max + 0.5);
+	$percent = 0 if $percent < 0;
+	$percent = 100 if $percent > 100;
+	return { ok => 1, supported => 1, percent => $percent, path => "$dir/brightness" };
+}
+
+sub power_brightness_set {
+	my ($percent) = @_;
+	return { ok => 0, error => 'the brightness must be between 0 and 100' }
+		unless defined $percent && $percent =~ /^\d{1,3}$/ && $percent >= 0 && $percent <= 100;
+	$percent += 0;
+	my $answer = &power_helper('brightness', $percent);
+	my $result = { %{ ref $answer eq 'HASH' ? $answer : { ok => 0, error => 'the brightness helper failed' } } };
+	$result->{'brightness'} = &power_brightness_read();
+	return $result;
+}
+
 sub power_status {
 	my $battery = &power_battery_read();
 	my $config = &power_config();
@@ -1774,6 +1805,7 @@ sub power_status {
 		takeover => &power_takeover_state(),
 		sleep_plan => &power_plan_valid($config->{$source}{'plan'}) ? $config->{$source}{'plan'} : 'balanced',
 		charge => $charge,
+		brightness => &power_brightness_read(),
 	};
 }
 

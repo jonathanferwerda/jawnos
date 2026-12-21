@@ -3847,6 +3847,38 @@ sub media_intent_plan {
 	return undef;
 }
 
+# A named imperative play ("play Star Trek Season 2", "put on ...", "listen
+# to ...") is play_music with the person's own words. It runs late in the
+# intent chain so the app lanes own their own play shapes first (Music output,
+# Studio, Travel, a targeted play on another machine). A bare play was already
+# claimed by the transport step, and a word naming nothing ("play something")
+# falls through to the player.
+sub play_media_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	return undef unless $norm =~ /(?<![a-z0-9])(?:play|put\s+on|listen\s+to|watch)\s+(.+)$/;
+	my $query = $1;
+	$query =~ s/\s+$//g;
+	1 while $query =~ s/(?:^|\s)(?:right\s+now|for\s+me|please|now)$//;
+	$query =~ s/^\s+|\s+$//g;
+	return undef unless length $query;
+	# A play aimed at a place or another machine belongs to the targeted play
+	# path, which resolves the machine and runs the search on that peer.
+	return undef if $query =~ /(?:^|\s)(?:on|in|at)\s+(?:the\s+)?[a-z0-9'-]+/;
+	my @words = split /\s+/, $query;
+	my %meaningless = map { $_ => 1 }
+		qw(music something anything stuff it that this more some);
+	my %control = map { $_ => 1 }
+		qw(pause paused stop next previous rewind seek volume mute unmute shuffle);
+	return undef unless grep { !$meaningless{$_} } @words;
+	return undef if grep { $control{$_} } @words;
+	my $write = eval { &subs::_guide_write_intent($query) } || 0;
+	return undef if $write;
+	return { action => 'play_music', query => $query, final => 1 };
+}
+
 # ---- volume ---------------------------------------------------------------
 # "turn the volume up", "turn up the volume by 5", "set the volume to 20%" and
 # "volume down" are a closed shape over the sound app's declared set_volume
@@ -7274,6 +7306,67 @@ sub ide_intent_plan {
 #   a sleep command is refused here by the same rule as the machine power
 #   actions; the Sleep and display card owns it.
 # Reads stay with power_query and its fast path.
+
+# Screen brightness is local hardware, but its control lives in the Power app's
+# Sleep and display card, so this lane stages the declared power brightness_set
+# action (or the brightness read) before the model can mistake it for something
+# else. A relative request reads the current percentage first; a machine with
+# no backlight declines and leaves the answer to the model.
+sub brightness_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Brightness of something else is not this screen's.
+	return undef if $flat =~ /\b(?:phone|watch|watches|embedded|board|deck)\b/;
+	my $about = $flat =~ /\bbrightness\b/ || $flat =~ /\bscreen\b/ || $flat =~ /\bdisplay\b/
+		|| $flat =~ /\b(?:dim|dimmer|darken|brighter|brighten)\b/;
+	return undef unless $about;
+	if ($flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|check|tell|count)\b/) {
+		return undef unless $flat =~ /\bbright(?:ness)?\b/;
+		return { action => 'app', app => 'power', do => 'brightness', final => 1 };
+	}
+	my $percent;
+	if ($flat =~ /\b(?:set|change|put|make|turn)\b[^.]*?\b(?:brightness|screen|display)\b[^.]*?\b(?:to|at)\s*(\d{1,3})(?:\s*(?:%|percent))?(?![a-z0-9])/
+		|| $flat =~ /\bbrightness\s+(?:to|at)\s*(\d{1,3})(?:\s*(?:%|percent))?(?![a-z0-9])/
+		|| $flat =~ /\b(?:brightness|screen|display)\b[^.]*?(\d{1,3})\s*(?:%|percent)\b/
+		|| $flat =~ /\bbrightness\s+(\d{1,3})(?![a-z0-9])/) {
+		my $value = $1 + 0;
+		return undef unless $value >= 0 && $value <= 100;
+		$percent = $value;
+	}
+	elsif ($flat =~ /\b(?:up|raise|increase|higher|brighter|brighten|turn\s+up)\b/) {
+		my $step = ($flat =~ /\bby\s+(\d{1,3})(?![a-z0-9])/) ? 0 + $1 : 10;
+		return undef unless $flat =~ /\bbrightness\b|\bscreen\b|\bdisplay\b|\b(?:brighter|brighten)\b/;
+		return undef unless $step >= 1 && $step <= 100;
+		my $cur = &subs::power_brightness_read();
+		return undef unless ref $cur eq 'HASH' && $cur->{'supported'};
+		$percent = $cur->{'percent'} + $step;
+		$percent = 100 if $percent > 100;
+	}
+	elsif ($flat =~ /\b(?:down|lower|reduce|decrease|dimmer|dim|darken|turn\s+down)\b/) {
+		my $step = ($flat =~ /\bby\s+(\d{1,3})(?![a-z0-9])/) ? 0 + $1 : 10;
+		return undef unless $flat =~ /\bbrightness\b|\bscreen\b|\bdisplay\b|\b(?:dimmer|dim|darken)\b/;
+		return undef unless $step >= 1 && $step <= 100;
+		my $cur = &subs::power_brightness_read();
+		return undef unless ref $cur eq 'HASH' && $cur->{'supported'};
+		$percent = $cur->{'percent'} - $step;
+		$percent = 0 if $percent < 0;
+	}
+	return undef unless defined $percent;
+	return {
+		action => 'app', app => 'power', do => 'brightness_set',
+		params => { percent => "$percent" },
+		final => 1,
+	};
+}
+
 sub power_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -8211,6 +8304,8 @@ sub guide_intent_plan {
 		|| &clock_intent_plan($question)
 		|| &stage_intent_plan($question)
 		|| &ide_intent_plan($question)
+		|| &play_media_intent_plan($question)
+		|| &brightness_intent_plan($question)
 		|| &power_intent_plan($question)
 		|| &open_url_intent_plan($question)
 		|| &screen_intent_plan($question)

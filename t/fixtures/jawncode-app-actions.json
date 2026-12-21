@@ -908,6 +908,18 @@
       },
       {
          "app" : "power",
+         "do" : "brightness",
+         "name" : "power_brightness",
+         "source" : "(define-capability (power_brightness)\n  (words \"read the screen brightness\")\n  (desc \"read the screen brightness\")\n  (effect :read)\n  (group :system)\n  (route \"/manager/power_status\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the screen brightness?\" \"please read the screen brightness\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"power\" \"brightness\"))\n)\n"
+      },
+      {
+         "app" : "power",
+         "do" : "brightness_set",
+         "name" : "power_brightness_set",
+         "source" : "(define-capability (power_brightness_set)\n  (words \"set the screen brightness\")\n  (desc \"set the screen brightness\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/power/brightness\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you set the screen brightness?\" \"please set the screen brightness\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can set the screen brightness. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (percent string \"the screen brightness percentage, 0 to 100\" required \"the brightness percentage\")\n  )\n  (verify\n    (do \"brightness\")\n    (field \"percent\")\n    (equals \"$percent\")\n    (miss \"the screen brightness did not change\")\n  )\n  (does (app \"power\" \"brightness_set\" (percent $percent)))\n)\n"
+      },
+      {
+         "app" : "power",
          "do" : "charge",
          "name" : "power_charge",
          "source" : "(define-capability (power_charge)\n  (words \"set the battery charge ceiling\")\n  (desc \"set the battery charge ceiling\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/power/charge\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you set the battery charge ceiling?\" \"please set the battery charge ceiling\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can set that charge ceiling. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (end string \"the charge ceiling, 50 to 100 percent\" required \"the charge ceiling percentage\")\n  )\n  (does (app \"power\" \"charge\" (end $end)))\n)\n"
