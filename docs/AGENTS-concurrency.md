@@ -478,7 +478,9 @@ rebase immediately before running the gate:
   reports anything unfinished as `wip` and keeps it:
   an unmerged branch or detached commit, a dirty tree, a stash made on this branch (refs/stash is
   shared, so the reflog subject's branch decides whose stash it is), an open
-  `.shots/AGENT-CHECKPOINT.md`, or a process standing in the worktree. That is what makes it safe to
+  `.shots/AGENT-CHECKPOINT.md`, or a process standing in the worktree. A warden worktree left mid-rebase
+  by a conflict is reclaimed once its commit is on the trunk: the unmerged conflict entries are
+  residue, not work. That is what makes it safe to
   run while someone is mid-task. It also deletes `origin/agent/*` backup branches whose work is on the
   trunk (`--remote-only` for just that), which is what keeps GitHub's branch list clean. A worktree
   whose directory is gone is reclaimed with `git worktree prune` (the sweep does that too).

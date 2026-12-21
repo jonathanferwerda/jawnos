@@ -49,6 +49,10 @@ GetOptions(
 usage(0) if $opt{'help'};
 usage(2) unless $opt{'older-than'} =~ /^\d+$/;
 
+my $qa_root = ($ENV{'JAWNOS_QA_ROOT'} || (($ENV{'HOME'} || '.') . '/jawnos-qa'));
+$qa_root =~ s{/+$}{};
+my $warden_root = "$qa_root/warden";
+
 sub capture {
 	my @cmd = @_;
 	open(my $fh, '-|', @cmd) or return (127, "cannot run @cmd: $!");
@@ -119,6 +123,29 @@ sub in_use {
 }
 
 my ($removed, $kept, $pruned, $remotes) = (0, 0, 0, 0);
+
+# The land warden keeps its rescue worktrees under $JAWNOS_QA_ROOT/warden. A
+# conflict leaves one mid-rebase with unmerged entries; once its commit is on
+# the trunk those entries are residue, not work.
+sub is_warden {
+	my ($path) = @_;
+	return index($path, "$warden_root/") == 0;
+}
+
+sub warden_conflict_residue {
+	my ($path, $dirty) = @_;
+	return 0 unless is_warden($path);
+	my (undef, $gd) = git('-C', $path, 'rev-parse', '--git-dir');
+	return 0 unless defined $gd && length $gd;
+	$gd = "$path/$gd" unless $gd =~ m{^/};
+	return 0 unless -d "$gd/rebase-merge" || -d "$gd/rebase-apply";
+	my @lines = grep { length } split /\n/, ($dirty // '');
+	return 0 unless @lines;
+	for my $line (@lines) {
+		return 0 unless $line =~ /^(?:UU|AA|DD|AU|UA|DU|UD) /;
+	}
+	return 1;
+}
 
 # A landed branch's commit is often not an ancestor of the trunk: the gate
 # rebases and re-versions it, and a metadata-only rewrite changes every hash
@@ -212,7 +239,7 @@ for my $w ($opt{'remote-only'} ? () : @records) {
 	}
 
 	my (undef, $dirty) = capture('git', '-C', $path, 'status', '--porcelain');
-	if (length $dirty) {
+	if (length $dirty && !warden_conflict_residue($path, $dirty)) {
 		say_line("wip     $path [$name] (uncommitted work)");
 		$kept++;
 		next;

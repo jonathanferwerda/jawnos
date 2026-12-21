@@ -209,6 +209,46 @@ like($out, qr/wip\s+\Q$wt_stash\E .*\(a stash is waiting in this repo\)/,
 	ok(-d $wt_check, 'the worktree with an open checkpoint survives --apply');
 	ok(-d $wt_det, 'the detached worktree with unmerged work survives --apply');
 
+# --- a landed warden conflict worktree is swept, a plain one is not ------
+# The land warden leaves a worktree mid-rebase when a rescue conflicts. Once
+# its commit is on the trunk the unmerged conflict entries are residue; the
+# same state outside the warden root stays WIP.
+sub unmerged_index {
+	my ($p) = @_;
+	my @blobs;
+	for my $n (1 .. 3) {
+		write_file("$dir/c$n", "conflict $n\n");
+		my (undef, $b) = git($primary, 'hash-object', '-w', "$dir/c$n");
+		push @blobs, $b;
+	}
+	write_file("$dir/conf-index",
+		join('', map { "100644 $blobs[$_] " . ($_ + 1) . "\tconflict.txt\n" } 0 .. 2));
+	sh('sh', '-c', "git -C '$p' update-index --index-info < '$dir/conf-index'");
+}
+my $qaroot = "$dir/qa";
+make_path("$qaroot/warden");
+my $wt_warden = "$qaroot/warden/00000123";
+my $wt_plain  = "$dir/wt-conflict";
+my (undef, $main_sha) = git($primary, 'rev-parse', 'main');
+git($primary, 'worktree', 'add', '-q', '--detach', $wt_warden, $main_sha);
+git($primary, 'worktree', 'add', '-q', '--detach', $wt_plain,  $main_sha);
+unmerged_index($wt_warden);
+unmerged_index($wt_plain);
+{
+	my (undef, $gd) = git($wt_warden, 'rev-parse', '--git-dir');
+	$gd = "$wt_warden/$gd" unless $gd =~ m{^/};
+	make_path("$gd/rebase-merge");
+}
+{
+	local $ENV{'JAWNOS_QA_ROOT'} = $qaroot;
+	($rc, $out) = gc($primary, '--apply');
+}
+like($out, qr/removed \Q$wt_warden\E/, 'a landed warden conflict leftover is swept');
+ok(!-d $wt_warden, 'the warden conflict worktree is gone');
+like($out, qr/wip\s+\Q$wt_plain\E \[\(detached\)\] \(uncommitted work\)/,
+	'the same conflict outside the warden root stays WIP');
+ok(-d $wt_plain, 'the plain conflict worktree survives');
+
 # --- a recent commit keeps a worktree although the directory looks old ---
 # -M returns days and the commit age is hours; the idle buffer must compare
 # hours, not multiply the commit age by 24.
