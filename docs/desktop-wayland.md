@@ -166,7 +166,9 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   pick (including shuffle's timeout window and a theme switch) restarts
   `swaybg`; an unchanged pick does nothing. Opacity below 1 is blended with
   ImageMagick when it is installed.
-- `sway.conf` starts `jawnos-wallpaper` instead of a fixed `swaybg` line.
+- `sway.conf` starts `jawnos-wallpaper` instead of a fixed `swaybg` line and
+  sets `swaybg_command -` so Sway 1.12 does not spawn its own default swaybg
+  beside it.
 - **Built:** route, helper, installer link, sway start line and tests
   (`t/2088-sway-wallpaper.t`, `desktop/tests/test_wallpaper.py`).
 
@@ -241,11 +243,42 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 1. Preflight (table only): install the package set, create
    `/usr/share/wayland-sessions/jawnos.desktop`, write `~/.config/sway/config`
    from `desktop/wayland/sway.conf` with `$jawnos` pointing at the checkout.
-   Keep the XFCE session selectable.
-2. Verify from the login screen: Sway starts, `jawnos-desktop` renders (Qt
-   WebEngine, Wayland or XWayland), layer-shell bar claims its exclusive zone,
-   `jawnos-usage` records focus, `jawnos-wallpaper` applies the Display pick,
-   audio/Fn keys, network, clipboard, `grim`/portal capture, suspend/lid.
+   Validate with `WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -C -c
+   ~/.config/sway/config` (Sway's `-C` still wants a backend, so give it a
+   headless one). Keep the XFCE session selectable.
+2. Verify: Sway starts, `jawnos-desktop` renders (Qt WebEngine, Wayland or
+   XWayland), layer-shell bar claims its exclusive zone, `jawnos-usage` records
+   focus, `jawnos-wallpaper` applies the Display pick, audio/Fn keys, network,
+   clipboard, `grim`/portal capture, suspend/lid.
+
+### Table setup notes (2026-12-21)
+
+- **LightDM selects the session in three places.** `/etc/lightdm/lightdm.conf`
+  carries `user-session=jawnos` (a drop-in does not override that key), and the
+  per-user choice is in AccountsService (`/var/lib/AccountsService/users/jawn`
+  `XSession=jawnos`) and `~/.dmrc` (`Session=jawnos`); without those the greeter
+  still runs `startxfce4`.
+- **Autologin needs the `autologin` group.** `/etc/pam.d/lightdm-autologin`
+  requires the user in group `autologin` (`pam_succeed_if.so user ingroup
+  autologin`); the table had no such group. `jawn` is now in `autologin` and
+  `input` (the latter for ydotool/uinput).
+- **LightDM's `display-setup-script` must exit 0 for a Wayland session.**
+  The table's `/usr/local/bin/display-tv-mode.sh` is X11-only (xrandr); on a
+  Wayland seat there is no `/tmp/.X11-unix/X0`, the script failed, and LightDM
+  treats a non-zero setup script as a fatal seat error. It now logs and exits 0
+  when no X socket is present. The pre-change copy is
+  `display-tv-mode.sh.pre-jawnos`.
+- **Per-machine output mode lives in `~/.config/sway/config.d/`.** The table's
+  TV (DP-3, EDID vendor TAL) does not sync at its preferred 1920×1080; it runs
+  `1366x768` in `~/.config/sway/config.d/10-output.conf`. `sway.conf` includes
+  `~/.config/sway/config.d/*`.
+- **Sway 1.12's default swaybg is disabled** with `swaybg_command -` in
+  `sway.conf`; otherwise Sway spawns a bare second `swaybg` beside
+  `jawnos-wallpaper`'s picture.
+- **The table auto-logs into `jawnos`** through
+  `/etc/lightdm/lightdm.conf.d/60-jawnos-test.conf` (`autologin-user=jawn`),
+  with backups `*.pre-jawnos` for `lightdm.conf`, the AccountsService file and
+  `display-tv-mode.sh`. Put `Session=xfce` in `~/.dmrc` to pick XFCE at login.
 3. Port the pieces the table needs in order: notifications surface, taskbar
    window list + native app catalogue, voice widget, Guide Sway backend.
 4. Only when the table is solid: repeat on the laptop (Iris Xe), then keep

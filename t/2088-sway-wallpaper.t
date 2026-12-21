@@ -46,5 +46,9 @@ like($install, qr/for tool in .*\bjawnos-wallpaper\b/, 'the installer links jawn
 like($wall, qr/def swaybg_argv/, 'the helper plans the swaybg command');
 like($wall, qr{/manager/display/pick}, 'the helper polls the display pick route');
 like($wall, qr/def pick_key/, 'an unchanged pick is a no-op');
+like($sway, qr/^swaybg_command -$/m,
+	'Sway 1.12\'s own default swaybg is disabled (jawnos-wallpaper owns it)');
+like($sway, qr/^include ~\/\.config\/sway\/config\.d\/\*$/m,
+	'per-machine overrides come from ~/.config/sway/config.d');
 
 done_testing();
