@@ -84,6 +84,46 @@
 	<%== &subs::help_note(&subs::ui('The appointment types the Guide counts when it answers "what\'s on today" or "what\'s my next appointment". Type the types separated by spaces or commas: start, stop, record, command, usual, cancel, pause, resume and delay. The default is start stop record command; an empty or unreadable value keeps it. The list is one for the whole house.'), topic => 'configure') %>
 </div>
 </details>
+<% my $privacy_cfg = subs::privacy_filter_config(&subs::setting_grabber({ app => '__president', setting => 'privacy_filter', device => 'all' })); %>
+<details class="cfg-acc" data-acc="misc-privacy-filter">
+	<summary><%= &subs::ui('Privacy filter') %></summary>
+<div class="misc_section cfg-card privacy_filter_card" data-config="<%= &subs::html_text(encode_json($privacy_cfg)) %>">
+	<div class="cfg-row">
+		<label><input type="checkbox" id="privacy_filter_enabled"<% if ($privacy_cfg->{'enabled'}) { %> checked<% } %>> <%= &subs::ui('Filter outbound text and media before a model provider sees it') %></label>
+	</div>
+	<div class="cfg-row">
+		<label><b><%= &subs::ui('Mode') %></b></label>
+		<select id="privacy_filter_mode">
+			<option value="remote"<% if (($privacy_cfg->{'mode'} || '') eq 'remote') { %> selected<% } %>><%= &subs::ui('Remote providers only') %></option>
+			<option value="all"<% if (($privacy_cfg->{'mode'} || '') eq 'all') { %> selected<% } %>><%= &subs::ui('All models, including local') %></option>
+			<option value="off"<% if (($privacy_cfg->{'mode'} || '') eq 'off') { %> selected<% } %>><%= &subs::ui('Off') %></option>
+		</select>
+	</div>
+	<div class="cfg-row">
+		<label><input type="checkbox" id="privacy_filter_known_names"<% if ($privacy_cfg->{'known_names'}) { %> checked<% } %>> <%= &subs::ui('Hide known names from people and contacts') %></label>
+	</div>
+	<div class="cfg-row">
+		<label><input type="checkbox" id="privacy_filter_media_audio"<% if ($privacy_cfg->{'media'}{'audio'}) { %> checked<% } %>> <%= &subs::ui('Allow raw audio to remote models') %></label>
+	</div>
+	<div class="cfg-row">
+		<label><b><%= &subs::ui('Extra terms (one per line)') %></b></label>
+		<textarea id="privacy_filter_extra_terms" rows="3" spellcheck="false"><%= &subs::html_text(join("\n", @{ $privacy_cfg->{'extra_terms'} || [] })) %></textarea>
+	</div>
+	<div class="cfg-row">
+		<label><b><%= &subs::ui('Known places (one per line)') %></b></label>
+		<textarea id="privacy_filter_known_places" rows="2" spellcheck="false"><%= &subs::html_text(join("\n", @{ $privacy_cfg->{'known_places'} || [] })) %></textarea>
+	</div>
+	<div class="cfg-row">
+		<label><b><%= &subs::ui('Sensitive terms (one per line)') %></b></label>
+		<textarea id="privacy_filter_sensitive_terms" rows="2" spellcheck="false"><%= &subs::html_text(join("\n", @{ $privacy_cfg->{'sensitive_terms'} || [] })) %></textarea>
+	</div>
+	<div class="cfg-actions">
+		<button type="button" id="privacy_filter_save"><%= &subs::ui('Save privacy filter') %></button>
+		<span id="privacy_filter_status" class="cfg-note"></span>
+	</div>
+	<%== &subs::help_note(&subs::ui('The filter is on by default for every remote provider. Local Ollama stays unfiltered in Remote providers only mode, because its daemon log and any LAN listener keep the raw prompt; choose All models to filter local models too. Known names come from the people and contact tables. Terms are one per line; the JSON setting also carries category, restore, media, vault and per-provider options.'), topic => 'configure') %>
+</div>
+</details>
 <% my @fonts = (
 	'system-ui, sans-serif',
 	'Arial, sans-serif',

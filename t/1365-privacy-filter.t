@@ -656,4 +656,44 @@ sub run_script {
 	ok(!-e subs::_pv_file($escope), 'and its file is removed');
 }
 
+# code outlines are not street addresses
+{
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	my $out = subs::privacy_filter_apply($state, "224\tsub path_name\n221B Baker Street");
+	like($out, qr/224\tsub path_name/, 'a line number, tab and code word do not look like a street address');
+	like($out, qr/\[\[ADDRESS_1\]\]/, 'a real street address is still hidden');
+}
+
+# ---------------------------------------------------------------- settings cache
+{
+	my $tmp2 = tempdir(CLEANUP => 1);
+	my $db_file = "$tmp2/settings.db";
+	my $db = DBI->connect("dbi:SQLite:dbname=$db_file", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$db->do('create table settings (id integer primary key, app text, setting text, value text, device text, timestamp text)');
+	my $set = sub {
+		my ($term) = @_;
+		$db->do('delete from settings');
+		$db->do('insert into settings (app, setting, value, device, timestamp) values (?,?,?,?,?)',
+			undef, '__president', 'privacy_filter',
+			encode_json({ extra_terms => [$term] }), 'all', '2026-01-01');
+	};
+	$set->('FirstTerm');
+	{
+		no warnings 'redefine';
+		local *subs::setting_grabber;
+		local $ENV{JAWNOS_DB_FILE} = $db_file;
+		local $ENV{JAWNOS_PRIVACY_SETTINGS_TTL} = 30;
+		my $a = subs::privacy_filter_settings();
+		is_deeply($a->{'extra_terms'}, ['FirstTerm'], 'a pure process reads the house privacy row');
+		$set->('SecondTerm');
+		my $b = subs::privacy_filter_settings();
+		is_deeply($b->{'extra_terms'}, ['FirstTerm'], 'the pure-process settings read is cached briefly');
+		local $ENV{JAWNOS_PRIVACY_SETTINGS_TTL} = 0;
+		my $c = subs::privacy_filter_settings();
+		is_deeply($c->{'extra_terms'}, ['SecondTerm'], 'TTL 0 disables the settings cache');
+	}
+	$db->disconnect;
+}
+
 done_testing();

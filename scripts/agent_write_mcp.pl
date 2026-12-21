@@ -1024,7 +1024,7 @@ sub call_grep_tool {
 	my $case = exists $args->{case_sensitive} ? (is_bool($args->{case_sensitive}) ? ($args->{case_sensitive} ? 1 : 0) : undef) : 0;
 	return _bad_arg('case_sensitive must be a boolean') unless defined $case;
 	my $re = eval { $case ? qr/$pattern/ : qr/$pattern/i };
-	return (tool_result('invalid pattern: ' . ($@ || 'bad regex'), 1), undef) unless $re;
+	return (tool_result(privacy_filter_text('invalid pattern: ' . ($@ || 'bad regex'), $scope), 1), undef) unless $re;
 	my $name = grep_name_pattern($pattern);
 	if (length $name) {
 		my $bounce = 0;
@@ -1034,9 +1034,10 @@ sub call_grep_tool {
 			$bounce = 1;
 		}
 		if ($bounce) {
-			return (tool_result('refused: "' . $name . '" is a name, not a literal. Call jawnos_where first: '
+			my $refusal = 'refused: "' . $name . '" is a name, not a literal. Call jawnos_where first: '
 				. '{"name":"' . $name . '","body":true} - it gives the declaration and its body in one step. '
-				. 'After that, send this grep again if you need where it is used, and it will run.', 1), undef);
+				. 'After that, send this grep again if you need where it is used, and it will run.';
+			return (tool_result(privacy_filter_text($refusal, $scope), 1), undef);
 		}
 	}
 	my ($abs, $root, $rel);
@@ -1125,7 +1126,7 @@ sub call_grep_tool {
 		elsif ($pattern =~ /\s/) {
 			$hint .= " Those look like the person's words, not the code's: call jawnos_semantic with the same sentence - it ranks source symbols by meaning.";
 		}
-		return (tool_result($hint, 0), undef);
+		return (tool_result(privacy_filter_text($hint, $scope), 0), undef);
 	}
 	my $out = join("\n", @matches);
 	$out .= "\n... [more matches omitted: max_matches=$max or byte cap; narrow the pattern or path]" if $truncated;
@@ -1366,7 +1367,7 @@ sub call_tests_tool {
 	}
 
 	my ($cwd_root, $cwd_err) = tests_resolve_cwd($args->{cwd});
-	return _bad_arg($cwd_err) if defined $cwd_err;
+	return _bad_arg(privacy_filter_text($cwd_err, $scope)) if defined $cwd_err;
 
 	my (@clean, %tasks);
 	for my $raw (@given) {
@@ -1412,7 +1413,7 @@ sub call_tests_tool {
 	my $root_label = tests_root_label($root);
 	my $tests_for = "$root/scripts/tests_for.pl";
 	my $run_tests = "$root/scripts/run_tests.pl";
-	return (tool_result("no tests_for.pl in $root_label", 1), undef) unless -f $tests_for;
+	return (tool_result(privacy_filter_text("no tests_for.pl in $root_label", $scope), 1), undef) unless -f $tests_for;
 
 	my @sel;
 	my $what;
@@ -1467,7 +1468,7 @@ sub call_tests_tool {
 		return (tool_result($text, ($code != 0 && !length $out) ? 1 : 0), undef);
 	}
 
-	return (tool_result("no run_tests.pl in $root_label", 1), undef) unless -f $run_tests;
+	return (tool_result(privacy_filter_text("no run_tests.pl in $root_label", $scope), 1), undef) unless -f $run_tests;
 	unless (@tests) {
 		push @lines, sprintf('selected 0 test(s) for %s (gate tier)', $what);
 		push @lines, 'no test needs to run for this change';
@@ -1475,7 +1476,7 @@ sub call_tests_tool {
 		return (tool_result($text, 0), undef);
 	}
 	for my $t (@tests) {
-		return (tool_result("unsafe test name from tests_for: $t", 1), undef)
+		return (tool_result(privacy_filter_text("unsafe test name from tests_for: $t", $scope), 1), undef)
 			unless is_str($t) && $t =~ m{^t/[^/\x00-\x1f]+\.t$} && $t !~ m{\.\.};
 	}
 	push @lines, sprintf('selected %d test(s) for %s (gate tier)', scalar(@tests), $what);
@@ -1710,7 +1711,7 @@ sub call_focus_tool {
 		push @ranges, [ $s, $e2 ];
 	}
 	if (!@ranges) {
-		return (tool_result("no indexed sections of $rel match \"$query\"; use jawnos_read or jawnos_where outline", 0), undef);
+		return (tool_result(privacy_filter_text("no indexed sections of $rel match \"$query\"; use jawnos_read or jawnos_where outline", $scope), 0), undef);
 	}
 	# A large enclosing chunk (a whole function) can swallow the narrower
 	# chunks the query actually matched; keep the most specific ranges so a
@@ -1780,7 +1781,7 @@ sub call_semantic_tool {
 	my @filters;
 	for my $p (@raw_paths) {
 		my $n = spawn_norm_path($p);
-		return _bad_arg("path not allowed: $p")
+		return _bad_arg(privacy_filter_text("path not allowed: $p", $scope))
 			unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/;
 		push @filters, $n;
 	}
@@ -1789,12 +1790,12 @@ sub call_semantic_tool {
 		my @lines = ('code index (' . ($decoded->{model} // '') . '):');
 		for my $row (@{ $decoded->{matches} || [] }) {
 			next unless ref $row eq 'HASH';
-			my $name = privacy_filter_text($row->{name} // '', $scope);
 			push @lines, sprintf('%.3f  %s:%s-%s  %s %s',
 				$row->{score} // 0, $row->{path} // '', $row->{start} // '',
-				$row->{end} // '', $row->{kind} // '', $name);
+				$row->{end} // '', $row->{kind} // '', $row->{name} // '');
 		}
-		return (tool_result(join("\n", @lines), 0), undef);
+		my $out = privacy_filter_text(join("\n", @lines), $scope);
+		return (tool_result($out, 0), undef);
 	}
 	my $error = (ref $decoded eq 'HASH' && defined $decoded->{error}) ? $decoded->{error} : ($text || 'semantic query failed');
 	$error = privacy_filter_text($error, $scope);
@@ -1872,6 +1873,7 @@ sub spawn_system_prompt {
 			'{"action":"write","path":"...","content":"..."} - write a whole file; path must be inside ALLOWED PATHS.',
 			'{"action":"patch","path":"...","edits":[{"old":"...","new":"..."}]} - patch a file; path must be inside ALLOWED PATHS; a "diff" unified diff is accepted instead of "edits".';
 	}
+	my $allowed = @$paths ? privacy_filter_text(join(', ', @$paths), $privacy_scope) : '';
 	push @lines,
 		'{"action":"done","text":"short summary of what you found or changed"} - finish the task.',
 		'Rules: hidden values appear as placeholders like jane@example.com or [[EMAIL_3FA9C1D2]]; copy them exactly in any edit. '
@@ -1880,7 +1882,7 @@ sub spawn_system_prompt {
 			: '')
 		. 'Read only what you need and keep the final summary short and factual. '
 		. 'Scope: ' . $scope . '. '
-		. (@$paths ? ('Allowed paths: ' . join(', ', @$paths) . '.') : 'Read-only: do not write or patch files.');
+		. (@$paths ? ('Allowed paths: ' . $allowed . '.') : 'Read-only: do not write or patch files.');
 	return join("\n", @lines) . "\n";
 }
 
@@ -2163,9 +2165,11 @@ sub spawn_loop {
 	my ($bridge, $berr) = spawn_bridge_open($dir);
 	return (0, "the subagent's model call failed: " . (defined $berr ? $berr : 'unknown error'))
 		unless $bridge;
+	my $task_shown = privacy_filter_text($opt->{task}, $opt->{privacy_scope});
+	my $cwd_shown = privacy_filter_text($opt->{cwd}, $opt->{privacy_scope});
 	my $messages = [
 		{ role => 'system', content => spawn_system_prompt($scope, \@paths, $opt->{privacy_scope}) },
-		{ role => 'user', content => 'TASK: ' . $opt->{task} . "\n\nWorking folder: " . $opt->{cwd}
+		{ role => 'user', content => 'TASK: ' . $task_shown . "\n\nWorking folder: " . $cwd_shown
 			. "\nReply with one JSON action per turn; finish with {\"action\":\"done\",\"text\":\"...\"}." },
 	];
 	my $last_obs = '';
@@ -2221,6 +2225,7 @@ sub spawn_loop {
 				$obs = '(no output)' unless length $obs;
 			}
 		}
+		$obs = privacy_filter_text($obs, $opt->{privacy_scope});
 		$obs = substr($obs, 0, 12_000) . "\n... [observation truncated]" if length($obs) > 12_000;
 		$last_obs = $obs;
 		push @$messages, { role => 'user', content => "OBSERVATION:\n" . $obs };
@@ -2290,7 +2295,7 @@ sub call_spawn_agent_tool {
 		for my $p (@{ $args->{paths} }) {
 			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
 			my $n = spawn_norm_path($p);
-			return _bad_arg("path not allowed: $p")
+			return _bad_arg(privacy_filter_text("path not allowed: $p", $privacy_scope))
 				unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/;
 			push @paths, $n;
 		}

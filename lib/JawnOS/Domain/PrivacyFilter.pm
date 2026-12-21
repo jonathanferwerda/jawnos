@@ -290,7 +290,7 @@ my $ADDRESS_RE = qr{
 		(?:p\.?\s*o\.?\s*box|post\s+office\s+box)\s*#?\s*\d{1,10}
 		|
 		(?:(?:apt\.?|apartment|suite|ste\.?|unit|flat|room|rm\.?|\#)\s*[A-Za-z0-9\-]{1,8}\s*[,.]?\s*)?
-		\d{1,6}[A-Za-z]?\s+
+		\d{1,6}[A-Za-z]?[ ]+
 		(?:[A-Za-z0-9][A-Za-z0-9.'\-]*\s+){0,5}
 		(?:$ADDRESS_SUFFIX)(?![A-Za-z0-9(])
 	)
@@ -299,7 +299,7 @@ my $ADDRESS_RE = qr{
 
 my $ADDRESS_LOCAL_RE = qr{
 	(?<![A-Za-z0-9])
-	(?:\d{1,6}[A-Za-z]?\s+)
+	(?:\d{1,6}[A-Za-z]?[ ]+)
 	(?:rue|calle|avenida|strasse|straße|via|piazza|chemin|quai|cours|allee|allée|
 	   rua|ulitsa|jalan|straat|weg|gasse|platz)\b
 	(?:\s+[A-Za-z0-9][A-Za-z0-9.'\-]*){1,5}
@@ -604,23 +604,43 @@ sub privacy_filter_config($raw) {
 	return $pf_merge_config->($defaults, $raw);
 }
 
+my $PRIVACY_SETTINGS_CACHE;
+
+sub _pf_settings_ttl {
+	my $v = $ENV{'JAWNOS_PRIVACY_SETTINGS_TTL'};
+	return 5 unless defined $v && length $v;
+	return $v + 0 if $v =~ /^\d+$/;
+	return 0 if $v =~ /^(?:off|no|false)$/i;
+	return 5;
+}
+
 sub privacy_filter_settings() {
-	my $raw;
 	if (defined &subs::setting_grabber) {
-		$raw = eval { &subs::setting_grabber({ app => '__president', setting => 'privacy_filter', device => 'all' }) };
+		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'privacy_filter', device => 'all' }) };
+		return privacy_filter_config($raw);
 	}
-	else {
-		# A pure CLI/index process has no app boot: read the house row directly
-		# rather than loading Name.pm through an AUTOLOAD.
-		my $path = (defined $ENV{'JAWNOS_DB_FILE'} && length $ENV{'JAWNOS_DB_FILE'})
-			? $ENV{'JAWNOS_DB_FILE'} : 'database/jawnos.db';
-		if (-f $path) {
-			$raw = eval {
-				require DBI;
-				my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
-					RaiseError => 0, PrintError => 0, ReadOnly => 1,
-				});
-				return privacy_filter_config(undef) unless $dbh;
+	# A pure CLI/index process has no app boot: read the house row directly
+	# rather than loading Name.pm through an AUTOLOAD. A filter policy is built
+	# for every tool and index call, so that read is cached briefly instead of
+	# opening SQLite each time.
+	my $path = (defined $ENV{'JAWNOS_DB_FILE'} && length $ENV{'JAWNOS_DB_FILE'})
+		? $ENV{'JAWNOS_DB_FILE'} : 'database/jawnos.db';
+	my $now = time;
+	my $ttl = _pf_settings_ttl();
+	if ($ttl > 0 && ref $PRIVACY_SETTINGS_CACHE eq 'HASH'
+		&& ($PRIVACY_SETTINGS_CACHE->{'path'} // '') eq $path
+		&& ($PRIVACY_SETTINGS_CACHE->{'at'} || 0) > $now - $ttl) {
+		return privacy_filter_config($PRIVACY_SETTINGS_CACHE->{'raw'});
+	}
+	my $raw;
+	if (-f $path) {
+		$raw = eval {
+			require DBI;
+			my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
+				RaiseError => 0, PrintError => 0, ReadOnly => 1,
+			});
+			if (!$dbh) { undef }
+			else {
 				my $val;
 				for my $q (
 					'select value from settings where app = ? and setting = ? and device = ? order by timestamp desc, id desc limit 1',
@@ -636,10 +656,12 @@ sub privacy_filter_settings() {
 				}
 				eval { $dbh->disconnect };
 				$val;
-			};
-		}
+			}
+		};
 	}
-	return privacy_filter_config($raw);
+	my $cfg = privacy_filter_config($raw);
+	$PRIVACY_SETTINGS_CACHE = { path => $path, at => $now, raw => $raw } if $ttl > 0;
+	return $cfg;
 }
 
 sub _pf_merge_extra_terms {

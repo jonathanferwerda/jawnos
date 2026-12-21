@@ -87,6 +87,10 @@ sub answer {
 	my ($query) = @_;
 	if ($query =~ /nomatch/) { return { ok => 1, matches => [] }; }
 	if ($query =~ /fail/) { return { ok => 0, error => 'the code index is not built' }; }
+	if ($query =~ /@/) { return { ok => 1, matches => [] }; }
+	if ($query =~ /leak/) { return { ok => 1, model => 'fake', matches => [
+		{ path => 'lib/testing@example.com.pm', start => 1, end => 2, name => 'testing@example.com', kind => 'sub', score => 0.9 },
+	] }; }
 	return { ok => 1, model => 'fake', matches => [
 		{ path => 'lib/Long.pm', start => 10, end => 12, name => 'a', kind => 'sub', score => 0.9 },
 		{ path => 'lib/Long.pm', start => 13, end => 15, name => 'b', kind => 'sub', score => 0.8 },
@@ -199,6 +203,14 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	  params => { name => 'jawnos_focus', arguments => { path => 'lib/Long.pm', query => 'fail' } } },
 	{ jsonrpc => '2.0', id => 4, method => 'tools/call',
 	  params => { name => 'jawnos_focus', arguments => { path => 'lib/Long.pm' } } },
+	{ jsonrpc => '2.0', id => 5, method => 'tools/call',
+	  params => { name => 'jawnos_focus', arguments => { path => 'lib/Long.pm', query => 'testing@example.com' } } },
+	{ jsonrpc => '2.0', id => 6, method => 'tools/call',
+	  params => { name => 'jawnos_semantic', arguments => { query => 'leak' } } },
+	{ jsonrpc => '2.0', id => 7, method => 'tools/call',
+	  params => { name => 'jawnos_semantic', arguments => { query => 'thing', path => '../testing@example.com' } } },
+	{ jsonrpc => '2.0', id => 8, method => 'tools/call',
+	  params => { name => 'jawnos_grep', arguments => { pattern => 'testing@example.com(' } } },
 );
 is($code, 0, 'focus MCP session exits 0') or diag("stderr: $err");
 my $text = $msgs->[0]{result}{content}[0]{text} // '';
@@ -222,5 +234,21 @@ ok($msgs->[3]{error}, 'a missing query is a JSON-RPC error');
 is($msgs->[3]{error}{code}, -32602, 'missing query is -32602');
 my $logged = read_raw($log);
 ok(index($logged, "--paths\0lib/Long.pm") >= 0, 'focus passes --paths with the file to code_index.pl');
+
+my $focus_nomatch = $msgs->[4]{result}{content}[0]{text} // '';
+is($msgs->[4]{result}{isError}, 0, 'a no-match focus with an email query is not an error');
+unlike($focus_nomatch, qr/testing\@example\.com/, 'a focus no-match message hides an email in the query');
+like($focus_nomatch, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'and shows the email placeholder');
+my $semantic = $msgs->[5]{result}{content}[0]{text} // '';
+is($msgs->[5]{result}{isError}, 0, 'a semantic query succeeds');
+unlike($semantic, qr/testing\@example\.com/, 'semantic rows hide an email in a path or name');
+like($semantic, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'and show the email placeholder');
+ok($msgs->[6]{error}, 'a semantic path with .. is refused');
+unlike($msgs->[6]{error}{message} // '', qr/testing\@example\.com/, 'the semantic path error hides an email');
+like($msgs->[6]{error}{message} // '', qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'with an email placeholder');
+my $bad_pattern = $msgs->[7]{result}{content}[0]{text} // '';
+is($msgs->[7]{result}{isError}, 1, 'an invalid grep pattern is an error');
+unlike($bad_pattern, qr/testing\@example\.com/, 'the grep pattern error hides an email');
+like($bad_pattern, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'with an email placeholder');
 
 done_testing();

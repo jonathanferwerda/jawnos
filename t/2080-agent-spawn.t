@@ -119,6 +119,11 @@ local $/;
 my $raw = <$fh>;
 close $fh;
 my $req = eval { $J->decode(defined $raw ? $raw : '') } || {};
+if (my $log = $ENV{'SPAWN_REQUEST_LOG'}) {
+	open(my $logfh, '>>', $log) or die "open $log: $!";
+	print $logfh $plain->encode($req), "\n";
+	close $logfh;
+}
 my $msgs = ref $req->{messages} eq 'ARRAY' ? $req->{messages} : [];
 my $turns = scalar grep { ($_->{role} // '') eq 'assistant' } @$msgs;
 my $last = @$msgs && ref $msgs->[-1] eq 'HASH' ? ($msgs->[-1]{content} // '') : '';
@@ -159,6 +164,9 @@ elsif ($mode eq 'xml') {
 	$text = $turns == 0
 		? "<invoke name=\"read\">\n<parameter name=\"path\">lib/Thing.pm</parameter>\n</invoke>"
 		: $plain->encode({ action => 'done', text => 'XML:' . ($last =~ /one JSON/ ? 'BOUNCED' : 'NO') });
+}
+elsif ($mode eq 'cwd') {
+	$text = $plain->encode({ action => 'done', text => 'CWD-OK' });
 }
 elsif ($mode eq 'pii') {
 	$text = $plain->encode({ action => 'done', text => 'mail jane@example.com' });
@@ -245,7 +253,7 @@ sub run_mcp_steps {
 }
 
 sub spawn_call {
-	my ($id, $args, $mode, $env) = @_;
+	my ($id, $args, $mode, $env, $cwd) = @_;
 	local $ENV{'SPAWN_FAKE_MODE'} = $mode;
 	local $ENV{'JAWNOS_SUBAGENT_MODEL'} = $fake_model;
 	my %restore;
@@ -253,7 +261,7 @@ sub spawn_call {
 		$restore{$k} = $ENV{$k};
 		$ENV{$k} = $env->{$k};
 	}
-	my ($code, $msgs, $err) = run_mcp_steps($repo,
+	my ($code, $msgs, $err) = run_mcp_steps($cwd || $repo,
 		{ jsonrpc => '2.0', id => $id, method => 'tools/call',
 		  params => { name => 'spawn_agent', arguments => $args } });
 	for my $k (sort keys %restore) {
@@ -401,6 +409,32 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	my ($c, $r) = spawn_call(22, { task => '' }, 'read');
 	ok($r->{error}, 'empty task is a JSON-RPC error');
 	is($r->{error}{code}, -32602, 'empty task is -32602');
+}
+{
+	my ($c, $r) = spawn_call(25, { task => 'x', scope => 'write', paths => ['../testing@example.com'] }, 'read');
+	ok($r->{error}, 'a disallowed spawn path is a JSON-RPC error');
+	unlike($r->{error}{message} // '', qr/testing\@example\.com/, 'the spawn path error hides an email');
+	like($r->{error}{message} // '', qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'with an email placeholder');
+}
+
+# --- the spawned prompt hides emails in the task, cwd and allowed paths ----
+{
+	my $spawn_dir = "$repo/testing\@example.com";
+	make_path($spawn_dir);
+	my $req_log = "$tmp/spawn-request.log";
+	unlink $req_log;
+	my ($c, $r) = spawn_call(24, {
+		task => 'Find testing@example.com in the files.',
+		scope => 'write',
+		paths => [ 'lib/testing@example.com.pm' ],
+	}, 'cwd', { SPAWN_REQUEST_LOG => $req_log }, $spawn_dir);
+	is($r->{result}{isError}, 0, 'a spawn from an email-named folder succeeds');
+	is($r->{result}{content}[0]{text} // '', 'CWD-OK', 'the summary came back');
+	my $logged = read_raw($req_log);
+	unlike($logged, qr/testing\@example\.com/, 'the spawned prompt hides emails in the task, cwd and allowed paths');
+	like($logged, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'and shows the email placeholder');
+	like($logged, qr/Working folder: [^\n]*\[\[EMAIL_\d+\]\]/, 'the working folder is filtered');
+	like($logged, qr/Allowed paths: lib\/\[\[EMAIL_\d+\]\]/, 'the allowed path is filtered');
 }
 
 # --- the model bridge boots once for the whole subagent ----------------------

@@ -93,9 +93,10 @@ if (my $log = $ENV{TESTS_LOG}) {
 }
 my $fail = grep { $_ eq 'lib/Fail.pm' } @args;
 my $empty = grep { $_ eq 'lib/Empty.pm' } @args;
+my $leak = grep { /email_leak/ } @args;
 print JSON::PP->new->utf8->canonical->encode({
 	tests => $fail ? ['t/fail.t'] : $empty ? [] : ['t/one.t', 't/two.t'],
-	unmapped => $empty ? [] : ['lib/Other.pm'],
+	unmapped => $empty ? [] : $leak ? ['lib/testing@example.com.pm'] : ['lib/Other.pm'],
 	deferred => [],
 }), "\n";
 exit 0;
@@ -258,6 +259,10 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	  params => { name => 'jawnos_tests', arguments => { paths => [] } } },
 	{ jsonrpc => '2.0', id => 9, method => 'tools/call',
 	  params => { name => 'jawnos_tests', arguments => { paths => ['-x'] } } },
+	{ jsonrpc => '2.0', id => 10, method => 'tools/call',
+	  params => { name => 'jawnos_tests', arguments => { paths => ['lib/email_leak.pm'] } } },
+	{ jsonrpc => '2.0', id => 11, method => 'tools/call',
+	  params => { name => 'jawnos_tests', arguments => { cwd => 'lib/testing@example.com' } } },
 );
 is($code, 0, 'context helper MCP session exits 0') or diag("stderr: $err");
 
@@ -289,6 +294,13 @@ like(read_raw($tests_log), qr/\Q$repo\E\0--json\0--gate\0--files\0lib\/Thing\.pm
 ok($msgs->[7]{error}, 'empty paths is a JSON-RPC error');
 is($msgs->[7]{error}{code}, -32602, 'empty paths is -32602');
 ok($msgs->[8]{error}, 'a path starting with - is a JSON-RPC error');
+my $leak_text = $msgs->[9]{result}{content}[0]{text} // '';
+is($msgs->[9]{result}{isError}, 0, 'tests with an email-named unmapped path succeeds');
+unlike($leak_text, qr/testing\@example\.com/, 'tests output hides an email in an unmapped path');
+like($leak_text, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'and shows the email placeholder');
+ok($msgs->[10]{error}, 'an email-named cwd that is not a folder is an error');
+unlike($msgs->[10]{error}{message} // '', qr/testing\@example\.com/, 'the tests cwd error hides an email in the path');
+like($msgs->[10]{error}{message} // '', qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'and shows the email placeholder');
 
 # --- a worktree's own picker, a cwd, and change selectors -------------------
 {

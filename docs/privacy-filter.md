@@ -154,7 +154,11 @@ categories, personal and anatomy restored, local Ollama untouched).
 
 - `mode`: `remote` (default; every provider except local Ollama — a peer
   machine's Ollama is filtered like a remote provider), `all` (also local
-  models), or `off`.
+  models), or `off`. The default deliberately leaves local Ollama unfiltered so
+  local models keep the raw prompt; be aware that its daemon log and any
+  `OLLAMA_HOST` listener on `0.0.0.0`/LAN keep that raw prompt, and set
+  `mode: all` (or Configure -> Misc -> Privacy filter -> All models, including
+  local) when the machine is shared or the daemon is reachable beyond loopback.
 - `categories`: turn any category off. `restore` chooses whether a category
   uses numbered placeholders (restorable) or a fixed readable label.
 - `extra_terms`: words or phrases to hide as `[[CUSTOM_n]]`; a good place for
@@ -187,7 +191,14 @@ categories, personal and anatomy restored, local Ollama untouched).
   `opt` to disable or override it for that call.
 
 The setting is read through `subs::setting_grabber`, so no restart is needed;
-the default applies everywhere without writing a row.
+the default applies everywhere without writing a row. Configure -> Misc ->
+Privacy filter edits the common switches and lists (`enabled`, `mode`,
+`known_names`, `media.audio`, `extra_terms`, `known_places`, `sensitive_terms`)
+in place and merges them into the stored JSON, keeping options that have no
+control there. In pure CLI/index processes (no app boot, no `setting_grabber`)
+the SQLite row read is cached for 5 seconds per database path so a policy built
+for every tool/index call does not open the database each time;
+`JAWNOS_PRIVACY_SETTINGS_TTL` overrides the seconds (`0` disables the cache).
 
 ## Code map
 
@@ -198,6 +209,8 @@ the default applies everywhere without writing a row.
   rows are skipped by `_pf_fixture_name`.
 - `subs::privacy_filter_known_places` / `_pf_known_sensitive_terms` - configured
   place names and sensitive terms.
+- `subs::_pf_settings_ttl` - the pure-process settings cache lifetime (5s by
+  default, `JAWNOS_PRIVACY_SETTINGS_TTL`).
 - `subs::_pf_iban_valid` / `_pf_iban_take` - mod-97 validated IBAN hiding.
 - `subs::privacy_filter_start` / `apply` / `restore` / `report` - one filter
   state per call (or one scoped state per thread); `apply` returns filtered
@@ -213,11 +226,15 @@ the default applies everywhere without writing a row.
 - `subs::privacy_filter_stream_push` / `finish` / `reset` - streaming restore.
 - `subs::privacy_filter_column_secret` - whole-column secret/PII check.
 - `scripts/agent_write_mcp.pl` - the CLI for the outside agent; per-scope
-  states, `jawnos_privacy_scope` and the `scope` argument on every tool.
+  states, `jawnos_privacy_scope` and the `scope` argument on every tool. Paths,
+  queries, test errors and semantic rows are filtered in `jawnos_focus`,
+  `jawnos_semantic`, `jawnos_tests` and `jawnos_grep`, and the spawned
+  subagent's task, working-folder path, allowed paths and observations are
+  filtered before they reach the model bridge.
 - `lib/JawnOS/Domain/Coding.pm` - `coding_privacy_scope`; the run, its tools
   and its subagents carry `privacy_scope`.
 
 Tests: `t/1365-privacy-filter.t`, `t/2077-agent-write.t`,
 `t/2078-privacy-index-filter.t`, `t/2083-privacy-cli.t`,
-`t/2084-privacy-ai-surfaces.t`, `t/2085-privacy-sql-header.t` and
-`t/2086-privacy-embed-transcribe.t`.
+`t/2084-privacy-ai-surfaces.t`, `t/2085-privacy-sql-header.t`,
+`t/2086-privacy-embed-transcribe.t` and `t/2087-privacy-settings-ui.t`.

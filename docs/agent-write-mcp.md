@@ -60,7 +60,8 @@ Tools:
   `include` (filename glob), `max_matches` (default 50, max 200),
   `case_sensitive`. Uses `git grep -l` to find candidate files, then filters
   every matched line in Perl through the same regex and privacy filter, and
-  returns path:line: text. A bare identifier pattern is refused once until
+  returns path:line: text. Its refusal, hint and invalid-pattern messages are
+  filtered too. A bare identifier pattern is refused once until
   `jawnos_where` answers that name; a literal is never blocked beyond that one
   bounce.
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
@@ -69,18 +70,18 @@ Tools:
 - `jawnos_semantic` — arguments `query` (required), `limit` (1..20), optional
   `path` (one repo file or folder) and `paths` (array of repo paths). Queries
   the code semantic index through the persistent worker and returns filtered
-  symbol lines; use it first for plain-words changes, before grepping or reading
-  broadly. A `path` or `paths` filter narrows the query to chunks under those
+  symbol lines (paths and names included), and its path errors are filtered;
+  use it first for plain-words changes, before grepping or reading broadly. A
+  `path` or `paths` filter narrows the query to chunks under those
   paths and lifts the four-chunks-per-file cap.
 - `jawnos_focus` — arguments `path` (required), `query` (required), `limit`
   (1..20, default 8), `max_bytes`. Reads only the sections of that one file
   related to the query: runs the semantic index for the file, merges nearby
   ranges and returns them with 1-based line numbers and a tab, under a header
   naming the ranges and how many lines were omitted (for example
-  `lib/Foo.pm: lines 10-15, 40-42 of 60 (51 lines omitted)`). Output goes
-  through `PrivacyFilter` and is clipped at `max_bytes`. A missing file, index
-  error or no matching section is reported plainly; use `jawnos_read` for exact
-  ranges or the whole file.
+  `lib/Foo.pm: lines 10-15, 40-42 of 60 (51 lines omitted)`). Output and the
+  no-match, file and index-error messages go through `PrivacyFilter` and are
+  clipped at `max_bytes`; use `jawnos_read` for exact ranges or the whole file.
 - `jawnos_help` — arguments `app` (required unless `schema` or `routes` is
   given), optional `schema` (a table name, or `all` for every table and the
   apps that use it), `routes` (boolean; full route rows for `app`). Runs
@@ -119,7 +120,9 @@ Tools:
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
   240), `privacy_scope` (the thread's privacy scope id; defaults to the active
-  scope). Runs a subagent loop in the calling worker thread with `jawnos_read`,
+  scope). Path errors, the task, working folder, allowed paths and each
+  observation are filtered before the prompt reaches the model bridge. Runs a
+  subagent loop in the calling worker thread with `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
   `jawnos_tests` and `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
