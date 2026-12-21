@@ -770,9 +770,11 @@ a user-only local socket (`$XDG_STATE_HOME/jawnos/browse-control.sock`, mode
 history stay in one place. The socket also serves the Guide's page snapshot
 (`read`: URL, title, loading state, capped visible text and keyed controls) and
 its closed action set (`click`, `hover`, `fill`, `type`, `select`, `key`,
-`scroll`, `back`, `forward`, `reload`, `search`, `open`), with a fresh read
+`scroll`, `back`, `forward`, `reload`, `search`, `open`, `sitemap`), with a fresh read
 after every action; destructive controls, password or file fields, delete /
-backspace and ctrl/alt/meta keys are refused. It is out of band — no page
+backspace and ctrl/alt/meta keys are refused. `sitemap` resolves a title from the
+site's sitemap.xml (robots.txt and sitemap index followed) and opens an exact
+match, otherwise it names the closest matches. It is out of band — no page
 can see or call it — and the measure and check modes never join it. The
 contract is `docs/internet-contract.md` section 12.
 

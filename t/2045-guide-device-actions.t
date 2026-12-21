@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/GuideDevice.pm lib/JawnOS/Platform/Shell.pm lib/JawnOS/Domain/Accessibility.pm lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Manager/Part29.pm perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl scripts/accessibility_linux.pl t/2045-guide-device-actions.t
+# tests-for: lib/JawnOS/Domain/GuideDevice.pm lib/JawnOS/Domain/Web.pm lib/JawnOS/Platform/Shell.pm lib/JawnOS/Domain/Accessibility.pm lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Manager/Part29.pm perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl scripts/accessibility_linux.pl t/2045-guide-device-actions.t
 # covers:    The Guide's desktop and phone commands: open_url validates a web
 #            address and opens chromium (or the system browser) on the desktop
 #            or the phone's open.url bridge on Android; phone screen_context
@@ -28,6 +28,7 @@ require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
 require 'JawnOS/Domain/Loader.pm';
 require 'JawnOS/Domain/GuideDevice.pm';
+require 'JawnOS/Domain/Web.pm';
 require 'JawnOS/Domain/Accessibility.pm';
 require 'JawnOS/Platform/Shell.pm';
 require "$root/perl/remote_input.pl";
@@ -541,6 +542,39 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		my $no_key = subs::guide_device_browse({ do => 'key' });
 		ok(!$no_key->{'ok'}, 'a key action without a key fails');
 		like($no_key->{'speech'}, qr/Which key should I press\?/, 'asking which key');
+		local *subs::web_sitemap_lookup = sub {
+			my ($site, $query) = @_;
+			if ($query =~ /Coraline/i) {
+				my $m = { url => 'https://tubitv.com/movies/667315/coraline',
+					title => 'Coraline', score => 100, exact => 1 };
+				return { ok => 1, site => 'https://tubitv.com', query => $query,
+					matches => [ $m ], exact => [ $m ], scanned => 3 };
+			}
+			my $a = { url => 'https://tubitv.com/movies/526988/deus-ex-machina-the-philosophy-of-donnie-darko',
+				title => 'Deus Ex Machina: The Philosophy of Donnie Darko', score => 70, exact => 0 };
+			my $b = { url => 'https://tubitv.com/movies/659530/martial-arts-history-museum-biography-donnie-williams',
+				title => 'Martial Arts History Museum Biography: Donnie Williams', score => 30, exact => 0 };
+			return { ok => 1, site => 'https://tubitv.com', query => $query,
+				matches => [ $a, $b ], exact => [], scanned => 12 };
+		};
+		my $sitemap_exact = subs::guide_device_browse({
+			do => 'sitemap', site => 'tubitv.com', query => 'Coraline',
+		});
+		ok($sitemap_exact->{'ok'}, 'a sitemap exact match opens the page');
+		like($sitemap_exact->{'speech'},
+			qr/^Sitemap matched "Coraline" on https:\/\/tubitv\.com\. Opened https:\/\/tubitv\.com\/movies\/667315\/coraline\./,
+			'and names the match and the opened page');
+		my $sitemap_missing = subs::guide_device_browse({
+			do => 'sitemap', site => 'tubitv.com', query => 'Donnie Darko',
+		});
+		ok($sitemap_missing->{'ok'}, 'a sitemap without an exact match still answers');
+		like($sitemap_missing->{'speech'},
+			qr/^No exact sitemap match for "Donnie Darko" on https:\/\/tubitv\.com\. Closest: "Deus Ex Machina: The Philosophy of Donnie Darko"/,
+			'naming the closest matches');
+		my $sitemap_no_site = subs::guide_device_browse({ do => 'sitemap', query => 'Coraline' });
+		ok(!$sitemap_no_site->{'ok'}, 'a sitemap lookup with no site fails');
+		like($sitemap_no_site->{'speech'}, qr/Which site should I look up in its sitemap\?/,
+			'asking for the site');
 		my $reqs = $read_requests->();
 		is($reqs->[0]{'cmd'}, 'read', 'the first request was a read');
 		is($reqs->[1]{'cmd'}, 'read', 'the prompt snapshot was a read');
@@ -565,6 +599,8 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		is($reqs->[11]{'cmd'}, 'key', 'the key reached the socket');
 		is($reqs->[11]{'key'}, 'enter', 'with the key name');
 		is($reqs->[11]{'mods'}[0], 'shift', 'and the shift modifier');
+		is($reqs->[12]{'cmd'}, 'open', 'a sitemap exact match opened the browser');
+		is($reqs->[12]{'url'}, 'https://tubitv.com/movies/667315/coraline', 'at the sitemap URL');
 		my $ctl = DeviceGuideCtl->new(param => {});
 		my $verb = Manager::guide_verb_execute($ctl, { action => 'browser', do => 'read' });
 		ok(ref $verb eq 'HASH' && $verb->{'ok'}, 'the Guide executor runs the browser action');
@@ -588,6 +624,94 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		like($unavailable->{'speech'}, qr/could not start the JawnOS browser/,
 			'and says the browser could not start');
 	}
+}
+
+# ------------------------------------------------------------ sitemap lookup
+{
+	require IO::Socket::INET;
+	my $listen = IO::Socket::INET->new(
+		LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 8, ReuseAddr => 1,
+	) or die "sitemap test listen: $!";
+	my $port = $listen->sockport;
+	my $base = "http://127.0.0.1:$port";
+	my $pid = fork();
+	die "fork failed: $!" unless defined $pid;
+	if ($pid == 0) {
+		$SIG{TERM} = sub { exit 0 };
+		my %pages = (
+			'/robots.txt' => [ 'text/plain', "Sitemap: $base/sitemap.xml\n" ],
+			'/sitemap.xml' => [ 'application/xml',
+				qq{<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">}
+				. qq{<sitemap><loc>$base/sitemaps/movies.xml</loc></sitemap>}
+				. qq{<sitemap><loc>$base/sitemaps/person.xml</loc></sitemap></sitemapindex>} ],
+			'/sitemaps/movies.xml' => [ 'application/xml',
+				qq{<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">}
+				. qq{<url><loc>$base/movies/667315/coraline</loc><video:title><![CDATA[Coraline]]></video:title></url>}
+				. qq{<url><loc>$base/movies/1/the-milky-way</loc><video:title><![CDATA[The Milky Way]]></video:title></url>}
+				. qq{<url><loc>$base/movies/2/deus-ex-machina-the-philosophy-of-donnie-darko</loc><video:title><![CDATA[Deus Ex Machina: The Philosophy of Donnie Darko]]></video:title></url>}
+				. qq{<url><loc>$base/movies/3/martial-arts-history-museum-biography-donnie-williams</loc><video:title><![CDATA[Martial Arts History Museum Biography: Donnie Williams]]></video:title></url>}
+				. qq{<url><loc>$base/movies/4/another-film</loc></url></urlset>} ],
+			'/sitemaps/person.xml' => [ 'application/xml',
+				qq{<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">}
+				. qq{<url><loc>$base/people/someone-else</loc></url></urlset>} ],
+		);
+		my $served = 0;
+		while (my $conn = $listen->accept()) {
+			my $request = <$conn>;
+			next unless defined $request;
+			while (my $h = <$conn>) { last if $h =~ /^\r?\n$/; }
+			my ($path) = $request =~ m{^\S+\s+(\S+)};
+			$path = '' unless defined $path;
+			$path =~ s/\?.*$//;
+			my $page = $pages{$path};
+			my ($type, $body) = $page ? @{$page} : ('text/plain', 'not found');
+			my $code = $page ? '200 OK' : '404 Not Found';
+			print $conn "HTTP/1.1 $code\r\nContent-Type: $type\r\nContent-Length: "
+				. length($body) . "\r\nConnection: close\r\n\r\n" . $body;
+			close $conn;
+			last if ++$served >= 80;
+		}
+		exit 0;
+	}
+	close $listen;
+	my $stop = sub {
+		return unless defined $pid && $pid > 0;
+		kill 'TERM', $pid;
+		waitpid($pid, 0);
+		$pid = undef;
+	};
+	my $guard = eval {
+		my $blocked = subs::web_sitemap_lookup($base, 'Coraline');
+		ok(!$blocked->{'ok'}, 'the public guard refuses a loopback sitemap');
+		{
+			local *subs::url_public_http_ok = sub { 1 };
+			my $r = subs::web_sitemap_lookup($base, 'Coraline');
+			ok($r->{'ok'}, 'the sitemap lookup reads robots and the sitemap index');
+			is($r->{'site'}, $base, 'naming the site origin');
+			is(scalar @{ $r->{'exact'} }, 1, 'finding one exact title match');
+			is($r->{'exact'}[0]{'url'}, "$base/movies/667315/coraline", 'with its URL');
+			is($r->{'exact'}[0]{'title'}, 'Coraline', 'and the title from the sitemap');
+			my $slug = subs::web_sitemap_lookup($base, 'Another Film');
+			is(scalar @{ $slug->{'exact'} }, 1, 'a URL slug names an entry with no video title');
+			is($slug->{'exact'}[0]{'url'}, "$base/movies/4/another-film", 'at the slug URL');
+			my $milky = subs::web_sitemap_lookup($base, 'Milky Way');
+			is(scalar @{ $milky->{'exact'} }, 1, 'an exact title ignores a leading article');
+			my $none = subs::web_sitemap_lookup($base, 'Donnie Darko');
+			is(scalar @{ $none->{'exact'} }, 0, 'a missing title has no exact match');
+			ok(scalar @{ $none->{'matches'} } >= 2, 'but names the closest entries');
+			like($none->{'matches'}[0]{'title'}, qr/Donnie Darko/, 'the best match first');
+			my $empty = subs::web_sitemap_lookup($base, 'Zzzz Qqqq');
+			ok($empty->{'ok'}, 'a title with no matches still answers');
+			is(scalar @{ $empty->{'matches'} }, 0, 'with an empty list');
+			ok(!subs::web_sitemap_lookup('', 'Coraline')->{'ok'}, 'a missing site is refused');
+			ok(!subs::web_sitemap_lookup('ftp://example.com', 'Coraline')->{'ok'}, 'a non-http site is refused');
+			ok(!subs::web_sitemap_lookup($base, '')->{'ok'}, 'a missing title is refused');
+		}
+		1;
+	};
+	my $guard_error = $@;
+	$stop->();
+	die $guard_error unless $guard;
 }
 
 done_testing();

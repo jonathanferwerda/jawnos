@@ -252,6 +252,13 @@ JSON line and exits instead of starting a second profile owner.
   bridge, and `_navigate` still refuses private-network addresses unless
   `JAWNOS_BROWSE_ALLOW_PRIVATE=1`. The answer goes to the local client only
   and is never logged.
+- `browser` `sitemap` takes the site domain and a title, reads robots.txt's
+  `Sitemap:` lines and `/sitemap.xml` through `Web.pm` `web_sitemap_lookup`
+  (public http(s) only, each redirect rechecked, bounded sitemaps/bytes/time;
+  sitemap index followed, `<video:title>`/`<news:title>` or the URL slug used),
+  and opens the single exact title or slug match in the browser. Without an
+  exact match it names the closest matches and does not navigate. The lookup
+  is a page finder for the Guide, not a crawler or a stored index.
 - `--mode measure` and `--check` never forward or bind: the measure picker
   and the offscreen check stay their own windows. A launch whose URL is not
   http(s) starts its own window and shows the address error as before.
@@ -260,7 +267,7 @@ JSON line and exits instead of starting a second profile owner.
   `--url`, and "open the JawnOS browser" resolves through
   `open_url_intent_plan`. It works the page with `act` `do: "browser"`
   (`read`, `click`, `hover`, `fill`, `type`, `select`, `key`, `scroll`,
-  `back`, `forward`, `reload`, `search`, `open`, `focus`): `guide_device_browse` speaks the socket and
+  `back`, `forward`, `reload`, `search`, `open`, `sitemap`, `focus`): `guide_device_browse` speaks the socket and
   `guide_device_browse_snapshot` builds a `BROWSER PAGE` prompt block on
   browser turns only, from the same read. That block and the observation are
   volatile for the turn and never written to a row, a setting or a log; the

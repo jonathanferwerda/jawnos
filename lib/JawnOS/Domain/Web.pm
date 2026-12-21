@@ -26,6 +26,8 @@ use MIME::Base64;
 use Math::Trig qw(cartesian_to_spherical spherical_to_cartesian great_circle_distance rad2deg deg2rad great_circle_bearing great_circle_direction great_circle_destination);
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
+use Mojo::URL;
+use Mojo::UserAgent;
 use Mojo::Util qw/md5_sum xml_escape html_unescape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use POSIX ();   # mktime: a local-time epoch that still predates 1970
 use Socket ();  # resolve a URL host before the house fetches it
@@ -247,6 +249,294 @@ sub url_public_http_ok {
 	return 0 unless @ip;
 	for my $ip (@ip) { return 0 if $private->($ip); }
 	return 1;
+}
+
+# Find pages on a public site from its sitemap: robots.txt's Sitemap lines and
+# /sitemap.xml, following a sitemap index. Each entry is scored against the
+# query using the sitemap's own <video:title>/<news:title> when present, else
+# the URL slug. Only public http(s) URLs are fetched, every redirect is
+# checked again, and the walk is bounded in sitemaps, bytes and time. A title
+# whose key words match the query exactly comes back with exact => 1.
+sub web_sitemap_lookup($site, $query, $opts = undef) {
+	$opts = {} unless ref $opts eq 'HASH';
+	my $clean = sub {
+		my ($v, $max) = @_;
+		$v = defined $v && !ref $v ? "$v" : '';
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/\s+/ /g;
+		$v = substr($v, 0, $max) if defined $max && length($v) > $max;
+		return $v;
+	};
+	my $raw_site = $clean->($site, 500);
+	return { ok => 0, error => 'Which site should I look up in its sitemap?', matches => [] }
+		unless length $raw_site;
+	my $text = $raw_site;
+	$text = 'https://' . $text unless $text =~ m{^[A-Za-z][A-Za-z0-9+.-]*:};
+	my $base = eval { Mojo::URL->new($text) };
+	my $scheme = eval { lc($base->scheme // '') } // '';
+	my $host = eval { $base->host // '' } // '';
+	return { ok => 0, error => 'That site is not an http or https address.', matches => [] }
+		unless $scheme =~ /^https?$/ && length $host;
+	my $authority = $host;
+	my $port = eval { $base->port };
+	$authority .= ':' . $port if defined $port && $port ne ''
+		&& !(($scheme eq 'http' && $port == 80) || ($scheme eq 'https' && $port == 443));
+	my $origin = $scheme . '://' . $authority;
+	my $raw_query = $clean->($query, 300);
+	return { ok => 0, error => 'What should I find on the site?', matches => [] }
+		unless length $raw_query;
+	my $MAX_SITEMAPS = 24;
+	my $MAX_PER_MAP = 20_000_000;
+	my $MAX_TOTAL = 160_000_000;
+	my $DEADLINE = 14;
+	my $ua = Mojo::UserAgent->new(
+		connect_timeout => 4,
+		inactivity_timeout => 6,
+		request_timeout => 10,
+		max_redirects => 0,
+	);
+	$ua->transactor->name('JawnOS sitemap lookup');
+	my $fetch = sub {
+		my ($url) = @_;
+		my $current = $url;
+		my $res;
+		for my $hop ( 1 .. 5 ) {
+			return (undef, 'the sitemap address is not public')
+				unless &url_public_http_ok($current);
+			my $tx = eval { $ua->get($current, { 'Accept-Encoding' => 'gzip' }) };
+			return (undef, 'the sitemap did not answer') unless $tx;
+			$res = $tx->result;
+			unless ($res) {
+				my $msg = $tx->error ? ($tx->error->{'message'} // '') : '';
+				return (undef, 'the sitemap did not answer' . (length $msg ? ": $msg" : ''));
+			}
+			last unless $res->is_redirect;
+			my $loc = $res->headers->location // '';
+			my $next = eval {
+				Mojo::URL->new($loc)->to_abs(Mojo::URL->new($current))->to_string
+			};
+			return (undef, 'the sitemap redirected somewhere unreadable')
+				unless defined $next && $next =~ m{^https?://}i;
+			$current = $next;
+			$res = undef;
+		}
+		return (undef, 'the sitemap redirected too many times') unless $res;
+		return (undef, 'the sitemap did not answer') unless $res->is_success;
+		my $type = lc($res->headers->content_type // '');
+		return (undef, 'that is not a sitemap')
+			if $type =~ m{^(?:text/html|application/json)};
+		my $body = $res->body // '';
+		return (undef, 'the sitemap is too large') if length($body) > $MAX_PER_MAP;
+		if (substr($body, 0, 2) eq "\x1f\x8b") {
+			require IO::Uncompress::Gunzip;
+			my $plain = '';
+			return (undef, 'the sitemap could not be decompressed')
+				unless IO::Uncompress::Gunzip::gunzip(\$body => \$plain);
+			$body = $plain;
+		}
+		return ($body, '');
+	};
+	my $xml_text = sub {
+		my ($v) = @_;
+		$v = defined $v ? "$v" : '';
+		$v =~ s/<!\[CDATA\[(.*?)\]\]>/ $1 /gs;
+		$v =~ s/<[^>]+>/ /g;
+		$v = html_unescape($v);
+		$v =~ s/\s+/ /g;
+		$v =~ s/^\s+|\s+$//g;
+		return $v;
+	};
+	my $loc_from = sub {
+		my ($block) = @_;
+		return undef unless defined $block;
+		my ($cd, $plain) = $block =~ m{<loc\b[^>]*>\s*(?:<!\[CDATA\[(.*?)\]\]>|([^<]*?))\s*</loc>}is;
+		my $raw = defined $cd ? $cd : (defined $plain ? $plain : '');
+		$raw = html_unescape($raw);
+		$raw =~ s/^\s+|\s+$//g;
+		return undef unless $raw =~ m{^https?://}i;
+		return $raw;
+	};
+	my $title_from = sub {
+		my ($block) = @_;
+		return '' unless defined $block;
+		my ($cd, $plain) = $block =~ m{<(?:video:title|news:title|image:title|title)\b[^>]*>\s*(?:<!\[CDATA\[(.*?)\]\]>|([^<]*?))\s*</(?:video:title|news:title|image:title|title)>}is;
+		my $raw = defined $cd ? $cd : (defined $plain ? $plain : '');
+		return $xml_text->($raw);
+	};
+	my $tokens = sub {
+		my ($v) = @_;
+		my $copy = defined $v ? "$v" : '';
+		utf8::decode($copy);
+		$copy = lc $copy;
+		$copy =~ s/[^\p{L}\p{N}]+/ /g;
+		return grep { length } split ' ', $copy;
+	};
+	my $key_tokens = sub {
+		my (@tok) = @_;
+		my @key = grep { $_ !~ /^(?:the|a|an)$/ && $_ !~ /^(?:19|20)\d\d$/ } @tok;
+		return @key ? @key : @tok;
+	};
+	my $slug_title = sub {
+		my ($url) = @_;
+		my $path = eval { Mojo::URL->new($url)->path->to_string } // '';
+		$path =~ s{/+$}{};
+		my ($seg) = $path =~ m{([^/]+)$};
+		return '' unless defined $seg && length $seg;
+		$seg =~ s/\.(?:html?|php|aspx?)$//i;
+		$seg =~ s/[-_]+/ /g;
+		$seg =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+		$seg =~ s/\s+/ /g;
+		$seg =~ s/^\s+|\s+$//g;
+		return ucfirst $seg;
+	};
+	my @q_tokens = $tokens->($raw_query);
+	return { ok => 0, error => 'What should I find on the site?', matches => [] }
+		unless @q_tokens;
+	my @q_key = $key_tokens->(@q_tokens);
+	my $q_join = join ' ', @q_key;
+	my $score = sub {
+		my ($title, $url) = @_;
+		my @cands;
+		my @title_tok = $tokens->($title);
+		push @cands, \@title_tok if @title_tok;
+		my @slug_tok = $tokens->($slug_title->($url));
+		push @cands, \@slug_tok if @slug_tok;
+		my ($best, $exact) = (0, 0);
+		foreach my $cand ( @cands ) {
+			my @key = $key_tokens->(@{$cand});
+			next unless @key;
+			if (@key == @q_key && join(' ', @key) eq $q_join) {
+				return (100, 1);
+			}
+			my %have = map { $_ => 1 } @{$cand};
+			my $hits = 0;
+			$hits++ for grep { $have{$_} } @q_key;
+			next unless $hits;
+			my $s = int(60 * $hits / scalar(@q_key));
+			$s = 70 if $hits == scalar(@q_key);
+			$best = $s if $s > $best;
+		}
+		return ($best, $exact);
+	};
+	my @initial;
+	my $last_err = '';
+	my ($robots, $robots_err) = $fetch->($origin . '/robots.txt');
+	$last_err ||= $robots_err // '' if !defined $robots && defined $robots_err;
+	if (defined $robots) {
+		while ($robots =~ m{^\s*Sitemap:\s*(\S+)\s*$}gim) {
+			my $u = eval { Mojo::URL->new($1)->to_abs(Mojo::URL->new($origin . '/'))->to_string };
+			push @initial, $u if defined $u && $u =~ m{^https?://}i;
+		}
+	}
+	push @initial, $origin . '/sitemap.xml', $origin . '/sitemap_index.xml';
+	my %seen_initial;
+	@initial = grep { !$seen_initial{$_}++ } @initial;
+	@initial = sort {
+		my $ai = ($a =~ m{/(?:sitemap(?:_?index)?|sitemap-index)\.xml(?:\.gz)?$}i) ? 0 : 1;
+		my $bi = ($b =~ m{/(?:sitemap(?:_?index)?|sitemap-index)\.xml(?:\.gz)?$}i) ? 0 : 1;
+		$ai <=> $bi;
+	} @initial;
+	my @queue = @initial;
+	my %seen_map;
+	my %matches;
+	my $scanned = 0;
+	my $bytes = 0;
+	my $deadline = time() + $DEADLINE;
+	my $exact_found = 0;
+	my $truncated = 0;
+	while (@queue && $scanned < $MAX_SITEMAPS && time() < $deadline) {
+		my $map_url = shift @queue;
+		next if $seen_map{$map_url}++;
+		my ($body, $err) = $fetch->($map_url);
+		unless (defined $body) { $last_err ||= defined $err ? $err : ''; next; }
+		$scanned++;
+		$bytes += length $body;
+		last if $bytes > $MAX_TOTAL;
+		if ($body =~ m{<sitemapindex\b}i) {
+			my (@children);
+			while ($body =~ m{<sitemap\b[^>]*>(.*?)</sitemap>}gis) {
+				my $loc = $loc_from->($1);
+				push @children, $loc if defined $loc;
+			}
+			my @content = grep { $_ !~ m{/(?:person|people|actors?|authors?|profiles?|users?|members?)[-_.]?}i } @children;
+			my @people = grep { $_ =~ m{/(?:person|people|actors?|authors?|profiles?|users?|members?)[-_.]?}i } @children;
+			push @queue, @content, @people;
+			next;
+		}
+		# A sitemap that does not even mention a query word cannot hold a match:
+		# skip the entry-by-entry parse for the large unrelated maps.
+		my $lc_body = lc $body;
+		my @needles = grep { length } map {
+			my $t = lc $_;
+			$t =~ s/[^\p{L}\p{N}]+//g;
+			$t;
+		} @q_key;
+		if (@needles) {
+			my $mentioned = 0;
+			foreach my $needle ( @needles ) {
+				if (index($lc_body, $needle) >= 0) { $mentioned = 1; last; }
+			}
+			next unless $mentioned;
+		}
+		my @entries;
+		if ($body =~ m{<url\b}i) {
+			while ($body =~ m{<url\b[^>]*>(.*?)</url>}gis) {
+				my $block = $1;
+				my $loc = $loc_from->($block);
+				next unless defined $loc;
+				push @entries, { url => $loc, title => $title_from->($block) };
+			}
+		}
+		elsif ($body =~ m{<loc\b}i) {
+			while ($body =~ m{<loc\b[^>]*>\s*(?:<!\[CDATA\[(.*?)\]\]>|([^<]*?))\s*</loc>}gis) {
+				my $raw = defined $1 ? $1 : (defined $2 ? $2 : '');
+				$raw = html_unescape($raw);
+				$raw =~ s/^\s+|\s+$//g;
+				push @entries, { url => $raw, title => '' } if $raw =~ m{^https?://}i;
+			}
+		}
+		else {
+			foreach my $line ( split /\r?\n/, $body ) {
+				$line =~ s/^\s+|\s+$//g;
+				push @entries, { url => $line, title => '' } if $line =~ m{^https?://}i;
+			}
+		}
+		foreach my $entry ( @entries ) {
+			my $url = $entry->{'url'};
+			next unless $url =~ m{^https?://}i;
+			my $title = length($entry->{'title'} // '') ? $entry->{'title'} : $slug_title->($url);
+			my ($score, $exact) = $score->($title, $url);
+			next unless $score >= 20;
+			my $prev = $matches{$url};
+			if (!$prev || $score > ($prev->{'score'} // 0)) {
+				$matches{$url} = {
+					url => $url, title => $title, score => $score, exact => $exact,
+					sitemap => $map_url,
+				};
+			}
+			$exact_found = 1 if $exact;
+		}
+		last if $exact_found;
+	}
+	$truncated = 1 if @queue && !$exact_found;
+	my @sorted = sort {
+		($b->{'score'} // 0) <=> ($a->{'score'} // 0)
+			|| length($a->{'title'} // '') <=> length($b->{'title'} // '')
+			|| ($a->{'url'} // '') cmp ($b->{'url'} // '')
+	} values %matches;
+	splice @sorted, 8 if @sorted > 8;
+	my @exact = grep { $_->{'exact'} } @sorted;
+	return {
+		ok => $scanned ? 1 : 0,
+		($scanned ? () : (error => 'I could not read a sitemap on ' . $origin
+			. (length $last_err ? " ($last_err)" : '') . '.')),
+		site => $origin,
+		query => $raw_query,
+		matches => \@sorted,
+		exact => \@exact,
+		scanned => $scanned,
+		truncated => $truncated,
+	};
 }
 
 sub headless_browser {

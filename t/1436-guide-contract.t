@@ -180,6 +180,21 @@ my $dir = tempdir(CLEANUP => 1);
 	is($a->{'mods'}, 'shift', 'and the modifier');
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'key' });
 	is($a->{'action'}, 'ask', 'a browser key with no key asks');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'sitemap',
+		site => 'tubitv.com', query => 'Coraline' });
+	is($a->{'action'}, 'browser', 'browser sitemap becomes the browser action');
+	is($a->{'do'}, 'sitemap', 'with do sitemap');
+	is($a->{'site'}, 'tubitv.com', 'with the site domain');
+	is($a->{'query'}, 'Coraline', 'and the title');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'site_map',
+		site => 'tubitv.com', query => 'Coraline' });
+	is($a->{'do'}, 'sitemap', 'site_map aliases sitemap');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'sitemap', query => 'Coraline' });
+	is($a->{'action'}, 'ask', 'a sitemap lookup with no site asks');
+	like($a->{'text'}, qr/Which site should I check the sitemap on/, 'asking for the site');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'sitemap', site => 'tubitv.com' });
+	is($a->{'action'}, 'ask', 'a sitemap lookup with no title asks');
+	like($a->{'text'}, qr/What should I find in the sitemap/, 'asking for the title');
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'click' });
 	is($a->{'action'}, 'ask', 'a browser click with no target asks');
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'open' });

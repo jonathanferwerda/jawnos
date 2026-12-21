@@ -363,9 +363,11 @@ sub guide_device_browse_snapshot($opts = undef) {
 }
 
 # The Guide's browser action. A closed vocabulary: read, open, search, click,
-# hover, fill, type, select, key, scroll, back, forward, reload and focus.
-# open/search starts the JawnOS browser when it is not running; every action
-# returns a fresh read, and the page text stays volatile for this answer only.
+# hover, fill, type, select, key, scroll, back, forward, reload, focus and
+# sitemap. open/search starts the JawnOS browser when it is not running; every
+# action returns a fresh read, and the page text stays volatile for this answer
+# only. sitemap reads the site's public sitemap through Web.pm and opens an
+# exact title match, or names the closest matches when there is no exact one.
 sub guide_device_browse($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $do = lc($clean->($args->{'do'} // $args->{'action'} // $args->{'op'}, 40));
@@ -376,11 +378,11 @@ sub guide_device_browse($args = undef) {
 		set => 'fill', enter => 'fill',
 		navigate => 'open', goto => 'open', go => 'open', visit => 'open', url => 'open',
 		find => 'search', query => 'search',
-		refresh => 'reload', backward => 'back', raise => 'focus',
+		refresh => 'reload', backward => 'back', raise => 'focus', site_map => 'sitemap',
 	);
 	$do = $alias{$do} if defined $alias{$do};
 	return $browse_error->('I do not know that browser action.')
-		unless $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus)$/;
+		unless $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap)$/;
 	my $expect;
 	if (ref $args->{'expect'} eq 'HASH') {
 		$expect = { %{ $args->{'expect'} } };
@@ -390,6 +392,56 @@ sub guide_device_browse($args = undef) {
 		$expect = { %{$decoded} } if ref $decoded eq 'HASH';
 	}
 	my %request = (cmd => $do);
+	if ($do eq 'sitemap') {
+		my $site = $clean->($args->{'site'} // $args->{'domain'} // $args->{'host'}
+			// $args->{'website'} // $args->{'site_url'}, 300);
+		return $browse_error->('Which site should I look up in its sitemap?') unless length $site;
+		my $query = $clean->($args->{'query'} // $args->{'q'} // $args->{'title'}
+			// $args->{'text'} // $args->{'words'}, 300);
+		return $browse_error->('What should I find on the site?') unless length $query;
+		my $found = eval { &subs::web_sitemap_lookup($site, $query) };
+		$found = { ok => 0, error => 'The sitemap lookup did not run.' } unless ref $found eq 'HASH';
+		if (!$found->{'ok'}) {
+			return $browse_error->($clean->($found->{'error'}, 300) || 'I could not read a sitemap on that site.');
+		}
+		my $matches = ref $found->{'matches'} eq 'ARRAY' ? $found->{'matches'} : [];
+		my $exact = ref $found->{'exact'} eq 'ARRAY' ? $found->{'exact'} : [];
+		if (scalar(@{$exact}) == 1) {
+			my $match = $exact->[0];
+			my %open_args = %{$args};
+			$open_args{'do'} = 'open';
+			$open_args{'url'} = $match->{'url'};
+			my $opened = &guide_device_browse(\%open_args);
+			if (ref $opened eq 'HASH' && $opened->{'ok'}) {
+				my $label = $clean->($match->{'title'}, 80) || $clean->($match->{'url'}, 120);
+				$opened->{'speech'} = 'Sitemap matched "' . $label . '" on '
+					. $clean->($found->{'site'}, 80) . '. ' . ($opened->{'speech'} // '');
+				$opened->{'sitemap'} = { site => $found->{'site'}, match => $match };
+			}
+			return $opened;
+		}
+		my $site_label = $clean->($found->{'site'}, 80) || $site;
+		if (!@{$matches}) {
+			return { ok => 1, volatile => 1,
+				speech => 'No sitemap entry on ' . $site_label . ' matches "' . $clean->($query, 70) . '".',
+				sitemap => { site => $site_label, matches => [] } };
+		}
+		my @show = @{$matches}[ 0 .. ($#{$matches} > 1 ? 1 : $#{$matches}) ];
+		my @parts;
+		foreach my $m ( @show ) {
+			next unless ref $m eq 'HASH';
+			my $title = $clean->($m->{'title'}, 60) || 'a page';
+			my $url = $clean->($m->{'url'}, 180);
+			push @parts, '"' . $title . '" (' . $url . ')';
+		}
+		my $extra = @{$matches} > @show ? ' (+' . (@{$matches} - @show) . ' more)' : '';
+		my $lead = @{$exact} > 1
+			? 'Several sitemap matches for "' . $clean->($query, 60) . '" on ' . $site_label . '. Closest: '
+			: 'No exact sitemap match for "' . $clean->($query, 60) . '" on ' . $site_label . '. Closest: ';
+		my $speech = $lead . join('; ', @parts) . $extra . '.';
+		return { ok => 1, volatile => 1, speech => $speech,
+			sitemap => { site => $site_label, matches => $matches } };
+	}
 	if ($expect && %{$expect} && $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload)$/) {
 		my %clean_expect;
 		foreach my $k (qw(url_contains title_contains text_contains)) {

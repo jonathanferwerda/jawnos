@@ -680,11 +680,11 @@ sub guide_contract_normalize {
 				set => 'fill', enter => 'fill',
 				navigate => 'open', goto => 'open', go => 'open', visit => 'open', url => 'open',
 				find => 'search', query => 'search',
-				refresh => 'reload', backward => 'back', raise => 'focus',
+				refresh => 'reload', backward => 'back', raise => 'focus', site_map => 'sitemap',
 			);
 			$sub = $alias{$sub} if defined $alias{$sub};
-			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, hover, fill, type, select, key, scroll, back, forward, reload or focus.' }
-				unless $sub =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus)$/;
+			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, hover, fill, type, select, key, scroll, back, forward, reload, focus or sitemap.' }
+				unless $sub =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap)$/;
 			my %browse = (action => 'browser', do => $sub);
 			my $target = '';
 			foreach my $bag ($action, $params) {
@@ -767,6 +767,36 @@ sub guide_contract_normalize {
 					$mods =~ s/^\s+|\s+$//g;
 					$browse{'mods'} = substr($mods, 0, 60) if length $mods;
 				}
+			}
+			if ($sub eq 'sitemap') {
+				my $site = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(site domain host website site_url url)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$site = "$v"; last;
+					}
+					last if length $site;
+				}
+				$site =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'Which site should I check the sitemap on?' }
+					unless length $site;
+				my $query = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(query q title words text search)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$query = "$v"; last;
+					}
+					last if length $query;
+				}
+				$query =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'What should I find in the sitemap?' }
+					unless length $query;
+				$browse{'site'} = substr($site, 0, 300);
+				$browse{'query'} = substr($query, 0, 300);
 			}
 			if ($sub eq 'open') {
 				my $url = '';

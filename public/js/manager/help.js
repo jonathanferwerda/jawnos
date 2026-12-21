@@ -430,6 +430,7 @@ function helpActionLabel(a) {
 		if (b_op === 'fill' || b_op === 'type' || b_op === 'select') { return 'Working the browser form…'; }
 		if (b_op === 'key') { return 'Pressing ' + (a.key || 'a key') + '…'; }
 		if (b_op === 'search') { return 'Searching the web…'; }
+		if (b_op === 'sitemap') { return 'Checking the site\'s sitemap…'; }
 		if (b_op === 'open') { return 'Opening ' + (a.url || 'the address') + '…'; }
 		return 'Working in the browser…';
 	}

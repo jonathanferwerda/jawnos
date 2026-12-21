@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6736 - guide: sitemap lookup for browser pages (robots.txt and sitemap.xml, exact title match opens)
 - v0.1.6735 - sway desktop: session bar lists native Sway windows as focusable taskbar buttons
 - v0.1.6734 - voice: cancel machine playback with PipeWire echo cancellation, keep monitor fallback
 - v0.1.6733 - sway desktop: disable Sway's default swaybg and include per-machine config.d
