@@ -50,9 +50,12 @@ sub _evaluation_index_privacy_state {
 }
 sub _evaluation_index_privacy_text {
 	my ($state, $text) = @_;
-	return $text unless ref $state eq 'HASH' && defined $text && !ref $text && length $text;
+	return $text unless defined $text && !ref $text && length $text;
+	# Fail closed: without a usable state or when the filter dies, never hand
+	# the raw text back to a caller that will store or show it.
+	return '[redacted]' unless ref $state eq 'HASH';
 	my $out = eval { &subs::privacy_filter_apply($state, $text) };
-	return defined $out ? $out : $text;
+	return defined $out ? $out : '[redacted]';
 }
 
 my $index_db = sub {

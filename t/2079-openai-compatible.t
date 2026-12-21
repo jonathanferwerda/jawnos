@@ -264,6 +264,7 @@ is(subs::ai_custom_endpoint_url('https://api.example.com/v1', 'audio/transcripti
 	{
 		my $tua;
 		local *Mojo::UserAgent::new = sub { $tua = TFakeUA->new(); return $tua; };
+		local *subs::privacy_filter_policy = sub { { enabled => 1, media => { audio => 1 } } };
 		my ($text, $err) = subs::ai_transcribe_cloud_result('custom_my_endpoint:transcribe-custom', 'RIFF0000', 'en');
 		is($err, undef, 'the custom transcription call answered');
 		is($text, 'hello', 'and returned the text');

@@ -65,7 +65,7 @@ my %DEFAULT_RESTORE = (
 );
 
 #{ local providers and fixed labels ------------------------------------------
-my %LOCAL_PROVIDER = map { $_ => 1 } qw(ollama ollama_remote);
+my %LOCAL_PROVIDER = map { $_ => 1 } qw(ollama);
 
 my %FIXED_TOKEN = (
 	SECRET    => '[redacted credential]',
@@ -172,43 +172,165 @@ my $EMAIL_RE = qr{
 	(?![A-Za-z0-9._%+\-])
 }x;
 
+my $EMAIL_OBFUSCATED_RE = qr{
+	(?<![A-Za-z0-9._%+\-])
+	[A-Za-z0-9._%+\-]*[A-Za-z][A-Za-z0-9._%+\-]*
+	\s*(?:\[\s*at\s*\]|\(\s*at\s*\)|\s+at\s+)\s*
+	[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?
+	(?:
+		\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\)|\s+dot\s*|\.)\s*[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?
+	)*
+	\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\)|\s+dot\s*|\.)\s*[A-Za-z]{2,}
+	(?![A-Za-z0-9._%+\-])
+}xi;
+
 my $PHONE_NA_RE = qr{
 	(?<![\dA-Za-z])
 	(?:\+?1[\s.\-]?)?
 	(?:\(\d{3}\)|\d{3})[\s.\-]?\d{3}[\s.\-]?\d{4}
+	(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?
 	(?![\dA-Za-z])
-}x;
+}xi;
 
 my $PHONE_INTL_RE = qr{
 	(?<![\dA-Za-z])
 	\+\d{1,3}[\s.\-]?
 	(?:\(\d{1,4}\)[\s.\-]?)?
 	(?:\d[\s.\-]?){6,14}\d
+	(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?
+	(?![\dA-Za-z])
+}xi;
+
+my $PHONE_LOCAL_RE = qr{
+	(?<![-\dA-Za-z.])
+	\d{3}[.\-]\d{4}
+	(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?
+	(?![\d.A-Za-z])
+}xi;
+
+my $PHONE_UK_RE = qr{
+	(?<![\dA-Za-z])
+	0\d{2,4}[\s\-]\d{3,4}[\s\-]\d{3,4}
+	(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?
 	(?![\dA-Za-z])
 }x;
 
-my $ADDRESS_RE = qr{
-	(?<![A-Za-z0-9])
-	\d{1,6}\s+
-	(?:[A-Za-z0-9][A-Za-z0-9.'\-]*\s+){0,5}
-	(?:street|st\.?|road|rd\.?|avenue|ave\.?|boulevard|blvd\.?|lane|ln\.?|
-	   drive|dr\.?|court|ct\.?|way|place|pl\.?|terrace|ter\.?|circle|cir\.?|
-	   highway|hwy\.?|parkway|pkwy\.?)
-	(?![A-Za-z0-9])
+my $PHONE_LABELLED_RE = qr{
+	(?<![\dA-Za-z])
+	(?:phone|tel|telephone|mobile|cell|fax)\s*[:#]?\s*
+	\+?[\d][\d\s().\-]{5,20}\d
+	(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?
+	(?![\dA-Za-z])
 }xi;
 
+my $ADDRESS_SUFFIX = qr{
+	street|st\.?|road|rd\.?|avenue|ave\.?|boulevard|blvd\.?|lane|ln\.?|
+	drive|dr\.?|court|ct\.?|way|place|pl\.?|terrace|ter\.?|circle|cir\.?|
+	highway|hwy\.?|parkway|pkwy\.?|plaza|plz\.?|trail|trl\.?|path|loop|
+	square|sq\.?|park|ridge|rdg\.?|crescent|cres\.?|close|mews|esplanade|esp\.?|
+	alley|aly\.?|row|run|bend|chase|cove|glen|heights|hts\.?|landing|lndg\.?|
+	point|pt\.?|view|vista|walk|wharf
+}xi;
+
+my $ADDRESS_RE = qr{
+	(?<![A-Za-z0-9])
+	(?:
+		(?:p\.?\s*o\.?\s*box|post\s+office\s+box)\s*#?\s*\d{1,10}
+		|
+		(?:(?:apt\.?|apartment|suite|ste\.?|unit|flat|room|rm\.?|\#)\s*[A-Za-z0-9\-]{1,8}\s*[,.]?\s*)?
+		\d{1,6}[A-Za-z]?\s+
+		(?:[A-Za-z0-9][A-Za-z0-9.'\-]*\s+){0,5}
+		(?:$ADDRESS_SUFFIX)(?![A-Za-z0-9(])
+	)
+	(?:[,\s]+(?:apt\.?|apartment|suite|ste\.?|unit|flat|room|rm\.?|\#)\s*[A-Za-z0-9\-]{1,8})?
+}xi;
+
+my $COORD_PAIR_RE = qr{
+	(?<![\d.])
+	-?(?:90(?:\.0+)?|[1-8]?\d(?:\.\d{2,}))
+	\s*,\s*
+	-?(?:180(?:\.0+)?|1[0-7]\d(?:\.\d{2,})|\d{1,2}(?:\.\d{2,}))
+	(?![\d.])
+}x;
+
+my $COORD_LABELLED_RE = qr{
+	\b(?:lat(?:itude)?|lng|lon(?:gitude)?)\s*[:=]?\s*-?\d{1,3}\.\d{2,}\b
+}xi;
+
+my $POSTAL_RE = qr{
+	(?:
+		\b(?:zip(?:\s+code)?|postal(?:\s+code)?|postcode)\s*[:#]?\s*\d{4,6}(?:-\d{3,4})?
+		|
+		\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?
+		|
+		\b\d{5}-\d{4}\b
+		|
+		\b[ABCEGHJKLMNPRSTVXY]\d[ABCEGHJ-NPRSTV-Z]\s?\d[ABCEGHJ-NPRSTV-Z]\d\b
+		|
+		\b(?:GIR\s?0AA|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2})\b
+	)
+}xi;
+
+my $IPV4_RE = qr{
+	(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])
+}x;
+
+my $IPV6_RE = qr{
+	(?<![0-9A-Fa-f:])
+	(?:
+		(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}
+		|(?:[0-9A-Fa-f]{1,4}:){1,7}:
+		|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}
+		|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}
+		|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}
+		|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}
+		|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}
+		|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}
+		|:(?::[0-9A-Fa-f]{1,4}){1,7}
+	)
+	(?![0-9A-Fa-f:])
+}x;
+
+my $MAC_RE = qr{
+	(?<![0-9A-Fa-f])
+	(?:(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4})
+	(?![0-9A-Fa-f])
+}x;
+
+my $HOME_PATH_RE = qr{
+	(?<![A-Za-z0-9])(?:/(?:home|Users)/[A-Za-z0-9._\-]+|[A-Za-z]:\\Users\\[^\\\s"'<>]+)
+}xi;
+
+my $IBAN_RE = qr{
+	(?<![A-Za-z0-9])
+	[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?
+	(?![A-Za-z0-9])
+}x;
+
 my $ID_RE = qr{
-	(?<!\d)
+	(?<![\dA-Za-z])
 	(?:
 		\d{3}-\d{2}-\d{4}
 		| \d{3}[\s-]\d{3}[\s-]\d{3}
+		| \d{2}-\d{7}
 		| [A-Z]{2}\d{2}[A-Z0-9]{10,30}
 	)
-	(?!\d)
-}x;
+	(?![\dA-Za-z])
+}xi;
+
+my $DOB_RE = qr{
+	\b(?:d\.?o\.?b\.?|date\s+of\s+birth|born)\s*[:=]?\s*
+	(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9},?\s+\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{2,4})
+	\b
+}xi;
+
+my $VIN_RE = qr{
+	\b(?:vin|vehicle\s+identification\s+number)\s*[:#]?\s*[A-HJ-NPR-Z0-9]{17}\b
+}xi;
 
 my $CARD_GROUPED_RE = qr{(?<!\d)(?:\d{4}[ -]){3}\d{4}(?!\d)};
-my $CARD_PLAIN_RE   = qr{(?<!\d)\d{16}(?!\d)};
+my $CARD_AMEX_GROUPED_RE = qr{(?<!\d)3[47]\d{2}[ -]\d{6}[ -]\d{5}(?!\d)};
+my $CARD_PLAIN_RE   = qr{(?<!\d)[3-6]\d{12,18}(?!\d)};
 my $CARD_AMEX_RE    = qr{(?<!\d)3[47]\d{13}(?!\d)};
 
 # Credential shapes that are worth hiding even when no label is attached.
@@ -218,8 +340,11 @@ my @SECRET_RES = (
 	qr/(?<![A-Z0-9])AKIA[0-9A-Z]{16}(?![A-Z0-9])/,
 	qr/(?<![A-Za-z0-9])LTAI[0-9A-Za-z]{12,}/,
 	qr/(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{36}(?![A-Za-z0-9])/,
+	qr/(?<![A-Za-z0-9_])gh[ousr]_[A-Za-z0-9]{20,}/,
 	qr/(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}/,
 	qr/(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}/,
+	qr/(?<![A-Za-z0-9_])[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/i,
+	qr/(?<![A-Za-z0-9_])GOCSPX-[A-Za-z0-9_-]{10,}/,
 	qr/(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/,
 	qr/(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/,
 	qr/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/,
@@ -227,10 +352,28 @@ my @SECRET_RES = (
 	qr/\bticket\s*=\s*[0-9a-f]{8}-[0-9a-f-]{20,}/i,
 );
 
+# An Authorization header with a scheme and token must be redacted whole,
+# before the label=value rule consumes the scheme and leaves the token behind.
+my $AUTH_SCHEME_RE = qr{
+	\b(?:Proxy-)?Authorization\s*[:=]\s*(?:Bearer|Basic|Digest|Token)\s+[^\s"',;]{4,}
+}xi;
+
+# scheme://user:password@host — keep the scheme and host, hide the userinfo.
+my $URI_CRED_RE = qr{
+	([A-Za-z][A-Za-z0-9+.\-]*://)([^\s/@:]+):([^\s/@]+)@
+}x;
+
 my $CREDENTIAL_RE = qr{
-	\b(password|passwd|passphrase|secret|token|api[\s_-]?key|apikey|
-	   credential|signatorial|authorization)
-	\s*[:=]\s*["']?([^\s"',;]{3,})["']?
+	(?<![A-Za-z0-9])["']?
+	((?:[A-Za-z0-9]+[_-]+)*
+		(?:password|passwd|passphrase|passcode|pass|pwd|pin|secret|token|api[\s_-]?key|apikey|
+		   credential|signatorial|authorization|set[\s_-]?cookie|cookie))
+	["']?\s*[:=]\s*
+	(?:
+		"((?:\\.|[^"\\])*)"
+		| '((?:\\.|[^'\\])*)'
+		| ([^\s"',;]{3,})
+	)
 }ix;
 
 # ---- settings ---------------------------------------------------------------
@@ -261,6 +404,7 @@ $pf_merge_config = sub {
 	$out{'extra_terms'} = [ @{ ref $base->{'extra_terms'} eq 'ARRAY' ? $base->{'extra_terms'} : [] } ];
 	$out{'providers'} = { %{ ref $base->{'providers'} eq 'HASH' ? $base->{'providers'} : {} } };
 	$out{'vault'} = { %{ ref $base->{'vault'} eq 'HASH' ? $base->{'vault'} : { enabled => 1, ttl => 14400, refresh => 1800 } } };
+	$out{'media'} = { %{ ref $base->{'media'} eq 'HASH' ? $base->{'media'} : { image => 1, audio => 0 } } };
 	if (exists $over->{'enabled'}) {
 		$out{'enabled'} = _pf_bool($over->{'enabled'}, 1);
 	}
@@ -297,6 +441,15 @@ $pf_merge_config = sub {
 			push @clean, $t;
 		}
 		$out{'extra_terms'} = \@clean;
+	}
+	if (exists $over->{'known_names'}) {
+		$out{'known_names'} = _pf_bool($over->{'known_names'}, 1);
+	}
+	if (ref $over->{'media'} eq 'HASH') {
+		for my $key (qw(image audio)) {
+			$out{'media'}{$key} = _pf_bool($over->{'media'}{$key}, $key eq 'image' ? 1 : 0)
+				if exists $over->{'media'}{$key};
+		}
 	}
 	if (ref $over->{'providers'} eq 'HASH') {
 		for my $name ( keys %{ $over->{'providers'} } ) {
@@ -338,6 +491,8 @@ sub privacy_filter_defaults() {
 		categories  => { %DEFAULT_CATEGORIES },
 		restore     => { %DEFAULT_RESTORE },
 		extra_terms => [],
+		known_names => 1,
+		media       => { image => 1, audio => 0 },
 		providers   => {},
 		vault       => { enabled => 1, ttl => 14400, refresh => 1800 },
 	};
@@ -361,8 +516,134 @@ sub privacy_filter_config($raw) {
 }
 
 sub privacy_filter_settings() {
-	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'privacy_filter', device => 'all' }) };
+	my $raw;
+	if (defined &subs::setting_grabber) {
+		$raw = eval { &subs::setting_grabber({ app => '__president', setting => 'privacy_filter', device => 'all' }) };
+	}
+	else {
+		# A pure CLI/index process has no app boot: read the house row directly
+		# rather than loading Name.pm through an AUTOLOAD.
+		my $path = (defined $ENV{'JAWNOS_DB_FILE'} && length $ENV{'JAWNOS_DB_FILE'})
+			? $ENV{'JAWNOS_DB_FILE'} : 'database/jawnos.db';
+		if (-f $path) {
+			$raw = eval {
+				require DBI;
+				my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
+					RaiseError => 0, PrintError => 0, ReadOnly => 1,
+				});
+				return privacy_filter_config(undef) unless $dbh;
+				my $val;
+				for my $q (
+					'select value from settings where app = ? and setting = ? and device = ? order by timestamp desc, id desc limit 1',
+					'select value from settings where app = ? and setting = ? order by timestamp desc, id desc limit 1',
+				) {
+					my $sth = $dbh->prepare($q);
+					next unless $sth;
+					my @b = $q =~ /device/ ? ('__president', 'privacy_filter', 'all') : ('__president', 'privacy_filter');
+					if ($sth->execute(@b)) {
+						($val) = $sth->fetchrow_array;
+						last if defined $val && length $val;
+					}
+				}
+				eval { $dbh->disconnect };
+				$val;
+			};
+		}
+	}
 	return privacy_filter_config($raw);
+}
+
+sub _pf_merge_extra_terms {
+	my ($base, $extra) = @_;
+	my (@out, %seen);
+	for my $list ($base, $extra) {
+		next unless ref $list eq 'ARRAY';
+		for my $t (@$list) {
+			next if ref $t;
+			$t = defined $t ? "$t" : '';
+			$t =~ s/^\s+|\s+$//g;
+			$t =~ s/\s+/ /g;
+			next unless length $t;
+			$t = substr($t, 0, 120);
+			next if $seen{lc $t}++;
+			push @out, $t;
+		}
+	}
+	return \@out;
+}
+
+my $PRIVACY_NAMES_CACHE;
+
+# Known person names from the house's own people table (or the
+# JAWNOS_PRIVACY_NAMES test hook), merged into extra_terms so free-text names
+# are hidden without every caller editing the setting. Read-only and cached;
+# never warns or dies when the database is absent.
+sub privacy_filter_known_names() {
+	my $env = $ENV{'JAWNOS_PRIVACY_NAMES'};
+	if (defined $env) {
+		my (%seen, @out);
+		for my $t (split /[,\n]/, "$env") {
+			$t =~ s/^\s+|\s+$//g;
+			next unless length $t;
+			next if $t =~ /^[\d\W_]+$/;
+			$t = substr($t, 0, 120);
+			next if $seen{lc $t}++;
+			push @out, $t;
+		}
+		return \@out;
+	}
+	my $now = time;
+	if (ref $PRIVACY_NAMES_CACHE eq 'HASH' && ($PRIVACY_NAMES_CACHE->{'at'} || 0) > $now - 60) {
+		return $PRIVACY_NAMES_CACHE->{'names'};
+	}
+	my @names;
+	if (defined &subs::db_select) {
+		my $rows = eval { &subs::db_select('people')->hashes };
+		if (ref $rows eq 'ARRAY') {
+			for my $r (@$rows) {
+				push @names, $r->{'name'}
+					if ref $r eq 'HASH' && defined $r->{'name'} && !ref $r->{'name'};
+			}
+		}
+	}
+	unless (@names) {
+		my $path = (defined $ENV{'JAWNOS_DB_FILE'} && length $ENV{'JAWNOS_DB_FILE'})
+			? $ENV{'JAWNOS_DB_FILE'} : 'database/jawnos.db';
+		if (-f $path) {
+			eval {
+				require DBI;
+				my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
+					RaiseError => 0, PrintError => 0, ReadOnly => 1,
+				});
+				if ($dbh) {
+					my $sth = $dbh->prepare('select name from people');
+					if ($sth && $sth->execute) {
+						while (my ($n) = $sth->fetchrow_array) {
+							push @names, $n if defined $n;
+						}
+					}
+					eval { $sth->finish } if $sth;
+					eval { $dbh->disconnect };
+				}
+				1;
+			};
+		}
+	}
+	my (%seen, @clean);
+	for my $n (@names) {
+		next if ref $n;
+		$n = "$n";
+		$n =~ s/^\s+|\s+$//g;
+		$n =~ s/\s+/ /g;
+		next unless length $n;
+		next if $n =~ /^[\d\W_]+$/;
+		$n = substr($n, 0, 120);
+		next if $seen{lc $n}++;
+		push @clean, $n;
+		last if @clean >= 500;
+	}
+	$PRIVACY_NAMES_CACHE = { at => $now, names => \@clean };
+	return \@clean;
 }
 
 sub privacy_filter_policy($provider, $role, $opt) {
@@ -381,12 +662,17 @@ sub privacy_filter_policy($provider, $role, $opt) {
 	}
 	my $p = lc(defined $provider ? "$provider" : '');
 	$p =~ s/^\s+|\s+$//g;
-	my $remote = ($LOCAL_PROVIDER{$p} || $p =~ /^@/) ? 0 : 1;
+	my $remote = $LOCAL_PROVIDER{$p} ? 0 : 1;
 
 	my $over = ref $cfg->{'providers'} eq 'HASH' ? ($cfg->{'providers'}{$p} || $cfg->{'providers'}{'*'}) : undef;
 	if (ref $over eq 'HASH') {
 		$cfg = $pf_merge_config->($cfg, $over);
 	}
+
+	my $extra_terms = _pf_merge_extra_terms(
+		$cfg->{'extra_terms'},
+		(_pf_bool($cfg->{'known_names'}, 1) ? privacy_filter_known_names() : []),
+	);
 
 	my $enabled = _pf_bool($cfg->{'enabled'}, 1);
 	$enabled = 0 if ($cfg->{'mode'} || '') eq 'off';
@@ -405,7 +691,11 @@ sub privacy_filter_policy($provider, $role, $opt) {
 		restore     => {
 			map { $_ => (_pf_bool($cfg->{'restore'}{$_}, $DEFAULT_RESTORE{$_}) ? 1 : 0) } @CATEGORIES
 		},
-		extra_terms => [ @{ ref $cfg->{'extra_terms'} eq 'ARRAY' ? $cfg->{'extra_terms'} : [] } ],
+		extra_terms => $extra_terms,
+		media       => {
+			image => _pf_bool($cfg->{'media'}{'image'}, 1),
+			audio => _pf_bool($cfg->{'media'}{'audio'}, 0),
+		},
 		vault       => _pf_vault_cfg($cfg),
 	};
 }
@@ -866,6 +1156,29 @@ sub _pf_card_take {
 	return _pf_take($state, 'ID', 'personal', $match, 1);
 }
 
+sub _pf_iban_valid {
+	my ($value) = @_;
+	$value = defined $value ? uc("$value") : '';
+	$value =~ s/\s+//g;
+	return 0 unless $value =~ /\A[A-Z]{2}\d{2}[A-Z0-9]{11,30}\z/;
+	my $rearranged = substr($value, 4) . substr($value, 0, 4);
+	my $num = '';
+	for my $ch (split //, $rearranged) {
+		if ($ch =~ /\d/) { $num .= $ch; }
+		elsif ($ch =~ /[A-Z]/) { $num .= ord($ch) - ord('A') + 10; }
+		else { return 0; }
+	}
+	my $rem = 0;
+	for my $ch (split //, $num) { $rem = ($rem * 10 + $ch) % 97; }
+	return $rem == 1 ? 1 : 0;
+}
+
+sub _pf_iban_take {
+	my ($state, $match) = @_;
+	return $match unless _pf_iban_valid($match);
+	return _pf_take($state, 'ID', 'personal', $match, 1);
+}
+
 sub privacy_filter_apply($state, $text) {
 	return $text unless ref $state eq 'HASH' && defined $text && !ref $text && length $text;
 	my $policy = $state->{'policy'} || {};
@@ -873,8 +1186,10 @@ sub privacy_filter_apply($state, $text) {
 	my $out = $text;
 
 	if ($cats->{'secret'}) {
-		# Label=value first, so a known key shape inside the value is hidden by
-		# the same rule instead of being replaced twice.
+		# Whole Authorization schemes first, then URI userinfo, then label=value,
+		# so a scheme token or a key shape inside a value is hidden once.
+		$out =~ s/($AUTH_SCHEME_RE)/_pf_take($state, 'SECRET', 'secret', '', 1)/ge;
+		$out =~ s/$URI_CRED_RE/$1 . _pf_take($state, 'SECRET', 'secret', '', 1) . '@'/ge;
 		$out =~ s/$CREDENTIAL_RE/_pf_credential($state, $1)/ge;
 		for my $re (@SECRET_RES) {
 			$out =~ s/$re/_pf_take($state, 'SECRET', 'secret', '')/ge;
@@ -883,13 +1198,29 @@ sub privacy_filter_apply($state, $text) {
 
 	if ($cats->{'personal'}) {
 		$out =~ s/($EMAIL_RE)/_pf_take($state, 'EMAIL', 'personal', $1)/ge;
+		$out =~ s/($EMAIL_OBFUSCATED_RE)/_pf_take($state, 'EMAIL', 'personal', $1)/ge;
+		$out =~ s/($ADDRESS_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($COORD_PAIR_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($COORD_LABELLED_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($POSTAL_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($IPV4_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($IPV6_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($MAC_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($HOME_PATH_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($IBAN_RE)/_pf_iban_take($state, $1)/ge;
+		$out =~ s/($PHONE_LABELLED_RE)/_pf_take($state, 'PHONE', 'personal', $1)/ge;
 		$out =~ s/($PHONE_INTL_RE)/_pf_take($state, 'PHONE', 'personal', $1)/ge;
 		$out =~ s/($PHONE_NA_RE)/_pf_take($state, 'PHONE', 'personal', $1)/ge;
-		$out =~ s/($ADDRESS_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($PHONE_UK_RE)/_pf_take($state, 'PHONE', 'personal', $1)/ge;
+		$out =~ s/($PHONE_LOCAL_RE)/_pf_take($state, 'PHONE', 'personal', $1)/ge;
 		$out =~ s/($ID_RE)/_pf_take($state, 'ID', 'personal', $1, 1)/ge;
+		$out =~ s/($DOB_RE)/_pf_take($state, 'ID', 'personal', $1, 1)/ge;
+		$out =~ s/($VIN_RE)/_pf_take($state, 'ID', 'personal', $1, 1)/ge;
 		$out =~ s/($CARD_GROUPED_RE)/_pf_card_take($state, $1)/ge;
+		$out =~ s/($CARD_AMEX_GROUPED_RE)/_pf_card_take($state, $1)/ge;
 		$out =~ s/($CARD_PLAIN_RE)/_pf_card_take($state, $1)/ge;
 		$out =~ s/($CARD_AMEX_RE)/_pf_card_take($state, $1)/ge;
+
 	}
 
 	if ($cats->{'anatomy'} && $ANATOMY_RE) {
@@ -941,9 +1272,32 @@ sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 		? privacy_filter_apply($state, $$system_ref)
 		: $$system_ref;
 	my @out;
+	my $clean_content = sub {
+		my ($c) = @_;
+		return privacy_filter_apply($state, $c) unless ref $c;
+		if (ref $c eq 'ARRAY') {
+			my @parts;
+			for my $p (@$c) {
+				if (ref $p eq 'HASH') {
+					my %copy = %$p;
+					if (defined $copy{'text'} && !ref $copy{'text'}
+						&& ($copy{'type'} // '') !~ /^(?:image|input_audio|audio|document)/i) {
+						$copy{'text'} = privacy_filter_apply($state, $copy{'text'});
+					}
+					push @parts, \%copy;
+				}
+				elsif (defined $p && !ref $p) {
+					push @parts, privacy_filter_apply($state, $p);
+				}
+				else { push @parts, $p; }
+			}
+			return \@parts;
+		}
+		return $c;
+	};
 	for my $m ( ref $messages eq 'ARRAY' ? @$messages : () ) {
-		if (ref $m eq 'HASH' && defined $m->{'content'} && !ref $m->{'content'}) {
-			push @out, { %$m, 'content' => privacy_filter_apply($state, $m->{'content'}) };
+		if (ref $m eq 'HASH' && defined $m->{'content'} && (!ref $m->{'content'} || ref $m->{'content'} eq 'ARRAY')) {
+			push @out, { %$m, 'content' => $clean_content->($m->{'content'}) };
 		}
 		else {
 			push @out, $m;
@@ -1025,6 +1379,9 @@ my %SECRET_COLUMN_TOKEN = map { $_ => 1 } qw(
 	email e_mail phone mobile telephone tel address street postal zip ssn sin
 	dob birth birthdate card iban routing latitude longitude location
 	ip mac pubkey cosig wrapped payload encrypted
+	name person contact customer sender recipient vendor associate holder occupant owner
+	given family surname city state province county country place room hostname fqdn
+	domain serial imei vin
 );
 my %SECRET_COLUMN_EXACT = map { $_ => 1 } qw(
 	key api_key apikey private_key pin_hash pin_salt ws_auth enc_file

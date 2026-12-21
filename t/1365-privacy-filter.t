@@ -55,8 +55,10 @@ is(subs::privacy_filter_policy('alibaba', '', {})->{'enabled'}, 1,
 	'a remote provider is filtered by default');
 is(subs::privacy_filter_policy('ollama', '', {})->{'enabled'}, 0,
 	'local Ollama is left alone by default');
-is(subs::privacy_filter_policy('@Table/qwen', '', {})->{'enabled'}, 0,
-	'a peer Ollama is left alone by default');
+is(subs::privacy_filter_policy('@Table/qwen', '', {})->{'enabled'}, 1,
+	'a peer Ollama is filtered by default');
+is(subs::privacy_filter_policy('ollama_remote', '', {})->{'enabled'}, 1,
+	'a named peer Ollama provider is filtered by default');
 is(subs::privacy_filter_policy('alibaba', '', { privacy_filter => 0 })->{'enabled'}, 0,
 	'a call can turn the filter off');
 is(subs::privacy_filter_policy('alibaba', '', { privacy_filter => { mode => 'all' } })->{'enabled'}, 1,
@@ -157,6 +159,76 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 	like($out, qr/\[redacted id\]/, 'the card and SSN use the fixed id label');
 	my $not_card = subs::privacy_filter_apply($state, 'order 1234 5678 9012 3456?');
 	like($not_card, qr/1234 5678 9012 3456/, 'a Luhn-invalid 16-digit group is not treated as a card');
+}
+
+# tightened secrets, personal patterns, names and column tokens
+{
+	my $state = subs::privacy_filter_start(policy('alibaba', { privacy_filter => { known_names => 0 } }));
+	my $out = subs::privacy_filter_apply($state,
+		'OPENAI_API_KEY=plainvalue123 CLIENT_SECRET=plainvalue456 "password": "hunter two" '
+		. 'Authorization: Bearer opaque-token-abcdef Authorization: Basic dXNlcjpwYXNz');
+	unlike($out, qr/plainvalue|hunter|opaque-token|dXNlcjpwYXNz/,
+		'env, JSON and Authorization scheme secrets are hidden');
+	like($out, qr/\[redacted credential\]/, 'and use the fixed credential label');
+
+	my $uri = subs::privacy_filter_apply($state, 'postgres://tester:hunter2\@db.example');
+	unlike($uri, qr/hunter2/, 'URI credentials are hidden');
+	like($uri, qr{postgres://.*\@db\.example}, 'and the scheme and host remain');
+
+	my $obf = subs::privacy_filter_apply($state, 'mail jane at example dot com now');
+	unlike($obf, qr/jane at example/, 'an obfuscated email is hidden');
+
+	my $phones = subs::privacy_filter_apply($state, 'call 555-1234 x99 or 020 7946 0958 or 555-555-0100 ext. 12');
+	unlike($phones, qr/555-1234|020 7946|555-555-0100|ext\. 12/,
+		'local, UK and extension phones are hidden');
+
+	my $addr = subs::privacy_filter_apply($state, 'lives at 221B Baker Street and PO Box 123');
+	unlike($addr, qr/221B Baker Street|PO Box 123/, 'lettered and PO Box addresses are hidden');
+
+	my $geo = subs::privacy_filter_apply($state,
+		'zip 12345 near 37.7749, -122.4194 at 192.168.1.10 and 00:11:22:33:44:55');
+	unlike($geo, qr/12345|37\.7749|192\.168\.1\.10|00:11:22:33:44:55/,
+		'ZIP, coordinates, IP and MAC are hidden');
+
+	my $paths = subs::privacy_filter_apply($state, 'path /home/tester/file and C:\\Users\\tester\\file');
+	unlike($paths, qr/tester/, 'home-directory usernames are hidden');
+
+	my $iban = subs::privacy_filter_apply($state, 'pay DE89 3704 0044 0532 0130 00 now');
+	unlike($iban, qr/DE89|3704/, 'a spaced IBAN is hidden');
+	my $bad_iban = subs::privacy_filter_apply($state, 'code DE00 0000 0000 0000 0000 00 now');
+	like($bad_iban, qr/DE00/, 'an invalid IBAN is left alone');
+
+	my $cards = subs::privacy_filter_apply($state, 'card 4222222222222 and 4111111111111111 and 3782 822463 10005');
+	unlike($cards, qr/4222222222222|4111111111111111|3782 822463/,
+		'13-digit and grouped Amex cards are hidden');
+
+	my $dob = subs::privacy_filter_apply($state, 'dob: 1980-03-14 and VIN: 1HGCM82633A004352');
+	unlike($dob, qr/1980-03-14|1HGCM82633A004352/, 'labelled DOB and VIN are hidden');
+
+	ok(subs::privacy_filter_column_secret('name'), 'a name column is secret');
+	ok(subs::privacy_filter_column_secret('city'), 'a city column is secret');
+	ok(subs::privacy_filter_column_secret('hostname'), 'a hostname column is secret');
+	ok(!subs::privacy_filter_column_secret('title'), 'a title is still value-filtered');
+
+	local $ENV{'JAWNOS_PRIVACY_NAMES'} = 'Jordan,Alexandria';
+	my $ns = subs::privacy_filter_start(subs::privacy_filter_policy('alibaba', 'test', {}));
+	my $named = subs::privacy_filter_apply($ns, 'Jordan told Alexandria');
+	unlike($named, qr/Jordan|Alexandria/, 'known names from the environment are hidden');
+	my $os = subs::privacy_filter_start(subs::privacy_filter_policy('alibaba', 'test', { privacy_filter => { known_names => 0 } }));
+	like(subs::privacy_filter_apply($os, 'Jordan told Alexandria'), qr/Jordan/, 'known_names can be turned off');
+}
+
+# array message content is filtered in its text parts
+{
+	my $system = 'Rules';
+	my $msgs = [ { role => 'user', content => [
+		{ type => 'text', text => 'mail jane at example dot com' },
+		{ type => 'image_url', image_url => { url => 'x' } },
+	] } ];
+	my ($state, undef, $out) = subs::privacy_filter_outbound('alibaba', 'test',
+		{ privacy_filter => { known_names => 0 } }, \$system, $msgs);
+	unlike($out->[0]{'content'}[0]{'text'}, qr/jane at example/, 'array content text parts are filtered');
+	is($out->[0]{'content'}[1]{'image_url'}{'url'}, 'x', 'media parts are left intact');
 }
 
 # ---------------------------------------------------------------- outbound

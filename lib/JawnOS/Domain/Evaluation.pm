@@ -792,6 +792,35 @@ my $ai_media_url_ok = sub {
 	return 1;
 };
 
+# Outbound prompts on the direct media and speech endpoints go through the
+# same house privacy policy as the chat wire. Returns ($filtered, $error).
+my $ai_privacy_text = sub {
+	my ($provider, $role, $text, $opt) = @_;
+	return ($text, undef) unless defined $text && !ref $text && length $text;
+	eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_policy;
+	return (undef, 'the privacy filter is unavailable') unless defined &subs::privacy_filter_policy;
+	my $policy = eval { &subs::privacy_filter_policy($provider, $role, ref $opt eq 'HASH' ? $opt : {}) };
+	$policy = {} unless ref $policy eq 'HASH';
+	return ($text, undef) unless $policy->{'enabled'};
+	my $scope = (ref $opt eq 'HASH' && defined $opt->{'privacy_scope'} && !ref $opt->{'privacy_scope'})
+		? $opt->{'privacy_scope'} : undef;
+	my $state = eval { &subs::privacy_filter_start($policy, $scope) };
+	return (undef, 'the privacy filter could not start') unless ref $state eq 'HASH';
+	my $out = eval { &subs::privacy_filter_apply($state, $text) };
+	eval { &subs::privacy_filter_flush($state) };
+	return (undef, 'the privacy filter failed') unless defined $out;
+	return ($out, undef);
+};
+
+my $ai_model_provider_of = sub {
+	my ($model) = @_;
+	my $provider = eval { &subs::ai_model_provider($model) };
+	return $provider if defined $provider && !ref $provider && length $provider;
+	return 'cloudflare' if $model =~ /^\@cf/;
+	return $1 if $model =~ /^([a-z][a-z0-9_]*):/;
+	return 'ollama';
+};
+
 sub ai_text_to_image {
 	my ($data) = @_;
 	my $prompt = $data->{'prompt'} || '';
@@ -800,6 +829,15 @@ sub ai_text_to_image {
 	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'text_to_image_assistant', 'cloudflare_account', 'cloudflare_token', @key_settings ] });
 	my $model = $data->{'model'} || $settings->{'text_to_image_assistant'};
 	return (undef, undef, 'no image model is set (Configure, Plat, Image generation)') unless $model;
+	my $provider = $ai_model_provider_of->($model);
+	my ($safe_prompt, $pf_err) = $ai_privacy_text->($provider, 'image_generator', $prompt, {});
+	return (undef, undef, $pf_err) if defined $pf_err;
+	$prompt = $safe_prompt;
+	if (defined $data->{'negative_prompt'} && !ref $data->{'negative_prompt'} && length $data->{'negative_prompt'}) {
+		my ($safe_neg, $neg_err) = $ai_privacy_text->($provider, 'image_generator', $data->{'negative_prompt'}, {});
+		return (undef, undef, $neg_err) if defined $neg_err;
+		$data = { %$data, 'negative_prompt' => $safe_neg };
+	}
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
 	if ($model =~ /^\@cf/) {
 		my $account = $settings->{'cloudflare_account'};
@@ -915,7 +953,11 @@ sub ai_image_edit {
 	};
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
 	my $provider = &subs::ai_model_provider($model);
+	$provider = $ai_model_provider_of->($model) unless defined $provider && length $provider;
 	my ($real) = $model =~ /^[a-z][a-z0-9_]*:(.+)$/ ? ($1) : ($model);
+	my ($safe_ask, $pf_err) = $ai_privacy_text->($provider, 'image_edit', $ask, {});
+	return (undef, undef, $pf_err) if defined $pf_err;
+	$ask = $safe_ask;
 
 	# OpenAI's edit endpoint takes the picture as a multipart file, never base64.
 	if ($provider eq 'openai' && $real =~ /gpt-image/i) {
@@ -1051,6 +1093,10 @@ sub ai_text_to_media {
 	my $label = ($kind eq 'audio' ? 'Audio' : 'Video');
 	my $model = $data->{'model'} || &subs::setting_grabber({ app => 'mail', setting => $setting });
 	return (undef, undef, "no $kind model is set (Configure, Plat, $label generation)") unless $model;
+	my $provider = $ai_model_provider_of->($model);
+	my ($safe_prompt, $pf_err) = $ai_privacy_text->($provider, 'media_generator', $prompt, {});
+	return (undef, undef, $pf_err) if defined $pf_err;
+	$prompt = $safe_prompt;
 	# a dedicated video provider (Google Veo) runs a job on its side and is polled,
 	# not asked as a chat turn; the chat layer is the fallback for everything else
 	return &ai_text_to_video_veo($model, $prompt, $data) if $kind eq 'video' && $model =~ /^(?:google:)?veo/i;
@@ -1319,6 +1365,9 @@ sub ai_text_to_speech_spec {
 	# The spec stays the OpenAI-compatible shape; Cloudflare builds its own
 	# request in ai_text_to_speech_request below.
 	return () unless $provider && ($provider eq 'openai' || $provider eq 'groq' || &subs::ai_provider_is_custom($provider));
+	my ($safe_text, $pf_err) = $ai_privacy_text->($provider, 'speech', $text, $opts);
+	return () if defined $pf_err;
+	$text = $safe_text;
 	my ($url, $key_setting);
 	if (&subs::ai_provider_is_custom($provider)) {
 		my $spec = &subs::ai_custom_model_spec($model);
@@ -1349,6 +1398,9 @@ sub ai_text_to_speech_request {
 	return () unless defined $text && length $text;
 	my ($provider, $real) = &ai_tts_provider($model);
 	return () unless $provider;
+	my ($safe_text, $pf_err) = $ai_privacy_text->($provider, 'speech', $text, $opts);
+	return () if defined $pf_err;
+	$text = $safe_text;
 	my $suds = eval { &subs::suds_grabber() };
 	my $secret = sub {
 		my $v = shift;
@@ -1538,6 +1590,9 @@ sub ai_text_to_speech_stream {
 # ($bytes, $mime, $error), the same shape as the other generators.
 sub ai_text_to_video_veo {
 	my ($model, $prompt, $data) = @_;
+	my ($safe_prompt, $pf_err) = $ai_privacy_text->('google', 'video_generator', $prompt, {});
+	return (undef, undef, $pf_err) if defined $pf_err;
+	$prompt = $safe_prompt;
 	my @key_settings = &subs::ai_key_settings();
 	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ @key_settings ] });
 	my $key = eval { &subs::note_decrypter(&subs::suds_grabber(), $settings->{'google_key'}) } || $settings->{'google_key'};

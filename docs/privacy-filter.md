@@ -11,10 +11,10 @@ anatomical words.
 | Category | Examples | Default placeholder |
 |---|---|---|
 | `secret` | private key blocks, AWS/Alibaba/GitHub/OpenAI-style keys, `password=...`, `api_key=...`, bearer tokens, tickets | `[redacted credential]` (never restored) |
-| `personal` | emails, phone numbers, street addresses, SSN/SIN, IBAN, Luhn-valid cards | `[[EMAIL_1]]`, `[[PHONE_1]]`, `[[ADDRESS_1]]` (restored in the reply); SSN/card `[redacted id]` |
+| `personal` | emails (including `name at example dot com`), phone numbers (including 7-digit, UK-style and extensions), street addresses (units, `221B`, PO boxes), ZIP/postal codes, coordinates, IPv4/IPv6, MAC, home-directory usernames, SSN/SIN, EIN, IBAN (mod-97 checked), labelled DOB/VIN, Luhn-valid cards | `[[EMAIL_1]]`, `[[PHONE_1]]`, `[[ADDRESS_1]]` (restored in the reply); IDs/cards `[redacted id]` |
 | `anatomy` | reproductive/excretory body parts and the everyday words for them | `[[ANATOMY_1]]` (restored in the reply) |
 | `profanity` | common English swearing, slurs and masked spellings | `[expletive]` |
-| `custom` | terms in the house setting's `extra_terms` | `[[CUSTOM_1]]` (restored in the reply) |
+| `custom` | terms in the house setting's `extra_terms`, plus known person names loaded from the `people` table (`known_names`, on by default) | `[[CUSTOM_1]]` (restored in the reply) |
 
 Numbered placeholders are unique per value within one call. In a scoped agent
 thread (see below) a value gets a stable HMAC token such as `[[EMAIL_3FA9C1D2]]`
@@ -25,19 +25,32 @@ still answer naturally. Underscores are boundaries too, so a code identifier
 such as `vagina_left` is filtered (`[redacted body part]_left` in index mode,
 `[[ANATOMY_1]]_left` with a restore map in the MCP server).
 
-Not covered automatically: person names in free text (add them as
-`extra_terms`), non-English word lists (add terms with `extra_terms`), and the
-embedding endpoints (which index local text as before).
+Envelope-style and JSON secret labels (`OPENAI_API_KEY=`, `"password": "..."`),
+whole `Authorization: Bearer` / `Basic` headers and URI userinfo
+(`postgres://user:pass@host`) are hidden too.
+
+Not covered automatically: non-English word lists (add terms with `extra_terms`),
+image/vision content (the text prompt is filtered, the image bytes are not) and
+raw speech audio. Cloud transcription is refused while the filter is on unless
+the setting opts in with `media.audio: 1`; local whisper is unaffected. Embedding
+texts and queries are filtered with the fixed-label index state before they are
+sent to a remote embedding endpoint.
 
 ## Where it runs
 
 - **Model wire:** `ai_chat_raw` in `lib/JawnOS/Domain/Ai2.pm` filters the system
-  prompt and every message before the provider payload is built. Guide, Coding,
-  Evaluation and Pen all call through it. Local and peer Ollama are left alone
-  by default.
+  prompt and every message (scalar or array text parts) before the provider
+  payload is built. Guide, Coding, Evaluation and Pen all call through it. Local
+  Ollama is left alone by default; a peer machine's Ollama is filtered like any
+  other remote provider.
+- **Direct media and speech endpoints:** `Evaluation.pm` filters the text prompt
+  for image generation, image editing, video generation (including Veo), and
+  text-to-speech; `ai_embedding_texts` filters every embedding batch for a remote
+  endpoint; `ai_transcribe_cloud_result` refuses raw cloud speech unless
+  `media.audio` is explicitly allowed.
 - **Coding `sql` tool:** `lib/JawnOS/Manager/Part29.pm` redacts secret/PII
-  columns whole and filters every cell value; the result reports how many
-  values were replaced.
+  columns whole and filters every cell value and column header; the result
+  reports how many values were replaced.
 - **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic` and `jawnos_run`; all output
   is filtered. `jawnos_run` is the filtered shell for audits/tests.
@@ -122,6 +135,8 @@ categories, personal and anatomy restored, local Ollama untouched).
     "secret": 0, "personal": 1, "profanity": 0, "anatomy": 1, "custom": 1
   },
   "extra_terms": ["Project X"],
+  "known_names": 1,
+  "media": { "image": 1, "audio": 0 },
   "vault": { "enabled": 1, "ttl": 14400, "refresh": 1800 },
   "providers": {
     "alibaba": { "categories": { "anatomy": 1 } }
@@ -129,12 +144,19 @@ categories, personal and anatomy restored, local Ollama untouched).
 }
 ```
 
-- `mode`: `remote` (default; every provider except local/peer Ollama), `all`
-  (also local models), or `off`.
+- `mode`: `remote` (default; every provider except local Ollama — a peer
+  machine's Ollama is filtered like a remote provider), `all` (also local
+  models), or `off`.
 - `categories`: turn any category off. `restore` chooses whether a category
   uses numbered placeholders (restorable) or a fixed readable label.
 - `extra_terms`: words or phrases to hide as `[[CUSTOM_n]]`; a good place for
-  names you do not want sent to a provider.
+  names you do not want sent to a provider. Known person names from the house
+  `people` table are merged in automatically when `known_names` is on (default);
+  set `known_names: 0` to turn that off.
+- `media`: `image` (1 by default; the prompt is filtered, image bytes are not)
+  and `audio` (0 by default; when 0, `ai_transcribe_cloud_result` refuses to send
+  raw speech to a cloud provider and points at local whisper). Set
+  `media.audio: 1` to allow cloud transcription while the filter is on.
 - `vault`: the scoped agent-thread vault. `ttl` is the idle lifetime in seconds
   (clamped under 5h, default 4h); `refresh` is how often activity slides the
   expiry forward (default 1800s, at least 30s); `enabled => 0` keeps scoped
@@ -153,6 +175,9 @@ the default applies everywhere without writing a row.
 ## Code map
 
 - `subs::privacy_filter_policy` - provider/local decision and merged config.
+- `subs::privacy_filter_known_names` - cached person names from `people` (or
+  the `JAWNOS_PRIVACY_NAMES` test hook), merged into `extra_terms`.
+- `subs::_pf_iban_valid` / `_pf_iban_take` - mod-97 validated IBAN hiding.
 - `subs::privacy_filter_start` / `apply` / `restore` / `report` - one filter
   state per call (or one scoped state per thread); `apply` returns filtered
   text, `restore` maps tokens back, `report` carries counts only (never hidden
@@ -171,4 +196,7 @@ the default applies everywhere without writing a row.
 - `lib/JawnOS/Domain/Coding.pm` - `coding_privacy_scope`; the run, its tools
   and its subagents carry `privacy_scope`.
 
-Tests: `t/1365-privacy-filter.t` and `t/2077-agent-write.t`.
+Tests: `t/1365-privacy-filter.t`, `t/2077-agent-write.t`,
+`t/2078-privacy-index-filter.t`, `t/2083-privacy-cli.t`,
+`t/2084-privacy-ai-surfaces.t`, `t/2085-privacy-sql-header.t` and
+`t/2086-privacy-embed-transcribe.t`.

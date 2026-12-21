@@ -1051,6 +1051,19 @@ unlike($mgrep_text, qr/vagina/, 'jawnos_grep hides the matched term');
 		{ jsonrpc => '2.0', id => 66, method => 'tools/call', params => { name => 'jawnos_read', arguments => { path => 'jawnos/.worktrees/task/lib/Leak.pm', scope => 'no' } } });
 	ok($m5->[0]{error}, 'an invalid scope id is refused');
 }
+# --- an unavailable privacy filter fails closed on reads -------------------
+{
+	put_file("$wt/lib/LeakFail.pm", "package LeakFail;\nmy \$mail = 'jane\@example.com';\nmy \$phone = '555-123-4567';\n1;\n");
+	local $ENV{'JAWNOS_PRIVACY_MODULE'} = '/nonexistent/PrivacyFilter.pm';
+	my ($cf, $mf, $ef) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 70, method => 'tools/call', params => { name => 'jawnos_read',
+			arguments => { path => 'jawnos/.worktrees/task/lib/LeakFail.pm' } } },
+	);
+	is($cf, 0, 'MCP session without a privacy filter exits 0') or diag("stderr: $ef");
+	my $fail_text = $mf->[0]{result}{content}[0]{text} // '';
+	like($fail_text, qr/output withheld/, 'jawnos_read withholds output when the privacy filter is unavailable');
+	unlike($fail_text, qr/jane\@example\.com|555-123-4567/, 'and leaks neither the fixture email nor the phone');
+}
 ok(!$mread->[2]{result}{isError}, 'jawnos_patch accepts placeholder old/new text');
 like(read_raw("$wt/lib/Leak.pm"), qr/my \$word = 'vagina'; # kept/, 'jawnos_patch restores placeholders before writing');
 unlike(read_raw("$wt/lib/Leak.pm"), qr/\[\[ANATOMY_1\]\]/, 'the file never receives a placeholder');

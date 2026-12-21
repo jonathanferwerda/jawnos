@@ -72,6 +72,17 @@ sub ai_transcribe_cloud {
 sub ai_transcribe_cloud_result {
 	my ($model, $raw, $lang) = @_;
 	return (undef, 'no transcription model is set') unless $model && defined $raw && length $raw;
+	my $provider = 'groq';
+	my $real = $model;
+	if ($model =~ /^\@cf/) { $provider = 'cloudflare'; }
+	elsif ($model =~ /^([a-z][a-z0-9_]*):(.+)$/) { ($provider, $real) = ($1, $2); }
+	eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_policy;
+	return (undef, 'the privacy filter is unavailable') unless defined &subs::privacy_filter_policy;
+	my $pf = eval { &subs::privacy_filter_policy($provider, 'transcription', {}) } || {};
+	if (ref $pf eq 'HASH' && $pf->{'enabled'}
+		&& !(ref $pf->{'media'} eq 'HASH' && $pf->{'media'}{'audio'})) {
+		return (undef, 'cloud transcription would send raw speech; set privacy_filter media.audio=1 or use local whisper');
+	}
 	my @key_settings = &subs::ai_key_settings();
 	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token', @key_settings ] });
 	my $suds = &subs::suds_grabber();
@@ -102,8 +113,6 @@ sub ai_transcribe_cloud_result {
 	# openai-compatible transcription: groq, openai, mistral (any provider whose
 	# /audio/transcriptions speaks the same multipart shape), and any custom
 	# OpenAI-compatible endpoint.
-	my ($provider, $real) = ('groq', $model);
-	if ($model =~ /^([a-z][a-z0-9_]*):(.+)$/) { ($provider, $real) = ($1, $2); }
 	my ($url, $key_setting);
 	if (&subs::ai_provider_is_custom($provider)) {
 		my $spec = &subs::ai_custom_model_spec($model);

@@ -26,6 +26,7 @@ subs::preload($_) for qw(
 	evaluation_index_build evaluation_index_query_text
 	semantic_query _semantic_normalize
 	_semantic_privacy_state _semantic_privacy_text
+	_code_index_privacy_text _memory_index_privacy_text _evaluation_index_privacy_text
 );
 
 # ---------------------------------------------------------------- fixed state
@@ -126,6 +127,26 @@ subs::preload($_) for qw(
 	ok(ref $r eq 'HASH' && $r->{'ok'}, 'the semantic query succeeds');
 	unlike($embedded[0] // '', qr/vagina|jane\@example\.com/, 'the query embedding text hides the raw values');
 	like($embedded[0] // '', qr/\[redacted body part\]/, 'and carries the anatomy label');
+}
+
+# ---------------------------------------------------------------- fail closed
+{
+	# A filter that dies must never hand the raw text back to a reader that
+	# stores or shows it; every index helper falls back to a fixed label.
+	no strict 'refs';
+	my $state = subs::privacy_filter_index_state();
+	my $raw = 'mail jane@example.com';
+	no warnings 'redefine';
+	local *subs::privacy_filter_apply = sub { die "boom\n" };
+	for my $helper (qw(
+		_code_index_privacy_text _semantic_privacy_text
+		_memory_index_privacy_text _evaluation_index_privacy_text
+	)) {
+		my $got = eval { &{"subs::$helper"}($state, $raw) };
+		is($got, '[redacted]', "$helper fails closed when the filter dies");
+		my $nostate = eval { &{"subs::$helper"}(undef, $raw) };
+		is($nostate, '[redacted]', "$helper fails closed without a state");
+	}
 }
 
 # ---------------------------------------------------------------- where.pl

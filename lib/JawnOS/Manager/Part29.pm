@@ -4264,7 +4264,24 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $max_rows = 195;
 		while (my $row = $stmt->fetchrow_arrayref) {
 			if ($rows >= $max_rows) { $more = 1; last; }
-			push @lines, join(' | ', map { defined $_ ? "$_" : 'NULL' } @$cols) if $rows == 0;
+			if ($rows == 0) {
+				# A column alias is text the model reads too, so it goes through
+				# the same filter as the cells; the raw name still drives the
+				# secret-column lookup below.
+				my @hdr;
+				for my $c ( @$cols ) {
+					my $h = defined $c ? "$c" : 'NULL';
+					if ($privacy_state) {
+						my $f = eval { &subs::privacy_filter_apply($privacy_state, $h) };
+						$h = defined $f ? $f : '[redacted]';
+					}
+					$h =~ s/\x00//g;
+					$h =~ s/\r?\n/ /g;
+					$h =~ s/\|/\\|/g;
+					push @hdr, $h;
+				}
+				push @lines, join(' | ', @hdr);
+			}
 			my @vals;
 			for my $i (0 .. $#$row) {
 				my $c = $cols->[$i] // '';

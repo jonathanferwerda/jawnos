@@ -30,6 +30,7 @@ my $MAX_LINE = 5 * 1024 * 1024;
 my $MAX_OUT = 50_000;
 my $TIMEOUT = 300;
 my $PRIVACY_MODULE = "$REPO/lib/JawnOS/Domain/PrivacyFilter.pm";
+$PRIVACY_MODULE = $ENV{'JAWNOS_PRIVACY_MODULE'} if defined $ENV{'JAWNOS_PRIVACY_MODULE'} && length $ENV{'JAWNOS_PRIVACY_MODULE'};
 my $MAX_READ = 60_000;
 my $MAX_GREP = 40_000;
 my $CLIENT_NAME :shared = '';
@@ -127,11 +128,11 @@ sub privacy_filter_text {
 	my ($text, $scope) = @_;
 	return $text unless defined $text && !ref $text && length $text;
 	my $state = privacy_state($scope);
-	return $text unless $state;
+	return '[privacy filter unavailable: output withheld]' unless $state;
 	lock($PRIVACY_LOCK);
 	my $out = eval { subs::privacy_filter_apply($state, $text) };
 	privacy_flush_state($state);
-	return defined $out ? $out : $text;
+	return defined $out ? $out : '[privacy filter failed: output withheld]';
 }
 sub privacy_restore_text {
 	my ($text, $scope) = @_;

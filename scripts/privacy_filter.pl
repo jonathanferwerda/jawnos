@@ -57,6 +57,34 @@ if (!GetOptions(
 	usage(2);
 }
 usage(0) if $opt{'help'};
+$ENV{'JAWNOS_DB_FILE'} = $opt{'db'} if defined $opt{'db'} && length $opt{'db'};
+
+sub house_privacy_raw {
+	my ($db) = @_;
+	return undef unless defined $db && length $db && -f $db;
+	eval {
+		require DBI;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			RaiseError => 0, PrintError => 0, ReadOnly => 1,
+		});
+		return undef unless $dbh;
+		my $val;
+		for my $q (
+			'select value from settings where app = ? and setting = ? and device = ? order by timestamp desc, id desc limit 1',
+			'select value from settings where app = ? and setting = ? order by timestamp desc, id desc limit 1',
+		) {
+			my $sth = $dbh->prepare($q);
+			next unless $sth;
+			my @b = $q =~ /device/ ? ('__president', 'privacy_filter', 'all') : ('__president', 'privacy_filter');
+			if ($sth->execute(@b)) {
+				($val) = $sth->fetchrow_array;
+				last if defined $val && length $val;
+			}
+		}
+		eval { $dbh->disconnect };
+		return $val;
+	};
+}
 
 sub usage {
 	my ($code) = @_;
@@ -96,7 +124,9 @@ sub fail {
 }
 
 sub filter_policy {
-	my $cfg = subs::privacy_filter_config(undef);
+	my $cfg = subs::privacy_filter_config(house_privacy_raw($opt{'db'}));
+	$cfg->{'enabled'} = 1;
+	$cfg->{'mode'} = 'all';
 	my @known = qw(secret personal anatomy profanity custom);
 	my %known = map { $_ => 1 } @known;
 	if (length $opt{'categories'}) {
@@ -115,14 +145,7 @@ sub filter_policy {
 	};
 	my @terms = grep { defined && length } @{ $opt{'extra-term'} || [] };
 	if (@terms) {
-		$cfg = subs::privacy_filter_config({
-			%$cfg,
-			extra_terms => [ @{ $cfg->{'extra_terms'} || [] }, @terms ],
-		});
-		$cfg->{'restore'} = {
-			secret => 0, personal => $restore, profanity => $restore,
-			anatomy => $restore, custom => $restore,
-		};
+		$cfg->{'extra_terms'} = [ @{ $cfg->{'extra_terms'} || [] }, @terms ];
 	}
 	return subs::privacy_filter_policy($opt{'provider'}, 'cli', { privacy_filter => $cfg });
 }
@@ -234,6 +257,10 @@ sub run_sql {
 	my $policy = filter_policy();
 	my $state = subs::privacy_filter_start($policy);
 	my $cols = $stmt->{'NAME'} || [];
+	my @out_cols = map {
+		my $c = defined $_ ? "$_" : '';
+		subs::privacy_filter_apply($state, $c);
+	} @$cols;
 	my @rows;
 	my $more = 0;
 	my $count = 0;
@@ -271,7 +298,7 @@ sub run_sql {
 	if ($opt{'json'}) {
 		my $data = {
 			ok => JSON::PP::true,
-			columns => [ @$cols ],
+			columns => [ @out_cols ],
 			rows => [ map { [ map { defined $_ ? $_ : undef } @$_ ] } @rows ],
 			row_count => $count,
 			capped => ($more ? JSON::PP::true : JSON::PP::false),
@@ -283,7 +310,7 @@ sub run_sql {
 	}
 	my @lines;
 	if ($count) {
-		push @lines, join(' | ', map { defined $_ ? "$_" : 'NULL' } @$cols);
+		push @lines, join(' | ', map { defined $_ ? "$_" : 'NULL' } @out_cols);
 		for my $row (@rows) {
 			push @lines, join(' | ', map { defined $_ ? "$_" : 'NULL' } @$row);
 		}

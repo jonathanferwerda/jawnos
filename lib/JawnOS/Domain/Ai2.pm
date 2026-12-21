@@ -1838,15 +1838,35 @@ sub ai_embedding_texts {
 		my $headers = $endpoint->{'local'}
 			? { 'Content-Type' => 'application/json' }
 			: { 'Authorization' => 'Bearer ' . $endpoint->{'key'}, 'Content-Type' => 'application/json' };
+		my $embed_provider = $endpoint->{'local'} ? 'ollama' : 'ollama_cloud';
+		eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_policy;
+		return { ok => 0, error => 'the privacy filter is unavailable' } unless defined &subs::privacy_filter_policy;
+		my $pf_policy = eval { &subs::privacy_filter_policy($embed_provider, 'embedding', $opts) };
+		my $pf_state;
+		if (ref $pf_policy eq 'HASH' && $pf_policy->{'enabled'}) {
+			my $pf_scope = (ref $opts eq 'HASH' && defined $opts->{'privacy_scope'} && !ref $opts->{'privacy_scope'}) ? $opts->{'privacy_scope'} : undef;
+			$pf_state = eval { &subs::privacy_filter_start($pf_policy, $pf_scope) };
+			return { ok => 0, error => 'the privacy filter could not start' } unless ref $pf_state eq 'HASH';
+		}
 		my @out;
 		my $failed = 0;
 		for (my $i = 0; $i < @{$texts}; $i += $batch_size) {
 			my $last = $i + $batch_size - 1 < $#{$texts} ? $i + $batch_size - 1 : $#{$texts};
 			my @batch = @{$texts}[$i .. $last];
+			my @send = @batch;
+			if ($pf_state) {
+				my @clean;
+				for my $t (@batch) {
+					my $o = eval { &subs::privacy_filter_apply($pf_state, $t) };
+					return { ok => 0, error => 'the privacy filter failed' } unless defined $o;
+					push @clean, $o;
+				}
+				@send = @clean;
+			}
 			my $tx = eval {
 				$ua->post($endpoint->{'url'} => $headers => json => {
 					model => $model,
-					input => \@batch,
+					input => \@send,
 				})
 			};
 			if (!$tx) {
@@ -1873,6 +1893,7 @@ sub ai_embedding_texts {
 			}
 			push @out, @{$vectors};
 		}
+		eval { &subs::privacy_filter_flush($pf_state) } if $pf_state;
 		next if $failed;
 		my $dim = ref $out[0] eq 'ARRAY' ? scalar @{ $out[0] } : 0;
 		if (!$dim) {
