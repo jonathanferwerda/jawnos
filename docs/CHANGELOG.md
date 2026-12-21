@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6712 - browse: one window with a user-only control socket, read-only page snapshot, and open_url targeting jawnos-browse
 - v0.1.6711 - worktree_gc: compare idle age in hours; -M is days so the commit age was multiplied by 24
 - v0.1.6710 - worktree_gc: count only a stash made on this branch; daily sweep keeps a 1h idle buffer
 - v0.1.6709 - promoter: fix CI audits and run testing after the weekly release

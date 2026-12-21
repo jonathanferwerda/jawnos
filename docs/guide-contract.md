@@ -46,8 +46,9 @@ six record verbs, the house verbs `stop` and `generate`, and the teaching verbs
 person's own words, never an epoch.
 
 `open_url` opens `url` (an http or https address; a bare host with a dot is made
-https) in `browser` when named, or the system browser, on the desktop, and
-through the phone's `open.url` bridge on Android. `screen` with `action: "read"`
+https) in `browser` when named (including `jawnos-browse`, the JawnOS browser),
+or the system browser, on the desktop, and through the phone's `open.url`
+bridge on Android. `screen` with `action: "read"`
 returns the active screen's visible text and node ids. On the phone it uses the
 Android accessibility service; on an X11 desktop it runs at the OS level through
 `scripts/desktop_x11.pl` (xdotool/xprop window identity and geometry, ImageMagick

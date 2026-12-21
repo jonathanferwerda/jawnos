@@ -1160,10 +1160,10 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'open_url',
-		desc => 'open a web address in a browser on this machine or the phone, or just open a named browser. Give "url" as a full http or https address (a bare host like facebook.com is made https) and optionally "browser" as chromium, chrome, firefox or another browser name; leave "browser" out for the system browser, and leave "url" out with a named browser to open the browser itself. On the phone it opens the URL with the phone\'s browser. Use it for "open chromium" or "open chromium and go to facebook.com"; then say what happened',
+		desc => 'open a web address in a browser on this machine or the phone, or just open a named browser. Give "url" as a full http or https address (a bare host like facebook.com is made https) and optionally "browser" as chromium, chrome, firefox, jawnos-browse or another browser name; leave "browser" out for the system browser, and leave "url" out with a named browser to open the browser itself. On the phone it opens the URL with the phone\'s browser. Use it for "open chromium", "open the jawnos browser" or "open chromium and go to facebook.com"; then say what happened',
 		example => '{"action":"open_url","url":"https://facebook.com","browser":"chromium"}',
 		args => {
-			'browser' => 'chromium, chrome, firefox or another browser name, optional',
+			'browser' => 'chromium, chrome, firefox, jawnos-browse or another browser name, optional',
 			'url' => 'the http or https address to open; optional when browser is named',
 		},
 	},

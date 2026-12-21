@@ -208,3 +208,35 @@ is therefore offline and independent of the manager. It filters
 - Replacing Android recents.
 - Widevine/DRM on desktop.
 - Syncing raw URLs across the mesh.
+
+## 12. One Browse window: the control socket
+
+Browse is one window per user. `desktop/jawnos_desktop/browser.py` binds a
+user-only Unix socket at `$JAWNOS_BROWSE_SOCKET` (else
+`$XDG_STATE_HOME/jawnos/browse-control.sock`, mode 0600) before the window is
+built; the listening socket is the single-instance mutex. A second launch
+(`jawnos-browse --url ...`, the Guide's `open_url` with
+`browser: "jawnos-browse"`, or the Internet page) connects to it, sends one
+JSON line and exits instead of starting a second profile owner.
+
+- Requests are a closed vocabulary, validated in `control_parse_request` before
+  any page is touched: `{"cmd":"open","url":...,"new_tab":bool}` (alias
+  `navigate`; a bare host becomes https), `{"cmd":"focus"}`, `{"cmd":"read"}`
+  (alias `snapshot`) and `{"cmd":"ping"}`. Unknown commands, non-http(s)
+  addresses and oversized lines answer `{ ok: false, error }`.
+- `read` returns the current tab's `url`, `title`, `loading`, capped visible
+  text (`SNAPSHOT_MAX_TEXT`, 8000 chars) and `truncated`; it runs one fixed
+  page script and stores nothing. It is read-only: no click, type, key or
+  action command exists in this slice.
+- The control socket is out-of-band, not a page bridge: no page can see or
+  call it, the Browse view keeps its own profile and still has no app-key
+  bridge, and `_navigate` still refuses private-network addresses unless
+  `JAWNOS_BROWSE_ALLOW_PRIVATE=1`. The answer goes to the local client only
+  and is never logged.
+- `--mode measure` and `--check` never forward or bind: the measure picker
+  and the offscreen check stay their own windows. A launch whose URL is not
+  http(s) starts its own window and shows the address error as before.
+- The Guide reaches the JawnOS browser through `open_url` with
+  `browser: "jawnos-browse"`; `JawnOS::Platform::Shell::open_url_in` passes
+  `--url`, and "open the JawnOS browser" resolves through
+  `open_url_intent_plan`.

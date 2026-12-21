@@ -78,9 +78,9 @@ my $ensure_x11_display = sub {
 	eval { &remote_input::ensure_display() };
 };
 
-# Open a URL in chromium (or the named browser) on the desktop, or through the
-# phone's own open.url bridge on Android. With a named browser and no address
-# it opens the browser itself.
+# Open a URL in chromium (or the named browser, including the JawnOS browser
+# `jawnos-browse`) on the desktop, or through the phone's own open.url bridge
+# on Android. With a named browser and no address it opens the browser itself.
 sub guide_device_open_url($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $raw = defined $args->{'url'} && !ref $args->{'url'} ? "$args->{'url'}"

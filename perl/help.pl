@@ -7569,6 +7569,7 @@ sub _browser_name_normalize {
 	$b =~ s/^\s+|\s+$//g;
 	$b =~ s/\s+/_/g;
 	$b = 'chromium' if $b eq 'google_chrome';
+	$b = 'jawnos-browse' if $b =~ /^jawnos[-_]?brows(?:e|er)$/;
 	return $b;
 }
 
@@ -7581,14 +7582,15 @@ sub open_url_intent_plan {
 	$raw =~ s/[.!?]+\s*$//;
 	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
 	$raw =~ s/^\s+|\s+$//g;
+	my $names = qr/(chromium|chrome|google\s+chrome|firefox|brave|vivaldi|opera|jawnos\s+(?:browser|browse)|jawnos-browse)/;
 	my ($browser, $target);
-	if ($raw =~ /^(?:open|launch|start)\s+(?:the\s+)?(chromium|chrome|google\s+chrome|firefox|brave|vivaldi|opera)(?:\s+browser)?$/) {
+	if ($raw =~ /^(?:open|launch|start)\s+(?:the\s+)?$names(?:\s+browser)?$/) {
 		return { action => 'open_url', browser => &_browser_name_normalize($1), final => 1 };
 	}
-	if ($raw =~ /^(?:open|launch|start)\s+(?:the\s+)?(chromium|chrome|google\s+chrome|firefox|brave|vivaldi|opera)\s+(?:and\s+)?(?:go\s+to|to|at|with)\s+(.+)$/) {
+	if ($raw =~ /^(?:open|launch|start)\s+(?:the\s+)?$names\s+(?:and\s+)?(?:go\s+to|to|at|with)\s+(.+)$/) {
 		($browser, $target) = ($1, $2);
 	}
-	elsif ($raw =~ /^(?:open|go\s+to|visit)\s+((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/\S*)?)(?:\s+(?:in|with|on)\s+(chromium|chrome|google\s+chrome|firefox|brave|vivaldi|opera))?$/) {
+	elsif ($raw =~ /^(?:open|go\s+to|visit)\s+((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/\S*)?)(?:\s+(?:in|with|on)\s+$names)?$/) {
 		($target, $browser) = ($1, defined $2 ? $2 : '');
 	}
 	else {
@@ -8620,7 +8622,7 @@ sub guide_contract_prompt {
   {"verb":"act","app":"music","do":"play_music","params":{"query":"Friends"}}  play named media
   {"verb":"act","app":"<app>","do":"close"}  close the app the person named (app is their app's name, never the example)
   {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
-  {"verb":"act","do":"open_url","url":"https://facebook.com","browser":"chromium"}  open a web address in a browser; browser is optional (chromium, chrome, firefox), omitted for the system browser; leave url out with browser to open the browser alone
+  {"verb":"act","do":"open_url","url":"https://facebook.com","browser":"chromium"}  open a web address in a browser; browser is optional (chromium, chrome, firefox, jawnos-browse), omitted for the system browser; leave url out with browser to open the browser alone
   {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
   {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up; amount is wheel clicks (default 3; a percentage such as 200% is accepted)
   {"verb":"act","do":"screen","action":"click","target":"n12"}  act on a screen node from the read, or on the desktop a described element found by Vision; action may also be set_text (with text), back, home or recents

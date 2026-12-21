@@ -741,6 +741,16 @@ permissions are denied. It calls `gpu.prepare_env()` before the `QApplication`
 exists, so the
 same Chromium GPU flags apply.
 
+Browse is **one window per user**: a second `jawnos-browse --url ...` (or the
+Guide asking for `jawnos-browse`) hands its address to the running window over
+a user-only local socket (`$XDG_STATE_HOME/jawnos/browse-control.sock`, mode
+0600, or `$JAWNOS_BROWSE_SOCKET`) and exits, so the same signed-in profile and
+history stay in one place. The socket also answers a read-only page snapshot
+(`read`: URL, title, loading state and capped visible text) for the Guide's
+next step. It is out of band — no page can see or call it — and the measure
+and check modes never join it. The contract is `docs/internet-contract.md`
+section 12.
+
 The page bridge (`window.webkit.messageHandlers.*`, forwarded over
 QWebChannel) carries media state for keep-awake, the local ad-block picker and
 (in measure mode) the measure picker. It deliberately has **no app-key or

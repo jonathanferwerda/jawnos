@@ -230,6 +230,34 @@ is(scalar @calls, 0, 'and launches nothing');
 	$clear->();
 	is(open_url_in('', ''), 0, 'an empty URL and no named browser opens nothing');
 	is(scalar @calls, 0, 'and launches nothing');
+
+	%have = ('jawnos-browse' => 1);
+	$clear->();
+	is(open_url_in('jawnos-browse', 'https://facebook.com'), 1,
+		'the JawnOS browser opens the URL');
+	is_deeply($last->()->{'argv'},
+		['/usr/bin/jawnos-browse', '--url', 'https://facebook.com'],
+		'through its --url flag');
+
+	$clear->();
+	is(open_url_in('JawnOS Browser', 'https://facebook.com'), 1,
+		'the spaced name reaches the JawnOS browser');
+	is_deeply($last->()->{'argv'},
+		['/usr/bin/jawnos-browse', '--url', 'https://facebook.com'],
+		'with the same launcher');
+
+	$clear->();
+	is(open_url_in('jawnos_browse', 'https://facebook.com'), 1,
+		'the underscored name reaches the JawnOS browser');
+	is_deeply($last->()->{'argv'},
+		['/usr/bin/jawnos-browse', '--url', 'https://facebook.com'],
+		'with the same launcher');
+
+	$clear->();
+	is(open_url_in('jawnos-browse', ''), 1,
+		'the JawnOS browser with no URL opens the window');
+	is_deeply($last->()->{'argv'}, ['/usr/bin/jawnos-browse'],
+		'with no address argument');
 }
 
 # A manager worker started from a tty service has no DISPLAY; the opener gets

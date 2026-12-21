@@ -55,14 +55,17 @@ import ipaddress
 import json
 import logging
 import os
+import queue
 import re
+import socket
+import stat
 import sys
 import threading
 import urllib.parse
 
 from . import bridge, core, errorpage, gpu, keepawake, trust, usage
 from .sites import normalise_url, registrable_domain
-from .core_paths import data_dir
+from .core_paths import data_dir, state_dir
 from .core_secrets import manager_host
 
 LOG = logging.getLogger("jawnos.browser")
@@ -425,6 +428,348 @@ def manager_base(url):
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return None
     return "%s://%s" % (parts.scheme, parts.netloc)
+
+
+# --------------------------------------------------------------------------
+# The local control socket
+# --------------------------------------------------------------------------
+# Browse is one window per user. A second launch -- the Guide's open_url, the
+# Internet page, or a person running `jawnos-browse --url ...` -- hands its
+# request to the running window over this socket and exits, so the same
+# signed-in profile and history stay in one place. The socket belongs to the
+# house user only (mode 0600) and is out of band: no page ever sees it, and it
+# is not the manager's app-key bridge. A request is one validated JSON line.
+CONTROL_SOCKET_ENV = "JAWNOS_BROWSE_SOCKET"
+CONTROL_SOCKET_NAME = "browse-control.sock"
+CONTROL_MAX_REQUEST = 65536
+CONTROL_MAX_RESPONSE = 1048576
+CONTROL_ACCEPT_TIMEOUT = 0.5
+CONTROL_HANDLER_WAIT = 6.0
+SNAPSHOT_MAX_TEXT = 8000
+
+# Read-only visible text for a control `read`. The script is fixed: the page
+# never receives a selector, an action or model text, and the caller treats
+# the answer as untrusted.
+_SNAPSHOT_TEXT_JS = (
+    "(function(){try{return String("
+    "(document.body&&document.body.innerText)"
+    "||(document.documentElement&&document.documentElement.innerText)||'');}"
+    "catch(e){return '';}})()"
+)
+
+
+def control_socket_path():
+    """The per-user socket the running Browse window listens on."""
+    override = (os.environ.get(CONTROL_SOCKET_ENV) or "").strip()
+    if override:
+        return override
+    return os.path.join(state_dir(), CONTROL_SOCKET_NAME)
+
+
+def control_parse_request(raw):
+    """Validate one control request line -> (request, error).
+
+    Only the small closed vocabulary is accepted: open/navigate (an http or
+    https address, optionally in a new tab), focus, read/snapshot (local page
+    state only) and ping. Anything else is refused before it reaches a page.
+    """
+    if not isinstance(raw, str):
+        return None, "empty request"
+    text = raw.strip()
+    if not text:
+        return None, "empty request"
+    if len(text.encode("utf-8", "replace")) > CONTROL_MAX_REQUEST:
+        return None, "request too large"
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        return None, "invalid JSON"
+    if not isinstance(payload, dict):
+        return None, "request must be an object"
+    cmd = payload.get("cmd")
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None, "missing cmd"
+    cmd = cmd.strip().lower()
+    if cmd in ("open", "navigate"):
+        raw_url = payload.get("url")
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            return None, "missing url"
+        uri = normalise_url(raw_url)
+        if not uri:
+            return None, "not an http or https address"
+        new_tab = payload.get("new_tab", True)
+        if not isinstance(new_tab, bool):
+            return None, "new_tab must be true or false"
+        return {"cmd": "open", "url": uri, "new_tab": new_tab}, None
+    if cmd in ("read", "snapshot"):
+        return {"cmd": "read"}, None
+    if cmd == "focus":
+        return {"cmd": "focus"}, None
+    if cmd == "ping":
+        return {"cmd": "ping"}, None
+    return None, "unknown command"
+
+
+def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT):
+    """The read-only page snapshot, with visible text capped."""
+    if not isinstance(url, str):
+        url = ""
+    if not isinstance(title, str):
+        title = ""
+    if not isinstance(text, str):
+        text = ""
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        limit = SNAPSHOT_MAX_TEXT
+    truncated = len(text) > limit
+    if truncated:
+        text = text[:limit]
+    return {
+        "ok": True,
+        "url": url,
+        "title": title,
+        "loading": bool(loading),
+        "text": text,
+        "truncated": truncated,
+    }
+
+
+def _control_connect(path, timeout):
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(path)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def control_request(payload, socket_path=None, timeout=4.0):
+    """Send one JSON request to the running Browse window.
+
+    Returns the answer dict, or None when no window is listening. The caller
+    treats the page text as untrusted context and never logs it.
+    """
+    path = socket_path or control_socket_path()
+    try:
+        data = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "the request could not be encoded"}
+    if len(data) > CONTROL_MAX_REQUEST:
+        return {"ok": False, "error": "request too large"}
+    try:
+        sock = _control_connect(path, timeout)
+    except OSError:
+        return None
+    try:
+        sock.sendall(data)
+        raw = b""
+        while b"\n" not in raw and len(raw) < CONTROL_MAX_RESPONSE:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    except OSError:
+        return None
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    first = raw.split(b"\n", 1)[0]
+    try:
+        answer = json.loads(first.decode("utf-8", "replace"))
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        return {"ok": False, "error": "the browser returned an unreadable answer"}
+    return answer
+
+
+def _control_listening(path):
+    try:
+        sock = _control_connect(path, 0.3)
+    except OSError:
+        return False
+    try:
+        sock.close()
+    except OSError:
+        pass
+    return True
+
+
+def control_listen(path=None, logger=None):
+    """Bind and listen on the control socket, or None when another window owns it.
+
+    A socket file left by a dead process is replaced; a live listener's file
+    is never unlinked. The socket is user-only (0600).
+    """
+    path = path or control_socket_path()
+    log = logger or LOG
+    parent = os.path.dirname(path) or "."
+    try:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+    except OSError as exc:
+        log.warning("could not create the browse control directory: %s", exc)
+        return None
+    for attempt in (0, 1):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.bind(path)
+        except OSError:
+            sock.close()
+            if attempt == 0 and not _control_listening(path):
+                try:
+                    mode = os.lstat(path).st_mode
+                except OSError:
+                    mode = None
+                if mode is not None and stat.S_ISSOCK(mode):
+                    try:
+                        os.unlink(path)
+                        continue
+                    except OSError:
+                        return None
+            return None
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        try:
+            sock.listen(8)
+            sock.settimeout(CONTROL_ACCEPT_TIMEOUT)
+        except OSError:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            return None
+        return sock
+    return None
+
+
+class BrowseControlServer:
+    """A user-only Unix socket that hands requests to the GUI window.
+
+    The accept loop runs on a daemon thread; ``handler(request)`` is called
+    there and returns an answer dict. The window's handler marshals the work
+    onto its GUI thread and waits, so no page is ever touched from this thread.
+    """
+
+    def __init__(self, listener, path, handler, logger=None):
+        self._listen = listener
+        self.path = path
+        self._handler = handler
+        self._log = logger or LOG
+        self._stop = threading.Event()
+        self._thread = None
+
+    @classmethod
+    def start_listener(cls, listener, path, handler, logger=None):
+        server = cls(listener, path, handler, logger=logger)
+        server._thread = threading.Thread(
+            target=server._serve, name="browse-control", daemon=True)
+        server._thread.start()
+        return server
+
+    def _serve(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._listen.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if self._stop.is_set():
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                break
+            try:
+                self._handle_connection(conn)
+            except Exception:
+                self._log.exception("browse control request failed")
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def _handle_connection(self, conn):
+        with conn:
+            try:
+                conn.settimeout(4.0)
+                raw = b""
+                while b"\n" not in raw and len(raw) <= CONTROL_MAX_REQUEST:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    raw += chunk
+            except OSError:
+                return
+            text = raw.split(b"\n", 1)[0].decode("utf-8", "replace")
+            request, error = control_parse_request(text)
+            if error:
+                answer = {"ok": False, "error": error}
+            else:
+                try:
+                    answer = self._handler(request)
+                except Exception:
+                    self._log.exception("browse control handler failed")
+                    answer = {"ok": False, "error": "the browser could not answer"}
+                if not isinstance(answer, dict):
+                    answer = {"ok": False, "error": "the browser could not answer"}
+            try:
+                line = (json.dumps(answer, separators=(",", ":")) + "\n").encode("utf-8")
+            except (TypeError, ValueError):
+                line = b'{"ok":false,"error":"the browser could not answer"}\n'
+            if len(line) > CONTROL_MAX_RESPONSE:
+                line = b'{"ok":false,"error":"the answer is too large"}\n'
+            try:
+                conn.sendall(line)
+            except OSError:
+                pass
+
+    def stop(self):
+        self._stop.set()
+        try:
+            self._listen.close()
+        except OSError:
+            pass
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=2.0)
+        try:
+            if os.path.exists(self.path):
+                os.unlink(self.path)
+        except OSError:
+            pass
+
+
+def forward_to_running(args, socket_path=None):
+    """Hand a launch to the running Browse window.
+
+    Returns the window's answer dict when it was listening, or None so the
+    caller starts a window of its own. A browse-mode launch forwards its
+    address (or a focus request without one); measure mode and ``--check``
+    never forward, because the picker and the offscreen check are their own
+    windows.
+    """
+    if getattr(args, "check", False):
+        return None
+    if getattr(args, "mode", "browse") == "measure":
+        return None
+    raw = (getattr(args, "url", "") or "").strip()
+    if raw:
+        uri = normalise_url(raw)
+        if not uri:
+            return None
+        payload = {"cmd": "open", "url": uri, "new_tab": True}
+    else:
+        payload = {"cmd": "focus"}
+    return control_request(payload, socket_path=socket_path, timeout=4.0)
 
 
 # --------------------------------------------------------------------------
@@ -1783,6 +2128,9 @@ class BrowserWindow(_MainWindowBase):
         self._chrome_before_page_fullscreen = None
         self._media = {}
         self._engine_audio = {}
+        self._control_queue = queue.Queue()
+        self._control_server = None
+        self._control_timer = None
 
         # Browse is its own process, so the shell's module state is not here.
         # Read the same settings, unless a caller already named a tree.
@@ -3014,6 +3362,145 @@ class BrowserWindow(_MainWindowBase):
         threading.Thread(target=self.usage.flush, kwargs={"roll": True},
                          name="browse-flush", daemon=True).start()
 
+    # ---- control socket --------------------------------------------------
+
+    def start_control_server(self, listener=None, path=None):
+        """Serve the local control socket; the GUI timer answers requests."""
+        if self._closing or self._control_server is not None:
+            return self._control_server
+        path = path or control_socket_path()
+        if listener is None:
+            listener = control_listen(path, logger=LOG)
+            if listener is None:
+                return None
+        self._control_server = BrowseControlServer.start_listener(
+            listener, path, self._control_dispatch, logger=LOG)
+        self._control_timer = QTimer(self)
+        self._control_timer.setInterval(25)
+        self._control_timer.timeout.connect(self._pump_control)
+        self._control_timer.start()
+        return self._control_server
+
+    def _control_dispatch(self, request):
+        """Runs on the control thread; the answer comes from the GUI thread."""
+        if self._closing:
+            return {"ok": False, "error": "the browser is closing"}
+        box = {"event": threading.Event(), "value": None}
+        self._control_queue.put((request, box))
+        if not box["event"].wait(CONTROL_HANDLER_WAIT):
+            return {"ok": False, "error": "the browser did not answer"}
+        return box["value"] or {"ok": False, "error": "the browser did not answer"}
+
+    def _pump_control(self):
+        if self._closing:
+            return
+        while True:
+            try:
+                request, box = self._control_queue.get_nowait()
+            except queue.Empty:
+                break
+            answered = [False]
+
+            def respond(result, _box=box, _answered=answered):
+                if _answered[0]:
+                    return
+                _answered[0] = True
+                _box["value"] = (result if isinstance(result, dict)
+                                 else {"ok": False, "error": "no answer"})
+                _box["event"].set()
+
+            try:
+                self._handle_control(request, respond)
+            except Exception:
+                LOG.exception("browse control command failed")
+                respond({"ok": False, "error": "the browser could not run that"})
+
+    def _raise_window(self):
+        try:
+            if self.isMinimized():
+                self.showNormal()
+            self.raise_()
+            self.activateWindow()
+        except Exception:
+            pass
+
+    def _control_open(self, uri, new_tab=True):
+        """Open uri in this window: reuse a blank tab or add one."""
+        tab = self.current_tab()
+        if new_tab:
+            reuse = False
+            if tab is not None and getattr(tab, "internal", False):
+                try:
+                    current_url = tab.page.url().toString()
+                except Exception:
+                    current_url = ""
+                reuse = current_url in ("", "about:blank")
+            if not reuse:
+                tab = self.new_tab(uri=None, placeholder=True, switch=True)
+        elif tab is None:
+            tab = self.new_tab(uri=None, placeholder=True, switch=True)
+        if tab is None:
+            return False
+        if tab is not self.current_tab():
+            try:
+                self.tabs.setCurrentWidget(tab)
+            except Exception:
+                pass
+        self._raise_window()
+        return self._navigate(uri, tab)
+
+    def _control_read(self, respond):
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+        try:
+            uri = tab.page.url().toString()
+        except Exception:
+            uri = ""
+        try:
+            title = tab.page.title() or ""
+        except Exception:
+            title = ""
+        try:
+            loading = bool(tab.page.isLoading())
+        except Exception:
+            loading = False
+
+        def got(text):
+            respond(snapshot_payload(uri, title, loading, text))
+
+        try:
+            tab.page.runJavaScript(_SNAPSHOT_TEXT_JS, got)
+        except Exception:
+            respond({"ok": False, "error": "the page could not be read"})
+
+    def _handle_control(self, request, respond):
+        cmd = request.get("cmd")
+        if cmd == "ping":
+            respond({"ok": True, "app": "jawnos-browse", "pid": os.getpid(),
+                     "mode": self.mode})
+        elif cmd == "focus":
+            self._raise_window()
+            respond({"ok": True})
+        elif cmd == "open":
+            uri = request.get("url") or ""
+            ok = self._control_open(uri, request.get("new_tab", True))
+            if ok:
+                respond({"ok": True, "url": uri})
+            else:
+                message = ""
+                try:
+                    message = self.status_label.text()
+                except Exception:
+                    pass
+                respond({"ok": False,
+                         "error": message or "the page could not be opened"})
+        elif cmd == "read":
+            self._control_read(respond)
+        else:
+            respond({"ok": False, "error": "unknown command"})
+
     def shutdown(self):
         if self._closing:
             return
@@ -3021,6 +3508,24 @@ class BrowserWindow(_MainWindowBase):
         try:
             self._flush_timer.stop()
         except Exception:
+            pass
+        try:
+            if self._control_timer is not None:
+                self._control_timer.stop()
+        except Exception:
+            pass
+        try:
+            if self._control_server is not None:
+                self._control_server.stop()
+                self._control_server = None
+        except Exception:
+            LOG.exception("could not stop the browse control socket")
+        try:
+            while True:
+                _request, box = self._control_queue.get_nowait()
+                box["value"] = {"ok": False, "error": "the browser is closing"}
+                box["event"].set()
+        except queue.Empty:
             pass
         try:
             self._inhibitor.uninhibit()
@@ -3085,6 +3590,17 @@ def _parser():
 
 def main(argv=None):
     args = _parser().parse_args(argv)
+    # Another Browse window already owns the profile: hand it the address (or
+    # just raise it) and leave before this process starts Qt.
+    if not args.check:
+        forwarded = forward_to_running(args)
+        if isinstance(forwarded, dict):
+            if not forwarded.get("ok"):
+                sys.stderr.write(
+                    "jawnos-browse: %s\n"
+                    % (forwarded.get("error") or "the running window could not open that"))
+                return 1
+            return 0
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -3120,12 +3636,45 @@ def main(argv=None):
     except Exception:
         pass
 
-    window = BrowserWindow(args, check=args.check)
+    # Bind the local control socket before the window exists (the listening
+    # socket is the single-instance mutex). A loser of the bind race forwards
+    # to the winner. Measure mode and --check keep their own window.
+    listener = None
+    control_path = ""
+    if not args.check and args.mode != "measure":
+        control_path = control_socket_path()
+        listener = control_listen(control_path, logger=LOG)
+        if listener is None:
+            forwarded = forward_to_running(args)
+            if isinstance(forwarded, dict):
+                if not forwarded.get("ok"):
+                    sys.stderr.write(
+                        "jawnos-browse: %s\n"
+                        % (forwarded.get("error")
+                           or "the running window could not open that"))
+                    return 1
+                return 0
+
+    try:
+        window = BrowserWindow(args, check=args.check)
+    except Exception:
+        if listener is not None:
+            try:
+                listener.close()
+            except OSError:
+                pass
+            try:
+                os.unlink(control_path)
+            except OSError:
+                pass
+        raise
     if args.check:
         window.close()
         _flush_deferred_deletes()
         print("jawnos-browse: window constructed")
         return 0
+    if listener is not None:
+        window.start_control_server(listener=listener, path=control_path)
     window.show()
     QTimer.singleShot(0, window._sync_site)
     code = app.exec()

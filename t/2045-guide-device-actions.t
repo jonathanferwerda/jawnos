@@ -69,6 +69,14 @@ subs::preload($_) for qw(
 	is($p->{'url'}, 'https://example.com/feed', 'a full URL keeps its path');
 	is($p->{'browser'}, 'firefox', 'and its named browser');
 
+	$p = help::open_url_intent_plan('open the jawnos browser');
+	ok(ref $p eq 'HASH', 'opening the JawnOS browser becomes a deterministic plan');
+	is($p->{'browser'}, 'jawnos-browse', 'naming the JawnOS browser');
+	ok(!exists $p->{'url'}, 'with no address');
+	$p = help::open_url_intent_plan('open the jawnos browser and go to example.com');
+	is($p->{'browser'}, 'jawnos-browse', 'the JawnOS browser with an address');
+	is($p->{'url'}, 'https://example.com', 'opening the site there');
+
 	ok(!defined help::open_url_intent_plan('open music'), 'opening an ordinary app is not an open_url plan');
 }
 
@@ -124,6 +132,14 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 	$r = subs::guide_device_open_url({ url => 'https://facebook.com', browser => 'brave' });
 	ok(!$r->{'ok'}, 'a named browser that is not installed fails');
 	like($r->{'error'}, qr/could not open brave/, 'and names the browser');
+
+	%have = ('jawnos-browse' => 1);
+	$r = subs::guide_device_open_url({ url => 'facebook.com', browser => 'jawnos-browse' });
+	ok($r->{'ok'}, 'desktop open_url opens the JawnOS browser');
+	is_deeply($spawned[-1], [ '/usr/bin/jawnos-browse', '--url', 'https://facebook.com' ],
+		'through the browser\'s --url flag');
+	like($r->{'speech'}, qr/Opened https:\/\/facebook\.com in jawnos-browse/,
+		'and names the JawnOS browser');
 }
 
 # ------------------------------------------------------------ open_url: phone

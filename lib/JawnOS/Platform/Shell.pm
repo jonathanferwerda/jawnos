@@ -248,13 +248,17 @@ sub open_url {
 # Open a URL in a named browser when one is asked for, falling back to the
 # system opener for an empty or unknown name. The browser name is a binary,
 # never a path or a command line: chromium/chrome try the common binary names,
-# and any other plain name is looked up on PATH.
+# and any other plain name is looked up on PATH. The JawnOS browser
+# (`jawnos-browse`) takes its address as `--url`; the other browsers take it as
+# one positional argument.
 sub open_url_in {
 	my ($browser, $url) = @_;
 	$url = defined $url && !ref $url ? "$url" : '';
 	my $name = lc(defined $browser && !ref $browser ? "$browser" : '');
 	$name =~ s/^\s+|\s+$//g;
 	return open_url($url) unless length $name && $name !~ /^(?:default|system|browser)$/;
+	$name =~ s/\s+/_/g;
+	$name = 'jawnos-browse' if $name =~ /^jawnos[-_]?brows(?:e|er)$/;
 	return 0 unless $name =~ /^[a-z0-9][a-z0-9._+-]*$/;
 	my %family = (
 		chromium => [qw(chromium chromium-browser google-chrome google-chrome-stable)],
@@ -264,12 +268,17 @@ sub open_url_in {
 		brave    => [qw(brave brave-browser)],
 		vivaldi  => [qw(vivaldi vivaldi-stable)],
 		opera    => [qw(opera opera-stable)],
+		'jawnos-browse' => [qw(jawnos-browse)],
 	);
+	my %url_flag = ( 'jawnos-browse' => '--url' );
 	my @candidates = @{ $family{$name} || [$name] };
 	foreach my $candidate ( @candidates ) {
 		my $path = _tool($candidate);
-		return (length $url ? _spawn($path, $url) : _spawn($path))
-			if defined $path && length $path;
+		next unless defined $path && length $path;
+		if (defined $url_flag{$candidate}) {
+			return length $url ? _spawn($path, $url_flag{$candidate}, $url) : _spawn($path);
+		}
+		return (length $url ? _spawn($path, $url) : _spawn($path));
 	}
 	return 0;
 }

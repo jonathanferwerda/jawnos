@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/browser.py desktop/jawnos_desktop/errorpage.py desktop/jawnos-browse
+# tests-for: desktop/jawnos_desktop/browser.py desktop/jawnos_desktop/errorpage.py desktop/jawnos-browse desktop/tests/test_browse_control.py
 # covers:    Browse is Qt WebEngine (no GTK): a named on-disk profile of its
 #            own, the house certificate and capture permissions, the page
 #            bridge and media keep-awake, the ad-block picker in an isolated
@@ -156,6 +156,35 @@ like($src, qr/QT_LINUX_ACCESSIBILITY_ALWAYS_ON/,
 like($launcher, qr/from jawnos_desktop\.browser import main/,
 	'the same launcher entry still starts Browse');
 
+# ---- the local control socket and single instance -------------------------
+
+like($src, qr/CONTROL_SOCKET_NAME = "browse-control\.sock"/,
+	'the window listens on a per-user control socket');
+like($src, qr/def control_socket_path\(\):/,
+	'its path is one helper, overridable for tests');
+like($src, qr/def control_listen\(path=None, logger=None\):/,
+	'the listener is bound once per user');
+like($src, qr/os\.chmod\(path, 0o600\)/,
+	'and is readable only by the house user');
+like($src, qr/def control_parse_request\(raw\):/,
+	'requests are validated before reaching a page');
+like($src, qr/class BrowseControlServer:/,
+	'an accept loop serves the socket');
+like($src, qr/def forward_to_running\(args, socket_path=None\):/,
+	'a second launch forwards to the running window');
+like($src, qr/def _control_dispatch\(self, request\):/,
+	'and its answer comes from the GUI thread');
+like($src, qr/def _control_open\(self, uri, new_tab=True\):/,
+	'open reuses a blank tab or adds one');
+like($src, qr/def _control_read\(self, respond\):/,
+	'read takes a read-only page snapshot');
+like($src, qr/def snapshot_payload\(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT\):/,
+	'with the visible text capped');
+like($src, qr/runJavaScript\(_SNAPSHOT_TEXT_JS, got\)/,
+	'reading the page runs one fixed script');
+unlike($src, qr/def _control_action|def _control_click/,
+	'no click or action command is in this slice');
+
 # ---- pure helpers, on the machine's python -------------------------------
 
 my $python = qx{python3 --version 2>/dev/null};
@@ -226,6 +255,16 @@ PY
 	like($out, qr/^reload:2$/m, 'the list survives a restart');
 	like($out, qr/^remove:1$/m, 'one entry can be removed');
 	like($out, qr/^clear:0$/m, 'and the site can be cleared');
+}
+
+# ---- the control socket unit suite, on the machine's python ----------------
+
+SKIP: {
+	skip 'python3 is not installed', 2 unless $python;
+
+	my $out = qx{cd "$root" && python3 -m unittest discover -s desktop/tests -p 'test_browse_control.py' 2>&1};
+	like($out, qr/^OK$/m, 'the control socket unit suite passes') or diag($out);
+	unlike($out, qr/^(?:FAIL|ERROR):/m, 'with no failing cases');
 }
 
 # ---- a real, offscreen window --------------------------------------------
@@ -380,6 +419,137 @@ PY
 		'the profile lives under the house config directory');
 	like($out, qr/"profile_after_close": true/,
 		'and closing the window does not release it');
+}
+
+# ---- control socket: read and single-instance forward ---------------------
+
+SKIP: {
+	my $asserts = 7;
+	skip 'xvfb-run is not installed', $asserts unless $xvfb;
+	skip 'PySide6 with Qt WebEngine is not installed', $asserts unless $have_qt;
+
+	my $dir = tempdir(CLEANUP => 1);
+	my $home = "$dir/home";
+	mkdir $home;
+	my $py = "$dir/control.py";
+	write_file($py, <<'PY');
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+root = sys.argv[1]
+home = sys.argv[2]
+work = sys.argv[3]
+os.environ['HOME'] = home
+os.environ['XDG_CONFIG_HOME'] = home + '/.config'
+os.environ['XDG_CACHE_HOME'] = home + '/.cache'
+os.environ['XDG_DATA_HOME'] = home + '/.local/share'
+os.environ['XDG_STATE_HOME'] = home + '/.local/state'
+os.environ['JAWNOS_BROWSE_ALLOW_PRIVATE'] = '1'
+os.environ['JAWNOS_BROWSE_SOCKET'] = os.path.join(work, 'control.sock')
+os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--disable-gpu --no-sandbox'
+sys.path.insert(0, root + '/desktop')
+from jawnos_desktop import browser
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/two':
+            body = b'<html><head><title>Two</title></head><body>Second page</body></html>'
+        else:
+            body = (b'<html><head><title>Probe Page</title></head><body>'
+                    b'<p>Hello control text</p></body></html>')
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server_http = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+port = server_http.server_port
+threading.Thread(target=server_http.serve_forever, daemon=True).start()
+base = 'http://127.0.0.1:%d' % port
+app = QApplication([])
+window = browser.BrowserWindow(browser._parser().parse_args(['--url', base + '/']))
+window.show()
+control = window.start_control_server()
+out = {'server': control is not None}
+result = {}
+
+
+def read_until(title, tries=25):
+    last = None
+    for _ in range(tries):
+        last = browser.control_request({'cmd': 'read'}, timeout=5)
+        if isinstance(last, dict) and last.get('title') == title:
+            return last
+        time.sleep(0.2)
+    return last
+
+
+def client():
+    result['read1'] = read_until('Probe Page')
+    launcher = os.path.join(root, 'desktop', 'jawnos-browse')
+    try:
+        proc = subprocess.run(
+            [sys.executable, launcher, '--url', base + '/two'],
+            capture_output=True, text=True, timeout=15, env=os.environ.copy())
+        result['launch_rc'] = proc.returncode
+        result['launch_err'] = (proc.stderr or '')[-200:]
+    except Exception as exc:
+        result['launch_rc'] = -1
+        result['launch_err'] = str(exc)
+    result['read2'] = read_until('Two')
+    result['done'] = True
+
+
+threading.Thread(target=client, daemon=True).start()
+
+
+def finish():
+    out['read1'] = result.get('read1')
+    out['read2'] = result.get('read2')
+    out['launch_rc'] = result.get('launch_rc')
+    out['launch_err'] = result.get('launch_err')
+    out['tabs'] = window.tabs.count()
+    out['title'] = window.current_tab().page.title()
+    window.close()
+    print('RESULT ' + json.dumps(out))
+    app.quit()
+
+
+def poll():
+    if result.get('done'):
+        finish()
+    else:
+        QTimer.singleShot(100, poll)
+
+
+QTimer.singleShot(100, poll)
+QTimer.singleShot(15000, lambda: (print('RESULT ' + json.dumps({'timeout': True})),
+                                 app.quit()))
+app.exec()
+PY
+	my $out = qx{HOME="$home" timeout 45 xvfb-run -a python3 "$py" "$root" "$home" "$dir" 2>&1};
+	like($out, qr/"server": true/, 'the window serves the control socket');
+	like($out, qr/"read1": \{[^}]*"title": "Probe Page"[^}]*"text": "[^"]*Hello control text/,
+		'read returns the page title and visible text');
+	like($out, qr/"launch_rc": 0/, 'a second launch forwards and exits cleanly');
+	like($out, qr/"launch_err": ""/, 'with nothing on stderr');
+	like($out, qr/"tabs": 2/, 'and opens a tab in the running window');
+	like($out, qr/"read2": \{[^}]*"title": "Two"[^}]*"text": "[^"]*Second page/,
+		'the next read sees the forwarded page');
+	like($out, qr/"title": "Two"/, 'and that tab is in front');
 }
 
 # --- screen capture is the house's, and only the house's --------------------
