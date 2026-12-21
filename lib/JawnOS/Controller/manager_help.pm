@@ -2289,6 +2289,38 @@ sub action_34818 {
 		$system .= "(no controls are visible on this page)\n" if !$seen;
 		$system .= "Use \"page\" with \"do\":\"press\" and \"target\" = the key or id; \"do\":\"key\" with key/mods/scope for the app's own shortcut; \"do\":\"read\" with target and attr to verify a state. Field values are not available unless the person attaches you to the form.\n";
 	}
+	# The JawnOS browser's current page. A browser turn (the last action was a
+	# browser action or open_url with jawnos-browse, or the newest words name
+	# the browser) carries the page's text and keyed controls, so the next model
+	# step can choose a control without a screen read. The snapshot stays for
+	# this prompt only and is never written to a row or a cache.
+	my $browser_asked = 0;
+	foreach my $m ( reverse @{ ref $transcript eq 'ARRAY' ? $transcript : [] } ) {
+		next unless ref $m eq 'HASH';
+		my $role = $m->{'role'} // '';
+		last if $role eq 'user';
+		my $content = defined $m->{'content'} ? "$m->{'content'}" : '';
+		next unless length $content;
+		if ($role eq 'tool') {
+			$browser_asked = 1 if $content =~ /Browser page: /;
+			next;
+		}
+		if ($role eq 'assistant' && $content =~ /^\s*\{/) {
+			if ($content =~ /"action"\s*:\s*"browser"/) { $browser_asked = 1; }
+			elsif ($content =~ /"action"\s*:\s*"open_url"/
+				&& $content =~ /"browser"\s*:\s*"jawnos-browse"/) { $browser_asked = 1; }
+		}
+	}
+	if (!$browser_asked && defined $question
+		&& $question =~ /\b(?:browser|browse|web\s*page|website|web\s*site|tab)\b/i) {
+		$browser_asked = 1;
+	}
+	if ($browser_asked) {
+		my $browse = eval { &subs::guide_device_browse_snapshot({}) };
+		if (ref $browse eq 'HASH' && $browse->{'ok'} && length($browse->{'prompt'} // '')) {
+			$system .= "\n" . $browse->{'prompt'};
+		}
+	}
 	&subs::guide_timing_mark($guide_timing, 'prompt.system');
 	# The prompt is the memory view: CURRENT FOCUS, LAST ACTION and a bounded
 	# RECENT window. The old flattening sent every line at equal weight, so a

@@ -152,4 +152,69 @@ my ($without_out, $without_page) = $acted->();
 is($without_page, 0, 'a turn with no page and no controls does not offer the page verb');
 is($without_out->{'action'}->{'action'}, 'say', 'and a page action falls back to plain words');
 
+# ---- the JawnOS browser block on a browser turn ---------------------------
+{
+	my ($fetched, @prompts);
+	local *subs::guide_device_browse_snapshot = sub {
+		$fetched++;
+		return { ok => 1, prompt => "BROWSER PAGE - the JawnOS browser's current tab\nTitle: Tubi\n" };
+	};
+	my $run = sub {
+		my ($transcript, $question) = @_;
+		@prompts = ();
+		$fetched = 0;
+		local *subs::rightNow = sub { 1800000000000 };
+		local *subs::device_setter = sub { 'computer' };
+		local *subs::setting_grabber = sub { undef };
+		local *subs::ai_role_thinking_effective = sub { 0 };
+		local *subs::guide_turn_prune = sub { 0 };
+		local *subs::voice_funnel_resolve = sub { { ok => 0 } };
+		local *help::actions_prompt = sub { 'BASE PROMPT' };
+		local *help::action_apps_for = sub { [] };
+		local *help::append_action_lines = sub { 1 };
+		local *help::prompt_tool_set = sub { undef };
+		local *help::live_verb_names = sub { {} };
+		local *help::binding_verb_names = sub { [] };
+		local *Manager::guide_resolve_action = sub { $_[0] };
+		local *subs::render_in_subprocess = sub {
+			my ($cc, $job, $cb) = @_;
+			my $r = $job->();
+			$cb->($cc, $r);
+		};
+		local *subs::ai_chat_parts_with_fallback = sub {
+			my ($m, $f, $messages) = @_;
+			push @prompts, join("\n", map { ref $_ eq 'HASH' ? ($_->{'content'} // '') : '' } @{ $messages || [] });
+			return ({ text => '{"action":"say","text":"ok"}' }, undef);
+		};
+		local *subs::ai_parts_text = sub {
+			my ($parts, $key) = @_;
+			return ref $parts eq 'HASH' ? ($parts->{$key} // '') : '';
+		};
+		local *subs::json_from_model = sub { return { action => 'say', text => 'ok' } };
+		my $c = UIControlsTestController->new(param => {
+			model => 'qwen3:8b', topic => '', context => '{}', page => '',
+			transcript => encode_json($transcript),
+			question => $question,
+			conversation => '',
+		});
+		Manager::action_34818($c);
+		return \@prompts;
+	};
+	my $after_browser = $run->(
+		[ { role => 'user', content => 'watch it' },
+		  { role => 'assistant', content => '{"action":"browser","do":"click","target":"b2"}' },
+		  { role => 'tool', content => 'Clicked b2 "Donnie Darko". Browser page: Tubi (https://tubitv.com/); 12 controls.' } ],
+		'watch it');
+	like($after_browser->[0], qr/BASE PROMPT/, 'a browser turn keeps the action prompt');
+	like($after_browser->[0], qr/BROWSER PAGE - the JawnOS browser's current tab/,
+		'and adds the browser page block');
+	like($after_browser->[0], qr/Title: Tubi/, 'with the page snapshot');
+	is($fetched, 1, 'the browser snapshot was read once');
+
+	my $plain = $run->(
+		[ { role => 'user', content => 'what is the weather' } ], 'what is the weather');
+	unlike($plain->[0], qr/BROWSER PAGE/, 'an ordinary turn has no browser block');
+	is($fetched, 0, 'and does not read the browser');
+}
+
 done_testing();

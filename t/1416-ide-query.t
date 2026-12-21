@@ -264,7 +264,7 @@ sub qa {
 	my ($tool) = grep { ($_->{'name'} // '') eq 'ide_query' } @gb::guide_tools;
 	ok($tool && ref $tool->{'args'} eq 'HASH', 'the live registry carries ide_query with args');
 	like($tool->{'example'} // '', qr/"action":"ide_query"/, 'the live row carries an example');
-	is(scalar @gb::guide_tools, 101, 'the registry now holds 101 tools');
+	is(scalar @gb::guide_tools, 102, 'the registry now holds 102 tools');
 }
 
 # ------------------------------------------------------------ commands: staged plan layer only

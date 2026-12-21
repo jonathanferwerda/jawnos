@@ -745,11 +745,13 @@ Browse is **one window per user**: a second `jawnos-browse --url ...` (or the
 Guide asking for `jawnos-browse`) hands its address to the running window over
 a user-only local socket (`$XDG_STATE_HOME/jawnos/browse-control.sock`, mode
 0600, or `$JAWNOS_BROWSE_SOCKET`) and exits, so the same signed-in profile and
-history stay in one place. The socket also answers a read-only page snapshot
-(`read`: URL, title, loading state and capped visible text) for the Guide's
-next step. It is out of band — no page can see or call it — and the measure
-and check modes never join it. The contract is `docs/internet-contract.md`
-section 12.
+history stay in one place. The socket also serves the Guide's page snapshot
+(`read`: URL, title, loading state, capped visible text and keyed controls) and
+its closed action set (`click`, `fill`, `type`, `scroll`, `back`, `forward`,
+`reload`, `search`, `open`), with a fresh read after every action; destructive
+controls and password or file fields are refused. It is out of band — no page
+can see or call it — and the measure and check modes never join it. The
+contract is `docs/internet-contract.md` section 12.
 
 The page bridge (`window.webkit.messageHandlers.*`, forwarded over
 QWebChannel) carries media state for keep-awake, the local ad-block picker and

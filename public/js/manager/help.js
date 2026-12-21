@@ -422,6 +422,15 @@ function helpActionLabel(a) {
 	if (a.action === 'lookup') { return 'Looking up “' + (a.query || '') + '” in your records…'; }
 	if (a.action === 'open_app') { return 'Opening ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'open_url') { return 'Opening ' + (a.url || 'the address') + '…'; }
+	if (a.action === 'browser') {
+		var b_op = String(a.do || 'read').replace(/_/g, ' ');
+		if (b_op === 'read') { return 'Reading the browser page…'; }
+		if (b_op === 'click') { return 'Clicking “' + (a.target || 'the control') + '”…'; }
+		if (b_op === 'fill' || b_op === 'type') { return 'Typing in the browser…'; }
+		if (b_op === 'search') { return 'Searching the web…'; }
+		if (b_op === 'open') { return 'Opening ' + (a.url || 'the address') + '…'; }
+		return 'Working in the browser…';
+	}
 	if (a.action === 'screen_context') { return 'Reading the screen…'; }
 	if (a.action === 'accessibility_action') {
 		var screen_op = String(a.do || 'read').replace(/_/g, ' ');

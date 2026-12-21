@@ -17,6 +17,9 @@ no warnings 'redefine';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Temp qw(tempdir);
+use JSON::PP ();
+use Socket qw(SOCK_STREAM);
 use JawnOSTest;
 
 my $root = root();
@@ -32,7 +35,8 @@ require 'JawnOS/Manager/Part28.pm';
 require 'JawnOS/Manager/Part29.pm';
 
 subs::preload($_) for qw(
-	guide_device_open_url guide_device_screen_read guide_device_screen_action
+	guide_device_open_url guide_device_browse guide_device_browse_snapshot
+	guide_device_screen_read guide_device_screen_action
 	accessibility_screen_context_summary accessibility_action device_call
 	device_setter setting_grabber rightNow
 );
@@ -356,6 +360,199 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 	ok(ref $held eq 'HASH' && $held->{'confirm'}, 'a desktop click is proposed for confirmation');
 	like($held->{'speech'}, qr/use the screen: click d1/,
 		'and names the desktop screen rather than the phone');
+}
+
+# ------------------------------------------------------------ the JawnOS browser
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $sock_path = "$dir/browse.sock";
+	my $log = "$dir/requests.jsonl";
+	local $ENV{'JAWNOS_BROWSE_SOCKET'} = $sock_path;
+	require IO::Socket::UNIX;
+	my $server = IO::Socket::UNIX->new(
+		Type => SOCK_STREAM, Local => $sock_path, Listen => 5,
+	) or die "cannot listen on $sock_path: $!";
+	my $read_snap = sub {
+		my (%over) = @_;
+		return {
+			ok => 1, url => 'https://example.com/', title => 'Probe Page',
+			loading => JSON::PP::false, text => 'Hello browser page',
+			truncated => JSON::PP::false,
+			controls => [
+				{ key => 'f1', role => 'textbox', label => 'Search', field => 1, value => 'Donnie' },
+				{ key => 'b1', role => 'button', label => 'Search', field => 0 },
+				{ key => 'b2', role => 'link', label => 'Donnie Darko', field => 0,
+				  href => 'https://tubitv.com/movies/1' },
+				{ key => 'b3', role => 'button', label => 'Delete', field => 0 },
+			],
+			%over,
+		};
+	};
+	my $pid = fork();
+	die "fork failed: $!" unless defined $pid;
+	if ($pid == 0) {
+		$SIG{TERM} = sub { exit 0 };
+		open my $lf, '>>', $log or exit 1;
+		my $n = 0;
+		while (my $conn = $server->accept()) {
+			my $line = <$conn>;
+			last unless defined $line;
+			my $req = eval { JSON::PP->new->decode($line) } || {};
+			print {$lf} JSON::PP->new->canonical->encode($req) . "\n";
+			$lf->flush if $lf->can('flush');
+			my $cmd = $req->{'cmd'} // '';
+			my $ans;
+			if ($cmd eq 'read') {
+				$ans = $read_snap->();
+			} elsif ($cmd eq 'fill' || $cmd eq 'type') {
+				$ans = $read_snap->(
+					action => $cmd, target => $req->{'target'},
+					label => 'Search',
+					controls => [
+						{ key => 'f1', role => 'textbox', label => 'Search', field => 1,
+						  value => $req->{'text'} },
+					],
+				);
+			} elsif ($cmd eq 'click') {
+				if (($req->{'target'} // '') eq 'b3') {
+					$ans = { ok => 0, error => 'That control looks destructive ("Delete"); I will not press it without the person\'s confirmation.' };
+				} elsif (($req->{'target'} // '') eq 'b2') {
+					my $exp = ref $req->{'expect'} eq 'HASH' ? $req->{'expect'} : {};
+					my $miss = [];
+					push @{$miss}, 'title_contains' if defined $exp->{'title_contains'}
+						&& index('donnie darko on tubi', lc($exp->{'title_contains'})) < 0;
+					push @{$miss}, 'text_contains' if defined $exp->{'text_contains'}
+						&& index('watch donnie darko now', lc($exp->{'text_contains'})) < 0;
+					$ans = $read_snap->(
+						action => 'click', target => 'b2', label => 'Donnie Darko',
+						title => 'Donnie Darko on Tubi', url => 'https://tubitv.com/movies/1',
+						text => 'Watch Donnie Darko now',
+						(@{$miss} ? (verified => 0, verify_miss => $miss) : (verified => 1, verify_miss => [])),
+					);
+				} else {
+					$ans = $read_snap->(action => 'click', target => 'b1', label => 'Search');
+				}
+			} elsif ($cmd eq 'open' || $cmd eq 'search') {
+				my $url = $cmd eq 'open' ? $req->{'url'}
+					: 'https://duckduckgo.com/?q=' . ($req->{'query'} // '');
+				$ans = $read_snap->(
+					action => $cmd, url => $url,
+					title => $cmd eq 'search' ? 'Search results' : 'Opened page',
+					text => 'Page body',
+				);
+			} elsif ($cmd eq 'scroll') {
+				$ans = $read_snap->(action => 'scroll',
+					direction => $req->{'direction'}, amount => $req->{'amount'});
+			} elsif ($cmd =~ /^(?:back|forward|reload)$/) {
+				$ans = $read_snap->(action => $cmd);
+			} elsif ($cmd eq 'ping') {
+				$ans = { ok => 1 };
+			} else {
+				$ans = { ok => 0, error => 'unknown command' };
+			}
+			print $conn JSON::PP->new->canonical->encode($ans) . "\n";
+			close $conn;
+			last if ++$n >= 14;
+		}
+		close $lf;
+		exit 0;
+	}
+	close $server;
+	my $stop = sub {
+		return unless defined $pid && $pid > 0;
+		kill 'TERM', $pid;
+		waitpid($pid, 0);
+		$pid = undef;
+	};
+	my $read_requests = sub {
+		open my $fh, '<', $log or return [];
+		return [ map { eval { JSON::PP->new->decode($_) } || {} } grep { length } <$fh> ];
+	};
+	my $ok_guard = eval {
+		my $r = subs::guide_device_browse({ do => 'read' });
+		ok(ref $r eq 'HASH' && $r->{'ok'}, 'browser read answers from the running window');
+		ok($r->{'volatile'}, 'and the page snapshot is volatile');
+		like($r->{'speech'}, qr/^Browser page: Probe Page \(https:\/\/example\.com\/\); 4 controls\.$/,
+			'with a short page summary for the step observation');
+		my $snap = subs::guide_device_browse_snapshot({});
+		ok(ref $snap eq 'HASH' && $snap->{'ok'}, 'the prompt snapshot reads the same page');
+		like($snap->{'prompt'}, qr/^BROWSER PAGE - .*\nTitle: Probe Page\nURL: https:\/\/example\.com\/\nLoading: no\nControls \(use the key as target\):\n/s,
+			'and builds the system-prompt block');
+		like($snap->{'prompt'}, qr/\[f1\] textbox "Search" = "Donnie"/,
+			'with the keyed text field and its value');
+		like($snap->{'prompt'}, qr/\[b2\] link "Donnie Darko" -> https:\/\/tubitv\.com\/movies\/1/,
+			'and a keyed link with its address');
+		like($snap->{'prompt'}, qr/Visible text:\nHello browser page/,
+			'and the visible page text');
+
+		my $filled = subs::guide_device_browse({ do => 'fill', target => 'f1', text => 'Donnie Darko' });
+		ok($filled->{'ok'}, 'browser fill sends the field key and text');
+		like($filled->{'speech'}, qr/^Filled f1\..*Browser page: Probe Page/s, 'and reports the fill');
+		my $clicked = subs::guide_device_browse({
+			do => 'click', target => 'b2',
+			expect => { title_contains => 'Donnie Darko' },
+		});
+		ok($clicked->{'ok'}, 'browser click on a result runs');
+		like($clicked->{'speech'}, qr/^Clicked b2 "Donnie Darko"\. .*Browser page: Donnie Darko on Tubi.*Expected state seen\.$/s,
+			'and the expectation is reported as seen');
+		my $missed = subs::guide_device_browse({
+			do => 'click', target => 'b2',
+			expect => { text_contains => 'not there' },
+		});
+		ok($missed->{'ok'}, 'a missed expectation still reports the page');
+		like($missed->{'speech'}, qr/Expected state not seen \(text_contains\)/,
+			'and names the missed expectation');
+		my $denied = subs::guide_device_browse({ do => 'click', target => 'b3' });
+		ok(!$denied->{'ok'}, 'a destructive control is refused');
+		like($denied->{'speech'}, qr/destructive/, 'with its reason');
+		my $searched = subs::guide_device_browse({ do => 'search', query => 'Donnie Darko Tubi' });
+		ok($searched->{'ok'}, 'browser search runs');
+		like($searched->{'speech'}, qr/^Searched the web\. .*Search results/s, 'and names the results page');
+		my $opened = subs::guide_device_browse({ do => 'open', url => 'example.com' });
+		ok($opened->{'ok'}, 'browser open normalises the address');
+		my $scrolled = subs::guide_device_browse({ do => 'scroll', direction => 'up', amount => 5 });
+		ok($scrolled->{'ok'}, 'browser scroll runs');
+		like($scrolled->{'speech'}, qr/^Scrolled up 5\./, 'and reports the direction and steps');
+		my $reqs = $read_requests->();
+		is($reqs->[0]{'cmd'}, 'read', 'the first request was a read');
+		is($reqs->[1]{'cmd'}, 'read', 'the prompt snapshot was a read');
+		is($reqs->[2]{'cmd'}, 'fill', 'the fill reached the socket');
+		is($reqs->[2]{'target'}, 'f1', 'with the field key');
+		is($reqs->[2]{'text'}, 'Donnie Darko', 'and its text');
+		is($reqs->[3]{'cmd'}, 'click', 'the click reached the socket');
+		is($reqs->[3]{'expect'}{'title_contains'}, 'Donnie Darko', 'with the expectation');
+		is($reqs->[4]{'cmd'}, 'click', 'the second click reached the socket');
+		is($reqs->[5]{'cmd'}, 'click', 'the destructive click reached the socket');
+		is($reqs->[6]{'cmd'}, 'search', 'the search reached the socket');
+		is($reqs->[6]{'query'}, 'Donnie Darko Tubi', 'with the query');
+		is($reqs->[7]{'cmd'}, 'open', 'the open reached the socket');
+		is($reqs->[7]{'url'}, 'https://example.com', 'with the normalised address');
+		is($reqs->[8]{'cmd'}, 'scroll', 'the scroll reached the socket');
+		is($reqs->[8]{'direction'}, 'up', 'with the direction');
+		is($reqs->[8]{'amount'}, 5, 'and the step count');
+		my $ctl = DeviceGuideCtl->new(param => {});
+		my $verb = Manager::guide_verb_execute($ctl, { action => 'browser', do => 'read' });
+		ok(ref $verb eq 'HASH' && $verb->{'ok'}, 'the Guide executor runs the browser action');
+		ok($verb->{'volatile'}, 'and keeps the page snapshot volatile');
+		like($verb->{'speech'}, qr/^Browser page: Probe Page/, 'and returns a short observation');
+		1;
+	};
+	my $guard_error = $@;
+	$stop->();
+	die $guard_error unless $ok_guard;
+
+	# No running browser: a read says so, and a failed start is reported.
+	{
+		local $ENV{'JAWNOS_BROWSE_SOCKET'} = "$dir/missing.sock";
+		my $none = subs::guide_device_browse({ do => 'click', target => 'b1' });
+		ok(!$none->{'ok'}, 'a browser action with no window fails');
+		like($none->{'speech'}, qr/No JawnOS browser window is open/, 'saying to open it first');
+		local *JawnOS::Platform::Shell::open_url_in = sub { return 0 };
+		my $unavailable = subs::guide_device_browse({ do => 'open', url => 'example.com' });
+		ok(!$unavailable->{'ok'}, 'open without a browser and without the launcher fails');
+		like($unavailable->{'speech'}, qr/could not start the JawnOS browser/,
+			'and says the browser could not start');
+	}
 }
 
 done_testing();

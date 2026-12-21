@@ -176,14 +176,30 @@ like($src, qr/def _control_dispatch\(self, request\):/,
 	'and its answer comes from the GUI thread');
 like($src, qr/def _control_open\(self, uri, new_tab=True\):/,
 	'open reuses a blank tab or adds one');
-like($src, qr/def _control_read\(self, respond\):/,
+like($src, qr/def _control_snapshot\(self, respond, expect=None, meta=None\):/,
 	'read takes a read-only page snapshot');
-like($src, qr/def snapshot_payload\(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT\):/,
+like($src, qr/def snapshot_payload\(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None\):/,
 	'with the visible text capped');
-like($src, qr/runJavaScript\(_SNAPSHOT_TEXT_JS, got\)/,
-	'reading the page runs one fixed script');
-unlike($src, qr/def _control_action|def _control_click/,
-	'no click or action command is in this slice');
+like($src, qr/runJavaScript\(_SNAPSHOT_JS, got\)/,
+	'reading the page runs one fixed snapshot script');
+like($src, qr/data-jawnos-key/,
+	'and keys the controls it names');
+like($src, qr/def resolve_control_target\(controls, target\):/,
+	'a target resolves by key or a unique label');
+like($src, qr/def control_is_destructive\(control\):/,
+	'destructive controls are refused');
+like($src, qr/def _control_click\(self, target, respond, expect=None\):/,
+	'click runs a fixed script against one keyed control');
+like($src, qr/def _control_fill\(self, target, text, append, respond, expect=None\):/,
+	'fill and type set a field value');
+like($src, qr/def _control_scroll\(self, direction, amount, respond, expect=None\):/,
+	'scroll moves the page');
+like($src, qr/def _control_history\(self, which, respond, expect=None\):/,
+	'back, forward and reload use the engine history');
+like($src, qr/def _control_search\(self, query, respond, expect=None\):/,
+	'search uses the browser\'s own search');
+like($src, qr/def control_expect_check\(snapshot, expect\):/,
+	'an expectation is checked against the fresh snapshot');
 
 # ---- pure helpers, on the machine's python -------------------------------
 
@@ -550,6 +566,168 @@ PY
 	like($out, qr/"read2": \{[^}]*"title": "Two"[^}]*"text": "[^"]*Second page/,
 		'the next read sees the forwarded page');
 	like($out, qr/"title": "Two"/, 'and that tab is in front');
+}
+
+# ---- control socket: keyed controls, fill, click, expect, refusal --------
+
+SKIP: {
+	my $asserts = 11;
+	skip 'xvfb-run is not installed', $asserts unless $xvfb;
+	skip 'PySide6 with Qt WebEngine is not installed', $asserts unless $have_qt;
+
+	my $dir = tempdir(CLEANUP => 1);
+	my $home = "$dir/home";
+	mkdir $home;
+	my $py = "$dir/actions.py";
+	write_file($py, <<'PY');
+import http.server
+import json
+import os
+import sys
+import threading
+import time
+
+root = sys.argv[1]
+home = sys.argv[2]
+work = sys.argv[3]
+os.environ['HOME'] = home
+os.environ['XDG_CONFIG_HOME'] = home + '/.config'
+os.environ['XDG_CACHE_HOME'] = home + '/.cache'
+os.environ['XDG_DATA_HOME'] = home + '/.local/share'
+os.environ['XDG_STATE_HOME'] = home + '/.local/state'
+os.environ['JAWNOS_BROWSE_ALLOW_PRIVATE'] = '1'
+os.environ['JAWNOS_BROWSE_SOCKET'] = os.path.join(work, 'actions.sock')
+os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--disable-gpu --no-sandbox'
+sys.path.insert(0, root + '/desktop')
+from jawnos_desktop import browser
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+
+FORM = (b'<html><head><title>Form Page</title></head><body>'
+        b'<input id="q" name="q" aria-label="Search" value="">'
+        b'<button id="go" onclick="document.getElementById(\'out\').textContent='
+        b'\'Clicked \'+document.getElementById(\'q\').value;'
+        b'document.title=\'Found \'+document.getElementById(\'q\').value;">Search</button>'
+        b'<a href="/two">Next page</a>'
+        b'<button id="del">Delete</button>'
+        b'<div id="out">none</div></body></html>')
+TWO = b'<html><head><title>Two</title></head><body>Second page</body></html>'
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = TWO if self.path == '/two' else FORM
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server_http = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+port = server_http.server_port
+threading.Thread(target=server_http.serve_forever, daemon=True).start()
+base = 'http://127.0.0.1:%d' % port
+app = QApplication([])
+window = browser.BrowserWindow(browser._parser().parse_args(['--url', base + '/form']))
+window.show()
+control = window.start_control_server()
+out = {'server': control is not None}
+result = {}
+
+
+def read_until(title, tries=25):
+    last = None
+    for _ in range(tries):
+        last = browser.control_request({'cmd': 'read'}, timeout=5)
+        if isinstance(last, dict) and last.get('title') == title:
+            return last
+        time.sleep(0.2)
+    return last
+
+
+def key_for(controls, role, label):
+    for c in controls or []:
+        if c.get('role') == role and c.get('label') == label:
+            return c.get('key')
+    return ''
+
+
+def client():
+    first = read_until('Form Page')
+    controls = first.get('controls') or []
+    result['controls'] = [[c.get('key'), c.get('role'), c.get('label')] for c in controls]
+    fkey = key_for(controls, 'textbox', 'Search')
+    bkey = key_for(controls, 'button', 'Search')
+    dkey = key_for(controls, 'button', 'Delete')
+    nkey = key_for(controls, 'link', 'Next page')
+    filled = browser.control_request(
+        {'cmd': 'fill', 'target': fkey, 'text': 'Donnie Darko'}, timeout=6)
+    result['fill_value'] = next((c.get('value') for c in filled.get('controls') or []
+                                 if c.get('key') == fkey), '')
+    typed = browser.control_request(
+        {'cmd': 'type', 'target': fkey, 'text': '!'}, timeout=6)
+    result['type_value'] = next((c.get('value') for c in typed.get('controls') or []
+                                 if c.get('key') == fkey), '')
+    clicked = browser.control_request(
+        {'cmd': 'click', 'target': bkey,
+         'expect': {'title_contains': 'Found Donnie Darko'}}, timeout=6)
+    result['click_title'] = clicked.get('title')
+    result['click_verified'] = clicked.get('verified')
+    result['click_text'] = clicked.get('text')
+    refused = browser.control_request(
+        {'cmd': 'click', 'target': dkey}, timeout=6)
+    result['delete_ok'] = refused.get('ok')
+    result['delete_error'] = refused.get('error', '')
+    scrolled = browser.control_request(
+        {'cmd': 'scroll', 'direction': 'down', 'amount': 2}, timeout=6)
+    result['scroll_ok'] = scrolled.get('ok')
+    result['scroll_action'] = scrolled.get('action')
+    moved = browser.control_request({'cmd': 'click', 'target': nkey}, timeout=6)
+    result['nav_title'] = moved.get('title')
+    result['done'] = True
+
+
+threading.Thread(target=client, daemon=True).start()
+
+
+def finish():
+    out.update(result)
+    window.close()
+    print('RESULT ' + json.dumps(out))
+    app.quit()
+
+
+def poll():
+    if result.get('done'):
+        finish()
+    else:
+        QTimer.singleShot(100, poll)
+
+
+QTimer.singleShot(100, poll)
+QTimer.singleShot(20000, lambda: (print('RESULT ' + json.dumps({'timeout': True})),
+                                 app.quit()))
+app.exec()
+PY
+	my $out = qx{HOME="$home" timeout 50 xvfb-run -a python3 "$py" "$root" "$home" "$dir" 2>&1};
+	like($out, qr/"server": true/, 'the actions window serves the socket');
+	like($out, qr/"textbox", "Search"/, 'the snapshot names the text field');
+	like($out, qr/"button", "Search"/, 'and the button');
+	like($out, qr/"link", "Next page"/, 'and the link');
+	like($out, qr/"fill_value": "Donnie Darko"/, 'fill sets the field value');
+	like($out, qr/"type_value": "Donnie Darko!"/, 'type appends to it');
+	like($out, qr/"click_title": "Found Donnie Darko!"/,
+		'click fires the page handler and returns the new title');
+	like($out, qr/"click_verified": 1.*"click_text": "[^"]*Clicked Donnie Darko!/s,
+		'and the expectation is checked against the fresh page text');
+	like($out, qr/"delete_ok": false.*destructive/s,
+		'a destructive control is refused');
+	like($out, qr/"scroll_ok": true/, 'scroll succeeds');
+	like($out, qr/"nav_title": "Two"/, 'a link click navigates');
 }
 
 # --- screen capture is the house's, and only the house's --------------------

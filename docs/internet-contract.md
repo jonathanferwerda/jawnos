@@ -220,14 +220,26 @@ built; the listening socket is the single-instance mutex. A second launch
 JSON line and exits instead of starting a second profile owner.
 
 - Requests are a closed vocabulary, validated in `control_parse_request` before
-  any page is touched: `{"cmd":"open","url":...,"new_tab":bool}` (alias
-  `navigate`; a bare host becomes https), `{"cmd":"focus"}`, `{"cmd":"read"}`
-  (alias `snapshot`) and `{"cmd":"ping"}`. Unknown commands, non-http(s)
-  addresses and oversized lines answer `{ ok: false, error }`.
+  any page is touched: `open`/`navigate` (`url`, `new_tab`), `search` (`query`,
+  the browser's own DuckDuckGo search), `read`/`snapshot`, `click` (`target`),
+  `fill`/`type` (`target`, `text`), `scroll` (`direction`, `amount` 1..20),
+  `back`, `forward`, `reload`, `focus` and `ping`. Actions may carry `expect`
+  (`url_contains`, `title_contains`, `text_contains`). Unknown commands, missing
+  fields, bad addresses and oversized lines answer `{ ok: false, error }`.
 - `read` returns the current tab's `url`, `title`, `loading`, capped visible
-  text (`SNAPSHOT_MAX_TEXT`, 8000 chars) and `truncated`; it runs one fixed
-  page script and stores nothing. It is read-only: no click, type, key or
-  action command exists in this slice.
+  text (`SNAPSHOT_MAX_TEXT`, 8000 chars), `truncated` and `controls` (up to 60
+  entries keyed `b1`, `b2` for links and buttons and `f1`, `f2` for fields, each
+  with role, label and optional href/value/checked). The snapshot script assigns
+  `data-jawnos-key` on the page's controls; password and hidden inputs are never
+  listed and no password value is returned. `click`, `fill`, `type`, `scroll`,
+  `back`, `forward`, `reload`, `open` and `search` run one fixed action and
+  return a fresh snapshot after the page settles. A target is a key from the
+  last read or a label that matches exactly one control; an ambiguous or stale
+  target is refused. A click on a destructive label (send, pay, buy, purchase,
+  checkout, transfer, withdraw, donate, subscribe, delete, remove, wipe, format,
+  shutdown, reboot, unlock, log out, sign out) is refused, and fill/type never
+  writes a password or file field. `expect` adds `verified` and `verify_miss`
+  to the snapshot. Nothing is stored or logged.
 - The control socket is out-of-band, not a page bridge: no page can see or
   call it, the Browse view keeps its own profile and still has no app-key
   bridge, and `_navigate` still refuses private-network addresses unless
@@ -239,4 +251,11 @@ JSON line and exits instead of starting a second profile owner.
 - The Guide reaches the JawnOS browser through `open_url` with
   `browser: "jawnos-browse"`; `JawnOS::Platform::Shell::open_url_in` passes
   `--url`, and "open the JawnOS browser" resolves through
-  `open_url_intent_plan`.
+  `open_url_intent_plan`. It works the page with `act` `do: "browser"`
+  (`read`, `click`, `fill`, `type`, `scroll`, `back`, `forward`, `reload`,
+  `search`, `open`, `focus`): `guide_device_browse` speaks the socket and
+  `guide_device_browse_snapshot` builds a `BROWSER PAGE` prompt block on
+  browser turns only, from the same read. That block and the observation are
+  volatile for the turn and never written to a row, a setting or a log; the
+  browser's open and search actions start the launcher when no window is
+  running.

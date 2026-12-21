@@ -61,6 +61,7 @@ import socket
 import stat
 import sys
 import threading
+import time
 import urllib.parse
 
 from . import bridge, core, errorpage, gpu, keepawake, trust, usage
@@ -446,16 +447,102 @@ CONTROL_MAX_RESPONSE = 1048576
 CONTROL_ACCEPT_TIMEOUT = 0.5
 CONTROL_HANDLER_WAIT = 6.0
 SNAPSHOT_MAX_TEXT = 8000
+SNAPSHOT_MAX_CONTROLS = 60
 
-# Read-only visible text for a control `read`. The script is fixed: the page
-# never receives a selector, an action or model text, and the caller treats
-# the answer as untrusted.
-_SNAPSHOT_TEXT_JS = (
-    "(function(){try{return String("
-    "(document.body&&document.body.innerText)"
-    "||(document.documentElement&&document.documentElement.innerText)||'');}"
-    "catch(e){return '';}})()"
-)
+# The read-only page snapshot script: visible text plus the controls the model
+# may name by a key assigned on the page (data-jawnos-key). Password and hidden
+# inputs are never listed, and no value from a password field is returned.
+_SNAPSHOT_JS = r"""
+(function () {
+  try {
+    var MAX = 60;
+    var old = document.querySelectorAll('[data-jawnos-key]');
+    for (var i = 0; i < old.length; i++) {
+      old[i].removeAttribute('data-jawnos-key');
+    }
+    function clean(s, n) {
+      s = String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+      return n && s.length > n ? s.slice(0, n) : s;
+    }
+    function visible(el) {
+      try {
+        var rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) { return false; }
+        var style = window.getComputedStyle(el);
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) { return false; }
+        return true;
+      } catch (e) { return false; }
+    }
+    function labelFor(el, tag) {
+      var label = el.getAttribute('aria-label') || '';
+      if (!label && el.labels && el.labels.length) {
+        label = el.labels[0].innerText || el.labels[0].textContent || '';
+      }
+      if (!label) { label = el.getAttribute('placeholder') || el.getAttribute('title') || ''; }
+      if (!label && (tag === 'input' || tag === 'textarea' || tag === 'select')) {
+        label = el.getAttribute('name') || el.getAttribute('id') || '';
+      }
+      if (!label) { label = el.innerText || el.textContent || ''; }
+      if (!label) { label = el.getAttribute('alt') || ''; }
+      return clean(label, 90);
+    }
+    var controls = [];
+    var nodes = document.querySelectorAll(
+      'a[href], button, input, textarea, select, ' +
+      '[role="button"], [role="link"], [role="textbox"], [role="tab"], ' +
+      '[role="menuitem"], [role="checkbox"], [role="radio"], ' +
+      '[tabindex]:not([tabindex="-1"])');
+    var nb = 0, nf = 0;
+    for (var j = 0; j < nodes.length && controls.length < MAX; j++) {
+      var el = nodes[j];
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') { continue; }
+      var tag = (el.tagName || '').toLowerCase();
+      var type = (el.getAttribute('type') || '').toLowerCase();
+      if (tag === 'input' && (type === 'password' || type === 'hidden')) { continue; }
+      if (!visible(el)) { continue; }
+      var is_toggle = (tag === 'input' && (type === 'checkbox' || type === 'radio'));
+      var field = (tag === 'input' || tag === 'textarea' || tag === 'select') && !is_toggle;
+      if (tag === 'input' && (type === 'submit' || type === 'button' || type === 'reset' || type === 'image')) {
+        field = false;
+      }
+      var key = field ? ('f' + (++nf)) : ('b' + (++nb));
+      el.setAttribute('data-jawnos-key', key);
+      var role = el.getAttribute('role') || '';
+      if (!role) {
+        if (tag === 'a') { role = 'link'; }
+        else if (tag === 'select') { role = 'select'; }
+        else if (tag === 'textarea') { role = 'textbox'; }
+        else if (tag === 'input') {
+          if (type === 'checkbox' || type === 'radio') { role = type; }
+          else if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image') { role = 'button'; }
+          else { role = 'textbox'; }
+        }
+        else { role = 'button'; }
+      }
+      var item = { key: key, role: clean(role, 20), label: labelFor(el, tag), field: field };
+      if (tag === 'a' && el.href) { item.href = clean(el.href, 300); }
+      if (field && type !== 'file' && el.value !== undefined && el.value !== null) {
+        item.value = clean(el.value, 140);
+      }
+      if (is_toggle || tag === 'select') { item.checked = !!el.checked; }
+      controls.push(item);
+    }
+    var text = String((document.body && document.body.innerText)
+      || (document.documentElement && document.documentElement.innerText) || '');
+    return JSON.stringify({ controls: controls, text: text });
+  } catch (e) {
+    return JSON.stringify({ controls: [], text: '', error: String(e) });
+  }
+})()
+"""
+
+# Destructive labels are refused for a browser click, mirroring the manager
+# page agent's list. A destructive control needs the person's own confirmation.
+_CONTROL_DESTRUCTIVE = re.compile(
+    r"\b(send|pay|buy|purchase|checkout|transfer|withdraw|donate|subscribe|"
+    r"delete|remove|wipe|format|shutdown|reboot|unlock|log out|logout|sign out)\b",
+    re.IGNORECASE)
+_CONTROL_KEY_RE = re.compile(r"^[bf][0-9]{1,3}$")
 
 
 def control_socket_path():
@@ -466,52 +553,68 @@ def control_socket_path():
     return os.path.join(state_dir(), CONTROL_SOCKET_NAME)
 
 
-def control_parse_request(raw):
-    """Validate one control request line -> (request, error).
-
-    Only the small closed vocabulary is accepted: open/navigate (an http or
-    https address, optionally in a new tab), focus, read/snapshot (local page
-    state only) and ping. Anything else is refused before it reaches a page.
-    """
-    if not isinstance(raw, str):
-        return None, "empty request"
-    text = raw.strip()
-    if not text:
-        return None, "empty request"
-    if len(text.encode("utf-8", "replace")) > CONTROL_MAX_REQUEST:
-        return None, "request too large"
-    try:
-        payload = json.loads(text)
-    except (ValueError, TypeError):
-        return None, "invalid JSON"
-    if not isinstance(payload, dict):
-        return None, "request must be an object"
-    cmd = payload.get("cmd")
-    if not isinstance(cmd, str) or not cmd.strip():
-        return None, "missing cmd"
-    cmd = cmd.strip().lower()
-    if cmd in ("open", "navigate"):
-        raw_url = payload.get("url")
-        if not isinstance(raw_url, str) or not raw_url.strip():
-            return None, "missing url"
-        uri = normalise_url(raw_url)
-        if not uri:
-            return None, "not an http or https address"
-        new_tab = payload.get("new_tab", True)
-        if not isinstance(new_tab, bool):
-            return None, "new_tab must be true or false"
-        return {"cmd": "open", "url": uri, "new_tab": new_tab}, None
-    if cmd in ("read", "snapshot"):
-        return {"cmd": "read"}, None
-    if cmd == "focus":
-        return {"cmd": "focus"}, None
-    if cmd == "ping":
-        return {"cmd": "ping"}, None
-    return None, "unknown command"
+def control_expect(raw):
+    """Validate the optional expectation object on a request."""
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return None, "expect must be an object"
+    out = {}
+    for name in ("url_contains", "title_contains", "text_contains"):
+        value = raw.get(name)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            return None, "expect values must be text"
+        out[name] = value[:200]
+    if not out:
+        return None, "expect needs url_contains, title_contains or text_contains"
+    return out, None
 
 
-def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT):
-    """The read-only page snapshot, with visible text capped."""
+def control_clean_text(value, limit):
+    if not isinstance(value, str):
+        return ""
+    value = " ".join(value.split())
+    if limit and len(value) > limit:
+        value = value[:limit]
+    return value
+
+
+def snapshot_controls(raw, limit=SNAPSHOT_MAX_CONTROLS):
+    """Sanitize the page's control list into the bounded keyed shape."""
+    if not isinstance(raw, list):
+        return []
+    out, seen = [], set()
+    for item in raw:
+        if len(out) >= limit:
+            break
+        if not isinstance(item, dict):
+            continue
+        key = item.get("key")
+        if not isinstance(key, str) or not _CONTROL_KEY_RE.match(key) or key in seen:
+            continue
+        seen.add(key)
+        entry = {
+            "key": key,
+            "role": control_clean_text(item.get("role"), 20),
+            "label": control_clean_text(item.get("label"), 90),
+            "field": bool(item.get("field")) or key.startswith("f"),
+        }
+        href = control_clean_text(item.get("href"), 300)
+        if href:
+            entry["href"] = href
+        value = control_clean_text(item.get("value"), 140)
+        if value:
+            entry["value"] = value
+        if "checked" in item:
+            entry["checked"] = bool(item.get("checked"))
+        out.append(entry)
+    return out
+
+
+def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None):
+    """The read-only page snapshot, with visible text and controls capped."""
     if not isinstance(url, str):
         url = ""
     if not isinstance(title, str):
@@ -530,7 +633,171 @@ def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT):
         "loading": bool(loading),
         "text": text,
         "truncated": truncated,
+        "controls": snapshot_controls(controls),
     }
+
+
+def control_expect_check(snapshot, expect):
+    """Check a snapshot against an expect object -> {verified, verify_miss}."""
+    if not isinstance(expect, dict) or not expect:
+        return {}
+    hay = {
+        "url_contains": str(snapshot.get("url") or "").lower(),
+        "title_contains": str(snapshot.get("title") or "").lower(),
+        "text_contains": str(snapshot.get("text") or "").lower(),
+    }
+    miss = []
+    for name in ("url_contains", "title_contains", "text_contains"):
+        want = expect.get(name)
+        if not isinstance(want, str) or not want:
+            continue
+        if want.lower() not in hay[name]:
+            miss.append(name)
+    return {"verified": 1 if not miss else 0, "verify_miss": miss}
+
+
+def resolve_control_target(controls, target):
+    """Find one control by key, or by a unique label -> (key, error)."""
+    if not isinstance(target, str):
+        return None, "Which control should I use?"
+    want = " ".join(target.split()).strip()
+    if not want:
+        return None, "Which control should I use?"
+    if _CONTROL_KEY_RE.match(want):
+        for item in controls or []:
+            if item.get("key") == want:
+                return want, None
+        return None, "That control is no longer on the page; read the page again."
+    low = want.lower()
+    exact, partial = [], []
+    for item in controls or []:
+        label = str(item.get("label") or "").strip().lower()
+        if not label:
+            continue
+        if label == low:
+            exact.append(item["key"])
+        elif low in label or label in low:
+            partial.append(item["key"])
+    hits = exact if exact else partial
+    if len(hits) == 1:
+        return hits[0], None
+    if len(hits) > 1:
+        return None, "More than one control matches \"%s\" (%s); use one key." % (
+            want, ", ".join(hits[:6]))
+    return None, "I could not find \"%s\" on the page." % want
+
+
+def control_is_destructive(control):
+    text = " ".join(str(control.get(k) or "") for k in ("label", "role"))
+    return bool(_CONTROL_DESTRUCTIVE.search(text))
+
+
+def control_parse_request(raw):
+    """Validate one control request line -> (request, error).
+
+    Only the small closed vocabulary is accepted: open/navigate (an http or
+    https address, optionally in a new tab), search (the browser's own search),
+    click, fill/type, scroll, back, forward, reload, focus, read/snapshot and
+    ping. Anything else is refused before it reaches a page.
+    """
+    if not isinstance(raw, str):
+        return None, "empty request"
+    text = raw.strip()
+    if not text:
+        return None, "empty request"
+    if len(text.encode("utf-8", "replace")) > CONTROL_MAX_REQUEST:
+        return None, "request too large"
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        return None, "invalid JSON"
+    if not isinstance(payload, dict):
+        return None, "request must be an object"
+    cmd = payload.get("cmd")
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None, "missing cmd"
+    cmd = cmd.strip().lower()
+    expect, exp_error = control_expect(payload.get("expect"))
+    if exp_error:
+        return None, exp_error
+    if cmd in ("open", "navigate"):
+        raw_url = payload.get("url")
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            return None, "missing url"
+        uri = normalise_url(raw_url)
+        if not uri:
+            return None, "not an http or https address"
+        new_tab = payload.get("new_tab", True)
+        if not isinstance(new_tab, bool):
+            return None, "new_tab must be true or false"
+        request = {"cmd": "open", "url": uri, "new_tab": new_tab}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "search":
+        raw_q = payload.get("query")
+        if not isinstance(raw_q, str) or not raw_q.strip():
+            return None, "missing query"
+        request = {"cmd": "search", "query": control_clean_text(raw_q, 300)}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd in ("read", "snapshot"):
+        request = {"cmd": "read"}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "click":
+        target = payload.get("target")
+        if not isinstance(target, str) or not target.strip():
+            return None, "missing target"
+        request = {"cmd": "click", "target": control_clean_text(target, 120)}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd in ("fill", "type"):
+        target = payload.get("target")
+        if not isinstance(target, str) or not target.strip():
+            return None, "missing target"
+        if "text" not in payload:
+            return None, "missing text"
+        text = payload.get("text")
+        if not isinstance(text, str):
+            return None, "text must be text"
+        if len(text) > 2000:
+            return None, "text is too long"
+        request = {"cmd": cmd, "target": control_clean_text(target, 120),
+                   "text": text}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "scroll":
+        direction = payload.get("direction", "down")
+        if not isinstance(direction, str):
+            return None, "direction must be up or down"
+        direction = direction.strip().lower()
+        if direction in ("forward", "scroll_forward", "down"):
+            direction = "down"
+        elif direction in ("backward", "scroll_backward", "up"):
+            direction = "up"
+        else:
+            return None, "direction must be up or down"
+        amount = payload.get("amount", 3)
+        if isinstance(amount, str) and amount.strip().isdigit():
+            amount = int(amount.strip())
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            return None, "amount must be a number of steps"
+        amount = max(1, min(20, amount))
+        request = {"cmd": "scroll", "direction": direction, "amount": amount}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd in ("back", "forward", "reload", "focus", "ping"):
+        request = {"cmd": cmd}
+        if expect and cmd in ("back", "forward", "reload"):
+            request["expect"] = expect
+        return request, None
+    return None, "unknown command"
 
 
 def _control_connect(path, timeout):
@@ -2131,6 +2398,7 @@ class BrowserWindow(_MainWindowBase):
         self._control_queue = queue.Queue()
         self._control_server = None
         self._control_timer = None
+        self._last_controls = []
 
         # Browse is its own process, so the shell's module state is not here.
         # Read the same settings, unless a caller already named a tree.
@@ -3449,7 +3717,7 @@ class BrowserWindow(_MainWindowBase):
         self._raise_window()
         return self._navigate(uri, tab)
 
-    def _control_read(self, respond):
+    def _control_snapshot(self, respond, expect=None, meta=None):
         tab = self.current_tab()
         if tab is None:
             respond({"ok": False, "error": "there is no page open"})
@@ -3467,16 +3735,211 @@ class BrowserWindow(_MainWindowBase):
         except Exception:
             loading = False
 
-        def got(text):
-            respond(snapshot_payload(uri, title, loading, text))
+        def got(raw):
+            parsed = None
+            if isinstance(raw, str):
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+            elif isinstance(raw, dict):
+                parsed = raw
+            if not isinstance(parsed, dict):
+                parsed = {}
+            text = parsed.get("text")
+            controls = snapshot_controls(parsed.get("controls"))
+            self._last_controls = controls
+            payload = snapshot_payload(uri, title, loading, text, controls=controls)
+            if isinstance(expect, dict) and expect:
+                payload.update(control_expect_check(payload, expect))
+            if isinstance(meta, dict):
+                payload.update(meta)
+            respond(payload)
 
         try:
-            tab.page.runJavaScript(_SNAPSHOT_TEXT_JS, got)
+            tab.page.runJavaScript(_SNAPSHOT_JS, got)
         except Exception:
             respond({"ok": False, "error": "the page could not be read"})
 
+    def _control_settle(self, respond, expect=None, meta=None, start=None):
+        """Give a possible navigation time to start and finish, then snapshot."""
+        if self._closing:
+            respond({"ok": False, "error": "the browser is closing"})
+            return
+        now = time.monotonic()
+        first = start is None
+        if first:
+            start = now
+        deadline = start + 4.5
+        tab = self.current_tab()
+        loading = False
+        try:
+            loading = bool(tab and tab.page.isLoading())
+        except Exception:
+            loading = False
+        if (first or loading) and now < deadline:
+            QTimer.singleShot(250 if first else 200,
+                              lambda: self._control_settle(respond, expect, meta, start))
+            return
+        self._control_snapshot(respond, expect=expect, meta=meta)
+
+    def _control_run_script(self, script, respond, expect=None, meta=None):
+        """Run one fixed action script and then return a fresh page snapshot."""
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+
+        def after(result):
+            if result is None or result == "missing":
+                respond({"ok": False,
+                         "error": "That control is no longer on the page; read the page again."})
+                return
+            if result == "secret":
+                respond({"ok": False,
+                         "error": "I will not type into a password or file field."})
+                return
+            if result == "disabled":
+                respond({"ok": False, "error": "That control is disabled."})
+                return
+            if result == "no_option":
+                respond({"ok": False, "error": "That option is not in the list."})
+                return
+            text = str(result or "")
+            if text != "ok":
+                respond({"ok": False,
+                         "error": "The page did not accept that action."})
+                return
+            self._control_settle(respond, expect=expect, meta=meta)
+
+        try:
+            tab.page.runJavaScript(script, after)
+        except Exception:
+            respond({"ok": False, "error": "The page could not run that action."})
+
+    def _control_target(self, target, respond, want_field=False):
+        self._last_controls = snapshot_controls(self._last_controls)
+        key, error = resolve_control_target(self._last_controls, target)
+        if error:
+            respond({"ok": False, "error": error})
+            return None
+        control = next((c for c in self._last_controls if c.get("key") == key), None)
+        if control is None:
+            respond({"ok": False,
+                     "error": "That control is no longer on the page; read the page again."})
+            return None
+        if want_field and not control.get("field"):
+            respond({"ok": False, "error": "That control is not a text field."})
+            return None
+        if not want_field and control_is_destructive(control):
+            label = control.get("label") or key
+            respond({"ok": False,
+                     "error": "That control looks destructive (\"" + label
+                              + "\"); I will not press it without the person's confirmation."})
+            return None
+        return control
+
+    def _control_click(self, target, respond, expect=None):
+        control = self._control_target(target, respond)
+        if control is None:
+            return
+        key = control["key"]
+        script = (
+            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+            "if(!el)return 'missing';if(el.disabled)return 'disabled';"
+            "if(el.focus){try{el.focus();}catch(e){}}el.click();return 'ok';}"
+            "catch(e){return 'error:'+String(e);}})()" % key
+        )
+        self._control_run_script(
+            script, respond, expect=expect,
+            meta={"action": "click", "target": key,
+                  "label": control.get("label") or ""})
+
+    def _control_fill(self, target, text, append, respond, expect=None):
+        control = self._control_target(target, respond, want_field=True)
+        if control is None:
+            return
+        key = control["key"]
+        text = text if isinstance(text, str) else ""
+        script = (
+            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+            "if(!el)return 'missing';var tag=(el.tagName||'').toLowerCase();"
+            "if(tag==='input'&&(String(el.type||'').toLowerCase()==='password'||"
+            "String(el.type||'').toLowerCase()==='file'))return 'secret';"
+            "if(el.disabled||el.readOnly)return 'disabled';"
+            "var want=%s;var append=%s;"
+            "if(tag==='select'){var found=null;for(var i=0;i<el.options.length;i++){"
+            "var o=el.options[i];if(o.value===want||String(o.textContent||'').trim()===want){found=o;break;}}"
+            "if(!found)return 'no_option';found.selected=true;el.value=found.value;}"
+            "else{var proto=tag==='textarea'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;"
+            "var desc=Object.getOwnPropertyDescriptor(proto,'value');"
+            "var value=append?String(el.value||'')+want:want;"
+            "if(desc&&desc.set){desc.set.call(el,value);}else{el.value=value;}}"
+            "if(el.focus){try{el.focus();}catch(e){}}"
+            "el.dispatchEvent(new Event('input',{bubbles:true}));"
+            "el.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';}"
+            "catch(e){return 'error:'+String(e);}})()"
+        ) % (key, json.dumps(text), "true" if append else "false")
+        self._control_run_script(
+            script, respond, expect=expect,
+            meta={"action": "type" if append else "fill", "target": key,
+                  "label": control.get("label") or ""})
+
+    def _control_scroll(self, direction, amount, respond, expect=None):
+        delta = (1 if direction == "down" else -1) * int(amount) * 400
+        script = (
+            "(function(){try{window.scrollBy(0,%d);return 'ok';}"
+            "catch(e){return 'error:'+String(e);}})()" % delta
+        )
+        self._control_run_script(
+            script, respond, expect=expect,
+            meta={"action": "scroll", "direction": direction, "amount": amount})
+
+    def _control_history(self, which, respond, expect=None):
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+        history = tab.page.history()
+        if which == "back":
+            if not history.canGoBack():
+                respond({"ok": False, "error": "There is no page back."})
+                return
+            history.back()
+        elif which == "forward":
+            if not history.canGoForward():
+                respond({"ok": False, "error": "There is no page forward."})
+                return
+            history.forward()
+        else:
+            tab.view.reload()
+        self._control_settle(respond, expect=expect, meta={"action": which})
+
+    def _control_navigate(self, uri, new_tab, respond, expect=None, action="open"):
+        ok = self._control_open(uri, new_tab)
+        if not ok:
+            message = ""
+            try:
+                message = self.status_label.text()
+            except Exception:
+                pass
+            respond({"ok": False,
+                     "error": message or "the page could not be opened"})
+            return
+        self._control_settle(respond, expect=expect,
+                             meta={"action": action, "url": uri})
+
+    def _control_search(self, query, respond, expect=None):
+        query = " ".join(str(query or "").split())
+        if not query:
+            respond({"ok": False, "error": "What should I search for?"})
+            return
+        uri = SEARCH_PREFIX + urllib.parse.quote_plus(query)
+        self._control_navigate(uri, True, respond, expect=expect, action="search")
+
     def _handle_control(self, request, respond):
         cmd = request.get("cmd")
+        expect = request.get("expect")
         if cmd == "ping":
             respond({"ok": True, "app": "jawnos-browse", "pid": os.getpid(),
                      "mode": self.mode})
@@ -3484,20 +3947,23 @@ class BrowserWindow(_MainWindowBase):
             self._raise_window()
             respond({"ok": True})
         elif cmd == "open":
-            uri = request.get("url") or ""
-            ok = self._control_open(uri, request.get("new_tab", True))
-            if ok:
-                respond({"ok": True, "url": uri})
-            else:
-                message = ""
-                try:
-                    message = self.status_label.text()
-                except Exception:
-                    pass
-                respond({"ok": False,
-                         "error": message or "the page could not be opened"})
+            self._control_navigate(request.get("url") or "",
+                                   request.get("new_tab", True), respond,
+                                   expect=expect, action="open")
+        elif cmd == "search":
+            self._control_search(request.get("query") or "", respond, expect=expect)
         elif cmd == "read":
-            self._control_read(respond)
+            self._control_snapshot(respond, expect=expect)
+        elif cmd == "click":
+            self._control_click(request.get("target") or "", respond, expect=expect)
+        elif cmd in ("fill", "type"):
+            self._control_fill(request.get("target") or "", request.get("text") or "",
+                               cmd == "type", respond, expect=expect)
+        elif cmd == "scroll":
+            self._control_scroll(request.get("direction") or "down",
+                                 request.get("amount") or 3, respond, expect=expect)
+        elif cmd in ("back", "forward", "reload"):
+            self._control_history(cmd, respond, expect=expect)
         else:
             respond({"ok": False, "error": "unknown command"})
 

@@ -2,7 +2,7 @@
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
 **runtime flip** and the **condition/schedule VM** have landed. All 194
-`@gb::app_actions` rows, all 101 `@gb::guide_tools` entries, the 21
+`@gb::app_actions` rows, all 102 `@gb::guide_tools` entries, the 21
 `@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
 jawncode, compiled, and compared with the live contract
 (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
@@ -12,7 +12,7 @@ reads them is landed and driven by an opt-in scheduler (`t/634`, `t/636`, `t/637
 `@gb::app_actions` is now built from the generated static data
 (`perl/gb/app_actions_generated.pl`), merged with the speech coderefs that stay
 in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`). The
-101 guide tools and the five policy rows are flipped the same way: the boot
+102 guide tools and the five policy rows are flipped the same way: the boot
 registry reads `perl/gb/guide_tools_generated.pl` (`t/639`) and
 `help::capability_policy` reads `perl/gb/capability_policy_generated.pl`
 (`t/640`), with their emitted jawncode checked in beside them. The app-action

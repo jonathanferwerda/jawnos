@@ -148,6 +148,31 @@ my $dir = tempdir(CLEANUP => 1);
 	is($a->{'browser'}, 'chromium', 'with the named browser');
 	ok(!exists $a->{'url'}, 'and no address');
 
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'read' });
+	is($a->{'action'}, 'browser', 'act browser read becomes the browser action');
+	is($a->{'do'}, 'read', 'with do read');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'click',
+		target => 'b3', expect => { title_contains => 'Tubitv' } });
+	is($a->{'do'}, 'click', 'browser click carries click');
+	is($a->{'target'}, 'b3', 'with its control key');
+	is($a->{'expect'}{'title_contains'}, 'Tubitv', 'and the expectation');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'fill',
+		target => 'f1', text => 'Donnie Darko' });
+	is($a->{'do'}, 'fill', 'browser fill carries fill');
+	is($a->{'text'}, 'Donnie Darko', 'with the text');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'search',
+		query => 'Donnie Darko Tubi' });
+	is($a->{'do'}, 'search', 'browser search carries search');
+	is($a->{'query'}, 'Donnie Darko Tubi', 'with the query');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'scroll', direction => 'up' });
+	is($a->{'direction'}, 'up', 'browser scroll carries its direction');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'click' });
+	is($a->{'action'}, 'ask', 'a browser click with no target asks');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser', action => 'open' });
+	is($a->{'action'}, 'ask', 'a browser open with no url asks');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'browser' });
+	is($a->{'action'}, 'ask', 'a browser act with no action asks');
+
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'read' });
 	is($a->{'action'}, 'screen_context', 'act screen read becomes screen_context');
 
@@ -525,6 +550,12 @@ my $dir = tempdir(CLEANUP => 1);
 		'the open shape is a placeholder, never a literal app to copy');
 	like($prompt, qr/\{"verb":"act","app":"<app>","do":"close"\}/,
 		'and the close shape is a placeholder too');
+	like($prompt, qr/\{"verb":"act","do":"browser","action":"read"\}/,
+		'the browser read shape is offered');
+	like($prompt, qr/\{"verb":"act","do":"browser","action":"click","target":"b3"\}/,
+		'and the browser action shape');
+	like($prompt, qr/For the JawnOS browser use act with do "browser"/,
+		'with the browser rule');
 	unlike($prompt, qr/"app":"configure","do":"open"/,
 		'so open music cannot copy configure from the example');
 	like($prompt, qr/for open and close the app is the app the person named/,

@@ -73,6 +73,59 @@ class RequestValidationTests(unittest.TestCase):
             self.assertIsNone(error)
             self.assertEqual(request, {"cmd": "read"})
 
+    def test_click_fill_type_scroll_and_history(self):
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "click", "target": "b3"}))
+        self.assertIsNone(error)
+        self.assertEqual(request, {"cmd": "click", "target": "b3"})
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "fill", "target": "f1", "text": "Donnie Darko"}))
+        self.assertIsNone(error)
+        self.assertEqual(request["cmd"], "fill")
+        self.assertEqual(request["text"], "Donnie Darko")
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "type", "target": "f1", "text": " more"}))
+        self.assertEqual(request["cmd"], "type")
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "scroll", "direction": "up", "amount": "5"}))
+        self.assertEqual(request, {"cmd": "scroll", "direction": "up", "amount": 5})
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "scroll", "direction": "forward", "amount": 99}))
+        self.assertEqual(request["direction"], "down")
+        self.assertEqual(request["amount"], 20)
+        for cmd in ("back", "forward", "reload"):
+            request, error = browser.control_parse_request(json.dumps({"cmd": cmd}))
+            self.assertEqual(request, {"cmd": cmd})
+
+    def test_search_and_expect(self):
+        request, error = browser.control_parse_request(
+            json.dumps({"cmd": "search", "query": "Donnie Darko Tubi"}))
+        self.assertIsNone(error)
+        self.assertEqual(request, {"cmd": "search", "query": "Donnie Darko Tubi"})
+        request, error = browser.control_parse_request(json.dumps({
+            "cmd": "click", "target": "b3",
+            "expect": {"url_contains": "tubitv", "title_contains": "Donnie"},
+        }))
+        self.assertIsNone(error)
+        self.assertEqual(request["expect"]["url_contains"], "tubitv")
+
+    def test_action_requests_need_their_fields(self):
+        cases = [
+            {"cmd": "click"},
+            {"cmd": "fill", "target": "f1"},
+            {"cmd": "fill", "text": "x"},
+            {"cmd": "type", "target": "f1", "text": 5},
+            {"cmd": "scroll", "direction": "sideways"},
+            {"cmd": "scroll", "amount": "lots"},
+            {"cmd": "search"},
+            {"cmd": "read", "expect": {"other": "x"}},
+            {"cmd": "click", "target": "b3", "expect": "nope"},
+        ]
+        for payload in cases:
+            request, error = browser.control_parse_request(json.dumps(payload))
+            self.assertIsNone(request, payload)
+            self.assertTrue(error, payload)
+
     def test_focus_and_ping(self):
         self.assertEqual(browser.control_parse_request('{"cmd":"focus"}'), ({"cmd": "focus"}, None))
         self.assertEqual(browser.control_parse_request('{"cmd":"ping"}'), ({"cmd": "ping"}, None))
@@ -94,9 +147,66 @@ class RequestValidationTests(unittest.TestCase):
         self.assertEqual(payload["url"], "https://example.com/")
         self.assertEqual(payload["title"], "Example")
         self.assertTrue(payload["loading"])
+        self.assertEqual(payload["controls"], [])
         pay = browser.snapshot_payload(None, None, None, None)
         self.assertEqual(pay["url"], "")
         self.assertFalse(pay["truncated"])
+
+    def test_snapshot_controls_are_sanitized_and_capped(self):
+        raw = [
+            {"key": "b1", "role": "button", "label": "  Search   now ", "field": False},
+            {"key": "f1", "role": "textbox", "label": "Query", "field": True,
+             "value": "a" * 300},
+            {"key": "x9", "role": "button", "label": "bad key"},
+            {"key": "b1", "role": "button", "label": "duplicate"},
+            {"key": "b2", "role": "link", "label": "Film",
+             "href": "https://tubitv.com/movies/1", "checked": 1},
+            "not a dict",
+        ]
+        out = browser.snapshot_controls(raw)
+        self.assertEqual([c["key"] for c in out], ["b1", "f1", "b2"])
+        self.assertEqual(out[0]["label"], "Search now")
+        self.assertEqual(len(out[1]["value"]), 140)
+        self.assertTrue(out[1]["field"])
+        self.assertEqual(out[2]["href"], "https://tubitv.com/movies/1")
+        self.assertTrue(out[2]["checked"])
+        self.assertEqual(len(browser.snapshot_controls(raw, limit=1)), 1)
+
+    def test_resolve_control_target_by_key_or_unique_label(self):
+        controls = [
+            {"key": "b1", "label": "Search"},
+            {"key": "b2", "label": "Play"},
+            {"key": "b3", "label": "Play trailer"},
+        ]
+        self.assertEqual(browser.resolve_control_target(controls, "b2"), ("b2", None))
+        self.assertEqual(browser.resolve_control_target(controls, "search"), ("b1", None))
+        self.assertEqual(browser.resolve_control_target(controls, "Play"), ("b2", None))
+        key, error = browser.resolve_control_target(controls, "Pla")
+        self.assertIsNone(key)
+        self.assertIn("More than one", error)
+        key, error = browser.resolve_control_target(controls, "b9")
+        self.assertIsNone(key)
+        self.assertIn("read the page again", error)
+        key, error = browser.resolve_control_target(controls, "missing")
+        self.assertIsNone(key)
+        self.assertIn("could not find", error)
+
+    def test_destructive_labels_and_expect_check(self):
+        for label in ("Delete", "Buy now", "Sign out", "Pay"):
+            self.assertTrue(browser.control_is_destructive({"label": label}), label)
+        for label in ("Search", "Play", "Sign in"):
+            self.assertFalse(browser.control_is_destructive({"label": label}), label)
+        snap = browser.snapshot_payload(
+            "https://tubitv.com/movies/1", "Donnie Darko", False, "Watch now")
+        result = browser.control_expect_check(snap, {
+            "url_contains": "tubitv", "title_contains": "donnie",
+            "text_contains": "watch"})
+        self.assertEqual(result["verified"], 1)
+        self.assertEqual(result["verify_miss"], [])
+        result = browser.control_expect_check(snap, {"title_contains": "Other"})
+        self.assertEqual(result["verified"], 0)
+        self.assertEqual(result["verify_miss"], ["title_contains"])
+        self.assertEqual(browser.control_expect_check(snap, {}), {})
 
 
 class ServerTests(unittest.TestCase):

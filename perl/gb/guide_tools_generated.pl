@@ -1170,6 +1170,21 @@ our @guide_tools_generated = (
 			'url' => 'the http or https address to open; optional when browser is named',
 		},
 	},
+	{
+		name => 'browser',
+		desc => 'work the JawnOS browser\'s current page. Set "do" to read (the page\'s title, URL, visible text and keyed controls), click (target is a control key like b3 or f1 from the read), fill (replace a field\'s value; target and text) or type (append text to a field; target and text), scroll (direction up or down, amount 1 to 20), back, forward, reload, search (query) or open (url). Read first: keys are b1, b2 for links and buttons and f1, f2 for fields, and a key is valid only for the read it came from; a label that matches exactly one control also works as target. Every action returns a fresh read. Destructive controls are refused; never fill a password field. Carry "expect" as JSON with url_contains, title_contains or text_contains to check the result',
+		example => '{"action":"browser","do":"read"}',
+		args => {
+			'amount' => '3',
+			'direction' => 'up or down for scroll',
+			'do' => 'read, click, fill, type, scroll, back, forward, reload, search or open',
+			'expect' => 'optional JSON: url_contains, title_contains, text_contains',
+			'query' => 'search words for search',
+			'target' => 'a control key from the read (b3, f1) or a unique label',
+			'text' => 'the text for fill or type',
+			'url' => 'the http or https address for open',
+		},
+	},
 );
 
 1;

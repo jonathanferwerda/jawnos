@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6720 - guide: work the JawnOS browser page with keyed controls, fill/type/scroll/history/search/open and a fresh read after each action
 - v0.1.6719 - accessibility: move gaze, face and voice controls to Display and hold the gaze camera across gesture windows
 - v0.1.6718 - guide: plain couldn't-do refusal, delayed write check, and mute wiring
 - v0.1.6717 - agent-write-mcp: yield long tools so the agent keeps its prompt cache warm

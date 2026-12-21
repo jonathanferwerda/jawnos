@@ -2260,7 +2260,7 @@ sub guide_terminal_read {
 # here; `app` covers a write through an app action (a read through one is rare and
 # dropping the cache for it only costs a model turn).
 my %GUIDE_WRITE_ACTION = map { $_ => 1 } qw(
-	app create update delete promote discard stop page remote remind schedule
+	app create update delete promote discard stop page browser remote remind schedule
 	generate undo request_tool program accessibility_action
 );
 

@@ -1289,6 +1289,15 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			unless ref $r eq 'HASH';
 		return $r;
 	}
+	# Working the JawnOS browser page: a closed action set over its local
+	# control socket. Page text and control lists stay volatile for the turn;
+	# the prompt block carries the full snapshot to the next model step.
+	if ($name eq 'browser') {
+		my $r = eval { &subs::guide_device_browse($action) };
+		$r = { ok => 0, error => 'The browser command did not run.', speech => 'The browser command did not run.' }
+			unless ref $r eq 'HASH';
+		return $r;
+	}
 	# Playing media is a built-in too. `_guide_primitive_execute` owns the line
 	# between a named search and a bare resume, so a program step, a learned verb,
 	# a binding and the voice's remote executor all share one answer.

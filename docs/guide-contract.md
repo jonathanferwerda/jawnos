@@ -48,7 +48,17 @@ person's own words, never an epoch.
 `open_url` opens `url` (an http or https address; a bare host with a dot is made
 https) in `browser` when named (including `jawnos-browse`, the JawnOS browser),
 or the system browser, on the desktop, and through the phone's `open.url`
-bridge on Android. `screen` with `action: "read"`
+bridge on Android. `act` with `do: "browser"` works the JawnOS browser page:
+`action` (or `op`) is `read`, `click`, `fill`, `type`, `scroll`, `back`,
+`forward`, `reload`, `search` or `open`. A click, fill or type takes `target` (a
+key such as `b3` or `f1` from the last read, or a label matching exactly one
+control); fill and type take `text` (fill replaces the value, type appends to
+it); search takes `query`; open takes `url`; scroll takes `direction` and
+`amount`; `expect` may carry `url_contains`, `title_contains` or
+`text_contains`. The next turn receives a `BROWSER PAGE` block with the page's
+title, URL, keyed controls and visible text, which stays volatile for that
+turn and is never stored. Destructive controls are refused, and a password or
+file field is never filled. `screen` with `action: "read"`
 returns the active screen's visible text and node ids. On the phone it uses the
 Android accessibility service; on an X11 desktop it runs at the OS level through
 `scripts/desktop_x11.pl` (xdotool/xprop window identity and geometry, ImageMagick

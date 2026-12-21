@@ -659,6 +659,138 @@ sub guide_contract_normalize {
 			$screen{'confirmed'} = $action->{'confirmed'} if defined $action->{'confirmed'};
 			return \%screen;
 		}
+		if ($do eq 'browser' || $do eq 'browse') {
+			my $sub = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(action op sub)) {
+					my $v = $bag->{$k};
+					next if !defined $v || ref $v || !length "$v";
+					$sub = lc "$v"; last;
+				}
+				last if length $sub;
+			}
+			$sub =~ s/^\s+|\s+$//g;
+			$sub =~ s/[-\s]+/_/g;
+			return { action => 'ask', text => 'What should I do in the browser?' }
+				unless length $sub;
+			my %alias = (
+				snapshot => 'read', get => 'read', describe => 'read',
+				press => 'click', tap => 'click',
+				set => 'fill', enter => 'fill',
+				navigate => 'open', goto => 'open', go => 'open', visit => 'open', url => 'open',
+				find => 'search', query => 'search',
+				refresh => 'reload', backward => 'back', raise => 'focus',
+			);
+			$sub = $alias{$sub} if defined $alias{$sub};
+			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, fill, type, scroll, back, forward, reload or focus.' }
+				unless $sub =~ /^(?:read|open|search|click|fill|type|scroll|back|forward|reload|focus)$/;
+			my %browse = (action => 'browser', do => $sub);
+			my $target = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(target key control element id)) {
+					my $v = $bag->{$k};
+					next if !defined $v || ref $v || !length "$v";
+					$target = "$v"; last;
+				}
+				last if length $target;
+			}
+			$target =~ s/^\s+|\s+$//g;
+			if ($sub eq 'click' || $sub eq 'fill' || $sub eq 'type') {
+				return { action => 'ask', text => ($sub eq 'click'
+					? 'Which browser control should I click?'
+					: 'Which browser field should I ' . $sub . '?') }
+					unless length $target;
+				$browse{'target'} = substr($target, 0, 120);
+			}
+			if ($sub eq 'fill' || $sub eq 'type') {
+				my $text_value;
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(text value)) {
+						my $v = $bag->{$k};
+						next unless defined $v && !ref $v;
+						$text_value = "$v"; last;
+					}
+					last if defined $text_value;
+				}
+				return { action => 'ask', text => 'What should I type?' }
+					unless defined $text_value && length $text_value;
+				$browse{'text'} = substr($text_value, 0, 2000);
+			}
+			if ($sub eq 'open') {
+				my $url = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(url address link href)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$url = "$v"; last;
+					}
+					last if length $url;
+				}
+				$url =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'Which address should I open?' } unless length $url;
+				$browse{'url'} = substr($url, 0, 1800);
+			}
+			if ($sub eq 'search') {
+				my $query = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(query q search words text)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$query = "$v"; last;
+					}
+					last if length $query;
+				}
+				$query =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'What should I search for?' } unless length $query;
+				$browse{'query'} = substr($query, 0, 300);
+			}
+			if ($sub eq 'scroll') {
+				my $direction = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					my $v = $bag->{'direction'};
+					next if !defined $v || ref $v || !length "$v";
+					$direction = lc "$v"; last;
+				}
+				$direction =~ s/^\s+|\s+$//g;
+				$direction = 'up' if $direction =~ /^(?:up|backward|back)$/;
+				$direction = 'down' unless $direction eq 'up';
+				my $amount;
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					my $v = $bag->{'amount'};
+					next unless defined $v && !ref $v && "$v" =~ /^\d+$/;
+					$amount = int($v); last;
+				}
+				$browse{'direction'} = $direction;
+				$browse{'amount'} = $amount if defined $amount;
+			}
+			if (defined $action->{'new_tab'}) {
+				$browse{'new_tab'} = $action->{'new_tab'} ? 1 : 0;
+			} elsif (defined $params->{'new_tab'}) {
+				$browse{'new_tab'} = $params->{'new_tab'} ? 1 : 0;
+			}
+			my $expect = $action->{'expect'};
+			$expect = $params->{'expect'} if !defined $expect;
+			if (ref $expect eq 'HASH') {
+				my %clean;
+				foreach my $k (qw(url_contains title_contains text_contains)) {
+					my $v = $expect->{$k};
+					next unless defined $v && !ref $v && length "$v";
+					$clean{$k} = substr("$v", 0, 200);
+				}
+				$browse{'expect'} = \%clean if %clean;
+			}
+			elsif (defined $expect && !ref $expect && length "$expect") {
+				$browse{'expect'} = substr("$expect", 0, 500);
+			}
+			return \%browse;
+		}
 		if (length $app && $do eq 'open') {
 			return { action => 'open_app', app => $app };
 		}
