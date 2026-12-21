@@ -131,6 +131,9 @@ if ($mode eq 'read') {
 elsif ($mode eq 'prose') {
 	$text = 'Plain prose summary with no JSON action.';
 }
+elsif ($mode eq 'unicode') {
+	$text = $plain->encode({ action => 'done', text => "UNI\x{2014}DONE" });
+}
 elsif ($mode eq 'write' || $mode eq 'write_outside' || $mode eq 'read_write') {
 	$text = $turns == 0
 		? $plain->encode({ action => 'write', path => '.worktrees/task/lib/Out.pm', content => "package Out;\n1;\n" })
@@ -287,6 +290,13 @@ like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restart
 	my ($c, $r) = spawn_call(11, { task => 'Say something.' }, 'prose');
 	is($r->{result}{isError}, 0, 'a prose final answer is not an error');
 	like($r->{result}{content}[0]{text} // '', qr/Plain prose summary/, 'prose reply is returned as the summary');
+}
+
+# --- a non-ASCII reply is parsed, not bounced on wide characters ------------
+{
+	my ($c, $r) = spawn_call(110, { task => 'Answer with a dash.' }, 'unicode');
+	is($r->{result}{isError}, 0, 'a non-ASCII model reply does not fail the spawn');
+	like($r->{result}{content}[0]{text} // '', qr/UNI\x{2014}DONE/, 'and the unicode summary is returned');
 }
 
 # --- a malformed action gets one bounce, then finishes -----------------------

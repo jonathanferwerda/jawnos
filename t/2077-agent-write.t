@@ -1124,6 +1124,24 @@ like($mattr->[1]{result}{content}[0]{text} // '', qr/agent=mcp:zed/, 'MCP sets J
 	ok(!$mg->[2]{result}{isError}, 'a phrase grep is not bounced');
 	like($mg->[2]{result}{content}[0]{text} // '', qr/no matches.*jawnos_semantic/s,
 		'and a phrase miss points at jawnos_semantic');
+
+	# --- a misspelled argument names the closest allowed key -----------------
+	($code, $mg, $err) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 46, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'Thing', max_casesensitive => 1 } } },
+		{ jsonrpc => '2.0', id => 47, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'sub thing', path => 'lib/Thing.pm', max_matches => 5, case_sensitive => JSON::PP::true() } } },
+	);
+	is($code, 0, 'MCP typo-argument session exits 0') or diag("stderr: $err");
+	ok($mg->[0]{error}, 'an unknown argument is a JSON-RPC error');
+	is($mg->[0]{error}{code}, -32602, 'an unknown argument is -32602');
+	my $typo = $mg->[0]{error}{message} // '';
+	like($typo, qr/unknown argument 'max_casesensitive'/, 'the error keeps the unknown argument name');
+	like($typo, qr/did you mean/, 'the error suggests a likely argument');
+	like($typo, qr/case_sensitive/, 'the suggestion names case_sensitive');
+	ok(!$mg->[1]{result}{isError}, 'the spelled-out argument list is accepted');
+	like($mg->[1]{result}{content}[0]{text} // '', qr/Thing\.pm:2:.*sub thing/,
+		'and a case-sensitive grep with max_matches returns the match');
 }
 
 ($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',

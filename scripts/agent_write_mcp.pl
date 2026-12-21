@@ -24,6 +24,11 @@ use threads::shared;
 # a client that caches the tool prefix at the model provider keeps its hit after
 # a restart or a profile switch. The same encoder writes every response.
 my $JSON = JSON::PP->new->utf8->canonical;
+# A string that is already decoded characters (a model reply, a child's JSON
+# stdout) must not go through the utf8 decoder: JSON::PP throws "Wide character
+# in subroutine entry" on any non-ASCII character (an em-dash in a reply used to
+# bounce every subagent turn).
+my $JSON_CHARS = JSON::PP->new->canonical;
 my $REPO = abs_path("$Bin/..");
 my $WRITE = "$Bin/agent_write.pl";
 my $MAX_LINE = 5 * 1024 * 1024;
@@ -671,11 +676,62 @@ sub is_bool {
 	return 0;
 }
 
+sub edit_distance {
+	my ($a, $b) = @_;
+	$a = '' unless defined $a;
+	$b = '' unless defined $b;
+	return length $b unless length $a;
+	return length $a unless length $b;
+	my @a = split //, $a;
+	my @b = split //, $b;
+	my @prev = (0 .. scalar @b);
+	for my $i (1 .. scalar @a) {
+		my @cur = ($i);
+		for my $j (1 .. scalar @b) {
+			my $cost = $a[$i - 1] eq $b[$j - 1] ? 0 : 1;
+			my $del = $prev[$j] + 1;
+			my $ins = $cur[$j - 1] + 1;
+			my $sub = $prev[$j - 1] + $cost;
+			$cur[$j] = $del < $ins ? ($del < $sub ? $del : $sub) : ($ins < $sub ? $ins : $sub);
+		}
+		@prev = @cur;
+	}
+	return $prev[-1];
+}
+
+sub nearest_key {
+	my ($k, @allowed) = @_;
+	return undef unless defined $k && length $k;
+	my ($best, $best_d);
+	for my $cand (@allowed) {
+		my $d = edit_distance($k, $cand);
+		if (!defined $best_d || $d < $best_d) {
+			$best = $cand;
+			$best_d = $d;
+		}
+	}
+	return $best if defined $best_d && $best_d <= 2;
+	# A key that glues two allowed names together (max_casesensitive) is far
+	# from either by edit distance: fall back to the compact spelling.
+	my $plain = lc $k;
+	$plain =~ s/_//g;
+	for my $cand (@allowed) {
+		my $cp = lc $cand;
+		$cp =~ s/_//g;
+		next unless length $cp;
+		return $cand if index($plain, $cp) >= 0 || index($cp, $plain) >= 0;
+	}
+	return undef;
+}
+
 sub check_keys {
 	my ($href, @allowed) = @_;
 	my %ok = map { $_ => 1 } @allowed;
 	for my $k (sort keys %$href) {
-		return "unknown argument '$k'" unless $ok{$k};
+		next if $ok{$k};
+		my $sug = nearest_key($k, @allowed);
+		return "unknown argument '$k' (did you mean '$sug'?)" if defined $sug;
+		return "unknown argument '$k'" . (@allowed ? ' (allowed: ' . join(', ', @allowed) . ')' : '');
 	}
 	return undef;
 }
@@ -848,12 +904,34 @@ sub call_grep_tool {
 	}
 	elsif (-d $abs) {
 		my $target = length $rel ? $rel : '.';
-		my ($code, $out, $err) = run_cmd_capture(undef, 30, 'git', '-C', $root,
-			'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
-		return (tool_result('search failed: ' . ($err || 'git ls-files failed'), 1), undef) if $code != 0 && !length $out;
-		for my $f (split /\0/, ($out // '')) {
-			next unless length $f;
-			push @files, $f;
+		# Fast path: let git find the files whose lines match before Perl reads
+		# them. Any hiccup falls back to listing every candidate with ls-files.
+		my @gcmd = ('git', '-C', $root, 'grep', '-l', '-I', '--no-color', '--untracked', '--full-name');
+		push @gcmd, '-i' unless $case;
+		push @gcmd, '--perl-regexp', '-e', $pattern, '--', $target;
+		my ($gcode, $gout, $gerr) = run_cmd_capture(undef, 30, @gcmd);
+		$gout = '' unless defined $gout;
+		$gerr = '' unless defined $gerr;
+		# A zero-match grep (exit 1, quiet) is a usable answer; a git error or
+		# an unsupported -P engine falls back to ls-files below.
+		my $gusable = ($gcode == 0 || ($gcode == 1 && !length $gerr))
+			&& $gerr !~ /unsupported|not supported|perl-regexp|-P\b|invalid|malformed|cannot use/i;
+		if ($gusable) {
+			for my $f (split /\n/, $gout) {
+				next unless length $f;
+				# git grep prints each path relative to its -C directory (the
+				# worktree root), which is also the root Perl joins to $f.
+				push @files, $f;
+			}
+		}
+		else {
+			my ($code, $out, $err) = run_cmd_capture(undef, 30, 'git', '-C', $root,
+				'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
+			return (tool_result('search failed: ' . ($err || 'git ls-files failed'), 1), undef) if $code != 0 && !length $out;
+			for my $f (split /\0/, ($out // '')) {
+				next unless length $f;
+				push @files, $f;
+			}
 		}
 	}
 	else {
@@ -1053,7 +1131,7 @@ sub call_tests_tool {
 	my ($code, $out, $err) = run_cmd_capture($REPO, 30,
 		$^X, "$REPO/scripts/tests_for.pl", '--json', '--files', @clean);
 	my $raw = length $out ? $out : $err;
-	my $decoded = eval { $JSON->decode(decode_text($raw)) };
+	my $decoded = eval { $JSON_CHARS->decode(decode_text($raw)) };
 	my $text;
 	if (ref $decoded eq 'HASH' && ref $decoded->{tests} eq 'ARRAY') {
 		my @lines = sprintf('tests for %d path(s) (%d):', scalar(@clean), scalar(@{ $decoded->{tests} }));
@@ -1116,7 +1194,7 @@ sub call_focus_tool {
 	my ($code, $out, $err) = run_cmd_capture($REPO, 60,
 		$^X, "$REPO/scripts/code_index.pl", '--query', $query, '--limit', $limit, '--paths', $cmd_filter);
 	my $rawout = length($out) ? $out : $err;
-	my $decoded = eval { $JSON->decode(decode_text($rawout)) };
+	my $decoded = eval { $JSON_CHARS->decode(decode_text($rawout)) };
 	if (!(ref $decoded eq 'HASH' && $decoded->{ok})) {
 		my $error = (ref $decoded eq 'HASH' && defined $decoded->{error})
 			? $decoded->{error} : (decode_text($rawout) || 'focus query failed');
@@ -1213,7 +1291,7 @@ sub call_semantic_tool {
 	my ($code, $out, $err) = run_cmd_capture($REPO, 60, @cmd);
 	my $raw = length($out) ? $out : $err;
 	my $text = decode_text($raw);
-	my $decoded = eval { $JSON->decode($text) };
+	my $decoded = eval { $JSON_CHARS->decode($text) };
 	if (ref $decoded eq 'HASH' && $decoded->{ok}) {
 		my @lines = ('code index (' . ($decoded->{model} // '') . '):');
 		for my $row (@{ $decoded->{matches} || [] }) {
@@ -1323,7 +1401,7 @@ sub spawn_parse_action {
 	my $end = rindex($t, '}');
 	return undef if $end < $start;
 	my $candidate = substr($t, $start, $end - $start + 1);
-	my $act = eval { $JSON->decode($candidate) };
+	my $act = eval { $JSON_CHARS->decode($candidate) };
 	return undef unless ref $act eq 'HASH';
 	return $act;
 }
@@ -1609,9 +1687,12 @@ sub spawn_loop {
 		push @$messages, { role => 'assistant', content => $reply };
 		my $act = spawn_parse_action($reply);
 		if (!$act) {
-			if (spawn_looks_action($reply) && $turns < $opt->{max_turns}) {
-				push @$messages, { role => 'user', content => 'Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one JSON object on one line and nothing else.' };
-				next;
+			if (spawn_looks_action($reply)) {
+				if ($turns < $opt->{max_turns}) {
+					push @$messages, { role => 'user', content => 'Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one JSON object on one line and nothing else.' };
+					next;
+				}
+				last;
 			}
 			$final = "$reply";
 			$final =~ s/^\s+|\s+$//g;
