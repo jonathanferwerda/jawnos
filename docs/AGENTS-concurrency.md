@@ -211,9 +211,10 @@ tested waves on `working` and runs with `--trunk working --no-apply`, so it neve
 checkout.
 
 `testing` is the release candidate between them. `jawnos-land-testing.timer` runs
-`scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart` daily (03:00
-by default): it takes a per-destination promotion lock (two promotions of testing never overlap; the
-release can run at the same time), requires `testing` to be an
+`scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart` daily (05:00
+by default, after the Monday 04:00 release, so the release promotes yesterday's tested
+candidate before the new candidate is gated): it takes a per-destination promotion lock (two
+promotions of testing never overlap; the release can run at the same time), requires `testing` to be an
 ancestor of `working`, runs the
 **release tier** over the files changed since `main` when `testing` has no tested record for the
 working tip, and fast-forwards `testing`. `--no-apply` (not just `--no-restart`) is what leaves the

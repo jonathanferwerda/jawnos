@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6709 - promoter: fix CI audits and run testing after the weekly release
 - v0.1.6708 - voice: stop closes the open session; music transport verifies after cache lag
 
 ## 2026-12-20

@@ -8,6 +8,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use Cwd qw(abs_path);
 use File::Find;
 use JawnOSTest;
 
@@ -70,16 +71,21 @@ my %known = map { $_ => 1 } qw(
 	usb.list
 	uwb.status
 	voip.status
+	pointer.click
+	pointer.drag
+	pointer.hide
+	pointer.move
 );
 
-my $root = "$FindBin::Bin/..";
+my $root = abs_path("$FindBin::Bin/..");
 my @files;
 File::Find::find({
 	no_chdir => 1,
 	wanted   => sub {
 		my $path = $File::Find::name;
+		(my $rel = $path) =~ s{^\Q$root\E/?}{};
 		push @files, $path if -f $path && $path =~ /\.(?:pl|pm)$/
-			&& $path !~ m{/(?:\.shots|\.stage|\.git)(?:/|$)};
+			&& $rel !~ m{(?:^|/)(?:\.shots|\.stage|\.git|\.worktrees)(?:/|$)};
 	},
 }, $root);
 push @files, "$root/jawn" if -f "$root/jawn";

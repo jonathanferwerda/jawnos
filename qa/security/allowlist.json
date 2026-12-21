@@ -166,5 +166,29 @@
 		"path": "lib/JawnOS/Domain/Remote.pm",
 		"evidence": "$rm->{'ua'}->insecure(1);",
 		"reason": "remote_relay_request tries every proved route first. Only a certificate-verify failure on a signed relay sets the agent insecure for one retry, so a public manager wildcard or an IP route does not dead-end the drain; the request is still signed by the peer rail."
+	},
+	{
+		"id": "tls.insecure",
+		"path": "lib/JawnOS/Controller/manager_misc14.pm",
+		"evidence": "$ua->insecure(1);",
+		"reason": "The relay hop forwards one roster target's request, signed as this relay, over the target's route walk. A target whose manager port serves the public wildcard or generated self-signed certificate cannot be verified against the house CA, so the lenient rail is the fallback; the caller was admitted by peer_verify and peer_allows and every forwarded request carries this relay's peer signature."
+	},
+	{
+		"id": "tls.insecure",
+		"path": "lib/JawnOS/Domain/House.pm",
+		"evidence": "$ua->insecure(1);",
+		"reason": "The route-speed probe sends only the signed peer speed request to each candidate route in the shared plan. A route's manager port can carry the public wildcard or generated self-signed certificate that the house CA cannot prove, and an unenrolled peer has no leaf; the signed request is the proof and the probe returns only latency and byte counts."
+	},
+	{
+		"id": "tls.insecure",
+		"path": "lib/JawnOS/Domain/Remote.pm",
+		"evidence": "$ua->insecure(1);",
+		"reason": "peer_hop_call asks another roster machine to relay one signed request. Both hops ride the peer signature (this machine signs the hop, the relay re-signs the forwarded request), and the relay walk shares remote_relay_routes, whose manager port can serve the public wildcard or generated self-signed certificate. No response is trusted beyond the relay's signed answer."
+	},
+	{
+		"id": "tls.insecure",
+		"path": "lib/JawnOS/Manager/Part08.pm",
+		"evidence": "$remote->{'ua'}->insecure(1);",
+		"reason": "sync_peer_fetch tries each peer route over the verified agent first. Only a certificate-verify failure on the signed rail sets the agent lenient for the one retry, so a public manager wildcard or stale listener port does not dead-end the row stream; the request is signed by the peer key and the sealed batch is still authenticated. It mirrors remote_relay_request's fallback."
 	}
 ]

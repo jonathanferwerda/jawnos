@@ -50,10 +50,11 @@ which is the authority. Run it by hand with `perl scripts/db_integrity.pl` (or
 The landing coordinator, testing candidate, release and warden units. Their
 install and authority rules are in `docs/AGENTS-concurrency.md`. The chain is
 `working -> testing -> main`: the coordinator lands tested waves on `working`,
-`jawnos-land-testing` gates the newest working tip and moves `testing` (daily,
-leaving the primary on main), and `jawnos-land-promote` releases `testing` to
-`main` on the weekly timer. Both promotion units pass `--jobs 2 --nice 10`, so
-their suites yield to the coordinator's landing wave; they take per-destination
+`jawnos-land-testing` gates the newest working tip and moves `testing` (daily at
+05:00, after the Monday 04:00 release, leaving the primary on main), and
+`jawnos-land-promote` releases `testing` to `main` on the weekly timer. Both
+promotion units pass `--jobs 2 --nice 10`, so their suites yield to the
+coordinator's landing wave; they take per-destination
 promotion locks, not the land lock, so testing and main can run at the same
 time. The coordinator is timer-driven, but
 `land_enqueue.pl` nudges it so a new ticket starts a wave now; the timer is the

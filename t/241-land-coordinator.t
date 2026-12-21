@@ -1283,7 +1283,11 @@ subtest 'the systemd units run the coordinator and point the timer at it' => sub
 	like($tservice, qr/--trunk working --main testing --no-apply --no-restart/,
 		'the testing job gates working and leaves the primary');
 	like($tservice, qr/--jobs 2 --nice 10/, 'and yields to the landing wave as well');
-	like($ttimer, qr/OnCalendar=\*-\*-\* 03:00:00/, 'the candidate is daily by default');
+	like($ttimer, qr/OnCalendar=\*-\*-\* 05:00:00/, 'the candidate is daily by default, after the weekly release');
+	my ($ptime) = $ptimer =~ /OnCalendar=.*?(\d\d:\d\d:\d\d)/;
+	my ($ttime) = $ttimer =~ /OnCalendar=.*?(\d\d:\d\d:\d\d)/;
+	ok($ptime && $ttime && $ptime lt $ttime,
+		'the weekly release runs before the candidate on its day, so main gets yesterday\'s candidate');
 	like($service, qr{--trunk working --no-apply}, 'the coordinator lands to working without touching main');
 	unlike($service, qr/^ExecStart=.*--promote-now/m, 'a drain does not release by itself');
 	unlike($service, qr/^Nice=/m, 'the drain is not nicened below the agents');
