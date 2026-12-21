@@ -34,6 +34,8 @@ like($router, qr/^\tstartMenu:\s*function\s*\(a\)\s*\{.*?startMenuToggle\(\)/ms,
 like($matrix, qr/cmd:'startMenu'/, 'the console router matrix covers startMenu');
 like($cli, qr/^def cmd_start_menu\b/m, 'jawnosctl has a start-menu command');
 like($cli, qr{/manager/start_menu/toggle}, 'the command POSTs the toggle route');
+like($cli, qr/post_form\("\/manager\/start_menu\/toggle", \{"toggle": 1\}\)/,
+	'with a non-empty form body so the manager client uses POST, not GET');
 like($cli, qr/sub\.add_parser\("start-menu"/, 'the CLI exposes start-menu');
 like($help, qr/Sway desktop a Super tap opens or closes the same menu/,
 	'the start menu help topic names the Sway Super key');

@@ -132,7 +132,7 @@ def cmd_start_menu(args):
     from . import usage
     try:
         client = usage.ManagerClient(jawn_dir=core.load_settings().get("jawn_dir"))
-        answer = client.post_form("/manager/start_menu/toggle", {})
+        answer = client.post_form("/manager/start_menu/toggle", {"toggle": 1})
     except Exception as exc:  # noqa: BLE001 - a CLI reports, never crashes
         sys.stderr.write("jawnosctl: start menu failed: %s\n" % exc)
         return 1
