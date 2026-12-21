@@ -125,15 +125,15 @@ sub privacy_state {
 			privacy_filter => {
 				enabled    => 1,
 				mode       => 'all',
-				categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
-				restore    => { secret => 0, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
+				categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1, sensitive => 1 },
+				restore    => { secret => 0, personal => 1, profanity => 1, anatomy => 1, custom => 1, sensitive => 1 },
 			},
 		});
 	};
 	$policy ||= {
 		enabled => 1,
-		categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
-		restore => { secret => 0, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
+		categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1, sensitive => 1 },
+		restore => { secret => 0, personal => 1, profanity => 1, anatomy => 1, custom => 1, sensitive => 1 },
 		vault => { enabled => 1, ttl => 14400, refresh => 1800 },
 	};
 	my $state = eval { subs::privacy_filter_start($policy, length $use ? $use : undef) };
@@ -854,7 +854,7 @@ sub symbol_valid {
 # (any kind) as the end, or the last line of the file.
 sub read_symbol_body {
 	my ($abs, $rel, $sym, $scope, $limit, $cap, $fallback_start) = @_;
-	return (tool_result("$rel is not readable: too large", 1), undef) if -s $abs > 5_000_000;
+	return (tool_result(privacy_filter_text("$rel is not readable: too large", $scope), 1), undef) if -s $abs > 5_000_000;
 	my ($code, $out, $err) = run_cmd_capture($REPO, 30,
 		$^X, "$REPO/scripts/where.pl", '--outline', $abs);
 	my $otext = decode_text(defined $out ? $out : '');
@@ -895,17 +895,17 @@ sub read_symbol_body {
 			return (tool_result(privacy_filter_text($msg, $scope), 1), undef);
 		}
 	}
-	open(my $fh, '<:raw', $abs) or return (tool_result("cannot read $rel: $!", 1), undef);
+	open(my $fh, '<:raw', $abs) or return (tool_result(privacy_filter_text("cannot read $rel: $!", $scope), 1), undef);
 	local $/;
 	my $raw = <$fh>;
 	close $fh;
 	$raw = '' unless defined $raw;
-	return (tool_result("$rel is a binary file", 1), undef) if index($raw, "\0") >= 0;
+	return (tool_result(privacy_filter_text("$rel is a binary file", $scope), 1), undef) if index($raw, "\0") >= 0;
 	my $text = decode_text($raw);
 	my @lines = split /\n/, $text, -1;
 	my $total = scalar @lines;
 	$start = 1 if $start < 1;
-	return (tool_result("symbol '$sym' starts at line $start, past the end ($total lines) of $rel", 1), undef)
+	return (tool_result(privacy_filter_text("symbol '$sym' starts at line $start, past the end ($total lines) of $rel", $scope), 1), undef)
 		if $start > $total;
 	my $end = $total;
 	if (defined $idx && $idx >= 0 && $idx + 1 <= $#rows) {
@@ -949,8 +949,8 @@ sub call_read_tool {
 	if (defined $symbol) {
 		if (defined $path) {
 			my ($abs, $root, $rel) = resolve_read_path($path);
-			return (tool_result($abs || 'cannot read that path', 1), undef) unless defined $abs && length $abs;
-			return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
+			return (tool_result(privacy_filter_text($abs || 'cannot read that path', $scope), 1), undef) unless defined $abs && length $abs;
+			return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
 			return read_symbol_body($abs, $rel, $symbol, $scope, $limit, $cap, undef);
 		}
 		my ($code, $out, $err) = run_cmd_capture($REPO, 30,
@@ -980,19 +980,19 @@ sub call_read_tool {
 		my ($abs, $root, $rel) = resolve_read_path($hit->{path});
 		return (tool_result(privacy_filter_text($abs || "cannot read $hit->{path}", $scope), 1), undef)
 			unless defined $abs && length $abs;
-		return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
+		return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
 		return read_symbol_body($abs, $rel, $symbol, $scope, $limit, $cap, $hit->{line});
 	}
 	my ($abs, $root, $rel) = resolve_read_path($path);
-	return (tool_result($abs || 'cannot read that path', 1), undef) unless defined $abs && length $abs;
-	return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
-	return (tool_result("cannot read $rel: too large", 1), undef) if -s $abs > 5_000_000;
-	open(my $fh, '<:raw', $abs) or return (tool_result("cannot read $rel: $!", 1), undef);
+	return (tool_result(privacy_filter_text($abs || 'cannot read that path', $scope), 1), undef) unless defined $abs && length $abs;
+	return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
+	return (tool_result(privacy_filter_text("cannot read $rel: too large", $scope), 1), undef) if -s $abs > 5_000_000;
+	open(my $fh, '<:raw', $abs) or return (tool_result(privacy_filter_text("cannot read $rel: $!", $scope), 1), undef);
 	local $/;
 	my $raw = <$fh>;
 	close $fh;
 	$raw = '' unless defined $raw;
-	return (tool_result("$rel is a binary file", 1), undef) if index($raw, "\0") >= 0;
+	return (tool_result(privacy_filter_text("$rel is a binary file", $scope), 1), undef) if index($raw, "\0") >= 0;
 	my $text = decode_text($raw);
 	my @lines = split /\n/, $text, -1;
 	my $total = scalar @lines;
@@ -1042,7 +1042,7 @@ sub call_grep_tool {
 	my ($abs, $root, $rel);
 	if (defined $args->{path} && is_str($args->{path}) && length $args->{path}) {
 		($abs, $root, $rel) = resolve_read_path($args->{path});
-		return (tool_result($abs || 'cannot search that path', 1), undef) unless defined $abs && length $abs;
+		return (tool_result(privacy_filter_text($abs || 'cannot search that path', $scope), 1), undef) unless defined $abs && length $abs;
 	}
 	else {
 		$abs = $PRIMARY_REAL;
@@ -1078,7 +1078,7 @@ sub call_grep_tool {
 		else {
 			my ($code, $out, $err) = run_cmd_capture(undef, 30, 'git', '-C', $root,
 				'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
-			return (tool_result('search failed: ' . ($err || 'git ls-files failed'), 1), undef) if $code != 0 && !length $out;
+			return (tool_result(privacy_filter_text('search failed: ' . ($err || 'git ls-files failed'), $scope), 1), undef) if $code != 0 && !length $out;
 			for my $f (split /\0/, ($out // '')) {
 				next unless length $f;
 				push @files, $f;
@@ -1112,7 +1112,7 @@ sub call_grep_tool {
 			if (@matches >= $max || $bytes >= $MAX_GREP) { $truncated = 1; last FILE; }
 			my $shown = privacy_filter_text($lines[$i], $scope);
 			$shown = substr($shown, 0, 500) . '...' if length($shown) > 500;
-			my $row = $f . ':' . ($i + 1) . ': ' . $shown;
+			my $row = privacy_filter_text($f . ':' . ($i + 1) . ': ' . $shown, $scope);
 			push @matches, $row;
 			$bytes += length($row) + 1;
 		}
@@ -1147,8 +1147,8 @@ sub call_where_tool {
 	my @cmd = ($^X, "$REPO/scripts/where.pl");
 	if (defined $outline && length $outline) {
 		my ($abs, $root, $rel) = resolve_read_path($outline);
-		return (tool_result($abs || 'cannot outline that path', 1), undef) unless defined $abs && length $abs;
-		return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
+		return (tool_result(privacy_filter_text($abs || 'cannot outline that path', $scope), 1), undef) unless defined $abs && length $abs;
+		return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
 		push @cmd, '--outline', $abs;
 	}
 	else {
@@ -1197,8 +1197,8 @@ sub call_run_tool {
 	if (defined $args->{cwd}) {
 		return _bad_arg('cwd must be a string') unless is_str($args->{cwd}) && length $args->{cwd};
 		my ($abs, $root, $rel) = resolve_read_path($args->{cwd});
-		return (tool_result($abs || 'cannot resolve cwd', 1), undef) unless defined $abs && length $abs;
-		return (tool_result("not a folder: $rel", 1), undef) unless -d $abs;
+		return (tool_result(privacy_filter_text($abs || 'cannot resolve cwd', $scope), 1), undef) unless defined $abs && length $abs;
+		return (tool_result(privacy_filter_text("not a folder: $rel", $scope), 1), undef) unless -d $abs;
 		$cwd = $abs;
 	}
 	my ($code, $out, $err, $timed_out) = run_cmd_capture($cwd, $timeout, '/bin/sh', '-c', $cmd);
@@ -1372,10 +1372,10 @@ sub call_tests_tool {
 	for my $raw (@given) {
 		if ($raw =~ m{^/}) {
 			my ($abs, $root, $rel) = resolve_read_path($raw);
-			return _bad_arg("path not allowed: $raw") unless defined $abs && length $abs && defined $root && length $root;
+			return _bad_arg(privacy_filter_text("path not allowed: $raw", $scope)) unless defined $abs && length $abs && defined $root && length $root;
 			my $clean = tests_clean_rel($rel);
-			return _bad_arg("path not allowed: $raw") unless defined $clean;
-			return _bad_arg("path is in a different checkout: $raw")
+			return _bad_arg(privacy_filter_text("path not allowed: $raw", $scope)) unless defined $clean;
+			return _bad_arg(privacy_filter_text("path is in a different checkout: $raw", $scope))
 				if defined $cwd_root && $cwd_root ne $root;
 			$tasks{$root} = 1;
 			push @clean, $clean;
@@ -1383,11 +1383,11 @@ sub call_tests_tool {
 		}
 		my ($task, $rel) = tests_split_path($raw);
 		my $clean = tests_clean_rel($rel);
-		return _bad_arg("path not allowed: $raw") unless defined $clean;
+		return _bad_arg(privacy_filter_text("path not allowed: $raw", $scope)) unless defined $clean;
 		if (defined $task) {
 			my $root = tests_worktree_root($task);
-			return _bad_arg("no such worktree: .worktrees/$task") unless defined $root;
-			return _bad_arg("path is in a different checkout: $raw")
+			return _bad_arg(privacy_filter_text("no such worktree: .worktrees/$task", $scope)) unless defined $root;
+			return _bad_arg(privacy_filter_text("path is in a different checkout: $raw", $scope))
 				if defined $cwd_root && $cwd_root ne $root;
 			$tasks{$root} = 1;
 		}
@@ -1677,15 +1677,15 @@ sub call_focus_tool {
 	return _bad_arg($ce) if defined $ce;
 	$cap //= $MAX_READ;
 	my ($abs, $root, $rel) = resolve_read_path($path);
-	return (tool_result($abs || 'cannot read that path', 1), undef) unless defined $abs && length $abs;
-	return (tool_result("no such file: $rel", 1), undef) unless -f $abs;
-	return (tool_result("cannot read $rel: too large", 1), undef) if -s $abs > 5_000_000;
-	open(my $fh, '<:raw', $abs) or return (tool_result("cannot read $rel: $!", 1), undef);
+	return (tool_result(privacy_filter_text($abs || 'cannot read that path', $scope), 1), undef) unless defined $abs && length $abs;
+	return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
+	return (tool_result(privacy_filter_text("cannot read $rel: too large", $scope), 1), undef) if -s $abs > 5_000_000;
+	open(my $fh, '<:raw', $abs) or return (tool_result(privacy_filter_text("cannot read $rel: $!", $scope), 1), undef);
 	local $/;
 	my $raw = <$fh>;
 	close $fh;
 	$raw = '' unless defined $raw;
-	return (tool_result("$rel is a binary file", 1), undef) if index($raw, "\0") >= 0;
+	return (tool_result(privacy_filter_text("$rel is a binary file", $scope), 1), undef) if index($raw, "\0") >= 0;
 	my $text = decode_text($raw);
 	my @lines = split /\n/, $text, -1;
 	my $total = scalar @lines;

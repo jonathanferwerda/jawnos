@@ -44,7 +44,7 @@ sub policy {
 my $def = subs::privacy_filter_defaults();
 ok($def->{'enabled'}, 'the filter is on by default');
 is($def->{'mode'}, 'remote', 'and applies to remote providers by default');
-for my $cat (qw(secret personal profanity anatomy custom)) {
+for my $cat (qw(secret personal profanity anatomy custom sensitive)) {
 	ok($def->{'categories'}{$cat}, "default category $cat is on");
 }
 ok($def->{'restore'}{personal}, 'personal placeholders are restored by default');
@@ -227,6 +227,40 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 	unlike($named, qr/Jordan|Alexandria/, 'known names from the environment are hidden');
 	my $os = subs::privacy_filter_start(subs::privacy_filter_policy('alibaba', 'test', { privacy_filter => { known_names => 0 } }));
 	like(subs::privacy_filter_apply($os, 'Jordan told Alexandria'), qr/Jordan/, 'known_names can be turned off');
+}
+
+# location, sensitive, name-case and pattern additions
+{
+	my $state = subs::privacy_filter_start(policy('alibaba', { privacy_filter => { known_names => 0 } }));
+	my $spaced = subs::privacy_filter_apply($state, 'mail john @ example . com now');
+	unlike($spaced, qr/john @ example/, 'a spaced email is hidden');
+	my $local = subs::privacy_filter_apply($state, 'call 555 1234 or 5551234');
+	unlike($local, qr/555 1234|5551234/, 'space and bare 7-digit local phones are hidden');
+	my $intl = subs::privacy_filter_apply($state, 'lives at 12 Rue de la Paix');
+	unlike($intl, qr/12 Rue de la Paix/, 'a non-English street address is hidden');
+	my $dms = subs::privacy_filter_apply($state, 'place 37°46\'29.6"N 122°25\'9.8"W');
+	unlike($dms, qr/37°46|122°25/, 'DMS coordinates are hidden');
+	my $host = subs::privacy_filter_apply($state, 'visit https://internal.house/page');
+	unlike($host, qr/internal\.house/, 'a private hostname is hidden');
+	my $sens = subs::privacy_filter_apply($state, 'diagnosed with diabetes');
+	unlike($sens, qr/diabetes/, 'a built-in health term is hidden');
+	like($sens, qr/\[\[SENSITIVE_\d+\]\]/, 'as a sensitive placeholder');
+	my $more = subs::privacy_filter_apply($state, 'postcode 90210 and diagnosis diabetes');
+	unlike($more, qr/90210|diabetes/, 'postcode and diagnosis values are hidden');
+	ok(subs::privacy_filter_column_secret('postcode'), 'a postcode column is secret');
+	ok(subs::privacy_filter_column_secret('username'), 'a username column is secret');
+	ok(subs::privacy_filter_column_secret('diagnosis'), 'a diagnosis column is secret');
+	ok(subs::privacy_filter_column_secret('url'), 'a url column is secret');
+
+	local $ENV{'JAWNOS_PRIVACY_PLACES'} = 'Springfield';
+	local $ENV{'JAWNOS_PRIVACY_SENSITIVE'} = 'secret condition';
+	local $ENV{'JAWNOS_PRIVACY_NAMES'} = 'Will,Jordan';
+	my $cfg_state = subs::privacy_filter_start(subs::privacy_filter_policy('alibaba', 'test', {}));
+	my $place = subs::privacy_filter_apply($cfg_state, 'lives in Springfield and has secret condition with Jordan');
+	unlike($place, qr/Springfield|secret condition|Jordan/, 'known places, sensitive terms and names are hidden');
+	my $case = subs::privacy_filter_apply($cfg_state, 'will send it to Will; Jordan agrees');
+	unlike($case, qr/Will/, 'an ambiguous proper name is hidden');
+	like($case, qr/\bwill send\b/, 'while the common lowercase word stays');
 }
 
 # secret forms and code preservation

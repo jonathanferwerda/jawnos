@@ -11,10 +11,11 @@ anatomical words.
 | Category | Examples | Default placeholder |
 |---|---|---|
 | `secret` | private key blocks, AWS/Alibaba/GitHub/OpenAI-style keys, `password=...`, `api_key=...`, bearer tokens, tickets | `[redacted credential]` (never restored) |
-| `personal` | emails (including `name at example dot com`), phone numbers (including 7-digit, UK-style and extensions), street addresses (units, `221B`, PO boxes), ZIP/postal codes, coordinates, IPv4/IPv6, MAC, home-directory usernames, SSN/SIN, EIN, IBAN (mod-97 checked), labelled DOB/VIN, Luhn-valid cards | `[[EMAIL_1]]`, `[[PHONE_1]]`, `[[ADDRESS_1]]` (restored in the reply); IDs/cards `[redacted id]` |
+| `personal` | emails (including `name at example dot com` and spaced `name @ example . com`), phone numbers (including 7-digit, UK-style and extensions), street addresses (units, `221B`, PO boxes, non-English `Rue`/`Calle`/`Straße`), ZIP/postal codes, coordinates and DMS, IPv4/IPv6, private hostnames, MAC, home-directory usernames, SSN/SIN, EIN, IBAN (mod-97 checked), labelled DOB/VIN, Luhn-valid cards | `[[EMAIL_1]]`, `[[PHONE_1]]`, `[[ADDRESS_1]]` (restored in the reply); IDs/cards `[redacted id]` |
 | `anatomy` | reproductive/excretory body parts and the everyday words for them | `[[ANATOMY_1]]` (restored in the reply) |
 | `profanity` | common English swearing, slurs and masked spellings | `[expletive]` |
-| `custom` | terms in the house setting's `extra_terms`, plus known person names loaded from the `people` table (`known_names`, on by default) | `[[CUSTOM_1]]` (restored in the reply) |
+| `custom` | terms in the house setting's `extra_terms` and `known_places`, plus known person names loaded from `people` and contact tables (`known_names`, on by default; ambiguous short names match case-sensitively) | `[[CUSTOM_1]]` (restored in the reply) |
+| `sensitive` | built-in health, financial, legal and relationship terms, plus the house setting's `sensitive_terms` | `[[SENSITIVE_1]]` (restored in the reply) |
 
 Numbered placeholders are unique per value within one call. In a scoped agent
 thread (see below) a value gets a stable HMAC token such as `[[EMAIL_3FA9C1D2]]`
@@ -134,12 +135,14 @@ categories, personal and anatomy restored, local Ollama untouched).
   "enabled": 1,
   "mode": "remote",
   "categories": {
-    "secret": 1, "personal": 1, "profanity": 1, "anatomy": 1, "custom": 1
+    "secret": 1, "personal": 1, "profanity": 1, "anatomy": 1, "custom": 1, "sensitive": 1
   },
   "restore": {
-    "secret": 0, "personal": 1, "profanity": 0, "anatomy": 1, "custom": 1
+    "secret": 0, "personal": 1, "profanity": 0, "anatomy": 1, "custom": 1, "sensitive": 1
   },
   "extra_terms": ["Project X"],
+  "known_places": ["Springfield"],
+  "sensitive_terms": ["private condition"],
   "known_names": 1,
   "media": { "image": 1, "audio": 0, "video": 1, "files": 1, "documents": 1 },
   "vault": { "enabled": 1, "ttl": 14400, "refresh": 1800 },
@@ -156,10 +159,16 @@ categories, personal and anatomy restored, local Ollama untouched).
   uses numbered placeholders (restorable) or a fixed readable label.
 - `extra_terms`: words or phrases to hide as `[[CUSTOM_n]]`; a good place for
   names you do not want sent to a provider. Known person names from the house
-  `people` table are merged in automatically when `known_names` is on (default);
-  set `known_names: 0` to turn that off. Fixture people rows (`test`, `testing`,
-  `Email Tester`, `phase1-test`, ...) are skipped, so test names and code words
-  such as `test`/`Test::More` stay readable in tool and locator output.
+  `people`, mailbox, pen, appointment, store and office-document contact columns
+  are merged in automatically when `known_names` is on (default); set
+  `known_names: 0` to turn that off. Short names that are also everyday words
+  (`Will`, `May`, `Mark`) match case-sensitively. Fixture people rows (`test`,
+  `testing`, `Email Tester`, `phase1-test`, ...) are skipped, so test names and
+  code words such as `test`/`Test::More` stay readable in tool and locator output.
+- `known_places`: place names, house rooms and addresses to hide as `[[CUSTOM_n]]`.
+- `sensitive_terms`: extra health, financial, legal or relationship terms for the
+  `sensitive` category; the built-in list covers common diagnosis, medication,
+  condition and related words.
 - `media`: per-kind media policy for remote model calls. `image`, `video`, `files`
   and `documents` default to 1 (`media.image` also strips EXIF/text metadata from
   JPEG/PNG/WebP data and drops the media key when 0); `audio` defaults to 0, which
@@ -183,9 +192,12 @@ the default applies everywhere without writing a row.
 ## Code map
 
 - `subs::privacy_filter_policy` - provider/local decision and merged config.
-- `subs::privacy_filter_known_names` - cached person names from `people` (or
-  the `JAWNOS_PRIVACY_NAMES` test hook), merged into `extra_terms`; fixture rows
-  are skipped by `_pf_fixture_name`.
+- `subs::privacy_filter_known_names` - cached person names from `people` and
+  contact tables (or the `JAWNOS_PRIVACY_NAMES` test hook), merged into
+  `extra_terms`; ambiguous short names are matched case-sensitively and fixture
+  rows are skipped by `_pf_fixture_name`.
+- `subs::privacy_filter_known_places` / `_pf_known_sensitive_terms` - configured
+  place names and sensitive terms.
 - `subs::_pf_iban_valid` / `_pf_iban_take` - mod-97 validated IBAN hiding.
 - `subs::privacy_filter_start` / `apply` / `restore` / `report` - one filter
   state per call (or one scoped state per thread); `apply` returns filtered

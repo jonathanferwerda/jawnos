@@ -318,6 +318,13 @@ like($out, qr/hint: new file: claim it in a test/, 'reminds about the tests-for 
 ok(-f "$wt/lib/New.pm", 'the file exists in the worktree');
 ok(!-e "$repo/lib/New.pm", 'the primary checkout was not touched');
 
+# agent_write's own CLI output is filtered too
+put_file("$wt/lib/LeakOut.pm", "alpha\n");
+($code, $out, $err) = run_aw($wt, '[{"old":"alpha","new":"mail jane@example.com"}]', '--patch', 'lib/LeakOut.pm');
+is($code, 0, 'a patch carrying a fixture email writes');
+unlike($out . $err, qr/jane\@example\.com/, 'agent_write output filters the hunk text');
+like($out . $err, qr/\[redacted email\]|\[\[EMAIL_\d+\]\]/, 'with an email label');
+
 # --- patch from the worktree cwd with a worktree-relative path --------------
 put_file("$wt/lib/Patch.pm", "alpha\nbeta\nalpha\n");
 ($code, $out, $err) = run_aw($wt, '[{"old":"alpha","new":"x"}]', '--patch', 'lib/Patch.pm');
@@ -1088,6 +1095,29 @@ unlike($mread_text, qr/vagina|jane\@example\.com/, 'jawnos_read hides both value
 my $mgrep_text = $mread->[1]{result}{content}[0]{text} // '';
 like($mgrep_text, qr/Leak\.pm:3:.*\[\[ANATOMY_1\]\]/, 'jawnos_grep filters the matched line');
 unlike($mgrep_text, qr/vagina/, 'jawnos_grep hides the matched term');
+
+# --- MCP tool paths are filtered too ----------------------------------------
+{
+	my $email = join('@', 'email_test', 'example.com');
+	make_path("$wt/lib/leak");
+	put_file("$wt/lib/leak/$email", "package EmailLeak;\n1;\n");
+	my ($c, $m, $e) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 30, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'package EmailLeak', path => 'jawnos/.worktrees/task/lib/leak' } } },
+	);
+	is($c, 0, 'MCP path-filter grep session exits 0') or diag("stderr: $e");
+	my $grep_path = $m->[0]{result}{content}[0]{text} // '';
+	unlike($grep_path, qr/\Q$email\E/, 'jawnos_grep filters a path containing an email');
+	like($grep_path, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'with an email placeholder in the path');
+	my ($c2, $m2, $e2) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 31, method => 'tools/call', params => { name => 'jawnos_read',
+			arguments => { path => "jawnos/.worktrees/task/lib/leak-missing/$email" } } },
+	);
+	is($c2, 0, 'MCP path-filter read session exits 0') or diag("stderr: $e2");
+	my $missing_path = $m2->[0]{result}{content}[0]{text} // '';
+	unlike($missing_path, qr/\Q$email\E/, 'jawnos_read missing-file path is filtered');
+	like($missing_path, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'with an email placeholder');
+}
 
 # --- a thread scope persists its sealed vault across server processes --------
 {

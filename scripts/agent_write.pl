@@ -38,6 +38,66 @@ use Digest::SHA qw(sha256_hex);
 use File::Temp qw(tempdir);
 use Symbol qw(gensym);
 
+{
+	package AgentWritePrivacyOut;
+	sub TIEHANDLE { my ($class, $bufref) = @_; return bless $bufref, $class; }
+	sub PRINT {
+		my $self = shift;
+		$$self .= join('', map { defined $_ ? "$_" : '' } @_);
+		return 1;
+	}
+	sub PRINTF {
+		my ($self, $fmt, @args) = @_;
+		$$self .= sprintf($fmt, @args);
+		return 1;
+	}
+	sub WRITE {
+		my ($self, $buf, $len, $off) = @_;
+		$len = length($buf) unless defined $len;
+		$off ||= 0;
+		$$self .= substr($buf, $off, $len);
+		return $len;
+	}
+	sub CLOSE { return 1; }
+}
+
+sub agent_write_privacy_filter {
+	my ($text) = @_;
+	return $text unless defined $text && length $text;
+	my $mod = (defined $ENV{'JAWNOS_PRIVACY_MODULE'} && length $ENV{'JAWNOS_PRIVACY_MODULE'})
+		? $ENV{'JAWNOS_PRIVACY_MODULE'} : "$Bin/../lib/JawnOS/Domain/PrivacyFilter.pm";
+	unless (defined &subs::privacy_filter_apply) {
+		return "[privacy filter unavailable: output withheld]\n" unless -f $mod;
+		my $loaded = eval { no warnings; require $mod; 1 };
+		$loaded or return "[privacy filter unavailable: output withheld]\n";
+	}
+	my $state = eval { subs::privacy_filter_index_state() };
+	return "[privacy filter unavailable: output withheld]\n" unless ref $state eq 'HASH';
+	my $out = eval { subs::privacy_filter_apply($state, $text) };
+	return defined $out ? $out : "[privacy filter failed: output withheld]\n";
+}
+
+my ($AW_ORIG_OUT, $AW_ORIG_ERR, $AW_OUT_BUF, $AW_ERR_BUF) = (undef, undef, '', '');
+if (open(my $aw_out, '>&', \*STDOUT)) {
+	$AW_ORIG_OUT = $aw_out;
+	tie(*STDOUT, 'AgentWritePrivacyOut', \$AW_OUT_BUF);
+}
+if (open(my $aw_err, '>&', \*STDERR)) {
+	$AW_ORIG_ERR = $aw_err;
+	tie(*STDERR, 'AgentWritePrivacyOut', \$AW_ERR_BUF);
+}
+END {
+	my $flush = sub {
+		my ($buf, $orig) = @_;
+		return unless defined $orig;
+		my $out = agent_write_privacy_filter($buf);
+		print {$orig} $out if defined $out && length $out;
+		close $orig;
+	};
+	$flush->($AW_OUT_BUF, $AW_ORIG_OUT);
+	$flush->($AW_ERR_BUF, $AW_ORIG_ERR);
+}
+
 my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $json, $quiet, $help, $expect_sha256);
 my (@j_files, @j_tests, @j_help, @j_hints, @j_diff);
 my %j_tests_seen;

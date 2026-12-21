@@ -50,6 +50,23 @@ my %APP_PAGE;      # app page basename => 1 (templates/apps/<name>.html.ep)
 
 sub root { $ROOT ||= abs_path("$FindBin::Bin/..") }
 
+# Filter script output through the same fixed-label state the locator uses.
+# Fail closed when the module cannot load or apply.
+sub privacy_out {
+	my ($text) = @_;
+	return $text unless defined $text && length $text;
+	my $mod = (defined $ENV{'JAWNOS_PRIVACY_MODULE'} && length $ENV{'JAWNOS_PRIVACY_MODULE'})
+		? $ENV{'JAWNOS_PRIVACY_MODULE'} : root() . '/lib/JawnOS/Domain/PrivacyFilter.pm';
+	unless (defined &subs::privacy_filter_apply) {
+		return "[privacy filter unavailable: output withheld]\n" unless -f $mod;
+		eval { require $mod; 1 } or return "[privacy filter unavailable: output withheld]\n";
+	}
+	my $state = eval { subs::privacy_filter_index_state() };
+	return "[privacy filter unavailable: output withheld]\n" unless ref $state eq 'HASH';
+	my $out = eval { subs::privacy_filter_apply($state, $text) };
+	return defined $out ? $out : "[privacy filter failed: output withheld]\n";
+}
+
 # ---- loading ---------------------------------------------------------------
 
 # perl/help.pl resolves templates relative to the working directory, and the
@@ -809,14 +826,14 @@ TXT
 	}
 
 	if ($argv[0] eq '--list') {
-		print "$_\n" for names();
+		print privacy_out(join("\n", names()) . "\n");
 		return 0;
 	}
 
 	if ($argv[0] eq '--index' || $argv[0] eq '--write-index') {
 		my $text = index_text();
 		if ($argv[0] eq '--index') {
-			print $text;
+			print privacy_out($text);
 			return 0;
 		}
 		open my $fh, '>', 'qa/coding_night/agent-index.md' or die "agent_help: $!\n";
@@ -828,7 +845,7 @@ TXT
 
 	if ($argv[0] eq '--schema' || $argv[0] =~ /^--schema=(.+)$/) {
 		my $only = $1;
-		print schema_brief($only);
+		print privacy_out(schema_brief($only));
 		return 0;
 	}
 
@@ -840,7 +857,7 @@ TXT
 			$failed = 1;
 			next;
 		}
-		print $text;
+		print privacy_out($text);
 		print "\n" if @argv > 1;
 	}
 	$ALL_ROUTES = 0;

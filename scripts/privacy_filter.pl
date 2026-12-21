@@ -98,7 +98,7 @@ usage: perl scripts/privacy_filter.pl [options] [file ...]
 
   --provider NAME     model provider policy (default tool; local ollama is left
                       alone unless the house setting says mode all)
-  --categories LIST   comma list: secret,personal,anatomy,profanity,custom
+  --categories LIST   comma list: secret,personal,anatomy,profanity,custom,sensitive
   --extra-term TERM   add a custom term to hide (repeatable)
   --restore           map [[CATEGORY_n]] placeholders back for local inspection
   --file PATH         read this file (repeatable) instead of stdin
@@ -127,7 +127,7 @@ sub filter_policy {
 	my $cfg = subs::privacy_filter_config(house_privacy_raw($opt{'db'}));
 	$cfg->{'enabled'} = 1;
 	$cfg->{'mode'} = 'all';
-	my @known = qw(secret personal anatomy profanity custom);
+	my @known = qw(secret personal anatomy profanity custom sensitive);
 	my %known = map { $_ => 1 } @known;
 	if (length $opt{'categories'}) {
 		my %want;
@@ -141,7 +141,7 @@ sub filter_policy {
 	my $restore = $opt{'restore'} ? 1 : 0;
 	$cfg->{'restore'} = {
 		secret => 0, personal => $restore, profanity => $restore,
-		anatomy => $restore, custom => $restore,
+		anatomy => $restore, custom => $restore, sensitive => $restore,
 	};
 	my @terms = grep { defined && length } @{ $opt{'extra-term'} || [] };
 	if (@terms) {
@@ -173,7 +173,7 @@ sub read_stdin {
 sub report_line {
 	my ($report) = @_;
 	my $counts = $report->{'counts'} || {};
-	my @parts = map { "$_=$counts->{$_}" } grep { ($counts->{$_} || 0) } qw(secret personal anatomy profanity custom);
+	my @parts = map { "$_=$counts->{$_}" } grep { ($counts->{$_} || 0) } qw(secret personal anatomy profanity custom sensitive);
 	return 'replaced=' . ($report->{'replaced'} || 0) . (@parts ? ' (' . join(' ', @parts) . ')' : '');
 }
 

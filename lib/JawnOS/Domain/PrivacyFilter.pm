@@ -33,8 +33,8 @@ package subs;
 #
 # Settings shape:
 #   { enabled => 1, mode => 'remote'|'all'|'off',
-#     categories => { secret=>1, personal=>1, profanity=>1, anatomy=>1, custom=>1 },
-#     restore    => { secret=>0, personal=>1, profanity=>0, anatomy=>1, custom=>1 },
+#     categories => { secret=>1, personal=>1, profanity=>1, anatomy=>1, custom=>1, sensitive=>1 },
+#     restore    => { secret=>0, personal=>1, profanity=>0, anatomy=>1, custom=>1, sensitive=>1 },
 #     extra_terms => [ 'Project X', 'Jordan' ],
 #     providers  => { alibaba => { categories => { anatomy => 0 } } } }
 #
@@ -54,7 +54,7 @@ use MIME::Base64 qw(decode_base64 encode_base64);
 
 our $PRIVACY_FILTER_SCHEMA = 1;
 
-my @CATEGORIES = qw(secret personal profanity anatomy custom);
+my @CATEGORIES = qw(secret personal profanity anatomy custom sensitive);
 my %DEFAULT_CATEGORIES = map { $_ => 1 } @CATEGORIES;
 my %DEFAULT_RESTORE = (
 	secret    => 0,
@@ -62,6 +62,7 @@ my %DEFAULT_RESTORE = (
 	profanity => 0,
 	anatomy   => 1,
 	custom    => 1,
+	sensitive => 1,
 );
 
 #{ local providers and fixed labels ------------------------------------------
@@ -76,6 +77,7 @@ my %FIXED_TOKEN = (
 	ANATOMY   => '[redacted body part]',
 	PROFANITY => '[expletive]',
 	CUSTOM    => '[redacted term]',
+	SENSITIVE => '[redacted sensitive]',
 );
 
 # ---- vocabulary -------------------------------------------------------------
@@ -161,8 +163,50 @@ sub _pf_words_regex {
 	return qr/(?<![A-Za-z0-9])(?:$alt)(?![A-Za-z0-9])/i;
 }
 
+sub _pf_words_regex_exact {
+	my (@words) = @_;
+	my @parts;
+	my %seen;
+	for my $word (@words) {
+		$word = defined $word ? "$word" : '';
+		$word =~ s/^\s+|\s+$//g;
+		next unless length $word;
+		next if $seen{$word}++;
+		my @tokens = split /\s+/, $word;
+		push @parts, join('\s+', map { quotemeta } @tokens);
+	}
+	return () unless @parts;
+	@parts = sort { length($b) <=> length($a) } @parts;
+	my $alt = join('|', @parts);
+	return qr/(?<![A-Za-z0-9])(?:$alt)(?![A-Za-z0-9])/;
+}
+
 my $ANATOMY_RE = _pf_words_regex(@ANATOMY_WORDS);
 my $PROFANITY_RE = _pf_words_regex(@PROFANITY_WORDS);
+
+# Health, financial, legal and relationship terms that identify a person's
+# private circumstances even when no name or address is present.
+my @SENSITIVE_WORDS = (
+	'diagnosis', 'diagnosed', 'diagnose', 'prognosis', 'prescription', 'prescribed',
+	'medication', 'medications', 'dosage', 'allergy', 'allergies', 'asthma', 'diabetes',
+	'cancer', 'chemotherapy', 'tumor', 'tumour', 'biopsy', 'pregnancy', 'pregnant',
+	'miscarriage', 'abortion', 'HIV', 'AIDS', 'herpes', 'chlamydia', 'gonorrhea',
+	'syphilis', 'hepatitis', 'depression', 'anxiety', 'bipolar', 'schizophrenia',
+	'autism', 'ADHD', 'PTSD', 'therapist', 'therapy', 'psychiatrist', 'psychologist',
+	'counseling', 'counselling', 'rehab', 'addiction', 'overdose', 'suicidal', 'suicide',
+	'bankruptcy', 'foreclosure', 'lawsuit', 'divorce', 'custody', 'probation', 'parole',
+	'immigration', 'deportation', 'salary', 'net worth', 'debt', 'tax lien',
+);
+my $SENSITIVE_RE = _pf_words_regex(@SENSITIVE_WORDS);
+
+# Short names that are also everyday words are matched case-sensitively so
+# "Will sent it" hides Will while "will send it" stays ordinary prose.
+my %AMBIGUOUS_NAME_WORDS = map { $_ => 1 } qw(
+	may will mark bill rose grace hope joy art ray don dawn jack jean lee ann sue tom
+	tim max guy rich bob pat mel dot gene frank summer autumn june april chase hunter
+	carter mason miles parker reed cole wade drew glen glenn case lance cliff pete ted
+	ned fred al ed jo sam ben dan ken
+);
 
 # ---- personal data patterns -------------------------------------------------
 
@@ -171,6 +215,12 @@ my $EMAIL_RE = qr{
 	[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}
 	(?![A-Za-z0-9._%+\-])
 }x;
+
+my $EMAIL_SPACED_RE = qr{
+	(?<![A-Za-z0-9._%+\-])
+	[A-Za-z0-9._%+\-]+\s*@\s*[A-Za-z0-9\-]+(?:\s*\.\s*[A-Za-z0-9\-]+)*\s*\.\s*[A-Za-z]{2,}
+	(?![A-Za-z0-9._%+\-])
+}xi;
 
 my $EMAIL_OBFUSCATED_RE = qr{
 	(?<![A-Za-z0-9._%+\-])
@@ -203,7 +253,7 @@ my $PHONE_INTL_RE = qr{
 
 my $PHONE_LOCAL_RE = qr{
 	(?<![-\dA-Za-z.])
-	\d{3}[.\-]\d{4}
+	\d{3}[\s.\-]?\d{4}
 	(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?
 	(?![\d.A-Za-z])
 }xi;
@@ -229,7 +279,9 @@ my $ADDRESS_SUFFIX = qr{
 	highway|hwy\.?|parkway|pkwy\.?|plaza|plz\.?|trail|trl\.?|path|loop|
 	square|sq\.?|park|ridge|rdg\.?|crescent|cres\.?|close|mews|esplanade|esp\.?|
 	alley|aly\.?|row|run|bend|chase|cove|glen|heights|hts\.?|landing|lndg\.?|
-	point|pt\.?|view|vista|walk|wharf
+	point|pt\.?|view|vista|walk|wharf|
+	rue|calle|avenida|strasse|straße|via|piazza|chemin|quai|cours|allee|allée|
+	rua|ulitsa|jalan|straat|weg|gasse|platz
 }xi;
 
 my $ADDRESS_RE = qr{
@@ -245,6 +297,14 @@ my $ADDRESS_RE = qr{
 	(?:[,\s]+(?:apt\.?|apartment|suite|ste\.?|unit|flat|room|rm\.?|\#)\s*[A-Za-z0-9\-]{1,8})?
 }xi;
 
+my $ADDRESS_LOCAL_RE = qr{
+	(?<![A-Za-z0-9])
+	(?:\d{1,6}[A-Za-z]?\s+)
+	(?:rue|calle|avenida|strasse|straße|via|piazza|chemin|quai|cours|allee|allée|
+	   rua|ulitsa|jalan|straat|weg|gasse|platz)\b
+	(?:\s+[A-Za-z0-9][A-Za-z0-9.'\-]*){1,5}
+}xi;
+
 my $COORD_PAIR_RE = qr{
 	(?<![\d.])
 	-?(?:90(?:\.0+)?|[1-8]?\d(?:\.\d{2,}))
@@ -255,6 +315,12 @@ my $COORD_PAIR_RE = qr{
 
 my $COORD_LABELLED_RE = qr{
 	\b(?:lat(?:itude)?|lng|lon(?:gitude)?)\s*[:=]?\s*-?\d{1,3}\.\d{2,}\b
+}xi;
+
+my $COORD_DMS_RE = qr{
+	(?<![\dA-Za-z])
+	\d{1,3}\s*[°º]\s*\d{1,2}\s*['′’]\s*(?:\d{1,2}(?:\.\d+)?\s*["″”])?\s*[NSEW]
+	(?![A-Za-z0-9])
 }xi;
 
 my $POSTAL_RE = qr{
@@ -302,6 +368,13 @@ my $MAC_RE = qr{
 
 my $HOME_PATH_RE = qr{
 	(?<![A-Za-z0-9])(?:/(?:home|Users)/[A-Za-z0-9._\-]+|[A-Za-z]:\\Users\\[^\\\s"'<>]+)
+}xi;
+
+my $HOSTNAME_RE = qr{
+	(?<![A-Za-z0-9.\-])
+	(?:[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?\.)+
+	(?:local|lan|internal|intranet|corp|private|home|home\.arpa|localdomain|house|jawnos|ts\.net|tailnet\.ts\.net)
+	(?![A-Za-z0-9.\-])
 }xi;
 
 my $IBAN_RE = qr{
@@ -363,7 +436,7 @@ my $AUTH_SCHEME_RE = qr{
 
 # scheme://user:password@host — keep the scheme and host, hide the userinfo.
 my $URI_CRED_RE = qr{
-	([A-Za-z][A-Za-z0-9+.\-]*://)([^\s/@:]+):([^\s/@]+)@
+	([A-Za-z][A-Za-z0-9+.\-]*://)([^\s/\@:]+):([^\s/\@]+)\@
 }x;
 
 my $CREDENTIAL_RE = qr{
@@ -407,6 +480,8 @@ $pf_merge_config = sub {
 	$out{'categories'} = { %{ ref $base->{'categories'} eq 'HASH' ? $base->{'categories'} : {} } };
 	$out{'restore'} = { %{ ref $base->{'restore'} eq 'HASH' ? $base->{'restore'} : {} } };
 	$out{'extra_terms'} = [ @{ ref $base->{'extra_terms'} eq 'ARRAY' ? $base->{'extra_terms'} : [] } ];
+	$out{'sensitive_terms'} = [ @{ ref $base->{'sensitive_terms'} eq 'ARRAY' ? $base->{'sensitive_terms'} : [] } ];
+	$out{'known_places'} = [ @{ ref $base->{'known_places'} eq 'ARRAY' ? $base->{'known_places'} : [] } ];
 	$out{'providers'} = { %{ ref $base->{'providers'} eq 'HASH' ? $base->{'providers'} : {} } };
 	$out{'vault'} = { %{ ref $base->{'vault'} eq 'HASH' ? $base->{'vault'} : { enabled => 1, ttl => 14400, refresh => 1800 } } };
 	$out{'media'} = { %{ ref $base->{'media'} eq 'HASH' ? $base->{'media'} : { image => 1, audio => 0, video => 1, files => 1, documents => 1 } } };
@@ -446,6 +521,13 @@ $pf_merge_config = sub {
 			push @clean, $t;
 		}
 		$out{'extra_terms'} = \@clean;
+	}
+	for my $key (qw(sensitive_terms known_places)) {
+		if (exists $over->{$key}) {
+			my $terms = $over->{$key};
+			$terms = [ split /,/, $terms ] if defined $terms && !ref $terms;
+			$out{$key} = _pf_merge_extra_terms([], ref $terms eq 'ARRAY' ? $terms : []);
+		}
 	}
 	if (exists $over->{'known_names'}) {
 		$out{'known_names'} = _pf_bool($over->{'known_names'}, 1);
@@ -496,6 +578,8 @@ sub privacy_filter_defaults() {
 		categories  => { %DEFAULT_CATEGORIES },
 		restore     => { %DEFAULT_RESTORE },
 		extra_terms => [],
+		sensitive_terms => [],
+		known_places => [],
 		known_names => 1,
 		media       => { image => 1, audio => 0, video => 1, files => 1, documents => 1 },
 		providers   => {},
@@ -559,9 +643,9 @@ sub privacy_filter_settings() {
 }
 
 sub _pf_merge_extra_terms {
-	my ($base, $extra) = @_;
+	my ($base, @extra) = @_;
 	my (@out, %seen);
-	for my $list ($base, $extra) {
+	for my $list ($base, @extra) {
 		next unless ref $list eq 'ARRAY';
 		for my $t (@$list) {
 			next if ref $t;
@@ -596,7 +680,22 @@ sub _pf_fixture_name {
 	return 0;
 }
 
-# Known person names from the house's own people table (or the
+my @KNOWN_NAME_SOURCES = (
+	[ 'people', 'name' ],
+	[ 'mailbox', 'contact' ],
+	[ 'mailbox', 'person' ],
+	[ 'pen_messages', 'contact' ],
+	[ 'pen_messages', 'person' ],
+	[ 'store_order', 'customer_name' ],
+	[ 'store_shift', 'associate' ],
+	[ 'store_shift', 'closed_by' ],
+	[ 'appointments', 'account' ],
+	[ 'appointments', 'vendor' ],
+	[ 'office_document', 'person' ],
+	[ 'office_document', 'owner' ],
+);
+
+# Known person names from the house's own people and contact tables (or the
 # JAWNOS_PRIVACY_NAMES test hook), merged into extra_terms so free-text names
 # are hidden without every caller editing the setting. Read-only and cached;
 # never warns or dies when the database is absent.
@@ -620,11 +719,19 @@ sub privacy_filter_known_names() {
 	}
 	my @names;
 	if (defined &subs::db_select) {
-		my $rows = eval { &subs::db_select('people')->hashes };
-		if (ref $rows eq 'ARRAY') {
+		my %by_table;
+		for my $src (@KNOWN_NAME_SOURCES) {
+			push @{ $by_table{$src->[0]} }, $src->[1];
+		}
+		for my $table (sort keys %by_table) {
+			my $rows = eval { &subs::db_select($table)->hashes };
+			next unless ref $rows eq 'ARRAY';
 			for my $r (@$rows) {
-				push @names, $r->{'name'}
-					if ref $r eq 'HASH' && defined $r->{'name'} && !ref $r->{'name'};
+				next unless ref $r eq 'HASH';
+				for my $col (@{ $by_table{$table} }) {
+					push @names, $r->{$col}
+						if defined $r->{$col} && !ref $r->{$col};
+				}
 			}
 		}
 	}
@@ -638,13 +745,15 @@ sub privacy_filter_known_names() {
 					RaiseError => 0, PrintError => 0, ReadOnly => 1,
 				});
 				if ($dbh) {
-					my $sth = $dbh->prepare('select name from people');
-					if ($sth && $sth->execute) {
+					for my $src (@KNOWN_NAME_SOURCES) {
+						my ($table, $col) = @$src;
+						my $sth = $dbh->prepare("select distinct \"$col\" from \"$table\"");
+						next unless $sth && $sth->execute;
 						while (my ($n) = $sth->fetchrow_array) {
 							push @names, $n if defined $n;
 						}
+						eval { $sth->finish };
 					}
-					eval { $sth->finish } if $sth;
 					eval { $dbh->disconnect };
 				}
 				1;
@@ -667,6 +776,30 @@ sub privacy_filter_known_names() {
 	}
 	$PRIVACY_NAMES_CACHE = { at => $now, names => \@clean };
 	return \@clean;
+}
+
+sub privacy_filter_known_places {
+	my ($cfg) = @_;
+	my @places;
+	if (defined $ENV{'JAWNOS_PRIVACY_PLACES'}) {
+		push @places, split /[,\n]/, "$ENV{'JAWNOS_PRIVACY_PLACES'}";
+	}
+	if (ref $cfg eq 'HASH' && ref $cfg->{'known_places'} eq 'ARRAY') {
+		push @places, @{ $cfg->{'known_places'} };
+	}
+	return _pf_merge_extra_terms([], \@places);
+}
+
+sub _pf_known_sensitive_terms {
+	my ($cfg) = @_;
+	my @terms;
+	if (defined $ENV{'JAWNOS_PRIVACY_SENSITIVE'}) {
+		push @terms, split /[,\n]/, "$ENV{'JAWNOS_PRIVACY_SENSITIVE'}";
+	}
+	if (ref $cfg eq 'HASH' && ref $cfg->{'sensitive_terms'} eq 'ARRAY') {
+		push @terms, @{ $cfg->{'sensitive_terms'} };
+	}
+	return _pf_merge_extra_terms([], \@terms);
 }
 
 sub privacy_filter_policy($provider, $role, $opt) {
@@ -692,10 +825,22 @@ sub privacy_filter_policy($provider, $role, $opt) {
 		$cfg = $pf_merge_config->($cfg, $over);
 	}
 
-	my $extra_terms = _pf_merge_extra_terms(
-		$cfg->{'extra_terms'},
-		(_pf_bool($cfg->{'known_names'}, 1) ? privacy_filter_known_names() : []),
-	);
+	my $known = _pf_bool($cfg->{'known_names'}, 1) ? privacy_filter_known_names() : [];
+	my (@known_ci, @known_case);
+	for my $n (@$known) {
+		next if ref $n;
+		my $s = "$n";
+		$s =~ s/^\s+|\s+$//g;
+		next unless length $s;
+		if ($AMBIGUOUS_NAME_WORDS{lc $s} && $s !~ /\s/) {
+			push @known_case, ucfirst(lc $s);
+		}
+		else { push @known_ci, $s; }
+	}
+	my $places = privacy_filter_known_places($cfg);
+	my $extra_terms = _pf_merge_extra_terms($cfg->{'extra_terms'}, \@known_ci, $places);
+	my $extra_terms_case = _pf_merge_extra_terms([], \@known_case);
+	my $sensitive_terms = _pf_known_sensitive_terms($cfg);
 
 	my $enabled = _pf_bool($cfg->{'enabled'}, 1);
 	$enabled = 0 if ($cfg->{'mode'} || '') eq 'off';
@@ -715,6 +860,8 @@ sub privacy_filter_policy($provider, $role, $opt) {
 			map { $_ => (_pf_bool($cfg->{'restore'}{$_}, $DEFAULT_RESTORE{$_}) ? 1 : 0) } @CATEGORIES
 		},
 		extra_terms => $extra_terms,
+		extra_terms_case => $extra_terms_case,
+		sensitive_terms => $sensitive_terms,
 		media       => {
 			map { $_ => _pf_bool($cfg->{'media'}{$_}, $_ eq 'audio' ? 0 : 1) }
 				qw(image audio video files documents)
@@ -1070,6 +1217,10 @@ sub privacy_filter_start($policy, $scope = undef) {
 	$policy = privacy_filter_policy('tool', '', {}) unless ref $policy eq 'HASH';
 	my @extra = @{ ref $policy->{'extra_terms'} eq 'ARRAY' ? $policy->{'extra_terms'} : [] };
 	my $extra_re = @extra ? _pf_words_regex(@extra) : undef;
+	my @extra_case = @{ ref $policy->{'extra_terms_case'} eq 'ARRAY' ? $policy->{'extra_terms_case'} : [] };
+	my $extra_case_re = @extra_case ? _pf_words_regex_exact(@extra_case) : undef;
+	my @sensitive = @{ ref $policy->{'sensitive_terms'} eq 'ARRAY' ? $policy->{'sensitive_terms'} : [] };
+	my $sensitive_re = @sensitive ? _pf_words_regex(@sensitive) : undef;
 	my $state = {
 		policy      => $policy,
 		seen        => {},
@@ -1078,6 +1229,8 @@ sub privacy_filter_start($policy, $scope = undef) {
 		next        => {},
 		replaced    => 0,
 		extra_re    => $extra_re,
+		extra_case_re => $extra_case_re,
+		sensitive_re => $sensitive_re,
 		stream      => {},
 	};
 	my $sid = privacy_vault_scope_valid($scope);
@@ -1343,8 +1496,11 @@ sub privacy_filter_apply($state, $text) {
 
 	if ($cats->{'personal'}) {
 		$out =~ s/($EMAIL_RE)/_pf_take($state, 'EMAIL', 'personal', $1)/ge;
+		$out =~ s/($EMAIL_SPACED_RE)/_pf_take($state, 'EMAIL', 'personal', $1)/ge;
 		$out =~ s/($EMAIL_OBFUSCATED_RE)/_pf_take($state, 'EMAIL', 'personal', $1)/ge;
+		$out =~ s/($ADDRESS_LOCAL_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
 		$out =~ s/($ADDRESS_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($COORD_DMS_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
 		$out =~ s/($COORD_PAIR_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
 		$out =~ s/($COORD_LABELLED_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
 		$out =~ s/($POSTAL_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
@@ -1352,6 +1508,7 @@ sub privacy_filter_apply($state, $text) {
 		$out =~ s/($IPV6_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
 		$out =~ s/($MAC_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
 		$out =~ s/($HOME_PATH_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
+		$out =~ s/($HOSTNAME_RE)/_pf_take($state, 'ADDRESS', 'personal', $1)/ge;
 		$out =~ s/($IBAN_RE)/_pf_iban_take($state, $1)/ge;
 		$out =~ s/($PHONE_LABELLED_RE)/_pf_take($state, 'PHONE', 'personal', $1)/ge;
 		$out =~ s/($PHONE_INTL_RE)/_pf_take($state, 'PHONE', 'personal', $1)/ge;
@@ -1368,6 +1525,12 @@ sub privacy_filter_apply($state, $text) {
 
 	}
 
+	if ($cats->{'sensitive'}) {
+		$out =~ s/($SENSITIVE_RE)/_pf_take($state, 'SENSITIVE', 'sensitive', $1)/ge if $SENSITIVE_RE;
+		my $sre = $state->{'sensitive_re'};
+		$out =~ s/($sre)/_pf_take($state, 'SENSITIVE', 'sensitive', $1)/ge if $sre;
+	}
+
 	if ($cats->{'anatomy'} && $ANATOMY_RE) {
 		$out =~ s/($ANATOMY_RE)/_pf_take($state, 'ANATOMY', 'anatomy', $1)/ge;
 	}
@@ -1377,9 +1540,15 @@ sub privacy_filter_apply($state, $text) {
 		$out =~ s/($PROFANITY_MASKED_RE)/_pf_take($state, 'PROFANITY', 'profanity', $1)/ge;
 	}
 
-	if ($cats->{'custom'} && $state->{'extra_re'}) {
-		my $re = $state->{'extra_re'};
-		$out =~ s/($re)/_pf_take($state, 'CUSTOM', 'custom', $1)/ge;
+	if ($cats->{'custom'}) {
+		if ($state->{'extra_re'}) {
+			my $re = $state->{'extra_re'};
+			$out =~ s/($re)/_pf_take($state, 'CUSTOM', 'custom', $1)/ge;
+		}
+		if ($state->{'extra_case_re'}) {
+			my $re = $state->{'extra_case_re'};
+			$out =~ s/($re)/_pf_take($state, 'CUSTOM', 'custom', $1)/ge;
+		}
 	}
 
 	return $out;
@@ -1490,8 +1659,8 @@ sub privacy_filter_index_state() {
 		privacy_filter => {
 			enabled    => 1,
 			mode       => 'all',
-			categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1 },
-			restore    => { secret => 0, personal => 0, profanity => 0, anatomy => 0, custom => 0 },
+			categories => { secret => 1, personal => 1, profanity => 1, anatomy => 1, custom => 1, sensitive => 1 },
+			restore    => { secret => 0, personal => 0, profanity => 0, anatomy => 0, custom => 0, sensitive => 0 },
 		},
 	});
 	return privacy_filter_start($policy);
@@ -1550,6 +1719,9 @@ my %SECRET_COLUMN_TOKEN = map { $_ => 1 } qw(
 	name person contact customer sender recipient vendor associate holder occupant owner
 	given family surname city state province county country place room hostname fqdn
 	domain serial imei vin
+	postcode lat lng lon host url href pathname uname username login handle
+	nickname alias occupation employer school diagnosis medication medications
+	condition conditions allergy allergies symptom symptoms treatment prescription
 );
 my %SECRET_COLUMN_EXACT = map { $_ => 1 } qw(
 	key api_key apikey private_key pin_hash pin_salt ws_auth enc_file

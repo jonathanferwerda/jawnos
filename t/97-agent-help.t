@@ -168,4 +168,10 @@ is(agent_help::brief('definitely-not-an-app'), undef, 'an unknown name has no br
 	}
 }
 
+{
+	local $ENV{'JAWNOS_PRIVACY_MODULE'} = '/nonexistent/PrivacyFilter.pm';
+	my $out = qx($^X $root/scripts/agent_help.pl --list 2>&1);
+	like($out, qr/output withheld/, 'agent_help withholds output when the privacy filter is unavailable');
+}
+
 done_testing();

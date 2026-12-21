@@ -33,25 +33,30 @@ my $db_file = "$tmp/house.db";
 my $db = DBI->connect("dbi:SQLite:dbname=$db_file", '', '', { RaiseError => 1, PrintError => 0 });
 $db->do('create table settings (id integer primary key, app text, setting text, value text, device text, timestamp text)');
 $db->do('create table people (name text)');
+$db->do('create table mailbox (contact text, person text)');
 $db->do('create table notes (note text)');
 $db->do('insert into settings (app, setting, value, device, timestamp) values (?,?,?,?,?)',
-	undef, '__president', 'privacy_filter', encode_json({ extra_terms => ['Secret Project'] }), 'all', '2026-01-01');
+	undef, '__president', 'privacy_filter',
+	encode_json({ extra_terms => ['Secret Project'], known_places => ['Secret Hill'], sensitive_terms => ['secret ailment'] }),
+	'all', '2026-01-01');
 $db->do('insert into people (name) values (?)', undef, 'Jordan');
+$db->do('insert into mailbox (contact, person) values (?,?)', undef, 'Morgan', 'Casey');
 $db->do('insert into notes (note) values (?)', undef, 'safe');
 $db->disconnect;
 
 my $file = "$tmp/note.txt";
 open(my $fh, '>', $file) or die $!;
-print {$fh} "Meet Secret Project with Jordan and mail jane\@example.com\n";
+print {$fh} "Meet Secret Project with Jordan and Morgan at Secret Hill, secret ailment, mail jane\@example.com\n";
 close $fh;
 
 my ($code, $out) = run_script('--db', $db_file, '--file', $file, '--json');
 is($code, 0, 'the CLI exits 0 with a house database');
 my $json = eval { decode_json($out) };
 ok(ref $json eq 'HASH' && $json->{'ok'}, 'the CLI emits JSON');
-like($json->{'text'}, qr/\[redacted term\]/, 'house extra terms and known names become a custom label');
-unlike($json->{'text'}, qr/Secret Project|Jordan|jane\@example\.com/,
-	'none of the house terms, names or email leak');
+like($json->{'text'}, qr/\[redacted term\]/, 'house extra terms, places and known names become a custom label');
+like($json->{'text'}, qr/\[redacted sensitive\]/, 'configured sensitive terms become a sensitive label');
+unlike($json->{'text'}, qr/Secret Project|Secret Hill|Jordan|Morgan|Casey|secret ailment|jane\@example\.com/,
+	'none of the house terms, places, names, sensitive terms or email leak');
 
 my ($scode, $sout) = run_script('--db', $db_file, '--sql',
 	'select note as "jane@example.com" from notes', '--json');

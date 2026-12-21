@@ -45,9 +45,29 @@ if ($help || (!$serve && (!defined $request_path || !length $request_path
 
 my $JSON = JSON::PP->new->utf8->canonical;
 
+sub privacy_filter_result {
+	my ($value) = @_;
+	return $value unless defined $value && !ref $value && length $value;
+	my $mod = (defined $ENV{'JAWNOS_PRIVACY_MODULE'} && length $ENV{'JAWNOS_PRIVACY_MODULE'})
+		? $ENV{'JAWNOS_PRIVACY_MODULE'} : "$RealBin/../lib/JawnOS/Domain/PrivacyFilter.pm";
+	unless (defined &subs::privacy_filter_apply) {
+		return '[privacy filter unavailable: output withheld]' unless -f $mod;
+		eval { require $mod; 1 } or return '[privacy filter unavailable: output withheld]';
+	}
+	my $state = eval { subs::privacy_filter_index_state() };
+	return '[privacy filter unavailable: output withheld]' unless ref $state eq 'HASH';
+	my $out = eval { subs::privacy_filter_apply($state, $value) };
+	return defined $out ? $out : '[privacy filter failed: output withheld]';
+}
+
 sub emit_result {
 	my ($path, $href) = @_;
-	my $bytes = $JSON->encode($href) . "\n";
+	my %safe = %$href;
+	for my $key (qw(text reasoning error)) {
+		next unless defined $safe{$key} && !ref $safe{$key} && length $safe{$key};
+		$safe{$key} = privacy_filter_result($safe{$key});
+	}
+	my $bytes = $JSON->encode(\%safe) . "\n";
 	my $tmp = "$path.tmp.$$";
 	open(my $fh, '>:raw', $tmp) or return 0;
 	my $ok = print $fh $bytes;

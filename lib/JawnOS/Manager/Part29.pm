@@ -3923,7 +3923,7 @@ my $coding_privacy_outbound = sub {
 	return 'the privacy filter could not start; that request was not sent' unless ref $policy eq 'HASH';
 	return '' unless $policy->{'enabled'};
 	my %fixed = %$policy;
-	$fixed{'restore'} = { map { $_ => 0 } qw(secret personal profanity anatomy custom) };
+	$fixed{'restore'} = { map { $_ => 0 } qw(secret personal profanity anatomy custom sensitive) };
 	my ($out, $report) = eval { &subs::privacy_filter_text($text, \%fixed) };
 	return 'the privacy filter failed; that request was not sent'
 		unless defined $out && ref $report eq 'HASH';

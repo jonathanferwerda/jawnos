@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6738 - privacy: expand names, places, sensitive terms, MCP paths and script output filters
 - v0.1.6737 - voice: avoid mic clipping and gate echo-cancel residue at loud volume
 - v0.1.6736 - guide: sitemap lookup for browser pages (robots.txt and sitemap.xml, exact title match opens)
 - v0.1.6735 - sway desktop: session bar lists native Sway windows as focusable taskbar buttons

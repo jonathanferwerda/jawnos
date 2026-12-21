@@ -160,6 +160,9 @@ elsif ($mode eq 'xml') {
 		? "<invoke name=\"read\">\n<parameter name=\"path\">lib/Thing.pm</parameter>\n</invoke>"
 		: $plain->encode({ action => 'done', text => 'XML:' . ($last =~ /one JSON/ ? 'BOUNCED' : 'NO') });
 }
+elsif ($mode eq 'pii') {
+	$text = $plain->encode({ action => 'done', text => 'mail jane@example.com' });
+}
 else {
 	$text = $plain->encode({ action => 'done', text => 'MODE ' . $mode });
 }
@@ -290,6 +293,15 @@ like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restart
 	my ($c, $r) = spawn_call(11, { task => 'Say something.' }, 'prose');
 	is($r->{result}{isError}, 0, 'a prose final answer is not an error');
 	like($r->{result}{content}[0]{text} // '', qr/Plain prose summary/, 'prose reply is returned as the summary');
+}
+
+# --- a subagent reply with private data is filtered -------------------------
+{
+	my ($c, $r) = spawn_call(13, { task => 'Return the address.' }, 'pii');
+	is($r->{result}{isError}, 0, 'a reply containing a fixture email is not an error');
+	my $text = $r->{result}{content}[0]{text} // '';
+	unlike($text, qr/jane\@example\.com/, 'the subagent reply hides the fixture email');
+	like($text, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'with an email label');
 }
 
 # --- a non-ASCII reply is parsed, not bounced on wide characters ------------

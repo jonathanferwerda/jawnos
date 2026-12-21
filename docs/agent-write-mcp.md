@@ -48,8 +48,9 @@ Tools:
   file like `--patch` / `--diff`.
 - `jawnos_read` — arguments `path` or `symbol` (at least one), optional
   `offset` (1-based line), `limit` (line count), `max_bytes`, `scope`. Reads the
-  file or range through `PrivacyFilter`; secret/personal/anatomy/profanity terms
-  become fixed or placeholder tokens, never the raw value. Each returned line is
+  file or range through `PrivacyFilter`; secret/personal/anatomy/profanity/sensitive
+  terms and hidden path/filename text become fixed or placeholder tokens, never the
+  raw value. Each returned line is
   prefixed with its 1-based line number and a tab. With `symbol`, the file's
   declaration outline from `where.pl --outline` anchors the start line and the
   line before the next declaration (or the end of the file) ends it; `symbol`
