@@ -276,7 +276,10 @@ my $IPV4_RE = qr{
 }x;
 
 my $IPV6_RE = qr{
-	(?<![0-9A-Fa-f:])
+	# The boundary excludes every letter and digit, not only hex and ':': a Perl
+	# package or method name like Manager::action holds a hex-looking run after
+	# '::' (::ac) that is not an IPv6 address.
+	(?<![0-9A-Za-z:])
 	(?:
 		(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}
 		|(?:[0-9A-Fa-f]{1,4}:){1,7}:
@@ -288,7 +291,7 @@ my $IPV6_RE = qr{
 		|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}
 		|:(?::[0-9A-Fa-f]{1,4}){1,7}
 	)
-	(?![0-9A-Fa-f:])
+	(?![0-9A-Za-z:])
 }x;
 
 my $MAC_RE = qr{

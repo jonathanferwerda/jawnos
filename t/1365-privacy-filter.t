@@ -186,9 +186,19 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 	unlike($addr, qr/221B Baker Street|PO Box 123/, 'lettered and PO Box addresses are hidden');
 
 	my $geo = subs::privacy_filter_apply($state,
-		'zip 12345 near 37.7749, -122.4194 at 192.168.1.10 and 00:11:22:33:44:55');
-	unlike($geo, qr/12345|37\.7749|192\.168\.1\.10|00:11:22:33:44:55/,
+		'zip 12345 near 37.7749, -122.4194 at 192.168.1.10, 2001:db8::5 and 00:11:22:33:44:55');
+	unlike($geo, qr/12345|37\.7749|192\.168\.1\.10|2001:db8::5|00:11:22:33:44:55/,
 		'ZIP, coordinates, IP and MAC are hidden');
+	like($geo, qr/\[\[ADDRESS_\d+\]\]/, 'the IPv6 address gets an address placeholder');
+
+	# Perl package and method names are code, not IPv6: '::ac' inside
+	# Manager::action_7408 must survive the address filter.
+	my $code = subs::privacy_filter_apply($state,
+		'Manager::action_7408 calls JawnOS::Domain::PrivacyFilter and Foo::ac and ::1 done');
+	like($code, qr/Manager::action_7408/, 'a Manager action name is not redacted');
+	like($code, qr/JawnOS::Domain::PrivacyFilter/, 'a package name is not redacted');
+	like($code, qr/Foo::ac/, 'a short hex-looking package suffix is not redacted');
+	unlike($code, qr/ ::1 /, 'a bare IPv6 loopback is still redacted');
 
 	my $paths = subs::privacy_filter_apply($state, 'path /home/tester/file and C:\\Users\\tester\\file');
 	unlike($paths, qr/tester/, 'home-directory usernames are hidden');

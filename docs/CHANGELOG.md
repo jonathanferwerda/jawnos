@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6724 - privacy: IPv6 boundaries reject package names; stop redacting Manager::action_7408
 - v0.1.6723 - guide: anchor the named-play intent to the question start
 - guide: screen brightness, named play, and open the named app
 - v0.1.6722 - voice: show listening blue and failure red on the ring; filter machine playback
