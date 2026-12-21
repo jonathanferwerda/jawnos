@@ -754,13 +754,24 @@ sub _code_index_query_text {
 # The lexical half of the hybrid score: the share of the query terms a chunk's
 # own words, path or symbol name contain. 0..1, so the combined score can be
 # 0.75*cosine + 0.25*this.
+#
+# The chunk's stored words are already the normalised space-separated tokens
+# _code_index_words emits, so only the path and symbol need splitting. Testing
+# each term as a space-delimited token avoids building a per-row hash of every
+# word across the corpus, which was a third of a semantic query's wall time.
 sub _code_index_lexical_score {
 	my ($terms, $words, $path, $name) = @_;
 	return 0 unless ref $terms eq 'ARRAY' && @$terms;
-	my %have;
-	$have{$_} = 1 for &_code_index_words(join(' ', grep { defined } $words, $path, $name));
+	my $w = defined $words ? "$words" : '';
+	$w = join(' ', &_code_index_words($w)) if $w =~ /[^a-z0-9 ]/;
+	my $pn = join(' ', &_code_index_words(join(' ',
+		map { defined $_ ? "$_" : '' } ($path, $name))));
+	my $hay = ' ' . $w . ' ' . $pn . ' ';
 	my $hit = 0;
-	foreach my $term ( @$terms ) { $hit++ if $have{$term} }
+	foreach my $term ( @$terms ) {
+		next unless defined $term && !ref $term && length $term;
+		$hit++ if index($hay, " $term ") >= 0;
+	}
 	return $hit / scalar @$terms;
 }
 
@@ -1053,9 +1064,7 @@ sub code_index_query {
 		next unless @vec && @vec == @query;
 		my $dot = 0;
 		$dot += $vec[$_] * $query[$_] for 0 .. $#query;
-		my $pname = _code_index_privacy_text($privacy_state, $row->{'name'} // '');
-		my $pwords = _code_index_privacy_text($privacy_state, $row->{'words'} // '');
-		my $lex = &_code_index_lexical_score(\@terms, $pwords, $row->{'path'}, $pname);
+		my $lex = &_code_index_lexical_score(\@terms, $row->{'words'}, $row->{'path'}, $row->{'name'});
 		my $score;
 		if ($hybrid) {
 			my $fts_norm = 0;
@@ -1071,7 +1080,7 @@ sub code_index_query {
 		}
 		next if $score < $min_score;
 		push @scored, {
-			id => $row->{'id'}, path => $row->{'path'}, name => $pname,
+			id => $row->{'id'}, path => $row->{'path'}, name => $row->{'name'},
 			kind => $row->{'kind'}, start => $row->{'start'}, end => $row->{'end'},
 			score => $score,
 		};
@@ -1089,6 +1098,13 @@ sub code_index_query {
 		last if @kept >= $limit;
 	}
 	@scored = @kept;
+	# Filter the returned symbols once, not every row of the corpus: the index's
+	# text was filtered at build time, and the filter's regex chain over 20k
+	# rows cost about 4s per query. A term added since the build is still
+	# filtered on the way out.
+	foreach my $row ( @scored ) {
+		$row->{'name'} = _code_index_privacy_text($privacy_state, $row->{'name'} // '');
+	}
 	return &_code_index_query_finish($text, $opts, { ok => 1, model => $model, dim => scalar @query, matches => \@scored });
 }
 
