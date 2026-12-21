@@ -233,7 +233,9 @@ candidate does not block it) and fast-forwards `main` to the testing tip, then f
 primary checkout and restarts the app. It reads `tested-testing.json` first and runs the **release tier** only when that record does
 not match the testing tip (a hand-moved candidate, or one landed by an older coordinator): the audits
 and claimed nightly tests included, under the gate lease, one targeted retry of the failed files. A
-normally gated candidate is promoted without repeating the suite. A red suite, a `main` that is not
+normally gated candidate is promoted without repeating the suite. Saving a release schedule also
+retimes the candidate timer through a drop-in one hour after the chosen time (the next minute after an
+hourly release), so the release still runs before the candidate on its day. A red suite, a `main` that is not
 an ancestor of `testing`, a `testing` that is not an ancestor of `working`, or a primary with
 uncommitted **or untracked** files changes nothing — ignored files such as `.shots/`, `releases/` and
 the live database do not count — and the loop event says why. The first testing run creates

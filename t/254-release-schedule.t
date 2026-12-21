@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Remote.pm lib/JawnOS/Controller/manager_configure2.pm lib/JawnOS/Routes/manager_configure2.pm lib/JawnOS/Manager/Part28.pm public/js/manager/configure/07_qa_nightly.js templates/configure/qa_panel.html.ep scripts/systemd/jawnos-land-promote.timer perl/help/topics_configure.pl
+# tests-for: lib/JawnOS/Domain/Remote.pm lib/JawnOS/Controller/manager_configure2.pm lib/JawnOS/Routes/manager_configure2.pm lib/JawnOS/Manager/Part28.pm public/js/manager/configure/07_qa_nightly.js templates/configure/qa_panel.html.ep scripts/systemd/jawnos-land-promote.timer scripts/systemd/jawnos-land-testing.timer perl/help/topics_configure.pl
 # covers:    the release schedule - presets and phrases become one OnCalendar
 #           line, the drop-in that replaces the shipped schedule, and the
 #           save/state path the Plat -> QA card uses
@@ -16,7 +16,8 @@ use JawnOSTest;
 
 subs::preload(qw(
 	release_schedule_default release_schedule_parse release_schedule_read
-	release_schedule_dropin_body release_schedule_apply release_schedule_save
+	release_schedule_dropin_body release_testing_oncalendar release_testing_dropin_file
+	release_testing_dropin_body release_schedule_apply release_schedule_save
 	release_schedule_state release_now_anywhere release_now_local
 	release_service_check
 ));
@@ -62,12 +63,39 @@ like($body, qr/^OnCalendar=$/m, 'the drop-in resets the list first');
 like($body, qr/^OnCalendar=Fri \*-\*-15\.\.21 06:30:00$/m, 'and then carries the chosen line');
 like($body, qr/^\[Timer\]$/m, 'in a Timer section');
 
+# The candidate timer follows the chosen release time so the release runs
+# first on its day. A fixed time moves the daily candidate one hour later; an
+# hourly release moves it to the next minute.
+is(subs::release_testing_oncalendar('Mon 04:00:00'), '*-*-* 05:00:00',
+	'the candidate follows the weekly release an hour later');
+is(subs::release_testing_oncalendar('Fri *-*-15..21 06:30:00'), '*-*-* 07:30:00',
+	'a custom weekly time moves the candidate too');
+is(subs::release_testing_oncalendar('*-*-15 04:00:00'), '*-*-* 05:00:00',
+	'a monthly release keeps the daily candidate after it');
+is(subs::release_testing_oncalendar('2026-12-25 16:00:00'), '*-*-* 17:00:00',
+	'a fixed date uses the next hour');
+is(subs::release_testing_oncalendar('*-*-* *:15:00'), '*-*-* 05:16:00',
+	'an hourly release moves the candidate to the next minute');
+is(subs::release_testing_oncalendar('*-*-* 00/2:15:00'), '*-*-* 03:15:00',
+	'an every-two-hours release keeps the candidate between releases');
+my $tbody = subs::release_testing_dropin_body('Fri *-*-15..21 06:30:00');
+like($tbody, qr/^OnCalendar=$/m, 'the candidate drop-in resets the list first');
+like($tbody, qr/^OnCalendar=\*-\*-\* 07:30:00$/m, 'and carries the daily line after the release');
+is(subs::release_testing_dropin_file(),
+	'/etc/systemd/system/jawnos-land-testing.timer.d/50-jawn-release-order.conf',
+	'beside the candidate timer');
+
 # --- apply and save ----------------------------------------------------------
 my $dry = subs::release_schedule_apply({ oncalendar => 'Mon *-*-* 04:00:00', dry_run => 1 });
 is($dry->{'ok'}, 1, 'a dry run plans');
 is($dry->{'rows'}[0]{'state'}, 'planned', 'with a planned row');
 is($dry->{'rows'}[0]{'path'}, '/etc/systemd/system/jawnos-land-promote.timer.d/50-jawn-schedule.conf',
 	'beside the release timer');
+is($dry->{'rows'}[1]{'state'}, 'planned', 'and plans the candidate timer too');
+is($dry->{'rows'}[1]{'path'}, '/etc/systemd/system/jawnos-land-testing.timer.d/50-jawn-release-order.conf',
+	'with the candidate drop-in path');
+is($dry->{'rows'}[1]{'oncalendar'}, '*-*-* 05:00:00',
+	'and the candidate time after the release');
 
 my $stored;
 my @cmds;
@@ -78,8 +106,16 @@ my $save = subs::release_schedule_save('every third friday of the month at 06:30
 is($stored, 'Fri *-*-15..21 06:30:00', 'the canonical line is what is stored');
 is($save->{'state'}, 'retimed', 'the timer is restarted');
 is($save->{'retime_ok'}, 1, 'and reported retimed');
-like(join("\n", map { join(' ', @$_) } @cmds), qr/systemctl restart jawnos-land-promote\.timer/,
+is($save->{'candidate_oncalendar'}, '*-*-* 07:30:00', 'the candidate follows the saved release time');
+is($save->{'candidate_state'}, 'retimed', 'the candidate timer is restarted too');
+is($save->{'candidate_retime_ok'}, 1, 'and reported retimed');
+my $cmds = join("\n", map { join(' ', @$_) } @cmds);
+like($cmds, qr/systemctl restart jawnos-land-promote\.timer/,
 	'with the restart the panel promises');
+like($cmds, qr/jawnos-land-testing\.timer\.d\/50-jawn-release-order\.conf/,
+	'and the drop-in beside the candidate timer');
+like($cmds, qr/systemctl restart jawnos-land-testing\.timer/,
+	'and its restart');
 
 my $missing = subs::release_schedule_apply({
 	oncalendar => 'Mon *-*-* 04:00:00',
@@ -90,6 +126,7 @@ my $missing = subs::release_schedule_apply({
 	},
 });
 is($missing->{'rows'}[0]{'state'}, 'not-installed', 'a timer that is not installed is reported as such');
+is($missing->{'rows'}[1]{'state'}, 'not-installed', 'and so is a missing candidate timer');
 
 # --- Release Now -------------------------------------------------------------
 my $running = "LoadState=loaded\nActiveState=active\nSubState=start\n";
@@ -206,8 +243,11 @@ like($panel, qr/id="release_schedule_custom"/, 'and the custom phrase field');
 like($panel, qr/id="release_schedule_save"/, 'and the save button');
 like($panel, qr/id="release_now"/, 'and a Release Now button');
 like($panel, qr/Release Now/, 'whose words say what it does');
+like($panel, qr/one hour after the release/, 'the panel says the candidate timer follows the release');
 like(read_file("$FindBin::Bin/../public/js/manager/configure/07_qa_nightly.js"),
 	qr{/manager/configure/release_schedule_save}, 'the script saves it');
+like(read_file("$FindBin::Bin/../public/js/manager/configure/07_qa_nightly.js"),
+	qr/candidate_retime_ok/, 'and reports a candidate timer retime failure');
 like(read_file("$FindBin::Bin/../public/js/manager/configure/07_qa_nightly.js"),
 	qr{/manager/configure/release_now}, 'and starts the release');
 like(read_file("$FindBin::Bin/../lib/JawnOS/Routes/manager_configure2.pm"),

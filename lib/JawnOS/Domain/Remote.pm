@@ -2595,60 +2595,132 @@ sub release_schedule_dropin_body {
 		. "OnCalendar=$oncalendar\n";
 }
 
+# The daily candidate promotion follows the release schedule so the release
+# always runs first on a release day and promotes yesterday's tested candidate
+# before the candidate advances testing. A fixed-time release gets the next
+# hour; a release that repeats every hour gets the next minute, because the
+# release fires again at the top of every hour.
+sub release_testing_oncalendar {
+	my ($oncalendar) = @_;
+	$oncalendar = &release_schedule_read() unless defined $oncalendar && length $oncalendar;
+	$oncalendar =~ s/^\s+|\s+$//g;
+	if ($oncalendar =~ /\*:(\d{2}):\d{2}\s*$/ || $oncalendar =~ /\b00\/1:(\d{2}):\d{2}\s*$/) {
+		my $minute = $1 + 0;
+		my $hour = 5;
+		$minute++;
+		if ($minute >= 60) { $minute = 0; $hour++ }
+		return sprintf('*-*-* %02d:%02d:00', $hour, $minute);
+	}
+	if ($oncalendar =~ /\b00\/(\d{1,2}):(\d{2}):\d{2}\s*$/) {
+		my ($step, $minute) = ($1 + 0, $2 + 0);
+		my $hour = ($step + 1) % 24;
+		if ($hour == 0 || ($step > 0 && $hour % $step == 0)) {
+			$minute++;
+			if ($minute >= 60) { $minute = 0; $hour = ($hour + 1) % 24 }
+		}
+		return sprintf('*-*-* %02d:%02d:00', $hour, $minute);
+	}
+	if ($oncalendar =~ /(\d{1,2}):(\d{2}):\d{2}\s*$/) {
+		my ($hour, $minute) = ($1 + 0, $2 + 0);
+		return sprintf('*-*-* %02d:%02d:00', ($hour + 1) % 24, $minute);
+	}
+	return '*-*-* 05:00:00';
+}
+
+sub release_testing_dropin_file {
+	return '/etc/systemd/system/jawnos-land-testing.timer.d/50-jawn-release-order.conf';
+}
+
+sub release_testing_dropin_body {
+	my ($release_cal) = @_;
+	my $oncalendar = &release_testing_oncalendar($release_cal);
+	return "# Written by JawnOS Configure -> Plat -> QA. The panel rewrites this\n"
+		. "# file when the release schedule is changed there; set it in the panel.\n"
+		. "# The daily candidate runs after the release so the release promotes\n"
+		. "# yesterday's tested candidate before the candidate advances testing.\n"
+		. "[Timer]\n"
+		. "OnCalendar=\n"
+		. "OnCalendar=$oncalendar\n";
+}
+
 sub release_schedule_apply {
 	my $opts = shift || {};
 	my $dry = $opts->{'dry_run'} ? 1 : 0;
 	my $run_cmd = $opts->{'runner'} || sub { &qa_command(@_) };
 	my $cal = $opts->{'oncalendar'} || &release_schedule_read($opts);
-	my $row = {
-		unit => 'jawnos-land-promote',
-		path => &release_schedule_dropin_file(),
-		oncalendar => $cal,
-		body => &release_schedule_dropin_body($cal),
-	};
+	my @rows = (
+		{
+			unit => 'jawnos-land-promote',
+			path => &release_schedule_dropin_file(),
+			oncalendar => $cal,
+			body => &release_schedule_dropin_body($cal),
+			note => 'the release timer is not installed on that machine',
+		},
+		{
+			unit => 'jawnos-land-testing',
+			path => &release_testing_dropin_file(),
+			oncalendar => &release_testing_oncalendar($cal),
+			body => &release_testing_dropin_body($cal),
+			note => 'the candidate timer is not installed on that machine',
+		},
+	);
 	if ($dry) {
-		$row->{'ok'} = 1;
-		$row->{'state'} = 'planned';
-		$row->{'command'} = [ 'sudo', '-n', 'install', '-D', '-m', '0644', '<drop-in>', $row->{'path'} ];
-		return { ok => 1, dry_run => 1, rows => [$row] };
+		foreach my $row (@rows) {
+			$row->{'ok'} = 1;
+			$row->{'state'} = 'planned';
+			$row->{'command'} = [ 'sudo', '-n', 'install', '-D', '-m', '0644', '<drop-in>', $row->{'path'} ];
+		}
+		return { ok => 1, dry_run => 1, rows => \@rows };
 	}
-	my ( $fh, $tmp );
-	{
-		require File::Temp;
-		( $fh, $tmp ) = File::Temp::tempfile( 'jawn-release-schedule-XXXXXX', TMPDIR => 1, UNLINK => 1 );
-		print {$fh} $row->{'body'};
-		close $fh;
-	}
-	my ( $rc, $out ) = $run_cmd->( 'sudo', '-n', 'install', '-D', '-m', '0644', $tmp, $row->{'path'} );
-	if ($rc != 0) {
-		$row->{'ok'} = 0;
-		$row->{'state'} = 'failed';
-		$row->{'error'} = length $out ? $out : 'the drop-in could not be written (needs root on that machine)';
-		return { ok => 0, rows => [$row], error => $row->{'error'} };
+	foreach my $row (@rows) {
+		my ( $fh, $tmp );
+		{
+			require File::Temp;
+			( $fh, $tmp ) = File::Temp::tempfile( 'jawn-release-schedule-XXXXXX', TMPDIR => 1, UNLINK => 1 );
+			print {$fh} $row->{'body'};
+			close $fh;
+		}
+		my ( $rc, $out ) = $run_cmd->( 'sudo', '-n', 'install', '-D', '-m', '0644', $tmp, $row->{'path'} );
+		if ($rc != 0) {
+			$row->{'ok'} = 0;
+			$row->{'state'} = 'failed';
+			$row->{'error'} = length $out ? $out : 'the drop-in could not be written (needs root on that machine)';
+			return { ok => 0, rows => \@rows, error => $row->{'error'} };
+		}
 	}
 	my ( $drc, $dout ) = $run_cmd->( 'sudo', '-n', 'systemctl', 'daemon-reload' );
 	if ($drc != 0) {
-		$row->{'ok'} = 0;
-		$row->{'state'} = 'failed';
-		$row->{'error'} = 'systemd daemon-reload failed' . (length $dout ? ": $dout" : '');
-		return { ok => 0, rows => [$row], error => $row->{'error'} };
+		my $error = 'systemd daemon-reload failed' . (length $dout ? ": $dout" : '');
+		foreach my $row (@rows) {
+			$row->{'ok'} = 0;
+			$row->{'state'} = 'failed';
+			$row->{'error'} = $error;
+		}
+		return { ok => 0, rows => \@rows, error => $error };
 	}
-	my ( $rrc, $rout ) = $run_cmd->( 'sudo', '-n', 'systemctl', 'restart', $row->{'unit'} . '.timer' );
-	if ($rrc == 0) {
-		$row->{'ok'} = 1;
-		$row->{'state'} = 'retimed';
-		return { ok => 1, rows => [$row] };
+	my $failed = 0;
+	foreach my $row (@rows) {
+		my ( $rrc, $rout ) = $run_cmd->( 'sudo', '-n', 'systemctl', 'restart', $row->{'unit'} . '.timer' );
+		if ($rrc == 0) {
+			$row->{'ok'} = 1;
+			$row->{'state'} = 'retimed';
+		}
+		elsif ( &qa_systemd_missing($rout) ) {
+			$row->{'ok'} = 1;
+			$row->{'state'} = 'not-installed';
+		}
+		else {
+			$row->{'ok'} = 0;
+			$row->{'state'} = 'failed';
+			$row->{'error'} = length $rout ? $rout : 'systemctl restart exited ' . $rrc;
+			$failed++;
+		}
 	}
-	if ( &qa_systemd_missing($rout) ) {
-		$row->{'ok'} = 1;
-		$row->{'state'} = 'not-installed';
-		$row->{'note'} = 'the release timer is not installed on that machine';
-		return { ok => 1, rows => [$row] };
+	if ($failed) {
+		my ($bad) = grep { !$_->{'ok'} } @rows;
+		return { ok => 0, rows => \@rows, error => $bad->{'error'} || 'a timer was not retimed' };
 	}
-	$row->{'ok'} = 0;
-	$row->{'state'} = 'failed';
-	$row->{'error'} = length $rout ? $rout : 'systemctl restart exited ' . $rrc;
-	return { ok => 0, rows => [$row], error => $row->{'error'} };
+	return { ok => 1, rows => \@rows };
 }
 
 sub release_schedule_save {
@@ -2662,6 +2734,9 @@ sub release_schedule_save {
 	$set->( $parsed->{'oncalendar'} );
 	my $applied = &release_schedule_apply({ %$opts, oncalendar => $parsed->{'oncalendar'} });
 	my $row = $applied->{'rows'}[0] || {};
+	my $candidate = $applied->{'rows'}[1] || {};
+	my $error = $row->{'ok'} ? '' : ($row->{'error'} || $applied->{'error'} || 'the timer was not retimed');
+	$error = ($candidate->{'error'} || 'the candidate timer was not retimed') unless length $error || $candidate->{'ok'};
 	return {
 		ok => 1,
 		saved => 1,
@@ -2669,7 +2744,12 @@ sub release_schedule_save {
 		phrase => $parsed->{'phrase'},
 		state => $row->{'state'},
 		retime_ok => $row->{'ok'} ? 1 : 0,
-		error => $row->{'ok'} ? '' : ($row->{'error'} || $applied->{'error'} || 'the timer was not retimed'),
+		candidate_oncalendar => $candidate->{'oncalendar'} // '',
+		candidate_state => $candidate->{'state'} // '',
+		candidate_retime_ok => $candidate->{'ok'} ? 1 : 0,
+		candidate_error => $candidate->{'ok'} ? '' : ($candidate->{'error'} || 'the candidate timer was not retimed'),
+		error => $error,
+		rows => $applied->{'rows'},
 	};
 }
 

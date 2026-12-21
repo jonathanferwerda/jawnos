@@ -4,9 +4,9 @@ Description=JawnOS testing candidate (daily by default)
 [Timer]
 # Daily by default, after the Monday 04:00 release, so on the weekly release
 # day main gets yesterday's tested candidate before this run moves testing to
-# the newest working tip. Retime it by hand (or later through a Configure card)
-# with a drop-in beside this unit. Persistent catches a missed run after a boot;
-# the command line is always there too:
+# the newest working tip. The Release schedule card writes a drop-in beside
+# this unit so the candidate follows a custom release time. Persistent catches
+# a missed run after a boot; the command line is always there too:
 #   perl scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart
 OnCalendar=*-*-* 05:00:00
 Persistent=true

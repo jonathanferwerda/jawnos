@@ -116,7 +116,7 @@
 		<h3 style="margin:0;"><%= &subs::ui('Release schedule') %></h3>
 		<span id="release_schedule_holds" class="cfg-note" style="margin:0;"></span>
 	</div>
-	<%== &subs::help_note(&subs::ui('When the release promotes testing to main. The timer ships weekly; pick a cadence and a time, or write a phrase such as every third friday of the month. Saving writes a drop-in beside the release timer, reloads systemd and restarts it on this machine, so this needs passwordless sudo and the timer installed under /etc/systemd/system. The candidate itself moves from working to testing on jawnos-land-testing.timer, daily by default.'), topic => 'configure') %>
+	<%== &subs::help_note(&subs::ui('When the release promotes testing to main. The timer ships weekly; pick a cadence and a time, or write a phrase such as every third friday of the month. Saving writes a drop-in beside the release timer, reloads systemd and restarts it on this machine, so this needs passwordless sudo and the timer installed under /etc/systemd/system. The candidate itself moves from working to testing on jawnos-land-testing.timer, daily one hour after the release (the next minute after an hourly release), and saving also retimes it so the release always runs first on its day.'), topic => 'configure') %>
 	<div class="cfg-row">
 		<label for="release_schedule_select"><%= &subs::ui('Every') %></label>
 		<select id="release_schedule_select">

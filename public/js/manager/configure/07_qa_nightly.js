@@ -461,6 +461,7 @@ $(document).on('click', '#release_schedule_save', function() {
 		}
 		var lines = [qaT('Saved.')];
 		if (res.retime_ok === 0) { lines.push(res.error || qaT('The schedule is saved but the timer was not retimed.')); }
+		if (res.candidate_retime_ok === 0) { lines.push(res.candidate_error || qaT('The schedule is saved but the candidate timer was not retimed.')); }
 		status.text(lines.join('\n'));
 		releaseScheduleRefresh();
 	}).fail(function() {
