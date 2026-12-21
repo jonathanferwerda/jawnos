@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6728 - inventory: UI audit with themed cards, charts, lookback matrix and period popup
 - v0.1.6727 - guide: hover, select and key on the JawnOS browser page; trusted pointer click and image alt labels
 - v0.1.6726 - sway desktop: Super start menu, Display wallpaper sync, native notification cards
 - v0.1.6725 - privacy: harden secrets, media policy, web search and peer audio

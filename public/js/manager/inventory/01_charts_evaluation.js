@@ -82,11 +82,11 @@ function inventoryShareLine(p) {
 	return jawnosT('inventory.share_line', p.label, p.percent);
 }
 
-function inventoryPieEmpty(ctx, g, wide, tall, quiet) {
+function inventoryPieEmpty(ctx, g, wide, tall, quiet, font) {
 	var text = g.getAttribute('data-empty') || 'No time recorded';
 	if (typeof jawnosT === 'function') { text = jawnosT(text); }
-	var rad = Math.max(8, Math.min(tall, wide * .5) / 2 - 6);
-	var cx = rad + 8;
+	var rad = Math.max(8, Math.min(tall, wide * .45) / 2 - 8);
+	var cx = wide / 2;
 	var cy = tall / 2;
 	ctx.save();
 	ctx.beginPath();
@@ -96,7 +96,7 @@ function inventoryPieEmpty(ctx, g, wide, tall, quiet) {
 	ctx.strokeStyle = quiet;
 	ctx.stroke();
 	ctx.setLineDash([]);
-	ctx.font = '400 11px system-ui, Arial';
+	ctx.font = '400 11px ' + (font || 'system-ui, Arial');
 	ctx.fillStyle = quiet;
 	ctx.textAlign = 'center';
 	ctx.textBaseline = 'middle';
@@ -104,28 +104,9 @@ function inventoryPieEmpty(ctx, g, wide, tall, quiet) {
 	ctx.restore();
 }
 
-function statisticPie(data, unit, mode) {
-	var g = document.getElementById(data.app + '_pie_graph');
-	if (!g || !g.getContext) { return; }
-	var thick = window.devicePixelRatio || 1;
-	var wide = $(g).width() || 300;
-	var tall = numeral($(g).css('height')).value() || 200;
-	$(g).attr({ width: Math.round(wide * thick), height: Math.round(tall * thick) });
-	var ctx = g.getContext('2d');
-	ctx.setTransform(thick, 0, 0, thick, 0, 0);
-	ctx.clearRect(0, 0, wide, tall);
-	jawnosCanvasResizeWatch(g, function() { statisticPie(data, unit, mode); });
-
-	var wrap = $(g).closest('.inventory_details');
-	var container = wrap.length ? wrap[0] : g;
-	var palette = inventoryPalette(container);
-	var ink = inventoryCssValue(container, '--inv-ink', '#2b2f33');
-	var quiet = inventoryCssValue(container, '--inv-quiet-ink', ink);
-	var edge = inventoryCssValue(container, '--inv-slice-edge', '#ffffff');
-
-	// A share of the scope on screen is the wheel's default reading: the week
-	// splits into its days, the day into its hours. The two clocks are the
-	// older readings and stay on offer beside it.
+// The slices of the share wheel, in the order they were drawn: the scope on
+// screen split into its own parts, or the two older clocks.
+function statisticPieSlices(data, unit, mode) {
 	var slices = [];
 	if (mode == 'hour') {
 		var hp = data.hour_profile || [];
@@ -149,22 +130,65 @@ function statisticPie(data, unit, mode) {
 			return { label: p.label, value: p.value, percent: p.percent };
 		}) : [];
 	}
-	if (!slices.length) { inventoryPieEmpty(ctx, g, wide, tall, quiet); return; }
+	return slices;
+}
 
-	// The legend runs in time order, in as many columns as the panel is wide.
-	// A scope with more parts than will fit - an hour of busy minutes - folds
-	// its tail into one "other" slice, so the wheel still reads as a whole.
-	var line = 13;
-	var lx = Math.min(tall, wide * .5) + 6;
-	var room = wide - lx - 4;
-	var rows = Math.max(1, Math.floor((tall - 12) / line));
-	ctx.font = '400 10px system-ui, Arial';
+function statisticPie(data, unit, mode) {
+	var g = document.getElementById(data.app + '_pie_graph');
+	if (!g || !g.getContext) { return; }
+	g.statistic_pie_data = data;
+	g.statistic_pie_unit = unit;
+	g.statistic_pie_mode = mode;
+	g.statistic_pie_hover = -1;
+	statisticPiePaint(g);
+	jawnosCanvasResizeWatch(g, function() { statisticPie(data, unit, mode); });
+}
+
+function statisticPiePaint(g) {
+	var data = g.statistic_pie_data;
+	if (!data) { return; }
+	var unit = g.statistic_pie_unit;
+	var mode = g.statistic_pie_mode || 'scope';
+	var hover = (typeof g.statistic_pie_hover === 'number') ? g.statistic_pie_hover : -1;
+	var paper = inventoryCanvasPaper(g);
+	if (!paper) { return; }
+	var ctx = paper.ctx, wide = paper.wide, tall = paper.tall;
+
+	var wrap = $(g).closest('.inventory_details');
+	var container = wrap.length ? wrap[0] : inventoryCanvasContainer(g);
+	var palette = inventoryPalette(container);
+	var themeInk = inventoryChartInk(container);
+	var ink = inventoryCssValue(container, '--inv-ink', themeInk.ink);
+	var quiet = inventoryCssValue(container, '--inv-quiet-ink', themeInk.muted);
+	var edge = inventoryCssValue(container, '--inv-slice-edge', themeInk.panel);
+	var font = themeInk.font || 'system-ui, Arial';
+	var slices = statisticPieSlices(data, unit, mode);
+	if (!slices.length) {
+		g.statistic_pie_model = { mode: mode, slices: [], cx: 0, cy: 0, rad: 0 };
+		g.statistic_pie_slices = [];
+		inventoryPieEmpty(ctx, g, wide, tall, quiet, font);
+		return;
+	}
+
+	// The legend runs in time order, in as many columns as the panel is wide,
+	// balanced to the number of slices the wheel carries and centred with the
+	// wheel, so a handful of hours fills the card instead of hanging off its left.
+	var line = 14;
+	var rad = Math.max(8, Math.min(tall, wide * .45) / 2 - 8);
+	var cy = tall / 2;
+	ctx.font = '500 10px ' + font;
 	var widest = 0;
 	slices.forEach(function(p) {
 		widest = Math.max(widest, ctx.measureText(inventoryShareLine(p)).width + 22);
 	});
-	var columns = Math.max(1, Math.min(3, Math.floor(room / Math.max(48, widest))));
-	var capacity = columns * rows;
+	var column_width = Math.max(52, widest);
+	var maxRows = Math.max(1, Math.floor((tall - 12) / line));
+	var wheelLeft = 8;
+	var cx0 = wheelLeft + rad;
+	var legendLeft0 = cx0 + rad + 8;
+	var room = Math.max(0, wide - legendLeft0 - 4);
+	var columns = Math.max(1, Math.min(3, Math.floor(room / column_width)));
+	var capacity = columns * maxRows;
 	// The scope wheel is the one that folds: a busy hour has more minutes than
 	// the legend has room for. The older by-hour and by-weekday wheels keep
 	// every slice they were given, as they did before.
@@ -181,41 +205,56 @@ function statisticPie(data, unit, mode) {
 		}
 		shown = slices.slice(0, keep).concat([rest]);
 	}
+	columns = Math.max(1, Math.min(columns, shown.length));
+	var rows = Math.min(maxRows, Math.max(1, Math.ceil(shown.length / columns)));
+	var groupW = (cx0 + rad + 8 + columns * column_width) - wheelLeft;
+	var shift = Math.max(0, Math.round((wide - groupW) / 2));
+	var cx = cx0 + shift;
+	var lx = legendLeft0 + shift;
+	var y0 = Math.max(14, Math.round((tall - rows * line) / 2 + 9));
 
 	var total = 0;
 	shown.forEach(function(p) { total += p.value; });
-	var rad = Math.max(8, Math.min(tall, wide * .5) / 2 - 6);
-	var cx = rad + 8;
-	var cy = tall / 2;
 	var ang = -Math.PI / 2;
+	var geometry = [];
 	shown.forEach(function(p, i) {
+		var a0 = (ang + Math.PI / 2) % (Math.PI * 2);
+		if (a0 < 0) { a0 += Math.PI * 2; }
 		var slice = total > 0 ? (p.value / total) * Math.PI * 2 : 0;
+		var a1 = a0 + slice;
+		if (i === shown.length - 1) { a1 = Math.PI * 2; }
+		var on = (hover === i);
+		var r = rad + (on ? 3 : 0);
 		ctx.beginPath();
 		ctx.moveTo(cx, cy);
-		ctx.arc(cx, cy, rad, ang, ang + slice);
+		ctx.arc(cx, cy, r, ang, ang + slice);
 		ctx.closePath();
 		ctx.fillStyle = inventorySliceColour(palette, ink, i);
 		ctx.fill();
 		ctx.strokeStyle = edge;
-		ctx.lineWidth = 1;
+		ctx.lineWidth = on ? 2 : 1;
 		ctx.stroke();
+		geometry.push({ index: i, label: p.label, value: p.value, percent: p.percent, start: a0, end: a1 });
 		ang += slice;
 	});
 
-	ctx.font = '400 10px system-ui, Arial';
 	ctx.textBaseline = 'alphabetic';
-	var column_width = Math.max(48, widest);
 	shown.forEach(function(p, i) {
 		var col = Math.floor(i / rows);
 		var row = i % rows;
 		var x = lx + col * column_width;
-		var y = 12 + row * line;
+		var y = y0 + row * line;
 		if (x + 20 > wide) { return; }
+		ctx.globalAlpha = (hover < 0 || hover === i) ? 1 : .55;
 		ctx.fillStyle = inventorySliceColour(palette, ink, i);
 		ctx.fillRect(x, y - 8, 9, 9);
 		ctx.fillStyle = ink;
+		ctx.font = (hover === i ? '700 10px ' : '500 10px ') + font;
 		ctx.fillText(inventoryShareLine(p), x + 13, y);
 	});
+	ctx.globalAlpha = 1;
+	g.statistic_pie_model = { mode: mode, slices: geometry, cx: cx, cy: cy, rad: rad, total: total };
+	g.statistic_pie_slices = geometry;
 }
 
 $(document).on('click', '.statistic_entry', function(e) {
@@ -470,60 +509,223 @@ if (r['model'] || linked['construct']) {
 	if (open) { body.show(); }
 }
 
-// The graphs answer the mouse: a floating readout follows the pointer over a
+// The charts answer the mouse: a floating readout follows the pointer over a
 // canvas, naming the row and column it is on, the window's own time (the row
 // names alone say nothing about when a window is) and the value drawn there.
-$(document).on('mousemove touchmove', '.statistic_graph', function(m) {
-	var g = this;
-	var points = g.statistic_points;
-	if (!points || points.length == 0) { return; }
-	var info = $(this).closest('.appointment').find('.statistic_graph_information');
-	if (info.length == 0) { return; }
-	var x = m.originalEvent.clientX;
-	var y = m.originalEvent.clientY;
-	if (m.originalEvent.targetTouches) {
-		x = m.originalEvent.targetTouches[0].clientX;
-		y = m.originalEvent.targetTouches[0].clientY;
-	}
-	// the mouse is in screen pixels and the points are in the drawing's own
-	// coordinates, which the stylesheet may have stretched
-	var thick = window.devicePixelRatio || 1;
-	var rect = g.getBoundingClientRect();
-	var local = (x - rect.left) * ((g.width / thick) / (rect.width || 1));
-	var hovering;
-	$.each(points, function(i,p) {
-		if (hovering == undefined || Math.abs(p.x - local) < Math.abs(hovering.x - local)) {
-			hovering = p;
-		}
-	});
-	if (info.attr('point') != hovering.ts + '_' + hovering.scope) {
-		var value = hovering.text;
-		if (g.statistic_display == 'amount' || g.statistic_display == 'total') {
-			value = numeral(value).format('$0.00');
-		}
-		var html = '<span style="padding:1px;">';
-		html += '<div><b>' + format_name(hovering.ts) + '</b> ' + format_name(hovering.scope) + '</div>';
-		html += '<div class="time" mode="fixed" timestamp="' + hovering.start + '"></div>';
-		if (hovering.end) {
-			html += '<div class="time" mode="fixed" timestamp="' + (hovering.end - 1000) + '"></div>';
-		}
-		html += '<div><b>' + format_name(g.statistic_display) + ':</b> ' + value + '</div>';
-		html += '</span>';
-		info.html(html).attr('point', hovering.ts + '_' + hovering.scope);
-		appointment_chron();
-	}
-	info.show();
-	// beside the pointer, flipped to the other side when the screen runs out
+// A hovered period is marked on every drawing and a tap opens its window.
+function inventoryTipPlace(info, x, y) {
 	var gap = 16;
 	var left = x + gap;
 	var top = y + gap;
-	if (left + info.outerWidth() > $(window).width()) { left = x - info.outerWidth() - gap; }
-	if (left < 0) { left = 4; }
-	if (top + info.outerHeight() > $(window).height()) { top = y - info.outerHeight() - gap; }
-	if (top < 0) { top = 4; }
+	var wide = info.outerWidth();
+	var tall = info.outerHeight();
+	if (left + wide > $(window).width() - 8) { left = x - wide - gap; }
+	if (top + tall > $(window).height() - 8) { top = y - tall - gap; }
+	if (left < 4) { left = 4; }
+	if (top < 4) { top = 4; }
 	info.css({ 'left': left + 'px', 'top': top + 'px' });
+}
+
+function inventoryTipPointer(m) {
+	var original = m.originalEvent || m;
+	var touch = (original.targetTouches && original.targetTouches.length) ? original.targetTouches[0] : original;
+	return { x: touch.clientX, y: touch.clientY };
+}
+
+function inventoryTipLocal(g, point) {
+	var rect = g.getBoundingClientRect();
+	var thick = window.devicePixelRatio || 1;
+	return {
+		x: (point.x - rect.left) * ((g.width / thick) / (rect.width || 1)),
+		y: (point.y - rect.top) * ((g.height / thick) / (rect.height || 1))
+	};
+}
+
+function inventoryTipHtml(data, p, scope, display, node) {
+	var html = '<div class="statistic_tip_title">' + inventoryEscape(inventoryPeriodName(p.ts)) + ' · ' + inventoryEscape(format_name(scope)) + '</div>';
+	if (p.start) {
+		html += '<div class="time" mode="fixed" timestamp="' + p.start + '"></div>';
+	}
+	if (p.end && p.end > p.start) {
+		html += '<div class="time" mode="fixed" timestamp="' + (p.end - 1000) + '"></div>';
+	}
+	html += '<div class="statistic_tip_row"><span>' + inventoryEscape(format_name(display)) + '</span><b>' + inventoryEscape(inventoryFormatValue(data, p.raw, display)) + '</b></div>';
+	if (p.cell && p.cell.occurences !== undefined && display != 'occurences') {
+		html += '<div class="statistic_tip_row"><span>' + inventoryUiText('Occurrences') + '</span><b>' + inventoryEscape(numeral(p.cell.occurences).format('0,0')) + '</b></div>';
+	}
+	if (p.budget && p.budget.formatted_target) {
+		html += '<div class="statistic_tip_row"><span>' + inventoryUiText('Target') + '</span><b>' + inventoryEscape(p.budget.formatted_target) + '</b></div>';
+	}
+	if (p.budget && p.budget.status) {
+		var tone = inventoryTone(node, p.budget);
+		var status = inventoryEscape(inventoryUiText(format_name(p.budget.status)));
+		html += '<div class="statistic_tip_status">';
+		if (tone && tone.bg && tone.ink) {
+			html += '<span class="statistic_tip_chip" style="background-color:' + inventoryEscape(tone.bg) + ';color:' + inventoryEscape(tone.ink) + ';">' + status + '</span>';
+		}
+		else {
+			html += '<span class="statistic_tip_chip">' + status + '</span>';
+		}
+		html += '</div>';
+	}
+	return html;
+}
+
+$(document).on('mousemove touchmove', '.statistic_graph', function(m) {
+	var g = this;
+	var model = g.statistic_model;
+	var points = g.statistic_points;
+	if (!model || !points || points.length == 0) { return; }
+	var info = $(this).closest('.inventory_chart_wrap').find('.statistic_graph_information');
+	if (info.length == 0) { return; }
+	var point = inventoryTipPointer(m);
+	var local = inventoryTipLocal(g, point);
+	var hover = -1, best = Infinity;
+	points.forEach(function(p) {
+		if (p.value === null) { return; }
+		var d = Math.abs(p.x - local.x);
+		if (d < best) { best = d; hover = p.index; }
+	});
+	if (hover < 0) { info.hide(); return; }
+	if (g.statistic_hover !== hover) {
+		g.statistic_hover = hover;
+		statisticLinePaint(g, g.statistic_line_mark, hover);
+	}
+	var p = model.series[hover];
+	var key = p.ts + '_' + model.unit;
+	if (info.attr('point') != key || info.attr('chart') != 'line') {
+		info.html(inventoryTipHtml(g.statistic_line_data, p, model.unit, model.display, inventoryCanvasContainer(g))).attr({ point: key, chart: 'line' });
+		appointment_chron();
+	}
+	info.show();
+	inventoryTipPlace(info, point.x, point.y);
 });
 
-$(document).on('mouseleave touchend touchcancel', '.statistic_graph', function() {
-	$(this).closest('.appointment').find('.statistic_graph_information').hide();
+$(document).on('mousemove touchmove', '.statistic_bars', function(m) {
+	var g = this;
+	var data = g.statistic_bars_data;
+	var bars = g.statistic_bars;
+	if (!data || !bars || bars.length == 0) { return; }
+	var info = $(this).closest('.inventory_chart_wrap').find('.statistic_graph_information');
+	if (info.length == 0) { return; }
+	var point = inventoryTipPointer(m);
+	var local = inventoryTipLocal(g, point);
+	var hover = -1;
+	for (var i = 0; i < bars.length; i++) {
+		if (!bars[i] || bars[i].value === null) { continue; }
+		if (local.x >= bars[i].x - bars[i].half && local.x <= bars[i].x + bars[i].half) { hover = i; break; }
+	}
+	if (hover < 0) { info.hide(); return; }
+	if (g.statistic_bars_hover !== hover) {
+		g.statistic_bars_hover = hover;
+		statisticBarsPaint(g, hover);
+	}
+	var p = g.statistic_bars_model.series[hover];
+	var key = p.ts + '_' + g.statistic_bars_unit;
+	if (info.attr('point') != key || info.attr('chart') != 'bars') {
+		info.html(inventoryTipHtml(data, p, g.statistic_bars_unit, data.settings.s_display, inventoryCanvasContainer(g))).attr({ point: key, chart: 'bars' });
+		appointment_chron();
+	}
+	info.show();
+	inventoryTipPlace(info, point.x, point.y);
+});
+
+$(document).on('mousemove touchmove', '.statistic_pie', function(m) {
+	var g = this;
+	var data = g.statistic_pie_data;
+	var model = g.statistic_pie_model;
+	if (!data || !model || !model.slices || !model.slices.length) { return; }
+	var info = $(this).closest('.inventory_chart_wrap').find('.statistic_graph_information');
+	if (info.length == 0) { return; }
+	var point = inventoryTipPointer(m);
+	var local = inventoryTipLocal(g, point);
+	var dx = local.x - model.cx, dy = local.y - model.cy;
+	if (Math.sqrt(dx * dx + dy * dy) > model.rad + 4) {
+		info.hide();
+		if (g.statistic_pie_hover !== -1) { g.statistic_pie_hover = -1; statisticPiePaint(g); }
+		return;
+	}
+	var ang = Math.atan2(dy, dx) + Math.PI / 2;
+	if (ang < 0) { ang += Math.PI * 2; }
+	var hover = -1;
+	model.slices.forEach(function(s) {
+		if (ang >= s.start && ang < s.end) { hover = s.index; }
+	});
+	if (hover < 0) { info.hide(); return; }
+	if (g.statistic_pie_hover !== hover) {
+		g.statistic_pie_hover = hover;
+		statisticPiePaint(g);
+	}
+	var row = null;
+	(g.statistic_pie_slices || []).forEach(function(s) { if (s.index === hover) { row = s; } });
+	if (!row) { return; }
+	var display = data.settings.s_display;
+	var node = inventoryCanvasContainer(g);
+	var detail = (model.mode == 'scope') ? inventoryFormatValue(data, row.value, display) : (numeral(row.value).format('0,0') + ' ' + inventoryUiText('Occurrences'));
+	var key = model.mode + ':' + row.label;
+	if (info.attr('point') != key || info.attr('chart') != 'pie') {
+		var html = '<div class="statistic_tip_title">' + inventoryEscape(row.label) + '</div>';
+		html += '<div class="statistic_tip_row"><span>' + inventoryUiText('Share') + '</span><b>' + row.percent + '%</b></div>';
+		html += '<div class="statistic_tip_row"><span>' + inventoryEscape(format_name(display)) + '</span><b>' + inventoryEscape(detail) + '</b></div>';
+		info.html(html).attr({ point: key, chart: 'pie' });
+	}
+	info.show();
+	inventoryTipPlace(info, point.x, point.y);
+});
+
+$(document).on('mouseleave touchend touchcancel', '.statistic_graph, .statistic_bars, .statistic_pie', function() {
+	var g = this;
+	var wrap = $(this).closest('.inventory_chart_wrap');
+	var info = wrap.find('.statistic_graph_information');
+	info.hide().removeAttr('point');
+	if (g.statistic_hover !== undefined && g.statistic_hover !== -1) {
+		g.statistic_hover = -1;
+		statisticLinePaint(g, g.statistic_line_mark, -1);
+	}
+	if (g.statistic_bars_hover !== undefined && g.statistic_bars_hover !== -1) {
+		g.statistic_bars_hover = -1;
+		statisticBarsPaint(g, -1);
+	}
+	if (g.statistic_pie_hover !== undefined && g.statistic_pie_hover !== -1) {
+		g.statistic_pie_hover = -1;
+		statisticPiePaint(g);
+	}
+});
+
+// A tap on a point or a bar opens the period it names, the same panel a tap on
+// the table cell opens; a swipe or a drag is left to the page walk.
+var inventory_chart_down = null;
+$(document).on('pointerdown touchstart', '.statistic_graph, .statistic_bars', function(e) {
+	var original = e.originalEvent || e;
+	var point = (original.touches && original.touches.length) ? original.touches[0] : original;
+	inventory_chart_down = { x: point.clientX, y: point.clientY, at: Date.now() };
+});
+$(document).on('click', '.statistic_graph, .statistic_bars', function(m) {
+	var g = this;
+	var original = m.originalEvent || m;
+	var point = { x: original.clientX, y: original.clientY };
+	if (inventory_chart_down && (Date.now() - inventory_chart_down.at) < 1500) {
+		if (Math.abs(point.x - inventory_chart_down.x) > 12 || Math.abs(point.y - inventory_chart_down.y) > 12) { return; }
+	}
+	var local = inventoryTipLocal(g, point);
+	var hit = null;
+	if (g.statistic_points) {
+		var best = Infinity;
+		g.statistic_points.forEach(function(p) {
+			if (p.value === null) { return; }
+			var d = Math.abs(p.x - local.x);
+			if (d < best && d <= 20) { best = d; hit = p; }
+		});
+	}
+	else if (g.statistic_bars) {
+		g.statistic_bars.forEach(function(p) {
+			if (!p || p.value === null) { return; }
+			if (local.x >= p.x - p.half && local.x <= p.x + p.half) { hit = p; }
+		});
+	}
+	if (!hit) { return; }
+	var cell = $(this).closest('.inventory_details').find('.statistic_entry').filter(function() {
+		return $(this).attr('zone') === hit.ts && $(this).attr('scope') === hit.scope;
+	}).first();
+	if (cell.length) { cell.trigger('click'); }
 });

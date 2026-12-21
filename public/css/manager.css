@@ -5705,31 +5705,221 @@ body.dark_theme .inventory_details {
    key. They read the panel palette, so both themes tint them together. */
 .inventory_details .inventory_running {
 	display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline;
-	margin: 6px 0; padding: 4px 8px;
-	border-left: 3px solid var(--inv-ink);
-	background: rgba(127,127,127,.10);
+	margin: 6px 0; padding: 5px 9px;
+	border-left: 3px solid var(--accent, var(--inv-ink));
+	background-color: var(--panel-2);
 	border-radius: 4px;
 	font-size: 90%;
 }
 .inventory_details .inventory_running_since { opacity: .75; }
 .inventory_details .inventory_running_duration { font-weight: 600; }
 .inventory_details .inventory_cards_head {
-	display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline;
-	margin: 2px 0 4px; font-size: 90%;
+	display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline;
+	margin: 0 0 7px; font-size: inherit;
 }
-.inventory_details .inventory_cards_head span { opacity: .65; }
+.inventory_details .inventory_section_title {
+	margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .05em;
+	text-transform: uppercase; color: var(--ink-muted);
+}
+.inventory_details .inventory_section_sub { color: var(--ink-muted); font-size: 12px; opacity: 1; }
 .inventory_details .inventory_table_help {
-	margin: 4px 0; max-width: 80ch; font-size: var(--jawnos-small-size, 88%); opacity: .7;
+	margin: 0; max-width: 72ch; font-size: 12px; color: var(--ink-muted); opacity: 1;
 }
-.inventory_details .inventory_chart_note { font-size: 85%; opacity: .65; }
+.inventory_details .inventory_chart_note { font-size: 12px; color: var(--ink-muted); opacity: 1; }
 .inventory_details .inventory_status_legend {
 	display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-	margin: 6px 0; font-size: 80%;
+	margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--line); font-size: 80%;
 }
 .inventory_details .inventory_status_chip {
 	display: inline-block; padding: 1px 7px; border-radius: 999px;
 }
 .inventory_details .statistic_empty { opacity: .35; }
+
+/* The panel's surfaces read the theme's own tokens: the cards, the controls
+   and the three chart cards share one surface and one line, and the lookback
+   matrix is a sheet with a sticky header and tabular figures. The charts read
+   the same tokens from JavaScript (inventory.js), so light and dark paint the
+   line, the bars, the wheel and the tooltip identically. */
+.inventory_details { color: var(--ink); font-size: 13px; }
+.inventory_details .inventory_cards_section,
+.inventory_details .inventory_table_card,
+.inventory_details .inventory_chart_card,
+.inventory_details .statistic_card {
+	background-color: var(--panel-2);
+	border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .65);
+}
+.inventory_details .inventory_cards_section,
+.inventory_details .inventory_table_card { padding: 9px 10px; margin: 0 0 10px; }
+.inventory_details .statistic_cards {
+	display: flex; flex-wrap: wrap; gap: 8px; margin: 0;
+}
+.inventory_details .statistic_card {
+	display: flex; flex-direction: column; gap: 2px;
+	flex: 1 1 138px; min-width: 132px; min-height: 0;
+	padding: 7px 10px; background-color: var(--panel);
+}
+.inventory_details .statistic_card_label {
+	color: var(--ink-muted); font-size: 10px; font-weight: 600;
+	letter-spacing: .05em; text-transform: uppercase;
+	white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.inventory_details .statistic_card_value {
+	font-size: 19px; font-weight: 600; line-height: 1.25;
+	font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+.inventory_details .inventory_controls {
+	display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end;
+	padding: 8px 10px; margin: 0 0 10px; color: var(--ink);
+}
+.inventory_details .inventory_control {
+	display: flex; flex-direction: column; gap: 3px; min-width: 0;
+	font-size: inherit; color: var(--ink);
+}
+.inventory_details .inventory_control_label {
+	font-size: 10px; font-weight: 600; letter-spacing: .05em;
+	text-transform: uppercase; color: var(--ink-muted); white-space: nowrap;
+}
+.inventory_details .inventory_control select {
+	font-size: 12px; min-height: 30px; max-width: 100%;
+	border-radius: calc(var(--jawnos-corner, 12px) * .45); text-transform: none;
+}
+.inventory_details .inventory_control .ms-trigger {
+	font: inherit; font-size: 12px; min-height: 30px; max-width: 190px;
+	border-radius: calc(var(--jawnos-corner, 12px) * .45);
+}
+.inventory_details .inventory_control_icon .little_thumb {
+	width: 26px; height: 26px; object-fit: contain;
+}
+.inventory_details .inventory_control_group {
+	display: flex; align-items: flex-end; gap: 12px; margin-left: auto;
+}
+
+.inventory_details .inventory_chart_card { padding: 8px 10px 10px; margin: 0 0 10px; }
+.inventory_details .inventory_chart_head {
+	display: flex; align-items: center; justify-content: space-between;
+	gap: 6px 10px; flex-wrap: wrap; margin-bottom: 6px;
+}
+.inventory_details .inventory_chart_title_group {
+	display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0;
+}
+.inventory_details .inventory_chart_title {
+	font-size: 11px; font-weight: 600; letter-spacing: .05em;
+	text-transform: uppercase; color: var(--ink-muted);
+}
+.inventory_details .inventory_chart_head select {
+	font-size: 12px; min-height: 28px;
+	border-radius: calc(var(--jawnos-corner, 12px) * .4);
+}
+.inventory_details .statistic_page {
+	min-width: 68px; border-radius: calc(var(--jawnos-corner, 12px) * .45);
+}
+.inventory_details .inventory_chart_wrap { position: relative; }
+.inventory_details .statistic_graph,
+.inventory_details .statistic_bars,
+.inventory_details .statistic_pie {
+	display: block; width: 100%;
+	border-radius: calc(var(--jawnos-corner, 12px) * .4);
+}
+.inventory_details .statistic_graph { height: 230px; }
+.inventory_details .statistic_bars { height: 170px; }
+.inventory_details .statistic_pie { height: 200px; }
+.inventory_details .inventory_chart_hint {
+	margin-top: 4px; color: var(--ink-muted); font-size: 11px;
+}
+.inventory_details .statistic_bars_pie {
+	display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+	gap: 10px; margin: 0 0 10px; align-items: stretch;
+}
+.inventory_details .statistic_bars_pie > .inventory_chart_card { margin: 0; min-width: 0; }
+
+/* One theme surface for every chart tooltip, in place of the inline white
+   box; the pointer never owns the text so a hover cannot block the row. */
+.inventory_details .statistic_graph_information {
+	position: fixed; z-index: 60; pointer-events: none; display: none;
+	min-width: 140px; max-width: 280px; padding: 7px 9px;
+	color: var(--ink); background-color: var(--panel);
+	border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .55);
+	box-shadow: var(--shadow-2, 0 8px 24px rgba(0,0,0,.18));
+	font-size: 12px; line-height: 1.4;
+}
+.inventory_details .statistic_graph_information .statistic_tip_title {
+	font-weight: 600; margin-bottom: 2px;
+}
+.inventory_details .statistic_graph_information .statistic_tip_row {
+	display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+}
+.inventory_details .statistic_graph_information .statistic_tip_row span { color: var(--ink-muted); }
+.inventory_details .statistic_graph_information .statistic_tip_row b { font-variant-numeric: tabular-nums; }
+.inventory_details .statistic_graph_information .statistic_tip_status { margin-top: 3px; }
+.inventory_details .statistic_tip_chip {
+	display: inline-block; padding: 0 6px; border-radius: 999px;
+	font-size: 10px; line-height: 16px;
+}
+
+/* The lookback matrix: one sheet, a sticky header, tabular figures and a
+   highlighted current row. */
+.inventory_details .inventory_table_head {
+	display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: baseline;
+	margin-bottom: 6px;
+}
+.inventory_details .statistic_table_scroll {
+	max-height: 360px; overflow: auto;
+	background-color: var(--panel); border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .5);
+}
+.inventory_details .inventory_lookback_table {
+	width: 100%; border-collapse: collapse; font-size: 12px; color: var(--ink);
+}
+.inventory_details .inventory_lookback_table thead th {
+	position: sticky; top: 0; z-index: 2; padding: 6px 4px;
+	background-color: var(--panel); color: var(--ink-muted);
+	font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+	text-align: center; border-bottom: 1px solid var(--line);
+}
+.inventory_details .inventory_lookback_table thead th:first-child { text-align: left; }
+.inventory_details .inventory_lookback_table tbody td {
+	padding: 3px 2px; border-bottom: 1px solid var(--line);
+	text-align: center; font-variant-numeric: tabular-nums;
+}
+.inventory_details .inventory_lookback_table tbody tr:last-child td { border-bottom: none; }
+.inventory_details .inventory_lookback_table tbody td:first-child {
+	padding-left: 6px; text-align: left; white-space: nowrap;
+	color: var(--ink-muted); font-size: 11px;
+}
+.inventory_details .inventory_lookback_table tbody tr:hover td { background-color: var(--accent-soft); }
+.inventory_details .inventory_lookback_table .inventory_row_current td { font-weight: 600; }
+.inventory_details .inventory_lookback_table .inventory_row_current td:first-child { color: var(--ink); }
+.inventory_details .inventory_lookback_table .inventory_row_average td,
+.inventory_details .inventory_lookback_table .inventory_row_total td {
+	border-top: 1px solid var(--line); background-color: var(--panel-2);
+}
+.inventory_details .inventory_lookback_table .inventory_row_total td { font-weight: 600; }
+.inventory_details .statistic_entry {
+	display: inline-block; width: 100%; padding: 2px 3px; border-radius: 4px;
+	line-height: 1.3;
+}
+.inventory_details .inventory_budgets { margin: 2px 0 8px; font-size: 12px; color: var(--ink-muted); }
+.inventory_details .inventory_budgets b { color: var(--ink); }
+
+/* The period popup opened from a cell: the same panel surface as the chart
+   card, with a themed chart and summary instead of a browser border. */
+.statistic_info {
+	position: fixed; z-index: 40; width: 400px; max-width: calc(100vw - 16px);
+	max-height: 700px; overflow: auto; padding: 10px 12px;
+	color: var(--ink); background-color: var(--panel);
+	border: 1px solid var(--line); border-radius: var(--jawnos-corner, 12px);
+	box-shadow: var(--shadow-2, 0 8px 24px rgba(0,0,0,.18)); font-size: 13px;
+}
+.statistic_info .statistic_info_head {
+	display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;
+}
+.statistic_info .statistic_info_period { color: var(--ink-muted); font-size: 12px; }
+.statistic_info .statistic_summary {
+	border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px;
+	font-size: 12px; line-height: 1.45; color: var(--ink); opacity: 1;
+}
 .inventory_details .inventory_status_chip.inv_status_budgeted { background-color: var(--inv-budgeted-bg); color: var(--inv-budgeted-ink); }
 .inventory_details .inventory_status_chip.inv_status_accomplished { background-color: var(--inv-accomplished-bg); color: var(--inv-accomplished-ink); }
 .inventory_details .inventory_status_chip.inv_status_burnt_out { background-color: var(--inv-burnt_out-bg); color: var(--inv-burnt_out-ink); }

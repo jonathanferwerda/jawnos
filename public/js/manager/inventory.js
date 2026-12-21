@@ -263,7 +263,7 @@ $(document).on('click', '.statistic_page', function() {
 	var ir = $(this).closest('.appointment');
 	statisticPageStep(ir, -(numeral(ir.attr('scope_page')).value() || 0));
 });
-var ctx;
+
 // a compact date for a window's own start, which is what the historical
 // charts label their points with: the row names (3la, nex) say nothing about
 // when the window is
@@ -289,6 +289,17 @@ function chartDate(date, scope) {
 function inventoryUiText(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
 }
+// A lookback row is a key (this, last, 9last); name it the way the matrix does
+// so a chart tooltip reads '9 back' rather than the stored key.
+function inventoryPeriodName(ts) {
+	if (ts == 'this') { return inventoryUiText('Current'); }
+	if (ts == 'last') { return inventoryUiText('Previous'); }
+	if (ts == 'average') { return inventoryUiText('Average'); }
+	if (ts == 'total') { return inventoryUiText('Total'); }
+	var m = /^([0-9]+)last$/.exec(String(ts || ''));
+	if (m) { return m[1] + ' ' + inventoryUiText('back'); }
+	return format_name(ts);
+}
 function inventoryCellHints(container, data) {
 	container.find('.statistic_entry').each(function() {
 		var s = $(this);
@@ -310,175 +321,404 @@ function inventoryCellHints(container, data) {
 	}
 }
 
-function statisticGrapher(data,canvasId,mark) {
+// ---------------------------------------------------------------------------
+// The inventory charts
+//
+// The trend, the bars and the wheel are drawn on the theme's own paper: the
+// ink, the grid, the line, the bar fills and the tooltip come from the panel's
+// CSS tokens, so a light or a dark desk draws the same figures legibly. Every
+// chart shares the same y-scale and x-order, so a period is read across all
+// three without hunting for it. Hovering names the exact dates and figures; a
+// tap opens the period's own window like a tap on the cell does.
+// ---------------------------------------------------------------------------
 
-	var wind = $('.wind[app="' + data.app + '"]');
-	var wind_id = wind.attr('id');
-	var win = document.getElementById(wind_id);
+function inventoryCssRead(node, name, fallback) {
+	var value = '';
+	try {
+		var styles = node && window.getComputedStyle ? window.getComputedStyle(node) : null;
+		value = styles ? (styles.getPropertyValue(name) || '').trim() : '';
+	} catch (e) { value = ''; }
+	return value || fallback;
+}
+
+// the theme's own ink, line and panel for the canvas in hand: the panel's
+// --inv-* tokens when it is on screen, the desk's own tokens otherwise (the
+// period popup's canvas lives outside the panel)
+function inventoryChartInk(node) {
+	var el = node || document.body;
+	var css = window.getComputedStyle(el);
+	var body = window.getComputedStyle(document.body);
+	var read = function(name, fallback) {
+		var v = (css.getPropertyValue(name) || '').trim();
+		if (!v) { v = (body.getPropertyValue(name) || '').trim(); }
+		return v || fallback;
+	};
+	return {
+		ink: read('--inv-ink', read('--ink', '#2b2f33')),
+		muted: read('--inv-quiet-ink', read('--ink-muted', '#6b6f73')),
+		line: read('--line', 'rgba(127,127,127,.35)'),
+		panel: read('--panel', '#ffffff'),
+		panel2: read('--panel-2', read('--panel', '#f4f5f7')),
+		accent: read('--accent', '#3b7ddd'),
+		good: read('--runway-good', '#2f7d4f'),
+		bad: read('--runway-bad', '#b3453f'),
+		font: (css.fontFamily && css.fontFamily.trim().length ? css.fontFamily : 'system-ui, sans-serif')
+	};
+}
+
+// A budget colour is an older CSS colour name (lightgreen, pink, orange...);
+// the panel's palette keys its tints by status slug. The same map lets a bar
+// wear the same tint as the cell that shares its period.
+var inventory_status_by_colour = {
+	lightgreen: 'budgeted', pink: 'accomplished', orange: 'burnt_out',
+	red: 'overkill', lightblue: 'achievable', yellow: 'neglected',
+	gray: 'abandoned', grey: 'abandoned'
+};
+
+function inventoryStatusSlug(status, colour) {
+	var slug = String(status || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+	var known = { budgeted: 1, accomplished: 1, burnt_out: 1, overkill: 1, achievable: 1, neglected: 1, abandoned: 1, paused: 1, no_data: 1 };
+	if (known[slug]) { return slug; }
+	return inventory_status_by_colour[String(colour || '').toLowerCase()] || slug;
+}
+
+function inventoryTone(node, budget) {
+	if (!budget) { return null; }
+	var slug = inventoryStatusSlug(budget.status, budget.colour);
+	if (!slug) { return null; }
+	var bg = inventoryCssRead(node, '--inv-' + slug + '-bg', '');
+	var ink = inventoryCssRead(node, '--inv-' + slug + '-ink', '');
+	if (!bg && !ink) { return null; }
+	return { slug: slug, bg: bg, ink: ink };
+}
+
+function inventoryEscape(value) {
+	return $('<div>').text(value == null ? '' : String(value)).html();
+}
+
+function inventoryCanvasContainer(g) {
+	return $(g).closest('.inventory_details')[0] || $(g).closest('.statistic_info')[0] || document.body;
+}
+
+// Size the backing store to the screen's own pixels and hand back a context
+// already scaled to CSS pixels, so a line is crisp on a retina panel instead
+// of a stretched blur. The canvas must be visible: a hidden one measures zero.
+function inventoryCanvasPaper(g) {
+	var thick = window.devicePixelRatio || 1;
+	var wide = Math.round($(g).width());
+	var tall = Math.round(numeral($(g).css('height')).value());
+	if (!wide || !tall) { return null; }
+	$(g).attr({ width: Math.round(wide * thick), height: Math.round(tall * thick) });
+	var ctx = g.getContext('2d');
+	ctx.setTransform(thick, 0, 0, thick, 0, 0);
+	ctx.clearRect(0, 0, wide, tall);
+	return { ctx: ctx, wide: wide, tall: tall };
+}
+
+function inventoryRoundTop(ctx, x, y, w, h, r) {
+	r = Math.min(r, w / 2, Math.max(0, h));
+	ctx.beginPath();
+	ctx.moveTo(x, y + h);
+	ctx.lineTo(x, y + r);
+	ctx.quadraticCurveTo(x, y, x + r, y);
+	ctx.lineTo(x + w - r, y);
+	ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+	ctx.lineTo(x + w, y + h);
+	ctx.closePath();
+}
+
+function inventoryEmptyText(ctx, ink, wide, tall, text) {
+	ctx.fillStyle = ink.muted;
+	ctx.font = '400 12px ' + ink.font;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(text, wide / 2, tall / 2);
+}
+
+// A value written the way the measure reads: time in the desk's own duration
+// words, money with its symbol, counts with separators.
+function inventoryFormatValue(data, raw, display) {
+	var v = numeral(raw).value();
+	if (raw === undefined || raw === null || raw === '' || v === null || isNaN(v)) { return '–'; }
+	if (display == 'duration') {
+		if (typeof jawnosDurationText === 'function') { return jawnosDurationText(v / 1000); }
+		return String(raw);
+	}
+	if (display == 'amount' || display == 'total') { return numeral(v).format('$0.00'); }
+	if (display == 'occurences') { return numeral(v).format('0,0'); }
+	var unit = (data && data.settings && data.settings.unit) ? data.settings.unit : '';
+	var text = numeral(v).format('0.[00]');
+	if (display == 'quantity' && unit) { text += ' ' + unit; }
+	return text;
+}
+
+// The short form for an axis, where the full wording would crowd the plot.
+function inventoryAxisValue(data, value) {
+	var display = data && data.settings ? data.settings.s_display : '';
+	if (display == 'duration') { return inventoryFormatValue(data, value, display); }
+	if (display == 'amount' || display == 'total') {
+		var v = Number(value) || 0, sign = v < 0 ? '-' : '', abs = Math.abs(v);
+		if (abs >= 1000000) { return sign + '$' + (abs / 1000000).toFixed(abs >= 10000000 ? 0 : 1) + 'M'; }
+		if (abs >= 1000) { return sign + '$' + (abs / 1000).toFixed(abs >= 10000 ? 0 : 1) + 'k'; }
+		if (abs > 0 && abs < 10) { return sign + '$' + abs.toFixed(2); }
+		return sign + '$' + Math.round(abs);
+	}
+	if (display == 'occurences') { return numeral(Number(value) || 0).format('0,0'); }
+	return numeral(Number(value) || 0).format('0.[0]a');
+}
+
+// Round steps between the low and the high, so an axis reads 0 / 30m / 1h
+// rather than whatever two extremes happened to be.
+function inventoryTicks(low, high, want, display) {
+	var range = high - low;
+	if (!(range > 0)) { return [low]; }
+	var rough = range / Math.max(2, want || 4);
+	var step;
+	if (display == 'duration') {
+		var steps = [1000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000,
+			1800000, 3600000, 7200000, 10800000, 21600000, 43200000, 86400000,
+			172800000, 604800000, 1209600000, 2629800000];
+		step = steps[steps.length - 1];
+		for (var i = 0; i < steps.length; i++) {
+			if (steps[i] >= rough) { step = steps[i]; break; }
+		}
+	}
+	else {
+		var power = Math.pow(10, Math.floor(Math.log(rough) / Math.LN10));
+		step = power;
+		$.each([1, 2, 2.5, 5, 10], function(i, multiple) {
+			if (power * multiple >= rough) { step = power * multiple; return false; }
+		});
+	}
+	var ticks = [];
+	for (var v = Math.ceil(low / step) * step; v <= high + step * 0.0001; v += step) {
+		ticks.push(v);
+	}
+	return ticks.length ? ticks : [low, high];
+}
+
+function inventoryScale(low, high, want, display) {
+	if (!(high > low)) { high = low + 1; }
+	var ticks = inventoryTicks(low, high, want, display);
+	var step = ticks.length > 1 ? (ticks[1] - ticks[0]) : (high - low);
+	var roof = ticks.length ? ticks[ticks.length - 1] : high;
+	if (roof < high - 1e-9) { roof += step; ticks.push(roof); }
+	return { low: low, high: roof, ticks: ticks };
+}
+
+var inventoryChartPad = { left: 46, right: 10, top: 12, bottom: 22 };
+
+// The per-period values for one column, oldest first, with the cell each one
+// came from. A period with no reading in that column keeps its slot (a null
+// value) so a gap stays a gap and the bars keep time with the line.
+function statisticSeries(data, unit) {
+	var display = data.settings.s_display;
+	var scopes = (data.scopes || []).filter(function(ts) { return ts != 'average' && ts != 'total'; });
+	scopes.reverse();
+	var out = [];
+	scopes.forEach(function(ts) {
+		var cell = data[ts] && data[ts][unit];
+		var entry = { ts: ts, value: null, raw: null, cell: null, budget: null, start: 0, end: 0 };
+		if (cell && typeof cell == 'object') {
+			entry.cell = cell;
+			entry.budget = cell.budget || null;
+			entry.raw = cell[display];
+			entry.start = numeral(cell.start_timestamp).value() || 0;
+			entry.end = numeral(cell.end_timestamp).value() || 0;
+			var v = numeral(entry.raw).value();
+			if (entry.raw !== undefined && entry.raw !== null && entry.raw !== '' && v !== null && !isNaN(v)) { entry.value = v; }
+		}
+		out.push(entry);
+	});
+	return out;
+}
+
+function statisticLineModel(data, unit) {
+	var display = data.settings.s_display;
+	var series = statisticSeries(data, unit);
+	var values = [];
+	series.forEach(function(p) { if (p.value !== null) { values.push(p.value); } });
+	var model = { unit: unit, display: display, series: series, hasValue: values.length > 0, low: 0, high: 1, ticks: [] };
+	if (!values.length) { return model; }
+	var min = Math.min.apply(null, values);
+	var max = Math.max.apply(null, values);
+	var low = Math.min(0, min);
+	var high = max;
+	if (high <= low) { high = low + 1; }
+	// a little headroom above the peak, and zero stays the floor for a
+	// non-negative reading so the heights compare as honestly as the bars do
+	var scale = inventoryScale(low, high + (high - low) * .08, 4, display);
+	model.low = scale.low;
+	model.high = scale.high;
+	model.ticks = scale.ticks;
+	return model;
+}
+
+function statisticLinePaint(g, mark, hover) {
+	var data = g.statistic_line_data;
+	var model = g.statistic_model;
+	if (!data || !model) { return; }
+	var paper = inventoryCanvasPaper(g);
+	if (!paper) { return; }
+	var ctx = paper.ctx, wide = paper.wide, tall = paper.tall;
+	var ink = inventoryChartInk(inventoryCanvasContainer(g));
+	if (!model.hasValue) {
+		inventoryEmptyText(ctx, ink, wide, tall, inventoryUiText('No data in this view.'));
+		g.statistic_points = [];
+		return;
+	}
+	var pad = inventoryChartPad;
+	var plotW = Math.max(10, wide - pad.left - pad.right);
+	var plotH = Math.max(10, tall - pad.top - pad.bottom);
+	var range = model.high - model.low;
+	var yOf = function(value) { return pad.top + plotH - ((value - model.low) / range) * plotH; };
+	var n = model.series.length;
+	if (!n) { g.statistic_points = []; return; }
+	var xOf = function(i) { return pad.left + (plotW * (i + 0.5)) / n; };
+
+	ctx.font = '400 10px ' + ink.font;
+	ctx.textBaseline = 'middle';
+	model.ticks.forEach(function(value) {
+		var y = Math.round(yOf(value)) + 0.5;
+		ctx.strokeStyle = ink.line;
+		ctx.globalAlpha = .55;
+		ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(wide - pad.right, y); ctx.stroke();
+		ctx.globalAlpha = 1;
+		ctx.fillStyle = ink.muted;
+		ctx.textAlign = 'right';
+		ctx.fillText(inventoryAxisValue(data, value), pad.left - 6, y);
+	});
+
+	var every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / 68))));
+	ctx.fillStyle = ink.muted;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'top';
+	model.series.forEach(function(p, i) {
+		if (!p.start || (i % every) !== 0) { return; }
+		ctx.fillText(chartDate(new Date(p.start), model.unit), xOf(i), pad.top + plotH + 6);
+	});
+
+	// the app's own auto-calculated pace, when it lands on the chart, as a
+	// quiet dashed line instead of the old arbitrary black threshold
+	var auto = data.autocalc && data.autocalc[model.unit];
+	var autoValue = auto ? numeral(auto.result).value() : null;
+	if (autoValue && autoValue > 0 && autoValue >= model.low && autoValue <= model.high) {
+		var ty = Math.round(yOf(autoValue)) + 0.5;
+		ctx.save();
+		ctx.strokeStyle = ink.muted;
+		ctx.globalAlpha = .75;
+		ctx.setLineDash([4, 4]);
+		ctx.beginPath(); ctx.moveTo(pad.left, ty); ctx.lineTo(wide - pad.right, ty); ctx.stroke();
+		ctx.restore();
+		ctx.font = '500 10px ' + ink.font;
+		ctx.fillStyle = ink.muted;
+		ctx.textAlign = 'left';
+		ctx.textBaseline = 'bottom';
+		ctx.fillText(inventoryUiText('Auto-calc') + ' ' + auto.formatted_result, pad.left + 4, ty - 2);
+	}
+
+	// segments break on a null period, so a gap stays a gap rather than a
+	// bridge across the missing window
+	var segments = [];
+	var segment = [];
+	model.series.forEach(function(p, i) {
+		if (p.value === null) {
+			if (segment.length) { segments.push(segment); segment = []; }
+			return;
+		}
+		segment.push({ x: xOf(i), y: yOf(p.value) });
+	});
+	if (segment.length) { segments.push(segment); }
+
+	ctx.save();
+	ctx.fillStyle = ink.accent;
+	ctx.globalAlpha = .10;
+	segments.forEach(function(seg) {
+		if (seg.length < 2) { return; }
+		ctx.beginPath();
+		ctx.moveTo(seg[0].x, pad.top + plotH);
+		seg.forEach(function(pt) { ctx.lineTo(pt.x, pt.y); });
+		ctx.lineTo(seg[seg.length - 1].x, pad.top + plotH);
+		ctx.closePath();
+		ctx.fill();
+	});
+	ctx.restore();
+
+	ctx.save();
+	ctx.strokeStyle = ink.accent;
+	ctx.lineWidth = 2;
+	ctx.lineJoin = 'round';
+	ctx.lineCap = 'round';
+	segments.forEach(function(seg) {
+		if (seg.length < 2) { return; }
+		ctx.beginPath();
+		seg.forEach(function(pt, i) { if (!i) { ctx.moveTo(pt.x, pt.y); } else { ctx.lineTo(pt.x, pt.y); } });
+		ctx.stroke();
+	});
+	ctx.restore();
+
+	if (hover >= 0 && hover < n && model.series[hover].value !== null) {
+		var hx = xOf(hover);
+		ctx.save();
+		ctx.strokeStyle = ink.line;
+		ctx.lineWidth = 1;
+		ctx.setLineDash([3, 3]);
+		ctx.beginPath(); ctx.moveTo(hx, pad.top); ctx.lineTo(hx, pad.top + plotH); ctx.stroke();
+		ctx.restore();
+	}
+
+	model.series.forEach(function(p, i) {
+		if (p.value === null) { return; }
+		var x = xOf(i), y = yOf(p.value);
+		var on = (hover === i);
+		ctx.beginPath();
+		ctx.arc(x, y, on ? 4 : 2.2, 0, Math.PI * 2);
+		ctx.fillStyle = on ? ink.accent : ink.panel;
+		ctx.strokeStyle = ink.accent;
+		ctx.lineWidth = on ? 2 : 1.4;
+		ctx.fill();
+		ctx.stroke();
+	});
+
+	if (mark) {
+		model.series.forEach(function(p, i) {
+			if (p.value === null || !p.start || p.start != mark) { return; }
+			ctx.beginPath();
+			ctx.arc(xOf(i), yOf(p.value), 6, 0, Math.PI * 2);
+			ctx.strokeStyle = ink.ink;
+			ctx.lineWidth = 2;
+			ctx.stroke();
+		});
+	}
+
+	g.statistic_points = model.series.map(function(p, i) {
+		return {
+			index: i, x: xOf(i), y: p.value === null ? null : yOf(p.value),
+			ts: p.ts, scope: model.unit, value: p.value, raw: p.raw, cell: p.cell,
+			budget: p.budget, start: p.start, end: p.end
+		};
+	});
+}
+
+function statisticGrapher(data, canvasId, mark) {
 	// one trend at a time, its unit chosen, rather than a strip of canvases in
 	// their own sideways scroll the pointer kept snagging on
 	var units = canvasId ? data.time_lengths : [statisticUnit(data)];
 	$.each(units, function(u, tl) {
-		var itl = $.inArray(tl, data.time_lengths);
-		var time_widths = data.scopes.length;
-		if (data.time_widths.length > 0 && itl >= 0) {
-			time_widths = data.time_widths[itl] + 2;
-		}
 		var id = canvasId || data.app + '_line_graph';
 		var g = document.getElementById(id);
-		// what the mouse reads back: the points the line runs through, kept in
-		// the drawing's own coordinates, and the display they are measured in
-		g.statistic_points = [];
+		if (!g || !g.getContext) { return; }
+		g.statistic_line_data = data;
+		g.statistic_line_unit = tl;
+		g.statistic_line_mark = mark;
+		g.statistic_canvas_id = canvasId;
 		g.statistic_display = data.settings.s_display;
-		// draw at the size the canvas is shown at, at the device's own resolution:
-		// the backing store used to stay at the default 300x150 and the browser
-		// stretched it to the stylesheet's 250px, which softened the line and the
-		// text without changing any of the coordinates
-		var thick = window.devicePixelRatio || 1;
-		// the popup's canvas is a small box inside its own parent, not a graph
-		// that spans the window and scrolls sideways, so it is drawn at the size
-		// it is shown at - the window's width put it far past its parent's edge
-		var wide = $(g).width() || wind.width();
-		var tall = numeral($(g).css('height')).value() || 250;
-		$(g).attr({ width: Math.round(wide * thick), height: Math.round(tall * thick) });
-		ctx = g.getContext('2d');
-		ctx.setTransform(thick, 0, 0, thick, 0, 0);
-		ctx.clearRect(0, 0, wide, tall);
+		g.statistic_hover = -1;
+		g.statistic_model = statisticLineModel(data, tl);
+		statisticLinePaint(g, mark, -1);
 		// a panel or window resize redraws this trend at its new size, with the
 		// same data this pass was given
 		jawnosCanvasResizeWatch(g, function() { statisticGrapher(data, canvasId, mark); });
-		ctx.beginPath();
-		ctx.fillStyle = data.settings.colour || 'black';
-		ctx.strokeStyle = 'black';
-		ctx.globalAlpha = 1;	
-		// heavier and rounder, with a hint of shadow, so the line reads cleanly
-		ctx.font = "600 11px system-ui, Arial";
-		ctx.lineWidth = 2.5;
-		ctx.lineJoin = 'round';
-		ctx.lineCap = 'round';
-		var threshold;
-		// a page whose periods hold nothing carries no highest or lowest at all:
-		// there is no axis to draw against, which is an empty chart, not an error
-		if (data.highest && data.lowest && data.highest[tl]) {
-			var lowest = numeral(data.lowest[tl][data.settings.s_display]).value();
-			var highest = numeral(data.highest[tl][data.settings.s_display]).value();
-
-			// the axis runs from a little under the lowest value to a little over
-			// the highest, so the lowest number sits near the floor instead of
-			// floating wherever zero leaves it
-			var spread = (highest - lowest) || Math.abs(highest) || 1;
-			var roof = highest + spread * .1;
-			var floor = lowest - spread * .1;
-			var min = tall - 12;
-			var y_for = function(point) {
-				return min - (min * ((point - floor) / (roof - floor)));
-			};
-
-			var colWidth = wide / time_widths + 1; 
-			var label_edge = -100;
-			var marks = [];
-			$.each(data.scopes, function(n,ts) {
-				if (data[ts] && (ts != 'average' && ts != 'total')) {
-					if (typeof data[ts][tl] == 'object') {
-						if (data[ts][tl][data.settings.s_display]) {
-							var point = numeral(data[ts][tl][data.settings.s_display]).value();
-							// time reads left to right: the period list runs future -> past, so
-							// the oldest is placed at the left edge and the newest at the right
-							var x = wide * ((data.scopes.length - 1 - n) / time_widths);
-							var y = y_for(point);
-							ctx.lineTo(x, y);
-							if (mark && numeral(data[ts][tl]['start_timestamp']).value() == mark) {
-								marks.push([x, y]);
-							}
-
-							var text = data[ts][tl][data.settings.s_display];
-							if (data.settings.s_display == 'duration') {
-								text = data[ts][tl]['formatted_duration'];
-							}
-							g.statistic_points.push({
-								x: x,
-								y: y,
-								ts: ts,
-								scope: tl,
-								text: text,
-								start: numeral(data[ts][tl]['start_timestamp']).value(),
-								end: numeral(data[ts][tl]['end_timestamp']).value()
-							});
-							var text_x = (x - ctx.measureText(text).width);
-							if (text_x < 0) {
-								text_x = x;
-							}
-							// a white halo behind the reading and the date, so the text stands
-							// off the line however the data crowds it
-							ctx.font = "600 11px system-ui, Arial";
-							ctx.lineWidth = 3;
-							ctx.strokeStyle = 'rgba(255,255,255,.85)';
-							ctx.strokeText(text, text_x, y - 5);
-							ctx.fillStyle = '#1b1b1b';
-							ctx.fillText(text, text_x, y - 5);
-							ctx.save('a');
-							ctx.strokeStyle = 'black';
-							ctx.font = "600 10px system-ui, Arial";
-							var under = ts;
-							if (data.settings.s_visual == 'historical') {
-								under = ts.substr(0,3);
-								if (data[ts][tl]['start_timestamp']) {
-									under = chartDate(new Date(numeral(data[ts][tl]['start_timestamp']).value()), tl);
-								}
-							}
-							// the points are closer together than the labels are wide, so
-							// only the labels with room under them are written
-							if (label_edge < x - ctx.measureText(under).width / 2) {
-								ctx.lineWidth = 3;
-								ctx.strokeStyle = 'rgba(255,255,255,.85)';
-								ctx.strokeText(under, x - 5, tall - 3);
-								ctx.fillStyle = '#333';
-								ctx.fillText(under, x - 5, tall - 3);
-								label_edge = x + ctx.measureText(under).width / 2 + 4;
-							}
-							ctx.restore('a');
-							if (data[ts][tl]['budget']) {
-								threshold = data[ts][tl]['budget']['threshold'];
-							}
-						}
-					}
-				}
-			});
-			ctx.stroke();
-			// the window that was clicked, so the popup shows which point it is
-			$.each(marks, function(i, spot) {
-				ctx.beginPath();
-				ctx.strokeStyle = 'red';
-				ctx.lineWidth = 2;
-				ctx.arc(spot[0], spot[1], 4, 0, Math.PI * 2);
-				ctx.stroke();
-			});
-			ctx.beginPath();
-			ctx.save('b');
-				
-
-			if (data.autocalc && data['budget_status'][tl]) {
-				ctx.fillStyle = 'blue';
-				ctx.strokeStyle = data['budget_status'][tl][data.settings.s_display]['colour'] || 'blue';
-				ctx.lineWidth = 4;
-				ctx.moveTo(0, y_for(data.autocalc[tl]['result']));
-				ctx.lineTo(wide, y_for(data.autocalc[tl]['result']));
-				ctx.stroke();
-			}
-
-			ctx.beginPath();
-			ctx.lineWidth = 2;
-			ctx.strokeStyle = 'black';
-			ctx.moveTo(0, y_for(threshold));
-			ctx.lineTo(wide, y_for(threshold));
-			ctx.stroke();
-			ctx.restore('b');
-			ctx.beginPath();
-		//	ctx.fill();
-		}
-		else {
-			//$('#' + id + '_span').remove();
-		}
 	});
 	if (!canvasId) {
 		statisticData[data.app] = data;
@@ -546,49 +786,124 @@ $(document).on('change', '.statistic_pie_by', function() {
 	statisticRedrawCharts($(this).closest('.appointment').attr('app'));
 });
 
-// the per-period values for one column, oldest first, so a bar or a slice reads
-// the way the line now does
-function statisticSeries(data, unit) {
+function statisticBarsModel(data, unit) {
 	var display = data.settings.s_display;
-	var scopes = (data.scopes || []).filter(function(ts) { return ts != 'average' && ts != 'total'; });
-	scopes.reverse();
-	var out = [];
-	scopes.forEach(function(ts) {
-		var cell = data[ts] && data[ts][unit];
-		if (!cell || typeof cell != 'object') { return; }
-		var v = numeral(cell[display]).value();
-		if (v === null || isNaN(v)) { return; }
-		out.push({ ts: ts, value: v, budget: cell.budget });
+	var series = statisticSeries(data, unit);
+	var values = [];
+	series.forEach(function(p) { if (p.value !== null) { values.push(p.value); } });
+	var model = { unit: unit, display: display, series: series, hasValue: values.length > 0, low: 0, high: 1, ticks: [] };
+	if (!values.length) { return model; }
+	var min = Math.min.apply(null, values);
+	var max = Math.max.apply(null, values);
+	var low = Math.min(0, min);
+	var high = max;
+	if (high <= low) { high = low + 1; }
+	var scale = inventoryScale(low, high, 3, display);
+	model.low = scale.low;
+	model.high = scale.high;
+	model.ticks = scale.ticks;
+	return model;
+}
+
+function statisticBarsPaint(g, hover) {
+	var data = g.statistic_bars_data;
+	var model = g.statistic_bars_model;
+	if (!data || !model) { return; }
+	var paper = inventoryCanvasPaper(g);
+	if (!paper) { return; }
+	var ctx = paper.ctx, wide = paper.wide, tall = paper.tall;
+	var container = inventoryCanvasContainer(g);
+	var ink = inventoryChartInk(container);
+	if (!model.hasValue) {
+		inventoryEmptyText(ctx, ink, wide, tall, inventoryUiText('No data in this view.'));
+		g.statistic_bars = [];
+		return;
+	}
+	var pad = inventoryChartPad;
+	var plotW = Math.max(10, wide - pad.left - pad.right);
+	var plotH = Math.max(10, tall - pad.top - pad.bottom);
+	var range = model.high - model.low;
+	var yOf = function(value) { return pad.top + plotH - ((value - model.low) / range) * plotH; };
+	var n = model.series.length;
+	if (!n) { g.statistic_bars = []; return; }
+	var step = plotW / n;
+	var xOf = function(i) { return pad.left + step * (i + 0.5); };
+
+	ctx.font = '400 10px ' + ink.font;
+	ctx.textBaseline = 'middle';
+	model.ticks.forEach(function(value) {
+		var y = Math.round(yOf(value)) + 0.5;
+		ctx.strokeStyle = ink.line;
+		ctx.globalAlpha = .55;
+		ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(wide - pad.right, y); ctx.stroke();
+		ctx.globalAlpha = 1;
+		ctx.fillStyle = ink.muted;
+		ctx.textAlign = 'right';
+		ctx.fillText(inventoryAxisValue(data, value), pad.left - 6, y);
 	});
-	return out;
+
+	var every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / 68))));
+	ctx.fillStyle = ink.muted;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'top';
+	model.series.forEach(function(p, i) {
+		if (!p.start || (i % every) !== 0) { return; }
+		ctx.fillText(chartDate(new Date(p.start), model.unit), xOf(i), pad.top + plotH + 6);
+	});
+
+	var zeroY = yOf(0);
+	var bw = Math.max(2, Math.min(26, step * 0.62));
+	if (hover >= 0 && hover < n) {
+		ctx.save();
+		ctx.fillStyle = ink.accent;
+		ctx.globalAlpha = .08;
+		ctx.fillRect(pad.left + step * hover, pad.top, step, plotH);
+		ctx.restore();
+	}
+	model.series.forEach(function(p, i) {
+		if (p.value === null) { return; }
+		var x = xOf(i);
+		var tone = inventoryTone(container, p.budget);
+		var colour = (tone && tone.ink) ? tone.ink : ink.accent;
+		var y = yOf(p.value);
+		var h = Math.max(1, Math.abs(y - zeroY));
+		ctx.save();
+		ctx.globalAlpha = (hover === i) ? 1 : .82;
+		ctx.fillStyle = colour;
+		if (p.value >= 0) {
+			inventoryRoundTop(ctx, x - bw / 2, zeroY - h, bw, h, Math.min(4, bw / 2));
+		}
+		else {
+			ctx.beginPath();
+			ctx.rect(x - bw / 2, zeroY, bw, h);
+		}
+		ctx.fill();
+		ctx.restore();
+	});
+
+	ctx.strokeStyle = ink.line;
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(pad.left, Math.round(zeroY) + .5);
+	ctx.lineTo(wide - pad.right, Math.round(zeroY) + .5);
+	ctx.stroke();
+
+	g.statistic_bars = model.series.map(function(p, i) {
+		return {
+			index: i, x: xOf(i), half: step / 2, ts: p.ts, scope: model.unit,
+			value: p.value, raw: p.raw, cell: p.cell, budget: p.budget,
+			start: p.start, end: p.end
+		};
+	});
 }
 
 function statisticBars(data, unit) {
 	var g = document.getElementById(data.app + '_bars_graph');
 	if (!g || !g.getContext) { return; }
-	var thick = window.devicePixelRatio || 1;
-	var wide = $(g).width() || 600;
-	var tall = numeral($(g).css('height')).value() || 160;
-	$(g).attr({ width: Math.round(wide * thick), height: Math.round(tall * thick) });
-	var ctx = g.getContext('2d');
-	ctx.setTransform(thick, 0, 0, thick, 0, 0);
-	ctx.clearRect(0, 0, wide, tall);
+	g.statistic_bars_data = data;
+	g.statistic_bars_unit = unit;
+	g.statistic_bars_model = statisticBarsModel(data, unit);
+	g.statistic_bars_hover = -1;
+	statisticBarsPaint(g, -1);
 	jawnosCanvasResizeWatch(g, function() { statisticBars(data, unit); });
-	var series = statisticSeries(data, unit);
-	if (!series.length) { return; }
-	var max = 0;
-	series.forEach(function(p) { if (p.value > max) { max = p.value; } });
-	max = max || 1;
-	var base = tall - 14;
-	var bw = wide / series.length;
-	ctx.font = '400 10px Arial';
-	series.forEach(function(p, i) {
-		var h = base * (p.value / max);
-		var x = i * bw + 1;
-		ctx.fillStyle = (p.budget && p.budget.colour) ? p.budget.colour : (data.settings.colour || '#4a90d9');
-		ctx.fillRect(x, base - h, Math.max(1, bw - 2), h);
-	});
-	ctx.strokeStyle = 'rgba(0,0,0,.45)';
-	ctx.beginPath(); ctx.moveTo(0, base); ctx.lineTo(wide, base); ctx.stroke();
 }
-
