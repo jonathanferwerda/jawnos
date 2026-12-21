@@ -5,6 +5,15 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6721 - MCP: keep upstream respond-first ordering; ledger error reason on yield path; order-insensitive ledger test
+- MCP: persistent code_index worker; ordered ledger rows; docs for symbol reads and workers
+- MCP jawnos_read: read a declaration body by symbol
+- docs: remove duplicated jawnos_read bullet
+- docs: add jawnos_privacy_scope to the Zed profile and permissions example
+- agent_write_mcp: unicode-safe reply parsing; typo hints; faster grep candidate search
+- agent_write_mcp: persistent spawn model bridge; ledger records tool-error reason
+- where.pl: index-prefilter scans, slurp cache, lazy declared-name sweep
+- CodeIndex: faster lexical scoring and output-only privacy filtering
 - v0.1.6720 - guide: work the JawnOS browser page with keyed controls, fill/type/scroll/history/search/open and a fresh read after each action
 - v0.1.6719 - accessibility: move gaze, face and voice controls to Display and hold the gaze camera across gesture windows
 - v0.1.6718 - guide: plain couldn't-do refusal, delayed write check, and mute wiring

@@ -2590,7 +2590,12 @@ sub job_runner {
 	eval { $bytes = length(Encode::encode('UTF-8', "$text")); };
 	$bytes = length("$text") unless $bytes;
 	my $is_err = (ref $result eq 'HASH' && $result->{'isError'}) ? 1 : 0;
-	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, undef);
+	my $extra;
+	if ($is_err) {
+		my $why = result_error_summary($name, $text);
+		$extra = { error => $why } if defined $why && length $why;
+	}
+	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, $extra);
 	job_finish($job, $result, undef);
 }
 
@@ -2661,15 +2666,16 @@ sub answer_tool_call_sync {
 	if ($@) {
 		my $err = "$@";
 		$err =~ s/\s+$//;
-		mcp_log_call($name, $args, 0, 0, $ms, { error => 'internal' });
 		respond(jerr($id, -32603, length $err ? $err : 'internal error'));
+		mcp_log_call($name, $args, 0, 0, $ms, { error => 'internal' });
 		return;
 	}
 	if ($error) {
-		mcp_log_call($name, $args, 0, 0, $ms, { error => $error->{code} . ': ' . $error->{message} });
 		respond(jerr($id, $error->{code}, $error->{message}));
+		mcp_log_call($name, $args, 0, 0, $ms, { error => $error->{code} . ': ' . $error->{message} });
 		return;
 	}
+	respond({ jsonrpc => '2.0', id => $id, result => $result });
 	my $text = '';
 	if (ref $result eq 'HASH' && ref $result->{'content'} eq 'ARRAY' && ref $result->{'content'}[0] eq 'HASH') {
 		$text = $result->{'content'}[0]{'text'} // '';
@@ -2683,10 +2689,7 @@ sub answer_tool_call_sync {
 		my $why = result_error_summary($name, $text);
 		$extra = { error => $why } if defined $why && length $why;
 	}
-	# Record the row before answering, so a client that waits for one response
-	# before sending the next call sees the ledger in request order.
 	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, $extra);
-	respond({ jsonrpc => '2.0', id => $id, result => $result });
 }
 
 sub answer_tool_call {

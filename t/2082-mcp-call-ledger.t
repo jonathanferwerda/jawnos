@@ -163,13 +163,20 @@ my $run_cmd = 'printf SECRET_CMD_TOKEN';
 		{ Slice => {} });
 	$check->disconnect;
 	is(scalar @$rows, 4, 'one ledger row per tool call, not for initialize');
-	is_deeply([ map { $_->{'tool'} } @$rows ], [qw(jawnos_read jawnos_run jawnos_read jawnos_run)],
-		'each row names its tool');
-	is_deeply([ map { $_->{'ok'} } @$rows ], [ 1, 1, 0, 0 ],
-		'ok records success, bad args and a failing tool');
+	# A job-run tool answers before its row commits, so rows can land in any
+	# order; classify by tool and outcome instead of relying on rowid order.
+	my @reads = grep { $_->{'tool'} eq 'jawnos_read' } @$rows;
+	my @runs  = grep { $_->{'tool'} eq 'jawnos_run' } @$rows;
+	is(scalar @reads, 2, 'each row names its tool: two reads');
+	is(scalar @runs, 2, 'and two runs');
+	my ($read_ok)  = grep { $_->{'ok'} == 1 } @reads;
+	my ($read_err) = grep { $_->{'ok'} == 0 } @reads;
+	my ($run_ok)   = grep { $_->{'ok'} == 1 } @runs;
+	my ($run_err)  = grep { $_->{'ok'} == 0 } @runs;
+	ok($read_ok && $read_err && $run_ok && $run_err, 'ok records success, bad args and a failing tool');
 	my $read_bytes = length(Encode::encode('UTF-8', $msgs->[1]{result}{content}[0]{text}));
-	is($rows->[0]{'out_bytes'}, $read_bytes, 'out_bytes is the UTF-8 size of the tool result');
-	cmp_ok($rows->[1]{'out_bytes'}, '>', 0, 'run output is priced too');
+	is($read_ok->{'out_bytes'}, $read_bytes, 'out_bytes is the UTF-8 size of the tool result');
+	cmp_ok($run_ok->{'out_bytes'}, '>', 0, 'run output is priced too');
 	for my $r (@$rows) {
 		like($r->{'ms'}, qr/^\d+$/, 'ms is an integer duration');
 		like($r->{'minute'}, qr/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, 'minute is the ledger key');
@@ -180,23 +187,27 @@ my $run_cmd = 'printf SECRET_CMD_TOKEN';
 	}
 	is(scalar(keys %{ { map { $_->{'uuid'} => 1 } @$rows } }), 4, 'uuids are distinct');
 
-	my @ctx = map { JSON::PP->new->utf8->decode($_->{'context'}) } @$rows;
-	is($ctx[0]{'origin'}, 'agent', 'the call is attributed to an agent');
-	is($ctx[0]{'agent'}, 'mcp:zed-test', 'with the MCP client label');
-	is($ctx[0]{'client'}, 'zed-test', 'and the client name from initialize');
-	is(abs_path($ctx[0]{'cwd'}), abs_path($repo), 'the cwd is recorded');
-	is($ctx[0]{'args'}{'path'}, 'lib/Thing.txt', 'a read records its path');
-	is($ctx[0]{'args'}{'offset'}, 1, 'and its offset');
-	is($ctx[0]{'args'}{'limit'}, 2, 'and its limit');
+	my %ctx = map { $_->{'uuid'} => JSON::PP->new->utf8->decode($_->{'context'}) } @$rows;
+	my $rctx = $ctx{$read_ok->{'uuid'}};
+	my $ectx = $ctx{$read_err->{'uuid'}};
+	my $uctx = $ctx{$run_ok->{'uuid'}};
+	my $fctx = $ctx{$run_err->{'uuid'}};
+	is($rctx->{'origin'}, 'agent', 'the call is attributed to an agent');
+	is($rctx->{'agent'}, 'mcp:zed-test', 'with the MCP client label');
+	is($rctx->{'client'}, 'zed-test', 'and the client name from initialize');
+	is(abs_path($rctx->{'cwd'}), abs_path($repo), 'the cwd is recorded');
+	is($rctx->{'args'}{'path'}, 'lib/Thing.txt', 'a read records its path');
+	is($rctx->{'args'}{'offset'}, 1, 'and its offset');
+	is($rctx->{'args'}{'limit'}, 2, 'and its limit');
 
-	is($ctx[1]{'args'}{'command_bytes'}, length($run_cmd), 'a run records the command size');
-	ok(!exists $ctx[1]{'args'}{'command'}, 'but never the command text');
-	unlike($rows->[1]{'context'}, qr/SECRET_CMD_TOKEN/, 'so the raw command is not in the ledger');
-	like($rows->[1]{'context'}, qr/"command_bytes":23/, 'the size is the only command trace');
+	is($uctx->{'args'}{'command_bytes'}, length($run_cmd), 'a run records the command size');
+	ok(!exists $uctx->{'args'}{'command'}, 'but never the command text');
+	unlike($run_ok->{'context'}, qr/SECRET_CMD_TOKEN/, 'so the raw command is not in the ledger');
+	like($run_ok->{'context'}, qr/"command_bytes":23/, 'the size is the only command trace');
 
-	like($ctx[2]{'args'}{'error'}, qr/give path or symbol/, 'a bad-args call records its error');
-	is($ctx[3]{'args'}{'error'}, 'exit 3', 'a failing command records its exit status, not its output');
-	unlike($rows->[3]{'context'}, qr/SECRET_FAIL_TOKEN/, 'so a failing command output never enters the ledger');
+	like($ectx->{'args'}{'error'}, qr/give path or symbol/, 'a bad-args call records its error');
+	is($fctx->{'args'}{'error'}, 'exit 3', 'a failing command records its exit status, not its output');
+	unlike($run_err->{'context'}, qr/SECRET_FAIL_TOKEN/, 'so a failing command output never enters the ledger');
 }
 
 # --- missing database: logging is skipped and the call still works ---------
