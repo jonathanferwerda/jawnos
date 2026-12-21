@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6715 - guide: keep resume as its own transport step
+- guide: sum account balances, bound inventory by since, and record terminal answers
 - v0.1.6714 - promoter: retime the testing timer after a custom release schedule
 - v0.1.6713 - worktree_gc: reclaim a warden worktree left mid-rebase once its commit is landed
 - v0.1.6712 - browse: one window with a user-only control socket, read-only page snapshot, and open_url targeting jawnos-browse

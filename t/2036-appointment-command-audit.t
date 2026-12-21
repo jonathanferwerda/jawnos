@@ -89,7 +89,7 @@ subs::update_database({});
 	is($transport->{'params'}{'action'} // '', 'stop', 'with stop');
 	$transport = help::media_intent_plan('Hey drum, resume music.');
 	is($transport->{'action'} // '', 'app', 'a greeting before resume music reaches the transport lane too');
-	is($transport->{'params'}{'action'} // '', 'play', 'and resume is the proven transport play step');
+	is($transport->{'params'}{'action'} // '', 'resume', 'and resume stays its own transport step');
 }
 
 # ------------------------------------------------------------ staged promote

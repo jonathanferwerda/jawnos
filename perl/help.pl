@@ -4278,10 +4278,9 @@ sub _media_transport_intent {
 		my $noun = qr/(?:the\s+)?(?:music|track|song|video|player)/;
 		if ($s =~ /\A(?:play)(?:\s+$noun)?\z/) { return 'play'; }
 		if ($s =~ /\A(?:pause|hold)(?:\s+$noun)?\z/) { return 'pause'; }
-		# A resume is the transport play step: the prompt and the proven path
-		# both use play, and the browser treats them the same. Emitting play
-		# keeps the deterministic plan and the model's reply on one action.
-		if ($s =~ /\A(?:resume|unpause)(?:\s+$noun)?\z/) { return 'play'; }
+		# Resume stays its own transport step; the browser and the transport
+		# route both handle it, and its own read-back proves the player started.
+		if ($s =~ /\A(?:resume|unpause)(?:\s+$noun)?\z/) { return 'resume'; }
 		if ($s =~ /\A(?:stop|halt)(?:\s+$noun)?\z/) { return 'stop'; }
 		if ($s =~ /\Anext(?:\s+(?:track|song))?\z/) { return 'next'; }
 		if ($s =~ /\A(?:previous|prev)(?:\s+(?:track|song))?\z/) { return 'prev'; }
