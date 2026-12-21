@@ -333,6 +333,7 @@ function soundWakeRender(wake, win) {
 		pref_select.val(wake.preference || 'auto');
 	}
 	soundPick(w, '#sound_wake_duck').prop('checked', !!wake.duck);
+	soundPick(w, '#sound_wake_filter_machine').prop('checked', wake.filter_machine === undefined ? true : !!wake.filter_machine);
 	var toggle = soundPick(w, '#sound_wake_toggle');
 	toggle.text(wake.listening ? jawnosT('Stop listening') : jawnosT('Start listening'));
 	toggle.prop('disabled', !wake.built && !wake.listening);
@@ -388,7 +389,8 @@ function soundWakeApply(win) {
 		mode: soundPick(w, '#sound_wake_mode').val() || 'off',
 		input: soundPick(w, '#sound_wake_input').val() || '',
 		preference: soundPick(w, '#sound_wake_preference').val() || 'auto',
-		duck: soundPick(w, '#sound_wake_duck').is(':checked') ? 1 : 0
+		duck: soundPick(w, '#sound_wake_duck').is(':checked') ? 1 : 0,
+		filter_machine: soundPick(w, '#sound_wake_filter_machine').is(':checked') ? 1 : 0
 	}, w);
 }
 

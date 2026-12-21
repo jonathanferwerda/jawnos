@@ -436,8 +436,9 @@
 	   armed, a faster ring/dot while the question is recorded. All words
 	   live in his speech bubble; nothing textual hangs above his face.
 	   Active mode pulses the ring; Calm and Idle keep it a solid ring that
-	   still changes colour as he listens (yellow, orange while hearing,
-	   green once he understands the words). */
+	   still changes colour as he listens (yellow, light blue while hearing,
+	   green once he understands the words, red when he heard nothing or hit
+	   an error). */
 	#thejawn_companion.thejawn_companion_listening::before {
 		content: ""; position: absolute; z-index: 2; top: -2px; right: -2px;
 		width: 10px; height: 10px; border-radius: 50%;
@@ -450,8 +451,8 @@
 		animation: thejawn_voice_dot 1.8s ease-in-out infinite;
 	}
 	#thejawn_companion.thejawn_companion_listening.thejawn_companion_hearing::before {
-		background: #ff8c00;
-		box-shadow: 0 0 0 2px rgba(255,140,0,.28);
+		background: #6ecbff;
+		box-shadow: 0 0 0 2px rgba(110,203,255,.28);
 	}
 	#thejawn_companion.thejawn_companion_listening.thejawn_companion_understood::before {
 		background: #35d461;
@@ -469,11 +470,25 @@
 		animation: thejawn_voice_pulse 1.8s ease-in-out infinite;
 	}
 	#thejawn_companion.thejawn_companion_listening.thejawn_companion_hearing::after {
-		border-color: #ff8c00; box-shadow: 0 0 20px rgba(255,140,0,.9);
+		border-color: #6ecbff; box-shadow: 0 0 20px rgba(110,203,255,.9);
 		animation-duration: .55s;
 	}
 	#thejawn_companion.thejawn_companion_listening.thejawn_companion_understood::after {
 		border-color: #35d461; box-shadow: 0 0 20px rgba(53,212,97,.9);
+	}
+	#thejawn_companion.thejawn_companion_failed::before {
+		content: ""; position: absolute; z-index: 2; top: -2px; right: -2px;
+		width: 10px; height: 10px; border-radius: 50%;
+		background: #ff3b30; border: 1px solid #141414;
+		box-shadow: 0 0 0 2px rgba(255,59,48,.28);
+		animation: none; pointer-events: none;
+	}
+	#thejawn_companion.thejawn_companion_failed::after {
+		content: ""; position: absolute; z-index: 2;
+		top: -4px; right: -4px; bottom: -4px; left: -4px;
+		border: 2px solid #ff3b30; border-radius: 50%;
+		box-shadow: 0 0 20px rgba(255,59,48,.9);
+		opacity: 1; animation-duration: .55s; pointer-events: none;
 	}
 	@keyframes thejawn_voice_dot {
 		0%, 100% { opacity: .65; transform: scale(.9); }

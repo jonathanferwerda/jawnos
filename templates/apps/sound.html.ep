@@ -274,6 +274,7 @@
 			</div>
 			<div class="sound_voice_row">
 				<label><input type="checkbox" id="sound_wake_duck" hint="<%= &subs::ui('Turn the speakers down while the question is recorded, then put the volume back') %>"> <%= &subs::ui('Turn the sound down while listening') %></label>
+				<label><input type="checkbox" id="sound_wake_filter_machine" hint="<%= &subs::ui('Compare the microphone with this machine\'s own playback so a film, show or song is not mistaken for your voice') %>"> <%= &subs::ui('Ignore sound playing on this machine') %></label>
 			</div>
 			<div class="sound_voice_row">
 				<span class="sound_voice_state" id="sound_wake_state"></span>

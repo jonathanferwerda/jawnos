@@ -38,11 +38,23 @@ measures the sample-to-sample (high-pass) level over a short smoothed window and
 slow room floor, so a laptop's steady microphone hum or ducked media no longer keeps the
 capture open to the twelve-second maximum.
 
+With **Ignore sound playing on this machine** on (the `filter_machine` setting), the
+daemon also captures the sound server's monitor source and compares its short-time level
+envelope with the microphone every 100 ms; frames that are only the machine's own
+playback are fed to the wake gate and pre-roll as silence, so a TV show or song playing
+out of the speakers cannot open a capture in any-speech mode, while the person speaking
+over it raises the mic level above the predicted bleed and passes through. The check is
+a few thousand arithmetic ops a tick in pure Python, with no FFT and no second model; a
+machine without PulseAudio/PipeWire's monitor source runs without it.
+
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
 the privacy default this file asked for. A wake claims the room through the house arbiter
 (`docs/voice-wake-words.md`, "Multi-device arbitration"): the desktop starts its capture
 and listening ring at once, runs the claim behind it, and cancels the capture (restoring
-the room's volume and listening notice) if another listener wins. It plays no listening
+the room's volume and listening notice) if another listener wins. The ring turns light
+blue the instant the wake starts a capture, green once he understands the words, and red
+for a few seconds when he heard nothing or hit an error; the native widget watches the
+state file so the change lands at once instead of on its next poll. It plays no listening
 chime: a tone through the laptop speakers lands in the open microphone and masks the
 command. The web page's clip listener likewise claims on a deliberate listen without a
 chime. The phone's companion claims on its double-tap listen and plays no listening chime.

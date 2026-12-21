@@ -375,9 +375,11 @@ function thejawnOverlayApplyVoice(reading) {
 	var listening = !!(reading && reading.listening);
 	var hearing = !!(reading && reading.hearing);
 	var understood = !!(reading && reading.understood);
+	var failed = !!(reading && reading.failed);
 	host.classList.toggle('jawn_overlay_listening', listening);
 	host.classList.toggle('jawn_overlay_hearing', hearing);
 	host.classList.toggle('jawn_overlay_understood', understood);
+	host.classList.toggle('jawn_overlay_failed', failed);
 	/* The page's own ring is clipped by the small transparent window; the
 	   native window draws the same dot and ring around the face. */
 	var bridge = thejawnOverlayBridge();
@@ -389,6 +391,9 @@ function thejawnOverlayApplyVoice(reading) {
 	}
 	if (bridge && typeof bridge.understood === 'function') {
 		try { bridge.understood(understood); } catch (e) { /* the ring is native */ }
+	}
+	if (bridge && typeof bridge.failed === 'function') {
+		try { bridge.failed(failed); } catch (e) { /* the ring is native */ }
 	}
 }
 

@@ -6,6 +6,7 @@ cover the parts that can be wrong without either:
 """
 
 import json
+import math
 import os
 import socket
 import struct
@@ -118,6 +119,66 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(struct.unpack("<I", wav[4:8])[0], 36 + 200)
         self.assertEqual(struct.unpack("<I", wav[24:28])[0], voice.RATE)
         self.assertEqual(struct.unpack("<I", wav[40:44])[0], 200)
+
+
+class MachineAudioTests(unittest.TestCase):
+    @staticmethod
+    def tone(level):
+        amp = max(0, min(16000, int(round(level / 2.0))))
+        if amp <= 0:
+            return struct.pack("<160h", *([0] * 160))
+        return struct.pack("<160h", *([amp, -amp] * 80))
+
+    def test_envelope_lag_and_correlation(self):
+        mon = [max(100.0, 800 + 400 * math.sin(i * 0.7)
+                   + 300 * math.cos(i * 0.31)) for i in range(60)]
+        mic = [0.0, 0.0, 0.0] + [0.4 * v for v in mon[:-3]]
+        lag, corr = voice.best_envelope_lag(mic, mon, max_lag=10)
+        self.assertEqual(lag, 3)
+        self.assertGreater(corr, 0.9)
+
+    def test_the_filter_suppresses_machine_playback_and_passes_voice(self):
+        flt = voice.MachineAudioFilter(history=40, update_every=10)
+        levels = [max(100.0, 800 + 400 * math.sin(i * 0.7)
+                      + 300 * math.cos(i * 0.31)) for i in range(90)]
+        for i in range(0, 60):
+            bleed = levels[i - 3] * 0.4 if i >= 3 else 0.0
+            flt.feed(self.tone(bleed), self.tone(levels[i]))
+        self.assertTrue(flt.machine_only, "machine playback in the mic is suppressed")
+        self.assertEqual(flt.lag, 3)
+        self.assertGreater(flt.gain, 0.25)
+        self.assertLess(flt.gain, 0.6)
+        for i in range(60, 80):
+            bleed = levels[i - 3] * 0.4 if i >= 3 else 0.0
+            flt.feed(self.tone(bleed + 3000.0), self.tone(levels[i]))
+        self.assertFalse(flt.machine_only, "the person speaking over it passes through")
+
+    def test_silence_from_the_machine_does_not_suppress_voice(self):
+        flt = voice.MachineAudioFilter(history=40, update_every=10)
+        quiet = self.tone(0)
+        loud = self.tone(2000)
+        for _ in range(60):
+            self.assertFalse(flt.feed(loud, quiet))
+
+    def test_monitor_device_is_the_default_sink_monitor(self):
+        def which(name):
+            return "/usr/bin/" + name if name == "pactl" else None
+        done = mock.Mock(returncode=0, stdout=b"alsa_output.pci.analog-stereo\n")
+        with mock.patch.object(voice.shutil, "which", side_effect=which), \
+                mock.patch.object(voice.subprocess, "run", return_value=done) as run:
+            self.assertEqual(voice.monitor_device(),
+                             "alsa_output.pci.analog-stereo.monitor")
+            self.assertEqual(run.call_args[0][0], ["pactl", "get-default-sink"])
+
+    def test_monitor_commands_name_a_house_stream(self):
+        def which(name):
+            return "/usr/bin/" + name if name in ("parec", "pw-record") else None
+        with mock.patch.object(voice.shutil, "which", side_effect=which):
+            cmds = voice.monitor_commands("sink.monitor")
+        self.assertTrue(cmds)
+        self.assertEqual(cmds[0][0], "parec")
+        self.assertIn("--device=sink.monitor", cmds[0])
+        self.assertIn("--client-name=jawn-voice-monitor", cmds[0])
 
 
 class ModelChoiceTests(unittest.TestCase):
@@ -291,6 +352,81 @@ class EndpointTests(unittest.TestCase):
             self.daemon._on_frame(frame)
             muted.assert_called_once()
         self.assertIsNotNone(self.daemon.capture)
+
+    def test_a_failed_listen_sets_the_red_ring_timestamp(self):
+        self.daemon.settings["notify"] = 0
+        with mock.patch.object(self.daemon, "_unduck"), \
+                mock.patch.object(self.daemon, "_notice") as notice:
+            self.daemon._cancel_capture("I did not hear anything.")
+        self.assertEqual(self.daemon.state.get("error"),
+                         "I did not hear anything.")
+        self.assertGreater(self.daemon.state.get("error_at") or 0, 0)
+        notice.assert_any_call("error", "I did not hear anything.",
+                               persistent=False)
+
+    def test_a_new_wake_clears_the_failed_ring(self):
+        self.daemon.settings["notify"] = 0
+        self.daemon._publish(error="I did not hear anything.")
+        self.assertGreater(self.daemon.state.get("error_at") or 0, 0)
+        with mock.patch.object(self.daemon, "_duck"), \
+                mock.patch.object(self.daemon, "_notice"), \
+                mock.patch.object(self.daemon, "_claim_wake"):
+            self.daemon._start_wake_capture(200)
+        self.assertEqual(self.daemon.state.get("error"), "")
+        self.assertEqual(self.daemon.state.get("error_at"), 0)
+
+    def test_a_guide_error_turns_the_ring_red(self):
+        self.daemon.settings["notify"] = 0
+        self.daemon.settings["speak"] = 0
+        self.daemon.settings["follow_up"] = 0
+        self.daemon.settings["enabled"] = 0
+        self.daemon.partial_text = "what time is it"
+        self.daemon.partial_done_at = time.monotonic()
+        self.daemon.partial_audio_s = 2.0
+        with mock.patch.object(self.daemon, "_ask",
+                               return_value={"text": "No model is selected.",
+                                             "kind": "error"}), \
+                mock.patch.object(self.daemon, "_notice") as notice:
+            self.daemon._turn(b"\x00\x00" * (voice.RATE * 2), 0)
+        notice.assert_any_call("error", "No model is selected.",
+                               persistent=False)
+        self.assertEqual(self.daemon.state.get("error"),
+                         "No model is selected.")
+        self.assertGreater(self.daemon.state.get("error_at") or 0, 0)
+
+    def test_a_capture_with_no_speech_fails_with_nothing_heard(self):
+        self.daemon.settings["notify"] = 0
+        now = [1000.0]
+        with mock.patch.object(voice.time, "monotonic", side_effect=lambda: now[0]), \
+                mock.patch.object(self.daemon, "_cancel_capture") as cancel:
+            self.daemon.claim_state = "granted"
+            self.daemon._start_capture_buffer("wake")
+            now[0] = 1003.0
+            self.daemon._capture_frame(b"\x00" * voice.FRAME_BYTES, 100.0)
+        cancel.assert_called_once_with("I did not hear anything.")
+
+    def test_machine_only_frames_are_fed_to_the_gate_as_silence(self):
+        class Gate:
+            events = []
+            prob = 0
+            fed = []
+
+            def feed(self, frame):
+                self.fed.append(bytes(frame))
+                return True
+
+            def alive(self):
+                return True
+
+        gate = Gate()
+        self.daemon.gate = gate
+        self.daemon.settings["notify"] = 0
+        self.daemon.machine_filter = mock.Mock()
+        self.daemon.machine_filter.feed.return_value = True
+        frame = struct.pack("<160h", *([1000, -1000] * 80))
+        self.daemon._on_frame(frame, frame)
+        self.assertEqual(gate.fed[-1], voice.SILENCE_FRAME)
+        self.assertIsNone(self.daemon.capture)
 
     def test_a_new_capture_clears_the_rolling_read(self):
         self.daemon.partial_text = "stale words"

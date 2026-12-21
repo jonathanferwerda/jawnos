@@ -115,8 +115,9 @@ CHAT_THEM = "#24394f"
 BUBBLE_W = 320
 BUBBLE_R = 12
 VOICE_YELLOW = (255, 212, 0)
-VOICE_ORANGE = (255, 140, 0)
+VOICE_BLUE = (110, 203, 255)
 VOICE_GREEN = (53, 212, 97)
+VOICE_RED = (255, 59, 48)
 # The listening ring's pulse is 1.8 s (0.55 s while hearing): redrawing at
 # 30 fps cost a measurable idle core while the face sat still. 10 fps for the
 # calm ring and 15 fps while capturing/speaking is smooth enough; a hidden
@@ -1055,6 +1056,8 @@ class FloatingJawn:
         self.pointer_last_at = 0.0
         self.capturing = False
         self.understood = False
+        self.failed = False
+        self.poll_event = threading.Event()
         self.was_capturing = False
         self.was_busy = False
         self.blink_timer = 0
@@ -1487,20 +1490,22 @@ class FloatingJawn:
         cr.fill()
 
     def _draw_voice_view(self, cr):
-        if not self.listening or self.portrait is None:
+        if not (self.listening or self.failed) or self.portrait is None:
             return
         rect = self._widget_rect(self.portrait)
         if rect is None:
             return
         px, py, pw, ph = rect
         elapsed = max(0.0, time.monotonic() - (self.voice_started or 0.0))
-        hearing = bool(self.capturing)
-        understood = bool(self.understood) and not hearing
+        failed = bool(self.failed)
+        hearing = bool(self.capturing) and not failed
+        understood = bool(self.understood) and not hearing and not failed
         active = self.status == "active"
         # Ring (::after): inset -4px, 2px solid, 50% radius, pulse 1.8s (.55s
         # while hearing), opacity .4 -> 1, scale .98 -> 1.04. Calm and Idle
         # keep it solid: full opacity, no scale pulse, colour still follows
-        # listening (yellow, orange while hearing, green once understood).
+        # listening (yellow, light blue while hearing, green once understood,
+        # red when he heard nothing or hit an error).
         rdur = 0.55 if hearing else 1.8
         if active:
             r_alpha = _keyframe(elapsed / rdur, 0.4, 1.0)
@@ -1508,8 +1513,9 @@ class FloatingJawn:
         else:
             r_alpha = 1.0
             r_scale = 1.0
-        rcol = (VOICE_GREEN if understood
-                else (VOICE_ORANGE if hearing else VOICE_YELLOW))
+        rcol = (VOICE_RED if failed
+                else (VOICE_GREEN if understood
+                      else (VOICE_BLUE if hearing else VOICE_YELLOW)))
         rr, rg, rb = (rcol[0] / 255.0, rcol[1] / 255.0, rcol[2] / 255.0)
         cx, cy = px + pw / 2.0, py + ph / 2.0
         rx, ry = pw / 2.0 + 4.0, ph / 2.0 + 4.0
@@ -1530,8 +1536,8 @@ class FloatingJawn:
         cr.stroke()
         cr.restore()
 
-        # Dot (::before): 12px outer at top -2px/right -2px, yellow (orange
-        # while hearing, green once understood), pulse 1.8s in Active mode,
+        # Dot (::before): 12px outer at top -2px/right -2px, yellow (light blue
+        # while hearing, green once understood, red on failure), pulse 1.8s in Active mode,
         # opacity .65 -> 1, scale .9 -> 1.1; solid in Calm and Idle.
         if active:
             d_alpha = _keyframe(elapsed / 1.8, 0.65, 1.0)
@@ -2122,7 +2128,7 @@ class FloatingJawn:
         return 5000, 10000
 
     def _start_animation_timers(self):
-        if self.listening:
+        if self.listening or self.failed:
             self._start_pulse()
         if self.status == "idle":
             return
@@ -2211,12 +2217,12 @@ class FloatingJawn:
             return False
 
     def _pulse_interval_ms(self):
-        return (PULSE_ACTIVE_MS if (self.capturing or self.speaking)
+        return (PULSE_ACTIVE_MS if (self.capturing or self.speaking or self.failed)
                 else PULSE_IDLE_MS)
 
     def _pulse(self):
         self.pulse_timer = 0
-        if (not self.listening or self.stop_event.is_set()
+        if (not (self.listening or self.failed) or self.stop_event.is_set()
                 or not self._pulse_visible()):
             return False
         self._queue_canvas()
@@ -3546,7 +3552,8 @@ class FloatingJawn:
                     wake = result.get("wake") if isinstance(result.get("wake"), dict) else {}
                     listening = bool(wake.get("listening"))
                     self.set_state(listening, bool(wake.get("capturing")),
-                                   bool(wake.get("busy")))
+                                   bool(wake.get("busy")),
+                                   bool(wake.get("failed")))
                     if not listening:
                         self.bubble_oneshot = False
                 else:
@@ -4203,14 +4210,15 @@ class FloatingJawn:
 
     # ---- state -----------------------------------------------------------
 
-    def set_state(self, listening, capturing, busy):
+    def set_state(self, listening, capturing, busy, failed=False):
         was_listening = self.listening
         self.listening = bool(listening)
         self.capturing = bool(capturing) if self.listening else False
+        self.failed = bool(failed)
         self.understood = bool(busy and self.listening and not self.capturing
-                               and not self.speaking)
+                               and not self.speaking and not self.failed)
         self._apply_face()
-        if not self.listening:
+        if not self.listening and not self.failed:
             self._stop_pulse()
             self.voice_started = 0.0
             self._queue_canvas()
@@ -4866,10 +4874,11 @@ class FloatingJawn:
         listening = bool(data.get("listening"))
         capturing = bool(data.get("capturing"))
         busy = bool(data.get("busy"))
+        failed = bool(data.get("failed"))
         if bool(data.get("speaking")) != self.speaking:
             self._set_speaking(bool(data.get("speaking")))
         self.mode_label = str(data.get("mode_label") or self.mode_label or "Hey Jawn")
-        self.set_state(listening, capturing, busy)
+        self.set_state(listening, capturing, busy, failed)
         # Listening and capturing are carried by the ring; no status bubble
         # pops up on their own. A heard line or reply still lands in the
         # bubble below.
@@ -4985,7 +4994,8 @@ class FloatingJawn:
                         fetched = None
                     if fetched is not None:
                         GLib.idle_add(self._apply_server_bubble, server_bubble)
-            time.sleep(pause)
+            self.poll_event.wait(pause)
+            self.poll_event.clear()
 
     def _layout_file_path(self):
         return os.path.join(core_paths.state_dir(), "voice-widget-layout.json")
@@ -5010,16 +5020,22 @@ class FloatingJawn:
             self.layout_monitor = directory.monitor_directory(
                 Gio.FileMonitorFlags.NONE, None)
             self.layout_monitor.connect("changed", self._on_layout_file_changed)
-            self.log.info("watching the layout file for changes")
+            self.log.info("watching the layout and voice state files for changes")
         except Exception as exc:
             self.layout_monitor = None
             self.log.warning("could not watch the layout file: %s", exc)
 
     def _on_layout_file_changed(self, _monitor, file, _other_file, _event):
         try:
-            if file is None or file.get_basename() != "voice-widget-layout.json":
-                return
+            name = file.get_basename() if file is not None else ""
         except Exception:
+            return
+        if name == "voice-state.json":
+            # The listener wrote its state (wake, hearing, failure): refresh
+            # the ring on the next beat instead of waiting out the poll sleep.
+            self.poll_event.set()
+            return
+        if name != "voice-widget-layout.json":
             return
         layout = self._read_layout_file()
         if not isinstance(layout, dict):

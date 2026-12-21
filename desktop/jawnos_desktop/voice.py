@@ -18,6 +18,7 @@ runs unless the person turns the listener on (`jawnosctl voice enable`).
 
 import errno
 import json
+from collections import deque
 import logging
 import math
 import os
@@ -40,6 +41,7 @@ RATE = 16000
 FRAME_SAMPLES = 160
 FRAME_BYTES = FRAME_SAMPLES * 2
 FRAME_MS = 10
+SILENCE_FRAME = b"\x00" * FRAME_BYTES
 
 MODES = {
     "hey_jawn": "Hey Jawn",
@@ -53,6 +55,7 @@ DEFAULTS = {
     "cutoff": None,           # None: the model's own cutoff
     "input": "",              # a source/ALSA device, or "engine" for the patchbay input
     "speak": True,
+    "filter_machine": True,    # ignore audio playing out of this machine's own speakers
     "voice": "",              # a piper voice name or an .onnx path
     "follow_up": True,
     "follow_up_seconds": 8,
@@ -468,6 +471,146 @@ def speech_rms(frame):
     return math.sqrt(total / count) if count else 0.0
 
 
+def envelope_correlation(a, b):
+    """Pearson correlation of two equally long level envelopes."""
+    n = min(len(a), len(b))
+    if n < 4:
+        return 0.0
+    a = a[:n]
+    b = b[:n]
+    mean_a = sum(a) / n
+    mean_b = sum(b) / n
+    num = 0.0
+    da = 0.0
+    db = 0.0
+    for i in range(n):
+        x = a[i] - mean_a
+        y = b[i] - mean_b
+        num += x * y
+        da += x * x
+        db += y * y
+    if da <= 0.0 or db <= 0.0:
+        return 0.0
+    return num / math.sqrt(da * db)
+
+
+def best_envelope_lag(mic, mon, max_lag=30):
+    """The lag, in 10 ms frames, where the mic best follows the monitor."""
+    n = min(len(mic), len(mon))
+    if n < 8:
+        return 0, 0.0
+    mic = mic[-n:]
+    mon = mon[-n:]
+    best_lag = 0
+    best = -1.0
+    limit = min(max_lag, n - 8)
+    for lag in range(0, limit + 1):
+        corr = envelope_correlation(mic[lag:], mon[:n - lag])
+        if corr > best:
+            best = corr
+            best_lag = lag
+    return best_lag, max(0.0, best)
+
+
+class MachineAudioFilter:
+    """Spot microphone frames that carry only the machine's own playback.
+
+    The sound server's monitor is the same audio the speakers play, one room
+    delay earlier. Comparing the two short-time envelopes every few frames
+    costs almost nothing (a few thousand arithmetic ops a tick, no FFT, no
+    numpy) and catches the TV show the microphone hears: the mic follows the
+    monitor's envelope at a fixed lag and gain. When the person speaks over
+    it, the mic level rises above that predicted bleed or the correlation
+    falls, so the frame passes through. The daemon feeds silence instead of a
+    suppressed frame to the wake gate and the pre-roll, so media dialog cannot
+    open a capture.
+    """
+
+    def __init__(self, log=None, history=40, update_every=10,
+                 min_corr=0.55, monitor_floor=120.0,
+                 voice_ratio=0.35, voice_margin=250.0):
+        self.log = log
+        self.history = max(16, int(history))
+        self.update_every = max(1, int(update_every))
+        self.min_corr = float(min_corr)
+        self.monitor_floor = float(monitor_floor)
+        self.voice_ratio = float(voice_ratio)
+        self.voice_margin = float(voice_margin)
+        self.mic = []
+        self.mon = []
+        self.tick = 0
+        self.gain = None
+        self.lag = 0
+        self.corr = 0.0
+        self.machine_only = False
+        self.suppressed = 0
+
+    def reset(self):
+        self.mic = []
+        self.mon = []
+        self.tick = 0
+        self.gain = None
+        self.lag = 0
+        self.corr = 0.0
+        self.machine_only = False
+        self.suppressed = 0
+
+    def feed(self, mic_frame, mon_frame):
+        """Feed one paired 10 ms frame; True while it is machine-only."""
+        m = speech_rms(mic_frame)
+        s = speech_rms(mon_frame)
+        self.mic.append(m)
+        self.mon.append(s)
+        if len(self.mic) > self.history:
+            del self.mic[:-self.history]
+        if len(self.mon) > self.history:
+            del self.mon[:-self.history]
+        self.tick += 1
+        if (len(self.mic) >= self.history // 2
+                and self.tick % self.update_every == 0):
+            self._classify()
+        if self.machine_only:
+            self.suppressed += 1
+        return self.machine_only
+
+    def _classify(self):
+        recent_mon = max(self.mon[-3:]) if self.mon else 0.0
+        if recent_mon < self.monitor_floor:
+            self.machine_only = False
+            self.corr = 0.0
+            return
+        lag, corr = best_envelope_lag(self.mic, self.mon,
+                                      max_lag=self.history // 2)
+        self.lag = lag
+        self.corr = corr
+        if corr < self.min_corr:
+            self.machine_only = False
+            return
+        idx = len(self.mon) - 1 - lag
+        if idx < 0:
+            self.machine_only = False
+            return
+        mono = self.mon[max(0, idx - 1):idx + 2]
+        mon_lagged = sum(mono) / len(mono) if mono else 0.0
+        if mon_lagged <= 1.0:
+            self.machine_only = False
+            return
+        mic_recent = self.mic[-3:]
+        mic_now = sum(mic_recent) / len(mic_recent)
+        ratio = mic_now / mon_lagged
+        if self.gain is None:
+            self.gain = max(0.01, min(1.5, ratio))
+        elif ratio < self.gain:
+            # Drop fast so a frame of the person's voice cannot inflate the
+            # bleed estimate and hide the next quiet word.
+            self.gain = max(0.01, min(1.5, self.gain * 0.5 + ratio * 0.5))
+        else:
+            self.gain = max(0.01, min(1.5, self.gain * 0.92 + ratio * 0.08))
+        predicted = self.gain * mon_lagged
+        margin = max(self.voice_margin, predicted * self.voice_ratio)
+        self.machine_only = bool(mic_now <= predicted + margin)
+
+
 def wav_bytes(pcm, rate=RATE):
     """A 44-byte mono s16 WAV header in front of raw PCM."""
     size = len(pcm)
@@ -545,6 +688,71 @@ def media_playing():
     except (OSError, subprocess.SubprocessError):
         return False
     return bool(done.stdout.strip()) if done.returncode == 0 else False
+
+
+def monitor_device():
+    """The monitor source of this machine's default output, or ''.
+
+    The monitor is the machine's own playback before the speakers; capturing
+    it beside the microphone gives the listener a reference to tell a TV show
+    or a song apart from the person. Only PulseAudio/PipeWire expose it; a
+    machine without pactl simply runs without the filter.
+    """
+    if not shutil.which("pactl"):
+        return ""
+    sink = ""
+    try:
+        done = subprocess.run(["pactl", "get-default-sink"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=2)
+        if done.returncode == 0:
+            sink = done.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        sink = ""
+    if not sink:
+        try:
+            done = subprocess.run(["pactl", "list", "short", "sinks"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if done.returncode == 0:
+            rows = []
+            for line in done.stdout.decode("utf-8", "replace").splitlines():
+                parts = line.split()
+                if len(parts) >= 2:
+                    rows.append((parts[-1].upper(), parts[1]))
+            for state, name in rows:
+                if state == "RUNNING":
+                    sink = name
+                    break
+            if not sink and rows:
+                sink = rows[0][1]
+    if not sink:
+        return ""
+    return sink if sink.endswith(".monitor") else sink + ".monitor"
+
+
+def monitor_commands(device):
+    """Every way this machine can write its own playback to stdout."""
+    device = str(device or "")
+    if not device:
+        return []
+    cmds = []
+    if shutil.which("parec"):
+        cmds.append([
+            "parec", "--client-name=jawn-voice-monitor",
+            "--stream-name=jawn-voice-monitor",
+            "--format=s16le", "--rate=%d" % RATE,
+            "--channels=1", "--latency-msec=100",
+            "--device=" + device,
+        ])
+    if shutil.which("pw-record"):
+        cmds.append([
+            "pw-record", "--format=s16", "--rate=%d" % RATE,
+            "--channels=1", "--target", device, "-",
+        ])
+    return cmds
 
 
 def capture_commands(device=""):
@@ -1097,12 +1305,19 @@ class Daemon:
         self.resolved_input = ""
         self.engine = {}
         self.engine_at = 0.0
+        self.monitor = None
+        self._monitor_buf = b""
+        self.monitor_queue = deque(maxlen=24)
+        self.monitor_last = None
+        self.monitor_failed = False
+        self.machine_filter = MachineAudioFilter(self.log)
         self.state_at = 0.0
         self.state = {
             "ok": True, "running": False, "enabled": False, "mode": "",
             "input": "", "input_setting": "", "gate_ready": False,
             "listening": False, "prob": 0, "engine": {},
             "last_wake": 0, "last_heard": "", "last_reply": "", "error": "",
+            "error_at": 0,
         }
         self._lock = threading.Lock()
 
@@ -1125,6 +1340,11 @@ class Daemon:
 
     def _publish(self, **changes):
         """Write the state the Sound app and taskbar read."""
+        if "error" in changes:
+            # A fresh failure gets a timestamp so the ring can turn red for a
+            # few seconds and then settle back on its own.
+            text = str(changes.get("error") or "").strip()
+            changes["error_at"] = time.time() if text else 0
         self.state.update(changes)
         self.state.update({
             "ok": True,
@@ -1284,6 +1504,64 @@ class Daemon:
                 self.notified_on = True
                 self._notice("listening", 'Listening for "%s".' % MODES.get(
                     self.settings.get("mode"), "the wake word"), persistent=True)
+        if self.settings.get("filter_machine", True):
+            self._ensure_monitor()
+
+    def _ensure_monitor(self):
+        if not self.settings.get("filter_machine", True):
+            self._close_monitor()
+            return
+        if self.monitor is not None and self.monitor.poll() is not None:
+            self.monitor = None
+        if self.monitor is not None:
+            return
+        device = monitor_device()
+        if not device:
+            self.monitor_failed = True
+            self.log.info("no machine-output monitor found; machine audio is not filtered")
+            return
+        for cmd in monitor_commands(device):
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, bufsize=0)
+            try:
+                ready, _, _ = select.select([proc.stdout], [], [], 1.0)
+            except (OSError, ValueError):
+                ready = []
+            if ready and proc.poll() is None:
+                self.monitor = proc
+                self._monitor_buf = b""
+                self.monitor_queue.clear()
+                self.monitor_last = None
+                self.machine_filter.reset()
+                self.log.info("filtering machine audio from %s", device)
+                return
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        self.monitor_failed = True
+        self.log.info("the machine-output monitor could not be opened; machine audio is not filtered")
+
+    def _close_monitor(self):
+        mon, self.monitor = self.monitor, None
+        self._monitor_buf = b""
+        self.monitor_queue.clear()
+        self.monitor_last = None
+        self.monitor_failed = False
+        self.machine_filter.reset()
+        if mon:
+            try:
+                mon.terminate()
+                mon.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    mon.kill()
+                except OSError:
+                    pass
 
     def _drain_mic_errors(self):
         mic = self.mic
@@ -1299,6 +1577,7 @@ class Daemon:
         gate, self.gate = self.gate, None
         if gate:
             gate.stop()
+        self._close_monitor()
         mic, self.mic = self.mic, None
         if mic:
             try:
@@ -1321,10 +1600,12 @@ class Daemon:
                 return
             if self._settings_mtime() != self.settings_mtime:
                 before = (self.settings.get("mode"), self.settings.get("input"),
-                          self.settings.get("cutoff"), self.settings.get("enabled"))
+                          self.settings.get("cutoff"), self.settings.get("enabled"),
+                          self.settings.get("filter_machine"))
                 self._reload()
                 after = (self.settings.get("mode"), self.settings.get("input"),
-                         self.settings.get("cutoff"), self.settings.get("enabled"))
+                         self.settings.get("cutoff"), self.settings.get("enabled"),
+                         self.settings.get("filter_machine"))
                 if before != after:
                     self._close_audio()
                     return
@@ -1352,13 +1633,26 @@ class Daemon:
                         self._close_audio()
                         return
                     self.engine = summary
+            fds = [self.mic.stdout]
+            if self.monitor is not None:
+                if self.monitor.poll() is not None:
+                    self.log.warning("the machine-output monitor ended; filtering stops")
+                    self._close_monitor()
+                    self.monitor_failed = True
+                else:
+                    fds.append(self.monitor.stdout)
             try:
-                ready, _, _ = select.select([self.mic.stdout], [], [], 0.5)
+                ready, _, _ = select.select(fds, [], [], 0.5)
             except (OSError, ValueError):
                 return
             if not ready:
                 if self.stop_event.is_set():
                     return
+                continue
+            if (self.monitor is not None
+                    and self.monitor.stdout in ready):
+                self._read_monitor()
+            if self.mic.stdout not in ready:
                 continue
             try:
                 chunk = os.read(self.mic.stdout.fileno(), FRAME_BYTES - len(buf))
@@ -1374,9 +1668,40 @@ class Daemon:
             if len(buf) < FRAME_BYTES:
                 continue
             frame, buf = buf[:FRAME_BYTES], buf[FRAME_BYTES:]
-            self._on_frame(frame)
+            mon_frame = None
+            if self.monitor_queue:
+                mon_frame = self.monitor_queue.popleft()
+                self.monitor_last = mon_frame
+            else:
+                mon_frame = self.monitor_last
+            self._on_frame(frame, mon_frame)
 
-    def _on_frame(self, frame):
+    def _read_monitor(self):
+        """Read ready monitor bytes and queue whole 10 ms frames."""
+        mon = self.monitor
+        if mon is None:
+            return
+        try:
+            chunk = os.read(mon.stdout.fileno(), FRAME_BYTES)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EINTR):
+                return
+            self.log.warning("machine-output monitor read failed: %s", exc)
+            self._close_monitor()
+            self.monitor_failed = True
+            return
+        if not chunk:
+            self._close_monitor()
+            self.monitor_failed = True
+            return
+        self._monitor_buf += chunk
+        while len(self._monitor_buf) >= FRAME_BYTES:
+            self.monitor_queue.append(self._monitor_buf[:FRAME_BYTES])
+            self._monitor_buf = self._monitor_buf[FRAME_BYTES:]
+        if len(self._monitor_buf) > FRAME_BYTES * 8:
+            self._monitor_buf = self._monitor_buf[-FRAME_BYTES:]
+
+    def _on_frame(self, frame, mon_frame=None):
         # A claim that resolved in its worker thread is applied here, on the
         # audio loop, so the capture state and the duck stay single-threaded.
         pending_claim = self.claim_result
@@ -1388,15 +1713,24 @@ class Daemon:
         if self.ducker is not None and time.monotonic() - self.duck_started > 25.0:
             self.log.warning("the capture overran; putting the volume back")
             self._unduck()
-        level = self._audio_level(frame)
+        suppressed = False
+        if (mon_frame is not None
+                and self.settings.get("filter_machine", True)):
+            suppressed = self.machine_filter.feed(frame, mon_frame)
+        heard_frame = SILENCE_FRAME if suppressed else frame
+        level = self._audio_level(heard_frame)
         self._learn_floor(level)
-        self._remember(frame)
+        self._remember(heard_frame)
         if self.gate:
-            self.gate.feed(frame)
+            self.gate.feed(heard_frame)
             if self.gate.events:
                 probs = list(self.gate.events)
                 self.gate.events.clear()
-                if str(self.settings.get("mode") or "") == "vad" and self.speaking:
+                if suppressed:
+                    # The frame was only the machine's own playback; the gate
+                    # must not open a capture on a line from the show.
+                    pass
+                elif str(self.settings.get("mode") or "") == "vad" and self.speaking:
                     # Any-speech mode would hear its own reply; wait until the
                     # words finish instead of interrupting itself.
                     pass
@@ -1412,7 +1746,7 @@ class Daemon:
                     self._start_wake_capture(peak)
                     return
         if self.capture is not None:
-            self._capture_frame(frame, level)
+            self._capture_frame(frame, level, suppressed=suppressed)
             return
         if self.busy or self.speaking:
             return
@@ -1577,16 +1911,28 @@ class Daemon:
     def _announce_capture(self):
         self._duck()
         self._notice("wake", "Listening…", persistent=True)
-        self._publish(last_wake=int(time.time()))
+        self._publish(last_wake=int(time.time()), error="")
 
-    def _cancel_capture(self):
+    def _fail(self, message):
+        """A listen that heard nothing, or an error: the ring turns red."""
+        text = str(message or "I did not catch that.").strip()
+        if not text:
+            text = "I did not catch that."
+        self.log.info("listen failed: %s", text)
+        self._publish(error=text)
+        self._notice("error", text, persistent=False)
+
+    def _cancel_capture(self, error=""):
         self.capture = None
         self.capture_reason = ""
         with self.partial_lock:
             self.partial_pending = None
         self._unduck()
-        self._notice("listening", 'Listening for "%s".' % MODES.get(
-            self.settings.get("mode"), "the wake word"), persistent=True)
+        if error:
+            self._fail(error)
+        else:
+            self._notice("listening", 'Listening for "%s".' % MODES.get(
+                self.settings.get("mode"), "the wake word"), persistent=True)
         self._publish()
 
     def _start_capture(self, reason):
@@ -1594,10 +1940,10 @@ class Daemon:
         self.claim_state = "granted"
         self._announce_capture()
 
-    def _capture_frame(self, frame, level):
+    def _capture_frame(self, frame, level, suppressed=False):
         if self.claim_wait_finish:
             return
-        self.capture.extend(frame)
+        self.capture.extend(SILENCE_FRAME if suppressed else frame)
         now = time.monotonic()
         elapsed = now - self.capture_started
         # The wake phrase itself rides in the pre-roll. Give its tail a moment
@@ -1636,7 +1982,7 @@ class Daemon:
                 self.claim_wait_finish = True
                 return
             self.log.info("no speech after the gate; dropping the capture")
-            self._cancel_capture()
+            self._cancel_capture("I did not hear anything.")
 
     def _partial_client(self):
         # Its own client: the turn's listen request must not wait behind a
@@ -1708,7 +2054,7 @@ class Daemon:
         pcm = bytes(self.capture or b"")
         if len(pcm) < RATE // 4 or not self.capture_speech:
             self.log.info("capture too short; nothing to send")
-            self._cancel_capture()
+            self._cancel_capture("I did not hear anything.")
             return
         self.capture = None
         self.capture_reason = ""
@@ -1843,7 +2189,10 @@ class Daemon:
                         error = (answer or {}).get("error") or "no transcript"
                         self.log.info("listen: %s", error)
                         if not self._turn_stale(seq):
-                            self._publish(error=str(error))
+                            said = str(error)
+                            if said == "no transcript" or not said:
+                                said = "I could not make out any words."
+                            self._fail(said)
                         return
                 else:
                     final_text = clean_transcript(strip_wake_phrase(
@@ -1911,8 +2260,12 @@ class Daemon:
                     with self._lock:
                         if not self._turn_stale(seq):
                             self.speaking = True
-                self._publish(last_reply=reply)
-                self._notice("reply", reply, persistent=False)
+                if kind == "error":
+                    self._publish(last_reply=reply, error=reply)
+                    self._notice("error", reply, persistent=False)
+                else:
+                    self._publish(last_reply=reply)
+                    self._notice("reply", reply, persistent=False)
                 if allow:
                     self._say(reply, seq)
                 else:
@@ -2050,7 +2403,7 @@ class Daemon:
 
     def _notice(self, kind, text, persistent=False, title="Jawn"):
         """A listening/answer card over the desk and a system notification."""
-        if not self.settings.get("notify"):
+        if not self.settings.get("notify") and kind not in ("wake", "error"):
             return
         body = re.sub(r"\s+", " ", str(text or "")).strip()
         if not body:

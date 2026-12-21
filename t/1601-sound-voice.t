@@ -27,12 +27,14 @@ my $saved = JawnOS::Domain::Voice::voice_save({
 	input => 'engine',
 	cutoff => 0.4,
 	duck => 0,
+	filter_machine => 0,
 });
 ok($saved->{ok}, 'the settings save');
 is($saved->{settings}{mode}, 'vad', 'the mode is stored');
 is($saved->{settings}{input}, 'engine', 'the engine input is stored');
 is($saved->{settings}{cutoff}, 0.4, 'the cutoff is stored');
 is($saved->{settings}{duck}, 0, 'the ducking choice is stored');
+is($saved->{settings}{filter_machine}, 0, 'the machine-audio filter choice is stored');
 my $mode = (stat(JawnOS::Domain::Voice::voice_settings_path()))[2] & 07777;
 is(sprintf('%o', $mode), '600', 'the settings file is private');
 
@@ -59,6 +61,7 @@ my $status = JawnOS::Domain::Voice::voice_status({
 ok($status->{ok}, 'the reading answers');
 ok($status->{enabled}, 'the mode turns the listener on');
 is($status->{mode_label}, 'Any speech', 'the dropdown label is the house label');
+is($status->{filter_machine}, 0, 'the reading carries the machine-audio filter choice');
 is(scalar(@{ $status->{modes} }), 4, 'four wake choices');
 my @values = map { $_->{value} } @{ $status->{modes} };
 is_deeply(\@values, [qw(off hey_jawn jawn_do vad)], 'off, Hey Jawn, Jawn Do, any speech');
@@ -180,6 +183,17 @@ my $heard = JawnOS::Domain::Voice::voice_status({ inputs => [ { id => 'mic0', na
 is($heard->{last_heard}, 'hello there', 'the last heard line rides the reading');
 is($heard->{engine}{input}, 'alsa_input.usb-Mic', 'the engine input rides the reading');
 is($heard->{speaking}, 1, 'the listener\'s speaking flag rides the reading');
+is($heard->{failed}, 0, 'no error means the ring is not red');
+open $state_fh, '>', $state_path or die $!;
+print {$state_fh} '{"running":1,"enabled":1,"gate_ready":1,"error":"I did not hear anything.","error_at":' . time() . '}';
+close $state_fh;
+is(JawnOS::Domain::Voice::voice_status({ inputs => [] })->{failed}, 1,
+	'a fresh failed listen asks for the red ring');
+open $state_fh, '>', $state_path or die $!;
+print {$state_fh} '{"running":1,"enabled":1,"gate_ready":1,"error":"I did not hear anything.","error_at":' . (time() - 60) . '}';
+close $state_fh;
+is(JawnOS::Domain::Voice::voice_status({ inputs => [] })->{failed}, 0,
+	'the red ring settles back after a few seconds');
 
 my $off = JawnOS::Domain::Voice::voice_save({ mode => 'off' });
 ok($off->{ok}, 'off saves');
@@ -218,6 +232,7 @@ like($template, qr{id="sound_section_voice"}, 'the Voice section');
 like($template, qr{id="sound_wake_mode"}, 'the wake-word dropdown');
 like($template, qr{id="sound_wake_input"}, 'the microphone dropdown');
 like($template, qr{id="sound_wake_duck"}, 'the ducking switch');
+like($template, qr{id="sound_wake_filter_machine"}, 'the machine-audio filter switch');
 like($template, qr{id="sound_wake_preference"}, 'the per-device preference dropdown');
 like($template, qr{Prefer this device}, 'the preference offers Prefer this device');
 like($template, qr{Automatic}, 'and Automatic');
@@ -227,6 +242,8 @@ like($sound, qr{function soundWakeRender}, 'the window renders the reading');
 like($sound, qr{/manager/sound/wake}, 'the window posts the route');
 like($sound, qr{#sound_wake_preference}, 'the window renders the preference');
 like($sound, qr{preference: soundPick\(w, '#sound_wake_preference'\)\.val\(\)}, 'Apply posts the preference');
+like($sound, qr{#sound_wake_filter_machine}, 'the window renders the machine-audio filter');
+like($sound, qr{filter_machine: soundPick\(w, '#sound_wake_filter_machine'\)}, 'Apply posts the machine-audio filter');
 my $taskbar = do { open my $fh, '<', "$root/public/js/manager/taskbar_sound.js" or die $!; local $/; <$fh> };
 like($taskbar, qr{function jawnosSoundTaskbarWakeSection}, 'the taskbar has a wake row');
 like($taskbar, qr{data-sound-wake-mode}, 'the taskbar has the dropdown');
@@ -241,6 +258,8 @@ like($shell, qr!\[data-status="active"\]\.thejawn_companion_listening::after!, '
 like($shell, qr!thejawn_companion_listening::after \{[^}]*animation: none!, 'Calm and Idle keep the listening ring solid');
 like($shell, qr{thejawn_companion_understood}, 'understanding turns the ring green');
 like($shell, qr!thejawn_companion_understood::after \{[^}]*#35d461!, 'the understood ring is green');
+like($shell, qr!thejawn_companion_hearing::after \{[^}]*#6ecbff!, 'hearing turns the ring light blue');
+like($shell, qr!thejawn_companion_failed::after \{[^}]*#ff3b30!, 'hearing nothing or an error turns the ring red');
 my $companion = do { open my $fh, '<', "$root/public/js/manager/thejawn_companion.js" or die $!; local $/; <$fh> };
 my $widget = do { open my $fh, '<', "$root/desktop/jawnos_desktop/widget.py" or die $!; local $/; <$fh> };
 like($companion, qr{thejawnBubbleIdleMs = 10000}, 'the speech bubble hides after ten idle seconds');
@@ -271,8 +290,11 @@ like($widget, qr{def pixbuf_frame_inset}, 'the GTK widget measures the painted f
 like($widget, qr{def _frame_over}, 'and clamps drags by that visible frame, ring off-screen at the edge');
 like($widget, qr{over=over}, 'the placement port receives the same overshoot');
 like($widget, qr{VOICE_YELLOW = \(255, 212, 0\)}, 'the listening ring wears the WebUI yellow');
-like($widget, qr{VOICE_ORANGE = \(255, 140, 0\)}, 'hearing turns the dot and ring orange');
+like($widget, qr{VOICE_BLUE = \(110, 203, 255\)}, 'hearing turns the dot and ring light blue');
 like($widget, qr{VOICE_GREEN = \(53, 212, 97\)}, 'understanding turns the ring green');
+like($widget, qr{VOICE_RED = \(255, 59, 48\)}, 'a failed or empty listen turns the ring red');
+like($widget, qr{name == "voice-state\.json"}, 'the native widget watches the listener state file for an immediate ring');
+like($widget, qr{self\.poll_event\.wait\(pause\)}, 'a state write wakes the poll sleep at once');
 like($widget, qr{rdur = 0\.55 if hearing else 1\.8}, 'the ring pulses faster while hearing');
 like($widget, qr{active = self\.status == "active"}, 'only Active mode animates the native ring');
 like($widget, qr!r_alpha = _keyframe\(elapsed / rdur, 0\.4, 1\.0\)\n\s+r_scale = _keyframe!, 'the Active ring keeps its pulse');
@@ -332,6 +354,8 @@ like($widget, qr{def set_chat_turns}, 'the native bubble keeps his line and the 
 like($widget, qr{show_bubble\(self, text, seconds=10, voice=False, sticky=False\)}, 'unsolicited native bubbles hide after ten seconds; tapped ones are sticky');
 unlike($widget, qr{self\.badge}, 'the native widget has no text badge above the face');
 like($companion, qr{function thejawnVoiceStop}, 'the companion can stop the listener');
+like($companion, qr{thejawn_companion_failed}, 'the page companion shows a failed listen with the red ring');
+like($companion, qr{function thejawnVoiceClearFailed}, 'a new state clears the stale failed ring');
 my $wshandler = do { open my $fh, '<', "$root/public/js/manager/websocket/01_message_handler.js" or die $!; local $/; <$fh> };
 like($wshandler, qr{type.*voice}, 'the page receives the voice state frame');
 
@@ -343,7 +367,8 @@ like($widget, qr{def show_bubble}, 'it has a speech bubble');
 like($widget, qr{def outfit_svg}, 'it wears the same daily outfits as the page');
 like($widget, qr{def gaze_svg}, 'its eyes follow the pointer');
 like($widget, qr{def hearing_svg}, 'it has an I-heard-you pose');
-like($widget, qr{def set_state\(self, listening, capturing, busy\)}, 'the widget shows heard and thinking states');
+like($widget, qr{def set_state\(self, listening, capturing, busy, failed=False\)}, 'the widget shows heard, thinking and failed states');
+like($widget, qr{self\.failed = bool\(failed\)}, 'the widget ring carries the failure state');
 like($widget, qr{was_capturing}, 'the heard pose is edge-triggered');
 like($widget, qr{def _avoid_tick}, 'the widget steps off an in-app window');
 like($widget, qr{_avoid_tick\(force=True\)}, 'a settled layout from the page moves him on that call, not a tick later');

@@ -47,6 +47,7 @@ my %DEFAULTS = (
 	follow_up_seconds    => 8,
 	duck                 => 1,
 	duck_percent         => 10,
+	filter_machine       => 1,
 	chime                => 1,
 	preference           => 'auto',
 	silence_ms           => 1000,
@@ -444,7 +445,7 @@ sub voice_save {
 	if (exists $changes->{'enabled'}) {
 		$settings->{'enabled'} = $changes->{'enabled'} ? 1 : 0;
 	}
-	foreach my $flag (qw(speak follow_up notify duck chime)) {
+	foreach my $flag (qw(speak follow_up notify duck chime filter_machine)) {
 		next unless exists $changes->{$flag};
 		$settings->{$flag} = $changes->{$flag} ? 1 : 0;
 	}
@@ -683,11 +684,18 @@ sub voice_status {
 			}
 		}
 	}
+	my $error = defined $state->{'error'} ? "$state->{'error'}" : '';
+	my $error_at = $state->{'error_at'} ? 0 + $state->{'error_at'} : 0;
+	# The ring stays red for a few seconds after a failed listen or an error,
+	# then settles back to the armed listening colour on its own.
+	my $failed = (length($error) && (!$error_at || time() - $error_at <= 5)) ? 1 : 0;
 	return {
 		ok => 1,
 		enabled => $settings->{'enabled'} ? 1 : 0,
 		running => $running,
 		listening => $listening,
+		failed => $failed,
+		error_at => $error_at,
 		mode => $settings->{'mode'},
 		mode_label => $MODE_LABEL{$settings->{'mode'}} || $settings->{'mode'},
 		input => $input,
@@ -700,6 +708,7 @@ sub voice_status {
 		follow_up => $settings->{'follow_up'} ? 1 : 0,
 		duck => $settings->{'duck'} ? 1 : 0,
 		duck_percent => $settings->{'duck_percent'},
+		filter_machine => $settings->{'filter_machine'} ? 1 : 0,
 		chime => $settings->{'chime'} ? 1 : 0,
 		preference => $settings->{'preference'},
 		gate_ready => $state->{'gate_ready'} ? 1 : 0,
@@ -718,7 +727,7 @@ sub voice_status {
 		last_heard => defined $state->{'last_heard'} ? "$state->{'last_heard'}" : '',
 		last_reply => defined $state->{'last_reply'} ? "$state->{'last_reply'}" : '',
 		prob => $state->{'prob'} || 0,
-		error => defined $state->{'error'} ? "$state->{'error'}" : '',
+		error => $error,
 		updated => $state->{'updated'} || 0,
 		engine => {
 			ok => $engine->{'ok'} ? 1 : 0,

@@ -5874,6 +5874,7 @@ var thejawnVoiceActive = false;
 var thejawnVoiceWasOn = false;
 var thejawnVoiceReplyAt = 0;
 var thejawnVoiceCloseTimer = null;
+var thejawnVoiceFailedTimer = null;
 
 /* The voice listener's own speech estimate (the same words/2.5 + 0.8 ceiling
    the server gives the associate's TTS route), so the companion's mouth flaps
@@ -5909,6 +5910,14 @@ function thejawnVoiceShow() {
 	thejawnCompanionRefreshAttentive();
 }
 
+function thejawnVoiceClearFailed(el) {
+	if (thejawnVoiceFailedTimer) {
+		clearTimeout(thejawnVoiceFailedTimer);
+		thejawnVoiceFailedTimer = null;
+	}
+	if (el) { el.removeClass('thejawn_companion_failed'); }
+}
+
 function thejawnVoiceState(data) {
 	data = data || {};
 	var state = String(data.state || '');
@@ -5923,6 +5932,7 @@ function thejawnVoiceState(data) {
 	if (String(el.attr('data-voice-surface') || '') === 'adaptive'
 			&& !thejawnVoiceAdaptivePageFront()) { return; }
 	thejawnVoiceShow();
+	if (state !== 'listening' && state !== 'error') { thejawnVoiceClearFailed(el); }
 	var bubble = el.find('.thejawn_bubble');
 	if (state === 'reply') {
 		thejawnVoiceReplyAt = Date.now();
@@ -5936,6 +5946,12 @@ function thejawnVoiceState(data) {
 	}
 	if (state === 'error') {
 		el.removeClass('thejawn_companion_hearing thejawn_companion_understood');
+		el.addClass('thejawn_companion_failed');
+		if (thejawnVoiceFailedTimer) { clearTimeout(thejawnVoiceFailedTimer); }
+		thejawnVoiceFailedTimer = setTimeout(function () {
+			thejawnVoiceFailedTimer = null;
+			el.removeClass('thejawn_companion_failed');
+		}, 4000);
 		bubble.attr('data-voice', 'error');
 		thejawnBubbleShowLocal(text || 'I could not listen.', false);
 		return;
@@ -6010,9 +6026,11 @@ function thejawnVoiceCleanup() {
 	thejawnVoiceReplyAt = 0;
 	if (typeof thejawnFaceAnnounceSpeaking === 'function') { thejawnFaceAnnounceSpeaking(false, 0, ''); }
 	clearTimeout(thejawnVoiceCloseTimer);
+	clearTimeout(thejawnVoiceFailedTimer);
+	thejawnVoiceFailedTimer = null;
 	var el = thejawnCompanionEl();
 	el.attr('data-voice-on', '0');
-	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood');
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood thejawn_companion_failed');
 	el.removeAttr('data-voice-armed');
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);
@@ -6028,8 +6046,10 @@ function thejawnVoiceCleanup() {
 function thejawnVoiceStop() {
 	thejawnVoiceActive = false;
 	if (typeof thejawnFaceAnnounceSpeaking === 'function') { thejawnFaceAnnounceSpeaking(false, 0, ''); }
+	clearTimeout(thejawnVoiceFailedTimer);
+	thejawnVoiceFailedTimer = null;
 	var el = thejawnCompanionEl();
-	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood');
+	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood thejawn_companion_failed');
 	el.removeAttr('data-voice-armed');
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);

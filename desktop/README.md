@@ -177,16 +177,21 @@ it; the daemon uses `parec`, `pw-record` or `arecord`, whichever is installed.
 
 The Sound app's **Voice** pill carries the same dropdowns — Off, Hey Jawn, Jawn
 Do or Any speech, and System default, a named source, or **The engine's input** —
-with Apply, Start/Stop, a four-second Test, and **Turn the sound down while
-listening** (on by default). The engine option follows the patchbay's bound input
-node (`plan.inputs` in `jawnos-audio` status), so the wake gate listens to the
-microphone the engine already captures and follows it when the plan changes.
-The taskbar's Sound panel has a compact wake row, and the speaker glyph carries a
-small green dot while the gate is listening.
+with Apply, Start/Stop, a four-second Test, **Turn the sound down while
+listening** and **Ignore sound playing on this machine** (both on by default).
+The engine option follows the patchbay's bound input node (`plan.inputs` in
+`jawnos-audio` status), so the wake gate listens to the microphone the engine
+already captures and follows it when the plan changes. The taskbar's Sound panel
+has a compact wake row, and the speaker glyph carries a small green dot while
+the gate is listening.
 
 While the listener is on, the draggable **Jawn** on the desktop wears a yellow
-listening ring, and a persistent system notification says what it is doing. When
-he hears something his speech bubble carries the transcript, then the answer;
+listening ring, and a persistent system notification says what it is doing. The
+ring turns light blue the instant the wake phrase starts a recording, green once
+he understands the words, and red for a few seconds when he heard nothing or hit
+an error; the native floating Jawn watches the state file and shows the change
+immediately instead of waiting for its next poll. When he hears something his
+speech bubble carries the transcript, then the answer;
 the menu's Stop listening row stops the listener without
 saying "bye jawn". The speech bubble carries every status line and hides itself
 after ten seconds without a hover, press or keystroke. The default output is turned down
@@ -194,6 +199,18 @@ after ten seconds without a hover, press or keystroke. The default output is tur
 before the reply is spoken, so a film or a song is not transcribed back into the
 microphone. A durable volume marker and a startup recovery put the volume back
 even if the daemon is restarted mid-capture.
+
+**Machine audio is filtered out of the gate.** With **Ignore sound playing on
+this machine** on, the daemon also reads the sound server's monitor source (the
+machine's own playback before the speakers) at 16 kHz and compares its short-time
+level envelope with the microphone every 100 ms. A TV show, film or song coming
+out of the machine's speakers follows the monitor at a steady lag and gain, so
+those frames are fed to the wake gate and the pre-roll as silence: media dialog
+cannot fire a wake or a capture in any-speech mode. When the person speaks over
+it the mic level rises above the predicted bleed (or the envelope correlation
+falls), so those frames pass through normally. It is a few thousand arithmetic
+ops a tick in pure Python, with no FFT and no extra model; a machine with no
+PulseAudio/PipeWire monitor simply runs without the filter.
 
 The spoken turn goes to the same `voice_brain` the watch and Pen page use, so it
 can act — play/pause, appointments, notes — and ask its own confirmation, not

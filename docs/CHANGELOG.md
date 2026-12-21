@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6722 - voice: show listening blue and failure red on the ring; filter machine playback
 - v0.1.6721 - MCP: keep upstream respond-first ordering; ledger error reason on yield path; order-insensitive ledger test
 - MCP: persistent code_index worker; ordered ledger rows; docs for symbol reads and workers
 - MCP jawnos_read: read a declaration body by symbol

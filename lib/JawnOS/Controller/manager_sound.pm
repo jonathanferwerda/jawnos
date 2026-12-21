@@ -430,7 +430,7 @@ sub action_53051 {
 	$changes{'voice'} = $c->param('voice') if defined $c->param('voice');
 	$changes{'duck_percent'} = $c->param('duck_percent') if defined $c->param('duck_percent');
 	$changes{'preference'} = $c->param('preference') if defined $c->param('preference');
-	foreach my $flag (qw(speak follow_up notify duck chime)) {
+	foreach my $flag (qw(speak follow_up notify duck chime filter_machine)) {
 		$changes{$flag} = $c->param($flag) if defined $c->param($flag);
 	}
 	my $result = eval { JawnOS::Domain::Voice::voice_control($action, \%changes) }
