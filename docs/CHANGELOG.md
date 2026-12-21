@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6749 - voice: keep a delayed wake event through the level gate
 - v0.1.6748 - AI: show Command Code plan credits with plan-dollar conversion
 - v0.1.6747 - music: keep engine subtitles inside a zoomed picture
 - v0.1.6746 - privacy: Configure/Misc card, settings cache, and MCP/spawn path filtering

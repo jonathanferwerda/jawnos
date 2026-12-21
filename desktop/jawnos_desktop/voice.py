@@ -48,6 +48,11 @@ AEC_SINK = "jawn_voice_aec_sink"
 # be cancelled. This gain is low enough to stay linear at 100% output while a
 # near-end voice still crosses the gate; the original is restored on stop.
 AEC_MIC_VOLUME = 30
+# The wake helper prints WAKE from its stdout a few frames after the audio that
+# crossed the cutoff was fed, and the current frame may already be under the
+# level gate; judge the event by whether unsuppressed audio reached the gate
+# within this window.
+WAKE_EVENT_WINDOW = 0.5
 
 MODES = {
     "hey_jawn": "Hey Jawn",
@@ -1626,6 +1631,7 @@ class Daemon:
         self.machine_filter = MachineAudioFilter(self.log)
         self.aec = EchoCancel(self.log)
         self.aec_check_at = 0.0
+        self.gate_audio_at = 0.0
         self.state_at = 0.0
         self.state = {
             "ok": True, "running": False, "enabled": False, "mode": "",
@@ -2086,13 +2092,18 @@ class Daemon:
         self._learn_floor(level)
         self._remember(heard_frame)
         if self.gate:
+            if not suppressed:
+                self.gate_audio_at = time.monotonic()
             self.gate.feed(heard_frame)
             if self.gate.events:
                 probs = list(self.gate.events)
                 self.gate.events.clear()
-                if suppressed:
-                    # The frame was only the machine's own playback; the gate
-                    # must not open a capture on a line from the show.
+                stale = (suppressed and time.monotonic() - self.gate_audio_at
+                         > WAKE_EVENT_WINDOW)
+                if stale:
+                    # The event belongs to audio fed before the level gate
+                    # closed, which only the show's own residue does; the
+                    # helper's WAKE line lags the phrase by a few frames.
                     pass
                 elif str(self.settings.get("mode") or "") == "vad" and self.speaking:
                     # Any-speech mode would hear its own reply; wait until the

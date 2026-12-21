@@ -639,6 +639,67 @@ class EndpointTests(unittest.TestCase):
         self.daemon._on_frame(loud, None)
         self.assertEqual(gate.fed[-1], loud)
 
+    def test_a_delayed_wake_event_survives_the_level_gate(self):
+        class Aec:
+            def active(self):
+                return True
+
+        class Gate:
+            events = []
+            prob = 0
+            fed = []
+
+            def feed(self, frame):
+                self.fed.append(bytes(frame))
+                return True
+
+            def alive(self):
+                return True
+
+        gate = Gate()
+        self.daemon.aec = Aec()
+        self.daemon.gate = gate
+        self.daemon.settings["notify"] = 0
+        self.daemon.settings["duck"] = 0
+        quiet = struct.pack("<160h", *([10, -10] * 80))
+        loud = struct.pack("<160h", *([1000, -1000] * 80))
+        with mock.patch.object(voice.time, "monotonic", return_value=100.0), \
+                mock.patch.object(self.daemon, "_request_speech_mute"), \
+                mock.patch.object(self.daemon, "_claim_wake"):
+            self.daemon._on_frame(loud, None)
+            gate.events = [250]
+            self.daemon._on_frame(quiet, None)
+        self.assertEqual(gate.fed[-1], voice.SILENCE_FRAME)
+        self.assertIsNotNone(self.daemon.capture)
+
+    def test_a_wake_event_from_residue_after_the_window_is_dropped(self):
+        class Aec:
+            def active(self):
+                return True
+
+        class Gate:
+            events = []
+            prob = 0
+
+            def feed(self, frame):
+                return True
+
+            def alive(self):
+                return True
+
+        gate = Gate()
+        self.daemon.aec = Aec()
+        self.daemon.gate = gate
+        self.daemon.settings["notify"] = 0
+        self.daemon.floor = 100.0
+        quiet = struct.pack("<160h", *([10, -10] * 80))
+        gate.events = [250]
+        with mock.patch.object(voice.time, "monotonic", return_value=100.0), \
+                mock.patch.object(self.daemon, "_request_speech_mute") as muted:
+            self.daemon._on_frame(quiet, None)
+            muted.assert_not_called()
+        self.assertIsNone(self.daemon.capture)
+
     def test_a_capture_with_no_speech_fails_with_nothing_heard(self):
         self.daemon.settings["notify"] = 0
         now = [1000.0]
