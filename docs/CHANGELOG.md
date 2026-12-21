@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6718 - guide: plain couldn't-do refusal, delayed write check, and mute wiring
 - v0.1.6717 - agent-write-mcp: yield long tools so the agent keeps its prompt cache warm
 - v0.1.6716 - privacy: tighten outbound filter, names, media and AI surfaces
 - v0.1.6715 - guide: keep resume as its own transport step

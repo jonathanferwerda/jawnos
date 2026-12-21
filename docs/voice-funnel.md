@@ -350,9 +350,15 @@ The card hides itself after `voice_card_timeout` seconds - the
 3..300 - and its Hide button closes it at once. Its Mute button next to Hide
 stops a reply that is already speaking: `/manager/say/mute` kills the current
 `say_it` child, sends `speech_stop` to every page, and writes the `voice-mute`
-token the desktop wake listener watches for its own Piper playback. Pressing it
-does not change the next answer's speech. The speech bubble's Mute button and
-the native desktop widget's Mute button use the same route. The Guide
+token the desktop wake listener watches for its own Piper playback. The manager
+writes that token to both its state dir and the fixed `~/.local/state/jawnos`
+on disk, so a systemd listener and an XDG-honouring manager still agree; the
+native widget writes its local token directly as well as posting the route, so
+its Mute works even if that request cannot land. The speech bubble's Mute button
+posts the same route itself when the shared voice-card helper is not loaded, so
+it never silently no-ops. Pressing it does not change the next answer's speech.
+The speech bubble's Mute button and the native desktop widget's Mute button use
+the same route. The Guide
 associate's configuration panel writes that setting. The voice phrases
 "Please don't say anything" and "Mute yourself ongoing" set the synced
 `__president/assistant_speech_muted` switch instead: the speech gate returns

@@ -475,6 +475,8 @@ is_deeply(
 	$plan = help::capabilities_query_plan('what can you do with music');
 	ok(!$plan->{'general'}, 'a general question with an object is a search');
 	is_deeply($plan->{'terms'}, [ 'music' ], 'and scores on the object');
+	$plan = help::capabilities_query_plan('set the volume to 30');
+	is_deeply($plan->{'terms'}, [ 'volume' ], 'a numeric value is an argument, not an object word');
 }
 
 # --------------------------------------------- the capabilities executor
@@ -491,10 +493,8 @@ is_deeply(
 
 	my $sausages = Manager::guide_verb_execute($c,
 		{ action => 'capabilities', query => 'start sausages cooking' });
-	like($sausages, qr/I found nothing specific for "start sausages cooking"/,
-		'the verb no longer matches; the miss names the words');
-	like($sausages, qr/I found no action for that/,
-		'and it says nothing matched, as the older test pins');
+	is($sausages, "I can't do that.",
+		'the verb no longer matches and the miss is a plain refusal');
 	unlike($sausages, qr/clock timer/, 'the clock timer is not in the answer');
 	unlike($sausages, qr/games launch/, 'the games launch is not in the answer');
 	unlike($sausages, qr/network vpn/, 'the VPN action is not in the answer');
@@ -507,7 +507,8 @@ is_deeply(
 
 	my $general = Manager::guide_verb_execute($c,
 		{ action => 'capabilities', query => 'what can you do' });
-	like($general, qr/I can do that:/, 'a plain "what can you do" still lists');
+	like($general, qr/^  \S+ \S+/m, 'a plain "what can you do" still lists action lines');
+	unlike($general, qr/I can do that:/, 'without claiming a specific request');
 	like($general, qr/^  \S+ \S+/m, 'and the list carries real action lines');
 	unlike($general, qr/Tell me what you want to do/,
 		'a general question is not the empty ask');

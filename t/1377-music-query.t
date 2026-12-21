@@ -507,4 +507,26 @@ $c->req->url->query({ mode => 'teleport' });
 $body = $c->res->json;
 ok($body && !$body->{'ok'}, 'an unknown mode is an error, not a guess');
 
+# The Guide's read-back prefers what is actually on screen over the saved
+# intent, so a failed fullscreen leave cannot read as windowed.
+{
+	my $live = 0;
+	local *subs::cache_get = sub {
+		my ($params) = @_;
+		if (($params->{'context'} // '') eq 'player') {
+			return { state => 1, file => $files[0], title => 'Alpha Song',
+				type => 'audio', currentTime => 0, duration => 100,
+				muted => 0, fullscreen => 1 - $live, fullscreen_live => $live };
+		}
+		return {};
+	};
+	my $st = subs::guide_music_answer({ mode => 'setting', setting => 'fullscreen' });
+	like($st->{'speech'} // '', qr/not full screen/,
+		 'the player cache fullscreen reflects the live state over the saved intent');
+	$live = 1;
+	$st = subs::guide_music_answer({ mode => 'setting', setting => 'fullscreen' });
+	like($st->{'speech'} // '', qr/The picture is full screen\./,
+		 'and a still-live fullscreen is reported even when the intent says windowed');
+}
+
 done_testing();

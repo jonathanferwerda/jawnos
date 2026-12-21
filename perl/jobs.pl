@@ -51,6 +51,14 @@ sub job_say_it {
 	&subs::say_speak($args->{'text'}, $args->{'voice'});
 }
 
+# The second look at a Guide/voice write, a few seconds after the route
+# answered ok: read the app's state back, retry once if it is still missing and
+# no newer command has taken over, and report what happened.
+sub job_guide_verify_look {
+	my ($args) = @_;
+	&Manager::app_verify_followup_run($args);
+}
+
 # The watch's spoken answer and the board-command senders dial a bridge or a
 # board in the request path, so each is always its own process. The bodies live
 # beside the request code (Say.pm, Notify.pm) and start with a loop reset; on a
@@ -924,6 +932,7 @@ sub job_embed_supervisor {
 	'wake schedule' => \&job_wake_schedule,
 	'address directory' => \&job_address_directory,
 	'say it' => \&job_say_it,
+	'guide verify look' => \&job_guide_verify_look,
 	'watch reply wifi' => \&job_watch_reply_wifi,
 	'watch reply audio' => \&job_watch_reply_audio,
 	'embedded toggle sender' => \&job_embedded_toggle_send,

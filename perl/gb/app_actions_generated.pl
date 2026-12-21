@@ -2825,6 +2825,12 @@ our @app_actions_generated = (
 			'value' => 'whether fullscreen goes on or off',
 		},
 		confirm => 'I can change the picture to fullscreen. Confirm it and I will.',
+		verify => {
+			'do' => 'now_playing',
+			'equals' => '$value',
+			'field' => 'fullscreen',
+			'miss' => 'the picture did not change',
+		},
 		speaks => 1,
 	},
 	{

@@ -4315,6 +4315,18 @@ $(document).on('click', '.thejawn_bubble_close', function (e) {
 	if (!thejawnBubbleShownId) { thejawnBubbleHide(true); return; }
 	thejawnBubbleAck('seen');
 });
+/* Mute the reply speaking now. The shared helper (voice_card.js) posts the
+   route and stops this page's audio; if it is not loaded, stop the local
+   speech and post the same route here so the bubble's Mute never no-ops. */
+$(document).on('click', '.thejawn_bubble_mute', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	if (typeof jawnVoiceMute === 'function') { jawnVoiceMute(); return; }
+	if (typeof jawnosSpeechStop === 'function') { jawnosSpeechStop(); }
+	if (typeof thejawnFaceAnnounceSpeaking === 'function') { thejawnFaceAnnounceSpeaking(false, 0, ''); }
+	try { $('.assistant_view').removeData('speaking_until'); } catch (err) { }
+	$.post('/manager/say/mute', {});
+});
 
 /* --- the living desktop ----------------------------------------------------
    The pointer aim, the tickle chase, the drag reactions and the window-avoidance poll. These
@@ -6034,12 +6046,6 @@ function thejawnVoiceStop() {
 		if (!thejawnVoiceActive) { thejawnVoiceCleanup(); }
 	}, 5000);
 }
-
-$(document).on('click', '.thejawn_bubble_mute', function (e) {
-	e.preventDefault();
-	e.stopPropagation();
-	if (typeof jawnVoiceMute == 'function') { jawnVoiceMute(); }
-});
 
 /* A fresh page while the listener is already armed still shows him: the
    socket's voice frames are events, and this page was not there for the last

@@ -177,7 +177,8 @@ like($music, qr/musicPlayerFullscreen\(force\)/, 'the player full screen can be 
 like($router, qr/musicFullscreenSet: function/, 'the browser router whitelists the full-screen push');
 like($remote, qr/console_command\('musicFullscreenSet'/, 'the full-screen press crosses as a named instruction');
 like($remote, qr/\$action eq 'fullscreen'/, 'the transport has a full-screen action');
-like($remote, qr/fullscreen => \(\$player->\{'fullscreen'\} \? 1 : 0\)/, 'the state reports the host full screen');
+like($remote, qr/fullscreen => \(defined \$player->\{'fullscreen_live'\} \? \$player->\{'fullscreen_live'\} : \$player->\{'fullscreen'\}\) \? 1 : 0/,
+	'the state reports the host live full screen, falling back to the saved intent');
 like($music, qr/musicRemoteSend\('fullscreen', \{ value: on \}\)/, 'the controller sends its press');
 unlike($music_tpl, qr/id="music_remote_fullscreen"/, 'the top bar has no second full-screen button');
 unlike($music_css, qr/#music_remote_fullscreen/, 'and no rule for one');

@@ -414,6 +414,34 @@ def pid_path():
     return os.path.join(core_paths.state_dir(), "voice-widget.pid")
 
 
+def mute_paths():
+    """Every directory the desktop voice listener may read voice-mute from."""
+    dirs = [core_paths.state_dir(),
+            os.path.join(core_paths.home(), ".local", "state", "jawnos")]
+    seen = []
+    for directory in dirs:
+        if directory and directory not in seen:
+            seen.append(directory)
+    return seen
+
+
+def signal_speech_mute():
+    """Write the token the desktop voice listener polls for its own Piper
+    playback. The manager route also stops server and page speech; this local
+    token keeps the widget's Mute working even when that request cannot land."""
+    token = "%d-%s\n" % (int(time.time()), os.urandom(6).hex())
+    for directory in mute_paths():
+        try:
+            os.makedirs(directory, exist_ok=True)
+            path = os.path.join(directory, "voice-mute")
+            tmp = path + ".tmp.%d" % os.getpid()
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(token)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+
 def log_path():
     return os.path.join(core_paths.state_dir(), "voice-widget.log")
 
@@ -4687,7 +4715,10 @@ class FloatingJawn:
         self._open_chat()
 
     def _bubble_mute(self, *_args):
-        """Mute the reply speaking now, through the manager's mute route."""
+        """Mute the reply speaking now: the manager route stops server and
+        page speech, and the local token stops the desktop listener's Piper
+        playback even if that request cannot be answered."""
+        signal_speech_mute()
         def work():
             try:
                 self.client.post_form("/manager/say/mute", {}, timeout=5)

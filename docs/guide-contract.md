@@ -222,7 +222,10 @@ actions normalize to `accessibility_action`).
 The escalation path is not one of the sixteen verbs but is always offered in a
 compact `FALLBACK VERBS` block when the live registry and the device's Voice
 controls allow it: `capabilities` looks up a declared action, binding or learned
-verb before the Guide says it cannot; `consult_coding` asks the Coding agent
+verb before the Guide says it cannot. A specific request is only matched when
+the action carries its object words (a single generic word is not an ability),
+and a miss or a loose match returns the plain refusal "I can't do that." - never
+"I can do that" followed by a capability list; `consult_coding` asks the Coding agent
 (read-only) for the value, control or code location; and `request_tool` files a
 binding or no-code jawncode definition, or a patch the Coding agent builds, only
 after the person agrees. A binding or validated no-code definition from the Guide

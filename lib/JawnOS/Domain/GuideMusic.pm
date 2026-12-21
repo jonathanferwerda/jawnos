@@ -78,7 +78,7 @@ sub _guide_music_transport {
 		currentTime => (_guide_music_num($player->{'currentTime'}) // 0),
 		duration => ($duration && $duration > 0 ? $duration : 0),
 		muted => ($player->{'muted'} ? 1 : 0),
-		fullscreen => ($player->{'fullscreen'} ? 1 : 0),
+		fullscreen => (defined $player->{'fullscreen_live'} ? $player->{'fullscreen_live'} : $player->{'fullscreen'}) ? 1 : 0,
 	};
 }
 

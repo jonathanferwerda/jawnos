@@ -148,6 +148,8 @@ sub action_34687 {
 	};
 	my $topic = $c->param('topic');
 	my $question = $c->param('question') || 'Walk me through this step by step.';
+	# A new typed question supersedes any pending second look at an earlier write.
+	eval { &Manager::guide_command_mark('') };
 	my $model = $c->param('model');
 	my $context = eval { decode_json $c->param('context') } || {};
 	if (!$model) {
@@ -862,6 +864,24 @@ sub action_34818 {
 		$c->render(json => { followup => 0 });
 		return;
 	}
+	# A new user question supersedes any pending second look at an earlier
+	# action. The question text keys it so the several model steps of one turn
+	# share one serial; a different question or a repeat after the grace mints a
+	# new one and settles every earlier follow-up.
+	my $ask_text = $c->param('question') // '';
+	$ask_text = '' if ref $ask_text;
+	if (!length $ask_text && ref $transcript eq 'ARRAY') {
+		foreach my $m (reverse @$transcript) {
+			next unless ref $m eq 'HASH' && ($m->{'role'} // '') eq 'user';
+			my $content = $m->{'content'} // '';
+			next if ref $content;
+			$ask_text = "$content" if length $content;
+			last if length $ask_text;
+		}
+	}
+	eval {
+		&Manager::guide_command_mark('ask:' . $conversation . '|' . $ask_text, 12000)
+	} if length $ask_text;
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described below, keyed the way page_agent.js wrote it onto the elements, so
 	# the model names a real field rather than guessing a selector. The page verb is
@@ -2977,6 +2997,11 @@ sub action_36856 {
 	# The browser runs no local effect for this verb, so it sends the turn it is
 	# acting for; the result is recorded here, where the executor actually ran.
 	my $turn = $c->param('turn');
+	# One serial per user turn: its steps share the token, a new turn mints a
+	# new one and so settles every follow-up from an earlier command.
+	eval {
+		&Manager::guide_command_mark(defined $turn && length $turn ? "turn:$turn" : '')
+	};
 	my $app = $c->param('app');
 	$app = $action->{'app'} if !defined $app || !length $app;
 	my ($ok, $observation, $result_uuid, $outcome, $terminal);
@@ -3141,7 +3166,7 @@ sub action_36856 {
 		}
 	}
 	elsif (($action->{'action'} // '') eq 'app') {
-		my $r = &Manager::app_action_execute($c, $action, {});
+		my $r = &Manager::app_action_execute($c, $action, { guide => 1 });
 		$app_result = $r;
 		$private_ephemeral = 1 if ref $r eq 'HASH' && $r->{'ephemeral'};
 		$private_needs = 1 if ref $r eq 'HASH' && $r->{'needs_fingerprint'};
@@ -3167,7 +3192,7 @@ sub action_36856 {
 		$app = $r->{'app'} if !length $app && defined $r->{'app'};
 	}
 	else {
-		my $r = &Manager::guide_verb_execute($c, $action, { scope_app => $app });
+		my $r = &Manager::guide_verb_execute($c, $action, { scope_app => $app, guide => 1 });
 		$private_ephemeral = 1 if ref $r eq 'HASH' && $r->{'ephemeral'};
 		$private_needs = 1 if ref $r eq 'HASH' && $r->{'needs_fingerprint'};
 		$screen_volatile = 1 if ref $r eq 'HASH' && $r->{'volatile'};

@@ -105,6 +105,12 @@ push @gb::app_actions_fallback, (
 		required => { value => 'whether fullscreen goes on or off' },
 		confirm => 'I can change the picture to fullscreen. Confirm it and I will.',
 		desc => 'fill the screen with the picture, or bring it back to its window',
+		verify => {
+			do => 'now_playing',
+			field => 'fullscreen',
+			equals => '$value',
+			miss => 'the picture did not change',
+		},
 		speech => sub {
 			my ($d, $p) = @_;
 			$p = (ref $p eq 'HASH') ? $p : {};

@@ -3483,6 +3483,12 @@
   (slots
     (value string "1 to fill the screen, 0 to come back to the window" required "whether fullscreen goes on or off")
   )
+  (verify
+    (do "now_playing")
+    (field "fullscreen")
+    (equals "$value")
+    (miss "the picture did not change")
+  )
   (does (app "music" "fullscreen" (value $value)))
 )
 (define-capability (music_output)

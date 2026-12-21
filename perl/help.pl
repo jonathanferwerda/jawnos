@@ -1983,6 +1983,10 @@ my %CAPABILITIES_FILLER = map { $_ => 1 } qw(
 my %CAPABILITIES_VERB = map { $_ => 1 } qw(
 	start begin open play run launch show go use set turn make add stop pause
 	close end finish try let get put take give bring
+	leave exit enter fill change adjust increase decrease raise lower toggle
+	mute unmute select click press focus hover scroll type move copy cut paste
+	save write read tell say ask call send delete remove hide display check mark
+	update view watch listen create
 );
 
 # A plain "what can you do" names no object and asks for the catalogue. Any
@@ -2008,6 +2012,7 @@ sub capabilities_query_plan {
 	my (@terms, @verbs);
 	foreach my $word ( split /\s+/, $flat ) {
 		next unless length($word) > 1;
+		next if $word =~ /^\d+$/;
 		next if $CAPABILITIES_FILLER{$word};
 		if ($CAPABILITIES_VERB{$word}) { push @verbs, $word; next; }
 		push @terms, $word;
@@ -9085,9 +9090,10 @@ $update_rule
 - capabilities is a lookup for choosing an action, never an answer. Ask it with
   the person's own object words before you claim an ability is missing. If it
   lists an action, run it with app (that app and its "do"); if it lists a
-  binding, call that binding by name. If it returns nothing, say in one short
-  sentence that you cannot do that yet. Do not read its list back, do not say
-  what you can do instead, and do not offer to add it unless the person asks.
+  binding, call that binding by name. If it returns nothing or says "I can't do
+  that.", reply exactly "I can't do that." in one short sentence. Do not read its list back,
+  do not say what you can do instead, and do not offer to add it unless the
+  person asks.
 $consult_rule
 - When the person asks for an ability none of the actions above can do, say plainly
   that you cannot do it yet and offer to add it. Only after they agree, use

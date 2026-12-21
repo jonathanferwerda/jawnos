@@ -4404,6 +4404,12 @@ function playerCacheSaver(type, force) {
 			// musicFullscreenIntent. The live element is not the answer here: a
 			// reload leaves fullscreen on the way out.
 			fullscreen: musicFullscreenIntent ? 1 : 0,
+			// What is actually on screen right now (browser top layer, the window
+			// dress or the whole-glass window view), so a read-back cannot be
+			// fooled by an intent written before a failed leave or enter.
+			fullscreen_live: (musicPseudoFullscreen() || !!musicFullscreenElement()
+				|| musicPick('#music').closest('.wind').hasClass('window_music_full')
+				|| musicPick('#music').closest('.wind').hasClass('window_full_viewport')) ? 1 : 0,
 			unlocked: unlocked,
 			resizes: {
 				music_albums: { bottom: musicPick('#music_albums').css('top'), height: musicShelfBand(), auto: musicShelfAuto ? 1 : 0 },
@@ -19050,7 +19056,25 @@ function musicFullscreenSet(on) {
 		return;
 	}
 	musicFullscreenLeave();
-	if (musicFullscreenElement()) { try { musicPlayerFullscreen(1); } catch (e) {} }
+	musicFullscreenWindow(false);
+	var m = musicPick('#music');
+	m.removeClass('music_fullscreen');
+	var wind = m.closest('.wind');
+	if (wind.length && typeof windowFullViewportLeave === 'function') {
+		try { windowFullViewportLeave(wind); } catch (e) {}
+	}
+	// Leave any top-layer fullscreen too, not only one whose element still
+	// looks like the player's: a window or whole-page fullscreen has to go the
+	// same way, or "leave fullscreen" would claim the window while the glass
+	// stays full.
+	var fs = document.fullscreenElement || document.webkitFullscreenElement;
+	if (fs) {
+		try {
+			var out = document.exitFullscreen ? document.exitFullscreen()
+				: (document.webkitExitFullscreen ? document.webkitExitFullscreen() : null);
+			if (out && out.catch) { out.catch(function () {}); }
+		} catch (e) {}
+	}
 	musicFullscreenIntent = false;
 	clearTimeout(musicFullscreenExitTimer);
 	try { playerCacheSaver(undefined, true); } catch (e) {}

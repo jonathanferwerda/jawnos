@@ -2517,6 +2517,9 @@ sub voice_brain {
 	my ($text, $meta) = @_;
 	$meta ||= {};
 	return undef unless defined $text && length $text;
+	# A new spoken command settles every pending second look at an earlier
+	# action, so its delayed retry cannot fight what the person just asked.
+	eval { &Manager::guide_command_mark('') };
 	my $started = &subs::rightNow();
 	$meta->{'conversation'} = &subs::voice_conversation_for($meta);
 	$meta->{'voice_controls'} = eval { &subs::voice_controls_for($meta->{'edt'} || 'watch', $meta->{'chip_id'} || '') }

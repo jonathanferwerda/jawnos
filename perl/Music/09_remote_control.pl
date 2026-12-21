@@ -107,7 +107,9 @@ sub music_transport_state {
 		duration => ($duration + 0),
 		volume => (defined $volume ? $volume + 0 : undef),
 		muted => ($player->{'muted'} ? 1 : 0),
-		fullscreen => ($player->{'fullscreen'} ? 1 : 0)
+		# Prefer the live state when the page reports it: the saved intent can
+		# say "windowed" before the browser has actually left fullscreen.
+		fullscreen => (defined $player->{'fullscreen_live'} ? $player->{'fullscreen_live'} : $player->{'fullscreen'}) ? 1 : 0
 	};
 }
 

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/CapabilityLang.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/help.pl
+# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm lib/JawnOS/Domain/CapabilityLang.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/13_voice_actions_media.pl perl/jobs.pl perl/help.pl
 # covers:    A write is read back from the app's own state. The comparison
 #           helper handles equals/not_equals/contains/exists and numbers vs
 #           strings; each capability's registry row carries its verify clause
@@ -21,9 +21,11 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use JawnOSTest;
 use Mojolicious;
 use Mojo::Transaction::HTTP;
+use Mojo::JSON ();
 
 require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
@@ -137,6 +139,24 @@ is_deeply($gen_sound && $gen_sound->{'verify'}, $sound_verify,
 	'the emitted sound set_volume row carries its verify clause');
 ok(!ref(help::app_action_find('camera', 'photo')->{'verify'}),
 	'a capability without a verify clause carries none');
+
+# Music fullscreen reads its own state back through now_playing, so a leave that
+# did not actually leave the page is caught instead of spoken as done.
+my $fs_row = help::app_action_find('music', 'fullscreen');
+my $fs_verify = ref $fs_row eq 'HASH' ? $fs_row->{'verify'} : undef;
+is(ref $fs_verify eq 'HASH' ? ($fs_verify->{'do'} // '') : '', 'now_playing',
+	'fullscreen reads now_playing back');
+is(ref $fs_verify eq 'HASH' ? ($fs_verify->{'field'} // '') : '', 'fullscreen',
+	'fullscreen checks the fullscreen field');
+is(ref $fs_verify eq 'HASH' ? ($fs_verify->{'equals'} // '') : '', '$value',
+	'fullscreen expects the requested on/off value');
+is($Manager::APP_VERIFY_PREPARE->($fs_verify, { value => '0' })->{'equals'},
+	'0', 'a leave expects fullscreen 0');
+my ($gen_fs) = grep {
+	($_->{'app'} // '') eq 'music' && ($_->{'do'} // '') eq 'fullscreen'
+} @gb::app_actions_generated;
+is_deeply($gen_fs && $gen_fs->{'verify'}, $fs_verify,
+	'the emitted fullscreen row carries its verify clause');
 
 # ------------------------------------------------------------ the executor
 local *Manager::help_app_visible = sub { 1 };
@@ -441,5 +461,133 @@ ok(!exists $spend_no_uuid->{'verified'}, 'a write with no returned uuid is not v
 unlike($spend_no_uuid->{'speech'}, qr/Verified/, 'and the speech claims no verification');
 is($tx_read_calls, 0, 'no read-back runs when the write returned no uuid');
 $tx_write_has_uuid = 1;
+
+# ---------------------------------------------------- the second look
+&subs::preload($_) for qw(
+	subprocessor setting_setter setting_grabber guide_speech_allowed
+	guide_reply_trim controller_builder rightNow
+);
+{
+	local *Manager::help_app_visible = sub { 1 };
+	local *Manager::media_unlock_device = sub { 'device123' };
+	local *subs::setting_grabber = sub {
+		my ($h) = @_;
+		return 'off' if (($h && $h->{'setting'}) // '') eq 'guide_confirm';
+		return '';
+	};
+	local *subs::controller_builder = sub { return $c };
+	local *subs::guide_reply_trim = sub { return defined $_[0] ? "$_[0]" : '' };
+	local *subs::guide_speech_allowed = sub { return 0 };
+	local *subs::rightNow = sub { return 1766000000000 };
+	my @bubbles;
+	local *subs::setting_setter = sub {
+		my ($row) = @_;
+		push @bubbles, $row if ($row && ($row->{'setting'} // '') eq 'the_jawn_bubble');
+		return 1;
+	};
+
+	ok(Manager::_app_verify_uses_result({ equals => '$result.uuid' }),
+		'a result-dependent spec is not retried blindly');
+	ok(!Manager::_app_verify_uses_result({ equals => '$value' }),
+		'a simple expected value can be retried');
+
+	my $serial = 'tok-1';
+	local *Manager::_guide_command_serial_changed = sub {
+		my ($token) = @_;
+		return 1 if !defined $token || !length $token;
+		return $token ne $serial ? 1 : 0;
+	};
+	my $raw_vol = { do => 'volume', field => 'volume', equals => '$volume',
+		miss => 'the volume did not change' };
+	my $spec_vol = $Manager::APP_VERIFY_PREPARE->($raw_vol, { volume => '40' });
+
+	# The delayed read misses, the retry writes the volume, the second read sees it.
+	$volume = 10;
+	@bubbles = ();
+	my $payload = {
+		token => 'tok-1', at => 1765999990000,
+		app => 'sound', do => 'set_volume', params => { volume => '40' },
+		spec => $spec_vol, raw_spec => $raw_vol, retry => 1,
+		delay => 0, retry_delay => 0,
+	};
+	my $retried = Manager::app_verify_followup_run($payload);
+	ok($retried, 'a delayed miss retries the write and verifies it');
+	is($volume, 40, 'the retry actually ran the same write');
+	is(scalar @bubbles, 1, 'and one follow-up bubble is written');
+	my $row = eval { Mojo::JSON::decode_json($bubbles[0]->{'value'} // '') };
+	is(ref $row, 'HASH', 'the bubble row is JSON');
+	is($row->{'kind'}, 'notice', 'as a notice');
+	like($row->{'text'} // '', qr/^On second look,.*tried again.*worked/s,
+		'and says the second try worked');
+
+	# A second miss says so plainly after the retry, never claims success.
+	$volume = 10;
+	@bubbles = ();
+	no warnings 'redefine';
+	my $orig_vol_write = \&main::Manager::action_45412;
+	*main::Manager::action_45412 = sub {
+		my ($ctl) = @_;
+		$ctl->render(json => { ok => 1, volume => 10 });
+	};
+	my $still = Manager::app_verify_followup_run($payload);
+	*main::Manager::action_45412 = $orig_vol_write;
+	ok(!$still, 'a retry that still misses returns false');
+	is(scalar @bubbles, 1, 'and still writes one follow-up');
+	my $row2 = eval { Mojo::JSON::decode_json($bubbles[0]->{'value'} // '') };
+	like($row2->{'text'} // '', qr/^On second look,.*didn.t happen.*still didn.t/s,
+		'and says it still did not happen');
+
+	# A newer command supersedes the wait: nothing is tried or said.
+	$volume = 10; @bubbles = (); $serial = 'tok-2';
+	my $late = Manager::app_verify_followup_run({ %$payload, delay => 0 });
+	ok(!$late, 'a superseded follow-up does nothing');
+	is($volume, 10, 'it does not retry against the newer command');
+	is(scalar @bubbles, 0, 'and writes no bubble over the newer one');
+	$serial = 'tok-1';
+
+	# Scheduling is a forked job, never an inline sleep in the request.
+	my @jobs;
+	local *subs::subprocessor = sub {
+		my ($code, $opts) = @_;
+		push @jobs, ($opts->{'name'} // '');
+		return 1;
+	};
+	$volume = 25;
+	my $sched = Manager::app_action_execute($c,
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { volume => '40' }, confirmed => 1 },
+		{ %$fast, guide => 1 });
+	ok($sched->{'ok'}, 'a guide write still runs');
+	is_deeply(\@jobs, [ 'guide verify look' ], 'and its second look is queued as its own job');
+	@jobs = ();
+	$volume = 25;
+	Manager::app_action_execute($c,
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { volume => '40' }, confirmed => 1 },
+		{ %$fast });
+	is(scalar @jobs, 0, 'a non-guide write queues no follow-up');
+}
+
+# ---------------------------------------------------- the command serial
+{
+	require File::Temp;
+	my $tmp = File::Temp::tempdir(CLEANUP => 1);
+	local *Manager::_guide_command_serial_path = sub { return "$tmp/serial.json" };
+	local *subs::rightNow = sub { return 1766000000000 };
+	my $t1 = Manager::guide_command_mark('turn:a');
+	is(Manager::_guide_command_serial_read(), $t1, 'the mark is readable as the current serial');
+	is(Manager::guide_command_mark('turn:a'), $t1, 'the same turn key keeps its token across steps');
+	my $t2 = Manager::guide_command_mark('turn:b');
+	isnt($t2, $t1, 'a new turn mints a different token');
+	is(Manager::_guide_command_serial_changed($t1), 1, 'the old token is seen as superseded');
+	is(Manager::_guide_command_serial_changed($t2), 0, 'the current token is unchanged');
+	my $t3 = Manager::guide_command_mark('turn:c', 5000);
+	is(Manager::guide_command_mark('turn:c', 5000), $t3, 'a keyed mark within its grace keeps the token');
+	isnt(Manager::guide_command_mark('turn:c', -1), $t3, 'a keyed mark past its grace mints a new token');
+	is(Manager::_guide_command_serial_changed(''), 0, 'an empty token is never treated as superseded');
+}
+{
+	my $jobs = read_file('perl/jobs.pl');
+	like($jobs, qr/sub job_guide_verify_look\b/, 'the second look has a named job for a no-fork box');
+	like($jobs, qr/'guide verify look' => \\&job_guide_verify_look/, 'and is registered in the job table');
+}
 
 done_testing();

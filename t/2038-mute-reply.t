@@ -22,6 +22,12 @@ use JawnOSTest;
 &subs::preload($_) for qw(say_current_path say_current_mark say_mute);
 
 my $tmp = tempdir(CLEANUP => 1);
+local *subs::home = sub {
+	my ($path) = @_;
+	$path = '' unless defined $path;
+	$path =~ s{^~}{$tmp/home};
+	return $path;
+};
 {
 	local *JawnOS::Platform::Paths::state_dir = sub { return $tmp };
 	local @Websocket::SENT = ();
@@ -42,6 +48,9 @@ my $tmp = tempdir(CLEANUP => 1);
 		'every page is told to stop browser speech');
 	my $mute = "$tmp/voice-mute";
 	ok(-f $mute && length read_file($mute), 'the desktop wake listener gets a mute token');
+	my $legacy = "$tmp/home/.local/state/jawnos/voice-mute";
+	ok(-f $legacy && length read_file($legacy),
+		'and the fixed ~/.local/state/jawnos path gets it too for a systemd listener');
 
 	# A dead pid is never killed, and its stale marker is cleaned away.
 	write_file($path, encode_json({ pid => 999999, start => '', pgid => 0, token => 'dead' }));
@@ -65,6 +74,7 @@ my $say = read_file("$root/lib/JawnOS/Domain/Say.pm");
 like($say, qr/^sub say_mute\b/m, 'Say.pm owns the mute helper');
 like($say, qr/speech_stop/, 'it sends a browser speech stop frame');
 like($say, qr/voice-mute/, 'and writes the desktop listener mute token');
+like($say, qr/~\/\.local\/state\/jawnos/, 'to the fixed legacy path as well as the state dir');
 like($say, qr/say-current\.json/, 'it tracks the speaking process');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
@@ -86,6 +96,8 @@ like($card, qr{/manager/say/mute}, 'that posts to the mute route');
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr/thejawn_bubble_mute/, 'the speech bubble wires its Mute button');
 like($companion, qr/jawnVoiceMute\(\)/, 'to the same mute helper');
+like($companion, qr/typeof jawnVoiceMute === 'function'/, 'and does not silently no-op when the helper is absent');
+like($companion, qr/\$\.post\('\/manager\/say\/mute', \{\}\);/, 'posting the mute route itself as the fallback');
 
 my $mgr = read_file("$root/templates/manager.html.ep");
 like($mgr, qr/class="thejawn_bubble_mute"/, 'the page speech bubble has a Mute control');
@@ -110,6 +122,9 @@ my $widget = read_file("$root/desktop/jawnos_desktop/widget.py");
 like($widget, qr/jawn_bubble_mute/, 'the native speech bubble carries Mute next to close');
 like($widget, qr/def _bubble_mute\b/, 'and its handler posts the mute route');
 like($widget, qr{/manager/say/mute}, 'to /manager/say/mute');
+like($widget, qr/def signal_speech_mute\b/, 'and writes the local voice-mute token directly');
+like($widget, qr/"voice-mute"/, 'so the desktop listener stops even if the manager route cannot answer');
+like($widget, qr/def _bubble_mute[\s\S]{0,500}signal_speech_mute\(\)/, 'the Mute handler calls it');
 
 my $features = read_file("$root/perl/help/topics_features.pl");
 like($features, qr/Mute/, 'the help topic names the Mute control');

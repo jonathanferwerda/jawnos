@@ -122,7 +122,8 @@ ok($live->{'request_tool'}, 'request_tool is live');
 	my $out = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'turn down the volume' });
 	like($out, qr/sound set_target \([^)]*delta[^)]*\) - turn the volume/, 'the declared sound action is listed with its params');
 	like($out, qr/volume_down - turn the volume down/, 'the approved binding is listed');
-	like($out, qr/I can do that:.*sound set_target/s, 'and a short spoken summary names it');
+	unlike($out, qr/I can do that:/, 'the Guide is not handed a spoken claim to read back');
+	like($out, qr/lookup matches for choosing an action/, 'it is told the rows are lookup matches, not an answer');
 	unlike($out, qr/flip_lights/, 'an unrelated learned verb is not listed');
 
 	my $lights = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'flip the lights' });
@@ -133,7 +134,8 @@ ok($live->{'request_tool'}, 'request_tool is live');
 	unlike($app, qr/market_milk/, 'but not a binding that belongs to another app');
 
 	my $none = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'zibble the florp' });
-	like($none, qr/I found no action for that/, 'a miss says so instead of guessing');
+	like($none, qr/^I can't do that\.$/, 'a miss is a plain refusal instead of a guess');
+	unlike($none, qr/I found no action|I can do that/, 'with no list and no offer');
 }
 
 # A capability term matches a whole word, never a parameter's substring: "time"
@@ -165,6 +167,36 @@ ok($live->{'request_tool'}, 'request_tool is live');
 	like($voice, qr/I can do that:/, 'voice keeps the short spoken summary');
 	unlike($voice, qr/ - /, 'voice is not handed the description catalogue');
 	unlike($voice, qr/\(/, 'voice is not handed the parameter list');
+}
+
+# One shared generic word is not an ability: a specific request that only
+# grazes one word of several is refused plainly, never answered with a tour of
+# the catalogue. Only a real (or app-scoped) match speaks "I can do that".
+{
+	local @gb::app_actions = (
+		{ app => 'gallery', do => 'show', desc => 'open the picture viewer', params => {} },
+		{ app => 'music', do => 'theatre', desc => 'switch the picture to the theatre', params => {} },
+	);
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::agent_tool_active_gestures = sub { return [] };
+	local *subs::unformat_name = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^a-z0-9]+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
+	my $c = bless {}, 'FakeCapController';
+	my $vague = Manager::guide_verb_execute($c,
+		{ action => 'capabilities', query => 'make the picture bigger in the window' }, { voice => 1 });
+	is($vague, "I can't do that.", 'a loose one-word match is refused, not claimed');
+	my $guide = Manager::guide_verb_execute($c,
+		{ action => 'capabilities', query => 'make the picture bigger in the window' });
+	is($guide, "I can't do that.", 'the Guide gets the same plain refusal with no list');
+	my $general = Manager::guide_verb_execute($c,
+		{ action => 'capabilities', query => 'what can you do' }, { voice => 1 });
+	like($general, qr/^I can: .*gallery show/s, 'a general catalogue question still lists abilities');
+	unlike($general, qr/I can do that/, 'without claiming a specific request');
 }
 
 # The read verbs the browser runs as GET routes answer a voice turn the same way.

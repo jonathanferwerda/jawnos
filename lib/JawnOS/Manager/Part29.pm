@@ -1487,14 +1487,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my @terms = @{ $plan->{'terms'} || [] };
 		my $general = $plan->{'general'} ? 1 : 0;
 		my $list_all = ($general || (!@terms && length $want_app)) ? 1 : 0;
-		# A miss is short and specific: it names the words, says nothing matched,
-		# and never repeats the catalogue. The phrase t/611 pins stays in it.
+		# A miss is a plain refusal, never a catalogue: the person asked for one
+		# thing, not a tour of everything else the house can do.
 		my $miss = sub {
-			my $words = $q;
-			$words =~ s/^\s+|\s+$//g;
-			$words = substr($words, 0, 120) if length $words > 120;
-			my $tail = 'I found no action for that. I can ask the Coding agent to build it.';
-			return length $words ? 'I found nothing specific for "' . $words . '". ' . $tail : $tail;
+			return "I can't do that.";
 		};
 		return 'Tell me what you want to do, or name an app, and I will look it up.'
 			unless length($plan->{'flat'} // '') || length $want_app;
@@ -1517,18 +1513,21 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my $score = sub {
 			my ($text) = @_;
 			$text = lc(defined $text ? $text : '');
-			return 0 unless length $text;
+			return (0, 0) unless length $text;
 			my $s = 0;
+			my $terms = 0;
 			$s += 2 if length($want_app) && &$term_hit($text, $want_app);
-			foreach my $t (@terms) { $s++ if &$term_hit($text, $t); }
+			foreach my $t (@terms) {
+				if (&$term_hit($text, $t)) { $s++; $terms++; }
+			}
 			$s = 1 if $list_all && !$s;
-			return $s;
+			return ($s, $terms);
 		};
 		my (@hits, %seen);
 		my $add = sub {
-			my ($line, $say, $rank) = @_;
+			my ($line, $say, $rank, $terms_hit) = @_;
 			return if $seen{$line}++;
-			push @hits, { line => $line, say => $say, score => $rank };
+			push @hits, { line => $line, say => $say, score => $rank, terms => ($terms_hit // 0) };
 		};
 		foreach my $a ( @gb::app_actions ) {
 			my $app = $a->{'app'} // '';
@@ -1537,10 +1536,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			next if length($want_app) && $app ne $want_app;
 			my @p = sort keys %{ $a->{'params'} || {} };
 			my $blob = join(' ', $app, $do, $a->{'desc'} // '', @p, $a->{'confirm'} // '');
-			my $rank = &$score($blob);
+			my ($rank, $terms_hit) = &$score($blob);
 			next unless $rank;
 			my $params = @p ? ' (' . join(', ', @p) . ')' : '';
-			$add->('  ' . $app . ' ' . $do . $params . ' - ' . ($a->{'desc'} // ''), $app . ' ' . $do, $rank);
+			$add->('  ' . $app . ' ' . $do . $params . ' - ' . ($a->{'desc'} // ''), $app . ' ' . $do, $rank, $terms_hit);
 		}
 		foreach my $b ( @{ (eval { &subs::agent_tool_active_bindings() } || []) } ) {
 			next unless ref $b eq 'HASH';
@@ -1551,12 +1550,12 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			next if length($want_app) && $bapp ne $want_app;
 			my $blob = join(' ', $bname, $b->{'desc'} // '', $b->{'words'} // '', $bapp, $bparams->{'do'} // '',
 				(ref $b->{'args'} eq 'HASH' ? keys %{ $b->{'args'} } : ()));
-			my $rank = &$score($blob);
+			my ($rank, $terms_hit) = &$score($blob);
 			next unless $rank;
 			my $words = $b->{'words'} // $b->{'desc'} // '';
 			$words =~ s/\s+/ /g;
 			$words =~ s/^\s+|\s+$//g;
-			$add->('  ' . $bname . (length $words ? ' - ' . substr($words, 0, 160) : ''), $bname, $rank);
+			$add->('  ' . $bname . (length $words ? ' - ' . substr($words, 0, 160) : ''), $bname, $rank, $terms_hit);
 		}
 		foreach my $v ( @{ &help::learned_verbs() } ) {
 			next unless ref $v eq 'HASH';
@@ -1566,9 +1565,9 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			next if length($want_app) && ($vparams->{'app'} // '') ne $want_app;
 			my $blob = join(' ', $vname, $v->{'desc'} // '', $v->{'primitive'} // '', $vparams->{'app'} // '',
 				(ref $v->{'args'} eq 'HASH' ? keys %{ $v->{'args'} } : ()));
-			my $rank = &$score($blob);
+			my ($rank, $terms_hit) = &$score($blob);
 			next unless $rank;
-			$add->('  ' . $vname . ' - ' . ($v->{'desc'} // 'a learned command'), $vname, $rank);
+			$add->('  ' . $vname . ' - ' . ($v->{'desc'} // 'a learned command'), $vname, $rank, $terms_hit);
 		}
 		foreach my $g ( @{ (eval { &subs::agent_tool_active_gestures() } || []) } ) {
 			next unless ref $g eq 'HASH';
@@ -1576,10 +1575,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			next unless $gname =~ /^[a-z][a-z0-9_]{1,40}$/;
 			next if length($want_app) && !&subs::agent_tool_gesture_app_matches($g->{'app'}, $want_app);
 			my $blob = join(' ', $gname, $g->{'app'} // '', $g->{'words'} // '', $g->{'desc'} // '');
-			my $rank = &$score($blob);
+			my ($rank, $terms_hit) = &$score($blob);
 			next unless $rank;
 			my $desc = &help::gesture_prompt_facts($g);
-			$add->('  ' . $gname . (length $desc ? ' - ' . substr($desc, 0, 160) : ''), $gname, $rank);
+			$add->('  ' . $gname . (length $desc ? ' - ' . substr($desc, 0, 160) : ''), $gname, $rank, $terms_hit);
 		}
 		# Approved definitions are abilities too, and retrieval is what keeps this
 		# tool useful when a house has thousands. The index answers when present;
@@ -1599,23 +1598,45 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			my $blob = join(' ', $dname, $d->{'desc'} // '', $d->{'words'} // '',
 				$d->{'app'} // '', $d->{'group'} // '',
 				(ref $d->{'slots'} eq 'HASH' ? keys %{ $d->{'slots'} } : ()));
-			my $rank = &$score($blob);
+			my ($rank, $terms_hit) = &$score($blob);
 			next unless $rank;
 			my (undef, $desc) = &help::_definition_prompt_facts_compact($d, $surface);
-			$add->('  ' . $dname . (length $desc ? ' - ' . substr($desc, 0, 160) : ''), $dname, $rank);
+			$add->('  ' . $dname . (length $desc ? ' - ' . substr($desc, 0, 160) : ''), $dname, $rank, $terms_hit);
+		}
+		# A specific request is not answered by one shared generic word: when
+		# the turn named object words, a match must carry at least two of them
+		# (or the only one); otherwise it is a miss, never a tour of the list.
+		if (@terms) {
+			my $need = scalar(@terms) > 1 ? 2 : 1;
+			@hits = grep { ($_->{'terms'} // 0) >= $need } @hits;
 		}
 		@hits = sort { $b->{'score'} <=> $a->{'score'} || $a->{'line'} cmp $b->{'line'} } @hits;
 		my @spoken = map { $_->{'say'} } grep { length($_->{'say'} // '') } @hits;
-		my $summary = @spoken
-			? ('I can do that: ' . join('; ', @spoken[0 .. ($#spoken > 7 ? 7 : $#spoken)]) . (@spoken > 8 ? '; and more' : '') . '.')
-			: $miss->();
+		my $summary;
+		if ($general || $list_all) {
+			$summary = @spoken
+				? ('I can: ' . join('; ', @spoken[0 .. ($#spoken > 9 ? 9 : $#spoken)]) . (@spoken > 10 ? '; and more' : '') . '.')
+				: $miss->();
+		}
+		elsif (@spoken) {
+			my $best = $hits[0]->{'score'} // 0;
+			my @top = map { $_->{'say'} } grep { ($_->{'score'} // 0) == $best && length($_->{'say'} // '') } @hits;
+			splice @top, 3 if @top > 3;
+			$summary = @top ? ('I can do that: ' . join('; ', @top) . '.') : $miss->();
+		}
+		else {
+			$summary = $miss->();
+		}
 		my @lines = map { $_->{'line'} } @hits;
 		@lines = @lines[0 .. 11] if @lines > 12;
 		# The catalogue is tool context for the acting Guide, which reads it and
 		# then answers in its own words. Voice has no follow-up turn, so it gets
-		# the short spoken summary instead of the raw list.
+		# the short spoken summary instead of the raw list. The Guide is told
+		# plainly that these are lookup rows, never an answer to read back.
 		return $summary if $opts->{'voice'};
-		return join("\n", @lines) . "\n\n" . $summary if @lines;
+		return join("\n", @lines) . "\n\n"
+			. 'These are lookup matches for choosing an action, not an answer: run the matching action or say plainly that you cannot do that.'
+			if @lines;
 		return $summary;
 	}
 	# Screen context is a one-answer read of the active screen on the phone or
@@ -3284,6 +3305,251 @@ sub _app_verify_seen($spec, $observed) {
 	return join(', ', @parts);
 }
 
+# ---- the second look at a write -------------------------------------------
+# A write route may answer ok before the page or relay has actually applied it,
+# and the first read-back can be too early or fooled by an optimistic cache. A
+# Guide or voice command records a serial here; a few seconds later a forked
+# job reads the app's own state again. If the change is still missing and no
+# newer command has taken over the machine, it retries the same write once and
+# says what happened. A new command marks a new serial, so a follow-up never
+# fights the command the person just gave.
+
+our $APP_VERIFY_FOLLOWUP_DELAY = 4;
+our $APP_VERIFY_FOLLOWUP_RETRY_DELAY = 2;
+
+sub _guide_command_serial_path {
+	my $dir = eval { &subs::home('~/.president') } || '';
+	return '' unless length $dir;
+	return $dir . '/guide-command-serial.json';
+}
+
+sub _guide_command_serial_row {
+	my $file = _guide_command_serial_path();
+	return undef unless length $file && -f $file;
+	open(my $fh, '<', $file) or return undef;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $row = eval { decode_json(defined $raw ? $raw : '') };
+	return ref $row eq 'HASH' ? $row : undef;
+}
+
+sub _guide_command_serial_read {
+	my $row = _guide_command_serial_row();
+	return ref $row eq 'HASH' && defined $row->{'token'} && !ref $row->{'token'}
+		&& length $row->{'token'} ? "$row->{'token'}" : '';
+}
+
+# Record that a person gave a command in the machine-local ~/.president file
+# every worker shares. The same turn/time key keeps the token it already
+# minted, so the several steps of one command share one token; any new command
+# mints a different one and settles every earlier follow-up.
+sub guide_command_mark($key, $ttl_ms = undef) {
+	$key = defined $key && !ref $key ? "$key" : '';
+	my $now = eval { &subs::rightNow() } || (time * 1000);
+	my $prev = _guide_command_serial_row();
+	my %row;
+	my $keep = 0;
+	if ($key ne '' && ref $prev eq 'HASH' && ($prev->{'key'} // '') eq $key
+		&& defined $prev->{'token'} && !ref $prev->{'token'}
+		&& length $prev->{'token'}) {
+		$keep = 1;
+		if (defined $ttl_ms) {
+			my $age = $now - ($prev->{'at'} // 0);
+			$keep = 0 if $age > $ttl_ms;
+		}
+	}
+	if ($keep) {
+		%row = (token => "$prev->{'token'}", key => $key, at => $now + 0);
+	}
+	else {
+		my $salt = sha256_hex("$$:$now:" . join('', rand(), time(), rand()));
+		%row = (token => $now . '-' . substr($salt, 0, 16),
+			key => $key, at => $now + 0);
+	}
+	eval {
+		my $file = _guide_command_serial_path();
+		if (length $file) {
+			require File::Path;
+			File::Path::make_path(&subs::home('~/.president'));
+			my $json = encode_json(\%row);
+			my $tmp = $file . '.tmp.' . $$;
+			if (open(my $fh, '>', $tmp)) {
+				print {$fh} $json;
+				close $fh;
+				rename $tmp, $file;
+			}
+		}
+	};
+	return $row{'token'};
+}
+
+sub _guide_command_serial_changed($token) {
+	return 0 unless defined $token && length $token;
+	my $current = _guide_command_serial_read();
+	return 1 if !length $current;
+	return $current ne $token ? 1 : 0;
+}
+
+sub _app_verify_uses_result($value) {
+	return 0 unless defined $value;
+	if (ref $value eq 'HASH') {
+		foreach my $v (values %$value) {
+			return 1 if _app_verify_uses_result($v);
+		}
+		return 0;
+	}
+	if (ref $value eq 'ARRAY') {
+		foreach my $v (@$value) {
+			return 1 if _app_verify_uses_result($v);
+		}
+		return 0;
+	}
+	return (!ref $value && "$value" =~ /\$result\./) ? 1 : 0;
+}
+
+sub _app_verify_followup_notice($text, $payload) {
+	$payload = {} unless ref $payload eq 'HASH';
+	$text = &subs::guide_reply_trim($text);
+	return 0 unless defined $text && length $text;
+	my $now = eval { &subs::rightNow() } || (time * 1000);
+	my $at = 0 + ($payload->{'at'} // 0);
+	my $fresh = 1;
+	my $raw = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'the_jawn_bubble', device => 'all' })
+	};
+	if (defined $raw && !ref $raw && length $raw) {
+		my $current = eval { decode_json($raw) };
+		if (ref $current eq 'HASH' && defined $current->{'ts'} && !ref $current->{'ts'}
+			&& $current->{'ts'} > $at) {
+			$fresh = 0;
+		}
+	}
+	if ($fresh) {
+		my $id = 'verify:' . substr(($payload->{'token'} // 'later'), 0, 24) . ':' . $now;
+		$id =~ s/[^A-Za-z0-9:_-]+/_/g;
+		$id = substr($id, 0, 80);
+		my $row = {
+			id => $id, text => $text, kind => 'notice', ts => $now + 0,
+			until => $now + 30 * 60 * 1000,
+		};
+		my $json = eval { encode_json($row) };
+		eval {
+			&subs::setting_setter({
+				app => '__president', setting => 'the_jawn_bubble',
+				device => 'all', value => $json,
+			})
+		} if defined $json && length $json;
+	}
+	my $speak = eval { &subs::guide_speech_allowed('action') } ? 1 : 0;
+	if ($speak) {
+		my $chip = $payload->{'chip_id'} // '';
+		if (length $chip) {
+			eval { &subs::watch_reply({ chip_id => $chip }, $text) }
+				if defined &subs::watch_reply;
+		}
+		else {
+			eval { &subs::say_speak($text) };
+		}
+	}
+	return 1;
+}
+
+# The delayed check itself. Exposed as its own sub so a test can run it
+# synchronously with zero delays; the scheduler runs it in a forked job.
+sub app_verify_followup_run($payload) {
+	$payload = {} unless ref $payload eq 'HASH';
+	my $delay = defined $payload->{'delay'} ? 0 + $payload->{'delay'}
+		: (defined $APP_VERIFY_FOLLOWUP_DELAY ? 0 + $APP_VERIFY_FOLLOWUP_DELAY : 4);
+	select(undef, undef, undef, $delay) if $delay > 0;
+	my $token = $payload->{'token'} // '';
+	return 0 if _guide_command_serial_changed($token);
+	my $app = $payload->{'app'} // '';
+	my $do = $payload->{'do'} // '';
+	my $spec = ref $payload->{'spec'} eq 'HASH' ? $payload->{'spec'} : undef;
+	return 0 unless length $app && length $do && $spec;
+	my $entry = &help::app_action_find($app, $do);
+	return 0 unless ref $entry eq 'HASH';
+	my $c = eval { &subs::controller_builder() };
+	return 0 unless $c;
+	my $fast = { _verify_attempts => 3, _verify_delay => 0.5 };
+	my ($ok1) = $APP_VERIFY_RUN->($c, $entry, $spec, $fast);
+	return 1 if $ok1;
+	return 0 if _guide_command_serial_changed($token);
+	my $params = ref $payload->{'params'} eq 'HASH' ? $payload->{'params'} : {};
+	my $raw = ref $payload->{'raw_spec'} eq 'HASH' ? $payload->{'raw_spec'} : undef;
+	my $can_retry = $payload->{'retry'} ? 1 : 0;
+	$can_retry = 0 if $raw && _app_verify_uses_result($raw);
+	my $retry_ok = 0;
+	my $retry_result;
+	if ($can_retry) {
+		eval {
+			$retry_result = app_action_execute($c, {
+				action => 'app', app => $app, do => $do,
+				params => { %$params },
+			}, {
+				resume => 1, _no_followup => 1, _no_mark => 1,
+				voice => ($payload->{'voice'} ? 1 : 0),
+				voice_controls => (ref $payload->{'voice_controls'} eq 'HASH' ? $payload->{'voice_controls'} : undef),
+				chip_id => ($payload->{'chip_id'} // ''),
+				scope_app => ($payload->{'scope_app'} // ''),
+			});
+			$retry_ok = (ref $retry_result eq 'HASH' && $retry_result->{'ok'}) ? 1 : 0;
+		};
+		my $retry_delay = defined $payload->{'retry_delay'} ? 0 + $payload->{'retry_delay'}
+			: (defined $APP_VERIFY_FOLLOWUP_RETRY_DELAY ? 0 + $APP_VERIFY_FOLLOWUP_RETRY_DELAY : 2);
+		select(undef, undef, undef, $retry_delay) if $retry_delay > 0;
+	}
+	return 0 if _guide_command_serial_changed($token);
+	my $retry_spec = $spec;
+	if ($retry_ok && $raw) {
+		my $prepared = eval { $APP_VERIFY_PREPARE->($raw, $params, (ref $retry_result eq 'HASH' ? $retry_result->{'data'} : undef)) };
+		$retry_spec = $prepared if ref $prepared eq 'HASH';
+	}
+	my ($ok2, $observed2, $miss2) = $retry_ok
+		? $APP_VERIFY_RUN->($c, $entry, $retry_spec, $fast)
+		: (0, {}, undef);
+	my $text = $ok2
+		? 'On second look, it had not happened, so I tried again and it worked.'
+		: ($retry_ok
+			? 'On second look, it didn\'t happen. I tried again, and it still didn\'t.'
+			: 'On second look, it didn\'t happen.');
+	_app_verify_followup_notice($text, $payload);
+	return $ok2 ? 1 : 0;
+}
+
+sub app_verify_followup_schedule($c, $entry, $vals, $raw, $spec, $opts, $data) {
+	$opts = {} unless ref $opts eq 'HASH';
+	return 0 if $opts->{'_no_followup'} || $opts->{'_verify'} || $opts->{'_no_mark'};
+	return 0 unless $opts->{'guide'} || $opts->{'voice'};
+	return 0 unless ref $entry eq 'HASH' && ref $spec eq 'HASH';
+	my $token = _guide_command_serial_read();
+	$token = &guide_command_mark('') unless length $token;
+	my $at = eval { &subs::rightNow() } || (time * 1000);
+	my %payload = (
+		token => $token,
+		at => $at + 0,
+		app => ($entry->{'app'} // ''),
+		do => ($entry->{'do'} // ''),
+		params => { %{ ref $vals eq 'HASH' ? $vals : {} } },
+		spec => { %$spec },
+		voice => ($opts->{'voice'} ? 1 : 0),
+		chip_id => (defined $opts->{'chip_id'} && !ref $opts->{'chip_id'} ? "$opts->{'chip_id'}" : ''),
+		scope_app => (defined $opts->{'scope_app'} && !ref $opts->{'scope_app'} ? "$opts->{'scope_app'}" : ''),
+		retry => (_app_verify_uses_result($raw) ? 0 : 1),
+		delay => (defined $APP_VERIFY_FOLLOWUP_DELAY ? 0 + $APP_VERIFY_FOLLOWUP_DELAY : 4),
+		retry_delay => (defined $APP_VERIFY_FOLLOWUP_RETRY_DELAY ? 0 + $APP_VERIFY_FOLLOWUP_RETRY_DELAY : 2),
+	);
+	$payload{'raw_spec'} = { %$raw } if ref $raw eq 'HASH';
+	$payload{'voice_controls'} = $opts->{'voice_controls'} if ref $opts->{'voice_controls'} eq 'HASH';
+	my $started = eval {
+		&subs::subprocessor(sub {
+			eval { app_verify_followup_run(\%payload); 1 };
+		}, { name => 'guide verify look', fork => 1, args => \%payload });
+	};
+	return $started ? 1 : 0;
+}
+
 # ---- the app-action bridge -------------------------------------------------
 # One declared action of an app, run through the app's own route. The registry
 # (@gb::app_actions) is the whole vocabulary: an app, a "do", a method, a
@@ -3475,6 +3741,12 @@ sub app_action_execute($c, $action, $opts) {
 				$speech .= ' But ' . $miss . '.';
 			}
 			$result->{'speech'} = $speech;
+		}
+		# A second look a few seconds later catches a write that answered ok
+		# but whose page or relay has not applied it yet. It runs in a forked
+		# job and abandons itself when a newer command has taken over.
+		if ($spec) {
+			eval { &app_verify_followup_schedule($c, $entry, \%vals, $raw, $spec, $opts, $data) };
 		}
 	}
 	return $result;

@@ -138,7 +138,13 @@ Clauses:
   write whose proof depends on one write parameter uses `(by "action")` and
   one `(variant "play" ...)` per value. The app-action registry emits the
   clause beside each capability, so verification coverage lives in the same
-  form as the action.
+  form as the action. A Guide or voice write is also checked again a few
+  seconds later by a background job (`Manager::app_verify_followup_run`): if
+  the read-back still misses and no newer command has taken over (the
+  per-command serial in the shared `guide_command_serial` cache), it retries
+  the same write once and says what happened on the bubble and aloud instead
+  of leaving an optimistic claim standing. A spec whose values depend on the
+  write's returned `$result` is reported, not retried blindly.
 - `does` — one or more terms.
 
 A capability may also be **atomic**: a `(route ...)` or `(function ...)` with no

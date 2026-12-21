@@ -634,14 +634,24 @@ sub say_mute {
 	}
 	eval { &Websocket::send('server', { type => 'speech_stop' }) };
 	eval {
-		my $dir = JawnOS::Platform::Paths::state_dir();
-		File::Path::make_path($dir) unless -d $dir;
-		my $mute = File::Spec->catfile($dir, 'voice-mute');
-		my $tmp = $mute . '.tmp.' . $$;
-		if (open(my $fh, '>', $tmp)) {
-			print {$fh} time() . '-' . &subs::random_string_creator(10) . "\n";
-			close $fh;
-			rename $tmp, $mute;
+		# The manager honours XDG_STATE_HOME while the desktop voice listener's
+		# systemd unit uses the fixed path, so write the token to both so a
+		# mute on either side always reaches the speaker.
+		my @dirs = (JawnOS::Platform::Paths::state_dir());
+		my $legacy = eval { &subs::home('~/.local/state/jawnos') };
+		push @dirs, $legacy if defined $legacy && length $legacy;
+		my %seen;
+		my $token = time() . '-' . &subs::random_string_creator(10) . "\n";
+		foreach my $dir (@dirs) {
+			next unless defined $dir && length $dir && !$seen{$dir}++;
+			File::Path::make_path($dir) unless -d $dir;
+			my $mute = File::Spec->catfile($dir, 'voice-mute');
+			my $tmp = $mute . '.tmp.' . $$;
+			if (open(my $fh, '>', $tmp)) {
+				print {$fh} $token;
+				close $fh;
+				rename $tmp, $mute;
+			}
 		}
 	};
 	return $stopped;

@@ -31,6 +31,8 @@ my ($saver) = $music =~ /(function playerCacheSaver\(type, force\)\s*\{.*?\n\})/
 ok(defined $saver, 'playerCacheSaver is found');
 like($saver // '', qr/fullscreen: musicFullscreenIntent \? 1 : 0/,
 	'the player cache carries the full-screen choice');
+like($saver // '', qr/fullscreen_live: \(musicPseudoFullscreen\(\)/,
+	'and an honest live-state field beside the saved intent');
 like($saver // '', qr/theatre_mode: musicPick\('#video'\)\.attr\('theatre_mode'\)/,
 	'beside the theatre choice it already carried');
 unlike($saver // '', qr/fullscreen: *document\.fullscreenElement/,
