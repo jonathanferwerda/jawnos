@@ -119,8 +119,42 @@ chmod(0755, "$repo/scripts/where.pl");
 put_file("$repo/scripts/code_index.pl", <<'FAKE');
 #!/usr/bin/perl
 use JSON::PP ();
-if (my $log = $ENV{AW_CODE_INDEX_LOG}) { open(my $fh, '>>', $log) or die "open $log: $!"; print $fh join("\0", @ARGV), "\n"; close $fh; }
-print JSON::PP->new->utf8->canonical->encode({ ok => 1, model => 'fake', matches => [] }), "\n";
+my @args = @ARGV;
+my $json = JSON::PP->new->utf8->canonical;
+my $logline = sub {
+	my ($text) = @_;
+	return unless defined $text;
+	if (my $log = $ENV{AW_CODE_INDEX_LOG}) {
+		open(my $fh, '>>', $log) or die "open $log: $!";
+		print $fh $text, "\n";
+		close $fh;
+	}
+};
+my $serve = grep { $_ eq '--serve' } @args;
+my $sock = '';
+for my $i (0 .. $#args) { $sock = $args[$i + 1] if $args[$i] eq '--socket' && $i < $#args; }
+if ($serve && length $sock) {
+	require IO::Socket::UNIX;
+	require Socket;
+	unlink $sock if -e $sock;
+	my $server = IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Local => $sock, Listen => 8) or exit 1;
+	while (my $client = $server->accept()) {
+		binmode($client, ':raw');
+		my $line = <$client>;
+		last unless defined $line;
+		my $req = eval { $json->decode($line) } || {};
+		my @r = ('--query', $req->{query} // '', '--limit', $req->{limit} // '');
+		if (ref $req->{paths} eq 'ARRAY' && @{ $req->{paths} }) {
+			push @r, '--paths', join(',', @{ $req->{paths} });
+		}
+		$logline->(join("\0", @r));
+		print $client $json->encode({ ok => 1, model => 'fake', matches => [] }), "\n";
+		close $client;
+	}
+	exit 0;
+}
+$logline->(join("\0", @args));
+print $json->encode({ ok => 1, model => 'fake', matches => [] }), "\n";
 exit 0;
 FAKE
 chmod(0755, "$repo/scripts/code_index.pl");

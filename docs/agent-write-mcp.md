@@ -16,7 +16,9 @@ server over stdin/stdout (UTF-8). It needs only core Perl modules and runs
 shell), always passing `--json` and cwd = the repo root above `scripts/`. The
 `spawn_agent` tool also runs `scripts/agent_subagent.pl --serve` as one
 persistent model bridge per subagent, so the house boots once for the whole
-subagent rather than once per turn.
+subagent rather than once per turn. `jawnos_semantic` and `jawnos_focus` share
+one lazily started `scripts/code_index.pl --serve` worker on a unix socket, so
+a query does not pay the JawnOS boot either.
 
 Use the dedicated lookup tools rather than shelling out: `jawnos_where` before grepping for a
 name, route, help topic or file, and `jawnos_semantic` first for a change described in plain
@@ -44,25 +46,31 @@ Tools:
   (non-empty array of `{old, new, all?}`) or `diff` (non-empty unified diff
   string), plus optional `test`, `dry_run`, `expect_sha256`. Patches an existing
   file like `--patch` / `--diff`.
-- `jawnos_read` — arguments `path` (required), optional `offset` (1-based line),
-  `limit` (line count), `max_bytes`, `scope`. Reads the file or range through
-  `PrivacyFilter`; secret/personal/anatomy/profanity terms become fixed or
-  placeholder tokens, never the raw value. Each returned line is prefixed
-  with its 1-based line number and a tab.
+- `jawnos_read` — arguments `path` or `symbol` (at least one), optional
+  `offset` (1-based line), `limit` (line count), `max_bytes`, `scope`. Reads the
+  file or range through `PrivacyFilter`; secret/personal/anatomy/profanity terms
+  become fixed or placeholder tokens, never the raw value. Each returned line is
+  prefixed with its 1-based line number and a tab. With `symbol`, the file's
+  declaration outline from `where.pl --outline` anchors the start line and the
+  line before the next declaration (or the end of the file) ends it; `symbol`
+  without `path` resolves a single `where.pl <symbol> --terse` file:line and
+  errors if several files match.
 - `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`,
   `include` (filename glob), `max_matches` (default 50, max 200),
-  `case_sensitive`. Searches repo or worktree files and filters every matched
-  line. A bare identifier pattern is refused once until `jawnos_where` answers
-  that name; a literal is never blocked beyond that one bounce.
+  `case_sensitive`. Uses `git grep -l` to find candidate files, then filters
+  every matched line in Perl through the same regex and privacy filter, and
+  returns path:line: text. A bare identifier pattern is refused once until
+  `jawnos_where` answers that name; a literal is never blocked beyond that one
+  bounce.
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
   `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer; prefer
   this over grepping or shelling out.
 - `jawnos_semantic` — arguments `query` (required), `limit` (1..20), optional
   `path` (one repo file or folder) and `paths` (array of repo paths). Queries
-  the code semantic index and returns filtered symbol lines; use it first for
-  plain-words changes, before grepping or reading broadly. A `path` or `paths`
-  filter narrows the query to chunks under those paths and lifts the
-  four-chunks-per-file cap.
+  the code semantic index through the persistent worker and returns filtered
+  symbol lines; use it first for plain-words changes, before grepping or reading
+  broadly. A `path` or `paths` filter narrows the query to chunks under those
+  paths and lifts the four-chunks-per-file cap.
 - `jawnos_focus` — arguments `path` (required), `query` (required), `limit`
   (1..20, default 8), `max_bytes`. Reads only the sections of that one file
   related to the query: runs the semantic index for the file, merges nearby

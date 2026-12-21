@@ -74,19 +74,20 @@ use strict;
 use warnings;
 use JSON::PP ();
 
-my @args = @ARGV;
-if (my $log = $ENV{FOCUS_LOG}) {
-	open(my $fh, '>>', $log) or die "open $log: $!";
-	print $fh join("\0", @args), "\n";
-	close $fh;
-}
-my $query = '';
-for my $i (0 .. $#args) { $query = $args[$i + 1] if $args[$i] eq '--query' && $i < $#args; }
-my $out;
-if ($query =~ /nomatch/) { $out = { ok => 1, matches => [] }; }
-elsif ($query =~ /fail/) { $out = { ok => 0, error => 'the code index is not built' }; }
-else {
-	$out = { ok => 1, model => 'fake', matches => [
+my $json = JSON::PP->new->utf8->canonical;
+my $logline = sub {
+	my ($text) = @_;
+	if (my $log = $ENV{FOCUS_LOG}) {
+		open(my $fh, '>>', $log) or die "open $log: $!";
+		print $fh $text, "\n";
+		close $fh;
+	}
+};
+sub answer {
+	my ($query) = @_;
+	if ($query =~ /nomatch/) { return { ok => 1, matches => [] }; }
+	if ($query =~ /fail/) { return { ok => 0, error => 'the code index is not built' }; }
+	return { ok => 1, model => 'fake', matches => [
 		{ path => 'lib/Long.pm', start => 10, end => 12, name => 'a', kind => 'sub', score => 0.9 },
 		{ path => 'lib/Long.pm', start => 13, end => 15, name => 'b', kind => 'sub', score => 0.8 },
 		{ path => 'lib/Long.pm', start => 40, end => 42, name => 'c', kind => 'sub', score => 0.7 },
@@ -94,7 +95,34 @@ else {
 		{ path => 'lib/Other.pm', start => 1, end => 2, name => 'd', kind => 'sub', score => 0.6 },
 	] };
 }
-print JSON::PP->new->utf8->canonical->encode($out), "\n";
+my @args = @ARGV;
+my $serve = grep { $_ eq '--serve' } @args;
+my $sock = '';
+for my $i (0 .. $#args) { $sock = $args[$i + 1] if $args[$i] eq '--socket' && $i < $#args; }
+if ($serve && length $sock) {
+	require IO::Socket::UNIX;
+	require Socket;
+	unlink $sock if -e $sock;
+	my $server = IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Local => $sock, Listen => 8) or exit 1;
+	while (my $client = $server->accept()) {
+		binmode($client, ':raw');
+		my $line = <$client>;
+		last unless defined $line;
+		my $req = eval { $json->decode($line) } || {};
+		my @r = ('--query', $req->{query} // '', '--limit', $req->{limit} // '');
+		if (ref $req->{paths} eq 'ARRAY' && @{ $req->{paths} }) {
+			push @r, '--paths', join(',', @{ $req->{paths} });
+		}
+		$logline->(join("\0", @r));
+		print $client $json->encode(answer($req->{query} // '')), "\n";
+		close $client;
+	}
+	exit 0;
+}
+$logline->(join("\0", @args));
+my $query = '';
+for my $i (0 .. $#args) { $query = $args[$i + 1] if $args[$i] eq '--query' && $i < $#args; }
+print $json->encode(answer($query)), "\n";
 exit 0;
 FAKE
 chmod(0755, "$repo/scripts/code_index.pl");

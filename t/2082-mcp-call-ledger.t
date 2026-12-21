@@ -194,7 +194,7 @@ my $run_cmd = 'printf SECRET_CMD_TOKEN';
 	unlike($rows->[1]{'context'}, qr/SECRET_CMD_TOKEN/, 'so the raw command is not in the ledger');
 	like($rows->[1]{'context'}, qr/"command_bytes":23/, 'the size is the only command trace');
 
-	like($ctx[2]{'args'}{'error'}, qr/path must be/, 'a bad-args call records its error');
+	like($ctx[2]{'args'}{'error'}, qr/give path or symbol/, 'a bad-args call records its error');
 	is($ctx[3]{'args'}{'error'}, 'exit 3', 'a failing command records its exit status, not its output');
 	unlike($rows->[3]{'context'}, qr/SECRET_FAIL_TOKEN/, 'so a failing command output never enters the ledger');
 }

@@ -24,7 +24,7 @@ use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 
 my $root = "$FindBin::Bin/..";
-my ($build, $report, $query, $model, $paths, $limit, $help, $repo, $if_due, $build_timeout, $connect_timeout);
+my ($build, $report, $query, $model, $paths, $limit, $help, $repo, $if_due, $build_timeout, $connect_timeout, $serve, $socket);
 GetOptions(
 	'build'             => \$build,
 	'report'            => \$report,
@@ -36,13 +36,16 @@ GetOptions(
 	'if-due'            => \$if_due,
 	'build-timeout=i'   => \$build_timeout,
 	'connect-timeout=i' => \$connect_timeout,
+	'serve'             => \$serve,
+	'socket=s'          => \$socket,
 	'root=s'            => \$root,
 	'help|h'            => \$help,
 ) or exit 2;
 
-if ($help || !($build || $report || (defined $query && length $query))) {
+if ($help || !($build || $report || $serve || (defined $query && length $query))) {
 	print "usage: $0 --build [--repo DIR] [--if-due] [--model M] [--paths a,b]\n"
-		. "       [--build-timeout N] [--connect-timeout N] | --report | --query TEXT [--limit N] [--paths a,b] [--root DIR]\n";
+		. "       [--build-timeout N] [--connect-timeout N] | --report | --query TEXT [--limit N] [--paths a,b] [--root DIR]\n"
+		. "       | --serve --socket PATH (persistent query worker on a unix socket)\n";
 	exit 0;
 }
 
@@ -52,6 +55,69 @@ require JawnOS;
 my $app = JawnOS->new;
 
 my $json = JSON::PP->new->canonical;
+
+# A persistent query worker: bind a unix socket and answer one JSON line per
+# connection with code_index_query, so the MCP server pays the JawnOS boot once
+# instead of once per semantic/focus call. It exits when its parent server is
+# gone (checked between accepts) or on SIGTERM.
+if ($serve) {
+	my $sock_path = defined $socket ? "$socket" : '';
+	if (!length $sock_path) {
+		print STDERR "code_index: --serve needs --socket PATH\n";
+		exit 2;
+	}
+	require IO::Socket::UNIX;
+	require Socket;
+	require IO::Select;
+	unlink $sock_path if -e $sock_path;
+	my $server = IO::Socket::UNIX->new(
+		Type => Socket::SOCK_STREAM(), Local => $sock_path, Listen => 8,
+	) or do {
+		print STDERR "code_index: cannot listen on $sock_path: $!\n";
+		exit 1;
+	};
+	my $parent = getppid();
+	my $serve_json = JSON::PP->new->utf8->canonical;
+	$| = 1;
+	while (1) {
+		last if getppid() != $parent;
+		my $sel = IO::Select->new($server);
+		my @ready = $sel->can_read(2);
+		next unless @ready;
+		my $client = $server->accept();
+		next unless $client;
+		binmode($client, ':raw');
+		my ($csel, $buf, $deadline) = (IO::Select->new($client), '', time() + 30);
+		while (index($buf, "\n") < 0 && time() < $deadline) {
+			my @r = $csel->can_read(0.5);
+			next unless @r;
+			my $n = sysread($client, my $chunk, 65536);
+			last unless defined $n && $n > 0;
+			$buf .= $chunk;
+		}
+		my ($line) = $buf =~ /^([^\n]*)/;
+		my $req = eval { $serve_json->decode($line // '') };
+		my $r;
+		if (ref $req eq 'HASH' && defined $req->{'query'} && length $req->{'query'}) {
+			my %opt;
+			$opt{'limit'} = int($req->{'limit'}) if defined $req->{'limit'} && "$req->{'limit'}" =~ /^\d+$/;
+			if (ref $req->{'paths'} eq 'ARRAY') {
+				my @filter = grep { defined $_ && !ref $_ && length $_ } @{ $req->{'paths'} };
+				$opt{'paths'} = \@filter if @filter;
+			}
+			$r = eval { subs::code_index_query("$req->{'query'}", \%opt) };
+			$r = { ok => 0, error => ($@ || 'the code index query failed') } unless ref $r eq 'HASH';
+		}
+		else {
+			$r = { ok => 0, error => 'bad request' };
+		}
+		print $client $serve_json->encode($r), "\n";
+		close $client;
+	}
+	unlink $sock_path if -e $sock_path;
+	exit 0;
+}
+
 
 if ($build) {
 	my @list = (defined $paths && length $paths) ? split(/,/, $paths) : ();

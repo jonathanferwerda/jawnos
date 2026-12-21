@@ -53,6 +53,13 @@ my $SPAWN_ACTIVE :shared = 0;
 my $SPAWN_LOCK :shared;
 my $SPAWN_LIMIT = 8;
 my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
+# One persistent code-index query worker (scripts/code_index.pl --serve on a
+# unix socket) shared by every tool-call thread: it boots JawnOS once instead
+# of once per semantic/focus call. The handle state is shared; the socket keeps
+# the filehandle out of threads::shared.
+my %CI_STATE :shared;
+my $CI_LOCK :shared;
+my $CI_TIMEOUT = 60;
 
 # Long tool calls yield instead of blocking the agent past the provider's
 # prefix-cache lifetime. The model runs in the agent client (Zed on the laptop
@@ -1294,6 +1301,159 @@ sub focus_norm_rel {
 	return $n;
 }
 
+sub ci_worker_drop_locked {
+	my $pid = $CI_STATE{'pid'} || 0;
+	my $sock = defined $CI_STATE{'socket'} ? "$CI_STATE{'socket'}" : '';
+	my $dir = defined $CI_STATE{'dir'} ? "$CI_STATE{'dir'}" : '';
+	if ($pid) {
+		kill 'TERM', $pid;
+		my $done = 0;
+		for (1 .. 20) {
+			my $w = waitpid($pid, 1);
+			if ($w == $pid || $w == -1) { $done = 1; last; }
+			select(undef, undef, undef, 0.02);
+		}
+		if (!$done) {
+			kill 'KILL', $pid;
+			waitpid($pid, 0);
+		}
+	}
+	unlink $sock if length $sock && -e $sock;
+	rmdir $dir if length $dir && -d $dir;
+	$CI_STATE{'pid'} = 0;
+	$CI_STATE{'socket'} = '';
+	$CI_STATE{'dir'} = '';
+	return;
+}
+
+sub ci_worker_ensure_locked {
+	my $sock = defined $CI_STATE{'socket'} ? "$CI_STATE{'socket'}" : '';
+	my $pid = $CI_STATE{'pid'} || 0;
+	return $sock if length $sock && -S $sock && $pid;
+	ci_worker_drop_locked() if $pid || length $sock;
+	my $dir = File::Temp::tempdir('jawnos-ci-XXXXXX', TMPDIR => 1, CLEANUP => 0);
+	return undef unless defined $dir && length $dir;
+	my $path = "$dir/ci.sock";
+	my $child = fork();
+	if (!defined $child) {
+		rmdir $dir;
+		return undef;
+	}
+	if (!$child) {
+		open(STDIN, '<', '/dev/null');
+		open(STDOUT, '>', '/dev/null');
+		open(STDERR, '>', '/dev/null');
+		chdir($REPO);
+		my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
+			? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
+		$ENV{'JAWNOS_AGENT'} = $agent;
+		exec($^X, "$REPO/scripts/code_index.pl", '--serve', '--socket', $path)
+			or do { require POSIX; POSIX::_exit(127) };
+	}
+	my $deadline = time() + 25;
+	while (time() < $deadline) {
+		last if -S $path;
+		my $w = waitpid($child, 1);
+		if ($w == $child || $w == -1) {
+			rmdir $dir;
+			return undef;
+		}
+		select(undef, undef, undef, 0.05);
+	}
+	unless (-S $path) {
+		kill 'TERM', $child;
+		waitpid($child, 1);
+		rmdir $dir;
+		return undef;
+	}
+	$CI_STATE{'pid'} = $child;
+	$CI_STATE{'socket'} = $path;
+	$CI_STATE{'dir'} = $dir;
+	return $path;
+}
+
+sub ci_worker_query {
+	my ($query, $opts) = @_;
+	return undef unless defined $query && length $query;
+	lock($CI_LOCK);
+	my $sock = ci_worker_ensure_locked();
+	return undef unless defined $sock && length $sock;
+	require IO::Socket::UNIX;
+	require Socket;
+	my $fh = eval { IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Peer => $sock) };
+	unless ($fh) {
+		ci_worker_drop_locked();
+		return undef;
+	}
+	binmode($fh, ':raw');
+	my $req = { query => $query };
+	if (ref $opts eq 'HASH') {
+		$req->{'limit'} = int($opts->{'limit'}) if defined $opts->{'limit'};
+		if (ref $opts->{'paths'} eq 'ARRAY' && @{ $opts->{'paths'} }) {
+			$req->{'paths'} = [ @{ $opts->{'paths'} } ];
+		}
+	}
+	my $line = $JSON->encode($req) . "\n";
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($fh, $line, length($line) - $off, $off);
+			last unless defined $n && $n > 0;
+			$off += $n;
+		}
+		if ($off < length $line) {
+			eval { close $fh };
+			ci_worker_drop_locked();
+			return undef;
+		}
+	}
+	my $buf = '';
+	my $sel = IO::Select->new($fh);
+	my $deadline = time() + $CI_TIMEOUT;
+	while (index($buf, "\n") < 0) {
+		my $left = $deadline - time();
+		if ($left <= 0) {
+			eval { close $fh };
+			ci_worker_drop_locked();
+			return undef;
+		}
+		my @ready = $sel->can_read($left > 1 ? 1 : $left);
+		next unless @ready;
+		my $n = sysread($fh, my $chunk, 65536);
+		if (!defined $n || $n == 0) {
+			eval { close $fh };
+			ci_worker_drop_locked();
+			return undef;
+		}
+		$buf .= $chunk;
+	}
+	eval { close $fh };
+	my ($rline) = $buf =~ /^([^\n]*)/;
+	my $decoded = eval { $JSON->decode($rline // '') };
+	return (ref $decoded eq 'HASH') ? $decoded : undef;
+}
+
+sub ci_worker_stop {
+	lock($CI_LOCK);
+	ci_worker_drop_locked();
+	return;
+}
+
+# Query through the persistent worker, falling back to a one-shot subprocess
+# when the worker cannot start or died mid-request.
+sub code_index_query_any {
+	my ($query, $limit, $paths) = @_;
+	my $decoded = ci_worker_query($query, { limit => $limit, paths => $paths });
+	return ($decoded, '') if ref $decoded eq 'HASH';
+	my @cmd = ($^X, "$REPO/scripts/code_index.pl", '--query', $query, '--limit', $limit);
+	push @cmd, '--paths', join(',', @$paths) if ref $paths eq 'ARRAY' && @$paths;
+	my ($code, $out, $err) = run_cmd_capture($REPO, 60, @cmd);
+	my $raw = length $out ? $out : $err;
+	my $text = decode_text($raw);
+	return (eval { $JSON_CHARS->decode($text) }, $text);
+}
+
 sub call_focus_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
@@ -1326,13 +1486,10 @@ sub call_focus_tool {
 	my $filter = focus_norm_rel($rel);
 	my $cmd_filter = focus_norm_rel(spawn_norm_path($path));
 	$cmd_filter = $filter unless length $cmd_filter;
-	my ($code, $out, $err) = run_cmd_capture($REPO, 60,
-		$^X, "$REPO/scripts/code_index.pl", '--query', $query, '--limit', $limit, '--paths', $cmd_filter);
-	my $rawout = length($out) ? $out : $err;
-	my $decoded = eval { $JSON_CHARS->decode(decode_text($rawout)) };
+	my ($decoded, $rawout) = code_index_query_any($query, $limit, [ $cmd_filter ]);
 	if (!(ref $decoded eq 'HASH' && $decoded->{ok})) {
 		my $error = (ref $decoded eq 'HASH' && defined $decoded->{error})
-			? $decoded->{error} : (decode_text($rawout) || 'focus query failed');
+			? $decoded->{error} : ($rawout || 'focus query failed');
 		return (tool_result(privacy_filter_text($error, $scope), 1), undef);
 	}
 	my @ranges;
@@ -1421,12 +1578,7 @@ sub call_semantic_tool {
 			unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/;
 		push @filters, $n;
 	}
-	my @cmd = ($^X, "$REPO/scripts/code_index.pl", '--query', $query, '--limit', $limit);
-	push @cmd, '--paths', join(',', @filters) if @filters;
-	my ($code, $out, $err) = run_cmd_capture($REPO, 60, @cmd);
-	my $raw = length($out) ? $out : $err;
-	my $text = decode_text($raw);
-	my $decoded = eval { $JSON_CHARS->decode($text) };
+	my ($decoded, $text) = code_index_query_any($query, $limit, \@filters);
 	if (ref $decoded eq 'HASH' && $decoded->{ok}) {
 		my @lines = ('code index (' . ($decoded->{model} // '') . '):');
 		for my $row (@{ $decoded->{matches} || [] }) {
@@ -2509,16 +2661,15 @@ sub answer_tool_call_sync {
 	if ($@) {
 		my $err = "$@";
 		$err =~ s/\s+$//;
-		respond(jerr($id, -32603, length $err ? $err : 'internal error'));
 		mcp_log_call($name, $args, 0, 0, $ms, { error => 'internal' });
+		respond(jerr($id, -32603, length $err ? $err : 'internal error'));
 		return;
 	}
 	if ($error) {
-		respond(jerr($id, $error->{code}, $error->{message}));
 		mcp_log_call($name, $args, 0, 0, $ms, { error => $error->{code} . ': ' . $error->{message} });
+		respond(jerr($id, $error->{code}, $error->{message}));
 		return;
 	}
-	respond({ jsonrpc => '2.0', id => $id, result => $result });
 	my $text = '';
 	if (ref $result eq 'HASH' && ref $result->{'content'} eq 'ARRAY' && ref $result->{'content'}[0] eq 'HASH') {
 		$text = $result->{'content'}[0]{'text'} // '';
@@ -2532,7 +2683,10 @@ sub answer_tool_call_sync {
 		my $why = result_error_summary($name, $text);
 		$extra = { error => $why } if defined $why && length $why;
 	}
+	# Record the row before answering, so a client that waits for one response
+	# before sending the next call sees the ledger in request order.
 	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, $extra);
+	respond({ jsonrpc => '2.0', id => $id, result => $result });
 }
 
 sub answer_tool_call {
@@ -2694,3 +2848,4 @@ if (length($buf) && length($buf) <= $MAX_LINE) {
 	handle_line($buf);
 }
 for my $thr (@WORKERS) { $thr->join; }
+ci_worker_stop();
