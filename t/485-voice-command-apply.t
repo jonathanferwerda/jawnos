@@ -126,5 +126,36 @@ sub run_apply {
 	}
 }
 
+# --- a stop does not name a fresh uuid as the session to close -------------
+# appointment_writer treats an incoming uuid as the id of the session to close;
+# a freshly minted one matched no row, so every spoken stop was dropped and
+# reported "nothing running". A start still mints its row id; a stop leaves the
+# target empty so the writer resolves the app's oldest open session.
+{
+	my ($start_row, $stop_row, $random_calls, $stub);
+	{
+		local *subs::rightNow = sub { return $NOW };
+		local *subs::settings_grabber = sub { return {} };
+		local *subs::setting_grabber = sub { return 'off' };
+		local *subs::setting_setter = sub { my $q = shift; return { %{$q}, device => 'laptop', refused => 0 } };
+		local *subs::controller_builder = sub { return bless {}, 'FakeController' };
+		local *subs::random_string_creator = sub { $random_calls++; return 'fresh-uuid' };
+		local *subs::time_abbrev_translator = sub { return '30 minutes' };
+		local *subs::ago_calc = sub { return 'now' };
+		local *Manager::appointment_writer = sub { my ($c, $row) = @_; $stub->($row); return { %{$row} } };
+		local *Websocket::send = sub { return 1 };
+		local *Websocket::console_command = sub { return '{}' };
+		$stub = sub { $start_row = { %{$_[0]} } };
+		&subs::voice_command_apply('email test', 'on', {});
+		is($start_row->{'uuid'}, 'fresh-uuid', 'a spoken start still mints its own row id');
+		$stub = sub { $stop_row = { %{$_[0]} } };
+		$random_calls = 0;
+		my $out = &subs::voice_command_apply('email test', 'off', {});
+		ok(!defined $stop_row->{'uuid'}, 'a spoken stop names no session uuid; the writer resolves the open session');
+		is($random_calls, 0, 'and the stop mints no fresh uuid');
+		is($out->{'appointment_written'}, 1, 'a stop that closed a session reports the appointment write');
+	}
+}
+
 done_testing();
 

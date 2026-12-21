@@ -4291,9 +4291,11 @@ function playerCachePauseSave() {
 }
 function playerCacheSaver(type, force) {
 	// the server's one player cache follows the front window; each window's live
-	// position and queue stay in its own slot (and its own window shell)
+	// position and queue stay in its own slot (and its own window shell). A forced
+	// save is a real transport, pause or seek change in the player that just moved,
+	// so it still reaches the shared cache when another Music window is in front.
 	if (typeof tree != 'object' || !tree) { return; }
-	if (typeof musicWindowIsActive == 'function' && !musicWindowIsActive(musicWindowCurrent)) { return; }
+	if (!force && typeof musicWindowIsActive == 'function' && !musicWindowIsActive(musicWindowCurrent)) { return; }
 	// Nothing is written until musicInit has restored the saved track. An early
 	// save (the once-a-second tick, pagehide, a close) would read the first row
 	// of the list at 0:00 through playerCacheFile, and that is what the next open

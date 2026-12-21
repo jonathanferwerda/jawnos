@@ -1218,13 +1218,17 @@ sub voice_command_apply {
 		timestamp => $now,
 		type => ($want eq 'on' ? 'start' : 'stop'),
 		toggle => ($want eq 'on' ? 1 : 0),
-		uuid => &subs::random_string_creator(21),
 		duration => &subs::time_abbrev_translator($settings->{'duration'}),
 		warranty => &subs::ago_calc(&subs::setting_grabber({ app => $app, setting => 'warranty' }) || &subs::setting_grabber({ app => 'me', setting => 'warranty' }), $now),
 		project => $settings->{'t_project'},
 		pos => $settings->{'pos'},
 		seen => 'yes'
 	};
+	# A start mints its own row id. A stop names no session: appointment_writer
+	# resolves the app's oldest open session itself. Passing a fresh uuid here
+	# made the writer treat it as the id of the session to close, find no row
+	# with that id, and drop every spoken stop as "nothing running".
+	$db_data->{'uuid'} = &subs::random_string_creator(21) if $want eq 'on';
 	my $written_appt = &Manager::appointment_writer(&subs::controller_builder(), $db_data);
 	$db_data->{'appointment_written'} = (ref $written_appt eq 'HASH' && scalar keys %{$written_appt}) ? 1 : 0;
 	&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $db_data->{'uuid'})});

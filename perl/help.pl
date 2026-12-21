@@ -3815,7 +3815,7 @@ sub media_intent_plan {
 	# (MediaVoice::_media_last_answer), not "tell me what I last watched" -
 	# wiring a question to it would start playback unprompted. A true
 	# last-played read needs play-history state shaped as a read first.
-	my $transport = _media_transport_intent($norm);
+	my $transport = _media_transport_intent($norm, $question);
 	return $transport if $transport;
 	my $seek = _media_seek_intent($norm, $question);
 	return $seek if $seek;
@@ -4268,21 +4268,52 @@ sub misc_setting_intent_plan {
 # track" (with or without "skip to"/"go to") is the same step; a named track
 # stays with play_music and "next episode" stays with the media tool.
 sub _media_transport_intent {
-	my ($norm) = @_;
+	my ($norm, $question) = @_;
 	return undef unless defined $norm && length $norm;
-	my $t = $norm;
-	$t =~ s/^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)//;
-	$t =~ s/\s+(?:please|now)$//;
-	my $noun = qr/(?:the\s+)?(?:music|track|song|video|player)/;
-	my $step;
-	if ($t =~ /\A(?:play)(?:\s+$noun)?\z/) { $step = 'play'; }
-	elsif ($t =~ /\A(?:pause|hold)(?:\s+$noun)?\z/) { $step = 'pause'; }
-	elsif ($t =~ /\A(?:resume|unpause)(?:\s+$noun)?\z/) { $step = 'resume'; }
-	elsif ($t =~ /\A(?:stop|halt)(?:\s+$noun)?\z/) { $step = 'stop'; }
-	elsif ($t =~ /\Anext(?:\s+(?:track|song))?\z/) { $step = 'next'; }
-	elsif ($t =~ /\A(?:previous|prev)(?:\s+(?:track|song))?\z/) { $step = 'prev'; }
-	elsif ($t =~ /\A(?:go\s+to|skip\s+to|play)\s+(?:the\s+)?(next|previous|prev)\s+(?:track|song)\z/) {
-		$step = ($1 eq 'next') ? 'next' : 'prev';
+	my $nail = sub {
+		my ($s) = @_;
+		return undef unless defined $s && length $s;
+		$s =~ s/^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)//;
+		$s =~ s/\s+(?:please|now)$//;
+		my $noun = qr/(?:the\s+)?(?:music|track|song|video|player)/;
+		if ($s =~ /\A(?:play)(?:\s+$noun)?\z/) { return 'play'; }
+		if ($s =~ /\A(?:pause|hold)(?:\s+$noun)?\z/) { return 'pause'; }
+		# A resume is the transport play step: the prompt and the proven path
+		# both use play, and the browser treats them the same. Emitting play
+		# keeps the deterministic plan and the model's reply on one action.
+		if ($s =~ /\A(?:resume|unpause)(?:\s+$noun)?\z/) { return 'play'; }
+		if ($s =~ /\A(?:stop|halt)(?:\s+$noun)?\z/) { return 'stop'; }
+		if ($s =~ /\Anext(?:\s+(?:track|song))?\z/) { return 'next'; }
+		if ($s =~ /\A(?:previous|prev)(?:\s+(?:track|song))?\z/) { return 'prev'; }
+		if ($s =~ /\A(?:go\s+to|skip\s+to|play)\s+(?:the\s+)?(next|previous|prev)\s+(?:track|song)\z/) {
+			return ($1 eq 'next') ? 'next' : 'prev';
+		}
+		return undef;
+	};
+	my $step = $nail->($norm);
+	if (!defined $step && defined $question && length "$question") {
+		# A wake-word capture can arrive with a misheard greeting in front of
+		# the command ("Keep drawing. Stop music."). Take the last sentence or
+		# clause when the whole line is not the command, the same way the stop
+		# plan does for an appointment name.
+		my $raw = lc "$question";
+		$raw =~ s/[\x{2018}\x{2019}]/'/g;
+		$raw =~ s/\s+/ /g;
+		$raw =~ s/^\s+|\s+$//g;
+		my $opens = sub {
+			my ($s) = @_;
+			return defined $s && $s =~ /\A(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:play|pause|hold|resume|unpause|stop|halt|next|previous|prev)\b/;
+		};
+		unless ($opens->($raw)) {
+			foreach my $split (qr/[.!?]+\s*/, qr/\s*,\s*/) {
+				my @parts = grep { length } split $split, $raw;
+				next unless @parts > 1 && $opens->($parts[-1]);
+				my $head = join(' ', @parts[0 .. $#parts - 1]);
+				next if length($head) > 40;
+				$step = $nail->(&_data_plan_normal($parts[-1]));
+				last if defined $step;
+			}
+		}
 	}
 	return undef unless defined $step;
 	return {

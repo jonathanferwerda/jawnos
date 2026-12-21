@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-21
+
+- v0.1.6708 - voice: stop closes the open session; music transport verifies after cache lag
+
 ## 2026-12-20
 
 - v0.1.6707 - eye tracking: separate edge switch, drag and right-click

@@ -148,6 +148,8 @@ local *subs::setting_grabber = sub {
 };
 
 my $playing = 1;
+my $playing_reads = 0;
+my $playing_flip_after = 0;
 my $volume = 25;
 my $read_fails = 0;
 my $tx_write_uuid = 'tx-1';
@@ -181,8 +183,10 @@ my $tx_read_calls = 0;
 	};
 	*main::Manager::action_99740 = sub {
 		my $c = shift;
+		$playing_reads++;
 		return $c->render(text => 'not a state') if $read_fails;
-		$c->render(json => { ok => 1, playing => $playing });
+		my $state = ($playing_flip_after && $playing_reads > $playing_flip_after) ? 1 : $playing;
+		$c->render(json => { ok => 1, playing => $state });
 	};
 	*main::Manager::action_45412 = sub {
 		my $c = shift;
@@ -249,6 +253,21 @@ my $resume_miss = Manager::app_action_execute($c,
 ok($resume_miss->{'ok'}, 'a resume that did not start still answers ok');
 is($resume_miss->{'verified'}, 0, 'but it is unverified');
 is($resume_miss->{'verify_miss'}, 'the player did not resume', 'and names its own miss');
+
+# The browser writes the shared player cache a moment after the console
+# command arrives, so Music transport gets a longer read-back window than a
+# synchronous app route. A read-back that lands on the fifth poll still wins;
+# an explicit test setting still bounds the loop.
+$playing = 0;
+$playing_flip_after = 4;
+$playing_reads = 0;
+my $late = Manager::app_action_execute($c,
+	{ action => 'app', app => 'music', do => 'transport', params => { action => 'play' }, confirmed => 1 },
+	{ _verify_delay => 0 });
+is($late->{'verified'}, 1, 'a Music transport read-back that lands on the fifth poll verifies');
+is($playing_reads, 5, 'the Music transport read-back waits past the four-attempt app-route window');
+$playing_flip_after = 0;
+$playing = 1;
 
 # A pause is proved by the player saying it is not playing.
 $playing = 0;

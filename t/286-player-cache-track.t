@@ -45,6 +45,8 @@ like($content_cache // '', qr/^\s*if \(musicUnlocked\(\)\) \{ return; \}/m,
 	'a content-shell save is skipped while the window holds a grant');
 like($saver // '', qr/if \(musicUnlocked\(\)\) \{/,
 	'the player cache saver refuses to write while unlocked');
+like($saver // '', qr/if \(!force && typeof musicWindowIsActive == 'function' && !musicWindowIsActive\(musicWindowCurrent\)\) \{ return; \}/,
+	'a forced save writes the shared player cache even when another Music window is in front');
 my $unlock_guard = index($saver // '', 'if (musicUnlocked())');
 my $cache_set    = index($saver // '', 'cacheSet(');
 ok($unlock_guard >= 0 && $cache_set >= 0 && $unlock_guard < $cache_set,

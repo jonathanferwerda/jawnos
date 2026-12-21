@@ -82,6 +82,14 @@ subs::update_database({});
 	ok(!help::stop_intent_plan('stop studio'), 'stop studio stays with the Studio transport');
 	ok(!help::stop_intent_plan('stop testing and start sausages'), 'a compound is not guessed');
 	ok(!help::stop_intent_plan('stop frobnicate'), 'an unknown app declines');
+	my $transport = help::media_intent_plan('Keep drawing. Stop music.');
+	is($transport->{'action'} // '', 'app', 'a greeting before stop music still reaches the transport lane');
+	is($transport->{'app'} // '', 'music', 'and names the Music app');
+	is($transport->{'do'} // '', 'transport', 'as the transport action');
+	is($transport->{'params'}{'action'} // '', 'stop', 'with stop');
+	$transport = help::media_intent_plan('Hey drum, resume music.');
+	is($transport->{'action'} // '', 'app', 'a greeting before resume music reaches the transport lane too');
+	is($transport->{'params'}{'action'} // '', 'play', 'and resume is the proven transport play step');
 }
 
 # ------------------------------------------------------------ staged promote

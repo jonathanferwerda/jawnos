@@ -3203,9 +3203,16 @@ our $APP_VERIFY_RUN = sub($c, $entry, $spec, $opts) {
 	my $read_entry = &help::app_action_find($read_app, $read_do);
 	return (0, {}, 'I could not read the state back')
 		unless $read_entry && ($read_entry->{'kind'} // 'read') eq 'read';
-	my $attempts = $opts->{'_verify_attempts'} // 4;
+	# The Music transport sends its command over the console socket and the
+	# browser writes the shared player cache a moment later, so its read-back
+	# gets a longer window than an app route that answered synchronously. An
+	# explicit test setting still overrides both.
+	my $music_wait = ($read_app eq 'music' && $read_do eq 'now_playing') ? 1 : 0;
+	my $attempts = defined $opts->{'_verify_attempts'} ? $opts->{'_verify_attempts'}
+		: ($music_wait ? 8 : 4);
 	$attempts = 1 if $attempts < 1;
-	my $delay = defined $opts->{'_verify_delay'} ? $opts->{'_verify_delay'} : 0.25;
+	my $delay = defined $opts->{'_verify_delay'} ? $opts->{'_verify_delay'}
+		: ($music_wait ? 0.3 : 0.25);
 	my $observed = {};
 	my $read_ok = 0;
 	for my $attempt (1 .. $attempts) {
