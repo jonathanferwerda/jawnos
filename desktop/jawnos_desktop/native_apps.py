@@ -113,9 +113,9 @@ def parse_desktop(path, desktop_id, sessions=SESSIONS):
     }
 
 
-def scan(applications_dirs=None, sessions=SESSIONS):
+def scan(app_dirs=None, sessions=SESSIONS):
     """Every shown native app, deduped by desktop id, sorted by name."""
-    bases = list(applications_dirs) if applications_dirs is not None else applications_dirs()
+    bases = list(app_dirs) if app_dirs is not None else applications_dirs()
     found = {}
     seen = set()
     for base in bases:

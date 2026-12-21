@@ -30,7 +30,7 @@ my $doc = read_file("$root/docs/desktop-wayland.md");
 	unlike($out, qr/FAILED|ERROR/, 'the native-app unit suite has no failures');
 }
 
-like($module, qr/^def scan\(applications_dirs=None, sessions=SESSIONS\):/m,
+like($module, qr/^def scan\(app_dirs=None, sessions=SESSIONS\):/m,
 	'the catalogue scans XDG application directories');
 like($module, qr/^def parse_desktop\(path, desktop_id, sessions=SESSIONS\):/m,
 	'one desktop entry is parsed for visibility and session rules');

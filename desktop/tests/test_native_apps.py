@@ -60,6 +60,16 @@ class FixtureCase(unittest.TestCase):
     def scan(self):
         return native_apps.scan([self.override, self.apps_dir])
 
+    def test_default_directories_use_applications_dirs(self):
+        original = native_apps.applications_dirs
+        native_apps.applications_dirs = lambda: [self.apps_dir]
+        try:
+            rows = native_apps.scan()
+        finally:
+            native_apps.applications_dirs = original
+        self.assertTrue(rows)
+        self.assertIn("zed", {a["id"] for a in rows})
+
 
 class ScanTests(FixtureCase):
     def test_filters_and_order(self):
