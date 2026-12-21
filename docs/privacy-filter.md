@@ -65,9 +65,12 @@ they are sent to a remote embedding endpoint.
   ever seeing the hidden term. The Zed profile disables native `read_file`,
   `grep` and `terminal` so the MCP path is the only source read.
 - **Locator and indexes:** `scripts/where.pl` buffers all output and filters it
-  on exit. `CodeIndex`, `MemoryIndex`, `EvaluationIndex` and the help
-  `Semantic` index tokenise/embed fixed-label filtered text and queries; their
-  versions/chunker were bumped so an existing index rebuilds once.
+  on exit. `MemoryIndex`, `EvaluationIndex` and the help `Semantic` index
+  tokenise/embed fixed-label filtered text and queries; their versions/chunker
+  were bumped so an existing index rebuilds once. The `CodeIndex` keeps raw
+  source hashes/words (no index-side filter, so a filter-rule change cannot
+  move a chunk hash); its embedding and query text still pass through the wire
+  filter in `ai_embedding_texts` when the endpoint is remote.
 - **Outside/Zed tool:** `scripts/privacy_filter.pl` filters text or runs one
   read-only SELECT and prints filtered rows. Pipe database output through it
   before handing it to a provider:

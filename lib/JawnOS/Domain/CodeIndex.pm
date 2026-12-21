@@ -201,39 +201,17 @@ sub _code_index_chunk_words {
 	return join(' ', @out);
 }
 
-# --- privacy ----------------------------------------------------------------
-# The index is consumed by agents, so the text it stores and returns goes
-# through the same outbound filter as a model wire. Fixed labels (no numbered
-# placeholders) keep one term identical across chunks, builds and queries, so a
-# filtered query still finds a filtered chunk. Loaded lazily so a plain
-# code_index_chunk_file caller works without the app boot.
-my $CODE_INDEX_PRIVACY_FILE = do { my $f = __FILE__; $f =~ s{/[^/]+$}{}; "$f/PrivacyFilter.pm" };
-sub _code_index_privacy_state {
-	return undef unless -f $CODE_INDEX_PRIVACY_FILE;
-	unless (defined &subs::privacy_filter_index_state) {
-		eval { require $CODE_INDEX_PRIVACY_FILE; 1 } or return undef;
-	}
-	return eval { subs::privacy_filter_index_state() };
-}
-sub _code_index_privacy_text {
-	my ($state, $text) = @_;
-	return $text unless defined $text && !ref $text && length $text;
-	# Fail closed: without a usable state or when the filter dies, never hand
-	# the raw text back to a caller that will store or show it.
-	return '[redacted]' unless ref $state eq 'HASH';
-	my $out = eval { &subs::privacy_filter_apply($state, $text) };
-	return defined $out ? $out : '[redacted]';
-}
-
 # --- chunking ---------------------------------------------------------------
+# The index stores raw source text hashes, words and vectors. Outbound privacy
+# filtering belongs to the embedding wire (ai_embedding_texts); filtering the
+# file before chunking moved every term-dependent hash and rewrote identifiers
+# whenever a filter rule changed, forcing a full re-embed for no code change.
 # One primary chunk per top-level Perl sub / JS function: a header, the doc
 # comment, and the body, capped - plus window chunks (name~2, ...) past the
 # cap for long bodies. Pure: a path and its text in, chunk hashes out.
 sub code_index_chunk_file {
-	my ($path, $text, $privacy_state) = @_;
+	my ($path, $text) = @_;
 	return [] unless defined $path && defined $text && length $text;
-	$privacy_state = _code_index_privacy_state() unless ref $privacy_state eq 'HASH';
-	$text = _code_index_privacy_text($privacy_state, $text);
 	my @lines = split /\n/, $text, -1;
 	my @out;
 	my %seen;
@@ -382,13 +360,12 @@ sub code_index_chunks {
 	}
 	my %seen;
 	@files = grep { !$seen{$_}++ } @files;
-	my $privacy_state = _code_index_privacy_state();
 	my @chunks;
 	foreach my $file ( sort @files ) {
 		my $rel = $file;
 		$rel =~ s{^\Q$repo\E/+}{};
 		my $text = eval { File::Slurp::read_file($file) } // '';
-		push @chunks, @{ &code_index_chunk_file($rel, $text, $privacy_state) };
+		push @chunks, @{ &code_index_chunk_file($rel, $text) };
 	}
 	return \@chunks;
 }
@@ -543,6 +520,10 @@ sub code_index_build {
 		my $batch = int($opts->{'batch'} // 32);
 		$batch = 1 if $batch < 1;
 		$batch = 256 if $batch > 256;
+		# Persist each batch's vectors as they land: a build killed mid-run
+		# (a worker restart or the landing refresh deadline) keeps the work, and
+		# the next tick reuses it instead of re-embedding from the start.
+		my $save = $dbh->prepare('insert or replace into chunk (id, path, name, kind, start, "end", words, text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?,?)');
 		for (my $i = 0; $i < @texts; $i += $batch) {
 			# A full rebuild embeds thousands of chunks; renew the resident loop's
 			# lease between batches so the master does not kill it mid-build.
@@ -555,6 +536,7 @@ sub code_index_build {
 				connect_timeout => $connect_timeout,
 			});
 			unless (ref $emb eq 'HASH' && $emb->{'ok'}) {
+				$save->finish if $save;
 				$dbh->disconnect;
 				return { ok => 0, error => ($emb->{'error'} // 'the embedding call failed'), path => $path };
 			}
@@ -567,8 +549,17 @@ sub code_index_build {
 				$chunks->[$idx]{'dim'} = scalar @vec;
 				$dim ||= scalar @vec;
 			}
+			if ($save) {
+				$dbh->begin_work;
+				for my $k ( 0 .. $#slice ) {
+					my $c = $chunks->[$need[$i + $k]];
+					$save->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $c->{'vector'});
+				}
+				$dbh->commit;
+			}
 			&subs::subprocessor_keepalive();
 		}
+		$save->finish if $save;
 	}
 
 	$dbh->begin_work;
@@ -927,8 +918,7 @@ sub _code_index_log_query {
 		my $now    = time() * 1000;
 		my $minute = POSIX::strftime('%Y-%m-%d %H:%M', localtime);
 		my $uuid   = sprintf('%d-%d-%d', time, $$, int(rand(1_000_000)));
-		my $privacy_state = &_code_index_privacy_state();
-		my $query = &_code_index_privacy_text($privacy_state, &_code_index_text_utf8($text));
+		my $query = &_code_index_text_utf8($text);
 		$query =~ s/[\x00-\x1f]+/ /g;
 		$query = substr($query, 0, 400);
 		my $matches = (ref $result eq 'HASH' && $result->{'ok'} && ref $result->{'matches'} eq 'ARRAY')
@@ -1017,8 +1007,7 @@ sub code_index_query {
 	}
 	# Embed the substantive prose, not the whole task: a sentence that says
 	# "add a test" or "do not commit" is not a description of the code.
-	my $privacy_state = _code_index_privacy_state();
-	my $query_text = _code_index_privacy_text($privacy_state, &_code_index_query_text($text));
+	my $query_text = &_code_index_query_text($text);
 	my @terms = &_code_index_query_terms($query_text);
 	# BM25 candidates from the FTS5 mirror, when it exists. The raw score is
 	# -bm25 (higher is better); it is normalised to 0..1 below. A missing table
@@ -1098,13 +1087,6 @@ sub code_index_query {
 		last if @kept >= $limit;
 	}
 	@scored = @kept;
-	# Filter the returned symbols once, not every row of the corpus: the index's
-	# text was filtered at build time, and the filter's regex chain over 20k
-	# rows cost about 4s per query. A term added since the build is still
-	# filtered on the way out.
-	foreach my $row ( @scored ) {
-		$row->{'name'} = _code_index_privacy_text($privacy_state, $row->{'name'} // '');
-	}
 	return &_code_index_query_finish($text, $opts, { ok => 1, model => $model, dim => scalar @query, matches => \@scored });
 }
 
@@ -1122,8 +1104,6 @@ sub code_index_get_by_name {
 	my $name = $opts->{'name'} // '';
 	$name = "$name";
 	return { ok => 0, error => 'no name' } unless length $name;
-	my $privacy_state = _code_index_privacy_state();
-	$name = _code_index_privacy_text($privacy_state, $name);
 	my $path = $opts->{'path'} // &code_index_path();
 	my $dbh = &_code_index_db($path, 0);
 	return { ok => 0, error => 'the code index is not built' } unless $dbh;
@@ -1138,9 +1118,6 @@ sub code_index_get_by_name {
 			{ Slice => {} }, @args);
 	};
 	return { ok => 0, error => 'the code index is not built' } if $@ || !defined $rows;
-	for my $row ( @$rows ) {
-		$row->{'name'} = _code_index_privacy_text($privacy_state, $row->{'name'} // '');
-	}
 	return { ok => 1, matches => $rows };
 }
 
@@ -1180,8 +1157,6 @@ sub code_index_context {
 		my $file = eval { File::Slurp::read_file($abs) } // '';
 		my $range = &coding_read_range($file, $start, $end - $start + 1);
 		next unless defined $range && length $range;
-		my $privacy_state = _code_index_privacy_state();
-		$range = _code_index_privacy_text($privacy_state, $range);
 		if (length $range > $max_chars) {
 			# Keep the end of the function visible: a tail of ~300 chars after
 			# the marker, so the closing logic is not cut away.
@@ -1191,7 +1166,7 @@ sub code_index_context {
 			$range = substr($range, 0, $head) . "\n... [trimmed] ...\n" . substr($range, -$tail);
 		}
 		push @out, $path . ':' . $start . '-' . $end . ' '
-			. _code_index_privacy_text($privacy_state, $row->{'name'} // '') . "\n" . $range;
+			. ($row->{'name'} // '') . "\n" . $range;
 	}
 	return '' unless @out;
 	return "Likely code for this task (from the code index; this is the code as it stands):\n"

@@ -448,6 +448,56 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	is($calls, 0, 'with no embedder call');
 }
 
+# --- a killed build resumes from the batches already saved --------------------
+# A landing refresh or a worker restart can kill the build mid-run. Each batch
+# commits its vectors as it lands, so the next run embeds only the remainder.
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	my $src = "sub first {\n\treturn 'one';\n}\n"
+		. "sub second {\n\treturn 'two';\n}\n"
+		. "sub third {\n\treturn 'three';\n}\n";
+	write_file("$tmp/lib/Resume.pm", $src);
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	my $calls = 0;
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		$calls++;
+		return { ok => 0, error => 'embedder interrupted' } if $calls == 2;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $stopped = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ],
+		batch => 1, indexed_commit => 'abc',
+	});
+	ok(!$stopped->{'ok'}, 'the interrupted build reports the embedding failure');
+	require DBI;
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 0, PrintError => 0 });
+	my ($partial) = $dbh->selectrow_array('select count(*) from chunk');
+	$dbh->disconnect;
+	is($partial, 1, 'the first batch persisted its vector before the failure');
+
+	$calls = 0;
+	my $embedded = 0;
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		$calls++;
+		$embedded += scalar @$texts;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $resumed = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ],
+		batch => 1, indexed_commit => 'abc',
+	});
+	ok($resumed->{'ok'}, 'the resumed build succeeds');
+	is($resumed->{'embedded'}, 2, 'it embeds only the two chunks the failure left');
+	is($embedded, 2, 'and the embedder sees only those texts');
+	is($resumed->{'count'}, 3, 'the completed index has all three chunks');
+}
+
 # --- semantic queries are recorded with agent vs human attribution ----------
 {
 	no warnings 'once';

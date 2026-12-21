@@ -1,7 +1,7 @@
 # tests-for: lib/JawnOS/Domain/PrivacyFilter.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/CodeIndex.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Domain/EvaluationIndex.pm lib/JawnOS/Domain/Semantic.pm scripts/where.pl docs/privacy-filter.md docs/agent-write-mcp.md
-# covers:    The read-side privacy boundary: fixed-label filtering in the code,
+# covers:    The read-side privacy boundary: fixed-label filtering in the
 #            memory, evaluation and help semantic indexes, their query text,
-#            and scripts/where.pl's buffered output.
+#            scripts/where.pl's buffered output, and the code index staying raw
 
 use strict;
 use warnings;
@@ -26,7 +26,7 @@ subs::preload($_) for qw(
 	evaluation_index_build evaluation_index_query_text
 	semantic_query _semantic_normalize
 	_semantic_privacy_state _semantic_privacy_text
-	_code_index_privacy_text _memory_index_privacy_text _evaluation_index_privacy_text
+	_memory_index_privacy_text _evaluation_index_privacy_text
 );
 
 # ---------------------------------------------------------------- fixed state
@@ -42,17 +42,22 @@ subs::preload($_) for qw(
 }
 
 # ---------------------------------------------------------------- code index
+# The code index is machine-local and its chunk ids/hashes must stay raw source:
+# outbound filtering belongs to the embedding wire, not the chunker.
 {
 	my $src = "package Leak;\nsub leak {\n\tmy \$mail = 'jane\@example.com';\n"
 		. "\tmy \$word = 'vagina'; # fuck\n\treturn \$word;\n}\n1;\n";
 	my $chunks = subs::code_index_chunk_file('lib/Leak.pm', $src);
 	ok(ref $chunks eq 'ARRAY' && @$chunks, 'the code chunker returned a chunk');
 	my $all = join("\n", map { ($_->{'text'} // '') . "\n" . ($_->{'words'} // '') } @$chunks);
-	unlike($all, qr/jane\@example\.com|vagina|fuck/,
-		'the code chunk text and words carry no raw private/censor terms');
-	like($all, qr/\[redacted email\]/, 'the code chunk carries the email placeholder');
-	like($all, qr/\[redacted body part\]/, 'the code chunk carries the anatomy placeholder');
-	like($all, qr/\[expletive\]/, 'the code chunk carries the expletive placeholder');
+	my ($mail_raw) = $src =~ /my \$mail = '([^']+)'/;
+	my ($anatomy_raw) = $src =~ /my \$word = '([^']+)'/;
+	my ($censor_raw) = $src =~ /# ([^\n]+)/;
+	like($all, qr/\Q$mail_raw\E/, 'the code chunk text keeps the raw email');
+	like($all, qr/\Q$anatomy_raw\E/, 'the code chunk text keeps the raw anatomy term');
+	like($all, qr/\Q$censor_raw\E/, 'the code chunk text keeps the raw censor term');
+	unlike($all, qr/\[redacted email\]|\[redacted body part\]|\[expletive\]/,
+		'the code chunk carries no privacy-filter placeholders');
 }
 
 # ---------------------------------------------------------------- memory index
@@ -139,7 +144,7 @@ subs::preload($_) for qw(
 	no warnings 'redefine';
 	local *subs::privacy_filter_apply = sub { die "boom\n" };
 	for my $helper (qw(
-		_code_index_privacy_text _semantic_privacy_text
+		_semantic_privacy_text
 		_memory_index_privacy_text _evaluation_index_privacy_text
 	)) {
 		my $got = eval { &{"subs::$helper"}($state, $raw) };
