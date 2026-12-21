@@ -418,12 +418,15 @@ sub action_19033 {
 		$value = encode_json(\@cfg);
 		$setting_data->{'app'} = 'mail';
 		$setting_data->{'value'} = $value;
+		# The endpoint list and its keys are one answer for the house, so the
+		# phone sees the endpoint added on the laptop.
+		$setting_data->{'device'} = 'all';
 		my $suds = &subs::suds_grabber();
 		foreach my $key_setting ( sort keys %{ $clean->{'keys'} || {} } ) {
 			my $raw = $clean->{'keys'}{$key_setting};
 			next unless defined $raw && length $raw;
 			my $enc = &subs::note_encrypter($suds, $raw);
-			&subs::setting_setter({ app => 'mail', setting => $key_setting, value => $enc, source => 'panel' });
+			&subs::setting_setter({ app => 'mail', setting => $key_setting, value => $enc, source => 'panel', device => 'all' });
 		}
 		&subs::setting_setter($setting_data);
 		$c->render(json => { ok => 1, endpoints => \@cfg });

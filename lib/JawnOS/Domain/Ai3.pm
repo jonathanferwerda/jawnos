@@ -800,6 +800,45 @@ sub ai_ollama_balance_row {
 	return { available => undef, currency => 'USD', note => $note };
 }
 
+# Command Code's Provider API (https://api.commandcode.ai/provider/v1) publishes
+# the account's remaining credits on GET /v1/billing/credits. Map a custom
+# endpoint's base URL to that balance endpoint; other OpenAI-compatible endpoints
+# have no common balance API and return ''. Pure, so a test pins the host rule.
+sub ai_command_code_balance_url {
+	my ($base) = @_;
+	return '' unless defined $base && !ref $base;
+	my ($scheme, $host) = $base =~ m{^(https?)://([^/]+)}i;
+	return '' unless defined $scheme && defined $host;
+	$host =~ s/:\d+$//;
+	return '' unless lc($host) =~ /(?:^|\.)commandcode\.ai$/;
+	return lc($scheme) . '://' . lc($host) . '/v1/billing/credits';
+}
+
+# The Command Code billing document as a Cost row: monthly, purchased and free
+# credits are all money a person can still spend, so the available figure is
+# their sum. Pure, so a test pins the shapes.
+sub ai_command_code_balance_row {
+	my ($doc, $code) = @_;
+	my $money = sub {
+		my ($v) = @_;
+		return (defined $v && $v =~ /^-?\d+(?:\.\d+)?$/) ? $v + 0 : undef;
+	};
+	if (ref $doc eq 'HASH' && ref $doc->{'credits'} eq 'HASH') {
+		my $c = $doc->{'credits'};
+		my @vals = map { $money->($c->{$_}) } qw(monthlyCredits purchasedCredits freeCredits);
+		if (grep { defined } @vals) {
+			my $total = 0;
+			$total += ($_ // 0) for @vals;
+			return { available => $total, currency => 'USD' };
+		}
+		return { available => undef, currency => 'USD', note => 'no balance reported' };
+	}
+	my $note = (defined $code && ($code == 401 || $code == 403))
+		? 'the API key was refused'
+		: 'could not read balance';
+	return { available => undef, currency => 'USD', note => $note };
+}
+
 # The thinning bucket a balance point falls in, relative to $now. Points inside
 # the last day are kept at their own instant; older ones keep one per hour, then
 # one per three hours, then one per day. The capture's thinning and the sync's
@@ -1192,6 +1231,24 @@ sub ai_balance_capture {
 				note      => 'enter current Alibaba Credits in the subscription card',
 			};
 		}
+	}
+	# A custom OpenAI-compatible endpoint that publishes an account balance:
+	# Command Code's Provider API reports its remaining monthly, purchased and
+	# free credits. Any other custom endpoint still reads "no balance API".
+	foreach my $p ( @{ &subs::ai_providers() } ) {
+		my $id = $p->{'id'} // '';
+		next unless &subs::ai_provider_is_custom($id);
+		my $url = &ai_command_code_balance_url($p->{'base_url'});
+		next unless length $url;
+		my $key_setting = (ref $p->{'keys'} eq 'ARRAY' && ref $p->{'keys'}[0] eq 'ARRAY') ? $p->{'keys'}[0][0] : '';
+		my $key = $key_setting ? $secret->($settings->{ $key_setting }) : '';
+		my $row = { available => undef, currency => 'USD', note => 'no key' };
+		if (length $key) {
+			my $tx = eval { $ua->get($url => { 'Authorization' => "Bearer $key" }) };
+			my $d = ($tx && !$tx->error && $tx->res->is_success) ? eval { decode_json($tx->res->body) } : undef;
+			$row = &ai_command_code_balance_row($d, ($tx && $tx->res) ? $tx->res->code : undef);
+		}
+		$money{$id} = $row;
 	}
 	# every registered provider, in the panel's own order, with a balance where
 	# there is one; a provider with no account on file is not a row at all

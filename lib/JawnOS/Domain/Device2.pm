@@ -959,9 +959,11 @@ sub ai_custom_endpoints {
 		my $values = eval { &subs::settings_grabber(\%opts) };
 		return ref $values eq 'HASH' ? $values->{'ai_custom_endpoints'} : undef;
 	};
-	my $raw = $read->();
+	# The house row wins once written; a legacy per-device row is the fallback
+	# until the next save moves the list onto the `all` row.
+	my $raw = $read->('all');
 	if (!defined $raw || (!ref $raw && !length "$raw")) {
-		$raw = $read->('all');
+		$raw = $read->();
 	}
 	my $clean = &ai_custom_endpoints_clean($raw, 0);
 	return ref $clean->{'endpoints'} eq 'ARRAY' ? $clean->{'endpoints'} : [];

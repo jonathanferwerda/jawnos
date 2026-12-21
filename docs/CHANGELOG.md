@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-21
 
+- v0.1.6745 - AI: house-share custom OpenAI-compatible endpoints and keys; read Command Code balance
 - v0.1.6744 - guide: plan 'go to tubi and find' as a browser sitemap lookup and ignore season/episode qualifiers
 - v0.1.6743 - sway desktop: keep JawnOS's own desktop entry out of native apps
 - v0.1.6742 - guide: cache successful sitemap lookups for 10 minutes

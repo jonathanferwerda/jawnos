@@ -1291,6 +1291,43 @@ sub purchase_source_uuid_parent {
 			&subs::say_it('backfill purchase_source_uuid_v1: linked ' . $linked . ' appointment(s) and ' . $ledger_linked . ' ledger row(s)');
 			return 1;
 		},
+		'ai_custom_endpoints_house_wide' => sub {
+			# The custom OpenAI-compatible endpoint list and its API keys are one
+			# answer for the house. Older builds stored them on the machine that
+			# added them, so a phone never saw the list. Copy the newest per-device
+			# value for each such setting onto the `all` row when no house row exists.
+			my $made = 0;
+			my $rows = &db_query(
+				"select setting, value, device from settings where app = ? and device != ? and value is not null and value != '' "
+				. "and (setting = ? or setting like 'custom_%_key') "
+				. "order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc",
+				'mail', &warranty_device(), 'ai_custom_endpoints'
+			)->hashes || [];
+			my %seen;
+			foreach my $row ( @{$rows} ) {
+				my $setting = $row->{'setting'} // '';
+				next unless &ai_house_setting('mail', $setting);
+				next if $seen{$setting}++;
+				my $house = &db_query(
+					'select 1 from settings where app = ? and setting = ? and device = ? limit 1',
+					'mail', $setting, &warranty_device()
+				)->hashes->[0];
+				next if $house;
+				my $now = &rightNow();
+				&db_insert('settings', {
+					app => 'mail',
+					setting => $setting,
+					value => $row->{'value'},
+					device => &warranty_device(),
+					timestamp => $now,
+					server_time => $now,
+					uuid => &random_string_creator(20)
+				});
+				$made++;
+			}
+			&say_it('backfill ai_custom_endpoints_house_wide: wrote ' . $made . ' house setting(s)');
+			return 1;
+		},
 		'audit_cadence_house_wide' => sub {
 			# The audit cadences are one answer for the whole house, but older
 			# builds wrote them onto the machine's device class. The dispatcher is

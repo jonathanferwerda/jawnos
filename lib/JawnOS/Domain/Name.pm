@@ -329,6 +329,18 @@ sub studio_shared_setting($app, $setting) {
 	return ($app eq 'studio' && ($setting eq 'pedalboards' || $setting eq 'master_racks')) ? 1 : 0;
 }
 
+# The custom OpenAI-compatible endpoint list and each endpoint's API key are one
+# answer for the house: an endpoint added on a laptop must reach the phone too.
+# They land on the `all` device row; a legacy per-device row is the fallback until
+# the next save writes the house row.
+sub ai_house_setting($app, $setting) {
+	return 0 unless defined $app && defined $setting;
+	return 0 unless $app eq 'mail';
+	return 1 if $setting eq 'ai_custom_endpoints';
+	return 1 if $setting =~ /^custom_[a-z0-9_]+_key$/;
+	return 0;
+}
+
 # An app setting that is one answer for the whole house, stored on the `all`
 # device row: a local save lands there, so every reader must ask that row rather
 # than the machine's own. The Configure controller writes these with
@@ -454,6 +466,9 @@ sub setting_setter {
 	# A peer replay keeps the device it arrived with, so an older build's
 	# per-device row cannot take the shared library over.
 	$dev = &warranty_device() if !$sync && &studio_shared_setting($app, $setting);
+	# The custom OpenAI-compatible endpoints and their keys are one answer for
+	# the house: an endpoint added on the laptop must reach the phone too.
+	$dev = &warranty_device() if !$sync && &ai_house_setting($app, $setting);
 	# The audit cadences are one answer for the whole house. The dispatcher is
 	# elected by device class (a server), so a cadence saved on a computer must
 	# land on the `all` row every machine reads rather than on the writer's own
@@ -882,9 +897,10 @@ sub setting_grabber {
 	# for the house, like a warranty, so a read with no device of its own asks
 	# the house row.
 	my $studio_house = (&studio_shared_setting($app, $settings->{'setting'}) && !$device_defined);
-	my $machine = (!$device_defined && !$warranty_house && !$studio_house && &setting_is_machine($app, $settings->{'setting'}));
+	my $ai_house = (&ai_house_setting($app, $settings->{'setting'}) && !$device_defined);
+	my $machine = (!$device_defined && !$warranty_house && !$studio_house && !$ai_house && &setting_is_machine($app, $settings->{'setting'}));
 	$settings->{'device'} = $settings->{'device'} || ($machine ? &setting_machine_device() : &device_setter());
-	$settings->{'device'} = &warranty_device() if $warranty_house || $studio_house;
+	$settings->{'device'} = &warranty_device() if $warranty_house || $studio_house || $ai_house;
 	my $returner;
 	# benign and settings are parameters of this sub, not columns of the settings
 	# table; riding into the where clause they made the select die with 'no such
@@ -924,7 +940,7 @@ sub setting_grabber {
 			$returner = $list->[0]->{'value'};
 		}
 	}
-	if (($warranty_house || $studio_house) && !(defined $returner && length $returner)) {
+	if (($warranty_house || $studio_house || $ai_house) && !(defined $returner && length $returner)) {
 		# an older build stored these per device; read this device's row until
 		# the house one has been written
 		my $legacy_setting = $warranty_house ? 'warranty' : $settings->{'setting'};
@@ -1594,6 +1610,20 @@ sub settings_grabber {
 	foreach my $s ( @{$list } ) {
 		next unless defined $s->{'setting'};
 		$returner->{$s->{'setting'}} = $s->{'value'};
+	}
+	# The custom OpenAI-compatible endpoint list and each custom key are house
+	# rows: read them from `all` so a list saved on one machine reaches every
+	# other, while a legacy per-device row still answers until the next save.
+	if (!$device_defined && ($app // '') eq 'mail') {
+		my $wanted = $settings->{'settings'};
+		my $house = eval { &db_raw('select * from settings where app=? and device=?', $app, &warranty_device()) } || [];
+		foreach my $row ( @{$house} ) {
+			my $name = $row->{'setting'} // '';
+			next unless &ai_house_setting($app, $name);
+			next if $wanted && !grep { $_ eq $name } @{$wanted};
+			next if $settings->{'subsetting'} && (($row->{'subsetting'} // '') ne $settings->{'subsetting'});
+			$returner->{$name} = $row->{'value'};
+		}
 	}
 	# The Studio's saved pedalboard and mastering-rack libraries are one library
 	# each for the house, stored on the house row (device 'all'). However this
