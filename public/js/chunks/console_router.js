@@ -102,6 +102,11 @@ var jawnosConsoleCommands = {
 		else if (on === 'off') { window.jawnos_eye_right_click = 0; }
 		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
 	},
+	// A Super tap in the desktop session toggles the start menu; the same press
+	// closes it again when it is already open.
+	startMenu: function (a) {
+		if (typeof startMenuToggle === 'function') { startMenuToggle(); }
+	},
 	appointmentDetailGrabber: function (a) {
 		if (typeof appointmentDetailGrabber === 'function') { appointmentDetailGrabber(String(a[0]), String(a[1])); }
 	},

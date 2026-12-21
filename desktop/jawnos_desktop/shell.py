@@ -59,6 +59,38 @@ POLL_SECONDS = 0.5
 SWAY_POLL_SECONDS = 10.0
 USAGE_SECONDS = 60.0
 MUSIC_SECONDS = 5.0
+# Native notification cards: poll the manager's newest notices, show the new
+# ones as a surface anchored top-right, and keep at most four.
+NOTIFY_SECONDS = 3.0
+NOTICE_TTL_MS = 9000
+NOTICE_MAX = 4
+
+
+def notice_key(notice):
+    """A stable identity for one notification row."""
+    if not isinstance(notice, dict):
+        return ""
+    uuid = str(notice.get("uuid") or "")
+    if uuid:
+        return uuid
+    fallback = "%s|%s|%s" % (notice.get("timestamp") or "",
+                             notice.get("app") or "",
+                             notice.get("title") or "")
+    return "" if fallback == "||" else fallback
+
+
+def unseen_notices(notifications, seen):
+    """The notices whose key is not in ``seen`` yet, in the order given."""
+    out = []
+    if not isinstance(notifications, list):
+        return out
+    for notice in notifications:
+        if not isinstance(notice, dict):
+            continue
+        key = notice_key(notice)
+        if key and key not in seen:
+            out.append(notice)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -187,8 +219,14 @@ class _LayerShell:
             return True
         return False
 
-    def claim(self, widget, height):
-        """Make ``widget`` a top-layer panel; False means use the fallback."""
+    def claim(self, widget, height, anchors=None, zone=None, layer=None,
+              keyboard=None):
+        """Make ``widget`` a layer surface; False means use the fallback.
+
+        ``height`` is the session bar's exclusive zone. The notification
+        surface passes ``anchors=ANCHOR_TOP|ANCHOR_RIGHT`` and ``zone=0`` for
+        an overlay in the top-right corner that reserves no workspace space.
+        """
         if QGuiApplication is None:
             return False
         if QGuiApplication.platformName() != "wayland":
@@ -214,11 +252,15 @@ class _LayerShell:
             if not window:
                 return False
             ref = ctypes.c_void_p(window)
-            anchors = self.ANCHOR_TOP | self.ANCHOR_LEFT | self.ANCHOR_RIGHT
-            self._funcs["anchors"](ref, anchors)
-            self._funcs["layer"](ref, self.LAYER_TOP)
-            self._funcs["zone"](ref, int(height))
-            self._funcs["keyboard"](ref, self.KEYBOARD_NONE)
+            if anchors is None:
+                anchors = self.ANCHOR_TOP | self.ANCHOR_LEFT | self.ANCHOR_RIGHT
+            self._funcs["anchors"](ref, int(anchors))
+            self._funcs["layer"](ref, int(self.LAYER_TOP if layer is None else layer))
+            if zone is None:
+                self._funcs["zone"](ref, int(height))
+            else:
+                self._funcs["zone"](ref, int(zone))
+            self._funcs["keyboard"](ref, int(self.KEYBOARD_NONE if keyboard is None else keyboard))
             return True
         except Exception as exc:
             LOG.warning("layer-shell-qt could not claim the bar (%s); "
@@ -260,6 +302,23 @@ QWidget#bar QPushButton#launcher {
     padding: 0 10px;
 }
 QWidget#bar QPushButton#launcher:hover { background-color: #e6b800; }
+"""
+
+# Native notification cards: the same near-black ground, a lighter rim and the
+# title above the message.
+_TOAST_QSS = """
+QWidget#toast {
+    background-color: #1e2229;
+    border: 1px solid #3b4252;
+    border-radius: 10px;
+}
+QWidget#toast QLabel#toast_title { color: #eceff4; font-weight: bold; font-size: 13px; }
+QWidget#toast QLabel#toast_body { color: #d8dee9; font-size: 12px; }
+QWidget#toast QPushButton#toast_close {
+    background: transparent; border: none; color: #d8dee9;
+    padding: 0 3px; font-size: 12px;
+}
+QWidget#toast QPushButton#toast_close:hover { color: #ffffff; }
 """
 
 # Friendly names for the app ids the session actually sees. Anything else falls
@@ -376,12 +435,144 @@ def _prepare_wayland_env():
 # The bar
 # --------------------------------------------------------------------------
 
+class _ToastCard(QWidget):
+    """One notification card; a press or its timer dismisses it."""
+
+    def __init__(self, notice, on_close):
+        super().__init__()
+        self._on_close = on_close
+        self.setObjectName("toast")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(2)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        title = QLabel(str(notice.get("title") or "JawnOS"))
+        title.setObjectName("toast_title")
+        title.setWordWrap(True)
+        head.addWidget(title, 1)
+        close = QPushButton("\u2715")
+        close.setObjectName("toast_close")
+        close.setToolTip("Dismiss")
+        close.clicked.connect(lambda: self._on_close(self))
+        head.addWidget(close, 0)
+        lay.addLayout(head)
+        body_text = str(notice.get("message") or "")
+        if body_text:
+            body = QLabel(body_text)
+            body.setObjectName("toast_body")
+            body.setWordWrap(True)
+            lay.addWidget(body)
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._on_close(self))
+        timer.start(NOTICE_TTL_MS)
+        self._timer = timer
+
+    def mouseReleaseEvent(self, event):
+        self._on_close(self)
+        super().mouseReleaseEvent(event)
+
+
+class ToastWindow(QWidget):
+    """The native JawnOS notification cards, upper right, over native apps.
+
+    A layer-shell surface anchored top+right with no exclusive zone and no
+    keyboard focus. Cards stack newest first, at most NOTICE_MAX; each goes
+    away after NOTICE_TTL_MS or on a press. The window hides itself while
+    empty so it never takes pointer hits from the application underneath.
+    """
+
+    def __init__(self, args):
+        super().__init__()
+        self.args = args
+        self.using_layer_shell = False
+        self._cards = []
+        self.setObjectName("toasts")
+        self.setWindowTitle("JawnOS notifications")
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowStaysOnTopHint
+                            | Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setStyleSheet(_TOAST_QSS)
+        self.setFixedWidth(380)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(6, 6, 6, 6)
+        self._layout.setSpacing(6)
+        self._layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._claim_surface()
+        self.hide()
+
+    def _claim_surface(self):
+        if not self.args.no_layer_shell and not _desktop_blocks_layer_shell():
+            if QGuiApplication.platformName() == "wayland":
+                if _LAYER_SHELL.claim(
+                        self, 0,
+                        anchors=_LAYER_SHELL.ANCHOR_TOP | _LAYER_SHELL.ANCHOR_RIGHT,
+                        zone=0, layer=_LAYER_SHELL.LAYER_TOP,
+                        keyboard=_LAYER_SHELL.KEYBOARD_NONE):
+                    self.using_layer_shell = True
+                    LOG.info("notifications are a layer-shell overlay")
+                    return
+        # A normal frameless window falls back to the top-right corner on X11;
+        # on Wayland without layer-shell it floats wherever the compositor puts it.
+        QTimer.singleShot(0, self._place)
+
+    def _place(self):
+        if self.using_layer_shell or QGuiApplication.platformName().startswith("wayland"):
+            return
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        geometry = screen.geometry()
+        self.adjustSize()
+        self.move(geometry.x() + geometry.width() - self.width() - 8,
+                  geometry.y() + 8)
+        self.raise_()
+
+    def add_notice(self, notice):
+        if not isinstance(notice, dict):
+            return
+        card = _ToastCard(notice, self.close_card)
+        self._cards.append(card)
+        self._layout.insertWidget(0, card)
+        while len(self._cards) > NOTICE_MAX:
+            self._drop(self._cards[0])
+        self.adjustSize()
+        self.show()
+        if not self.using_layer_shell:
+            self._place()
+        self.raise_()
+
+    def _drop(self, card):
+        try:
+            self._cards.remove(card)
+        except ValueError:
+            return
+        try:
+            card.setParent(None)
+            card.deleteLater()
+        except Exception:
+            pass
+
+    def close_card(self, card):
+        self._drop(card)
+        if self._cards:
+            self.adjustSize()
+        else:
+            self.hide()
+
+
 class _Signals(QObject):
     """Worker -> GUI hand-off (Qt queues these onto the GUI thread)."""
 
     sway = Signal(object, str, str)
     usage = Signal(str, bool)
     music = Signal(object)
+    notices = Signal(object)
     quit = Signal()
 
 
@@ -399,6 +590,9 @@ class Shell(QWidget):
         self._icon_cache = {}
         self.using_layer_shell = False
         self.clock_timer = None
+        self.toasts = None
+        self._notice_keys = set()
+        self._notices_seeded = False
 
         self.signals = _Signals(self)
         self.setObjectName("bar")
@@ -412,6 +606,7 @@ class Shell(QWidget):
         self.signals.sway.connect(self.apply_sway)
         self.signals.usage.connect(self.set_usage)
         self.signals.music.connect(self.set_music)
+        self.signals.notices.connect(self.apply_notices)
         self.signals.quit.connect(self.quit)
 
     # ---- window shape ----------------------------------------------------
@@ -675,10 +870,39 @@ class Shell(QWidget):
         else:
             self.music_label.setVisible(False)
 
+    # ---- manager: native notification cards ------------------------------
+
+    def apply_notices(self, rows):
+        """Show the notices this session has not shown yet.
+
+        The first batch seeds the seen set from history, so starting the bar
+        never replays old notices; later batches show only new ones.
+        """
+        if not isinstance(rows, list):
+            return
+        if not self._notices_seeded:
+            for row in rows:
+                key = notice_key(row)
+                if key:
+                    self._notice_keys.add(key)
+            self._notices_seeded = True
+            return
+        fresh = unseen_notices(rows, self._notice_keys)
+        for row in rows:
+            key = notice_key(row)
+            if key:
+                self._notice_keys.add(key)
+        if self.toasts is None:
+            return
+        for row in reversed(fresh[:NOTICE_MAX]):
+            self.toasts.add_notice(row)
+
     # ---- lifecycle -------------------------------------------------------
 
     def start(self):
         self.show()
+        if self.toasts is None:
+            self.toasts = ToastWindow(self.args)
         LOG.debug("bar size hint %s, minimum %s, font height %d",
                   self.sizeHint(), self.minimumSizeHint(),
                   self.fontMetrics().height())
@@ -761,6 +985,9 @@ class Shell(QWidget):
         if self.worker is not None:
             self.worker.stop_now()
             self.worker = None
+        if self.toasts is not None:
+            self.toasts.close()
+            self.toasts = None
 
     def quit(self):
         self.stop()
@@ -791,6 +1018,7 @@ class _Worker(threading.Thread):
         self._last_sway = 0.0
         self._last_usage = 0.0
         self._last_music = 0.0
+        self._last_notices = 0.0
         self._sway_warned = False
         self._playerctl = (shutil.which("playerctl")
                            if shell.music_enabled else None)
@@ -828,6 +1056,7 @@ class _Worker(threading.Thread):
                         "indicators stay empty")
 
         self._refresh_sway()
+        self._refresh_notices()
         while not self.stop.wait(POLL_SECONDS):
             now = time.monotonic()
             if self._want_sway.is_set() or \
@@ -838,6 +1067,8 @@ class _Worker(threading.Thread):
                 self._refresh_usage()
             if self._playerctl and now - self._last_music >= MUSIC_SECONDS:
                 self._refresh_music()
+            if now - self._last_notices >= NOTIFY_SECONDS:
+                self._refresh_notices()
 
     # ---- Sway ------------------------------------------------------------
 
@@ -937,6 +1168,24 @@ class _Worker(threading.Thread):
         else:
             self._emit(self.signals.usage,
                        "Today " + usage.format_duration(total), True)
+
+    # ---- native notifications -------------------------------------------
+
+    def _refresh_notices(self):
+        self._last_notices = time.monotonic()
+        try:
+            if self._client is None:
+                self._client = usage.ManagerClient(
+                    jawn_dir=self.shell.jawn_dir, timeout=4.0)
+            answer = self._client.get_json("/manager/notifications/status")
+        except Exception as exc:
+            LOG.debug("notifications are unavailable: %s", exc)
+            return
+        if not isinstance(answer, dict):
+            return
+        rows = answer.get("notifications")
+        if isinstance(rows, list):
+            self._emit(self.signals.notices, rows)
 
     # ---- now playing -----------------------------------------------------
 

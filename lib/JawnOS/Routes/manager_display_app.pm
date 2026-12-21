@@ -12,6 +12,7 @@ sub routes {
 	[99900, 'get', '/manager/display', 'action_99900'],
 	[99901, 'post', '/manager/display/save', 'action_99901'],
 	[99902, 'post', '/manager/display/house_remove', 'action_99902'],
+	[99903, 'get', '/manager/display/pick', 'action_99903'],
 	);
 }
 

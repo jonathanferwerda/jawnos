@@ -623,6 +623,20 @@ class ManagerClient:
         raw = self._send(path, None, None, limit=limit, timeout=timeout)
         return raw.decode("utf-8", "replace") if raw is not None else None
 
+    def get_bytes(self, path, limit=8 * 1024 * 1024, timeout=None):
+        """GET raw bytes (a wallpaper picture, a file) with the house session."""
+        return self._send(path, None, None, limit=limit, timeout=timeout)
+
+    def get_json(self, path, timeout=None):
+        """GET one JSON answer from the manager, or None when it cannot."""
+        raw = self._send(path, None, None, timeout=timeout)
+        if raw is None:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            return None
+
     def post_session(self, record):
         """POST one finished span. Returns True when the manager accepted it."""
         answer = self._request("/manager/usage/session", record)

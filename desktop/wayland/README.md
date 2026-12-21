@@ -5,13 +5,13 @@ the session** (its embedded view is an ordinary tiled window, with `jawnos-shell
 as the top bar), and the bar names the app in front. Zed included. Read
 `desktop/README.md` first; this builds on it.
 
-> These files are a **starting point, not a verified configuration**. The bar and
-> config compile in this tree, but they have not been run on a Sway box here
-> (`sway` is not installed in this checkout). The app ids in `sway.conf`
-> (`jawnos-desktop`, `zed`, `foot`) come from the programs' own names — check
-> yours with `swaymsg -t get_tree` and adjust. The Qt shell pins its Wayland
-> app id to `jawnos` (the desktop entry) so a launch through `python3` does not
-> present as `python3`; accept both spellings in a window rule.
+> The VM103 image session (`desktop/mkosi`) boots this Sway session; the table
+> and laptop migrate next, table first (`docs/desktop-wayland.md`). The app ids
+> in `sway.conf` (`jawnos-desktop`, `zed`, `foot`) come from the programs' own
+> names — check yours with `swaymsg -t get_tree` and adjust. The Qt shell pins
+> its Wayland app id to `jawnos` (the desktop entry) so a launch through
+> `python3` does not present as `python3`; accept both spellings in a window
+> rule.
 
 ## Why Sway, and what it does and does not give you
 
@@ -29,6 +29,10 @@ normal window, and give the session its own bar:
 
 That is **JawnOS's own bar**. It is a small Qt app
 (`desktop/jawnos_desktop/shell.py`), not a change to the web UI.
+
+The owned decisions and the migration plan for the laptop and table are in
+`docs/desktop-wayland.md`; this file is the setup guide for the files in this
+directory.
 
 ## The machine: HP ProDesk/EliteDesk G3, i5-6500T
 
@@ -71,11 +75,13 @@ sudo pacman -S zed
 
 | File | Goes to | What it does |
 |---|---|---|
-| `sway.conf` | `~/.config/sway/config` | floats Zed/foot/Nautilus, leaves the manager an ordinary tiled window, keybinds, starts the session and the bar |
+| `sway.conf` | `~/.config/sway/config` | floats Zed/foot/Nautilus, leaves the manager an ordinary tiled window, maps a Super tap to the JawnOS start menu, keybinds, starts the session, wallpaper helper and bar |
 | `jawnos-session` | run from `sway.conf`'s `exec` | starts the sound server, then jawn (and the BLE bridge), waits for the port, and opens the view |
 | `jawnos-audio` | run by `jawnos-session` | starts PipeWire, pipewire-pulse and WirePlumber when the session has not, and says so plainly when the view would have no audio |
-| `../jawnos-shell` | run from `sway.conf`'s `exec` | the JawnOS session bar (launcher, workspaces, focused app, today's app time, clock, optional now-playing) |
-| `../jawnos_desktop/shell.py` | imported by `jawnos-shell` | the bar's implementation |
+| `../jawnos-shell` | run from `sway.conf`'s `exec` | the JawnOS session bar (launcher, workspaces, focused app, today's app time, clock, optional now-playing, native notification cards) |
+| `../jawnos_desktop/shell.py` | imported by `jawnos-shell` | the bar and notification-card implementation |
+| `../jawnos-wallpaper` | run from `sway.conf`'s `exec` | keeps swaybg on the JawnOS Display pick (including shuffle and theme changes) |
+| `../jawnos_desktop/wallpaper.py` | imported by `jawnos-wallpaper` | the wallpaper helper's implementation |
 
 Adjust the `~/jawnos` paths in `sway.conf` to wherever the tree lives on the box.
 

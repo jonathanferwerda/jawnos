@@ -19,6 +19,7 @@ sub routes {
 	[13164, 'post', '/manager/start_menu/forget', 'action_13164'],
 	[13286, 'get', '/manager/start_menu/htop_viewer', 'action_13286'],
 	[48605, 'post', '/manager/start_menu/favourite', 'action_48605'],
+	[48606, 'post', '/manager/start_menu/toggle', 'action_48606'],
 	[13872, 'get', '/manager/qrcode_generator', 'action_13872'],
 	[14367, 'post', '/manager/ticket_privilege', 'action_14367'],
 	[14550, 'get', '/manager/delete_ticket', 'action_14550'],

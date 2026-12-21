@@ -127,6 +127,21 @@ def cmd_watch(args):
         return 0
 
 
+def cmd_start_menu(args):
+    """Toggle the JawnOS start menu through the manager's console channel."""
+    from . import usage
+    try:
+        client = usage.ManagerClient(jawn_dir=core.load_settings().get("jawn_dir"))
+        answer = client.post_form("/manager/start_menu/toggle", {})
+    except Exception as exc:  # noqa: BLE001 - a CLI reports, never crashes
+        sys.stderr.write("jawnosctl: start menu failed: %s\n" % exc)
+        return 1
+    if isinstance(answer, dict) and answer.get("ok"):
+        return 0
+    sys.stderr.write("jawnosctl: the manager did not answer the start menu\n")
+    return 1
+
+
 def cmd_open(args):
     # App access on Enforce refuses a plain browser. The installed app holds
     # the key, so prefer it; a headless box has no GUI and falls back to the
@@ -424,6 +439,7 @@ def build_parser():
     p.add_argument("--interval", type=int, default=60, help="seconds between checks (minimum 10)")
     p.set_defaults(func=cmd_watch)
     sub.add_parser("open", help="open the JawnOS UI (the app when installed, else a browser)").set_defaults(func=cmd_open)
+    sub.add_parser("start-menu", help="toggle the JawnOS start menu (the Super key on Sway)").set_defaults(func=cmd_start_menu)
 
     p = sub.add_parser("log", help="show jawn's log")
     p.add_argument("-n", "--lines", type=int, default=200)

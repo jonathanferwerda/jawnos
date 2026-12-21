@@ -44,7 +44,8 @@ const cases = [
  [{cmd:'setAppointmentAttr', args:['house','status','on']}, 'setAppointmentAttr', ['house','status','on']],
  [{cmd:'otaUploaderPercent', args:['uploading','42%']}, 'otaUploaderPercent', ['uploading','42%']],
  [{cmd:'jawnosClockAlarmRing', args:[{uuid:'a1'}]}, 'jawnosClockAlarmRing', [{uuid:'a1'}]],
- [{cmd:'ticketList', args:[]}, 'ticketList', []]
+ [{cmd:'ticketList', args:[]}, 'ticketList', []],
+ [{cmd:'startMenu', args:[]}, 'startMenu', []]
 ];
 let fail=0;
 for (const [s,cmd,args] of cases) {

@@ -1,0 +1,271 @@
+# JawnOS on Sway — the desktop environment
+
+**Status:** under way (decided 2026-12-21). The table migrates first; the laptop
+stays on XFCE until the Sway session feels solid. The setup guide for the
+existing files is `desktop/wayland/README.md`; this document owns the decisions,
+the session shape and the order of work.
+
+## The decision
+
+JawnOS stops being an app that runs inside XFCE. It owns the desktop **session**
+on top of **Sway**, the same way the OS image already does (the image's session
+was built and booted on VM103, `docs/roadmap.md` step 3).
+
+- The **table** is the test box for everything here.
+- The **laptop** stays on Manjaro/XFCE until the table's Sway session is solid,
+  then moves the same way. XFCE stays installed as the fallback session on both.
+- **Sway is the compositor and window manager.** JawnOS owns the session, the
+  bar, the launcher/start menu, the notification surface and the wallpaper —
+  not the surface stacking itself.
+- **Why Sway, not X11:** under one compositor the JawnOS page, JawnOS's own
+  native windows (the floating Jawn/voice widget, future native surfaces) and
+  external native apps are all peer top-level surfaces. They tile, tab, float
+  and stack interchangeably. On X11 the page had to be one X window either
+  above or below every native window as a whole; that is the limitation this
+  removes.
+- **The page is a window, not the wallpaper.** Sway owns the stack, so
+  `swaybg` paints the wallpaper and `jawnos-shell` (layer-shell `top` with an
+  exclusive zone) is the persistent bar. JawnOS's page is a normal
+  fullscreen/tiled window; the HTML taskbar and start menu travel with it.
+
+## Decisions taken with the owner (2026-12-21)
+
+1. **Tray lives in JawnOS.** The dock/taskbar inside JawnOS already does what
+   the XFCE panel's plugins were doing (sound, network, power, notifications,
+   clock, desktop, workspaces). No external SNI/XEmbed tray host: do not start
+   `nm-applet`, `blueman-applet`, `pamac-tray`, `xfce4-clipman` or
+   `xfce4-power-manager` in the Sway session. Use the JawnOS apps (Network,
+   Sound, Power, Notifications) and open `blueman-manager`/`pamac-manager` by
+   hand when a native tool is needed.
+2. **Native JawnOS notifications.** No `mako` and no `xfce4-notifyd`: JawnOS
+   shows its own notification cards in the upper-right corner, as a native
+   surface so they are visible over native apps. The source of truth is the
+   same `notification_sender` → `/manager/notifications/status` data the page's
+   `jawnos_notice` stack already reads.
+3. **JawnOS manages power.** The Power app, the leave dialog and the house's
+   own readings cover suspend, shutdown, restart and battery. No
+   `xfce4-power-manager`; logind handles the lid switch. Any compositor-level
+   idle/lock hook stays optional and is wired to JawnOS where needed.
+4. **The floating Jawn/voice widget migrates cleanly** — no X11-only
+   positioning, type hints or global-pointer assumptions left on Sway.
+5. **Guide's desktop read/control ports to Sway** — window identity, OCR and
+   window actions must work with native Wayland windows, not only XWayland.
+6. **Table first.** Laptop unchanged until tested.
+7. **Super opens the JawnOS start menu.** A Super tap is bound to the JawnOS
+   start menu (the XFCE Whisker menu and `xcape Super_L=Alt_L|F1` are not used
+   under Sway). `Super_L` alone toggles; Super+key combos still work.
+8. **Wallpaper follows JawnOS Display, including frequent changes.** `shuffle`
+   and a changed pick (and the theme) update the Sway wallpaper without
+   restarting the session, the way the page's backdrop changes today.
+
+## Session shape on Sway
+
+```
+Sway (WLROOT; XWayland for X11-only apps)
+├── jawn (server/workers, systemd --user jawnos-watch)
+├── jawnos-desktop --webview     Qt WebEngine page, tiled/fullscreen (app_id jawnos)
+├── jawnos-shell                  Qt layer-shell bar: launcher, workspaces,
+│                                 focused app, app time, clock, [taskbar]  (30px exclusive zone)
+├── jawnos-wallpaper              keeps swaybg on the device's Display pick
+├── jawnos-usage                  Sway focus watcher -> usage_sessions (app time)
+├── jawnos-voice(+widget)         wake listener + floating Jawn (native Wayland window)
+├── native apps                   foot, fuzzel, Zed, Chromium, ... (tiled/floating)
+└── polkit-gnome-agent            privilege prompts (the only XDG agent needed)
+```
+
+Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
+`xfdesktop`, `xfsettingsd`, `xfce4-power-manager`, `xfce4-notifyd`,
+`xfce4-screensaver`, `xfce4-clipman`, `nm-applet`, `blueman-applet`,
+`pamac-tray`, `xcape`, `xfce-panel-workaround`.
+
+## What already exists
+
+| Piece | Where | State |
+|---|---|---|
+| Qt desktop window on Wayland | `desktop/jawnos_desktop/qt_shell.py` (`prepare_wayland_env`), `--webview` | ready; runs on VM103 |
+| Session bar | `desktop/jawnos_shell` / `desktop/jawnos_desktop/shell.py` | layer-shell top bar, launcher (fuzzel), Sway workspaces, focused app, today's app time, now playing, clock; no taskbar list/tray yet |
+| Session launcher | `desktop/wayland/jawnos-session`, `jawnos-audio` | starts audio, jawn, the view; read for the image's session |
+| Sway config | `desktop/wayland/sway.conf`, image config `desktop/mkosi/mkosi.extra/opt/jawnos/home-skel/.config/sway/config` | installed session; pinned by `t/209` |
+| App time | `desktop/jawnos_desktop/usage.py` (Sway focus source) | `swaymsg -t subscribe` + tree; systemd unit passes `WAYLAND_DISPLAY`/`SWAYSOCK` |
+| Floating Jawn obstacles | `desktop/jawnos_desktop/desktop_obstacles.py` (`sway_windows`) | Sway tree reader exists; X11 reader used when on X11 |
+| Clipboard | `lib/JawnOS/Platform/Shell.pm` | already tries `xclip`/`xsel`, then `wl-paste`/`wl-copy` |
+| Input injection | `perl/remote_input.pl` via `JawnOS::Platform::Shell` | `wtype`/`ydotool`/`dotool` backends exist; `ydotool`/`wtype` are in the Manjaro repos |
+| Screen geometry | `perl/remote_input.pl` | `swaymsg -t get_outputs` path exists |
+| Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` | `swaymsg output … mode`; copy/install on the two boxes |
+| Guide native window control | `scripts/desktop_x11.pl`, `lib/JawnOS/Domain/GuideDevice.pm` | **X11 only**; needs a Sway backend (see below) |
+| Voice widget | `desktop/jawnos_desktop/widget.py`, `pointer.py` | **X11-only placement/type hints/global pointer**; `grim` screenshot path already exists; `desktop_obstacles` Sway path exists |
+
+## Built so far (2026-12-21, first slice)
+
+- **Docs:** this file, linked from `desktop/wayland/README.md` and `docs/roadmap.md`.
+- **Super → start menu:** `jawnosctl start-menu` → `POST /manager/start_menu/toggle`
+  (`manager_misc4.pm` `action_48606`) → `startMenu` console command →
+  `startMenuToggle()`; `desktop/wayland/sway.conf` binds
+  `bindsym --release Super_L exec $jawnos/desktop/jawnosctl start-menu`.
+  Tests: `t/2087-sway-desktop-controls.t`.
+- **Wallpaper:** `GET /manager/display/pick` (`manager_display_app.pm`
+  `action_99903`), `desktop/jawnos-wallpaper` + `desktop/jawnos_desktop/wallpaper.py`,
+  `ManagerClient.get_bytes`/`get_json`, the `install.sh` link and the
+  `sway.conf` start line. Tests: `t/2088-sway-wallpaper.t`,
+  `desktop/tests/test_wallpaper.py`.
+- **Native notifications:** `jawnos-shell`'s `ToastWindow` (layer-shell `top`,
+  anchored top+right, zone 0) and its 3 s `/manager/notifications/status` poll;
+  the first batch seeds history and only new notices show, up to four. Tests:
+  `t/2089-sway-native-notifications.t`, `desktop/tests/test_shell_notices.py`.
+
+## Building blocks to add
+
+### 1. Session and session services for the Manjaro boxes
+
+- Packages (all in the Manjaro repos, none installed yet on laptop/table):
+  `sway`, `swaybg`, `swayidle`, `swaylock`, `foot`, `fuzzel`, `mako` (optional
+  fallback, not used), `wl-clipboard`, `grim`, `slurp`, `layer-shell-qt`,
+  `xdg-desktop-portal-wlr`, `xorg-xwayland`, `wtype`, `ydotool`,
+  `brightnessctl`, `playerctl`. Already installed: `pyside6`, `qt6-webengine`,
+  `qt6-wayland`, `gtk-layer-shell`, PipeWire/Pulse/WirePlumber,
+  `xdg-desktop-portal` + `-gtk`, `networkmanager`, `blueman`, `polkit-gnome`.
+- LightDM session entry `/usr/share/wayland-sessions/jawnos.desktop` (LightDM
+  already reads that directory; `xfce-wayland.desktop` is there) with a small
+  wrapper that exports the session environment and execs
+  `sway -c ~/.config/sway/config`. Keep `xfce.desktop` selectable as rollback.
+- Systemd user env: import `WAYLAND_DISPLAY`, `SWAYSOCK`,
+  `XDG_CURRENT_DESKTOP` and `DISPLAY` (XWayland) in the session
+  (`dbus-update-activation-environment --systemd …` or
+  `systemctl --user import-environment …`) so user units (`jawnos-voice`,
+  `jawnos-usage` when the session starts them) see the session.
+- The session starts: `jawnos-session` (audio/jawn/view), `jawnos-wallpaper`,
+  `jawnos-shell`, `jawnos-usage`, `polkit-gnome-authentication-agent-1`, and
+  XDG autostart is not processed by Sway (no `xfce-*` entries leak in).
+- Where XFCE services had a job, the replacement is: network → JawnOS Network
+  app (and `nm-applet` only on demand), sound → JawnOS Sound/taskbar,
+  power/battery → JawnOS Power, notifications → JawnOS native notifications,
+  screen lock → `swaylock` (when compositor lock is wanted) + JawnOS's own
+  in-page lock, clipboard history → `cliphist` (optional; `wl-clipboard`
+  alone covers copy/paste), display modes → `jawnos-display`.
+
+### 2. Super → JawnOS start menu
+
+- `jawnosctl start-menu` POSTs `/manager/start_menu/toggle`; the route sends the
+  `startMenu` console command to the page; `console_router.js` calls
+  `startMenuToggle()`. The toggle closes the menu if it is open.
+- `sway.conf`: `bindsym --release Super_L exec $jawnos/desktop/jawnosctl start-menu`.
+  A Super tap toggles; Super+arrow/Q/Shift shortcuts in the page keep working
+  when the page has focus. (`xcape`/Whisker menu are XFCE-only.)
+- **Built:** CLI command, route/console command, sway binding, help topic line
+  and `t/2087-sway-desktop-controls.t`.
+
+### 3. Wallpaper sync (`jawnos-wallpaper`)
+
+- `GET /manager/display/pick` returns `{ ok, wallpaper: <wallpaper_pick>, background_colour }`
+  for this machine — the same pick the page's `__specs.wallpaper` carries.
+- `desktop/jawnos-wallpaper` (`desktop/jawnos_desktop/wallpaper.py`) polls the
+  route (every ~20 s) and keeps one `swaybg` alive: a landscape/house picture
+  is downloaded with the desktop's ticket to
+  `$XDG_STATE_HOME/jawnos/wallpaper.<ext>` and given to `swaybg -i … -m fill`;
+  `plain`/`theme`-no-picture gives `swaybg -c <background_colour>`. A changed
+  pick (including shuffle's timeout window and a theme switch) restarts
+  `swaybg`; an unchanged pick does nothing. Opacity below 1 is blended with
+  ImageMagick when it is installed.
+- `sway.conf` starts `jawnos-wallpaper` instead of a fixed `swaybg` line.
+- **Built:** route, helper, installer link, sway start line and tests
+  (`t/2088-sway-wallpaper.t`, `desktop/tests/test_wallpaper.py`).
+
+### 4. Native JawnOS notifications
+
+- A native top-right notification surface (layer-shell `top`, anchored
+  top+right, no exclusive zone, keyboard none), owned by `jawnos-shell`
+  (`ToastWindow`), polls `/manager/notifications/status` every 3 s and draws
+  cards for new notices. The first response seeds the baseline so a restart
+  never replays history; a card dismisses itself and the newest four stand.
+- **Built:** `ToastWindow`, the worker poll, `apply_notices`, and tests
+  (`t/2089-sway-native-notifications.t`, `desktop/tests/test_shell_notices.py`).
+  Still open: clicking a card opens its app (today a press dismisses it).
+- The page's own `jawnos_notice` stack (`notifications_toast.js`) stays for
+  in-page notices; server notifications are shown natively on the Sway desktop
+  rather than through `mako`/`xfce4-notifyd`.
+
+### 5. Native apps as JawnOS apps (Sway IPC)
+
+- **Window data:** `swaymsg -t get_tree` / `swaymsg -t subscribe '["window"]'`
+  (already used by `usage.py` and `desktop_obstacles.py`): `con_id`, `app_id`,
+  `name`, focused/floating/fullscreen/scratchpad state. Wayland `app_id` is
+  usually the desktop-entry id; XWayland windows carry
+  `window_properties.class` (mapped by `usage.container_app_key`).
+- **Actions:** `swaymsg [con_id=N] focus` / `kill` / `fullscreen toggle` /
+  `floating toggle` / `move scratchpad` / `scratchpad show`. No extra Wayland
+  client library is needed for v1; a foreign-toplevel client is optional if
+  push events are wanted independent of `swaymsg`.
+- **Catalogue:** scan XDG desktop entries (`/usr/share/applications`,
+  `~/.local/share/applications`, flatpak/snap exports), filter hidden/no-display,
+  resolve icons, launch via `gtk-launch`/`gio launch` from the session. `fuzzel`
+  already reads `.desktop` entries for the bar's launcher; the HTML start menu
+  gets the same catalogue.
+- **Taskbar:** `jawnos-shell` gains the window list (Sway tree) alongside the
+  existing bar; the HTML taskbar in the page shows the same native windows via
+  the relay when the page is visible. Dock/taskbar remains JawnOS's own — the
+  replacement for the XFCE panel's tasklist.
+- **Workspaces:** Sway workspaces are the real desktops (the bar already lists
+  them); JawnOS's in-page desks stay an in-page concept until we decide to
+  align them. Product decision, not blocking the first slice.
+- **Stackability:** all of the above are ordinary Sway surfaces, so the page,
+  floating Jawn/voice widget and native apps tile/tab/float together.
+
+### 6. Voice widget / floating Jawn on Wayland
+
+- Remove the X11 assumptions: `Gdk.Window.set_type_hint(NOTIFICATION)`,
+  `set_keep_above`, `window.stick()`, `window.move()` and global pointer
+  queries. Use `gtk-layer-shell` (already installed) for a layer surface, or
+  Sway floating rules + `swaymsg` positioning.
+- `grim` capture already exists; `desktop_obstacles.sway_windows` already
+  supplies avoidance; pointer gaze becomes local pointer events on the widget
+  surface (Wayland has no global pointer for clients).
+- The widget's systemd unit needs the session environment (or the desktop app
+  starts it inside the session as it already does with `--desktop-pid`).
+
+### 7. Guide desktop read/control on Sway
+
+- `scripts/desktop_x11.pl` and `GuideDevice.pm` are X11-only (`xprop`/`xdotool`/
+  `import`). Add a Sway backend: active window and tree from
+  `swaymsg -t get_tree`, capture with `grim`, OCR via tesseract, window actions
+  via `swaymsg` (focus/kill/scratchpad/fullscreen/floating) — same JSON shape
+  so the Guide and Vision keep working. `usage.py` and `desktop_obstacles.py`
+  already have the Sway tree helpers to reuse.
+- Input injection: `remote_input.pl` already has `wtype` (keyboard, wlroots),
+  `ydotool` (pointer+keyboard through uinput) and `dotool` (AUR) backends.
+  Install `wtype`/`ydotool`, provide `ydotoold` + `/dev/uinput` access (udev
+  rule/group, similar to `desktop/install.sh --input-access`), and let
+  auto-detection pick the backend.
+
+## Migrating the table (then the laptop)
+
+1. Preflight (table only): install the package set, create
+   `/usr/share/wayland-sessions/jawnos.desktop`, write `~/.config/sway/config`
+   from `desktop/wayland/sway.conf` with `$jawnos` pointing at the checkout.
+   Keep the XFCE session selectable.
+2. Verify from the login screen: Sway starts, `jawnos-desktop` renders (Qt
+   WebEngine, Wayland or XWayland), layer-shell bar claims its exclusive zone,
+   `jawnos-usage` records focus, `jawnos-wallpaper` applies the Display pick,
+   audio/Fn keys, network, clipboard, `grim`/portal capture, suspend/lid.
+3. Port the pieces the table needs in order: notifications surface, taskbar
+   window list + native app catalogue, voice widget, Guide Sway backend.
+4. Only when the table is solid: repeat on the laptop (Iris Xe), then keep
+   XFCE as the fallback session until the next month.
+
+## Testing
+
+- Pure pieces have `desktop/tests/test_*.py` unit tests (unittest), wired
+  through a `t/` script that runs them (like the other desktop tests).
+- Session config changes add/update a `t/` test that reads `sway.conf`/the
+  session files and asserts the bindings and processes they pin.
+- On the table: the session is exercised for real; anything that touches the
+  Manager (wallpaper route, start-menu route, notification route) is checked
+  against the live Manager there.
+
+## Open questions
+
+- Should JawnOS's in-page desks be mapped to Sway workspaces, or stay separate?
+- Notification press action on Sway (open the app in the page, or just
+  dismiss)?
+- Lock/idle policy on Sway: `swaylock` only, or JawnOS's own lock plus DPMS?
+- Whether `jawnos-shell` grows the taskbar/window list or a sibling helper
+  owns the Sway IPC relay.

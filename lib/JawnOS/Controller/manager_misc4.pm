@@ -606,6 +606,15 @@ sub action_48605 {
 	$c->render(json => { favourites => $favourites });
 }
 
+# A Super tap on the desktop session toggles the start menu; the page owns the
+# menu, so the route only broadcasts the console command to the open pages.
+# POST /manager/start_menu/toggle
+sub action_48606 {
+	my $c = shift;
+	&Websocket::send('server', { console => &Websocket::console_command('startMenu') });
+	$c->render(json => { ok => 1 });
+}
+
 # GET /manager/start_menu/htop_viewer
 sub action_13286 {
 	my $c = shift;

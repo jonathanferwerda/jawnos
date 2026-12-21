@@ -178,6 +178,27 @@ sub action_99901 {
 	});
 }
 
+# GET /manager/display/pick
+#
+# The wallpaper this machine should paint, as JSON for the desktop wallpaper
+# helper under Sway (jawnos-wallpaper). The page's own copy rides
+# __specs.wallpaper; this is the same pick without the Display window.
+sub action_99903 {
+	my $c = shift;
+	my $pick = eval { &subs::wallpaper_pick() } || { value => 'plain', kind => 'plain', opacity => 1 };
+	my $background = '#2e3440';
+	eval {
+		my @state = &subs::theme_state();
+		$background = $state[2] if defined $state[2] && length $state[2];
+	};
+	$c->render(json => {
+		ok => 1,
+		device => &subs::device_setter(),
+		background_colour => $background,
+		wallpaper => $pick,
+	});
+}
+
 # POST /manager/display/house_remove
 #
 # Unlist one picture from the shared background catalog. A device that still
