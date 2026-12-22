@@ -144,9 +144,12 @@ sub privacy_state {
 	};
 	my $state = eval { subs::privacy_filter_start($policy, length $use ? $use : undef) };
 	return undef unless ref $state eq 'HASH';
-	# threads::shared cannot hold a compiled Regexp; the MCP policy has no
-	# extra_terms, so drop extra_re rather than let it stop shared state.
-	delete $state->{'extra_re'};
+	# threads::shared cannot hold a compiled Regexp; the state is shared across
+	# tool threads, so drop the cached matchers and let privacy_filter_apply
+	# rebuild them from the policy's term lists.
+	for my $k (keys %$state) {
+		delete $state->{$k} if ref($state->{$k}) eq 'Regexp';
+	}
 	$PRIVACY_STATES{$use} = shared_clone($state);
 	return $PRIVACY_STATES{$use};
 }

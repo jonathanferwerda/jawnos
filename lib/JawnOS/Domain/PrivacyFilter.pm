@@ -1499,6 +1499,21 @@ sub _pf_iban_take {
 	return _pf_take($state, 'ID', 'personal', $match, 1);
 }
 
+# A threads::shared state cannot carry a compiled Regexp, so the MCP server
+# drops the cached matchers; rebuild one from the policy's term list when
+# the state's cached matcher is gone.
+sub _pf_state_term_re {
+	my ($state, $key, $terms_key, $exact) = @_;
+	my $re = $state->{$key};
+	return $re if $re;
+	my $policy = $state->{'policy'};
+	my $terms = ref $policy eq 'HASH' ? $policy->{$terms_key} : undef;
+	return undef unless ref $terms eq 'ARRAY' && @$terms;
+	my @clean = grep { defined $_ && !ref $_ && length "$_" } @$terms;
+	return undef unless @clean;
+	return $exact ? _pf_words_regex_exact(@clean) : _pf_words_regex(@clean);
+}
+
 sub privacy_filter_apply($state, $text) {
 	return $text unless ref $state eq 'HASH' && defined $text && !ref $text && length $text;
 	my $policy = $state->{'policy'} || {};
@@ -1549,7 +1564,7 @@ sub privacy_filter_apply($state, $text) {
 
 	if ($cats->{'sensitive'}) {
 		$out =~ s/($SENSITIVE_RE)/_pf_take($state, 'SENSITIVE', 'sensitive', $1)/ge if $SENSITIVE_RE;
-		my $sre = $state->{'sensitive_re'};
+		my $sre = _pf_state_term_re($state, 'sensitive_re', 'sensitive_terms', 0);
 		$out =~ s/($sre)/_pf_take($state, 'SENSITIVE', 'sensitive', $1)/ge if $sre;
 	}
 
@@ -1563,13 +1578,13 @@ sub privacy_filter_apply($state, $text) {
 	}
 
 	if ($cats->{'custom'}) {
-		if ($state->{'extra_re'}) {
-			my $re = $state->{'extra_re'};
-			$out =~ s/($re)/_pf_take($state, 'CUSTOM', 'custom', $1)/ge;
+		my $extra_re = _pf_state_term_re($state, 'extra_re', 'extra_terms', 0);
+		if ($extra_re) {
+			$out =~ s/($extra_re)/_pf_take($state, 'CUSTOM', 'custom', $1)/ge;
 		}
-		if ($state->{'extra_case_re'}) {
-			my $re = $state->{'extra_case_re'};
-			$out =~ s/($re)/_pf_take($state, 'CUSTOM', 'custom', $1)/ge;
+		my $extra_case_re = _pf_state_term_re($state, 'extra_case_re', 'extra_terms_case', 1);
+		if ($extra_case_re) {
+			$out =~ s/($extra_case_re)/_pf_take($state, 'CUSTOM', 'custom', $1)/ge;
 		}
 	}
 

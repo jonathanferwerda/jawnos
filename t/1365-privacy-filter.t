@@ -149,6 +149,24 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 		'and restores locally');
 }
 
+# a threads::shared state cannot carry compiled term regexes; the apply path
+# rebuilds the matchers from the policy's term lists
+{
+	local $ENV{'JAWNOS_PRIVACY_NAMES'} = 'Will,Jordan';
+	local $ENV{'JAWNOS_PRIVACY_SENSITIVE'} = 'secret condition';
+	require threads;
+	require threads::shared;
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	ok(ref($state->{'extra_case_re'}) eq 'Regexp', 'the normal state caches the case-sensitive name matcher');
+	delete $state->{$_} for grep { ref($state->{$_}) eq 'Regexp' } keys %$state;
+	my $shared = threads::shared::shared_clone($state);
+	my $out = subs::privacy_filter_apply($shared, 'will meet Will, Jordan and secret condition');
+	unlike($out, qr/Will|Jordan|secret condition/, 'a shared state still hides names and sensitive terms');
+	like($out, qr/\bwill meet\b/, 'and keeps the common lowercase word');
+	like($out, qr/\[\[CUSTOM_\d+\]\]/, 'with a custom placeholder');
+	like($out, qr/\[\[SENSITIVE_\d+\]\]/, 'and a sensitive placeholder');
+}
+
 # secrets shapes and cards
 {
 	my $state = subs::privacy_filter_start(policy('alibaba'));

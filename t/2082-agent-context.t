@@ -150,6 +150,7 @@ exit 0;
 FAKE
 chmod(0755, "$repo/scripts/where.pl");
 put_file("$repo/lib/Other.pm", "package Other;\nsub other {\n\t1;\n}\n");
+put_file("$repo/lib/Names.txt", "Will met Jordan about a secret condition\n");
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'test@example.com');
@@ -417,5 +418,21 @@ like($rmsgs->[4]{result}{content}[0]{text} // '', qr/matches 2 files.*Pass path/
 	'and it lists candidates and asks for path');
 ok($rmsgs->[5]{error}, 'a read with neither path nor symbol is a JSON-RPC error');
 is($rmsgs->[5]{error}{code}, -32602, 'missing path/symbol is -32602');
+
+# --- compiled term matchers in a shared privacy state -----------------------
+{
+	local $ENV{JAWNOS_PRIVACY_NAMES} = 'Will,Jordan';
+	local $ENV{JAWNOS_PRIVACY_SENSITIVE} = 'secret condition';
+	my ($nc, $nmsgs, $nerr) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 70, method => 'tools/call',
+		  params => { name => 'jawnos_read', arguments => { path => 'lib/Names.txt' } } },
+	);
+	is($nc, 0, 'a server with case-sensitive names and sensitive terms exits 0') or diag("stderr: $nerr");
+	is($nmsgs->[0]{result}{isError}, 0, 'read with a shared privacy state succeeds');
+	my $ntext = $nmsgs->[0]{result}{content}[0]{text} // '';
+	unlike($ntext, qr/Will|Jordan|secret condition/, 'shared state hides names and sensitive terms');
+	like($ntext, qr/\[\[CUSTOM_\d+\]\]/, 'with a custom placeholder');
+	like($ntext, qr/\[\[SENSITIVE_\d+\]\]/, 'and a sensitive placeholder');
+}
 
 done_testing();
