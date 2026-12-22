@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6781 - windows: tuck relayed renders under the title bar without their script
 - v0.1.6780 - eye tracking: 1080p capture with cropped per-eye reads, and keep the camera running while minimized with the desktop/adaptive Jawn
 - v0.1.6779 - guide gestures: train a per-thumb confirm floor from held samples
 - v0.1.6778 - relay: honour a Mojo::Collection peer roster; Folders fallback stays labelled local

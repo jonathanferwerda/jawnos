@@ -123,4 +123,17 @@ like($help_features, qr/icon for the window menu/, 'the Windows topic names the 
 like($help_features, qr/Always on top/, 'and names always on top');
 like($help_apps, qr/full-screen button - behind the app icon/, 'Studio still points at the shared control');
 
+# --- the contents tuck under the bar even when the dressing script cannot run -
+# The padding-top that tucks .window_contents under the title bar was set only
+# by the inline script window_maker appends. A render relayed from another
+# machine carries that machine's CSP nonce, so this page refuses the script
+# and the app's own top bar hid behind the title bar (Folders switched to a
+# peer showed its files with no toolbar and a navbar-sized gap at the foot).
+# The server render now carries the padding itself, and windowMaker dresses
+# parsed markup the way the emerge preview does.
+like($maker, qr/class="window_contents" style="display:flex;background-color:var\(--window, var\(--panel\)\);height:calc\(100% - var\(--navbar_h, 36px\) \+ 2px\);padding-top:calc\(var\(--navbar_h, 36px\) - 2px\);"/,
+	'the server render carries the navbar padding itself, not only its script');
+like($windows, qr/jawnosEmergePreviewWindowFit\(dressed_win\)/,
+	'windowMaker dresses a parsed window the same way, so a relayed render still tucks');
+
 done_testing();

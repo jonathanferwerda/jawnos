@@ -1180,7 +1180,12 @@ function windowMaker(response, fragment, refreshWin, options) {
 			else if (windowPhoneChecker() && matches == 0) {
 				$('#' + window_id).css( {'width':'100%','height':'71.28%'});
 			}
-			windowFit($('#' + window_id));
+			// A relayed render's dressing script carries the rendering machine's
+				// CSP nonce, so this page refuses it and the contents never tuck
+				// under the title bar (the app's own top bar hides behind it). Dress
+				// the contents here, as the emerge preview does for parsed markup.
+				try { var dressed_win = document.getElementById(window_id); if (dressed_win && typeof jawnosEmergePreviewWindowFit == 'function') { jawnosEmergePreviewWindowFit(dressed_win); } } catch (e) {}
+				windowFit($('#' + window_id));
 			$('#' + window_id).find('.unlock').droppable({
 				drop: function(event, ui) {
 					var app = $(this).attr('app');

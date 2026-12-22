@@ -986,7 +986,7 @@ sub window_maker($type,$timestamp) {
 			<div id="window_drawer_' . $timestamp . '" class="window_drawer" data-appt-tint="yes" style="--appt-dark:' . $window_dark . ';--appt-dark-ink:' . $window_dark_ink . ';position:absolute;top:calc(var(--navbar_h, 36px) - 2px);background-color:' . $window_colour . ';width:100%;display:none;height:calc(100% - var(--navbar_h, 36px) + 2px);overflow:scroll;">
 			<img src="/images/make believe/space.png" style="position:absolute;left:30%;height:24px;width:30%;" class="window_drawer_closer hover">
 			<div id="window_drawer_contents_' . $timestamp . '" class="window_drawer_contents" style="padding-top:20px;background-color:var(--window, var(--panel));">' . $drawer . '</div></div>
-			<div id="window_contents_' . $timestamp .'" class="window_contents" style="display:flex;background-color:var(--window, var(--panel));height:calc(100% - var(--navbar_h, 36px) + 2px);">' . $contents . '</div>
+			<div id="window_contents_' . $timestamp .'" class="window_contents" style="display:flex;background-color:var(--window, var(--panel));height:calc(100% - var(--navbar_h, 36px) + 2px);padding-top:calc(var(--navbar_h, 36px) - 2px);">' . $contents . '</div>
 
 		<script nonce="' . &subs::html_text(&subs::csp_nonce()) . '" id="window_script_' . $timestamp .'">
 			jopen = \'' . $settings->{'jopen'} . '\';
