@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6787 - guide gestures: train buttons on every row with per-row training status and learned thresholds
 - v0.1.6786 - guide browser: watch sitemap title opens its episode and plays
 - v0.1.6785 - camera gestures: keep the watch on the shared camera while hidden with the desktop/adaptive Jawn active
 - v0.1.6784 - desktop: one jawnos-desktop window per user - a second launch focuses the running window

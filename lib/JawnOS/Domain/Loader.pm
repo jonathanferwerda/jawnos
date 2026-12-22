@@ -116,7 +116,7 @@ our %DOMAIN_MODULE;
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideContract' for qw(guide_contract_verbs guide_contract_enabled guide_contract_candidates guide_contract_candidate_apps guide_contract_normalize guide_semantic_shadow guide_semantic_shadow_candidate);
 	# Camera-gesture bindings: one row per gesture, a built-in action or a typed
 	# instruction compiled through the Guide's contract model. House-wide setting.
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideGestures' for qw(guide_gestures_read guide_gestures_write guide_gesture_compile guide_gesture_bind guide_gesture_train_floor _guide_gestures_clean _guide_gestures_text _guide_gestures_compiled_ok _guide_gestures_floor);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideGestures' for qw(guide_gestures_read guide_gestures_write guide_gesture_compile guide_gesture_bind guide_gesture_train_floor guide_gesture_train_calib _guide_gestures_clean _guide_gestures_text _guide_gestures_compiled_ok _guide_gestures_floor _guide_gestures_calib);
 	# The retirement layer observes the legacy top-level actions the contract
 	# replaces. It never runs or rewrites them; it classifies, counts (warn) and,
 	# only in QA, refuses.

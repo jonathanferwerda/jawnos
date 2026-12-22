@@ -46,7 +46,7 @@ like($guide, qr/never opens for gestures/, 'the note says the camera is off whil
 like($guide, qr/No picture is uploaded or kept/, 'the note states nothing is uploaded or stored');
 like($guide, qr/Ask the Guide compiles your typed sentence/, 'the note explains the LLM compile');
 like($guide, qr/id="health_gesture_rows"/, 'the rows live in the gesture rows container');
-like($guide, qr/class="health_gesture_row" data-gesture="<%= \$ggid %>" data-action="<%= \$ggact %>" data-text="<%= \$ggtext %>" data-compiled="<%= \$ggcomp %>" data-floor="<%= \$ggfloor %>"/,
+like($guide, qr/class="health_gesture_row" data-gesture="<%= \$ggid %>" data-action="<%= \$ggact %>" data-text="<%= \$ggtext %>" data-compiled="<%= \$ggcomp %>" data-floor="<%= \$ggfloor %>" data-ext="<%= \$ggext %>"/,
 	'each row carries data-gesture/action/text/compiled');
 like($guide, qr/class="health_input guide_gesture_action"/, 'each row has the action picker');
 like($guide, qr/class="health_input guide_gesture_text" maxlength="300"/, 'each row has the 300-char instruction box');
@@ -96,11 +96,13 @@ like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between wi
 like($js, qr/var SAMPLE_MS = 120;/, 'hand sampling is about eight hertz');
 like($js, qr/var FACE_SAMPLE_MS = 250;/, 'face sampling is about four hertz');
 like($js, qr/var CONFIRM_SAMPLES = 2;/, 'a static hold confirms on two samples');
-like($guide, qr/class="health_action guide_gesture_train"/, 'thumb rows carry a Train button');
+like($guide, qr/class="health_action guide_gesture_train"/, 'every row carries a Train button');
+like($guide, qr/class="health_gesture_train_status" role="status"/, 'every row carries a training status beside its Train button');
+unlike($guide, qr/if \(\$ggid eq 'Thumb_Up'.*guide_gesture_train/s, 'the Train button is not limited to the thumbs');
 like($js, qr/jawnosTrainFloor/, 'the trained floor is a pure helper');
 like($js, qr/guide_gesture_train/, 'the train button posts the training save');
-like($js, qr/train: '1', floor: String\(floor\)/, 'training posts gesture, train flag and floor');
-like($topics, qr/Train on a thumbs row learns your own confirm floor/, 'the topic describes training');
+like($js, qr/post\[field\] = String\(value\)/, 'training posts gesture, train flag and the learned field');
+like($topics, qr/Train on any row learns your own threshold/, 'the topic describes training');
 like($js, qr/var CONFIRM_SCORE = 0\.6;/, 'the confirm floor sits where laptop thumb scores actually hover');
 like($js, qr/var COOLDOWN_MS = 2500;/, 'each gesture has a 2.5 s cooldown');
 like($js, qr/function startWindow\(ms, bar, kind\)/,
@@ -237,7 +239,7 @@ my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 my $have_node = ($node && -x $node) ? 1 : 0;
 SKIP: {
-	skip 'node not installed', 51 unless $have_node;
+	skip 'node not installed', 61 unless $have_node;
 
 	my $sandbox = <<'JS';
 var fs = require('fs'), vm = require('vm');
@@ -422,6 +424,19 @@ out.push('TRAIN_MID=' + W.jawnosTrainFloor([0.65, 0.7, 0.62, 0.68]));
 out.push('TRAIN_HIGH=' + W.jawnosTrainFloor([0.9, 0.95, 0.92]));
 out.push('TRAIN_LOW=' + W.jawnosTrainFloor([0.52, 0.55, 0.6]));
 out.push('TRAIN_FEW=' + W.jawnosTrainFloor([0.62, 0.65]));
+out.push('EXT_TRAIN=' + W.jawnosTrainExt([1.2, 1.15, 1.3]));
+out.push('RAISE_TRAIN=' + W.jawnosTrainRaise([0.12, 0.14, 0.13]));
+out.push('OPEN_TRAIN=' + W.jawnosTrainOpen([0.4, 0.45, 0.42]));
+out.push('RADIUS_TRAIN=' + W.jawnosTrainRadius([0.8, 0.84, 0.8]));
+out.push('FRATIO=' + (W.jawnosFingerRatio(baseHand(), 8, 6, 5, 1) > 1.08 ? 'EXT' : 'NO'));
+var mmn = W.jawnosFaceMouthMetrics(mouth([0.40, 0.60], [0.60, 0.60], [0.50, 0.58], [0.50, 0.62]));
+out.push('METRICS=' + mmn.open.toFixed(2) + ':' + mmn.raise.toFixed(2));
+out.push('EXPR_CALIB=' + W.jawnosFaceExpression(mouth([0.38, 0.58], [0.62, 0.58], [0.50, 0.60], [0.50, 0.64]), { raise: 0.12 }));
+var oneWeak = one.map(function (p) { return pt(p.x, p.y); });
+oneWeak[8] = pt(oneWeak[8].x, oneWeak[6].y + 0.06);
+out.push('PEACE_CALIB=' + W.jawnosHandSample('', 0, oneWeak, 1, null, { ext: 1.2 }).gesture);
+out.push('POINT_FAR2=' + W.jawnosFacePointGesture({ x: faceObj.mouth.x, y: faceObj.mouth.y + 0.13 }, faceObj));
+out.push('POINT_RAD=' + W.jawnosFacePointGesture({ x: faceObj.mouth.x, y: faceObj.mouth.y + 0.13 }, faceObj, { Point_Mouth: 2 }));
 console.log(out.join('\n'));
 JS
 	my ($sh, $spath) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -480,6 +495,16 @@ JS
 	is($lines[48], 'TRAIN_HIGH=0.6', 'a strong thumb trains up only to the default floor');
 	is($lines[49], 'TRAIN_LOW=0.5', 'a weak thumb trains down only to the 0.5 bound');
 	is($lines[50], 'TRAIN_FEW=null', 'too few samples trains nothing');
+	is($lines[51], 'EXT_TRAIN=1.06', 'a trained extension threshold sits just under the weakest held finger');
+	is($lines[52], 'RAISE_TRAIN=0.1', 'a trained smile raise sits just under the weakest held smile');
+	is($lines[53], 'OPEN_TRAIN=0.34', 'a trained gasp open sits just under the weakest held gasp');
+	is($lines[54], 'RADIUS_TRAIN=1.05', 'a trained pointing radius sits just over the farthest held point');
+	is($lines[55], 'FRATIO=EXT', 'an extended finger reads over the extension threshold');
+	is($lines[56], 'METRICS=0.20:-0.10', 'mouth metrics measure openness and corner raise');
+	is($lines[57], 'EXPR_CALIB=', 'a trained raise above the held smile no longer reads as a smile');
+	is($lines[58], 'PEACE_CALIB=', 'a trained extension threshold above a weak held finger no longer reads as a count');
+	is($lines[59], 'POINT_FAR2=', 'a fingertip beyond the mouth radius points at nothing untrained');
+	is($lines[60], 'POINT_RAD=Point_Mouth', 'a trained radius twice the default reaches the held point');
 }
 
 done_testing();

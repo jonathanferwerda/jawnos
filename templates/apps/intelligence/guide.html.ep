@@ -179,8 +179,12 @@
      my $ggtext = defined $gr->{text} ? $gr->{text} : '';
      my $ggcomp = !defined $gr->{compiled} ? '' : (ref $gr->{compiled} ? encode_json($gr->{compiled}) : $gr->{compiled});
      my $ggfloor = defined $gr->{floor} && !ref $gr->{floor} ? $gr->{floor} : '';
+     my $ggext = defined $gr->{ext} && !ref $gr->{ext} ? $gr->{ext} : '';
+     my $ggraise = defined $gr->{raise} && !ref $gr->{raise} ? $gr->{raise} : '';
+     my $ggopen = defined $gr->{open} && !ref $gr->{open} ? $gr->{open} : '';
+     my $ggradius = defined $gr->{radius} && !ref $gr->{radius} ? $gr->{radius} : '';
 %>
-		<div class="health_gesture_row" data-gesture="<%= $ggid %>" data-action="<%= $ggact %>" data-text="<%= $ggtext %>" data-compiled="<%= $ggcomp %>" data-floor="<%= $ggfloor %>" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0;">
+		<div class="health_gesture_row" data-gesture="<%= $ggid %>" data-action="<%= $ggact %>" data-text="<%= $ggtext %>" data-compiled="<%= $ggcomp %>" data-floor="<%= $ggfloor %>" data-ext="<%= $ggext %>" data-raise="<%= $ggraise %>" data-open="<%= $ggopen %>" data-radius="<%= $ggradius %>" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0;">
 			<span class="health_gesture_icon" aria-hidden="true" style="font-size:18px;line-height:1;"><%= $gg_icons{$ggid} || '' %></span>
 			<span class="health_gesture_name" style="min-width:110px;"><%= $gg_labels{$ggid} || $ggid %></span>
 			<select class="health_input guide_gesture_action" aria-label="<%= $gg_labels{$ggid} || $ggid %>">
@@ -190,9 +194,8 @@
 			</select>
 			<input type="text" class="health_input guide_gesture_text" maxlength="300" placeholder="<%= &subs::ui('What should the Guide do?') %>" value="<%= $ggtext %>">
 			<button type="button" class="health_action guide_gesture_save"><%= &subs::ui('Save') %></button>
-<% if ($ggid eq 'Thumb_Up' || $ggid eq 'Thumb_Down') { %>
-			<button type="button" class="health_action guide_gesture_train" title="<%= &subs::ui('Hold the gesture up through one camera window; your scores become this row\'s confirm floor.') %>"><%= &subs::ui('Train') %></button>
-<% } %>
+			<button type="button" class="health_action guide_gesture_train" title="<%= &subs::ui('Hold the gesture through one camera window; your samples become this row\'s threshold.') %>"><%= &subs::ui('Train') %></button>
+			<span class="health_gesture_train_status" role="status" aria-live="polite" style="font-size:12px;opacity:.75;"></span>
 		</div>
 <% } %>
 	</div>

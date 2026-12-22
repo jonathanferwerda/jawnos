@@ -31,13 +31,17 @@ assignment table:
   `data-compiled`, plus a `<select class="health_input guide_gesture_action">`
   (the eight action ids), a
   `<input class="health_input guide_gesture_text" maxlength="300">` and a
-  `<button class="health_action guide_gesture_save">Save</button>`. The thumb
-  rows carry a **Train** button (`guide_gesture_train`, `data-floor`):
-  press it, hold the thumb up through one camera window, and the scores
-  seen become that row's personal confirm floor (`jawnosTrainFloor`:
-  weakest sample - 0.04, bounded 0.5-0.6, stored by
-  `guide_gesture_train_floor`), so a thumb this camera reads at 0.63 still
-  confirms. Saving posts
+  `<button class="health_action guide_gesture_save">Save</button>`. Every row
+  carries a **Train** button (`guide_gesture_train`, status in
+  `.health_gesture_train_status` beside it): press it, hold the gesture
+  through one camera window, and the samples seen become that row's
+  personal threshold — confirm floor for the thumbs
+  (`jawnosTrainFloor`), finger-extension threshold for the landmark hand
+  holds (`ext`, `jawnosTrainExt` over `jawnosFingerRatio`), mouth raise /
+  open for Smile/Gasp, pointing radius multiplier for Point_*; Face_Hold
+  training only verifies the hold is seen. Stored by
+  `guide_gesture_train_floor` / `guide_gesture_train_calib`, bounded
+  server-side. Saving posts
   `POST /manager/intelligence/gesture` with `{ gesture, action, text }`; the
   reply `{ ok: 1, gesture, action, text, compiled, rows }` updates the row's
   data attributes (and the row list when `rows` is present). For `guide` the

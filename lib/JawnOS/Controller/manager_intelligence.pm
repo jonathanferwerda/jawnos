@@ -1149,11 +1149,15 @@ sub action_92411 {
 	# Training save: learn this person's confirm floor for the gesture from
 	# held samples the browser measured; action/text/compiled stand.
 	if (defined $c->param('train') && length $c->param('train')) {
-		my $trained = eval { &subs::guide_gesture_train_floor($gesture, $c->param('floor')) };
+		my %calib;
+		$calib{$_} = $c->param($_) for grep { defined $c->param($_) } qw(ext raise open radius);
+		my $trained = (%calib && !defined $c->param('floor'))
+			? eval { &subs::guide_gesture_train_calib($gesture, \%calib) }
+			: eval { &subs::guide_gesture_train_floor($gesture, $c->param('floor')) };
 		$trained = { ok => 0, error => 'the trained floor could not be saved' }
 			unless ref $trained eq 'HASH';
 		if ($trained->{'ok'}) {
-			$c->render(json => { ok => 1, gesture => $trained->{'gesture'}, floor => $trained->{'floor'}, rows => $trained->{'rows'} });
+			$c->render(json => { ok => 1, gesture => $trained->{'gesture'}, floor => $trained->{'floor'}, calib => $trained->{'calib'}, rows => $trained->{'rows'} });
 			return;
 		}
 		$c->render(json => { ok => 0, error => $trained->{'error'} || 'the trained floor could not be saved' });

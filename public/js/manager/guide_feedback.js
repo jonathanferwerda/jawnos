@@ -171,6 +171,27 @@
 		var f = Math.min(CONFIRM_SCORE, Math.max(0.5, min - 0.04));
 		return Math.round(f * 100) / 100;
 	}
+	// Pure: trained thresholds for the landmark gestures, from held samples:
+	// the extension ratio / mouth raise / mouth open train just under the
+	// weakest held sample; the pointing radius trains just over the
+	// farthest held sample. Each is bounded to its sane range, or null
+	// with fewer than three usable samples.
+	function jawnosTrainBound(values, useMax, factor, lo, hi) {
+		if (!values || values.length < 3) { return null; }
+		var best = useMax ? -Infinity : Infinity;
+		for (var i = 0; i < values.length; i++) {
+			var v = Number(values[i]);
+			if (!isFinite(v)) { continue; }
+			if (useMax ? (v > best) : (v < best)) { best = v; }
+		}
+		if (!isFinite(best)) { return null; }
+		var t = Math.min(hi, Math.max(lo, best * factor));
+		return Math.round(t * 100) / 100;
+	}
+	function jawnosTrainExt(values) { return jawnosTrainBound(values, false, 0.92, 0.98, 1.12); }
+	function jawnosTrainRaise(values) { return jawnosTrainBound(values, false, 0.85, 0.03, 0.12); }
+	function jawnosTrainOpen(values) { return jawnosTrainBound(values, false, 0.85, 0.22, 0.42); }
+	function jawnosTrainRadius(values) { return jawnosTrainBound(values, true, 1.25, 0.9, 2.2); }
 	// Pure: the layout global after a settings reply ('on' -> 1, else 0).
 	function jawnosFeedbackTogglePatch(r) {
 		if (!r || !r.ok) { return 0; }
@@ -186,7 +207,19 @@
 		var dy = Number(a.y) - Number(b.y);
 		return Math.sqrt(dx * dx + dy * dy);
 	}
-	function fingerExtended(lm, tip, pip, mcp, aspect) {
+	// How extended one finger reads: the smaller of its tip-to-wrist ratios
+	// against PIP and MCP (1.0 = tip level with the joint). Training samples
+	// collect this per finger; detection compares it to the row's ext.
+	function jawnosFingerRatio(lm, tip, pip, mcp, aspect) {
+		if (!lm || !lm[0] || !lm[tip] || !lm[pip] || !lm[mcp]) { return 0; }
+		var dt = handDist(lm[0], lm[tip], aspect);
+		var dp = handDist(lm[0], lm[pip], aspect);
+		var dm = handDist(lm[0], lm[mcp], aspect);
+		if (!dp || !dm || !isFinite(dt)) { return 0; }
+		return Math.min(dt / dp, dt / dm);
+	}
+	function fingerExtended(lm, tip, pip, mcp, aspect, extT) {
+		if (extT && isFinite(extT)) { return jawnosFingerRatio(lm, tip, pip, mcp, aspect) > extT; }
 		var dt = handDist(lm[0], lm[tip], aspect);
 		var dp = handDist(lm[0], lm[pip], aspect);
 		var dm = handDist(lm[0], lm[mcp], aspect);
@@ -230,17 +263,18 @@
 	// labels keep their own score. An open palm stays 'Open_Palm' for the
 	// wave machine; runHandLoop confirms a still open palm as Fingers_5.
 	var LANDMARK_SCORE = 0.9;
-	function jawnosHandSample(label, score, landmarks, aspect, faceFrame) {
+	function jawnosHandSample(label, score, landmarks, aspect, faceFrame, calib) {
 		aspect = (typeof aspect === 'number' && isFinite(aspect) && aspect > 0) ? aspect : 1;
 		score = (typeof score === 'number' && isFinite(score)) ? score : 0;
 		var lm = (landmarks && typeof landmarks.length === 'number' && landmarks.length >= 21) ? landmarks : null;
 		if (lm) {
 			var wrist = lm[0];
 			var scale = Math.max(1e-6, handDist(wrist, lm[9], aspect));
-			var indexExt = fingerExtended(lm, 8, 6, 5, aspect);
-			var middleExt = fingerExtended(lm, 12, 10, 9, aspect);
-			var ringExt = fingerExtended(lm, 16, 14, 13, aspect);
-			var pinkyExt = fingerExtended(lm, 20, 18, 17, aspect);
+			var extT = (calib && isFinite(calib.ext) && calib.ext >= 0.95 && calib.ext <= 1.2) ? calib.ext : null;
+			var indexExt = fingerExtended(lm, 8, 6, 5, aspect, extT);
+			var middleExt = fingerExtended(lm, 12, 10, 9, aspect, extT);
+			var ringExt = fingerExtended(lm, 16, 14, 13, aspect, extT);
+			var pinkyExt = fingerExtended(lm, 20, 18, 17, aspect, extT);
 			var thumbExt = thumbExtended(lm, aspect);
 			// Middle finger: only the middle finger out, thumb either way.
 			if (middleExt && !indexExt && !ringExt && !pinkyExt) { return { gesture: 'Middle_Finger', score: LANDMARK_SCORE }; }
@@ -274,7 +308,7 @@
 				// Pointing at a face feature beats the plain count when the
 				// fingertip is at that feature in the shared frame.
 				if (faceFrame) {
-					var pg = jawnosFacePointGesture(lm[8], faceFrame);
+					var pg = jawnosFacePointGesture(lm[8], faceFrame, calib && calib.radii);
 					if (pg) { return { gesture: pg, score: LANDMARK_SCORE }; }
 				}
 				return { gesture: 'Fingers_1', score: LANDMARK_SCORE };
@@ -300,16 +334,27 @@
 	// far taller than wide; a smile lifts the corners above the top lip
 	// (image y grows downward, so a smile's corners sit at a smaller y than
 	// the lip's centre) while the mouth stays comparatively shut.
-	function jawnosFaceExpression(positions) {
-		if (!positions || typeof positions.length !== 'number' || positions.length < 68) { return ''; }
+	// Pure: the mouth metrics of one 68-landmark sample: openness (lip
+	// distance over mouth width) and corner raise (corners above the top
+	// lip, in mouth widths; image y grows downward).
+	function jawnosFaceMouthMetrics(positions) {
+		if (!positions || typeof positions.length !== 'number' || positions.length < 68) { return null; }
 		var lc = positions[48], rc = positions[54], top = positions[51], bot = positions[57];
-		if (!lc || !rc || !top || !bot) { return ''; }
+		if (!lc || !rc || !top || !bot) { return null; }
 		var width = Math.sqrt(Math.pow(Number(rc.x) - Number(lc.x), 2) + Math.pow(Number(rc.y) - Number(lc.y), 2));
-		if (!isFinite(width) || width <= 0) { return ''; }
-		var open = Math.abs(Number(bot.y) - Number(top.y)) / width;
-		if (open >= 0.38) { return 'Gasp'; }
-		var cornerRaise = (Number(top.y) - (Number(lc.y) + Number(rc.y)) / 2) / width;
-		if (cornerRaise >= 0.07 && open >= 0.08) { return 'Smile'; }
+		if (!isFinite(width) || width <= 0) { return null; }
+		return {
+			open: Math.abs(Number(bot.y) - Number(top.y)) / width,
+			raise: (Number(top.y) - (Number(lc.y) + Number(rc.y)) / 2) / width
+		};
+	}
+	function jawnosFaceExpression(positions, calib) {
+		var m = jawnosFaceMouthMetrics(positions);
+		if (!m) { return ''; }
+		var openT = (calib && isFinite(calib.open) && calib.open >= 0.2 && calib.open <= 0.5) ? calib.open : 0.38;
+		var raiseT = (calib && isFinite(calib.raise) && calib.raise >= 0.03 && calib.raise <= 0.15) ? calib.raise : 0.07;
+		if (m.open >= openT) { return 'Gasp'; }
+		if (m.raise >= raiseT && m.open >= 0.08) { return 'Smile'; }
 		return '';
 	}
 	// Pure: the face in normalized frame coordinates, from one 68-landmark
@@ -335,7 +380,7 @@
 	}
 	// Pure: which face feature is this fingertip (normalized) pointing at?
 	// The nearest target within a face-width-scaled radius wins; '' otherwise.
-	function jawnosFacePointGesture(tip, face) {
+	function jawnosFacePointGesture(tip, face, radii) {
 		if (!tip || !face || !face.width) { return ''; }
 		var targets = [
 			['Point_Head', face.head, 0.34],
@@ -347,11 +392,33 @@
 		for (var i = 0; i < targets.length; i++) {
 			var t = targets[i][1];
 			if (!t) { continue; }
+			var rad = (radii && isFinite(radii[targets[i][0]])) ? radii[targets[i][0]] : 1;
 			var d = Math.sqrt(Math.pow(Number(tip.x) - Number(t.x), 2) + Math.pow(Number(tip.y) - Number(t.y), 2));
-			var ratio = d / (face.width * targets[i][2]);
+			var ratio = d / (face.width * targets[i][2] * rad);
 			if (ratio < bestRatio) { bestRatio = ratio; best = targets[i][0]; }
 		}
 		return bestRatio <= 1 ? best : '';
+	}
+	// Pure: this fingertip's distance ratio to one named feature (the
+	// training sample for a radius learns from these).
+	function jawnosFacePointRatio(tip, face, gesture, radii) {
+		if (!tip || !face || !face.width) { return Infinity; }
+		var targets = {
+			Point_Head: [[face.head, 0.34]],
+			Point_Eyes: [[face.eyes && face.eyes[0], 0.26], [face.eyes && face.eyes[1], 0.26]],
+			Point_Mouth: [[face.mouth, 0.26]]
+		};
+		var list = targets[gesture] || [];
+		var rad = (radii && isFinite(radii[gesture])) ? radii[gesture] : 1;
+		var best = Infinity;
+		for (var i = 0; i < list.length; i++) {
+			var t = list[i][0];
+			if (!t) { continue; }
+			var d = Math.sqrt(Math.pow(Number(tip.x) - Number(t.x), 2) + Math.pow(Number(tip.y) - Number(t.y), 2));
+			var ratio = d / (face.width * list[i][1] * rad);
+			if (ratio < best) { best = ratio; }
+		}
+		return best;
 	}
 	// Pure: both hands holding the face? Two hand landmark sets (normalized)
 	// whose centroids sit on opposite sides of the face centre inside the
@@ -492,6 +559,13 @@
 	window.jawnosFaceHoldGesture = jawnosFaceHoldGesture;
 	window.jawnosRatingOverride = jawnosRatingOverride;
 	window.jawnosTrainFloor = jawnosTrainFloor;
+	window.jawnosTrainExt = jawnosTrainExt;
+	window.jawnosTrainRaise = jawnosTrainRaise;
+	window.jawnosTrainOpen = jawnosTrainOpen;
+	window.jawnosTrainRadius = jawnosTrainRadius;
+	window.jawnosFingerRatio = jawnosFingerRatio;
+	window.jawnosFaceMouthMetrics = jawnosFaceMouthMetrics;
+	window.jawnosFacePointRatio = jawnosFacePointRatio;
 	window.jawnosGestureSaveAction = jawnosGestureSaveAction;
 	window.jawnosWaveState = jawnosWaveState;
 	window.jawnosHeadGestureState = jawnosHeadGestureState;
@@ -575,7 +649,7 @@
 	var bindings = {};
 	function defaultBinding(gesture) {
 		var d = GESTURE_DEFAULTS[gesture] || { action: 'none', text: '', compiled: '' };
-		return { action: d.action, text: d.text || '', compiled: d.compiled || '', floor: d.floor || '', row: null };
+		return { action: d.action, text: d.text || '', compiled: d.compiled || '', floor: d.floor || '', ext: '', raise: '', open: '', radius: '', row: null };
 	}
 	function readRows() {
 		bindings = {};
@@ -594,6 +668,10 @@
 				text: row.getAttribute('data-text') || def.text || '',
 				compiled: row.getAttribute('data-compiled') || def.compiled || '',
 				floor: row.getAttribute('data-floor') || '',
+				ext: row.getAttribute('data-ext') || '',
+				raise: row.getAttribute('data-raise') || '',
+				open: row.getAttribute('data-open') || '',
+				radius: row.getAttribute('data-radius') || '',
 				row: row
 			};
 		}
@@ -602,6 +680,44 @@
 	function bindingFor(gesture) {
 		if (!bindings[gesture]) { bindings[gesture] = defaultBinding(gesture); }
 		return bindings[gesture];
+	}
+	// A row's trained calibration as numbers (null when untrained/out of range).
+	function calibNum(v, lo, hi) {
+		var n = parseFloat(v);
+		return (isFinite(n) && n >= lo && n <= hi) ? n : null;
+	}
+	function pointRadii() {
+		var r = {};
+		var names = ['Point_Head', 'Point_Eyes', 'Point_Mouth'];
+		for (var i = 0; i < names.length; i++) {
+			var v = calibNum(bindingFor(names[i]).radius, 0.8, 2.5);
+			if (v != null) { r[names[i]] = v; }
+		}
+		return r;
+	}
+	function handCalibExt() {
+		var best = null;
+		var names = ['Middle_Finger', 'A_OK', 'Peace', 'Vulcan', 'Fingers_1', 'Fingers_3', 'Fingers_4', 'Fingers_5'];
+		for (var i = 0; i < names.length; i++) {
+			var v = calibNum(bindingFor(names[i]).ext, 0.95, 1.2);
+			if (v != null && (best == null || v < best)) { best = v; }
+		}
+		return best;
+	}
+	// The training status line inside one gesture row (beside its Train
+	// button; the row wraps, so it sits just below on narrow panels).
+	function setTrainStatus(gesture, text) {
+		var root = (typeof document !== 'undefined' && document && document.getElementById)
+			? document.getElementById('health_gesture_rows') : null;
+		var row = root && root.querySelector
+			? root.querySelector('.health_gesture_row[data-gesture="' + gesture + '"]') : null;
+		var el = row && row.querySelector ? row.querySelector('.health_gesture_train_status') : null;
+		if (el) { el.textContent = text || ''; }
+	}
+	function trainSampleNote() {
+		if (!training) { return; }
+		var n = training.values.length + (training.count || 0);
+		setTrainStatus(training.gesture, gfT('Training… ') + n + gfT(' samples'));
 	}
 	function needFaceGestures() {
 		var names = [ 'Nod', 'Shake', 'Smile', 'Gasp', 'Point_Head', 'Point_Eyes', 'Point_Mouth', 'Face_Hold' ];
@@ -630,6 +746,24 @@
 	var latestFaceFrame = null;
 	var latestFaceAt = 0;
 	var training = null;
+	// What training a row learns, and (for the extension gestures) which
+	// fingers define the hold, as [tip, pip, mcp] landmark triples.
+	var TRAIN_KIND = {
+		Thumb_Up: 'floor', Thumb_Down: 'floor', Middle_Finger: 'ext', A_OK: 'ext',
+		Peace: 'ext', Vulcan: 'ext', Fingers_1: 'ext', Fingers_3: 'ext', Fingers_4: 'ext',
+		Fingers_5: 'ext', Smile: 'raise', Gasp: 'open', Point_Head: 'radius',
+		Point_Eyes: 'radius', Point_Mouth: 'radius', Face_Hold: 'count'
+	};
+	var TRAIN_FINGERS = {
+		Middle_Finger: [[12, 10, 9]],
+		A_OK: [[12, 10, 9], [16, 14, 13], [20, 18, 17]],
+		Peace: [[8, 6, 5], [12, 10, 9]],
+		Vulcan: [[8, 6, 5], [12, 10, 9], [16, 14, 13], [20, 18, 17]],
+		Fingers_1: [[8, 6, 5]],
+		Fingers_3: [[8, 6, 5], [12, 10, 9], [16, 14, 13]],
+		Fingers_4: [[8, 6, 5], [12, 10, 9], [16, 14, 13], [20, 18, 17]],
+		Fingers_5: [[8, 6, 5], [12, 10, 9], [16, 14, 13], [20, 18, 17]]
+	};
 	var ratingUntil = 0;
 	var RATING_OVERRIDE_MS = 7000;
 	var PALM_HOLD_SAMPLES = 9;
@@ -713,22 +847,44 @@
 		if (wasActive) { scheduleNextWindow(); }
 	}
 
-	// Training window closed: learn the floor from the held samples and
-	// save it (action/text/compiled on the row stand untouched).
+	// Training window closed: learn this gesture's threshold from the held
+	// samples and save it (action/text/compiled on the row stand untouched).
+	// Face_Hold has no threshold to learn: training only verifies the hold
+	// is seen, and reports the count on its row.
 	function finishTraining() {
 		var t = training;
 		training = null;
 		if (!t) { return; }
-		var floor = jawnosTrainFloor(t.scores);
 		var label = gfT(GESTURE_LABELS[t.gesture] || t.gesture);
-		if (floor == null) {
-			setNote(gfT('Training caught too few clear samples — hold the gesture up longer and try again.'));
+		var kind = TRAIN_KIND[t.gesture] || 'floor';
+		if (kind === 'count') {
+			var msg = (t.count >= 3)
+				? label + gfT(' held ') + t.count + gfT(' times — already matching, nothing to adjust.')
+				: gfT('Not detected — hold both hands to your cheeks, fingers up, and train again.');
+			setTrainStatus(t.gesture, msg);
+			setNote(msg);
+			return;
+		}
+		var field = null, value = null, word = '';
+		if (kind === 'floor') { field = 'floor'; value = jawnosTrainFloor(t.values); word = gfT('confirm floor'); }
+		else if (kind === 'ext') { field = 'ext'; value = jawnosTrainExt(t.values); word = gfT('finger threshold'); }
+		else if (kind === 'raise') { field = 'raise'; value = jawnosTrainRaise(t.values); word = gfT('smile threshold'); }
+		else if (kind === 'open') { field = 'open'; value = jawnosTrainOpen(t.values); word = gfT('gasp threshold'); }
+		else if (kind === 'radius') { field = 'radius'; value = jawnosTrainRadius(t.values); word = gfT('pointing radius'); }
+		if (value == null) {
+			var few = gfT('Training caught too few clear samples — hold it steady longer and try again.');
+			setTrainStatus(t.gesture, few);
+			setNote(few);
 			return;
 		}
 		if (typeof $ !== 'function') { return; }
-		$.post('/manager/intelligence/gesture', { gesture: t.gesture, train: '1', floor: String(floor) }, function (r) {
+		var post = { gesture: t.gesture, train: '1' };
+		post[field] = String(value);
+		$.post('/manager/intelligence/gesture', post, function (r) {
 			if (!r || !r.ok) {
-				setNote((r && r.error) ? String(r.error) : gfT('The trained floor could not be saved.'));
+				var err = (r && r.error) ? String(r.error) : gfT('The trained values could not be saved.');
+				setTrainStatus(t.gesture, err);
+				setNote(err);
 				return;
 			}
 			if (Array.isArray(r.rows)) {
@@ -737,14 +893,24 @@
 					if (!rr || !rr.gesture) { continue; }
 					var root = document.getElementById('health_gesture_rows');
 					var el = root && root.querySelector ? root.querySelector('.health_gesture_row[data-gesture="' + rr.gesture + '"]') : null;
-					if (el) { el.setAttribute('data-floor', rr.floor == null ? '' : String(rr.floor)); }
+					if (el) {
+						el.setAttribute('data-floor', rr.floor == null ? '' : String(rr.floor));
+						el.setAttribute('data-ext', rr.ext == null ? '' : String(rr.ext));
+						el.setAttribute('data-raise', rr.raise == null ? '' : String(rr.raise));
+						el.setAttribute('data-open', rr.open == null ? '' : String(rr.open));
+						el.setAttribute('data-radius', rr.radius == null ? '' : String(rr.radius));
+					}
 				}
 			}
 			readRows();
-			setNote(label + gfT(' trained: confirm floor ') + String(floor) + gfT(' from ') + t.scores.length + gfT(' samples.'));
+			var done = label + gfT(' trained: ') + word + ' ' + String(value) + gfT(' from ') + t.values.length + gfT(' samples.');
+			setTrainStatus(t.gesture, done);
+			setNote(done);
 			setStatus(label + gfT(' trained.'));
 		}, 'json').fail(function () {
-			setNote(gfT('The trained floor could not be saved.'));
+			var err2 = gfT('The trained values could not be saved.');
+			setTrainStatus(t.gesture, err2);
+			setNote(err2);
 		});
 	}
 
@@ -816,7 +982,7 @@
 			return gfLoad().then(function () {
 				if (!windowActive || token !== windowToken) { return; }
 				runHandLoop(token, video);
-				if (needFaceGestures()) { runFaceLoop(token, video); }
+				if (needFaceGestures() || training) { runFaceLoop(token, video); }
 			}, function () {
 				if (!windowActive || token !== windowToken) { return; }
 				endWindow(gfT('The gesture model is unavailable.'));
@@ -859,14 +1025,38 @@
 				? jawnosFaceHoldGesture(result.landmarks, faceFrame) : '';
 			if (hold) {
 				wavePrev = null;
+				if (training && training.gesture === 'Face_Hold') { training.count = (training.count || 0) + 1; trainSampleNote(); }
 				var hstate = jawnosGestureConfirmState(activeConfirm, hold, LANDMARK_SCORE, CONFIRM_SAMPLES, CONFIRM_SCORE);
 				activeConfirm = hstate;
 				if (hstate.confirmed) { resetConfirm(); dispatchGesture(hold); }
 			} else if (hold === '') {
-			var sample = jawnosHandSample(label, score, lm, aspect, faceFrame);
+			var calib = { ext: null, radii: pointRadii() };
+			if (training && (TRAIN_KIND[training.gesture] || '') === 'ext') {
+				calib.ext = calibNum(bindingFor(training.gesture).ext, 0.95, 1.2);
+				if (calib.ext == null) { calib.ext = handCalibExt(); }
+			} else {
+				calib.ext = handCalibExt();
+			}
+			var sample = jawnosHandSample(label, score, lm, aspect, faceFrame, calib);
 			var hand = sample.gesture;
-			if (training && hand === training.gesture && sample.score >= 0.5) {
-				training.scores.push(sample.score);
+			if (training) {
+				var tk = TRAIN_KIND[training.gesture] || 'floor';
+				var hit = (hand === training.gesture) || (training.gesture === 'Fingers_5' && hand === 'Open_Palm');
+				if (hit && tk === 'floor' && sample.score >= 0.5) {
+					training.values.push(sample.score);
+					trainSampleNote();
+				} else if (hit && tk === 'ext' && lm && TRAIN_FINGERS[training.gesture]) {
+					var worst = Infinity;
+					var fl = TRAIN_FINGERS[training.gesture];
+					for (var fi = 0; fi < fl.length; fi++) {
+						var fr = jawnosFingerRatio(lm, fl[fi][0], fl[fi][1], fl[fi][2], aspect);
+						if (fr < worst) { worst = fr; }
+					}
+					if (isFinite(worst)) { training.values.push(worst); trainSampleNote(); }
+				} else if (hit && tk === 'radius' && lm && faceFrame) {
+					var rr2 = jawnosFacePointRatio(lm[8], faceFrame, training.gesture, calib.radii);
+					if (isFinite(rr2)) { training.values.push(rr2); trainSampleNote(); }
+				}
 			}
 			if (hand === 'Open_Palm') {
 				var waved = false;
@@ -955,7 +1145,15 @@
 						// Smile/Gasp: a held face shape, confirmed on its own
 						// streak so the hand loop cannot reset it between
 						// face samples.
-						var expr = jawnosFaceExpression(lm);
+						var exprCalib = { raise: calibNum(bindingFor('Smile').raise, 0.03, 0.15), open: calibNum(bindingFor('Gasp').open, 0.2, 0.5) };
+						var expr = jawnosFaceExpression(lm, exprCalib);
+						if (training && expr === training.gesture) {
+							var mm = jawnosFaceMouthMetrics(lm);
+							if (mm) {
+								if (training.gesture === 'Smile') { training.values.push(mm.raise); trainSampleNote(); }
+								else if (training.gesture === 'Gasp') { training.values.push(mm.open); trainSampleNote(); }
+							}
+						}
 						var fs = jawnosGestureConfirmState(faceConfirm, expr, expr ? LANDMARK_SCORE : 0, CONFIRM_SAMPLES, CONFIRM_SCORE);
 						faceConfirm = fs;
 						if (fs.confirmed) {
@@ -1260,9 +1458,10 @@
 			if (!row) { return; }
 			var gesture = row.getAttribute('data-gesture') || '';
 			if (!gesture) { return; }
-			training = { gesture: gesture, scores: [] };
+			training = { gesture: gesture, values: [], count: 0 };
 			var label = gfT(GESTURE_LABELS[gesture] || gesture);
 			setNote(label + gfT(' — hold it up to the camera until the window closes…'));
+			setTrainStatus(gesture, gfT('Training… hold it up to the camera'));
 			setStatus(gfT('Training…'));
 			if (!windowActive) { startWindow(8000, null, 'watch'); }
 		});
@@ -1308,6 +1507,10 @@
 						var rc = rr.compiled == null ? '' : (typeof rr.compiled === 'string' ? rr.compiled : JSON.stringify(rr.compiled));
 						el.setAttribute('data-compiled', rc);
 							el.setAttribute('data-floor', rr.floor == null ? '' : String(rr.floor));
+							el.setAttribute('data-ext', rr.ext == null ? '' : String(rr.ext));
+							el.setAttribute('data-raise', rr.raise == null ? '' : String(rr.raise));
+							el.setAttribute('data-open', rr.open == null ? '' : String(rr.open));
+							el.setAttribute('data-radius', rr.radius == null ? '' : String(rr.radius));
 						var rs = el.querySelector ? el.querySelector('.guide_gesture_action') : null;
 						var ri = el.querySelector ? el.querySelector('.guide_gesture_text') : null;
 						if (rs) { rs.value = rr.action || 'none'; }

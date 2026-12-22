@@ -77,6 +77,15 @@ sub _guide_gestures_floor {
 	return sprintf('%.2f', $floor);
 }
 
+sub _guide_gestures_calib {
+	my ($field, $v) = @_;
+	my %range = (ext => [0.95, 1.20], raise => [0.03, 0.15], open => [0.20, 0.50], radius => [0.8, 2.5]);
+	my $r = $range{$field || ''};
+	return '' unless $r && defined $v && !ref $v && $v =~ /^\d+(?:\.\d+)?$/;
+	return '' if $v < $r->[0] || $v > $r->[1];
+	return sprintf('%.2f', $v);
+}
+
 sub _guide_gestures_clean {
 	my ($rows) = @_;
 	my %by_gesture;
@@ -100,6 +109,10 @@ sub _guide_gestures_clean {
 				text     => $text,
 				compiled => $compiled,
 				floor    => _guide_gestures_floor($row->{'floor'}),
+				ext      => _guide_gestures_calib('ext', $row->{'ext'}),
+				raise    => _guide_gestures_calib('raise', $row->{'raise'}),
+				open     => _guide_gestures_calib('open', $row->{'open'}),
+				radius   => _guide_gestures_calib('radius', $row->{'radius'}),
 			};
 		}
 	}
@@ -112,6 +125,10 @@ sub _guide_gestures_clean {
 			text     => '',
 			compiled => '',
 			floor    => '',
+			ext      => '',
+			raise    => '',
+			open     => '',
+			radius   => '',
 		};
 		$row->{'compiled'} = '' unless $row->{'action'} eq 'guide';
 		push @out, $row;
@@ -241,6 +258,33 @@ sub guide_gesture_train_floor {
 	my $saved = guide_gestures_write($out_rows);
 	return { ok => 0, error => 'the trained floor could not be saved' } unless $saved;
 	return { ok => 1, gesture => $gesture, floor => $clean_floor, rows => $out_rows };
+}
+
+# Training for the landmark gestures: learn this person's thresholds from
+# held samples the browser measured (finger-extension ratio, mouth
+# raise/open, pointing radius). Only the named fields change.
+sub guide_gesture_train_calib {
+	my ($gesture, $calib) = @_;
+	return { ok => 0, error => 'unknown gesture' }
+		unless defined $gesture && !ref $gesture && $GESTURE_OK{$gesture};
+	return { ok => 0, error => 'nothing to train' } unless ref $calib eq 'HASH';
+	my %clean;
+	for my $field (qw(ext raise open radius)) {
+		next unless exists $calib->{$field};
+		my $v = _guide_gestures_calib($field, $calib->{$field});
+		return { ok => 0, error => 'that trained value is out of range' } unless length $v;
+		$clean{$field} = $v;
+	}
+	return { ok => 0, error => 'nothing to train' } unless %clean;
+	my $rows = guide_gestures_read();
+	for my $row (@{$rows}) {
+		next unless $row->{'gesture'} eq $gesture;
+		$row->{$_} = $clean{$_} for keys %clean;
+	}
+	my $out_rows = _guide_gestures_clean($rows);
+	my $saved = guide_gestures_write($out_rows);
+	return { ok => 0, error => 'the trained values could not be saved' } unless $saved;
+	return { ok => 1, gesture => $gesture, calib => \%clean, rows => $out_rows };
 }
 
 1;
