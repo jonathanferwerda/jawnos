@@ -302,12 +302,10 @@ sub gaze_target_prompt {
 	return $line;
 }
 
-# Whether the machine has eye tracking on (the same machine row with the
-# house-wide fallback Desk and the gaze route read).
+# Whether this machine has eye tracking on (its own machine row, the
+# same row Desk reads; no house-wide fallback).
 sub gaze_target_enabled {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_tracking' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_tracking', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 

@@ -715,18 +715,20 @@ sub action_92407 {
 		return;
 	}
 	if ($op eq 'guide_camera_feedback') {
-		# Rate a Guide answer by showing the camera a thumb: house-wide like the
-		# weather switch, so every screen offers the gesture after an answer.
+		# Rate a Guide answer by showing the camera a thumb: this machine's
+		# own switch (a machine setting keyed by signatorial), not house-wide
+		# — the bindings are shared, whether this screen watches is not.
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
-		&subs::setting_setter({ app => 'health', setting => 'guide_camera_feedback', value => $value, device => 'all' });
+		&subs::setting_setter({ app => 'health', setting => 'guide_camera_feedback', value => $value });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
 	if ($op eq 'guide_gestures_watch') {
-		# Watch for the camera gestures bound in the Guide panel. House-wide like
-		# the rating switch so every screen shares the same bindings and toggle.
+		# Watch for the camera gestures bound in the Guide panel: this
+		# machine's own switch (signatorial-keyed machine setting), so a
+		# phone does not wake its camera because the laptop watches.
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
-		&subs::setting_setter({ app => 'health', setting => 'guide_gestures_watch', value => $value, device => 'all' });
+		&subs::setting_setter({ app => 'health', setting => 'guide_gestures_watch', value => $value });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
@@ -759,24 +761,21 @@ sub action_92407 {
 	$c->render(json => { ok => 0, error => 'bad op' });
 }
 
-# The camera-gesture rating switch is house-wide like the weather one: every
-# screen offers the thumbs gesture after a Guide answer, and it is off until a
-# person ticks it in the Guide panel. guide_feedback.js reads the layout global
-# and asks /manager/intelligence/guide (op=guide_camera_feedback) on a change.
+# The camera-gesture rating switch is this machine's own (machine setting,
+# keyed by signatorial): off until a person ticks it in the Guide panel on
+# this device. guide_feedback.js reads the layout global and asks
+# /manager/intelligence/guide (op=guide_camera_feedback) on a change.
 sub _health_guide_camera_feedback_on {
-	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback', device => 'all' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback' }) }
-		unless defined $value && !ref $value && length $value;
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback' }) };
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
-# The camera-gesture bindings switch is house-wide like the rating one: off
-# until a person ticks it in the Guide panel. The layout carries the global and
-# the page posts op=guide_gestures_watch to this controller's guide route.
+# The camera-gesture watch switch is this machine's own (machine setting,
+# keyed by signatorial): off until a person ticks it on this device. The
+# layout carries the global and the page posts op=guide_gestures_watch to
+# this controller's guide route. The bindings themselves stay house-wide.
 sub _health_guide_gestures_watch_on {
-	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch', device => 'all' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch' }) }
-		unless defined $value && !ref $value && length $value;
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch' }) };
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 

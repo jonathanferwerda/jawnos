@@ -156,61 +156,47 @@ sub _health_thejawn_companion_on {
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
-# The Guide pill's eye-tracking POC switch: the screen's own (machine) row
-# first, then a house-wide fallback, like the desktop companion.
+# The Guide pill's eye-tracking switch: this machine's own (machine) row
+# only, keyed by signatorial, with no house-wide fallback.
 sub _health_eye_tracking_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_tracking' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_tracking', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
-# The dwell-click switch: off by default, per machine with a house fallback.
+# The dwell-click switch: off by default, this machine's own row only.
 # Only when it is on may a held gaze send a click; the face gate still applies.
 sub _health_eye_click_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_click' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_click', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
 # The gaze-pointer switch: on by default so existing installations keep moving
 # the mouse with their eyes; only an explicit off (machine or house) detaches
-# the gaze, leaving the ring and the Guide hint but not the pointer.
+# the gaze, leaving the ring and the Guide hint but not the pointer. (This
+# machine's row only; still on by default when unticked.)
 sub _health_eye_pointer_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'off') ? 0 : 1;
 }
 
-# The three dwell and edge switches: all off until ticked, per machine with a
-# house fallback like the dwell-click switch.
+# The three dwell and edge switches: all off until ticked on this machine.
 sub _health_eye_edge_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_edge' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_edge', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 sub _health_eye_drag_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_drag' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_drag', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 sub _health_eye_right_click_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_right_click' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_right_click', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
 # The facial-recognition gate: only a face matching the owner's enrolled profile
-# may control the tracked pointer. Per machine, house fallback.
+# may control the tracked pointer. This machine's own row only.
 sub _health_face_tracking_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'face_tracking' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'face_tracking', device => 'all' }) }
-		unless defined $value && !ref $value && length $value;
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 

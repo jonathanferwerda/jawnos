@@ -13,13 +13,16 @@ change yes or no. Everything is recognised locally and nothing is uploaded.
 assignment table:
 
 - **Rate answers with a camera gesture** (`#health_guide_camera_feedback`) —
-  setting `health / guide_camera_feedback`, house-wide (`device => 'all'`) and
-  off by default. When it is on, a fresh verdict bar under an answer opens one
+  setting `health / guide_camera_feedback`, **this machine's own** (a machine
+  setting in `@gb::machine_setting_pairs`, keyed by signatorial) and off by
+  default on every device. When it is on, a fresh verdict bar under an answer opens one
   short rating window (7 s). Bootstrap and layout global:
   `lib/JawnOS/Domain/Desk.pm`, `templates/layouts/manager.html.ep`
   (`window.jawnos_guide_camera_feedback`).
 - **Watch for camera gestures** (`#health_guide_gestures_watch`) — setting
-  `health / guide_gestures_watch`, published as
+  `health / guide_gestures_watch`, likewise this machine's own by
+  signatorial (the *bindings* in `__president/guide_gestures` stay
+  house-wide), published as
   `window.jawnos_guide_gestures_watch`. Toggling posts
   `POST /manager/intelligence/guide` with
   `{ op: 'guide_gestures_watch', value: 'on'|'off' }` and the reply

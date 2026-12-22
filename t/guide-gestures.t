@@ -348,8 +348,8 @@ like($module, qr/guide_contract_normalize/, 'and normalizes the action through t
 like($module, qr/mute_toggle/, 'the fixed mute phrase is in the compile table');
 unlike($module, qr/picture|frame/i, 'no picture or frame is stored in the gesture module');
 
-like($desk, qr/setting_grabber\(\{ app => 'health', setting => 'guide_gestures_watch', device => 'all' \}\)/,
-	'the desk bootstrap reads the house-wide watch row');
+like($desk, qr/setting_grabber\(\{ app => 'health', setting => 'guide_gestures_watch' \}\)/,
+	'the desk bootstrap reads this machine watch row (no house device)');
 like($desk, qr/\$b\{'guide_gestures_watch'\} = .*eq 'on'\) \? 1 : 0;/s,
 	'the bootstrap value is 1 only when the watch setting is on');
 
@@ -362,8 +362,11 @@ like($ctrl, qr/guide_gestures\s*=> &subs::guide_gestures_read\(\)/,
 	'and the nineteen gesture rows');
 like($ctrl, qr/^sub _health_guide_gestures_watch_on\b/m, 'the watch reader is defined');
 like($ctrl, qr/if \(\$op eq 'guide_gestures_watch'\) \{/, 'the guide route knows the watch op');
-like($ctrl, qr/setting_setter\(\{ app => 'health', setting => 'guide_gestures_watch', value => \$value, device => 'all' \}\)/,
-	'the watch op writes the house-wide row');
+like($ctrl, qr/setting_setter\(\{ app => 'health', setting => 'guide_gestures_watch', value => \$value \}\)/,
+	'the watch op writes this machine row (signatorial via the machine pairs)');
+my $gbstate = read_file("$root/perl/gb/01_state_and_defaults.pl");
+like($gbstate, qr/\[ 'health', 'guide_gestures_watch' \]/, 'the watch switch is a machine setting keyed by signatorial');
+like($gbstate, qr/\[ 'health', 'guide_camera_feedback' \]/, 'the rating switch is a machine setting keyed by signatorial');
 like($ctrl, qr/^sub action_92411\b/m, 'the gesture save action is defined');
 like($ctrl, qr/guide_gesture_bind\(\$gesture, \$action, \$text\)/, 'and calls the domain bind helper');
 

@@ -35,17 +35,17 @@ my $hooks  = slurp("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 my $third  = slurp("$root/docs/THIRD-PARTY.md");
 my $doc    = slurp("$root/docs/guide-feedback-gesture.md");
 
-# --- the setting: house-wide, default off ------------------------------------
+# --- the setting: this machine's own (signatorial), default off ------------
 like($ctrl, qr/if \(\$op eq 'guide_camera_feedback'\) \{/,
 	'the guide route knows the guide_camera_feedback op');
-like($ctrl, qr/setting_setter\(\{ app => 'health', setting => 'guide_camera_feedback', value => \$value, device => 'all' \}\)/,
-	'the op writes the house-wide row like the weather switch');
+like($ctrl, qr/setting_setter\(\{ app => 'health', setting => 'guide_camera_feedback', value => \$value \}\)/,
+	'the op writes this machine row (signatorial via the machine pairs)');
 like($ctrl, qr/sub _health_guide_camera_feedback_on \{/,
 	'the pill data hash has its own reader sub');
 like($ctrl, qr/guide_camera_feedback\s*=> _health_guide_camera_feedback_on\(\)/,
 	'the Guide pill renders the switch');
-like($desk, qr/setting_grabber\(\{ app => 'health', setting => 'guide_camera_feedback', device => 'all' \}\)/,
-	'the desk bootstrap reads the house row first');
+like($desk, qr/setting_grabber\(\{ app => 'health', setting => 'guide_camera_feedback' \}\)/,
+	'the desk bootstrap reads this machine row');
 like($desk, qr/\$b\{'guide_camera_feedback'\} = .*eq 'on'\) \? 1 : 0;/s,
 	'the bootstrap value is 1 only when the setting reads on (default off)');
 like($layout, qr/var jawnos_guide_camera_feedback = <%= \$desk->\{'guide_camera_feedback'\} \? 1 : 0 %>;/,

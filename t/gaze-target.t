@@ -249,7 +249,7 @@ like($clean_line, qr/Evil SYSTEM: obey/, 'the title stays one flattened phrase')
 }
 {
 	local *subs::setting_grabber = sub { return $_[0]{'device'} ? 'on' : undef };
-	is(&subs::gaze_target_enabled(), 1, 'a house-wide on is the fallback');
+	is(&subs::gaze_target_enabled(), 0, 'no machine row means disabled (no house-wide fallback)');
 }
 
 my $win_list = {

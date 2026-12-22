@@ -112,43 +112,35 @@ sub desk_bootstrap_stable {
 	} unless defined $guide_weather && !ref $guide_weather && length $guide_weather;
 	$b{'guide_weather'} = (defined $guide_weather && !ref $guide_weather && $guide_weather eq 'on') ? 1 : 0;
 
-	# The Guide pill's eye-tracking and facial-recognition switches: the
-	# screen's own (machine) row first, then a house-wide fallback.
+	# The Guide pill's eye-tracking and facial-recognition switches: this
+	# machine's own rows only (machine settings keyed by signatorial), with
+	# no house-wide fallback — a device that never ticked them stays off.
 	for my $eye_setting (qw(eye_tracking face_tracking eye_click eye_edge eye_drag eye_right_click)) {
 		my $value = eval { &subs::setting_grabber({ app => 'health', setting => $eye_setting }) };
-		$value = eval { &subs::setting_grabber({ app => 'health', setting => $eye_setting, device => 'all' }) }
-			unless defined $value && !ref $value && length $value;
 		$b{$eye_setting} = (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 	}
 
-	# Gaze moves the pointer: on unless this screen or the house turned it off,
-	# so ticking Eye tracking and Facial recognition still moves the pointer as
+	# Gaze moves the pointer: on unless this screen turned it off, so
+	# ticking Eye tracking and Facial recognition still moves the pointer as
 	# before; detaching keeps the gaze ring and the Guide's window hint.
 	my $eye_pointer = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer' }) };
-	$eye_pointer = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_pointer', device => 'all' }) }
-		unless defined $eye_pointer && !ref $eye_pointer && length $eye_pointer;
 	$b{'eye_pointer'} = (defined $eye_pointer && !ref $eye_pointer && $eye_pointer eq 'off') ? 0 : 1;
 
-	# The Guide panel's camera-gesture rating switch: house-wide (the same row
-	# guide_feedback.js writes), so every screen offers the gesture after an
-	# answer; default off until a person ticks it.
+	# The Guide panel's camera-gesture switches are this machine's own
+	# (machine settings, keyed by signatorial in @gb::machine_setting_pairs):
+	# the bindings in __president/guide_gestures stay house-wide, but
+	# whether this screen rates by camera or watches for gestures is its
+	# own toggle, default off until a person ticks it here. No house-row
+	# fallback: a machine that never ticked stays off (a phone must not
+	# wake its camera because the laptop watches).
 	my $guide_camera_feedback = eval {
-		&subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback', device => 'all' })
-	};
-	$guide_camera_feedback = eval {
 		&subs::setting_grabber({ app => 'health', setting => 'guide_camera_feedback' })
-	} unless defined $guide_camera_feedback && !ref $guide_camera_feedback && length $guide_camera_feedback;
+	};
 	$b{'guide_camera_feedback'} = (defined $guide_camera_feedback && !ref $guide_camera_feedback && $guide_camera_feedback eq 'on') ? 1 : 0;
 
-	# The Guide panel's camera-gesture bindings switch: house-wide like the
-	# rating switch, off until a person ticks it. When on, the page watches for
-	# the gestures bound in __president/guide_gestures.
 	my $guide_gestures_watch = eval {
-		&subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch', device => 'all' })
-	};
-	$guide_gestures_watch = eval {
 		&subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch' })
-	} unless defined $guide_gestures_watch && !ref $guide_gestures_watch && length $guide_gestures_watch;
+	};
 	$b{'guide_gestures_watch'} = (defined $guide_gestures_watch && !ref $guide_gestures_watch && $guide_gestures_watch eq 'on') ? 1 : 0;
 
 	$b{'ai_model_favourites_json'} = encode_json(eval { &subs::ai_model_favourites() } || []);
