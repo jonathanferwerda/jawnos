@@ -2656,20 +2656,34 @@ sub clothesline_sequence_pause {
 	return (defined $gap && $gap > 0) ? $gap : (90 * 60 * 1000);
 }
 
-# Which wave each step of the day falls in: the wave turns over wherever two
-# steps are further apart than the day's own pause. A step with no time cannot
-# turn one over, so it keeps the wave it landed in. `$count` is the day's step
-# count, which may outrun the times when a caller handed only some of them.
+# Which wave each step of the day falls in: one routine per part of the day
+# (Morning, Midday, Afternoon, Evening, Night), so two stretches named the same
+# are one wave - a pause inside the morning does not split the morning in two.
+# A new part of the day starts the next wave even without a pause. A step with
+# no time cannot place itself, so it keeps the wave it landed in; a caller that
+# gave no clock at all still splits on the day's own pause. `$count` is the
+# day's step count, which may outrun the times when a caller handed some only.
 sub clothesline_sequence_waves {
 	my ($times, $gap, $count) = @_;
 	my @waves;
 	return \@waves unless ref $times eq 'ARRAY';
 	$count = scalar @{$times} unless defined $count;
 	$gap = 90 * 60 * 1000 unless defined $gap && $gap > 0;
-	my $wave = 0;
+	my ($wave, $last);
+	$wave = 0;
 	for my $i ( 0 .. $count - 1 ) {
-		if ($i > 0 && $times->[$i] && $times->[$i - 1]
-			&& ($times->[$i] - $times->[$i - 1]) > $gap) { $wave++; }
+		my $part;
+		if (defined $times->[$i] && $times->[$i] =~ /^\d/ && $times->[$i] > 0) {
+			my @t = localtime(int($times->[$i] / 1000));
+			$part = &clothesline_anticipatory_wave_name($t[2]);
+		}
+		if ($i > 0) {
+			my $pause = ($times->[$i] && $times->[$i - 1]
+				&& ($times->[$i] - $times->[$i - 1]) > $gap) ? 1 : 0;
+			my $split = (defined $part && defined $last) ? ($part ne $last ? 1 : 0) : $pause;
+			$wave++ if $split;
+		}
+		$last = $part if defined $part;
 		push @waves, $wave;
 	}
 	return \@waves;
@@ -3006,7 +3020,7 @@ sub clothesline_sequence_anticipate {
 		$waves = (ref $canonical eq 'HASH' && ref $canonical->{'waves'} eq 'ARRAY') ? $canonical->{'waves'} : undef;
 		$canonical_times = (ref $canonical eq 'HASH' && ref $canonical->{'times'} eq 'ARRAY') ? $canonical->{'times'} : undef;
 	}
-	return { list => [], current_wave => 0 } unless ref $seq eq 'ARRAY' && @{$seq};
+	return { list => [], current_wave => 0, base => undef } unless ref $seq eq 'ARRAY' && @{$seq};
 	my $done = ref $scan->{'done'} eq 'HASH' ? $scan->{'done'} : {};
 	# A pill the person added by hand belongs to no routine, so it is not left
 	# behind when the wave limit moves on.
@@ -3082,12 +3096,13 @@ sub clothesline_sequence_anticipate {
 						my $wave = defined $waves->[$i] ? $waves->[$i] : 0;
 						my $off = $off_of->($i);
 						# A press belongs to an occurrence within the routine's pause
-						# of its own place in the day. The wave window is only a
-						# fallback for a press the clock cannot place (a late start, a
-						# skipped stretch); a clock-close occurrence always wins over
-						# it, so an early waking step cannot be pulled to a later
-						# duplicate and carry the head into a future wave.
-						my $in_window = $wave <= $current_wave + 1;
+						# of its own place in the day, or to one already passed in the
+						# next routine (a late start, a skipped stretch). A far-future
+						# occurrence never pulls the day forward: with one wave per part
+						# of the day, an early duplicate would jump hours ahead. A
+						# clock-close occurrence always wins over the window.
+						my $in_window = $wave <= $current_wave + 1
+							&& (!defined $off || !defined $act_off || $off <= $act_off);
 						my $close = (defined $act_off && defined $off) ? (abs($off - $act_off) <= $near ? 1 : 0) : 0;
 						next unless $in_window || $close;
 						push @pick, { i => $i, wave => $wave, off => $off, clock => $close };
@@ -3209,7 +3224,7 @@ sub clothesline_sequence_anticipate {
 		}
 		@out = map { $_->[2] } sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @keyed;
 	}
-	return { list => \@out, current_wave => $current_wave };
+	return { list => \@out, current_wave => $current_wave, base => $base };
 }
 
 

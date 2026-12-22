@@ -3,10 +3,13 @@
 #            not the latest day: a step moved earlier or later leaves the rest
 #            in order, a step done twice is one pill at its next turn, and the
 #            cadence may be every second, third, fifth ... day up to a month.
-#            The day is read as waves - a long pause between steps starts the
-#            next one - and the line shows the wave under way plus one ahead,
-#            never two, and the head moves by the order the person takes the day
-#            in, never by the hour on the clock. A day is the night's own end:
+#            The day is read as routines - one wave per part of the day
+#            (Morning, Midday, Afternoon, Evening, Night), so same-named
+#            stretches stay together and an out-of-order step inside one does
+#            not drop the rest - and the line shows the routine under way plus
+#            one ahead, never two, and the head moves by the order the person
+#            takes the day in, never by the hour on the clock. A day is the
+#            night's own end:
 #            the learned rests place it, a short night counts, a brief waking in
 #            the night is a blip, and a long daytime gap is not a day. Each day
 #            carries its profile (a day shift and a night shift are two shapes),
@@ -137,16 +140,36 @@ push @wt, $base + (10 * 3600000);
 my $wseq = [{ seq => [qw(wake_up pee water coffee lunch tea bed)], times => \@wt, start => $base }];
 my $wcanon = subs::clothesline_sequence_canonical($wseq, 'wake_up', 90 * 60 * 1000);
 is_deeply($wcanon->{'waves'}, [0, 0, 0, 0, 1, 1, 2],
-	'a long pause between steps starts a new wave');
+	'a new part of the day starts a new wave');
 
-# with no gap pinned, the day's own longer breaks are the boundaries: five
-# minutes and under, then twenty and sixty, then four hours - only the last
-# is beyond the top fifth of these gaps (sixty minutes), so it alone splits
+# with no gap pinned, the day's own longer breaks and the parts of the day are
+# the boundaries: five minutes and under, then twenty and sixty, then four
+# hours, and the next part of the day is a new routine either way
 my $ad = JawnOSTest::ts(2026, 11, 16, 8, 0);
 my @ad_t = ($ad, $ad + 5 * 60000, $ad + 10 * 60000, $ad + 15 * 60000, $ad + 35 * 60000, $ad + 95 * 60000, $ad + 335 * 60000);
 my $adcanon = subs::clothesline_sequence_canonical([{ seq => [qw(a b c d e f g)], times => \@ad_t }], undef);
 is_deeply($adcanon->{'waves'}, [0, 0, 0, 0, 0, 0, 1],
 	'the default wave gap follows the day\'s own longer breaks');
+
+# Two stretches in the same part of the day are one routine, however long the
+# pause between them; a new part of the day starts the next even without one.
+my $samebase = JawnOSTest::ts(2026, 11, 16, 6, 0);
+my $samecanon = subs::clothesline_sequence_canonical([{ seq => [qw(a b c d)],
+	times => [ $samebase, $samebase + 600000, $samebase + (4 * 3600 * 1000), $samebase + (6 * 3600 * 1000) ] }], undef);
+is_deeply($samecanon->{'waves'}, [0, 0, 0, 1],
+	'two morning stretches stay one routine; midday is the next');
+
+# A step pressed out of order inside that routine keeps the rest of it.
+my $ooscan = {
+	apps => { map { $_ => { due => 1 } } qw(a b c d) },
+	current => { start => $samebase },
+	done => { c => 1 }, done_ms => { c => [ $samebase + (4 * 3600 * 1000) ] }, running => {},
+};
+my $oohead = subs::clothesline_sequence_anticipate($ooscan, $samebase + (4 * 3600 * 1000) + 300000,
+	limit => 10, canonical => $samecanon);
+is($oohead->{'current_wave'}, 0, 'a step done out of order inside the morning keeps the morning routine');
+is_deeply([ map { $_->{'app'} } @{ $oohead->{'list'} } ], [qw(a b)],
+	'and the rest of the morning is still offered');
 
 my $wscan = { sessions => $wseq, start_app => 'wake_up', current => { start => $base } };
 my $wone = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
@@ -826,6 +849,21 @@ is($placed->[1]{'key'}, 'w1', 'and keeps that routine, not the day\'s last secti
 my $moved = subs::clothesline_anticipatory_phases([qw(lunch)], $prows, $pscan, { lunch => 'more' });
 is($moved->[0]{'key'}, 'more', 'a pill moved to the added section says so');
 
+# A merged routine is named for the clock time its wave runs, not the mode hour
+# of the pills inside it; the canonical base's offsets place it.
+my $phasebase = JawnOSTest::ts(2026, 11, 16, 14, 0);
+my $pclk = [
+	{ app => 'soap', wave => 0, off => 0 },
+	{ app => 'coffee', wave => 0, off => 600000 },
+	{ app => 'lunch', wave => 1, off => (4 * 3600 * 1000) },
+];
+my $pclkscan = { apps => { soap => { hour => 7 }, coffee => { hour => 8 }, lunch => { hour => 13 } } };
+my $pclkout = subs::clothesline_anticipatory_phases([qw(soap coffee lunch)], $pclk, $pclkscan, {}, $phasebase);
+is_deeply([ map { $_->{'label'} } @{$pclkout} ], [qw(Afternoon Evening)],
+	'a routine is named for when its wave runs, not the pills\' mode hour');
+is_deeply([ map { $_->{'hour'} } @{$pclkout} ], [ 14, 18 ],
+	'and keeps that clock hour');
+
 # --- the habits the one day read can leave out ------------------------------
 # the routine comes from the day most like the others, so a step done most days
 # but not on that day would otherwise never show
@@ -1274,9 +1312,9 @@ is($day4->{'stop'}, JawnOSTest::ts(2026, 11, 5, 4, 0), 'and it runs to the next 
 is($day4->{'day'}, subs::clothesline_day_index(JawnOSTest::ts(2026, 11, 4, 4, 0)),
 	'and keeps the local day it opened on');
 is(scalar @{ $day4->{'seq'} }, 80, 'the day holds exactly its own steps');
-is_deeply($day4->{'waves'}, [ map { my $w = $_; ($w) x 8 } 0 .. 9 ],
-	'each stretch of the day is its own wave');
-is(scalar @{ $day4->{'pauses'} }, 9, 'and the day knows where its waves paused');
+is_deeply($day4->{'waves'}, [ (0) x 8, (1) x 24, (2) x 8, (3) x 16, (4) x 16, (5) x 8 ],
+	'each part of the day is one routine, even across a pause');
+is(scalar @{ $day4->{'pauses'} }, 5, 'and the day knows where its routines changed');
 cmp_ok($day4->{'pauses'}[0]{'gap'}, '>', $day4->{'gap'}, 'a pause is a gap longer than the day\'s own');
 is($day4->{'profile'}{'start_app'}, 'step1', 'the shape opens with the step its days open with');
 is($day4->{'profile'}{'canonical'}{'seq'}[0], 'step1', 'and keeps its own canonical day');

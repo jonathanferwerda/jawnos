@@ -56,7 +56,7 @@ $dbh->query(q{create table websockets (timestamp varchar(255), server_time varch
 $dbh->query(q{insert into settings (setting, value, app, device) values (?, ?, ?, ?)}, 'clock_timezone', 'UTC', 'misc', 'computer');
 
 # Three dense days: a step every two minutes from 08:00 to 22:00 with a
-# sixty-minute lunch, so each day has two waves and the night is a real rest.
+# sixty-minute lunch, covering all five parts of the day, and the night is a real rest.
 my @apps = qw(wake_up coffee water vape dump facebook breakfast water coffee vape make_up_bed);
 my @now = gmtime(time());
 my $today0 = Time::Local::timegm(0, 0, 0, $now[3], $now[4], $now[5]);
@@ -152,8 +152,8 @@ like($out, qr/done - nothing written\./, 'and says it wrote nothing');
 
 my @date_lines = grep { /^\d{4}-\d{2}-\d{2} \w{3}  / } split /\n/, $out;
 is(scalar @date_lines, 3, 'one block per seeded day');
-my @wave_lines = grep { /waves 2, gap 10m/ } split /\n/, $out;
-is(scalar @wave_lines, 3, 'each day carries its two waves and their gap');
+my @wave_lines = grep { /waves 5, gap 10m/ } split /\n/, $out;
+is(scalar @wave_lines, 3, 'each day carries its five routines and their gap');
 
 like($out, qr/opened by rest 22:00->08:00 \(10h 00m, mid 03:00, profile 0\)/,
 	'the rest that opened a day is printed with its profile');

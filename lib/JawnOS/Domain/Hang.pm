@@ -1846,8 +1846,8 @@ sub clothesline_anticipatory_week {
 			today => ($key eq $today ? 1 : 0),
 			learned => \@learned,
 			apps => \@apps,
-			phases => &clothesline_anticipatory_phases(\@apps, \@rows, $daily, $sections),
-			learned_phases => &clothesline_anticipatory_phases(\@learned, \@rows, $daily),
+			phases => &clothesline_anticipatory_phases(\@apps, \@rows, $daily, $sections, $ant->{'base'}),
+			learned_phases => &clothesline_anticipatory_phases(\@learned, \@rows, $daily, undef, $ant->{'base'}),
 			override => ($override ? 1 : 0),
 			source => $day_source,
 		};
@@ -1863,15 +1863,17 @@ sub clothesline_anticipatory_week {
 # day never loses a pill. The sections are ordered by the time of day their
 # pills usually happen, not by where the pauses happened to fall.
 sub clothesline_anticipatory_phases {
-	my ($list, $rows, $scan, $sections) = @_;
+	my ($list, $rows, $scan, $sections, $base_ms) = @_;
 	$list = [] unless ref $list eq 'ARRAY';
 	$rows = [] unless ref $rows eq 'ARRAY';
 	$sections = {} unless ref $sections eq 'HASH';
 	my $apps = (ref $scan eq 'HASH' && ref $scan->{'apps'} eq 'HASH') ? $scan->{'apps'} : {};
-	my %wave_of;
+	my (%wave_of, %off_of);
 	for my $r ( @{$rows} ) {
 		next unless ref $r eq 'HASH' && defined $r->{'app'} && length $r->{'app'};
 		$wave_of{$r->{'app'}} = $r->{'wave'} || 0 unless defined $wave_of{$r->{'app'}};
+		$off_of{$r->{'app'}} = 0 + $r->{'off'}
+			if defined $r->{'off'} && $r->{'off'} =~ /^\d+$/ && !defined $off_of{$r->{'app'}};
 	}
 	my (@phases, %slot);
 	for my $app ( @{$list} ) {
@@ -1884,8 +1886,18 @@ sub clothesline_anticipatory_phases {
 			push @phases, $slot{$key};
 		}
 		push @{$slot{$key}{'apps'}}, $app;
-		my $row = $apps->{$app};
-		my $hour = ref $row eq 'HASH' ? $row->{'hour'} : undef;
+		my $hour;
+		if (defined $base_ms && $base_ms =~ /^\d+$/ && defined $off_of{$app}) {
+			# The routine's own clock time (the merged wave's canonical step),
+			# so a day-part is named for when it happens, not for the mode hour
+			# of the pills inside it.
+			my @lt = localtime(int(($base_ms + $off_of{$app}) / 1000));
+			$hour = $lt[2];
+		}
+		else {
+			my $row = $apps->{$app};
+			$hour = ref $row eq 'HASH' ? $row->{'hour'} : undef;
+		}
 		push @{$slot{$key}{'hours'}}, (0 + $hour) if defined $hour && $hour =~ /^\d+$/;
 	}
 	# The routine's hour is the hour most of its pills happen, not the first

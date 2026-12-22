@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6819 - clothesline: one wave per part of the day, so an out-of-order step keeps its routine
 - v0.1.6818 - jawnos compositor: window IPC socket, Python client and Guide desktop backend
 - v0.1.6817 - docs: phone piper CLI note for newer voices
 - phone piper: patched aarch64 CLI for newer voices and link the bundle to it
