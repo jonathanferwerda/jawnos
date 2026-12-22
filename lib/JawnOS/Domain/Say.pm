@@ -272,9 +272,10 @@ sub say_piper_argv {
 			$loader = '' unless defined $loader && length $loader && -x $loader;
 			if (length $loader) {
 				my $libexec = &subs::say_piper_dir(&subs::say_piper_dir($loader)) . '/libexec/glibc';
+					my $piperlib = &subs::say_piper_dir(&subs::say_piper_dir($loader)) . '/libexec/piper';
 				my $bundle = &subs::say_piper_dir($installed);
 				$bundle = &subs::say_piper_dir($piper) unless -d $bundle;
-				return ($loader, '--library-path', "$libexec:$bundle", $piper)
+				return ($loader, '--library-path', join(':', grep { defined $_ && length $_ && -d $_ } ($libexec, $piperlib, $bundle)), $piper)
 					if -d $libexec && -d $bundle;
 			}
 			my $runner = JawnOS::Platform::tool_path('glibc-runner');

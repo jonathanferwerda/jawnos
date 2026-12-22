@@ -202,7 +202,7 @@ require(root() . '/perl/crew.pl');
 {
 	my $tmp = tempdir(CLEANUP => 1);
 	my $bundle_dir = "$tmp/home/.local/share/jawnos/piper";
-	make_path("$tmp/usr/bin", "$tmp/usr/libexec/glibc", $bundle_dir);
+	make_path("$tmp/usr/bin", "$tmp/usr/libexec/glibc", "$tmp/usr/libexec/piper", $bundle_dir);
 	my $loader = "$tmp/usr/bin/ld-linux-aarch64.so.1";
 	my $piper = "$bundle_dir/piper";
 	write_file($loader, "#!/bin/sh\n");
@@ -213,7 +213,7 @@ require(root() . '/perl/crew.pl');
 	local $subs::device = 'mobile';
 	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp/home}; return $p };
 	local *subs::say_piper_binary = sub { return $piper };
-	my $want = [ $loader, '--library-path', "$tmp/usr/libexec/glibc:$bundle_dir", $piper ];
+	my $want = [ $loader, '--library-path', "$tmp/usr/libexec/glibc:$tmp/usr/libexec/piper:$bundle_dir", $piper ];
 	{
 		local *JawnOS::Platform::tool_path = sub {
 			my ($name) = @_;

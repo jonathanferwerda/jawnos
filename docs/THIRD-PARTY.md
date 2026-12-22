@@ -37,6 +37,7 @@ runtime archives carry their own licences (see 2.15).
 | 2.1b | ↳ ONNX Runtime 1.14.1 | https://github.com/microsoft/onnxruntime | **MIT** | `voices/piper/libonnxruntime.so.1.14.1` |
 | 2.1c | ↳ piper-phonemize 1.2.0 | https://github.com/rhasspy/piper-phonemize | **MIT** | `voices/piper/libpiper_phonemize.so.1.2.0`, `piper_phonemize` |
 | 2.1d | ↳ libtashkeel diacritization model | https://github.com/mush42/libtashkeel | **MIT** (model artifact — see note) | `voices/piper/libtashkeel_model.ort` |
+| 2.1e | Piper1-gpl libpiper 1.9.2 CLI and ONNX Runtime 1.22.0 (aarch64, Android APK) | https://github.com/OHF-Voice/piper1-gpl (v1.9.2); https://github.com/microsoft/onnxruntime (1.22.0) | **GPL-3.0-or-later** (piper1-gpl); **MIT** (onnxruntime) | APK jniLibs: `libbin_piper.so` (`usr/bin/piper`), `libbin_piper_lib.so`, `libbin_piper_ort.so`, `libbin_piper_ort_shared.so` (`usr/libexec/piper/`) |
 | 2.2 | Piper voice models `.onnx` (+ `.onnx.json`) | https://huggingface.co/rhasspy/piper-voices | **MIT** (repo-level; per-voice notes below) | `voices/*.onnx` (blob store) |
 | 2.3 | Noto Sans Bold webfonts (C headers) | https://github.com/notofonts/noto-fonts | **OFL-1.1** | `jt/NotoSansBold15.h`, `jt/NotoSansBold36.h`; text in `jt/OFL-NotoSans.txt` |
 | 2.4 | Montserrat clock digits (C source) | https://github.com/JulietaUla/Montserrat | **OFL-1.1** | `jw/fonts/clock_font_72.c`; text in `jw/OFL-Montserrat.txt` |
@@ -66,14 +67,16 @@ runtime archives carry their own licences (see 2.15).
 
 ### 2.1 Piper TTS engine
 
-The phone's `piper` CLI is the same 1.2.0 source rebuilt for aarch64 with one
-change: newer voice configs (e.g. `en_US-jonathan-medium`) carry multi-codepoint
-`phoneme_id_map` entries such as diphthongs (`aɪ`), which 1.2.0 refused; the
-rebuilt CLI skips those extra ids and uses the single-codepoint entries, as
-piper1-gpl does without `vowel_clusters`. It rides in the APK as
-`libbin_piper.so` linked to `usr/bin/piper`; the aarch64 bundle's other
-libraries and espeak-ng-data still come from the `piper_linux_aarch64.tar.gz`
-asset below.
+The phone's `piper` CLI is the piper1-gpl `libpiper` 1.9.2 C++ CLI built for
+aarch64 Linux, with `--output_raw` added as a compatibility flag for the
+streaming path. `libpiper.so` statically carries espeak-ng and open_jtalk and
+loads ONNX Runtime 1.22.0. All four binaries ride in the APK as `libbin_piper.so`
+(`usr/bin/piper`) and `libbin_piper_lib.so`, `libbin_piper_ort.so`,
+`libbin_piper_ort_shared.so` (`usr/libexec/piper/`); the aarch64 bundle's
+espeak-ng-data and the voice models still come from the asset below and the
+voices/ blob store. piper1-gpl is GPL-3.0-or-later (source:
+https://github.com/OHF-Voice/piper1-gpl v1.9.2); the 2023 1.2.0 bundle remains
+the desktop fallback above.
 
 The prebuilt Linux binary under `voices/piper/` reports `piper --version` = `1.2.0` and
 corresponds to the `rhasspy/piper` release asset
