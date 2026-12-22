@@ -92,8 +92,8 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 | Input injection | `perl/remote_input.pl` via `JawnOS::Platform::Shell` | `wtype`/`ydotool`/`dotool` backends exist; `ydotool`/`wtype` are in the Manjaro repos |
 | Screen geometry | `perl/remote_input.pl` | `swaymsg -t get_outputs` path exists |
 | Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` | `swaymsg output … mode`; copy/install on the two boxes |
-| Guide native window control | `scripts/desktop_x11.pl`, `lib/JawnOS/Domain/GuideDevice.pm` | **X11 only**; needs a Sway backend (see below) |
-| Voice widget | `desktop/jawnos_desktop/widget.py`, `pointer.py` | **X11-only placement/type hints/global pointer**; `grim` screenshot path already exists; `desktop_obstacles` Sway path exists |
+| Guide native window control | `scripts/desktop_x11.pl` (X11 + Sway auto-detected), `lib/JawnOS/Domain/GuideDevice.pm` | Sway backend built: `swaymsg` tree/actions, `grim` + tesseract, same JSON shape |
+| Voice widget | `desktop/jawnos_desktop/widget.py`, `pointer.py` | Wayland layer-shell overlay built (margins, local pointer drag/gaze, on-demand keyboard replaced by exclusive-while-typing); X11 path kept for XFCE |
 
 ## Built so far (2026-12-21, first slice)
 
@@ -278,6 +278,17 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   Install `wtype`/`ydotool`, provide `ydotoold` + `/dev/uinput` access (udev
   rule/group, similar to `desktop/install.sh --input-access`), and let
   auto-detection pick the backend.
+- **Built:** `scripts/desktop_x11.pl` auto-detects Sway (a live `sway-ipc.*.sock`
+  plus `swaymsg`) and offers the same JSON shape: `--window`/`--windows` read
+  `swaymsg -t get_tree` and `get_outputs` (the floating Jawn widget is skipped,
+  scratchpad/other-workspace windows are listed minimized), `--read` captures
+  the active window region with `grim -g` and OCRs it with tesseract (full-output
+  fallback), and `--act` maps to swaymsg criteria commands (`focus`, `kill`,
+  `move scratchpad`, `scratchpad show`, `fullscreen enable|disable`; maximize is
+  fullscreen on Sway). `perl/remote_input.pl` discovers the `wayland-*` and
+  `sway-ipc.*.sock` sockets from `XDG_RUNTIME_DIR`, so a Manager worker with no
+  session environment uses ydotool/wtype and reads the output size through
+  `swaymsg`. Tests: `t/2094-guide-sway.t`.
 
 ## Migrating the table (then the laptop)
 

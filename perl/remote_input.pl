@@ -67,12 +67,45 @@ sub which($cmd) {
 	return undef;
 }
 
+sub discover_wayland_env() {
+	my $runtime = $ENV{XDG_RUNTIME_DIR} || '';
+	if (!length($runtime) && -d "/run/user/$<") {
+		$runtime = "/run/user/$<";
+	}
+	return 0 unless length $runtime && -d $runtime;
+	my $found = 0;
+	if (!length($ENV{WAYLAND_DISPLAY} || '')) {
+		for my $path ( glob("$runtime/wayland-*") ) {
+			next if $path =~ /\.lock$/;
+			next unless -S $path;
+			$ENV{XDG_RUNTIME_DIR} = $runtime unless length($ENV{XDG_RUNTIME_DIR} || '');
+			$ENV{WAYLAND_DISPLAY} = (split m{/}, $path)[-1];
+			$found = 1;
+			last;
+		}
+	}
+	elsif (-S "$runtime/$ENV{WAYLAND_DISPLAY}") {
+		$found = 1;
+	}
+	if (!length($ENV{SWAYSOCK} || '')) {
+		for my $sock ( glob("$runtime/sway-ipc.*.sock") ) {
+			next unless -S $sock;
+			$ENV{XDG_RUNTIME_DIR} = $runtime unless length($ENV{XDG_RUNTIME_DIR} || '');
+			$ENV{SWAYSOCK} = $sock;
+			$found = 1;
+			last;
+		}
+	}
+	return $found;
+}
+
 sub wayland_session() {
 	return 1 if ($ENV{XDG_SESSION_TYPE} || '') eq 'wayland';
 	# XDG_SESSION_TYPE is set by the login session, but a manager started from a
 	# service or a nested shell may only have the compositor's own socket.
 	return 1 if $ENV{WAYLAND_DISPLAY} || $ENV{SWAYSOCK}
 		|| $ENV{HYPRLAND_INSTANCE_SIGNATURE} || $ENV{NIRI_SOCKET};
+	return 1 if discover_wayland_env();
 	return 0;
 }
 
@@ -82,6 +115,7 @@ sub wayland_session() {
 # chosen, rather than on every pointer move.
 sub ensure_display() {
 	return if $display_checked;
+	discover_wayland_env();
 	if (($ENV{DISPLAY} || '') ne '' || ($ENV{WAYLAND_DISPLAY} || '') ne '') {
 		$display_checked = 1;
 		return;
@@ -90,15 +124,8 @@ sub ensure_display() {
 	if (!defined $display || $display eq '') {
 		# A Manager worker started from a tty service has no session variables even
 		# while the house is running a desktop. Discover the seat before giving up:
-		# a live Wayland socket makes dotool/ydotool the choice, and otherwise the
-		# X0 socket plus the login user's authority lets xdotool inject on X11.
-		my $runtime = '/run/user/' . $<;
-		if (-S "$runtime/wayland-0") {
-			$ENV{XDG_RUNTIME_DIR} = $runtime;
-			$ENV{WAYLAND_DISPLAY} = 'wayland-0';
-			$display_checked = 1;
-			return;
-		}
+		# discover_wayland_env looked for a live Wayland/Sway socket above; the X0
+		# socket plus the login user's authority lets xdotool inject on X11.
 		$display = ':0' if -S '/tmp/.X11-unix/X0';
 	}
 	return unless defined $display && $display =~ /^:?\d+(?:\.\d+)?$/;
@@ -558,6 +585,7 @@ sub x_screen_geometry() {
 # union of every output is used because an absolute injection addresses the
 # whole virtual desktop, not just the first monitor.
 sub screen_geometry() {
+	discover_wayland_env();
 	unless (wayland_session()) {
 		my $x = x_screen_geometry();
 		return $x if $x;

@@ -128,6 +128,143 @@ sub resolve_display {
 	return $want;
 }
 
+# --- Sway backend -----------------------------------------------------------
+# Under Sway there is no X11 window manager to ask: the compositor's own tree
+# and swaymsg answer, grim captures, and tesseract reads the picture. The
+# Manager worker often has only XDG_RUNTIME_DIR in its environment, so find
+# the session socket/display there before calling swaymsg or grim.
+sub resolve_sway_session {
+	my $uid = $<;
+	my $runtime = trim($ENV{'XDG_RUNTIME_DIR'} // '');
+	$runtime = "/run/user/$uid" if !length($runtime) && -d "/run/user/$uid";
+	if (length $runtime) {
+		$ENV{'XDG_RUNTIME_DIR'} = $runtime unless length($ENV{'XDG_RUNTIME_DIR'} // '');
+		if (!length($ENV{'SWAYSOCK'} // '')) {
+			for my $sock ( glob("$runtime/sway-ipc.*.sock") ) {
+				next unless -S $sock;
+				$ENV{'SWAYSOCK'} = $sock;
+				last;
+			}
+		}
+		if (!length($ENV{'WAYLAND_DISPLAY'} // '')) {
+			for my $path ( glob("$runtime/wayland-*") ) {
+				next if $path =~ /\.lock$/;
+				next unless -S $path;
+				$ENV{'WAYLAND_DISPLAY'} = (split m{/}, $path)[-1];
+				last;
+			}
+		}
+	}
+	return length($ENV{'SWAYSOCK'} // '') ? 1 : 0;
+}
+
+sub desktop_backend {
+	my $want = lc trim($ENV{'JAWNOS_DESKTOP_BACKEND'} // '');
+	return 'x11' if $want eq 'x11';
+	if (length which('swaymsg')) {
+		return 'sway' if $want eq 'sway' && resolve_sway_session();
+		if (resolve_sway_session()) {
+			my $desk = lc($ENV{'XDG_CURRENT_DESKTOP'} // '');
+			my $way = trim($ENV{'WAYLAND_DISPLAY'} // '');
+			return 'sway' if $desk =~ /sway/ || length $way;
+		}
+	}
+	return 'x11';
+}
+
+my %SWAY_SKIP_APPS = map { $_ => 1 } qw(
+	jawnos-voice-widget jawnos-voice jawnos-shell jawnos-session
+);
+
+# One get_tree answer as the window list --windows/--act use (same row shape
+# as the X11 reader). Leaf con/floating_con nodes with an app id or X11 class
+# are windows; the desktop ornament and bar are skipped.
+sub parse_sway_windows {
+	my ($tree) = @_;
+	my (@rows, $active_id);
+	$active_id = 0;
+	my $walk;
+	$walk = sub {
+		my ($node) = @_;
+		return unless ref $node eq 'HASH';
+		my $type = $node->{'type'} // '';
+		if ($type eq 'con' || $type eq 'floating_con') {
+			my $id = int($node->{'id'} // 0);
+			my $app_id = trim($node->{'app_id'} // '');
+			my $props = ref $node->{'window_properties'} eq 'HASH' ? $node->{'window_properties'} : {};
+			my $klass = trim($props->{'class'} // '');
+			my $instance = trim($props->{'instance'} // '');
+			my $key = length $app_id ? $app_id : (length $klass ? $klass : $instance);
+			my $rect = ref $node->{'rect'} eq 'HASH' ? $node->{'rect'} : {};
+			my ($l, $t, $w, $h) = map { int($rect->{$_} // 0) } qw(x y width height);
+			if ($id && length($key) && !$SWAY_SKIP_APPS{$key} && $w > 0 && $h > 0) {
+				my $focused = $node->{'focused'} ? 1 : 0;
+				my $visible = exists $node->{'visible'} ? ($node->{'visible'} ? 1 : 0) : 1;
+				# Sway keeps scratchpad_state on a window after scratchpad show,
+				# so hidden (another workspace / the scratchpad) is the visible bit.
+				my $minimized = $visible ? 0 : 1;
+				my $floating = ($type eq 'floating_con' || ($node->{'floating'} // '') =~ /on$/) ? 1 : 0;
+				push @rows, {
+					id => $id,
+					app => length $app_id ? $app_id : (length $klass ? $klass : $instance),
+					class => length $klass ? $klass : (length $instance ? $instance : $app_id),
+					title => trim($node->{'name'} // ''),
+					pid => int($node->{'pid'} // 0),
+					active => $focused,
+					minimized => $minimized,
+					floating => $floating,
+					window => {
+						id => $id, left => $l, top => $t, width => $w, height => $h,
+						right => $l + $w, bottom => $t + $h,
+					},
+					window_bounds => [ $l, $t, $l + $w, $t + $h ],
+				};
+				$active_id = $id if $focused;
+			}
+		}
+		for my $k (qw(nodes floating_nodes)) {
+			my $children = $node->{$k};
+			next unless ref $children eq 'ARRAY';
+			$walk->($_) for @{$children};
+		}
+	};
+	$walk->($tree);
+	return (\@rows, $active_id);
+}
+
+sub parse_sway_outputs {
+	my ($outputs) = @_;
+	return undef unless ref $outputs eq 'ARRAY';
+	my $fallback;
+	for my $o ( @{$outputs} ) {
+		next unless ref $o eq 'HASH';
+		my $rect = ref $o->{'rect'} eq 'HASH' ? $o->{'rect'} : {};
+		my ($w, $h) = (int($rect->{'width'} // 0), int($rect->{'height'} // 0));
+		next unless $w > 0 && $h > 0;
+		my $screen = { width => $w, height => $h };
+		return $screen if $o->{'focused'} || $o->{'active'};
+		$fallback ||= $screen;
+	}
+	return $fallback;
+}
+
+my %SWAY_WINDOW_ACTION = (
+	activate => 'focus',
+	close_window => 'kill',
+	minimize => 'move scratchpad',
+	maximize => 'fullscreen enable',
+	unmaximize => 'fullscreen disable',
+);
+
+sub sway_action_command {
+	my ($act, $wid, $minimized) = @_;
+	my $cmd = $act eq 'restore'
+		? ($minimized ? 'scratchpad show' : 'focus')
+		: $SWAY_WINDOW_ACTION{$act};
+	return undef unless defined $cmd && int($wid) > 0;
+	return '[con_id=' . int($wid) . '] ' . $cmd;
+}
+
 sub run_capture {
 	my ($timeout, @cmd) = @_;
 	$timeout = $DEFAULT_TIMEOUT unless defined $timeout && $timeout > 0;
@@ -543,6 +680,156 @@ sub live_windows {
 	};
 }
 
+sub sway_run_json {
+	my ($args, $timeout) = @_;
+	my $swaymsg = which('swaymsg');
+	return { ok => 0, error => 'swaymsg is not installed.' } unless length $swaymsg;
+	my $run = run_capture($timeout, $swaymsg, @{$args});
+	if (!$run->{'ok'} || $run->{'timed_out'} || ($run->{'status'} || 0) != 0) {
+		return { ok => 0, error => trim($run->{'stderr'} || $run->{'error'} || 'swaymsg failed') };
+	}
+	my $data = eval { JSON::PP->new->utf8->decode($run->{'stdout'} // '') };
+	return { ok => 0, error => 'swaymsg returned invalid JSON.' } unless defined $data;
+	return { ok => 1, data => $data };
+}
+
+sub live_sway_windows {
+	resolve_sway_session();
+	unless (length which('swaymsg')) {
+		return { ok => 0, backend => 'sway', supported => 0, error => 'swaymsg is not installed.' };
+	}
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	my $tree = sway_run_json([ '-t', 'get_tree' ], $timeout);
+	unless ($tree->{'ok'}) {
+		return { ok => 0, backend => 'sway', supported => length($ENV{'SWAYSOCK'} // '') ? 1 : 0,
+			error => $tree->{'error'} || 'The Sway tree did not answer.' };
+	}
+	my $outs = sway_run_json([ '-t', 'get_outputs' ], $timeout);
+	my $screen = $outs->{'ok'} ? parse_sway_outputs($outs->{'data'}) : undef;
+	my ($rows, $active) = parse_sway_windows($tree->{'data'});
+	return {
+		ok => 1, backend => 'sway', service_connected => 1,
+		active_window_id => $active || 0, windows => $rows,
+		(defined $screen ? (screen => $screen) : ()),
+	};
+}
+
+sub live_sway_window_info {
+	resolve_sway_session();
+	unless (length which('swaymsg')) {
+		return { ok => 0, backend => 'sway', supported => 0, error => 'swaymsg is not installed.' };
+	}
+	my $display = trim($ENV{'WAYLAND_DISPLAY'} // '') || 'sway';
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	my $tree = sway_run_json([ '-t', 'get_tree' ], $timeout);
+	unless ($tree->{'ok'}) {
+		return { ok => 0, backend => 'sway', supported => 1, display => $display,
+			error => $tree->{'error'} || 'The Sway tree did not answer.' };
+	}
+	my $outs = sway_run_json([ '-t', 'get_outputs' ], $timeout);
+	my $screen = $outs->{'ok'} ? parse_sway_outputs($outs->{'data'}) : undef;
+	my ($rows, $active) = parse_sway_windows($tree->{'data'});
+	my ($win) = grep { int($_->{'id'} // 0) == int($active || 0) } @{$rows};
+	return { ok => 0, backend => 'sway', supported => 1, display => $display, error => 'no_active_window' }
+		unless $win;
+	return {
+		ok => 1, backend => 'sway', supported => 1, service_connected => 1, display => $display,
+		window_id => $win->{'id'}, package => $win->{'class'}, class => $win->{'class'},
+		app => $win->{'app'}, window_title => $win->{'title'}, pid => $win->{'pid'},
+		window => $win->{'window'}, window_bounds => $win->{'window_bounds'},
+		screen => $screen || { width => 0, height => 0 },
+	};
+}
+
+sub live_sway_ocr_tsv {
+	my ($info, $timeout) = @_;
+	my $grim = which('grim');
+	my $tesseract = which('tesseract');
+	my @missing;
+	push @missing, 'grim' unless length $grim;
+	push @missing, 'tesseract' unless length $tesseract;
+	return (undef, 'Missing Sway screen readers: ' . join(', ', @missing) . '.', '') if @missing;
+	resolve_sway_session();
+	my $tmp = File::Temp->newdir(CLEANUP => 1);
+	my $png = "$tmp/window.png";
+	my $w = ref $info->{'window'} eq 'HASH' ? $info->{'window'} : {};
+	my ($l, $t, $ww, $hh) = map { int($w->{$_} // 0) } qw(left top width height);
+	my $screen = ref $info->{'screen'} eq 'HASH' ? $info->{'screen'} : {};
+	my ($sw, $sh) = (int($screen->{'width'} // 0), int($screen->{'height'} // 0));
+	if ($ww > 0 && $hh > 0 && $sw > 0 && $sh > 0) {
+		$l = 0 if $l < 0;
+		$t = 0 if $t < 0;
+		$ww = $sw - $l if $l + $ww > $sw;
+		$hh = $sh - $t if $t + $hh > $sh;
+	}
+	my $mode = 'window';
+	my ($shot_ok, $why) = (0, '');
+	if ($ww > 0 && $hh > 0) {
+		my $geom = "$l,$t ${ww}x${hh}";
+		my $shot = run_capture($timeout, $grim, '-g', $geom, $png);
+		$shot_ok = ($shot->{'ok'} && !$shot->{'timed_out'} && ($shot->{'status'} || 0) == 0 && -s $png) ? 1 : 0;
+		$why = trim($shot->{'stderr'} || $shot->{'error'} || 'grim did not write an image') unless $shot_ok;
+	}
+	unless ($shot_ok) {
+		my $shot = run_capture($timeout, $grim, $png);
+		if (!$shot->{'ok'} || $shot->{'timed_out'} || ($shot->{'status'} || 0) != 0 || !-s $png) {
+			return (undef, 'Sway screen capture failed: '
+				. ($why || trim($shot->{'stderr'} || $shot->{'error'} || 'grim did not write an image')), '');
+		}
+		$mode = 'root';
+	}
+	my $ocr = run_capture($timeout + 10, $tesseract, $png, 'stdout', '--psm', '11', 'tsv');
+	if (!$ocr->{'ok'} || $ocr->{'timed_out'} || (($ocr->{'status'} || 0) != 0 && !length($ocr->{'stdout'} // ''))) {
+		return (undef, 'Tesseract OCR failed: ' . trim($ocr->{'stderr'} || $ocr->{'error'} || 'timed out'), '');
+	}
+	return ($ocr->{'stdout'}, '', $mode);
+}
+
+sub do_act_sway {
+	my ($act) = @_;
+	resolve_sway_session();
+	my $swaymsg = which('swaymsg');
+	return { ok => 0, backend => 'sway', action => $act, error => 'swaymsg is not installed.' }
+		unless length $swaymsg;
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	my $tree = sway_run_json([ '-t', 'get_tree' ], $timeout);
+	unless ($tree->{'ok'}) {
+		return { ok => 0, backend => 'sway', action => $act, error => $tree->{'error'} || 'The Sway tree did not answer.' };
+	}
+	my ($rows, $active) = parse_sway_windows($tree->{'data'});
+	my $target = trim($opt_target // '');
+	my $picked = match_window($rows, $target, $active);
+	unless ($picked->{'window'}) {
+		my $err = $picked->{'error'} || 'window_not_found';
+		my $msg = $err eq 'no_active_window' ? 'There is no active window to act on.'
+			: 'I could not find a window matching "' . $target . '".';
+		return { ok => 0, backend => 'sway', error => $msg, action => $act, target => $target };
+	}
+	my $win = $picked->{'window'};
+	my $command = sway_action_command($act, int($win->{'id'}), $win->{'minimized'});
+	unless (defined $command) {
+		return { ok => 0, backend => 'sway', action => $act, target => $target, window => $win,
+			error => 'I do not know that window action.' };
+	}
+	my $run = run_capture($timeout, $swaymsg, '-t', 'command', $command);
+	if (!$run->{'ok'} || $run->{'timed_out'} || ($run->{'status'} || 0) != 0) {
+		my $why = trim($run->{'stderr'} || $run->{'error'} || 'swaymsg failed');
+		return { ok => 0, backend => 'sway', action => $act, target => $target, window => $win,
+			error => 'The window action failed: ' . $why };
+	}
+	my $reply = eval { JSON::PP->new->utf8->decode($run->{'stdout'} // '') };
+	if (ref $reply eq 'ARRAY') {
+		for my $r ( @{$reply} ) {
+			next unless ref $r eq 'HASH';
+			next unless exists $r->{'success'} && !$r->{'success'};
+			return { ok => 0, backend => 'sway', action => $act, target => $target, window => $win,
+				error => 'The window action failed: swaymsg refused the command.' };
+		}
+	}
+	return { ok => 1, backend => 'sway', action => $act, target => $target, window => $win,
+		commands => [ [ 'swaymsg', '-t', 'command', $command ] ], ran => 1 };
+}
+
 sub do_windows {
 	if (defined $opt_fixture && length $opt_fixture) {
 		my $loaded = load_fixture($opt_fixture);
@@ -557,7 +844,7 @@ sub do_windows {
 			(defined $fixture_screen ? (screen => $fixture_screen) : ()),
 		};
 	}
-	return live_windows();
+	return desktop_backend() eq 'sway' ? live_sway_windows() : live_windows();
 }
 
 sub wm_state_plans {
@@ -600,6 +887,7 @@ sub do_act {
 		$fixture_mode = 1;
 	}
 	else {
+		return do_act_sway($act) if desktop_backend() eq 'sway';
 		my $r = live_windows();
 		return $r if !$r->{'ok'};
 		$list = $r->{'windows'};
@@ -808,7 +1096,7 @@ sub do_window_only {
 		my $loaded = load_fixture($opt_fixture);
 		return $loaded->{'ok'} ? $loaded->{'info'} : $loaded;
 	}
-	return live_window_info();
+	return desktop_backend() eq 'sway' ? live_sway_window_info() : live_window_info();
 }
 
 sub do_read {
@@ -823,9 +1111,12 @@ sub do_read {
 		$capture = 'fixture';
 	}
 	else {
-		$info = live_window_info();
+		my $sway = desktop_backend() eq 'sway';
+		$info = $sway ? live_sway_window_info() : live_window_info();
 		return $info if !$info->{'ok'};
-		my ($got, $err, $mode) = live_ocr_tsv($info, $timeout);
+		my ($got, $err, $mode) = $sway
+			? live_sway_ocr_tsv($info, $timeout)
+			: live_ocr_tsv($info, $timeout);
 		if (!defined $got) {
 			my %out = %{$info};
 			$out{'ok'} = 0;
@@ -849,6 +1140,28 @@ sub do_read {
 }
 
 sub live_status {
+	if (desktop_backend() eq 'sway') {
+		resolve_sway_session();
+		my %tools;
+		for my $tool (qw(swaymsg grim tesseract)) {
+			$tools{$tool} = which($tool) ? 1 : 0;
+		}
+		my @missing = grep { !$tools{$_} } qw(swaymsg grim tesseract);
+		my $display = trim($ENV{'WAYLAND_DISPLAY'} // '') || 'sway';
+		my $socket = trim($ENV{'SWAYSOCK'} // '');
+		my $available = (!@missing && length $socket) ? 1 : 0;
+		return {
+			ok => $available ? 1 : 0,
+			backend => 'sway',
+			supported => 1,
+			available => $available,
+			display => $display,
+			tools => \%tools,
+			missing => \@missing,
+			(@missing ? (error => 'Missing Sway screen tools: ' . join(', ', @missing) . '.') : ()),
+			((!@missing && !length $socket) ? (error => 'No Sway session socket is available on this machine.') : ()),
+		};
+	}
 	my $display = resolve_display();
 	my %tools;
 	for my $tool (qw(xdotool xprop xwininfo import magick tesseract)) {
@@ -900,6 +1213,52 @@ sub run_selftest {
 	$check->('active window id parses', parse_active_window_id("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x1400007\n") == 0x1400007);
 	my $screen = parse_screen_size("1920 1080\n");
 	$check->('screen size parses', $screen && $screen->{'width'} == 1920 && $screen->{'height'} == 1080);
+
+	# Sway: one get_tree answer becomes the same window rows, and an action
+	# becomes a swaymsg criteria command.
+	my $sway_tree = {
+		type => 'root',
+		nodes => [
+			{ type => 'output', name => 'DP-3', nodes => [
+				{ type => 'workspace', name => '1', nodes => [
+					{ type => 'con', id => 101, app_id => 'jawnos', name => 'JawnOS', pid => 1,
+					  rect => { x => 0, y => 30, width => 1366, height => 738 }, focused => 0, visible => 1,
+					  scratchpad_state => 'none' },
+					{ type => 'floating_con', id => 102, app_id => 'blueman-manager', name => 'Bluetooth Devices',
+					  pid => 2, rect => { x => 333, y => 149, width => 700, height => 500 }, focused => 1, visible => 1,
+					  scratchpad_state => 'none' },
+					{ type => 'con', id => 103, app_id => 'jawnos-voice-widget', name => 'Jawn', pid => 3,
+					  rect => { x => 900, y => 400, width => 110, height => 125 }, focused => 0, visible => 1 },
+				] },
+			] },
+			{ type => 'output', name => '__i3', nodes => [
+				{ type => 'workspace', name => '__i3_scratch', nodes => [
+					{ type => 'con', id => 104, app_id => 'foot', name => 'scratch foot', pid => 4,
+					  rect => { x => 0, y => 0, width => 800, height => 500 }, visible => 0,
+					  scratchpad_state => 'fresh' },
+				] },
+			] },
+		],
+	};
+	my ($srows, $sactive) = parse_sway_windows($sway_tree);
+	$check->('Sway tree windows parse', scalar(@{$srows}) == 3 && $sactive == 102);
+	my ($sblueman) = grep { $_->{'id'} == 102 } @{$srows};
+	$check->('Sway window fields and bounds', $sblueman && $sblueman->{'app'} eq 'blueman-manager'
+		&& $sblueman->{'title'} eq 'Bluetooth Devices' && $sblueman->{'active'} == 1
+		&& $sblueman->{'minimized'} == 0
+		&& join(',', @{ $sblueman->{'window_bounds'} }) eq '333,149,1033,649');
+	my ($sscratch) = grep { $_->{'id'} == 104 } @{$srows};
+	$check->('Sway scratchpad window is listed as minimized', $sscratch && $sscratch->{'minimized'} == 1);
+	my $souts = [
+		{ name => 'DP-3', focused => 1, active => 0, rect => { x => 0, y => 0, width => 1366, height => 768 } },
+	];
+	my $sscreen = parse_sway_outputs($souts);
+	$check->('Sway output screen size parses', $sscreen && $sscreen->{'width'} == 1366 && $sscreen->{'height'} == 768);
+	$check->('Sway actions map to swaymsg commands',
+		sway_action_command('minimize', 102, 0) eq '[con_id=102] move scratchpad'
+			&& sway_action_command('maximize', 102, 0) eq '[con_id=102] fullscreen enable'
+			&& sway_action_command('restore', 104, 1) eq '[con_id=104] scratchpad show'
+			&& sway_action_command('activate', 102, 0) eq '[con_id=102] focus');
 
 	my $tsv = join("\n",
 		"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
