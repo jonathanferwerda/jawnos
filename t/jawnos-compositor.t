@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
+# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/config.h desktop/compositor/config.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
 # covers:    jawnos-compositor first slice: the pure window-manager model
 #            (page fills the usable area, native windows float, desks, stack
 #            order, focus, fullscreen/floating restore), the wlroots 0.20 glue
@@ -18,6 +18,8 @@ my $root = "$FindBin::Bin/..";
 my $dir = "$root/desktop/compositor";
 my $wm_h = read_file("$dir/wm.h");
 my $wm_c = read_file("$dir/wm.c");
+my $config_h = read_file("$dir/config.h");
+my $config_c = read_file("$dir/config.c");
 my $main_c = read_file("$dir/main.c");
 my $build = read_file("$dir/build.sh");
 my $readme = read_file("$dir/README.md");
@@ -33,7 +35,7 @@ if (!length $cc) {
 subtest 'window-manager model compiles and its unit tests pass' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
 	my $bin = "$tmp/wm_test";
-	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/wm_test.c' -o '$bin'";
+	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/config.c' '$dir/wm_test.c' -o '$bin'";
 	my $out = `$cmd 2>&1`;
 	is($? >> 8, 0, 'wm.c + wm_test.c compile') or diag($out);
 	my $run = `'$bin' 2>&1`;
@@ -64,6 +66,18 @@ like($main_c, qr/apply_wm\(server\);/, 'the model layout is pushed to the scene'
 like($main_c, qr/layer_surface->initial_commit/, 'layer surfaces configure on their initial commit');
 like($main_c, qr/--headless/, 'the CLI documents headless mode');
 like($main_c, qr/SIGTERM/, 'SIGTERM exits the event loop cleanly');
+like($config_h, qr/^bool jw_config_mode_for_output\(/m,
+	'per-machine output-mode config is declared');
+like($config_c, qr/"output %63s mode %dx%d"/,
+	'and parses the Sway-style output mode line');
+like($config_c, qr/JAWNOS_COMPOSITOR_CONFIG_DIR/,
+	'from a per-machine config dir override');
+like($main_c, qr/jw_config_mode_for_output\(wlr_output->name, &cfg_w, &cfg_h\)/,
+	'the output picks its configured mode');
+like($main_c, qr/static void stop_startup_child\(pid_t pid\)/,
+	'and the compositor stops its startup child on exit');
+like($main_c, qr/server\.startup_pid = pid/, 'tracking the --startup child pid');
+like($build, qr/"\$HERE\/config\.c"/, 'and the build compiles config.c');
 
 like($build, qr/pkg-config --exists "\$PKG"/, 'the build checks for wlroots');
 like($build, qr/wlroots-0\.20/, 'and targets wlroots 0.20');

@@ -60,6 +60,10 @@ is($? >> 8, 0, '--dry-run is accepted as an argument') or diag($dry_arg);
 like($dry_arg, qr/--startup/, 'and prints the same command');
 
 like($services_src, qr/^set -eu$/m, 'the services script is strict POSIX sh');
+like($services_src, qr/SESSION_PID=\$!/, 'it tracks the desktop session pid');
+like($services_src, qr/wait "\$SESSION_PID"/, 'and waits for it to exit');
+like($services_src, qr/trap 'finish; exit 0' TERM INT HUP/,
+	'cleaning up and exiting on compositor termination');
 like($services_src, qr/jawnos-session/, 'it starts the existing session script');
 like($services_src, qr/jawnos-wallpaper/, 'and the wallpaper helper');
 like($services_src, qr/jawnos-shell/, 'and the session bar');

@@ -53,7 +53,13 @@ like($usage, qr/^def focused_detail_from_x11/m, 'the watcher can read X11 focus'
 like($usage, qr/_NET_ACTIVE_WINDOW/, 'from the EWMH active window');
 like($usage, qr/WM_CLASS/, 'and the window class');
 like($usage, qr/xprop/, 'using xprop');
-like($usage, qr/^def resolve_source/m, 'it chooses Sway or X11');
+like($usage, qr/^def resolve_source/m, 'it chooses the compositor, Sway or X11');
+like($usage, qr/^def focused_detail_from_compositor/m,
+	'and reads the focused window from the JawnOS compositor');
+like($usage, qr/^    def _run_compositor\(self\):/m,
+	'with a compositor polling loop');
+like($usage, qr/choices=\("auto", "sway", "x11", "compositor"\)/,
+	'and a --source compositor choice');
 like($usage, qr/--source/, 'and the source can be forced');
 like($usage, qr/^def stop_process\(proc, timeout=2\.0\):/m,
 	'the watcher stops and reaps its swaymsg subscriber');

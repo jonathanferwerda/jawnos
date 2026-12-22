@@ -65,6 +65,7 @@ fi
 # The desktop session script starts audio, jawn and the web view; keep it in
 # the background so the rest of the session comes up alongside it.
 run_bg "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
+SESSION_PID=$!
 run_bg "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
 run_bg "$JAWNOS_ROOT/desktop/jawnos-shell"
 run_bg_unless_no "$JAWNOS_ROOT/desktop/jawnos-usage" \
@@ -76,10 +77,10 @@ finish() {
 		kill "$pid" 2>/dev/null || true
 	done
 }
-trap finish TERM INT HUP
+trap 'finish; exit 0' TERM INT HUP
 
-# Keep the startup process alive while any service runs; when the desktop
-# session exits, tear down the rest so the compositor is not left with
-# orphaned session helpers.
-wait || true
+# The desktop session is the one that owns the life of the session: when it
+# exits (or the compositor terminates this script), tear down the others so
+# no helpers are left behind.
+wait "$SESSION_PID" || true
 finish

@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -51,6 +52,7 @@
 
 #include "wm.h"
 #include "ipc.h"
+#include "config.h"
 
 enum jw_cursor_mode {
 	JW_CURSOR_PASSTHROUGH,
@@ -102,6 +104,7 @@ struct jw_server {
 
 	jw_wm wm;
 	struct jw_ipc *ipc;
+	pid_t startup_pid;
 	int headless_width;
 	int headless_height;
 };
@@ -902,9 +905,32 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	wlr_output_state_set_enabled(&state, true);
-	struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
-	if (mode != NULL) {
-		wlr_output_state_set_mode(&state, mode);
+	int cfg_w = 0, cfg_h = 0;
+	bool custom = false;
+	struct wlr_output_mode *mode = NULL;
+	if (jw_config_mode_for_output(wlr_output->name, &cfg_w, &cfg_h)) {
+		struct wlr_output_mode *candidate;
+		wl_list_for_each(candidate, &wlr_output->modes, link) {
+			if (candidate->width == cfg_w && candidate->height == cfg_h) {
+				mode = candidate;
+				break;
+			}
+		}
+		if (mode == NULL) {
+			wlr_log(WLR_INFO,
+				"output %s: using custom configured mode %dx%d",
+				wlr_output->name, cfg_w, cfg_h);
+			wlr_output_state_set_custom_mode(&state, cfg_w, cfg_h, 0);
+			custom = true;
+		}
+	}
+	if (!custom) {
+		if (mode == NULL) {
+			mode = wlr_output_preferred_mode(wlr_output);
+		}
+		if (mode != NULL) {
+			wlr_output_state_set_mode(&state, mode);
+		}
 	}
 	if (!wlr_output_commit_state(wlr_output, &state)) {
 		wlr_log(WLR_ERROR, "could not enable output %s",
@@ -1220,6 +1246,26 @@ static void add_headless_output(struct wlr_backend *backend, void *data) {
 	}
 }
 
+static void stop_startup_child(pid_t pid) {
+	if (pid <= 0) {
+		return;
+	}
+	kill(pid, SIGTERM);
+	kill(-pid, SIGTERM);
+	for (int i = 0; i < 20; i++) {
+		pid_t done = waitpid(pid, NULL, WNOHANG);
+		if (done == pid || done < 0) {
+			kill(-pid, SIGKILL);
+			return;
+		}
+		struct timespec pause = {0, 100000000};
+		nanosleep(&pause, NULL);
+	}
+	kill(pid, SIGKILL);
+	kill(-pid, SIGKILL);
+	waitpid(pid, NULL, 0);
+}
+
 static int signal_terminate(int signum, void *data) {
 	(void)signum;
 	wl_display_terminate(data);
@@ -1410,16 +1456,23 @@ int main(int argc, char *argv[]) {
 		SIGTERM, signal_terminate, server.wl_display);
 
 	if (startup_cmd != NULL) {
-		if (fork() == 0) {
+		pid_t pid = fork();
+		if (pid == 0) {
+			setpgid(0, 0);
 			execl("/bin/sh", "/bin/sh", "-c", startup_cmd,
 				(void *)NULL);
 			_exit(127);
+		}
+		if (pid > 0) {
+			setpgid(pid, pid);
+			server.startup_pid = pid;
 		}
 	}
 	wlr_log(WLR_INFO, "jawnos-compositor running on WAYLAND_DISPLAY=%s",
 		socket);
 	wl_display_run(server.wl_display);
 
+	stop_startup_child(server.startup_pid);
 	wl_display_destroy_clients(server.wl_display);
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);

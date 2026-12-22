@@ -287,6 +287,16 @@ class SourceSelectionTests(unittest.TestCase):
     def test_explicit_source_wins(self):
         self.assertEqual(usage.resolve_source("x11"), "x11")
         self.assertEqual(usage.resolve_source("sway"), "sway")
+        self.assertEqual(usage.resolve_source("compositor"), "compositor")
+
+    def test_auto_prefers_compositor_when_its_socket_exists(self):
+        with mock.patch.dict(os.environ, {
+                "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0",
+                "SWAYSOCK": "/tmp/sway"}, clear=True), \
+                mock.patch.object(usage.compositor_ipc, "available", return_value=True), \
+                mock.patch.object(usage, "swaymsg_available", return_value=True), \
+                mock.patch.object(usage, "x11_available", return_value=True):
+            self.assertEqual(usage.resolve_source("auto"), "compositor")
 
     def test_auto_prefers_sway_when_its_socket_is_present(self):
         with mock.patch.dict(os.environ, {"SWAYSOCK": "/tmp/sway"}, clear=True), \
@@ -308,6 +318,43 @@ class SourceSelectionTests(unittest.TestCase):
                 mock.patch.object(usage, "x11_available", return_value=True):
             self.assertEqual(usage.resolve_source("auto"), "")
             self.assertEqual(usage.resolve_source("x11"), "x11")
+
+    def test_focused_detail_from_compositor(self):
+        payload = {
+            "ok": True, "active_desk": 1,
+            "windows": [
+                {"app": "jawnos", "name": "JawnOS", "focused": False,
+                 "desk": 1, "mapped": True},
+                {"app": "foot", "name": "~/jawnos - foot", "focused": True,
+                 "desk": 1, "mapped": True},
+                {"app": "zed", "name": "other desk", "focused": True,
+                 "desk": 2, "mapped": True},
+            ],
+        }
+        with mock.patch.object(usage.compositor_ipc, "request",
+                               return_value=payload):
+            self.assertEqual(usage.focused_detail_from_compositor(),
+                             ("foot", "~/jawnos - foot", True))
+            watcher = usage.FocusWatcher(source="compositor", dry_run=True)
+            watcher.log = mock.Mock()
+            watcher.poll_state()
+            self.assertEqual(watcher._current["key"], "foot")
+
+    def test_compositor_private_window_is_not_recorded(self):
+        payload = {"ok": True, "active_desk": 1,
+                   "windows": [{"app": "firefox",
+                                "title": "Private browsing", "focused": True,
+                                "desk": 1}]}
+        with mock.patch.object(usage.compositor_ipc, "request",
+                               return_value=payload):
+            self.assertEqual(usage.focused_detail_from_compositor(),
+                             ("", "", True))
+
+    def test_compositor_query_failure_leaves_the_span_open(self):
+        with mock.patch.object(usage.compositor_ipc, "request",
+                               return_value={"ok": False, "error": "unavailable"}):
+            self.assertEqual(usage.focused_detail_from_compositor(),
+                             (None, "", False))
 
     def test_no_source(self):
         with mock.patch.dict(os.environ, {}, clear=True), \

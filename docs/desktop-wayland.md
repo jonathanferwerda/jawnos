@@ -437,4 +437,6 @@ render/effect layer; it is not a Sway fork.
   `desktop/tests/test_compositor_ipc.py`.
 - **Next slices:** subsurfaces/scaling for capture, then JawnOS
   chrome/animations and per-window surfaces or compositor quads so native
-  apps interleave with the page's windows.
+  apps interleave with the page's windows. See
+  `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and
+  table test procedure.

@@ -42,13 +42,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import DESKTOP_DIR, core, secrets
+from . import DESKTOP_DIR, compositor_ipc, core, secrets
 from .sites import normalise_url, registrable_domain
 
 LOG = logging.getLogger("jawnos.usage")
 
 KIND = "app"
 SOURCE = "sway"
+COMPOSITOR_SOURCE = "compositor"
+COMPOSITOR_POLL_SECONDS = 1.0
 SITE_KIND = "site"
 SITE_SOURCE = "browser"
 MIN_SPAN_MS = 1000
@@ -236,6 +238,34 @@ def focused_detail_from_tree(tree):
     return container_app_key(node), str(title).strip(), True
 
 
+def focused_detail_from_compositor():
+    """(key, title, ok): the focused window from the JawnOS compositor IPC."""
+    res = compositor_ipc.request("list")
+    if not res.get("ok"):
+        return None, "", False
+    try:
+        active = int(res.get("active_desk") or 0)
+    except (TypeError, ValueError):
+        active = 0
+    for row in res.get("windows") or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            desk = int(row.get("desk") or active or 0)
+        except (TypeError, ValueError):
+            desk = active
+        if active and desk and desk != active:
+            continue
+        if not row.get("focused"):
+            continue
+        app = str(row.get("app") or "").strip()
+        title = str(row.get("title") or row.get("name") or "").strip()
+        if private_app(app, title):
+            return "", "", True
+        return app, title, True
+    return "", "", True
+
+
 def focused_key_from_tree(tree):
     """(key, ok): the focused app key, and whether Sway answered at all."""
     key, _title, ok = focused_detail_from_tree(tree)
@@ -365,12 +395,14 @@ def focused_detail_from_x11(runner=None):
 
 
 def resolve_source(requested="auto"):
-    """Pick the focus source: an explicit one, or Sway before X11 on auto."""
+    """Pick the focus source: explicit, or compositor/Sway/X11 on auto."""
     requested = (requested or "auto").strip().lower()
-    if requested in ("sway", "x11"):
+    if requested in ("sway", "x11", "compositor"):
         return requested
     if requested != "auto":
         return ""
+    if compositor_ipc.available():
+        return "compositor"
     session = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
     if session == "wayland" and not (os.environ.get("SWAYSOCK")
                                      or os.environ.get("I3SOCK")):
@@ -731,8 +763,15 @@ class FocusWatcher:
         self.dry_run = dry_run
         self.log = logger or LOG
         self.stop = threading.Event()
-        self.source = "x11" if source == "x11" else "sway"
-        self.source_name = "x11" if self.source == "x11" else SOURCE
+        if source == "x11":
+            self.source = "x11"
+            self.source_name = "x11"
+        elif source == "compositor":
+            self.source = "compositor"
+            self.source_name = COMPOSITOR_SOURCE
+        else:
+            self.source = "sway"
+            self.source_name = SOURCE
         self.code_stamp = code_stamp
         self.restart_requested = False
         self._start_stamp = self._read_code_stamp()
@@ -903,6 +942,8 @@ class FocusWatcher:
         """Re-read the focused window. A failed query leaves the span open."""
         if self.source == "x11":
             key, title, ok = focused_detail_from_x11()
+        elif self.source == "compositor":
+            key, title, ok = focused_detail_from_compositor()
         else:
             key, title, ok = focused_detail_from_tree(get_tree())
         if ok:
@@ -996,6 +1037,8 @@ class FocusWatcher:
     def run(self):
         if self.source == "x11":
             return self._run_x11()
+        if self.source == "compositor":
+            return self._run_compositor()
         if not swaymsg_available():
             self.log.error("swaymsg was not found; app time is recorded only "
                            "inside a Sway session")
@@ -1020,6 +1063,37 @@ class FocusWatcher:
                     if self._check_restart():
                         break
                 if stamp - last_poll >= 5.0:
+                    self.poll_state()
+                    last_poll = stamp
+        finally:
+            with self._lock:
+                self._close_locked()
+            self.flush()
+        return RESTART_EXIT if self.restart_requested else 0
+
+    def _run_compositor(self):
+        """Poll the compositor's focus list; its IPC has no focus event stream."""
+        if not compositor_ipc.available():
+            self.log.error("the JawnOS compositor socket is missing; app time "
+                           "is recorded only inside the compositor session")
+            return 1
+        self.log.info("watching compositor focus (kind=%s, source=%s, flush=%ds)",
+                      KIND, self.source_name, self.flush_seconds)
+        if self.site_probe:
+            self.log.info("outside-browser pages are recorded as kind=%s, source=%s",
+                          SITE_KIND, SITE_SOURCE)
+        self.poll_state()
+        last_flush = time.monotonic()
+        last_poll = time.monotonic()
+        try:
+            while not self.stop.wait(0.5):
+                stamp = time.monotonic()
+                if stamp - last_flush >= self.flush_seconds:
+                    self.flush(roll=True)
+                    last_flush = stamp
+                    if self._check_restart():
+                        break
+                if stamp - last_poll >= COMPOSITOR_POLL_SECONDS:
                     self.poll_state()
                     last_poll = stamp
         finally:
@@ -1093,8 +1167,11 @@ def main(argv=None):
                              "or $JAWNOS_DIR)")
     parser.add_argument("--flush-seconds", type=int, default=FLUSH_SECONDS,
                         help="how often a span is persisted (default: 30)")
-    parser.add_argument("--source", choices=("auto", "sway", "x11"), default="auto",
-                        help="focus source: Sway IPC, X11 _NET_ACTIVE_WINDOW, or auto")
+    parser.add_argument("--source",
+                        choices=("auto", "sway", "x11", "compositor"),
+                        default="auto",
+                        help="focus source: JawnOS compositor IPC, Sway IPC, "
+                             "X11 _NET_ACTIVE_WINDOW, or auto")
     parser.add_argument("--no-sites", action="store_true",
                         help="do not read browser address bars; record app time only")
     parser.add_argument("--site-timeout", type=float, default=3.0,
@@ -1115,8 +1192,8 @@ def main(argv=None):
     jawn_dir = os.path.expanduser(args.jawn_dir or settings["jawn_dir"])
     source = resolve_source(args.source)
     if not source:
-        LOG.error("no focus source found: start this under Sway, or an X11 "
-                  "session with xprop installed")
+        LOG.error("no focus source found: start this under the JawnOS "
+                  "compositor, Sway, or an X11 session with xprop installed")
         return NO_SOURCE_EXIT
 
     lock = None

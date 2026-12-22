@@ -35,7 +35,7 @@ set -- $(pkg-config --cflags "$PKG" wayland-server xkbcommon) \
 	-std=c11 -O2 -g -Wall -Wextra -Wno-unused-parameter -Werror \
 	-DWLR_USE_UNSTABLE \
 	-I"$HERE" -I"$BUILD_DIR" "$HERE/main.c" "$HERE/wm.c" \
-	"$HERE/ipc.c" -o "$OUT" \
+	"$HERE/ipc.c" "$HERE/config.c" -o "$OUT" \
 	$(pkg-config --libs "$PKG" wayland-server xkbcommon) -lm
 
 echo "cc $*"

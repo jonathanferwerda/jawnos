@@ -1,7 +1,13 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "wm.h"
+#include "config.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int failures = 0;
 
@@ -177,6 +183,39 @@ static void test_desks_move_page_and_keep_native(void) {
 	CHECK(jw_wm_stack_order(&wm, order, JW_MAX_WINDOWS) == 2);
 }
 
+static void test_output_mode_config(void) {
+	char name[64];
+	int w = 0, h = 0;
+	CHECK(jw_parse_output_mode_line("output DP-3 mode 1366x768\n",
+		name, sizeof(name), &w, &h));
+	CHECK(strcmp(name, "DP-3") == 0 && w == 1366 && h == 768);
+	CHECK(!jw_parse_output_mode_line("# output DP-3 mode 1366x768",
+		name, sizeof(name), &w, &h));
+	CHECK(!jw_parse_output_mode_line("output DP-3 mode bad",
+		name, sizeof(name), &w, &h));
+
+	char dir[] = "/tmp/jw-config-test-XXXXXX";
+	CHECK(mkdtemp(dir) != NULL);
+	char sub[300];
+	snprintf(sub, sizeof(sub), "%s/config.d", dir);
+	CHECK(mkdir(sub, 0700) == 0);
+	char path[400];
+	snprintf(path, sizeof(path), "%s/10-output.conf", sub);
+	FILE *fh = fopen(path, "w");
+	CHECK(fh != NULL);
+	if (fh != NULL) {
+		fputs("output DP-3 mode 1366x768\n", fh);
+		fclose(fh);
+	}
+	setenv("JAWNOS_COMPOSITOR_CONFIG_DIR", dir, 1);
+	CHECK(jw_config_mode_for_output("DP-3", &w, &h));
+	CHECK(w == 1366 && h == 768);
+	CHECK(!jw_config_mode_for_output("HDMI-1", &w, &h));
+	unlink(path);
+	rmdir(sub);
+	rmdir(dir);
+}
+
 static void test_usable_area_change_relayouts(void) {
 	jw_wm wm;
 	jw_wm_init(&wm, 1366, 768);
@@ -199,6 +238,7 @@ int main(void) {
 	test_floating_and_fullscreen_restore();
 	test_minimized_hides_and_restores_focus();
 	test_desks_move_page_and_keep_native();
+	test_output_mode_config();
 	test_usable_area_change_relayouts();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
