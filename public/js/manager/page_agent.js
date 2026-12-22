@@ -85,7 +85,9 @@ function pageAgentApp(panel) {
 	// An associate opened for an app keeps that app as its topic even when the
 	// window in front has moved on. Prefer it to the front window, so a controls
 	// catalogue is never read from the wrong app.
-	if (!app && typeof assistantTopicFor === 'function' && typeof assistantConversation === 'function') {
+	// (panel may be absent: a gesture's compiled action runs with no panel,
+	// and assistantConversation(undefined) throws on panel.attr.)
+	if (!app && panel && typeof assistantTopicFor === 'function' && typeof assistantConversation === 'function') {
 		app = assistantTopicFor(assistantConversation(panel)) || '';
 	}
 	if (!app && typeof topWindow === 'function') { app = topWindow() || ''; }

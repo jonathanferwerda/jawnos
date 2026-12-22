@@ -1300,11 +1300,12 @@
 					setStatus(gestureStatus(name, clip(msg, STATUS_MAX)));
 				});
 			} catch (e) {
-				setStatus(gestureStatus(name, 'The Guide could not run that here.'));
+				var why = (e && e.message) ? String(e.message) : '';
+				setStatus(gestureStatus(name, clip('The Guide could not run that here (' + String(action.action || '?') + (why ? ': ' + why : '') + ').', STATUS_MAX)));
 			}
 			return;
 		}
-		setStatus(gestureStatus(name, 'The Guide could not run that here.'));
+		setStatus(gestureStatus(name, clip('The Guide could not run that here (' + String(action.action || '?') + ': no executor loaded).', STATUS_MAX)));
 	}
 
 	function applyAction(name, binding) {

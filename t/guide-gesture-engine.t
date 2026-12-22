@@ -179,7 +179,9 @@ like($js, qr/window\.fuck_you\(\)/, 'close_all keeps the old function fallback')
 like($js, qr/window\.helpDoAction\(action, function \(obs, friendly\)/,
 	'a compiled action runs through helpDoAction');
 like($js, qr/action\.action === 'say'/, 'compiled say shows text instead of executing it');
-like($js, qr/The Guide could not run that here\./, 'the unavailable executor status exists');
+like($js, qr/The Guide could not run that here \(/, 'the unavailable executor status names the compiled action');
+my $page_agent = slurp('public/js/manager/page_agent.js');
+like($page_agent, qr/if \(!app && panel && typeof assistantTopicFor/, 'pageAgentApp guards a missing panel instead of throwing through the gesture executor path');
 like($js, qr/JSON\.parse\(compiled\)/, 'the compiled action is parsed as JSON');
 unlike($js, qr/eval\(|new Function\(/, 'the script never evaluates saved text as JavaScript');
 like($js, qr/function setStatus\(text\)/, 'setStatus updates the gesture status line');
