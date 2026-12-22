@@ -1068,6 +1068,7 @@ like($hang, qr/clothesline_slot_now\(\$server_time\)/, 'the registration is read
 like($hang, qr/clock_zone_adopt/, 'the slot read adopts the house zone, not the box UTC');
 like($hang, qr/clothesline_registered\(\$cl\)/, 'a running session is read for an app with its own time slots');
 like($hang, qr/type = \? or type = \?/, 'and its running appointments are what keep it up');
+like($hang, qr/stop_seen is null and cast\(timestamp as integer\) <= \?/, 'only an open session that has begun keeps an app on the line');
 unlike($hang, qr/clothesline_daily_auto/, 'no automatic hang fills the tail');
 unlike($hang, qr/clothesline_hang_slots/, 'the per-slot repeat helper is gone');
 like($hang, qr/\$item->\{'head'\} = 1/, 'the anticipatory head is marked for the divider');

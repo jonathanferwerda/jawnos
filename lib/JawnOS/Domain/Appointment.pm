@@ -1480,11 +1480,7 @@ sub clothesline_daily_hours {
 	}
 	$window_days ||= 60;
 	$session_days ||= 14;
-	my $zone = &clock_zone_house();
-	my $had = exists $ENV{'TZ'};
-	my $old = $ENV{'TZ'};
-	$ENV{'TZ'} = $zone;
-	POSIX::tzset();
+	my $zone_restore = &clock_zone_adopt(&clock_zone_house());
 	# The sockets say whether the house was up or out, which is what tells a day
 	# whose shape was seen from one that was only inferred. A caller may hand the
 	# reading in (the week walk reads it once for its seven days); otherwise it is
@@ -1501,8 +1497,7 @@ sub clothesline_daily_hours {
 		window_days => $window_days, session_days => $session_days,
 		live => $live,
 		(defined $opt{'pause'} ? (pause => $opt{'pause'}) : ()));
-	if ($had) { $ENV{'TZ'} = $old } else { delete $ENV{'TZ'} }
-	POSIX::tzset();
+	$zone_restore->() if $zone_restore;
 	# The rail and the settings dialog are drawn on a screen anyone can see: an
 	# app the house keeps private, and a caller's number, are not steps here. The
 	# check runs on the steps the routine actually offers (the recent sessions),
@@ -1816,7 +1811,7 @@ sub clothesline_last_step {
 sub clothesline_day_index {
 	my $ms = shift;
 	my @t = localtime(int($ms / 1000));
-	my $noon = timelocal(12, 0, 0, $t[3], $t[4], $t[5]);
+	my $noon = timelocal(0, 0, 12, $t[3], $t[4], $t[5]);
 	return int($noon / 86400);
 }
 
@@ -2901,6 +2896,7 @@ sub clothesline_predictor_build {
 	my ($days) = @_;
 	$days = 90 unless defined $days && $days =~ /^\d+$/ && $days > 0;
 	my $now = &rightNow();
+	my $zone_restore = &clock_zone_adopt(&clock_zone_house());
 	my $since = $now - ($days * 86400 * 1000);
 	my $rows = eval {
 		&db_query(q{select app, timestamp, uuid, model, options from appointments
@@ -2945,6 +2941,7 @@ sub clothesline_predictor_build {
 			}
 		}
 	}
+	$zone_restore->() if $zone_restore;
 	return {
 		model_v => 3,
 		built_at => $now,

@@ -25,6 +25,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
 use Mojo::SQLite;
+use Time::Local ();
 use JSON::PP ();
 use RepoSource;
 use JawnOSTest;
@@ -426,6 +427,38 @@ ok(ref $heavy_model eq 'HASH' && ($heavy_model->{'gtotal'} || 0) > 0,
 	'the heavy 90-day model builds');
 ok(ref $heavy_model->{'trans2'} eq 'HASH' && %{ $heavy_model->{'trans2'} },
 	'and keeps the second-order transitions');
+
+# The model groups a day on the house clock, not the box's UTC: an 18:30 ->
+# 21:30 local pair is 23:30 -> 02:30 UTC and used to fall on two UTC days.
+&clear_telemetry();
+my $tz_now = &subs::rightNow();
+my $tz_restore = &subs::clock_zone_adopt('America/New_York');
+my @tz_today = localtime(int($tz_now / 1000));
+my $tz_noon = Time::Local::timelocal(0, 0, 12, $tz_today[3], $tz_today[4], $tz_today[5]) * 1000;
+my @tz_pairs;
+for my $n ( 2 .. 6 ) {
+	my $d = &subs::calendar_shift($tz_noon, -$n, 'day');
+	my @dt = localtime(int($d / 1000));
+	my $a = Time::Local::timelocal(0, 30, 18, $dt[3], $dt[4], $dt[5]) * 1000;
+	my $b = Time::Local::timelocal(0, 30, 21, $dt[3], $dt[4], $dt[5]) * 1000;
+	push @tz_pairs, [ $a, $b ];
+}
+$tz_restore->() if $tz_restore;
+for my $i ( 0 .. $#tz_pairs ) {
+	my ($a, $b) = @{ $tz_pairs[$i] };
+	$old->query(q{insert into appointments (app, uuid, type, timestamp, source, source_uuid, subtype) values (?,?,?,?,?,?,?)},
+		'tz_eve_a', 'tz-day-a-' . $i, 'stop', $a, 'press', '', '');
+	$old->query(q{insert into appointments (app, uuid, type, timestamp, source, source_uuid, subtype) values (?,?,?,?,?,?,?)},
+		'tz_eve_b', 'tz-day-b-' . $i, 'stop', $b, 'press', '', '');
+}
+{
+	local *subs::clock_zone_house = sub { return 'America/New_York' };
+	my $tz_model = &subs::clothesline_predictor_build(90);
+	ok((($tz_model->{'trans'}{'tz_eve_a'}{'tz_eve_b'} || 0) >= 5),
+		'the predictor keeps an evening pair on the same house day');
+	ok((($tz_model->{'from'}{'tz_eve_a'} || 0) >= 5),
+		'and counts the evening step\'s transitions');
+}
 my $built = &subs::clothesline_predictor_refresh();
 ok(defined $built, 'the utility refresh runs');
 my $banked = &subs::cache_get({ app => '__president', context => 'clothesline_predictor' });

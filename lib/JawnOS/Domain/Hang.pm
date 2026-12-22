@@ -607,7 +607,7 @@ sub clothesline_line_tail {
 		# app has time slots of its own: a line with no registration at all
 		# does not hang
 		if (&clothesline_registered($cl)) {
-			my $running_appts = &db_query('select * from appointments where app = ? and (type = ? or type = ?)', $app, 'start', 'record')->hashes;
+			my $running_appts = &db_query('select * from appointments where app = ? and (type = ? or type = ?) and stop_seen is null and cast(timestamp as integer) <= ?', $app, 'start', 'record', $server_time)->hashes;
 			if (scalar @{$running_appts}) {
 				push @{$returner}, $app_data unless &app_hidden_now($app);
 				next;
@@ -1806,7 +1806,7 @@ sub clothesline_anticipatory_week {
 	my @lt = localtime(int($now / 1000));
 	my $today = &day_key($now);
 	my $start = timelocal(0, 0, 0, $lt[3], $lt[4], $lt[5]) * 1000;
-	my $monday = $start - ((($lt[6] + 6) % 7) * 86400 * 1000);
+	my $monday = &calendar_shift($start, -(($lt[6] + 6) % 7), 'day');
 	# The near two months are read once for the whole week: a scan a day would
 	# read the same history seven times, and that read was the dialog's wait. The
 	# sockets are read once for the same reason, and handed to every day, so the
@@ -2014,7 +2014,8 @@ sub clothesline_anticipatory_forecast {
 	my @out;
 	for my $n ( 0 .. $days - 1 ) {
 		my $mid = &calendar_shift($midnight, $n, 'day');
-		my $morning = $mid + 9 * 3600000;
+		my @mt = localtime(int($mid / 1000));
+		my $morning = timelocal(0, 0, 9, $mt[3], $mt[4], $mt[5]) * 1000;
 		my $key = &day_key($morning);
 		my $scan = eval { &clothesline_daily_hours($morning) } || {};
 		next unless ref $scan eq 'HASH';
@@ -2450,7 +2451,9 @@ sub clothesline_house_birthday {
 	}
 	my $ms = &resolve_when($born, $now);
 	return undef unless defined $ms;
+	my $restore = &clock_zone_adopt(&clock_zone_house());
 	my @t = localtime(int($ms / 1000));
+	$restore->() if $restore;
 	return [ $t[4] + 1, $t[3] ];
 }
 
@@ -2536,7 +2539,9 @@ sub clothesline_take_horizon {
 		my $when = $1;
 		$until = &resolve_when($when, $now);
 		if (!defined $until && $when =~ /($clothesline_month_re)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/i) {
+			my $restore = &clock_zone_adopt(&clock_zone_house());
 			$until = timelocal(0, 0, 12, $2 + 0, $clothesline_month{lc $1} - 1, $3 - 1900) * 1000;
+			$restore->() if $restore;
 		}
 	}
 	elsif ($text =~ s/\bfor\s+the\s+next\s+(\d{1,3})\s+(day|week|month|year)s?\b//) {
