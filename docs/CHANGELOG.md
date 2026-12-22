@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6833 - vision: wire MediaPipe hand landmarker and gesture recognizer into the camera worker
 - v0.1.6832 - jawnos compositor: per-machine output mode, clean session teardown, compositor usage source and handoff doc
 - v0.1.6831 - downloads: the app release names 0.118.543 (jawnos-app-1541-0.118.543.apk)
 - v0.1.6830 - phone piper: full piper1-gpl libpiper 1.9.2 CLI and ONNX Runtime 1.22

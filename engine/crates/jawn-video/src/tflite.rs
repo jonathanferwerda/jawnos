@@ -91,6 +91,7 @@ extern "C" {
         optional_options: *const TfLiteInterpreterOptions,
     ) -> *mut TfLiteInterpreter;
     fn TfLiteInterpreterDelete(interpreter: *mut TfLiteInterpreter);
+    fn TfLiteInterpreterAllocateTensors(interpreter: *mut TfLiteInterpreter) -> i32;
     fn TfLiteInterpreterGetInputTensorCount(interpreter: *const TfLiteInterpreter) -> i32;
     fn TfLiteInterpreterGetInputTensor(
         interpreter: *mut TfLiteInterpreter,
@@ -202,6 +203,16 @@ impl TfliteInterpreter {
                 unsafe { TfLiteXNNPackDelegateDelete(delegate) };
             }
             return Err("TensorFlow Lite could not create the interpreter".to_string());
+        }
+        let allocated = unsafe { TfLiteInterpreterAllocateTensors(raw) };
+        if allocated != TFLITE_OK {
+            unsafe { TfLiteInterpreterDelete(raw) };
+            if !delegate.is_null() {
+                unsafe { TfLiteXNNPackDelegateDelete(delegate) };
+            }
+            return Err(format!(
+                "TensorFlow Lite could not allocate its tensors (status {allocated})"
+            ));
         }
         let xnnpack = !delegate.is_null();
         Ok(Self {

@@ -657,6 +657,18 @@ SH
 	like( $tflite, qr/TfLiteModelCreateFromFile/, 'the binding loads a model file' );
 	like( $tflite, qr/TfLiteXNNPackDelegateCreate/, 'and attaches the XNNPACK delegate' );
 	like( $tflite, qr/TfLiteInterpreterInvoke/, 'and invokes the interpreter' );
+	like( $tflite, qr/TfLiteInterpreterAllocateTensors/, 'and allocates tensors before inference' );
+	my $hands = `cat "$root/engine/crates/jawn-video/src/vision_hands.rs"`;
+	my $hands_model = `cat "$root/engine/crates/jawn-video/src/vision_hands_model.rs"`;
+	like( $hands, qr/pub fn palm_anchors/, 'the hand math builds the palm detector anchors' );
+	like( $hands, qr/pub fn decode_palm_detections/, 'decodes palm detections' );
+	like( $hands, qr/pub fn palm_roi/, 'turns a palm detection into a hand ROI' );
+	like( $hands, qr/pub fn decode_hand_landmarks/, 'projects the 21 hand landmarks' );
+	like( $hands, qr/pub fn gesture_tensor_inputs/, 'normalizes the gesture embedder inputs' );
+	like( $hands, qr/pub fn decode_gesture/, 'reads the classifier labels' );
+	like( $hands_model, qr/hand_detector\.tflite/, 'the hand pipeline loads the palm detector' );
+	like( $hands_model, qr/gesture_embedder\.tflite/, 'and the gesture embedder' );
+	like( $hands_model, qr/canned_gesture_classifier\.tflite/, 'and the canned classifier' );
 }
 
 done_testing();

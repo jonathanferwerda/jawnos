@@ -64,6 +64,9 @@ mod timeline;
 #[cfg(feature = "vision")]
 mod tflite;
 mod vision;
+mod vision_hands;
+#[cfg(feature = "vision")]
+mod vision_hands_model;
 
 pub use camera::{CameraCapture, CameraHub, CameraSubscriber};
 pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
@@ -97,6 +100,7 @@ pub use timeline::{BlendMode, TimelineOp, TimelinePlan, TimelineStage, WipeDirec
 #[cfg(feature = "vision")]
 pub use tflite::{TfliteInterpreter, TfliteModel, TfliteTensor};
 pub use vision::{VisionConfig, VisionStatus, VisionWorker};
+pub use vision_hands::{Gesture, HandResult, NormalizedRect, PalmDetection};
 
 /// Bytes in one RGBA8 pixel.
 pub const BYTES_PER_PIXEL: usize = 4;

@@ -59,19 +59,41 @@ is omitted the engine reads `JAWNOS_VISION_MODEL_DIR` if that is set.
 `vision_status` reports `model_dir` and whether this binary carries the TFLite
 runtime (`tflite`).
 
-The models are not loaded by the gate yet. The next slice wires the landmarks
-behind the gate. The canonical sources are Apache-2.0:
+The hand pipeline is wired behind the motion gate. It expects these four
+extracted files in `model_dir`:
 
-- Gesture Recognizer: `public/js/vendor/mediapipe/gesture_recognizer.task`
-  (already bundled, unmodified; `docs/THIRD-PARTY.md`).
+```text
+hand_detector.tflite
+hand_landmarks_detector.tflite
+gesture_embedder.tflite
+canned_gesture_classifier.tflite
+```
+
+The bundled `public/js/vendor/mediapipe/gesture_recognizer.task` (Apache-2.0,
+unmodified; `docs/THIRD-PARTY.md`) carries all four in its two nested `.task`
+bundles; no Colab or conversion is needed:
+
+```sh
+unzip -o public/js/vendor/mediapipe/gesture_recognizer.task -d /tmp/vision-bundle
+mkdir -p "$MODEL_DIR"
+unzip -o /tmp/vision-bundle/hand_landmarker.task -d "$MODEL_DIR"
+unzip -o /tmp/vision-bundle/hand_gesture_recognizer.task -d "$MODEL_DIR"
+```
+
+The pipeline runs palm detection (192×192, 2016 SSD anchors, weighted NMS),
+projects each palm ROI through the 224×224 hand landmark model (21 landmarks,
+world landmarks, handedness and presence), then runs the gesture embedder and
+canned classifier. It keeps the same 21-point hand indices the browser helpers
+already use and the classifier’s metadata label order (`None`, `Closed_Fist`,
+`Open_Palm`, `Pointing_Up`, `Thumb_Down`, `Thumb_Up`, `Victory`, `ILoveYou`).
+On the current slice it runs at most ~10 Hz during the 1.5 s tail after
+motion (and on the first frame).
+
+The face landmarker and gaze path are the next slice; the canonical face asset
+is Apache-2.0:
+
 - Face Landmarker:
   `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
-- Hand Landmarker:
-  `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`
-
-A `.task` is a bundle holding the `.tflite` graph and metadata; the native
-loader will take the extracted `.tflite` files and keep the same 21-point hand
-indices the browser helpers already use.
 
 ## Compatibility to plan for
 
@@ -92,4 +114,5 @@ indices the browser helpers already use.
 - `vision_stop` — stop the worker; the capture stops when the last subscriber
   (Studio or vision) leaves.
 - `vision_status` — `running`, capture shape, `frames`, `motion_frames`,
-  `motion`, last `error`, `model_dir`, and `tflite`.
+  `motion`, last `error`, `model_dir`, `tflite`, and the hand pipeline’s
+  `models`, `model_error`, `hands`, `gesture` and `gesture_score`.

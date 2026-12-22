@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::camera::CameraHub;
 use crate::source::{FrameRate, Source};
@@ -65,6 +66,16 @@ pub struct VisionStatus {
     pub model_dir: Option<PathBuf>,
     /// Whether this binary was built with the TFLite vision runtime.
     pub tflite: bool,
+    /// Hands detected in the latest inference.
+    pub hands: u32,
+    /// The first hand's gesture in the latest inference.
+    pub gesture: Option<String>,
+    /// The first hand's gesture score.
+    pub gesture_score: f32,
+    /// Whether the hand models loaded and are running.
+    pub models: bool,
+    /// Why the hand models could not load or run, when one failed.
+    pub model_error: Option<String>,
 }
 
 struct VisionInner {
@@ -73,6 +84,11 @@ struct VisionInner {
     motion: bool,
     running: bool,
     error: Option<String>,
+    hands: u32,
+    gesture: Option<String>,
+    gesture_score: f32,
+    models: bool,
+    model_error: Option<String>,
 }
 
 struct VisionState {
@@ -88,6 +104,11 @@ impl VisionState {
                 motion: false,
                 running: true,
                 error: None,
+                hands: 0,
+                gesture: None,
+                gesture_score: 0.0,
+                models: false,
+                model_error: None,
             }),
         }
     }
@@ -117,16 +138,36 @@ impl VisionWorker {
                     dir.display()
                 ));
             }
+            if !cfg!(feature = "vision") {
+                return Err(
+                    "this video engine was built without the vision feature; rebuild with --features vision and TFLITE_LIB_DIR (docs/vision-engine.md)"
+                        .to_string(),
+                );
+            }
         }
         let mut source = hub.subscribe(&config.device, config.width, config.height, config.fps)?;
         let state = Arc::new(VisionState::new());
         let stop = Arc::new(AtomicBool::new(false));
         let thread_state = Arc::clone(&state);
         let thread_stop = Arc::clone(&stop);
+        let model_dir = config.model_dir.clone();
         let spawned = thread::Builder::new()
             .name("vision-camera".to_string())
             .spawn(move || {
-                let outcome = watch_frames(&mut source, &thread_state, &thread_stop);
+                let mut runtime = HandRuntime::load(model_dir.as_deref());
+                {
+                    let mut inner = lock(&thread_state.inner);
+                    inner.models = runtime.ready;
+                    if let Some(error) = runtime.error.clone() {
+                        inner.model_error = Some(error);
+                    }
+                }
+                let outcome = watch_frames(
+                    &mut source,
+                    &thread_state,
+                    &thread_stop,
+                    &mut runtime,
+                );
                 let mut inner = lock(&thread_state.inner);
                 inner.running = false;
                 inner.motion = false;
@@ -159,6 +200,11 @@ impl VisionWorker {
             error: inner.error.clone(),
             model_dir: self.config.model_dir.clone(),
             tflite: cfg!(feature = "vision"),
+            hands: inner.hands,
+            gesture: inner.gesture.clone(),
+            gesture_score: inner.gesture_score,
+            models: inner.models,
+            model_error: inner.model_error.clone(),
         }
     }
 
@@ -179,8 +225,11 @@ fn watch_frames(
     source: &mut crate::camera::CameraSubscriber,
     state: &Arc<VisionState>,
     stop: &Arc<AtomicBool>,
+    runtime: &mut HandRuntime,
 ) -> Option<String> {
     let mut previous: Option<Vec<u8>> = None;
+    let mut last_hands: Option<Instant> = None;
+    let mut last_motion: Option<Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         match source.next_frame() {
             Ok(Some(frame)) => {
@@ -192,11 +241,41 @@ fn watch_frames(
                     None => true,
                 };
                 previous = Some(grid);
-                let mut inner = lock(&state.inner);
-                inner.frames = inner.frames.saturating_add(1);
-                inner.motion = moving;
+                {
+                    let mut inner = lock(&state.inner);
+                    inner.frames = inner.frames.saturating_add(1);
+                    inner.motion = moving;
+                    if moving {
+                        inner.motion_frames = inner.motion_frames.saturating_add(1);
+                    }
+                }
                 if moving {
-                    inner.motion_frames = inner.motion_frames.saturating_add(1);
+                    last_motion = Some(Instant::now());
+                }
+                // The landmark models run at most ~10 Hz, and only during the
+                // 1.5 s tail after motion (or the first frame); a still scene
+                // costs the luma diff alone.
+                let active = last_motion
+                    .map(|at| at.elapsed() <= Duration::from_millis(1500))
+                    .unwrap_or(false);
+                let due = last_hands
+                    .map(|at| at.elapsed() >= Duration::from_millis(100))
+                    .unwrap_or(true);
+                if active && due && runtime.ready {
+                    last_hands = Some(Instant::now());
+                    match runtime.detect(&frame) {
+                        Ok(Some((hands, gesture, score))) => {
+                            let mut inner = lock(&state.inner);
+                            inner.hands = hands;
+                            inner.gesture = gesture;
+                            inner.gesture_score = score;
+                            inner.model_error = None;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            lock(&state.inner).model_error = Some(error);
+                        }
+                    }
                 }
             }
             Ok(None) => return Some("the camera source ended".to_string()),
@@ -204,6 +283,72 @@ fn watch_frames(
         }
     }
     None
+}
+
+/// The hand/gesture model runtime, or a ready=false shell when no model
+/// directory was configured or this build has no TFLite feature.
+struct HandRuntime {
+    #[cfg(feature = "vision")]
+    pipeline: Option<crate::vision_hands_model::HandPipeline>,
+    ready: bool,
+    error: Option<String>,
+}
+
+impl HandRuntime {
+    fn load(dir: Option<&std::path::Path>) -> Self {
+        #[cfg(feature = "vision")]
+        {
+            let Some(dir) = dir else {
+                return Self {
+                    pipeline: None,
+                    ready: false,
+                    error: None,
+                };
+            };
+            match crate::vision_hands_model::HandPipeline::load(dir, 1) {
+                Ok(pipeline) => Self {
+                    pipeline: Some(pipeline),
+                    ready: true,
+                    error: None,
+                },
+                Err(error) => Self {
+                    pipeline: None,
+                    ready: false,
+                    error: Some(error),
+                },
+            }
+        }
+        #[cfg(not(feature = "vision"))]
+        {
+            let _ = dir;
+            Self {
+                ready: false,
+                error: None,
+            }
+        }
+    }
+
+    /// Run the hand pipeline; returns (hands, first gesture label, score).
+    fn detect(&mut self, frame: &Frame) -> Result<Option<(u32, Option<String>, f32)>, String> {
+        #[cfg(feature = "vision")]
+        {
+            let Some(pipeline) = self.pipeline.as_mut() else {
+                return Ok(None);
+            };
+            let hands = pipeline.detect(frame)?;
+            let count = hands.len() as u32;
+            let (gesture, score) = hands
+                .first()
+                .map(|(_, gesture)| (Some(gesture.label.to_string()), gesture.score))
+                .unwrap_or((None, 0.0));
+            Ok(Some((count, gesture, score)))
+        }
+        #[cfg(not(feature = "vision"))]
+        {
+            let _ = frame;
+            Ok(None)
+        }
+    }
 }
 
 fn luma_grid(frame: &Frame) -> Vec<u8> {

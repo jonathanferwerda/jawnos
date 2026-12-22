@@ -2072,6 +2072,11 @@ fn vision_status_json(status: Option<&VisionStatus>) -> Value {
             "error": status.error,
             "model_dir": status.model_dir.as_ref().map(|path| path.to_string_lossy().into_owned()),
             "tflite": status.tflite,
+            "hands": status.hands,
+            "gesture": status.gesture,
+            "gesture_score": status.gesture_score,
+            "models": status.models,
+            "model_error": status.model_error,
         }),
         None => json!({"running": false}),
     }
