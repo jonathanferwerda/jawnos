@@ -997,6 +997,25 @@ like($measure->{'text'}, qr/172/, 'the reading comes from the self person');
 	is($gal->{'app'}, 'gallery', 'and names Gallery');
 }
 
+# ---- stacked commands are not claimed by one fast resolver ----------------
+{
+	my @clauses = &help::guide_command_split('start Anzuko, play music, and put music in full screen.');
+	is_deeply(\@clauses, ['start Anzuko', 'play music', 'put music in full screen.'],
+		'the splitter keeps the clauses and the person\'s order');
+
+	@clauses = &help::guide_command_split('start lay down and start and zup go.');
+	is_deeply(\@clauses, ['start lay down', 'start and zup go.'],
+		'and with no command verb stays in its own start');
+
+	is(&subs::voice_funnel_fast('play music and go full screen.'), undef,
+		'a stacked command is left to the program planner, not one fast resolver');
+
+	local *subs::voice_media_answer = sub { return { handled => 1, kind => 'media', speech => 'single' } };
+	my $one = &subs::voice_funnel_fast('go full screen');
+	ok($one && ($one->{'speech'} // '') eq 'single',
+		'a single command still reaches the fast resolver');
+}
+
 # ------------------------------------------------------------ voice_brain wiring
 # The funnel is only useful if voice_brain actually uses it. Stub the model and
 # observe the system prompt: it must carry the matched topic, not the full set

@@ -37,7 +37,7 @@ require './perl/help.pl';
 
 subs::preload($_) for qw(
 	guide_turn_open update_database guide_resolve_action guide_appointment_intent
-	guide_birthday_intent guide_own_birthday_text
+	guide_birthday_intent guide_own_birthday_text guide_name_phonetic guide_name_sounds
 	birthday_directory saved_birthday_ms resolve_when clock_zone_adopt
 );
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');
@@ -751,6 +751,36 @@ sub act {
 	is($row->{'path'}, 'intent', 'the turn records path intent');
 	is($row->{'action'}, 'play_music', 'and the action');
 	is($row->{'answer'}, '', 'a client action records no answer');
+}
+
+# ---- stacked commands become one ordered program ---------------------------
+{
+	local *subs::appointment_names = sub { { anzupgo => 1, laydown => 1, music => 1 } };
+	local *subs::guide_aka_read = sub { {} };
+	local *subs::guide_aliases_read = sub { {} };
+
+	my $got = help::guide_intent_plan('start Anzuko, play music, and put music in full screen.');
+	is($got->{'action'}, 'program', 'three commands in one breath become one program');
+	is(scalar @{ $got->{'steps'} || [] }, 3, 'with one step per command');
+	is_deeply($got->{'steps'}[0], { action => 'create', app => 'anzupgo', type => 'start', final => 1 },
+		'start Anzuko sounds out anzupgo and starts it');
+	is_deeply($got->{'steps'}[1],
+		{ action => 'app', app => 'music', do => 'transport', params => { action => 'play' }, final => 1 },
+		'the second step plays music');
+	is_deeply($got->{'steps'}[2],
+		{ action => 'app', app => 'music', do => 'fullscreen', params => { value => '1' }, final => 1 },
+		'and the third puts the picture in full screen');
+
+	my $ph = help::guide_intent_plan('start ends up go.');
+	is_deeply($ph, { action => 'create', app => 'anzupgo', type => 'start', final => 1 },
+		'a single misheard start still resolves the app by sound');
+
+	my $one = help::guide_intent_plan('start lay down and start and zup go.');
+	is($one->{'action'}, 'program', 'the misheard second start is its own step');
+	is_deeply($one->{'steps'}[0], { action => 'create', app => 'laydown', type => 'start', final => 1 },
+		'first the named lay down');
+	is_deeply($one->{'steps'}[1], { action => 'create', app => 'anzupgo', type => 'start', final => 1 },
+		'and then the misheard anzupgo start');
 }
 
 {

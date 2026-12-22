@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6804 - guide: stack deterministic commands and resolve sound-alike app names
 - v0.1.6803 - sway desktop: borderless page flush with the screen edges; reap the usage swaymsg subscriber
 - v0.1.6802 - windows: per-device Misc setting to let windows cover the clothesline
 - v0.1.6801 - companion: widget applies reported size on layout-file watch; webui self-heals stuck overlay

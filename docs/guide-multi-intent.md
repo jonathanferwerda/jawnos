@@ -23,6 +23,20 @@ splitter/joiner would add, and where parallel work is safe.
   and the client speaks that failure instead of the remaining steps.
 - A read-only program runs immediately: no staging, no question, same order.
 
+## Deterministic stacking
+
+A line of clear commands is split before the model: `guide_command_split`
+(`perl/help.pl`) separates on commas, semicolons and "then", and on "and" only
+when the next words open a command (so "start and zup go" stays one start).
+When every clause gets a deterministic plan, `guide_intent_plan` returns one
+`program` of those steps in the person's order, and `_guide_program_execute`
+stages and runs it as above. `voice_funnel_fast` declines a stacked line so one
+fast resolver cannot claim the whole sentence and drop the other commands.
+`guide_name_sounds` / `guide_name_phonetic` (`lib/JawnOS/Domain/Guide.pm`) let
+an app name that speech-to-text heard in another spelling ("Anzuko", "ends up
+go") still resolve when one appointment name is the clear sound-alike; a tie
+stays unresolved.
+
 This is already a split/join in the only place it matters — **the join is a
 single ordered turn**. The split is the model's; the execution and the spoken
 answer are the server's. The cost is that a slow step delays every step after it,

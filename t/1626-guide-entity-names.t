@@ -69,6 +69,7 @@ foreach my $app (qw(jim_eastman al_eastman eastman_one eastman_two bob_smith mic
 	setting($app, 'pos', 'person');
 	setting($app, 'uuid', 'uuid-' . $app);
 }
+setting('anzupgo', 'pos', 'idea');
 
 # Duplicate active people rows for one app: the newest row is the deterministic pick.
 person_row('jim_eastman', 'Jim Eastman', 'p-jim', $now);
@@ -149,6 +150,20 @@ is($r->{'target'}->{'app'} // '', 'bob_smith', 'Bobby matches Robert');
 $r = &subs::guide_resolve_target('Alex Morgan', kind => 'person');
 ok($r->{'ok'}, 'exact Alex Morgan still resolves');
 is($r->{'target'}->{'app'} // '', 'alex_morgan', 'exact canonical name picks Alex Morgan');
+
+is(&subs::guide_name_sounds('anzupgo', 'Anzuko'), 2, 'the phonetic keys find Anzuko two sounds from anzupgo');
+is(&subs::guide_name_sounds('anzupgo', 'ends up go'), 1, 'and ends up go one sound away');
+is(&subs::guide_name_sounds('anzupgo', 'music'), undef, 'an unrelated app is not a sound-alike');
+
+$r = &subs::guide_resolve_target('Anzuko', kind => 'app');
+ok(!$r->{'ok'}, 'a sound-alike does not act on its own');
+is($r->{'reason'} // '', 'ambiguous', 'it is offered as an ambiguous candidate');
+is($r->{'candidates'}->[0]->{'app'} // '', 'anzupgo', 'with anzupgo offered first');
+
+$r = &subs::guide_resolve_target('ends up go', kind => 'app');
+ok(!$r->{'ok'}, 'a phrase mishearing is also only a candidate');
+is($r->{'reason'} // '', 'ambiguous', 'with reason ambiguous');
+is($r->{'candidates'}->[0]->{'app'} // '', 'anzupgo', 'ends up go offers anzupgo first');
 
 $r = &subs::guide_resolve_target('JE', kind => '');
 ok($r->{'ok'}, 'aka alias still resolves');

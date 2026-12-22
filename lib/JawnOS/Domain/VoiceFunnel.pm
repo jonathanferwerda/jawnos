@@ -6642,6 +6642,13 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 
 sub voice_funnel_fast($text, $meta = {}) {
 	my $low = lc(defined $text ? $text : '');
+	# A stacked request ("play music, and go full screen") is one program for the
+	# Guide's intent chain, not a single fast answer: letting one resolver claim
+	# the whole line would drop the other commands.
+	if (&_voice_funnel_help()) {
+		my $clauses = eval { &help::guide_command_split($text) } || 0;
+		return undef if $clauses >= 2;
+	}
 	# Notes and tasks claim their own shapes before any other resolver: a note
 	# about the weather is a note, and a task list named after an app is a task
 	# list. Neither can be mistaken for a forecast, a visit or a place.

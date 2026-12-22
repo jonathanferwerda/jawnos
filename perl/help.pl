@@ -3010,6 +3010,31 @@ sub _data_plan_app_resolve {
 		my $app = $aliases->{$norm}{'app'} // '';
 		return $app if length $app && $names->{$app};
 	}
+	# A spoken name can arrive in another spelling: speech-to-text heard
+	# "anzupgo" as "Anzuko" or "ends up go". When no exact name, aka or alias
+	# matched, compare phonetic keys over the appointment names. Only the one
+	# closest sound wins; a tie stays unresolved so the Guide asks instead of
+	# guessing.
+	my (%sound, $best);
+	foreach my $app ( sort keys %{$names} ) {
+		next unless length $app;
+		my @alias = ($app, &subs::format_name($app));
+		push @alias, @{ $aka->{$app} || [] } if ref $aka eq 'HASH';
+		my $sd;
+		foreach my $alias (@alias) {
+			next unless defined $alias && !ref $alias && length $alias;
+			my $d = eval { &subs::guide_name_sounds($alias, $word) };
+			next unless defined $d;
+			$sd = $d if !defined $sd || $d < $sd;
+		}
+		next unless defined $sd;
+		$sound{$app} = $sd;
+		$best = $sd if !defined $best || $sd < $best;
+	}
+	if (defined $best) {
+		my @top = grep { $sound{$_} == $best } sort keys %sound;
+		return $top[0] if @top == 1;
+	}
 	return undef;
 }
 
@@ -8438,9 +8463,72 @@ sub eye_tracking_intent_plan {
 	};
 }
 
-sub guide_intent_plan {
+# ---- stacked commands ------------------------------------------------------
+# A spoken or typed line can carry several commands in the person's order
+# ("start anzupgo, play music, and put music in full screen"). Commas,
+# semicolons and "then" always separate clauses; "and" separates only when the
+# next words open a command, so a name that happens to contain it ("start and
+# zup go") stays whole. Every clause must open with a command verb or the whole
+# line is left to the single planner and the model.
+my %GUIDE_SPLIT_VERB = map { $_ => 1 } qw(
+	play pause resume stop start begin open close launch run put set turn
+	switch toggle go enter exit leave take bring make fill create delete
+	remove add cancel reply forward archive trash mark move edit rename save
+	share send upload download change choose select seek skip next previous
+	show hide enable disable boost raise lower cut use watch listen route
+	stream call text message remind schedule record bookmark
+);
+
+sub _guide_clause_command_like {
+	my ($s) = @_;
+	my $t = lc(defined $s ? "$s" : '');
+	$t =~ s/[\x{2018}\x{2019}]/'/g;
+	$t =~ s/[^a-z0-9'\s]+/ /g;
+	$t =~ s/\s+/ /g;
+	$t =~ s/^\s+|\s+$//g;
+	my @w = split ' ', $t;
+	my $i = 0;
+	while ($i < @w && $w[$i] =~ /^(?:please|now|also|then|and|ok|okay|hey|hi|hello|so|well|um|uh)$/) { $i++; }
+	return 0 if $i >= @w;
+	return 1 if $GUIDE_SPLIT_VERB{$w[$i]};
+	return 0;
+}
+
+sub guide_command_split {
+	my ($question) = @_;
+	return () unless defined $question && length "$question";
+	my $raw = "$question";
+	$raw =~ s/[\x{2018}\x{2019}]/'/g;
+	$raw =~ s/\s+/ /g;
+	$raw =~ s/^\s+|\s+$//g;
+	my @out;
+	foreach my $part (split /\s*(?:,|;|\bthen\b)\s*/i, $raw) {
+		$part =~ s/^\s+|\s+$//g;
+		$part =~ s/^\s*\band\b\s+//i;
+		$part =~ s/\s+\band\s*$//i;
+		next unless length $part;
+		my @merged;
+		foreach my $piece (split /\s+\band\b\s+/i, $part) {
+			$piece =~ s/^\s+|\s+$//g;
+			next unless length $piece;
+			if (@merged && !&_guide_clause_command_like($piece)) {
+				$merged[-1] .= ' and ' . $piece;
+			}
+			else {
+				push @merged, $piece;
+			}
+		}
+		push @out, @merged;
+	}
+	return () unless @out >= 2;
+	foreach my $clause (@out) {
+		return () unless &_guide_clause_command_like($clause);
+	}
+	return @out;
+}
+
+sub _guide_intent_plan_single {
 	my ($question, %opts) = @_;
-	return undef unless defined $question && length "$question";
 	my $app = defined $opts{'app'} ? "$opts{'app'}" : '';
 	return &bill_intent_plan($question)
 		|| &market_intent_plan($question)
@@ -8476,6 +8564,24 @@ sub guide_intent_plan {
 		|| &stop_intent_plan($question)
 		|| &start_intent_plan($question)
 		|| &quick_reply_plan($question);
+}
+
+sub guide_intent_plan {
+	my ($question, %opts) = @_;
+	return undef unless defined $question && length "$question";
+	my @clauses = &guide_command_split($question);
+	if (@clauses >= 2) {
+		my @steps;
+		foreach my $clause (@clauses) {
+			my $plan = &_guide_intent_plan_single($clause, %opts);
+			$plan = undef unless ref $plan eq 'HASH';
+			my $act = $plan ? ($plan->{'action'} // '') : '';
+			if (!length($act) || $act eq 'say' || $act eq 'ask') { @steps = (); last; }
+			push @steps, $plan;
+		}
+		return { action => 'program', steps => \@steps } if @steps >= 2;
+	}
+	return &_guide_intent_plan_single($question, %opts);
 }
 
 # ---- learning a rule by asking ---------------------------------------------

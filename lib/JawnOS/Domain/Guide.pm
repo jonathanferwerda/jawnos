@@ -114,6 +114,13 @@ sub guide_resolve_target {
 						if ($d <= 1) { ($score, $how) = (30, 'near') if $score < 30; }
 						elsif ($d <= 2) { ($score, $how) = (20, 'near') if $score < 20; }
 					}
+					if (length($qv) >= 4 && length($av) >= 4) {
+						my $sd = &guide_name_sounds($av, $qv);
+						if (defined $sd) {
+							my $pts = $sd == 0 ? 18 : $sd == 1 ? 16 : 14;
+							($score, $how) = ($pts, 'sounds') if $score < $pts;
+						}
+					}
 				}
 			}
 		}
@@ -1736,6 +1743,57 @@ sub guide_name_variants {
 		$add->(join('', @canon));
 	}
 	return wantarray ? @out : \@out;
+}
+
+# A rough English phonetic key for a spoken or typed name: what a name sounds
+# like rather than how it is spelled. Speech-to-text hears a name the same way
+# across spellings ("anzupgo" arrives as "Anzuko", "ends up go" or "and zup
+# go"), so the key collapses the common spelling pairs and every vowel run.
+# The key is never an identity by itself: callers compare keys with
+# guide_name_distance and accept only a clear, unique match.
+sub guide_name_phonetic {
+	my ($text) = @_;
+	my $s = &guide_name_normalize($text);
+	return '' unless length $s;
+	$s =~ s/^kn/n/;
+	$s =~ s/^wr/r/;
+	$s =~ s/^gn/n/;
+	$s =~ s/^ps/s/;
+	$s =~ s/ph/f/g;
+	$s =~ s/ght/t/g;
+	$s =~ s/ck/k/g;
+	$s =~ s/qu/kw/g;
+	$s =~ s/x/ks/g;
+	$s =~ s/wh/w/g;
+	$s =~ s/gh//g;
+	$s =~ s/q/k/g;
+	$s =~ s/z/s/g;
+	$s =~ s/c(?=[eiy])/s/g;
+	$s =~ s/c/k/g;
+	$s =~ s/g(?=[eiy])/j/g;
+	$s =~ s/(.)\1+/$1/g;
+	$s =~ s/[aeiouy]/a/g;
+	$s =~ s/a+/a/g;
+	return $s;
+}
+
+# How many sounds apart two names are: the edit distance of their phonetic
+# keys, or undef when either key is too short to say anything. Two keys from
+# different opening sounds never match, and the budget is two sounds only for
+# longer names, so a short name cannot drift into an unrelated word.
+sub guide_name_sounds {
+	my ($a, $b) = @_;
+	my $pa = &guide_name_phonetic($a);
+	my $pb = &guide_name_phonetic($b);
+	return undef unless length($pa) >= 5 && length($pb) >= 5;
+	return undef unless substr($pa, 0, 1) eq substr($pb, 0, 1);
+	my $la = length $pa;
+	my $lb = length $pb;
+	return undef if abs($la - $lb) > 3;
+	my $long = $la > $lb ? $la : $lb;
+	my $limit = $long >= 7 ? 2 : 1;
+	my $d = &guide_name_distance($pa, $pb);
+	return $d <= $limit ? $d : undef;
 }
 
 sub guide_aliases_write {
