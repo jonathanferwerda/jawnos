@@ -250,9 +250,11 @@ like($gaze_js, qr/health_eye_cal_clear/, 'and can forget the calibration');
 like($gaze_js, qr/source: 'camera'/, 'the camera point feeds the same gaze seam');
 like($gaze_js, qr/gazeSolve/, 'a least-squares fit maps eyes to the screen');
 # ---- gaze v2: eyes plus head pose, robust measurement, adaptive filter ------
-like($gaze_js, qr/var FRAME_W = 640;/, 'the gaze canvas uses 640px frames');
-like($gaze_js, qr/inputSize: 320/, 'face detection runs at a higher input size');
-like($face_js, qr/width: \{ ideal: 640 \}, height: \{ ideal: 480 \}/, 'the camera is asked for 640x480');
+like($gaze_js, qr/var FRAME_MAX = 1920;/, 'the gaze canvas keeps up to 1920px frames');
+like($gaze_js, qr/inputSize: big \? 416 : 320/, 'face detection runs at a higher input size on large frames');
+like($face_js, qr/width: \{ ideal: 1920 \}, height: \{ ideal: 1080 \}, frameRate: \{ ideal: 30 \}/, 'the camera is asked for 1080p at 30fps and settles for what it has');
+like($gaze_js, qr/ctx\.getImageData\(x0, y0, bw, bh\)/, 'only the eye region is read from the high-resolution frame');
+like($gaze_js, qr/var scale = FRAME_MAX \/ longest;/, 'frames larger than the cap are scaled down by their longest side');
 like($gaze_js, qr/CAL_GRID = 9/, 'the calibration starts with the nine head-still dots');
 like($gaze_js, qr/CAL_HEAD_STEPS = \[/, 'and adds head-turn steps at the centre');
 like($gaze_js, qr/CAL_TOTAL = CAL_GRID \+ CAL_HEAD_STEPS\.length/, 'the step count includes both');
@@ -358,15 +360,35 @@ like($help, qr/gaze_tracking\.js/, 'the topic names the gaze script');
 like($help, qr/The Guide can start or stop it too/, 'the topic says the Guide can toggle eye tracking');
 like($template, qr/You can also ask the Guide to turn eye tracking on or off/, 'the question-mark hint says the Guide can toggle it');
 like($help, qr/Facial recognition/, 'the topic explains the facial-recognition switch');
-like($eye_js, qr/if \(eyeOn\(\) && faceOn\(\) && !document\.hidden\)/,
-	'the face gate runs only while eye tracking and facial recognition are both on and the page is shown');
+like($eye_js, qr/if \(eyeOn\(\) && faceOn\(\) && eyeBackgroundActive\(\)\)/,
+	'the face gate runs while both switches are on, and while hidden only when the native Jawn is active');
 like($eye_js, qr/document\.addEventListener\('visibilitychange', function \(\) \{ eyeApply\(\); \}\)/,
-	'the page stops the face camera when it is hidden');
-like($face_js, qr/if \(document\.hidden\) \{ return; \}/, 'the verify loop declines to start while the page is hidden');
+	'the page re-checks the camera hold when visibility changes');
+like($face_js, qr/if \(!faceCameraAllowed\(\)\) \{ return; \}/,
+	'the verify loop declines to start while hidden without a native Jawn');
+# The camera stays on while the WebUI is minimized when the desktop/adaptive Jawn is active.
+like($companion_js, qr/function thejawnCompanionNativeActive/, 'the companion reports when the native desktop/adaptive Jawn is on the glass');
+like($companion_js, qr/function thejawnCompanionCameraAllowed/, 'and whether the camera may run while the page is hidden');
+like($companion_js, qr/window\.jawnosCompanionCameraAllowed = thejawnCompanionCameraAllowed/, 'exposing that rule to eye tracking');
+like($companion_js, qr/data-voice-overlay/, 'the native overlay counts as an active Jawn');
+like($companion_js, qr/el\.attr\('data-voice-surface'\) \|\| ''\) === 'adaptive'/, 'adaptive is recognised as a surface');
+like($companion_js, qr/&& !!thejawnVoiceAdaptiveNativeUp/, 'with its native companion present');
+like($companion_js, qr/function thejawnCompanionGazeNotice/, 'the page re-notifies eye tracking when the surface changes');
+like($eye_js, qr/function eyeBackgroundActive/, 'eye tracking asks whether the camera may run while hidden');
+like($eye_js, qr/window\.jawnosCompanionCameraAllowed/, 'using the companion rule');
+like($eye_js, qr/eyeOverlaySync\(eyeBackgroundActive\(\) && gaze\.source === 'camera'/, 'the native ring keeps showing while minimized with the native Jawn');
+like($eye_js, qr/if \(!faceOn\(\) \|\| !eyeBackgroundActive\(\) \|\| !unlocked/, 'dwell and edge checks use the same hidden rule');
+like($gaze_js, qr/function gazeBackgroundAllowed/, 'the gaze loop asks the same question');
+like($gaze_js, qr/if \(!gazeOn\(\) \|\| !gazeFaceOn\(\) \|\| !gazeBackgroundAllowed\(\)\) \{ gazeStop\(\); return; \}/, 'it keeps running while hidden only when the native Jawn is active');
+like($face_js, qr/function faceCameraAllowed/, 'the face gate asks the same question');
+like($face_js, qr/if \(!faceCameraAllowed\(\) \|\| !faceState\.wantVerify \|\| !faceNeedCamera\(\)\) \{ return; \}/, 'face re-verification continues for the pointer while hidden with the native Jawn');
+like($face_js, qr/if \(!faceCameraAllowed\(\) && !faceState\.stream\)/, 'a hidden session still opens the camera when the native Jawn is active');
 like($help, qr/Facial recognition on its own does not run the camera/, 'the topic says facial recognition alone does not open the camera');
 like($help, qr/never unlocks the house/, 'and keeps the profile honest about what it is not');
 like($help, qr/native overlay above every window/, 'the topic says the ring stays visible over other windows');
 like($help, qr/turn your head left, right, up and down/, 'the topic describes the head-turn calibration steps');
+like($help, qr/highest resolution it offers/, 'the topic says the camera uses its highest resolution');
+like($help, qr/with the WebUI minimized/, 'the topic says the camera keeps running when minimized with the desktop Jawn');
 
 # ------------------------------------------------------- a face measurement
 my $owner = { uuid => 'p-face-owner', name => 'Face Owner Test', app => 'face_owner_test', privilege => 'resident' };

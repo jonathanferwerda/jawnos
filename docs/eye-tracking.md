@@ -8,9 +8,10 @@ pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
 - **Eye tracking** (`health/eye_tracking`, a machine setting): turns the
   tracker on. With **Facial recognition** (`health/face_tracking`, also a
   machine setting) on and a calibration saved, the camera reads the eyes and the
-  OS pointer follows them. While both switches are on and the page is visible,
-  eye tracking holds the shared camera stream continuously (see the gaze hold
-  below); turning either switch off or hiding the page closes it. The tracked point is drawn as a ring
+  OS pointer follows them. While both switches are on, eye tracking holds the
+  shared camera stream continuously (see the gaze hold below); turning either
+  switch off closes it, and hiding the page closes it too unless the desktop or
+  adaptive Jawn is active. The tracked point is drawn as a ring
   (`#jawnos_gaze_ring`) and a small lock-state badge (`#jawnos_gaze_badge`), and
   is dispatched as a `jawnos:gaze` event and `window.jawnosGaze`.
 - **Move the pointer with your eyes** (`health/eye_pointer`, a machine
@@ -39,10 +40,16 @@ pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
   the pointer with your eyes is on, resting the gaze in the outer 0.03 screen
   band scrolls that way on the desktop; the outer band does not dwell-click
   while edge push is on. The phone ignores the wheel.
-- **Gaze hold**: while Eye tracking and Facial recognition are on and the page
-  is visible, `eyeApply()` claims `window.jawnosFaceGate.holdStart('gaze')` and
-  releases it with `holdStop('gaze')` when either switch goes off or the page
-  hides. The hold keeps the ONE shared stream open without a session timer and
+- **Gaze hold**: while Eye tracking and Facial recognition are on, `eyeApply()`
+  claims `window.jawnosFaceGate.holdStart('gaze')` and releases it with
+  `holdStop('gaze')` when either switch goes off, or when the page hides and no
+  native desktop/adaptive Jawn is active. `thejawn_companion.js` exposes
+  `window.jawnosCompanionCameraAllowed()`: it is true when the page is visible,
+  or when hidden and the native Jawn is on the glass (`data-voice-native` for
+  the desktop widget, `data-voice-overlay` for Android, or adaptive with its
+  native companion up). The gaze loop, dwell/edge/drag checks, face verify timer
+  and native ring all use the same rule, so minimizing the WebUI no longer stops
+  the camera while the floating Jawn is out. The hold keeps the ONE shared stream open without a session timer and
   re-verifies the owner face every 4.5 s inside the server's 8 s unlock lease.
   Gesture windows (`guide_feedback.js`) and Guide turns still open and close
   their own bounded sessions over that stream: ending their session only drops
@@ -129,9 +136,14 @@ switches in `lib/JawnOS/Domain/Desk.pm` and
 
 `public/js/manager/gaze_tracking.js` uses the same one camera stream and the
 same face-api.js nets that the face gate already owns (`jawnosFaceGate.ensureCamera`).
-The camera is asked for 640x480 and the frame is drawn to a canvas at the
-capture size (capped at 640 px wide); `detectSingleFace(...).withFaceLandmarks()`
-runs with `inputSize: 320` and gives the 68 landmarks. For each eye, the
+The camera is asked for 1920x1080 at 30 fps (`width/height/frameRate` ideals) so
+a 720p or 1080p webcam delivers its clearest mode and others settle for what
+they have. The frame is drawn to a canvas at the capture size, capped at a
+1920 px longest side; `detectSingleFace(...).withFaceLandmarks()` runs with
+`inputSize: 416` on frames 960 px or wider (320 otherwise) and gives the 68
+landmarks. Each eye's pixels are read only inside its eye box
+(`ctx.getImageData(x0, y0, bw, bh)`), so a 1080p frame does not copy the whole
+picture into memory. For each eye, the
 dark iris/pupil centroid is measured inside the eye's **inset contour polygon**
 (not its axis-aligned box), in the eye's own corner-to-corner rotated frame,
 with a percentile threshold and a contrast check; both axes are normalized by
@@ -171,8 +183,9 @@ toggles no longer drain the battery:
   remains.
 - `holdStart(name)` / `holdStop(name)` / `holdActive()` are the named holds that
   do not expire with a session. Eye tracking owns `'gaze'` while both switches
-  are on and the page is visible; a periodic recursive timeout re-verifies the
-  owner face every 4.5 s so the pointer stays unlocked between checks.
+  are on and the page is visible or the native desktop/adaptive Jawn is active;
+  a periodic recursive timeout re-verifies the owner face every 4.5 s so the
+  pointer stays unlocked between checks.
 - Facial recognition alone still opens nothing: toggling it calls `start()` /
   `stop()`, which mark the gate wanted/idle and only arm the verify timer when a
   hold or a session actually needs the camera.
@@ -358,9 +371,14 @@ instead so it stays visible over other applications:
   is needed.
 - On the Linux desktop the ring is the native overlay described above (Qt and
   GTK shells); in a plain browser it stays the DOM ring inside the page. The
-  camera still runs only while the page is visible (minimizing the WebUI stops
-  the gaze on every surface), but merely covering the WebUI with another window
-  does not stop it on mains.
+  camera runs while the page is visible, and also while the WebUI is minimized
+  or hidden when the desktop or adaptive Jawn is active: the camera hold, gaze
+  loop, face re-verification, pointer and native ring then keep running. On a
+  WebUI-only surface (or a plain browser with no native Jawn) hiding still
+  closes the camera. On the phone the app's WebView still pauses when Android
+  backgrounds it (see "On the phone" below). On battery Chromium may throttle
+  a hidden view unless the desktop keeps it live (`JAWNOS_DESKTOP_POWER=0`); on
+  mains it already does.
 - Calibration and tracking are live-only apart from the stored coefficients.
   No tracker sample is stored.
 - Gaze clicks only by dwelling, and only when **Click by dwelling** is on: a

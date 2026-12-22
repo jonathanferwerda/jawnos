@@ -13,8 +13,9 @@
 
 (function () {
 	var CAL_KEY = 'jawnos_eye_gaze_cal_v2';
-	var FRAME_W = 640;
-	var FRAME_H = 480;
+	var FRAME_MAX = 1920;
+	var FRAME_W = 1280;
+	var FRAME_H = 720;
 	var TICK_MS = 100;
 	var SETTLE_MS = 650;
 	var COLLECT_N = 8;
@@ -54,6 +55,12 @@
 	function gazeT(s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; }
 	function gazeOn() { return !!window.jawnos_eye_tracking; }
 	function gazeFaceOn() { return !!window.jawnos_face_tracking; }
+	function gazeBackgroundAllowed() {
+		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
+			return window.jawnosCompanionCameraAllowed();
+		}
+		return !document.hidden;
+	}
 	function gazeClamp(v) {
 		v = Number(v);
 		if (!isFinite(v)) { return 0; }
@@ -314,7 +321,7 @@
 	// projected onto the eye's own corner-to-corner axis and normalized by the
 	// corner distance (not the blinking lid height). Both axes share that
 	// scale so a head roll cannot skew them.
-	function gazeEye(data, w, h, pos, start) {
+	function gazeEye(ctx, w, h, pos, start) {
 		var pts = [];
 		for (var i = start; i < start + 6; i++) { pts.push(pos[i]); }
 		var a = pts[0], b = pts[3];
@@ -350,14 +357,18 @@
 		}
 		x0 = Math.max(0, Math.floor(x0)); x1 = Math.min(w - 1, Math.ceil(x1));
 		y0 = Math.max(0, Math.floor(y0)); y1 = Math.min(h - 1, Math.ceil(y1));
-		if (x1 - x0 < 2 || y1 - y0 < 2) { return null; }
+		var bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+		if (bw < 3 || bh < 3) { return null; }
+		var data;
+		try { data = ctx.getImageData(x0, y0, bw, bh).data; } catch (e) { return null; }
 		var xs = [], ys = [], gs = [];
-		for (var y = y0; y <= y1; y++) {
-			for (var x = x0; x <= x1; x++) {
-				if (!gazePointInPoly(x + 0.5, y + 0.5, poly)) { continue; }
-				var idx = (y * w + x) * 4;
+		for (var y = 0; y < bh; y++) {
+			for (var x = 0; x < bw; x++) {
+				var px = x0 + x, py = y0 + y;
+				if (!gazePointInPoly(px + 0.5, py + 0.5, poly)) { continue; }
+				var idx = (y * bw + x) * 4;
 				var g = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
-				xs.push(x); ys.push(y); gs.push(g);
+				xs.push(px); ys.push(py); gs.push(g);
 			}
 		}
 		var count = gs.length;
@@ -414,10 +425,8 @@
 		var box = res.detection.box;
 		if (!box || !(box.width > 8 && box.height > 8)) { return null; }
 		var w = canvas.width, h = canvas.height;
-		var data;
-		try { data = state.ctx.getImageData(0, 0, w, h).data; } catch (e) { return null; }
-		var L = gazeEye(data, w, h, pos, 36);
-		var R = gazeEye(data, w, h, pos, 42);
+		var L = gazeEye(state.ctx, w, h, pos, 36);
+		var R = gazeEye(state.ctx, w, h, pos, 42);
 		if (!L || !R) { return null; }
 		if (Math.abs(L.x - R.x) > 1.0 || Math.abs(L.y - R.y) > 1.2) { return null; }
 		var Lc = gazeCentroid([pos[36], pos[37], pos[38], pos[39], pos[40], pos[41]]);
@@ -498,9 +507,11 @@
 	function gazeCanvasSize(video) {
 		var w = Number(video && video.videoWidth) || FRAME_W;
 		var h = Number(video && video.videoHeight) || FRAME_H;
-		if (w > FRAME_W) {
-			h = Math.round(h * FRAME_W / w);
-			w = FRAME_W;
+		var longest = Math.max(w, h);
+		if (longest > FRAME_MAX) {
+			var scale = FRAME_MAX / longest;
+			w = Math.round(w * scale);
+			h = Math.round(h * scale);
 		}
 		if (!(w > 0) || !(h > 0)) { w = FRAME_W; h = FRAME_H; }
 		return { w: Math.round(w), h: Math.round(h) };
@@ -534,7 +545,8 @@
 		state.video = video;
 		gazeEnsureCanvas(video);
 		state.ctx.drawImage(video, 0, 0, state.canvas.width, state.canvas.height);
-		var opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
+		var big = Math.max(state.canvas.width, state.canvas.height) >= 960;
+		var opts = new faceapi.TinyFaceDetectorOptions({ inputSize: big ? 416 : 320, scoreThreshold: 0.45 });
 		state.busy = true;
 		faceapi.detectSingleFace(state.canvas, opts).withFaceLandmarks().then(function (res) {
 			if (!state.running) { return; }
@@ -568,7 +580,7 @@
 		window.jawnosEyeTracking.setSource('camera');
 		gate.ensureCamera().then(function (video) {
 			state.starting = false;
-			if (!gazeOn() || !gazeFaceOn() || document.hidden || !(state.cal || state.calibrating)) { return; }
+			if (!gazeOn() || !gazeFaceOn() || !gazeBackgroundAllowed() || !(state.cal || state.calibrating)) { return; }
 			if (!state.calibrating && !gazeSessionActive()) { return; }
 			state.video = video;
 			if (state.running) { return; }
@@ -787,7 +799,7 @@
 	function gazeSync() {
 		if (state.calibrating && (!gazeOn() || !gazeFaceOn())) { gazeCalClose(); }
 		gazeStateNote();
-		if (!gazeOn() || !gazeFaceOn() || document.hidden) { gazeStop(); return; }
+		if (!gazeOn() || !gazeFaceOn() || !gazeBackgroundAllowed()) { gazeStop(); return; }
 		if (state.calibrating || (state.cal && gazeSessionActive())) { gazeStart(); } else { gazeStop(); }
 	}
 	function gazeForgetCal() {

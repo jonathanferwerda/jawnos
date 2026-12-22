@@ -5439,6 +5439,7 @@ function thejawnCompanionUseWebUI() {
 		el.attr('data-on', 'on');
 		el.css('display', '');
 		thejawnCompanionSet(true);
+		thejawnCompanionGazeNotice();
 		thejawnBubbleShowLocal('Jawn is in the WebUI now.', false);
 	});
 }
@@ -5469,6 +5470,7 @@ function thejawnCompanionUseDesktop() {
 		thejawnCompanionSet(false);
 		thejawnVoiceLayoutLast = '';
 		thejawnVoiceLayoutReport();
+		thejawnCompanionGazeNotice();
 		/* The native window watches its own pid on the desktop; the phone's
 		   overlay is kept alive by its activity. */
 		if (!nativeOverlay) { thejawnVoiceNativeWatch(); }
@@ -5489,6 +5491,7 @@ function thejawnCompanionUseAdaptive() {
 		el.attr('data-on', 'on');
 		el.css('display', '');
 		thejawnVoiceAdaptiveStart(r && r.widget_running);
+		thejawnCompanionGazeNotice();
 		thejawnBubbleShowLocal('Jawn stays on the page while it is in front and steps to the desktop when it is not.', false);
 	});
 }
@@ -6571,6 +6574,42 @@ function thejawnVoiceAdaptivePageFront() {
 	return true;
 }
 
+/* Whether the native desktop/Android Jawn is on the glass right now: the
+   desktop surface with its widget running (data-voice-native), the Android
+   overlay (data-voice-overlay), or adaptive with its native companion up. */
+function thejawnCompanionNativeActive() {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return false; }
+	if (el.attr('data-voice-native') === '1' || el.attr('data-voice-overlay') === '1') {
+		return true;
+	}
+	return String(el.attr('data-voice-surface') || '') === 'adaptive'
+		&& !!thejawnVoiceAdaptiveNativeUp;
+}
+
+/* The camera may keep running while the WebUI is hidden only when the page is
+   still showing Jawn somewhere the person can see him: the desktop/adaptive
+   native Jawn. A plain browser or WebUI-only surface still stops on hidden. */
+function thejawnCompanionCameraAllowed() {
+	return (typeof document === 'undefined' || !document.hidden
+		|| thejawnCompanionNativeActive());
+}
+
+/* Surface or native-availability changes can happen while the page is hidden;
+   tell eye tracking so it re-checks its camera hold and gaze loop. */
+function thejawnCompanionGazeNotice() {
+	try {
+		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
+	} catch (e) {}
+	try {
+		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
+	} catch (e) {}
+}
+if (typeof window !== 'undefined') {
+	window.jawnosCompanionNativeActive = thejawnCompanionNativeActive;
+	window.jawnosCompanionCameraAllowed = thejawnCompanionCameraAllowed;
+}
+
 /* The native overlay is the adaptive surface's other half, and the page keeps
    its own spot in the browser. The manager holds the spot the overlay last
    reported; adopting it keeps one position for the one Jawn, whichever half
@@ -6705,6 +6744,7 @@ function thejawnVoiceAdaptiveStart(widgetRunning) {
 	thejawnVoiceAdaptiveBind();
 	thejawnVoiceAdaptiveEnsureWidget(widgetRunning);
 	thejawnVoiceAdaptiveApply();
+	thejawnCompanionGazeNotice();
 }
 
 function thejawnVoiceAdoptNative() {
@@ -6727,6 +6767,7 @@ function thejawnVoiceAdoptNative() {
 	if (typeof thejawnCompanionSet === 'function') { thejawnCompanionSet(false); }
 	thejawnVoiceLayoutReport();
 	thejawnVoiceNativeWatch();
+	thejawnCompanionGazeNotice();
 }
 
 /* The Android app's floating Jawn is the same face in its own window. While
@@ -6743,6 +6784,7 @@ function jawnosCompanionOverlay(on) {
 		el.attr('data-voice-overlay', '1');
 		thejawnCompanionSet(false);
 		thejawnVoiceLayoutReport();
+		thejawnCompanionGazeNotice();
 		return;
 	}
 	el.removeAttr('data-voice-overlay');
@@ -6757,6 +6799,7 @@ function jawnosCompanionOverlay(on) {
 		}
 		else { thejawnCompanionSet(true); }
 	}
+	thejawnCompanionGazeNotice();
 }
 if (typeof window !== 'undefined') { window.jawnosCompanionOverlay = jawnosCompanionOverlay; }
 
@@ -6864,6 +6907,7 @@ function thejawnVoiceNativeWatch() {
 			else if (wasOn) {
 				thejawnCompanionSet(true);
 			}
+			thejawnCompanionGazeNotice();
 			thejawnVoiceWidgetStartWatch();
 		}, 'json').fail(function () {
 			/* The manager is restarting; try again. */

@@ -43,6 +43,15 @@
 		var el = document.getElementById('health_face_note');
 		if (el) { el.textContent = text || ''; }
 	}
+	// The camera normally stops while the page is hidden. It keeps running when
+	// the desktop/adaptive Jawn is on the glass, so a minimized WebUI keeps the
+	// pointer alive; the companion script owns that fact.
+	function faceCameraAllowed() {
+		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
+			return window.jawnosCompanionCameraAllowed();
+		}
+		return !document.hidden;
+	}
 	function faceWhen(ms) {
 		var n = parseInt(ms, 10);
 		if (!isFinite(n) || n <= 0) { return ''; }
@@ -146,7 +155,7 @@
 		}
 		faceState.opening = navigator.mediaDevices.getUserMedia({
 			audio: false,
-			video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+			video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
 		}).then(function (stream) {
 			faceState.stream = stream;
 			var video = document.createElement('video');
@@ -316,10 +325,10 @@
 	}
 	function faceVerifyArm() {
 		if (faceState.verifyTimer) { return; }
-		if (document.hidden || !faceState.wantVerify || !faceNeedCamera()) { return; }
+		if (!faceCameraAllowed() || !faceState.wantVerify || !faceNeedCamera()) { return; }
 		faceState.verifyTimer = setTimeout(function () {
 			faceState.verifyTimer = null;
-			if (document.hidden || !faceState.wantVerify || !faceNeedCamera()) { return; }
+			if (!faceCameraAllowed() || !faceState.wantVerify || !faceNeedCamera()) { return; }
 			if (faceState.verifying) { faceVerifyArm(); return; }
 			faceVerifyOnce(false).then(function () { faceVerifyArm(); }, function () { faceVerifyArm(); });
 		}, FACE_VERIFY_EVERY_MS);
@@ -336,7 +345,7 @@
 		n = Math.max(SESSION_MIN_MS, Math.min(SESSION_MAX_MS, Math.round(n)));
 		// Upstream rule: a hidden page never opens the camera; an open stream is
 		// left to the session timer.
-		if (document.hidden && !faceState.stream) {
+		if (!faceCameraAllowed() && !faceState.stream) {
 			return Promise.reject(new Error(faceT('The page is hidden.')));
 		}
 		faceState.sessions++;
@@ -425,7 +434,7 @@
 	// marks the gate as wanted but never opens the camera and never schedules a
 	// permanent verify interval. Camera time comes from session(ms).
 	function faceStartVerify() {
-		if (document.hidden) { return; }
+		if (!faceCameraAllowed()) { return; }
 		faceState.wantVerify = true;
 		faceVerifyArm();
 	}

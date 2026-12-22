@@ -49,6 +49,15 @@
 		var next = text || '';
 		if (el && el.textContent !== next) { el.textContent = next; }
 	}
+	// While this page is hidden the camera normally stops. It keeps running
+	// when the desktop/adaptive Jawn is on the glass (the companion script
+	// owns that fact), so minimizing the WebUI does not kill the pointer.
+	function eyeBackgroundActive() {
+		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
+			return window.jawnosCompanionCameraAllowed();
+		}
+		return !document.hidden;
+	}
 	// The desktop shell can draw the ring in a native click-through overlay, so
 	// it stays visible over every window instead of only inside this page. The
 	// shell advertises that with window.JawnDesktop.gazeOverlay; a plain browser
@@ -245,7 +254,7 @@
 		if (gaze.dwell && !gaze.dwell.fired && gaze.source === 'camera' && !gaze.locked) {
 			dwellPct = Math.min(1, Math.max(0, (Date.now() - gaze.dwell.since) / DWELL_MS));
 		}
-		var nativeRing = eyeOverlaySync(!document.hidden && gaze.source === 'camera' && !!gaze.last,
+		var nativeRing = eyeOverlaySync(eyeBackgroundActive() && gaze.source === 'camera' && !!gaze.last,
 			gaze.last, dwellPct, gaze.locked);
 		if (gaze.last) {
 			var r = ensureRing();
@@ -289,7 +298,7 @@
 		}
 		var gate = faceGateInfo();
 		var unlocked = !(gate.needed && !gate.ok);
-		if (!faceOn() || document.hidden || !unlocked || Date.now() < gaze.suppressUntil) {
+		if (!faceOn() || !eyeBackgroundActive() || !unlocked || Date.now() < gaze.suppressUntil) {
 			eyeDwellReset();
 			return;
 		}
@@ -385,7 +394,7 @@
 		var gate = faceGateInfo();
 		var unlocked = !(gate.needed && !gate.ok);
 		if (!sample || sample.source !== 'camera' || !eyeOn() || !faceOn() || !eyeClickOn()
-			|| !eyeDragOn() || !eyePointerOn() || document.hidden || !unlocked
+			|| !eyeDragOn() || !eyePointerOn() || !eyeBackgroundActive() || !unlocked
 			|| Date.now() < gaze.suppressUntil) {
 			eyeDragRelease(sample, false);
 			return;
@@ -417,7 +426,7 @@
 		}
 		var gate = faceGateInfo();
 		var unlocked = !(gate.needed && !gate.ok);
-		if (!faceOn() || document.hidden || !unlocked || Date.now() < gaze.suppressUntil) {
+		if (!faceOn() || !eyeBackgroundActive() || !unlocked || Date.now() < gaze.suppressUntil) {
 			eyeEdgeReset();
 			return;
 		}
@@ -605,7 +614,7 @@
 		if (gBox) { gBox.checked = eyeEdgeOn(); }
 		if (!eyeOn() || !eyeClickOn()) { eyeDwellReset(); }
 		if (!eyePointerOn() || !eyeEdgeOn()) { eyeEdgeReset(); }
-		if (gaze.drag && (!eyeOn() || !eyeClickOn() || !eyeDragOn() || !eyePointerOn() || document.hidden)) {
+		if (gaze.drag && (!eyeOn() || !eyeClickOn() || !eyeDragOn() || !eyePointerOn() || !eyeBackgroundActive())) {
 			eyeDragRelease(gaze.last, document.hidden);
 		}
 		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
@@ -614,7 +623,7 @@
 		// holds the shared stream continuously (and re-verifies the owner face
 		// inside the server's short lease), so gesture windows and Guide turns do
 		// not end the gaze when their own session closes.
-		if (eyeOn() && faceOn() && !document.hidden) {
+		if (eyeOn() && faceOn() && eyeBackgroundActive()) {
 			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.start === 'function') {
 				window.jawnosFaceGate.start();
 			}
