@@ -1,5 +1,5 @@
 # tests-for: public/js/manager/guide_feedback.js public/js/manager/manager/05_start_menu.js templates/apps/intelligence/guide.html.ep perl/help/topics_apps.pl docs/guide-feedback-gesture.md t/guide-gesture-engine.t
-# covers:    the camera gesture engine and its Guide panel: the fifteen row
+# covers:    the camera gesture engine and its Guide panel: the nineteen row
 #            bindings (gesture/action ids, text, compiled), the watch switch
 #            and status line, the help topic, the gesture route posts, the
 #            unified bounded camera window and 6s/2s duty cycle, action
@@ -53,10 +53,10 @@ like($guide, qr/class="health_input guide_gesture_text" maxlength="300"/, 'each 
 like($guide, qr/placeholder="<%= &subs::ui\('What should the Guide do\?'\) %>"/, 'the instruction box placeholder is translatable');
 like($guide, qr/class="health_action guide_gesture_save"><%= &subs::ui\('Save'\) %>/, 'each row has its Save button');
 like($guide, qr/id="health_gesture_note"/, 'the save/compile note exists');
-for my $gid (qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp)) {
+for my $gid (qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp Point_Head Point_Eyes Point_Mouth Face_Hold)) {
 	like($guide, qr/gesture => '\Q$gid\E'/, "the fallback catalog carries $gid");
 }
-for my $label ('Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger', 'A-OK', 'Nod yes', 'Shake head no', 'Peace sign', 'Live long and prosper', 'Hold up 1 finger', 'Hold up 3 fingers', 'Hold up 4 fingers', 'Hold up 5 fingers', 'Smile', 'Gasp') {
+for my $label ('Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger', 'A-OK', 'Nod yes', 'Shake head no', 'Peace sign', 'Live long and prosper', 'Hold up 1 finger', 'Hold up 3 fingers', 'Hold up 4 fingers', 'Hold up 5 fingers', 'Smile', 'Gasp', 'Point at my head', 'Point at my eyes', 'Point at my mouth', 'Hold my face in both hands') {
 	like($guide, qr/\Q$label\E/, "the gesture label '$label' is on screen");
 }
 like($guide, qr/class="health_gesture_icon" aria-hidden="true"/, 'each row carries a small icon graphic beside the name');
@@ -72,14 +72,14 @@ for my $label ('Do nothing', 'Rate the answer good', 'Rate the answer bad', 'Wak
 # --- the help topic ----------------------------------------------------------
 for my $label ('Watch for camera gestures', 'Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger',
 	'A-OK', 'Nod yes', 'Shake head no', 'Peace sign', 'Live long and prosper', 'Hold up 1 finger',
-	'Hold up 3 fingers', 'Hold up 4 fingers', 'Hold up 5 fingers', 'Smile', 'Gasp', 'Do nothing', 'Rate the answer good', 'Rate the answer bad',
+	'Hold up 3 fingers', 'Hold up 4 fingers', 'Hold up 5 fingers', 'Smile', 'Gasp', 'Point at my head', 'Point at my eyes', 'Point at my mouth', 'Hold my face in both hands', 'Do nothing', 'Rate the answer good', 'Rate the answer bad',
 	'Wake the Guide', 'Close all windows', 'Answer yes', 'Answer no', 'Ask the Guide', 'Save',
 	'What should the Guide do?') {
 	like($topics, qr/'\Q$label\E'/, "the help controls list names '$label'");
 }
 like($topics, qr/public\/js\/manager\/guide_feedback\.js/,
 	'the intelligence topic lists guide_feedback.js among its files');
-like($topics, qr/fifteen gestures/, 'the topic describes the fifteen gestures');
+like($topics, qr/nineteen gestures/, 'the topic describes the nineteen gestures');
 like($topics, qr/Wave hello can wake the Guide/, 'the topic says the wave wakes the Guide');
 like($topics, qr/Middle finger runs close_all\(\)/, 'the topic says the middle finger closes every window');
 like($topics, qr/Nod yes and Shake head no answer yes or no/, 'the topic says nod/shake answer yes/no');
@@ -123,7 +123,7 @@ like($js, qr/faceapi\.detectSingleFace\(faceCanvas, opts\)\.withFaceLandmarks\(\
 	'head landmarks come from face-api detectSingleFace with landmarks');
 like($js, qr/inputSize: 160, scoreThreshold: 0\.4/, 'face detection uses the 160 px, 0.4 options');
 like($js, qr/var nose = lm\[30\];/, 'head motion reads the nose tip landmark 30');
-like($js, qr/detectSingleFace[\s\S]{0,400}if \(!res \|\| !res\.landmarks\) \{ headPrev = null; faceConfirm/,
+like($js, qr/detectSingleFace[\s\S]{0,400}if \(!res \|\| !res\.landmarks\) \{ headPrev = null; latestFaceFrame/,
 	'no face found resets the head state quietly');
 like($js, qr/window\.jawnosFaceGate\.load\(\)/, 'face landmarks load through the gate');
 like($js, qr/gate\.load\(\)[\s\S]{0,400}\.catch\(/, 'face model failures are caught');
@@ -195,11 +195,18 @@ like($start, qr/\$\(document\)\.on\('click', '\.close_all', function\(\) \{[\s\S
 # --- the doc ------------------------------------------------------------------
 like($topics, qr/Peace sign is the two-finger V/, 'the topic describes the peace sign');
 like($topics, qr/Live long and prosper is the Vulcan salute/, 'the topic describes the Vulcan salute');
-like($topics, qr/typing in the box and pressing Save saves that row as Ask the Guide/, 'the topic says typed text saves as Ask the Guide');
+like($topics, qr/typing in the box and pressing Save with the picker untouched saves that row as Ask the Guide/, 'the topic says typed text saves as Ask the Guide');
 like($js, qr/jawnosHandSample/, 'landmark gestures carry their own confirm score');
 like($js, qr/jawnosFaceExpression/, 'smile and gasp come from the face landmarks');
-like($js, qr/jawnosGestureSaveAction\(action, text\)/, 'save promotes typed text to the guide action');
-like($doc, qr/Fifteen gestures|fifteen gestures/i, 'the doc names the fifteen gestures');
+like($js, qr/jawnosGestureSaveAction\(action, text, loadedAction\)/, 'save promotes typed text beside the untouched picker to the guide action');
+like($js, qr/numHands: 2/, 'the recognizer runs with two hands for the face hold');
+like($js, qr/jawnosFaceHoldGesture/, 'the face hold is derived from both hands');
+like($js, qr/jawnosFacePointGesture/, 'pointing at a face feature is derived from the fingertip');
+like($js, qr/jawnosRatingOverride/, 'the rating override is a pure helper');
+like($js, qr/var override = jawnosRatingOverride\(name, feedbackOn\(\), nowMs\(\), ratingUntil\)/, 'dispatch applies the rating override to the thumbs');
+like($topics, qr/Point at my head, Point at my eyes and Point at my mouth follow your pointing fingertip/, 'the topic describes pointing at face features');
+like($topics, qr/For a few seconds after each answer, followups included, the thumbs rate whatever they are assigned/, 'the topic describes the rating override window');
+like($doc, qr/Nineteen gestures|nineteen gestures/i, 'the doc names the nineteen gestures');
 like($doc, qr/Middle_Finger/, 'the doc names Middle_Finger');
 like($doc, qr/A_OK/, 'the doc names A_OK');
 like($doc, qr/Wave/, 'the doc names Wave');
@@ -208,7 +215,9 @@ like($doc, qr/Shake/, 'the doc names Shake');
 like($doc, qr/Gasp/, 'the doc names Gasp');
 like($doc, qr/Vulcan/, 'the doc names Vulcan');
 like($doc, qr/Fingers_1/, 'the doc names Fingers_1');
-like($doc, qr/6 s on \/ 9 s wait|6 s on/, 'the doc gives the watch duty cycle');
+like($doc, qr/Face_Hold/, 'the doc names Face_Hold');
+like($doc, qr/Point_Eyes/, 'the doc names Point_Eyes');
+like($doc, qr/6 s on \/ 2 s wait|6 s on/, 'the doc gives the watch duty cycle');
 like($doc, qr/close_all\(\)/, 'the doc explains middle finger -> close_all()');
 like($doc, qr/compiled/, 'the doc explains the compiled Guide action');
 like($doc, qr/No picture is uploaded/, 'the doc states the privacy rule');
@@ -220,7 +229,7 @@ my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 my $have_node = ($node && -x $node) ? 1 : 0;
 SKIP: {
-	skip 'node not installed', 34 unless $have_node;
+	skip 'node not installed', 47 unless $have_node;
 
 	my $sandbox = <<'JS';
 var fs = require('fs'), vm = require('vm');
@@ -349,8 +358,8 @@ function mouth(c48, c54, c51, c57) {
 out.push('FACE_NEUTRAL=' + W.jawnosFaceExpression(mouth([0.40, 0.60], [0.60, 0.60], [0.50, 0.58], [0.50, 0.62])));
 out.push('FACE_SMILE=' + W.jawnosFaceExpression(mouth([0.38, 0.56], [0.62, 0.56], [0.50, 0.60], [0.50, 0.64])));
 out.push('FACE_GASP=' + W.jawnosFaceExpression(mouth([0.42, 0.58], [0.58, 0.58], [0.50, 0.54], [0.50, 0.66])));
-out.push('SAVE_TYPED=' + W.jawnosGestureSaveAction('rate_good', 'open music app'));
-out.push('SAVE_BARE=' + W.jawnosGestureSaveAction('rate_good', '  '));
+out.push('SAVE_TYPED=' + W.jawnosGestureSaveAction('rate_good', 'open music app', 'rate_good'));
+out.push('SAVE_BARE=' + W.jawnosGestureSaveAction('rate_good', '  ', 'rate_good'));
 var ps2 = null;
 ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7); ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7); ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7);
 out.push('PEACE_CONFIRM=' + ps2.confirmed);
@@ -374,6 +383,33 @@ fl = feed(fl, '', 0, 2, 0.7);
 out.push('FLICKER_HOLD=' + fl.streak + ':' + fl.label);
 fl = feed(fl, 'Middle_Finger', 0.9, 2, 0.7);
 out.push('FLICKER_CONFIRM=' + fl.confirmed);
+// Deliberately changing the picker is respected even with text in the box.
+out.push('SAVE_PICKED=' + W.jawnosGestureSaveAction('close_all', 'close all windows', 'guide'));
+// Face frame + pointing targets, in normalized coordinates.
+var ff = W.jawnosFaceFrame(mouth([0.42, 0.58], [0.58, 0.58], [0.50, 0.54], [0.50, 0.66]), 1, 1, { x: 0.35, y: 0.25, width: 0.3, height: 0.4 });
+out.push('FRAME_HEAD=' + ff.head.x.toFixed(2) + ':' + ff.width.toFixed(2));
+var faceObj = { box: { x: 0.35, y: 0.25, width: 0.3, height: 0.4 }, width: 0.3, head: { x: 0.5, y: 0.25 }, eyes: [{ x: 0.44, y: 0.4 }, { x: 0.56, y: 0.4 }], mouth: { x: 0.5, y: 0.55 } };
+out.push('POINT_HEAD=' + W.jawnosFacePointGesture({ x: faceObj.head.x, y: faceObj.head.y + 0.02 }, faceObj));
+out.push('POINT_EYES=' + W.jawnosFacePointGesture({ x: faceObj.eyes[0].x + 0.01, y: faceObj.eyes[0].y + 0.01 }, faceObj));
+out.push('POINT_MOUTH=' + W.jawnosFacePointGesture({ x: faceObj.mouth.x, y: faceObj.mouth.y + 0.01 }, faceObj));
+out.push('POINT_FAR=' + W.jawnosFacePointGesture({ x: 0.1, y: 0.1 }, faceObj));
+var onePt = baseHand();
+onePt[10] = pt(one[10].x, one[10].y); onePt[12] = pt(one[12].x, one[12].y);
+onePt[14] = pt(one[14].x, one[14].y); onePt[16] = pt(one[16].x, one[16].y);
+onePt[18] = pt(one[18].x, one[18].y); onePt[20] = pt(one[20].x, one[20].y);
+onePt[4] = pt(one[4].x, one[4].y);
+onePt[8] = pt(faceObj.mouth.x, faceObj.mouth.y - 0.02);
+onePt[6] = pt(onePt[8].x, onePt[8].y + 0.12);
+out.push('POINT_HAND=' + W.jawnosHandSample('', 0, onePt, 1, faceObj).gesture);
+var faceObj2 = { box: { x: 0.35, y: 0.2, width: 0.3, height: 0.5 }, width: 0.3, head: { x: 0.5, y: 0.2 }, eyes: faceObj.eyes, mouth: faceObj.mouth };
+var handL = baseHand().map(function (p) { return pt(p.x - 0.18, p.y + 0.05); });
+var handR = baseHand().map(function (p) { return pt(p.x + 0.18, p.y + 0.05); });
+out.push('FACE_HOLD=' + W.jawnosFaceHoldGesture([handL, handR], faceObj2));
+out.push('FACE_HOLD_ONE=' + W.jawnosFaceHoldGesture([handL, handL], faceObj2));
+out.push('OVERRIDE_UP=' + W.jawnosRatingOverride('Thumb_Up', true, 100, 200));
+out.push('OVERRIDE_OFF=' + W.jawnosRatingOverride('Thumb_Up', false, 100, 200));
+out.push('OVERRIDE_LATE=' + W.jawnosRatingOverride('Thumb_Down', true, 300, 200));
+out.push('OVERRIDE_NOD=' + W.jawnosRatingOverride('Nod', true, 100, 200));
 console.log(out.join('\n'));
 JS
 	my ($sh, $spath) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -415,6 +451,19 @@ JS
 	is($lines[31], 'MF_COMPARE=Middle_Finger', 'the farthest tip alone is the middle finger even when strict extension misses');
 	is($lines[32], 'FLICKER_HOLD=1:Middle_Finger', 'an empty frame holds a forming streak');
 	is($lines[33], 'FLICKER_CONFIRM=Middle_Finger', 'the next real sample completes the flickered hold');
+	is($lines[34], 'SAVE_PICKED=close_all', 'a deliberately changed picker is respected even with text in the box');
+	is($lines[35], 'FRAME_HEAD=0.50:0.30', 'the face frame carries the head point and normalized width');
+	is($lines[36], 'POINT_HEAD=Point_Head', 'a fingertip at the top of the face box is pointing at the head');
+	is($lines[37], 'POINT_EYES=Point_Eyes', 'a fingertip at an eye centre is pointing at the eyes');
+	is($lines[38], 'POINT_MOUTH=Point_Mouth', 'a fingertip at the mouth centre is pointing at the mouth');
+	is($lines[39], 'POINT_FAR=', 'a fingertip far from the face points at nothing');
+	is($lines[40], 'POINT_HAND=Point_Mouth', 'a pointing hand at the mouth beats the plain one-finger count');
+	is($lines[41], 'FACE_HOLD=Face_Hold', 'both hands at the cheeks with fingers up is the face hold');
+	is($lines[42], 'FACE_HOLD_ONE=', 'the same hand twice is not the face hold');
+	is($lines[43], 'OVERRIDE_UP=rate_good', 'a live rating override makes thumbs up rate');
+	is($lines[44], 'OVERRIDE_OFF=', 'with rating off there is no override');
+	is($lines[45], 'OVERRIDE_LATE=', 'an expired rating override falls back to the assigned action');
+	is($lines[46], 'OVERRIDE_NOD=', 'non-thumb gestures are never overridden');
 }
 
 done_testing();

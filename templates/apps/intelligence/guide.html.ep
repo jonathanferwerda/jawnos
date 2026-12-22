@@ -46,6 +46,10 @@
 		{ gesture => 'Fingers_5', action => 'none', text => '', compiled => '' },
 		{ gesture => 'Smile', action => 'none', text => '', compiled => '' },
 		{ gesture => 'Gasp', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Point_Head', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Point_Eyes', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Point_Mouth', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Face_Hold', action => 'none', text => '', compiled => '' },
    ];
    my %gg_labels = (
 		Thumb_Up => &subs::ui('Thumbs up'), Thumb_Down => &subs::ui('Thumbs down'), Wave => &subs::ui('Wave hello'),
@@ -54,6 +58,8 @@
 		Fingers_1 => &subs::ui('Hold up 1 finger'), Fingers_3 => &subs::ui('Hold up 3 fingers'),
 		Fingers_4 => &subs::ui('Hold up 4 fingers'), Fingers_5 => &subs::ui('Hold up 5 fingers'),
 		Smile => &subs::ui('Smile'), Gasp => &subs::ui('Gasp'),
+		Point_Head => &subs::ui('Point at my head'), Point_Eyes => &subs::ui('Point at my eyes'),
+		Point_Mouth => &subs::ui('Point at my mouth'), Face_Hold => &subs::ui('Hold my face in both hands'),
    );
    my %gg_icons = (
 		Thumb_Up => "\x{1F44D}", Thumb_Down => "\x{1F44E}", Wave => "\x{1F44B}",
@@ -62,6 +68,8 @@
 		Fingers_1 => "\x{261D}\x{FE0F}", Fingers_3 => "3\x{FE0F}\x{20E3}",
 		Fingers_4 => "4\x{FE0F}\x{20E3}", Fingers_5 => "5\x{FE0F}\x{20E3}",
 		Smile => "\x{1F642}", Gasp => "\x{1F62E}",
+		Point_Head => "\x{261D}\x{FE0F}", Point_Eyes => "\x{1F440}",
+		Point_Mouth => "\x{1F444}", Face_Hold => "\x{1F450}",
    );
    my %gg_actions = (
 		none => &subs::ui('Do nothing'), rate_good => &subs::ui('Rate the answer good'), rate_bad => &subs::ui('Rate the answer bad'),
@@ -156,13 +164,13 @@
 		<input type="checkbox" id="health_guide_camera_feedback"<% if ($g->{guide_camera_feedback}) { %> checked<% } %>>
 		<%= &subs::ui('Rate answers with a camera gesture') %>
 	</label>
-	<div class="health_note"><%= &subs::ui('After the Guide answers, show the camera a thumbs-up or thumbs-down while the short rating window is open. The page reads the gesture in this browser and presses that thumb for you; no picture is uploaded or kept, and the camera opens only for those few seconds.') %></div>
+	<div class="health_note"><%= &subs::ui('After the Guide answers, show the camera a thumbs-up or thumbs-down while the short rating window is open. The thumbs rate for a few seconds after each answer, followups included, and then go back to the actions assigned below. The page reads the gesture in this browser and presses that thumb for you; no picture is uploaded or kept, and the camera opens only for those few seconds.') %></div>
 	<label class="health_source_toggle" for="health_guide_gestures_watch">
 		<input type="checkbox" id="health_guide_gestures_watch"<% if ($ggwatch) { %> checked<% } %>>
 		<%= &subs::ui('Watch for camera gestures') %>
 	</label>
 	<div class="health_note"><%= &subs::ui('While watching, the camera opens in short duty-cycled windows of about six seconds every eight seconds, and it uses battery while it watches. When this switch is off the camera never opens for gestures. No picture is uploaded or kept.') %></div>
-	<div class="health_note"><%= &subs::ui('Assign each camera gesture an action. A gesture is read in this browser only while a window is open; nothing is uploaded or stored. Typing what the Guide should do saves it as Ask the Guide; Ask the Guide compiles your typed sentence through the Guide\'s model into a saved action.') %></div>
+	<div class="health_note"><%= &subs::ui('Assign each camera gesture an action. A gesture is read in this browser only while a window is open; nothing is uploaded or stored. Typing what the Guide should do saves it as Ask the Guide; Ask the Guide compiles your typed sentence through the Guide\'s model into a saved action. Changing the picker to a built-in action keeps that action even with text in the box.') %></div>
 	<div id="health_gesture_rows">
 <% foreach my $gr ( @{$ggestures} ) {
      next unless ref $gr eq 'HASH';

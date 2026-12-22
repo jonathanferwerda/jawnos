@@ -1,6 +1,6 @@
 # Camera gestures on the Guide
 
-The Guide panel (Intelligence) can read fifteen gestures in this browser and
+The Guide panel (Intelligence) can read nineteen gestures in this browser and
 assign each one an action. The gaze, facial-recognition and voice-recognition
 controls live in Display → Accessibility (`templates/apps/display.html.ep`). A person who is looking at the Guide's answer can
 rate it without reaching for the mouse, wave to wake the Guide, close every
@@ -24,7 +24,7 @@ assignment table:
   `POST /manager/intelligence/guide` with
   `{ op: 'guide_gestures_watch', value: 'on'|'off' }` and the reply
   `{ ok, value }` keeps the global and the watch loop in step.
-- **The fifteen rows** live in `#health_gesture_rows`, each with a small
+- **The nineteen rows** live in `#health_gesture_rows`, each with a small
   icon graphic (`#health_gesture_icon` span, `aria-hidden`) beside its name.
   Each
   `.health_gesture_row` carries `data-gesture`, `data-action`, `data-text` and
@@ -66,6 +66,10 @@ The rows appear in catalog order:
 | `Fingers_5` | Hold up 5 fingers | a still `Open_Palm` held up: the palm-hold path in `runHandLoop` confirms 6 samples (~1.2 s), so a moving open palm fires `Wave` first | `none` |
 | `Smile` | Smile | face-api mouth: corners (48/54) lifted above the top lip (51) by >= 0.07 mouth widths with the mouth partly open, held for 3 face samples (`jawnosFaceExpression`) | `none` |
 | `Gasp` | Gasp | face-api mouth: top-to-bottom lip distance (51 to 57) >= 0.38 mouth widths, held for 3 face samples | `none` |
+| `Point_Head` | Point at my head | index fingertip (landmark 8) at the top centre of the face box (`jawnosFacePointGesture` over the shared normalized frame from `jawnosFaceFrame`); the pointing hand pattern (`Fingers_1` shape) with the tip at the feature beats the plain count | `none` |
+| `Point_Eyes` | Point at my eyes | fingertip at either eye centre (landmarks 36-41 / 42-47 averaged), within 0.26 face widths | `none` |
+| `Point_Mouth` | Point at my mouth | fingertip at the mouth centre (48/51/54/57 averaged), within 0.26 face widths | `none` |
+| `Face_Hold` | Hold my face in both hands | two hand landmark sets (recognizer now runs `numHands: 2`) whose centroids sit on opposite sides of the face centre inside the expanded face box, fingers up (`jawnosFaceHoldGesture`) | `none` |
 
 Static hand gestures use the 2-in-a-row confirmation state
 (`jawnosGestureConfirmState`, 2 samples at >= 0.7, sampled every 120 ms; an
@@ -86,9 +90,9 @@ Recognition is local: MediaPipe Tasks Vision (Gesture Recognizer,
 `@mediapipe/tasks-vision@0.10.14`) is vendored under
 `public/js/vendor/mediapipe/` (ESM bundle, wasm loaders/binaries and the
 `gesture_recognizer.task` float16 v1 model, ~8.4 MB). The bundle is imported
-lazily only while a window is open (`runningMode: 'VIDEO'`, one hand, GPU with
+lazily only while a window is open (`runningMode: 'VIDEO'`, two hands, GPU with
 CPU fallback). Head landmarks use face-api through
-`window.jawnosFaceGate.load()`, called only when a Nod/Shake/Smile/Gasp binding is not
+`window.jawnosFaceGate.load()`, called only when a Nod/Shake/Smile/Gasp/Point/Face_Hold binding is not
 `none`. A frame is drawn to a small 160 px canvas reused in memory and
 discarded after the detection; `detectSingleFace(canvas, { inputSize: 160,
 scoreThreshold: 0.4 }).withFaceLandmarks()`. If no face is found the head state
@@ -103,6 +107,11 @@ The eight action ids and what they do:
   `span[verdict="good"|"bad"]` with `.click()`, so the existing page handler
   still posts `/manager/help/feedback`; no bar means the status says no answer
   is waiting. Pressing a verdict ends a rating window early to save battery.
+  **Rating override:** while "Rate answers with a camera gesture" is on, a
+  fresh verdict bar (each answer, followups included) makes the thumbs rate
+  for 7 s (`ratingUntil`, `jawnosRatingOverride`) whatever they are assigned;
+  rating clears it at once, and after it expires the thumbs go back to their
+  assigned actions. With the switch off there is no override.
 - `wake` — wake the Guide: `thejawnCompanionConverse()` if available, else
   `jawnConversationWake()` when a Help window exists, else `assistantOpen()` +
   `assistantConversationOn(panel)` + `assistantConversationListen(panel)`.
@@ -120,13 +129,15 @@ The eight action ids and what they do:
   its `text` in the status line; any other action calls the browser executor
   `helpDoAction(action, cb)` when available and shows the friendly/observed
   result (bounded). The saved instruction text is never executed as
-  JavaScript. Typed text always belongs to this action: the browser Save
-  switches the row to `guide` when the text box is non-empty, and the server
-  (`GuideGestures.pm`) promotes any row saved with text to `guide` on read
-  and on bind, compiling it through the model. (Before this, text typed
-  beside a built-in action - e.g. "open music app" on a `rate_good`
-  Thumbs-up row - was stored unwired, never compiled, and the gesture could
-  only rate.)
+  JavaScript. Typed text beside the *untouched* picker saves as this action:
+  the browser Save (`jawnosGestureSaveAction`) switches the row to `guide`
+  when the text box is non-empty and the picker still holds the action the
+  row loaded with, and the server compiles it through the model. Changing
+  the picker to a built-in action is respected even with text in the box
+  (the text then reads as a note). The server does **not** promote text on
+  read or bind: an earlier version of that rule hijacked a Middle_Finger
+  row whose note said "close all windows" beside `close_all`, compiling it
+  into an unrelated screen action instead of closing the windows.
 
 ## One camera window and the watch duty cycle
 

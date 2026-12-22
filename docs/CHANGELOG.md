@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6774 - guide gestures: point at head/eyes/mouth and face hold, rating override window for thumbs, deliberate picker choice wins over typed text
 - v0.1.6773 - supporters: frame the empty list as founding supporters
 - v0.1.6772 - eye tracking: v2 gaze model (eyes + head pose, robust calibration) and native desktop gaze overlay
 - v0.1.6771 - sway desktop: take the layer keyboard exclusively while the bubble Ask entry wants typing (Sway ignores on-demand), release it when the pointer leaves, and request button-1 motion for Wayland drags

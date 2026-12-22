@@ -4,8 +4,11 @@
 
    - "Rate answers with a camera gesture" (window.jawnos_guide_camera_feedback)
      opens one short rating window (7 s) when a fresh verdict bar appears under
-     a Guide answer; Thumb_Up / Thumb_Down press that bar's own verdict span, so
-     the page's own click handler still POSTs /manager/help/feedback.
+     a Guide answer; for RATING_OVERRIDE_MS after each answer (followups
+     included) the thumbs rate whatever they are assigned, then their
+     assigned actions resume. Thumb_Up / Thumb_Down press that bar's own
+     verdict span, so the page's own click handler still POSTs
+     /manager/help/feedback.
    - "Watch for camera gestures" (window.jawnos_guide_gestures_watch) runs a
      duty-cycled watch: a 6 s camera window every 8 s (6 s on, 2 s waiting),
      only while the page is visible. Off means no window and no camera.
@@ -14,13 +17,19 @@
    Thumb_Up, Thumb_Down, Wave, Middle_Finger, A_OK, Nod, Shake. Eight more
    joined them: Peace (the two-finger V), Vulcan (live long and prosper: all
    four fingers up and the thumb out, opened between middle and ring),
-   holding up 1, 3, 4 or 5 fingers, Smile, and Gasp. Thumb_Up and
+   holding up 1, 3, 4 or 5 fingers, Smile, and Gasp. Four more joined them:
+   Point_Head, Point_Eyes and Point_Mouth (the index fingertip at that face
+   feature) and Face_Hold (both hands holding the face; the recognizer runs
+   with two hands for it). Thumb_Up and
    Thumb_Down come from the vendored MediaPipe Gesture Recognizer's own labels;
    Middle_Finger, A_OK, Peace, Vulcan and the finger counts are derived from
    its 21 hand landmarks; Wave is an
    Open_Palm hand oscillating sideways; Nod and Shake are nose-tip motion read
    from face-api landmarks through window.jawnosFaceGate.load(), and Smile
-   and Gasp are the mouth's shape in those same landmarks. Motion and
+   and Gasp are the mouth's shape in those same landmarks. The face loop
+   publishes its latest face in normalized frame coordinates
+   (jawnosFaceFrame) for the pointing and face-hold checks in the hand
+   loop. Motion and
    landmark helpers are pure functions exported on window so tests can call
    them without a camera.
 
@@ -50,13 +59,14 @@
 	var HEAD_MAX_CROSS = 0.06;
 	var STATUS_MAX = 300;
 
-	var GESTURE_ORDER = [ 'Thumb_Up', 'Thumb_Down', 'Wave', 'Middle_Finger', 'A_OK', 'Nod', 'Shake', 'Peace', 'Vulcan', 'Fingers_1', 'Fingers_3', 'Fingers_4', 'Fingers_5', 'Smile', 'Gasp' ];
+	var GESTURE_ORDER = [ 'Thumb_Up', 'Thumb_Down', 'Wave', 'Middle_Finger', 'A_OK', 'Nod', 'Shake', 'Peace', 'Vulcan', 'Fingers_1', 'Fingers_3', 'Fingers_4', 'Fingers_5', 'Smile', 'Gasp', 'Point_Head', 'Point_Eyes', 'Point_Mouth', 'Face_Hold' ];
 	// Static holds: the same label in a row at CONFIRM_SCORE confirms. Wave,
 	// Nod and Shake are motion one-shots and are not in this set; Fingers_5
 	// confirms through the palm-hold path in runHandLoop at a longer streak.
 	var STATIC_GESTURES = {
 		Thumb_Up: 1, Thumb_Down: 1, Middle_Finger: 1, A_OK: 1, Peace: 1, Vulcan: 1,
-		Fingers_1: 1, Fingers_3: 1, Fingers_4: 1, Fingers_5: 1, Smile: 1, Gasp: 1
+		Fingers_1: 1, Fingers_3: 1, Fingers_4: 1, Fingers_5: 1, Smile: 1, Gasp: 1,
+		Point_Head: 1, Point_Eyes: 1, Point_Mouth: 1, Face_Hold: 1
 	};
 	var GESTURE_LABELS = {
 		Thumb_Up: 'Thumbs up', Thumb_Down: 'Thumbs down', Wave: 'Wave hello',
@@ -64,7 +74,9 @@
 		Peace: 'Peace sign', Vulcan: 'Live long and prosper',
 		Fingers_1: 'Hold up 1 finger', Fingers_3: 'Hold up 3 fingers',
 		Fingers_4: 'Hold up 4 fingers', Fingers_5: 'Hold up 5 fingers',
-		Smile: 'Smile', Gasp: 'Gasp'
+		Smile: 'Smile', Gasp: 'Gasp',
+		Point_Head: 'Point at my head', Point_Eyes: 'Point at my eyes',
+		Point_Mouth: 'Point at my mouth', Face_Hold: 'Hold my face in both hands'
 	};
 	var GESTURE_DEFAULTS = {
 		Thumb_Up: { action: 'rate_good', text: '', compiled: '' },
@@ -81,7 +93,11 @@
 		Fingers_4: { action: 'none', text: '', compiled: '' },
 		Fingers_5: { action: 'none', text: '', compiled: '' },
 		Smile: { action: 'none', text: '', compiled: '' },
-		Gasp: { action: 'none', text: '', compiled: '' }
+		Gasp: { action: 'none', text: '', compiled: '' },
+		Point_Head: { action: 'none', text: '', compiled: '' },
+		Point_Eyes: { action: 'none', text: '', compiled: '' },
+		Point_Mouth: { action: 'none', text: '', compiled: '' },
+		Face_Hold: { action: 'none', text: '', compiled: '' }
 	};
 
 	function gfT(s) {
@@ -160,12 +176,27 @@
 		var dt = handDist(lm[0], lm[4], aspect);
 		return dt > handDist(lm[0], lm[2], aspect) * 1.18 && dt > handDist(lm[0], lm[3], aspect) * 1.10;
 	}
-	// Pure: the action a Save must post for this row. Typed text is an
-	// instruction for the Guide, so a row with text saves as `guide` even if
-	// the picker was left on a built-in action; without text the pick stands.
-	function jawnosGestureSaveAction(action, text) {
+	// Pure: the action a Save must post for this row. Typed text saves as
+	// `guide` only when the picker was left exactly as the row loaded
+	// (`loadedAction`): typing an instruction beside the untouched default
+	// is the common case, while deliberately changing the picker to a
+	// built-in (e.g. back to Close all windows, text still in the box as a
+	// note) is respected. Without text the pick stands.
+	function jawnosGestureSaveAction(action, text, loadedAction) {
 		var t = (text == null) ? '' : String(text);
-		return t.replace(/^\s+|\s+$/g, '') ? 'guide' : (action || 'none');
+		if (!t.replace(/^\s+|\s+$/g, '')) { return action || 'none'; }
+		var loaded = loadedAction || '';
+		return (action !== 'guide' && loaded && action === loaded) ? 'guide' : (action || 'none');
+	}
+	// Pure: while the rating override is live (a fresh answer was rated-
+	// windowed in the last RATING_OVERRIDE_MS, followups included), the
+	// thumbs mean rate regardless of their assigned actions; afterwards
+	// (or with the rating switch off) they fall back to their bindings.
+	function jawnosRatingOverride(name, ratingOn, now, until) {
+		if (!ratingOn || !(now < until)) { return ''; }
+		if (name === 'Thumb_Up') { return 'rate_good'; }
+		if (name === 'Thumb_Down') { return 'rate_bad'; }
+		return '';
 	}
 	// Pure: one hand sample as { gesture, score }. Landmark-derived holds
 	// (Middle_Finger, A_OK, Peace, Vulcan, the finger counts) carry a fixed
@@ -176,7 +207,7 @@
 	// labels keep their own score. An open palm stays 'Open_Palm' for the
 	// wave machine; runHandLoop confirms a still open palm as Fingers_5.
 	var LANDMARK_SCORE = 0.9;
-	function jawnosHandSample(label, score, landmarks, aspect) {
+	function jawnosHandSample(label, score, landmarks, aspect, faceFrame) {
 		aspect = (typeof aspect === 'number' && isFinite(aspect) && aspect > 0) ? aspect : 1;
 		score = (typeof score === 'number' && isFinite(score)) ? score : 0;
 		var lm = (landmarks && typeof landmarks.length === 'number' && landmarks.length >= 21) ? landmarks : null;
@@ -216,7 +247,15 @@
 			if (allFour && !thumbExt) { return { gesture: 'Fingers_4', score: LANDMARK_SCORE }; }
 			if (indexExt && middleExt && ringExt && !pinkyExt && !thumbExt) { return { gesture: 'Fingers_3', score: LANDMARK_SCORE }; }
 			if (indexExt && middleExt && !ringExt && !pinkyExt && !thumbExt) { return { gesture: 'Peace', score: LANDMARK_SCORE }; }
-			if (indexExt && !middleExt && !ringExt && !pinkyExt && !thumbExt) { return { gesture: 'Fingers_1', score: LANDMARK_SCORE }; }
+			if (indexExt && !middleExt && !ringExt && !pinkyExt && !thumbExt) {
+				// Pointing at a face feature beats the plain count when the
+				// fingertip is at that feature in the shared frame.
+				if (faceFrame) {
+					var pg = jawnosFacePointGesture(lm[8], faceFrame);
+					if (pg) { return { gesture: pg, score: LANDMARK_SCORE }; }
+				}
+				return { gesture: 'Fingers_1', score: LANDMARK_SCORE };
+			}
 		}
 		if ((label === 'Thumb_Up' || label === 'Thumb_Down') && score >= 0.5) { return { gesture: label, score: score }; }
 		// With landmarks in hand they are authoritative for the finger holds:
@@ -249,6 +288,75 @@
 		var cornerRaise = (Number(top.y) - (Number(lc.y) + Number(rc.y)) / 2) / width;
 		if (cornerRaise >= 0.07 && open >= 0.08) { return 'Smile'; }
 		return '';
+	}
+	// Pure: the face in normalized frame coordinates, from one 68-landmark
+	// sample drawn on a fw x fh canvas with detection box `box` (same
+	// canvas units). Hand landmarks are already normalized, so both live
+	// in the same frame for the pointing and face-hold checks below.
+	function jawnosFaceFrame(positions, fw, fh, box) {
+		if (!positions || typeof positions.length !== 'number' || positions.length < 68) { return null; }
+		if (!fw || !fh || !box || !box.width || !box.height) { return null; }
+		function np(i) { var p = positions[i]; return p ? { x: Number(p.x) / fw, y: Number(p.y) / fh } : null; }
+		function avg(idxs) {
+			var sx = 0, sy = 0, n = 0;
+			for (var k = 0; k < idxs.length; k++) { var p = np(idxs[k]); if (p) { sx += p.x; sy += p.y; n++; } }
+			return n ? { x: sx / n, y: sy / n } : null;
+		}
+		var boxN = { x: Number(box.x) / fw, y: Number(box.y) / fh, width: Number(box.width) / fw, height: Number(box.height) / fh };
+		return {
+			box: boxN, width: boxN.width,
+			head: { x: boxN.x + boxN.width / 2, y: boxN.y },
+			eyes: [avg([36, 37, 38, 39, 40, 41]), avg([42, 43, 44, 45, 46, 47])],
+			mouth: avg([48, 51, 54, 57])
+		};
+	}
+	// Pure: which face feature is this fingertip (normalized) pointing at?
+	// The nearest target within a face-width-scaled radius wins; '' otherwise.
+	function jawnosFacePointGesture(tip, face) {
+		if (!tip || !face || !face.width) { return ''; }
+		var targets = [
+			['Point_Head', face.head, 0.34],
+			['Point_Eyes', face.eyes && face.eyes[0], 0.26],
+			['Point_Eyes', face.eyes && face.eyes[1], 0.26],
+			['Point_Mouth', face.mouth, 0.26]
+		];
+		var best = '', bestRatio = Infinity;
+		for (var i = 0; i < targets.length; i++) {
+			var t = targets[i][1];
+			if (!t) { continue; }
+			var d = Math.sqrt(Math.pow(Number(tip.x) - Number(t.x), 2) + Math.pow(Number(tip.y) - Number(t.y), 2));
+			var ratio = d / (face.width * targets[i][2]);
+			if (ratio < bestRatio) { bestRatio = ratio; best = targets[i][0]; }
+		}
+		return bestRatio <= 1 ? best : '';
+	}
+	// Pure: both hands holding the face? Two hand landmark sets (normalized)
+	// whose centroids sit on opposite sides of the face centre inside the
+	// face box (expanded a little), fingers pointing up from each palm.
+	function jawnosFaceHoldGesture(hands, face) {
+		if (!hands || hands.length < 2 || !face || !face.box) { return ''; }
+		function cent(lm) {
+			if (!lm || lm.length < 21) { return null; }
+			var sx = 0, sy = 0;
+			for (var i = 0; i < lm.length; i++) { sx += Number(lm[i].x); sy += Number(lm[i].y); }
+			return { x: sx / lm.length, y: sy / lm.length };
+		}
+		function tips(lm) {
+			var idx = [8, 12, 16, 20], sx = 0, sy = 0;
+			for (var i = 0; i < idx.length; i++) { sx += Number(lm[idx[i]].x); sy += Number(lm[idx[i]].y); }
+			return { x: sx / idx.length, y: sy / idx.length };
+		}
+		var ca = cent(hands[0]), cb = cent(hands[1]);
+		if (!ca || !cb) { return ''; }
+		var b = face.box, w = face.width || b.width, cx = b.x + b.width / 2;
+		if ((ca.x - cx) * (cb.x - cx) >= 0) { return ''; }
+		function inside(c) {
+			return c.x >= b.x - w * 0.3 && c.x <= b.x + b.width + w * 0.3
+				&& c.y >= b.y - b.height * 0.25 && c.y <= b.y + b.height * 1.1;
+		}
+		if (!inside(ca) || !inside(cb)) { return ''; }
+		if (tips(hands[0]).y > ca.y + 0.02 || tips(hands[1]).y > cb.y + 0.02) { return ''; }
+		return 'Face_Hold';
 	}
 	// Pure: one sample of the wave motion state machine. Feed the wrist (0)
 	// x/y and a timestamp in ms; returns the next state with `wave` true once
@@ -356,6 +464,10 @@
 	window.jawnosHandGesture = jawnosHandGesture;
 	window.jawnosHandSample = jawnosHandSample;
 	window.jawnosFaceExpression = jawnosFaceExpression;
+	window.jawnosFaceFrame = jawnosFaceFrame;
+	window.jawnosFacePointGesture = jawnosFacePointGesture;
+	window.jawnosFaceHoldGesture = jawnosFaceHoldGesture;
+	window.jawnosRatingOverride = jawnosRatingOverride;
 	window.jawnosGestureSaveAction = jawnosGestureSaveAction;
 	window.jawnosWaveState = jawnosWaveState;
 	window.jawnosHeadGestureState = jawnosHeadGestureState;
@@ -418,7 +530,7 @@
 				return mod.GestureRecognizer.createFromOptions(fileset, {
 					baseOptions: { modelAssetPath: MP_MODEL, delegate: delegate },
 					runningMode: 'VIDEO',
-					numHands: 1
+					numHands: 2
 				});
 			}
 			return mod.FilesetResolver.forVisionTasks(MP_WASM).then(function (fileset) {
@@ -467,7 +579,7 @@
 		return bindings[gesture];
 	}
 	function needFaceGestures() {
-		var names = [ 'Nod', 'Shake', 'Smile', 'Gasp' ];
+		var names = [ 'Nod', 'Shake', 'Smile', 'Gasp', 'Point_Head', 'Point_Eyes', 'Point_Mouth', 'Face_Hold' ];
 		for (var i = 0; i < names.length; i++) {
 			var b = bindingFor(names[i]);
 			if (b.action && b.action !== 'none') { return true; }
@@ -490,6 +602,10 @@
 	var watchTimer = null;
 	var activeConfirm = { label: '', streak: 0, confirmed: '' };
 	var faceConfirm = { label: '', streak: 0, confirmed: '' };
+	var latestFaceFrame = null;
+	var latestFaceAt = 0;
+	var ratingUntil = 0;
+	var RATING_OVERRIDE_MS = 7000;
 	var PALM_HOLD_SAMPLES = 9;
 	var wavePrev = null;
 	var headPrev = null;
@@ -613,6 +729,9 @@
 		var token = ++windowToken;
 		activeConfirm = { label: '', streak: 0, confirmed: '' };
 		faceConfirm = { label: '', streak: 0, confirmed: '' };
+		latestFaceFrame = null;
+		latestFaceAt = 0;
+		if (bar && feedbackOn()) { ratingUntil = nowMs() + RATING_OVERRIDE_MS; }
 		wavePrev = null;
 		headPrev = null;
 		setStatus(gfT('Watching for a gesture…'));
@@ -650,6 +769,12 @@
 	function resetConfirm() {
 		activeConfirm = { label: '', streak: 0, confirmed: '' };
 	}
+	// The face frame the hand loop may point at / hold: only while the face
+	// loop saw a face within the last few seconds of this window.
+	function freshFaceFrame() {
+		if (!latestFaceFrame) { return null; }
+		return (nowMs() - latestFaceAt <= 3000) ? latestFaceFrame : null;
+	}
 
 	function runHandLoop(token, video) {
 		if (!windowActive || token !== windowToken) { return; }
@@ -666,7 +791,17 @@
 			var score = top ? top.score : 0;
 			var lm = (result && result.landmarks && result.landmarks[0]) || null;
 			var aspect = (video.videoWidth && video.videoHeight) ? (video.videoWidth / video.videoHeight) : 1;
-			var sample = jawnosHandSample(label, score, lm, aspect);
+			var faceFrame = freshFaceFrame();
+			// Both hands holding the face takes the whole sample.
+			var hold = (result && result.landmarks && result.landmarks.length > 1 && faceFrame)
+				? jawnosFaceHoldGesture(result.landmarks, faceFrame) : '';
+			if (hold) {
+				wavePrev = null;
+				var hstate = jawnosGestureConfirmState(activeConfirm, hold, LANDMARK_SCORE, CONFIRM_SAMPLES, CONFIRM_SCORE);
+				activeConfirm = hstate;
+				if (hstate.confirmed) { resetConfirm(); dispatchGesture(hold); }
+			} else if (hold === '') {
+			var sample = jawnosHandSample(label, score, lm, aspect, faceFrame);
 			var hand = sample.gesture;
 			if (hand === 'Open_Palm') {
 				var waved = false;
@@ -690,6 +825,7 @@
 					resetConfirm();
 					dispatchGesture(state.confirmed);
 				}
+			}
 			}
 		}
 		if (!windowActive || token !== windowToken) { return; }
@@ -734,12 +870,14 @@
 					faceapi.detectSingleFace(faceCanvas, opts).withFaceLandmarks().then(function (res) {
 						faceBusy = false;
 						if (!windowActive || token !== windowToken) { return; }
-						if (!res || !res.landmarks) { headPrev = null; faceConfirm = { label: '', streak: 0, confirmed: '' }; return; }
+						if (!res || !res.landmarks) { headPrev = null; latestFaceFrame = null; faceConfirm = { label: '', streak: 0, confirmed: '' }; return; }
 						var lm = res.landmarks.positions || res.landmarks._positions || [];
 						var nose = lm[30];
 						var box = (res.detection && res.detection.box) ? res.detection.box : null;
-						if (!nose || !box || !box.width || !box.height) { headPrev = null; faceConfirm = { label: '', streak: 0, confirmed: '' }; return; }
-						var nx = (nose.x - box.x) / box.width;
+						if (!nose || !box || !box.width || !box.height) { headPrev = null; latestFaceFrame = null; faceConfirm = { label: '', streak: 0, confirmed: '' }; return; }
+						latestFaceFrame = jawnosFaceFrame(lm, fw, fh, box);
+							latestFaceAt = nowMs();
+							var nx = (nose.x - box.x) / box.width;
 						var ny = (nose.y - box.y) / box.height;
 						var hs = jawnosHeadGestureState(headPrev, nx, ny, nowMs());
 						headPrev = hs;
@@ -779,6 +917,7 @@
 		var span = bar.querySelector('span[verdict="' + verdict + '"]');
 		if (!span) { return false; }
 		setBarStatus(bar, verdict === 'good' ? gfT('Thumbs up noted.') : gfT('Thumbs down noted.'));
+		ratingUntil = 0;
 		span.click();
 		return true;
 	}
@@ -888,6 +1027,11 @@
 
 	function applyAction(name, binding) {
 		var action = (binding && binding.action) || 'none';
+		// Rating override: for a few seconds after an answer (and after each
+		// followup answer) the thumbs rate, whatever they are assigned;
+		// after that the assigned actions take over again.
+		var override = jawnosRatingOverride(name, feedbackOn(), nowMs(), ratingUntil);
+		if (override) { action = override; }
 		if (action === 'none') {
 			setStatus(gestureStatus(name, 'No action assigned.'));
 			return;
@@ -962,6 +1106,7 @@
 				latestBar = bar;
 				activeBar = bar;
 				activeKind = 'rating';
+				ratingUntil = nowMs() + RATING_OVERRIDE_MS;
 				setBarStatus(bar, gfT('Show 👍 or 👎 to the camera'));
 				return;
 			}
@@ -972,6 +1117,7 @@
 		}
 		if (!barSeen(bar)) { return; }
 		latestBar = bar;
+		ratingUntil = nowMs() + RATING_OVERRIDE_MS;
 		startWindow(SESSION_MS, bar, 'rating');
 	}
 
@@ -1000,7 +1146,7 @@
 		$(document).on('change', '#health_guide_camera_feedback', function () {
 			var box = this;
 			var value = $(box).is(':checked') ? 'on' : 'off';
-			if (value === 'off' && windowActive && activeKind === 'rating') { endWindow(null); }
+			if (value === 'off') { ratingUntil = 0; if (windowActive && activeKind === 'rating') { endWindow(null); } }
 			$.post('/manager/intelligence/guide', { op: 'guide_camera_feedback', value: value }, function (r) {
 				window.jawnos_guide_camera_feedback = jawnosFeedbackTogglePatch(r);
 				if (!window.jawnos_guide_camera_feedback && windowActive && activeKind === 'rating') { endWindow(null); }
@@ -1038,10 +1184,10 @@
 			var input = row.querySelector ? row.querySelector('.guide_gesture_text') : null;
 			var action = select ? (select.value || 'none') : 'none';
 			var text = input ? (input.value || '') : '';
-			// Typed text means Ask the Guide, even if the picker was left on
-			// the gesture's built-in action (that left "open music app"
-			// saved beside rate_good and never compiled).
-			action = jawnosGestureSaveAction(action, text);
+			// Typed text beside the untouched picker saves as Ask the Guide;
+			// deliberately changing the picker to a built-in is respected,
+			// text and all (it then reads as a note beside that action).
+			action = jawnosGestureSaveAction(action, text, row.getAttribute('data-action') || '');
 			if (select) { select.value = action; }
 			setNote(gfT('Saving…'));
 			$.post('/manager/intelligence/gesture', { gesture: gesture, action: action, text: text }, function (r) {

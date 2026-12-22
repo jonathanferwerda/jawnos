@@ -15,7 +15,7 @@ use utf8;
 
 use Mojo::JSON qw(decode_json encode_json);
 
-our @GESTURES = qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp);
+our @GESTURES = qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp Point_Head Point_Eyes Point_Mouth Face_Hold);
 our %GESTURE_OK = map { $_ => 1 } @GESTURES;
 our %ACTION_OK = map { $_ => 1 } qw(none rate_good rate_bad wake close_all yes no guide);
 our %GESTURE_DEFAULT = (
@@ -34,6 +34,10 @@ our %GESTURE_DEFAULT = (
 	Fingers_5     => 'none',
 	Smile         => 'none',
 	Gasp          => 'none',
+	Point_Head    => 'none',
+	Point_Eyes    => 'none',
+	Point_Mouth   => 'none',
+	Face_Hold     => 'none',
 );
 
 my $SETTING_APP = '__president';
@@ -78,12 +82,6 @@ sub _guide_gestures_clean {
 			next unless defined $action && !ref $action && $ACTION_OK{$action};
 			next if exists $by_gesture{$gesture};
 			my $text = _guide_gestures_text($row->{'text'});
-			# Typed text is an instruction for the Guide, never a note beside a
-			# built-in action: a row saved with text and any other action (the
-			# old behaviour, which left "open music app" sitting unwired on a
-			# rate_good row) reads back as a guide row, so the panel shows
-			# Ask the Guide and re-saving compiles it.
-			$action = 'guide' if $action ne 'guide' && length $text;
 			my $compiled = '';
 			if ($action eq 'guide') {
 				my $c = $row->{'compiled'};
@@ -181,9 +179,6 @@ sub guide_gesture_bind {
 	return { ok => 0, error => 'unknown action' }
 		unless defined $action && !ref $action && $ACTION_OK{$action};
 	my $clean_text = _guide_gestures_text($text);
-	# Typed text promotes to guide here too, before the compile decision
-	# below, so the instruction is compiled in this same save.
-	$action = 'guide' if $action ne 'guide' && length $clean_text;
 	my $compiled = '';
 	if ($action eq 'guide') {
 		return { ok => 0, error => 'type an instruction for the guide action' }

@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Domain/GuideGestures.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/layouts/manager.html.ep t/guide-gestures.t
-# covers:    Camera-gesture bindings: the fifteen catalog gestures and their
+# covers:    Camera-gesture bindings: the nineteen catalog gestures and their
 #            defaults, the synced __president/guide_gestures setting, row
 #            normalization (unknown ids dropped, text bounded, compiled JSON kept
 #            only for guide), the Guide-model compile seam, the bind flow, and
@@ -25,7 +25,7 @@ my $root = root();
 require "$root/lib/JawnOS/Domain/Loader.pm";
 subs::preload($_) for qw(text_chars guide_gestures_read guide_gestures_write guide_gesture_compile guide_gesture_bind guide_contract_normalize);
 
-my @GESTURES = qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp);
+my @GESTURES = qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp Point_Head Point_Eyes Point_Mouth Face_Hold);
 my %DEFAULTS = (
 	Thumb_Up      => 'rate_good',
 	Thumb_Down    => 'rate_bad',
@@ -42,6 +42,10 @@ my %DEFAULTS = (
 	Fingers_5     => 'none',
 	Smile         => 'none',
 	Gasp          => 'none',
+	Point_Head    => 'none',
+	Point_Eyes    => 'none',
+	Point_Mouth   => 'none',
+	Face_Hold     => 'none',
 );
 
 sub json_or_undef {
@@ -61,7 +65,7 @@ sub json_or_undef {
 	};
 	my $rows = &subs::guide_gestures_read();
 	is(ref $rows, 'ARRAY', 'read returns an arrayref');
-	is(scalar(@{$rows}), 15, 'exactly fifteen catalog rows');
+	is(scalar(@{$rows}), 19, 'exactly nineteen catalog rows');
 	is_deeply([ map { $_->{'gesture'} } @{$rows} ], \@GESTURES, 'in catalog order');
 	for my $row (@{$rows}) {
 		is($row->{'action'}, $DEFAULTS{$row->{'gesture'}}, "$row->{'gesture'} has its default action");
@@ -87,7 +91,7 @@ sub json_or_undef {
 	]);
 	local *subs::setting_grabber = sub { return $stored };
 	my $rows = &subs::guide_gestures_read();
-	is(scalar(@{$rows}), 15, 'still fifteen rows after bad input');
+	is(scalar(@{$rows}), 19, 'still nineteen rows after bad input');
 	my %row = map { $_->{'gesture'} => $_ } @{$rows};
 	is($row{'Thumb_Up'}{'action'}, 'guide', 'the first valid row for a gesture wins');
 	is($row{'Thumb_Up'}{'text'}, 'play music now', 'text is trimmed and whitespace-collapsed');
@@ -96,8 +100,8 @@ sub json_or_undef {
 	is(length($row{'Nod'}{'text'}), 300, 'oversized text is bounded to 300 characters');
 	is($row{'Shake'}{'action'}, 'guide', 'a guide row with bad compiled JSON is kept');
 	is($row{'Shake'}{'compiled'}, '', 'but its bad compiled JSON is dropped');
-	is($row{'Thumb_Down'}{'action'}, 'guide', 'typed text beside a built-in action promotes the row to guide');
-	is($row{'Thumb_Down'}{'compiled'}, '{"action":"say"}', 'and its valid compiled JSON is kept as a guide action');
+	is($row{'Thumb_Down'}{'action'}, 'rate_good', 'a built-in action is kept even with text beside it');
+	is($row{'Thumb_Down'}{'compiled'}, '', 'but compiled JSON is dropped for non-guide actions');
 	is($row{'Middle_Finger'}{'action'}, 'close_all', 'missing rows get defaults');
 }
 
@@ -126,7 +130,7 @@ sub json_or_undef {
 	is($writes[0]{'device'}, 'all', 'to the house-wide row');
 	my $written = json_or_undef($writes[0]{'value'});
 	is(ref $written, 'ARRAY', 'the value is a JSON array');
-	is(scalar(@{$written}), 15, 'with all fifteen rows');
+	is(scalar(@{$written}), 19, 'with all nineteen rows');
 	my %by = map { $_->{'gesture'} => $_ } @{$written};
 	is($by{'Nod'}{'action'}, 'guide', 'the guide binding is stored');
 	is($by{'Nod'}{'compiled'}, '{"action":"say","text":"yes"}', 'with its compiled action');
@@ -230,31 +234,26 @@ sub json_or_undef {
 	};
 	local *subs::json_from_model = sub { return json_or_undef($_[0]) };
 
-	my $builtin = &subs::guide_gesture_bind('Wave', 'rate_good', '');
+	my $builtin = &subs::guide_gesture_bind('Wave', 'rate_good', '  say   hi  ');
 	ok($builtin->{'ok'}, 'a built-in binding saves');
 	is($model_calls, 0, 'without calling the model');
 	is($builtin->{'action'}, 'rate_good', 'the action is returned');
 	is($builtin->{'compiled'}, '', 'built-in bindings have no compiled JSON');
-	is($builtin->{'text'}, '', 'with no typed text');
-	is(scalar(@{ $builtin->{'rows'} }), 15, 'all fifteen rows come back');
+	is($builtin->{'text'}, 'say hi', 'the text is trimmed and collapsed');
+	is(scalar(@{ $builtin->{'rows'} }), 19, 'all nineteen rows come back');
 	my ($wave) = grep { $_->{'gesture'} eq 'Wave' } @{ $builtin->{'rows'} };
 	is($wave->{'action'}, 'rate_good', 'the returned row carries the new action');
 
-	# Typed text beside a built-in action is an instruction, not a note: it
-	# promotes to guide and compiles (the "open music app" on rate_good bug).
-	my $promoted = &subs::guide_gesture_bind('Wave', 'rate_good', '  say   hi  ');
-	ok($promoted->{'ok'}, 'a typed instruction saves');
-	is($model_calls, 1, 'and is compiled through the model');
-	is($promoted->{'action'}, 'guide', 'as the guide action');
-	is($promoted->{'text'}, 'say hi', 'the text is trimmed and collapsed');
-	is(json_or_undef($promoted->{'compiled'})->{'action'}, 'say', 'with the compiled action');
+	my $wave2 = $builtin->{'rows'}->[2];
+	is($wave2->{'gesture'}, 'Wave', 'the catalog order puts Wave third');
+	is($wave2->{'action'}, 'rate_good', 'the returned row carries the new action');
 
 	my $need = &subs::guide_gesture_bind('Nod', 'guide', '   ');
 	ok(!$need->{'ok'}, 'the guide action requires text');
-	is($model_calls, 1, 'and does not call the model without text');
+	is($model_calls, 0, 'and does not call the model without text');
 
 	my $guided = &subs::guide_gesture_bind('Nod', 'guide', ' nod for yes ');
-	is($model_calls, 2, 'the guide action calls the compile helper once');
+	is($model_calls, 1, 'the guide action calls the compile helper once');
 	ok($guided->{'ok'}, 'the guide binding saves');
 	is($guided->{'action'}, 'guide', 'the row action is guide');
 	is($guided->{'text'}, 'nod for yes', 'the typed instruction is kept');
@@ -313,7 +312,7 @@ like($layout, qr/var jawnos_guide_gestures_watch = <%= \$desk->\{'guide_gestures
 like($ctrl, qr/guide_gestures_watch\s*=> _health_guide_gestures_watch_on\(\)/,
 	'the guide pill data carries the watch switch');
 like($ctrl, qr/guide_gestures\s*=> &subs::guide_gestures_read\(\)/,
-	'and the fifteen gesture rows');
+	'and the nineteen gesture rows');
 like($ctrl, qr/^sub _health_guide_gestures_watch_on\b/m, 'the watch reader is defined');
 like($ctrl, qr/if \(\$op eq 'guide_gestures_watch'\) \{/, 'the guide route knows the watch op');
 like($ctrl, qr/setting_setter\(\{ app => 'health', setting => 'guide_gestures_watch', value => \$value, device => 'all' \}\)/,
