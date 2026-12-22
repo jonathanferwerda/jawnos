@@ -1086,6 +1086,10 @@
 		var t = nowMs();
 		if (lastFired[name] && (t - lastFired[name]) < COOLDOWN_MS) { return; }
 		lastFired[name] = t;
+		// Rows may have rendered after this script started (the panel is
+		// built on first open): refresh bindings from the DOM whenever this
+		// gesture has no row bound yet, instead of firing its default.
+		if (!bindingFor(name).row) { readRows(); }
 		var binding = bindingFor(name);
 		applyAction(name, binding);
 	}
@@ -1130,10 +1134,18 @@
 	function observeLogs() {
 		if (!window.MutationObserver) { return; }
 		var mo = new MutationObserver(function (muts) {
+			var sawRows = false;
 			for (var m = 0; m < muts.length; m++) {
 				var added = muts[m].addedNodes || [];
-				for (var n = 0; n < added.length; n++) { consider(added[n]); }
+				for (var n = 0; n < added.length; n++) {
+					consider(added[n]);
+					var node = added[n];
+					if (node && node.nodeType === 1 && ((node.classList && node.classList.contains('health_gesture_row')) || (node.querySelector && node.querySelector('.health_gesture_row')))) { sawRows = true; }
+				}
 			}
+			// The panel rows may render long after this script started; bind
+			// their actions as soon as they appear instead of keeping defaults.
+			if (sawRows) { readRows(); }
 			syncStatusDom();
 		});
 		mo.observe(document.body, { childList: true, subtree: true });

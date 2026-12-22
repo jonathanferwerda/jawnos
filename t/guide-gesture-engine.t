@@ -182,6 +182,8 @@ like($js, qr/function syncStatusDom\(\)/, 'the status line is re-applied when th
 like($js, qr/getElementById\('health_gesture_status'\)/, 'the status line is health_gesture_status');
 like($js, qr/getElementById\('health_gesture_note'\)/, 'the save note is health_gesture_note');
 like($js, qr/#health_gesture_rows \.health_gesture_row/, 'bindings are read from the DOM rows');
+like($js, qr/if \(!bindingFor\(name\)\.row\) \{ readRows\(\); \}/, 'dispatch refreshes bindings when the rows rendered after load');
+like($js, qr/if \(sawRows\) \{ readRows\(\); \}/, 'the observer rebinds when the panel rows appear');
 like($js, qr/Thumb_Up: \{ action: 'rate_good'/, 'the fallback bindings match the contract');
 
 # --- start menu: close_all and the delegating shim ---------------------------
