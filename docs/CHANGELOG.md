@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6763 - sway desktop: no_focus the floating Jawn widget so it cannot steal focus on a Wayland re-map; table notes for pointer, cursor and the migration list
 - v0.1.6762 - sway desktop: fix the native window sequence map name and the Nautilus float rule regex
 - v0.1.6761 - companion: align layout freshness with the 30s page heartbeat
 - v0.1.6760 - sway desktop: native windows join the JawnOS taskbar and dock; right-click menus; flat pointer and cursor theme

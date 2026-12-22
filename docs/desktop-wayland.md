@@ -281,6 +281,10 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
    XWayland), layer-shell bar claims its exclusive zone, `jawnos-usage` records
    focus, `jawnos-wallpaper` applies the Display pick, audio/Fn keys, network,
    clipboard, `grim`/portal capture, suspend/lid.
+3. Port the pieces the table needs in order: notifications surface, taskbar
+   window list + native app catalogue, voice widget, Guide Sway backend.
+4. Only when the table is solid: repeat on the laptop (Iris Xe), then keep
+   XFCE as the fallback session until the next month.
 
 ### Table setup notes (2026-12-21)
 
@@ -310,10 +314,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   `/etc/lightdm/lightdm.conf.d/60-jawnos-test.conf` (`autologin-user=jawn`),
   with backups `*.pre-jawnos` for `lightdm.conf`, the AccountsService file and
   `display-tv-mode.sh`. Put `Session=xfce` in `~/.dmrc` to pick XFCE at login.
-3. Port the pieces the table needs in order: notifications surface, taskbar
-   window list + native app catalogue, voice widget, Guide Sway backend.
-4. Only when the table is solid: repeat on the laptop (Iris Xe), then keep
-   XFCE as the fallback session until the next month.
+- **Pointer and cursor under Sway.** `sway.conf` sets `input "type:pointer"`
+  to `accel_profile flat` / `pointer_accel 0`, gives `seat seat0` the
+  `breeze-cursors-snow` cursor at size 31, and passes the same
+  `XCURSOR_THEME`/`XCURSOR_SIZE` to `jawnos-session` and `jawnos-shell` so
+  native apps inherit it. `no_focus` on the floating Jawn widget keeps its
+  Wayland re-map from taking focus from the app in front.
 
 ## Testing
 

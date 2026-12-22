@@ -87,6 +87,8 @@ like($sway, qr/for_window \[app_id="\.\*"\] floating enable/,
 	'native apps float over the JawnOS page');
 like($sway, qr/for_window \[app_id="\^\(jawnos\|jawnos-desktop\)\$"\] floating disable/,
 	'and the page itself stays the one tiled window');
+like($sway, qr/^no_focus \[app_id="\^\(jawnos-voice-widget\|jawnos-voice\)\$"\]/m,
+	'the floating Jawn widget cannot steal focus on a Wayland re-map');
 like($sway, qr/input "type:pointer" \{/, 'the pointer input block exists');
 like($sway, qr/accel_profile flat/, 'the mouse uses a flat profile');
 like($sway, qr/seat seat0 xcursor_theme breeze-cursors-snow 31/,
