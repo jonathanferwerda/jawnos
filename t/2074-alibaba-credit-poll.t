@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence/cost.html.ep perl/help/topics_apps.pl perl/help/topics_functions.pl scripts/alibaba_credits.py
+# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence/cost.html.ep perl/help/topics_apps.pl perl/help/topics_functions.pl scripts/alibaba_credits.py lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/configure/plat_setting_list.html.ep public/js/manager/configure/03_platform_misc.js lib/JawnOS/Domain/Accounting.pm
 # covers:    polling the Alibaba Token Plan Credits from the signed-in console
 #            API, storing the result on the shared balance reading, letting it
 #            drive the CREDITS balance chart, and the manual input fallback.
@@ -201,5 +201,25 @@ like($tpl, qr/sub_jawnos_calls > 0/, 'JawnOS-only spend appears only when JawnOS
 unlike($tpl, qr/No JawnOS calls on this subscription/, 'the empty JawnOS-only message is gone');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/signed-in Chromium profile/, 'the Intelligence help describes the console poll');
+
+# ---- the retired Credits AccessKey stays gone --------------------------------
+unlike($ai3, qr/alibaba_access_key/i, 'the poll no longer reads a Credits AccessKey');
+unlike($ai3, qr/ALIBABA_ACCESS_KEY/, 'and passes no AccessKey to the helper');
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
+unlike($controller, qr/sub action_92009\b/, 'the AccessKey save action is gone');
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
+unlike($routes, qr{/manager/intelligence/subscription_access_key}, 'and its route is gone');
+my $plat = read_file("$root/templates/configure/plat_setting_list.html.ep");
+unlike($plat, qr/alibaba_access_key_id|alibaba_access_key_secret|Credits API AccessKey/, 'the Platform panel carries no Credits AccessKey fields');
+my $js = read_file("$root/public/js/manager/configure/03_platform_misc.js");
+unlike($js, qr/subscription_access_key|alibaba_access_key/, 'the Configure panel has no AccessKey save handler');
+unlike($tpl, qr/AccessKey API|Configure → Plat, beside/, 'the Cost card no longer points at an AccessKey');
+like($tpl, qr/signed-in Alibaba console browser session/, 'it names the signed-in console as the automatic source');
+unlike($script, qr/GetSubscriptionStats|ALIBABA_ACCESS_KEY|def poll_access_key/, 'the helper has no AccessKey API path');
+unlike($help, qr/GetSubscriptionStats|Alibaba Cloud AccessKey/, 'the Intelligence help drops the AccessKey API');
+my $functions = read_file("$root/perl/help/topics_functions.pl");
+unlike($functions, qr/GetSubscriptionStats|Alibaba Cloud AccessKey/, 'the Platform help drops the AccessKey API');
+my $accounting = read_file("$root/lib/JawnOS/Domain/Accounting.pm");
+like($accounting, qr/alibaba_credits_access_key_retired/, 'a backfill retires the stored AccessKey settings');
 
 done_testing();

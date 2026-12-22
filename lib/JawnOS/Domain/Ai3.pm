@@ -534,40 +534,20 @@ sub ai_subscription_spend {
 	};
 }
 
-# The Alibaba Token Plan Credits are not on its sk-sp API key. The official
-# Model Studio OpenAPI's GetSubscriptionStats (version 2026-02-10) reports the
-# seats' total and remaining Credits when an Alibaba Cloud AccessKey with
-# modelstudio:GetSubscriptionStats is saved in Configure -> Plat; that API
-# describes organization seats, so a Personal plan can answer Success with no
-# Data. Without a reading, and without an AccessKey, the signed-in Model Studio
-# console's personal usage API reports the account's month through the
-# machine's Chromium profile (scripts/alibaba_credits.py tries the API first
-# and falls back to the browser). Poll from the machine that holds the
-# AccessKey or browser profile and put the result on the shared reading; the
-# elected balance reader can then chart the real remaining Credits even when
-# it is another machine. A failure keeps the last good reading.
+# The Alibaba Token Plan Credits are not on its sk-sp API key, and the
+# Model Studio OpenAPI only describes organization seats (a Personal plan
+# answers Success with no Data). The signed-in Model Studio console's personal
+# usage API reports the account's month through the machine's Chromium profile
+# (scripts/alibaba_credits.py reads the session cookies and calls the console).
+# Poll from the machine that holds the browser profile and put the result on
+# the shared reading; the elected balance reader can then chart the real
+# remaining Credits even when it is another machine. A failure keeps the last
+# good reading.
 sub ai_alibaba_credits_poll {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
 	my $now = (defined $opt->{'now'} && $opt->{'now'} =~ /^\d+$/) ? $opt->{'now'} + 0 : &subs::rightNow();
 	return 0 unless eval { &subs::ai_provider_ready('alibaba_subscription') };
-	my $clean = sub {
-		my $v = shift;
-		return undef unless defined $v && !ref $v;
-		$v = "$v";
-		$v =~ s/^\s+|\s+$//g;
-		$v =~ s/^"(.*)"$/$1/s;
-		return $v;
-	};
-	my $access_key_id = $clean->(eval { &subs::setting_grabber({ app => '__president', setting => 'alibaba_access_key_id', device => 'all' }) });
-	my $access_key_raw = $clean->(eval { &subs::setting_grabber({ app => '__president', setting => 'alibaba_access_key_secret', device => 'all' }) });
-	my $access_key_secret = '';
-	if (defined $access_key_raw && length $access_key_raw) {
-		my $suds = eval { &subs::suds_grabber() };
-		my $opened = eval { &subs::note_decrypter($suds, $access_key_raw) };
-		$access_key_secret = (defined $opened && length $opened) ? $opened : $access_key_raw;
-	}
-	my $use_access_key = defined $access_key_id && length $access_key_id && length $access_key_secret;
 	my $home = $ENV{'HOME'} || eval { &subs::home('~') } || '';
 	my @stores;
 	foreach my $base ( '.config/chromium', '.config/google-chrome', '.config/chromium-browser', '.config/BraveSoftware/Brave-Browser' ) {
@@ -576,7 +556,7 @@ sub ai_alibaba_credits_poll {
 			push @stores, $path if -f $path;
 		}
 	}
-	return 0 unless $use_access_key || @stores;
+	return 0 unless \@stores;
 	my $script = File::Spec->catfile($CODE_ROOT, 'scripts', 'alibaba_credits.py');
 	return 0 unless -f $script;
 	my $cur = &ai_balance_report();
@@ -586,12 +566,6 @@ sub ai_alibaba_credits_poll {
 		name => 'alibaba credits', cwd => $CODE_ROOT, warranty => '35s',
 		stderr => '/dev/null', record => 0,
 	};
-	if ($use_access_key) {
-		$params->{'env'} = {
-			ALIBABA_ACCESS_KEY_ID => $access_key_id,
-			ALIBABA_ACCESS_KEY_SECRET => $access_key_secret,
-		};
-	}
 	my $run = eval {
 		&subs::subprocessor_command(['python3', $script, '--json'], $params);
 	};

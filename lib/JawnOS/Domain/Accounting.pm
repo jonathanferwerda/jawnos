@@ -463,6 +463,14 @@ sub purchase_source_uuid_parent {
 			&say_it('backfill accounting_journal_v1: ' . $result->{'entries'} . ' entries, ' . $result->{'lines'} . ' lines');
 			return 1;
 		},
+		'alibaba_credits_access_key_retired' => sub {
+			# Model Studio GetSubscriptionStats only describes Team Edition seats;
+			# a Personal plan reads Credits through the signed-in console. Drop
+			# the retired Credits AccessKey settings (and its stored secret).
+			&db_query("delete from settings where app = ? and setting in (?, ?)",
+				'__president', 'alibaba_access_key_id', 'alibaba_access_key_secret');
+			return 1;
+		},
 		'password_share_retired' => sub {
 			# The password is a login, not a recovery share. Delete the sealed
 			# copy a previous version minted; three paper or device shares are

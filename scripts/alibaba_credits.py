@@ -1,25 +1,20 @@
 #!/usr/bin/env python3
-"""Poll Alibaba Token Plan Credits through the official API or the console.
+#!/usr/bin/env python3
+"""Poll Alibaba Token Plan Credits through the signed-in console.
 
-The Token Plan sk-sp API key does not expose the plan's remaining Credits. The
-Model Studio OpenAPI's GetSubscriptionStats (version 2026-02-10) is tried when
-an Alibaba Cloud AccessKey with modelstudio:GetSubscriptionStats is supplied in
-ALIBABA_ACCESS_KEY_ID and ALIBABA_ACCESS_KEY_SECRET; it describes organization
-seats, so a Personal plan can answer Success with no Data. In that case, and
-when no AccessKey is set, this falls back to the signed-in Chromium profile:
-it decrypts the console session cookies with the Chromium Safe Storage key
-from the desktop keyring, asks the console for its CSRF token, and calls the
-personal usage endpoint. It prints one JSON line:
+The Token Plan sk-sp API key does not expose the plan's remaining Credits, and
+the Model Studio OpenAPI only describes organization seats (a Personal plan
+answers with no Data). This reads the signed-in Chromium profile instead: it
+decrypts the console session cookies with the Chromium Safe Storage key from the
+desktop keyring, asks the console for its CSRF token, and calls the personal
+usage endpoint. It prints one JSON line:
 
   {"ok": true, "used_credits": ..., "total_credits": ..., "remaining_credits": ...,
-   "percentage": ..., "reset_at": ..., "at": ..., "source": "accesskey"}
+   "percentage": ..., "reset_at": ..., "at": ..., "source": "chromium"}
 
-(or source "chromium"), or {"ok": false, "error": "..."} with exit 0. No cookie
-or key is printed.
+or {"ok": false, "error": "..."} with exit 0. No cookie or key is printed.
 """
-import datetime
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -33,10 +28,6 @@ import urllib.parse
 import urllib.request
 import uuid
 
-ACCESS_KEY_API_HOST = "modelstudio.ap-southeast-1.aliyuncs.com"
-ACCESS_KEY_API_PATH = "/tokenplan/subscription/stats"
-ACCESS_KEY_ACTION = "GetSubscriptionStats"
-ACCESS_KEY_VERSION = "2026-02-10"
 CONSOLE_HOST = "modelstudio.console.alibabacloud.com"
 CONSOLE_URL = "https://%s/ap-southeast-1/subscription/token-plan/personal/usage-detail" % CONSOLE_HOST
 API_HOST = "bailian-singapore-cs.alibabacloud.com"
@@ -190,146 +181,6 @@ def http_get(url, headers):
         return res.status, res.read().decode("utf-8", "replace"), res.geturl()
 
 
-def _number(value):
-    try:
-        number = float(value)
-    except Exception:
-        return None
-    if number != number or number in (float("inf"), float("-inf")):
-        return None
-    return number
-
-
-def _time_ms(value):
-    number = _number(value)
-    if number is None or number <= 0:
-        return None
-    number = int(number)
-    return number * 1000 if number < 100000000000 else number
-
-
-def acs3_headers(access_key_id, access_key_secret, date, nonce):
-    payload_hash = hashlib.sha256(b"").hexdigest()
-    headers = {
-        "accept": "application/json",
-        "host": ACCESS_KEY_API_HOST,
-        "x-acs-action": ACCESS_KEY_ACTION,
-        "x-acs-content-sha256": payload_hash,
-        "x-acs-date": date,
-        "x-acs-signature-nonce": nonce,
-        "x-acs-version": ACCESS_KEY_VERSION,
-    }
-    keys = sorted(headers)
-    canonical_headers = "".join("%s:%s\n" % (key, headers[key].strip()) for key in keys)
-    signed_headers = ";".join(keys)
-    canonical_request = "\n".join([
-        "GET",
-        ACCESS_KEY_API_PATH,
-        "",
-        canonical_headers,
-        signed_headers,
-        payload_hash,
-    ])
-    hashed = hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()
-    string_to_sign = "ACS3-HMAC-SHA256\n" + hashed
-    signature = hmac.new(
-        access_key_secret.encode("utf-8"), string_to_sign.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-    headers["authorization"] = (
-        "ACS3-HMAC-SHA256 Credential=%s,SignedHeaders=%s,Signature=%s"
-        % (access_key_id, signed_headers, signature)
-    )
-    return headers
-
-
-def parse_subscription_stats(doc):
-    if not isinstance(doc, dict):
-        return {"ok": False, "error": "GetSubscriptionStats returned non-JSON"}
-    data = doc.get("Data")
-    if not isinstance(data, dict):
-        message = doc.get("Message") or doc.get("Code") or "no subscription data"
-        return {"ok": False, "error": ("GetSubscriptionStats: " + str(message))[:180]}
-    items = data.get("Items")
-    if not isinstance(items, list):
-        items = []
-    total = 0.0
-    remaining = 0.0
-    seen_total = False
-    seen_remaining = False
-    resets = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        seat_credits = _number(item.get("SeatCredits"))
-        seat_remaining = _number(item.get("SeatRemainingCredits"))
-        if seat_credits is not None:
-            total += seat_credits
-            seen_total = True
-        if seat_remaining is not None:
-            remaining += seat_remaining
-            seen_remaining = True
-        refresh = _time_ms(item.get("SeatRefreshTime"))
-        if refresh is not None:
-            resets.append(refresh)
-    if not seen_total:
-        seat_credits = _number(data.get("SeatCredits"))
-        if seat_credits is not None:
-            total = seat_credits
-            seen_total = True
-    if not seen_remaining:
-        seat_remaining = _number(data.get("SeatRemainingCredits"))
-        if seat_remaining is not None:
-            remaining = seat_remaining
-            seen_remaining = True
-    if not seen_total or total <= 0:
-        return {"ok": False, "error": "GetSubscriptionStats reported no seat Credits"}
-    if not seen_remaining:
-        return {"ok": False, "error": "GetSubscriptionStats reported no remaining Credits"}
-    if remaining < 0:
-        remaining = 0.0
-    if remaining > total:
-        remaining = total
-    used = max(0.0, total - remaining)
-    reset_at = min(resets) if resets else _time_ms(data.get("SubscriptionEndTime"))
-    return {
-        "ok": True,
-        "source": "accesskey",
-        "at": int(time.time() * 1000),
-        "used_credits": used,
-        "total_credits": total,
-        "remaining_credits": remaining,
-        "percentage": (used / total) * 100.0,
-        "reset_at": reset_at,
-    }
-
-
-def poll_access_key(access_key_id, access_key_secret):
-    date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    headers = acs3_headers(access_key_id, access_key_secret, date, str(uuid.uuid4()))
-    url = "https://%s%s" % (ACCESS_KEY_API_HOST, ACCESS_KEY_API_PATH)
-    try:
-        req = urllib.request.Request(url, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=25) as res:
-            status = res.status
-            text = res.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        status = exc.code
-        text = exc.read().decode("utf-8", "replace")
-    except Exception as exc:
-        return {"ok": False, "error": ("GetSubscriptionStats request failed: " + type(exc).__name__)[:180]}
-    if status != 200:
-        try:
-            err = json.loads(text)
-            message = err.get("Message") or err.get("Code") or ("HTTP %d" % status)
-        except Exception:
-            message = "HTTP %d" % status
-        return {"ok": False, "error": ("GetSubscriptionStats: " + str(message))[:180]}
-    try:
-        doc = json.loads(text)
-    except Exception:
-        return {"ok": False, "error": "GetSubscriptionStats returned non-JSON"}
-    return parse_subscription_stats(doc)
-
 
 def find_credits(obj):
     if isinstance(obj, dict):
@@ -453,21 +304,7 @@ def poll_chromium():
 
 
 def poll():
-    access_key_error = ""
-    access_key_id = (os.environ.get("ALIBABA_ACCESS_KEY_ID") or "").strip()
-    access_key_secret = (os.environ.get("ALIBABA_ACCESS_KEY_SECRET") or "").strip()
-    if access_key_id and access_key_secret:
-        result = poll_access_key(access_key_id, access_key_secret)
-        if result.get("ok"):
-            return result
-        access_key_error = result.get("error") or "GetSubscriptionStats returned no reading"
-    # GetSubscriptionStats describes organization seats; a Personal plan has
-    # none, so keep the signed-in console read as the fallback.
-    result = poll_chromium()
-    if not result.get("ok") and access_key_error:
-        fallback = result.get("error") or "no browser reading"
-        result["error"] = (fallback + "; " + access_key_error)[:240]
-    return result
+    return poll_chromium()
 
 
 def main():

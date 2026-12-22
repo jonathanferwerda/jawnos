@@ -133,9 +133,9 @@
 <% my $sub_base_ccy = &subs::crypto_report_currency(); %>
 <% my $sub_help = [
 	&subs::ui('The subscription is billed in Credits, not tokens; this prices JawnOS\'s own calls at the plan rate from the published model list prices.'),
-	&subs::ui('JawnOS reads the plan\'s Credits automatically by trying the AccessKey API when one is set (set it under Configure → Plat, beside the Alibaba (subscription) key), and falls back to this machine\'s signed-in browser when the API has no reading or no AccessKey is set. The box above is a manual resync: enter the Credits the console shows and JawnOS charts the drop from there until the next automatic read.'),
+	&subs::ui('JawnOS reads the plan\'s Credits automatically from this machine\'s signed-in Alibaba console browser session (Chromium). The box above is a manual resync: enter the Credits the console shows and JawnOS charts the drop from there until the next automatic read.'),
 	($sub_polled
-		? &subs::ui('The polled balance comes from Alibaba\'s Token Plan API (or the console through this machine\'s signed-in browser) and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading. The account-wide spend table reads drops from that history, so it includes Zed and the other tools; JawnOS\'s own token and model tables appear only when JawnOS calls this subscription.')
+		? &subs::ui('The polled balance comes from the Alibaba console through this machine\'s signed-in browser and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading. The account-wide spend table reads drops from that history, so it includes Zed and the other tools; JawnOS\'s own token and model tables appear only when JawnOS calls this subscription.')
 		: &subs::ui('Credits above are estimated from JawnOS token usage; other tools on the same plan are not included, and the Alibaba console holds the account-wide balance.')),
 ]; %>
 <div class="intelligence_card intelligence_subscription">
@@ -152,7 +152,7 @@
 	</div>
 	<% if ($sub_polled) { %>
 		<p class="intelligence_sub intelligence_subscription_balance">
-			<%= ($sub_poll->{'source'} || '') eq 'accesskey' ? &subs::ui('Alibaba API') : &subs::ui('Alibaba console') %>: <%= $sub_credits->($sub_balance->{'poll_used_credits'} || 0) %> / <%= $sub_num->($sub_balance->{'poll_total_credits'} || 0) %> <%= &subs::ui('credits used') %>
+			<%= &subs::ui('Alibaba console') %>: <%= $sub_credits->($sub_balance->{'poll_used_credits'} || 0) %> / <%= $sub_num->($sub_balance->{'poll_total_credits'} || 0) %> <%= &subs::ui('credits used') %>
 			(<%= sprintf('%.2f', $sub_balance->{'poll_percentage'} || 0) %>%)
 			· <%= &subs::ui('remaining') %> <b data-reading="intelligence.subscription.remaining_credits"><%= $sub_num->($sub_balance->{'remaining_credits'} || 0) %></b> <%= &subs::ui('credits') %>
 			(<%= &subs::currency_money($sub_balance->{'remaining_usd'} || 0) %> USD)

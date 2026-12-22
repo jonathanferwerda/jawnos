@@ -143,6 +143,6 @@ like($help, qr/converts through USD to the house currency/, 'the Intelligence he
 my $functions = read_file("$root/perl/help/topics_functions.pl");
 like($functions, qr/converted to the house currency/, 'the Platform help says the plan is converted to the house currency');
 my $plat = read_file("$root/templates/configure/plat_setting_list.html.ep");
-like($plat, qr/alibaba_access_key_id/, 'the AccessKey lives under the Alibaba key in Plat');
+unlike($plat, qr/alibaba_access_key_id/, 'the retired Credits AccessKey is gone from Plat');
 
 done_testing();
