@@ -2192,9 +2192,10 @@ sub ai_chat_raw {
 		else { push @msgs, $m; }
 	}
 	# Privacy and censor-sensitive words are replaced before any remote provider
-	# sees the prompt. Local and peer Ollama keep the original unless the house
-	# setting says mode "all". The returned state carries the placeholder map so
-	# the reply can be restored locally in ai_response_text/ai_response_reasoning.
+	# sees the prompt. Local Ollama keeps the original unless the house setting
+	# says mode "all"; a peer machine's Ollama is filtered like a remote provider.
+	# The returned state carries the placeholder map so the reply can be
+	# restored locally in ai_response_text/ai_response_reasoning.
 	eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::privacy_filter_outbound;
 	my ($privacy_state, $privacy_system, $privacy_msgs) = &subs::privacy_filter_outbound($provider, $role, $opt, \$system, \@msgs);
 	if ($privacy_state) {
