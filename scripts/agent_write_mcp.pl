@@ -61,6 +61,12 @@ my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
 my %CI_STATE :shared;
 my $CI_LOCK :shared;
 my $CI_TIMEOUT = 60;
+# Perl's threads module deadlocks when one thread calls threads->create while
+# another thread joins one: the two take the module's locks in opposite order,
+# which froze the server with every tool call stuck behind it. Every create,
+# detach and try-join goes through this mutex, and join is only attempted on a
+# finished thread so the lock is never held across a wait.
+my $THREAD_LOCK :shared;
 
 # Long tool calls yield instead of blocking the agent past the provider's
 # prefix-cache lifetime. The model runs in the agent client (Zed on the laptop
@@ -2471,6 +2477,29 @@ sub call_tool {
 	return (run_child(\@cmd, $stdin_bytes, $scope), undef);
 }
 
+sub thread_create {
+	my ($sub, @args) = @_;
+	lock($THREAD_LOCK);
+	return threads->create($sub, @args);
+}
+
+sub thread_detach {
+	my ($thr) = @_;
+	return unless $thr;
+	lock($THREAD_LOCK);
+	eval { $thr->detach };
+	return;
+}
+
+sub thread_try_join {
+	my ($thr) = @_;
+	return 0 unless $thr;
+	lock($THREAD_LOCK);
+	return 0 unless eval { $thr->is_joinable };
+	$thr->join;
+	return 1;
+}
+
 sub respond {
 	my ($msg) = @_;
 	my $line = JSON::PP->new->utf8->canonical->encode($msg) . "\n";
@@ -2826,7 +2855,7 @@ sub answer_yielding_tool_call {
 	my ($id, $name, $args, $started) = @_;
 	my $slice = keep_warm_seconds();
 	my $job = job_create($name, $started);
-	my $inner = eval { threads->create(\&job_runner, $job, $name, $args, $started) };
+	my $inner = eval { thread_create(\&job_runner, $job, $name, $args, $started) };
 	if (!$inner) {
 		job_discard($job);
 		return answer_tool_call_sync($id, $name, $args);
@@ -2841,7 +2870,7 @@ sub answer_yielding_tool_call {
 			else {
 				respond({ jsonrpc => '2.0', id => $id, result => $taken->{result} });
 			}
-			$inner->join;
+			thread_detach($inner);
 			return;
 		}
 		my $left = $deadline - Time::HiRes::time();
@@ -2853,7 +2882,7 @@ sub answer_yielding_tool_call {
 		id => $id,
 		result => tool_result(job_running_text($job, $name, $started, $slice), 0),
 	});
-	$inner->join;
+	thread_detach($inner);
 }
 
 # A short, sanitized reason for a tool-result error. A run records only its
@@ -2926,10 +2955,7 @@ sub answer_tool_call {
 sub reap_workers {
 	my @live;
 	for my $thr (@WORKERS) {
-		if (eval { $thr->is_joinable }) {
-			$thr->join;
-			next;
-		}
+		next if thread_try_join($thr);
 		push @live, $thr;
 	}
 	@WORKERS = @live;
@@ -3024,7 +3050,7 @@ sub handle_line {
 			respond(jerr($id, -32602, 'invalid params: arguments must be an object'));
 			return;
 		}
-		my $thr = eval { threads->create(\&answer_tool_call, $id, $name, $args) };
+		my $thr = eval { thread_create(\&answer_tool_call, $id, $name, $args) };
 		if (!$thr) {
 			respond(jerr($id, -32603, 'cannot start request worker: ' . ($@ || 'threads unavailable')));
 			return;
@@ -3073,5 +3099,8 @@ if (length($buf) && length($buf) <= $MAX_LINE) {
 	$buf =~ s/\r$//;
 	handle_line($buf);
 }
-for my $thr (@WORKERS) { $thr->join; }
+while (@WORKERS) {
+	@WORKERS = grep { !thread_try_join($_) } @WORKERS;
+	select(undef, undef, undef, 0.02) if @WORKERS;
+}
 ci_worker_stop();

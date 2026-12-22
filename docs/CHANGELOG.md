@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-22
+
+- v0.1.6753 - MCP: serialize thread create/join so yielding calls cannot freeze
+
 ## 2026-12-21
 
 - v0.1.6752 - voice: keep the capture out of the AEC residue gate

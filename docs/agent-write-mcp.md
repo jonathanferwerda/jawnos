@@ -211,6 +211,9 @@ table), so this server cannot replay the conversation prefix itself; instead a
 long tool yields with a job id before that TTL, and the client's next model
 turn (the `jawnos_run` job wait) refreshes the cache. The yielded call's
 `mcp_calls` row is written when the work finishes, with its real duration.
+The yielding job's inner thread is detached rather than joined after the
+reply, and every `threads->create` / `join` passes one mutex: Perl's `threads`
+module deadlocks when a join overlaps a create from another thread.
 
 ## Zed configuration
 
