@@ -41,6 +41,7 @@ window.
 import argparse
 import glob
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -1593,6 +1594,7 @@ def main(argv=None):
             Slot,
         )
         from PySide6.QtGui import QIcon, QMouseEvent
+        from PySide6.QtGui import QColor, QPainter, QPen
         from PySide6.QtWidgets import (
             QApplication,
             QDialog,
@@ -1600,6 +1602,7 @@ def main(argv=None):
             QPlainTextEdit,
             QSystemTrayIcon,
             QVBoxLayout,
+            QWidget,
         )
         from PySide6.QtWebEngineCore import (
             QWebEnginePage,
@@ -2289,6 +2292,134 @@ def main(argv=None):
             return {"ok": False, "error": "unavailable"}
         return {"ok": True}
 
+    gaze_overlay = {"widget": None, "screen": None}
+
+    class GazeOverlay(QWidget):
+        """A frameless, click-through ring drawn above every window."""
+
+        SIZE = 48
+
+        def __init__(self, screen):
+            flags = (Qt.WindowType.FramelessWindowHint
+                     | Qt.WindowType.WindowStaysOnTopHint
+                     | Qt.WindowType.WindowTransparentForInput
+                     | Qt.WindowType.WindowDoesNotAcceptFocus
+                     | Qt.WindowType.Tool)
+            super().__init__(None, flags)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self._screen = screen
+            self._locked = False
+            self._dwell = 0.0
+            self._drag = False
+            self._edge = ""
+            self.resize(self.SIZE, self.SIZE)
+
+        def set_gaze(self, nx, ny, locked=False, dwell=0.0, edge="", drag=False):
+            geo = self._screen.geometry()
+            x = geo.x() + int(round(nx * geo.width()))
+            y = geo.y() + int(round(ny * geo.height()))
+            self._locked = bool(locked)
+            try:
+                self._dwell = max(0.0, min(1.0, float(dwell or 0.0)))
+            except (TypeError, ValueError):
+                self._dwell = 0.0
+            self._drag = bool(drag)
+            self._edge = str(edge or "")
+            self.move(x - self.SIZE // 2, y - self.SIZE // 2)
+            self.update()
+
+        def paintEvent(self, event):
+            p = QPainter(self)
+            try:
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                cx = self.width() / 2.0
+                cy = self.height() / 2.0
+                radius = min(self.width(), self.height()) / 2.0 - 4
+                if self._dwell > 0 and not self._locked:
+                    p.setBrush(QColor(255, 204, 0, int(26 + 90 * self._dwell)))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawEllipse(QPointF(cx, cy), radius, radius)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(0, 0, 0, 150), 4))
+                p.drawEllipse(QPointF(cx, cy), radius, radius)
+                color = QColor(154, 154, 154) if self._locked else QColor(255, 204, 0)
+                pen = QPen(color, 2)
+                if self._locked:
+                    pen.setStyle(Qt.PenStyle.DashLine)
+                p.setPen(pen)
+                p.drawEllipse(QPointF(cx, cy), radius, radius)
+                if self._drag:
+                    p.setBrush(color)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawEllipse(QPointF(cx, cy), 3.0, 3.0)
+            finally:
+                p.end()
+
+    def gaze_overlay_command(message, view_obj):
+        """Show, move or hide the native gaze ring over other windows.
+
+        The page posts full-display fractions, the same frame the pointer uses.
+        The ring is a small transparent, click-through, non-focusable window on
+        the screen that owns the Manager view, so it stays above them all.
+        """
+        op = str(message.get("op") or "")
+        state = gaze_overlay
+        if op == "hide":
+            widget = state.get("widget")
+            if widget is not None:
+                try:
+                    widget.hide()
+                except Exception:
+                    pass
+            return {"ok": True}
+        if op != "show":
+            return {"ok": False, "error": "bad op"}
+        try:
+            nx = float(message.get("nx"))
+            ny = float(message.get("ny"))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "bad point"}
+        if not (math.isfinite(nx) and math.isfinite(ny)):
+            return {"ok": False, "error": "bad point"}
+        nx = max(0.0, min(1.0, nx))
+        ny = max(0.0, min(1.0, ny))
+        screen = None
+        if view_obj is not None:
+            try:
+                screen = view_obj.screen()
+            except Exception:
+                screen = None
+        if screen is None:
+            try:
+                screen = app.primaryScreen()
+            except Exception:
+                screen = None
+        if screen is None:
+            return {"ok": False, "error": "no screen"}
+        widget = state.get("widget")
+        if widget is None:
+            widget = GazeOverlay(screen)
+            state["widget"] = widget
+            state["screen"] = screen
+        elif state.get("screen") is not screen:
+            widget._screen = screen
+            state["screen"] = screen
+        widget.set_gaze(nx, ny,
+                        locked=bool(message.get("locked")),
+                        dwell=message.get("dwell"),
+                        edge=message.get("edge"),
+                        drag=bool(message.get("drag")))
+        if not widget.isVisible():
+            widget.show()
+        try:
+            widget.raise_()
+        except Exception:
+            pass
+        return {"ok": True}
+
     def video_embed_command(message, view_obj):
         """One allowlisted video_embed op; the caller answers the page."""
         if not video_embed_enabled():
@@ -2482,6 +2613,7 @@ def main(argv=None):
         if channel_js:
             source += channel_js + "\n"
         source += (_BRIDGE_SHIM_JS + "\n" + bridge.DESKTOP_MARKER_JS + "\n" +
+                   bridge.GAZE_OVERLAY_JS + "\n" +
                    engine.caps_js("qt") + "\n" +
                    bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS + "\n" +
                    bridge.video_host_js(True, video_embed_enabled()))
@@ -2503,6 +2635,24 @@ def main(argv=None):
             script.setWorldId(QWebEngineScript.MainWorld)
         script.setRunsOnSubFrames(False)
         page_obj.scripts().insert(script)
+
+        # A reload or a closed Manager window must not leave the native gaze
+        # ring on the glass; the page sends hide on pagehide too, this covers a
+        # renderer death or a navigation that never fires it.
+        def _hide_gaze_overlay(*_args):
+            try:
+                gaze_overlay_command({"op": "hide"}, None)
+            except Exception:
+                pass
+
+        try:
+            page_obj.loadStarted.connect(_hide_gaze_overlay)
+        except Exception:
+            pass
+        try:
+            view_obj.destroyed.connect(_hide_gaze_overlay)
+        except Exception:
+            pass
 
         if video_embed_enabled():
             # One child per window. `page_obj.loadStarted` is a main-frame
@@ -2628,7 +2778,8 @@ def main(argv=None):
             return
         if action not in ("app_pubkey", "app_sign", "media_state",
                           "open_manager", "browse", "screen_list",
-                          "screen_want", "screen_cancel", "resume_fullscreen",
+                          "screen_want", "screen_cancel", "gaze_overlay",
+                          "resume_fullscreen",
                           "video_embed", "video_native", "rtc_sidecar",
                           "native_apps", "native_launch",
                           "sway_windows", "sway_window_action"):
@@ -2722,6 +2873,16 @@ def main(argv=None):
             if os.environ.get("JAWNOS_QT_DEBUG"):
                 sys.stderr.write("qt-native %s ok=%s error=%r\n" % (
                     message.get("op"), reply.get("ok"), reply.get("error")))
+            return
+        if action == "gaze_overlay":
+            # The camera gaze ring, drawn natively so it stays above other
+            # windows. Fire-and-forget: 10 Hz updates do not need a reply.
+            try:
+                gaze_overlay_command(message, view_obj)
+            except Exception:
+                pass
+            if os.environ.get("JAWNOS_QT_DEBUG"):
+                sys.stderr.write("qt-gaze %s\n" % (message.get("op"),))
             return
         if action in ("native_apps", "native_launch",
                       "sway_windows", "sway_window_action"):
@@ -3549,6 +3710,14 @@ def main(argv=None):
         still not deleted"), leaving a black window. Delete every JawnOS view
         and its page here, flush the queued deletions, then let the profile go.
         """
+        if gaze_overlay.get("widget") is not None:
+            try:
+                gaze_overlay["widget"].close()
+                gaze_overlay["widget"].deleteLater()
+            except Exception:
+                pass
+            gaze_overlay["widget"] = None
+            gaze_overlay["screen"] = None
         # The native video children are child widgets, not top-level ones, so
         # the sweep below cannot see them. Forget each before any page or the
         # profile is released, the same ordering as the views themselves.

@@ -34,6 +34,7 @@ If a site asks for something we do not recognise, we deny it by default.
 
 import glob
 import json
+import math
 import os
 import sys
 import time
@@ -219,6 +220,10 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
+try:
+    import cairo  # noqa: E402
+except Exception:  # pragma: no cover - GTK3 needs pycairo for drawing
+    cairo = None
 
 from . import gps, keepawake, native_apps, native_windows  # noqa: E402
 
@@ -325,6 +330,179 @@ def _store_ticket(url):
             return secrets.store(url)
         except Exception:
             return False, ""
+
+
+class GazeOverlay:
+    """A frameless, click-through ring drawn above every window (GTK)."""
+
+    SIZE = 48
+
+    def __init__(self, screen, monitor=0):
+        self._screen = screen
+        self._monitor = monitor
+        self._locked = False
+        self._dwell = 0.0
+        self._drag = False
+        self._edge = ""
+        self.window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        win = self.window
+        win.set_decorated(False)
+        win.set_resizable(False)
+        win.set_accept_focus(False)
+        win.set_focus_on_map(False)
+        win.set_skip_taskbar_hint(True)
+        win.set_skip_pager_hint(True)
+        win.set_keep_above(True)
+        try:
+            win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        except Exception:
+            pass
+        try:
+            visual = screen.get_rgba_visual()
+            if visual is not None:
+                win.set_visual(visual)
+            win.set_app_paintable(True)
+        except Exception:
+            pass
+        self.area = Gtk.DrawingArea()
+        self.area.set_size_request(self.SIZE, self.SIZE)
+        self.area.connect("draw", self._draw)
+        win.add(self.area)
+        win.connect("realize", self._realize)
+        win.resize(self.SIZE, self.SIZE)
+
+    def _realize(self, *_args):
+        try:
+            gdkwin = self.window.get_window()
+            if gdkwin is not None and cairo is not None:
+                gdkwin.input_shape_combine_region(cairo.Region(), 0, 0)
+        except Exception:
+            pass
+
+    def set_gaze(self, nx, ny, locked=False, dwell=0.0, edge="", drag=False):
+        try:
+            geo = self._screen.get_monitor_geometry(self._monitor)
+            if geo is None:
+                raise ValueError("no monitor geometry")
+        except Exception:
+            geo = Gdk.Rectangle()
+            geo.x = geo.y = 0
+            geo.width = max(1, self._screen.get_width())
+            geo.height = max(1, self._screen.get_height())
+        x = geo.x + int(round(nx * geo.width))
+        y = geo.y + int(round(ny * geo.height))
+        self._locked = bool(locked)
+        try:
+            self._dwell = max(0.0, min(1.0, float(dwell or 0.0)))
+        except (TypeError, ValueError):
+            self._dwell = 0.0
+        self._drag = bool(drag)
+        self._edge = str(edge or "")
+        self.window.move(x - self.SIZE // 2, y - self.SIZE // 2)
+        self.area.queue_draw()
+
+    def _draw(self, widget, cr):
+        if cairo is not None:
+            cr.set_operator(cairo.OPERATOR_SOURCE)
+            cr.set_source_rgba(0, 0, 0, 0)
+            cr.paint()
+            cr.set_operator(cairo.OPERATOR_OVER)
+        else:
+            cr.set_source_rgba(0, 0, 0, 0)
+            cr.paint()
+        w = widget.get_allocated_width()
+        h = widget.get_allocated_height()
+        cx, cy = w / 2.0, h / 2.0
+        radius = min(w, h) / 2.0 - 4
+        if self._dwell > 0 and not self._locked:
+            cr.set_source_rgba(1.0, 0.8, 0.0, 0.10 + 0.35 * self._dwell)
+            cr.arc(cx, cy, radius, 0, 2 * math.pi)
+            cr.fill()
+        cr.set_source_rgba(0, 0, 0, 0.59)
+        cr.set_line_width(4)
+        cr.arc(cx, cy, radius, 0, 2 * math.pi)
+        cr.stroke()
+        if self._locked:
+            cr.set_source_rgba(0.604, 0.604, 0.604, 1.0)
+            cr.set_dash([4, 3])
+        else:
+            cr.set_source_rgba(1.0, 0.8, 0.0, 1.0)
+            cr.set_dash([])
+        cr.set_line_width(2)
+        cr.arc(cx, cy, radius, 0, 2 * math.pi)
+        cr.stroke()
+        if self._drag:
+            cr.set_source_rgba(1.0, 0.8, 0.0, 1.0)
+            cr.arc(cx, cy, 3, 0, 2 * math.pi)
+            cr.fill()
+        return False
+
+
+_gaze_overlay = {"overlay": None}
+
+
+def _gaze_overlay_command(message, panel):
+    """Show, move or hide the native gaze ring over other windows (GTK)."""
+    op = message.get("op")
+    holder = _gaze_overlay
+    overlay = holder.get("overlay")
+    if op == "hide":
+        if overlay is not None:
+            try:
+                overlay.window.hide()
+            except Exception:
+                pass
+        return True
+    if op != "show":
+        return False
+    try:
+        nx = float(message.get("nx"))
+        ny = float(message.get("ny"))
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(nx) and math.isfinite(ny)):
+        return False
+    nx = max(0.0, min(1.0, nx))
+    ny = max(0.0, min(1.0, ny))
+    screen = None
+    monitor = 0
+    try:
+        screen = panel.get_screen() if panel is not None else None
+    except Exception:
+        screen = None
+    if screen is None:
+        try:
+            screen = Gdk.Screen.get_default()
+        except Exception:
+            screen = None
+    if screen is None:
+        return False
+    try:
+        top = panel.get_toplevel() if panel is not None else None
+        gdkwin = top.get_window() if isinstance(top, Gtk.Window) else None
+        if gdkwin is not None:
+            monitor = screen.get_monitor_at_window(gdkwin)
+        else:
+            monitor = screen.get_primary_monitor()
+    except Exception:
+        monitor = 0
+    try:
+        if overlay is None:
+            overlay = GazeOverlay(screen, monitor)
+            holder["overlay"] = overlay
+        else:
+            overlay._screen = screen
+            overlay._monitor = monitor
+        overlay.set_gaze(nx, ny,
+                         locked=bool(message.get("locked")),
+                         dwell=message.get("dwell"),
+                         edge=message.get("edge"),
+                         drag=bool(message.get("drag")))
+        if not overlay.window.get_visible():
+            overlay.window.show_all()
+    except Exception:
+        return False
+    return True
 
 
 class WebViewPanel(Gtk.Box):
@@ -610,6 +788,14 @@ class WebViewPanel(Gtk.Box):
                 WebKit2.UserScriptInjectionTime.START,
                 None, None,
             ))
+            # The native gaze overlay is available on this shell; the page
+            # draws its ring there instead of only inside the view.
+            content.add_script(WebKit2.UserScript.new(
+                bridge.GAZE_OVERLAY_JS,
+                WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                WebKit2.UserScriptInjectionTime.START,
+                None, None,
+            ))
             # The engine record the page branches on (rtc especially): the
             # declared floor at document start, corrected by _probe_caps
             # after the first load on builds whose WebRTC stack differs.
@@ -731,6 +917,10 @@ class WebViewPanel(Gtk.Box):
             GLib.source_remove(self._update_poll_source)
             self._update_poll_source = 0
         self._inhibitor.uninhibit()
+        try:
+            _gaze_overlay_command({"op": "hide"}, self)
+        except Exception:
+            pass
 
     def _on_playing_audio(self, view, _param):
         try:
@@ -939,8 +1129,9 @@ class WebViewPanel(Gtk.Box):
         action = message.get("action")
         if action not in ("app_pubkey", "app_sign", "media_state", "open_manager",
                           "rtc_sidecar", "screen_list", "screen_want",
-                          "screen_cancel", "native_apps", "native_launch",
-                          "sway_windows", "sway_window_action"):
+                          "screen_cancel", "gaze_overlay", "native_apps",
+                          "native_launch", "sway_windows",
+                          "sway_window_action"):
             return False
         if action == "open_manager" and not self._can_open_windows:
             return False
@@ -951,6 +1142,9 @@ class WebViewPanel(Gtk.Box):
         except ValueError:
             host = ""
         if host not in (self._manager_host, "127.0.0.1", "localhost", "::1"):
+            return False
+        if action == "gaze_overlay":
+            _gaze_overlay_command(message, self)
             return False
         if action in ("native_apps", "native_launch",
                       "sway_windows", "sway_window_action"):

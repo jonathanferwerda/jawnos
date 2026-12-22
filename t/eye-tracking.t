@@ -242,13 +242,46 @@ like($eye_js, qr/Paused for the mouse/, 'the physical mouse pauses the eye point
 like($eye_js, qr/setSource:/, 'the camera script can switch the tracker source');
 like($gaze_js, qr/detectSingleFace/, 'the gaze script detects a face frame');
 like($gaze_js, qr/withFaceLandmarks/, 'and measures its eye landmarks');
-like($gaze_js, qr/jawnos_eye_gaze_cal_v1/, 'the calibration is kept in this browser');
+like($gaze_js, qr/jawnos_eye_gaze_cal_v2/, 'the calibration is kept in this browser');
 like($gaze_js, qr/localStorage/, 'with localStorage');
 like($gaze_js, qr/requestFullscreen/, 'calibration uses the full screen when it can');
 like($gaze_js, qr/health_eye_calibrate/, 'the Guide panel starts calibration');
 like($gaze_js, qr/health_eye_cal_clear/, 'and can forget the calibration');
 like($gaze_js, qr/source: 'camera'/, 'the camera point feeds the same gaze seam');
 like($gaze_js, qr/gazeSolve/, 'a least-squares fit maps eyes to the screen');
+# ---- gaze v2: eyes plus head pose, robust measurement, adaptive filter ------
+like($gaze_js, qr/var FRAME_W = 640;/, 'the gaze canvas uses 640px frames');
+like($gaze_js, qr/inputSize: 320/, 'face detection runs at a higher input size');
+like($face_js, qr/width: \{ ideal: 640 \}, height: \{ ideal: 480 \}/, 'the camera is asked for 640x480');
+like($gaze_js, qr/CAL_GRID = 9/, 'the calibration starts with the nine head-still dots');
+like($gaze_js, qr/CAL_HEAD_STEPS = \[/, 'and adds head-turn steps at the centre');
+like($gaze_js, qr/CAL_TOTAL = CAL_GRID \+ CAL_HEAD_STEPS\.length/, 'the step count includes both');
+like($gaze_js, qr/Keep your head still/, 'the grid tells the person to hold their head still');
+like($gaze_js, qr/turn your head to your left/, 'the head pass asks for a left turn');
+like($gaze_js, qr/gazePointInPoly/, 'the iris is measured inside the eye-contour polygon');
+like($gaze_js, qr/function gazeEye\(/, 'one eye is measured in its own rotated frame');
+like($gaze_js, qr/function gazePose\(/, 'head pose is estimated from the landmarks');
+like($gaze_js, qr/yaw: gazeUnit/, 'the head pose carries yaw');
+like($gaze_js, qr/pitch: gazeUnit/, 'and pitch');
+like($gaze_js, qr/function gazeVecX/, 'each screen axis has its own feature basis');
+like($gaze_js, qr/function gazeVecY/, 'for the eyes and the matching head pose');
+like($gaze_js, qr/gazePredictFit/, 'the fitted model is applied with its standardization');
+like($gaze_js, qr/muX: fx\.mu/, 'the x-axis standardization is stored');
+like($gaze_js, qr/ridge = 0\.02/, 'the fit uses a scale-free ridge');
+like($gaze_js, qr/worstErr <= 0\.12/, 'an outlying calibration point can be dropped');
+like($gaze_js, qr/function gazeSmooth/, 'the gaze point is smoothed adaptively');
+like($gaze_js, qr/gazeFilterAlpha/, 'with a velocity-dependent cutoff');
+like($gaze_js, qr/function gazeResetFilter/, 'and resets when the face leaves or tracking stops');
+like($gaze_js, qr/Calibrate in full screen so the dots reach the screen edges/, 'a non-fullscreen calibration says the edges are missed');
+like($gaze_js, qr/Math\.abs\(L\.x - R\.x\) > 1\.0/, 'frames where the eyes disagree are dropped');
+like($gaze_js, qr/gs\[i\] >= threshold/, 'the dark pixels are thresholded inside the mask');
+# The desktop shell draws the ring above every window when it advertises the overlay.
+like($eye_js, qr/eyeOverlayAvailable/, 'the page checks for a native desktop gaze overlay');
+like($eye_js, qr/JawnDesktop\.gazeOverlay/, 'using the shell marker');
+like($eye_js, qr/action: 'gaze_overlay'/, 'and posts the gaze ring to the shell');
+like($eye_js, qr/function eyeOverlaySync/, 'the overlay follows the tracked point and state');
+like($eye_js, qr/r\.style\.display = nativeRing \? 'none' : 'block'/, 'the DOM ring yields to the native one');
+like($eye_js, qr/eyeOverlayHide\(\);/, 'the overlay hides when tracking stops or the page leaves');
 like($face_js, qr{/manager/intelligence/face}, 'the face script posts to the face route');
 like($face_js, qr{/js/vendor/face-api/face-api\.min\.js}, 'it loads the vendored face reader');
 like($face_js, qr/withFaceDescriptor/, 'and measures a face descriptor');
@@ -332,6 +365,8 @@ like($eye_js, qr/document\.addEventListener\('visibilitychange', function \(\) \
 like($face_js, qr/if \(document\.hidden\) \{ return; \}/, 'the verify loop declines to start while the page is hidden');
 like($help, qr/Facial recognition on its own does not run the camera/, 'the topic says facial recognition alone does not open the camera');
 like($help, qr/never unlocks the house/, 'and keeps the profile honest about what it is not');
+like($help, qr/native overlay above every window/, 'the topic says the ring stays visible over other windows');
+like($help, qr/turn your head left, right, up and down/, 'the topic describes the head-turn calibration steps');
 
 # ------------------------------------------------------- a face measurement
 my $owner = { uuid => 'p-face-owner', name => 'Face Owner Test', app => 'face_owner_test', privilege => 'resident' };

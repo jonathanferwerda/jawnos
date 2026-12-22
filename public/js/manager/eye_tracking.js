@@ -49,6 +49,59 @@
 		var next = text || '';
 		if (el && el.textContent !== next) { el.textContent = next; }
 	}
+	// The desktop shell can draw the ring in a native click-through overlay, so
+	// it stays visible over every window instead of only inside this page. The
+	// shell advertises that with window.JawnDesktop.gazeOverlay; a plain browser
+	// keeps the DOM ring below.
+	var eyeOverlay = { shown: false, nx: null, ny: null, state: '', at: 0 };
+	function eyeOverlayAvailable() {
+		return !!(window.JawnDesktop && window.JawnDesktop.gazeOverlay
+			&& window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.jawnos);
+	}
+	function eyeOverlayPost(payload) {
+		try {
+			window.webkit.messageHandlers.jawnos.postMessage(JSON.stringify(payload));
+		} catch (e) {}
+	}
+	function eyeOverlayHide() {
+		if (eyeOverlay.shown) {
+			eyeOverlay.shown = false;
+			eyeOverlayPost({ action: 'gaze_overlay', op: 'hide' });
+		}
+		eyeOverlay.nx = null;
+		eyeOverlay.ny = null;
+		eyeOverlay.state = '';
+	}
+	function eyeOverlaySync(visible, sample, dwellPct, locked) {
+		if (!eyeOverlayAvailable()) { return false; }
+		if (!visible || !sample) { eyeOverlayHide(); return false; }
+		var key = (locked ? 'L' : 'U')
+			+ '|' + ((gaze.edge && gaze.edge.dir) ? gaze.edge.dir : '')
+			+ '|' + (gaze.drag ? 'D' : '')
+			+ '|' + Math.round((dwellPct || 0) * 20);
+		var now = Date.now();
+		var moved = eyeOverlay.nx === null
+			|| Math.abs(sample.nx - eyeOverlay.nx) > 0.0015
+			|| Math.abs(sample.ny - eyeOverlay.ny) > 0.0015;
+		if (!eyeOverlay.shown || moved || key !== eyeOverlay.state || (now - eyeOverlay.at) > 500) {
+			eyeOverlay.shown = true;
+			eyeOverlay.nx = sample.nx;
+			eyeOverlay.ny = sample.ny;
+			eyeOverlay.state = key;
+			eyeOverlay.at = now;
+			eyeOverlayPost({
+				action: 'gaze_overlay',
+				op: 'show',
+				nx: sample.nx,
+				ny: sample.ny,
+				locked: locked ? 1 : 0,
+				dwell: Math.round((dwellPct || 0) * 100) / 100,
+				edge: (gaze.edge && gaze.edge.dir) ? gaze.edge.dir : '',
+				drag: gaze.drag ? 1 : 0
+			});
+		}
+		return true;
+	}
 	var eyeScreenCache = { at: 0, value: null };
 	function eyeNativeMetrics() {
 		try {
@@ -166,6 +219,7 @@
 		if (!eyeOn()) {
 			if (ring) { ring.style.display = 'none'; }
 			if (badge) { badge.style.display = 'none'; }
+			eyeOverlayHide();
 			gaze.locked = true;
 			gaze.why = '';
 			if (faceOn()) {
@@ -191,9 +245,11 @@
 		if (gaze.dwell && !gaze.dwell.fired && gaze.source === 'camera' && !gaze.locked) {
 			dwellPct = Math.min(1, Math.max(0, (Date.now() - gaze.dwell.since) / DWELL_MS));
 		}
+		var nativeRing = eyeOverlaySync(!document.hidden && gaze.source === 'camera' && !!gaze.last,
+			gaze.last, dwellPct, gaze.locked);
 		if (gaze.last) {
 			var r = ensureRing();
-			r.style.display = 'block';
+			r.style.display = nativeRing ? 'none' : 'block';
 			r.style.left = gaze.last.x + 'px';
 			r.style.top = gaze.last.y + 'px';
 			r.style.borderStyle = gaze.locked ? 'dashed' : 'solid';
@@ -764,7 +820,10 @@
 
 	window.addEventListener('resize', function () { eyeScreenCache.at = 0; });
 	document.addEventListener('visibilitychange', function () { eyeApply(); });
-	window.addEventListener('pagehide', function () { if (gaze.drag) { eyeDragRelease(gaze.last, true); } });
+	window.addEventListener('pagehide', function () {
+		if (gaze.drag) { eyeDragRelease(gaze.last, true); }
+		eyeOverlayHide();
+	});
 	if (window.PointerEvent) {
 		document.addEventListener('pointermove', function (ev) {
 			if (!ev || typeof ev.clientX !== 'number') { return; }

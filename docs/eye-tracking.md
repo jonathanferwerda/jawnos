@@ -59,16 +59,28 @@ pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
   house's owner (principal). Only the owner may enrol, forget or verify.
 - **Calibrate eyes** / **Forget calibration**: `public/js/manager/gaze_tracking.js`
   asks the shell for full screen (the Qt shell grants it), opens a long bounded
-  camera session that covers the whole run, then shows nine dots spanning
-  4%-96% of the **full-screen frame** (the display when fullscreen; otherwise
-  the larger extent of the reported screen and the window); the person looks at each and the script
-  fits a linear map from the eye measurements to **screen fractions** (using
-  `window.screen.width/height` and the window's `screenX/screenY` on desktop,
-  or the Android app's `window.JawnDisplay.metrics()` full display and WebView
-  rect in physical pixels on the phone, not the window size). Only the fitted coefficients are kept, in this browser's
-  `localStorage` under `jawnos_eye_gaze_cal_v1`; no video or sample is stored.
-  Esc cancels. When calibration ends, is cancelled or fails it releases its
-  session, so the stream closes unless another session still needs it.
+  camera session that covers the whole run, then shows a 13-step calibration
+  spanning 4%-96% of the **full-screen frame** (the display when fullscreen;
+  otherwise the larger extent of the reported screen and the window, with a
+  hint that the edges are missed when the dots cannot reach them):
+  - nine grid dots with the head held still, so the fit measures the
+    eye-in-socket range; a sample whose head pose has drifted past the
+    tolerance is skipped;
+  - four centre-dot steps asking the person to keep looking at the dot while
+    turning the head left, right, up and down, which teaches the head-pose
+    terms so turning the head no longer fights the eye point.
+  The script fits each screen axis separately on a compact basis (eye offset,
+  head yaw/pitch, the eye-by-head interaction and a nonlinear eye term), with
+  standardized least squares, a scale-free ridge and an outlying point dropped
+  when it is far from the fit. Screen fractions use `window.screen.width/height`
+  and the window's `screenX/screenY` on desktop, or the Android app's
+  `window.JawnDisplay.metrics()` full display and WebView rect in physical
+  pixels on the phone, not the window size. Only the fitted coefficients and
+  their standardization are kept, in this browser's `localStorage` under
+  `jawnos_eye_gaze_cal_v2`; no video or sample is stored, and a v1 calibration
+  is ignored (recalibrate once). Esc cancels. When calibration ends, is
+  cancelled or fails it releases its session, so the stream closes unless
+  another session still needs it.
 - **Start/stop from the Guide**: the Guide has the jawncode action
   `intelligence/eye_tracking` (`perl/gb/app_actions.jawncode`), which posts
   `value=on|off` to `POST /manager/intelligence/eye_tracking`. That route turns
@@ -117,15 +129,27 @@ switches in `lib/JawnOS/Domain/Desk.pm` and
 
 `public/js/manager/gaze_tracking.js` uses the same one camera stream and the
 same face-api.js nets that the face gate already owns (`jawnosFaceGate.ensureCamera`).
-Each frame is drawn to a 320x240 canvas and `detectSingleFace(...).withFaceLandmarks()`
-gives the 68 landmarks. For each eye, the dark iris/pupil centroid inside the
-eye's landmark box is measured, normalized by the eye width, and combined with
-the face box position and scale (8 features). A 3x3 calibration fits each screen
-axis by least squares (with a small ridge), and the resulting screen fraction is
-smoothed and handed to `eye_tracking.js`. Moving the physical mouse pauses the
-injected pointer for 1.5 seconds so the person can always take over; a pointer
-event at the window edge while the gaze target is outside the viewport is our
-own injected move leaving the page, so it does not count as a mouse takeover.
+The camera is asked for 640x480 and the frame is drawn to a canvas at the
+capture size (capped at 640 px wide); `detectSingleFace(...).withFaceLandmarks()`
+runs with `inputSize: 320` and gives the 68 landmarks. For each eye, the
+dark iris/pupil centroid is measured inside the eye's **inset contour polygon**
+(not its axis-aligned box), in the eye's own corner-to-corner rotated frame,
+with a percentile threshold and a contrast check; both axes are normalized by
+the corner distance rather than the blinking lid height. A frame is dropped
+when the eye contrast is too low or the two eyes disagree. Head pose comes
+from the landmarks: the nose tip's offset from the midpoint of the two eyes in
+the face's eye-line frame, normalized by the inter-ocular distance, giving yaw
+and pitch (translation moves both together and cancels). The fitted model maps
+the averaged eye offset plus the head pose and their interaction to screen
+fractions.
+
+The screen point is median-of-three filtered to reject a single glitch, then run
+through a One Euro filter: a still point is smoothed heavily, a fast saccade
+passes with low lag. A frame gap (the face left the camera) restarts the filter.
+Moving the physical mouse pauses the injected pointer for 1.5 seconds so the
+person can always take over; a pointer event at the window edge while the gaze
+target is outside the viewport is our own injected move leaving the page, so it
+does not count as a mouse takeover.
 
 ## Bounded camera sessions (slice 2)
 
@@ -282,6 +306,34 @@ be told which window the eyes were mostly on:
 - No pointer move, click or stored sample is added by this slice; the gaze
   pointer above is unchanged and still gated by the face unlock.
 
+## Native desktop gaze overlay
+
+The Manager page draws the gaze ring as `#jawnos_gaze_ring`, which is only
+inside the WebUI window; on the Linux desktop the ring is drawn natively
+instead so it stays visible over other applications:
+
+- The Qt shell (`desktop/jawnos_desktop/qt_shell.py`) and the WebKitGTK shell
+  (`desktop/jawnos_desktop/gtk_shell.py`) advertise
+  `window.JawnDesktop.gazeOverlay` (from `bridge.GAZE_OVERLAY_JS`) and accept a
+  `gaze_overlay` action on the existing `jawnos` page bridge. The page posts
+  `{ action: 'gaze_overlay', op: 'show', nx, ny, locked, dwell, edge, drag }`
+  (throttled to a position change of about 0.0015 screen fraction or a state
+  change) and `op: 'hide'` when tracking stops, the page hides or on
+  `pagehide`.
+- The shell draws a small (48 px) frameless, transparent, non-focused,
+  click-through window at `nx * display_width, ny * display_height`: solid
+  yellow when unlocked, grey dashed when locked, with a fill that follows the
+  dwell and a centre dot while a drag is held. On Qt it uses
+  `WindowTransparentForInput`, `WindowStaysOnTopHint`, `WindowDoesNotAcceptFocus`
+  and `WA_TranslucentBackground`; on GTK `set_keep_above(True)`,
+  `set_accept_focus(False)` and an empty input shape. A compositor that does not
+  honour stay-on-top (some Wayland compositors) may still put windows over it.
+- While the native overlay is available the page hides the DOM ring so there is
+  one ring; a plain browser (no `JawnDesktop.gazeOverlay`) keeps the DOM ring.
+  The Android app already draws its own `TYPE_ACCESSIBILITY_OVERLAY` dot.
+- The ring is hidden on a Manager page load, a closed Manager window, renderer
+  loss and shell exit, so a stale ring cannot stay on the glass.
+
 ## What this does and does not do
 
 - Moving the pointer needs **both** switches on, **Move the pointer with your
@@ -304,6 +356,11 @@ be told which window the eyes were mostly on:
   the gaze point with `dispatchGesture` when the route asks for `pointer.click`.
   It needs the JawnOS accessibility service turned on; no draw-over permission
   is needed.
+- On the Linux desktop the ring is the native overlay described above (Qt and
+  GTK shells); in a plain browser it stays the DOM ring inside the page. The
+  camera still runs only while the page is visible (minimizing the WebUI stops
+  the gaze on every surface), but merely covering the WebUI with another window
+  does not stop it on mains.
 - Calibration and tracking are live-only apart from the stored coefficients.
   No tracker sample is stored.
 - Gaze clicks only by dwelling, and only when **Click by dwelling** is on: a
@@ -349,16 +406,22 @@ be told which window the eyes were mostly on:
   profile, distance matching, the short-lived unlock lease, owner-only
   enrol/forget/verify, the gaze route gating and clamping, the dwell-click
   setting and click injection, the gaze-pointer switch, the edge switch, edge
-  push, the phone tap, drag by dwelling, right-click by dwelling, and the
-  template/script wiring.
+  push, the phone tap, drag by dwelling, right-click by dwelling, the v2 gaze
+  model (eyes plus head pose, robust eye measurement, adaptive filter and the
+  13-step calibration), the gaze_overlay bridge action and the template/script
+  wiring. `t/185-desktop-qt-shell.t` and `t/187-desktop-engines.t` pin the Qt and
+  GTK native overlay widgets and the marker.
 - Vendor smoke check (no camera): load
   `/js/vendor/face-api/face-api.min.js`, load the three nets from
   `/js/vendor/face-api/weights`, run one `detectSingleFace` on a blank canvas.
   Verified in headless Chromium: `OK backend=webgl result=none`.
 - Live: open the desktop app, Display → Accessibility, press Capture and enrol
   (allow the camera), tick Eye tracking and Facial recognition, press Calibrate
-  eyes and look at each dot. Then look around the screen and the pointer follows
-  while your face is unlocked and keeps running past the old session length.
+  eyes, hold your head still and look at each of the nine dots, then keep looking
+  at the centre dot while turning your head left, right, up and down. Then look
+  around the screen, including at another application's window: the ring stays
+  visible above it and the pointer follows while your face is unlocked and keeps
+  running past the old session length.
   Cover the camera or show another face and the ring locks and the pointer stops
   within a few seconds; a gesture watch window or a Guide turn ends without
   stopping the gaze.

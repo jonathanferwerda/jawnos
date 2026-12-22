@@ -146,7 +146,7 @@
 		}
 		faceState.opening = navigator.mediaDevices.getUserMedia({
 			audio: false,
-			video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }
+			video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
 		}).then(function (stream) {
 			faceState.stream = stream;
 			var video = document.createElement('video');

@@ -264,6 +264,21 @@ like($qt, qr/video_embeds\["teardowns"\]/, 'each window registers its teardown')
 like($qt, qr/for teardown in list\(video_embeds\["teardowns"\]\):/,
 	'the child is destroyed before the profile');
 
+# The camera gaze ring is drawn natively over every window.
+like($qt, qr/class GazeOverlay\(QWidget\)/, 'the Qt shell has a native gaze overlay widget');
+like($qt, qr/WindowTransparentForInput/, 'the overlay lets pointer events through');
+like($qt, qr/WindowStaysOnTopHint/, 'and stays above other windows');
+like($qt, qr/WA_TranslucentBackground/, 'with a transparent background');
+like($qt, qr/WA_TransparentForMouseEvents/, 'and no mouse events');
+like($qt, qr/WindowDoesNotAcceptFocus/, 'and never takes focus');
+like($qt, qr/def gaze_overlay_command\(message, view_obj\):/, 'one handler owns the gaze overlay ops');
+like($qt, qr/"gaze_overlay"/, 'gaze_overlay is an allowlisted bridge action');
+like($qt, qr/bridge\.GAZE_OVERLAY_JS/, 'the shell advertises the overlay to the page');
+like($qt, qr/page_obj\.loadStarted\.connect\(_hide_gaze_overlay\)/, 'a page navigation hides the old ring');
+like($qt, qr/view_obj\.destroyed\.connect\(_hide_gaze_overlay\)/, 'and a closed window hides it too');
+like($qt, qr/PenStyle\.DashLine/, 'a locked gaze draws a dashed ring');
+like($qt, qr/self\._dwell/, 'the ring fills while a dwell click waits');
+
 # The native picture experiment: a top-level GStreamer window, opt-in with
 # JAWN_VIDEO_NATIVE=1. It is stacked behind the page for a fullscreen's
 # transparent hole and above it for the thumbnail and theatre.

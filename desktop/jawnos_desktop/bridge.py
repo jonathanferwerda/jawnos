@@ -27,6 +27,12 @@ IS_WINDOWS = os.name == "nt"
 # Android bridge.
 DESKTOP_MARKER_JS = "window.JawnDesktop = window.JawnDesktop || {};"
 
+# The desktop shell draws the camera gaze ring in a native click-through overlay
+# above every window. The page checks this marker before posting gaze_overlay
+# messages, so a plain browser or an older shell keeps drawing the DOM ring.
+GAZE_OVERLAY_JS = ("window.JawnDesktop = window.JawnDesktop || {}; "
+                   "window.JawnDesktop.gazeOverlay = true;")
+
 # The Internet app's Browse tab calls JawnBrowse.open(url, mode, app, uuid).
 # This shim is the desktop half of that contract: a real browser window is a
 # sibling process, so the manager page can only ask this app to start it. The

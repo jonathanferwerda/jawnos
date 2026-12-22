@@ -216,4 +216,18 @@ like($music, qr/parkUntilLanded/, 'the element parks only once media is actually
 like($music, qr/m\.sb\.addEventListener\('updateend', parkUntilLanded\);/, 'the park retries on updateend until it lands in a buffered range');
 like($gtk_shell, qr/reload_bypass_cache\(\)/, 'a GTK reload bypasses the HTTP cache (the bundle URL is unversioned)');
 
+# The native gaze overlay is advertised through the shared bridge.
+like($bridge, qr/GAZE_OVERLAY_JS/, 'the bridge defines the native gaze overlay marker');
+like($bridge, qr/JawnDesktop\.gazeOverlay = true/, 'the marker names the capability on JawnDesktop');
+
+# The GTK shell draws the same ring natively.
+like($gtk_shell, qr/class GazeOverlay:/, 'the GTK shell has a native gaze overlay');
+like($gtk_shell, qr/set_keep_above\(True\)/, 'kept above other windows');
+like($gtk_shell, qr/set_accept_focus\(False\)/, 'without taking focus');
+like($gtk_shell, qr/input_shape_combine_region/, 'and letting pointer events through');
+like($gtk_shell, qr/_gaze_overlay_command/, 'the shell routes the gaze_overlay action');
+like($gtk_shell, qr/bridge\.GAZE_OVERLAY_JS/, 'and advertises the overlay to the page');
+like($gtk_shell, qr/"gaze_overlay"/, 'gaze_overlay is allowlisted there');
+
+
 done_testing();
