@@ -1,0 +1,1216 @@
+/*
+ * jawnos-compositor -- the JawnOS Wayland compositor.
+ *
+ * This first slice is the wlroots glue: one seat, one output, xdg-shell
+ * toplevels, layer-shell surfaces (the session bar) and the scene graph.
+ * Window policy lives in wm.c so it can be tested without a compositor; this
+ * file translates between wlroots surfaces and that model.
+ *
+ * Headless smoke test (no DRM device needed):
+ *   ./jawnos-compositor --headless 1280x720 --startup 'foot -T probe -e sleep 1'
+ */
+#define _POSIX_C_SOURCE 200809L
+
+#include <assert.h>
+#include <getopt.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <wayland-server-core.h>
+#include <wlr/backend.h>
+#include <wlr/backend/headless.h>
+#include <wlr/backend/multi.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/box.h>
+#include <wlr/util/log.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "wm.h"
+
+enum jw_cursor_mode {
+	JW_CURSOR_PASSTHROUGH,
+	JW_CURSOR_MOVE,
+	JW_CURSOR_RESIZE,
+};
+
+struct jw_server {
+	struct wl_display *wl_display;
+	struct wlr_backend *backend;
+	struct wlr_renderer *renderer;
+	struct wlr_allocator *allocator;
+	struct wlr_scene *scene;
+	struct wlr_scene_output_layout *scene_layout;
+	struct wlr_output_layout *output_layout;
+
+	struct wlr_xdg_shell *xdg_shell;
+	struct wl_listener new_xdg_toplevel;
+	struct wl_listener new_xdg_popup;
+	struct wl_list toplevels;
+
+	struct wlr_layer_shell_v1 *layer_shell;
+	struct wl_listener new_layer_surface;
+	struct wl_list layers;
+
+	struct wlr_cursor *cursor;
+	struct wlr_xcursor_manager *cursor_mgr;
+	struct wl_listener cursor_motion;
+	struct wl_listener cursor_motion_absolute;
+	struct wl_listener cursor_button;
+	struct wl_listener cursor_axis;
+	struct wl_listener cursor_frame;
+
+	struct wlr_seat *seat;
+	struct wl_listener new_input;
+	struct wl_listener request_cursor;
+	struct wl_listener pointer_focus_change;
+	struct wl_listener request_set_selection;
+	struct wl_list keyboards;
+
+	struct wl_list outputs;
+	struct wl_listener new_output;
+
+	enum jw_cursor_mode cursor_mode;
+	struct jw_toplevel *grabbed_toplevel;
+	double grab_x, grab_y;
+	struct wlr_box grab_geobox;
+	uint32_t resize_edges;
+
+	jw_wm wm;
+	int headless_width;
+	int headless_height;
+};
+
+struct jw_output {
+	struct wl_list link;
+	struct jw_server *server;
+	struct wlr_output *wlr_output;
+	struct wl_listener frame;
+	struct wl_listener request_state;
+	struct wl_listener destroy;
+};
+
+struct jw_toplevel {
+	struct wl_list link;
+	struct jw_server *server;
+	struct wlr_xdg_toplevel *xdg_toplevel;
+	struct wlr_scene_tree *scene_tree;
+	uint32_t wm_id;
+	int last_width;
+	int last_height;
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	struct wl_listener request_move;
+	struct wl_listener request_resize;
+	struct wl_listener request_maximize;
+	struct wl_listener request_fullscreen;
+	struct wl_listener set_title;
+	struct wl_listener set_app_id;
+};
+
+struct jw_popup {
+	struct wlr_xdg_popup *xdg_popup;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+struct jw_keyboard {
+	struct wl_list link;
+	struct jw_server *server;
+	struct wlr_keyboard *wlr_keyboard;
+	struct wl_listener modifiers;
+	struct wl_listener key;
+	struct wl_listener destroy;
+};
+
+struct jw_layer {
+	struct wl_list link;
+	struct jw_server *server;
+	struct wlr_layer_surface_v1 *layer_surface;
+	struct wlr_scene_layer_surface_v1 *scene_layer;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+static void arrange_layers(struct jw_server *server);
+static void focus_focused_wm(struct jw_server *server);
+
+static struct jw_toplevel *toplevel_by_wm(struct jw_server *server,
+		uint32_t wm_id) {
+	struct jw_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->wm_id == wm_id) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+static void apply_wm(struct jw_server *server) {
+	struct jw_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+		if (win == NULL) {
+			continue;
+		}
+		bool visible = win->mapped && !win->minimized
+			&& win->desk == server->wm.active_desk;
+		wlr_scene_node_set_enabled(&toplevel->scene_tree->node, visible);
+		wlr_scene_node_set_position(&toplevel->scene_tree->node,
+			win->geometry.x, win->geometry.y);
+		if (win->geometry.width != toplevel->last_width
+				|| win->geometry.height != toplevel->last_height) {
+			toplevel->last_width = win->geometry.width;
+			toplevel->last_height = win->geometry.height;
+			wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
+				win->geometry.width, win->geometry.height);
+		}
+	}
+}
+
+static void arrange_layers(struct jw_server *server) {
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_box full;
+		wlr_output_layout_get_box(server->output_layout,
+			output->wlr_output, &full);
+		struct wlr_box usable = full;
+		const int order[] = {
+			ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,
+			ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
+			ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+			ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+		};
+		for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
+			struct jw_layer *layer;
+			wl_list_for_each(layer, &server->layers, link) {
+				if (layer->layer_surface->output != output->wlr_output) {
+					continue;
+				}
+				if (!layer->layer_surface->initialized) {
+					continue;
+				}
+				if ((int)layer->layer_surface->current.layer != order[i]) {
+					continue;
+				}
+				wlr_scene_layer_surface_v1_configure(
+					layer->scene_layer, &full, &usable);
+			}
+		}
+		struct jw_rect rect = {
+			usable.x, usable.y, usable.width, usable.height,
+		};
+		jw_wm_set_usable(&server->wm, rect);
+	}
+	apply_wm(server);
+}
+
+static void focus_toplevel(struct jw_server *server,
+		struct jw_toplevel *toplevel) {
+	if (toplevel == NULL) {
+		return;
+	}
+	struct wlr_seat *seat = server->seat;
+	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
+	if (prev_surface == surface) {
+		jw_wm_focus(&server->wm, toplevel->wm_id);
+		return;
+	}
+	if (prev_surface != NULL) {
+		struct wlr_xdg_toplevel *prev_toplevel =
+			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
+		if (prev_toplevel != NULL) {
+			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+		}
+	}
+	jw_wm_focus(&server->wm, toplevel->wm_id);
+	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
+	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+	if (keyboard != NULL) {
+		wlr_seat_keyboard_notify_enter(seat, surface,
+			keyboard->keycodes, keyboard->num_keycodes,
+			&keyboard->modifiers);
+	}
+}
+
+static void focus_focused_wm(struct jw_server *server) {
+	jw_window *win = jw_wm_focused(&server->wm);
+	struct jw_toplevel *toplevel = win != NULL
+		? toplevel_by_wm(server, win->id) : NULL;
+	if (toplevel != NULL && toplevel->xdg_toplevel != NULL) {
+		focus_toplevel(server, toplevel);
+	} else {
+		wlr_seat_keyboard_clear_focus(server->seat);
+	}
+}
+
+static bool handle_keybinding(struct jw_server *server,
+		xkb_keysym_t sym, uint32_t modifiers) {
+	switch (sym) {
+	case XKB_KEY_q: {
+		jw_window *win = jw_wm_focused(&server->wm);
+		if (win != NULL && !jw_is_page_app(win->app_id)) {
+			struct jw_toplevel *t = toplevel_by_wm(server, win->id);
+			if (t != NULL) {
+				wlr_xdg_toplevel_send_close(t->xdg_toplevel);
+			}
+		}
+		break;
+	}
+	case XKB_KEY_Tab: {
+		int direction = (modifiers & WLR_MODIFIER_SHIFT) ? -1 : 1;
+		jw_wm_cycle(&server->wm, direction);
+		focus_focused_wm(server);
+		break;
+	}
+	case XKB_KEY_f: {
+		jw_window *win = jw_wm_focused(&server->wm);
+		if (win != NULL) {
+			jw_wm_toggle_fullscreen(&server->wm, win->id);
+			jw_wm_layout(&server->wm);
+			apply_wm(server);
+		}
+		break;
+	}
+	case XKB_KEY_space: {
+		jw_window *win = jw_wm_focused(&server->wm);
+		if (win != NULL) {
+			jw_wm_toggle_floating(&server->wm, win->id);
+			jw_wm_layout(&server->wm);
+			apply_wm(server);
+		}
+		break;
+	}
+	case XKB_KEY_e:
+		if (modifiers & WLR_MODIFIER_SHIFT) {
+			wl_display_terminate(server->wl_display);
+		}
+		break;
+	default:
+		if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+			uint32_t desk = (uint32_t)(sym - XKB_KEY_1 + 1);
+			jw_wm_switch_desk(&server->wm, desk);
+			focus_focused_wm(server);
+			apply_wm(server);
+			break;
+		}
+		return false;
+	}
+	return true;
+}
+
+static void keyboard_handle_modifiers(struct wl_listener *listener,
+		void *data) {
+	struct jw_keyboard *keyboard =
+		wl_container_of(listener, keyboard, modifiers);
+	wlr_seat_set_keyboard(keyboard->server->seat, keyboard->wlr_keyboard);
+	wlr_seat_keyboard_notify_modifiers(keyboard->server->seat,
+		&keyboard->wlr_keyboard->modifiers);
+}
+
+static void keyboard_handle_key(struct wl_listener *listener, void *data) {
+	struct jw_keyboard *keyboard =
+		wl_container_of(listener, keyboard, key);
+	struct jw_server *server = keyboard->server;
+	struct wlr_keyboard_key_event *event = data;
+	struct wlr_seat *seat = server->seat;
+
+	uint32_t keycode = event->keycode + 8;
+	const xkb_keysym_t *syms;
+	int nsyms = xkb_state_key_get_syms(
+		keyboard->wlr_keyboard->xkb_state, keycode, &syms);
+
+	bool handled = false;
+	uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard->wlr_keyboard);
+	if ((modifiers & WLR_MODIFIER_LOGO)
+			&& event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		for (int i = 0; i < nsyms; i++) {
+			handled = handle_keybinding(server, syms[i], modifiers)
+				|| handled;
+		}
+	}
+	if (!handled) {
+		wlr_seat_set_keyboard(seat, keyboard->wlr_keyboard);
+		wlr_seat_keyboard_notify_key(seat, event->time_msec,
+			event->keycode, event->state);
+	}
+}
+
+static void keyboard_handle_destroy(struct wl_listener *listener,
+		void *data) {
+	struct jw_keyboard *keyboard =
+		wl_container_of(listener, keyboard, destroy);
+	wl_list_remove(&keyboard->modifiers.link);
+	wl_list_remove(&keyboard->key.link);
+	wl_list_remove(&keyboard->destroy.link);
+	wl_list_remove(&keyboard->link);
+	free(keyboard);
+}
+
+static void server_new_keyboard(struct jw_server *server,
+		struct wlr_input_device *device) {
+	struct wlr_keyboard *wlr_keyboard =
+		wlr_keyboard_from_input_device(device);
+	struct jw_keyboard *keyboard = calloc(1, sizeof(*keyboard));
+	keyboard->server = server;
+	keyboard->wlr_keyboard = wlr_keyboard;
+
+	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL,
+		XKB_KEYMAP_COMPILE_NO_FLAGS);
+	wlr_keyboard_set_keymap(wlr_keyboard, keymap);
+	xkb_keymap_unref(keymap);
+	xkb_context_unref(context);
+	wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
+
+	keyboard->modifiers.notify = keyboard_handle_modifiers;
+	wl_signal_add(&wlr_keyboard->events.modifiers, &keyboard->modifiers);
+	keyboard->key.notify = keyboard_handle_key;
+	wl_signal_add(&wlr_keyboard->events.key, &keyboard->key);
+	keyboard->destroy.notify = keyboard_handle_destroy;
+	wl_signal_add(&device->events.destroy, &keyboard->destroy);
+
+	wlr_seat_set_keyboard(server->seat, keyboard->wlr_keyboard);
+	wl_list_insert(&server->keyboards, &keyboard->link);
+}
+
+static void server_new_input(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_input);
+	struct wlr_input_device *device = data;
+	switch (device->type) {
+	case WLR_INPUT_DEVICE_KEYBOARD:
+		server_new_keyboard(server, device);
+		break;
+	case WLR_INPUT_DEVICE_POINTER:
+		wlr_cursor_attach_input_device(server->cursor, device);
+		break;
+	default:
+		break;
+	}
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	if (!wl_list_empty(&server->keyboards)) {
+		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+	}
+	wlr_seat_set_capabilities(server->seat, caps);
+}
+
+static void seat_request_cursor(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, request_cursor);
+	struct wlr_seat_pointer_request_set_cursor_event *event = data;
+	struct wlr_seat_client *focused_client =
+		server->seat->pointer_state.focused_client;
+	if (focused_client == event->seat_client) {
+		wlr_cursor_set_surface(server->cursor, event->surface,
+			event->hotspot_x, event->hotspot_y);
+	}
+}
+
+static void seat_pointer_focus_change(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, pointer_focus_change);
+	struct wlr_seat_pointer_focus_change_event *event = data;
+	if (event->new_surface == NULL) {
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
+			"default");
+	}
+}
+
+static void seat_request_set_selection(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, request_set_selection);
+	struct wlr_seat_request_set_selection_event *event = data;
+	wlr_seat_set_selection(server->seat, event->source, event->serial);
+}
+
+static struct jw_toplevel *toplevel_at(struct jw_server *server,
+		double lx, double ly, struct wlr_surface **surface,
+		double *sx, double *sy) {
+	struct wlr_scene_node *node = wlr_scene_node_at(
+		&server->scene->tree.node, lx, ly, sx, sy);
+	*surface = NULL;
+	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
+		return NULL;
+	}
+	struct wlr_scene_buffer *scene_buffer =
+		wlr_scene_buffer_from_node(node);
+	struct wlr_scene_surface *scene_surface =
+		wlr_scene_surface_try_from_buffer(scene_buffer);
+	if (scene_surface == NULL) {
+		return NULL;
+	}
+	*surface = scene_surface->surface;
+	struct wlr_surface *root =
+		wlr_surface_get_root_surface(scene_surface->surface);
+	if (root == NULL) {
+		return NULL;
+	}
+	struct wlr_xdg_toplevel *xdg_toplevel =
+		wlr_xdg_toplevel_try_from_wlr_surface(root);
+	if (xdg_toplevel == NULL) {
+		return NULL;
+	}
+	struct wlr_scene_tree *tree = node->parent;
+	while (tree != NULL && tree->node.data == NULL) {
+		tree = tree->node.parent;
+	}
+	return tree != NULL ? tree->node.data : NULL;
+}
+
+static void reset_cursor_mode(struct jw_server *server) {
+	server->cursor_mode = JW_CURSOR_PASSTHROUGH;
+	server->grabbed_toplevel = NULL;
+}
+
+static void process_cursor_move(struct jw_server *server) {
+	struct jw_toplevel *toplevel = server->grabbed_toplevel;
+	if (toplevel == NULL) {
+		return;
+	}
+	int x = (int)(server->cursor->x - server->grab_x);
+	int y = (int)(server->cursor->y - server->grab_y);
+	wlr_scene_node_set_position(&toplevel->scene_tree->node, x, y);
+	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+	if (win != NULL) {
+		struct jw_rect rect = win->geometry;
+		rect.x = x;
+		rect.y = y;
+		jw_wm_set_geometry(&server->wm, toplevel->wm_id, rect);
+	}
+}
+
+static void process_cursor_resize(struct jw_server *server) {
+	struct jw_toplevel *toplevel = server->grabbed_toplevel;
+	if (toplevel == NULL) {
+		return;
+	}
+	double border_x = server->cursor->x - server->grab_x;
+	double border_y = server->cursor->y - server->grab_y;
+	int new_left = server->grab_geobox.x;
+	int new_right = server->grab_geobox.x + server->grab_geobox.width;
+	int new_top = server->grab_geobox.y;
+	int new_bottom = server->grab_geobox.y + server->grab_geobox.height;
+
+	if (server->resize_edges & WLR_EDGE_TOP) {
+		new_top = (int)border_y;
+		if (new_top >= new_bottom) {
+			new_top = new_bottom - 1;
+		}
+	} else if (server->resize_edges & WLR_EDGE_BOTTOM) {
+		new_bottom = (int)border_y;
+		if (new_bottom <= new_top) {
+			new_bottom = new_top + 1;
+		}
+	}
+	if (server->resize_edges & WLR_EDGE_LEFT) {
+		new_left = (int)border_x;
+		if (new_left >= new_right) {
+			new_left = new_right - 1;
+		}
+	} else if (server->resize_edges & WLR_EDGE_RIGHT) {
+		new_right = (int)border_x;
+		if (new_right <= new_left) {
+			new_right = new_left + 1;
+		}
+	}
+
+	struct wlr_box *geo_box = &toplevel->xdg_toplevel->base->geometry;
+	wlr_scene_node_set_position(&toplevel->scene_tree->node,
+		new_left - geo_box->x, new_top - geo_box->y);
+	int new_width = new_right - new_left;
+	int new_height = new_bottom - new_top;
+	toplevel->last_width = new_width;
+	toplevel->last_height = new_height;
+	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
+		new_width, new_height);
+	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+	if (win != NULL) {
+		jw_wm_set_geometry(&server->wm, toplevel->wm_id,
+			(struct jw_rect){new_left, new_top, new_width, new_height});
+	}
+}
+
+static void process_cursor_motion(struct jw_server *server, uint32_t time) {
+	if (server->cursor_mode == JW_CURSOR_MOVE) {
+		process_cursor_move(server);
+		return;
+	}
+	if (server->cursor_mode == JW_CURSOR_RESIZE) {
+		process_cursor_resize(server);
+		return;
+	}
+	double sx, sy;
+	struct wlr_seat *seat = server->seat;
+	struct wlr_surface *surface = NULL;
+	struct jw_toplevel *toplevel = toplevel_at(server,
+		server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+	(void)toplevel;
+	if (surface == NULL) {
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
+			"default");
+		wlr_seat_pointer_clear_focus(seat);
+		return;
+	}
+	wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
+	wlr_seat_pointer_notify_motion(seat, time, sx, sy);
+}
+
+static void server_cursor_motion(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_motion);
+	struct wlr_pointer_motion_event *event = data;
+	wlr_cursor_move(server->cursor, &event->pointer->base,
+		event->delta_x, event->delta_y);
+	process_cursor_motion(server, event->time_msec);
+}
+
+static void server_cursor_motion_absolute(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_motion_absolute);
+	struct wlr_pointer_motion_absolute_event *event = data;
+	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base,
+		event->x, event->y);
+	process_cursor_motion(server, event->time_msec);
+}
+
+static void server_cursor_button(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_button);
+	struct wlr_pointer_button_event *event = data;
+	wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+		event->button, event->state);
+	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		reset_cursor_mode(server);
+		return;
+	}
+	double sx, sy;
+	struct wlr_surface *surface = NULL;
+	struct jw_toplevel *toplevel = toplevel_at(server,
+		server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+	if (toplevel != NULL) {
+		focus_toplevel(server, toplevel);
+	}
+}
+
+static void server_cursor_axis(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_axis);
+	struct wlr_pointer_axis_event *event = data;
+	wlr_seat_pointer_notify_axis(server->seat, event->time_msec,
+		event->orientation, event->delta, event->delta_discrete,
+		event->source, event->relative_direction);
+}
+
+static void server_cursor_frame(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_frame);
+	wlr_seat_pointer_notify_frame(server->seat);
+}
+
+static void output_frame(struct wl_listener *listener, void *data) {
+	struct jw_output *output = wl_container_of(listener, output, frame);
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
+		output->server->scene, output->wlr_output);
+	if (scene_output == NULL) {
+		return;
+	}
+	wlr_scene_output_commit(scene_output, NULL);
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	wlr_scene_output_send_frame_done(scene_output, &now);
+}
+
+static void output_request_state(struct wl_listener *listener, void *data) {
+	struct jw_output *output =
+		wl_container_of(listener, output, request_state);
+	const struct wlr_output_event_request_state *event = data;
+	wlr_output_commit_state(output->wlr_output, event->state);
+}
+
+static void output_destroy(struct wl_listener *listener, void *data) {
+	struct jw_output *output =
+		wl_container_of(listener, output, destroy);
+	wl_list_remove(&output->frame.link);
+	wl_list_remove(&output->request_state.link);
+	wl_list_remove(&output->destroy.link);
+	wl_list_remove(&output->link);
+	free(output);
+}
+
+static void server_new_output(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_output);
+	struct wlr_output *wlr_output = data;
+	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, true);
+	struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+	if (mode != NULL) {
+		wlr_output_state_set_mode(&state, mode);
+	}
+	if (!wlr_output_commit_state(wlr_output, &state)) {
+		wlr_log(WLR_ERROR, "could not enable output %s",
+			wlr_output->name);
+	}
+	wlr_output_state_finish(&state);
+
+	struct jw_output *output = calloc(1, sizeof(*output));
+	output->wlr_output = wlr_output;
+	output->server = server;
+	output->frame.notify = output_frame;
+	wl_signal_add(&wlr_output->events.frame, &output->frame);
+	output->request_state.notify = output_request_state;
+	wl_signal_add(&wlr_output->events.request_state,
+		&output->request_state);
+	output->destroy.notify = output_destroy;
+	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
+	wl_list_insert(&server->outputs, &output->link);
+
+	struct wlr_output_layout_output *l_output =
+		wlr_output_layout_add_auto(server->output_layout, wlr_output);
+	struct wlr_scene_output *scene_output =
+		wlr_scene_output_create(server->scene, wlr_output);
+	wlr_scene_output_layout_add_output(server->scene_layout, l_output,
+		scene_output);
+	wlr_log(WLR_INFO, "output %s ready", wlr_output->name);
+	arrange_layers(server);
+}
+
+static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel = wl_container_of(listener, toplevel, map);
+	struct jw_server *server = toplevel->server;
+	jw_wm_update(&server->wm, toplevel->wm_id,
+		toplevel->xdg_toplevel->app_id, toplevel->xdg_toplevel->title);
+	jw_wm_set_mapped(&server->wm, toplevel->wm_id, true);
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	focus_toplevel(server, toplevel);
+	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+	if (win != NULL) {
+		wlr_log(WLR_INFO, "window %u mapped app=%s title=%s geometry=%d,%d %dx%d",
+			win->id, win->app_id, win->title, win->geometry.x,
+			win->geometry.y, win->geometry.width, win->geometry.height);
+	}
+}
+
+static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	struct jw_server *server = toplevel->server;
+	if (toplevel == server->grabbed_toplevel) {
+		reset_cursor_mode(server);
+	}
+	jw_wm_set_mapped(&server->wm, toplevel->wm_id, false);
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	focus_focused_wm(server);
+}
+
+static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, commit);
+	struct jw_server *server = toplevel->server;
+	if (toplevel->xdg_toplevel->base->initial_commit) {
+		jw_wm_update(&server->wm, toplevel->wm_id,
+			toplevel->xdg_toplevel->app_id,
+			toplevel->xdg_toplevel->title);
+		jw_wm_layout(&server->wm);
+		apply_wm(server);
+	}
+}
+
+static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, destroy);
+	struct jw_server *server = toplevel->server;
+	wl_list_remove(&toplevel->map.link);
+	wl_list_remove(&toplevel->unmap.link);
+	wl_list_remove(&toplevel->commit.link);
+	wl_list_remove(&toplevel->destroy.link);
+	wl_list_remove(&toplevel->request_move.link);
+	wl_list_remove(&toplevel->request_resize.link);
+	wl_list_remove(&toplevel->request_maximize.link);
+	wl_list_remove(&toplevel->request_fullscreen.link);
+	wl_list_remove(&toplevel->set_title.link);
+	wl_list_remove(&toplevel->set_app_id.link);
+	wl_list_remove(&toplevel->link);
+	jw_wm_remove(&server->wm, toplevel->wm_id);
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	focus_focused_wm(server);
+	free(toplevel);
+}
+
+static void begin_interactive(struct jw_toplevel *toplevel,
+		enum jw_cursor_mode mode, uint32_t edges) {
+	struct jw_server *server = toplevel->server;
+	server->grabbed_toplevel = toplevel;
+	server->cursor_mode = mode;
+	if (mode == JW_CURSOR_MOVE) {
+		server->grab_x = server->cursor->x - toplevel->scene_tree->node.x;
+		server->grab_y = server->cursor->y - toplevel->scene_tree->node.y;
+	} else {
+		struct wlr_box *geo_box =
+			&toplevel->xdg_toplevel->base->geometry;
+		double border_x = (toplevel->scene_tree->node.x + geo_box->x)
+			+ ((edges & WLR_EDGE_RIGHT) ? geo_box->width : 0);
+		double border_y = (toplevel->scene_tree->node.y + geo_box->y)
+			+ ((edges & WLR_EDGE_BOTTOM) ? geo_box->height : 0);
+		server->grab_x = server->cursor->x - border_x;
+		server->grab_y = server->cursor->y - border_y;
+		server->grab_geobox = *geo_box;
+		server->grab_geobox.x += toplevel->scene_tree->node.x;
+		server->grab_geobox.y += toplevel->scene_tree->node.y;
+		server->resize_edges = edges;
+	}
+}
+
+static void xdg_toplevel_request_move(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_move);
+	begin_interactive(toplevel, JW_CURSOR_MOVE, 0);
+}
+
+static void xdg_toplevel_request_resize(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xdg_toplevel_resize_event *event = data;
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_resize);
+	begin_interactive(toplevel, JW_CURSOR_RESIZE, event->edges);
+}
+
+static void xdg_toplevel_request_maximize(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_maximize);
+	if (toplevel->xdg_toplevel->base->initialized) {
+		wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+	}
+}
+
+static void xdg_toplevel_request_fullscreen(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_fullscreen);
+	if (toplevel->xdg_toplevel->base->initialized) {
+		wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+	}
+}
+
+static void xdg_toplevel_set_title(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, set_title);
+	jw_wm_update(&toplevel->server->wm, toplevel->wm_id, NULL,
+		toplevel->xdg_toplevel->title);
+}
+
+static void xdg_toplevel_set_app_id(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, set_app_id);
+	struct jw_server *server = toplevel->server;
+	jw_wm_update(&server->wm, toplevel->wm_id,
+		toplevel->xdg_toplevel->app_id, NULL);
+	if (toplevel->xdg_toplevel->base->initialized) {
+		jw_wm_layout(&server->wm);
+		apply_wm(server);
+	}
+}
+
+static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_xdg_toplevel);
+	struct wlr_xdg_toplevel *xdg_toplevel = data;
+	struct jw_toplevel *toplevel = calloc(1, sizeof(*toplevel));
+	toplevel->server = server;
+	toplevel->xdg_toplevel = xdg_toplevel;
+	toplevel->scene_tree = wlr_scene_xdg_surface_create(
+		&server->scene->tree, xdg_toplevel->base);
+	toplevel->scene_tree->node.data = toplevel;
+	xdg_toplevel->base->data = toplevel->scene_tree;
+	struct jw_window *win = jw_wm_add(&server->wm, 0,
+		xdg_toplevel->app_id, xdg_toplevel->title);
+	if (win == NULL) {
+		wlr_log(WLR_ERROR, "window table full; refusing a toplevel");
+		wlr_xdg_toplevel_send_close(xdg_toplevel);
+		free(toplevel);
+		return;
+	}
+	toplevel->wm_id = win->id;
+	wl_list_insert(&server->toplevels, &toplevel->link);
+
+	toplevel->map.notify = xdg_toplevel_map;
+	wl_signal_add(&xdg_toplevel->base->surface->events.map,
+		&toplevel->map);
+	toplevel->unmap.notify = xdg_toplevel_unmap;
+	wl_signal_add(&xdg_toplevel->base->surface->events.unmap,
+		&toplevel->unmap);
+	toplevel->commit.notify = xdg_toplevel_commit;
+	wl_signal_add(&xdg_toplevel->base->surface->events.commit,
+		&toplevel->commit);
+	toplevel->destroy.notify = xdg_toplevel_destroy;
+	wl_signal_add(&xdg_toplevel->events.destroy, &toplevel->destroy);
+	toplevel->request_move.notify = xdg_toplevel_request_move;
+	wl_signal_add(&xdg_toplevel->events.request_move,
+		&toplevel->request_move);
+	toplevel->request_resize.notify = xdg_toplevel_request_resize;
+	wl_signal_add(&xdg_toplevel->events.request_resize,
+		&toplevel->request_resize);
+	toplevel->request_maximize.notify = xdg_toplevel_request_maximize;
+	wl_signal_add(&xdg_toplevel->events.request_maximize,
+		&toplevel->request_maximize);
+	toplevel->request_fullscreen.notify = xdg_toplevel_request_fullscreen;
+	wl_signal_add(&xdg_toplevel->events.request_fullscreen,
+		&toplevel->request_fullscreen);
+	toplevel->set_title.notify = xdg_toplevel_set_title;
+	wl_signal_add(&xdg_toplevel->events.set_title, &toplevel->set_title);
+	toplevel->set_app_id.notify = xdg_toplevel_set_app_id;
+	wl_signal_add(&xdg_toplevel->events.set_app_id,
+		&toplevel->set_app_id);
+}
+
+static void xdg_popup_commit(struct wl_listener *listener, void *data) {
+	struct jw_popup *popup = wl_container_of(listener, popup, commit);
+	if (popup->xdg_popup->base->initial_commit) {
+		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+	}
+}
+
+static void xdg_popup_destroy(struct wl_listener *listener, void *data) {
+	struct jw_popup *popup = wl_container_of(listener, popup, destroy);
+	wl_list_remove(&popup->commit.link);
+	wl_list_remove(&popup->destroy.link);
+	free(popup);
+}
+
+static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_popup *xdg_popup = data;
+	struct jw_popup *popup = calloc(1, sizeof(*popup));
+	popup->xdg_popup = xdg_popup;
+	struct wlr_xdg_surface *parent =
+		wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent);
+	if (parent == NULL) {
+		free(popup);
+		return;
+	}
+	struct wlr_scene_tree *parent_tree = parent->data;
+	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent_tree,
+		xdg_popup->base);
+	popup->commit.notify = xdg_popup_commit;
+	wl_signal_add(&xdg_popup->base->surface->events.commit,
+		&popup->commit);
+	popup->destroy.notify = xdg_popup_destroy;
+	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
+}
+
+static void layer_surface_commit(struct wl_listener *listener, void *data) {
+	struct jw_layer *layer = wl_container_of(listener, layer, commit);
+	if (layer->layer_surface->initial_commit
+			|| layer->layer_surface->current.committed != 0) {
+		arrange_layers(layer->server);
+	}
+}
+
+static void layer_surface_destroy(struct wl_listener *listener, void *data) {
+	struct jw_layer *layer = wl_container_of(listener, layer, destroy);
+	struct jw_server *server = layer->server;
+	wl_list_remove(&layer->commit.link);
+	wl_list_remove(&layer->destroy.link);
+	wl_list_remove(&layer->link);
+	free(layer);
+	arrange_layers(server);
+}
+
+static void server_new_layer_surface(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_layer_surface);
+	struct wlr_layer_surface_v1 *layer_surface = data;
+	if (layer_surface->output == NULL) {
+		if (wl_list_empty(&server->outputs)) {
+			wlr_layer_surface_v1_destroy(layer_surface);
+			return;
+		}
+		struct jw_output *first =
+			wl_container_of(server->outputs.next, first, link);
+		layer_surface->output = first->wlr_output;
+	}
+	struct jw_layer *layer = calloc(1, sizeof(*layer));
+	layer->server = server;
+	layer->layer_surface = layer_surface;
+	layer->scene_layer = wlr_scene_layer_surface_v1_create(
+		&server->scene->tree, layer_surface);
+	layer->commit.notify = layer_surface_commit;
+	wl_signal_add(&layer_surface->surface->events.commit,
+		&layer->commit);
+	layer->destroy.notify = layer_surface_destroy;
+	wl_signal_add(&layer_surface->events.destroy, &layer->destroy);
+	wl_list_insert(&server->layers, &layer->link);
+	wlr_log(WLR_INFO, "layer surface %s (%s)",
+		layer_surface->namespace != NULL ? layer_surface->namespace : "?",
+		layer_surface->output != NULL
+			? layer_surface->output->name : "?");
+}
+
+static void add_headless_output(struct wlr_backend *backend, void *data) {
+	struct jw_server *server = data;
+	if (wlr_backend_is_headless(backend)) {
+		wlr_headless_add_output(backend,
+			(unsigned int)server->headless_width,
+			(unsigned int)server->headless_height);
+	}
+}
+
+static int signal_terminate(int signum, void *data) {
+	(void)signum;
+	wl_display_terminate(data);
+	return 0;
+}
+
+static int parse_size(const char *text, int *width, int *height) {
+	int w = 0, h = 0;
+	if (sscanf(text, "%dx%d", &w, &h) != 2 || w < 1 || h < 1) {
+		return 0;
+	}
+	*width = w;
+	*height = h;
+	return 1;
+}
+
+int main(int argc, char *argv[]) {
+	char *startup_cmd = NULL;
+	bool verbose = false;
+	int headless_w = 0, headless_h = 0;
+
+	static const struct option long_options[] = {
+		{"headless", required_argument, NULL, 'H'},
+		{"startup", required_argument, NULL, 's'},
+		{"verbose", no_argument, NULL, 'v'},
+		{"help", no_argument, NULL, 'h'},
+		{NULL, 0, NULL, 0},
+	};
+	int c;
+	while ((c = getopt_long(argc, argv, "H:s:vh", long_options, NULL)) != -1) {
+		switch (c) {
+		case 'H':
+			if (!parse_size(optarg, &headless_w, &headless_h)) {
+				fprintf(stderr, "jawnos-compositor: --headless wants WxH, got '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 's':
+			startup_cmd = optarg;
+			break;
+		case 'v':
+			verbose = true;
+			break;
+		case 'h':
+		default:
+			printf("Usage: %s [--headless WxH] [--startup CMD] [--verbose]\n",
+				argv[0]);
+			return c == 'h' ? 0 : 1;
+		}
+	}
+
+	struct jw_server server = {0};
+	server.headless_width = headless_w;
+	server.headless_height = headless_h;
+	if (headless_w > 0) {
+		if (getenv("WLR_BACKENDS") == NULL) {
+			setenv("WLR_BACKENDS", "headless", 1);
+		}
+		if (getenv("WLR_RENDERER") == NULL) {
+			setenv("WLR_RENDERER", "pixman", 1);
+		}
+		/* wlroots creates a default 1280x720 output; we add our own
+		 * sized output below, so ask it for none. */
+		if (getenv("WLR_HEADLESS_OUTPUTS") == NULL) {
+			setenv("WLR_HEADLESS_OUTPUTS", "0", 1);
+		}
+	}
+
+	wlr_log_init(verbose ? WLR_DEBUG : WLR_INFO, NULL);
+	wl_list_init(&server.toplevels);
+	wl_list_init(&server.layers);
+	wl_list_init(&server.keyboards);
+	wl_list_init(&server.outputs);
+	jw_wm_init(&server.wm, headless_w > 0 ? headless_w : 1024,
+		headless_h > 0 ? headless_h : 768);
+
+	server.wl_display = wl_display_create();
+	if (server.wl_display == NULL) {
+		wlr_log(WLR_ERROR, "failed to create the Wayland display");
+		return 1;
+	}
+	server.backend = wlr_backend_autocreate(
+		wl_display_get_event_loop(server.wl_display), NULL);
+	if (server.backend == NULL) {
+		wlr_log(WLR_ERROR, "failed to create wlr_backend");
+		return 1;
+	}
+	if (headless_w > 0) {
+		if (wlr_backend_is_multi(server.backend)) {
+			wlr_multi_for_each_backend(server.backend,
+				add_headless_output, &server);
+		} else if (wlr_backend_is_headless(server.backend)) {
+			wlr_headless_add_output(server.backend,
+				(unsigned int)headless_w, (unsigned int)headless_h);
+		}
+	}
+	server.renderer = wlr_renderer_autocreate(server.backend);
+	if (server.renderer == NULL) {
+		wlr_log(WLR_ERROR, "failed to create wlr_renderer");
+		return 1;
+	}
+	wlr_renderer_init_wl_display(server.renderer, server.wl_display);
+	server.allocator = wlr_allocator_autocreate(server.backend,
+		server.renderer);
+	if (server.allocator == NULL) {
+		wlr_log(WLR_ERROR, "failed to create wlr_allocator");
+		return 1;
+	}
+
+	wlr_compositor_create(server.wl_display, 5, server.renderer);
+	wlr_subcompositor_create(server.wl_display);
+	wlr_data_device_manager_create(server.wl_display);
+	server.output_layout = wlr_output_layout_create(server.wl_display);
+	server.scene = wlr_scene_create();
+	server.scene_layout = wlr_scene_attach_output_layout(server.scene,
+		server.output_layout);
+
+	server.new_output.notify = server_new_output;
+	wl_signal_add(&server.backend->events.new_output, &server.new_output);
+
+	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
+	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;
+	wl_signal_add(&server.xdg_shell->events.new_toplevel,
+		&server.new_xdg_toplevel);
+	server.new_xdg_popup.notify = server_new_xdg_popup;
+	wl_signal_add(&server.xdg_shell->events.new_popup,
+		&server.new_xdg_popup);
+
+	server.layer_shell = wlr_layer_shell_v1_create(server.wl_display, 4);
+	server.new_layer_surface.notify = server_new_layer_surface;
+	wl_signal_add(&server.layer_shell->events.new_surface,
+		&server.new_layer_surface);
+
+	server.cursor = wlr_cursor_create();
+	wlr_cursor_attach_output_layout(server.cursor, server.output_layout);
+	const char *cursor_theme = getenv("XCURSOR_THEME");
+	const char *cursor_size = getenv("XCURSOR_SIZE");
+	server.cursor_mgr = wlr_xcursor_manager_create(cursor_theme,
+		cursor_size != NULL ? atoi(cursor_size) : 24);
+
+	server.cursor_motion.notify = server_cursor_motion;
+	wl_signal_add(&server.cursor->events.motion,
+		&server.cursor_motion);
+	server.cursor_motion_absolute.notify = server_cursor_motion_absolute;
+	wl_signal_add(&server.cursor->events.motion_absolute,
+		&server.cursor_motion_absolute);
+	server.cursor_button.notify = server_cursor_button;
+	wl_signal_add(&server.cursor->events.button,
+		&server.cursor_button);
+	server.cursor_axis.notify = server_cursor_axis;
+	wl_signal_add(&server.cursor->events.axis, &server.cursor_axis);
+	server.cursor_frame.notify = server_cursor_frame;
+	wl_signal_add(&server.cursor->events.frame, &server.cursor_frame);
+
+	server.new_input.notify = server_new_input;
+	wl_signal_add(&server.backend->events.new_input,
+		&server.new_input);
+	server.seat = wlr_seat_create(server.wl_display, "seat0");
+	server.request_cursor.notify = seat_request_cursor;
+	wl_signal_add(&server.seat->events.request_set_cursor,
+		&server.request_cursor);
+	server.pointer_focus_change.notify = seat_pointer_focus_change;
+	wl_signal_add(&server.seat->pointer_state.events.focus_change,
+		&server.pointer_focus_change);
+	server.request_set_selection.notify = seat_request_set_selection;
+	wl_signal_add(&server.seat->events.request_set_selection,
+		&server.request_set_selection);
+
+	const char *socket = wl_display_add_socket_auto(server.wl_display);
+	if (socket == NULL) {
+		wlr_log(WLR_ERROR, "failed to create a Wayland socket");
+		wlr_backend_destroy(server.backend);
+		wl_display_destroy(server.wl_display);
+		return 1;
+	}
+	if (!wlr_backend_start(server.backend)) {
+		wlr_log(WLR_ERROR, "failed to start the backend");
+		wlr_backend_destroy(server.backend);
+		wl_display_destroy(server.wl_display);
+		return 1;
+	}
+	setenv("WAYLAND_DISPLAY", socket, true);
+	wl_event_loop_add_signal(wl_display_get_event_loop(server.wl_display),
+		SIGINT, signal_terminate, server.wl_display);
+	wl_event_loop_add_signal(wl_display_get_event_loop(server.wl_display),
+		SIGTERM, signal_terminate, server.wl_display);
+
+	if (startup_cmd != NULL) {
+		if (fork() == 0) {
+			execl("/bin/sh", "/bin/sh", "-c", startup_cmd,
+				(void *)NULL);
+			_exit(127);
+		}
+	}
+	wlr_log(WLR_INFO, "jawnos-compositor running on WAYLAND_DISPLAY=%s",
+		socket);
+	wl_display_run(server.wl_display);
+
+	wl_display_destroy_clients(server.wl_display);
+	wl_list_remove(&server.new_xdg_toplevel.link);
+	wl_list_remove(&server.new_xdg_popup.link);
+	wl_list_remove(&server.new_layer_surface.link);
+	wl_list_remove(&server.cursor_motion.link);
+	wl_list_remove(&server.cursor_motion_absolute.link);
+	wl_list_remove(&server.cursor_button.link);
+	wl_list_remove(&server.cursor_axis.link);
+	wl_list_remove(&server.cursor_frame.link);
+	wl_list_remove(&server.new_input.link);
+	wl_list_remove(&server.request_cursor.link);
+	wl_list_remove(&server.pointer_focus_change.link);
+	wl_list_remove(&server.request_set_selection.link);
+	wl_list_remove(&server.new_output.link);
+	wlr_scene_node_destroy(&server.scene->tree.node);
+	wlr_xcursor_manager_destroy(server.cursor_mgr);
+	wlr_cursor_destroy(server.cursor);
+	wlr_allocator_destroy(server.allocator);
+	wlr_renderer_destroy(server.renderer);
+	wlr_backend_destroy(server.backend);
+	wl_display_destroy(server.wl_display);
+	return 0;
+}

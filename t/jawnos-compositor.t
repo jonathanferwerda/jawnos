@@ -1,0 +1,85 @@
+# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
+# covers:    jawnos-compositor first slice: the pure window-manager model
+#            (page fills the usable area, native windows float, desks, stack
+#            order, focus, fullscreen/floating restore), the wlroots 0.20 glue
+#            (xdg-shell toplevels, layer-shell bar, seat/cursor, headless
+#            smoke mode) and the build script.
+
+use strict;
+use warnings;
+
+use File::Temp qw(tempdir);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = "$FindBin::Bin/..";
+my $dir = "$root/desktop/compositor";
+my $wm_h = read_file("$dir/wm.h");
+my $wm_c = read_file("$dir/wm.c");
+my $main_c = read_file("$dir/main.c");
+my $build = read_file("$dir/build.sh");
+my $readme = read_file("$dir/README.md");
+my $proto = read_file("$dir/wlr-layer-shell-unstable-v1.xml");
+
+my $cc = $ENV{'CC'} || '';
+if (!length $cc) {
+	my $found = `command -v cc 2>/dev/null`;
+	chomp $found;
+	$cc = length $found ? $found : 'gcc';
+}
+
+subtest 'window-manager model compiles and its unit tests pass' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $bin = "$tmp/wm_test";
+	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/wm_test.c' -o '$bin'";
+	my $out = `$cmd 2>&1`;
+	is($? >> 8, 0, 'wm.c + wm_test.c compile') or diag($out);
+	my $run = `'$bin' 2>&1`;
+	is($? >> 8, 0, 'wm_test exits 0') or diag($run);
+	like($run, qr/wm tests: ok/, 'the model tests pass');
+};
+
+like($wm_h, qr/^#define JW_MAX_WINDOWS 128$/m, 'the model has a fixed window table');
+like($wm_h, qr/^void jw_wm_init\(jw_wm \*wm, int width, int height\);$/m,
+	'and a pure initialization');
+like($wm_c, qr/^bool jw_is_page_app\(const char \*app_id\) \{$/m,
+	'the JawnOS page is recognised by app id');
+like($wm_c, qr/strcmp\(app_id, "jawnos"\) == 0/m, 'the page app id is jawnos');
+like($wm_c, qr/^bool jw_wm_focus\(jw_wm \*wm, uint32_t id\) \{$/m,
+	'the model exposes focus');
+like($wm_c, qr/^bool jw_wm_switch_desk\(jw_wm \*wm, uint32_t desk\) \{$/m,
+	'desks are part of the model');
+like($wm_c, qr/^void jw_wm_layout\(jw_wm \*wm\) \{$/m,
+	'and a single layout pass');
+
+like($main_c, qr/wlr_backend_autocreate\(/, 'the compositor creates a wlroots backend');
+like($main_c, qr/wlr_xdg_shell_create\(/, 'and an xdg-shell');
+like($main_c, qr/wlr_layer_shell_v1_create\(/, 'and the layer-shell global for the bar');
+like($main_c, qr/wlr_scene_create\(/, 'and uses the wlroots scene graph');
+like($main_c, qr/wlr_headless_add_output\(/, 'a headless output is available for smoke tests');
+like($main_c, qr/jw_wm_add\(&server->wm, 0,/, 'xdg toplevels enter the window model');
+like($main_c, qr/apply_wm\(server\);/, 'the model layout is pushed to the scene');
+like($main_c, qr/layer_surface->initial_commit/, 'layer surfaces configure on their initial commit');
+like($main_c, qr/--headless/, 'the CLI documents headless mode');
+like($main_c, qr/SIGTERM/, 'SIGTERM exits the event loop cleanly');
+
+like($build, qr/pkg-config --exists "\$PKG"/, 'the build checks for wlroots');
+like($build, qr/wlroots-0\.20/, 'and targets wlroots 0.20');
+like($build, qr/wayland-scanner server-header/, 'it generates the layer-shell protocol header');
+like($proto, qr/<protocol name="wlr_layer_shell_unstable_v1">/, 'the vendored layer-shell XML is present');
+like($readme, qr/jawnos-compositor/, 'the README names the compositor');
+like($readme, qr/Next slices/i, 'and names the next slices');
+
+subtest 'wlroots 0.20 build check' => sub {
+	my $pkg = $ENV{'WLROOTS_PC'} || 'wlroots-0.20';
+	plan skip_all => "$pkg is not installed here"
+		unless system("pkg-config --exists $pkg 2>/dev/null") == 0;
+	my $tmp = tempdir(CLEANUP => 1);
+	my $out = `cd '$root' && sh desktop/compositor/build.sh '$tmp/jawnos-compositor' 2>&1`;
+	is($? >> 8, 0, 'desktop/compositor/build.sh builds the compositor') or diag($out);
+	ok(-x "$tmp/jawnos-compositor", 'the compositor executable exists');
+};
+
+done_testing();

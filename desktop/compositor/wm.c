@@ -1,0 +1,387 @@
+#include "wm.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static void copy_string(char *dst, size_t size, const char *src) {
+	if (src == NULL) {
+		src = "";
+	}
+	snprintf(dst, size, "%s", src);
+}
+
+bool jw_is_page_app(const char *app_id) {
+	if (app_id == NULL) {
+		return false;
+	}
+	return strcmp(app_id, "jawnos") == 0
+		|| strcmp(app_id, "jawnos-desktop") == 0;
+}
+
+void jw_wm_init(jw_wm *wm, int width, int height) {
+	memset(wm, 0, sizeof(*wm));
+	if (width < 1) {
+		width = 1;
+	}
+	if (height < 1) {
+		height = 1;
+	}
+	wm->output = (struct jw_rect){0, 0, width, height};
+	wm->usable = wm->output;
+	wm->active_desk = 1;
+	wm->next_id = 1;
+	wm->next_stack = 1;
+}
+
+void jw_wm_set_usable(jw_wm *wm, struct jw_rect usable) {
+	if (usable.width < 1) {
+		usable.width = 1;
+	}
+	if (usable.height < 1) {
+		usable.height = 1;
+	}
+	wm->usable = usable;
+	jw_wm_layout(wm);
+}
+
+struct jw_rect jw_wm_usable_area(const jw_wm *wm) {
+	return wm->usable;
+}
+
+jw_window *jw_wm_find(jw_wm *wm, uint32_t id) {
+	for (size_t i = 0; i < wm->count; i++) {
+		if (wm->windows[i].id == id) {
+			return &wm->windows[i];
+		}
+	}
+	return NULL;
+}
+
+jw_window *jw_wm_focused(const jw_wm *wm) {
+	for (size_t i = 0; i < wm->count; i++) {
+		if (wm->windows[i].focused) {
+			return (jw_window *)&wm->windows[i];
+		}
+	}
+	return NULL;
+}
+
+static void focus_window(jw_wm *wm, jw_window *win) {
+	for (size_t i = 0; i < wm->count; i++) {
+		wm->windows[i].focused = false;
+	}
+	win->focused = true;
+	win->stack = wm->next_stack++;
+}
+
+static bool visible_on(const jw_window *win, uint32_t desk) {
+	return win->mapped && !win->minimized && win->desk == desk;
+}
+
+static jw_window *top_visible(jw_wm *wm, uint32_t desk, uint32_t skip_id) {
+	jw_window *best = NULL;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		if (skip_id != 0 && win->id == skip_id) {
+			continue;
+		}
+		if (!visible_on(win, desk)) {
+			continue;
+		}
+		if (best == NULL || win->stack > best->stack) {
+			best = win;
+		}
+	}
+	return best;
+}
+
+static void refocus(jw_wm *wm, uint32_t desk, uint32_t skip_id) {
+	jw_window *next = top_visible(wm, desk, skip_id);
+	if (next != NULL) {
+		focus_window(wm, next);
+	}
+}
+
+jw_window *jw_wm_add(jw_wm *wm, uint32_t id, const char *app_id,
+		const char *title) {
+	if (wm->count >= JW_MAX_WINDOWS) {
+		return NULL;
+	}
+	if (id == 0) {
+		id = wm->next_id;
+	} else if (jw_wm_find(wm, id) != NULL) {
+		return NULL;
+	}
+	if (id >= wm->next_id) {
+		wm->next_id = id + 1;
+	}
+	jw_window *win = &wm->windows[wm->count++];
+	memset(win, 0, sizeof(*win));
+	win->id = id;
+	copy_string(win->app_id, sizeof(win->app_id), app_id);
+	copy_string(win->title, sizeof(win->title), title);
+	win->desk = wm->active_desk;
+	win->floating = !jw_is_page_app(win->app_id);
+	win->stack = wm->next_stack++;
+	jw_wm_layout(wm);
+	return win;
+}
+
+void jw_wm_update(jw_wm *wm, uint32_t id, const char *app_id,
+		const char *title) {
+	jw_window *win = jw_wm_find(wm, id);
+	if (win == NULL) {
+		return;
+	}
+	if (app_id != NULL) {
+		copy_string(win->app_id, sizeof(win->app_id), app_id);
+		if (jw_is_page_app(win->app_id)) {
+			win->floating = false;
+			win->fullscreen = false;
+		}
+	}
+	if (title != NULL) {
+		copy_string(win->title, sizeof(win->title), title);
+	}
+	jw_wm_layout(wm);
+}
+
+bool jw_wm_remove(jw_wm *wm, uint32_t id) {
+	for (size_t i = 0; i < wm->count; i++) {
+		if (wm->windows[i].id != id) {
+			continue;
+		}
+		bool was_focused = wm->windows[i].focused;
+		for (size_t j = i; j + 1 < wm->count; j++) {
+			wm->windows[j] = wm->windows[j + 1];
+		}
+		wm->count--;
+		if (was_focused) {
+			refocus(wm, wm->active_desk, 0);
+		}
+		jw_wm_layout(wm);
+		return true;
+	}
+	return false;
+}
+
+bool jw_wm_set_mapped(jw_wm *wm, uint32_t id, bool mapped) {
+	jw_window *win = jw_wm_find(wm, id);
+	if (win == NULL) {
+		return false;
+	}
+	win->mapped = mapped;
+	if (!mapped && win->focused) {
+		win->focused = false;
+		refocus(wm, wm->active_desk, id);
+	}
+	jw_wm_layout(wm);
+	return true;
+}
+
+bool jw_wm_focus(jw_wm *wm, uint32_t id) {
+	jw_window *win = jw_wm_find(wm, id);
+	if (win == NULL) {
+		return false;
+	}
+	win->minimized = false;
+	wm->active_desk = win->desk;
+	focus_window(wm, win);
+	return true;
+}
+
+bool jw_wm_set_geometry(jw_wm *wm, uint32_t id, struct jw_rect rect) {
+	jw_window *win = jw_wm_find(wm, id);
+	if (win == NULL || jw_is_page_app(win->app_id)) {
+		return false;
+	}
+	if (rect.width < 1) {
+		rect.width = 1;
+	}
+	if (rect.height < 1) {
+		rect.height = 1;
+	}
+	win->floating = true;
+	win->fullscreen = false;
+	win->geometry = rect;
+	return true;
+}
+
+bool jw_wm_toggle_floating(jw_wm *wm, uint32_t id) {
+	jw_window *win = jw_wm_find(wm, id);
+	if (win == NULL || jw_is_page_app(win->app_id)) {
+		return false;
+	}
+	if (win->floating) {
+		win->restore_geometry = win->geometry;
+		win->floating = false;
+	} else {
+		win->floating = true;
+		if (win->restore_geometry.width > 0
+				&& win->restore_geometry.height > 0) {
+			win->geometry = win->restore_geometry;
+		} else {
+			win->geometry = (struct jw_rect){0, 0, 0, 0};
+		}
+	}
+	jw_wm_layout(wm);
+	return true;
+}
+
+bool jw_wm_toggle_fullscreen(jw_wm *wm, uint32_t id) {
+	jw_window *win = jw_wm_find(wm, id);
+	if (win == NULL || jw_is_page_app(win->app_id)) {
+		return false;
+	}
+	if (win->fullscreen) {
+		win->fullscreen = false;
+		if (win->restore_geometry.width > 0
+				&& win->restore_geometry.height > 0) {
+			win->geometry = win->restore_geometry;
+		}
+	} else {
+		win->restore_geometry = win->geometry;
+		win->fullscreen = true;
+	}
+	jw_wm_layout(wm);
+	return true;
+}
+
+bool jw_wm_set_minimized(jw_wm *wm, uint32_t id, bool minimized) {
+	jw_window *win = jw_wm_find(wm, id);
+	if (win == NULL) {
+		return false;
+	}
+	win->minimized = minimized;
+	if (minimized && win->focused) {
+		win->focused = false;
+		refocus(wm, wm->active_desk, id);
+	}
+	jw_wm_layout(wm);
+	return true;
+}
+
+size_t jw_wm_stack_order(const jw_wm *wm, jw_window **out, size_t max) {
+	size_t count = 0;
+	for (size_t i = 0; i < wm->count && count < max; i++) {
+		jw_window *win = (jw_window *)&wm->windows[i];
+		if (!visible_on(win, wm->active_desk)) {
+			continue;
+		}
+		size_t pos = count;
+		while (pos > 0 && out[pos - 1]->stack > win->stack) {
+			out[pos] = out[pos - 1];
+			pos--;
+		}
+		out[pos] = win;
+		count++;
+	}
+	return count;
+}
+
+bool jw_wm_cycle(jw_wm *wm, int direction) {
+	jw_window *order[JW_MAX_WINDOWS];
+	size_t count = 0;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		if (visible_on(win, wm->active_desk)) {
+			order[count++] = win;
+		}
+	}
+	if (count == 0) {
+		return false;
+	}
+	size_t focused = count;
+	for (size_t i = 0; i < count; i++) {
+		if (order[i]->focused) {
+			focused = i;
+			break;
+		}
+	}
+	size_t next;
+	if (focused == count) {
+		next = direction >= 0 ? count - 1 : 0;
+	} else if (direction >= 0) {
+		next = (focused + 1) % count;
+	} else {
+		next = (focused + count - 1) % count;
+	}
+	focus_window(wm, order[next]);
+	return true;
+}
+
+bool jw_wm_switch_desk(jw_wm *wm, uint32_t desk) {
+	if (desk == 0) {
+		return false;
+	}
+	if (desk == wm->active_desk) {
+		return true;
+	}
+	wm->active_desk = desk;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		win->focused = false;
+		if (jw_is_page_app(win->app_id)) {
+			win->desk = desk;
+		}
+	}
+	jw_wm_layout(wm);
+	refocus(wm, desk, 0);
+	return true;
+}
+
+void jw_wm_layout(jw_wm *wm) {
+	struct jw_rect usable = wm->usable;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		if (win->desk != wm->active_desk) {
+			continue;
+		}
+		if (jw_is_page_app(win->app_id)) {
+			win->floating = false;
+		}
+		if (win->minimized) {
+			continue;
+		}
+		if (!win->floating || win->fullscreen
+				|| jw_is_page_app(win->app_id)) {
+			win->geometry = usable;
+			continue;
+		}
+		if (win->geometry.width <= 0 || win->geometry.height <= 0) {
+			int width = usable.width * 7 / 10;
+			int height = usable.height * 7 / 10;
+			if (width < 1) {
+				width = 1;
+			}
+			if (height < 1) {
+				height = 1;
+			}
+			win->geometry = (struct jw_rect){
+				usable.x + (usable.width - width) / 2,
+				usable.y + (usable.height - height) / 2,
+				width,
+				height,
+			};
+		}
+	}
+}
+
+jw_window *jw_wm_at(jw_wm *wm, int x, int y) {
+	jw_window *best = NULL;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		if (!visible_on(win, wm->active_desk)) {
+			continue;
+		}
+		if (x < win->geometry.x || y < win->geometry.y
+				|| x >= win->geometry.x + win->geometry.width
+				|| y >= win->geometry.y + win->geometry.height) {
+			continue;
+		}
+		if (best == NULL || win->stack > best->stack) {
+			best = win;
+		}
+	}
+	return best;
+}

@@ -1,0 +1,209 @@
+#include "wm.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+static int failures = 0;
+
+#define CHECK(expr) do { \
+	if (!(expr)) { \
+		fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+		failures++; \
+	} \
+} while (0)
+
+static bool rect_eq(struct jw_rect a, struct jw_rect b) {
+	return a.x == b.x && a.y == b.y
+		&& a.width == b.width && a.height == b.height;
+}
+
+static void test_page_fills_usable_and_native_floats(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+
+	jw_window *page = jw_wm_add(&wm, 0, "jawnos", "JawnOS");
+	CHECK(page != NULL);
+	CHECK(!page->floating);
+	CHECK(rect_eq(page->geometry, (struct jw_rect){0, 30, 1000, 670}));
+
+	jw_window *term = jw_wm_add(&wm, 0, "foot", "Terminal");
+	CHECK(term != NULL);
+	CHECK(term->floating);
+	CHECK(term->geometry.width == 700);
+	CHECK(term->geometry.height == 469);
+	CHECK(term->geometry.x == 150);
+	CHECK(term->geometry.y == 130);
+
+	jw_window *page2 = jw_wm_add(&wm, 0, "jawnos-desktop", "JawnOS");
+	CHECK(page2 != NULL);
+	CHECK(!page2->floating);
+	CHECK(rect_eq(page2->geometry, wm.usable));
+}
+
+static void test_app_id_update_makes_page(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 800, 600);
+	jw_window *win = jw_wm_add(&wm, 42, "", "");
+	CHECK(win != NULL);
+	CHECK(win->floating);
+	jw_wm_update(&wm, 42, "jawnos", "JawnOS");
+	win = jw_wm_find(&wm, 42);
+	CHECK(win != NULL);
+	CHECK(!win->floating);
+	CHECK(rect_eq(win->geometry, wm.usable));
+	CHECK(jw_wm_add(&wm, 42, "foot", "duplicate") == NULL);
+}
+
+static void test_stack_focus_and_hit_test(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *one = jw_wm_add(&wm, 2, "foot", "One");
+	jw_window *two = jw_wm_add(&wm, 3, "foot", "Two");
+	(void)page;
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	CHECK(jw_wm_set_mapped(&wm, 3, true));
+
+	CHECK(jw_wm_focus(&wm, 2));
+	CHECK(jw_wm_focused(&wm) == jw_wm_find(&wm, 2));
+	CHECK(jw_wm_at(&wm, 500, 300) == one);
+	CHECK(jw_wm_focus(&wm, 3));
+	CHECK(jw_wm_at(&wm, 500, 300) == two);
+
+	jw_window *order[JW_MAX_WINDOWS];
+	size_t count = jw_wm_stack_order(&wm, order, JW_MAX_WINDOWS);
+	CHECK(count == 3);
+	CHECK(order[0] == page);
+	CHECK(order[1] == one);
+	CHECK(order[2] == two);
+
+	/* cycle wraps through the visible stack */
+	CHECK(jw_wm_cycle(&wm, -1));
+	CHECK(jw_wm_focused(&wm) == one);
+	CHECK(jw_wm_cycle(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == two);
+	CHECK(jw_wm_cycle(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == page);
+}
+
+static void test_close_refocuses_top(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	CHECK(jw_wm_focus(&wm, 2));
+	CHECK(jw_wm_remove(&wm, 2));
+	CHECK(jw_wm_focused(&wm) == page);
+	CHECK(jw_wm_find(&wm, 2) == NULL);
+	CHECK(jw_wm_remove(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == NULL);
+	CHECK(!jw_wm_remove(&wm, 999));
+	(void)term;
+}
+
+static void test_floating_and_fullscreen_restore(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	struct jw_rect floating = term->geometry;
+	CHECK(!jw_wm_toggle_floating(&wm, 1));
+	CHECK(jw_wm_toggle_floating(&wm, 2));
+	CHECK(!term->floating);
+	CHECK(rect_eq(term->geometry, wm.usable));
+	CHECK(jw_wm_toggle_floating(&wm, 2));
+	CHECK(term->floating);
+	CHECK(rect_eq(term->geometry, floating));
+
+	CHECK(jw_wm_toggle_fullscreen(&wm, 2));
+	CHECK(term->fullscreen);
+	CHECK(rect_eq(term->geometry, wm.usable));
+	CHECK(jw_wm_toggle_fullscreen(&wm, 2));
+	CHECK(!term->fullscreen);
+	CHECK(rect_eq(term->geometry, floating));
+	CHECK(!jw_wm_toggle_fullscreen(&wm, 1));
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){10, 40, 300, 200}));
+	CHECK(rect_eq(term->geometry, (struct jw_rect){10, 40, 300, 200}));
+	CHECK(!jw_wm_set_geometry(&wm, 1, (struct jw_rect){0, 0, 10, 10}));
+	(void)page;
+}
+
+static void test_minimized_hides_and_restores_focus(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	CHECK(jw_wm_focus(&wm, 2));
+	CHECK(jw_wm_set_minimized(&wm, 2, true));
+	CHECK(term->minimized);
+	CHECK(jw_wm_focused(&wm) == page);
+	CHECK(jw_wm_at(&wm, 500, 300) == page);
+	CHECK(jw_wm_set_minimized(&wm, 2, false));
+	CHECK(!term->minimized);
+	CHECK(jw_wm_focus(&wm, 2));
+	CHECK(jw_wm_focused(&wm) == term);
+}
+
+static void test_desks_move_page_and_keep_native(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	CHECK(jw_wm_switch_desk(&wm, 2));
+	CHECK(wm.active_desk == 2);
+	CHECK(page->desk == 2);
+	CHECK(term->desk == 1);
+	jw_window *order[JW_MAX_WINDOWS];
+	CHECK(jw_wm_stack_order(&wm, order, JW_MAX_WINDOWS) == 1);
+	CHECK(order[0] == page);
+	CHECK(jw_wm_at(&wm, 500, 300) == page);
+	CHECK(jw_wm_cycle(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == page);
+	CHECK(!jw_wm_switch_desk(&wm, 0));
+	CHECK(jw_wm_switch_desk(&wm, 1));
+	CHECK(page->desk == 1);
+	CHECK(jw_wm_find(&wm, 2) == term);
+	CHECK(jw_wm_stack_order(&wm, order, JW_MAX_WINDOWS) == 2);
+}
+
+static void test_usable_area_change_relayouts(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1366, 768);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	CHECK(rect_eq(page->geometry, (struct jw_rect){0, 0, 1366, 768}));
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1366, 738});
+	CHECK(rect_eq(page->geometry, (struct jw_rect){0, 30, 1366, 738}));
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(term->geometry.width == 956);
+	CHECK(term->geometry.height == 516);
+	CHECK(term->geometry.x == 205);
+	CHECK(term->geometry.y == 141);
+}
+
+int main(void) {
+	test_page_fills_usable_and_native_floats();
+	test_app_id_update_makes_page();
+	test_stack_focus_and_hit_test();
+	test_close_refocuses_top();
+	test_floating_and_fullscreen_restore();
+	test_minimized_hides_and_restores_focus();
+	test_desks_move_page_and_keep_native();
+	test_usable_area_change_relayouts();
+	if (failures > 0) {
+		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
+		return 1;
+	}
+	printf("wm tests: ok\n");
+	return 0;
+}

@@ -1,0 +1,78 @@
+/* The compositor's window-manager policy, kept free of wlroots and I/O.
+ *
+ * The wlroots glue in main.c owns surfaces, seats and the scene graph; this
+ * model owns the rules every window shares: which window is the JawnOS page,
+ * what floats, the stack order, desks and the usable area left by the session
+ * bar. Keeping it pure lets the policy be unit-tested without a compositor.
+ */
+#ifndef JAWNOS_WM_H
+#define JAWNOS_WM_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define JW_MAX_WINDOWS 128
+#define JW_APP_MAX 128
+#define JW_TITLE_MAX 256
+
+struct jw_rect {
+	int x, y, width, height;
+};
+
+typedef struct jw_window {
+	uint32_t id;
+	char app_id[JW_APP_MAX];
+	char title[JW_TITLE_MAX];
+	struct jw_rect geometry;
+	struct jw_rect restore_geometry;
+	bool mapped;
+	bool floating;
+	bool minimized;
+	bool fullscreen;
+	bool focused;
+	uint32_t desk;
+	uint64_t stack; /* higher is nearer the top */
+} jw_window;
+
+typedef struct jw_wm {
+	jw_window windows[JW_MAX_WINDOWS];
+	size_t count;
+	uint32_t next_id;
+	uint64_t next_stack;
+	uint32_t active_desk;
+	struct jw_rect output;
+	struct jw_rect usable;
+} jw_wm;
+
+void jw_wm_init(jw_wm *wm, int width, int height);
+bool jw_is_page_app(const char *app_id);
+
+void jw_wm_set_usable(jw_wm *wm, struct jw_rect usable);
+struct jw_rect jw_wm_usable_area(const jw_wm *wm);
+
+jw_window *jw_wm_add(jw_wm *wm, uint32_t id, const char *app_id,
+		const char *title);
+jw_window *jw_wm_find(jw_wm *wm, uint32_t id);
+jw_window *jw_wm_focused(const jw_wm *wm);
+void jw_wm_update(jw_wm *wm, uint32_t id, const char *app_id,
+		const char *title);
+bool jw_wm_remove(jw_wm *wm, uint32_t id);
+bool jw_wm_set_mapped(jw_wm *wm, uint32_t id, bool mapped);
+
+bool jw_wm_focus(jw_wm *wm, uint32_t id);
+bool jw_wm_set_geometry(jw_wm *wm, uint32_t id, struct jw_rect rect);
+bool jw_wm_toggle_floating(jw_wm *wm, uint32_t id);
+bool jw_wm_toggle_fullscreen(jw_wm *wm, uint32_t id);
+bool jw_wm_set_minimized(jw_wm *wm, uint32_t id, bool minimized);
+
+bool jw_wm_cycle(jw_wm *wm, int direction);
+bool jw_wm_switch_desk(jw_wm *wm, uint32_t desk);
+
+void jw_wm_layout(jw_wm *wm);
+jw_window *jw_wm_at(jw_wm *wm, int x, int y);
+
+/* Visible windows on the active desk, bottom to top. Returns the count. */
+size_t jw_wm_stack_order(const jw_wm *wm, jw_window **out, size_t max);
+
+#endif
