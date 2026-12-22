@@ -1,0 +1,85 @@
+#!/bin/sh
+# Services started inside a JawnOS compositor session.
+#
+# Run by jawnos-compositor's --startup after it has created the Wayland socket
+# and set WAYLAND_DISPLAY. The old session's exec lines are replaced here: audio/jawn/the
+# desktop view, the session bar, wallpaper, app-time watcher, idle policy and
+# the polkit agent. XFCE tray applets are intentionally not started.
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+JAWNOS_ROOT=${JAWNOS_ROOT:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
+DRY_RUN=${JAWNOS_COMPOSITOR_SESSION_DRY_RUN:-0}
+
+POLKIT=/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
+
+export XCURSOR_THEME=${XCURSOR_THEME:-breeze-cursors-snow}
+export XCURSOR_SIZE=${XCURSOR_SIZE:-31}
+export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-jawnos}
+export XDG_SESSION_TYPE=wayland
+
+if [ "$DRY_RUN" = 1 ]; then
+	echo "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP"
+	echo "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP"
+	echo "$POLKIT"
+	echo "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
+	echo "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
+	echo "$JAWNOS_ROOT/desktop/jawnos-shell"
+	echo "$JAWNOS_ROOT/desktop/jawnos-usage"
+	echo "/usr/local/bin/jawnos-display --once"
+	echo "$JAWNOS_ROOT/desktop/jawnos-idle"
+	exit 0
+fi
+
+# Make the session's Wayland socket visible to systemd --user units (the
+# floating voice widget and anything else started from a unit).
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+	dbus-update-activation-environment --systemd \
+		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>/dev/null || true
+fi
+if command -v systemctl >/dev/null 2>&1; then
+	systemctl --user import-environment \
+		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>/dev/null || true
+fi
+
+pids=""
+run_bg() {
+	"$@" &
+	pids="$pids $!"
+}
+
+run_bg_unless_no() {
+	if [ -x "$1" ]; then
+		shift
+		run_bg "$@"
+	fi
+}
+
+if [ -x "$POLKIT" ]; then
+	run_bg "$POLKIT"
+fi
+if [ -x /usr/local/bin/jawnos-display ]; then
+	/usr/local/bin/jawnos-display --once >/dev/null 2>&1 || true
+fi
+
+# The desktop session script starts audio, jawn and the web view; keep it in
+# the background so the rest of the session comes up alongside it.
+run_bg "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
+run_bg "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
+run_bg "$JAWNOS_ROOT/desktop/jawnos-shell"
+run_bg_unless_no "$JAWNOS_ROOT/desktop/jawnos-usage" \
+	"$JAWNOS_ROOT/desktop/jawnos-usage"
+run_bg "$JAWNOS_ROOT/desktop/jawnos-idle"
+
+finish() {
+	for pid in $pids; do
+		kill "$pid" 2>/dev/null || true
+	done
+}
+trap finish TERM INT HUP
+
+# Keep the startup process alive while any service runs; when the desktop
+# session exits, tear down the rest so the compositor is not left with
+# orphaned session helpers.
+wait || true
+finish

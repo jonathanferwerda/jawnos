@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=JawnOS Compositor
+Comment=JawnOS desktop on the JawnOS Wayland compositor
+Exec=@SESSION@
+Type=Application
+DesktopNames=jawnos

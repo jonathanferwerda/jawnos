@@ -1,0 +1,49 @@
+#!/bin/sh
+# Start a JawnOS desktop session on the JawnOS Wayland compositor.
+#
+# The compositor owns DRM/input and creates the Wayland socket; its --startup
+# command runs the session services once WAYLAND_DISPLAY is ready. Keep this
+# wrapper responsible only for the session environment and the compositor
+# command, so a Wayland session entry can point at one path.
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+JAWNOS_ROOT=${JAWNOS_ROOT:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
+COMPOSITOR=${JAWNOS_COMPOSITOR:-$JAWNOS_ROOT/desktop/compositor/build/jawnos-compositor}
+SERVICES=${JAWNOS_COMPOSITOR_SERVICES:-$HERE/jawnos-compositor-session-services}
+DRY_RUN=${JAWNOS_COMPOSITOR_SESSION_DRY_RUN:-0}
+
+for arg in "$@"; do
+	case "$arg" in
+		--dry-run)
+			DRY_RUN=1
+			;;
+		-h|--help)
+			echo "usage: $0 [--dry-run]"
+			exit 0
+			;;
+		*)
+			echo "jawnos-compositor-session: unknown argument: $arg" >&2
+			exit 2
+			;;
+	esac
+done
+
+export XCURSOR_THEME=${XCURSOR_THEME:-breeze-cursors-snow}
+export XCURSOR_SIZE=${XCURSOR_SIZE:-31}
+export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-jawnos}
+export XDG_SESSION_TYPE=wayland
+
+if [ "$DRY_RUN" = 1 ]; then
+	printf 'root: %s\n' "$JAWNOS_ROOT"
+	printf 'build: sh %s %s\n' \
+		"$JAWNOS_ROOT/desktop/compositor/build.sh" "$COMPOSITOR"
+	printf 'exec: %s --startup %s\n' "$COMPOSITOR" "$SERVICES"
+	exit 0
+fi
+
+if [ ! -x "$COMPOSITOR" ]; then
+	sh "$JAWNOS_ROOT/desktop/compositor/build.sh" "$COMPOSITOR"
+fi
+
+exec "$COMPOSITOR" --startup "$SERVICES"

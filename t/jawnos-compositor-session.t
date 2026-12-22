@@ -1,0 +1,91 @@
+# tests-for: desktop/wayland/jawnos-compositor-session desktop/wayland/jawnos-compositor-session-services desktop/wayland/jawnos-compositor.desktop.in desktop/wayland/jawnos-session
+# covers:    the JawnOS compositor session wrapper, its startup services script
+#            and the LightDM/Wayland session entry template: the compositor is
+#            launched with --startup running the existing session services
+#            without Sway, and the entry template installs a selectable session.
+
+use strict;
+use warnings;
+
+use File::Temp qw(tempdir);
+use FindBin;
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = "$FindBin::Bin/..";
+my $wayland = "$root/desktop/wayland";
+my $session = "$wayland/jawnos-compositor-session";
+my $services = "$wayland/jawnos-compositor-session-services";
+my $entry = "$wayland/jawnos-compositor.desktop.in";
+my $existing = "$wayland/jawnos-session";
+
+my $session_src = read_file($session);
+my $services_src = read_file($services);
+my $entry_src = read_file($entry);
+my $existing_src = read_file($existing);
+
+ok(-f $session, 'the compositor session wrapper exists');
+ok(-x $session, 'the compositor session wrapper is executable');
+ok(-f $services, 'the startup services script exists');
+ok(-x $services, 'the startup services script is executable');
+ok(-f $entry, 'the session entry template exists');
+
+for my $pair ([$session, 'compositor session wrapper'],
+		[$services, 'compositor services script']) {
+	my ($path, $label) = @$pair;
+	my $out = `sh -n '$path' 2>&1`;
+	is($? >> 8, 0, "$label passes sh -n") or diag($out);
+}
+
+like($session_src, qr/^set -eu$/m, 'the session wrapper is strict POSIX sh');
+like($session_src, qr/XCURSOR_THEME=\$\{XCURSOR_THEME:-breeze-cursors-snow\}/,
+	'it exports the house cursor theme');
+like($session_src, qr/XCURSOR_SIZE=\$\{XCURSOR_SIZE:-31\}/,
+	'and cursor size');
+like($session_src, qr/XDG_CURRENT_DESKTOP=\$\{XDG_CURRENT_DESKTOP:-jawnos\}/,
+	'and the JawnOS desktop name');
+like($session_src, qr/XDG_SESSION_TYPE=wayland/, 'and the Wayland session type');
+like($session_src, qr/desktop\/compositor\/build\.sh/, 'it builds the compositor when missing');
+like($session_src, qr/--startup/, 'and starts the compositor with the services script');
+
+my $dry = `JAWNOS_COMPOSITOR_SESSION_DRY_RUN=1 sh '$session' 2>&1`;
+is($? >> 8, 0, 'the session wrapper supports dry-run') or diag($dry);
+like($dry, qr/desktop\/compositor\/build\/jawnos-compositor/,
+	'the dry-run names the compositor binary');
+like($dry, qr/--startup/, 'the dry-run includes --startup');
+like($dry, qr/jawnos-compositor-session-services/,
+	'and points --startup at the services script');
+my $dry_arg = `sh '$session' --dry-run 2>&1`;
+is($? >> 8, 0, '--dry-run is accepted as an argument') or diag($dry_arg);
+like($dry_arg, qr/--startup/, 'and prints the same command');
+
+like($services_src, qr/^set -eu$/m, 'the services script is strict POSIX sh');
+like($services_src, qr/jawnos-session/, 'it starts the existing session script');
+like($services_src, qr/jawnos-wallpaper/, 'and the wallpaper helper');
+like($services_src, qr/jawnos-shell/, 'and the session bar');
+like($services_src, qr/jawnos-usage/, 'and the app-time watcher');
+like($services_src, qr/jawnos-idle/, 'and the idle helper');
+like($services_src, qr/polkit-gnome-authentication-agent-1/,
+	'and the polkit agent');
+unlike($services_src, qr/\bsway\b/i, 'it does not depend on Sway');
+like($services_src, qr/dbus-update-activation-environment/,
+	'it exports WAYLAND_DISPLAY to systemd --user');
+like($services_src, qr/systemctl --user import-environment/,
+	'through both activation and user manager paths');
+
+my $sdry = `JAWNOS_COMPOSITOR_SESSION_DRY_RUN=1 sh '$services' 2>&1`;
+is($? >> 8, 0, 'the services script supports dry-run') or diag($sdry);
+for my $name (qw(jawnos-session jawnos-wallpaper jawnos-shell jawnos-usage jawnos-idle)) {
+	like($sdry, qr/\Q$name\E/, "the services dry-run names $name");
+}
+like($sdry, qr/polkit-gnome/, 'the services dry-run names the polkit agent');
+
+like($entry_src, qr/^\[Desktop Entry\]$/m, 'the session entry has a Desktop Entry');
+like($entry_src, qr/^Name=JawnOS Compositor$/m, 'with the compositor name');
+like($entry_src, qr/^Exec=\@SESSION\@$/m, 'and a configurable Exec placeholder');
+like($entry_src, qr/^Type=Application$/m, 'and the application type');
+like($entry_src, qr/^DesktopNames=jawnos$/m, 'and the JawnOS desktop name');
+
+like($existing_src, qr/--webview/, 'the existing session script is still the desktop launcher');
+
+done_testing();
