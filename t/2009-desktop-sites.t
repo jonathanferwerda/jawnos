@@ -55,6 +55,10 @@ like($usage, qr/WM_CLASS/, 'and the window class');
 like($usage, qr/xprop/, 'using xprop');
 like($usage, qr/^def resolve_source/m, 'it chooses Sway or X11');
 like($usage, qr/--source/, 'and the source can be forced');
+like($usage, qr/^def stop_process\(proc, timeout=2\.0\):/m,
+	'the watcher stops and reaps its swaymsg subscriber');
+like($usage, qr/^\s+stop_process\(proc\)$/m,
+	'and uses the helper in its subscribe loop');
 like($usage, qr/^def code_stamp/m, 'it stamps the files it runs');
 like($usage, qr/def _check_restart/, 'and checks the stamp after a flush');
 like($usage, qr/RESTART_EXIT/, 'asking main for a re-exec');

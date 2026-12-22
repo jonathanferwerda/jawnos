@@ -342,6 +342,53 @@ class X11WatcherTests(unittest.TestCase):
         self.assertEqual(app[0]["title"], "Example - Firefox")
 
 
+class StopProcessTests(unittest.TestCase):
+    class FakeProc:
+        def __init__(self, wait_times=None):
+            self.calls = []
+            self.waits = 0
+            self._wait_times = list(wait_times or [])
+
+        def terminate(self):
+            self.calls.append("terminate")
+
+        def wait(self, timeout=None):
+            self.calls.append("wait")
+            self.waits += 1
+            if self._wait_times:
+                outcome = self._wait_times.pop(0)
+                if outcome is not None:
+                    raise outcome
+
+        def kill(self):
+            self.calls.append("kill")
+
+    def test_terminate_and_wait_is_enough(self):
+        proc = self.FakeProc()
+        usage.stop_process(proc)
+        self.assertEqual(proc.calls, ["terminate", "wait"])
+
+    def test_a_wait_timeout_kills_and_reaps(self):
+        proc = self.FakeProc([subprocess.TimeoutExpired("swaymsg", 2)])
+        usage.stop_process(proc)
+        self.assertEqual(proc.calls, ["terminate", "wait", "kill", "wait"])
+        self.assertEqual(proc.waits, 2)
+
+    def test_a_failed_kill_still_tries_to_reap(self):
+        class BadKill(self.FakeProc):
+            def kill(self):
+                self.calls.append("kill")
+                raise OSError("gone")
+
+        proc = BadKill([subprocess.TimeoutExpired("swaymsg", 2)])
+        usage.stop_process(proc)
+        self.assertEqual(proc.calls[-1], "wait")
+        self.assertEqual(proc.waits, 2)
+
+    def test_none_is_a_noop(self):
+        usage.stop_process(None)
+
+
 class CodeStampTests(unittest.TestCase):
     def test_stamp_moves_with_content(self):
         with tempfile.TemporaryDirectory() as folder:

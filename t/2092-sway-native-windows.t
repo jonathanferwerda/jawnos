@@ -86,7 +86,7 @@ like($shell, qr/native_windows\.action\(con_id, name\)/,
 
 like($sway, qr/for_window \[app_id="\.\*"\] floating enable/,
 	'native apps float over the JawnOS page');
-like($sway, qr/for_window \[app_id="\^\(jawnos\|jawnos-desktop\)\$"\] floating disable/,
+like($sway, qr/for_window \[app_id="\^\(jawnos\|jawnos-desktop\)\$"\] floating disable, border none/,
 	'and the page itself stays the one tiled window');
 like($sway, qr/^no_focus \[app_id="\^\(jawnos-voice-widget\|jawnos-voice\)\$" title="\^Jawn\$"\]/m,
 	'the floating Jawn widget cannot steal focus on a Wayland re-map (the Guide panel still can)');

@@ -33,8 +33,10 @@ like($live, qr/layer-shell panel with a 30px exclusive zone/,
 # --- the manager is an ordinary tiled window ------------------------------
 unlike($live, qr/for_window\s+\[app_id="\^\(jawnos\|jawnos-desktop\)\$"\][^\n]*fullscreen/,
 	'the live image does not force-fullscreen the manager');
-unlike($live, qr/for_window\s+\[app_id="\^\(jawnos\|jawnos-desktop\)\$"\]/,
-	'and sets no window rule on the manager at all');
+like($live, qr/^for_window \[app_id="\^\(jawnos\|jawnos-desktop\)\$"\] border none$/m,
+	'the live image keeps the manager flush with the screen edges');
+unlike($live, qr/for_window\s+\[app_id="\^\(jawnos\|jawnos-desktop\)\$"\][^\n]*(floating|fullscreen)/,
+	'and sets no float or fullscreen rule on the manager');
 unlike($installed, qr/for_window\s+\[app_id="\^\(jawnos\|jawnos-desktop\)\$"\][^\n]*fullscreen/,
 	'the installed session does not force-fullscreen it either');
 

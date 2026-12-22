@@ -133,6 +133,26 @@ def _sway_env():
     return env
 
 
+def stop_process(proc, timeout=2.0):
+    """Stop a child and always reap it, so an exited swaymsg never lingers."""
+    if proc is None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=timeout)
+        return
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=timeout)
+    except Exception:
+        pass
+
+
 def get_workspaces():
     value = swaymsg(["-t", "get_workspaces"])
     return value if isinstance(value, list) else []
@@ -967,15 +987,7 @@ class FocusWatcher:
             except OSError as exc:
                 self.log.warning("could not subscribe to Sway: %s", exc)
             finally:
-                if proc is not None:
-                    try:
-                        proc.terminate()
-                        proc.wait(timeout=2)
-                    except Exception:
-                        try:
-                            proc.kill()
-                        except OSError:
-                            pass
+                stop_process(proc)
             if not self.stop.is_set():
                 self.stop.wait(5)
 
