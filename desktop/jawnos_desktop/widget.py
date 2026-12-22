@@ -1176,8 +1176,9 @@ class FloatingJawn:
         window.connect("destroy", self._on_destroy)
         window.connect("button-press-event", self._on_window_press)
         window.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK
+                          | Gdk.EventMask.LEAVE_NOTIFY_MASK
                           | Gdk.EventMask.POINTER_MOTION_MASK
-                          | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+                          | Gdk.EventMask.BUTTON1_MOTION_MASK)
         window.connect("enter-notify-event", self._bubble_interacted)
         window.connect("motion-notify-event", self._bubble_interacted)
         window.connect("motion-notify-event", self._on_local_pointer_motion)
@@ -1449,7 +1450,8 @@ class FloatingJawn:
         self.portrait.add_events(
             Gdk.EventMask.BUTTON_PRESS_MASK
             | Gdk.EventMask.BUTTON_RELEASE_MASK
-            | Gdk.EventMask.POINTER_MOTION_MASK)
+            | Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.BUTTON1_MOTION_MASK)
         self.portrait.connect("button-press-event", self._on_face_press)
         self.portrait.connect("button-release-event", self._on_face_release)
         self.portrait.connect("motion-notify-event", self._on_face_motion)
@@ -2083,6 +2085,11 @@ class FloatingJawn:
     def _on_local_pointer_leave(self, *_args):
         if not self.layer_shell:
             return False
+        if getattr(self, "_bubble_typing", False):
+            # Sway does not implement the on-demand keyboard mode (protocol
+            # v4); the typing window holds an exclusive layer keyboard, so a
+            # pointer leaving us hands the keys back to other windows.
+            self._set_bubble_typing_focus(False)
         if self.gaze_x or self.gaze_y:
             self.gaze_x = 0
             self.gaze_y = 0
@@ -4553,12 +4560,14 @@ class FloatingJawn:
             return False
         if self.layer_shell and GtkLayerShell is not None:
             # Layer-shell keyboard mode replaces the X11 window hint: NONE is
-            # the desk ornament; ON_DEMAND lets the Ask entry take the keys
-            # while someone is typing, without mapping a new window.
+            # the desk ornament; EXCLUSIVE lets the Ask entry take the keys
+            # while someone is typing. Sway does not honour ON_DEMAND (that is
+            # layer-shell v4), so _on_local_pointer_leave and _hide_bubble
+            # hand the keyboard back when the interaction is over.
             try:
                 GtkLayerShell.set_keyboard_mode(
                     self.window,
-                    GtkLayerShell.KeyboardMode.ON_DEMAND if want
+                    GtkLayerShell.KeyboardMode.EXCLUSIVE if want
                     else GtkLayerShell.KeyboardMode.NONE)
                 if want:
                     self.window.present()

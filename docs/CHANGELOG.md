@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6771 - sway desktop: take the layer keyboard exclusively while the bubble Ask entry wants typing (Sway ignores on-demand), release it when the pointer leaves, and request button-1 motion for Wayland drags
 - v0.1.6770 - guide gestures: faster detection (2-sample confirm, 120ms sampling, 6s/2s watch) and middle finger wins over one-finger
 - v0.1.6769 - marketing: weekly digest drafts, supporters page, sponsor plumbing
 - v0.1.6768 - guide gestures: fifteen gestures with icons, typed text always compiles, landmark holds confirm on their own score

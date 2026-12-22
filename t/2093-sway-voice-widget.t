@@ -36,8 +36,7 @@ like($widget, qr/GtkLayerShell\.set_layer\(window, GtkLayerShell\.Layer\.OVERLAY
 like($widget, qr/GtkLayerShell\.set_exclusive_zone\(window, -1\)/,
 	'and reserves no desk space');
 like($widget, qr/GtkLayerShell\.KeyboardMode\.ON_DEMAND if keyboard/,
-	'keyboard mode is opt-in, not a focus steal');
-like($widget, qr/def _window_origin\(self\):/, 'the widget tracks its own origin on Wayland');
+	'keyboard mode is opt-in, not a focus steal');like($widget, qr/def _window_origin\(self\):/, 'the widget tracks its own origin on Wayland');
 like($widget, qr/def _move_window\(self, left, top\):/,
 	'and moves by layer margins instead of window.move()');
 like($widget, qr/GtkLayerShell\.set_margin\(\n\s+self\.window, GtkLayerShell\.Edge\.LEFT, left\)/,
@@ -87,8 +86,10 @@ like($widget, qr/if self\.layer_shell and GtkLayerShell is not None:\n\s+GtkLaye
 # Typing focus: layer keyboard mode instead of an X11 window hint re-map.
 like($widget, qr/if self\.layer_shell and GtkLayerShell is not None:\n\s+# Layer-shell keyboard mode replaces the X11 window hint/,
 	'the bubble entry uses layer keyboard mode on Wayland');
-like($widget, qr/GtkLayerShell\.KeyboardMode\.ON_DEMAND if want/,
-	'asking to type lifts the keyboard mode on demand');
+like($widget, qr/GtkLayerShell\.KeyboardMode\.EXCLUSIVE if want/,
+	'asking to type takes the layer keyboard');
+like($widget, qr/so _on_local_pointer_leave and _hide_bubble\n\s+# hand the keyboard back/,
+	'and the keyboard is handed back when the pointer leaves or the bubble hides');
 like($widget, qr/if not self\.window or self\.layer_shell:\n\s+return False\n\s+try:\n\s+self\.window\.set_keep_above\(True\)/,
 	'the periodic X11 restack does nothing on the layer surface');
 
