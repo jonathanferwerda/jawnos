@@ -266,6 +266,41 @@ require(root() . '/perl/crew.pl');
 	is_deeply([ subs::say_piper_argv() ], [ '/opt/piper' ],
 		'a desktop runs piper directly');
 }
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $bundle_dir = "$tmp/home/.local/share/jawnos/piper";
+	make_path("$tmp/usr/bin", "$tmp/usr/libexec/glibc", $bundle_dir);
+	my $loader = "$tmp/usr/bin/ld-linux-aarch64.so.1";
+	write_file($loader, "#!/bin/sh\n"); chmod 0755, $loader;
+	my $apk_piper = "$tmp/usr/bin/piper";
+	write_file($apk_piper, "#!/bin/sh\n"); chmod 0755, $apk_piper;
+	my $installed_piper = "$bundle_dir/piper";
+	write_file($installed_piper, "#!/bin/sh\n"); chmod 0755, $installed_piper;
+	no warnings 'redefine';
+	local $subs::device = 'mobile';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp/home}; return $p };
+	{
+		local *JawnOS::Platform::tool_path = sub {
+			my ($name) = @_;
+			return $apk_piper if $name eq 'piper';
+			return undef;
+		};
+		is(subs::say_piper_binary(), $apk_piper,
+			'the app runtime prefers the APK patched piper over the bundle binary');
+	}
+	{
+		local *subs::say_piper_binary = sub { return $apk_piper };
+		local *JawnOS::Platform::tool_path = sub {
+			my ($name) = @_;
+			return $loader if $name eq 'ld-linux-aarch64.so.1';
+			return $apk_piper if $name eq 'piper';
+			return undef;
+		};
+		is_deeply([ subs::say_piper_argv() ],
+			[ $loader, '--library-path', "$tmp/usr/libexec/glibc:$bundle_dir", $apk_piper ],
+			'the APK piper runs under the loader with the bundle library dir');
+	}
+}
 
 # --- the daemon's life: start, answer, reload, stop -------------------------
 my $ffmpeg = '';

@@ -88,6 +88,15 @@ sub say_fallback_voice {
 # dependency step's copy wins, then a piper on PATH; the repo's own bundle is the
 # desktop last resort (on the phone it is the wrong architecture).
 sub say_piper_binary {
+	if ($device eq 'mobile') {
+		# The app runtime's APK carries the patched glibc piper CLI (bin/piper);
+		# prefer it to the bundle's stock binary when its glibc loader is present.
+		my $loader = &subs::home('~/../usr/bin/ld-linux-aarch64.so.1');
+		if (-x $loader) {
+			my $apk = JawnOS::Platform::tool_path('piper');
+			return $apk if defined $apk && length $apk;
+		}
+	}
 	# installed by the dependency step (scripts/jawnos_deps.pl --extras); a glibc
 	# build, run through the APK's glibc loader on Android (see say_piper_argv)
 	my $installed = &subs::home('~/.local/share/jawnos/piper/piper');
@@ -251,7 +260,9 @@ sub say_piper_argv {
 	return () unless $piper;
 	if ($device eq 'mobile') {
 		my $installed = &subs::home('~/.local/share/jawnos/piper/piper');
-		if ($piper eq $installed) {
+		my $apk = JawnOS::Platform::tool_path('piper');
+		if ($piper eq $installed
+			|| (defined $apk && length $apk && $piper eq $apk)) {
 			my $loader = JawnOS::Platform::tool_path('ld-linux-aarch64.so.1');
 			$loader = $ENV{'PREFIX'} . '/bin/ld-linux-aarch64.so.1'
 				if (!defined $loader || !length $loader)
@@ -261,7 +272,8 @@ sub say_piper_argv {
 			$loader = '' unless defined $loader && length $loader && -x $loader;
 			if (length $loader) {
 				my $libexec = &subs::say_piper_dir(&subs::say_piper_dir($loader)) . '/libexec/glibc';
-				my $bundle = &subs::say_piper_dir($piper);
+				my $bundle = &subs::say_piper_dir($installed);
+				$bundle = &subs::say_piper_dir($piper) unless -d $bundle;
 				return ($loader, '--library-path', "$libexec:$bundle", $piper)
 					if -d $libexec && -d $bundle;
 			}
@@ -306,7 +318,12 @@ sub say_piper_parts {
 	# a bundle carries its own espeak-ng data; point piper at it (the glibc
 	# launcher, unlike a native run, does not find it on its own)
 	my $piper_dir = &subs::say_piper_dir($argv[-1] || '');
-	my @espeak = ($piper_dir && -d "$piper_dir/espeak-ng-data") ? ('--espeak_data', "$piper_dir/espeak-ng-data") : ();
+	my $espeak_dir = ($piper_dir && -d "$piper_dir/espeak-ng-data") ? "$piper_dir/espeak-ng-data" : '';
+	unless (length $espeak_dir) {
+		my $installed_dir = &subs::say_piper_dir(&subs::home('~/.local/share/jawnos/piper/piper'));
+		$espeak_dir = "$installed_dir/espeak-ng-data" if -d "$installed_dir/espeak-ng-data";
+	}
+	my @espeak = length $espeak_dir ? ('--espeak_data', $espeak_dir) : ();
 	# the model's own rate: piper writes raw PCM at it, and ffmpeg needs to know
 	my $rate = 22050;
 	if (open(my $jf, '<', $model . '.json')) {

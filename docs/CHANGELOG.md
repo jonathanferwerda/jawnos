@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6824 - phone piper: prefer the APK patched CLI and fall back to the bundle espeak data
 - v0.1.6823 - budget: sequence near-match reconcile updates with dates
 - v0.1.6822 - vision: opt-in TensorFlow Lite runtime for the camera vision worker
 - v0.1.6821 - downloads: the app release names 0.118.542 (jawnos-app-1540-0.118.542.apk)
