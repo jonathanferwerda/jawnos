@@ -251,6 +251,9 @@ sub appointment_writer($c,$app) {
 			if ($started) {
 				$app->{'uuid'} = $started->{'uuid'};
 				$app->{'type'} = $started->{'type'} || $app->{'type'};
+				$app->{'duration'} = $merge_row->{'duration'}
+					if (!defined $app->{'duration'} || !length "$app->{'duration'}")
+						&& defined $merge_row->{'duration'} && length "$merge_row->{'duration'}";
 				$log_before = $merge_row;
 				# The row is a re-anchor of one every machine already holds, not a
 				# new row: a relayed insert would put a twin over its uuid. Sync
@@ -266,9 +269,14 @@ sub appointment_writer($c,$app) {
 		$appt_header = &subs::appt_header_printer({ app => $app->{'app'}, timestamp => $app->{'timestamp'} });
 		$db_written = 1;
 		# On a mirror the origin already chose the model and options and wrote
-		# their child sessions; re-running the maker here would duplicate them. A
-		# merged plan already carries the model and options it was written with.
-		unless ($mirror || $merged) {
+		# their child sessions; re-running the maker here would duplicate them.
+		# A merged plan normally carries its own model/options; when it has
+		# neither, run the maker so a plan written before its defaults existed still
+		# starts them as it begins.
+		my $plan_has_defaults = $merged && ref $merge_row eq 'HASH'
+			&& ((defined $merge_row->{'model'} && length $merge_row->{'model'})
+				|| (defined $merge_row->{'options'} && length $merge_row->{'options'}));
+		unless ($mirror || $plan_has_defaults) {
 			my ($model,$options);
 			($model,$options,$app->{'model'},$app->{'options'}) = &subs::usual_appointment_maker($app,$settings);
 			if ($model->{'unit'} && !$app->{'unit'}) {
@@ -456,7 +464,7 @@ sub appointment_writer($c,$app) {
 			foreach my $so ( @{$sources} ) {
 				next if $so_seen{ $so->{'uuid'} }++;
 				push @{$sources}, @{&subs::db_select('appointments', undef, { source_uuid => $so->{'uuid'} })->hashes};
-				if ( $so->{'type'} eq 'start' ) {
+				if ( ($so->{'type'} // '') =~ /^(?:start|record)$/ ) {
 					my $dur = $so->{'timestamp'} - $timestamp;
 
 

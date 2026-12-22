@@ -325,8 +325,9 @@ sub manager_reset($c) {
 	# An app with nothing logged yet is created by whatever the person logged, but a
 	# stop/cancel/resume/pause/delay has no session to act on and must not mint one -
 	# on a peer that had not yet synced this app, coercing a stop to "add" wrote a
-	# spurious appointment that then rode the mesh back as a duplicate.
-	if (scalar @{$appointments} == 0 && $type !~ /^(?:stop|cancel|resume|pause|delay|usual|pre_usual)$/) { $type = "add" };
+	# spurious appointment that then rode the mesh back as a duplicate. A start or
+	# record is a real session: keep it so its defaults start on the first press too.
+	if (scalar @{$appointments} == 0 && $type !~ /^(?:stop|cancel|resume|pause|delay|usual|pre_usual|start|record)$/) { $type = "add" };
 	my $pos = &subs::setting_grabber({ app => $app, setting => 'pos' } ) || 'idea';
 	$notes = &subs::note_encrypter(&subs::session_suds($c),$notes) if $notes;
 
@@ -531,7 +532,7 @@ sub manager_reset($c) {
 				app => $fork_app,
 				uuid => $fork_uuid,
 				timestamp => $fork_timestamp,
-				$fork_duration => (abs $fork_duration) * -1,
+				duration => (abs $fork_duration) * -1,
 				type => $fork_type
 			},{
 				project => $fork_project
@@ -816,7 +817,7 @@ sub manager_reset($c) {
 				foreach my $so ( @{$sources} ) {
 					next if $so_seen{ $so->{'uuid'} }++;
 					push @{$sources}, @{&subs::db_select('appointments', undef, { source_uuid => $so->{'uuid'} })->hashes};
-					if ( $so->{'type'} eq 'start' ) {
+					if ( ($so->{'type'} // '') =~ /^(?:start|record)$/ ) {
 						my @current_option = grep { $_->{'name'} eq $so->{'app'} } @{$options};
 						my $co = $current_option[0];
 						my $dur = $so->{'timestamp'} - $timestamp;
@@ -908,7 +909,7 @@ sub manager_reset($c) {
 		foreach my $so ( @{$sources} ) {
 			next if $so_seen{ $so->{'uuid'} }++;
 			push @{$sources}, @{&subs::db_select('appointments', undef, { source_uuid => $so->{'uuid'} })->hashes};
-			if ( $so->{'type'} eq 'start' ) {
+			if ( ($so->{'type'} // '') =~ /^(?:start|record)$/ ) {
 				&subs::db_update('appointments', { type => $type, duration => $duration, server_time => $server_time }, { source_uuid => $so->{'source_uuid'}, uuid => $so->{'uuid'}, app => $so->{'app'} });
 				$child_apps{ $so->{'app'} } = 1;
 				&budget_runner($so->{'app'});
@@ -966,7 +967,7 @@ sub manager_reset($c) {
 			app => $app,
 			uuid => $uuid,
 			timestamp => $timestamp,
-			$duration => (abs $duration),
+			duration => (abs $duration),
 			type => $type
 		}, {
 			project => $project
@@ -1169,7 +1170,7 @@ elsif ($type eq 'delay') {
 		foreach my $so ( @{$sources} ) {
 			next if $so_seen{ $so->{'uuid'} }++;
 			push @{$sources}, @{&subs::db_select('appointments', undef, { source_uuid => $so->{'uuid'} })->hashes};
-			if ( $so->{'type'} eq 'start' ) {
+			if ( ($so->{'type'} // '') =~ /^(?:start|record)$/ ) {
 				&subs::db_update('appointments', { type => 'start', timestamp => $timestamp, duration => $duration, server_time => $server_time }, { source_uuid => $so->{'source_uuid'}, uuid => $so->{'uuid'}, app => $so->{'app'} });
 				$child_apps{ $so->{'app'} } = 1;
 				&budget_runner($so->{'app'});
@@ -1285,7 +1286,7 @@ elsif ($type eq 'delay') {
 			foreach my $so ( @{$sources} ) {
 				next if $so_seen{ $so->{'uuid'} }++;
 				push @{$sources}, @{&subs::db_select('appointments', undef, { source_uuid => $so->{'uuid'} })->hashes};
-				if ( $so->{'type'} eq 'stop' || $so->{'type'} eq 'cancel' ) {
+				if ( ($so->{'type'} // '') =~ /^(?:stop|cancel|pause)$/ ) {
 					# Reopen the child completely. The type alone left stop_seen and the
 					# old stop_timestamp behind, so a resumed session's children read as
 					# running yet closed - the half-reopened state a Renew produced.

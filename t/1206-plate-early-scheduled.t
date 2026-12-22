@@ -55,6 +55,14 @@ my $child_uuid = 'plateplan-child';
 	duration => '-' . (10 * 60 * 1000), server_time => $now,
 	source_uuid => $plan_uuid,
 });
+my $grandchild_uuid = 'plateplan-grandchild';
+&subs::db_insert('appointments', {
+	app => 'plateplaingrandchild', uuid => $grandchild_uuid, type => 'start',
+	timestamp => $plan_at + 12 * 60 * 1000,
+	stop_timestamp => $plan_at + 15 * 60 * 1000,
+	duration => '-' . (3 * 60 * 1000), server_time => $now,
+	source_uuid => $child_uuid,
+});
 
 my $early   = $now + 2 * 60 * 1000;
 my $started = &subs::scheduled_start_early($found, $early, $now, { subtype => 'navigation' });
@@ -71,6 +79,11 @@ is($child->{'timestamp'}, $early + 10 * 60 * 1000,
 	'a child default keeps its own delay from the moved parent');
 is($child->{'stop_timestamp'}, $early + 20 * 60 * 1000,
 	'and its own window moves with it too');
+my $grandchild = &subs::db_select('appointments', undef, { uuid => $grandchild_uuid })->hash;
+is($grandchild->{'timestamp'}, $early + 12 * 60 * 1000,
+	'a default child of a default child moves with the same offset');
+is($grandchild->{'stop_timestamp'}, $early + 15 * 60 * 1000,
+	'and its own window too');
 
 # --- the plate hands the planned uuid to the writer -------------------------
 # Reset the plan to a future row for the navigation pass.
@@ -79,6 +92,7 @@ is($child->{'stop_timestamp'}, $early + 20 * 60 * 1000,
 	duration => '-' . $plan_len, seen => undef, stop_seen => undef, subtype => undef,
 }, { uuid => $plan_uuid });
 &subs::db_delete('appointments', { uuid => $child_uuid });
+&subs::db_delete('appointments', { uuid => $grandchild_uuid });
 
 my $duty = {
 	uuid => 'plateplan-duty', placement => 'within', action => 'start',
@@ -179,7 +193,7 @@ my $live_plan = {
 	ok($called && $called->[0]->{'uuid'} eq $plan_uuid, 'it hands the plan to the re-anchor');
 	is($written->{'uuid'}, $plan_uuid, 'and answers with the plan row');
 	is($relayed, 0, 'a re-anchor is not relayed as a new row');
-	is($maker, 0, 'the plan keeps the model and options it was written with');
+	is($maker, 1, 'a plan written without model/options asks the maker when it starts');
 	is($clocked, 1, 'the Clock alarm is moved to the next start ahead');
 	is($automated, 1, 'and the start still drives the hardware on');
 	is($themed, 1, 'and changes the desk theme');

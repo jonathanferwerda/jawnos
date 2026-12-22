@@ -29,6 +29,7 @@ my $app  = 'games';
 my $NOW  = 1_800_000_000_000;
 my $base = $NOW - 10 * 60_000;
 my %cache;
+my @maker_calls;
 
 sub launch_state {
 	my ($state, $at, $finished) = @_;
@@ -53,6 +54,11 @@ sub sessions {
 	local *subs::settings_grabber = sub { return {} };
 	local *subs::device_setter = sub { return 'computer' };
 	local *subs::intelligent_automation_toggle = sub { return 1 };
+	local *subs::usual_appointment_maker = sub {
+		my ($data, $settings) = @_;
+		push @maker_calls, { %{$data} };
+		return ({}, [], undef, undef);
+	};
 	local *Websocket::send = sub { return 1 };
 	# source_appt_writer builds a controller for the house writer; this test has
 	# no Manager app object, so hand it an empty one and capture the child row.
@@ -88,6 +94,9 @@ sub sessions {
 	activity($base + 20_000);
 	$NOW = $base + 25_000;
 	is( &subs::game_play_appointment_tick( { force => 1 } ), 1, 'the launch starts a session' );
+	is(scalar @maker_calls, 1, 'the game start asks its app for default models and options');
+	is($maker_calls[0]{'app'}, 'games', 'under the games app');
+	is($maker_calls[0]{'type'}, 'start', 'as a start');
 	my $rows = sessions();
 	is( scalar @{$rows}, 1, 'one game appointment' );
 	my $uuid = $rows->[0]->{'uuid'};
@@ -152,8 +161,11 @@ sub sessions {
 	});
 
 	$NOW = $b1 + 1_000;
+	@maker_calls = ();
 	my $answer = &subs::browser_game_play({ device => $browser_device, game => 'Solitaire', state => 'play', at => $b1 });
 	is( $answer->{'ok'}, 1, 'a browser play starts a session' );
+	is(scalar @maker_calls, 1, 'the browser game start asks its app for default models and options');
+	is($maker_calls[0]{'app'}, 'games', 'under the games app');
 	my $browsed = $browser->();
 	is( scalar @{$browsed}, 1, 'one browser game appointment' );
 	is( $browsed->[0]->{'type'}, 'start', 'running' );

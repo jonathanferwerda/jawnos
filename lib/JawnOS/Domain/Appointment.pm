@@ -694,6 +694,13 @@ sub game_play_appointment_tick {
 		warranty => $warranty,
 	};
 	&db_insert('appointments', $row);
+	my ($model, $options, $jmodel, $joptions) = &usual_appointment_maker($row, $settings);
+	$row->{'model'} = $jmodel if $jmodel;
+	$row->{'options'} = $joptions if $joptions;
+	$row->{'unit'} = $model->{'unit'} if $model->{'unit'} && !$row->{'unit'};
+	$row->{'quantity'} = $model->{'quantity'} if $model->{'quantity'} && !$row->{'quantity'};
+	&db_update('appointments', { model => $row->{'model'}, options => $row->{'options'}, unit => $row->{'unit'}, quantity => $row->{'quantity'} }, { uuid => $uuid, app => $app })
+		if $row->{'model'} || $row->{'options'} || $row->{'unit'} || $row->{'quantity'};
 	&intelligent_automation_toggle({ appt_uuid => $uuid, app => $app, 'state' => 'on', timestamp => $new_start });
 	&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $uuid)});
 	return 1;
@@ -1004,6 +1011,13 @@ sub browser_game_play {
 		warranty => $warranty,
 	};
 	&db_insert('appointments', $row);
+	my ($model, $options, $jmodel, $joptions) = &usual_appointment_maker($row, $settings);
+	$row->{'model'} = $jmodel if $jmodel;
+	$row->{'options'} = $joptions if $joptions;
+	$row->{'unit'} = $model->{'unit'} if $model->{'unit'} && !$row->{'unit'};
+	$row->{'quantity'} = $model->{'quantity'} if $model->{'quantity'} && !$row->{'quantity'};
+	&db_update('appointments', { model => $row->{'model'}, options => $row->{'options'}, unit => $row->{'unit'}, quantity => $row->{'quantity'} }, { uuid => $uuid, app => 'games' })
+		if $row->{'model'} || $row->{'options'} || $row->{'unit'} || $row->{'quantity'};
 	&browser_game_option_attach($uuid, $game, $new_start, $now);
 	&intelligent_automation_toggle({ appt_uuid => $uuid, app => 'games', 'state' => 'on', timestamp => $new_start });
 	&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', 'games', $uuid)});

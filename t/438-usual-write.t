@@ -50,7 +50,8 @@ my $now   = 1_700_000_000_000;
 my $press = 1_699_999_400_000;
 my $D     = 600_000;
 
-my (@inserted, @updated, @replays, @kind_writes, @stock, @writer_rows, @moved, @commands, @messages, @backups);
+my (@inserted, @updated, @replays, @kind_writes, @stock, @writer_rows, @moved, @commands, @messages, @backups, @maker_calls);
+my @maker_return = ({}, [], undef, undef);
 my %db_rows;
 
 sub candidate {
@@ -90,7 +91,11 @@ sub candidate {
 	local *subs::backup_now = sub { push @backups, [ @_ ]; return { status => 'done' } };
 	local *Manager::sms_message_send = sub { push @messages, [ @_ ]; return ($_[0], $_[1], 'test') };
 	local *subs::appt_header_printer = sub { return ('<header/>', { app => $_[0]{'app'} }) };
-	local *subs::usual_appointment_maker = sub { return ({}, [], undef, undef) };
+	local *subs::usual_appointment_maker = sub {
+		my ($data, $settings) = @_;
+		push @maker_calls, { %{$data} };
+		return @maker_return;
+	};
 	local *subs::usual_task_replay = sub {
 		my ($c, $app, $parent, $start, $duration, $tasks, %opt) = @_;
 		push @replays, {
@@ -302,6 +307,36 @@ sub candidate {
 	);
 	is($inserted[1]{'duration'}, -5000, 'a pre-usual image keeps the anchor sign');
 
+	# ---------------------------------------------------- record usual starts defaults
+	@inserted = (); @updated = (); @maker_calls = ();
+	@maker_return = (
+		{ unit => 'tsp', quantity => 2 },
+		[],
+		encode_json({ name => 'liquid_soap', uuid => 'model-soap', quantity => 2, unit => 'tsp' }),
+		encode_json([ { name => 'liquid_soap', uuid => 'option-soap' } ]),
+	);
+	my $record_profile = {
+		app => 'camera', duration => 0, tasks => [],
+		candidates => [ candidate('record:system', { recorder => 'system', data => { recorder => 'system', machine => '' } }) ],
+		chosen => 'record:system', ambiguous => 0,
+	};
+	my $record = &subs::usual_apply($ctx,
+		app => 'camera', kind => 'usual', signature => 'record:system',
+		timestamp => $press, server_time => $now, uuid => 'uuid-record',
+		profile => $record_profile, duration => $D, settings => {},
+	);
+	is($record->{'uuid'}, 'uuid-record', 'a record usual writes its row');
+	is($inserted[0]{'type'}, 'record', 'as a record');
+	is(scalar @maker_calls, 1, 'and asks the app for its default models and options');
+	is($maker_calls[0]{'app'}, 'camera', 'under the recorded app');
+	is($maker_calls[0]{'uuid'}, 'uuid-record', 'against the row just written');
+	is($maker_calls[0]{'type'}, 'record', 'as a record session');
+	my ($maker_update) = grep { ($_->{'where'}{'uuid'} // '') eq 'uuid-record' } @updated;
+	ok($maker_update, 'the row carries the defaults on its details list');
+	like($maker_update->{'set'}{'model'}, qr/liquid_soap/, 'with its default model');
+	like($maker_update->{'set'}{'options'}, qr/liquid_soap/, 'and its default option');
+	@maker_return = ({}, [], undef, undef);
+
 	# ------------------------------------------------------------- measure
 	@inserted = (); @updated = ();
 	my $measure_profile = {
@@ -474,7 +509,7 @@ like($part14, qr/elsif \(\$type eq 'usual' \|\| \$type eq 'pre_usual'\) \{/,
 	'usual and pre_usual share the replay branch');
 unlike($part14, qr/elsif \(\$type =~ 'reset' \|\| \$type =~ 'usual'\)/,
 	'the combined reset/usual branch is gone');
-like($part14, qr/\$type !~ \/\^\(\?:stop\|cancel\|resume\|pause\|delay\|usual\|pre_usual\)\$\//,
-	'a usual press on an app with no rows is not coerced to add');
+like($part14, qr/\$type !~ \/\^\(\?:stop\|cancel\|resume\|pause\|delay\|usual\|pre_usual\|start\|record\)\$\//,
+	'a usual or start press on an app with no rows is not coerced to add');
 
 done_testing();

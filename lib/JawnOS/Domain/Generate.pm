@@ -435,6 +435,10 @@ sub source_appt_writer {
 	# and still writes.
 	return if grep { $_ eq $child_app } @SOURCE_APPT_CHAIN;
 	my $recursion_check = &subs::db_select('appointments', undef, { app => $child_app, source_uuid => $uuid })->hashes;
+	# Only a session child of the same kind holds the default in place. A purchase,
+	# transfer leg or browser tab can share source_uuid and even the app name; it
+	# is not the parent's model/option session and must not suppress this one.
+	$recursion_check = [ grep { ($_->{'type'} // '') =~ /^(?:start|record|usual|stop|cancel|pause|add)$/ } @{$recursion_check || []} ];
 	my $datas = {
 		app => $child_app,
 		timestamp => $timestamp,

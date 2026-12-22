@@ -391,13 +391,21 @@ sub scheduled_start_early {
 	my $old = (defined $row->{'timestamp'} && $row->{'timestamp'} =~ /^\d+$/) ? 0 + $row->{'timestamp'} : undef;
 	if (defined $old && $old != $timestamp) {
 		my $delta = $timestamp - $old;
-		my $children = &db_query('select uuid, app, timestamp, stop_timestamp from appointments where source_uuid=? and (type=? or type=?) and stop_seen is null', $row->{'uuid'}, 'start', 'record')->hashes || [];
-		foreach my $child ( @{$children} ) {
-			next unless defined $child->{'uuid'} && length $child->{'uuid'};
-			my %shift = (server_time => $server_time);
-			$shift{'timestamp'} = 0 + $child->{'timestamp'} + $delta if defined $child->{'timestamp'} && $child->{'timestamp'} =~ /^\d+$/;
-			$shift{'stop_timestamp'} = 0 + $child->{'stop_timestamp'} + $delta if defined $child->{'stop_timestamp'} && $child->{'stop_timestamp'} =~ /^\d+$/;
-			&db_update('appointments', \%shift, { uuid => $child->{'uuid'}, app => ($child->{'app'} || $app) });
+		# Walk the whole default tree: a default child can have defaults of its
+		# own, and those grandchildren must move by the same amount too.
+		my @parents = ( $row->{'uuid'} );
+		my %seen_child = ( $row->{'uuid'} => 1 );
+		while ( my $parent_uuid = shift @parents ) {
+			my $children = &db_query('select uuid, app, timestamp, stop_timestamp from appointments where source_uuid=? and (type=? or type=?) and stop_seen is null', $parent_uuid, 'start', 'record')->hashes || [];
+			foreach my $child ( @{$children} ) {
+				next unless defined $child->{'uuid'} && length $child->{'uuid'};
+				next if $seen_child{ $child->{'uuid'} }++;
+				my %shift = (server_time => $server_time);
+				$shift{'timestamp'} = 0 + $child->{'timestamp'} + $delta if defined $child->{'timestamp'} && $child->{'timestamp'} =~ /^\d+$/;
+				$shift{'stop_timestamp'} = 0 + $child->{'stop_timestamp'} + $delta if defined $child->{'stop_timestamp'} && $child->{'stop_timestamp'} =~ /^\d+$/;
+				&db_update('appointments', \%shift, { uuid => $child->{'uuid'}, app => ($child->{'app'} || $app) });
+				push @parents, $child->{'uuid'};
+			}
 		}
 	}
 	return { %{$row}, %fields, app => $app };

@@ -245,6 +245,32 @@ $gb::database_holder = {
 	ok($vibe && $vibe->{'uuid'}, 'a default model child of a hand-started session is written');
 	is($vibe->{'source'}, 'default', 'and it is the session\'s step, not the person\'s');
 
+	# A non-session row sharing source_uuid and the app name (a purchase, a
+	# transfer leg or a browser tab) is not the parent's model session and must
+	# not suppress the default child.
+	$db->insert('model', {
+		app => 'share-test', name => 'share-child-test', uuid => 'model-share',
+		def => 'on', save_app => 'on', quantity => 1, unit => 'x',
+	});
+	my $share_parent = 'share-parent';
+	$db->insert('appointments', {
+		app => 'share-test', uuid => $share_parent, type => 'stop',
+		timestamp => $now - 400_000, stop_timestamp => $now - 100_000, duration => -300_000,
+		server_time => $now - 100_000, seen => 'yes', stop_seen => 'yes',
+	});
+	$db->insert('appointments', {
+		app => 'share-child-test', uuid => 'purchase-share', type => 'purchase',
+		timestamp => $now - 300_000, server_time => $now - 300_000, source_uuid => $share_parent,
+	});
+	&subs::usual_appointment_maker(
+		{ app => 'share-test', uuid => $share_parent, type => 'stop', timestamp => $now - 400_000,
+		  duration => -300_000 },
+		{}
+	);
+	my $share_default = $db->query('select * from appointments where app = ? and source_uuid = ? and type = ?', 'share-child-test', $share_parent, 'stop')->hash;
+	ok($share_default && $share_default->{'uuid'},
+		'a non-session child sharing source_uuid does not suppress the default');
+
 	# The child's app key is unformatted: an option named `Cream Test` writes the
 	# existing `cream_test` app, and the recursion check looks there too.
 	my $tea_cap = 'tea-uuid-capital';

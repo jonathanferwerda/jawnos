@@ -503,6 +503,29 @@ sub usual_record_write {
 		$row{'seen'} = 'yes';
 	}
 	&subs::db_insert('appointments', \%row);
+	# A record usual is a real record session: run the maker against the row
+	# just written so the app's default models and options start beneath it and
+	# its details list carries them, the same tree a live record press leaves.
+	my ($model, $options, $jmodel, $joptions) = &subs::usual_appointment_maker({
+		app => $app,
+		uuid => $uuid,
+		timestamp => $row{'timestamp'},
+		duration => $row{'duration'},
+		type => 'record',
+	}, {
+		project => $opt{'project'},
+	});
+	$model ||= {};
+	my %maker;
+	$maker{'model'} = $jmodel if defined $jmodel;
+	$maker{'options'} = $joptions if defined $joptions;
+	$maker{'unit'} = $model->{'unit'} if defined $model->{'unit'} && length "$model->{'unit'}";
+	$maker{'quantity'} = $model->{'quantity'} if defined $model->{'quantity'} && length "$model->{'quantity'}";
+	$maker{'manufacturer'} = $model->{'manufacturer'} if defined $model->{'manufacturer'} && length "$model->{'manufacturer'}";
+	if (keys %maker) {
+		$maker{'server_time'} = &subs::rightNow();
+		&subs::db_update('appointments', \%maker, { uuid => $uuid, app => $app });
+	}
 
 	my ($appt_header, $header_appts) = &subs::appt_header_printer({ app => $app, timestamp => $press });
 	return {
