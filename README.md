@@ -32,6 +32,10 @@ JawnOS also installs as a Docker server, a Linux desktop app, a mkosi OS image, 
 
 Under active development and changing daily; expect rough edges in the newest apps. It ships sixteen interface languages, fifteen colour schemes in light and dark cuts, seventeen selectable icon sets and an in-app guide that explains every topic. Screenshots and current builds are at [jawnos.ca](https://jawnos.ca); every commit is recorded in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
 
+## Support
+
+JawnOS is free and BSD-licensed. [Sponsorship](https://github.com/sponsors/jonathanferwerda) pays its running costs directly — about $375 a month in AI tokens, the VPS and the phone that runs it (the arithmetic is `scripts/sponsors_goal.pl`). Supporters are thanked on the [supporters page](docs/supporters.md): Supporter ($1+/month), Backer ($15+), Patron ($50+), and one-time sponsors are all listed. The code stays free for everyone either way.
+
 ## License
 
 BSD 2-Clause. See [LICENSE](LICENSE). Bundled third-party components and their licences are listed in [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md).

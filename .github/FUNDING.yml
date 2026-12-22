@@ -1,5 +1,10 @@
 # Funding options for JawnOS — https://docs.github.com/sponsors
 # Community backing here directly funds the AI token budget that keeps our
 # parallel agent dev loops active.
+#
+# GitHub Sponsors is the single listed channel on purpose: Patreon is
+# deliberately not listed until the weekly supporter update in
+# docs/marketing.md is actually posted there (a dead Patreon page reads
+# as abandoned). See docs/marketing.md.
 
 github: jonathanferwerda
