@@ -64,6 +64,10 @@ like($deps, qr/^sub have_python_module \{/m, 'the PyGObject/dbus probes share on
 like($deps, qr/system\("[^"]*-c 'import \$module'/,
 	'and the helper imports the module it is asked about');
 like($deps, qr/^sub have_bluetoothctl \{/m, 'bluetoothctl has its own probe');
+like($deps, qr/^sub refresh_piper_binary \{/m,
+	'the app runtime links the bundle piper to the APK patched CLI');
+like($deps, qr/refresh_piper_binary\(\);/,
+	'and runs that refresh when extras are installed');
 
 # --- the basemap builder's tools are optional -------------------------------
 # The house runs without them; only scripts/osm_basemap.pl builds an extract.

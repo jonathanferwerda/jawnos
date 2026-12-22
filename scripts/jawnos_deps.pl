@@ -214,6 +214,11 @@ if ($extras_only) {
 		refresh_whisper_tool();
 		download_whisper_models() if @whisper_models && have_whisper();
 	}
+	if ($install && (!%only || $only{'piper'})) {
+		# Keep the installed bundle's piper pointed at the APK's patched CLI
+		# even when the bundle was already present from an earlier install.
+		refresh_piper_binary();
+	}
 	my @want = grep { !%only || $only{$_->{'id'}} }
 		grep { !$_->{'check'}->() } @extras;
 	if (!@want) { print "Optional applications: all present.\n"; exit 0; }
@@ -519,6 +524,7 @@ sub install_piper {
 			return;
 		}
 		install_piper_bundle($arch);
+		refresh_piper_binary();
 		return;
 	}
 	if (!$arch) {
@@ -555,6 +561,25 @@ sub install_piper {
 	}
 	print "  piper: the wheel did not install; falling back to the 2023 bundle.\n";
 	install_piper_bundle($arch);
+}
+
+sub refresh_piper_binary {
+	# On the app runtime the APK carries the patched glibc piper CLI (it reads
+	# the newer voices' multi-codepoint phoneme maps, e.g. en_US-jonathan-medium).
+	# Point the bundle's piper at that CLI so the existing installed-bundle path
+	# in Say.pm runs the patched engine. No-op on a desktop or before the APK
+	# that ships it.
+	my $apk = ($ENV{'PREFIX'} || '') . '/bin/piper';
+	return unless $app_runtime && -x $apk;
+	return unless -d $piper_dir;
+	return if -l "$piper_dir/piper" && (readlink("$piper_dir/piper") // '') eq $apk;
+	unlink "$piper_dir/piper" if -e "$piper_dir/piper" || -l "$piper_dir/piper";
+	if (symlink($apk, "$piper_dir/piper")) {
+		print "  piper: linked to the APK's patched piper ($apk)\n";
+	} else {
+		print "  piper: could not link to $apk: $!\n";
+	}
+	return;
 }
 
 sub install_piper_bundle {
@@ -2191,6 +2216,7 @@ if (@missing_modules) {
 unless ($no_extras) {
 	if ($install) {
 		refresh_whisper_tool();
+		refresh_piper_binary() unless $no_extras;
 		download_whisper_models() if @whisper_models && have_whisper();
 	}
 	if (@missing_extras) {

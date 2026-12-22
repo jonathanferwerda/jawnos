@@ -66,6 +66,15 @@ runtime archives carry their own licences (see 2.15).
 
 ### 2.1 Piper TTS engine
 
+The phone's `piper` CLI is the same 1.2.0 source rebuilt for aarch64 with one
+change: newer voice configs (e.g. `en_US-jonathan-medium`) carry multi-codepoint
+`phoneme_id_map` entries such as diphthongs (`aɪ`), which 1.2.0 refused; the
+rebuilt CLI skips those extra ids and uses the single-codepoint entries, as
+piper1-gpl does without `vowel_clusters`. It rides in the APK as
+`libbin_piper.so` linked to `usr/bin/piper`; the aarch64 bundle's other
+libraries and espeak-ng-data still come from the `piper_linux_aarch64.tar.gz`
+asset below.
+
 The prebuilt Linux binary under `voices/piper/` reports `piper --version` = `1.2.0` and
 corresponds to the `rhasspy/piper` release asset
 `https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz`
