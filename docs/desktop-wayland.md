@@ -127,6 +127,17 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   fall back to the house icon for now). The HTML start menu fetches the
   catalogue once, adds the rows with favourites/recent, and launches on press.
   Tests: `t/2091-sway-native-apps.t`, `desktop/tests/test_native_apps.py`.
+- **Native windows as JawnOS windows:** `desktop/jawnos_desktop/native_windows.py`
+  holds the one Sway window list and the whitelisted actions (focus, close,
+  fullscreen, floating). The desktop bridge exposes `sway_windows` and
+  `sway_window_action` on both engines; the page polls them and
+  `public/js/manager/taskbar/02_native_windows.js` adds each native window to
+  the in-page taskbar and the dock as an ordinary tile, with a right-click menu
+  (Focus, Fullscreen, Float, Close). `jawnos-shell`'s own window buttons get the
+  same right-click menu. `sway.conf` now keeps the JawnOS page as the one tiled
+  window and floats native apps over it, and sets the pointer profile
+  (flat/1:1) and the `breeze-cursors-snow` cursor (seat + env). Tests:
+  `t/2092-sway-native-windows.t`, `desktop/tests/test_native_windows.py`.
 
 ## Building blocks to add
 
@@ -219,10 +230,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   for terminal apps). The Qt bridge renders the icons; the HTML start menu adds
   the rows. Still open: icon rendering for the GTK engine and a desktop-entry
   override for the bar's own `fuzzel` launcher.
-- **Taskbar:** `jawnos-shell` now renders the Sway window list alongside the
-  bar (buttons focus the window via `swaymsg`). Still open: the HTML taskbar in
-  the page showing the same native windows via the relay when the page is
-  visible. Dock/taskbar remains JawnOS's own — the replacement for the XFCE
+- **Taskbar:** `jawnos-shell` renders the Sway window list alongside the bar
+  (buttons focus the window; right-click opens Focus, Fullscreen, Float and
+  Close). The in-page taskbar and dock render the same windows through the
+  desktop bridge (`sway_windows` / `sway_window_action`), so a native app is
+  listed like any JawnOS window and its tile can focus, fullscreen, float or
+  close it. Dock/taskbar remains JawnOS's own — the replacement for the XFCE
   panel's tasklist.
 - **Workspaces:** Sway workspaces are the real desktops (the bar already lists
   them); JawnOS's in-page desks stay an in-page concept until we decide to
@@ -318,5 +331,3 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 - Notification press action on Sway (open the app in the page, or just
   dismiss)?
 - Lock/idle policy on Sway: `swaylock` only, or JawnOS's own lock plus DPMS?
-- How the HTML page learns the Sway window list (a Manager route, the desktop
-  shell bridge, or `jawnos-shell` relaying its read).

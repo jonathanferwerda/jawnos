@@ -619,6 +619,10 @@ function jawnosTaskbarPinsRefresh() {
 	var top = (typeof topWindow == 'function') ? topWindow(null, screen) : null;
 	bar.find('.window_toggle').each(function () {
 		var el = $(this);
+		if (el.hasClass('native_window_toggle')) {
+			el.attr('state', el.attr('data-native-focused') === '1' ? 'active' : 'open');
+			return;
+		}
 		var app = el.attr('app');
 		var win = $('.wind[app="' + app + '"]');
 		var visible = win.length > 0 && screen.onScreen.has(win[0]);

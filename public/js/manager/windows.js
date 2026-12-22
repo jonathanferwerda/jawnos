@@ -388,6 +388,7 @@ function jawnosTaskbarCheapStamp() {
 	// repaint the guest's bar even though no local .wind changed. The host's own
 	// identity is part of the stamp too, so the tiles gain their target once the
 	// peer roster has loaded.
+	if (typeof jawnosNativeWindowsStamp === 'function') { parts.push('native:' + jawnosNativeWindowsStamp()); }
 	var remote = (typeof jawnosWorkspaceRemoteRoster == 'function') ? jawnosWorkspaceRemoteRoster() : null;
 	if (remote) {
 		parts.push('rh:' + (remote.host ? (remote.host.uuid || remote.host.manager || '') : '') + ':'
@@ -463,6 +464,15 @@ function taskbarDisplayer(destination) {
 			.attr('data-dialog-id', dialog_id);
 		tiles.push({ key: jawnosTaskbarWindowKey(v), seq: jawnosTaskbarWindowSeq(v), index: tiles.length, html: icon.wrap('<span/>').parent().html() });
 	});
+	// Native Sway windows join the bar through the desktop bridge, shaped like
+	// the page's own tiles so one taskbar and one window menu cover both.
+	if (typeof jawnosNativeTaskbarTiles === 'function') {
+		var native_tiles = jawnosNativeTaskbarTiles();
+		for (var nt = 0; nt < native_tiles.length; nt++) {
+			tiles.push({ key: native_tiles[nt].key, seq: native_tiles[nt].seq,
+				index: native_tiles[nt].index, html: native_tiles[nt].html });
+		}
+	}
 	// Remote windows are not tiles on every bar: a desk another machine hosts is
 	// a pool in the workspace switcher, so its host's windows appear only when the
 	// person opens the switcher. The local windows above are this desk's own.
@@ -498,6 +508,7 @@ function taskbarDisplayer(destination) {
 		var terminal_id = $(v).attr('data-terminal-id') || '';
 		var window_id = $(v).attr('data-window-id') || '';
 		var dialog_id = $(v).attr('data-dialog-id') || '';
+		var native_con = $(v).attr('data-native-con-id') || '';
 		var rand = Math.random().toString(36).substring(2);
 		// The button answers for its window itself (see the .window_toggle click):
 		// the name is a plain label, and the shorthand rides beside it for a bar
@@ -514,6 +525,11 @@ function taskbarDisplayer(destination) {
 		if (terminal_id) { wrapper.attr('data-terminal-id', terminal_id); }
 		if (window_id) { wrapper.attr('data-window-id', window_id); }
 		if (dialog_id) { wrapper.attr('data-dialog-id', dialog_id); }
+		if (native_con) {
+			wrapper.addClass('native_window_toggle')
+				.attr('data-native-con-id', native_con)
+				.attr('data-native-focused', $(v).attr('data-native-focused') || '0');
+		}
 		// A remote tile names the host it opens; the press never answers locally.
 		if ($(v).attr('data-remote-host') !== undefined || $(v).attr('data-remote-manager') !== undefined) {
 			wrapper.addClass('remote_window_toggle')
@@ -545,6 +561,12 @@ $(document).on('click', '.window_toggle', function() {
 	// a tile that was just dragged into a new place must not also answer as a
 	// press (raise or minimise the window it holds)
 	if (typeof jawnosTaskbarWindowDragAt != 'undefined' && Date.now() - jawnosTaskbarWindowDragAt < 300) { return; }
+	// A native Sway window is a window of this desktop too: its tile asks the
+	// desktop bridge to focus it rather than a page window.
+	if ($(this).hasClass('native_window_toggle')) {
+		if (typeof jawnosNativeWindowClick === 'function') { jawnosNativeWindowClick(this); }
+		return;
+	}
 	// A remote tile is a window on another machine: open it there, where it lives.
 	if ($(this).hasClass('remote_window_toggle')) {
 		var remote_uuid = $(this).attr('data-remote-host') || '';

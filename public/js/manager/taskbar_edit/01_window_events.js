@@ -278,6 +278,14 @@ $(document).on('contextmenu', '.jawnos_taskbar', function (e) {
 	// that window's own menu - the one with Always on top - not the reduced
 	// taskbar menu or the pin's lone add/remove row.
 	var win = $(e.target).closest('.window_toggle');
+	// A native Sway window tile gets its own desktop action menu (focus,
+	// fullscreen, float, close) rather than the page-window or bar menu.
+	if (win.length && win.hasClass('native_window_toggle')) {
+		if (typeof jawnosNativeWindowMenu === 'function') {
+			jawnosNativeWindowMenu(win, e.clientX, e.clientY);
+		}
+		return;
+	}
 	// A remote tile is a window on another machine; its own menu would offer
 	// local Close/Minimize against a window this desk does not hold, so it gets
 	// the remote menu instead.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6760 - sway desktop: native windows join the JawnOS taskbar and dock; right-click menus; flat pointer and cursor theme
 - v0.1.6759 - companion: log every move, layout change and surface hand-over
 - v0.1.6758 - appointments: close remaining default model/option gaps
 - v0.1.6757 - Ai2: fix privacy comment for peer Ollama

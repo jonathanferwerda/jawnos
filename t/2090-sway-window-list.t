@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/shell.py desktop/tests/test_shell_windows.py docs/desktop-wayland.md
+# tests-for: desktop/jawnos_desktop/shell.py desktop/jawnos_desktop/native_windows.py desktop/tests/test_shell_windows.py docs/desktop-wayland.md
 # covers:    the Sway session bar lists the visible Sway windows as taskbar
 #            buttons (pure selection helper, Qt buttons with focused state and
 #            click-to-focus through swaymsg); the bar itself, the floating
@@ -16,6 +16,7 @@ use JawnOSTest;
 my $root = root();
 my $python = $ENV{'PYTHON'} || 'python3';
 my $src = read_file("$root/desktop/jawnos_desktop/shell.py");
+my $native = read_file("$root/desktop/jawnos_desktop/native_windows.py");
 my $doc = read_file("$root/docs/desktop-wayland.md");
 
 {
@@ -24,10 +25,12 @@ my $doc = read_file("$root/docs/desktop-wayland.md");
 	unlike($out, qr/FAILED|ERROR/, 'the window-list unit suite has no failures');
 }
 
-like($src, qr/^TASKBAR_SKIP_APPS = \("jawnos-session", "jawnos-voice-widget"\)/m,
+like($native, qr/^TASKBAR_SKIP_APPS = \("jawnos-session", "jawnos-voice-widget"\)/m,
 	'the bar and floating voice widget are skipped');
-like($src, qr/^def sway_windows\(tree, skip_apps=TASKBAR_SKIP_APPS\):/m,
+like($native, qr/^def sway_windows\(tree, skip_apps=TASKBAR_SKIP_APPS\):/m,
 	'a pure helper selects visible Sway windows');
+like($src, qr/from \.native_windows import TASKBAR_SKIP_APPS, sway_windows/,
+	'the bar shares the helper with the desktop bridge');
 like($src, qr/windows = Signal\(object\)/, 'the worker hands the window list to the GUI');
 like($src, qr/self\.signals\.windows\.connect\(self\.apply_windows\)/,
 	'the bar renders the window list');
@@ -36,8 +39,10 @@ like($src, qr/button\.setProperty\("win", True\)/, 'each button wears the window
 like($src, qr/button\.setProperty\("active", bool\(win\.get\("focused"\)\)\)/,
 	'and marks the focused window');
 like($src, qr/\[con_id=%d\] focus/, 'pressing a button focuses the Sway window');
-like($src, qr/self\.signals\.windows, sway_windows\(tree\)/,
+like($src, qr/self\.signals\.windows, windows\)/,
 	'the Sway refresh emits the visible windows');
+like($src, qr/def _window_menu\(self, con_id, global_pos\):/,
+	'right-click on a window tile opens the same window menu');
 like($doc, qr/jawnos-shell.*window list/s,
 	'the desktop plan records the bar window list');
 

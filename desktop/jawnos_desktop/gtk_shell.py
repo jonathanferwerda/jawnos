@@ -220,7 +220,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
 
-from . import gps, keepawake, native_apps  # noqa: E402
+from . import gps, keepawake, native_apps, native_windows  # noqa: E402
 
 
 def _context_get():
@@ -939,7 +939,8 @@ class WebViewPanel(Gtk.Box):
         action = message.get("action")
         if action not in ("app_pubkey", "app_sign", "media_state", "open_manager",
                           "rtc_sidecar", "screen_list", "screen_want",
-                          "screen_cancel", "native_apps", "native_launch"):
+                          "screen_cancel", "native_apps", "native_launch",
+                          "sway_windows", "sway_window_action"):
             return False
         if action == "open_manager" and not self._can_open_windows:
             return False
@@ -951,14 +952,20 @@ class WebViewPanel(Gtk.Box):
             host = ""
         if host not in (self._manager_host, "127.0.0.1", "localhost", "::1"):
             return False
-        if action in ("native_apps", "native_launch"):
+        if action in ("native_apps", "native_launch",
+                      "sway_windows", "sway_window_action"):
             msg_id = message.get("id") or ""
             args = message.get("args") or {}
             try:
                 if action == "native_apps":
                     reply = {"ok": True, "apps": native_apps.catalog(None)}
-                else:
+                elif action == "native_launch":
                     reply = native_apps.launch(str(args.get("id") or ""))
+                elif action == "sway_windows":
+                    reply = {"ok": True, "windows": native_windows.windows()}
+                else:
+                    reply = native_windows.action(args.get("id"),
+                                                  args.get("action"))
             except Exception:
                 reply = {"ok": False, "error": "unavailable"}
             try:

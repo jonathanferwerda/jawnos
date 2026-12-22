@@ -48,6 +48,8 @@ import time
 
 from . import DESKTOP_DIR
 from . import usage
+from . import native_windows
+from .native_windows import TASKBAR_SKIP_APPS, sway_windows
 
 LOG = logging.getLogger("jawnos.shell")
 
@@ -94,51 +96,9 @@ def unseen_notices(notifications, seen):
     return out
 
 
-# The bar itself and its notification overlay are layer-shell surfaces (never
-# in the tree); the floating Jawn is a tiny always-on widget, not a taskbar
-# window. Everything else visible on the current workspace gets a tile.
-TASKBAR_SKIP_APPS = ("jawnos-session", "jawnos-voice-widget")
-
-
-def sway_windows(tree, skip_apps=TASKBAR_SKIP_APPS):
-    """Visible Sway windows as taskbar rows, in tree order.
-
-    Each row: ``id`` (con_id), ``app`` (Wayland app_id or X11 class), ``name``,
-    ``focused`` and ``floating``. Scratchpad and hidden windows are left out.
-    """
-    if not isinstance(tree, dict):
-        return []
-    skip = set(skip_apps or ())
-    out = []
-
-    def walk(node):
-        if not isinstance(node, dict):
-            return
-        if node.get("type") in ("con", "floating_con"):
-            app_id = str(node.get("app_id") or "")
-            props = node.get("window_properties") or {}
-            klass = str(props.get("class") or props.get("instance") or "")
-            key = app_id or klass
-            if key and key not in skip \
-                    and node.get("scratchpad_state") in (None, "", "none") \
-                    and node.get("visible") is not False \
-                    and node.get("id"):
-                out.append({
-                    "id": node.get("id"),
-                    "app": key,
-                    "name": str(node.get("name") or key),
-                    "focused": bool(node.get("focused")),
-                    "floating": bool(node.get("type") == "floating_con"
-                                     or node.get("floating") in ("auto_on", "user_on")),
-                })
-        for k in ("nodes", "floating_nodes"):
-            for child in node.get(k) or []:
-                walk(child)
-
-    walk(tree)
-    return out
-
-
+# The window-selection helper lives in native_windows so the desktop bridge
+# can share it without importing Qt; keep the name here for the bar and its
+# tests.
 # --------------------------------------------------------------------------
 # Optional imports
 # --------------------------------------------------------------------------
@@ -152,6 +112,7 @@ try:
         QHBoxLayout,
         QInputDialog,
         QLabel,
+        QMenu,
         QPushButton,
         QStyle,
         QVBoxLayout,
@@ -165,7 +126,7 @@ except Exception as exc:  # ImportError, or a broken Qt installation
     def Signal(*_args, **_kwargs):
         return None
 
-    QApplication = QHBoxLayout = QInputDialog = QLabel = None
+    QApplication = QHBoxLayout = QInputDialog = QLabel = QMenu = None
     QPushButton = QStyle = QVBoxLayout = None
     QFontMetrics = QGuiApplication = QIcon = None
     Qt = QTimer = None
@@ -639,6 +600,7 @@ class Shell(QWidget):
         self.worker = None
         self._ws_signature = None
         self._windows_sig = None
+        self._last_focus = ("", "")
         self._icon_cache = {}
         self.using_layer_shell = False
         self.clock_timer = None
@@ -845,6 +807,10 @@ class Shell(QWidget):
             button.setText(self._elide(button, _pretty_app_name(app) or name, 18))
             button.clicked.connect(
                 lambda checked=False, cid=con_id: self._focus_window(cid))
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            button.customContextMenuRequested.connect(
+                lambda pos, cid=con_id, b=button:
+                self._window_menu(cid, b.mapToGlobal(pos)))
             self.windows_layout.addWidget(button)
 
     def _focus_window(self, con_id):
@@ -855,6 +821,37 @@ class Shell(QWidget):
                 LOG.debug("focusing Sway window %s failed: %s", con_id, exc)
 
         threading.Thread(target=focus, name="jawnos-shell-focus",
+                         daemon=True).start()
+
+    def _window_menu(self, con_id, global_pos):
+        """Right-click on a window tile: the JawnOS window menu."""
+        if QMenu is None:
+            return
+        menu = QMenu(self)
+        focus = menu.addAction("Focus")
+        focus.triggered.connect(lambda checked=False, cid=con_id:
+                                self._focus_window(cid))
+        for label, action in (("Fullscreen", "fullscreen"),
+                              ("Float", "floating")):
+            item = menu.addAction(label)
+            item.triggered.connect(
+                lambda checked=False, a=action, cid=con_id:
+                self._window_action(cid, a))
+        menu.addSeparator()
+        close = menu.addAction("Close")
+        close.triggered.connect(
+            lambda checked=False, cid=con_id:
+            self._window_action(cid, "close"))
+        menu.exec(global_pos)
+
+    def _window_action(self, con_id, name):
+        def run():
+            try:
+                native_windows.action(con_id, name)
+            except Exception as exc:
+                LOG.debug("Sway %s on window %s failed: %s", name, con_id, exc)
+
+        threading.Thread(target=run, name="jawnos-shell-window-action",
                          daemon=True).start()
 
     def _render_workspaces(self, workspaces):
@@ -1248,17 +1245,29 @@ class _Worker(threading.Thread):
         try:
             workspaces = usage.get_workspaces()
             tree = usage.get_tree()
+            windows = sway_windows(tree)
             key, ok = usage.focused_key_from_tree(tree)
             if not ok:
                 # A transient IPC miss must not blank the current indicator.
                 return
-            title = ""
-            if key:
-                node = usage.focused_container(tree)
-                if isinstance(node, dict):
-                    title = (node.get("name") or "").strip()
+            focused = next((w for w in windows if w.get("focused")), None)
+            if focused:
+                key = str(focused.get("app") or "")
+                title = str(focused.get("name") or "").strip()
+                self._last_focus = (key, title)
+            elif key in TASKBAR_SKIP_APPS:
+                # The floating widget can hold focus; keep naming the last
+                # window the person was in instead of the widget itself.
+                key, title = self._last_focus
+            else:
+                title = ""
+                if key:
+                    node = usage.focused_container(tree)
+                    if isinstance(node, dict):
+                        title = (node.get("name") or "").strip()
+                self._last_focus = (key or "", title)
             self._emit(self.signals.sway, workspaces, key or "", title)
-            self._emit(self.signals.windows, sway_windows(tree))
+            self._emit(self.signals.windows, windows)
         except Exception as exc:
             LOG.debug("Sway refresh failed: %s", exc)
 

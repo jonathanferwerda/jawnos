@@ -48,7 +48,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, core, engine, errorpage, gps, gpu, native_apps, theme, trust, video_native, webauthn
+from . import bridge, companion, core, engine, errorpage, gps, gpu, native_apps, native_windows, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -2630,7 +2630,8 @@ def main(argv=None):
                           "open_manager", "browse", "screen_list",
                           "screen_want", "screen_cancel", "resume_fullscreen",
                           "video_embed", "video_native", "rtc_sidecar",
-                          "native_apps", "native_launch"):
+                          "native_apps", "native_launch",
+                          "sway_windows", "sway_window_action"):
             return
         # Only the manager's own origin may use the bridge. A public page
         # loaded in this view must not be able to borrow the app's key.
@@ -2722,15 +2723,21 @@ def main(argv=None):
                 sys.stderr.write("qt-native %s ok=%s error=%r\n" % (
                     message.get("op"), reply.get("ok"), reply.get("error")))
             return
-        if action in ("native_apps", "native_launch"):
+        if action in ("native_apps", "native_launch",
+                      "sway_windows", "sway_window_action"):
             msg_id = message.get("id") or ""
             args = message.get("args") or {}
             try:
                 if action == "native_apps":
                     reply = {"ok": True,
                              "apps": native_apps.catalog(_native_icon_data)}
-                else:
+                elif action == "native_launch":
                     reply = native_apps.launch(str(args.get("id") or ""))
+                elif action == "sway_windows":
+                    reply = {"ok": True, "windows": native_windows.windows()}
+                else:
+                    reply = native_windows.action(args.get("id"),
+                                                  args.get("action"))
             except Exception:
                 reply = {"ok": False, "error": "unavailable"}
             if msg_id:

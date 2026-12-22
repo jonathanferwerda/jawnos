@@ -434,6 +434,10 @@ function jawnosDockWindowTile(key) {
 		id = key.slice('dialog:'.length);
 		return nodes.filter(function() { return $(this).attr('data-dialog-id') === id; }).first();
 	}
+	if (key.indexOf('native:') === 0) {
+		id = key.slice('native:'.length);
+		return nodes.filter(function() { return $(this).attr('data-native-con-id') === id; }).first();
+	}
 	if (key.indexOf('terminal:') === 0) {
 		id = key.slice('terminal:'.length);
 		return nodes.filter(function() { return $(this).attr('data-terminal-id') === id; }).first();
@@ -503,6 +507,10 @@ function jawnosDockWindowFaces() {
 			dialog: dialog_id
 		});
 	});
+	if (typeof jawnosNativeDockFaces === 'function') {
+		var native_faces = jawnosNativeDockFaces();
+		for (var ni = 0; ni < native_faces.length; ni++) { tiles.push(native_faces[ni]); }
+	}
 	if (typeof jawnosTaskbarWindowOrderTiles == 'function') { jawnosTaskbarWindowOrderTiles(tiles); }
 	// a pinned app's ordinary window is already its pin face, so it is left out
 	// of the faces now that the order has been read (the full list had to reach

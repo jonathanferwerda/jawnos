@@ -1,6 +1,7 @@
 /* [[js-split]]
    taskbar.js is part 1. The rest live in taskbar/ in name order:
      01_inputs.js  - top icon side, search cancel, ready, misc range/colour inputs and change handler
+     02_native_windows.js - native Sway windows join the taskbar and dock via the desktop bridge
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The two bars at the edges of the manager: the dock (the pseudonym row, and
