@@ -795,8 +795,8 @@ sub rock_and_roll($c) {
 						$file_data->{'thumb'} = $destination . $asset;
 
 						$file_data = &thumbnail_creator($file_data);
-						$data = read_file($file_data->{'thumb'});
-						$data ? $c->render(data => $data) : $c->render(text => 'none');
+						$data = ($file_data->{'thumb'} && -e $file_data->{'thumb'}) ? read_file($file_data->{'thumb'}) : undef;
+						if ($data) { $c->render(data => $data); } else { &thumb_placeholder($c); }
 						return;
 					}
 					else {
@@ -856,8 +856,8 @@ sub rock_and_roll($c) {
 						$file_data->{'thumb'} = $destination . $asset;
 
 						$file_data = &thumbnail_creator($file_data);
-						$data = read_file($file_data->{'thumb'});
-						$data ? $c->render(data => $data) : $c->render(text => 'none');
+						$data = ($file_data->{'thumb'} && -e $file_data->{'thumb'}) ? read_file($file_data->{'thumb'}) : undef;
+						if ($data) { $c->render(data => $data); } else { &thumb_placeholder($c); }
 						return;
 					}
 					else {

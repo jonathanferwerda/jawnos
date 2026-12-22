@@ -1,4 +1,4 @@
-# tests-for: scripts/gallery/seed/media.sh scripts/gallery/seed/gallery_seed.py scripts/gallery/seed/phone_seed.py
+# tests-for: scripts/gallery/seed/media.sh scripts/gallery/seed/gallery_seed.py scripts/gallery/seed/phone_seed.py lib/JawnOS/Manager/Part04.pm
 # covers:    The demo gallery albums live in app-named folders
 #            (Pictures/<app>/), the names the manager itself derives
 #            thumbnails and covers from — display-named folders
@@ -27,6 +27,12 @@ for my $disp ('T-Watch', 'T-Deck', 'Studio', 'Plein Air', 'Portraits') {
 	unlike($media, qr{Pictures/\Q$disp\E/}, "media.sh has no display-named album folder $disp");
 }
 like($media, qr{Pictures/plein_air}, 'media.sh stages the plein_air app folder');
+like($media, qr/\.thumbs.*200x200|200x200.*\.thumbs/s, 'media.sh pre-generates album thumbnails at the factory size');
+
+my $part04 = slurp("$root/lib/JawnOS/Manager/Part04.pm");
+unlike($part04, qr/\$data = read_file\(\$file_data->\{'thumb'\}\);/,
+	'a missing generated thumb is never read_file-d blind (the 500)');
+like($part04, qr/-e \$file_data->\{'thumb'\}/, 'the thumb read is guarded by existence');
 
 my $seed = slurp("$root/scripts/gallery/seed/gallery_seed.py");
 my %albums = $seed =~ /'([\w-]+)': \('([\w-]+)',/g;
@@ -71,6 +77,8 @@ is($out, 0, 'gallery_seed runs against app-named folders');
 	is(scalar @$files, 1, 'one photo in the seeded album');
 	like($files->[0]{f}, qr{/Pictures/plein_air/01\.jpg$},
 		'recorded path is the app-named folder the manager derives covers from');
+	like($files->[0]{thumb}, qr{/Pictures/plein_air/\.thumbs/01\.png$},
+		'recorded thumb sits beside the photo where the manager looks');
 	$dbh->disconnect;
 }
 

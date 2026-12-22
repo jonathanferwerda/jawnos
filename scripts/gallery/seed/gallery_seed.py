@@ -42,6 +42,7 @@ for app, (folder, colour, dark) in albums.items():
         path = os.path.join(root, fn)
         files.append({
             'f': path, 'type': 'image', 'uuid': uuid.uuid4().hex[:8],
+            'thumb': os.path.join(root, '.thumbs', fn.rsplit('.', 1)[0] + '.png'),
             'of': fn, 'info': {'width': '1600', 'height': '1200'},
             'server_time': str(now), 'timestamp': str(now),
         })

@@ -107,6 +107,19 @@ portrait "$STAGE/Pictures/portraits/02.jpg" '#b9a0c0' '#5a4a6a' '#1f1a28' 'rgba(
 portrait "$STAGE/Pictures/portraits/03.jpg" '#a8b8b0' '#4a5a52' '#1a2420' 'rgba(220,255,235,0.50)'
 portrait "$STAGE/Pictures/portraits/04.jpg" '#c9a88a' '#7a3f38' '#241818' 'rgba(255,190,150,0.60)'
 
+# Thumbnails beside each album photo, named as the manager derives them
+# (Pictures/<app>/.thumbs/<stem>.png at the 200x200 factory size) and
+# recorded by gallery_seed.py, so a cover never depends on the guest
+# generating one on demand.
+for dir in "$STAGE/Pictures/t-watch" "$STAGE/Pictures/t-deck" "$STAGE/Pictures/studio" "$STAGE/Pictures/plein_air" "$STAGE/Pictures/portraits"; do
+	mkdir -p "$dir/.thumbs"
+	for img in "$dir"/*.jpg; do
+		[ -e "$img" ] || continue
+		stem=$(basename "$img" .jpg)
+		"$IMG" "$img" -auto-orient -strip -resize 200x200 "$dir/.thumbs/$stem.png"
+	done
+done
+
 # The Marker canvas: a 16:9 landscape with the JawnOS mark as the sun, so the
 # capture can drop it onto the drawing surface.
 landscape "$STAGE/Pictures/marker-landscape.jpg" '#1d4a73' '#f0d09a' '#46657f' '#52765a' '#35543f' '#8fb7c9' '#fff2cf' 1
