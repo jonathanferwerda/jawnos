@@ -2385,17 +2385,68 @@ my $prompt_write_intent = sub {
 	return 0;
 };
 
+# Is this utterance about the JawnOS browser's page, in the person's own
+# words? Follow-ups drop the subject ("play episode 4", "scroll down",
+# "go back"), so the browsing verbs and episode/season words count as well
+# as naming the browser. A plain click/scroll can also mean the screen or
+# an app page; offering the browser tool then is harmless, and the snapshot
+# itself is taken only when a browser window answers.
+sub browser_question_asked {
+	my ($question) = @_;
+	return 0 unless defined $question && length "$question";
+	my $q = lc "$question";
+	return 1 if $q =~ /\b(?:browser|browse|website|web\s*page|web\s*site|tab)\b/;
+	return 1 if $q =~ /\b(?:click|scroll|hover|reload|fill|go\s+back|go\s+forward)\b/;
+	return 1 if $q =~ /\b(?:season|series|episode)\s*\d+\b/;
+	return 1 if $q =~ /\b(?:watch|play)\b[^.]{0,40}\b(?:episode|season|video|film|movie|show)\b/;
+	return 1 if $q =~ /\b(?:episode|season|video|film|movie)\b[^.]{0,40}\b(?:watch|play)\b/;
+	return 0;
+}
+
+# Did the previous exchange work the JawnOS browser? Scan back past the
+# newest user line (the follow-up being answered) into the exchange before
+# it, bounded, so "now episode 4" on a fresh turn still carries the page.
+# Within a turn the newest lines are the tool/assistant steps themselves and
+# are seen before any user line is crossed. Only the shape of the turn is
+# read here; no page text is stored.
+sub browser_transcript_asked {
+	my ($transcript) = @_;
+	return 0 unless ref $transcript eq 'ARRAY';
+	my $crossed = 0;
+	my $seen = 0;
+	foreach my $m (reverse @{$transcript}) {
+		next unless ref $m eq 'HASH';
+		last if ++$seen > 24;
+		my $role = $m->{'role'} // '';
+		if ($role eq 'user') {
+			last if $crossed;
+			$crossed = 1;
+			next;
+		}
+		my $content = defined $m->{'content'} ? "$m->{'content'}" : '';
+		next unless length $content;
+		return 1 if $content =~ /Browser page: /;
+		if ($role eq 'assistant' && $content =~ /^\s*\{/) {
+			return 1 if $content =~ /"action"\s*:\s*"browser"/;
+			return 1 if $content =~ /"action"\s*:\s*"open_url"/
+				&& $content =~ /"browser"\s*:\s*"jawnos-browse"/;
+		}
+	}
+	return 0;
+}
+
 sub prompt_tool_set {
-	my ($question, $surface, $app, $page_available) = @_;
+	my ($question, $surface, $app, $page_available, $browser_available) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
 	my $page = $page_available ? 1 : 0;
+	my $browser = ($browser_available || browser_question_asked($question)) ? 1 : 0;
 	my $norm = lc(defined $question ? "$question" : '');
 	$norm =~ s/[^a-z0-9]+/ /g;
 	$norm =~ s/^\s+|\s+$//g;
-	my $key = join('|', $surface, lc $app, $page, $norm);
+	my $key = join('|', $surface, lc $app, $page, $browser, $norm);
 	return $PROMPT_TOOL_SET_CACHE{$key}{'set'} if exists $PROMPT_TOOL_SET_CACHE{$key};
-	my $set = _prompt_tool_set_build($question, $surface, $app, $page);
+	my $set = _prompt_tool_set_build($question, $surface, $app, $page, $browser);
 	push @PROMPT_TOOL_SET_CACHE_ORDER, $key;
 	$PROMPT_TOOL_SET_CACHE{$key} = { set => $set };
 	while (@PROMPT_TOOL_SET_CACHE_ORDER > $PROMPT_TOOL_SET_CACHE_MAX) {
@@ -2406,7 +2457,8 @@ sub prompt_tool_set {
 }
 
 sub _prompt_tool_set_build {
-	my ($question, $surface, $app, $page) = @_;
+	my ($question, $surface, $app, $page, $browser) = @_;
+	$browser = 0 unless defined $browser;
 	my $tokens = _prompt_tool_words($question);
 	return undef unless @{$tokens};   # a question with no content keeps the full prompt
 	my %set = %PROMPT_TOOL_BASE;
@@ -2415,6 +2467,9 @@ sub _prompt_tool_set_build {
 	# live tool: offer the general read too.
 	my $analytical = _prompt_analytical($question) ? 1 : 0;
 	$set{'data'} = 1 if $analytical;
+	# A browser follow-up keeps the browser tool even when the words alone
+	# score another tool higher ("play episode 4" must not narrow to music).
+	$set{'browser'} = 1 if $browser;
 	my $write_intent = 0;
 	{
 		my $ok = eval { &subs::_guide_write_intent($question); 1 };
@@ -2461,6 +2516,7 @@ sub _prompt_tool_set_build {
 		# No live tool carries the question. An analytical question still
 		# narrows to the general data read; anything else keeps the full
 		# prompt (which offers data anyway on a non-voice surface).
+		return \%set if $browser;
 		return $analytical ? \%set : undef;
 	}
 	@cand = sort { $b->{'score'} <=> $a->{'score'} || $a->{'name'} cmp $b->{'name'} } @cand;
@@ -8778,7 +8834,7 @@ sub guide_contract_prompt {
   {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
   {"verb":"act","do":"open_url","url":"https://facebook.com","browser":"chromium"}  open a web address in a browser; browser is optional (chromium, chrome, firefox, jawnos-browse), omitted for the system browser; leave url out with browser to open the browser alone
   {"verb":"act","do":"browser","action":"read"}  read the JawnOS browser page: title, URL, visible text and keyed controls (b1, b2, f1)
-  {"verb":"act","do":"browser","action":"click","target":"b3"}  work the JawnOS browser page: read first, then click or hover a key, fill/type a field (target, text), select an option from a list (target, text), press a key (key: Enter, Escape, Tab, Space, an arrow, Home, End, PageUp, PageDown; optional shift), scroll (direction, amount), back, forward, reload, search (query) or open (url)
+  {"verb":"act","do":"browser","action":"click","target":"b3"}  work the JawnOS browser page: read first, then click or hover a key, fill/type a field (target, text), select an option from a list (target, text), press a key (key: Enter, Escape, Tab, Space, an arrow, Home, End, PageUp, PageDown; optional shift), scroll (direction, amount), back, forward, reload, search (query) or open (url; new_tab false reuses the current tab)
   {"verb":"act","do":"browser","action":"sitemap","site":"tubitv.com","query":"Coraline"}  find a page from a site's sitemap.xml and open an exact title match, else name the closest matches
   {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
   {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up; amount is wheel clicks (default 3; a percentage such as 200% is accepted)
@@ -8896,7 +8952,7 @@ Rules:
 - Use answer to explain what the house, an app or a project is or can do, how something works, or what you already know. When the person asks which app to use, name an app only when it appears in the candidate list or the APP ACTIONS block; if none plainly fits, use ask for what they mean instead of answering or searching.
 - Use ask only when a required value is missing, or when the person's words name a thing you cannot place. A clarifying question is ask, never answer or search.
 - Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music, remind, open_url, browser and screen shapes above are always allowed; for open and close the app is the app the person named, never a word copied from an example. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A screen action is a write and is proposed for confirmation; a screen read is read-only. A write is only proposed until the person confirms it; never say it is done before the result says so.
-- For the JawnOS browser use act with do "browser" one step at a time, not inside a plan, so each fresh read guides the next action. Read the page first; a BROWSER PAGE block on a later turn lists the page's controls with keys (b1, b2 for links and buttons, f1, f2 for fields) valid for that snapshot, and a label that matches exactly one control may be used as target instead. fill replaces a field's text and type appends to it; select chooses an option from a list by its label or value (target and text); key presses Enter, Escape, Tab, Space, an arrow, Home, End, PageUp or PageDown, with optional shift; hover targets a control without clicking. search takes query; open takes a url; scroll takes direction and amount; back, forward and reload need no extra field. When the site has a sitemap (for example Tubi for a film), use action sitemap with site (tubitv.com) and query (the title) before searching a site's own image-only cards; an exact unique title or slug match opens directly, and otherwise the closest matches are named so you can open one or say it is not there. Every browser action returns a fresh read. Destructive controls are refused: ask the person before anything that buys, pays, sends, deletes or signs out, and never fill a password field; delete/backspace and ctrl/alt/meta keys also need the person's confirmation. Carry expect as an object with url_contains, title_contains or text_contains to check the result.
+- For the JawnOS browser use act with do "browser" one step at a time, not inside a plan, so each fresh read guides the next action. Read the page first; a BROWSER PAGE block on a later turn lists the page's controls with keys (b1, b2 for links and buttons, f1, f2 for fields) valid for that snapshot, and a label that matches exactly one control may be used as target instead. fill replaces a field's text and type appends to it; select chooses an option from a list by its label or value (target and text); key presses Enter, Escape, Tab, Space, an arrow, Home, End, PageUp or PageDown, with optional shift; hover targets a control without clicking. search takes query; open takes a url and optional new_tab (false reuses the current tab); scroll takes direction and amount; back, forward and reload need no extra field. When the site has a sitemap (for example Tubi for a film), use action sitemap with site (tubitv.com) and query (the title) before searching a site's own image-only cards; an exact unique title or slug match opens directly, and otherwise the closest matches are named so you can open one or say it is not there. Every browser action returns a fresh read. Destructive controls are refused: ask the person before anything that buys, pays, sends, deletes or signs out, and never fill a password field; delete/backspace and ctrl/alt/meta keys also need the person's confirmation. Carry expect as an object with url_contains, title_contains or text_contains to check the result.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step. Use plan for several app writes or a batch too - several ledger entries, or a Studio or Marker batch: put the app actions in order in one plan; each step is validated and previewed before the one confirmation. Use screen_context or accounting_query to resolve an unknown account, date, fee or Pay Later amount instead of guessing; never invent an advance or fee amount from memory.
 - Use stop to stop what an app has running: give app, and when only if the person said a time ("in 10 minutes", "at 5pm"). It acts at once and is not staged; say briefly what you stopped, and ask which app when the words do not name one.
 - Use generate to make media: kind is image, audio or video, prompt is a full description in the person's words, and app is optional and names the appointment it belongs to. Without an app the media waits in the Camera pool. It is not staged.

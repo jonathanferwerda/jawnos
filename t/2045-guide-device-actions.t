@@ -103,6 +103,35 @@ subs::preload($_) for qw(
 	ok(!defined help::browser_sitemap_intent_plan('go to flurb and find Coraline'), 'an unknown bare site is left for the model');
 	ok(!defined help::browser_sitemap_intent_plan('go to facebook and find Dave Raes'), 'a mapped bare site is not forced into a sitemap lookup');
 	ok(!defined help::browser_sitemap_intent_plan('go to tubi'), 'a bare site with no find is not a sitemap plan');
+
+	# A follow-up turn counts as a browser turn without naming the browser.
+	ok(help::browser_question_asked('now play episode 4'), 'a follow-up naming an episode is a browser turn');
+	ok(help::browser_question_asked('scroll down'), 'and so is a scrolling follow-up');
+	ok(help::browser_question_asked('go back'), 'and going back');
+	ok(help::browser_question_asked('what is on the browser page'), 'and naming the browser page');
+	ok(!help::browser_question_asked('play music'), 'playing music is not a browser turn');
+	ok(!help::browser_question_asked('what is the weather tomorrow'), 'and neither is the weather');
+
+	# The previous exchange working the browser counts, bounded to that exchange.
+	my $prev_browser = [
+		{ role => 'user', content => 'go to tubi and find the red green show' },
+		{ role => 'assistant', content => '{"action":"browser","do":"sitemap","site":"tubitv.com"}' },
+		{ role => 'tool', content => 'Browser page: The Red Green Show (https://tubitv.com/); 3 controls.' },
+		{ role => 'assistant', content => 'Opened the show. Say the episode when you are ready.' },
+		{ role => 'user', content => 'play episode 4' },
+	];
+	ok(help::browser_transcript_asked($prev_browser), 'a follow-up after a browser exchange is a browser turn');
+	ok(help::browser_transcript_asked([ @{$prev_browser}[0 .. $#{$prev_browser} - 1] ]),
+		'and the browser steps inside the current turn are seen too');
+	my $stale_browser = [
+		{ role => 'user', content => 'open tubi' },
+		{ role => 'assistant', content => '{"action":"browser","do":"open","url":"https://tubitv.com"}' },
+		{ role => 'user', content => 'thanks. what is the weather' },
+		{ role => 'assistant', content => 'Sunny.' },
+		{ role => 'user', content => 'play some music' },
+	];
+	ok(!help::browser_transcript_asked($stale_browser), 'a browser exchange two turns back no longer counts');
+	ok(!help::browser_transcript_asked('not a transcript'), 'and a non-array transcript never counts');
 }
 
 # ------------------------------------------------------------ open_url: desktop
@@ -342,6 +371,18 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 	});
 	ok(scalar(grep { ($_->{'name'} // '') eq 'open_url' } @gb::guide_tools),
 		'open_url is in the Guide tool registry');
+
+	my $b = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'open', url => 'https://example.com/', new_tab => 0,
+	});
+	is($b->{'action'}, 'browser', 'a browser open normalizes to the browser action');
+	is($b->{'do'}, 'open', 'with its sub-action');
+	is($b->{'new_tab'}, 0, 'and keeps new_tab false so the current tab is reused');
+	my $b2 = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'open', url => 'https://example.com/',
+		new_tab => JSON::PP::true,
+	});
+	is($b2->{'new_tab'}, 1, 'and new_tab true as a JSON boolean');
 
 	my @spawned;
 	local $JawnOS::Platform::Shell::TOOL_LOOKUP = sub { return $_[0] eq 'chromium' ? '/usr/bin/chromium' : undef };

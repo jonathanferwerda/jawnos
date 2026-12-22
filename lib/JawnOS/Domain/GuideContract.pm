@@ -812,6 +812,17 @@ sub guide_contract_normalize {
 				$url =~ s/^\s+|\s+$//g;
 				return { action => 'ask', text => 'Which address should I open?' } unless length $url;
 				$browse{'url'} = substr($url, 0, 1800);
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH' && exists $bag->{'new_tab'};
+					my $v = $bag->{'new_tab'};
+					if (ref $v eq 'JSON::PP::Boolean') {
+						$browse{'new_tab'} = $v ? 1 : 0;
+						last;
+					}
+					next if ref $v;
+					$browse{'new_tab'} = ($v =~ /^(?:1|true|yes)$/i) ? 1 : 0;
+					last;
+				}
 			}
 			if ($sub eq 'search') {
 				my $query = '';

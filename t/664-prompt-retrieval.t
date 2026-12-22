@@ -76,6 +76,15 @@ ok(!$no_page || !$no_page->{'page'}, 'page is not offered without a page');
 my $with_page = help::prompt_tool_set('fill this page', 'guide', '', 1);
 ok($with_page && $with_page->{'page'}, 'page is offered when the turn has one');
 
+# The browser tool rides with a browser turn, even when the words alone
+# would narrow elsewhere ("play episode 4" must not become play_music).
+my $episode = help::prompt_tool_set('play episode 4', 'guide', '');
+ok($episode && $episode->{'browser'}, 'an episode follow-up keeps the browser tool');
+my $asked = help::prompt_tool_set('what is the weather tomorrow', 'guide', '', 0, 1);
+ok($asked && $asked->{'browser'}, 'a browser turn keeps it when the caller says so');
+my $plain = help::prompt_tool_set('what is the weather tomorrow', 'guide', '');
+ok(!$plain || !$plain->{'browser'}, 'and a plain weather question does not force it in');
+
 # A read-only question never carries a write tool it did not name.
 my $photos = help::prompt_tool_set('how many photos', 'guide', '');
 ok($photos, 'a photos question narrows');

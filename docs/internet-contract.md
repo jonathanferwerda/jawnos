@@ -277,7 +277,11 @@ JSON line and exits instead of starting a second profile owner.
   (`read`, `click`, `hover`, `fill`, `type`, `select`, `key`, `scroll`,
   `back`, `forward`, `reload`, `search`, `open`, `sitemap`, `focus`): `guide_device_browse` speaks the socket and
   `guide_device_browse_snapshot` builds a `BROWSER PAGE` prompt block on
-  browser turns only, from the same read. That block and the observation are
+  browser turns only, from the same read. A turn is a browser turn when the
+  previous exchange worked the browser or the words are browsing words
+  (`help::browser_transcript_asked` / `browser_question_asked`), so a spoken
+  follow-up that drops the subject still carries the page and keeps the
+  `browser` tool in the narrowed prompt. That block and the observation are
   volatile for the turn and never written to a row, a setting or a log; the
   browser's open and search actions start the launcher when no window is
   running.

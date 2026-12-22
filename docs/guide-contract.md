@@ -69,7 +69,12 @@ plans `browser` `sitemap` in the JawnOS browser through
 `browser_sitemap_intent_plan`, mapping `tubi` to `tubitv.com`; `expect` may carry `url_contains`, `title_contains` or `text_contains`. The next turn
 receives a `BROWSER PAGE` block with the page's title, URL, keyed controls
 (including a select's options) and visible text, which stays volatile for that
-turn and is never stored. Destructive controls are refused, and a password or
+turn and is never stored. A follow-up turn is a browser turn too when the
+previous exchange worked the browser (`browser_transcript_asked`) or the
+words are browsing words (`browser_question_asked`: episode/season, click,
+scroll, watch/play a video, and the like), so "play episode 4" keeps both the
+snapshot and the `browser` tool in the narrowed prompt. `open` also takes
+`new_tab`; false reuses the current tab. Destructive controls are refused, and a password or
 file field is never filled. `screen` with `action: "read"`
 returns the active screen's visible text and node ids. On the phone it uses the
 Android accessibility service; on an X11 desktop it runs at the OS level through

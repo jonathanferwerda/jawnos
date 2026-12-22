@@ -2006,12 +2006,24 @@ sub action_34818 {
 		? $t->{'app'}
 		: (defined $context->{'app'} && length $context->{'app'} ? $context->{'app'} : $window_app);
 	$prompt_app = '' unless defined $prompt_app;
+	# Is this a JawnOS browser turn? The previous exchange working the browser
+	# counts (a follow-up drops the subject), and so do the person's browsing
+	# words. Decided here so the tool narrowing below and the BROWSER PAGE
+	# snapshot further down agree; the snapshot itself is taken only when a
+	# browser window answers, and stays volatile for this prompt.
+	my $browser_asked = 0;
+	if (my $asked = help->can('browser_transcript_asked')) {
+		$browser_asked = eval { $asked->($transcript) } ? 1 : 0;
+	}
+	if (!$browser_asked && (my $asked = help->can('browser_question_asked'))) {
+		$browser_asked = eval { $asked->($question) } ? 1 : 0;
+	}
 	# The other Guide agent may narrow the tool list by the question. Until it
 	# lands prompt_tool_set is not defined, so ask the package whether it can:
 	# actions_prompt then gets undef, its own "every matching tool" default.
 	my $only;
 	if (my $narrow = help->can('prompt_tool_set')) {
-		$only = eval { $narrow->($question, $surface, $prompt_app, $page_available) };
+		$only = eval { $narrow->($question, $surface, $prompt_app, $page_available, $browser_asked) };
 	}
 	# The session knows the person behind the screen; passing the row (not only the
 	# privilege) lets the persona name them and the relation follow who they are.
@@ -2289,32 +2301,10 @@ sub action_34818 {
 		$system .= "(no controls are visible on this page)\n" if !$seen;
 		$system .= "Use \"page\" with \"do\":\"press\" and \"target\" = the key or id; \"do\":\"key\" with key/mods/scope for the app's own shortcut; \"do\":\"read\" with target and attr to verify a state. Field values are not available unless the person attaches you to the form.\n";
 	}
-	# The JawnOS browser's current page. A browser turn (the last action was a
-	# browser action or open_url with jawnos-browse, or the newest words name
-	# the browser) carries the page's text and keyed controls, so the next model
-	# step can choose a control without a screen read. The snapshot stays for
-	# this prompt only and is never written to a row or a cache.
-	my $browser_asked = 0;
-	foreach my $m ( reverse @{ ref $transcript eq 'ARRAY' ? $transcript : [] } ) {
-		next unless ref $m eq 'HASH';
-		my $role = $m->{'role'} // '';
-		last if $role eq 'user';
-		my $content = defined $m->{'content'} ? "$m->{'content'}" : '';
-		next unless length $content;
-		if ($role eq 'tool') {
-			$browser_asked = 1 if $content =~ /Browser page: /;
-			next;
-		}
-		if ($role eq 'assistant' && $content =~ /^\s*\{/) {
-			if ($content =~ /"action"\s*:\s*"browser"/) { $browser_asked = 1; }
-			elsif ($content =~ /"action"\s*:\s*"open_url"/
-				&& $content =~ /"browser"\s*:\s*"jawnos-browse"/) { $browser_asked = 1; }
-		}
-	}
-	if (!$browser_asked && defined $question
-		&& $question =~ /\b(?:browser|browse|web\s*page|website|web\s*site|tab)\b/i) {
-		$browser_asked = 1;
-	}
+	# The JawnOS browser's current page (see $browser_asked above): a browser
+	# turn carries the page's text and keyed controls, so the next model step
+	# can choose a control without a screen read. The snapshot stays for this
+	# prompt only and is never written to a row or a cache.
 	if ($browser_asked) {
 		my $browse = eval { &subs::guide_device_browse_snapshot({}) };
 		if (ref $browse eq 'HASH' && $browse->{'ok'} && length($browse->{'prompt'} // '')) {
