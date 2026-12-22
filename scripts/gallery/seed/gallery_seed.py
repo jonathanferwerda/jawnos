@@ -15,11 +15,11 @@ db = sqlite3.connect(DB)
 cur = db.cursor()
 
 albums = {
-    't-watch': ('T-Watch', '#88c0d0', '#5e81ac'),
-    't-deck': ('T-Deck', '#a3be8c', '#7d966b'),
-    'studio': ('Studio', '#5e81ac', '#4c6f94'),
-    'plein_air': ('Plein Air', '#a3be8c', '#7d966b'),
-    'portraits': ('Portraits', '#b48ead', '#8f6f8a'),
+    't-watch': ('t-watch', '#88c0d0', '#5e81ac'),
+    't-deck': ('t-deck', '#a3be8c', '#7d966b'),
+    'studio': ('studio', '#5e81ac', '#4c6f94'),
+    'plein_air': ('plein_air', '#a3be8c', '#7d966b'),
+    'portraits': ('portraits', '#b48ead', '#8f6f8a'),
 }
 
 

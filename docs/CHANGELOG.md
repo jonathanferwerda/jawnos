@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6795 - gallery seed: app-named album folders so covers render
 - v0.1.6794 - guide gestures: serialize saves and stop reply clobbering other rows, deterministic compiles for close-windows/music/mute-toggle, blanking a guide row clears it
 - v0.1.6793 - guide browser: deep snapshots, seek, downloads, and surface routing
 - v0.1.6792 - guide gestures: typing a built-in action name chooses it instead of re-compiling, and saves report the compiled action

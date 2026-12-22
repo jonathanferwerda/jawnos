@@ -51,7 +51,7 @@ media = Path(args.media).expanduser().resolve()
 home = args.home.rstrip("/") or "/sdcard"
 device = args.device.strip() or "mobile"
 
-for need in (seed, media / "Pictures" / "Studio", media / "Pictures" / "travel"):
+for need in (seed, media / "Pictures" / "studio", media / "Pictures" / "travel"):
     if not need.exists():
         raise SystemExit(f"phone_seed: missing {need}\n"
                          "  run scripts/gallery/seed/media.sh --stage-only first")
@@ -76,17 +76,17 @@ for script in ("demo_extra_seed.py", "gallery_seed.py"):
 db = sqlite3.connect(out)
 cur = db.cursor()
 
-# The manager caches a photo's thumbnail under Pictures/<app>/.thumbs and looks
-# for the album under the app's own name. The staged albums are named for people
-# ("Plein Air"), so give each one an app-named copy with its thumbnails ready;
+# The manager caches a photo's thumbnail under Pictures/<app>/.thumbs and
+# looks for the album under the app's own name. The staged albums are named
+# by app path (media.sh), so this only pre-generates their thumbnails;
 # otherwise the gallery falls back to an on-demand thumb path that Android's
 # ImageMagick never gets a chance to write.
 ALBUMS = {
-    "t-watch": "T-Watch",
-    "t-deck": "T-Deck",
-    "studio": "Studio",
-    "plein_air": "Plein Air",
-    "portraits": "Portraits",
+    "t-watch": "t-watch",
+    "t-deck": "t-deck",
+    "studio": "studio",
+    "plein_air": "plein_air",
+    "portraits": "portraits",
 }
 imagemagick = shutil.which("magick") or shutil.which("convert")
 thumbs = 0

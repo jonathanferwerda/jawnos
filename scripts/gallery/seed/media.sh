@@ -22,8 +22,8 @@ IMG=$(command -v magick || command -v convert || true)
 [ -n "$IMG" ] || { echo "media.sh: ImageMagick (magick or convert) is required" >&2; exit 1; }
 
 rm -rf "$STAGE"
-mkdir -p "$STAGE/Pictures/T-Watch" "$STAGE/Pictures/T-Deck" \
-  "$STAGE/Pictures/Studio" "$STAGE/Pictures/Plein Air" "$STAGE/Pictures/Portraits" \
+mkdir -p "$STAGE/Pictures/t-watch" "$STAGE/Pictures/t-deck" \
+  "$STAGE/Pictures/studio" "$STAGE/Pictures/plein_air" "$STAGE/Pictures/portraits" \
   "$STAGE/Pictures/Maps" "$STAGE/Pictures/travel" "$STAGE/Pictures/Backgrounds" \
   "$STAGE/Music/Night Studio" "$STAGE/Music/Morning Light" "$STAGE/Music/Field Notes" \
   "$STAGE/Documents"
@@ -78,34 +78,34 @@ abstract() {
 }
 
 # T-Watch: night and low-light scenes
-landscape "$STAGE/Pictures/T-Watch/01.jpg" '#0b1f33' '#7aa6c2' '#2b4a63' '#35543f' '#1d3527' '#5f8ea8' '#f4d49a'
-landscape "$STAGE/Pictures/T-Watch/02.jpg" '#1a2036' '#c98d5a' '#3a3f63' '#4b5a4a' '#2a3527' '#6b8fb0' '#ffd98a'
-landscape "$STAGE/Pictures/T-Watch/03.jpg" '#0f2438' '#9fc3d8' '#2d4f6b' '#3d5f52' '#223a2c' '#7fa3b8' '#ffe8b0'
-landscape "$STAGE/Pictures/T-Watch/04.jpg" '#2a1f2e' '#e0a878' '#4a3f5a' '#4b5a4a' '#2a3527' '#8f6f8a' '#ffd98a'
+landscape "$STAGE/Pictures/t-watch/01.jpg" '#0b1f33' '#7aa6c2' '#2b4a63' '#35543f' '#1d3527' '#5f8ea8' '#f4d49a'
+landscape "$STAGE/Pictures/t-watch/02.jpg" '#1a2036' '#c98d5a' '#3a3f63' '#4b5a4a' '#2a3527' '#6b8fb0' '#ffd98a'
+landscape "$STAGE/Pictures/t-watch/03.jpg" '#0f2438' '#9fc3d8' '#2d4f6b' '#3d5f52' '#223a2c' '#7fa3b8' '#ffe8b0'
+landscape "$STAGE/Pictures/t-watch/04.jpg" '#2a1f2e' '#e0a878' '#4a3f5a' '#4b5a4a' '#2a3527' '#8f6f8a' '#ffd98a'
 
 # T-Deck: field and daylight scenes
-landscape "$STAGE/Pictures/T-Deck/01.jpg" '#1d4a73' '#f0d09a' '#46657f' '#52765a' '#35543f' '#8fb7c9' '#ffe8b0'
-landscape "$STAGE/Pictures/T-Deck/02.jpg" '#2b4a63' '#e8c9a0' '#3f5f7a' '#5f7a5a' '#2f4a38' '#7fa3b8' '#ffd98a'
-landscape "$STAGE/Pictures/T-Deck/03.jpg" '#3a5a7a' '#f4d49a' '#4a6a8a' '#6b8a5a' '#3a553f' '#9fc3d8' '#fff2cf'
-landscape "$STAGE/Pictures/T-Deck/04.jpg" '#1a2f4a' '#d9a978' '#334f6b' '#4b6a52' '#2a4030' '#6f93a8' '#ffd98a'
+landscape "$STAGE/Pictures/t-deck/01.jpg" '#1d4a73' '#f0d09a' '#46657f' '#52765a' '#35543f' '#8fb7c9' '#ffe8b0'
+landscape "$STAGE/Pictures/t-deck/02.jpg" '#2b4a63' '#e8c9a0' '#3f5f7a' '#5f7a5a' '#2f4a38' '#7fa3b8' '#ffd98a'
+landscape "$STAGE/Pictures/t-deck/03.jpg" '#3a5a7a' '#f4d49a' '#4a6a8a' '#6b8a5a' '#3a553f' '#9fc3d8' '#fff2cf'
+landscape "$STAGE/Pictures/t-deck/04.jpg" '#1a2f4a' '#d9a978' '#334f6b' '#4b6a52' '#2a4030' '#6f93a8' '#ffd98a'
 
 # Studio: painted abstracts
-abstract "$STAGE/Pictures/Studio/01.jpg" '#2e3440' '#8fbcbb' '#d08770'
-abstract "$STAGE/Pictures/Studio/02.jpg" '#3b4252' '#81a1c1' '#ebcb8b'
-abstract "$STAGE/Pictures/Studio/03.jpg" '#1a1f27' '#b48ead' '#88c0d0'
-abstract "$STAGE/Pictures/Studio/04.jpg" '#2e3440' '#a3be8c' '#5e81ac'
+abstract "$STAGE/Pictures/studio/01.jpg" '#2e3440' '#8fbcbb' '#d08770'
+abstract "$STAGE/Pictures/studio/02.jpg" '#3b4252' '#81a1c1' '#ebcb8b'
+abstract "$STAGE/Pictures/studio/03.jpg" '#1a1f27' '#b48ead' '#88c0d0'
+abstract "$STAGE/Pictures/studio/04.jpg" '#2e3440' '#a3be8c' '#5e81ac'
 
 # Plein Air: the landscapes the album is named for
-landscape "$STAGE/Pictures/Plein Air/01.jpg" '#1d4a73' '#f0d09a' '#46657f' '#52765a' '#35543f' '#8fb7c9' '#ffe8b0'
-landscape "$STAGE/Pictures/Plein Air/02.jpg" '#2b4a63' '#e8c9a0' '#3f5f7a' '#5f7a5a' '#2f4a38' '#7fa3b8' '#ffd98a'
-landscape "$STAGE/Pictures/Plein Air/03.jpg" '#3a5a7a' '#f4d49a' '#4a6a8a' '#6b8a5a' '#3a553f' '#9fc3d8' '#fff2cf'
-landscape "$STAGE/Pictures/Plein Air/04.jpg" '#1a2f4a' '#d9a978' '#334f6b' '#4b6a52' '#2a4030' '#6f93a8' '#ffd98a'
+landscape "$STAGE/Pictures/plein_air/01.jpg" '#1d4a73' '#f0d09a' '#46657f' '#52765a' '#35543f' '#8fb7c9' '#ffe8b0'
+landscape "$STAGE/Pictures/plein_air/02.jpg" '#2b4a63' '#e8c9a0' '#3f5f7a' '#5f7a5a' '#2f4a38' '#7fa3b8' '#ffd98a'
+landscape "$STAGE/Pictures/plein_air/03.jpg" '#3a5a7a' '#f4d49a' '#4a6a8a' '#6b8a5a' '#3a553f' '#9fc3d8' '#fff2cf'
+landscape "$STAGE/Pictures/plein_air/04.jpg" '#1a2f4a' '#d9a978' '#334f6b' '#4b6a52' '#2a4030' '#6f93a8' '#ffd98a'
 
 # Portraits: silhouettes with a rim light, never a real person
-portrait "$STAGE/Pictures/Portraits/01.jpg" '#cbb096' '#6f5148' '#2a2024' 'rgba(255,222,175,0.62)'
-portrait "$STAGE/Pictures/Portraits/02.jpg" '#b9a0c0' '#5a4a6a' '#1f1a28' 'rgba(230,210,255,0.55)'
-portrait "$STAGE/Pictures/Portraits/03.jpg" '#a8b8b0' '#4a5a52' '#1a2420' 'rgba(220,255,235,0.50)'
-portrait "$STAGE/Pictures/Portraits/04.jpg" '#c9a88a' '#7a3f38' '#241818' 'rgba(255,190,150,0.60)'
+portrait "$STAGE/Pictures/portraits/01.jpg" '#cbb096' '#6f5148' '#2a2024' 'rgba(255,222,175,0.62)'
+portrait "$STAGE/Pictures/portraits/02.jpg" '#b9a0c0' '#5a4a6a' '#1f1a28' 'rgba(230,210,255,0.55)'
+portrait "$STAGE/Pictures/portraits/03.jpg" '#a8b8b0' '#4a5a52' '#1a2420' 'rgba(220,255,235,0.50)'
+portrait "$STAGE/Pictures/portraits/04.jpg" '#c9a88a' '#7a3f38' '#241818' 'rgba(255,190,150,0.60)'
 
 # The Marker canvas: a 16:9 landscape with the JawnOS mark as the sun, so the
 # capture can drop it onto the drawing surface.
