@@ -1,0 +1,167 @@
+"""Client for the JawnOS compositor's window-control socket.
+
+The compositor serves one newline request per connection and answers one JSON
+line (see ``desktop/compositor/ipc.c``). This module gives the page's taskbar,
+the session bar and the Guide one shared client when the compositor session is
+running; the Sway paths stay in ``native_windows.py`` for the interim session.
+
+    socket_path()          -- $JAWNOS_COMPOSITOR_SOCKET, else XDG_RUNTIME_DIR
+    available()            -- the socket exists
+    request(command)       -- one command -> parsed JSON dict
+    windows(active_only)   -- rows shaped like native_windows.windows()
+    action(con_id, name)   -- focus, close, fullscreen or floating
+    switch_desk(desk_id)   -- numeric JawnOS desk id -> compositor desk
+"""
+
+import json
+import os
+import socket
+
+BACKEND = "jawnos-compositor"
+
+ACTIONS = {
+    "focus": "focus",
+    "close": "close",
+    "fullscreen": "fullscreen",
+    "floating": "floating",
+}
+
+
+def socket_path():
+    explicit = (os.environ.get("JAWNOS_COMPOSITOR_SOCKET") or "").strip()
+    if explicit:
+        return explicit
+    runtime = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    if runtime:
+        return os.path.join(runtime, "jawnos-compositor.sock")
+    return "/tmp/jawnos-compositor-%d.sock" % os.getuid()
+
+
+def available(path=None):
+    return os.path.exists(path or socket_path())
+
+
+def _failure(message):
+    return {"ok": False, "error": message or "unavailable"}
+
+
+def request(command, timeout=2.0, path=None):
+    """Send one command line and return the compositor's JSON response.
+
+    Never raises for an unavailable socket or a malformed answer: the caller
+    gets ``{ok: false, error: ...}``.
+    """
+    target = path or socket_path()
+    line = str(command if command is not None else "").strip()
+    if not line:
+        return _failure("empty command")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(target)
+            sock.sendall((line + "\n").encode("utf-8"))
+            chunks = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+                if b"\n" in data:
+                    break
+    except OSError as exc:
+        return _failure("unavailable" if exc.errno in (2, 111) else str(exc))
+    raw = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+    if not raw:
+        return _failure("empty response")
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return _failure("bad response")
+    if not isinstance(value, dict):
+        return _failure("bad response")
+    return value
+
+
+def _int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _bool(value):
+    return bool(value)
+
+
+def windows(active_only=True, path=None):
+    """Visible windows as rows compatible with native_windows.windows()."""
+    res = request("list", path=path)
+    if not res.get("ok"):
+        return []
+    active = _int(res.get("active_desk"), 0)
+    out = []
+    for row in res.get("windows") or []:
+        if not isinstance(row, dict):
+            continue
+        if row.get("id") is None:
+            continue
+        desk = _int(row.get("desk"), active)
+        if active_only and active and desk and desk != active:
+            continue
+        app = str(row.get("app") or "")
+        name = str(row.get("name") or row.get("title") or app or "Window")
+        out.append({
+            "id": _int(row.get("id"), 0),
+            "app": app,
+            "name": name,
+            "focused": _bool(row.get("focused")),
+            "floating": _bool(row.get("floating")),
+            "title": str(row.get("title") or name),
+            "x": _int(row.get("x"), 0),
+            "y": _int(row.get("y"), 0),
+            "width": _int(row.get("w"), 0),
+            "height": _int(row.get("h"), 0),
+            "minimized": _bool(row.get("minimized")),
+            "fullscreen": _bool(row.get("fullscreen")),
+            "mapped": _bool(row.get("mapped", True)),
+            "desk": desk,
+        })
+    return out
+
+
+def action(con_id, name, path=None):
+    try:
+        cid = int(con_id)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad window"}
+    if cid <= 0:
+        return {"ok": False, "error": "bad window"}
+    command = ACTIONS.get(str(name or "").strip().lower())
+    if not command:
+        return {"ok": False, "error": "unknown action"}
+    res = request("%s %d" % (command, cid), path=path)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "could not reach the window"}
+    return {"ok": True, "id": cid}
+
+
+def switch_desk(desk_id, path=None):
+    try:
+        desk = int(str(desk_id).strip())
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad desk"}
+    if desk <= 0:
+        return {"ok": False, "error": "bad desk"}
+    res = request("desk %d" % desk, path=path)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "could not switch desk"}
+    return {"ok": True, "desk": desk}
+
+
+def cycle(direction=1, path=None):
+    direction = 1 if int(direction) >= 0 else -1
+    return request("cycle %d" % direction, path=path)
+
+
+def status(path=None):
+    return request("status", path=path)

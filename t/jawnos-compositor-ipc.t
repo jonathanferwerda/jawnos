@@ -1,0 +1,126 @@
+# tests-for: desktop/compositor/ipc.h desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/native_windows.py desktop/tests/test_compositor_ipc.py desktop/compositor/main.c desktop/compositor/build.sh scripts/desktop_x11.pl
+# covers:    the JawnOS compositor window IPC socket: the C server's command
+#            whitelist and JSON list, its wiring in main.c/build.sh, the Python
+#            client, and native_windows preferring the compositor when its
+#            socket exists with Sway kept as the interim fallback.
+
+use strict;
+use warnings;
+
+use File::Temp qw(tempdir);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = "$FindBin::Bin/..";
+my $compositor = "$root/desktop/compositor";
+my $ipc_h = read_file("$compositor/ipc.h");
+my $ipc_c = read_file("$compositor/ipc.c");
+my $main_c = read_file("$compositor/main.c");
+my $build = read_file("$compositor/build.sh");
+my $client = read_file("$root/desktop/jawnos_desktop/compositor_ipc.py");
+my $desktop = read_file("$root/scripts/desktop_x11.pl");
+my $native = read_file("$root/desktop/jawnos_desktop/native_windows.py");
+my $python = $ENV{'PYTHON'} || 'python3';
+
+subtest 'Python IPC client and native_windows route through the compositor' => sub {
+	my $out = qx{cd "$root" && "$python" -m unittest discover -s desktop/tests -p 'test_compositor_ipc.py' 2>&1};
+	is($? >> 8, 0, 'test_compositor_ipc.py passes') or diag($out);
+	unlike($out, qr/FAILED|ERROR/, 'the compositor IPC unit tests have no failures');
+	my $native_out = qx{cd "$root" && "$python" -m unittest discover -s desktop/tests -p 'test_native_windows.py' 2>&1};
+	is($? >> 8, 0, 'the existing native-window unit tests pass') or diag($native_out);
+	unlike($native_out, qr/FAILED|ERROR/, 'and have no failures');
+};
+
+# --- the C socket ----------------------------------------------------------
+like($ipc_h, qr/^struct jw_ipc \*jw_ipc_create\(/m, 'the IPC header creates the socket');
+like($ipc_h, qr/^void jw_ipc_default_socket_path\(/m, 'and resolves the default path');
+like($ipc_h, qr/bool \(\*focus\)\(void \*data, uint32_t id\);/,
+	'and carries whitelisted action callbacks');
+like($ipc_c, qr/JAWNOS_COMPOSITOR_SOCKET/, 'the socket honours the explicit env path');
+like($ipc_c, qr/jawnos-compositor\.sock/, 'and uses the runtime-dir default');
+like($ipc_c, qr/wl_event_loop_add_fd\(/, 'it is served from the wlroots event loop');
+like($ipc_c, qr/chmod\(ipc->path, 0600\)/, 'the socket is user-only');
+like($ipc_c, qr/unlink\(ipc->path\)/, 'a stale socket path is removed');
+like($ipc_c, qr/strcmp\(cmd, "list"\) == 0/, 'list is a command');
+like($ipc_c, qr/strcmp\(cmd, "focus"\) == 0/, 'focus is a command');
+like($ipc_c, qr/strcmp\(cmd, "move"\) == 0/, 'move is a command');
+like($ipc_c, qr/strcmp\(cmd, "desk"\) == 0/, 'desk is a command');
+like($ipc_c, qr/strcmp\(cmd, "cycle"\) == 0/, 'cycle is a command');
+like($ipc_c, qr/backend/, 'list names a backend');
+like($ipc_c, qr/jawnos-compositor/, 'the compositor backend is named');
+like($ipc_c, qr/sbuf_json_string/, 'window names are JSON-escaped');
+like($ipc_c, qr/JW_IPC_LINE_MAX/, 'requests are bounded');
+
+# --- wiring in the compositor ---------------------------------------------
+like($main_c, qr/#include "ipc\.h"/, 'main.c includes the IPC header');
+like($main_c, qr/static bool ipc_focus_cb\(void \*data, uint32_t id\)/,
+	'main.c implements the focus callback');
+like($main_c, qr/static bool ipc_close_cb\(void \*data, uint32_t id\)/,
+	'and the close callback');
+like($main_c, qr/static bool ipc_move_cb\(void \*data, uint32_t id, int x, int y, int w, int h\)/,
+	'and move');
+like($main_c, qr/ipc_start\(&server\);/, 'main starts the IPC socket');
+like($main_c, qr/jw_ipc_destroy\(server\.ipc\);/, 'and removes it on exit');
+like($build, qr/"\$HERE\/ipc\.c"/, 'the build compiles ipc.c');
+
+# --- the Python client and native_windows routing --------------------------
+like($client, qr/^def socket_path\(/m, 'the client resolves the socket path');
+like($client, qr/^def available\(/m, 'and reports availability');
+like($client, qr/^def request\(command, timeout=2\.0, path=None\)/m,
+	'and sends one request');
+like($client, qr/^def windows\(active_only=True, path=None\)/m,
+	'and exposes window rows');
+like($client, qr/"focus": "focus"/, 'the client whitelists focus');
+like($client, qr/^def action\(con_id, name, path=None\)/m, 'and actions');
+like($client, qr/^def switch_desk\(desk_id, path=None\)/m, 'and desk switches');
+like($native, qr/from \. import compositor_ipc, usage/,
+	'native_windows imports the compositor client');
+like($native, qr/elif compositor_ipc\.available\(\):/,
+	'windows prefers the compositor when it is available');
+like($native, qr/if runner is None and compositor_ipc\.available\(\):/,
+	'actions and desk switches prefer the compositor too');
+
+# --- Guide desktop adapter -------------------------------------------------
+like($desktop, qr/^use IO::Socket::UNIX \(\);/m, 'the Guide reader can use the Unix socket');
+like($desktop, qr/^sub resolve_compositor_socket \{/m, 'it resolves the compositor socket');
+like($desktop, qr/^sub compositor_request \{/m, 'and sends one command');
+like($desktop, qr/^sub parse_compositor_windows \{/m, 'and maps the IPC list to window rows');
+like($desktop, qr/^sub live_compositor_windows \{/m, 'with a windows backend');
+like($desktop, qr/^sub live_compositor_window_info \{/m, 'and a focused-window backend');
+like($desktop, qr/^sub do_act_compositor \{/m, 'and compositor window actions');
+like($desktop, qr/return 'jawnos' if !length\(\$want\) && length resolve_compositor_socket\(\);/,
+	'auto picks the compositor when its socket exists');
+my $selftest = qx{cd "$root" && perl scripts/desktop_x11.pl --selftest 2>&1};
+is($? >> 8, 0, 'desktop_x11.pl --selftest passes') or diag($selftest);
+like($selftest, qr/"ok":1/, 'and reports ok');
+
+# --- compile checks --------------------------------------------------------
+my $cc = $ENV{'CC'} || '';
+if (!length $cc) {
+	my $found = `command -v cc 2>/dev/null`;
+	chomp $found;
+	$cc = length $found ? $found : 'gcc';
+}
+my $wayland_ok = system('pkg-config --exists wayland-server 2>/dev/null') == 0;
+SKIP: {
+	skip 'wayland-server development files not installed', 2 unless $wayland_ok;
+	my $tmp = tempdir(CLEANUP => 1);
+	my $cflags = `pkg-config --cflags wayland-server 2>/dev/null`;
+	chomp $cflags;
+	my $out = `cd "$root" && $cc -std=c11 -Wall -Wextra -Werror -I "$compositor" $cflags -c "$compositor/ipc.c" -o "$tmp/ipc.o" 2>&1`;
+	is($? >> 8, 0, 'ipc.c compiles cleanly') or diag($out);
+	ok(-f "$tmp/ipc.o", 'and produces an object file');
+}
+
+my $wlroots_ok = system('pkg-config --exists wlroots-0.20 2>/dev/null') == 0;
+SKIP: {
+	skip 'wlroots-0.20 development files not installed', 2 unless $wlroots_ok;
+	my $tmp = tempdir(CLEANUP => 1);
+	my $out = `cd "$root" && sh desktop/compositor/build.sh "$tmp/jawnos-compositor" 2>&1`;
+	is($? >> 8, 0, 'build.sh compiles the compositor with IPC') or diag($out);
+	ok(-x "$tmp/jawnos-compositor", 'and produces the executable');
+}
+
+done_testing();

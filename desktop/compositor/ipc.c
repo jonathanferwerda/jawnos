@@ -1,0 +1,504 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "ipc.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <wayland-server-core.h>
+
+#define JW_IPC_LINE_MAX 4096
+
+struct jw_ipc {
+	struct wl_display *display;
+	jw_wm *wm;
+	struct jw_ipc_ops ops;
+	char path[256];
+	int listen_fd;
+	struct wl_event_source *source;
+};
+
+struct sbuf {
+	char *data;
+	size_t len;
+	size_t cap;
+	bool failed;
+};
+
+static void sbuf_init(struct sbuf *sb, size_t cap) {
+	sb->cap = cap ? cap : 4096;
+	sb->data = malloc(sb->cap);
+	sb->len = 0;
+	sb->failed = sb->data == NULL;
+	if (sb->data != NULL) {
+		sb->data[0] = '\0';
+	}
+}
+
+static void sbuf_free(struct sbuf *sb) {
+	free(sb->data);
+	sb->data = NULL;
+	sb->len = sb->cap = 0;
+}
+
+static void sbuf_append(struct sbuf *sb, const char *text) {
+	if (sb->failed || text == NULL) {
+		return;
+	}
+	size_t add = strlen(text);
+	if (sb->len + add + 1 > sb->cap) {
+		size_t cap = sb->cap ? sb->cap : 4096;
+		while (cap < sb->len + add + 1) {
+			cap *= 2;
+		}
+		char *grown = realloc(sb->data, cap);
+		if (grown == NULL) {
+			sb->failed = true;
+			return;
+		}
+		sb->data = grown;
+		sb->cap = cap;
+	}
+	memcpy(sb->data + sb->len, text, add);
+	sb->len += add;
+	sb->data[sb->len] = '\0';
+}
+
+static void sbuf_appendf(struct sbuf *sb, const char *fmt, ...) {
+	char tmp[512];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
+	va_end(ap);
+	if (n < 0) {
+		sb->failed = true;
+		return;
+	}
+	if ((size_t)n < sizeof(tmp)) {
+		sbuf_append(sb, tmp);
+		return;
+	}
+	char *big = malloc((size_t)n + 1);
+	if (big == NULL) {
+		sb->failed = true;
+		return;
+	}
+	va_start(ap, fmt);
+	vsnprintf(big, (size_t)n + 1, fmt, ap);
+	va_end(ap);
+	sbuf_append(sb, big);
+	free(big);
+}
+
+static void sbuf_json_string(struct sbuf *sb, const char *text) {
+	sbuf_append(sb, "\"");
+	if (text != NULL) {
+		for (const unsigned char *p = (const unsigned char *)text;
+				*p != '\0'; p++) {
+			switch (*p) {
+			case '"':
+				sbuf_append(sb, "\\\"");
+				break;
+			case '\\':
+				sbuf_append(sb, "\\\\");
+				break;
+			case '\n':
+				sbuf_append(sb, "\\n");
+				break;
+			case '\r':
+				sbuf_append(sb, "\\r");
+				break;
+			case '\t':
+				sbuf_append(sb, "\\t");
+				break;
+			default:
+				if (*p < 0x20) {
+					sbuf_appendf(sb, "\\u%04x", *p);
+				} else {
+					char ch[2] = {(char)*p, '\0'};
+					sbuf_append(sb, ch);
+				}
+				break;
+			}
+		}
+	}
+	sbuf_append(sb, "\"");
+}
+
+void jw_ipc_default_socket_path(char *buf, size_t len) {
+	const char *explicit = getenv("JAWNOS_COMPOSITOR_SOCKET");
+	if (explicit != NULL && *explicit != '\0') {
+		snprintf(buf, len, "%s", explicit);
+		return;
+	}
+	const char *runtime = getenv("XDG_RUNTIME_DIR");
+	if (runtime != NULL && *runtime != '\0') {
+		snprintf(buf, len, "%s/jawnos-compositor.sock", runtime);
+		return;
+	}
+	snprintf(buf, len, "/tmp/jawnos-compositor-%u.sock",
+		(unsigned int)getuid());
+}
+
+static const char *window_name(const jw_window *win) {
+	if (win->title[0] != '\0') {
+		return win->title;
+	}
+	if (win->app_id[0] != '\0') {
+		return win->app_id;
+	}
+	return "Window";
+}
+
+static void json_error(struct sbuf *sb, const char *message) {
+	sbuf_append(sb, "{\"ok\":false,\"error\":");
+	sbuf_json_string(sb, message != NULL ? message : "error");
+	sbuf_append(sb, "}\n");
+}
+
+static void json_ok(struct sbuf *sb) {
+	sbuf_append(sb, "{\"ok\":true}\n");
+}
+
+static void json_ok_id(struct sbuf *sb, uint32_t id) {
+	sbuf_appendf(sb, "{\"ok\":true,\"id\":%u}\n", (unsigned int)id);
+}
+
+static void json_list(const jw_wm *wm, struct sbuf *sb) {
+	sbuf_appendf(sb,
+		"{\"ok\":true,\"backend\":\"jawnos-compositor\","
+		"\"active_desk\":%u,\"usable\":[%d,%d,%d,%d],\"windows\":[",
+		(unsigned int)wm->active_desk,
+		wm->usable.x, wm->usable.y, wm->usable.width, wm->usable.height);
+	for (size_t i = 0; i < wm->count; i++) {
+		const jw_window *win = &wm->windows[i];
+		if (i > 0) {
+			sbuf_append(sb, ",");
+		}
+		sbuf_appendf(sb, "{\"id\":%u,\"app\":", (unsigned int)win->id);
+		sbuf_json_string(sb, win->app_id);
+		sbuf_append(sb, ",\"name\":");
+		sbuf_json_string(sb, window_name(win));
+		sbuf_append(sb, ",\"title\":");
+		sbuf_json_string(sb, win->title);
+		sbuf_appendf(sb,
+			",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
+			"\"floating\":%s,\"minimized\":%s,\"fullscreen\":%s,"
+			"\"focused\":%s,\"mapped\":%s,\"desk\":%u,\"stack\":%llu}",
+			win->geometry.x, win->geometry.y,
+			win->geometry.width, win->geometry.height,
+			win->floating ? "true" : "false",
+			win->minimized ? "true" : "false",
+			win->fullscreen ? "true" : "false",
+			win->focused ? "true" : "false",
+			win->mapped ? "true" : "false",
+			(unsigned int)win->desk,
+			(unsigned long long)win->stack);
+	}
+	sbuf_append(sb, "]}\n");
+}
+
+static bool parse_u32(const char *text, uint32_t *out) {
+	if (text == NULL || *text == '\0') {
+		return false;
+	}
+	char *end = NULL;
+	errno = 0;
+	unsigned long value = strtoul(text, &end, 10);
+	if (errno != 0 || end == text || *end != '\0' || value == 0
+			|| value > 0xffffffffUL) {
+		return false;
+	}
+	*out = (uint32_t)value;
+	return true;
+}
+
+static bool parse_int(const char *text, int *out) {
+	if (text == NULL || *text == '\0') {
+		return false;
+	}
+	char *end = NULL;
+	errno = 0;
+	long value = strtol(text, &end, 10);
+	if (errno != 0 || end == text || *end != '\0'
+			|| value < -2147483647L || value > 2147483647L) {
+		return false;
+	}
+	*out = (int)value;
+	return true;
+}
+
+static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
+	size_t len = strlen(line);
+	while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+		line[--len] = '\0';
+	}
+	while (*line == ' ' || *line == '\t') {
+		line++;
+	}
+	if (*line == '\0') {
+		json_error(sb, "empty command");
+		return;
+	}
+	char *tokens[8];
+	size_t ntok = 0;
+	char *save = NULL;
+	for (char *tok = strtok_r(line, " \t", &save);
+			tok != NULL && ntok < 8;
+			tok = strtok_r(NULL, " \t", &save)) {
+		tokens[ntok++] = tok;
+	}
+	const char *cmd = tokens[0];
+	if (strcmp(cmd, "list") == 0 || strcmp(cmd, "status") == 0) {
+		json_list(ipc->wm, sb);
+		return;
+	}
+	if (strcmp(cmd, "focus") == 0 || strcmp(cmd, "close") == 0
+			|| strcmp(cmd, "fullscreen") == 0
+			|| strcmp(cmd, "floating") == 0
+			|| strcmp(cmd, "minimize") == 0) {
+		uint32_t id = 0;
+		bool minimize_on = true;
+		if (strcmp(cmd, "minimize") == 0 && ntok == 3) {
+			int value = 0;
+			if (!parse_int(tokens[2], &value)
+					|| (value != 0 && value != 1)) {
+				json_error(sb, "usage: minimize <id> [0|1]");
+				return;
+			}
+			minimize_on = value != 0;
+		} else if (ntok != 2) {
+			json_error(sb, "usage: focus|close|fullscreen|floating|minimize <id>");
+			return;
+		}
+		if (!parse_u32(tokens[1], &id)) {
+			json_error(sb, "usage: focus|close|fullscreen|floating|minimize <id>");
+			return;
+		}
+		bool ok = false;
+		if (strcmp(cmd, "focus") == 0) {
+			ok = ipc->ops.focus != NULL
+				&& ipc->ops.focus(ipc->ops.data, id);
+		} else if (strcmp(cmd, "close") == 0) {
+			ok = ipc->ops.close != NULL
+				&& ipc->ops.close(ipc->ops.data, id);
+		} else if (strcmp(cmd, "fullscreen") == 0) {
+			ok = ipc->ops.fullscreen != NULL
+				&& ipc->ops.fullscreen(ipc->ops.data, id);
+		} else if (strcmp(cmd, "floating") == 0) {
+			ok = ipc->ops.floating != NULL
+				&& ipc->ops.floating(ipc->ops.data, id);
+		} else {
+			ok = ipc->ops.minimize != NULL
+				&& ipc->ops.minimize(ipc->ops.data, id, minimize_on);
+		}
+		if (ok) {
+			json_ok_id(sb, id);
+		} else {
+			json_error(sb, "no such window");
+		}
+		return;
+	}
+	if (strcmp(cmd, "move") == 0) {
+		uint32_t id = 0;
+		int x = 0, y = 0, w = 0, h = 0;
+		if (ntok != 6 || !parse_u32(tokens[1], &id)
+				|| !parse_int(tokens[2], &x)
+				|| !parse_int(tokens[3], &y)
+				|| !parse_int(tokens[4], &w)
+				|| !parse_int(tokens[5], &h)
+				|| w < 1 || h < 1) {
+			json_error(sb, "usage: move <id> <x> <y> <w> <h>");
+			return;
+		}
+		if (ipc->ops.move != NULL
+				&& ipc->ops.move(ipc->ops.data, id, x, y, w, h)) {
+			json_ok_id(sb, id);
+		} else {
+			json_error(sb, "no such window");
+		}
+		return;
+	}
+	if (strcmp(cmd, "desk") == 0) {
+		uint32_t desk = 0;
+		if (ntok != 2 || !parse_u32(tokens[1], &desk)) {
+			json_error(sb, "usage: desk <n>");
+			return;
+		}
+		if (ipc->ops.desk != NULL && ipc->ops.desk(ipc->ops.data, desk)) {
+			json_ok(sb);
+		} else {
+			json_error(sb, "could not switch desk");
+		}
+		return;
+	}
+	if (strcmp(cmd, "cycle") == 0) {
+		int direction = 0;
+		if (ntok != 2 || !parse_int(tokens[1], &direction)
+				|| (direction != 1 && direction != -1)) {
+			json_error(sb, "usage: cycle <1|-1>");
+			return;
+		}
+		if (ipc->ops.cycle != NULL
+				&& ipc->ops.cycle(ipc->ops.data, direction)) {
+			json_ok(sb);
+		} else {
+			json_error(sb, "no window to cycle");
+		}
+		return;
+	}
+	sbuf_append(sb, "{\"ok\":false,\"error\":\"unknown command\",\"command\":");
+	sbuf_json_string(sb, cmd);
+	sbuf_append(sb, "}\n");
+}
+
+static void serve_client(struct jw_ipc *ipc, int client) {
+	struct pollfd pfd = {.fd = client, .events = POLLIN};
+	int ready = poll(&pfd, 1, 250);
+	if (ready <= 0) {
+		return;
+	}
+	char line[JW_IPC_LINE_MAX];
+	ssize_t got = read(client, line, sizeof(line) - 1);
+	if (got <= 0) {
+		return;
+	}
+	line[got] = '\0';
+	if (memchr(line, '\n', (size_t)got) == NULL && (size_t)got == sizeof(line) - 1) {
+		struct sbuf sb;
+		sbuf_init(&sb, 256);
+		json_error(&sb, "request too long");
+		(void)write(client, sb.data, sb.len);
+		sbuf_free(&sb);
+		return;
+	}
+	struct sbuf sb;
+	sbuf_init(&sb, 4096);
+	handle_request(ipc, line, &sb);
+	if (!sb.failed && sb.len > 0) {
+		size_t sent = 0;
+		while (sent < sb.len) {
+			ssize_t n = write(client, sb.data + sent, sb.len - sent);
+			if (n <= 0) {
+				break;
+			}
+			sent += (size_t)n;
+		}
+	}
+	sbuf_free(&sb);
+}
+
+static int ipc_accept(int fd, uint32_t mask, void *data) {
+	struct jw_ipc *ipc = data;
+	(void)fd;
+	(void)mask;
+	for (;;) {
+		int client = accept(ipc->listen_fd, NULL, NULL);
+		if (client < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			break;
+		}
+		serve_client(ipc, client);
+		close(client);
+	}
+	return 0;
+}
+
+struct jw_ipc *jw_ipc_create(struct wl_display *display, jw_wm *wm,
+		const struct jw_ipc_ops *ops, const char *socket_path) {
+	struct jw_ipc *ipc = calloc(1, sizeof(*ipc));
+	if (ipc == NULL) {
+		return NULL;
+	}
+	ipc->display = display;
+	ipc->wm = wm;
+	if (ops != NULL) {
+		ipc->ops = *ops;
+	}
+	if (socket_path != NULL && *socket_path != '\0') {
+		snprintf(ipc->path, sizeof(ipc->path), "%s", socket_path);
+	} else {
+		jw_ipc_default_socket_path(ipc->path, sizeof(ipc->path));
+	}
+	ipc->listen_fd = -1;
+
+	unlink(ipc->path);
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0) {
+		fprintf(stderr, "jawnos-compositor: ipc socket: %s\n", strerror(errno));
+		free(ipc);
+		return NULL;
+	}
+	int flags = fcntl(fd, F_GETFL, 0);
+	if (flags >= 0) {
+		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+	}
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+	struct sockaddr_un addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	size_t path_len = strlen(ipc->path);
+	if (path_len >= sizeof(addr.sun_path)) {
+		fprintf(stderr, "jawnos-compositor: ipc path too long: %s\n",
+			ipc->path);
+		close(fd);
+		free(ipc);
+		return NULL;
+	}
+	memcpy(addr.sun_path, ipc->path, path_len + 1);
+	if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+		fprintf(stderr, "jawnos-compositor: cannot bind %s: %s\n",
+			ipc->path, strerror(errno));
+		close(fd);
+		free(ipc);
+		return NULL;
+	}
+	chmod(ipc->path, 0600);
+	if (listen(fd, 16) < 0) {
+		fprintf(stderr, "jawnos-compositor: cannot listen on %s: %s\n",
+			ipc->path, strerror(errno));
+		close(fd);
+		unlink(ipc->path);
+		free(ipc);
+		return NULL;
+	}
+	ipc->listen_fd = fd;
+	ipc->source = wl_event_loop_add_fd(wl_display_get_event_loop(display),
+		fd, WL_EVENT_READABLE, ipc_accept, ipc);
+	if (ipc->source == NULL) {
+		close(fd);
+		unlink(ipc->path);
+		free(ipc);
+		return NULL;
+	}
+	fprintf(stderr, "jawnos-compositor: window IPC at %s\n", ipc->path);
+	return ipc;
+}
+
+void jw_ipc_destroy(struct jw_ipc *ipc) {
+	if (ipc == NULL) {
+		return;
+	}
+	if (ipc->source != NULL) {
+		wl_event_source_remove(ipc->source);
+	}
+	if (ipc->listen_fd >= 0) {
+		close(ipc->listen_fd);
+	}
+	if (ipc->path[0] != '\0') {
+		unlink(ipc->path);
+	}
+	free(ipc);
+}

@@ -47,6 +47,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "wm.h"
+#include "ipc.h"
 
 enum jw_cursor_mode {
 	JW_CURSOR_PASSTHROUGH,
@@ -97,6 +98,7 @@ struct jw_server {
 	uint32_t resize_edges;
 
 	jw_wm wm;
+	struct jw_ipc *ipc;
 	int headless_width;
 	int headless_height;
 };
@@ -266,6 +268,114 @@ static void focus_focused_wm(struct jw_server *server) {
 	} else {
 		wlr_seat_keyboard_clear_focus(server->seat);
 	}
+}
+
+static bool ipc_focus_cb(void *data, uint32_t id) {
+	struct jw_server *server = data;
+	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
+	if (toplevel == NULL) {
+		return false;
+	}
+	focus_toplevel(server, toplevel);
+	return true;
+}
+
+static bool ipc_close_cb(void *data, uint32_t id) {
+	struct jw_server *server = data;
+	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
+	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
+		return false;
+	}
+	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+	return true;
+}
+
+static bool ipc_fullscreen_cb(void *data, uint32_t id) {
+	struct jw_server *server = data;
+	jw_window *win = jw_wm_find(&server->wm, id);
+	if (win == NULL || jw_is_page_app(win->app_id)) {
+		return false;
+	}
+	if (!jw_wm_toggle_fullscreen(&server->wm, id)) {
+		return false;
+	}
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	return true;
+}
+
+static bool ipc_floating_cb(void *data, uint32_t id) {
+	struct jw_server *server = data;
+	jw_window *win = jw_wm_find(&server->wm, id);
+	if (win == NULL || jw_is_page_app(win->app_id)) {
+		return false;
+	}
+	if (!jw_wm_toggle_floating(&server->wm, id)) {
+		return false;
+	}
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	return true;
+}
+
+static bool ipc_minimize_cb(void *data, uint32_t id, bool minimized) {
+	struct jw_server *server = data;
+	if (!jw_wm_set_minimized(&server->wm, id, minimized)) {
+		return false;
+	}
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	focus_focused_wm(server);
+	return true;
+}
+
+static bool ipc_move_cb(void *data, uint32_t id, int x, int y, int w, int h) {
+	struct jw_server *server = data;
+	jw_window *win = jw_wm_find(&server->wm, id);
+	if (win == NULL || jw_is_page_app(win->app_id)) {
+		return false;
+	}
+	if (!jw_wm_set_geometry(&server->wm, id,
+			(struct jw_rect){x, y, w, h})) {
+		return false;
+	}
+	apply_wm(server);
+	return true;
+}
+
+static bool ipc_desk_cb(void *data, uint32_t desk) {
+	struct jw_server *server = data;
+	if (!jw_wm_switch_desk(&server->wm, desk)) {
+		return false;
+	}
+	focus_focused_wm(server);
+	apply_wm(server);
+	return true;
+}
+
+static bool ipc_cycle_cb(void *data, int direction) {
+	struct jw_server *server = data;
+	if (!jw_wm_cycle(&server->wm, direction)) {
+		return false;
+	}
+	focus_focused_wm(server);
+	return true;
+}
+
+static void ipc_start(struct jw_server *server) {
+	struct jw_ipc_ops ops = {
+		.data = server,
+		.focus = ipc_focus_cb,
+		.close = ipc_close_cb,
+		.fullscreen = ipc_fullscreen_cb,
+		.floating = ipc_floating_cb,
+		.minimize = ipc_minimize_cb,
+		.move = ipc_move_cb,
+		.desk = ipc_desk_cb,
+		.cycle = ipc_cycle_cb,
+	};
+	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
+		NULL);
 }
 
 static bool handle_keybinding(struct jw_server *server,
@@ -1160,6 +1270,7 @@ int main(int argc, char *argv[]) {
 	server.request_set_selection.notify = seat_request_set_selection;
 	wl_signal_add(&server.seat->events.request_set_selection,
 		&server.request_set_selection);
+	ipc_start(&server);
 
 	const char *socket = wl_display_add_socket_auto(server.wl_display);
 	if (socket == NULL) {
@@ -1205,6 +1316,7 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.pointer_focus_change.link);
 	wl_list_remove(&server.request_set_selection.link);
 	wl_list_remove(&server.new_output.link);
+	jw_ipc_destroy(server.ipc);
 	wlr_scene_node_destroy(&server.scene->tree.node);
 	wlr_xcursor_manager_destroy(server.cursor_mgr);
 	wlr_cursor_destroy(server.cursor);

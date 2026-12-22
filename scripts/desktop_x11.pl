@@ -29,6 +29,7 @@ use Digest::MD5 qw(md5_hex);
 use File::Temp ();
 use IPC::Open3 ();
 use IO::Select;
+use IO::Socket::UNIX ();
 use JSON::PP ();
 use Symbol qw(gensym);
 use Time::HiRes qw(time);
@@ -158,11 +159,27 @@ sub resolve_sway_session {
 	return length($ENV{'SWAYSOCK'} // '') ? 1 : 0;
 }
 
+sub resolve_compositor_socket {
+	my $explicit = trim($ENV{'JAWNOS_COMPOSITOR_SOCKET'} // '');
+	return $explicit if length $explicit && -S $explicit;
+	my $uid = $<;
+	my $runtime = trim($ENV{'XDG_RUNTIME_DIR'} // '');
+	$runtime = "/run/user/$uid" if !length($runtime) && -d "/run/user/$uid";
+	if (length $runtime) {
+		$ENV{'XDG_RUNTIME_DIR'} = $runtime unless length($ENV{'XDG_RUNTIME_DIR'} // '');
+		my $path = "$runtime/jawnos-compositor.sock";
+		return $path if -S $path;
+	}
+	return '';
+}
+
 sub desktop_backend {
 	my $want = lc trim($ENV{'JAWNOS_DESKTOP_BACKEND'} // '');
 	return 'x11' if $want eq 'x11';
+	return 'jawnos' if $want eq 'jawnos' && length resolve_compositor_socket();
+	return 'sway' if $want eq 'sway' && resolve_sway_session();
+	return 'jawnos' if !length($want) && length resolve_compositor_socket();
 	if (length which('swaymsg')) {
-		return 'sway' if $want eq 'sway' && resolve_sway_session();
 		if (resolve_sway_session()) {
 			my $desk = lc($ENV{'XDG_CURRENT_DESKTOP'} // '');
 			my $way = trim($ENV{'WAYLAND_DISPLAY'} // '');
@@ -263,6 +280,90 @@ sub sway_action_command {
 		: $SWAY_WINDOW_ACTION{$act};
 	return undef unless defined $cmd && int($wid) > 0;
 	return '[con_id=' . int($wid) . '] ' . $cmd;
+}
+
+# --- JawnOS compositor backend --------------------------------------------
+# When the JawnOS compositor is running, its user-only window socket answers
+# the same window list and actions the Sway backend gets from swaymsg. Screen
+# capture for --read is still pending a compositor capture protocol, so it
+# reports that plainly rather than returning a stale Sway picture.
+my %COMPOSITOR_SKIP_APPS = map { $_ => 1 } qw(
+	jawnos-voice-widget jawnos-voice jawnos-shell jawnos-session
+);
+
+sub parse_compositor_windows {
+	my ($payload) = @_;
+	my (@rows, $active_id, $screen);
+	$active_id = 0;
+	return (\@rows, $active_id, $screen) unless ref $payload eq 'HASH';
+	my $active_desk = int($payload->{'active_desk'} // 0);
+	my $usable = ref $payload->{'usable'} eq 'ARRAY' ? $payload->{'usable'} : [];
+	my ($sw, $sh) = (int($usable->[2] // 0), int($usable->[3] // 0));
+	$screen = { width => $sw, height => $sh } if $sw > 0 && $sh > 0;
+	my $wins = ref $payload->{'windows'} eq 'ARRAY' ? $payload->{'windows'} : [];
+	for my $w ( @{$wins} ) {
+		next unless ref $w eq 'HASH';
+		my $id = int($w->{'id'} // 0);
+		my $app = trim($w->{'app'} // '');
+		next unless $id && length $app && !$COMPOSITOR_SKIP_APPS{$app};
+		my ($l, $t, $ww, $hh) = map { int($w->{$_} // 0) } qw(x y w h);
+		next unless $ww > 0 && $hh > 0;
+		my $focused = $w->{'focused'} ? 1 : 0;
+		my $desk = int($w->{'desk'} // $active_desk);
+		my $minimized = (!$w->{'mapped'} || $w->{'minimized'}
+			|| ($active_desk && $desk && $desk != $active_desk)) ? 1 : 0;
+		push @rows, {
+			id => $id,
+			app => $app,
+			class => $app,
+			title => trim($w->{'name'} // $w->{'title'} // ''),
+			pid => 0,
+			active => $focused,
+			minimized => $minimized,
+			floating => $w->{'floating'} ? 1 : 0,
+			window => {
+				id => $id, left => $l, top => $t, width => $ww, height => $hh,
+				right => $l + $ww, bottom => $t + $hh,
+			},
+			window_bounds => [ $l, $t, $l + $ww, $t + $hh ],
+		};
+		$active_id = $id if $focused;
+	}
+	return (\@rows, $active_id, $screen);
+}
+
+sub compositor_action_command {
+	my ($act, $wid, $minimized) = @_;
+	my $id = int($wid // 0);
+	return undef unless $id > 0;
+	return "focus $id" if $act eq 'activate';
+	return "close $id" if $act eq 'close_window';
+	return "minimize $id" if $act eq 'minimize';
+	return $minimized ? "minimize $id 0" : "focus $id" if $act eq 'restore';
+	return "fullscreen $id" if $act eq 'maximize' || $act eq 'unmaximize';
+	return undef;
+}
+
+sub compositor_request {
+	my ($command, $timeout) = @_;
+	my $path = resolve_compositor_socket();
+	return { ok => 0, error => 'No JawnOS compositor socket is available.' }
+		unless length $path;
+	my $sock = IO::Socket::UNIX->new(Peer => $path);
+	return { ok => 0, error => 'Could not connect to the JawnOS compositor socket.' }
+		unless $sock;
+	$sock->autoflush(1);
+	print $sock "$command\n";
+	my $wait = defined $timeout && $timeout > 0 ? $timeout : $DEFAULT_TIMEOUT;
+	my $select = IO::Select->new($sock);
+	my $line = $select->can_read($wait) ? (<$sock> // '') : '';
+	close $sock;
+	return { ok => 0, error => 'The JawnOS compositor did not answer.' }
+		unless length $line;
+	my $data = eval { JSON::PP->new->utf8->decode($line) };
+	return { ok => 0, error => 'The JawnOS compositor returned invalid JSON.' }
+		unless ref $data eq 'HASH';
+	return { ok => 1, data => $data };
 }
 
 sub run_capture {
@@ -785,6 +886,81 @@ sub live_sway_ocr_tsv {
 	return ($ocr->{'stdout'}, '', $mode);
 }
 
+sub live_compositor_windows {
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	my $res = compositor_request('list', $timeout);
+	unless ($res->{'ok'}) {
+		return { ok => 0, backend => 'jawnos', supported => 1,
+			error => $res->{'error'} || 'The JawnOS compositor did not answer.' };
+	}
+	my ($rows, $active, $screen) = parse_compositor_windows($res->{'data'});
+	return {
+		ok => 1, backend => 'jawnos', service_connected => 1,
+		active_window_id => $active || 0, windows => $rows,
+		(defined $screen ? (screen => $screen) : ()),
+	};
+}
+
+sub live_compositor_window_info {
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	my $display = trim($ENV{'WAYLAND_DISPLAY'} // '') || 'jawnos';
+	my $res = compositor_request('list', $timeout);
+	unless ($res->{'ok'}) {
+		return { ok => 0, backend => 'jawnos', supported => 1, display => $display,
+			error => $res->{'error'} || 'The JawnOS compositor did not answer.' };
+	}
+	my ($rows, $active, $screen) = parse_compositor_windows($res->{'data'});
+	my ($win) = grep { int($_->{'id'} // 0) == int($active || 0) } @{$rows};
+	return { ok => 0, backend => 'jawnos', supported => 1, display => $display,
+		error => 'no_active_window' } unless $win;
+	return {
+		ok => 1, backend => 'jawnos', supported => 1, service_connected => 1,
+		display => $display, window_id => $win->{'id'},
+		package => $win->{'class'}, class => $win->{'class'},
+		app => $win->{'app'}, window_title => $win->{'title'}, pid => $win->{'pid'},
+		window => $win->{'window'}, window_bounds => $win->{'window_bounds'},
+		screen => $screen || { width => 0, height => 0 },
+	};
+}
+
+sub live_compositor_ocr_tsv {
+	my ($info, $timeout) = @_;
+	return (undef, 'The JawnOS compositor does not expose window capture yet.', '');
+}
+
+sub do_act_compositor {
+	my ($act) = @_;
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	my $res = compositor_request('list', $timeout);
+	unless ($res->{'ok'}) {
+		return { ok => 0, backend => 'jawnos', action => $act,
+			error => $res->{'error'} || 'The JawnOS compositor did not answer.' };
+	}
+	my ($rows, $active) = parse_compositor_windows($res->{'data'});
+	my $target = trim($opt_target // '');
+	my $picked = match_window($rows, $target, $active);
+	unless ($picked->{'window'}) {
+		my $err = $picked->{'error'} || 'window_not_found';
+		my $msg = $err eq 'no_active_window' ? 'There is no active window to act on.'
+			: 'I could not find a window matching "' . $target . '".';
+		return { ok => 0, backend => 'jawnos', error => $msg, action => $act, target => $target };
+	}
+	my $win = $picked->{'window'};
+	my $command = compositor_action_command($act, int($win->{'id'}), $win->{'minimized'});
+	unless (defined $command) {
+		return { ok => 0, backend => 'jawnos', action => $act, target => $target,
+			window => $win, error => 'I do not know that window action.' };
+	}
+	my $run = compositor_request($command, $timeout);
+	if (!$run->{'ok'} || !($run->{'data'}->{'ok'} // 0)) {
+		my $why = $run->{'error'} || ($run->{'data'}->{'error'} // 'the compositor refused the command');
+		return { ok => 0, backend => 'jawnos', action => $act, target => $target,
+			window => $win, error => 'The window action failed: ' . $why };
+	}
+	return { ok => 1, backend => 'jawnos', action => $act, target => $target,
+		window => $win, commands => [ [ 'jawnos-compositor-ipc', $command ] ], ran => 1 };
+}
+
 sub do_act_sway {
 	my ($act) = @_;
 	resolve_sway_session();
@@ -844,7 +1020,9 @@ sub do_windows {
 			(defined $fixture_screen ? (screen => $fixture_screen) : ()),
 		};
 	}
-	return desktop_backend() eq 'sway' ? live_sway_windows() : live_windows();
+	my $backend = desktop_backend();
+	return $backend eq 'jawnos' ? live_compositor_windows()
+		: $backend eq 'sway' ? live_sway_windows() : live_windows();
 }
 
 sub wm_state_plans {
@@ -887,7 +1065,9 @@ sub do_act {
 		$fixture_mode = 1;
 	}
 	else {
-		return do_act_sway($act) if desktop_backend() eq 'sway';
+		my $backend = desktop_backend();
+		return do_act_compositor($act) if $backend eq 'jawnos';
+		return do_act_sway($act) if $backend eq 'sway';
 		my $r = live_windows();
 		return $r if !$r->{'ok'};
 		$list = $r->{'windows'};
@@ -1096,7 +1276,9 @@ sub do_window_only {
 		my $loaded = load_fixture($opt_fixture);
 		return $loaded->{'ok'} ? $loaded->{'info'} : $loaded;
 	}
-	return desktop_backend() eq 'sway' ? live_sway_window_info() : live_window_info();
+	my $backend = desktop_backend();
+	return $backend eq 'jawnos' ? live_compositor_window_info()
+		: $backend eq 'sway' ? live_sway_window_info() : live_window_info();
 }
 
 sub do_read {
@@ -1111,11 +1293,14 @@ sub do_read {
 		$capture = 'fixture';
 	}
 	else {
-		my $sway = desktop_backend() eq 'sway';
-		$info = $sway ? live_sway_window_info() : live_window_info();
+		my $backend = desktop_backend();
+		my $sway = $backend eq 'sway';
+		$info = $backend eq 'jawnos' ? live_compositor_window_info()
+			: $sway ? live_sway_window_info() : live_window_info();
 		return $info if !$info->{'ok'};
-		my ($got, $err, $mode) = $sway
-			? live_sway_ocr_tsv($info, $timeout)
+		my ($got, $err, $mode) = $backend eq 'jawnos'
+			? live_compositor_ocr_tsv($info, $timeout)
+			: $sway ? live_sway_ocr_tsv($info, $timeout)
 			: live_ocr_tsv($info, $timeout);
 		if (!defined $got) {
 			my %out = %{$info};
@@ -1140,6 +1325,21 @@ sub do_read {
 }
 
 sub live_status {
+	if (desktop_backend() eq 'jawnos') {
+		my $path = resolve_compositor_socket();
+		my $available = length $path ? 1 : 0;
+		return {
+			ok => $available ? 1 : 0,
+			backend => 'jawnos',
+			supported => 1,
+			available => $available,
+			display => trim($ENV{'WAYLAND_DISPLAY'} // '') || 'jawnos',
+			socket => $path,
+			tools => { 'jawnos-compositor-ipc' => $available },
+			missing => $available ? [] : [ 'jawnos-compositor.sock' ],
+			($available ? () : (error => 'No JawnOS compositor socket is available on this machine.')),
+		};
+	}
 	if (desktop_backend() eq 'sway') {
 		resolve_sway_session();
 		my %tools;
@@ -1259,6 +1459,33 @@ sub run_selftest {
 			&& sway_action_command('maximize', 102, 0) eq '[con_id=102] fullscreen enable'
 			&& sway_action_command('restore', 104, 1) eq '[con_id=104] scratchpad show'
 			&& sway_action_command('activate', 102, 0) eq '[con_id=102] focus');
+
+	# JawnOS compositor: the IPC list answer becomes the same window rows.
+	my ($cwin, $cactive_id, $cscreen2) = parse_compositor_windows({
+		active_desk => 1, usable => [ 0, 30, 1280, 690 ],
+		windows => [
+			{ id => 201, app => 'jawnos', name => 'JawnOS', x => 0, y => 30, w => 1280, h => 690,
+			  focused => 0, floating => JSON::PP::false, minimized => JSON::PP::false,
+			  mapped => JSON::PP::true, desk => 1 },
+			{ id => 202, app => 'foot', name => '~/jawnos - foot', x => 192, y => 108, w => 896, h => 504,
+			  focused => JSON::PP::true, floating => JSON::PP::true, minimized => JSON::PP::false,
+			  mapped => JSON::PP::true, desk => 1 },
+			{ id => 203, app => 'jawnos-shell', name => 'JawnOS', x => 0, y => 0, w => 1280, h => 30,
+			  focused => JSON::PP::false, floating => JSON::PP::false, minimized => JSON::PP::false,
+			  mapped => JSON::PP::true, desk => 1 },
+			{ id => 204, app => 'zed', name => 'jawnos', x => 50, y => 60, w => 600, h => 400,
+			  focused => JSON::PP::false, floating => JSON::PP::true, minimized => JSON::PP::false,
+			  mapped => JSON::PP::true, desk => 2 },
+		],
+	});
+	$check->('Compositor windows parse', scalar(@{$cwin}) == 3 && $cwin->[1]{'id'} == 202
+		&& $cwin->[1]{'app'} eq 'foot' && $cwin->[1]{'floating'} == 1);
+	$check->('Compositor off-desk window is minimized', $cwin->[2]{'id'} == 204 && $cwin->[2]{'minimized'} == 1);
+	$check->('Compositor actions map to IPC commands',
+		compositor_action_command('minimize', 202, 0) eq 'minimize 202'
+			&& compositor_action_command('restore', 204, 1) eq 'minimize 204 0'
+			&& compositor_action_command('activate', 202, 0) eq 'focus 202'
+			&& compositor_action_command('close_window', 202, 0) eq 'close 202');
 
 	my $tsv = join("\n",
 		"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",

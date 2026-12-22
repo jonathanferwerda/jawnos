@@ -1,0 +1,253 @@
+"""Compositor window IPC: the client, its row shape and native_windows routing.
+
+Runs without a compositor: a fake AF_UNIX server answers one request per
+connection the way desktop/compositor/ipc.c does.
+
+    python3 -m unittest discover -s desktop/tests -p 'test_compositor_ipc.py'
+"""
+
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from jawnos_desktop import compositor_ipc, native_windows  # noqa: E402
+
+
+class FakeCompositor:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "jawnos-compositor.sock")
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(self.path)
+        self.sock.listen(8)
+        self.sock.settimeout(0.2)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        for response in self.responses:
+            while not self.stop.is_set():
+                try:
+                    conn, _ = self.sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                with conn:
+                    data = conn.recv(4096)
+                    self.requests.append(data.decode("utf-8").strip())
+                    if isinstance(response, str):
+                        payload = response
+                    else:
+                        payload = json.dumps(response)
+                    conn.sendall((payload + "\n").encode("utf-8"))
+                break
+            if self.stop.is_set():
+                return
+
+    def close(self):
+        self.stop.set()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        self.thread.join(timeout=1.0)
+        self.dir.cleanup()
+
+
+def list_response():
+    return {
+        "ok": True,
+        "backend": "jawnos-compositor",
+        "active_desk": 1,
+        "usable": [0, 30, 1280, 690],
+        "windows": [
+            {"id": 1, "app": "jawnos", "name": "JawnOS", "title": "JawnOS",
+             "x": 0, "y": 30, "w": 1280, "h": 690, "floating": False,
+             "minimized": False, "fullscreen": False, "focused": True,
+             "mapped": True, "desk": 1, "stack": 2},
+            {"id": 7, "app": "foot", "name": "~/jawnos - foot",
+             "title": "~/jawnos - foot", "x": 192, "y": 108, "w": 896,
+             "h": 504, "floating": True, "minimized": False,
+             "fullscreen": False, "focused": False, "mapped": True,
+             "desk": 1, "stack": 3},
+            {"id": 8, "app": "zed", "name": "jawnos",
+             "title": "jawnos", "x": 100, "y": 100, "w": 600, "h": 400,
+             "floating": True, "minimized": False, "fullscreen": False,
+             "focused": False, "mapped": True, "desk": 2, "stack": 4},
+            {"id": 9, "app": "jawnos-session", "name": "JawnOS",
+             "title": "JawnOS", "x": 0, "y": 30, "w": 10, "h": 10,
+             "floating": False, "minimized": False, "fullscreen": False,
+             "focused": False, "mapped": True, "desk": 1, "stack": 1},
+        ],
+    }
+
+
+class SocketPathTests(unittest.TestCase):
+    def test_explicit_socket_env_wins(self):
+        with mock.patch.dict(os.environ, {"JAWNOS_COMPOSITOR_SOCKET": "/tmp/x.sock",
+                                          "XDG_RUNTIME_DIR": "/run/user/1"}):
+            self.assertEqual(compositor_ipc.socket_path(), "/tmp/x.sock")
+
+    def test_runtime_dir_is_used_without_explicit_env(self):
+        env = {"XDG_RUNTIME_DIR": "/run/user/1"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(compositor_ipc.socket_path(),
+                             "/run/user/1/jawnos-compositor.sock")
+
+    def test_fallback_names_uid(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(compositor_ipc.socket_path(),
+                             "/tmp/jawnos-compositor-%d.sock" % os.getuid())
+
+
+class RequestTests(unittest.TestCase):
+    def test_request_round_trip(self):
+        fake = FakeCompositor([{"ok": True, "windows": []}])
+        try:
+            res = compositor_ipc.request("list", path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(fake.requests, ["list"])
+        finally:
+            fake.close()
+
+    def test_bad_socket_is_a_clean_failure(self):
+        res = compositor_ipc.request("list", path="/nonexistent/jawnos.sock")
+        self.assertFalse(res["ok"])
+        self.assertIn("error", res)
+
+    def test_malformed_response_is_a_clean_failure(self):
+        fake = FakeCompositor(["not json"])
+        try:
+            res = compositor_ipc.request("list", path=fake.path)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["error"], "bad response")
+        finally:
+            fake.close()
+
+    def test_empty_command_does_not_connect(self):
+        res = compositor_ipc.request("   ", path="/nonexistent/jawnos.sock")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["error"], "empty command")
+
+
+class WindowsTests(unittest.TestCase):
+    def test_windows_shapes_rows_and_filters_active_desk(self):
+        fake = FakeCompositor([list_response()])
+        try:
+            rows = compositor_ipc.windows(path=fake.path)
+            self.assertEqual([r["id"] for r in rows], [1, 7, 9])
+            self.assertEqual(rows[1]["app"], "foot")
+            self.assertEqual(rows[1]["name"], "~/jawnos - foot")
+            self.assertTrue(rows[1]["floating"])
+            self.assertEqual(rows[1]["width"], 896)
+            self.assertEqual(rows[1]["height"], 504)
+            self.assertEqual(rows[1]["desk"], 1)
+            self.assertTrue(rows[0]["focused"])
+        finally:
+            fake.close()
+
+    def test_windows_can_list_every_desk(self):
+        fake = FakeCompositor([list_response()])
+        try:
+            rows = compositor_ipc.windows(active_only=False, path=fake.path)
+            self.assertEqual([r["id"] for r in rows], [1, 7, 8, 9])
+        finally:
+            fake.close()
+
+    def test_windows_returns_empty_on_failure(self):
+        self.assertEqual(compositor_ipc.windows(path="/nonexistent/x.sock"), [])
+
+
+class ActionTests(unittest.TestCase):
+    def test_actions_use_the_whitelisted_ipc_verb(self):
+        fake = FakeCompositor([{"ok": True, "id": 7}] * 4)
+        try:
+            for name in ("focus", "close", "fullscreen", "floating"):
+                res = compositor_ipc.action(7, name, path=fake.path)
+                self.assertTrue(res["ok"])
+            self.assertEqual(fake.requests,
+                             ["focus 7", "close 7", "fullscreen 7", "floating 7"])
+        finally:
+            fake.close()
+
+    def test_bad_action_and_bad_id_are_refused(self):
+        self.assertFalse(compositor_ipc.action(7, "kill")["ok"])
+        self.assertFalse(compositor_ipc.action(0, "focus")["ok"])
+        self.assertFalse(compositor_ipc.action("x", "focus")["ok"])
+
+    def test_switch_desk_is_numeric_and_uses_desk_verb(self):
+        fake = FakeCompositor([{"ok": True}])
+        try:
+            res = compositor_ipc.switch_desk("2", path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(fake.requests, ["desk 2"])
+        finally:
+            fake.close()
+
+    def test_switch_desk_refuses_non_numeric_id(self):
+        res = compositor_ipc.switch_desk("main", path="/nonexistent/x.sock")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["error"], "bad desk")
+
+
+class NativeWindowsCompositorTests(unittest.TestCase):
+    def test_windows_prefers_compositor_and_skips_page_and_bar(self):
+        fake = FakeCompositor([list_response()])
+        try:
+            with mock.patch.dict(os.environ,
+                                 {"JAWNOS_COMPOSITOR_SOCKET": fake.path}):
+                rows = native_windows.windows()
+            self.assertEqual([r["id"] for r in rows], [7])
+            self.assertEqual(rows[0]["app"], "foot")
+            self.assertTrue(rows[0]["floating"])
+        finally:
+            fake.close()
+
+    def test_action_and_switch_desk_use_compositor_when_available(self):
+        fake = FakeCompositor([{"ok": True, "id": 7}, {"ok": True}])
+        try:
+            with mock.patch.dict(os.environ,
+                                 {"JAWNOS_COMPOSITOR_SOCKET": fake.path}):
+                self.assertTrue(native_windows.action(7, "focus")["ok"])
+                self.assertTrue(native_windows.switch_desk(2)["ok"])
+            self.assertEqual(fake.requests, ["focus 7", "desk 2"])
+        finally:
+            fake.close()
+
+    def test_explicit_runner_stays_on_the_sway_path(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            return {"type": "root", "nodes": []}
+
+        rows = native_windows.windows(runner=runner)
+        self.assertEqual(rows, [])
+        self.assertEqual(calls, [["-t", "get_tree"]])
+
+    def test_action_refuses_unknown_name_before_ipc(self):
+        fake = FakeCompositor([])
+        try:
+            with mock.patch.dict(os.environ,
+                                 {"JAWNOS_COMPOSITOR_SOCKET": fake.path}):
+                res = native_windows.action(7, "kill")
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["error"], "unknown action")
+            self.assertEqual(fake.requests, [])
+        finally:
+            fake.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

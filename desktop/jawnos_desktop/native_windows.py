@@ -22,7 +22,7 @@ on a GTK or headless desktop never pulls in PySide6.
 
 import re
 
-from . import usage
+from . import compositor_ipc, usage
 
 # The bar itself and the floating Jawn widget are not taskbar windows.
 # Everything else visible on the current workspace gets a tile.
@@ -88,6 +88,10 @@ def windows(runner=None, skip_apps=TASKBAR_SKIP_APPS + PAGE_APPS):
     """The visible native windows for the page, the page surface left out."""
     if runner is not None:
         tree = runner(["-t", "get_tree"])
+    elif compositor_ipc.available():
+        skip = set(skip_apps or ())
+        return [row for row in compositor_ipc.windows()
+                if row.get("app") not in skip]
     else:
         if not usage.swaymsg_available():
             return []
@@ -123,6 +127,8 @@ def action(con_id, name, runner=None):
     command = ACTIONS.get(str(name or "").strip().lower())
     if not command:
         return {"ok": False, "error": "unknown action"}
+    if runner is None and compositor_ipc.available():
+        return compositor_ipc.action(cid, name)
     ok = _run(["-t", "command", "[con_id=%d] %s" % (cid, command)],
               runner=runner)
     if not ok:
@@ -164,6 +170,8 @@ def desk_switch_commands(current, target, target_exists=False):
 
 def switch_desk(desk_id, runner=None):
     """Make one JawnOS desk visible: switch its Sway workspace, keep the page."""
+    if runner is None and compositor_ipc.available():
+        return compositor_ipc.switch_desk(desk_id)
     name = desk_workspace_name(desk_id)
     if not name:
         return {"ok": False, "error": "bad desk"}

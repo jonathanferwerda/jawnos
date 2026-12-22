@@ -1,0 +1,37 @@
+/* The JawnOS compositor's window-control socket.
+ *
+ * One newline request per connection, one JSON line response. The socket is
+ * user-only (0600) and its path comes from JAWNOS_COMPOSITOR_SOCKET, then
+ * XDG_RUNTIME_DIR/jawnos-compositor.sock. The policy stays in wm.c; main.c
+ * supplies the action callbacks that reach the wlroots toplevels.
+ */
+#ifndef JAWNOS_IPC_H
+#define JAWNOS_IPC_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <wayland-server-core.h>
+#include "wm.h"
+
+struct jw_ipc;
+
+struct jw_ipc_ops {
+	void *data;
+	bool (*focus)(void *data, uint32_t id);
+	bool (*close)(void *data, uint32_t id);
+	bool (*fullscreen)(void *data, uint32_t id);
+	bool (*floating)(void *data, uint32_t id);
+	bool (*minimize)(void *data, uint32_t id, bool minimized);
+	bool (*move)(void *data, uint32_t id, int x, int y, int w, int h);
+	bool (*desk)(void *data, uint32_t desk);
+	bool (*cycle)(void *data, int direction);
+};
+
+void jw_ipc_default_socket_path(char *buf, size_t len);
+struct jw_ipc *jw_ipc_create(struct wl_display *display, jw_wm *wm,
+	const struct jw_ipc_ops *ops, const char *socket_path);
+void jw_ipc_destroy(struct jw_ipc *ipc);
+
+#endif
