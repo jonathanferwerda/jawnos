@@ -290,6 +290,7 @@ sub bank_reconcile_match;
 sub bank_line_date;
 sub bank_transaction_rescale;
 sub bank_transaction_amount_update;
+sub bank_transaction_mark_reconciled;
 sub bank_reviewed_read;
 sub bank_reviewed_add;
 sub bank_line_transfer_like;

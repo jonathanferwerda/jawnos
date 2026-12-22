@@ -305,6 +305,92 @@ my @written;
 	ok(length($res->{'suggestions'}->[0]->{'date'}), 'the record suggestion carries its date');
 }
 
+# --- sign-flipped pairs ------------------------------------------------------
+{
+	my $day = 86400000;
+	my $t0 = 1797500000000;
+	my @lines = (
+		{ timestamp => $t0, amount => -10, description => 'Coffee' },
+		{ timestamp => $t0 + $day, amount => 15.39, description => 'Cover Funds Used' },
+		{ timestamp => $t0 + $day + 3600000, amount => 5.31, description => 'Cover Funds Used' },
+		{ timestamp => $t0 + 2 * $day, amount => -20, description => 'Books' },
+	);
+	my @cands = (
+		{ uuid => 'a1', timestamp => $t0, total => -10 },
+		{ uuid => 'cov1', timestamp => $t0 + $day, total => -15.39, vendor => 'koho', item => 'pay_later' },
+		{ uuid => 'cov2', timestamp => $t0 + $day + 3600000, total => -5.31, vendor => 'koho', item => 'pay_later_fee' },
+		{ uuid => 'b1', timestamp => $t0 + 2 * $day, total => -20 },
+	);
+	my $out = Manager::bank_reconcile_match(\@lines, \@cands);
+	is($lines[1]->{'near_match'}->{'uuid'}, 'cov1', 'a flipped line pairs in sequence with its recorded payment');
+	is($lines[2]->{'near_match'}->{'uuid'}, 'cov2', 'the second flipped line pairs in order too');
+	is($lines[1]->{'near_kind'}, 'flipped', 'the pairing is marked as sign-flipped');
+	is(scalar @{$out}, 0, 'flipped pairs leave nothing outstanding');
+
+	my @lines3 = (
+		{ timestamp => $t0, amount => -10, description => 'Coffee' },
+		{ timestamp => $t0 + $day, amount => 15.39, description => 'Cover Funds Used' },
+		{ timestamp => $t0 + 2 * $day, amount => -20, description => 'Books' },
+	);
+	my @cands3 = (
+		{ uuid => 'a3', timestamp => $t0, total => -10 },
+		{ uuid => 'cov3', timestamp => $t0 + $day, total => -99.99, vendor => 'koho', item => 'pay_later' },
+		{ uuid => 'b3', timestamp => $t0 + 2 * $day, total => -20 },
+	);
+	Manager::bank_reconcile_match(\@lines3, \@cands3);
+	ok(!$lines3[1]->{'near_match'}, 'a flipped pair with different absolute amounts is not paired');
+}
+
+{
+	my @updates;
+	my $appt_row = { uuid => 'cov1', type => 'transaction', movement => 'payment', account => 'koho', app => 'koho',
+		amount => -15.39, tax => '', aux => '', total => -15.39, data => '' };
+	no warnings 'redefine';
+	local *subs::db_query = sub {
+		package RowSet2;
+		sub hashes { my $self = shift; return $self->{'rows'} }
+		package main;
+		return bless { rows => [ $appt_row ] }, 'RowSet2';
+	};
+	local *subs::db_update = sub { my ($table, $fields, $where) = @_; push @updates, { table => $table, fields => { %{$fields} }, where => { %{$where} } }; return 1 };
+	local *subs::cache_delete = sub { return 1 };
+	local $gb::budget_modes = {};
+	my $res = Manager::bank_transaction_mark_reconciled('cov1', 'koho-screen');
+	is($res->{'ok'}, 1, 'the flipped row can be marked reconciled');
+	ok(exists $updates[0]->{'fields'}->{'data'} && !exists $updates[0]->{'fields'}->{'total'}, 'marking stamps the row and touches no figures');
+	my $stamp = decode_json($updates[0]->{'fields'}->{'data'});
+	is($stamp->{'reconciled'}->{'amount'}, -15.39, 'the stamp keeps the recorded amount');
+	ok($stamp->{'reconciled'}->{'sign_flipped'}, 'the stamp says why');
+}
+
+{
+	my @written3;
+	my $day = 86400000;
+	my $t0 = 1797500000000;
+	no warnings 'redefine';
+	local *subs::accessibility_for = sub { return { apps => [ { package => 'ca.koho', label => 'Koho', mode => 'ledger', account => 'koho' } ] } };
+	local *subs::accessibility_account_for = sub { return 'koho' };
+	local *subs::signatorial_designer = sub { return 'a' x 32 };
+	local *subs::accessibility_suggestions_write = sub { push @written3, $_[0]; return 1 };
+	local *Manager::bank_reviewed_read = sub { return {} };
+	local *Manager::bank_reconcile_result = sub {
+		return {
+			lines => [
+				{ timestamp => $t0 + $day, amount => 15.39, description => 'Cover Funds Used', movement => 'income', app_default => 'koho',
+					near_match => { uuid => 'cov1', total => -15.39, timestamp => $t0 + $day }, near_kind => 'flipped' },
+			],
+			outstanding => [], matched_count => 0, unmatched_count => 0, covered_count => 0, near_count => 1,
+			delta_defined => 0, delta => undef, statement_balance => '', ledger_balance => 0,
+		};
+	};
+	my $res = Manager::accessibility_ledger_check({ package => 'ca.koho', text => "December 9, 2026\nCover Funds Used 9:15 am \x{2022} Other +\$15.39\n", account => 'koho', snapshot_at => $t0 });
+	is($res->{'suggestions'}->[0]->{'kind'}, 'update_line', 'a flipped pair is offered as an update suggestion');
+	ok($res->{'suggestions'}->[0]->{'flipped'}, 'the suggestion is marked flipped');
+	like($res->{'suggestions'}->[0]->{'title'}, qr/Sign differs/, 'the title says the sign differs');
+	like($res->{'suggestions'}->[0]->{'detail'}, qr/same amount, opposite sign/, 'the detail explains the pairing');
+	is_deeply([ map { $_->{'id'} } @{$res->{'suggestions'}->[0]->{'actions'}} ], [ 'mark', 'dismiss' ], 'a flipped pair offers Mark reconciled and Dismiss');
+}
+
 # --- routes, templates and companion hooks -----------------------------------
 {
 	my %routes = map { $_->[2] => [ $_->[1], $_->[3] ] } JawnOS::Routes::manager_help->routes;

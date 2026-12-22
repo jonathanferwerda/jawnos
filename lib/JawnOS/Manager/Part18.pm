@@ -978,6 +978,70 @@ sub bank_reconcile_match {
 		$line->{'near_match'} = $pick;
 		$line->{'near_kind'} = 'merchant';
 	}
+	# Sign-flipped pass: the same amounts at opposite signs, paired in
+	# sequence between the same exact anchors (Koho prints a Pay Later
+	# cover draw as money in where the ledger recorded the payment out).
+	# Only an exact absolute match pairs here; the person confirms with
+	# Mark reconciled, which stamps the row without moving any money.
+	my @flipped_bounds = (undef, @anchored, undef);
+	for (my $gi = 0; $gi < @flipped_bounds - 1; $gi++) {
+		my $lo_line = $flipped_bounds[$gi];
+		my $hi_line = $flipped_bounds[$gi + 1];
+		my $lo_cand = $lo_line ? $lo_line->{'match'} : undef;
+		my $hi_cand = $hi_line ? $hi_line->{'match'} : undef;
+		my @gap_lines = sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) }
+			grep { !$_->{'match'} && !$_->{'parts'} && !$_->{'near_match'}
+				&& (!$lo_line || ($_->{'timestamp'} || 0) > ($lo_line->{'timestamp'} || 0))
+				&& (!$hi_line || ($_->{'timestamp'} || 0) < ($hi_line->{'timestamp'} || 0)) } @{$lines};
+		next unless scalar @gap_lines;
+		my @gap_cands = sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) }
+			grep { !$used->{$_->{'uuid'}}
+				&& (!$lo_cand || ($_->{'timestamp'} || 0) > ($lo_cand->{'timestamp'} || 0))
+				&& (!$hi_cand || ($_->{'timestamp'} || 0) < ($hi_cand->{'timestamp'} || 0)) } @{$candidates};
+		next unless scalar @gap_cands == scalar @gap_lines;
+		my $pairs_ok = 1;
+		foreach my $pair_i (0 .. $#gap_lines) {
+			my $l = $gap_lines[$pair_i];
+			my $c = $gap_cands[$pair_i];
+			my $l_amount = ($l->{'amount'} || 0) + 0;
+			my $c_total = ($c->{'total'} || 0) + 0;
+			if (&{$same_sign}($l_amount, $c_total)
+				|| abs(abs($l_amount) - abs($c_total)) >= 0.005
+				|| abs((($c->{'timestamp'} || 0) + 0) - ($l->{'timestamp'} || 0)) > 5 * 86400000) { $pairs_ok = 0; last; }
+		}
+		next unless $pairs_ok;
+		foreach my $pair_i (0 .. $#gap_lines) {
+			my $l = $gap_lines[$pair_i];
+			my $c = $gap_cands[$pair_i];
+			$used->{$c->{'uuid'}} = 1;
+			$l->{'near_match'} = $c;
+			$l->{'near_kind'} = 'flipped';
+		}
+	}
+	# Merchant flipped singles for whatever the sequence could not pair.
+	foreach my $line ( sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) }
+		grep { !$_->{'match'} && !$_->{'parts'} && !$_->{'near_match'} } @{$lines} ) {
+		my %desc = map { $_ => 1 } &bank_merchant_tokens($line->{'description'} || '');
+		next unless scalar keys %desc;
+		my @options;
+		foreach my $c ( &{$near}($line) ) {
+			my $total = ($c->{'total'} || 0) + 0;
+			next if $total == 0 || &{$same_sign}(($line->{'amount'} || 0) + 0, $total);
+			my $delta = abs(abs($total) - abs(($line->{'amount'} || 0) + 0));
+			next if $delta > (5 > 0.05 * abs($total) ? 5 : 0.05 * abs($total));
+			my @ctoks = &bank_merchant_tokens(join ' ', $c->{'vendor'} || '', $c->{'item'} || '', $c->{'app'} || '');
+			next unless scalar @ctoks;
+			my $overlap = grep { $desc{$_} } @ctoks;
+			next if $overlap < 1 || $overlap * 2 < scalar @ctoks;
+			push @options, { cand => $c, delta => $delta };
+		}
+		next unless scalar @options;
+		@options = sort { $a->{'delta'} <=> $b->{'delta'} } @options;
+		my $pick = $options[0]->{'cand'};
+		$used->{$pick->{'uuid'}} = 1;
+		$line->{'near_match'} = $pick;
+		$line->{'near_kind'} = 'flipped';
+	}
 	my @outstanding = grep { !$used->{$_->{'uuid'}} } @{$candidates};
 	return \@outstanding;
 }
@@ -1385,6 +1449,35 @@ sub bank_transaction_amount_update {
 		amount => $fig->{'amount'}, tax => $fig->{'tax'}, total => $fig->{'total'} };
 }
 
+# Stamp a recorded transaction as reconciled without moving any money:
+# the sign-flipped pairs (same amount, opposite sign) are the same charge
+# seen from the other side, so the figures stay exactly as recorded.
+sub bank_transaction_mark_reconciled {
+	my ($uuid, $source) = @_;
+	$uuid = '' unless defined $uuid && !ref $uuid;
+	return { ok => 0, error => 'No recorded transaction was named.' } unless length $uuid;
+	my $row = &subs::db_query('select * from appointments where uuid=?', $uuid)->hashes->[0];
+	return { ok => 0, error => 'That recorded transaction no longer exists.' } unless ref $row eq 'HASH';
+	return { ok => 0, error => 'Only a money transaction can be marked reconciled.' }
+		unless (($row->{'type'} || '') eq 'transaction' && length($row->{'account'} || ''));
+	my $server_time = &subs::rightNow();
+	my $data = {};
+	if (defined $row->{'data'} && length $row->{'data'}) {
+		my $decoded = eval { decode_json($row->{'data'}) };
+		$data = $decoded if ref $decoded eq 'HASH';
+	}
+	$data->{'reconciled'} = {
+		at => $server_time, amount => ($row->{'total'} || 0) + 0,
+		source => (length($source || '') ? $source : 'reconcile'), sign_flipped => 1,
+	};
+	&subs::db_update('appointments', { data => encode_json($data), server_time => $server_time }, { uuid => $uuid });
+	foreach my $circumstance (keys %{$gb::budget_modes}) {
+		&subs::cache_delete({ app => $row->{'account'}, context => 'budget', subcontext => $circumstance });
+	}
+	&subs::cache_delete({ app => $row->{'account'}, context => 'template' });
+	return { ok => 1, marked => 1, uuid => $uuid };
+}
+
 # Lines the person has already decided on (recorded, updated or dismissed
 # from the companion) so the next check does not offer them again. Keyed by
 # the line fingerprint, pruned after ninety days.
@@ -1500,11 +1593,19 @@ sub accessibility_ledger_check {
 			my $old_amount = ($near_row->{'total'} || 0) + 0;
 			my $new_amount = ($line->{'amount'} || 0) + 0;
 			my $recorded_date = &bank_line_date($near_row->{'timestamp'});
-			my $title = substr('Amount settled: ' . ($line->{'description'} || ''), 0, 180);
-			my $detail = sprintf('%s · settled %s%.2f · recorded %s %s%.2f%s',
-				$date, ($new_amount < 0 ? '-' : '+'), abs($new_amount),
-				$recorded_date, ($old_amount < 0 ? '-' : '+'), abs($old_amount),
-				(($line->{'near_kind'} || '') eq 'sequence' ? ' · same place in the list' : ''));
+			my $is_flipped = (($line->{'near_kind'} || '') eq 'flipped') ? 1 : 0;
+			my $title = substr(($is_flipped ? 'Sign differs: ' : 'Amount settled: ') . ($line->{'description'} || ''), 0, 180);
+			my $detail = $is_flipped
+				? sprintf('%s · screen %s%.2f · recorded %s %s%.2f · same amount, opposite sign',
+					$date, ($new_amount < 0 ? '-' : '+'), abs($new_amount),
+					$recorded_date, ($old_amount < 0 ? '-' : '+'), abs($old_amount))
+				: sprintf('%s · settled %s%.2f · recorded %s %s%.2f%s',
+					$date, ($new_amount < 0 ? '-' : '+'), abs($new_amount),
+					$recorded_date, ($old_amount < 0 ? '-' : '+'), abs($old_amount),
+					(($line->{'near_kind'} || '') eq 'sequence' ? ' · same place in the list' : ''));
+			my $actions = $is_flipped
+				? [ { id => 'mark', label => 'Mark reconciled' }, { id => 'dismiss', label => 'Dismiss' } ]
+				: [ { id => 'update', label => 'Update amount' }, { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ];
 			push @suggestions, {
 				id       => 'upd:' . &subs::md5_sum(join '|', $account, $near_row->{'uuid'} || '', $new_amount, $old_amount),
 				kind     => 'update_line',
@@ -1519,6 +1620,7 @@ sub accessibility_ledger_check {
 				date     => $date,
 				recorded_timestamp => ($near_row->{'timestamp'} || 0) + 0,
 				recorded_date => $recorded_date,
+				flipped  => $is_flipped ? 1 : 0,
 				line     => {
 					uuid            => $near_row->{'uuid'} || '',
 					old_amount      => $old_amount,
@@ -1532,7 +1634,7 @@ sub accessibility_ledger_check {
 					suggested_vendor => $line->{'suggested_vendor'} || '',
 					suggested_item   => $line->{'suggested_item'} || '',
 				},
-				actions  => [ { id => 'update', label => 'Update amount' }, { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ],
+				actions  => $actions,
 			};
 			next;
 		}
@@ -1631,7 +1733,17 @@ sub accessibility_suggestions_act {
 	my $recorded = 0;
 	my $remove = 1;
 	my %extra;
-	if ($op eq 'update') {
+	if ($op eq 'mark') {
+		unless ($kind eq 'update_line') {
+			return { ok => 0, error => 'That suggestion cannot be marked reconciled.' };
+		}
+		my $line = ref $found->{'line'} eq 'HASH' ? $found->{'line'} : {};
+		my $res = &bank_transaction_mark_reconciled($line->{'uuid'} || '', $payload->{'source'} || 'companion');
+		return { ok => 0, error => $res->{'error'} || 'The recorded transaction could not be marked.', suggestions => $payload } unless $res->{'ok'};
+		$extra{'marked'} = 1;
+		$extra{'uuid'} = $res->{'uuid'};
+	}
+	elsif ($op eq 'update') {
 		unless ($kind eq 'update_line') {
 			return { ok => 0, error => 'That suggestion cannot be updated.' };
 		}
@@ -1754,6 +1866,7 @@ sub budget_reconcile_apply {
 	my $server_time = &subs::rightNow();
 	my $recorded = 0;
 	my $updated = 0;
+	my $marked = 0;
 	my @update_errors;
 	# One money move: the appointment and the ledger row the Budget reads.
 	my $write_leg = sub {
@@ -1782,6 +1895,15 @@ sub budget_reconcile_apply {
 	my @warehouse_accounts = map { $_->{'account'} } @{ &subs::db_query("select distinct account from warehouse where kind='money' and account is not null and account != ''")->hashes || [] };
 	my %known_account = map { $_ => 1 } ( @setting_accounts, @warehouse_accounts );
 	foreach my $line ( @{$lines} ) {
+		if (($line->{'action'} || '') eq 'mark') {
+			my $uuid = $line->{'near_match_uuid'} || $line->{'match_uuid'} || '';
+			if (length $uuid) {
+				my $res = &bank_transaction_mark_reconciled($uuid, 'reconcile');
+				if ($res->{'ok'}) { $marked++;
+				} else { push @update_errors, $res->{'error'} || 'mark failed'; }
+			}
+			next;
+		}
 		if (($line->{'action'} || '') eq 'update') {
 			my $uuid = $line->{'near_match_uuid'} || $line->{'match_uuid'} || '';
 			my $amount = (defined $line->{'record_amount'} && $line->{'record_amount'} ne '') ? &bank_amount_value($line->{'record_amount'}) : &bank_amount_value($line->{'amount'});
@@ -1871,7 +1993,7 @@ sub budget_reconcile_apply {
 		&subs::cache_delete({ app => $account, context => 'budget', subcontext => $circumstance });
 	}
 	&subs::cache_delete({ app => $account, context => 'template' });
-	return { recorded => $recorded, updated => $updated, update_errors => \@update_errors, anchored => $anchored, balance => &bank_ledger_balance($account, &subs::rightNow()) };
+	return { recorded => $recorded, updated => $updated, marked => $marked, update_errors => \@update_errors, anchored => $anchored, balance => &bank_ledger_balance($account, &subs::rightNow()) };
 }
 
 # --- Financial statements --------------------------------------------------
