@@ -11,7 +11,9 @@ an agent profile that disables the native file and terminal tools.
 ## What the server offers
 
 `scripts/agent_write_mcp.pl` is a standalone, line-delimited JSON-RPC 2.0
-server over stdin/stdout (UTF-8). It needs only core Perl modules and runs
+server over stdin/stdout (UTF-8). It needs only core Perl modules —
+`jawnos_fetch` additionally requires `Mojo::UserAgent`/`Mojo::DOM` lazily
+and fails with a plain message where they are absent — and runs
 `scripts/agent_write.pl` next to itself with `IPC::Open3` (list form, no
 shell), always passing `--json` and cwd = the repo root above `scripts/`. The
 `spawn_agent` tool also runs `scripts/agent_subagent.pl --serve` as one
@@ -116,6 +118,19 @@ Tools:
   takes a model turn and the provider's prompt-cache prefix stays warm. The
   slice is `JAWNOS_MCP_KEEP_WARM_SECONDS` (default 120; 0 turns yielding off).
   A job wait cannot be combined with `command`, `cwd` or `timeout`.
+- `jawnos_fetch` — arguments `url` (required http(s) address), optional
+  `max_chars` (default 8000, min 200, max 20000), `scope`. Fetches one public
+  page on the server host and returns readable text, the title and up to 20
+  resolved links, headed `UNTRUSTED WEB CONTENT`. The address and every
+  redirect pass `subs::url_public_http_ok` (required directly from
+  `lib/JawnOS/Domain/UrlPublic.pm`, core-only, so no house boot is paid):
+  loopback, LAN, link-local, reserved and userinfo addresses are refused,
+  a resolver that fails is refused, and a URL carrying private data is
+  refused by the privacy filter before anything is sent. Non-HTML/plain
+  content types and pages over 2 MB are refused; output goes through the
+  privacy filter like every read-side tool. Fetches serialize under one
+  lock because `Mojo::UserAgent` drives the process-global IOLoop. This is
+  the same public-page shape as the Coding agent's `web_fetch` verb.
 - `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
@@ -124,7 +139,7 @@ Tools:
   observation are filtered before the prompt reaches the model bridge. Runs a
   subagent loop in the calling worker thread with `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
-  `jawnos_tests` and `jawnos_run` (shipping
+  `jawnos_tests`, `jawnos_fetch` and `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   inherits the thread's privacy scope and placeholder vault, and the same tokens
@@ -191,7 +206,8 @@ set): `uuid`, `machine`, `minute`, `tool`, `ok`, `out_bytes`, `ms`,
 `context`, `ost`, `server_time`. The `context` JSON carries `cwd`, `origin`,
 `agent`, `client` and a sanitized argument summary - paths, ranges, counts and
 byte sizes for each tool; for `jawnos_run` it records `command_bytes`, `cwd`
-and `timeout`, never the command text, and it never stores a query, pattern
+and `timeout`, never the command text, and for `jawnos_fetch` it records
+`url_bytes`, the URL's host and `max_chars`, never the URL — and it never stores a query, pattern
 or file body. On a tool error the row carries a short `args.error` reason: the
 first 160 characters of the tool's own message; `jawnos_run` records only
 `exit N`, `timed out` or `command failed` and `jawnos_grep` only a fixed reason,
@@ -267,6 +283,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_help": true,
               "jawnos_tests": true,
               "jawnos_run": true,
+              "jawnos_fetch": true,
               "spawn_agent": true,
               "jawnos_privacy_scope": true
             }
@@ -296,6 +313,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_help": { "default": "allow" },
         "mcp:jawnos-write:jawnos_tests": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_fetch": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" },
         "mcp:jawnos-write:jawnos_privacy_scope": { "default": "allow" }
       }

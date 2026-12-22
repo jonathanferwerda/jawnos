@@ -898,9 +898,11 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 12, 'MCP tools/list returns twelve tools');
+is(scalar(@$tools), 13, 'MCP tools/list returns thirteen tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_privacy_scope}, 'MCP tools/list has jawnos_privacy_scope');
+ok($tool_by_name{jawnos_fetch}, 'MCP tools/list has jawnos_fetch');
+like($tool_by_name{jawnos_fetch}{description}, qr/UNTRUSTED WEB CONTENT/, 'jawnos_fetch marks web content as untrusted data');
 like($tool_by_name{jawnos_privacy_scope}{description}, qr/unique identifier used only by this thread/i, 'jawnos_privacy_scope asks for a thread-unique id');
 ok($tool_by_name{jawnos_read}{inputSchema}{properties}{scope}, 'jawnos_read schema accepts a scope');
 ok($tool_by_name{jawnos_write}{inputSchema}{properties}{scope}, 'jawnos_write schema accepts a scope');
