@@ -326,6 +326,9 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         self.assertIn("if changed:", poll)
         self.assertIn("layout_every = min(every, 6)", poll)
         self.assertIn("ticks % layout_every == 0", poll)
+        self.assertIn('layout.pop("_beat_at", 0)', poll)
+        self.assertIn('name == "voice-widget-layout.beat"',
+                      self.function_source("_on_layout_file_changed"))
         self.assertIn("ticks % (every * 2) == 0", poll)
         self.assertIn("_watch_layout_file()", self.source)
 

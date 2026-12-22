@@ -212,6 +212,41 @@ sub voice_widget_layout_path {
 	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'voice-widget-layout.json');
 }
 
+# The page's layout heartbeat lives in its own tiny file: an unchanged layout
+# report still proves the page is open, but the layout file itself must not be
+# rewritten on every beat (the widget watches it with inotify). The widget reads
+# this through the layout GET, outside the layout content.
+sub voice_widget_layout_beat_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'voice-widget-layout.beat');
+}
+
+sub voice_widget_layout_beat_read {
+	my $path = voice_widget_layout_beat_path();
+	my $beat = 0;
+	eval {
+		open my $fh, '<:raw', $path or die "$!\n";
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		$beat = int($text || 0);
+	};
+	return $beat > 0 ? $beat : 0;
+}
+
+sub voice_widget_layout_beat_save {
+	my $path = voice_widget_layout_beat_path();
+	eval { make_path(dirname($path)); 1 };
+	my $tmp = $path . '.tmp';
+	my $ok = eval {
+		open my $fh, '>:raw', $tmp or die "$!\n";
+		print {$fh} time();
+		close $fh;
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+	};
+	return $ok ? 1 : 0;
+}
+
 sub voice_widget_layout_read {
 	my $data = _read_json(voice_widget_layout_path());
 	return ref $data eq 'HASH' ? $data : {};
@@ -220,6 +255,8 @@ sub voice_widget_layout_read {
 sub voice_widget_layout_save {
 	my ($data) = @_;
 	return 0 unless ref $data eq 'HASH';
+	# Every accepted report, changed or unchanged, means the page is open.
+	voice_widget_layout_beat_save();
 	my $path = voice_widget_layout_path();
 	# An unchanged layout is not rewritten: the native widget watches this file
 	# with inotify, so a heartbeat that only bumps the report clock would wake

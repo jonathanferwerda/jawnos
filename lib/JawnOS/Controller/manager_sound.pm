@@ -515,6 +515,11 @@ sub action_53054 {
 sub action_53055 {
 	my $c = shift;
 	my $layout = eval { JawnOS::Domain::Voice::voice_widget_layout_read() } || {};
+	# The page's last report time rides beside the layout, outside its
+	# content: the widget can tell a live page from a persisted layout
+	# without the unchanged heartbeat rewriting the watched file.
+	my $beat = eval { JawnOS::Domain::Voice::voice_widget_layout_beat_read() } || 0;
+	$layout = { %$layout, '_beat_at' => $beat };
 	$c->render(json => $layout);
 }
 

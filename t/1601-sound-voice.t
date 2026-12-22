@@ -112,6 +112,8 @@ ok(JawnOS::Domain::Voice::voice_widget_layout_save({
 }), 'an unchanged layout reports saved');
 is((stat($layout_path))[9], 1000000000,
 	'an unchanged layout is not rewritten (the widget watches the file)');
+isnt(JawnOS::Domain::Voice::voice_widget_layout_beat_read(), 0,
+	'even an unchanged report refreshes the separate page heartbeat file');
 ok(JawnOS::Domain::Voice::voice_widget_layout_save({
 	at => 2000, status => 'calm', controls => [], spots => { at => 6 },
 }), 'a new page spot stamp saves');
@@ -436,6 +438,20 @@ like($companion, qr{at: Date\.now\(\)}, 'a page drop is stamped to order against
 like($domain, qr{sub voice_widget_running}, 'the manager can tell the widget is running');
 like($domain, qr{sub voice_widget_layout_save}, 'the manager keeps the reported page layout');
 like($domain, qr/canonical/, 'and skips rewriting an unchanged layout so the widget stays asleep');
+like($domain, qr{sub voice_widget_layout_beat_save}, 'the page heartbeat gets its own small file');
+like($controller, qr{'_beat_at' => \$beat}, 'the layout GET carries the page report clock beside the layout');
+like($widget, qr{beat_at = float\(layout\.pop\("_beat_at", 0\) or 0\)},
+	'the widget uses the page report clock, not its own poll time');
+like($widget, qr{name == "voice-widget-layout\.beat"},
+	'the widget watches the heartbeat file without waking the avoidance pass');
+like($companion, qr{function thejawnVoiceLayoutLeave}, 'the page beacons a focus-loss report on pagehide');
+like($companion, qr{payload\.focused = false}, 'the closing report says the page is no longer focused');
+like($companion, qr{addEventListener\('pagehide', thejawnVoiceLayoutLeave\)},
+	'the closing report is bound to pagehide');
+like($companion, qr{addEventListener\('pageshow', function \(event\)},
+	'a page restored from the back/forward cache reports again');
+like($companion, qr{navigator\.sendBeacon\('/manager/sound/wake/layout'},
+	'it uses sendBeacon so unload does not drop it');
 like($domain, qr{widget_running =>}, 'the wake reading says whether the widget owns the desk');
 like($companion, qr{widget_running}, 'the page watches the native widget through the wake reading');
 like($companion, qr{thejawnVoiceNativeWatch}, 'the page takes its companion back when the widget quits');

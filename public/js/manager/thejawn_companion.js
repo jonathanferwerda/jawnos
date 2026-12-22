@@ -6374,6 +6374,48 @@ function thejawnVoiceLayoutReport() {
 	thejawnVoiceLayoutTimer = setTimeout(thejawnVoiceLayoutReport, THEJAWN_VOICE_LAYOUT_BEAT_MS);
 }
 
+/* The page closing or reloading is a focus loss the native overlay must not
+   wait a whole heartbeat to learn: beacon the same layout with focused:false.
+   The manager's beat file is the fallback for a crash or a killed WebView,
+   where no page handler runs at all. */
+function thejawnVoiceLayoutLeave() {
+	var el = thejawnCompanionEl();
+	if (!thejawnVoiceLayoutOwner(el)) { return; }
+	var payload;
+	try {
+		payload = thejawnVoiceLayoutPayload();
+		payload.focused = false;
+		payload.visible = false;
+	} catch (e) { return; }
+	var body = 'layout=' + encodeURIComponent(JSON.stringify(payload));
+	try {
+		if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function'
+				&& typeof Blob !== 'undefined') {
+			if (navigator.sendBeacon('/manager/sound/wake/layout',
+					new Blob([body], { type: 'application/x-www-form-urlencoded' }))) {
+				return;
+			}
+		}
+	} catch (e) { /* fall through to a synchronous request */ }
+	try {
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', '/manager/sound/wake/layout', false);
+		xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		xhr.send(body);
+	} catch (e) { /* the beat-file fallback still covers it */ }
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+	window.addEventListener('pagehide', thejawnVoiceLayoutLeave);
+	/* A page restored from the back/forward cache is live again: report its
+	   focused layout so the overlay hands the glass back. */
+	window.addEventListener('pageshow', function (event) {
+		if (event && event.persisted
+				&& thejawnVoiceLayoutOwner(thejawnCompanionEl())) {
+			thejawnVoiceLayoutReport();
+		}
+	});
+}
+
 /* The window-move broadcaster. Every listener that knows a window moved
    (the panel system's jawnos:windows-changed, a drag in flight, a resize,
    a fullscreen change, a DOM move of a panel) calls this, and the report

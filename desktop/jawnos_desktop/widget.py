@@ -5007,11 +5007,19 @@ class FloatingJawn:
                 except Exception:
                     layout = None
                 if isinstance(layout, dict):
+                    # The page's own report clock, when the manager provides it:
+                    # a persisted layout whose page closed must let its freshness
+                    # expire, not be refreshed by every poll that reads the file.
+                    try:
+                        beat_at = float(layout.pop("_beat_at", 0) or 0)
+                    except (TypeError, ValueError):
+                        beat_at = 0.0
                     with self.layout_lock:
                         changed = (layout_content(self.layout)
                                    != layout_content(layout))
                         self.layout = layout
-                        self.layout_at = time.time()
+                        self.layout_at = (min(beat_at, time.time())
+                                           if beat_at > 0 else time.time())
                     if changed:
                         self._log_layout("poll", layout)
                         GLib.idle_add(
@@ -5048,6 +5056,9 @@ class FloatingJawn:
     def _layout_file_path(self):
         return os.path.join(core_paths.state_dir(), "voice-widget-layout.json")
 
+    def _layout_beat_path(self):
+        return os.path.join(core_paths.state_dir(), "voice-widget-layout.beat")
+
     def _read_layout_file(self):
         try:
             with open(self._layout_file_path(), "r", encoding="utf-8") as fh:
@@ -5055,6 +5066,14 @@ class FloatingJawn:
         except (OSError, ValueError):
             return None
         return layout if isinstance(layout, dict) else None
+
+    def _read_layout_beat(self):
+        try:
+            with open(self._layout_beat_path(), "r", encoding="utf-8") as fh:
+                beat = float(fh.read().strip() or 0)
+        except (OSError, ValueError):
+            return 0.0
+        return beat if beat > 0 else 0.0
 
     def _watch_layout_file(self):
         """React the moment the page writes a moved window or fullscreen change.
@@ -5082,6 +5101,15 @@ class FloatingJawn:
             # The listener wrote its state (wake, hearing, failure): refresh
             # the ring on the next beat instead of waiting out the poll sleep.
             self.poll_event.set()
+            return
+        if name == "voice-widget-layout.beat":
+            # The page's layout heartbeat: the report is alive, even when its
+            # content did not change, so keep the layout fresh without waking
+            # the avoidance pass.
+            beat = self._read_layout_beat()
+            if beat > 0:
+                with self.layout_lock:
+                    self.layout_at = min(beat, time.time())
             return
         if name != "voice-widget-layout.json":
             return
