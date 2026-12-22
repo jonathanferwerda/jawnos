@@ -1,5 +1,5 @@
 # tests-for: public/js/manager/guide_feedback.js public/js/manager/manager/05_start_menu.js templates/apps/intelligence/guide.html.ep perl/help/topics_apps.pl docs/guide-feedback-gesture.md t/guide-gesture-engine.t
-# covers:    the camera gesture engine and its Guide panel: the seven row
+# covers:    the camera gesture engine and its Guide panel: the fifteen row
 #            bindings (gesture/action ids, text, compiled), the watch switch
 #            and status line, the help topic, the gesture route posts, the
 #            unified bounded camera window and 6s/9s duty cycle, action
@@ -53,12 +53,15 @@ like($guide, qr/class="health_input guide_gesture_text" maxlength="300"/, 'each 
 like($guide, qr/placeholder="<%= &subs::ui\('What should the Guide do\?'\) %>"/, 'the instruction box placeholder is translatable');
 like($guide, qr/class="health_action guide_gesture_save"><%= &subs::ui\('Save'\) %>/, 'each row has its Save button');
 like($guide, qr/id="health_gesture_note"/, 'the save/compile note exists');
-for my $gid (qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake)) {
+for my $gid (qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp)) {
 	like($guide, qr/gesture => '\Q$gid\E'/, "the fallback catalog carries $gid");
 }
-for my $label ('Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger', 'A-OK', 'Nod yes', 'Shake head no') {
+for my $label ('Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger', 'A-OK', 'Nod yes', 'Shake head no', 'Peace sign', 'Live long and prosper', 'Hold up 1 finger', 'Hold up 3 fingers', 'Hold up 4 fingers', 'Hold up 5 fingers', 'Smile', 'Gasp') {
 	like($guide, qr/\Q$label\E/, "the gesture label '$label' is on screen");
 }
+like($guide, qr/class="health_gesture_icon" aria-hidden="true"/, 'each row carries a small icon graphic beside the name');
+like($guide, qr/Peace => "[^"]*270C/, 'the peace icon is in the map');
+like($guide, qr/Vulcan => "[^"]*1F596/, 'the Vulcan icon is in the map');
 for my $act (qw(none rate_good rate_bad wake close_all yes no guide)) {
 	like($guide, qr/\b\Q$act\E\b/, "the action id $act is offered");
 }
@@ -68,14 +71,15 @@ for my $label ('Do nothing', 'Rate the answer good', 'Rate the answer bad', 'Wak
 
 # --- the help topic ----------------------------------------------------------
 for my $label ('Watch for camera gestures', 'Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger',
-	'A-OK', 'Nod yes', 'Shake head no', 'Do nothing', 'Rate the answer good', 'Rate the answer bad',
+	'A-OK', 'Nod yes', 'Shake head no', 'Peace sign', 'Live long and prosper', 'Hold up 1 finger',
+	'Hold up 3 fingers', 'Hold up 4 fingers', 'Hold up 5 fingers', 'Smile', 'Gasp', 'Do nothing', 'Rate the answer good', 'Rate the answer bad',
 	'Wake the Guide', 'Close all windows', 'Answer yes', 'Answer no', 'Ask the Guide', 'Save',
 	'What should the Guide do?') {
 	like($topics, qr/'\Q$label\E'/, "the help controls list names '$label'");
 }
 like($topics, qr/public\/js\/manager\/guide_feedback\.js/,
 	'the intelligence topic lists guide_feedback.js among its files');
-like($topics, qr/seven gestures/, 'the topic describes the seven gestures');
+like($topics, qr/fifteen gestures/, 'the topic describes the fifteen gestures');
 like($topics, qr/Wave hello can wake the Guide/, 'the topic says the wave wakes the Guide');
 like($topics, qr/Middle finger runs close_all\(\)/, 'the topic says the middle finger closes every window');
 like($topics, qr/Nod yes and Shake head no answer yes or no/, 'the topic says nod/shake answer yes/no');
@@ -118,7 +122,7 @@ like($js, qr/faceapi\.detectSingleFace\(faceCanvas, opts\)\.withFaceLandmarks\(\
 	'head landmarks come from face-api detectSingleFace with landmarks');
 like($js, qr/inputSize: 160, scoreThreshold: 0\.4/, 'face detection uses the 160 px, 0.4 options');
 like($js, qr/var nose = lm\[30\];/, 'head motion reads the nose tip landmark 30');
-like($js, qr/detectSingleFace[\s\S]{0,400}if \(!res \|\| !res\.landmarks\) \{ headPrev = null; return; \}/,
+like($js, qr/detectSingleFace[\s\S]{0,400}if \(!res \|\| !res\.landmarks\) \{ headPrev = null; faceConfirm/,
 	'no face found resets the head state quietly');
 like($js, qr/window\.jawnosFaceGate\.load\(\)/, 'face landmarks load through the gate');
 like($js, qr/gate\.load\(\)[\s\S]{0,400}\.catch\(/, 'face model failures are caught');
@@ -188,12 +192,21 @@ like($start, qr/\$\(document\)\.on\('click', '\.close_all', function\(\) \{[\s\S
 	, 'the .close_all click handler is kept');
 
 # --- the doc ------------------------------------------------------------------
-like($doc, qr/Seven gestures|seven gestures/i, 'the doc names the seven gestures');
+like($topics, qr/Peace sign is the two-finger V/, 'the topic describes the peace sign');
+like($topics, qr/Live long and prosper is the Vulcan salute/, 'the topic describes the Vulcan salute');
+like($topics, qr/typing in the box and pressing Save saves that row as Ask the Guide/, 'the topic says typed text saves as Ask the Guide');
+like($js, qr/jawnosHandSample/, 'landmark gestures carry their own confirm score');
+like($js, qr/jawnosFaceExpression/, 'smile and gasp come from the face landmarks');
+like($js, qr/jawnosGestureSaveAction\(action, text\)/, 'save promotes typed text to the guide action');
+like($doc, qr/Fifteen gestures|fifteen gestures/i, 'the doc names the fifteen gestures');
 like($doc, qr/Middle_Finger/, 'the doc names Middle_Finger');
 like($doc, qr/A_OK/, 'the doc names A_OK');
 like($doc, qr/Wave/, 'the doc names Wave');
 like($doc, qr/Nod/, 'the doc names Nod');
 like($doc, qr/Shake/, 'the doc names Shake');
+like($doc, qr/Gasp/, 'the doc names Gasp');
+like($doc, qr/Vulcan/, 'the doc names Vulcan');
+like($doc, qr/Fingers_1/, 'the doc names Fingers_1');
 like($doc, qr/6 s on \/ 9 s wait|6 s on/, 'the doc gives the watch duty cycle');
 like($doc, qr/close_all\(\)/, 'the doc explains middle finger -> close_all()');
 like($doc, qr/compiled/, 'the doc explains the compiled Guide action');
@@ -206,7 +219,7 @@ my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 my $have_node = ($node && -x $node) ? 1 : 0;
 SKIP: {
-	skip 'node not installed', 18 unless $have_node;
+	skip 'node not installed', 30 unless $have_node;
 
 	my $sandbox = <<'JS';
 var fs = require('fs'), vm = require('vm');
@@ -306,6 +319,40 @@ out.push('OK_CONFIRM=' + s.confirmed);
 s = feed({ label: 'Thumb_Up', streak: 2, confirmed: '' }, 'Wave', 0.9, 3, 0.7);
 out.push('WAVE_RESETS=' + s.streak);
 out.push('PATCH=' + patch({ ok: 1, value: 'on' }) + ',' + patch({ ok: 1, value: 'off' }) + ',' + patch(undefined));
+// Peace: index and middle out, ring, pinky and thumb folded.
+var peace = baseHand();
+peace[14] = pt(0.53, 0.64); peace[16] = pt(0.53, 0.66);
+peace[18] = pt(0.55, 0.66); peace[20] = pt(0.55, 0.68); peace[4] = pt(0.52, 0.84);
+out.push('PEACE=' + hand('', 0, peace, 1));
+var one = baseHand();
+one[10] = pt(0.51, 0.64); one[12] = pt(0.51, 0.66);
+one[14] = pt(0.53, 0.64); one[16] = pt(0.53, 0.66);
+one[18] = pt(0.55, 0.66); one[20] = pt(0.55, 0.68); one[4] = pt(0.52, 0.84);
+out.push('ONE=' + hand('', 0, one, 1));
+var three = baseHand();
+three[18] = pt(0.55, 0.66); three[20] = pt(0.55, 0.68); three[4] = pt(0.52, 0.84);
+out.push('THREE=' + hand('', 0, three, 1));
+var four = baseHand();
+four[4] = pt(0.52, 0.84);
+out.push('FOUR=' + hand('', 0, four, 1));
+var vul = baseHand();
+vul[12] = pt(0.44, 0.34); vul[16] = pt(0.62, 0.38);
+out.push('VULCAN=' + hand('', 0, vul, 1));
+var mfs = W.jawnosHandSample('Closed_Fist', 0.2, mf, 1);
+out.push('MF_SAMPLE=' + mfs.gesture + ':' + mfs.score);
+function mouth(c48, c54, c51, c57) {
+	var p = []; for (var i = 0; i < 68; i++) { p[i] = pt(0.5, 0.5); }
+	p[48] = pt(c48[0], c48[1]); p[54] = pt(c54[0], c54[1]); p[51] = pt(c51[0], c51[1]); p[57] = pt(c57[0], c57[1]);
+	return p;
+}
+out.push('FACE_NEUTRAL=' + W.jawnosFaceExpression(mouth([0.40, 0.60], [0.60, 0.60], [0.50, 0.58], [0.50, 0.62])));
+out.push('FACE_SMILE=' + W.jawnosFaceExpression(mouth([0.38, 0.56], [0.62, 0.56], [0.50, 0.60], [0.50, 0.64])));
+out.push('FACE_GASP=' + W.jawnosFaceExpression(mouth([0.42, 0.58], [0.58, 0.58], [0.50, 0.54], [0.50, 0.66])));
+out.push('SAVE_TYPED=' + W.jawnosGestureSaveAction('rate_good', 'open music app'));
+out.push('SAVE_BARE=' + W.jawnosGestureSaveAction('rate_good', '  '));
+var ps2 = null;
+ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7); ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7); ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7);
+out.push('PEACE_CONFIRM=' + ps2.confirmed);
 console.log(out.join('\n'));
 JS
 	my ($sh, $spath) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -331,6 +378,18 @@ JS
 	is($lines[15], 'OK_CONFIRM=A_OK', 'A_OK confirms on its third sample');
 	is($lines[16], 'WAVE_RESETS=0', 'a motion gesture breaks the static streak');
 	is($lines[17], 'PATCH=1,0,0', 'the toggle patch follows an ok reply and defaults off');
+	is($lines[18], 'PEACE=Peace', 'index and middle out with the rest folded is the peace sign');
+	is($lines[19], 'ONE=Fingers_1', 'index alone held up is one finger');
+	is($lines[20], 'THREE=Fingers_3', 'three fingers out and pinky folded is three');
+	is($lines[21], 'FOUR=Fingers_4', 'four fingers out and thumb folded is four');
+	is($lines[22], 'VULCAN=Vulcan', 'the salute spread between middle and ring is Vulcan');
+	is($lines[23], 'MF_SAMPLE=Middle_Finger:0.9', 'a landmark middle finger carries the landmark confirm score, not the recognizer score');
+	is($lines[24], 'FACE_NEUTRAL=', 'a neutral mouth is neither smile nor gasp');
+	is($lines[25], 'FACE_SMILE=Smile', 'lifted mouth corners are a smile');
+	is($lines[26], 'FACE_GASP=Gasp', 'a mouth opened tall is a gasp');
+	is($lines[27], 'SAVE_TYPED=guide', 'typed text saves as the guide action whatever the picker says');
+	is($lines[28], 'SAVE_BARE=rate_good', 'an empty text box keeps the picked action');
+	is($lines[29], 'PEACE_CONFIRM=Peace', 'three peace samples confirm');
 }
 
 done_testing();

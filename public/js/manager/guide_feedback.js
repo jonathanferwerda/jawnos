@@ -10,12 +10,17 @@
      duty-cycled watch: a 6 s camera window every 15 s (6 s on, 9 s waiting),
      only while the page is visible. Off means no window and no camera.
 
-   Seven gestures are recognised locally and assigned to actions in the panel:
-   Thumb_Up, Thumb_Down, Wave, Middle_Finger, A_OK, Nod, Shake. Thumb_Up and
+   Seven gestures were recognised locally and assigned to actions in the panel:
+   Thumb_Up, Thumb_Down, Wave, Middle_Finger, A_OK, Nod, Shake. Eight more
+   joined them: Peace (the two-finger V), Vulcan (live long and prosper: all
+   four fingers up and the thumb out, opened between middle and ring),
+   holding up 1, 3, 4 or 5 fingers, Smile, and Gasp. Thumb_Up and
    Thumb_Down come from the vendored MediaPipe Gesture Recognizer's own labels;
-   Middle_Finger and A_OK are derived from its 21 hand landmarks; Wave is an
+   Middle_Finger, A_OK, Peace, Vulcan and the finger counts are derived from
+   its 21 hand landmarks; Wave is an
    Open_Palm hand oscillating sideways; Nod and Shake are nose-tip motion read
-   from face-api landmarks through window.jawnosFaceGate.load(). Motion and
+   from face-api landmarks through window.jawnosFaceGate.load(), and Smile
+   and Gasp are the mouth's shape in those same landmarks. Motion and
    landmark helpers are pure functions exported on window so tests can call
    them without a camera.
 
@@ -45,10 +50,21 @@
 	var HEAD_MAX_CROSS = 0.06;
 	var STATUS_MAX = 300;
 
-	var GESTURE_ORDER = [ 'Thumb_Up', 'Thumb_Down', 'Wave', 'Middle_Finger', 'A_OK', 'Nod', 'Shake' ];
+	var GESTURE_ORDER = [ 'Thumb_Up', 'Thumb_Down', 'Wave', 'Middle_Finger', 'A_OK', 'Nod', 'Shake', 'Peace', 'Vulcan', 'Fingers_1', 'Fingers_3', 'Fingers_4', 'Fingers_5', 'Smile', 'Gasp' ];
+	// Static holds: the same label in a row at CONFIRM_SCORE confirms. Wave,
+	// Nod and Shake are motion one-shots and are not in this set; Fingers_5
+	// confirms through the palm-hold path in runHandLoop at a longer streak.
+	var STATIC_GESTURES = {
+		Thumb_Up: 1, Thumb_Down: 1, Middle_Finger: 1, A_OK: 1, Peace: 1, Vulcan: 1,
+		Fingers_1: 1, Fingers_3: 1, Fingers_4: 1, Fingers_5: 1, Smile: 1, Gasp: 1
+	};
 	var GESTURE_LABELS = {
 		Thumb_Up: 'Thumbs up', Thumb_Down: 'Thumbs down', Wave: 'Wave hello',
-		Middle_Finger: 'Middle finger', A_OK: 'A-OK', Nod: 'Nod yes', Shake: 'Shake head no'
+		Middle_Finger: 'Middle finger', A_OK: 'A-OK', Nod: 'Nod yes', Shake: 'Shake head no',
+		Peace: 'Peace sign', Vulcan: 'Live long and prosper',
+		Fingers_1: 'Hold up 1 finger', Fingers_3: 'Hold up 3 fingers',
+		Fingers_4: 'Hold up 4 fingers', Fingers_5: 'Hold up 5 fingers',
+		Smile: 'Smile', Gasp: 'Gasp'
 	};
 	var GESTURE_DEFAULTS = {
 		Thumb_Up: { action: 'rate_good', text: '', compiled: '' },
@@ -57,7 +73,15 @@
 		Middle_Finger: { action: 'close_all', text: '', compiled: '' },
 		A_OK: { action: 'none', text: '', compiled: '' },
 		Nod: { action: 'yes', text: '', compiled: '' },
-		Shake: { action: 'no', text: '', compiled: '' }
+		Shake: { action: 'no', text: '', compiled: '' },
+		Peace: { action: 'none', text: '', compiled: '' },
+		Vulcan: { action: 'none', text: '', compiled: '' },
+		Fingers_1: { action: 'none', text: '', compiled: '' },
+		Fingers_3: { action: 'none', text: '', compiled: '' },
+		Fingers_4: { action: 'none', text: '', compiled: '' },
+		Fingers_5: { action: 'none', text: '', compiled: '' },
+		Smile: { action: 'none', text: '', compiled: '' },
+		Gasp: { action: 'none', text: '', compiled: '' }
 	};
 
 	function gfT(s) {
@@ -85,14 +109,13 @@
 
 	// The static-gesture confirmation state machine: the same label must appear
 	// `need` times in a row at or above `min` before it confirms exactly once.
-	// Static hand gestures are Thumb_Up, Thumb_Down, Middle_Finger and A_OK;
+	// Static holds are the hand holds and the face holds (STATIC_GESTURES);
 	// anything else breaks the streak.
 	function jawnosGestureConfirmState(prev, name, score, need, min) {
 		prev = (prev && typeof prev === 'object') ? prev : {};
 		need = Math.max(1, parseInt(need, 10) || CONFIRM_SAMPLES);
 		min = (typeof min === 'number' && isFinite(min)) ? min : CONFIRM_SCORE;
-		var staticLabel = (name === 'Thumb_Up' || name === 'Thumb_Down'
-			|| name === 'Middle_Finger' || name === 'A_OK') ? name : '';
+		var staticLabel = STATIC_GESTURES[name] ? name : '';
 		var ok = staticLabel && typeof score === 'number' && score >= min;
 		var streak = (ok && prev.label === staticLabel)
 			? ((parseInt(prev.streak, 10) || 0) + 1)
@@ -125,11 +148,30 @@
 		var dm = handDist(lm[0], lm[mcp], aspect);
 		return dt > dp * 1.12 && dt > dm * 1.15;
 	}
-	// Pure: which hand gesture does this sample show?
-	// label/score are the recognizer's built-in category; landmarks, when
-	// present, refine Middle_Finger and A_OK. Returns one of the gesture ids,
-	// 'Open_Palm' (wave candidate) or ''.
-	function jawnosHandGesture(label, score, landmarks, aspect) {
+	// The thumb extended out of the palm: tip (4) well past the thumb's own
+	// knuckles (2, 3) measured from the wrist. A folded thumb held over the
+	// palm stays near the knuckles and fails both.
+	function thumbExtended(lm, aspect) {
+		var dt = handDist(lm[0], lm[4], aspect);
+		return dt > handDist(lm[0], lm[2], aspect) * 1.18 && dt > handDist(lm[0], lm[3], aspect) * 1.10;
+	}
+	// Pure: the action a Save must post for this row. Typed text is an
+	// instruction for the Guide, so a row with text saves as `guide` even if
+	// the picker was left on a built-in action; without text the pick stands.
+	function jawnosGestureSaveAction(action, text) {
+		var t = (text == null) ? '' : String(text);
+		return t.replace(/^\s+|\s+$/g, '') ? 'guide' : (action || 'none');
+	}
+	// Pure: one hand sample as { gesture, score }. Landmark-derived holds
+	// (Middle_Finger, A_OK, Peace, Vulcan, the finger counts) carry a fixed
+	// LANDMARK_SCORE, never the recognizer's top-category score: that score
+	// describes a different label (often None or Closed_Fist for a middle
+	// finger), and feeding it to the confirm machine meant derived holds
+	// almost never reached the 0.7 floor, so they never fired. Built-in
+	// labels keep their own score. An open palm stays 'Open_Palm' for the
+	// wave machine; runHandLoop confirms a still open palm as Fingers_5.
+	var LANDMARK_SCORE = 0.9;
+	function jawnosHandSample(label, score, landmarks, aspect) {
 		aspect = (typeof aspect === 'number' && isFinite(aspect) && aspect > 0) ? aspect : 1;
 		score = (typeof score === 'number' && isFinite(score)) ? score : 0;
 		var lm = (landmarks && typeof landmarks.length === 'number' && landmarks.length >= 21) ? landmarks : null;
@@ -140,17 +182,57 @@
 			var middleExt = fingerExtended(lm, 12, 10, 9, aspect);
 			var ringExt = fingerExtended(lm, 16, 14, 13, aspect);
 			var pinkyExt = fingerExtended(lm, 20, 18, 17, aspect);
+			var thumbExt = thumbExtended(lm, aspect);
 			// Middle finger: only the middle finger out, thumb either way.
-			if (middleExt && !indexExt && !ringExt && !pinkyExt) { return 'Middle_Finger'; }
+			if (middleExt && !indexExt && !ringExt && !pinkyExt) { return { gesture: 'Middle_Finger', score: LANDMARK_SCORE }; }
 			// A-OK: thumb tip touches index tip, the other three fingers out.
 			var pinch = handDist(lm[4], lm[8], aspect);
-			if (pinch <= scale * 0.45 && middleExt && ringExt && pinkyExt) { return 'A_OK'; }
+			if (pinch <= scale * 0.45 && middleExt && ringExt && pinkyExt) { return { gesture: 'A_OK', score: LANDMARK_SCORE }; }
+			var allFour = indexExt && middleExt && ringExt && pinkyExt;
+			if (allFour && thumbExt) {
+				// Vulcan: the live-long-and-prosper split - a wide gap opened
+				// between the middle and ring tips, wider than both neighbours.
+				var gapMR = handDist(lm[12], lm[16], aspect);
+				var gapIM = handDist(lm[8], lm[12], aspect);
+				var gapRP = handDist(lm[16], lm[20], aspect);
+				if (gapMR > Math.max(gapIM, gapRP) * 1.7 && gapMR > scale * 0.5) { return { gesture: 'Vulcan', score: LANDMARK_SCORE }; }
+				// A plain open palm, unless the recognizer confidently says fist.
+				if (label !== 'Closed_Fist' && (label === 'Open_Palm' || !label || score < 0.5)) { return { gesture: 'Open_Palm', score: LANDMARK_SCORE }; }
+				if (label === 'Open_Palm' && score >= 0.5) { return { gesture: 'Open_Palm', score: score }; }
+			}
+			if (allFour && !thumbExt) { return { gesture: 'Fingers_4', score: LANDMARK_SCORE }; }
+			if (indexExt && middleExt && ringExt && !pinkyExt && !thumbExt) { return { gesture: 'Fingers_3', score: LANDMARK_SCORE }; }
+			if (indexExt && middleExt && !ringExt && !pinkyExt && !thumbExt) { return { gesture: 'Peace', score: LANDMARK_SCORE }; }
+			if (indexExt && !middleExt && !ringExt && !pinkyExt && !thumbExt) { return { gesture: 'Fingers_1', score: LANDMARK_SCORE }; }
 		}
-		if ((label === 'Thumb_Up' || label === 'Thumb_Down') && score >= 0.5) { return label; }
-		if (label === 'Open_Palm' && score >= 0.5) { return 'Open_Palm'; }
+		if ((label === 'Thumb_Up' || label === 'Thumb_Down') && score >= 0.5) { return { gesture: label, score: score }; }
+		if (label === 'Victory' && score >= 0.5) { return { gesture: 'Peace', score: score }; }
+		if (label === 'Pointing_Up' && score >= 0.5) { return { gesture: 'Fingers_1', score: score }; }
+		if (label === 'Open_Palm' && score >= 0.5) { return { gesture: 'Open_Palm', score: score }; }
+		return { gesture: '', score: 0 };
+	}
+	// Pure: which hand gesture does this sample show? (Name only; see
+	// jawnosHandSample for the score the confirm machine must use.)
+	function jawnosHandGesture(label, score, landmarks, aspect) {
+		return jawnosHandSample(label, score, landmarks, aspect).gesture;
+	}
+	// Pure: the face hold in one 68-landmark sample (face-api order), or ''.
+	// Mouth corners 48/54, top lip 51, bottom lip 57. A gasp opens the mouth
+	// far taller than wide; a smile lifts the corners above the top lip
+	// (image y grows downward, so a smile's corners sit at a smaller y than
+	// the lip's centre) while the mouth stays comparatively shut.
+	function jawnosFaceExpression(positions) {
+		if (!positions || typeof positions.length !== 'number' || positions.length < 68) { return ''; }
+		var lc = positions[48], rc = positions[54], top = positions[51], bot = positions[57];
+		if (!lc || !rc || !top || !bot) { return ''; }
+		var width = Math.sqrt(Math.pow(Number(rc.x) - Number(lc.x), 2) + Math.pow(Number(rc.y) - Number(lc.y), 2));
+		if (!isFinite(width) || width <= 0) { return ''; }
+		var open = Math.abs(Number(bot.y) - Number(top.y)) / width;
+		if (open >= 0.38) { return 'Gasp'; }
+		var cornerRaise = (Number(top.y) - (Number(lc.y) + Number(rc.y)) / 2) / width;
+		if (cornerRaise >= 0.07 && open >= 0.08) { return 'Smile'; }
 		return '';
 	}
-
 	// Pure: one sample of the wave motion state machine. Feed the wrist (0)
 	// x/y and a timestamp in ms; returns the next state with `wave` true once
 	// the hand has reversed horizontal direction twice with enough amplitude
@@ -255,6 +337,9 @@
 	window.jawnosGestureConfirmState = jawnosGestureConfirmState;
 	window.jawnosFeedbackTogglePatch = jawnosFeedbackTogglePatch;
 	window.jawnosHandGesture = jawnosHandGesture;
+	window.jawnosHandSample = jawnosHandSample;
+	window.jawnosFaceExpression = jawnosFaceExpression;
+	window.jawnosGestureSaveAction = jawnosGestureSaveAction;
 	window.jawnosWaveState = jawnosWaveState;
 	window.jawnosHeadGestureState = jawnosHeadGestureState;
 
@@ -365,8 +450,12 @@
 		return bindings[gesture];
 	}
 	function needFaceGestures() {
-		var n = bindingFor('Nod'), s = bindingFor('Shake');
-		return (n.action && n.action !== 'none') || (s.action && s.action !== 'none');
+		var names = [ 'Nod', 'Shake', 'Smile', 'Gasp' ];
+		for (var i = 0; i < names.length; i++) {
+			var b = bindingFor(names[i]);
+			if (b.action && b.action !== 'none') { return true; }
+		}
+		return false;
 	}
 
 	// --- one camera window at a time ------------------------------------------
@@ -383,6 +472,8 @@
 	var watchRunning = false;
 	var watchTimer = null;
 	var activeConfirm = { label: '', streak: 0, confirmed: '' };
+	var faceConfirm = { label: '', streak: 0, confirmed: '' };
+	var PALM_HOLD_SAMPLES = 6;
 	var wavePrev = null;
 	var headPrev = null;
 	var lastFired = {};
@@ -504,6 +595,7 @@
 		activeVideo = null;
 		var token = ++windowToken;
 		activeConfirm = { label: '', streak: 0, confirmed: '' };
+		faceConfirm = { label: '', streak: 0, confirmed: '' };
 		wavePrev = null;
 		headPrev = null;
 		setStatus(gfT('Watching for a gesture…'));
@@ -557,17 +649,25 @@
 			var score = top ? top.score : 0;
 			var lm = (result && result.landmarks && result.landmarks[0]) || null;
 			var aspect = (video.videoWidth && video.videoHeight) ? (video.videoWidth / video.videoHeight) : 1;
-			var hand = jawnosHandGesture(label, score, lm, aspect);
+			var sample = jawnosHandSample(label, score, lm, aspect);
+			var hand = sample.gesture;
 			if (hand === 'Open_Palm') {
-				resetConfirm();
+				var waved = false;
 				if (lm && lm[0]) {
 					var wst = jawnosWaveState(wavePrev, lm[0].x, lm[0].y, nowMs());
 					wavePrev = wst;
-					if (wst.wave) { wavePrev = null; dispatchGesture('Wave'); }
+					if (wst.wave) { waved = true; wavePrev = null; resetConfirm(); dispatchGesture('Wave'); }
 				} else { wavePrev = null; }
+				// A still open palm held up is five fingers; a moving one is a
+				// wave. The longer palm-hold streak lets the wave win the race.
+				if (!waved) {
+					var palm = jawnosGestureConfirmState(activeConfirm, 'Fingers_5', LANDMARK_SCORE, PALM_HOLD_SAMPLES, CONFIRM_SCORE);
+					activeConfirm = palm;
+					if (palm.confirmed) { resetConfirm(); dispatchGesture('Fingers_5'); }
+				}
 			} else {
 				wavePrev = null;
-				var state = jawnosGestureConfirmState(activeConfirm, hand, score, CONFIRM_SAMPLES, CONFIRM_SCORE);
+				var state = jawnosGestureConfirmState(activeConfirm, hand, sample.score, CONFIRM_SAMPLES, CONFIRM_SCORE);
 				activeConfirm = state;
 				if (state.confirmed) {
 					resetConfirm();
@@ -592,7 +692,7 @@
 			sampleFace(token, video, faceapi);
 		}).catch(function () {
 			if (!windowActive || token !== windowToken) { return; }
-			setNote(gfT('The face reader is unavailable, so nods and head shakes are off.'));
+			setNote(gfT('The face reader is unavailable, so face gestures are off.'));
 		});
 	}
 
@@ -617,11 +717,11 @@
 					faceapi.detectSingleFace(faceCanvas, opts).withFaceLandmarks().then(function (res) {
 						faceBusy = false;
 						if (!windowActive || token !== windowToken) { return; }
-						if (!res || !res.landmarks) { headPrev = null; return; }
+						if (!res || !res.landmarks) { headPrev = null; faceConfirm = { label: '', streak: 0, confirmed: '' }; return; }
 						var lm = res.landmarks.positions || res.landmarks._positions || [];
 						var nose = lm[30];
 						var box = (res.detection && res.detection.box) ? res.detection.box : null;
-						if (!nose || !box || !box.width || !box.height) { headPrev = null; return; }
+						if (!nose || !box || !box.width || !box.height) { headPrev = null; faceConfirm = { label: '', streak: 0, confirmed: '' }; return; }
 						var nx = (nose.x - box.x) / box.width;
 						var ny = (nose.y - box.y) / box.height;
 						var hs = jawnosHeadGestureState(headPrev, nx, ny, nowMs());
@@ -629,6 +729,16 @@
 						if (hs.gesture) {
 							headPrev = null;
 							dispatchGesture(hs.gesture);
+						}
+						// Smile/Gasp: a held face shape, confirmed on its own
+						// streak so the hand loop cannot reset it between
+						// face samples.
+						var expr = jawnosFaceExpression(lm);
+						var fs = jawnosGestureConfirmState(faceConfirm, expr, expr ? LANDMARK_SCORE : 0, CONFIRM_SAMPLES, CONFIRM_SCORE);
+						faceConfirm = fs;
+						if (fs.confirmed) {
+							faceConfirm = { label: '', streak: 0, confirmed: '' };
+							dispatchGesture(fs.confirmed);
 						}
 					}, function () {
 						faceBusy = false;
@@ -911,6 +1021,11 @@
 			var input = row.querySelector ? row.querySelector('.guide_gesture_text') : null;
 			var action = select ? (select.value || 'none') : 'none';
 			var text = input ? (input.value || '') : '';
+			// Typed text means Ask the Guide, even if the picker was left on
+			// the gesture's built-in action (that left "open music app"
+			// saved beside rate_good and never compiled).
+			action = jawnosGestureSaveAction(action, text);
+			if (select) { select.value = action; }
 			setNote(gfT('Saving…'));
 			$.post('/manager/intelligence/gesture', { gesture: gesture, action: action, text: text }, function (r) {
 				if (!r || !r.ok) {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6768 - guide gestures: fifteen gestures with icons, typed text always compiles, landmark holds confirm on their own score
 - v0.1.6767 - sway desktop: the floating Jawn rides a Wayland layer-shell overlay (margins, local pointer drag/gaze, on-demand keyboard, circle overlay) instead of X11 window hints and moves
 - v0.1.6766 - companion: align the wake listener's ui_focused with the page heartbeat
 - v0.1.6765 - appointments: restore defaults on undo/recovery and relay gallery plays

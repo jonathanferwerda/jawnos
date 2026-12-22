@@ -38,10 +38,30 @@
 		{ gesture => 'A_OK', action => 'none', text => '', compiled => '' },
 		{ gesture => 'Nod', action => 'yes', text => '', compiled => '' },
 		{ gesture => 'Shake', action => 'no', text => '', compiled => '' },
+		{ gesture => 'Peace', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Vulcan', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Fingers_1', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Fingers_3', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Fingers_4', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Fingers_5', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Smile', action => 'none', text => '', compiled => '' },
+		{ gesture => 'Gasp', action => 'none', text => '', compiled => '' },
    ];
    my %gg_labels = (
 		Thumb_Up => &subs::ui('Thumbs up'), Thumb_Down => &subs::ui('Thumbs down'), Wave => &subs::ui('Wave hello'),
 		Middle_Finger => &subs::ui('Middle finger'), A_OK => &subs::ui('A-OK'), Nod => &subs::ui('Nod yes'), Shake => &subs::ui('Shake head no'),
+		Peace => &subs::ui('Peace sign'), Vulcan => &subs::ui('Live long and prosper'),
+		Fingers_1 => &subs::ui('Hold up 1 finger'), Fingers_3 => &subs::ui('Hold up 3 fingers'),
+		Fingers_4 => &subs::ui('Hold up 4 fingers'), Fingers_5 => &subs::ui('Hold up 5 fingers'),
+		Smile => &subs::ui('Smile'), Gasp => &subs::ui('Gasp'),
+   );
+   my %gg_icons = (
+		Thumb_Up => "\x{1F44D}", Thumb_Down => "\x{1F44E}", Wave => "\x{1F44B}",
+		Middle_Finger => "\x{1F595}", A_OK => "\x{1F44C}", Nod => "\x{2195}\x{FE0F}", Shake => "\x{2194}\x{FE0F}",
+		Peace => "\x{270C}\x{FE0F}", Vulcan => "\x{1F596}",
+		Fingers_1 => "\x{261D}\x{FE0F}", Fingers_3 => "3\x{FE0F}\x{20E3}",
+		Fingers_4 => "4\x{FE0F}\x{20E3}", Fingers_5 => "5\x{FE0F}\x{20E3}",
+		Smile => "\x{1F642}", Gasp => "\x{1F62E}",
    );
    my %gg_actions = (
 		none => &subs::ui('Do nothing'), rate_good => &subs::ui('Rate the answer good'), rate_bad => &subs::ui('Rate the answer bad'),
@@ -142,7 +162,7 @@
 		<%= &subs::ui('Watch for camera gestures') %>
 	</label>
 	<div class="health_note"><%= &subs::ui('While watching, the camera opens in short duty-cycled windows of about six seconds every fifteen seconds, and it uses battery while it watches. When this switch is off the camera never opens for gestures. No picture is uploaded or kept.') %></div>
-	<div class="health_note"><%= &subs::ui('Assign each camera gesture an action. A gesture is read in this browser only while a window is open; nothing is uploaded or stored. Ask the Guide compiles your typed sentence through the Guide\'s model into a saved action.') %></div>
+	<div class="health_note"><%= &subs::ui('Assign each camera gesture an action. A gesture is read in this browser only while a window is open; nothing is uploaded or stored. Typing what the Guide should do saves it as Ask the Guide; Ask the Guide compiles your typed sentence through the Guide\'s model into a saved action.') %></div>
 	<div id="health_gesture_rows">
 <% foreach my $gr ( @{$ggestures} ) {
      next unless ref $gr eq 'HASH';
@@ -152,6 +172,7 @@
      my $ggcomp = !defined $gr->{compiled} ? '' : (ref $gr->{compiled} ? encode_json($gr->{compiled}) : $gr->{compiled});
 %>
 		<div class="health_gesture_row" data-gesture="<%= $ggid %>" data-action="<%= $ggact %>" data-text="<%= $ggtext %>" data-compiled="<%= $ggcomp %>" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0;">
+			<span class="health_gesture_icon" aria-hidden="true" style="font-size:18px;line-height:1;"><%= $gg_icons{$ggid} || '' %></span>
 			<span class="health_gesture_name" style="min-width:110px;"><%= $gg_labels{$ggid} || $ggid %></span>
 			<select class="health_input guide_gesture_action" aria-label="<%= $gg_labels{$ggid} || $ggid %>">
 <% foreach my $ga ( @gg_action_order ) { %>

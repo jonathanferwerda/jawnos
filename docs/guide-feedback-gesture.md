@@ -1,6 +1,6 @@
 # Camera gestures on the Guide
 
-The Guide panel (Intelligence) can read seven gestures in this browser and
+The Guide panel (Intelligence) can read fifteen gestures in this browser and
 assign each one an action. The gaze, facial-recognition and voice-recognition
 controls live in Display → Accessibility (`templates/apps/display.html.ep`). A person who is looking at the Guide's answer can
 rate it without reaching for the mouse, wave to wake the Guide, close every
@@ -24,7 +24,9 @@ assignment table:
   `POST /manager/intelligence/guide` with
   `{ op: 'guide_gestures_watch', value: 'on'|'off' }` and the reply
   `{ ok, value }` keeps the global and the watch loop in step.
-- **The seven rows** live in `#health_gesture_rows`. Each
+- **The fifteen rows** live in `#health_gesture_rows`, each with a small
+  icon graphic (`#health_gesture_icon` span, `aria-hidden`) beside its name.
+  Each
   `.health_gesture_row` carries `data-gesture`, `data-action`, `data-text` and
   `data-compiled`, plus a `<select class="health_input guide_gesture_action">`
   (the eight action ids), a
@@ -56,12 +58,26 @@ The rows appear in catalog order:
 | `A_OK` | A-OK | landmarks: thumb tip (4) and index tip (8) within 0.45 hand scale with middle, ring and pinky extended | `none` |
 | `Nod` | Nod yes | face-api nose tip (`landmark 30`) normalized in the detection box: >= 2 vertical reversals, amplitude >= 0.05, horizontal range <= 0.06 inside 1.6 s (`jawnosHeadGestureState`) | `yes` |
 | `Shake` | Shake head no | the horizontal mirror of `Nod` (x amplitude >= 0.05, y range <= 0.06) | `no` |
+| `Peace` | Peace sign | landmarks: index and middle extended, ring and pinky folded, thumb folded; or the recognizer's built-in `Victory` label (score >= 0.5). This is also the two-finger hold. | `none` |
+| `Vulcan` | Live long and prosper | landmarks: all four fingers and the thumb extended, with the gap between the middle (12) and ring (16) tips wider than both neighbour gaps and wider than half the hand scale | `none` |
+| `Fingers_1` | Hold up 1 finger | landmarks: index only extended, the rest and the thumb folded; or the built-in `Pointing_Up` label | `none` |
+| `Fingers_3` | Hold up 3 fingers | landmarks: index, middle and ring extended, pinky and thumb folded | `none` |
+| `Fingers_4` | Hold up 4 fingers | landmarks: all four fingers extended, thumb folded | `none` |
+| `Fingers_5` | Hold up 5 fingers | a still `Open_Palm` held up: the palm-hold path in `runHandLoop` confirms 6 samples (~1.2 s), so a moving open palm fires `Wave` first | `none` |
+| `Smile` | Smile | face-api mouth: corners (48/54) lifted above the top lip (51) by >= 0.07 mouth widths with the mouth partly open, held for 3 face samples (`jawnosFaceExpression`) | `none` |
+| `Gasp` | Gasp | face-api mouth: top-to-bottom lip distance (51 to 57) >= 0.38 mouth widths, held for 3 face samples | `none` |
 
-Static hand gestures use the 3-in-a-row confirmation state machine
-(`jawnosGestureConfirmState`, 3 samples at >= 0.7). `Wave`, `Nod` and `Shake`
+Static hand gestures use the 3-in-a-row confirmation state
+(`jawnosGestureConfirmState`, 3 samples at >= 0.7). **Landmark-derived holds
+confirm on a fixed landmark score (0.9) from `jawnosHandSample`, not on the
+recognizer's top-category score** - that score describes its own label
+(often `None` or `Closed_Fist` for a middle finger), and feeding it to the
+confirm machine meant derived holds such as `Middle_Finger` almost never
+reached the floor and never fired. Built-in labels (`Thumb_Up`, `Thumb_Down`,
+`Victory`, `Pointing_Up`) keep their own score. `Wave`, `Nod` and `Shake`
 are one-shot events from their motion state machines. Every gesture has a
 2.5 s per-gesture cooldown so one movement fires once. The pure helpers are
-exported on `window` (`jawnosHandGesture`, `jawnosWaveState`,
+exported on `window` (`jawnosHandGesture`, `jawnosHandSample`, `jawnosFaceExpression`, `jawnosGestureSaveAction`, `jawnosWaveState`,
 `jawnosHeadGestureState`, `jawnosGestureConfirmState`,
 `jawnosFeedbackTogglePatch`) and are tested under node.
 
@@ -71,7 +87,7 @@ Recognition is local: MediaPipe Tasks Vision (Gesture Recognizer,
 `gesture_recognizer.task` float16 v1 model, ~8.4 MB). The bundle is imported
 lazily only while a window is open (`runningMode: 'VIDEO'`, one hand, GPU with
 CPU fallback). Head landmarks use face-api through
-`window.jawnosFaceGate.load()`, called only when a Nod/Shake binding is not
+`window.jawnosFaceGate.load()`, called only when a Nod/Shake/Smile/Gasp binding is not
 `none`. A frame is drawn to a small 160 px canvas reused in memory and
 discarded after the detection; `detectSingleFace(canvas, { inputSize: 160,
 scoreThreshold: 0.4 }).withFaceLandmarks()`. If no face is found the head state
@@ -103,7 +119,13 @@ The eight action ids and what they do:
   its `text` in the status line; any other action calls the browser executor
   `helpDoAction(action, cb)` when available and shows the friendly/observed
   result (bounded). The saved instruction text is never executed as
-  JavaScript.
+  JavaScript. Typed text always belongs to this action: the browser Save
+  switches the row to `guide` when the text box is non-empty, and the server
+  (`GuideGestures.pm`) promotes any row saved with text to `guide` on read
+  and on bind, compiling it through the model. (Before this, text typed
+  beside a built-in action - e.g. "open music app" on a `rate_good`
+  Thumbs-up row - was stored unwired, never compiled, and the gesture could
+  only rate.)
 
 ## One camera window and the watch duty cycle
 
