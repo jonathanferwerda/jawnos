@@ -18,6 +18,12 @@ use Test::More;
 use JawnOSTest;
 
 require(root() . '/lib/JawnOS/Domain/Ai.pm') unless defined &subs::voice_command_apply;
+subs::preload($_) for qw(voice_command_app_find guide_name_sounds);
+
+package FakeSettingsSelect;
+sub new { my ($c, $rows) = @_; return bless { rows => $rows }, $c }
+sub hashes { return $_[0]{'rows'} }
+package main;
 
 my $NOW = 1_700_000_500_000;
 my $STALE = 1_700_000_330_000;   # the watch's clip stamp, ~3 minutes behind
@@ -155,6 +161,44 @@ sub run_apply {
 		is($random_calls, 0, 'and the stop mints no fresh uuid');
 		is($out->{'appointment_written'}, 1, 'a stop that closed a session reports the appointment write');
 	}
+}
+
+# --- the wake lane resolves a misheard app name by sound -------------------
+{
+	local *subs::db_select = sub {
+		my ($table, $fields, $where) = @_;
+		my $rows = [];
+		if (ref $where eq 'HASH' && defined $where->{'app'}) {
+			$rows = [ { app => 'email_test' } ] if $where->{'app'} eq 'email_test';
+		}
+		elsif (ref $where eq 'HASH' && ($where->{'setting'} // '') eq 'toggle') {
+			$rows = [
+				{ app => 'email_test', setting => 'toggle' },
+				{ app => 'anzupgo', setting => 'toggle' },
+				{ app => 'music', setting => 'toggle' },
+			];
+		}
+		return FakeSettingsSelect->new($rows);
+	};
+	is(&subs::voice_command_app_find('email test'), 'email_test',
+		'a plain target resolves the app key');
+	is(&subs::voice_command_app_find('Anzuko'), 'anzupgo',
+		'a sound-alike target resolves the app the ASR misspelled');
+	is(&subs::voice_command_app_find('ends up go'), 'anzupgo',
+		'a phrase mishearing resolves the same app');
+	is(&subs::voice_command_app_find('zzz'), undef,
+		'an unknown target is left to the Guide');
+
+	local *subs::db_select = sub {
+		my ($table, $fields, $where) = @_;
+		return FakeSettingsSelect->new([
+			{ app => 'anzupgo', setting => 'toggle' },
+			{ app => 'anzupga', setting => 'toggle' },
+		]) if ref $where eq 'HASH' && ($where->{'setting'} // '') eq 'toggle';
+		return FakeSettingsSelect->new([]);
+	};
+	is(&subs::voice_command_app_find('Anzuko'), undef,
+		'a tie between two sound-alikes is not guessed');
 }
 
 done_testing();

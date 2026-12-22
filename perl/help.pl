@@ -3015,25 +3015,27 @@ sub _data_plan_app_resolve {
 	# matched, compare phonetic keys over the appointment names. Only the one
 	# closest sound wins; a tie stays unresolved so the Guide asks instead of
 	# guessing.
-	my (%sound, $best);
-	foreach my $app ( sort keys %{$names} ) {
-		next unless length $app;
-		my @alias = ($app, &subs::format_name($app));
-		push @alias, @{ $aka->{$app} || [] } if ref $aka eq 'HASH';
-		my $sd;
-		foreach my $alias (@alias) {
-			next unless defined $alias && !ref $alias && length $alias;
-			my $d = eval { &subs::guide_name_sounds($alias, $word) };
-			next unless defined $d;
-			$sd = $d if !defined $sd || $d < $sd;
+	if (length($word) >= 4 && length($word) <= 120) {
+		my (%sound, $best);
+		foreach my $app ( sort keys %{$names} ) {
+			next unless length $app;
+			my @alias = ($app, &subs::format_name($app));
+			push @alias, @{ $aka->{$app} || [] } if ref $aka eq 'HASH';
+			my $sd;
+			foreach my $alias (@alias) {
+				next unless defined $alias && !ref $alias && length $alias;
+				my $d = eval { &subs::guide_name_sounds($alias, $word) };
+				next unless defined $d;
+				$sd = $d if !defined $sd || $d < $sd;
+			}
+			next unless defined $sd;
+			$sound{$app} = $sd;
+			$best = $sd if !defined $best || $sd < $best;
 		}
-		next unless defined $sd;
-		$sound{$app} = $sd;
-		$best = $sd if !defined $best || $sd < $best;
-	}
-	if (defined $best) {
-		my @top = grep { $sound{$_} == $best } sort keys %sound;
-		return $top[0] if @top == 1;
+		if (defined $best) {
+			my @top = grep { $sound{$_} == $best } sort keys %sound;
+			return $top[0] if @top == 1;
+		}
 	}
 	return undef;
 }
@@ -8519,6 +8521,7 @@ sub guide_command_split {
 			}
 		}
 		push @out, @merged;
+		return () if @out > 8;
 	}
 	return () unless @out >= 2;
 	foreach my $clause (@out) {
@@ -8576,7 +8579,7 @@ sub guide_intent_plan {
 			my $plan = &_guide_intent_plan_single($clause, %opts);
 			$plan = undef unless ref $plan eq 'HASH';
 			my $act = $plan ? ($plan->{'action'} // '') : '';
-			if (!length($act) || $act eq 'say' || $act eq 'ask') { @steps = (); last; }
+			if (!length($act) || $act eq 'say' || $act eq 'ask' || $act eq 'program') { @steps = (); last; }
 			push @steps, $plan;
 		}
 		return { action => 'program', steps => \@steps } if @steps >= 2;

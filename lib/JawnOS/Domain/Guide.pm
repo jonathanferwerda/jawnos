@@ -1786,6 +1786,8 @@ sub guide_name_sounds {
 	my $pa = &guide_name_phonetic($a);
 	my $pb = &guide_name_phonetic($b);
 	return undef unless length($pa) >= 5 && length($pb) >= 5;
+	# Names are short; a long transcript is not a sound comparison to pay for.
+	return undef if length($pa) > 64 || length($pb) > 64;
 	return undef unless substr($pa, 0, 1) eq substr($pb, 0, 1);
 	my $la = length $pa;
 	my $lb = length $pb;

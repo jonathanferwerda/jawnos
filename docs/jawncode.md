@@ -586,9 +586,12 @@ the compiled record still carries no `peer` surface.
 **The wrist fast lane** (`lib/JawnOS/Domain/Ai.pm` `voice_command_parse`). This
 is a generic start/stop lane, not a surface. Its `on`/`off` words are English
 synonyms for the two toggle states, and the target is whatever follows them: any
-app name, with no app vocabulary to compare against a registry. A hit writes
-that app's own `toggle` setting and a start/stop appointment through
-`voice_command_apply`; an unknown target still writes a toggle row. Everything
+app name, with no app vocabulary to compare against a registry. `voice_command_app_find`
+resolves the target against the apps the settings table holds, including a
+unique sound-alike for a name speech-to-text spelled differently ("Anzuko" for
+anzupgo); a hit writes that app's own `toggle` setting and a start/stop
+appointment through `voice_command_apply`, and an unknown target goes to the
+Guide. Everything
 else a wrist clip can ask for goes through the voice brain and the compiled
 registry below.
 

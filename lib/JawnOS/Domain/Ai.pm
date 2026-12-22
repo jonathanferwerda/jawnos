@@ -1234,6 +1234,59 @@ sub voice_command_parse {
 	return { status => 'ok', want => $want, target => $target, said => $transcript };
 }
 
+# The app a spoken wake-word target names, or undef. The wake lane is a generic
+# on/off fast lane, so this resolves only against apps the settings table
+# already holds: the plain key first, then the spelled-out key, then a unique
+# sound-alike among the apps with a toggle ("Anzuko" for anzupgo). An unknown
+# target returns undef so the Guide keeps the turn.
+sub voice_command_app_find {
+	my ($target) = @_;
+	$target = defined $target ? "$target" : '';
+	$target =~ s/^\s+|\s+$//g;
+	return undef unless length $target;
+	my $settings_rows = sub {
+		my ($where) = @_;
+		my $raw = eval { &subs::db_select('settings', undef, $where)->hashes };
+		return [] unless ref $raw;
+		my $list = ref $raw eq 'ARRAY' ? $raw : eval { $raw->to_array } || [];
+		return ref $list eq 'ARRAY' ? $list : [];
+	};
+	my $app = &subs::unformat_name($target);
+	if (length $app) {
+		my $exact = $settings_rows->({ app => $app });
+		return $app if @{$exact};
+	}
+	my $rows = $settings_rows->({ setting => 'toggle' });
+	my %seen;
+	my @names;
+	foreach my $r ( @{$rows} ) {
+		next unless ref $r eq 'HASH';
+		my $name = $r->{'app'};
+		next unless defined $name && !ref $name && length $name;
+		next if $seen{$name}++;
+		push @names, $name;
+		return $name if length $app && &subs::unformat_name($name) eq $app;
+	}
+	# A long transcript is not a spoken app name; refuse it before the
+	# edit-distance scan so a verbose clip never pays for the comparison.
+	return undef if length($target) > 80;
+	my (%sound, $best);
+	foreach my $name (@names) {
+		my $sd;
+		foreach my $alias ($name, &subs::unformat_name($name)) {
+			my $d = eval { &subs::guide_name_sounds($alias, $target) };
+			next unless defined $d;
+			$sd = $d if !defined $sd || $d < $sd;
+		}
+		next unless defined $sd;
+		$sound{$name} = $sd;
+		$best = $sd if !defined $best || $sd < $best;
+	}
+	return undef unless defined $best;
+	my @top = grep { $sound{$_} == $best } sort keys %sound;
+	return @top == 1 ? $top[0] : undef;
+}
+
 sub voice_command_apply {
 	# Act on a command by the same writes a watch button makes - a toggle and a
 	# start/stop appointment - but without touching the watch's own operator_door,
@@ -4477,17 +4530,11 @@ sub voice_ingest {
 	if (($cmd->{'status'} || '') eq 'ok') {
 		# Match the target against the apps the system actually knows (the settings
 		# table), not the static known_appts list - the user's apps (breakfast,
-		# music, ...) live in the database. Match the plain key first, then the
-		# spelled-out name, so "Mr. Sun" and "mr sun" agree.
-		my $app = &subs::unformat_name($cmd->{'target'});
-		my $row = &subs::db_select('settings', undef, { app => $app })->hashes->[0];
-		unless ($row) {
-			foreach my $r ( @{ &subs::db_select('settings', undef, { setting => 'toggle' })->hashes } ) {
-				next unless $r->{'app'};
-				if (&subs::unformat_name($r->{'app'}) eq $app) { $app = $r->{'app'}; $row = $r; last; }
-			}
-		}
-		if ($row) {
+		# music, ...) live in the database. The helper matches the plain key, the
+		# spelled-out name, and then a unique sound-alike the speech-to-text spelled
+		# differently ("Anzuko" for anzupgo).
+		my $app = &subs::voice_command_app_find($cmd->{'target'});
+		if (defined $app && length $app) {
 			my $applied = eval { &subs::voice_command_apply($app, $cmd->{'want'}, $meta) };
 			unless (defined $applied) {
 				$log->error('voice: apply failed for ' . $app . ': ' . ($@ || 'unknown'));
