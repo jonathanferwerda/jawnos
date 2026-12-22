@@ -180,13 +180,20 @@ watch, deck, laptop, and Pico.
 
   **Next jawn_do run — requirements before wiring anything in:**
 
-  1. Keep validation: patch `validate_nonstreaming` to evaluate in chunks
-     (stream each provider's `get_feature_generator` in ~512-spectrogram
+  1. Keep validation: the notebook now carries the chunked-validation patch
+     as cell 9b (run it before the training cell). It rewrites the cloned
+     microWakeWord's `validate_nonstreaming` and `tflite_streaming_model_roc`
+     to stream each provider's `get_feature_generator` in ~512-spectrogram
      batches through `model.evaluate` with `reset_metrics` suppressed —
      the Keras tp/fp/tn/fn threshold metrics accumulate across calls, as
-     the existing ambient hack relies on — and apply the same chunking to
-     the ambient set), or use a high-RAM runtime (Kaggle ~30 GB, Colab Pro
-     high-RAM). Keep `eval_step_interval = 500` and select `best_weights`.
+     the existing ambient hack relies on — instead of materialising whole
+     float32 sets. It asserts the exact upstream text it replaces (fails
+     loudly if microWakeWord drifts), is idempotent, and was verified
+     locally against a fresh clone (compiles; fake-model test confirms
+     batched counts and ambient accumulation) but is **not yet
+     Colab-proven**. Cell 9 again sets `eval_step_interval = 500` so
+     `best_weights` selection runs. A high-RAM runtime (Kaggle ~30 GB,
+     Colab Pro high-RAM) remains the alternative if the patch cannot apply.
   2. Prefer the background/detached launch with a log file either way;
      verify artifacts (`best_weights.weights.h5`, the streaming
      `.tflite`), not cell colour.

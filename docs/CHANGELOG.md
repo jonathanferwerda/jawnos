@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6800 - docs: jawn_do notebook gains chunked-validation patch cell (9b) - streamed validation/ROC instead of whole-set float32 loads that OOM a 12 GB runtime, eval interval restored to 500 for best_weights selection
 - v0.1.6799 - time machine: read written dates in the house zone, so a late-evening all-day appointment keeps its day
 - v0.1.6798 - docs: record the Dec 2026 jawn_do Colab run - fixes that worked, validation OOM cause, and why the exported model was rejected (final-weights false-fires; next run needs chunked validation/best_weights and a gate acceptance test)
 - v0.1.6797 - gesture and eye switches: per-machine by signatorial, no house-wide fallback; bindings stay house-wide
