@@ -35,6 +35,8 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -87,6 +89,10 @@ struct jw_server {
 	struct wl_listener cursor_frame;
 
 	struct wlr_seat *seat;
+	struct wlr_idle_notifier_v1 *idle_notifier;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+	int idle_inhibitors;
+	struct wl_listener new_idle_inhibitor;
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
 	struct wl_listener pointer_focus_change;
@@ -159,6 +165,13 @@ struct jw_layer {
 	struct wlr_layer_surface_v1 *layer_surface;
 	struct wlr_scene_layer_surface_v1 *scene_layer;
 	struct wl_listener commit;
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener destroy;
+};
+
+struct jw_idle_inhibitor {
+	struct jw_server *server;
 	struct wl_listener destroy;
 };
 
@@ -273,6 +286,41 @@ static void focus_focused_wm(struct jw_server *server) {
 		focus_toplevel(server, toplevel);
 	} else {
 		wlr_seat_keyboard_clear_focus(server->seat);
+	}
+}
+
+static void focus_layer(struct jw_server *server, struct jw_layer *layer) {
+	if (layer == NULL || layer->layer_surface == NULL
+			|| layer->layer_surface->surface == NULL) {
+		return;
+	}
+	struct wlr_surface *surface = layer->layer_surface->surface;
+	struct wlr_surface *prev = server->seat->keyboard_state.focused_surface;
+	if (prev == surface) {
+		return;
+	}
+	if (prev != NULL) {
+		struct wlr_xdg_toplevel *prev_toplevel =
+			wlr_xdg_toplevel_try_from_wlr_surface(prev);
+		if (prev_toplevel != NULL) {
+			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+		}
+	}
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
+	if (keyboard != NULL) {
+		wlr_seat_keyboard_notify_enter(server->seat, surface,
+			keyboard->keycodes, keyboard->num_keycodes,
+			&keyboard->modifiers);
+	} else {
+		wlr_seat_keyboard_notify_enter(server->seat, surface,
+			NULL, 0, NULL);
+	}
+}
+
+static void notify_activity(struct jw_server *server) {
+	if (server->idle_notifier != NULL && server->seat != NULL) {
+		wlr_idle_notifier_v1_notify_activity(server->idle_notifier,
+			server->seat);
 	}
 }
 
@@ -558,6 +606,7 @@ static void keyboard_handle_modifiers(struct wl_listener *listener,
 		void *data) {
 	struct jw_keyboard *keyboard =
 		wl_container_of(listener, keyboard, modifiers);
+	notify_activity(keyboard->server);
 	wlr_seat_set_keyboard(keyboard->server->seat, keyboard->wlr_keyboard);
 	wlr_seat_keyboard_notify_modifiers(keyboard->server->seat,
 		&keyboard->wlr_keyboard->modifiers);
@@ -569,6 +618,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	struct jw_server *server = keyboard->server;
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *seat = server->seat;
+	notify_activity(server);
 
 	uint32_t keycode = event->keycode + 8;
 	const xkb_keysym_t *syms;
@@ -817,6 +867,7 @@ static void server_cursor_motion(struct wl_listener *listener, void *data) {
 	struct jw_server *server =
 		wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
+	notify_activity(server);
 	wlr_cursor_move(server->cursor, &event->pointer->base,
 		event->delta_x, event->delta_y);
 	process_cursor_motion(server, event->time_msec);
@@ -827,6 +878,7 @@ static void server_cursor_motion_absolute(struct wl_listener *listener,
 	struct jw_server *server =
 		wl_container_of(listener, server, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
+	notify_activity(server);
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base,
 		event->x, event->y);
 	process_cursor_motion(server, event->time_msec);
@@ -836,6 +888,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct jw_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
+	notify_activity(server);
 	wlr_seat_pointer_notify_button(server->seat, event->time_msec,
 		event->button, event->state);
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
@@ -848,6 +901,15 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		server->cursor->x, server->cursor->y, &surface, &sx, &sy);
 	if (toplevel != NULL) {
 		focus_toplevel(server, toplevel);
+	} else if (surface != NULL) {
+		struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+		struct wlr_layer_surface_v1 *layer = root != NULL
+			? wlr_layer_surface_v1_try_from_wlr_surface(root) : NULL;
+		if (layer != NULL && layer->data != NULL
+				&& layer->current.keyboard_interactive
+					!= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+			focus_layer(server, layer->data);
+		}
 	}
 }
 
@@ -855,6 +917,7 @@ static void server_cursor_axis(struct wl_listener *listener, void *data) {
 	struct jw_server *server =
 		wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
+	notify_activity(server);
 	wlr_seat_pointer_notify_axis(server->seat, event->time_msec,
 		event->orientation, event->delta, event->delta_discrete,
 		event->source, event->relative_direction);
@@ -1190,9 +1253,40 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 
 static void layer_surface_commit(struct wl_listener *listener, void *data) {
 	struct jw_layer *layer = wl_container_of(listener, layer, commit);
-	if (layer->layer_surface->initial_commit
-			|| layer->layer_surface->current.committed != 0) {
-		arrange_layers(layer->server);
+	struct jw_server *server = layer->server;
+	struct wlr_layer_surface_v1 *ls = layer->layer_surface;
+	if (ls->initial_commit || ls->current.committed != 0) {
+		arrange_layers(server);
+	}
+	if (ls->surface != NULL && ls->surface->mapped) {
+		bool interactive = ls->current.keyboard_interactive
+			!= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+		if (interactive
+				&& server->seat->keyboard_state.focused_surface != ls->surface) {
+			focus_layer(server, layer);
+		} else if (!interactive
+				&& server->seat->keyboard_state.focused_surface == ls->surface) {
+			focus_focused_wm(server);
+		}
+	}
+}
+
+static void layer_surface_map(struct wl_listener *listener, void *data) {
+	struct jw_layer *layer = wl_container_of(listener, layer, map);
+	struct wlr_layer_surface_v1 *ls = layer->layer_surface;
+	if (ls->current.keyboard_interactive
+			!= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+		focus_layer(layer->server, layer);
+	}
+}
+
+static void layer_surface_unmap(struct wl_listener *listener, void *data) {
+	struct jw_layer *layer = wl_container_of(listener, layer, unmap);
+	struct jw_server *server = layer->server;
+	if (layer->layer_surface->surface != NULL
+			&& server->seat->keyboard_state.focused_surface
+				== layer->layer_surface->surface) {
+		focus_focused_wm(server);
 	}
 }
 
@@ -1200,6 +1294,8 @@ static void layer_surface_destroy(struct wl_listener *listener, void *data) {
 	struct jw_layer *layer = wl_container_of(listener, layer, destroy);
 	struct jw_server *server = layer->server;
 	wl_list_remove(&layer->commit.link);
+	wl_list_remove(&layer->map.link);
+	wl_list_remove(&layer->unmap.link);
 	wl_list_remove(&layer->destroy.link);
 	wl_list_remove(&layer->link);
 	free(layer);
@@ -1223,11 +1319,16 @@ static void server_new_layer_surface(struct wl_listener *listener,
 	struct jw_layer *layer = calloc(1, sizeof(*layer));
 	layer->server = server;
 	layer->layer_surface = layer_surface;
+	layer_surface->data = layer;
 	layer->scene_layer = wlr_scene_layer_surface_v1_create(
 		&server->scene->tree, layer_surface);
 	layer->commit.notify = layer_surface_commit;
 	wl_signal_add(&layer_surface->surface->events.commit,
 		&layer->commit);
+	layer->map.notify = layer_surface_map;
+	wl_signal_add(&layer_surface->surface->events.map, &layer->map);
+	layer->unmap.notify = layer_surface_unmap;
+	wl_signal_add(&layer_surface->surface->events.unmap, &layer->unmap);
 	layer->destroy.notify = layer_surface_destroy;
 	wl_signal_add(&layer_surface->events.destroy, &layer->destroy);
 	wl_list_insert(&server->layers, &layer->link);
@@ -1235,6 +1336,40 @@ static void server_new_layer_surface(struct wl_listener *listener,
 		layer_surface->namespace != NULL ? layer_surface->namespace : "?",
 		layer_surface->output != NULL
 			? layer_surface->output->name : "?");
+}
+
+static void idle_inhibitor_destroy(struct wl_listener *listener, void *data) {
+	struct jw_idle_inhibitor *inhibitor =
+		wl_container_of(listener, inhibitor, destroy);
+	struct jw_server *server = inhibitor->server;
+	wl_list_remove(&inhibitor->destroy.link);
+	free(inhibitor);
+	if (server->idle_inhibitors > 0) {
+		server->idle_inhibitors--;
+	}
+	if (server->idle_notifier != NULL) {
+		wlr_idle_notifier_v1_set_inhibited(server->idle_notifier,
+			server->idle_inhibitors > 0);
+	}
+}
+
+static void server_new_idle_inhibitor(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_idle_inhibitor);
+	struct wlr_idle_inhibitor_v1 *inhibitor = data;
+	struct jw_idle_inhibitor *track = calloc(1, sizeof(*track));
+	if (track == NULL) {
+		return;
+	}
+	track->server = server;
+	inhibitor->data = track;
+	track->destroy.notify = idle_inhibitor_destroy;
+	wl_signal_add(&inhibitor->events.destroy, &track->destroy);
+	server->idle_inhibitors++;
+	if (server->idle_notifier != NULL) {
+		wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, true);
+	}
 }
 
 static void add_headless_output(struct wlr_backend *backend, void *data) {
@@ -1379,6 +1514,13 @@ int main(int argc, char *argv[]) {
 	wlr_compositor_create(server.wl_display, 5, server.renderer);
 	wlr_subcompositor_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
+	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
+	server.idle_inhibit = wlr_idle_inhibit_v1_create(server.wl_display);
+	if (server.idle_inhibit != NULL) {
+		server.new_idle_inhibitor.notify = server_new_idle_inhibitor;
+		wl_signal_add(&server.idle_inhibit->events.new_inhibitor,
+			&server.new_idle_inhibitor);
+	}
 	server.output_layout = wlr_output_layout_create(server.wl_display);
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene,
@@ -1487,6 +1629,9 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.pointer_focus_change.link);
 	wl_list_remove(&server.request_set_selection.link);
 	wl_list_remove(&server.new_output.link);
+	if (server.idle_inhibit != NULL) {
+		wl_list_remove(&server.new_idle_inhibitor.link);
+	}
 	jw_ipc_destroy(server.ipc);
 	wlr_scene_node_destroy(&server.scene->tree.node);
 	wlr_xcursor_manager_destroy(server.cursor_mgr);

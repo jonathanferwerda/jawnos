@@ -38,7 +38,10 @@ packages.
 
 Keyboard (Super = Logo): Super+Q closes the focused native window,
 Super+Tab cycles, Super+F toggles fullscreen, Super+Space toggles floating,
-Super+1..9 switches desk, Super+Shift+E exits.
+Super+1..9 switches desk, Super+Shift+E exits. Layer-shell surfaces with
+keyboard_interactivity exclusive/on_demand (fuzzel, the launcher) take and
+restore keyboard focus. ext-idle-notify-v1 and idle-inhibit-v1 are exposed
+and input resets idle.
 
 ## Session and IPC
 

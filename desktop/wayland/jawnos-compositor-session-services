@@ -19,8 +19,8 @@ export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-jawnos}
 export XDG_SESSION_TYPE=wayland
 
 if [ "$DRY_RUN" = 1 ]; then
-	echo "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP"
-	echo "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP"
+	echo "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR"
+	echo "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR"
 	echo "$POLKIT"
 	echo "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
 	echo "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
@@ -35,11 +35,13 @@ fi
 # floating voice widget and anything else started from a unit).
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
 	dbus-update-activation-environment --systemd \
-		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>/dev/null || true
+		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+		XDG_RUNTIME_DIR 2>/dev/null || true
 fi
 if command -v systemctl >/dev/null 2>&1; then
 	systemctl --user import-environment \
-		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>/dev/null || true
+		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+		XDG_RUNTIME_DIR 2>/dev/null || true
 fi
 
 pids=""
@@ -62,14 +64,30 @@ if [ -x /usr/local/bin/jawnos-display ]; then
 	/usr/local/bin/jawnos-display --once >/dev/null 2>&1 || true
 fi
 
+run_usage() {
+	usage="$JAWNOS_ROOT/desktop/jawnos-usage"
+	[ -x "$usage" ] || return 0
+	tries=0
+	while [ "$tries" -lt 15 ]; do
+		set +e
+		"$usage"
+		rc=$?
+		set -e
+		[ "$rc" -ne 3 ] && return 0
+		tries=$((tries + 1))
+		sleep 1
+	done
+	return 0
+}
+
 # The desktop session script starts audio, jawn and the web view; keep it in
 # the background so the rest of the session comes up alongside it.
 run_bg "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
 SESSION_PID=$!
 run_bg "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
 run_bg "$JAWNOS_ROOT/desktop/jawnos-shell"
-run_bg_unless_no "$JAWNOS_ROOT/desktop/jawnos-usage" \
-	"$JAWNOS_ROOT/desktop/jawnos-usage"
+run_usage &
+pids="$pids $!"
 run_bg "$JAWNOS_ROOT/desktop/jawnos-idle"
 
 finish() {

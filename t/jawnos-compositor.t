@@ -63,7 +63,7 @@ like($main_c, qr/wlr_scene_create\(/, 'and uses the wlroots scene graph');
 like($main_c, qr/wlr_headless_add_output\(/, 'a headless output is available for smoke tests');
 like($main_c, qr/jw_wm_add\(&server->wm, 0,/, 'xdg toplevels enter the window model');
 like($main_c, qr/apply_wm\(server\);/, 'the model layout is pushed to the scene');
-like($main_c, qr/layer_surface->initial_commit/, 'layer surfaces configure on their initial commit');
+like($main_c, qr/ls->initial_commit/, 'layer surfaces configure on their initial commit');
 like($main_c, qr/--headless/, 'the CLI documents headless mode');
 like($main_c, qr/SIGTERM/, 'SIGTERM exits the event loop cleanly');
 like($config_h, qr/^bool jw_config_mode_for_output\(/m,
@@ -77,6 +77,18 @@ like($main_c, qr/jw_config_mode_for_output\(wlr_output->name, &cfg_w, &cfg_h\)/,
 like($main_c, qr/static void stop_startup_child\(pid_t pid\)/,
 	'and the compositor stops its startup child on exit');
 like($main_c, qr/server\.startup_pid = pid/, 'tracking the --startup child pid');
+like($main_c, qr/wlr_layer_surface_v1_try_from_wlr_surface/,
+	'pointer clicks can target a layer-shell surface');
+like($main_c, qr/static void focus_layer\(struct jw_server \*server, struct jw_layer \*layer\)/,
+	'and interactive layer surfaces take keyboard focus');
+like($main_c, qr/ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE/,
+	'honouring layer-shell keyboard interactivity none');
+like($main_c, qr/wlr_idle_notifier_v1_create\(/,
+	'the compositor exposes ext-idle-notify-v1');
+like($main_c, qr/wlr_idle_notifier_v1_notify_activity\(/,
+	'and resets idle on input activity');
+like($main_c, qr/wlr_idle_inhibit_v1_create\(/,
+	'and implements idle-inhibit');
 like($build, qr/"\$HERE\/config\.c"/, 'and the build compiles config.c');
 
 like($build, qr/pkg-config --exists "\$PKG"/, 'the build checks for wlroots');

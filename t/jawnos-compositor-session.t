@@ -64,6 +64,10 @@ like($services_src, qr/SESSION_PID=\$!/, 'it tracks the desktop session pid');
 like($services_src, qr/wait "\$SESSION_PID"/, 'and waits for it to exit');
 like($services_src, qr/trap 'finish; exit 0' TERM INT HUP/,
 	'cleaning up and exiting on compositor termination');
+like($services_src, qr/\[ "\$rc" -ne 3 \] && return 0/,
+	'retrying jawnos-usage when the old session still holds the lock');
+like($services_src, qr/WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE/,
+	'exporting the session type to systemd --user');
 like($services_src, qr/jawnos-session/, 'it starts the existing session script');
 like($services_src, qr/jawnos-wallpaper/, 'and the wallpaper helper');
 like($services_src, qr/jawnos-shell/, 'and the session bar');
