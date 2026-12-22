@@ -3796,6 +3796,9 @@ function thejawnSuggestionsRender() {
 		metaText = String(meta.account);
 		if (meta.lines_count !== undefined) { metaText += ' · ' + meta.lines_count + ' ' + thejawnSuggestionsT('lines'); }
 		if (meta.matched_count !== undefined) { metaText += ' · ' + meta.matched_count + ' ' + thejawnSuggestionsT('matched'); }
+		if (meta.near_count !== undefined && Number(meta.near_count) > 0) { metaText += ' · ' + meta.near_count + ' ' + thejawnSuggestionsT('amount changed'); }
+		if (meta.ledger_only_count !== undefined && Number(meta.ledger_only_count) > 0) { metaText += ' · ' + meta.ledger_only_count + ' ' + thejawnSuggestionsT('not on screen'); }
+		if (meta.snapshot_date) { metaText += ' · ' + thejawnSuggestionsT('snapshot') + ' ' + meta.snapshot_date; }
 		var delta = meta.delta;
 		if (meta.delta_defined && delta !== undefined && delta !== null && isFinite(Number(delta))) {
 			metaText += ' · ' + thejawnSuggestionsT('difference') + ' $' + Number(delta).toFixed(2);

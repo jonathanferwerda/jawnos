@@ -846,7 +846,11 @@ sub bank_line_transfer_like {
 # whose service charge was recorded on its own, as Libro writes it - is then
 # settled from the few rows that make it up, and the screen records only the
 # remainder. Rows left over are the money in Budget that the statement does not
-# show.
+# show. Finally the sequence pass pairs leftovers that sit alone between two
+# exact anchors, and a merchant pass pairs what is left by shared words and a
+# small amount move: both mark the row already in the ledger whose amount
+# changed (a weekend FX price settling on Monday), so the person is offered
+# Update instead of a duplicate Record.
 sub bank_reconcile_match {
 	my ($lines,$candidates) = @_;
 	my $used = {};
@@ -905,6 +909,74 @@ sub bank_reconcile_match {
 		# same move, not a remainder worth writing
 		$line->{'settled'} = 1 if abs($remaining) <= 0.05;
 		$line->{'record_amount'} = $line->{'settled'} ? 0 : $remaining;
+	}
+	my $same_sign = sub {
+		my ($a, $b) = @_;
+		return ($a < 0 ? -1 : 1) == ($b < 0 ? -1 : 1);
+	};
+	# Sequence pass: between two exact anchors the leftovers line up in order.
+	# One screen line and one ledger row alone in a gap, same sign, are the
+	# same charge whose amount moved; neither neighbour has moved, so the
+	# pairing needs no amount tolerance at all.
+	my @anchored = sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) }
+		grep { $_->{'match'} } @{$lines};
+	my @bounds = (undef, @anchored, undef);
+	for (my $gi = 0; $gi < @bounds - 1; $gi++) {
+		my $lo_line = $bounds[$gi];
+		my $hi_line = $bounds[$gi + 1];
+		my $lo_cand = $lo_line ? $lo_line->{'match'} : undef;
+		my $hi_cand = $hi_line ? $hi_line->{'match'} : undef;
+		my @gap_lines = sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) }
+			grep { !$_->{'match'} && !$_->{'parts'}
+				&& (!$lo_line || ($_->{'timestamp'} || 0) > ($lo_line->{'timestamp'} || 0))
+				&& (!$hi_line || ($_->{'timestamp'} || 0) < ($hi_line->{'timestamp'} || 0)) } @{$lines};
+		next unless scalar @gap_lines;
+		my @gap_cands = sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) }
+			grep { !$used->{$_->{'uuid'}}
+				&& (!$lo_cand || ($_->{'timestamp'} || 0) > ($lo_cand->{'timestamp'} || 0))
+				&& (!$hi_cand || ($_->{'timestamp'} || 0) < ($hi_cand->{'timestamp'} || 0)) } @{$candidates};
+		next unless scalar @gap_cands == scalar @gap_lines;
+		my $pairs_ok = 1;
+		foreach my $pair_i (0 .. $#gap_lines) {
+			my $l = $gap_lines[$pair_i];
+			my $c = $gap_cands[$pair_i];
+			if (!&{$same_sign}(($l->{'amount'} || 0) + 0, ($c->{'total'} || 0) + 0)
+				|| abs((($c->{'timestamp'} || 0) + 0) - ($l->{'timestamp'} || 0)) > 5 * 86400000) { $pairs_ok = 0; last; }
+		}
+		next unless $pairs_ok;
+		foreach my $pair_i (0 .. $#gap_lines) {
+			my $l = $gap_lines[$pair_i];
+			my $c = $gap_cands[$pair_i];
+			$used->{$c->{'uuid'}} = 1;
+			$l->{'near_match'} = $c;
+			$l->{'near_kind'} = 'sequence';
+		}
+	}
+	# Merchant pass for whatever the sequence could not pair: same sign,
+	# within three days, the description shares words with the recorded
+	# vendor/item/app, and the move is within the greater of $5 or 5%.
+	foreach my $line ( sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) }
+		grep { !$_->{'match'} && !$_->{'parts'} && !$_->{'near_match'} } @{$lines} ) {
+		my %desc = map { $_ => 1 } &bank_merchant_tokens($line->{'description'} || '');
+		next unless scalar keys %desc;
+		my @options;
+		foreach my $c ( &{$near}($line) ) {
+			my $total = ($c->{'total'} || 0) + 0;
+			next if $total == 0 || !&{$same_sign}(($line->{'amount'} || 0) + 0, $total);
+			my $delta = abs($total - (($line->{'amount'} || 0) + 0));
+			next if $delta < 0.005 || $delta > (5 > 0.05 * abs($total) ? 5 : 0.05 * abs($total));
+			my @ctoks = &bank_merchant_tokens(join ' ', $c->{'vendor'} || '', $c->{'item'} || '', $c->{'app'} || '');
+			next unless scalar @ctoks;
+			my $overlap = grep { $desc{$_} } @ctoks;
+			next if $overlap < 1 || $overlap * 2 < scalar @ctoks;
+			push @options, { cand => $c, delta => $delta };
+		}
+		next unless scalar @options;
+		@options = sort { $a->{'delta'} <=> $b->{'delta'} } @options;
+		my $pick = $options[0]->{'cand'};
+		$used->{$pick->{'uuid'}} = 1;
+		$line->{'near_match'} = $pick;
+		$line->{'near_kind'} = 'merchant';
 	}
 	my @outstanding = grep { !$used->{$_->{'uuid'}} } @{$candidates};
 	return \@outstanding;
@@ -1055,7 +1127,7 @@ sub bank_reconcile_result {
 	# still shown with Record/Ignore so the person confirms it
 	my $memory = &bank_merchant_memory();
 	foreach my $l ( @{$lines} ) {
-		next if $l->{'match'} || $l->{'settled'} || $l->{'covered'} || $l->{'counterpart'};
+		next if $l->{'match'} || $l->{'settled'} || $l->{'covered'} || $l->{'counterpart'} || $l->{'near_match'};
 		my $suggestion = &bank_merchant_lookup($memory, $l->{'description'}, $l->{'movement'});
 		next unless $suggestion;
 		$l->{'suggested_app'} = $suggestion->{'app'};
@@ -1072,10 +1144,11 @@ sub bank_reconcile_result {
 		next if !defined $row->{'app'} || !length $row->{'app'} || $app_seen{$row->{'app'}}++;
 		push @app_choices, $row->{'app'};
 	}
-	my ($matched_count,$unmatched_count,$covered_count,$matched_total,$unmatched_total,$covered_total) = (0,0,0,0,0,0);
+	my ($matched_count,$unmatched_count,$covered_count,$near_count,$matched_total,$unmatched_total,$covered_total,$near_total) = (0,0,0,0,0,0,0,0);
 	foreach my $l ( @{$lines} ) {
 		if ($l->{'covered'}) { $covered_count++; $covered_total += $l->{'amount'}; }
 		elsif ($l->{'match'} || $l->{'settled'}) { $matched_count++; $matched_total += $l->{'amount'}; }
+		elsif ($l->{'near_match'}) { $near_count++; $near_total += $l->{'amount'}; }
 		else { $unmatched_count++; $unmatched_total += $l->{'amount'}; }
 	}
 	my $outstanding_total = 0;
@@ -1103,6 +1176,8 @@ sub bank_reconcile_result {
 		delta_defined => $delta_defined,
 		matched_count => $matched_count,
 		unmatched_count => $unmatched_count,
+		near_count => $near_count,
+		near_total => $near_total,
 		covered_count => $covered_count,
 		matched_total => $matched_total,
 		unmatched_total => $unmatched_total,
@@ -1113,6 +1188,231 @@ sub bank_reconcile_result {
 		minimum => ($settings->{'minimum'} || 0) + 0,
 		currency => $settings->{'currency'} || &subs::setting_grabber({ app => 'misc', setting => 'currency', benign => 1 }) || '[]'
 	};
+}
+
+# House-zone calendar date for a millisecond stamp, for reconcile rows
+# whose person has to tell a new charge from an ancient one at a glance.
+sub bank_line_date {
+	my ($ts) = @_;
+	return '' unless defined $ts && $ts =~ /^-?[0-9]+$/ && $ts != 0;
+	my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my @t = localtime(int($ts / 1000));
+	my @months = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
+	my $out = sprintf('%s %d, %d', $months[$t[4]] || '', $t[3], $t[5] + 1900);
+	$restore->() if ref $restore eq 'CODE';
+	return $out;
+}
+
+# The figures a settled amount implies for one recorded transaction, scaled
+# from the row as recorded so amount, tax, aux and every line item still add
+# up: each line's amount/tax/aux/total moves by the same factor, the
+# rounding residual lands on the largest line, the totals block is rebuilt
+# from the lines, and the coded tax snapshot is rescaled to the row tax.
+# Returns an error instead of figures when the row's own sums cannot be made
+# to agree, so a caller never half-writes a transaction.
+sub bank_transaction_rescale {
+	my ($row, $new_total, $stamp) = @_;
+	$row = {} unless ref $row eq 'HASH';
+	my $round2 = sub { my ($v) = @_; 0 + sprintf('%.2f', ($v || 0) + 0) };
+	my $old_total = ($row->{'total'} || 0) + 0;
+	return { error => 'The recorded transaction has no total to update from.' } unless $old_total != 0;
+	return { error => 'The settled amount is not a usable figure.' } unless defined $new_total && !ref $new_total && $new_total =~ /^-?[0-9]+(?:\.[0-9]+)?$/;
+	$new_total = &{$round2}($new_total);
+	return { error => 'The settled amount is zero.' } unless $new_total != 0;
+	return { error => 'The settled amount points the other way from the recorded money.' }
+		if ($new_total < 0) != ($old_total < 0);
+	my $factor = $new_total / $old_total;
+	my $tax = &{$round2}((($row->{'tax'} || 0) + 0) * $factor);
+	my $aux = &{$round2}((($row->{'aux'} || 0) + 0) * $factor);
+	my $amount = &{$round2}($new_total - $tax - $aux);
+	my $data;
+	my $data_out;
+	if (defined $row->{'data'} && length $row->{'data'}) {
+		$data = eval { decode_json($row->{'data'}) };
+	}
+	my @lines;
+	my $movement_block;
+	if (ref $data eq 'HASH') {
+		my $movement_name = $row->{'movement'} || '';
+		$movement_block = ref $data->{$movement_name} eq 'HASH' ? $data->{$movement_name} : undef;
+		unless ($movement_block) {
+			foreach my $key (keys %{$data}) {
+				next if $key eq 'reconciled';
+				if (ref $data->{$key} eq 'HASH' && ref $data->{$key}->{'totals'} eq 'HASH') { $movement_block = $data->{$key}; last; }
+			}
+		}
+		if ($movement_block) {
+			foreach my $key (keys %{$movement_block}) {
+				next if $key eq 'totals' || $key eq 'crypto';
+				push @lines, $movement_block->{$key} if ref $movement_block->{$key} eq 'HASH';
+			}
+		}
+	}
+	if (scalar @lines) {
+		foreach my $line (@lines) {
+			foreach my $k (qw(amount tax aux total)) {
+				next unless defined $line->{$k} && $line->{$k} =~ /^-?[0-9]+(?:\.[0-9]+)?$/;
+				$line->{$k} = &{$round2}(($line->{$k} + 0) * $factor);
+			}
+		}
+		my ($largest) = sort { abs(($b->{'total'} || 0) + 0) <=> abs(($a->{'total'} || 0) + 0) } @lines;
+		my $line_sum = sub {
+			my ($k) = @_;
+			my $s = 0;
+			foreach my $one (@lines) { $s += (($one->{$k} || 0) + 0); }
+			return &{$round2}($s);
+		};
+		my $tax_gap = &{$round2}($tax - &{$line_sum}('tax'));
+		if ($tax_gap != 0 && (exists $largest->{'tax'} || $tax != 0)) {
+			$largest->{'tax'} = &{$round2}(($largest->{'tax'} || 0) + $tax_gap);
+		}
+		my $total_gap = &{$round2}($new_total - &{$line_sum}('total'));
+		if ($total_gap != 0) {
+			$largest->{'total'} = &{$round2}(($largest->{'total'} || 0) + $total_gap);
+			$largest->{'amount'} = &{$round2}(($largest->{'amount'} || 0) + $total_gap);
+		}
+		my $amount_gap = &{$round2}($amount - &{$line_sum}('amount'));
+		if ($amount_gap != 0) {
+			$largest->{'amount'} = &{$round2}(($largest->{'amount'} || 0) + $amount_gap);
+			$largest->{'total'} = &{$round2}(($largest->{'total'} || 0) + $amount_gap);
+		}
+		$amount = &{$line_sum}('amount');
+		$tax = &{$line_sum}('tax');
+		$new_total = &{$line_sum}('total');
+		my $totals = ref $movement_block->{'totals'} eq 'HASH' ? $movement_block->{'totals'} : {};
+		$totals->{'amount'} = $amount;
+		$totals->{'tax'} = $tax;
+		$totals->{'total'} = $new_total;
+		$totals->{'aux'} = $aux;
+		$movement_block->{'totals'} = $totals;
+	}
+	$data->{'reconciled'} = $stamp if $stamp && ref $data eq 'HASH';
+	$data_out = encode_json($data) if ref $data eq 'HASH';
+	my $taxes_out;
+	if (defined $row->{'taxes'} && length $row->{'taxes'}) {
+		my $entries = eval { decode_json($row->{'taxes'}) };
+		if (ref $entries eq 'ARRAY') {
+			foreach my $e (@{$entries}) {
+				next unless ref $e eq 'HASH';
+				$e->{'amount'} = $tax == 0 ? 0 : &{$round2}(($e->{'amount'} || 0) * $factor);
+			}
+			my @with_amounts = grep { ref $_ eq 'HASH' } @{$entries};
+			if (scalar @with_amounts) {
+				my $esum = 0;
+				foreach my $e (@with_amounts) { $esum += ($e->{'amount'} || 0); }
+				my $egap = &{$round2}(abs($tax) - $esum);
+				if ($egap != 0) {
+					my ($largest_e) = sort { abs(($b->{'amount'} || 0) + 0) <=> abs(($a->{'amount'} || 0) + 0) } @with_amounts;
+					$largest_e->{'amount'} = &{$round2}(($largest_e->{'amount'} || 0) + $egap);
+				}
+			}
+			$taxes_out = encode_json($entries);
+		}
+	}
+	if (abs(($amount + $tax + $aux) - $new_total) > 0.005) {
+		return { error => 'The updated figures do not add up, so nothing was changed.' };
+	}
+	return {
+		amount => $amount, tax => $tax, aux => $aux, total => $new_total,
+		factor => $factor,
+		(defined $data_out ? (data => $data_out) : ()),
+		(defined $taxes_out ? (taxes => $taxes_out) : ()),
+	};
+}
+
+# Apply a settled amount to the recorded transaction it belongs to: the
+# appointment row and its warehouse mirror move together, and the purchase/
+# sale children linked by source_uuid (the vendor mirror and the per-item
+# rows the form wrote) are rescaled by the same factor so their amounts
+# still sum to the parent. A row whose figures cannot be made to agree is
+# refused whole, by bank_transaction_rescale.
+sub bank_transaction_amount_update {
+	my ($uuid, $new_total, $source) = @_;
+	$uuid = '' unless defined $uuid && !ref $uuid;
+	return { ok => 0, error => 'No recorded transaction was named.' } unless length $uuid;
+	my $row = &subs::db_query('select * from appointments where uuid=?', $uuid)->hashes->[0];
+	return { ok => 0, error => 'That recorded transaction no longer exists.' } unless ref $row eq 'HASH';
+	return { ok => 0, error => 'Only a money transaction can be updated from a reconcile.' }
+		unless (($row->{'type'} || '') eq 'transaction' && length($row->{'account'} || ''));
+	my $server_time = &subs::rightNow();
+	my $fig = &bank_transaction_rescale($row, $new_total, {
+		at => $server_time, amount => ($new_total || 0) + 0, source => (length($source || '') ? $source : 'reconcile'),
+	});
+	return { ok => 0, error => $fig->{'error'} } if $fig->{'error'};
+	my %upd = (
+		amount => $fig->{'amount'}, tax => $fig->{'tax'}, aux => $fig->{'aux'},
+		total => $fig->{'total'}, server_time => $server_time,
+	);
+	$upd{'data'} = $fig->{'data'} if defined $fig->{'data'};
+	$upd{'taxes'} = $fig->{'taxes'} if defined $fig->{'taxes'};
+	my $before = { %{$row} };
+	&subs::db_update('appointments', \%upd, { uuid => $uuid });
+	&appointment_edit_ledger(undef, $before, \%upd);
+	my $round2 = sub { my ($v) = @_; 0 + sprintf('%.2f', ($v || 0) + 0) };
+	my $children = &subs::db_query("select * from appointments where source_uuid=? and type in ('purchase','sale')", $uuid)->hashes || [];
+	foreach my $child (@{$children}) {
+		my $child_total = &{$round2}((($child->{'total'} || 0) + 0) * $fig->{'factor'});
+		my $child_tax = &{$round2}((($child->{'tax'} || 0) + 0) * $fig->{'factor'});
+		my $child_aux = &{$round2}((($child->{'aux'} || 0) + 0) * $fig->{'factor'});
+		my %cupd = (
+			amount => &{$round2}($child_total - $child_tax - $child_aux),
+			tax => $child_tax, aux => $child_aux, total => $child_total,
+			server_time => $server_time,
+		);
+		if (defined $child->{'taxes'} && length $child->{'taxes'}) {
+			my $entries = eval { decode_json($child->{'taxes'}) };
+			if (ref $entries eq 'ARRAY') {
+				foreach my $e (@{$entries}) {
+					$e->{'amount'} = $child_tax == 0 ? 0 : &{$round2}((($e->{'amount'} || 0) + 0) * $fig->{'factor'});
+				}
+				$cupd{'taxes'} = encode_json($entries);
+			}
+		}
+		&subs::db_update('appointments', \%cupd, { uuid => $child->{'uuid'} });
+	}
+	eval {
+		&Manager::appointment_log_record({
+			appointment_uuid => $uuid, app => $row->{'app'},
+			before => $before, after => { %{$before}, %upd },
+			kind => 'update', source => 'reconcile',
+		});
+	};
+	foreach my $circumstance (keys %{$gb::budget_modes}) {
+		&subs::cache_delete({ app => $row->{'account'}, context => 'budget', subcontext => $circumstance });
+	}
+	&subs::cache_delete({ app => $row->{'account'}, context => 'template' });
+	return { ok => 1, updated => 1, uuid => $uuid, old_total => ($before->{'total'} || 0) + 0,
+		amount => $fig->{'amount'}, tax => $fig->{'tax'}, total => $fig->{'total'} };
+}
+
+# Lines the person has already decided on (recorded, updated or dismissed
+# from the companion) so the next check does not offer them again. Keyed by
+# the line fingerprint, pruned after ninety days.
+sub bank_reviewed_read {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'accessibility_reviewed', device => 'all' }) };
+	return {} unless defined $raw && !ref $raw && length $raw;
+	my $data = eval { decode_json($raw) };
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub bank_reviewed_add {
+	my ($fingerprint) = @_;
+	return 0 unless defined $fingerprint && !ref $fingerprint && length $fingerprint;
+	my $seen = &bank_reviewed_read;
+	my $now = &subs::rightNow();
+	$seen->{$fingerprint} = $now;
+	my $cutoff = $now - 90 * 86400000;
+	foreach my $key (keys %{$seen}) {
+		delete $seen->{$key} if (($seen->{$key} || 0) + 0 < $cutoff);
+	}
+	my $key_count = scalar keys %{$seen};
+	if ($key_count > 2000) {
+		my @oldest = sort { ($seen->{$a} || 0) <=> ($seen->{$b} || 0) } keys %{$seen};
+		my $drop = $key_count - 2000;
+		foreach my $idx (0 .. $drop - 1) { delete $seen->{$oldest[$idx]}; }
+	}
+	eval { &subs::setting_setter({ app => '__president', setting => 'accessibility_reviewed', device => 'all', value => encode_json($seen) }) };
+	return 1;
 }
 
 # --- Accessibility ledger check --------------------------------------------
@@ -1138,15 +1438,28 @@ sub accessibility_ledger_check {
 			$package = $linux->{'package'} if defined $linux->{'package'} && length $linux->{'package'};
 		}
 		else {
-			my $bridge = &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => 'ledger' }, 5);
-			return { ok => 0, error => $bridge->{'error'} || 'Android bridge did not answer' } unless $bridge->{'ok'};
-			my $snap = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'}->{'snapshot'} : undef;
-			my $bridge_libro = ($package =~ /^ca\.libro(?:\.|$)/i) ? 1 : 0;
-			return { ok => 0, error => ($bridge_libro ? 'No Libro screen snapshot yet.' : 'No screen snapshot yet.') }
-				unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
-			$text = $snap->{'text'};
-			$snapshot_at = $snap->{'at'} unless defined $snapshot_at;
-			$package = $snap->{'package'} if defined $snap->{'package'} && length $snap->{'package'};
+			# A manual check reads the screen as it is now: probe captures a
+			# fresh frame, while the snapshot call only returns the newest
+			# ring frame, which can be days old if the list never scrolled.
+			my $probe = &subs::accessibility_bridge_call('accessibility.probe', { package => $package, capture_text => 1 }, 8);
+			if (ref $probe eq 'HASH' && $probe->{'ok'} && ref $probe->{'result'} eq 'HASH'
+				&& length($probe->{'result'}->{'text'} || '')
+				&& (!length($probe->{'result'}->{'package'} || '') || !length($package) || ($probe->{'result'}->{'package'} || '') eq $package)) {
+				$text = $probe->{'result'}->{'text'};
+				$snapshot_at = ($probe->{'result'}->{'captured_at'} || &subs::rightNow()) unless defined $snapshot_at;
+				$package = $probe->{'result'}->{'package'} if length($probe->{'result'}->{'package'} || '');
+			}
+			unless (defined $text && length $text) {
+				my $bridge = &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => 'ledger' }, 5);
+				return { ok => 0, error => $bridge->{'error'} || 'Android bridge did not answer' } unless $bridge->{'ok'};
+				my $snap = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'}->{'snapshot'} : undef;
+				my $bridge_libro = ($package =~ /^ca\.libro(?:\.|$)/i) ? 1 : 0;
+				return { ok => 0, error => ($bridge_libro ? 'No Libro screen snapshot yet.' : 'No screen snapshot yet.') }
+					unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
+				$text = $snap->{'text'};
+				$snapshot_at = $snap->{'at'} unless defined $snapshot_at;
+				$package = $snap->{'package'} if defined $snap->{'package'} && length $snap->{'package'};
+			}
 		}
 	}
 	my $use_libro = ($package =~ /^ca\.libro(?:\.|$)/i) ? 1 : 0;
@@ -1173,13 +1486,58 @@ sub accessibility_ledger_check {
 	my $result = &bank_reconcile_result($account, $lines, $source_label, $file_balance, undef, undef);
 	my $now = &subs::rightNow();
 	my @suggestions;
+	my $reviewed = &bank_reviewed_read;
 	foreach my $line ( @{ $result->{'lines'} || [] } ) {
 		next if $line->{'match'} || $line->{'settled'} || $line->{'covered'};
 		my $amount = defined $line->{'record_amount'} ? $line->{'record_amount'} + 0 : ($line->{'amount'} || 0) + 0;
 		next if abs($amount) < 0.005;
+		my $fingerprint = &subs::md5_sum(join '|', $account, $line->{'timestamp'} || 0, $line->{'description'} || '', $amount);
+		next if $reviewed->{$fingerprint};
 		my $movement = $line->{'movement'} || ($amount < 0 ? 'expense' : 'income');
+		my $date = &bank_line_date($line->{'timestamp'});
+		if ($line->{'near_match'}) {
+			my $near_row = $line->{'near_match'};
+			my $old_amount = ($near_row->{'total'} || 0) + 0;
+			my $new_amount = ($line->{'amount'} || 0) + 0;
+			my $recorded_date = &bank_line_date($near_row->{'timestamp'});
+			my $title = substr('Amount settled: ' . ($line->{'description'} || ''), 0, 180);
+			my $detail = sprintf('%s · settled %s%.2f · recorded %s %s%.2f%s',
+				$date, ($new_amount < 0 ? '-' : '+'), abs($new_amount),
+				$recorded_date, ($old_amount < 0 ? '-' : '+'), abs($old_amount),
+				(($line->{'near_kind'} || '') eq 'sequence' ? ' · same place in the list' : ''));
+			push @suggestions, {
+				id       => 'upd:' . &subs::md5_sum(join '|', $account, $near_row->{'uuid'} || '', $new_amount, $old_amount),
+				kind     => 'update_line',
+				package  => $package,
+				account  => $account,
+				title    => $title,
+				detail   => $detail,
+				amount   => $new_amount,
+				old_amount => $old_amount,
+				movement => $movement,
+				timestamp => $line->{'timestamp'} || 0,
+				date     => $date,
+				recorded_timestamp => ($near_row->{'timestamp'} || 0) + 0,
+				recorded_date => $recorded_date,
+				line     => {
+					uuid            => $near_row->{'uuid'} || '',
+					old_amount      => $old_amount,
+					timestamp       => $line->{'timestamp'} || 0,
+					recorded_timestamp => ($near_row->{'timestamp'} || 0) + 0,
+					description     => $line->{'description'} || '',
+					amount          => $new_amount,
+					movement        => $movement,
+					app_default     => $line->{'app_default'} || $account,
+					suggested_app    => $line->{'suggested_app'} || '',
+					suggested_vendor => $line->{'suggested_vendor'} || '',
+					suggested_item   => $line->{'suggested_item'} || '',
+				},
+				actions  => [ { id => 'update', label => 'Update amount' }, { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ],
+			};
+			next;
+		}
 		my $id = 'rec:' . &subs::md5_sum(join '|', $account, $line->{'timestamp'} || 0, $line->{'description'} || '', $amount);
-		my $detail = sprintf('%s %.2f%s',
+		my $detail = sprintf('%s · %s%.2f%s', $date,
 			($movement eq 'income' ? '+' : '-'), abs($amount),
 			(length($line->{'suggested_app'} || '') ? ' · app ' . $line->{'suggested_app'} : ''));
 		my $title = ($amount < 0 ? 'Record expense: ' : 'Record income: ') . ($line->{'description'} || '');
@@ -1193,6 +1551,8 @@ sub accessibility_ledger_check {
 			detail   => $detail,
 			amount   => $amount,
 			movement => $movement,
+			timestamp => $line->{'timestamp'} || 0,
+			date     => $date,
 			line     => {
 				timestamp   => $line->{'timestamp'} || 0,
 				description => $line->{'description'} || '',
@@ -1206,23 +1566,11 @@ sub accessibility_ledger_check {
 			actions  => [ { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ],
 		};
 	}
-	foreach my $row ( @{ $result->{'outstanding'} || [] } ) {
-		my $amount = ($row->{'total'} || 0) + 0;
-		next if abs($amount) < 0.005;
-		my $id = 'led:' . &subs::md5_sum(join '|', $account, $row->{'uuid'} || '', $amount);
-		my $title = 'On ledger, not on ' . $screen_name . ': ' . ($row->{'vendor'} || $row->{'item'} || $row->{'app'} || 'transaction');
-		$title = substr($title, 0, 180);
-		push @suggestions, {
-			id       => $id,
-			kind     => 'ledger_only',
-			package  => $package,
-			account  => $account,
-			title    => $title,
-			detail   => sprintf('%s %.2f · %s', ($amount < 0 ? '-' : '+'), abs($amount), $row->{'movement'} || ''),
-			amount   => $amount,
-			actions  => [ { id => 'dismiss', label => 'Dismiss' } ],
-		};
-	}
+	# Ledger rows the screen does not show are counted, not suggested: a
+	# screen is one viewport, not a complete statement, so its outstanding
+	# rows are mostly older scrolling that never reached this frame. The
+	# Budget file import keeps the full outstanding list.
+	my $ledger_only_count = scalar @{ $result->{'outstanding'} || [] };
 	my $delta_defined = $result->{'delta_defined'} ? 1 : 0;
 	my $delta = $delta_defined && defined $result->{'delta'} ? $result->{'delta'} + 0 : undef;
 	if ($delta_defined && defined $delta && abs($delta) >= 0.005 && !scalar @suggestions) {
@@ -1236,6 +1584,7 @@ sub accessibility_ledger_check {
 			actions => [ { id => 'dismiss', label => 'Dismiss' } ],
 		};
 	}
+	@suggestions = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @suggestions;
 	my $payload = {
 		at                => $now,
 		checked_at        => $arg->{'checked_at'} || $now,
@@ -1243,8 +1592,11 @@ sub accessibility_ledger_check {
 		account           => $account,
 		source            => $arg->{'source'} || $source_label,
 		snapshot_at       => defined $snapshot_at ? $snapshot_at + 0 : 0,
+		snapshot_date     => &bank_line_date($snapshot_at),
 		lines_count       => scalar @{$lines},
 		matched_count     => $result->{'matched_count'} || 0,
+		near_count        => $result->{'near_count'} || 0,
+		ledger_only_count => $ledger_only_count,
 		unmatched_count   => $result->{'unmatched_count'} || 0,
 		covered_count     => $result->{'covered_count'} || 0,
 		delta_defined     => $delta_defined,
@@ -1279,8 +1631,21 @@ sub accessibility_suggestions_act {
 	my $recorded = 0;
 	my $remove = 1;
 	my %extra;
-	if ($op eq 'record') {
-		unless ($kind eq 'record_line') {
+	if ($op eq 'update') {
+		unless ($kind eq 'update_line') {
+			return { ok => 0, error => 'That suggestion cannot be updated.' };
+		}
+		my $line = ref $found->{'line'} eq 'HASH' ? $found->{'line'} : {};
+		my $account = $found->{'account'} || $payload->{'account'} || '';
+		my $amount = defined $line->{'amount'} ? $line->{'amount'} + 0 : ($found->{'amount'} || 0) + 0;
+		my $res = &bank_transaction_amount_update($line->{'uuid'} || '', $amount, $payload->{'source'} || 'companion');
+		return { ok => 0, error => $res->{'error'} || 'The recorded amount could not be updated.', suggestions => $payload } unless $res->{'ok'};
+		$extra{'updated'} = 1;
+		$extra{'uuid'} = $res->{'uuid'};
+		$extra{'old_total'} = $res->{'old_total'};
+	}
+	elsif ($op eq 'record') {
+		unless ($kind eq 'record_line' || $kind eq 'update_line') {
 			return { ok => 0, error => 'That suggestion cannot be recorded.' };
 		}
 		my $line = ref $found->{'line'} eq 'HASH' ? $found->{'line'} : {};
@@ -1361,6 +1726,13 @@ sub accessibility_suggestions_act {
 		return { ok => 0, error => 'Unknown suggestion action.' };
 	}
 	if ($remove) {
+		if ($kind eq 'record_line' || $kind eq 'update_line') {
+			my $sline = ref $found->{'line'} eq 'HASH' ? $found->{'line'} : {};
+			my $saccount = $found->{'account'} || $payload->{'account'} || '';
+			my $samount = defined $sline->{'amount'} ? $sline->{'amount'} + 0 : ($found->{'amount'} || 0) + 0;
+			my $fingerprint = &subs::md5_sum(join '|', $saccount, $sline->{'timestamp'} || 0, $sline->{'description'} || '', $samount);
+			&bank_reviewed_add($fingerprint);
+		}
 		@suggestions = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') ne $id) } @suggestions;
 	}
 	$payload->{'suggestions'} = \@suggestions;
@@ -1381,6 +1753,8 @@ sub budget_reconcile_apply {
 	$currency = &subs::setting_grabber({ app => 'misc', setting => 'currency', benign => 1 }) unless defined $currency && length $currency;
 	my $server_time = &subs::rightNow();
 	my $recorded = 0;
+	my $updated = 0;
+	my @update_errors;
 	# One money move: the appointment and the ledger row the Budget reads.
 	my $write_leg = sub {
 		my ($line, $movement, $leg) = @_;
@@ -1397,6 +1771,7 @@ sub budget_reconcile_apply {
 			uuid => $leg->{'uuid'},
 			source_uuid => $leg->{'source_uuid'},
 			server_time => $server_time,
+			data => encode_json({ reconciled => { at => $server_time, amount => $leg->{'amount'} + 0, source => 'reconcile' } }),
 			currency => $currency
 		};
 		&subs::db_insert('appointments', $row);
@@ -1407,6 +1782,16 @@ sub budget_reconcile_apply {
 	my @warehouse_accounts = map { $_->{'account'} } @{ &subs::db_query("select distinct account from warehouse where kind='money' and account is not null and account != ''")->hashes || [] };
 	my %known_account = map { $_ => 1 } ( @setting_accounts, @warehouse_accounts );
 	foreach my $line ( @{$lines} ) {
+		if (($line->{'action'} || '') eq 'update') {
+			my $uuid = $line->{'near_match_uuid'} || $line->{'match_uuid'} || '';
+			my $amount = (defined $line->{'record_amount'} && $line->{'record_amount'} ne '') ? &bank_amount_value($line->{'record_amount'}) : &bank_amount_value($line->{'amount'});
+			if (length $uuid && defined $amount && $amount != 0) {
+				my $res = &bank_transaction_amount_update($uuid, $amount, 'reconcile');
+				if ($res->{'ok'}) { $updated++;
+				} else { push @update_errors, $res->{'error'} || 'update failed'; }
+			}
+			next;
+		}
 		next unless (($line->{'action'} || '') eq 'record');
 		my $amount = (defined $line->{'record_amount'} && $line->{'record_amount'} ne '') ? &bank_amount_value($line->{'record_amount'}) : &bank_amount_value($line->{'amount'});
 		next unless defined $amount && $amount != 0;
@@ -1486,7 +1871,7 @@ sub budget_reconcile_apply {
 		&subs::cache_delete({ app => $account, context => 'budget', subcontext => $circumstance });
 	}
 	&subs::cache_delete({ app => $account, context => 'template' });
-	return { recorded => $recorded, anchored => $anchored, balance => &bank_ledger_balance($account, &subs::rightNow()) };
+	return { recorded => $recorded, updated => $updated, update_errors => \@update_errors, anchored => $anchored, balance => &bank_ledger_balance($account, &subs::rightNow()) };
 }
 
 # --- Financial statements --------------------------------------------------

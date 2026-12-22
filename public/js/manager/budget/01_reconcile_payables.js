@@ -320,7 +320,8 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 			to_account: row.find('.budget_reconcile_to').val() || row.attr('counterpart_account') || '',
 			vendor: row.attr('vendor') || '',
 			item: row.attr('item') || '',
-			match_uuid: row.attr('match_uuid') || ''
+			match_uuid: row.attr('match_uuid') || '',
+			near_match_uuid: row.attr('near_match_uuid') || ''
 		});
 	});
 	button.attr('disabled', 'disabled');

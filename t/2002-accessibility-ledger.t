@@ -145,6 +145,166 @@ my @written;
 	is($gone->{'ok'}, 0, 'a stale suggestion is refused');
 }
 
+# --- sequence and merchant near matches --------------------------------------
+{
+	my $day = 86400000;
+	my $t0 = 1797500000000;
+	my @lines = (
+		{ timestamp => $t0, amount => -10, description => 'Coffee' },
+		{ timestamp => $t0 + $day, amount => -62.29, description => 'Alibaba Cloud' },
+		{ timestamp => $t0 + 2 * $day, amount => -20, description => 'Books' },
+	);
+	my @cands = (
+		{ uuid => 'a1', timestamp => $t0, total => -10 },
+		{ uuid => 'ali1', timestamp => $t0 + $day, total => -63.10, vendor => 'alibaba', item => 'alibaba_cloud', app => 'artificial_intelligence' },
+		{ uuid => 'b1', timestamp => $t0 + 2 * $day, total => -20 },
+	);
+	my $out = Manager::bank_reconcile_match(\@lines, \@cands);
+	is($lines[1]->{'near_match'}->{'uuid'}, 'ali1', 'a lone line between two exact anchors pairs with the lone row between theirs');
+	is($lines[1]->{'near_kind'}, 'sequence', 'the pairing is marked as sequence evidence');
+	is(scalar @{$out}, 0, 'the paired row is not also offered as on the ledger only');
+
+	my @lines2 = (
+		{ timestamp => $t0, amount => -98, description => 'Something Else Entirely' },
+		{ timestamp => $t0 + $day, amount => -61.50, description => 'Alibaba Cloud' },
+	);
+	my @cands2 = (
+		{ uuid => 'ali2', timestamp => $t0 + $day, total => -63.10, vendor => 'alibaba', item => 'alibaba_cloud', app => 'artificial_intelligence' },
+		{ uuid => 'z9', timestamp => $t0 + 9 * $day, total => -98 },
+	);
+	Manager::bank_reconcile_match(\@lines2, \@cands2);
+	is($lines2[1]->{'near_match'}->{'uuid'}, 'ali2', 'the merchant pass pairs a small move with shared words');
+	is($lines2[1]->{'near_kind'}, 'merchant', 'the pairing is marked as merchant evidence');
+	ok(!$lines2[0]->{'near_match'}, 'an unrelated line is not paired');
+
+	my @lines3 = (
+		{ timestamp => $t0, amount => -98, description => 'Something Else Entirely' },
+		{ timestamp => $t0 + $day, amount => -60.00, description => 'Coffee Shop' },
+	);
+	my @cands3 = (
+		{ uuid => 'ali3', timestamp => $t0 + $day, total => -63.10, vendor => 'alibaba', item => 'alibaba_cloud', app => 'x' },
+		{ uuid => 'z8', timestamp => $t0 + 9 * $day, total => -98 },
+	);
+	Manager::bank_reconcile_match(\@lines3, \@cands3);
+	ok(!$lines3[1]->{'near_match'}, 'a similar price with no shared words is not paired');
+}
+
+# --- settled amount rescale keeps the sums -----------------------------------
+{
+	my $row = { uuid => 'ali1', type => 'transaction', movement => 'expense', account => 'koho',
+		amount => -63.10, tax => '', aux => '', total => -63.10, data => '', taxes => '' };
+	my $fig = Manager::bank_transaction_rescale($row, -62.29, { at => 1, amount => -62.29, source => 'test' });
+	ok(!$fig->{'error'}, 'the no-tax reconcile row rescales');
+	is($fig->{'total'}, -62.29, 'the settled total lands');
+	is($fig->{'amount'}, -62.29, 'the amount follows when there is no tax');
+
+	my $data = encode_json({ expense => {
+		totals => { amount => -130.93, tax => -17.69, aux => 0, total => -148.62 },
+		line1 => { item => 'plan', amount => -100, tax => -13, aux => 0, total => -113 },
+		line2 => { item => 'credits', amount => -30.93, tax => -4.69, aux => 0, total => -35.62 },
+	} });
+	my $trow = { uuid => 't1', type => 'transaction', movement => 'expense', account => 'koho',
+		amount => -130.93, tax => -17.69, aux => 0, total => -148.62, data => $data,
+		taxes => encode_json([ { code => 'HST', amount => 17.69 } ]) };
+	my $tfig = Manager::bank_transaction_rescale($trow, -140.00, { at => 1 });
+	ok(!$tfig->{'error'}, 'the taxed multi-line row rescales');
+	is($tfig->{'total'}, -140.00, 'the lines still sum to the settled total');
+	is(sprintf('%.2f', $tfig->{'amount'} + $tfig->{'tax'} + $tfig->{'aux'}), sprintf('%.2f', $tfig->{'total'}), 'amount plus tax plus aux still equals the total');
+	my $tdata = decode_json($tfig->{'data'});
+	my $lines_sum = 0;
+	my $amount_sum = 0;
+	my $tax_sum = 0;
+	foreach my $k (keys %{$tdata->{'expense'}}) {
+		next if $k eq 'totals';
+		$lines_sum += $tdata->{'expense'}->{$k}->{'total'};
+		$amount_sum += $tdata->{'expense'}->{$k}->{'amount'};
+		$tax_sum += $tdata->{'expense'}->{$k}->{'tax'};
+	}
+	is(sprintf('%.2f', $lines_sum), '-140.00', 'the item lines sum to the new total');
+	is(sprintf('%.2f', $amount_sum), sprintf('%.2f', $tfig->{'amount'}), 'the item amounts sum to the row amount');
+	is(sprintf('%.2f', $tax_sum), sprintf('%.2f', $tfig->{'tax'}), 'the item taxes sum to the row tax');
+	is($tdata->{'expense'}->{'totals'}->{'total'}, -140, 'the totals block is rebuilt from the lines');
+	my $entries = decode_json($tfig->{'taxes'});
+	my $entry_sum = 0;
+	$entry_sum += ($_->{'amount'} || 0) for @{$entries};
+	is(sprintf('%.2f', $entry_sum), sprintf('%.2f', abs($tfig->{'tax'})), 'the coded tax snapshot sums to the row tax');
+
+	my $bad = Manager::bank_transaction_rescale($row, 62.29, undef);
+	ok($bad->{'error'}, 'a settled amount pointing the other way is refused');
+	my $zero = Manager::bank_transaction_rescale({ total => 0 }, -5, undef);
+	ok($zero->{'error'}, 'a row with no total is refused');
+}
+
+# --- applying a settled amount updates row, mirror and children --------------
+{
+	my @updates;
+	my @ledger_edits;
+	my $appt_row = { uuid => 'ali1', type => 'transaction', movement => 'expense', account => 'koho', app => 'artificial_intelligence',
+		amount => -63.10, tax => '', aux => '', total => -63.10, data => '', taxes => '' };
+	my @child_rows = (
+		{ uuid => 'child1', type => 'purchase', source_uuid => 'ali1', amount => -63.10, tax => 0, aux => 0, total => -63.10, taxes => '' },
+	);
+	no warnings 'redefine';
+	local *subs::db_query = sub {
+		my ($sql) = @_;
+		package RowSet;
+		sub hashes { my $self = shift; return $self->{'rows'} }
+		package main;
+		return bless { rows => ($sql =~ /source_uuid/ ? \@child_rows : [ $appt_row ]) }, 'RowSet';
+	};
+	local *subs::db_update = sub { my ($table, $fields, $where) = @_; push @updates, { table => $table, fields => { %{$fields} }, where => { %{$where} } }; return 1 };
+	local *Manager::appointment_edit_ledger = sub { my ($c, $before, $sdata) = @_; push @ledger_edits, { %{$sdata} }; return 1 };
+	local *subs::cache_delete = sub { return 1 };
+	local $gb::budget_modes = {};
+	my $res = Manager::bank_transaction_amount_update('ali1', -62.29, 'koho-screen');
+	is($res->{'ok'}, 1, 'the settled amount applies');
+	is($res->{'old_total'}, -63.10, 'the old total rides back for the log');
+	is($ledger_edits[0]->{'total'}, -62.29, 'the warehouse mirror edit carries the new total');
+	my ($main_upd) = grep { $_->{'where'}->{'uuid'} eq 'ali1' } @updates;
+	is($main_upd->{'fields'}->{'amount'}, -62.29, 'the appointment amount moves');
+	is($main_upd->{'fields'}->{'total'}, -62.29, 'the appointment total moves');
+	my ($child_upd) = grep { $_->{'where'}->{'uuid'} eq 'child1' } @updates;
+	is($child_upd->{'fields'}->{'total'}, -62.29, 'the child purchase row rescales with its parent');
+}
+
+# --- ledger check suggestions carry dates, newest first ----------------------
+{
+	my @written2;
+	my $day = 86400000;
+	my $t0 = 1797500000000;
+	no warnings 'redefine';
+	local *subs::accessibility_for = sub { return { apps => [ { package => 'ca.koho', label => 'Koho', mode => 'ledger', account => 'koho' } ] } };
+	local *subs::accessibility_account_for = sub { return 'koho' };
+	local *subs::signatorial_designer = sub { return 'a' x 32 };
+	local *subs::accessibility_suggestions_write = sub { push @written2, $_[0]; return 1 };
+	local *Manager::bank_reviewed_read = sub { return {} };
+	local *Manager::bank_reconcile_result = sub {
+		return {
+			lines => [
+				{ timestamp => $t0 + $day, amount => -62.29, description => 'Alibaba Cloud', movement => 'expense', app_default => 'koho',
+					near_match => { uuid => 'ali1', total => -63.10, timestamp => $t0 }, near_kind => 'sequence' },
+				{ timestamp => $t0 + 3 * $day, amount => -5, description => 'Coffee', movement => 'expense', app_default => 'koho' },
+			],
+			outstanding => [ { uuid => 'old1', total => -10, timestamp => $t0 - 30 * $day } ],
+			matched_count => 0, unmatched_count => 1, covered_count => 0, near_count => 1,
+			delta_defined => 0, delta => undef, statement_balance => '', ledger_balance => 0,
+		};
+	};
+	my $res = Manager::accessibility_ledger_check({ package => 'ca.koho', text => "December 20, 2026\nAlibaba Cloud 9:08 pm \x{2022} Other \$62.29\n", account => 'koho', snapshot_at => $t0 });
+	is($res->{'ok'}, 1, 'the check with a near match runs');
+	is($res->{'near_count'}, 1, 'the near count rides in the payload');
+	is($res->{'ledger_only_count'}, 1, 'ledger-only rows are counted, not suggested');
+	is(scalar @{$res->{'suggestions'}}, 2, 'only actionable suggestions are offered');
+	is($res->{'suggestions'}->[0]->{'kind'}, 'record_line', 'the newest suggestion comes first');
+	is($res->{'suggestions'}->[1]->{'kind'}, 'update_line', 'the settled amount is offered as an update');
+	like($res->{'suggestions'}->[1]->{'detail'}, qr/settled -62\.29/, 'the update detail shows the settled amount');
+	like($res->{'suggestions'}->[1]->{'detail'}, qr/recorded .* -63\.10/, 'the update detail shows the recorded amount');
+	ok(length($res->{'suggestions'}->[1]->{'date'}) && length($res->{'suggestions'}->[1]->{'recorded_date'}), 'the update carries both dates');
+	is($res->{'suggestions'}->[1]->{'line'}->{'uuid'}, 'ali1', 'the update names the recorded transaction');
+	is_deeply([ map { $_->{'id'} } @{$res->{'suggestions'}->[1]->{'actions'}} ], [ 'update', 'record', 'dismiss' ], 'the update offers Update, Record and Dismiss');
+	ok(length($res->{'suggestions'}->[0]->{'date'}), 'the record suggestion carries its date');
+}
+
 # --- routes, templates and companion hooks -----------------------------------
 {
 	my %routes = map { $_->[2] => [ $_->[1], $_->[3] ] } JawnOS::Routes::manager_help->routes;

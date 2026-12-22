@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6823 - budget: sequence near-match reconcile updates with dates
 - v0.1.6822 - vision: opt-in TensorFlow Lite runtime for the camera vision worker
 - v0.1.6821 - downloads: the app release names 0.118.542 (jawnos-app-1540-0.118.542.apk)
 - v0.1.6820 - docs: record the compositor session entry and window IPC slice
