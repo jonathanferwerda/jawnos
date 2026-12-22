@@ -36,27 +36,12 @@ our $EVALUATION_INDEX_LIMIT = 3;
 our $EVALUATION_INDEX_MAX_LIMIT = 20;
 our $EVALUATION_INDEX_MODEL = 'nomic-embed-text';
 our $EVALUATION_INDEX_RETRY_MS = 3600000;
-our $EVALUATION_INDEX_PRIVACY  = 1;
+# 0 marks the raw local index; an index built when this was 1 rebuilds once.
+our $EVALUATION_INDEX_PRIVACY  = 0;
 
-# Reports carry private/house data, so the embedded text, the query text and any
-# excerpt returned for a match go through the fixed-label privacy filter.
-my $EVALUATION_INDEX_PRIVACY_FILE = do { my $f = __FILE__; $f =~ s{/[^/]+$}{}; "$f/PrivacyFilter.pm" };
-sub _evaluation_index_privacy_state {
-	return undef unless -f $EVALUATION_INDEX_PRIVACY_FILE;
-	unless (defined &subs::privacy_filter_index_state) {
-		eval { require $EVALUATION_INDEX_PRIVACY_FILE; 1 } or return undef;
-	}
-	return eval { subs::privacy_filter_index_state() };
-}
-sub _evaluation_index_privacy_text {
-	my ($state, $text) = @_;
-	return $text unless defined $text && !ref $text && length $text;
-	# Fail closed: without a usable state or when the filter dies, never hand
-	# the raw text back to a caller that will store or show it.
-	return '[redacted]' unless ref $state eq 'HASH';
-	my $out = eval { &subs::privacy_filter_apply($state, $text) };
-	return defined $out ? $out : '[redacted]';
-}
+# The index is machine-local, so its embedded text and queries stay raw: the
+# outbound privacy filter belongs to the embedding wire (ai_embedding_texts),
+# which filters document and query text alike when the endpoint is remote.
 
 my $index_db = sub {
 	my ($path, $create) = @_;
@@ -76,7 +61,7 @@ my $index_db = sub {
 };
 
 my $index_text = sub {
-	my ($report, $state) = @_;
+	my ($report) = @_;
 	return '' unless ref $report eq 'HASH';
 	my $headline = $report->{'headline'} // '';
 	my $text = $report->{'text'} // '';
@@ -84,7 +69,7 @@ my $index_text = sub {
 	$all =~ s/\s+/ /g;
 	$all =~ s/^\s+|\s+$//g;
 	$all = substr($all, 0, $EVALUATION_INDEX_MAX_CHARS);
-	return _evaluation_index_privacy_text($state, $all);
+	return $all;
 };
 
 my $index_hash = sub {
@@ -222,11 +207,10 @@ sub evaluation_index_build {
 		%existing = ();
 	}
 
-	my $privacy_state = _evaluation_index_privacy_state();
 	my (@need, @texts);
 	foreach my $i ( 0 .. $#{$reports} ) {
 		my $report = $reports->[$i];
-		my $text = $index_text->($report, $privacy_state);
+		my $text = $index_text->($report);
 		my $hash = $index_hash->($report, $text);
 		$reports->[$i]->{'text_for_index'} = $text;
 		$reports->[$i]->{'hash_for_index'} = $hash;
@@ -318,8 +302,7 @@ sub evaluation_index_add {
 		$dbh->disconnect;
 		return { ok => 0, error => 'the report index was built with another model; rebuild it' };
 	}
-	my $privacy_state = _evaluation_index_privacy_state();
-	my $text = $index_text->($report, $privacy_state);
+	my $text = $index_text->($report);
 	return { ok => 0, error => 'the report has no text' } unless length $text;
 	my $hash = $index_hash->($report, $text);
 	my $old = $dbh->selectrow_hashref('select body_hash, model from report where uuid = ?', undef, $uuid) || {};
@@ -356,8 +339,6 @@ sub evaluation_index_query {
 	$text =~ s/^\s+|\s+$//g;
 	return { ok => 0, error => 'no query' } unless length $text;
 	my $path = $opts->{'path'} // &evaluation_index_path();
-	my $privacy_state = _evaluation_index_privacy_state();
-	$text = _evaluation_index_privacy_text($privacy_state, $text);
 	my $limit = int($opts->{'limit'} // $EVALUATION_INDEX_LIMIT);
 	$limit = 1 if $limit < 1;
 	$limit = $EVALUATION_INDEX_MAX_LIMIT if $limit > $EVALUATION_INDEX_MAX_LIMIT;
@@ -406,8 +387,6 @@ sub evaluation_index_query {
 		$excerpt =~ s/\s+/ /g;
 		$excerpt =~ s/^\s+|\s+$//g;
 		$excerpt = substr($excerpt, 0, 500);
-		$headline = _evaluation_index_privacy_text($privacy_state, $headline);
-		$excerpt = _evaluation_index_privacy_text($privacy_state, $excerpt);
 		my $at = length $zone
 			? eval { &clock_zone_text($row->{'timestamp'}, $zone) }
 			: $row->{'timestamp'};
@@ -430,8 +409,7 @@ sub evaluation_index_analogues {
 
 sub evaluation_index_query_text {
 	my ($app, $previous, $briefing) = @_;
-	my $state = _evaluation_index_privacy_state();
-	return _evaluation_index_privacy_text($state, $index_query_text->($app, $previous, $briefing));
+	return $index_query_text->($app, $previous, $briefing);
 }
 
 sub evaluation_index_report {

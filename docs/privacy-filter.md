@@ -36,8 +36,9 @@ for remote calls, but the pixels themselves are not redacted; `media.image: 0`
 drops images), and raw speech audio. Audio, video, files and documents media are
 dropped for remote calls unless the matching `media` flag is on; cloud and peer
 transcription are refused while `media.audio` is off. Local whisper is unaffected.
-Embedding texts and queries are filtered with the fixed-label index state before
-they are sent to a remote embedding endpoint.
+The local semantic indexes keep raw text and vectors; the embedding wire
+(`ai_embedding_texts`) filters document and query text only for a remote or peer
+embedding endpoint, so a local Ollama embedding call is untouched.
 
 ## Where it runs
 
@@ -65,12 +66,13 @@ they are sent to a remote embedding endpoint.
   ever seeing the hidden term. The Zed profile disables native `read_file`,
   `grep` and `terminal` so the MCP path is the only source read.
 - **Locator and indexes:** `scripts/where.pl` buffers all output and filters it
-  on exit. `MemoryIndex`, `EvaluationIndex` and the help `Semantic` index
-  tokenise/embed fixed-label filtered text and queries; their versions/chunker
-  were bumped so an existing index rebuilds once. The `CodeIndex` keeps raw
-  source hashes/words (no index-side filter, so a filter-rule change cannot
-  move a chunk hash); its embedding and query text still pass through the wire
-  filter in `ai_embedding_texts` when the endpoint is remote.
+  on exit. The local semantic indexes (help `Semantic`, `MemoryIndex`,
+  `EvaluationIndex` and `CodeIndex`) keep raw local text, tokens, hashes and
+  vectors with no index-side filter; their versions were bumped once so an
+  index built with the old filtered text rebuilds raw. Document and query text
+  still pass through the wire filter in `ai_embedding_texts` when the endpoint
+  is remote or a peer (local Ollama stays raw), and the MCP read tools filter
+  rows on output.
 - **Outside/Zed tool:** `scripts/privacy_filter.pl` filters text or runs one
   read-only SELECT and prints filtered rows. Pipe database output through it
   before handing it to a provider:

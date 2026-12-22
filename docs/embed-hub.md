@@ -262,9 +262,11 @@ token is not stored in plaintext.
 
 The `/api/embed` request carries the text being embedded: help-topic text and
 learned documents when an index is built, and the person's query when the
-Guide or voice asks for a semantic scope. With the hub URL those texts go to
-the house's ks5 guest over the tailnet or the private bridge instead of the
-hosted `https://ollama.com/api/embed` fallback.
+Guide or voice asks for a semantic scope. The local indexes store raw text;
+when the hub URL is remote (not loopback), `ai_embedding_texts` filters the text
+before the request. With the hub URL those texts go to the house's ks5 guest
+over the tailnet or the private bridge instead of the hosted
+`https://ollama.com/api/embed` fallback.
 
 - The index and its vectors remain on each device. Only the text and the
   returned vector cross the wire.

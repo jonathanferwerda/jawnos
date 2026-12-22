@@ -144,9 +144,11 @@ already handled it does not build again.
 - The index is machine-local and derived; it never rides the peer sync.
 - The index stores no prose. A copy of `run/evaluation_index.db` gives vectors
   and report ids, not the reports.
-- Building and querying send the report text or question to the embedding
-  endpoint. On a server/computer keep `ollama_embed_url` on the hub or a local
-  daemon; the hosted fallback would send report prose to the model vendor.
+- The index keeps raw local text and vectors; the outbound privacy filter runs
+  on the embedding wire (`ai_embedding_texts`), so a remote or peer endpoint
+  gets filtered report text and questions (a loopback Ollama is untouched). On a
+  server/computer keep `ollama_embed_url` on the hub or a local daemon; the
+  hosted fallback would send report prose to the model vendor.
 - The sealed history remains the source of truth and the only copy of the prose.
 
 ## Tests

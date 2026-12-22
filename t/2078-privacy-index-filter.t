@@ -1,7 +1,7 @@
 # tests-for: lib/JawnOS/Domain/PrivacyFilter.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/CodeIndex.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Domain/EvaluationIndex.pm lib/JawnOS/Domain/Semantic.pm scripts/where.pl docs/privacy-filter.md docs/agent-write-mcp.md
-# covers:    The read-side privacy boundary: fixed-label filtering in the
-#            memory, evaluation and help semantic indexes, their query text,
-#            scripts/where.pl's buffered output, and the code index staying raw
+# covers:    The read-side privacy boundary: the local semantic indexes
+#            (code, memory, evaluation, help) keep raw text and queries, while
+#            scripts/where.pl's buffered output stays fixed-label filtered
 
 use strict;
 use warnings;
@@ -25,8 +25,6 @@ subs::preload($_) for qw(
 	memory_index_chunks
 	evaluation_index_build evaluation_index_query_text
 	semantic_query _semantic_normalize
-	_semantic_privacy_state _semantic_privacy_text
-	_memory_index_privacy_text _evaluation_index_privacy_text
 );
 
 # ---------------------------------------------------------------- fixed state
@@ -61,34 +59,38 @@ subs::preload($_) for qw(
 }
 
 # ---------------------------------------------------------------- memory index
+# The memory index is machine-local: its chunk text, excerpt and words stay raw.
 {
+	my $raw = 'mail jane@example.com about vagina and fuck';
 	my $chunks = subs::memory_index_chunks({
 		limit => 10,
 		documents => [ {
 			source => 'note', uuid => 'u1', app => '', ts => 1_700_000_000_000,
-			title => 'Leak', text => 'mail jane@example.com about vagina and fuck',
+			title => 'Leak', text => $raw,
 		} ],
 	});
 	ok(ref $chunks eq 'ARRAY' && @$chunks, 'the memory chunker returned a chunk');
 	my $all = join("\n", map {
 		($_->{'text'} // '') . "\n" . ($_->{'excerpt'} // '') . "\n" . ($_->{'words'} // '')
 	} @$chunks);
-	unlike($all, qr/jane\@example\.com|vagina|fuck/,
-		'the memory chunk text, excerpt and words hide the raw values');
-	like($all, qr/\[redacted email\]/, 'the memory chunk carries the email label');
-	like($all, qr/\[redacted body part\]/, 'the memory chunk carries the anatomy label');
-	like($all, qr/\[expletive\]/, 'the memory chunk carries the expletive label');
+	like($all, qr/\Q$raw\E/, 'the memory chunk keeps the raw text');
+	unlike($all, qr/\[redacted email\]|\[redacted body part\]|\[expletive\]/,
+		'the memory chunk carries no privacy-filter labels');
 }
 
 # ---------------------------------------------------------------- evaluation index
+# The evaluation index is machine-local: embedded text, query text and returned
+# fields stay raw.
 {
 	my $tmp = tempdir(CLEANUP => 1);
 	my @embedded;
+	my $headline = 'Report about vagina';
+	my $body = 'mail jane@example.com and fuck';
 	no warnings 'redefine';
 	local *subs::evaluation_history_reports = sub {
 		return [ {
 			uuid => 'rep-1', app => 'budget', timestamp => 123,
-			headline => 'Report about vagina', text => 'mail jane@example.com and fuck',
+			headline => $headline, text => $body,
 		} ];
 	};
 	local *subs::_semantic_embed = sub {
@@ -101,17 +103,20 @@ subs::preload($_) for qw(
 	my $r = subs::evaluation_index_build({ path => "$tmp/eval.db", model => 'test-model' });
 	ok(ref $r eq 'HASH' && $r->{'ok'}, 'the evaluation index build succeeds');
 	is(scalar(@embedded), 1, 'one report text reached the embedder');
-	unlike($embedded[0] // '', qr/vagina|jane\@example\.com|fuck/,
-		'the embedded evaluation text hides the raw values');
-	like($embedded[0] // '', qr/\[redacted body part\]/, 'and carries the anatomy label');
-	my $qtext = subs::evaluation_index_query_text('budget', { text => 'vagina jane@example.com' }, undef);
-	unlike($qtext, qr/vagina|jane\@example\.com/, 'the evaluation query text is filtered too');
-	like($qtext, qr/\[redacted body part\]/, 'and carries the anatomy label');
+	like($embedded[0] // '', qr/\Q$headline\E/, 'the embedded report text keeps the raw headline');
+	like($embedded[0] // '', qr/\Q$body\E/, 'and the raw body');
+	unlike($embedded[0] // '', qr/\[redacted email\]|\[redacted body part\]|\[expletive\]/,
+		'and carries no privacy-filter labels');
+	my $q = 'vagina jane@example.com';
+	my $qtext = subs::evaluation_index_query_text('budget', { text => $q }, undef);
+	like($qtext, qr/\Q$q\E/, 'the evaluation query text stays raw');
+	unlike($qtext, qr/\[redacted body part\]|\[redacted email\]/, 'with no privacy-filter labels');
 }
 
 # ---------------------------------------------------------------- help semantic index query
 {
 	my @embedded;
+	my $title = 'vagina jane@example.com';
 	no warnings 'redefine';
 	local *subs::_semantic_embed = sub {
 		my ($texts, $model, $opts) = @_;
@@ -124,34 +129,16 @@ subs::preload($_) for qw(
 		backend => 'ollama',
 		model => 'test-model',
 		docs => [ {
-			id => 'health', app => 'health', title => '[redacted body part]',
+			id => 'health', app => 'health', title => $title,
 			head => [1,0,0], body => [1,0,0], vector => [1,0,0],
 		} ],
 	};
-	my $r = subs::semantic_query('vagina jane@example.com', { index => $index, limit => 1 });
+	my $r = subs::semantic_query($title, { index => $index, limit => 1 });
 	ok(ref $r eq 'HASH' && $r->{'ok'}, 'the semantic query succeeds');
-	unlike($embedded[0] // '', qr/vagina|jane\@example\.com/, 'the query embedding text hides the raw values');
-	like($embedded[0] // '', qr/\[redacted body part\]/, 'and carries the anatomy label');
-}
-
-# ---------------------------------------------------------------- fail closed
-{
-	# A filter that dies must never hand the raw text back to a reader that
-	# stores or shows it; every index helper falls back to a fixed label.
-	no strict 'refs';
-	my $state = subs::privacy_filter_index_state();
-	my $raw = 'mail jane@example.com';
-	no warnings 'redefine';
-	local *subs::privacy_filter_apply = sub { die "boom\n" };
-	for my $helper (qw(
-		_semantic_privacy_text
-		_memory_index_privacy_text _evaluation_index_privacy_text
-	)) {
-		my $got = eval { &{"subs::$helper"}($state, $raw) };
-		is($got, '[redacted]', "$helper fails closed when the filter dies");
-		my $nostate = eval { &{"subs::$helper"}(undef, $raw) };
-		is($nostate, '[redacted]', "$helper fails closed without a state");
-	}
+	like($embedded[0] // '', qr/\Q$title\E/, 'the query embedding text keeps the raw values');
+	unlike($embedded[0] // '', qr/\[redacted body part\]|\[redacted email\]/, 'with no privacy-filter labels');
+	my $m = ($r->{'matches'} || [])->[0] || {};
+	is($m->{'title'}, $title, 'the returned title stays raw');
 }
 
 # ---------------------------------------------------------------- where.pl

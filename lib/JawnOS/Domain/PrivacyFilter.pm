@@ -21,9 +21,9 @@ package subs;
 # [[EMAIL_1]] or [[ANATOMY_4]], and the reply can be mapped back locally before
 # the person sees it, so the provider never needed the original value. Categories
 # whose restore default is off use fixed labels ([redacted credential],
-# [expletive], [redacted id]) and are never mapped back. Indexes and locator
+# [expletive], [redacted id]) and are never mapped back. Locator and agent
 # output use fixed labels too (privacy_filter_index_state), so the same word
-# always becomes the same token across builds and processes.
+# always becomes the same token across calls and processes.
 #
 # Policy: the default applies to every remote provider; local and peer Ollama are
 # left alone unless the setting says mode "all". A setting is JSON in

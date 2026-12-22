@@ -32,7 +32,8 @@ use Fcntl qw(:flock);
 use Time::HiRes qw(time);
 
 our $MEMORY_INDEX_MODEL       = 'granite-embedding:278m';
-our $MEMORY_INDEX_VERSION     = 2;
+# Version 3 keeps raw local text and vectors (no index-side privacy filter).
+our $MEMORY_INDEX_VERSION     = 3;
 our $MEMORY_INDEX_MAX_CHARS   = 1200;
 our $MEMORY_INDEX_OVERLAP     = 120;
 # A chunk is one bounded part plus its header, so it can never hold more than
@@ -98,25 +99,10 @@ sub memory_index_text_hash {
 	return sha256_hex(defined $text ? $text : '');
 }
 
-# The index stores text an agent can retrieve, so the stored chunk and any
-# excerpt returned from a live row go through the same fixed-label filter.
-my $MEMORY_INDEX_PRIVACY_FILE = do { my $f = __FILE__; $f =~ s{/[^/]+$}{}; "$f/PrivacyFilter.pm" };
-sub _memory_index_privacy_state {
-	return undef unless -f $MEMORY_INDEX_PRIVACY_FILE;
-	unless (defined &subs::privacy_filter_index_state) {
-		eval { require $MEMORY_INDEX_PRIVACY_FILE; 1 } or return undef;
-	}
-	return eval { subs::privacy_filter_index_state() };
-}
-sub _memory_index_privacy_text {
-	my ($state, $text) = @_;
-	return $text unless defined $text && !ref $text && length $text;
-	# Fail closed: without a usable state or when the filter dies, never hand
-	# the raw text back to a caller that will store or show it.
-	return '[redacted]' unless ref $state eq 'HASH';
-	my $out = eval { &subs::privacy_filter_apply($state, $text) };
-	return defined $out ? $out : '[redacted]';
-}
+# The index is machine-local, so its chunks, queries and returned excerpts stay
+# raw: the outbound privacy filter belongs to the embedding wire
+# (ai_embedding_texts), which filters document and query text when the endpoint
+# is remote.
 
 # A note is readable when it is the person's own plain text. The stored form
 # of a sealed note is a base64 container with no whitespace and a `:::---:::`
@@ -342,7 +328,6 @@ sub memory_index_chunks {
 	}
 
 	my @chunks;
-	my $privacy_state = _memory_index_privacy_state();
 	foreach my $doc ( @docs ) {
 		next unless length($doc->{'uuid'} // '');
 		my $header = $doc->{'source'} eq 'appointment'
@@ -351,9 +336,8 @@ sub memory_index_chunks {
 				. ' on ' . (&memory_index_when($doc->{'ts'}) || 'an unknown date') . ': '
 			: 'Note' . (length($doc->{'app'} // '') ? ' (' . $doc->{'app'} . ')' : '')
 				. ' on ' . (&memory_index_when($doc->{'ts'}) || 'an unknown date') . ': ';
-		$header = _memory_index_privacy_text($privacy_state, $header);
-		my $doc_title = _memory_index_privacy_text($privacy_state, $doc->{'title'} // '');
-		my $doc_text = _memory_index_privacy_text($privacy_state, $doc->{'text'});
+		my $doc_title = $doc->{'title'} // '';
+		my $doc_text = $doc->{'text'} // '';
 		my $parts = &memory_index_split_text($doc_text);
 		my $seq = 0;
 		foreach my $part ( @{$parts} ) {
@@ -640,8 +624,6 @@ sub memory_index_query {
 	$limit = 1 if $limit < 1;
 	$limit = 20 if $limit > 20;
 	my $min_score = defined $opts->{'min_score'} ? $opts->{'min_score'} + 0 : 0;
-	my $privacy_state = _memory_index_privacy_state();
-	$text = _memory_index_privacy_text($privacy_state, $text);
 	my $rows = $dbh->selectall_arrayref('select id, source, uuid, app, ts, seq, title, excerpt, words, dim, vector from chunk', { Slice => {} }) || [];
 	my $fts = &_memory_index_fts_present($dbh);
 	my %bm25;
@@ -744,8 +726,8 @@ sub memory_index_query {
 		push @out, {
 			source => $live->{'source'}, uuid => $live->{'uuid'}, app => $live->{'app'},
 			ts => $live->{'ts'},
-			title => _memory_index_privacy_text($privacy_state, $live->{'title'} // ''),
-			excerpt => _memory_index_privacy_text($privacy_state, $live->{'excerpt'} // ''),
+			title => ($live->{'title'} // ''),
+			excerpt => ($live->{'excerpt'} // ''),
 			when => $live->{'when'}, score => $row->{'score'},
 		};
 	}
