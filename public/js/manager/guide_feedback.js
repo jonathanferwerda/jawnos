@@ -11,7 +11,9 @@
      /manager/help/feedback.
    - "Watch for camera gestures" (window.jawnos_guide_gestures_watch) runs a
      duty-cycled watch: a 6 s camera window every 8 s (6 s on, 2 s waiting),
-     only while the page is visible. Off means no window and no camera.
+     while the page is visible, or while hidden when the desktop/adaptive Jawn is
+     on the glass (the same rule eye tracking uses for its camera hold). Off
+     means no window and no camera.
 
    Seven gestures were recognised locally and assigned to actions in the panel:
    Thumb_Up, Thumb_Down, Wave, Middle_Finger, A_OK, Nod, Shake. Eight more
@@ -116,7 +118,13 @@
 	}
 	function feedbackOn() { return !!window.jawnos_guide_camera_feedback; }
 	function watchWanted() { return !!window.jawnos_guide_gestures_watch; }
+	// The gesture windows pause on a hidden page, except while the desktop or
+	// adaptive Jawn is on the glass: the shared camera stays open for it and the
+	// gestures ride the same stream, so a minimized WebUI keeps watching.
 	function documentHidden() {
+		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
+			return !window.jawnosCompanionCameraAllowed();
+		}
 		return !!(typeof document !== 'undefined' && document
 			&& (document.hidden || document.visibilityState === 'hidden'));
 	}
@@ -1354,17 +1362,20 @@
 		syncStatusDom();
 	}
 
+	function gestureVisibilitySync() {
+		if (documentHidden()) {
+			if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
+			if (windowActive) { endWindow(null); }
+			if (watchRunning) { setStatus(gfT('Watching is paused.')); }
+		} else if (watchRunning && watchWanted() && !windowActive) {
+			startWatch();
+		}
+	}
+	if (typeof window !== 'undefined') { window.jawnosGestureWatchSync = gestureVisibilitySync; }
+
 	function bindVisibility() {
 		if (typeof document === 'undefined' || !document || typeof document.addEventListener !== 'function') { return; }
-		document.addEventListener('visibilitychange', function () {
-			if (documentHidden()) {
-				if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
-				if (windowActive) { endWindow(null); }
-				if (watchRunning) { setStatus(gfT('Watching is paused.')); }
-			} else if (watchRunning && watchWanted() && !windowActive) {
-				startWatch();
-			}
-		});
+		document.addEventListener('visibilitychange', gestureVisibilitySync);
 	}
 
 	function start() {

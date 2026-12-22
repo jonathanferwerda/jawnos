@@ -374,6 +374,7 @@ like($companion_js, qr/data-voice-overlay/, 'the native overlay counts as an act
 like($companion_js, qr/el\.attr\('data-voice-surface'\) \|\| ''\) === 'adaptive'/, 'adaptive is recognised as a surface');
 like($companion_js, qr/&& !!thejawnVoiceAdaptiveNativeUp/, 'with its native companion present');
 like($companion_js, qr/function thejawnCompanionGazeNotice/, 'the page re-notifies eye tracking when the surface changes');
+like($companion_js, qr/window\.jawnosGestureWatchSync/, 'the companion re-syncs the gesture watch when the native Jawn changes');
 like($eye_js, qr/function eyeBackgroundActive/, 'eye tracking asks whether the camera may run while hidden');
 like($eye_js, qr/window\.jawnosCompanionCameraAllowed/, 'using the companion rule');
 like($eye_js, qr/eyeOverlaySync\(eyeBackgroundActive\(\) && gaze\.source === 'camera'/, 'the native ring keeps showing while minimized with the native Jawn');

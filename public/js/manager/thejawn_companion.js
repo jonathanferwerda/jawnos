@@ -6604,6 +6604,9 @@ function thejawnCompanionGazeNotice() {
 	try {
 		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
 	} catch (e) {}
+	try {
+		if (typeof window.jawnosGestureWatchSync === 'function') { window.jawnosGestureWatchSync(); }
+	} catch (e) {}
 }
 if (typeof window !== 'undefined') {
 	window.jawnosCompanionNativeActive = thejawnCompanionNativeActive;

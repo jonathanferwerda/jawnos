@@ -373,7 +373,8 @@ instead so it stays visible over other applications:
   GTK shells); in a plain browser it stays the DOM ring inside the page. The
   camera runs while the page is visible, and also while the WebUI is minimized
   or hidden when the desktop or adaptive Jawn is active: the camera hold, gaze
-  loop, face re-verification, pointer and native ring then keep running. On a
+  loop, face re-verification, pointer, native ring and the camera gesture watch
+  then keep running. On a
   WebUI-only surface (or a plain browser with no native Jawn) hiding still
   closes the camera. On the phone the app's WebView still pauses when Android
   backgrounds it (see "On the phone" below). On battery Chromium may throttle

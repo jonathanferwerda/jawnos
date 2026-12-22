@@ -163,10 +163,14 @@ Never does this script call the browser's camera API itself.
 
 Only one window is active at a time. A **rating window** is 7 s and opens when
 a fresh verdict bar appears and the rating switch is on. A **watch window** is
-6 s and, while "Watch for camera gestures" is on and the page is visible,
-repeats on a **6 s on / 2 s wait** duty cycle (an 8 s period, 75% duty), so a
-held gesture waits at most about two seconds for a window to open. On a
-hidden page, or when the switch goes off, the window ends (`sessionEnd()`) and
+6 s and, while "Watch for camera gestures" is on, repeats on a **6 s on / 2 s
+wait** duty cycle (an 8 s period, 75% duty), so a held gesture waits at most
+about two seconds for a window to open. It runs while the page is visible, or
+while hidden when the desktop/adaptive Jawn is on the glass
+(`window.jawnosCompanionCameraAllowed()`): the shared camera hold keeps the
+device open and the gesture loops ride the same `<video>` stream (on Linux the
+same `/dev/video*` device eye tracking uses). On a hidden page with no native
+Jawn, or when the switch goes off, the window ends (`sessionEnd()`) and
 timers are cancelled. A verdict bar arriving during a watch window reuses it
 and remembers the bar; extra pending bars are capped at 4. Hand landmarks are
 sampled about 8 Hz (`120 ms`), face landmarks about 4 Hz (`250 ms`).
@@ -193,7 +197,11 @@ sampled about 8 Hz (`120 ms`), face landmarks about 4 Hz (`250 ms`).
   (`jawnosFaceGate.holdStart('gaze')`) that keeps the one stream open and
   re-verifies the owner face every 4.5 s; a gesture window opens and ends its own
   bounded session over that hold, so the gaze keeps running when the gesture
-  window closes and the gesture check keeps working while the gaze runs.
+  window closes and the gesture check keeps working while the gaze runs. With
+  the desktop/adaptive Jawn active, the hidden page keeps its gesture watch on
+  that hold too (`documentHidden()` asks `window.jawnosCompanionCameraAllowed()`),
+  and a surface change while hidden re-syncs it through
+  `window.jawnosGestureWatchSync`.
 
 ## Tests
 

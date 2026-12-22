@@ -140,6 +140,13 @@ like($js, qr/window\.jawnos_guide_gestures_watch = on;/,
 like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'one watch window is six seconds');
 like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between windows');
 like($js, qr/visibilityState === 'hidden'/, 'a hidden page stops the watch cycle');
+like($js, qr/return !window\.jawnosCompanionCameraAllowed\(\);/, 'the pause rule asks the companion camera rule');
+like($js, qr/window\.jawnosCompanionCameraAllowed/, 'a hidden page keeps watching when the desktop/adaptive Jawn is active');
+like($js, qr/function gestureVisibilitySync/, 'one sync function re-checks the watch on visibility or surface change');
+like($js, qr/document\.addEventListener\('visibilitychange', gestureVisibilitySync\)/, 'visibilitychange uses that sync');
+like($js, qr/window\.jawnosGestureWatchSync = gestureVisibilitySync/, 'and a surface change can re-sync it while hidden');
+like($doc, qr/while hidden when the desktop\/adaptive Jawn is on the glass/, 'the doc explains the hidden-page rule');
+like($topics, qr/keeps watching while the WebUI is minimized/, 'the help topic says the watch continues while minimized with the desktop Jawn');
 like($js, qr/window\.close_all\(\)/, 'close_all dispatches the middle-finger action');
 like($js, qr/window\.thejawnCompanionConverse\(\)/, 'wake tries the companion first');
 like($js, qr/'\.help_pending_confirm'/, 'yes answers a held pending change');
