@@ -342,6 +342,120 @@ my $browse_summary = sub {
 	return $out;
 };
 
+# The season/episode a sitemap request names, from its explicit fields when
+# given and from the title words otherwise ("season 1 episode 4", "S01E04").
+# The lookup itself matches on the words alone; this only drives choosing the
+# episode once the title page is open.
+my $browse_season_episode = sub {
+	my ($args, $query) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $num = sub {
+		my ($v) = @_;
+		return undef if !defined $v || ref $v;
+		return 0 + "$v" if "$v" =~ /^\d{1,3}$/;
+		return undef;
+	};
+	my $season = $num->($args->{'season'});
+	$season = $num->($args->{'series'}) unless defined $season;
+	my $episode = $num->($args->{'episode'});
+	$episode = $num->($args->{'ep'}) unless defined $episode;
+	my $q = defined $query ? "$query" : '';
+	if (!defined $season && !defined $episode && $q =~ /\bS(\d{1,2})E(\d{1,3})\b/i) {
+		($season, $episode) = (0 + $1, 0 + $2);
+	} elsif ($q =~ /\b(?:season|series)\s*(\d+)\b[^.]*?\b(?:episode|ep)\.?\s*(\d+)\b/i) {
+		$season = 0 + $1 unless defined $season;
+		$episode = 0 + $2 unless defined $episode;
+	} else {
+		if (!defined $episode && $q =~ /\b(?:episode|ep)\.?\s*(\d+)\b/i) { $episode = 0 + $1; }
+		if (!defined $season && $q =~ /\b(?:season|series)\s*(\d+)\b/i) { $season = 0 + $1; }
+	}
+	return ($season, $episode);
+};
+
+# Did the request ask to press play once the page (or episode) is open?
+my $browse_play_requested = sub {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $v = $args->{'play'} // $args->{'autoplay'};
+	return 0 unless defined $v;
+	return $v ? 1 : 0 if ref $v eq 'JSON::PP::Boolean';
+	return 0 if ref $v;
+	return "$v" =~ /^(?:1|true|yes)$/i ? 1 : 0;
+};
+
+# The control for one episode on the opened title page, by its label:
+# "Season 1 Episode 4" / "S01E04" first, then an episode-only label, then a
+# lone bare episode number when exactly one control carries it.
+my $browse_episode_control = sub {
+	my ($controls, $season, $episode) = @_;
+	return undef unless defined $episode && ref $controls eq 'ARRAY';
+	my ($both, $episode_only);
+	my @bare;
+	foreach my $c (@{$controls}) {
+		next unless ref $c eq 'HASH';
+		my $label = $c->{'label'} // '';
+		next unless length $label;
+		my ($ls, $le);
+		if ($label =~ /\bS(\d{1,2})E(\d{1,3})\b/i) {
+			($ls, $le) = (0 + $1, 0 + $2);
+		} else {
+			$ls = 0 + $1 if $label =~ /\b(?:season|series)\s*(\d+)\b/i;
+			$le = 0 + $1 if $label =~ /\b(?:episode|ep)\.?\s*(\d+)\b/i;
+			$le = 0 + $1 if !defined $le && $label =~ /\bE(\d{1,3})\b/;
+		}
+		if (defined $le && $le == $episode) {
+			if (defined $ls) {
+				$both = $c if !$both && (!defined $season || $ls == $season);
+			} else {
+				$episode_only = $c unless defined $episode_only;
+			}
+			next;
+		}
+		push @bare, $c if $label =~ /^\s*0*$episode\s*$/;
+	}
+	return $both if $both;
+	return $episode_only if $episode_only;
+	return $bare[0] if @bare == 1;
+	return undef;
+};
+
+# A season list on the title page, when the episode is not listed yet:
+# the select control and the option text that picks this season.
+my $browse_season_select = sub {
+	my ($controls, $season) = @_;
+	return undef unless defined $season && ref $controls eq 'ARRAY';
+	foreach my $c (@{$controls}) {
+		next unless ref $c eq 'HASH' && ($c->{'role'} // '') eq 'select';
+		next unless ref $c->{'options'} eq 'ARRAY';
+		foreach my $opt (@{ $c->{'options'} }) {
+			next unless ref $opt eq 'HASH';
+			my $label = $opt->{'label'} // '';
+			my $value = $opt->{'value'} // '';
+			if ($label =~ /\bseason\s*$season\b/i || $label =~ /^$season$/ || $value =~ /^(?:season[ _-]?)?$season$/i) {
+				my $text = length $label ? $label : $value;
+				return { control => $c, text => $text } if length $text;
+			}
+		}
+	}
+	return undef;
+};
+
+# The play control on a title or episode page: "Watch now" first, then
+# "Play episode …" / "Resume …", then a bare Play/Watch.
+my $browse_play_control = sub {
+	my ($controls) = @_;
+	return undef unless ref $controls eq 'ARRAY';
+	my @usable = grep { ref $_ eq 'HASH' && !($_->{'field'})
+		&& ($_->{'role'} // '') ne 'select' && ($_->{'role'} // '') ne 'textbox' } @{$controls};
+	foreach my $re (qr/\bwatch\s+now\b/i, qr/\bplay\s+(?:episode|season|now)\b/i,
+		qr/^\s*resume\b/i, qr/^\s*(?:play|watch)\s*$/i) {
+		foreach my $c (@usable) {
+			return $c if ($c->{'label'} // '') =~ $re;
+		}
+	}
+	return undef;
+};
+
 # Read the running JawnOS browser's current tab for the Guide's system prompt.
 # Read-only: it never presses, types or navigates. Returns the snapshot hash
 # and the prompt block; nothing is stored.
@@ -368,6 +482,8 @@ sub guide_device_browse_snapshot($opts = undef) {
 # action returns a fresh read, and the page text stays volatile for this answer
 # only. sitemap reads the site's public sitemap through Web.pm and opens an
 # exact title match, or names the closest matches when there is no exact one.
+# A sitemap request that names a season/episode (fields or title words) then
+# chooses that episode on the opened page, and play presses its play control.
 sub guide_device_browse($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $do = lc($clean->($args->{'do'} // $args->{'action'} // $args->{'op'}, 40));
@@ -412,13 +528,108 @@ sub guide_device_browse($args = undef) {
 			$open_args{'do'} = 'open';
 			$open_args{'url'} = $match->{'url'};
 			my $opened = &guide_device_browse(\%open_args);
-			if (ref $opened eq 'HASH' && $opened->{'ok'}) {
-				my $label = $clean->($match->{'title'}, 80) || $clean->($match->{'url'}, 120);
-				$opened->{'speech'} = 'Sitemap matched "' . $label . '" on '
-					. $clean->($found->{'site'}, 80) . '. ' . ($opened->{'speech'} // '');
-				$opened->{'sitemap'} = { site => $found->{'site'}, match => $match };
+			unless (ref $opened eq 'HASH' && $opened->{'ok'}) {
+				return $opened;
 			}
-			return $opened;
+			my $label = $clean->($match->{'title'}, 80) || $clean->($match->{'url'}, 120);
+			my $prefix = 'Sitemap matched "' . $label . '" on '
+				. $clean->($found->{'site'}, 80) . '. ';
+			my $sitemap_info = { site => $found->{'site'}, match => $match };
+			# One utterance, whole task: when the request names an episode,
+			# choose it on the opened page (season list first, then bounded
+			# scrolls for a long list), and press play when asked. Each step
+			# is an ordinary browse action with a fresh read; a step that
+			# cannot be found leaves the opened page as the answer, noted.
+			my ($season, $episode) = $browse_season_episode->($args, $query);
+			my $want_play = $browse_play_requested->($args);
+			my $current = $opened;
+			my $note = '';
+			my $ep_name = defined $season && defined $episode
+				? 'season ' . $season . ' episode ' . $episode
+				: defined $episode ? 'episode ' . $episode
+				: defined $season ? 'season ' . $season : '';
+			if (length $ep_name) {
+				$sitemap_info->{'season'} = $season if defined $season;
+				$sitemap_info->{'episode'} = $episode if defined $episode;
+			}
+			if (defined $episode) {
+				my $found_ep;
+				my $tried_select = 0;
+				my $scrolls = 0;
+				while (1) {
+					my $snap = ref $current eq 'HASH' ? $current->{'snapshot'} : undef;
+					if (ref $snap ne 'HASH') {
+						my $r = &guide_device_browse({ do => 'read' });
+						last unless ref $r eq 'HASH' && $r->{'ok'};
+						$current = $r;
+						$snap = $current->{'snapshot'};
+					}
+					my $controls = ref $snap eq 'HASH' && ref $snap->{'controls'} eq 'ARRAY'
+						? $snap->{'controls'} : [];
+					$found_ep = $browse_episode_control->($controls, $season, $episode);
+					last if $found_ep;
+					if (defined $season && !$tried_select) {
+						$tried_select = 1;
+						my $sel = $browse_season_select->($controls, $season);
+						if ($sel) {
+							my $r = &guide_device_browse({
+								do => 'select', target => $sel->{'control'}->{'key'},
+								text => $sel->{'text'},
+							});
+							if (ref $r eq 'HASH' && $r->{'ok'}) { $current = $r; next; }
+						}
+					}
+					last if $scrolls >= 2;
+					$scrolls++;
+					my $r = &guide_device_browse({ do => 'scroll', direction => 'down', amount => 10 });
+					last unless ref $r eq 'HASH' && $r->{'ok'};
+					$current = $r;
+				}
+				if ($found_ep) {
+					my $clicked = &guide_device_browse({
+						do => 'click', target => $found_ep->{'key'},
+					});
+					if (ref $clicked eq 'HASH' && $clicked->{'ok'}) {
+						$current = $clicked;
+						my $ep_label = $clean->($found_ep->{'label'}, 80);
+						$note .= 'Selected ' . $ep_name
+							. (length $ep_label ? ' "' . $ep_label . '"' : '') . '. ';
+						$sitemap_info->{'episode_control'} = {
+							key => $clean->($found_ep->{'key'}, 16),
+							label => $ep_label,
+						};
+					} else {
+						$note .= 'I found ' . $ep_name . ' but could not open it. ';
+					}
+				} else {
+					$note .= 'I could not find ' . $ep_name . ' on the opened page. ';
+				}
+			}
+			if ($want_play) {
+				my $snap = ref $current eq 'HASH' ? $current->{'snapshot'} : undef;
+				if (ref $snap ne 'HASH') {
+					my $r = &guide_device_browse({ do => 'read' });
+					if (ref $r eq 'HASH' && $r->{'ok'}) { $current = $r; $snap = $current->{'snapshot'}; }
+				}
+				my $controls = ref $snap eq 'HASH' && ref $snap->{'controls'} eq 'ARRAY'
+					? $snap->{'controls'} : [];
+				my $pc = $browse_play_control->($controls);
+				if ($pc) {
+					my $r = &guide_device_browse({ do => 'click', target => $pc->{'key'} });
+					if (ref $r eq 'HASH' && $r->{'ok'}) {
+						$current = $r;
+						$note .= 'Pressed play. ';
+						$sitemap_info->{'played'} = 1;
+					} else {
+						$note .= 'I found the page but could not press play. ';
+					}
+				} else {
+					$note .= 'I did not find a play button there. ';
+				}
+			}
+			$current->{'speech'} = $prefix . $note . ($current->{'speech'} // '');
+			$current->{'sitemap'} = $sitemap_info;
+			return $current;
 		}
 		my $site_label = $clean->($found->{'site'}, 80) || $site;
 		if (!@{$matches}) {

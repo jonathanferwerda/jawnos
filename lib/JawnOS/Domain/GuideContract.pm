@@ -797,6 +797,29 @@ sub guide_contract_normalize {
 					unless length $query;
 				$browse{'site'} = substr($site, 0, 300);
 				$browse{'query'} = substr($query, 0, 300);
+				# The episode to choose once the title page opens, and whether
+				# to press play there. GuideDevice also reads them from the
+				# title words when the model leaves them out.
+				foreach my $pair (['season', 'season'], ['series', 'season'],
+					['episode', 'episode'], ['ep', 'episode']) {
+					my ($from, $to) = @{$pair};
+					next if exists $browse{$to};
+					foreach my $bag ($action, $params) {
+						next unless ref $bag eq 'HASH';
+						my $v = $bag->{$from};
+						next if !defined $v || ref $v;
+						if ("$v" =~ /^\d{1,3}$/) { $browse{$to} = 0 + "$v"; last; }
+					}
+				}
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					my $v = $bag->{'play'} // $bag->{'autoplay'};
+					next unless defined $v;
+					if (ref $v eq 'JSON::PP::Boolean') { $browse{'play'} = $v ? 1 : 0; last; }
+					next if ref $v;
+					$browse{'play'} = ("$v" =~ /^(?:1|true|yes)$/i) ? 1 : 0;
+					last;
+				}
 			}
 			if ($sub eq 'open') {
 				my $url = '';

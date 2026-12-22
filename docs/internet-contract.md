@@ -258,15 +258,22 @@ JSON line and exits instead of starting a second profile owner.
   sitemap index followed, `<video:title>`/`<news:title>` or the URL slug used),
   and opens the single exact title or slug match in the browser. Season and
   episode qualifiers are left out of the title match (the answer keeps the
-  person's query). Without an exact match it names the closest matches and does
+  person's query). When the request names a season/episode — explicit
+  `season`/`episode` fields or the same words in the title — the opened page
+  then chooses that episode in the same action: a season `<select>` is set
+  first when the episode is not listed, then at most two scrolls of a long
+  list, then the matching episode control is clicked; `play` then clicks the
+  page's play control ("Watch now" first). A step that cannot be found notes
+  so in the answer and leaves the opened page as the result. Without an exact match it names the closest matches and does
   not navigate. The lookup is a page finder for the Guide, not a crawler or a
   stored index; a successful answer is cached for 10 minutes (`cache` app
   `web`, context `sitemap_` plus a hash of the site and lowercased title) so a
   repeat skips the walk, while failures are not cached. A clear phrase such as
-  "go to tubi and find the red green show season 1 episode 4" plans
+  "go to tubi and watch the red green show season 1 episode 4" plans
   `browser` `sitemap` in the JawnOS browser through
   `browser_sitemap_intent_plan` (`tubi` maps to `tubitv.com`; an explicit
-  dotted domain also works).
+  dotted domain also works), carrying `season`, `episode` and `play` from the
+  person's words.
 - `--mode measure` and `--check` never forward or bind: the measure picker
   and the offscreen check stay their own windows. A launch whose URL is not
   http(s) starts its own window and shows the address error as before.

@@ -62,11 +62,16 @@ ctrl/alt/meta need the person's confirmation and are refused); search takes
 public sitemap via `Web.pm`'s `web_sitemap_lookup` and opens the one exact
 title/slug match, or names the closest matches when there is no exact match;
 season and episode qualifiers (`season 1 episode 4`, `s1e4`) are left out of
-the title match while the answer keeps the person's query; a successful lookup
+the title match while the answer keeps the person's query; when the request
+also names a season/episode (explicit fields, or the same title words) the
+opened page then chooses that episode itself — a season list first, then at
+most two scrolls for a long list — and `play` presses the page's play control,
+all inside the one sitemap action; a successful lookup
 is cached for 10 minutes, so a repeated title skips the sitemap walk; a clear
-phrase such as "go to tubi and find the red green show season 1 episode 4"
+phrase such as "go to tubi and watch the red green show season 1 episode 4"
 plans `browser` `sitemap` in the JawnOS browser through
-`browser_sitemap_intent_plan`, mapping `tubi` to `tubitv.com`; `expect` may carry `url_contains`, `title_contains` or `text_contains`. The next turn
+`browser_sitemap_intent_plan`, mapping `tubi` to `tubitv.com` and carrying
+`season`, `episode` and `play` from the person's words; `expect` may carry `url_contains`, `title_contains` or `text_contains`. The next turn
 receives a `BROWSER PAGE` block with the page's title, URL, keyed controls
 (including a select's options) and visible text, which stays volatile for that
 turn and is never stored. A follow-up turn is a browser turn too when the

@@ -91,6 +91,20 @@ subs::preload($_) for qw(
 	is($sitemap->{'site'}, 'tubitv.com', 'mapping tubi to its domain');
 	is($sitemap->{'query'}, 'the red green show season 1 episode 4', 'keeping the title in the person\'s words');
 	ok($sitemap->{'final'}, 'and the reply is final');
+	is($sitemap->{'season'}, 1, 'and a named season rides with the plan');
+	is($sitemap->{'episode'}, 4, 'and the named episode');
+	ok(!exists $sitemap->{'play'}, 'but a find does not ask to play');
+	my $watch = help::browser_sitemap_intent_plan('go to tubi and watch the red green show season 1 episode 4');
+	ok(ref $watch eq 'HASH', 'a watch sentence also becomes a sitemap plan');
+	is($watch->{'play'}, 1, 'with play asked for');
+	is($watch->{'episode'}, 4, 'and its episode');
+	my $sx = help::browser_sitemap_intent_plan('play the red green show s01e04 on tubi');
+	is($sx->{'season'}, 1, 'an S01E04 title carries its season');
+	is($sx->{'episode'}, 4, 'and its episode');
+	is($sx->{'play'}, 1, 'and play');
+	my $movie = help::browser_sitemap_intent_plan('watch Coraline on tubitv.com');
+	is($movie->{'play'}, 1, 'watching a film asks to play it');
+	ok(!exists $movie->{'episode'}, 'with no episode named');
 	my $sitemap_planned = help::guide_intent_plan('go to tubi and find the red green show season 1 episode 4');
 	is($sitemap_planned->{'action'}, 'browser', 'the full intent chain reaches the browser sitemap plan');
 	is($sitemap_planned->{'do'}, 'sitemap', 'with do sitemap');
@@ -383,6 +397,15 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		new_tab => JSON::PP::true,
 	});
 	is($b2->{'new_tab'}, 1, 'and new_tab true as a JSON boolean');
+
+	my $sm = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'sitemap', site => 'tubitv.com',
+		query => 'The Red Green Show', season => '1', episode => 4, play => JSON::PP::true,
+	});
+	is($sm->{'action'}, 'browser', 'a sitemap action normalizes as the browser action');
+	is($sm->{'season'}, 1, 'and keeps the named season as a number');
+	is($sm->{'episode'}, 4, 'and the named episode');
+	is($sm->{'play'}, 1, 'and play as a boolean');
 
 	my @spawned;
 	local $JawnOS::Platform::Shell::TOOL_LOOKUP = sub { return $_[0] eq 'chromium' ? '/usr/bin/chromium' : undef };
@@ -792,6 +815,177 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 	my $guard_error = $@;
 	$stop->();
 	die $guard_error unless $guard;
+}
+
+# ------------------------------------------------------------ sitemap watch
+# One sitemap action opens the title, chooses the named episode on the page
+# (season list first), and presses play when asked.
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $sock_path = "$dir/browse.sock";
+	my $log = "$dir/requests.jsonl";
+	local $ENV{'JAWNOS_BROWSE_SOCKET'} = $sock_path;
+	require IO::Socket::UNIX;
+	my $server = IO::Socket::UNIX->new(
+		Type => SOCK_STREAM, Local => $sock_path, Listen => 5,
+	) or die "cannot listen on $sock_path: $!";
+	my $pid = fork();
+	die "fork failed: $!" unless defined $pid;
+	if ($pid == 0) {
+		$SIG{TERM} = sub { exit 0 };
+		open my $lf, '>>', $log or exit 1;
+		my $page = '';
+		my $snap = sub {
+			my (%over) = @_;
+			return { ok => 1, url => 'https://example.com/', title => 'Page',
+				loading => JSON::PP::false, text => 'Page text', truncated => JSON::PP::false,
+				controls => [], %over };
+		};
+		my $season_opts = [
+			{ label => 'Season 1', value => '1' },
+			{ label => 'Season 2', value => '2', selected => 1 },
+		];
+		my $show_s2 = sub { return $snap->(title => 'The Red Green Show', controls => [
+			{ key => 'f1', role => 'select', label => 'Season', field => 1, value => '2', options => $season_opts },
+			{ key => 'b1', role => 'link', label => 'Season 2 Episode 4', field => 0 },
+			{ key => 'b2', role => 'link', label => 'Season 1 Episode 3', field => 0 },
+		]); };
+		my $show_s1 = sub { return $snap->(title => 'The Red Green Show', controls => [
+			{ key => 'b1', role => 'link', label => 'Season 2 Episode 4', field => 0 },
+			{ key => 'b2', role => 'link', label => 'Season 1 Episode 3', field => 0 },
+			{ key => 'b3', role => 'link', label => 'Season 1 Episode 4', field => 0 },
+			{ key => 'b4', role => 'link', label => 'S01E05', field => 0 },
+		]); };
+		my $quiet = sub { return $snap->(title => 'The Quiet Earth', controls => [
+			{ key => 'f1', role => 'select', label => 'Season', field => 1, value => '1',
+			  options => [ { label => 'Season 1', value => '1', selected => 1 }, { label => 'Season 2', value => '2' } ] },
+			{ key => 'b1', role => 'link', label => 'Season 1 Episode 4', field => 0 },
+		]); };
+		my $n = 0;
+		while (my $conn = $server->accept()) {
+			my $line = <$conn>;
+			last unless defined $line;
+			my $req = eval { JSON::PP->new->decode($line) } || {};
+			print {$lf} JSON::PP->new->canonical->encode($req) . "\n";
+			$lf->flush if $lf->can('flush');
+			my $cmd = $req->{'cmd'} // '';
+			my $ans;
+			if ($cmd eq 'open') {
+				my $url = $req->{'url'} // '';
+				if ($url =~ /red-green/) { $page = 'show_s2'; $ans = $show_s2->(); $ans->{'action'} = 'open'; $ans->{'url'} = $url; }
+				elsif ($url =~ /quiet/) { $page = 'quiet'; $ans = $quiet->(); $ans->{'action'} = 'open'; $ans->{'url'} = $url; }
+				elsif ($url =~ /coraline/) { $page = 'coraline'; $ans = $snap->(action => 'open', url => $url, title => 'Coraline', controls => [
+					{ key => 'b1', role => 'button', label => 'Watch Now', field => 0 },
+					{ key => 'b2', role => 'link', label => 'Trailer', field => 0 },
+				]); }
+				else { $ans = $snap->(action => 'open', url => $url); }
+			} elsif ($cmd eq 'select') {
+				if ($page eq 'show_s2') { $page = 'show_s1'; $ans = $show_s1->(); }
+				else { $ans = $quiet->(); }
+				$ans = { %{$ans}, action => 'select', target => $req->{'target'} };
+			} elsif ($cmd eq 'scroll') {
+				$ans = $page eq 'quiet' ? $quiet->() : $show_s1->();
+				$ans = { %{$ans}, action => 'scroll', direction => $req->{'direction'}, amount => $req->{'amount'} };
+			} elsif ($cmd eq 'click') {
+				my $target = $req->{'target'} // '';
+				if ($target eq 'b3') {
+					$page = 'episode';
+					$ans = $snap->(action => 'click', target => 'b3', label => 'Season 1 Episode 4',
+						title => 'The Red Green Show S1E4', url => 'https://tubitv.com/shows/red-green/s01e04',
+						controls => [
+							{ key => 'b1', role => 'button', label => 'Watch Now', field => 0 },
+							{ key => 'b2', role => 'link', label => 'Trailer', field => 0 },
+						]);
+				} elsif ($target eq 'b1' && ($page eq 'episode' || $page eq 'coraline')) {
+					$ans = $snap->(action => 'click', target => 'b1', label => 'Watch Now',
+						title => $page eq 'episode' ? 'Playing S1E4' : 'Playing Coraline',
+						text => 'Now playing', controls => []);
+				} else {
+					$ans = { ok => 0, error => 'unexpected click' };
+				}
+			} elsif ($cmd eq 'read') {
+				$ans = $page eq 'quiet' ? $quiet->() : $show_s1->();
+			} else {
+				$ans = { ok => 0, error => 'unknown command' };
+			}
+			print $conn JSON::PP->new->canonical->encode($ans) . "\n";
+			close $conn;
+			last if ++$n >= 24;
+		}
+		close $lf;
+		exit 0;
+	}
+	close $server;
+	my $stop = sub {
+		return unless defined $pid && $pid > 0;
+		kill 'TERM', $pid;
+		waitpid($pid, 0);
+		$pid = undef;
+	};
+	my $read_requests = sub {
+		open my $fh, '<', $log or return [];
+		return [ map { eval { JSON::PP->new->decode($_) } || {} } grep { length } <$fh> ];
+	};
+	local *subs::web_sitemap_lookup = sub {
+		my ($site, $query) = @_;
+		my ($url, $title) =
+			$query =~ /Quiet/i ? ('https://tubitv.com/shows/quiet-earth', 'The Quiet Earth')
+			: $query =~ /Coraline/i ? ('https://tubitv.com/movies/667315/coraline', 'Coraline')
+			: ('https://tubitv.com/shows/red-green', 'The Red Green Show');
+		my $m = { url => $url, title => $title, score => 100, exact => 1 };
+		return { ok => 1, site => 'https://tubitv.com', query => $query,
+			matches => [ $m ], exact => [ $m ], scanned => 3 };
+	};
+	my $ok_guard = eval {
+		my $watch = subs::guide_device_browse({
+			do => 'sitemap', site => 'tubitv.com', query => 'The Red Green Show season 1 episode 4',
+			season => 1, episode => 4, play => 1,
+		});
+		ok(ref $watch eq 'HASH' && $watch->{'ok'}, 'a watch sitemap request answers');
+		like($watch->{'speech'}, qr/^Sitemap matched "The Red Green Show" on https:\/\/tubitv\.com\. Selected season 1 episode 4 "Season 1 Episode 4"\. Pressed play\. /,
+			'and reports the season, the episode chosen and play pressed');
+		is($watch->{'sitemap'}{'played'}, 1, 'and marks the sitemap result as played');
+		is($watch->{'sitemap'}{'episode_control'}{'key'}, 'b3', 'with the episode control that was clicked');
+		is($watch->{'sitemap'}{'episode'}, 4, 'and the episode it chose');
+
+		my $missing = subs::guide_device_browse({
+			do => 'sitemap', site => 'tubitv.com', query => 'The Quiet Earth',
+			season => 1, episode => 9,
+		});
+		ok(ref $missing eq 'HASH' && $missing->{'ok'}, 'a missing episode still answers with the opened page');
+		like($missing->{'speech'}, qr/I could not find season 1 episode 9 on the opened page\./,
+			'and says so instead of guessing');
+		ok(!$missing->{'sitemap'}{'played'}, 'and does not claim to have played');
+
+		my $film = subs::guide_device_browse({
+			do => 'sitemap', site => 'tubitv.com', query => 'Coraline', play => 1,
+		});
+		ok(ref $film eq 'HASH' && $film->{'ok'}, 'watching a film answers');
+		like($film->{'speech'}, qr/^Sitemap matched "Coraline" .*Pressed play\. /,
+			'and presses play on the film page with no episode named');
+
+		my $words = subs::guide_device_browse({
+			do => 'sitemap', site => 'tubitv.com', query => 'The Red Green Show S01E04',
+		});
+		ok(ref $words eq 'HASH' && $words->{'ok'}, 'season and episode in the title words alone also answer');
+		like($words->{'speech'}, qr/Selected season 1 episode 4 "Season 1 Episode 4"\./,
+			'choosing the episode from the words');
+		ok($words->{'speech'} !~ /Pressed play/, 'without pressing play when play was not asked for');
+
+		my $reqs = $read_requests->();
+		is($reqs->[0]{'cmd'}, 'open', 'the watch opened the title page first');
+		is($reqs->[1]{'cmd'}, 'select', 'then set the season list');
+		is($reqs->[1]{'target'}, 'f1', 'on the season control');
+		is($reqs->[1]{'text'}, 'Season 1', 'to the named season');
+		is($reqs->[2]{'cmd'}, 'click', 'then clicked the episode');
+		is($reqs->[2]{'target'}, 'b3', 'by its snapshot key');
+		is($reqs->[3]{'cmd'}, 'click', 'and finally pressed play');
+		is($reqs->[3]{'target'}, 'b1', 'on the Watch Now control');
+		1;
+	};
+	my $guard_error = $@;
+	$stop->();
+	die $guard_error unless $ok_guard;
 }
 
 done_testing();

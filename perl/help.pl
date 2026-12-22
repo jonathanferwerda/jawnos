@@ -7728,11 +7728,14 @@ sub _browser_name_normalize {
 	return $b;
 }
 
-# "Go to tubi and find the red green show season 1 episode 4" is a clear
+# "Go to tubi and watch the red green show season 1 episode 4" is a clear
 # browser find, not a model question. A known site (a dotted domain or a small
 # alias list such as tubi -> tubitv.com) becomes a browser sitemap lookup in
 # the JawnOS browser, so the person does not have to name a browser or repeat
 # the site's domain. A bare word that is not an alias is left for the model.
+# A watch/play verb and a season/episode in the title ride along as fields:
+# the lookup still matches the whole title, and the browser action then
+# chooses that episode on the opened page and presses play.
 sub browser_sitemap_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -7742,12 +7745,12 @@ sub browser_sitemap_intent_plan {
 	$text =~ s/[.!?]+\s*$//;
 	$text =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//i;
 	$text =~ s/^\s+|\s+$//g;
-	my ($site, $query);
-	if ($text =~ /^(?:open|launch|start|go\s+to|visit)\s+(?:the\s+)?(.+?)\s*,?\s+(?:and\s+)?(?:find|look\s+for|search\s+for|search|watch)\s+(.+)$/i) {
-		($site, $query) = ($1, $2);
+	my ($site, $query, $verb);
+	if ($text =~ /^(?:open|launch|start|go\s+to|visit)\s+(?:the\s+)?(.+?)\s*,?\s+(?:and\s+)?(find|look\s+for|search\s+for|search|watch|play)\s+(.+)$/i) {
+		($site, $verb, $query) = ($1, $2, $3);
 	}
-	elsif ($text =~ /^(?:find|look\s+for|search\s+for|search|watch)\s+(.+?)\s+on\s+(?:the\s+)?(.+)$/i) {
-		($query, $site) = ($1, $2);
+	elsif ($text =~ /^(find|look\s+for|search\s+for|search|watch|play)\s+(.+?)\s+on\s+(?:the\s+)?(.+)$/i) {
+		($verb, $query, $site) = ($1, $2, $3);
 	}
 	else {
 		return undef;
@@ -7773,9 +7776,22 @@ sub browser_sitemap_intent_plan {
 		$domain = $site;
 	}
 	return undef unless defined $domain && length $domain;
+	my ($season, $episode);
+	if ($query =~ /\bS(\d{1,2})E(\d{1,3})\b/i) {
+		($season, $episode) = (0 + $1, 0 + $2);
+	} elsif ($query =~ /\b(?:season|series)\s*(\d+)\b[^.]*?\b(?:episode|ep)\.?\s*(\d+)\b/i) {
+		($season, $episode) = (0 + $1, 0 + $2);
+	} else {
+		$episode = 0 + $1 if $query =~ /\b(?:episode|ep)\.?\s*(\d+)\b/i;
+		$season = 0 + $1 if $query =~ /\b(?:season|series)\s*(\d+)\b/i;
+	}
+	my $want_play = (defined $verb && $verb =~ /^(?:watch|play)$/i) ? 1 : 0;
 	return {
 		action => 'browser', do => 'sitemap',
 		site => $domain, query => $query,
+		(defined $season ? (season => $season) : ()),
+		(defined $episode ? (episode => $episode) : ()),
+		($want_play ? (play => 1) : ()),
 		final => 1,
 	};
 }
@@ -8835,7 +8851,7 @@ sub guide_contract_prompt {
   {"verb":"act","do":"open_url","url":"https://facebook.com","browser":"chromium"}  open a web address in a browser; browser is optional (chromium, chrome, firefox, jawnos-browse), omitted for the system browser; leave url out with browser to open the browser alone
   {"verb":"act","do":"browser","action":"read"}  read the JawnOS browser page: title, URL, visible text and keyed controls (b1, b2, f1)
   {"verb":"act","do":"browser","action":"click","target":"b3"}  work the JawnOS browser page: read first, then click or hover a key, fill/type a field (target, text), select an option from a list (target, text), press a key (key: Enter, Escape, Tab, Space, an arrow, Home, End, PageUp, PageDown; optional shift), scroll (direction, amount), back, forward, reload, search (query) or open (url; new_tab false reuses the current tab)
-  {"verb":"act","do":"browser","action":"sitemap","site":"tubitv.com","query":"Coraline"}  find a page from a site's sitemap.xml and open an exact title match, else name the closest matches
+  {"verb":"act","do":"browser","action":"sitemap","site":"tubitv.com","query":"Coraline"}  find a page from a site's sitemap.xml and open an exact title match, else name the closest matches; with season/episode it then chooses that episode on the opened page, and play presses its play control
   {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
   {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up; amount is wheel clicks (default 3; a percentage such as 200% is accepted)
   {"verb":"act","do":"screen","action":"click","target":"n12"}  act on a screen node from the read, or on the desktop a described element found by Vision; action may also be set_text (with text), back, home or recents
@@ -8952,7 +8968,7 @@ Rules:
 - Use answer to explain what the house, an app or a project is or can do, how something works, or what you already know. When the person asks which app to use, name an app only when it appears in the candidate list or the APP ACTIONS block; if none plainly fits, use ask for what they mean instead of answering or searching.
 - Use ask only when a required value is missing, or when the person's words name a thing you cannot place. A clarifying question is ask, never answer or search.
 - Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music, remind, open_url, browser and screen shapes above are always allowed; for open and close the app is the app the person named, never a word copied from an example. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A screen action is a write and is proposed for confirmation; a screen read is read-only. A write is only proposed until the person confirms it; never say it is done before the result says so.
-- For the JawnOS browser use act with do "browser" one step at a time, not inside a plan, so each fresh read guides the next action. Read the page first; a BROWSER PAGE block on a later turn lists the page's controls with keys (b1, b2 for links and buttons, f1, f2 for fields) valid for that snapshot, and a label that matches exactly one control may be used as target instead. fill replaces a field's text and type appends to it; select chooses an option from a list by its label or value (target and text); key presses Enter, Escape, Tab, Space, an arrow, Home, End, PageUp or PageDown, with optional shift; hover targets a control without clicking. search takes query; open takes a url and optional new_tab (false reuses the current tab); scroll takes direction and amount; back, forward and reload need no extra field. When the site has a sitemap (for example Tubi for a film), use action sitemap with site (tubitv.com) and query (the title) before searching a site's own image-only cards; an exact unique title or slug match opens directly, and otherwise the closest matches are named so you can open one or say it is not there. Every browser action returns a fresh read. Destructive controls are refused: ask the person before anything that buys, pays, sends, deletes or signs out, and never fill a password field; delete/backspace and ctrl/alt/meta keys also need the person's confirmation. Carry expect as an object with url_contains, title_contains or text_contains to check the result.
+- For the JawnOS browser use act with do "browser" one step at a time, not inside a plan, so each fresh read guides the next action. Read the page first; a BROWSER PAGE block on a later turn lists the page's controls with keys (b1, b2 for links and buttons, f1, f2 for fields) valid for that snapshot, and a label that matches exactly one control may be used as target instead. fill replaces a field's text and type appends to it; select chooses an option from a list by its label or value (target and text); key presses Enter, Escape, Tab, Space, an arrow, Home, End, PageUp or PageDown, with optional shift; hover targets a control without clicking. search takes query; open takes a url and optional new_tab (false reuses the current tab); scroll takes direction and amount; back, forward and reload need no extra field. When the site has a sitemap (for example Tubi for a film), use action sitemap with site (tubitv.com) and query (the title) before searching a site's own image-only cards; an exact unique title or slug match opens directly, and otherwise the closest matches are named so you can open one or say it is not there. When the person names a season or episode, or asks to watch/play, carry season, episode and play with the sitemap action: the browser chooses that episode on the opened page (season list first, then scrolling) and presses play when asked, all in the same step. Every browser action returns a fresh read. Destructive controls are refused: ask the person before anything that buys, pays, sends, deletes or signs out, and never fill a password field; delete/backspace and ctrl/alt/meta keys also need the person's confirmation. Carry expect as an object with url_contains, title_contains or text_contains to check the result.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step. Use plan for several app writes or a batch too - several ledger entries, or a Studio or Marker batch: put the app actions in order in one plan; each step is validated and previewed before the one confirmation. Use screen_context or accounting_query to resolve an unknown account, date, fee or Pay Later amount instead of guessing; never invent an advance or fee amount from memory.
 - Use stop to stop what an app has running: give app, and when only if the person said a time ("in 10 minutes", "at 5pm"). It acts at once and is not staged; say briefly what you stopped, and ask which app when the words do not name one.
 - Use generate to make media: kind is image, audio or video, prompt is a full description in the person's words, and app is optional and names the appointment it belongs to. Without an app the media waits in the Camera pool. It is not staged.
