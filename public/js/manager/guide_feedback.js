@@ -244,6 +244,29 @@
 		var loaded = loadedAction || '';
 		return (action !== 'guide' && loaded && action === loaded) ? 'guide' : (action || 'none');
 	}
+	function gestureTextNorm(s) {
+		return String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/^ | $/g, '').toLowerCase();
+	}
+	// Pure: the built-in action whose on-screen name the typed text exactly
+	// matches ("close all windows" -> close_all), or '' — typing a built-in's
+	// name chooses it deterministically instead of re-rolling a model
+	// compile on every save.
+	function jawnosGestureBuiltinForText(text, options) {
+		var want = gestureTextNorm(text);
+		if (!want || !options) { return ''; }
+		for (var i = 0; i < options.length; i++) {
+			var o = options[i];
+			if (o && o[0] && o[0] !== 'guide' && gestureTextNorm(o[1]) === want) { return o[0]; }
+		}
+		return '';
+	}
+	// Pure: the compiled action name in a save reply's compiled JSON, or ''.
+	function jawnosGestureCompiledName(compiled) {
+		try {
+			var a = (typeof compiled === 'string') ? JSON.parse(compiled) : compiled;
+			return (a && typeof a === 'object' && a.action) ? String(a.action) : '';
+		} catch (e) { return ''; }
+	}
 	// Pure: while the rating override is live (a fresh answer was rated-
 	// windowed in the last RATING_OVERRIDE_MS, followups included), the
 	// thumbs mean rate regardless of their assigned actions; afterwards
@@ -566,7 +589,9 @@
 	window.jawnosFingerRatio = jawnosFingerRatio;
 	window.jawnosFaceMouthMetrics = jawnosFaceMouthMetrics;
 	window.jawnosFacePointRatio = jawnosFacePointRatio;
-	window.jawnosGestureSaveAction = jawnosGestureSaveAction;
+		window.jawnosGestureSaveAction = jawnosGestureSaveAction;
+	window.jawnosGestureBuiltinForText = jawnosGestureBuiltinForText;
+	window.jawnosGestureCompiledName = jawnosGestureCompiledName;
 	window.jawnosWaveState = jawnosWaveState;
 	window.jawnosHeadGestureState = jawnosHeadGestureState;
 
@@ -1494,10 +1519,18 @@
 			var input = row.querySelector ? row.querySelector('.guide_gesture_text') : null;
 			var action = select ? (select.value || 'none') : 'none';
 			var text = input ? (input.value || '') : '';
-			// Typed text beside the untouched picker saves as Ask the Guide;
-			// deliberately changing the picker to a built-in is respected,
-			// text and all (it then reads as a note beside that action).
-			action = jawnosGestureSaveAction(action, text, row.getAttribute('data-action') || '');
+			// Typing a built-in action's exact name chooses that built-in
+			// (deterministic), even if the picker still shows Ask the Guide.
+			// Otherwise: typed text beside the untouched picker saves as Ask
+			// the Guide; deliberately changing the picker to a built-in is
+			// respected, text and all (text then reads as a note).
+			var pickOpts = [];
+			if (select && select.options) {
+				for (var oi = 0; oi < select.options.length; oi++) { pickOpts.push([select.options[oi].value, select.options[oi].text]); }
+			}
+			var builtinPick = jawnosGestureBuiltinForText(text, pickOpts);
+			if (builtinPick) { action = builtinPick; }
+			else { action = jawnosGestureSaveAction(action, text, row.getAttribute('data-action') || ''); }
 			if (select) { select.value = action; }
 			setNote(gfT('Saving…'));
 			$.post('/manager/intelligence/gesture', { gesture: gesture, action: action, text: text }, function (r) {
@@ -1536,8 +1569,10 @@
 					}
 				}
 				readRows();
-				setNote(gfT('Saved.'));
-				setStatus(gfT('Saved.'));
+				var savedName = (gotAction === 'guide') ? jawnosGestureCompiledName(gotCompiled) : '';
+				var savedMsg = savedName ? (gfT('Saved as ') + savedName + '.') : gfT('Saved.');
+				setNote(savedMsg);
+				setStatus(savedMsg);
 			}, 'json').fail(function (xhr) {
 				var err = (xhr && xhr.responseJSON && xhr.responseJSON.error)
 					? String(xhr.responseJSON.error) : gfT('The gesture could not be saved.');

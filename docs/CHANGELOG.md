@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6792 - guide gestures: typing a built-in action name chooses it instead of re-compiling, and saves report the compiled action
 - v0.1.6791 - page agent: guard a missing panel in pageAgentApp so gesture executor fallthrough cannot throw, and name the action in gesture failures
 - v0.1.6790 - guide browser: tabs, wait_for, find-in-page and media actions
 - v0.1.6789 - camera: show the chosen mode (width×height @ fps) in the gaze and gesture status lines

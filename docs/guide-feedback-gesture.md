@@ -147,7 +147,13 @@ The eight action ids and what they do:
   JavaScript. Typed text beside the *untouched* picker saves as this action:
   the browser Save (`jawnosGestureSaveAction`) switches the row to `guide`
   when the text box is non-empty and the picker still holds the action the
-  row loaded with, and the server compiles it through the model. Changing
+  row loaded with, and the server compiles it through the model — a
+  compile is a model call, so the same instruction can land on different
+  verbs (`close_windows` one save, `screen_context` the next); the save
+  note now names the compiled action (`Saved as close_windows.`).
+  Typing a built-in action's exact on-screen name instead
+  (`jawnosGestureBuiltinForText`, e.g. "close all windows") chooses that
+  built-in deterministically, no compile. Changing
   the picker to a built-in action is respected even with text in the box
   (the text then reads as a note). The server does **not** promote text on
   read or bind: an earlier version of that rule hijacked a Middle_Finger
