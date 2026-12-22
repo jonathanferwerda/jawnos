@@ -667,6 +667,20 @@ function helpDoAction(a, cb, turn, panel) {
 		cb('I cannot close windows from here yet.', '', { ok: false });
 		return;
 	}
+	if (a.action === 'mute_toggle') {
+		// Flip this machine's output mute: read the live state, then set the
+		// opposite (the sound route sets an explicit value, never a toggle).
+		$.get('/manager/sound_status', function (st) {
+			var out = st && st.output;
+			if (!out) { cb('I could not read the sound devices here.', '', { ok: false }); return; }
+			var want = out.muted ? 0 : 1;
+			$.post('/manager/sound/mute', { kind: 'output', id: out.id || '', mute: want }, function (r) {
+				if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not change the mute here.', '', { ok: false }); return; }
+				cb(want ? 'Muted.' : 'Unmuted.', want ? 'Done — muted.' : 'Done — unmuted.', { ok: true });
+			}, 'json').fail(function () { cb('I could not change the mute here.', '', { ok: false }); });
+		}, 'json').fail(function () { cb('I could not read the sound devices here.', '', { ok: false }); });
+		return;
+	}
 	if (a.action === 'open_gallery') {
 		var show = function (apps, search_term) {
 			var waits = [];

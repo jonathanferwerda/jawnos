@@ -240,7 +240,11 @@
 	// note) is respected. Without text the pick stands.
 	function jawnosGestureSaveAction(action, text, loadedAction) {
 		var t = (text == null) ? '' : String(text);
-		if (!t.replace(/^\s+|\s+$/g, '')) { return action || 'none'; }
+		if (!t.replace(/^\s+|\s+$/g, '')) {
+			// Blanking the text of a guide row clears it to Do nothing
+			// (a guide action with no instruction cannot save at all).
+			return action === 'guide' ? 'none' : (action || 'none');
+		}
 		var loaded = loadedAction || '';
 		return (action !== 'guide' && loaded && action === loaded) ? 'guide' : (action || 'none');
 	}
@@ -786,6 +790,7 @@
 	var latestFaceFrame = null;
 	var latestFaceAt = 0;
 	var training = null;
+	var saveInFlight = false;
 	// What training a row learns, and (for the extension gestures) which
 	// fingers define the hold, as [tip, pip, mcp] landmark triples.
 	var TRAIN_KIND = {
@@ -919,10 +924,18 @@
 			return;
 		}
 		if (typeof $ !== 'function') { return; }
+		if (saveInFlight) {
+			var busy = gfT('A save is still in flight — train again in a moment.');
+			setTrainStatus(t.gesture, busy);
+			setNote(busy);
+			return;
+		}
+		saveInFlight = true;
 		var post = { gesture: t.gesture, train: '1' };
 		post[field] = String(value);
 		$.post('/manager/intelligence/gesture', post, function (r) {
 			if (!r || !r.ok) {
+				saveInFlight = false;
 				var err = (r && r.error) ? String(r.error) : gfT('The trained values could not be saved.');
 				setTrainStatus(t.gesture, err);
 				setNote(err);
@@ -948,7 +961,9 @@
 			setTrainStatus(t.gesture, done);
 			setNote(done);
 			setStatus(label + gfT(' trained.'));
+			saveInFlight = false;
 		}, 'json').fail(function () {
+			saveInFlight = false;
 			var err2 = gfT('The trained values could not be saved.');
 			setTrainStatus(t.gesture, err2);
 			setNote(err2);
@@ -1514,6 +1529,14 @@
 			var btn = this;
 			var row = (btn.closest) ? btn.closest('.health_gesture_row') : null;
 			if (!row) { return; }
+			// One save at a time: overlapping saves (each may take seconds to
+			// compile) raced each other's whole-row rewrites and replies,
+			// so a gesture that worked stopped working after the next save.
+			if (saveInFlight) {
+				setNote(gfT('Waiting for the current save to finish…'));
+				return;
+			}
+			saveInFlight = true;
 			var gesture = row.getAttribute('data-gesture') || '';
 			var select = row.querySelector ? row.querySelector('.guide_gesture_action') : null;
 			var input = row.querySelector ? row.querySelector('.guide_gesture_text') : null;
@@ -1535,6 +1558,7 @@
 			setNote(gfT('Saving…'));
 			$.post('/manager/intelligence/gesture', { gesture: gesture, action: action, text: text }, function (r) {
 				if (!r || !r.ok) {
+					saveInFlight = false;
 					setNote((r && r.error) ? String(r.error) : gfT('The gesture could not be saved.'));
 					setStatus((r && r.error) ? String(r.error) : gfT('The gesture could not be saved.'));
 					return;
@@ -1550,7 +1574,7 @@
 				if (Array.isArray(r.rows)) {
 					for (var i = 0; i < r.rows.length; i++) {
 						var rr = r.rows[i];
-						if (!rr || !rr.gesture) { continue; }
+						if (!rr || !rr.gesture || rr.gesture !== gesture) { continue; }
 						var el = row.parentNode ? row.parentNode.querySelector('.health_gesture_row[data-gesture="' + rr.gesture + '"]') : null;
 						if (!el) { continue; }
 						el.setAttribute('data-action', rr.action || 'none');
@@ -1573,7 +1597,9 @@
 				var savedMsg = savedName ? (gfT('Saved as ') + savedName + '.') : gfT('Saved.');
 				setNote(savedMsg);
 				setStatus(savedMsg);
+				saveInFlight = false;
 			}, 'json').fail(function (xhr) {
+				saveInFlight = false;
 				var err = (xhr && xhr.responseJSON && xhr.responseJSON.error)
 					? String(xhr.responseJSON.error) : gfT('The gesture could not be saved.');
 				setNote(err);

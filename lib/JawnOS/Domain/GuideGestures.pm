@@ -171,6 +171,32 @@ sub guide_gesture_compile {
 	my ($instruction) = @_;
 	my $text = _guide_gestures_text($instruction);
 	return { ok => 0, error => 'type an instruction first' } unless length $text;
+	# Fixed phrases compile deterministically to executor verbs, never to a
+	# model roll of the dice (the same sentence compiled to close_windows
+	# one save and screen_context the next):
+	my $norm = lc $text;
+	$norm =~ s/\s+/ /g;
+	$norm =~ s/[.!]+$//;
+	my %exact = (
+		'close all windows'   => { action => 'close_windows', all => 1 },
+		'close every window'  => { action => 'close_windows', all => 1 },
+		'close all the windows' => { action => 'close_windows', all => 1 },
+		'close music'         => { action => 'close_windows', app => 'music' },
+		'close music app'     => { action => 'close_windows', app => 'music' },
+		'close music window'  => { action => 'close_windows', app => 'music' },
+		'open music'          => { action => 'open_app', app => 'music' },
+		'open music app'      => { action => 'open_app', app => 'music' },
+		'open music window'   => { action => 'open_app', app => 'music' },
+		'mute toggle'         => { action => 'mute_toggle' },
+		'toggle mute'         => { action => 'mute_toggle' },
+		'toggle muted'        => { action => 'mute_toggle' },
+		'toggle sound'        => { action => 'mute_toggle' },
+	);
+	if (my $fixed = $exact{$norm}) {
+		my $json = eval { encode_json($fixed) };
+		return { ok => 1, action => $fixed, compiled => $json }
+			if defined $json && length $json;
+	}
 	require './perl/help.pl' unless defined &help::guide_contract_prompt;
 	my $system = eval { help::guide_contract_prompt('guide', '', 'principal', '', 0, undef) };
 	$system = '' unless defined $system && !ref $system;

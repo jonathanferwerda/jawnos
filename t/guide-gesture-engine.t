@@ -183,6 +183,11 @@ like($js, qr/The Guide could not run that here \(/, 'the unavailable executor st
 my $page_agent = slurp('public/js/manager/page_agent.js');
 like($js, qr/jawnosGestureBuiltinForText\(text, pickOpts\)/, 'save chooses a built-in whose name the typed text exactly matches');
 like($js, qr/Saved as /, 'a guide save reports the compiled action name');
+like($js, qr/if \(saveInFlight\)/, 'overlapping saves are refused while one is in flight');
+like($js, qr/rr\.gesture !== gesture/, 'a save reply only rewrites its own row in the panel');
+my $help_js = slurp('public/js/manager/help.js');
+like($help_js, qr/a\.action === 'mute_toggle'/, 'the executor flips the output mute for mute_toggle');
+like($help_js, qr/\/manager\/sound\/mute/, 'mute_toggle posts the explicit flipped value');
 like($page_agent, qr/if \(!app && panel && typeof assistantTopicFor/, 'pageAgentApp guards a missing panel instead of throwing through the gesture executor path');
 like($js, qr/JSON\.parse\(compiled\)/, 'the compiled action is parsed as JSON');
 unlike($js, qr/eval\(|new Function\(/, 'the script never evaluates saved text as JavaScript');
@@ -243,7 +248,7 @@ my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 my $have_node = ($node && -x $node) ? 1 : 0;
 SKIP: {
-	skip 'node not installed', 64 unless $have_node;
+	skip 'node not installed', 65 unless $have_node;
 
 	my $sandbox = <<'JS';
 var fs = require('fs'), vm = require('vm');
@@ -445,6 +450,7 @@ var pickOpts = [['none', 'Do nothing'], ['close_all', 'Close all windows'], ['gu
 out.push('BUILTIN_TEXT=' + W.jawnosGestureBuiltinForText(' close  ALL windows ', pickOpts));
 out.push('BUILTIN_NONE=' + W.jawnosGestureBuiltinForText('open music app', pickOpts));
 out.push('COMPILED_NAME=' + W.jawnosGestureCompiledName('{"action":"close_windows","all":true}'));
+out.push('SAVE_CLEAR=' + W.jawnosGestureSaveAction('guide', '  ', 'guide'));
 console.log(out.join('\n'));
 JS
 	my ($sh, $spath) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -516,6 +522,7 @@ JS
 	is($lines[61], 'BUILTIN_TEXT=close_all', 'typed text matching a built-in name chooses that built-in');
 	is($lines[62], 'BUILTIN_NONE=', 'typed text matching no built-in name compiles as the guide');
 	is($lines[63], 'COMPILED_NAME=close_windows', 'a save can report the compiled action name');
+	is($lines[64], 'SAVE_CLEAR=none', 'blanking a guide row clears it to do nothing');
 }
 
 done_testing();

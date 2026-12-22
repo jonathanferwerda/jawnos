@@ -188,6 +188,27 @@ sub json_or_undef {
 	is($res->{'action'}{'text'}, 'hello', 'with its fields');
 }
 
+# -------------------------------------------------------- compile: fixed phrases
+{
+	my $model_calls = 0;
+	local *help::guide_contract_prompt = sub { return 'PROMPT' };
+	local *subs::ai_role_thinking_effective = sub { return '' };
+	local *subs::evaluation_model_call_role = sub { $model_calls++; return ('{"action":"say","text":"model"}', undef) };
+	local *subs::json_from_model = sub { return json_or_undef($_[0]) };
+	my $close_all = &subs::guide_gesture_compile('close all windows');
+	ok($close_all->{'ok'}, 'close all windows compiles');
+	is($close_all->{'action'}{'action'}, 'close_windows', 'to the close_windows executor verb');
+	ok($close_all->{'action'}{'all'}, 'for every window, not one named all');
+	my $mute = &subs::guide_gesture_compile('Mute Toggle!');
+	is($mute->{'action'}{'action'}, 'mute_toggle', 'mute toggle compiles to the mute_toggle executor verb');
+	my $open_music = &subs::guide_gesture_compile('open music app');
+	is($open_music->{'action'}{'action'}, 'open_app', 'open music app compiles to open_app');
+	is($open_music->{'action'}{'app'}, 'music', 'for the music app');
+	my $close_music = &subs::guide_gesture_compile('close music app');
+	is($close_music->{'action'}{'action'}, 'close_windows', 'close music app compiles to close_windows for music');
+	is($model_calls, 0, 'fixed phrases never call the model');
+}
+
 # -------------------------------------------------------- compile: failures
 {
 	local *help::guide_contract_prompt = sub { return 'PROMPT' };
@@ -324,6 +345,7 @@ like($module, qr/guide_contract_prompt\('guide',\s*'',\s*'principal',\s*'',\s*0,
 like($module, qr/evaluation_model_call_role\('help_assistant'/, 'and calls the help_assistant role');
 like($module, qr/\{ json => 1 \}/, 'asking for a JSON reply');
 like($module, qr/guide_contract_normalize/, 'and normalizes the action through the Guide contract');
+like($module, qr/mute_toggle/, 'the fixed mute phrase is in the compile table');
 unlike($module, qr/picture|frame/i, 'no picture or frame is stored in the gesture module');
 
 like($desk, qr/setting_grabber\(\{ app => 'health', setting => 'guide_gestures_watch', device => 'all' \}\)/,

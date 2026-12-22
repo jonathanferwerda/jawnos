@@ -153,7 +153,16 @@ The eight action ids and what they do:
   note now names the compiled action (`Saved as close_windows.`).
   Typing a built-in action's exact on-screen name instead
   (`jawnosGestureBuiltinForText`, e.g. "close all windows") chooses that
-  built-in deterministically, no compile. Changing
+  built-in deterministically, no compile. Blanking the text of a guide row
+  clears it to `none` (a guide save with no instruction is refused
+  server-side; the browser converts it). So do fixed phrases in
+  `guide_gesture_compile` (server-side, no model call): “close all
+  windows” → `close_windows {all:true}`, “open/close music app” →
+  `open_app`/`close_windows {app:music}`, and “mute toggle” →
+  `mute_toggle`, a `helpDoAction` branch that reads `/manager/sound_status`
+  and posts the flipped value to `/manager/sound/mute`. Saves are
+  serialized in the page (one in flight at a time) and a save reply only
+  rewrites its own row's DOM, so saving one gesture cannot revert another. Changing
   the picker to a built-in action is respected even with text in the box
   (the text then reads as a note). The server does **not** promote text on
   read or bind: an earlier version of that rule hijacked a Middle_Finger
