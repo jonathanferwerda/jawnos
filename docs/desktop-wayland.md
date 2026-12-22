@@ -138,6 +138,15 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   window and floats native apps over it, and sets the pointer profile
   (flat/1:1) and the `breeze-cursors-snow` cursor (seat + env). Tests:
   `t/2092-sway-native-windows.t`, `desktop/tests/test_native_windows.py`.
+- **Idle/lock policy on Sway:** `desktop/jawnos-idle` + `desktop/jawnos_desktop/idle.py`
+  keep one `swayidle` running from the policy file
+  (`~/.local/state/jawnos/idle.json`) that `scripts/jawnos_power.pl` writes when
+  Power's Screen off after or Suspend + Lock changes: after that many idle
+  minutes `swaylock -f` locks the compositor and `swaymsg output '*' dpms off`
+  turns the display off (resume turns it back on); Suspend + Lock adds
+  `before-sleep swaylock -f`. `Power.pm` reports the `swayidle` screen method on
+  Sway; `sway.conf` starts the helper. Tests: `t/2095-sway-idle.t`,
+  `desktop/tests/test_idle.py`.
 
 ## Building blocks to add
 
@@ -207,7 +216,10 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   never replays history; a card dismisses itself and the newest four stand.
 - **Built:** `ToastWindow`, the worker poll, `apply_notices`, and tests
   (`t/2089-sway-native-notifications.t`, `desktop/tests/test_shell_notices.py`).
-  Still open: clicking a card opens its app (today a press dismisses it).
+  A press on a card asks the Manager to broadcast `notificationOpen`
+  (`POST /manager/notifications/open`), and the page opens the app the notice
+  names through `jawnosNotificationOpener`, the same window an in-page notice
+  opens.
 - The page's own `jawnos_notice` stack (`notifications_toast.js`) stays for
   in-page notices; server notifications are shown natively on the Sway desktop
   rather than through `mako`/`xfce4-notifyd`.
@@ -352,9 +364,21 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   Manager (wallpaper route, start-menu route, notification route) is checked
   against the live Manager there.
 
-## Open questions
+## Decisions after the first slice (2026-12-22)
 
-- Should JawnOS's in-page desks be mapped to Sway workspaces, or stay separate?
-- Notification press action on Sway (open the app in the page, or just
-  dismiss)?
-- Lock/idle policy on Sway: `swaylock` only, or JawnOS's own lock plus DPMS?
+- **In-page desks stay separate from Sway workspaces.** Sway workspaces belong
+  to the compositor (native windows live there; the session bar lists and
+  switches them). JawnOS's desks belong to the page and move its own windows.
+  Mapping one onto the other would need two switchers fighting over what a
+  desktop is and moving the single page surface between workspaces; keep them
+  separate until native apps need per-desk placement. The bar's workspace
+  buttons are the native-app desktops; the page's desk switcher is the page's.
+- **Notification press opens the app.** A native notification card press asks
+  the Manager to broadcast `notificationOpen` (`POST /manager/notifications/open`),
+  and the page opens the app the notice names with `jawnosNotificationOpener`,
+  the same window an in-page notice opens.
+- **Lock/idle on Sway is swayidle + swaylock + DPMS, driven by Power.** The
+  compositor lock (`swaylock`) covers native windows as well as the JawnOS page;
+  `swayidle` owns the idle DPMS and lock timeouts and the before-sleep lock. The
+  JawnOS page lock/padlock stays for its own screen/house use, not as the idle
+  lock; the XFCE fallback keeps gsettings/xfconf.

@@ -972,10 +972,30 @@ sub power_supported_sleep_types {
 
 # The screen timer owns an X or GNOME session rather than the kernel. Report
 # the method the helper will use, and never claim one when neither exists.
+# A live Sway session (from the session variables or the compositor socket
+# under XDG_RUNTIME_DIR). A PATH without swaymsg/swayidle is never Sway, so a
+# test's fake bin keeps the X11/gsettings answer.
+sub power_sway_session {
+	return 1 if length($ENV{'WAYLAND_DISPLAY'} || '') && length($ENV{'SWAYSOCK'} || '');
+	return 0 unless length($ENV{'WAYLAND_DISPLAY'} || '') || ($ENV{'XDG_SESSION_TYPE'} || '') eq 'wayland';
+	my $runtime = $ENV{'XDG_RUNTIME_DIR'} || ('/run/user/' . $<);
+	return 0 unless length $runtime && -d $runtime;
+	for my $sock ( glob("$runtime/sway-ipc.*.sock") ) {
+		return 1 if -S $sock;
+	}
+	return 0;
+}
+
+# The screen timer owns an X or GNOME session rather than the kernel. On Sway
+# the idle policy is swayidle (desktop/jawnos-idle): DPMS and the lock follow
+# Power's choices through the idle.json file. Report the method the helper
+# will use, and never claim one when neither exists.
 sub power_screen_support {
+	return { supported => 1, method => 'swayidle' }
+		if &power_command_path('swayidle') && &power_command_path('swaymsg') && &power_sway_session();
 	return { supported => 1, method => 'gsettings' } if &power_command_path('gsettings');
 	return { supported => 1, method => 'xset' } if &power_command_path('xset') && length($ENV{'DISPLAY'} || '');
-	return { supported => 0, method => '', reason => 'no gsettings or xset with a display was found' };
+	return { supported => 0, method => '', reason => 'no swayidle, gsettings or xset with a display was found' };
 }
 
 sub power_sleep_capabilities {

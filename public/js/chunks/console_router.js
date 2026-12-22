@@ -107,6 +107,14 @@ var jawnosConsoleCommands = {
 	startMenu: function (a) {
 		if (typeof startMenuToggle === 'function') { startMenuToggle(); }
 	},
+	// A native notification card asked for the app it names (the Manager
+	// broadcast comes from the Sway session bar). Open the same appointment
+	// window the in-page notice card opens.
+	notificationOpen: function (a) {
+		if (typeof jawnosNotificationOpener === 'function') {
+			jawnosNotificationOpener(String(a[0] || ''), Number(a[1]) || Date.now());
+		}
+	},
 	appointmentDetailGrabber: function (a) {
 		if (typeof appointmentDetailGrabber === 'function') { appointmentDetailGrabber(String(a[0]), String(a[1])); }
 	},

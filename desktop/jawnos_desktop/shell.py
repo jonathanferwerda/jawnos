@@ -447,11 +447,14 @@ def _prepare_wayland_env():
 # --------------------------------------------------------------------------
 
 class _ToastCard(QWidget):
-    """One notification card; a press or its timer dismisses it."""
+    """One notification card; a press opens its app (when it names one) or
+    dismisses it, and its timer dismisses it."""
 
-    def __init__(self, notice, on_close):
+    def __init__(self, notice, on_close, on_open=None):
         super().__init__()
         self._on_close = on_close
+        self._on_open = on_open
+        self._notice = notice if isinstance(notice, dict) else {}
         self.setObjectName("toast")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -483,6 +486,11 @@ class _ToastCard(QWidget):
         self._timer = timer
 
     def mouseReleaseEvent(self, event):
+        if self._on_open is not None:
+            try:
+                self._on_open(self._notice)
+            except Exception:
+                LOG.debug("opening a notice failed", exc_info=True)
         self._on_close(self)
         super().mouseReleaseEvent(event)
 
@@ -496,9 +504,10 @@ class ToastWindow(QWidget):
     empty so it never takes pointer hits from the application underneath.
     """
 
-    def __init__(self, args):
+    def __init__(self, args, on_open=None):
         super().__init__()
         self.args = args
+        self.on_open = on_open
         self.using_layer_shell = False
         self._cards = []
         self.setObjectName("toasts")
@@ -547,7 +556,7 @@ class ToastWindow(QWidget):
     def add_notice(self, notice):
         if not isinstance(notice, dict):
             return
-        card = _ToastCard(notice, self.close_card)
+        card = _ToastCard(notice, self.close_card, self.on_open)
         self._cards.append(card)
         self._layout.insertWidget(0, card)
         while len(self._cards) > NOTICE_MAX:
@@ -1005,12 +1014,38 @@ class Shell(QWidget):
         for row in reversed(fresh[:NOTICE_MAX]):
             self.toasts.add_notice(row)
 
+    def open_notice(self, notice):
+        """A native card press asks the page to open the app the notice names.
+
+        The in-page notice card is a door (jawnosNotificationOpener); the
+        native card outside the page asks the Manager to broadcast the same
+        console command (`notificationOpen`), so one press opens the
+        appointment window wherever the notice was drawn. Never blocks the
+        GUI: the request runs on a daemon thread.
+        """
+        if not isinstance(notice, dict):
+            return
+        app = str(notice.get("app") or "")
+        timestamp = str(notice.get("timestamp") or "")
+
+        def work():
+            try:
+                client = usage.ManagerClient(jawn_dir=self.jawn_dir,
+                                             timeout=4.0)
+                client.post_form("/manager/notifications/open",
+                                 {"app": app, "timestamp": timestamp})
+            except Exception as exc:
+                LOG.debug("notification open request failed: %s", exc)
+
+        threading.Thread(target=work, name="jawnos-shell-notice-open",
+                         daemon=True).start()
+
     # ---- lifecycle -------------------------------------------------------
 
     def start(self):
         self.show()
         if self.toasts is None:
-            self.toasts = ToastWindow(self.args)
+            self.toasts = ToastWindow(self.args, on_open=self.open_notice)
         LOG.debug("bar size hint %s, minimum %s, font height %d",
                   self.sizeHint(), self.minimumSizeHint(),
                   self.fontMetrics().height())

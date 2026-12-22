@@ -1117,6 +1117,9 @@ sub release_lid {
 sub ensure_lock {
 	return { ok => 1, skipped => 1, reason => 'the root pass leaves the session settings to the user' }
 		if $ENV{'SUDO_USER'};
+	return { ok => 1, supported => 1, method => 'swayidle', set => [],
+		reason => 'swayidle locks the Sway session before sleep' }
+		if sway_session();
 	my @set;
 	for my $prop (lock_props()) {
 		my ($channel, $path) = @{$prop};
@@ -1222,11 +1225,66 @@ sub depth_apply {
 		: release_depth();
 }
 
+# A Sway session has no xsettings or gsettings idle timer: swayidle (kept
+# alive by desktop/jawnos-idle) owns DPMS and the compositor lock. The Manager
+# worker often has only XDG_RUNTIME_DIR, so look for the compositor socket as
+# well as the session variables. A PATH without swaymsg/swayidle (the unit
+# tests' fake bin) is never a Sway session.
+sub sway_session {
+	return 0 unless command_path('swaymsg') && command_path('swayidle');
+	return 1 if ($ENV{'WAYLAND_DISPLAY'} || '') ne '' && ($ENV{'SWAYSOCK'} || '') ne '';
+	return 0 unless ($ENV{'WAYLAND_DISPLAY'} || '') ne '' || ($ENV{'XDG_SESSION_TYPE'} || '') eq 'wayland';
+	my $runtime = $ENV{'XDG_RUNTIME_DIR'} || ('/run/user/' . $<);
+	return 0 unless length $runtime && -d $runtime;
+	for my $sock ( glob("$runtime/sway-ipc.*.sock") ) {
+		return 1 if -S $sock;
+	}
+	return 0;
+}
+
+sub idle_state_path {
+	return $ENV{'JAWNOS_IDLE_STATE_FILE'} if defined $ENV{'JAWNOS_IDLE_STATE_FILE'} && length $ENV{'JAWNOS_IDLE_STATE_FILE'};
+	my $base = $ENV{'XDG_STATE_HOME'} || (length($HOME) ? "$HOME/.local/state" : '');
+	return '' unless length $base;
+	return "$base/jawnos/idle.json";
+}
+
+sub idle_state_write {
+	my ($minutes, $lock_wanted) = @_;
+	my $path = idle_state_path();
+	return 0 unless length $path;
+	(my $dir = $path) =~ s{/[^/]+$}{};
+	File::Path::make_path($dir) if length $dir;
+	my $json = $JSON->encode({
+		screen_timeout => int($minutes || 0),
+		lock_on_sleep => $lock_wanted ? 1 : 0,
+	});
+	open my $fh, '>', $path or return 0;
+	print {$fh} $json;
+	close $fh;
+	return 1;
+}
+
 # The screen timer is best effort and must never be claimed when neither tool
-# exists. gsettings owns a GNOME session; xset owns an X display.
+# exists. On Sway it is the idle policy file jawnos-idle watches; gsettings owns
+# a GNOME session; xset owns an X display.
 sub apply_screen {
-	my ($minutes) = @_;
+	my ($minutes, $lock_wanted) = @_;
 	my $sec = $minutes * 60;
+	if (sway_session()) {
+		my $path = idle_state_path();
+		if ($DRY) {
+			return { supported => 1, method => 'swayidle', ok => 1, dry_run => 1, file => $path };
+		}
+		my $ok = idle_state_write($minutes, $lock_wanted);
+		return {
+			supported => 1,
+			method => 'swayidle',
+			ok => $ok ? 1 : 0,
+			file => $path,
+			($ok ? () : (error => 'the idle policy file could not be written')),
+		};
+	}
 	my $gsettings = command_path('gsettings');
 	if ($gsettings) {
 		my $run = run_command($gsettings, 'set', 'org.gnome.desktop.session', 'idle-delay', $sec);
@@ -1277,7 +1335,7 @@ sub settings {
 	# by the first run.
 	my $screen_answer = $ENV{'SUDO_USER'}
 		? { supported => 1, skipped => 1, reason => 'the screen timer is set in the session, not as root' }
-		: apply_screen($screen);
+		: apply_screen($screen, ($lid eq 'suspend_lock' || $power eq 'suspend_lock') ? 1 : 0);
 	my $desktop_lid = $own ? own_lid($lid, $power) : release_lid();
 	my $lock = ($lid eq 'suspend_lock' || $power eq 'suspend_lock')
 		? ensure_lock()

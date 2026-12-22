@@ -1170,6 +1170,27 @@ sub action_99836 {
 	$c->render(json => { ok => 1, result => $result });
 }
 
+# POST /manager/notifications/open
+#
+# A native notification card (on the Sway session bar) asks the open pages to
+# open the app the notice names: the same press the in-page notice card makes
+# (jawnosNotificationOpener). The page owns the window, so the route only
+# broadcasts the console command, like start_menu/toggle; a page that is locked
+# or not open ignores it.
+sub action_25153 {
+	my $c = shift;
+	my $app = $c->param('app') // '';
+	$app =~ s/^\s+|\s+$//g;
+	$app = substr($app, 0, 80);
+	$app =~ s/[^A-Za-z0-9_.:-]//g;
+	my $timestamp = $c->param('timestamp') // '';
+	$timestamp = $timestamp =~ /^\d{1,20}$/ ? $timestamp : '';
+	&Websocket::send('server', {
+		console => &Websocket::console_command('notificationOpen', $app, $timestamp),
+	});
+	$c->render(json => { ok => 1, app => $app, timestamp => $timestamp });
+}
+
 # POST /manager/notifications/progress
 # Start a live update in the phone's notification shade. The bridge method is
 # fixed here so the executor only has to reach the path. The id is a plain key
