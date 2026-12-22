@@ -411,7 +411,23 @@ render/effect layer; it is not a Sway fork.
   headless compositor maps `foot` as a 70% centred floating window
   (`window 1 mapped app=foot ... 896x504`) and accepts `jawnos-shell` as a
   layer surface.
-- **Next slices:** start the session services under this compositor, add the
-  window IPC/Guide API (list/focus/move/stack/per-window snapshot), then the
-  JawnOS chrome/animations and per-window surfaces or compositor quads so
-  native apps interleave with the page's windows.
+- **Session:** `desktop/wayland/jawnos-compositor-session` builds/starts the
+  compositor and hands `--startup` to
+  `desktop/wayland/jawnos-compositor-session-services`, which starts the same
+  services the Sway session used (audio/jawn/desktop, wallpaper, shell,
+  usage, idle, polkit). `desktop/wayland/jawnos-compositor.desktop.in` is the
+  LightDM entry template; the table has it installed as a selectable session
+  while the default remains Sway. Tests: `t/jawnos-compositor-session.t`.
+- **Window IPC / Guide API:** the compositor serves a user-only Unix socket
+  (`$JAWNOS_COMPOSITOR_SOCKET`, else `$XDG_RUNTIME_DIR/jawnos-compositor.sock`,
+  mode 0600) with `list`/`status`, `focus`, `close`, `fullscreen`, `floating`,
+  `minimize`, `move`, `desk` and `cycle`; replies are one JSON line.
+  `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
+  `native_windows.py` prefers it over `swaymsg` when the socket exists, and
+  `scripts/desktop_x11.pl` has a `jawnos` backend for
+  `--status`/`--windows`/`--window`/`--act` (capture for `--read` is still
+  pending). Tests: `t/jawnos-compositor-ipc.t`,
+  `desktop/tests/test_compositor_ipc.py`.
+- **Next slices:** per-window capture for the Guide (the compositor readback
+  protocol), then JawnOS chrome/animations and per-window surfaces or
+  compositor quads so native apps interleave with the page's windows.

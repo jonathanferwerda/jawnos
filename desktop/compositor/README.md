@@ -40,11 +40,19 @@ Keyboard (Super = Logo): Super+Q closes the focused native window,
 Super+Tab cycles, Super+F toggles fullscreen, Super+Space toggles floating,
 Super+1..9 switches desk, Super+Shift+E exits.
 
+## Session and IPC
+
+- `../wayland/jawnos-compositor-session` starts this binary with `--startup`
+  running `../wayland/jawnos-compositor-session-services` (audio/jawn/desktop,
+  wallpaper, shell, usage, idle, polkit).
+- The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
+  `fullscreen`, `floating`, `minimize`, `move`, `desk` and `cycle` as one-line
+  JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
+  `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
+  socket exists.
+
 ## Next slices
 
-- Start the session from `jawnos-session`: launch `jawnos-desktop`,
-  `jawnos-shell`, `jawnos-usage` and the native app catalogue under this
-  compositor.
-- Add the window IPC/Guide API (list, focus, move, stack, per-window snapshot).
+- Per-window capture for the Guide (the compositor readback protocol).
 - Window chrome and animations from the JawnOS theme; per-window surfaces or
   compositor quads so native apps interleave with the page windows.
