@@ -26,7 +26,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
-from . import DESKTOP_DIR, core, companion  # noqa: E402
+from . import DESKTOP_DIR, core, companion, single_instance  # noqa: E402
 from . import engine as engines  # noqa: E402
 
 LOGO = os.path.join(DESKTOP_DIR, "icons", "jawnos.png")
@@ -1231,7 +1231,7 @@ def _start_indicator(window, menu):
 
 
 def run_dashboard(settings=None, tray=True, show_web=False, start_url=None,
-                  start_now=False):
+                  start_now=False, control_listener=None, control_path=None):
     settings = settings or core.load_settings()
     window = Dashboard(settings, show_web=show_web, tray=tray,
                          start_url=start_url, start_now=start_now)
@@ -1246,12 +1246,27 @@ def run_dashboard(settings=None, tray=True, show_web=False, start_url=None,
     if want_fullscreen:
         window.fullscreen()
     window.finish_restore()
+    # Serve the single-instance socket now the window is showing: a second
+    # launch's focus request is pumped onto the GTK main loop, where
+    # presenting the window is safe (see single_instance).
+    control_server = None
+    if control_listener is not None:
+        def _focus_window():
+            window.present_window()
+            return True
+        control_server = single_instance.FocusServer.start_listener(
+            control_listener,
+            control_path or single_instance.control_socket_path(),
+            _focus_window)
+        GLib.timeout_add(25, control_server.pump)
     # The floating Jawn is this session's: closing the dashboard takes him
     # with it, and the panel's plain Quit does too.
     companion.session_start(os.getpid())
     try:
         Gtk.main()
     finally:
+        if control_server is not None:
+            control_server.stop()
         companion.session_stop()
     return window
 
@@ -1272,10 +1287,33 @@ def main(argv=None):
     parser.add_argument("--no-start", action="store_true",
                         help="do not start jawn when it is down")
     args = parser.parse_args(argv)
+    # One desktop window per user: claim the control socket before the
+    # dashboard exists (the listening socket is the mutex). A second launch
+    # hands the running window a focus request over it and exits, instead
+    # of putting up a duplicate dashboard (see single_instance).
+    control_listener = None
+    control_path = single_instance.control_socket_path()
+    if single_instance.single_instance_enabled():
+        control_listener = single_instance.control_listen(control_path)
+        if control_listener is None:
+            forwarded = single_instance.forward_focus(control_path)
+            if isinstance(forwarded, dict) and forwarded.get("ok"):
+                return 0
+            if isinstance(forwarded, dict):
+                sys.stderr.write(
+                    "jawnos-desktop: %s\n" % (forwarded.get("error")
+                                               or "the running window could not be focused"))
+                return 1
+            # No answer: the winner may still be starting, or it died
+            # leaving the socket stale. Try the claim once more (as the Qt
+            # shell does) so a wedged winner cannot brick later launches.
+            control_listener = single_instance.control_listen(control_path)
     return run_dashboard(tray=not args.no_tray,
                          show_web=not args.panel or args.webview or bool(args.url),
                          start_url=args.url,
-                         start_now=not args.url and not args.no_start)
+                         start_now=not args.url and not args.no_start,
+                         control_listener=control_listener,
+                         control_path=control_path)
 
 
 if __name__ == "__main__":

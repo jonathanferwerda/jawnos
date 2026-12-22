@@ -17,6 +17,11 @@ view live on battery too.
 Precedence: the ``--engine`` flag, then ``JAWNOS_DESKTOP_ENGINE``, then the
 ``engine`` setting both control panels save, then auto. Ladybird is refused
 by name for now: it cannot be embedded yet (see engine.py).
+
+One window per user: a launch while a desktop is already running asks it to
+focus itself over the user-only control socket and exits (see
+``jawnos_desktop/single_instance.py``); ``--probe`` and ``--call`` stay
+one-off windows.
 """
 import os
 import sys
@@ -168,6 +173,20 @@ def _drop_flag(args, flag):
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    # One desktop window per user: ask a running window to focus itself and
+    # exit, before either engine is imported. The shells claim the control
+    # socket themselves too, which settles two launches that race past this
+    # check before either has bound it. --probe / --call never forward.
+    from jawnos_desktop import single_instance
+    if single_instance.should_forward(args):
+        forwarded = single_instance.forward_focus()
+        if isinstance(forwarded, dict) and forwarded.get("ok"):
+            return 0
+        if isinstance(forwarded, dict):
+            sys.stderr.write(
+                "jawnos-desktop: %s\n" % (forwarded.get("error")
+                                           or "the running window could not be focused"))
+            return 1
     # The power-saver choice must be known before the flags are set; the flag
     # itself is consumed here so neither shell ever sees it.
     power_saver, args = _power_saver(args)

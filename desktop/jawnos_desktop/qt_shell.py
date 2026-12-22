@@ -49,7 +49,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, core, engine, errorpage, gps, gpu, native_apps, native_windows, theme, trust, video_native, webauthn
+from . import bridge, companion, core, engine, errorpage, gps, gpu, native_apps, native_windows, single_instance, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -1568,6 +1568,31 @@ def main(argv=None):
                         help="after loading, ask the page to join the call "
                              "(the RTC sidecar's entry; see bridge.sidecar_argv)")
     args = parser.parse_args(argv)
+
+    # One desktop window per user: claim the control socket before Qt starts
+    # (the listening socket is the mutex). A second launch hands the running
+    # window a focus request over it and exits, instead of putting up a
+    # duplicate Manager view on the same profile. --probe and the --call
+    # sidecar are one-off windows and never join it (see single_instance).
+    control_listener = None
+    control_path = single_instance.control_socket_path()
+    if not args.probe and not args.call and single_instance.single_instance_enabled():
+        control_listener = single_instance.control_listen(control_path)
+        if control_listener is None:
+            forwarded = single_instance.forward_focus(control_path)
+            if isinstance(forwarded, dict) and forwarded.get("ok"):
+                return 0
+            if isinstance(forwarded, dict):
+                sys.stderr.write(
+                    "jawnos-qt: %s\n" % (forwarded.get("error")
+                                           or "the running window could not be focused"))
+                return 1
+            # No answer: the winner may still be starting (its socket is
+            # bound but its GUI pump is not up yet), or it died leaving the
+            # socket stale. Try the claim once more; only a process that
+            # still cannot claim proceeds, so a wedged winner cannot brick
+            # every later launch.
+            control_listener = single_instance.control_listen(control_path)
 
     # Before QApplication: Qt WebEngine reads the VA-API driver and the Chromium
     # flags when it initialises. The GPU flags go first so the Wayland ozone hint
@@ -3699,6 +3724,22 @@ def main(argv=None):
     else:
         view.show()
 
+    # Serve the single-instance socket now the window is showing: a second
+    # launch's focus request is pumped onto this GUI thread, where touching
+    # the window is safe.
+    control_server = None
+    control_timer = None
+    if control_listener is not None:
+        def _focus_window():
+            show_window()
+            return True
+        control_server = single_instance.FocusServer.start_listener(
+            control_listener, control_path, _focus_window)
+        control_timer = QTimer()
+        control_timer.setInterval(25)
+        control_timer.timeout.connect(control_server.pump)
+        control_timer.start()
+
     def _close_shell_pages():
         """Destroy every page before the application releases the profile.
 
@@ -3759,6 +3800,8 @@ def main(argv=None):
 
     code = app.exec()
     closing["now"] = True
+    if control_server is not None:
+        control_server.stop()
     _close_shell_pages()
     companion.session_stop()
     return code

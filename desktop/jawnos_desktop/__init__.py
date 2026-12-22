@@ -18,6 +18,7 @@ two things on a desktop:
     jawnos_desktop.gtk_shell the opt-in WebKitGTK view
     jawnos_desktop.gtk_panel the GTK control panel for that engine
     jawnos_desktop.shell  the Qt session bar
+    jawnos_desktop.single_instance  one desktop window per user (focus socket)
 
 The supervisor, ticket storage, shell command and GPU seam have Windows
 branches; ``ble`` and the Wayland session bar remain Linux-only.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6784 - desktop: one jawnos-desktop window per user - a second launch focuses the running window
 - v0.1.6783 - guide browser: carry the page and tool into follow-up turns
 - v0.1.6782 - sway desktop: native notification cards open their app (console notificationOpen); Sway idle policy through swayidle/swaylock/DPMS driven by Power; record desks separate from Sway workspaces
 - v0.1.6781 - windows: tuck relayed renders under the title bar without their script

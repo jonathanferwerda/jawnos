@@ -664,6 +664,16 @@ when it is down (`--no-start` leaves it alone); its control panel is the
 `--panel` flag, the page's start-menu admin icon, or Ctrl+Shift+D (its tray
 menu's **Show Dashboard** comes back to it too).
 
+The desktop is **one window per user**: a second `jawnos-desktop` (or
+`jawnos-qt`) launch asks the running window to raise and focus itself over a
+user-only local socket (`$XDG_STATE_HOME/jawnos/desktop-control.sock`, mode
+0600, or `$JAWNOS_DESKTOP_SOCKET`) and exits, instead of putting up a duplicate
+Manager view on the same profile with its own tray and supervisor. The socket
+takes only `focus` and `ping` and is out of band — no page can see it. The
+one-off launches never join it: `--probe` measures a build and exits, and the
+`--call` RTC sidecar is its own window beside a running shell. To run a second
+window anyway, launch with `JAWNOS_DESKTOP_SINGLE_INSTANCE=0`.
+
 WebKitGTK's WebRTC is build-dependent and **probed, not assumed**: the shells
 publish `window.JawnDesktop.engine` (capabilities) at document start and the
 GTK shell corrects it from a page probe after the first load. Debian's
