@@ -126,18 +126,78 @@ watch, deck, laptop, and Pico.
   It now returns "is there speech now?". Debug the path over serial with
   `voicedbg on` (prints `frames/maxamp/peak/fires/stride` once a second).
 - **`hey_jawn`** is embedded as `jw/hey_jawn_model.h` (62 KB, trained on Colab).
-  **`jawn_do` is currently the same model bytes under another name** — the two
-  headers differ only in the generator comment and the array name, and every
-  `*.tflite` copy (`~/Downloads/`, `~/jawnos-fw/models/`) is md5 `a3da6184…` — so
-  the watch can only ever fire on "hey jawn" and the Jawn Do setting does nothing.
-  Training the real phrase is a Colab run away: `docs/jawn_do_colab.ipynb`
-  (committed; upload it in Colab or open it from GitHub) is the notebook with
-  `target_word = 'jawn do'` and `dst = 'jawn_do.tflite'` already set; run it, then
-  `.shots/tflite_to_header.py jawn_do.tflite jw/jawn_do_model.h jawn_do_model`
-  and rebuild. Verify the *model bytes*, not the whole file: `cmp` the arrays
-  past the first line (or md5 the new tflite/dump) — a fresh header always
-  differs in the comment and array name, which is exactly how the copy slipped
-  through.
+  **`jawn_do` is still the placeholder in the tree** (same bytes as hey_jawn
+  under another name, md5 `a3da6184…`): a real phrase was trained on Colab in
+  Dec 2026 (62,536 bytes, md5 `4279129477c67e5eaf63db8729fdbc9b`) but test-fired
+  badly and was **not wired in** — see the findings below. The notebook is
+  `docs/jawn_do_colab.ipynb` (`target_word = 'jawn do'`, export
+  `jawn_do.tflite`); verify *model bytes* by md5, never the whole header
+  (comment/array name always differ — that is how the copy slipped through).
+
+  **Dec 2026 Colab run — what broke and what we changed** (the notebook cells
+  now carry these fixes; details in its run notes):
+
+  - HF `datasets` now returns torchcodec decoder objects for audio, so the
+    old `row['audio']['path'/'array']` access dies with
+    `'torchcodec.decoders.AudioDecoder' object is not subscriptable`. Cell 6
+    decodes via a helper handling both dicts and `get_all_samples()`
+    (channels-first), and reads local AudioSet/FMA files directly.
+  - The AudioSet `bal_train09.tar` is gone upstream; `agkphysics/AudioSet`
+    is now parquet shards (`data/bal_train/09.parquet` = the old shard:
+    500 clips, 692,591,080 bytes). MIT RIRs (270) and FMA (210) unchanged.
+  - Cell 7 imports need `sys.path.insert(0, abspath("microWakeWord"))` (the
+    editable install is not always importable in the kernel) and
+    `audiomentations==0.42.0`: piper-sample-generator pins 0.33.0, which
+    lacks `AddColorNoise`/`GainTransition`, and ≤0.41 requires Python <3.13
+    (0.42.0 is the first 3.13 release; its signatures match microWakeWord's
+    calls). Upgrading mid-kernel also needs every `audiomentations*` module
+    purged from `sys.modules` first, or the reload mixes 0.33/0.42 submodules.
+  - **Validation OOMs a 12 GB free runtime at the first eval (step 500), every
+    time.** `validate_nonstreaming` loads the whole validation set via
+    `get_data` (~116,022 spectrograms = a 3,786,958,080-byte float32 array),
+    then copies it again for `np.array(...)` and again for shuffle indexing;
+    the process is killed during that pass (log stops right after the
+    `cpu_allocator` allocation warning, no traceback). In the foreground a
+    `!python …` cell still shows green and the kill presents as `^C` —
+    green never means trained; verify the `.tflite` artifact.
+  - Workarounds that got a file produced: `eval_step_interval = 10000`
+    (validation deferred to the final step), training launched detached in
+    the background (`start_new_session`, log file, poll — foreground runs
+    died at the step-500 validation), then export-only from
+    `last_weights.weights.h5` (`--train 0 --use_weights last_weights`) when
+    the final validation OOMed after step 10,000. Train-batch metrics looked
+    perfect (100% by step ~600, loss ~0 by 10,000).
+  - **Why that model was rejected:** it skipped `best_weights` selection
+    (average viable recall vs ambient false-accepts), and the final weights
+    false-fire everywhere. Desktop-gate test (synthesized Piper speech,
+    cutoff 0.55): libritts "jawn do" WAKE maxPROB 255 mean 92.5, libritts
+    "hey jawn" WAKE 255 mean 77.4, control sentence WAKE 251 mean 13.8,
+    john "jawn do" WAKE, john "hey jawn" WAKE; at cutoff 0.99 it still woke
+    on "hey jawn" in both voices (control did not). The partial Colab ROC
+    agreed (AUC 0.623; cutoff 0.99: false-reject 4.7%, 1.125 false
+    accepts/hour, sweep died at cutoff 0.96). By contrast the hey_jawn gate
+    on the same audio fired only on "hey jawn" (maxPROB 73 on the rest).
+
+  **Next jawn_do run — requirements before wiring anything in:**
+
+  1. Keep validation: patch `validate_nonstreaming` to evaluate in chunks
+     (stream each provider's `get_feature_generator` in ~512-spectrogram
+     batches through `model.evaluate` with `reset_metrics` suppressed —
+     the Keras tp/fp/tn/fn threshold metrics accumulate across calls, as
+     the existing ambient hack relies on — and apply the same chunking to
+     the ambient set), or use a high-RAM runtime (Kaggle ~30 GB, Colab Pro
+     high-RAM). Keep `eval_step_interval = 500` and select `best_weights`.
+  2. Prefer the background/detached launch with a log file either way;
+     verify artifacts (`best_weights.weights.h5`, the streaming
+     `.tflite`), not cell colour.
+  3. Acceptance-test the exported model through `desktop/wakeword` before
+     generating any header: it must fire on "jawn do" (both training and
+     unseen voices) and *not* fire on "hey jawn" or plain control speech at
+     the chosen cutoff, with a completed ROC to pick that cutoff.
+  4. Only then generate `jw/jawn_do_model.h` (and `jt/jawn_do_model.h` for
+     the deck, which has no jawn_do row yet) in the usual format (16 bytes
+     per line, `*_model_len` trailer), check the array md5 against the
+     `.tflite`, and rebuild firmware + desktop gate.
 - **A wake-word capture ends on frame energy, not on the model.** The model only
   speaks for its phrase, so using its output as the silence detector ended every
   command ~900 ms after "hey jawn" (the clip carried the wake word and nothing

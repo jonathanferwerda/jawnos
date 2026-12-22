@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6798 - docs: record the Dec 2026 jawn_do Colab run - fixes that worked, validation OOM cause, and why the exported model was rejected (final-weights false-fires; next run needs chunked validation/best_weights and a gate acceptance test)
 - v0.1.6797 - gesture and eye switches: per-machine by signatorial, no house-wide fallback; bindings stay house-wide
 - v0.1.6796 - gallery seed: pre-generated thumbs; guard missing thumb reads
 - v0.1.6795 - gallery seed: app-named album folders so covers render
