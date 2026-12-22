@@ -195,13 +195,79 @@ require(root() . '/perl/crew.pl');
 	is($device_called, 0, 'never using the phone bridge on a desktop');
 }
 
+# --- how the phone runs a glibc-built piper --------------------------------
+# The app runtime's bionic libc cannot exec the bundle directly; the APK ships
+# the glibc loader and libs, and piper is run through the loader with both the
+# bundle's own libs and the APK's glibc libs on --library-path.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $bundle_dir = "$tmp/home/.local/share/jawnos/piper";
+	make_path("$tmp/usr/bin", "$tmp/usr/libexec/glibc", $bundle_dir);
+	my $loader = "$tmp/usr/bin/ld-linux-aarch64.so.1";
+	my $piper = "$bundle_dir/piper";
+	write_file($loader, "#!/bin/sh\n");
+	chmod 0755, $loader;
+	write_file($piper, "#!/bin/sh\n");
+	chmod 0755, $piper;
+	no warnings 'redefine';
+	local $subs::device = 'mobile';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp/home}; return $p };
+	local *subs::say_piper_binary = sub { return $piper };
+	my $want = [ $loader, '--library-path', "$tmp/usr/libexec/glibc:$bundle_dir", $piper ];
+	{
+		local *JawnOS::Platform::tool_path = sub {
+			my ($name) = @_;
+			return $loader if $name eq 'ld-linux-aarch64.so.1';
+			return undef;
+		};
+		is_deeply([ subs::say_piper_argv() ], $want,
+			'the phone runs piper through the glibc loader and both library dirs');
+	}
+	{
+		local *JawnOS::Platform::tool_path = sub { return undef };
+		local $ENV{'PREFIX'} = "$tmp/usr";
+		is_deeply([ subs::say_piper_argv() ], $want,
+			'a PATH without the loader still finds it in the prefix bin');
+	}
+}
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $bundle_dir = "$tmp/home/.local/share/jawnos/piper";
+	make_path($bundle_dir);
+	my $piper = "$bundle_dir/piper";
+	write_file($piper, "#!/bin/sh\n");
+	chmod 0755, $piper;
+	my $runner = "$tmp/glibc-runner";
+	write_file($runner, "#!/bin/sh\n");
+	chmod 0755, $runner;
+	no warnings 'redefine';
+	local $subs::device = 'mobile';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp/home}; return $p };
+	local *subs::say_piper_binary = sub { return $piper };
+	local *JawnOS::Platform::tool_path = sub {
+		my ($name) = @_;
+		return $runner if $name eq 'glibc-runner';
+		return undef;
+	};
+	is_deeply([ subs::say_piper_argv() ], [ $runner, $piper ],
+		'a host with only glibc-runner still wraps piper with it');
+}
+{
+	no warnings 'redefine';
+	local $subs::device = 'computer';
+	local *subs::say_piper_binary = sub { return '/opt/piper' };
+	local *JawnOS::Platform::tool_path = sub { return undef };
+	is_deeply([ subs::say_piper_argv() ], [ '/opt/piper' ],
+		'a desktop runs piper directly');
+}
+
 # --- the daemon's life: start, answer, reload, stop -------------------------
 my $ffmpeg = '';
 foreach my $dir (split /:/, ($ENV{'PATH'} || '')) {
 	if (-x "$dir/ffmpeg") { $ffmpeg = "$dir/ffmpeg"; last }
 }
 SKIP: {
-	skip 'ffmpeg is not installed, so the daemon cannot transcode', 10 unless $ffmpeg;
+	skip 'ffmpeg is not installed, so the daemon cannot transcode', 12 unless $ffmpeg;
 
 	my $tmp = tempdir(CLEANUP => 1);
 	my $fake = "$tmp/fake-piper.pl";
@@ -279,6 +345,36 @@ FAKE
 	ok($gone, 'and exits when asked');
 	kill 'KILL', $pid if !$gone;
 	waitpid($pid, 0) if !$gone;
+
+	# Repeated --runner arguments (the loader and its own flags) reach piper
+	# in order ahead of the bundle.
+	my $wrapper = "$tmp/runner.sh";
+	write_file($wrapper, "#!/bin/sh\nshift\nexec \"\$@\"\n");
+	chmod 0755, $wrapper;
+	my $probe3 = IO::Socket::INET->new(
+		LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1, Proto => 'tcp');
+	my $port3 = $probe3 ? $probe3->sockport : 0;
+	close $probe3 if $probe3;
+	$ENV{'JAWNOS_PIPER_WARM_PORT'} = $port3;
+	my $pid3 = fork();
+	if (!defined $pid3) { fail('could not fork the runner daemon'); }
+	elsif ($pid3 == 0) {
+		open(STDOUT, '>', File::Spec->devnull());
+		open(STDERR, '>&', STDOUT);
+		exec($^X, $script, '--piper', $fake, '--runner', $wrapper, '--runner', 'loader-flag',
+			'--model', $model, '--port', $port3, '--idle', 60, '--log', "$tmp/runner-warm.log");
+		POSIX::_exit(1);
+	}
+	my $up3 = 0;
+	for (1 .. 60) {
+		$up3 = 1 if subs::piper_server_health();
+		last if $up3;
+		select(undef, undef, undef, 0.1);
+	}
+	ok($up3, 'a repeated --runner argument reaches the daemon ahead of piper');
+	subs::piper_server_shutdown();
+	kill 'KILL', $pid3;
+	waitpid($pid3, 0);
 
 	# The daemon stops itself after its idle limit, so a Crew job on a peer
 	# cannot leave a model resident for good.

@@ -141,10 +141,9 @@ my $platform = detect_platform();
 # The app's own runtime (docs/roadmap-handoff.md M3) already carries every
 # module and tool the tree loads, and it has no package manager at all: the
 # app writes this marker when it unpacks the archive, and an install is then a
-# no-op rather than a `pkg` call that cannot exist. Piper (the one extra) ships
-# as TextToSpeech through the device bridge on such a device. The marker speaks
-# only for the required tools: --extras-only still runs, because whisper.cpp is
-# a prebuilt the installer stages itself and the runtime needs it.
+# no-op rather than a `pkg` call that cannot exist. Its extras still run -
+# whisper.cpp and piper are prebuilt bundles the installer stages itself; their
+# executables run under the APK's jniLibs (and, for piper, its glibc loader).
 my $runtime_marker = ($ENV{'PREFIX'} || '') . '/etc/jawnos-runtime.json';
 my $app_runtime = -f $runtime_marker ? 1 : 0;
 
@@ -510,12 +509,18 @@ sub install_piper_wheel {
 }
 
 sub install_piper {
-	if (($ENV{'PREFIX'} || '') ne ''
-		&& -f ($ENV{'PREFIX'} || '') . '/etc/jawnos-runtime.json') {
-		print "  piper: the app runtime ships TextToSpeech through the device bridge; skipping the glibc bundle.\n";
+	my $arch = piper_arch();
+	if (-f $runtime_marker) {
+		# The app runtime is bionic: it cannot exec a glibc binary from app
+		# data, but the APK ships the glibc loader (bin/ld-linux-aarch64.so.1)
+		# and libs (libexec/glibc) and Say.pm runs the aarch64 bundle under them.
+		if (!$arch) {
+			print "  piper: no prebuilt binary for this architecture; skipping.\n";
+			return;
+		}
+		install_piper_bundle($arch);
 		return;
 	}
-	my $arch = piper_arch();
 	if (!$arch) {
 		print "  piper: no prebuilt binary for this architecture; skipping.\n";
 		return;

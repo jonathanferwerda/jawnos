@@ -8,12 +8,12 @@
 # what the reply paths already stream.
 #
 # It is loopback-only, started by demand (President's 'piper server' loop, or a
-# say.warm Crew job on a peer), and stops itself after ten quiet minutes or a
+# say.warm Crew job on a peer), and stops itself after four quiet hours or a
 # hard maximum age, so a machine that stops talking pays nothing. A machine with
 # no piper never starts it: the caller checks the binary and the model first.
 #
 #   perl scripts/piper_server.pl --piper BIN --model FILE --port 8179 \
-#        [--runner BIN] [--espeak-data DIR] [--idle 14400] [--max-age 43200] \
+#        [--runner BIN]... [--espeak-data DIR] [--idle 14400] [--max-age 43200] \
 #        [--timeout 30] [--log FILE]
 #
 #   GET  /health   -> {"ok":1,"pid":...,"model":...,"port":...,"started":...}
@@ -48,7 +48,7 @@ my %opt = (
 );
 
 GetOptions(\%opt,
-	'piper=s', 'runner=s', 'model=s', 'espeak-data=s',
+	'piper=s', 'runner=s@', 'model=s', 'espeak-data=s',
 	'port=i', 'idle=i', 'max-age=i', 'timeout=i', 'log=s',
 ) or usage(2);
 
@@ -58,7 +58,7 @@ usage(2) unless defined $opt{'model'} && length $opt{'model'};
 sub usage {
 	my ($code) = @_;
 	print STDERR <<'USAGE';
-usage: piper_server.pl --piper BIN --model FILE [--runner BIN]
+usage: piper_server.pl --piper BIN --model FILE [--runner BIN]...
        [--espeak-data DIR] [--port 8179] [--idle 14400] [--max-age 43200]
        [--timeout 30] [--log FILE]
 USAGE
@@ -84,7 +84,7 @@ my $started = time;
 my $spool   = tempdir('piper-warm-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 
 my @piper_argv = ();
-push @piper_argv, $opt{'runner'} if defined $opt{'runner'} && length $opt{'runner'};
+push @piper_argv, @{ $opt{'runner'} || [] };
 push @piper_argv, $opt{'piper'};
 push @piper_argv, ('--espeak_data', $opt{'espeak-data'})
 	if defined $opt{'espeak-data'} && length $opt{'espeak-data'};

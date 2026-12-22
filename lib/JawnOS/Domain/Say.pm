@@ -89,7 +89,7 @@ sub say_fallback_voice {
 # desktop last resort (on the phone it is the wrong architecture).
 sub say_piper_binary {
 	# installed by the dependency step (scripts/jawnos_deps.pl --extras); a glibc
-	# build, which on Android is run through glibc-runner (see say_piper_argv)
+	# build, run through the APK's glibc loader on Android (see say_piper_argv)
 	my $installed = &subs::home('~/.local/share/jawnos/piper/piper');
 	return $installed if -x $installed;
 	# a piper on PATH (a distribution package, or a Termux install)
@@ -241,14 +241,32 @@ sub say_split_sentences {
 }
 
 # The command that runs piper here, engine only (say_it appends the model and
-# output args). A glibc-built bundle needs the glibc launcher on Android; a
-# Termux build runs directly.
+# output args). A glibc-built bundle cannot exec directly under the app
+# runtime's bionic libc: the APK ships the glibc loader (bin/ld-linux-aarch64.so.1)
+# and the glibc libs it loads (libexec/glibc), so the bundle runs through that
+# loader with both library directories on --library-path. A Termux host without
+# those falls back to its glibc-runner launcher; a desktop runs piper directly.
 sub say_piper_argv {
 	my $piper = &subs::say_piper_binary();
 	return () unless $piper;
-	if ($device eq 'mobile' && $piper eq &subs::home('~/.local/share/jawnos/piper/piper')) {
-		my $runner = JawnOS::Platform::tool_path('glibc-runner');
-		return ($runner, $piper) if $runner;
+	if ($device eq 'mobile') {
+		my $loader = JawnOS::Platform::tool_path('ld-linux-aarch64.so.1');
+		$loader = $ENV{'PREFIX'} . '/bin/ld-linux-aarch64.so.1'
+			if (!defined $loader || !length $loader)
+				&& defined $ENV{'PREFIX'} && length $ENV{'PREFIX'};
+		$loader = &subs::home('~/../usr/bin/ld-linux-aarch64.so.1')
+			unless defined $loader && length $loader;
+		$loader = '' unless defined $loader && length $loader && -x $loader;
+		if (length $loader) {
+			my $libexec = &subs::say_piper_dir(&subs::say_piper_dir($loader)) . '/libexec/glibc';
+			my $bundle = &subs::say_piper_dir($piper);
+			return ($loader, '--library-path', "$libexec:$bundle", $piper)
+				if -d $libexec && -d $bundle;
+		}
+		if ($piper eq &subs::home('~/.local/share/jawnos/piper/piper')) {
+			my $runner = JawnOS::Platform::tool_path('glibc-runner');
+			return ($runner, $piper) if $runner;
+		}
 	}
 	return ($piper);
 }
@@ -895,9 +913,8 @@ sub device_wifi_reply {
 }
 
 # The cloud speech model a reply falls back to when this machine has no piper.
-# The Android app runtime is one: it runs no glibc binary and ships no python, so
-# scripts/jawnos_deps.pl skips piper there by design. Piper is still preferred
-# wherever it can speak, so the house voice does not change on a desktop.
+# Piper is still preferred wherever it can speak, so the house voice does not
+# change on a phone that has its bundle or on a desktop.
 sub reply_speech_model {
 	my $model = &subs::setting_grabber({ app => 'mail', setting => 'text_to_audio_assistant' });
 	$model = &subs::setting_grabber({ app => 'mail', setting => 'text_to_audio_assistant', device => 'all' })
@@ -1045,8 +1062,8 @@ sub piper_server_python_ok {
 
 # True only where a warm render is possible at all: piper, a voice model for the
 # chosen voice, and a server that can keep the model (the Python wheel first,
-# then the CLI daemon for a native piper). The phone answers no here (no piper,
-# no python), so it never starts a loop it cannot use.
+# then the CLI daemon for a native piper, which the phone runs under its glibc
+# loader). A machine with no piper never starts a loop it cannot use.
 sub piper_server_available {
 	return 0 unless length &subs::say_piper_binary();
 	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts();
@@ -1197,7 +1214,10 @@ sub piper_server_spawn {
 		return 0 unless defined $piper && length $piper && -x $piper;
 		@cmd = ($^X, $script, '--piper', $piper, '--model', $model,
 			'--port', &piper_server_port(), '--log', $log);
-		push @cmd, '--runner', $argv->[0] if scalar(@{$argv}) > 1;
+		# Every leading runner element (the glibc loader and its --library-path,
+		# or a glibc-runner launcher) goes to the daemon ahead of the piper binary.
+		push @cmd, map { ('--runner', $_) } @{$argv}[0 .. $#{$argv} - 1]
+			if scalar(@{$argv}) > 1;
 		my $espeak_dir = (@{ $espeak || [] } >= 2 && $espeak->[0] eq '--espeak_data')
 			? $espeak->[1] : '';
 		push @cmd, '--espeak-data', $espeak_dir if length $espeak_dir;
@@ -1249,7 +1269,8 @@ sub piper_server_stop_orphans {
 }
 
 # The demand loop, run by President as the 'piper server' subprocessor. Started
-# only where piper can run; the phone has none and skips it. The daemon stops
+# only where piper can run (the phone runs it under its glibc loader; a machine
+# without piper skips it). The daemon stops
 # itself on idle, so the loop owns a process only to reap it; a server a Crew
 # job started on a peer is left to its own timer. The one thing the loop must
 # act on is a voice change: the resident model is the old voice, so it is
@@ -1303,9 +1324,9 @@ sub piper_server_demand_loop {
 	}
 }
 
-# The phone's own voice, written to a file instead of played: the app runtime
-# has no piper and no python, but its Android service can synthesize to a WAV
-# (speech.synth, added in app 0.118.377). The path must be inside getFilesDir(),
+# The phone's own voice, written to a file instead of played: its Android
+# service can synthesize to a WAV (speech.synth, added in app 0.118.377), the
+# fallback where the phone has no piper bundle installed. The path must be inside getFilesDir(),
 # which subs::home() is on the app runtime (files/home). Returns 8 kHz PCM or
 # undef; the caller logs 'device:tts' when it spoke.
 sub device_tts_pcm_8k {

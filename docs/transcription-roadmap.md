@@ -183,13 +183,16 @@ What remains is operational, not transcription accuracy: R6–R8 below.
 - **One timing ledger line per stage** in `voice_ingest` and `watch_reply`:
   `voice: timing stage=asr|brain|command ... since_onset=... since_arrival=...`, plus
   `voice: reply transport=wifi|ble`. One spoken command now answers "where did the time go?".
-- **Reply audio on a machine without piper.** The watch's homebase was the phone (app runtime),
-  which has no piper binary (the dependency step skips it by design) and no python. The reply
-  paths now ask the Crew for a peer with piper (`say.render`, gated on the `piper` tool) and
-  use the 8 kHz PCM it returns, so the house voice stays the house voice; the cloud speech
+- **Reply audio on a machine without piper.** A phone without the piper bundle (or any device
+  with no piper) asks the Crew for a peer with piper (`say.render`, gated on the `piper` tool) and
+  uses the 8 kHz PCM it returns, so the house voice stays the house voice; the cloud speech
   model configured for `text_to_audio_assistant` (`groq:playai-tts`, mapped to
   `canopylabs/orpheus-v1-english` because Groq retired PlayAI) is the last resort. Piper stays
-  first on a desktop.
+  first wherever it can run.
+  The phone now runs the aarch64 Linux bundle under the glibc loader the APK carries
+  (`libbin_ld_linux.so` linked as `usr/bin/ld-linux-aarch64.so.1`, with the glibc libs
+  under `usr/libexec/glibc`): `say_piper_argv` runs `ld-linux --library-path
+  <usr/libexec/glibc>:<bundle>` and `jawnos_deps.pl` stages the bundle beside the voices.
 - **The WiFi reply no longer probes the device's board server** when the clip itself arrived
   over WiFi: the source address proves the device is reachable, so the reply is served over
   WiFi immediately. The probe remains for the BLE path.
@@ -206,8 +209,8 @@ What remains is operational, not transcription accuracy: R6–R8 below.
   it. Measured, same sentence: dev cold 0.86–1.10 s / warm 0.31–0.32 s; ARM Table cold ~2–3 s /
   warm 0.27 s first and 0.21 s repeat.
 - **Android native TTS to file.** App 0.118.377 added `speech.synth` (writes a WAV under
-  `getFilesDir()`). On a mobile runtime with no piper, `reply_pcm_8k` asks the device bridge
-  and transcodes that file to 8 kHz (`device:tts`) before a peer or the cloud, so the
+  `getFilesDir()`). Where a mobile runtime has no piper bundle, `reply_pcm_8k` asks the device
+  bridge and transcodes that file to 8 kHz (`device:tts`) before a peer or the cloud, so the
   sentence stays on the device and the reply is faster than either. Order is warm/local
   piper, device TTS on `mobile`, peer piper, cloud. The render log names the source, so cold
   and warm are measurable: `voice: reply audio piper-warm|piper|device:tts|piper@peer|cloud

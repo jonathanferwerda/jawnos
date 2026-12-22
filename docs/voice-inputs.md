@@ -350,10 +350,12 @@ copy arrives first (`lib/JawnOS/Domain/Ai.pm`, `docs/transcription-roadmap.md`).
    on the dev box and ~2–3 s on the ARM Table; the warm daemon is 0.31–0.32 s on the dev box
    and 0.27 s / 0.21 s (first / repeat) on the ARM Table — warm removes the model load.
 
-   **The phone's own voice first.** App 0.118.377 (versionCode 1375) added `speech.synth`,
-   which writes a WAV inside the app's `getFilesDir()`. On a mobile runtime with no piper,
-   `reply_pcm_8k` asks the bridge and transcodes that file to 8 kHz (`device:tts`) before
-   asking a peer or the cloud. The sentence stays on the device, and the house voice is still
-   preferred wherever piper can run.
+   **The phone's own voice first, then piper.** App 0.118.377 (versionCode 1375) added
+   `speech.synth`, which writes a WAV inside the app's `getFilesDir()`. The phone prefers its
+   own piper bundle when installed (run through the APK's glibc loader, `libbin_ld_linux.so`,
+   with `usr/libexec/glibc` on `--library-path`); where no bundle is present, `reply_pcm_8k`
+   asks the bridge and transcodes that file to 8 kHz (`device:tts`) before asking a peer or
+   the cloud. The sentence stays on the device, and the house voice is still preferred
+   wherever piper can run.
 
 The spoken-input brain those all feed is the guide's; see `docs/voice-brain-handoff.md`.

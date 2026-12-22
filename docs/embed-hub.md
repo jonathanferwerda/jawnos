@@ -243,7 +243,8 @@ binary copied into app data, so it ships as `libbin_llama.so` and
 `files/usr/bin/llama-server` links to it. President starts the local server
 through `perl/Embed.pl`. If the local server is down, the embedding call
 retries the house `all` row (the hub) with the house key; the device setting
-stays local.
+stays local. The embed server has no idle unload: once started it stays
+resident while the house runs, so every Guide/help semantic query is local.
 
 The measured single-query latency was ~0.10 s local on the dev box, ~0.15 s
 local on the Table, ~0.20 s on the phone's llama.cpp server, and ~1.13 s from

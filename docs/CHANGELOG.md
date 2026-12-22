@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6810 - phone piper: run the aarch64 bundle under the APK's glibc loader
 - v0.1.6809 - downloads: the app release names 0.118.541 (jawnos-app-1539-0.118.541.apk)
 - v0.1.6808 - video: update the Studio source-kind refusal test for camera
 - video: native V4L2 camera source and Studio engine camera picker

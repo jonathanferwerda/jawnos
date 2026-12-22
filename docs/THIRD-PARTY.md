@@ -61,6 +61,8 @@ runtime archives carry their own licences (see 2.15).
 | 2.26 | face-api.js Tiny Face Detector, Face Landmark 68 and Face Recognition models | https://github.com/justadudewhohacks/face-api.js (`weights/`) | **MIT** | `public/js/vendor/face-api/weights/` (bundled, unmodified) |
 | 2.27 | MediaPipe Tasks Vision JavaScript 0.10.14 (ESM bundle + wasm loader) | https://github.com/google-ai-edge/mediapipe (npm `@mediapipe/tasks-vision`) | **Apache-2.0** | `public/js/vendor/mediapipe/vision_bundle.mjs`, `wasm/` (bundled, unmodified); text in `LICENSE-mediapipe.txt` |
 | 2.28 | MediaPipe Gesture Recognizer model (float16 v1) | https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task | **Apache-2.0** | `public/js/vendor/mediapipe/gesture_recognizer.task` (bundled, unmodified) |
+| 2.29 | glibc 2.44 runtime (aarch64, Termux glibc package) | https://packages.termux.dev/apt/termux-glibc/ (https://www.gnu.org/software/libc/) | **LGPL-2.1-or-later** | Android APK jniLibs: `libbin_ld_linux.so` (`usr/bin/ld-linux-aarch64.so.1`), `libgc_libc.so`, `libgc_libm.so`, `libgc_libpthread.so`, `libgc_libdl.so`, `libgc_librt.so`, `libgc_libresolv.so`, `libgc_libutil.so`, `libgc_libnss_files.so` (linked under `usr/libexec/glibc/`) |
+| 2.30 | GCC 14.2.1 runtime libraries (libstdc++, libgcc_s, aarch64 Termux glibc package) | https://packages.termux.dev/apt/termux-glibc/ (https://gcc.gnu.org/) | **GPL-3.0-or-later WITH GCC-runtime-library-exception-3.1** | Android APK jniLibs: `libgc_libstdcxx.so`, `libgc_libgcc_s.so` (linked under `usr/libexec/glibc/`) |
 
 ### 2.1 Piper TTS engine
 
@@ -87,7 +89,6 @@ corresponds to the `rhasspy/piper` release asset
   1.52.0: https://github.com/espeak-ng/espeak-ng/tree/1.52.0.
 
 ### 2.2 Piper voice models
-
 The `*.onnx` models (and their `*.onnx.json` configs) are downloaded from the HuggingFace
 **model** repository `rhasspy/piper-voices`. Its `README.md` front-matter declares
 `license: mit`, and the repository's HuggingFace tags include `license:mit`. The related
