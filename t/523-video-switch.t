@@ -132,7 +132,7 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 
 	my $bad = Manager::studio_video_command('switch', { source => { kind => 'nope' } });
 	is($bad->{ok}, 0, 'an unknown source kind is refused');
-	like($bad->{error}, qr/test, path, take, music or publish/, 'the refusal names the accepted kinds');
+	like($bad->{error}, qr/test, path, take, music, publish or camera/, 'the refusal names the accepted kinds');
 
 	my $scalar = Manager::studio_video_command('switch', { source => 'test' });
 	is($scalar->{ok}, 0, 'a source that is not an object is refused');

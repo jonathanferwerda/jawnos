@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6808 - video: update the Studio source-kind refusal test for camera
+- video: native V4L2 camera source and Studio engine camera picker
 - v0.1.6807 - voice: wake lane resolves sound-alike app names and tighten phonetic bounds
 - v0.1.6806 - privacy filter: shield placeholders, filter media content parts, trim non-name contacts, strip edited-image metadata
 - v0.1.6805 - warm windows: four-hour keep-alive for Ollama, whisper and piper
