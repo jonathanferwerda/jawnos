@@ -307,6 +307,20 @@ class PlacementTest(unittest.TestCase):
             placement.movement_line("escape", None, (5.6, 7.2), obstacles=[]),
             "thejawn reason=escape from=? to=6,7 obstacles=0")
 
+    def test_layout_freshness_covers_the_page_heartbeat(self):
+        self.assertEqual(placement.LAYOUT_HEARTBEAT_SECONDS, 30.0)
+        self.assertGreater(placement.LAYOUT_FRESH_SECONDS,
+                           placement.LAYOUT_HEARTBEAT_SECONDS)
+        self.assertTrue(placement.layout_report_fresh(
+            100, 100 + placement.LAYOUT_HEARTBEAT_SECONDS))
+        self.assertTrue(placement.layout_report_fresh(
+            100, 100 + placement.LAYOUT_FRESH_SECONDS))
+        self.assertFalse(placement.layout_report_fresh(
+            100, 100 + placement.LAYOUT_FRESH_SECONDS + 0.1))
+        self.assertFalse(placement.layout_report_fresh(0, 100))
+        self.assertTrue(placement.layout_report_fresh(100, 104, max_age=8))
+        self.assertFalse(placement.layout_report_fresh(100, 120, max_age=8))
+
     def test_page_obstacles_only_apply_while_the_page_is_focused(self):
         page = {"focused": True, "visible": True}
         self.assertTrue(placement.layout_obstacles_fresh(page, 100, 104))
@@ -314,7 +328,8 @@ class PlacementTest(unittest.TestCase):
             {"focused": False, "visible": True}, 100, 104))
         self.assertFalse(placement.layout_obstacles_fresh(
             {"focused": True, "visible": False}, 100, 104))
-        self.assertFalse(placement.layout_obstacles_fresh(page, 100, 120))
+        self.assertTrue(placement.layout_obstacles_fresh(page, 100, 130))
+        self.assertFalse(placement.layout_obstacles_fresh(page, 100, 141))
         self.assertFalse(placement.layout_obstacles_fresh({}, 0, 1))
         self.assertFalse(placement.layout_obstacles_fresh(None, 0, 1))
         # An older report without the focus field keeps its old meaning.

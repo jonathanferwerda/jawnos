@@ -14,6 +14,14 @@ DEFAULT_BOTTOM = 8
 DEFAULT_STEP = 24
 DEFAULT_MARGIN = 6
 
+# The page posts an unchanged layout heartbeat every 30 s
+# (THEJAWN_VOICE_LAYOUT_BEAT_MS in public/js/manager/thejawn_companion.js). A
+# layout report stays live for one heartbeat plus scheduling/network slack, so a
+# focused, still page never reads as stale between heartbeats while a closed or
+# frozen page still hands the glass over after this window.
+LAYOUT_HEARTBEAT_SECONDS = 30.0
+LAYOUT_FRESH_SECONDS = 40.0
+
 
 def box(left, top, width, height):
     return {
@@ -462,7 +470,23 @@ def spot_hinted(spot, hint, now, radius=HINT_RADIUS):
     return abs(left - hleft) <= radius and abs(top - htop) <= radius
 
 
-def layout_obstacles_fresh(layout, at, now, max_age=8.0):
+def layout_report_fresh(at, now, max_age=None):
+    """True when a layout read is recent enough to describe the desk now.
+
+    One window for every widget check (obstacles, spots, fullscreen and
+    adaptive focus) and the page heartbeat it is aligned with: a report stays
+    live for LAYOUT_FRESH_SECONDS, long enough to span the page's unchanged
+    heartbeat plus slack.
+    """
+    if max_age is None:
+        max_age = LAYOUT_FRESH_SECONDS
+    try:
+        return float(now) - float(at or 0.0) <= float(max_age)
+    except (TypeError, ValueError):
+        return False
+
+
+def layout_obstacles_fresh(layout, at, now, max_age=None):
     """True when a page layout report describes the page on the glass now.
 
     A hidden page or one whose window is behind another application reports
@@ -472,10 +496,7 @@ def layout_obstacles_fresh(layout, at, now, max_age=8.0):
     """
     if not isinstance(layout, dict) or not layout:
         return False
-    try:
-        if float(now) - float(at or 0.0) > float(max_age):
-            return False
-    except (TypeError, ValueError):
+    if not layout_report_fresh(at, now, max_age):
         return False
     if layout.get("visible") is False:
         return False

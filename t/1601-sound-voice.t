@@ -401,6 +401,11 @@ like($placement, qr{def choose_spot}, 'placement ranks a clear usual spot first'
 like($placement, qr{def tickle_step}, 'placement owns the rapid-hover meter');
 like($placement, qr{def spot_hinted}, 'and the not-here hint check');
 like($placement, qr{def layout_obstacles_fresh}, 'and the focused-page obstacle gate');
+like($placement, qr{LAYOUT_HEARTBEAT_SECONDS = 30\.0}, 'layout freshness is aligned with the page\'s 30s heartbeat');
+like($placement, qr{LAYOUT_FRESH_SECONDS = 40\.0}, 'with one heartbeat plus slack');
+like($placement, qr{def layout_report_fresh}, 'one freshness check for every widget layout decision');
+like($widget, qr{layout_every = min\(every, 6\)}, 'the Idle layout poll stays inside the freshness window');
+like($widget, qr{not placement\.layout_report_fresh\(at, time\.time\(\)\)}, 'the widget uses the shared freshness check');
 like($placement, qr{def remember_spot}, 'a person\'s drop is remembered as a usual spot');
 my $routes = do { open my $fh, '<', "$root/lib/JawnOS/Routes/manager_sound.pm" or die $!; local $/; <$fh> };
 like($routes, qr{/manager/sound/wake/layout}, 'the page can report its layout to the manager');

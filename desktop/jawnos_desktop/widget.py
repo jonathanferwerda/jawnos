@@ -4995,7 +4995,11 @@ class FloatingJawn:
                 every, pause = 6, 3.0
             else:
                 every, pause = 3, 2.0
-            if ticks % every == 0:
+            # Keep the layout heartbeat inside the freshness window even in
+            # Idle: 6 ticks is 6s/18s/30s for Active/Calm/Idle, all under the
+            # page's 30s heartbeat and placement.LAYOUT_FRESH_SECONDS.
+            layout_every = min(every, 6)
+            if ticks % layout_every == 0:
                 try:
                     raw = self.client.get_text("/manager/sound/wake/layout",
                                                timeout=5, limit=500000)
@@ -5317,7 +5321,7 @@ class FloatingJawn:
         with self.layout_lock:
             layout = dict(self.layout)
             at = self.layout_at
-        if not layout or time.time() - at > 8:
+        if not layout or not placement.layout_report_fresh(at, time.time()):
             return None, 0, False
         page = layout.get("spots") if isinstance(layout.get("spots"), dict) else {}
         spot = page.get("manual") if isinstance(page.get("manual"), dict) else None
@@ -5373,7 +5377,7 @@ class FloatingJawn:
         with self.layout_lock:
             layout = dict(self.layout)
             at = self.layout_at
-        if not layout or time.time() - at > 8:
+        if not layout or not placement.layout_report_fresh(at, time.time()):
             layout = {}
         spots = []
         if self.manual_spot:
@@ -5419,7 +5423,7 @@ class FloatingJawn:
         with self.layout_lock:
             layout = dict(self.layout)
             at = self.layout_at
-        if not layout or time.time() - at > 8:
+        if not layout or not placement.layout_report_fresh(at, time.time()):
             return False
         return bool(layout.get("fullscreen"))
 
@@ -5432,7 +5436,7 @@ class FloatingJawn:
         with self.layout_lock:
             layout = dict(self.layout)
             at = self.layout_at
-        if not layout or time.time() - at > 8:
+        if not layout or not placement.layout_report_fresh(at, time.time()):
             return False
         if layout.get("visible") is False:
             return False

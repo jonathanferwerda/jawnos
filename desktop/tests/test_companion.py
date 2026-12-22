@@ -324,6 +324,8 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         self.assertIn("every, pause = 10, 5.0", poll)
         self.assertIn("layout_content(self.layout)", poll)
         self.assertIn("if changed:", poll)
+        self.assertIn("layout_every = min(every, 6)", poll)
+        self.assertIn("ticks % layout_every == 0", poll)
         self.assertIn("ticks % (every * 2) == 0", poll)
         self.assertIn("_watch_layout_file()", self.source)
 

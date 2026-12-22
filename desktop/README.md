@@ -325,6 +325,10 @@ console and keep the last 200 on `window.thejawnOverlayLogLines` /
 `window.thejawnCompanionLogLines`. Layout-change lines (`thejawn layout ...`,
 `layout changed [...]`) show which report field woke the avoidance pass, which
 is the quickest way to explain a face that moves while the desk looks still.
+Layout freshness is the page's 30 s heartbeat plus slack
+(`placement.LAYOUT_FRESH_SECONDS`), and the Idle layout poll stays inside that
+window, so a focused but still page never reads as stale and makes adaptive
+flash both Jawns.
 
 A voice turn shares the typed Guide's abilities: the deterministic intent chain,
 the general `data` read, definitions, gestures and app actions run through
