@@ -1663,6 +1663,27 @@ impl Server {
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = UplinkStatus::off();
         }
 
+        // A plan with a `voice` source publishes the echo-cancelled microphone
+        // through the engine's own null sink. The sink and its drain thread live
+        // with the patch, so stopping or replacing the plan cleans them up.
+        let voice = if patchbay.wants_voice()
+            && matches!(self.config.backend, BackendKind::Alsa | BackendKind::PipeWire)
+        {
+            match crate::voice::VoiceOutput::start(self.config.rate) {
+                Ok((output, producer)) => {
+                    patchbay.attach_voice(Arc::new(producer));
+                    Some(output)
+                }
+                Err(error) => {
+                    eprintln!("jawn-audio: voice: {error}");
+                    patchbay.voice_unavailable();
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let summary = patchbay.summary().clone();
         let params = patchbay.params();
         let source_params = patchbay.source_params();
@@ -1730,6 +1751,7 @@ impl Server {
                     executable,
                     handset,
                     uplink,
+                    voice,
                     bus_ids,
                     tap,
                     alive,
@@ -1754,14 +1776,11 @@ impl Server {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .json();
+        // A running patch's summary is live: the voice state moves from
+        // `pending` to `capturing` when the capture opens, and a source
+        // effect change is reflected without restarting the engine. A refused
+        // replacement still records its own `plan_error` over the old patch.
         match &self.boot {
-            BootPlan::Armed(summary) => format!(
-                "{head},\"machine\":\"{}\",\"plan\":{{{}}},{},\"uplink\":{}}}",
-                jawn_audio::loopback::json_escape(&self.config.machine),
-                summary.json(),
-                self.gateway.fragment(),
-                uplink
-            ),
             BootPlan::Error(message) => format!(
                 "{head},\"machine\":\"{}\",\"plan_error\":\"{}\",{},\"uplink\":{}}}",
                 jawn_audio::loopback::json_escape(&self.config.machine),
@@ -1769,6 +1788,20 @@ impl Server {
                 self.gateway.fragment(),
                 uplink
             ),
+            BootPlan::Armed(fallback) => {
+                let live = self
+                    .patch
+                    .as_ref()
+                    .map(|session| session.snapshot().summary);
+                let summary = live.as_ref().unwrap_or(fallback);
+                format!(
+                    "{head},\"machine\":\"{}\",\"plan\":{{{}}},{},\"uplink\":{}}}",
+                    jawn_audio::loopback::json_escape(&self.config.machine),
+                    summary.json(),
+                    self.gateway.fragment(),
+                    uplink
+                )
+            }
         }
     }
 
@@ -10298,6 +10331,9 @@ struct PatchSession {
     /// The peer uplink thread, when `--uplink` is configured and the plan has
     /// a routed peer source. Stopped and joined with the patch.
     uplink: Option<Uplink>,
+    /// The echo-cancelled voice sink and its drain thread, when the plan has a
+    /// local `voice` source. Stopped and joined with the patch.
+    voice: Option<crate::voice::VoiceOutput>,
     /// The plan's bus ids, in compile order: a bus take may name only one of
     /// these.
     bus_ids: Vec<String>,
@@ -10340,6 +10376,9 @@ impl PatchSession {
         }
         if let Some(mut uplink) = self.uplink.take() {
             uplink.stop();
+        }
+        if let Some(mut voice) = self.voice.take() {
+            voice.finish();
         }
         if joined.is_err() {
             let mut status = self
@@ -10934,7 +10973,8 @@ impl SocketPatchSink<'_> {
         );
         let mut live = 0;
         for input in &mut self.inputs {
-            match (input.live.is_some(), wanted) {
+            let want = input.spec.always || wanted;
+            match (input.live.is_some(), want) {
                 (false, true) => {
                     let node = input
                         .spec
@@ -10997,6 +11037,16 @@ impl SocketPatchSink<'_> {
         }
         if current.captures_in != captures_in {
             current.captures_in = captures_in;
+        }
+        let voice = self.patchbay.summary();
+        if current.summary.voice != voice.voice {
+            current.summary.voice = voice.voice;
+        }
+        if current.summary.voice_id != voice.voice_id {
+            current.summary.voice_id = voice.voice_id.clone();
+        }
+        if current.summary.voice_node != voice.voice_node {
+            current.summary.voice_node = voice.voice_node.clone();
         }
     }
 
@@ -13820,6 +13870,9 @@ break"}"#).is_err());
                         mode: "playback",
                         peer: "off",
                         player: "off",
+                        voice: "off",
+                        voice_id: String::new(),
+                        voice_node: String::new(),
                     },
                     system: capture.to_string(),
                     captures: "live".to_string(),

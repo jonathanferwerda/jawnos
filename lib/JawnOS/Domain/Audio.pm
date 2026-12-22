@@ -723,7 +723,7 @@ sub audio_plan_source_node_write {
 
 	my $plan = &audio_plan_read();
 	my ($source) = grep {
-		($_->{kind} || '') eq 'input'
+		(($_->{kind} || '') eq 'input' || ($_->{kind} || '') eq 'voice')
 			&& JawnOS::Audio::Plan::audio_plan_on_this_machine($_->{machine})
 			&& ($_->{channel} || 0) == $channel
 	} @{ $plan->{sources} };
@@ -1109,7 +1109,8 @@ sub _audio_profile_repoint {
 	my $saved = &audio_plan_read();
 	my $changed = 0;
 	foreach my $source (@{ $saved->{sources} || [] }) {
-		next unless ( $source->{kind} || '' ) eq 'input';
+		next unless ( $source->{kind} || '' ) eq 'input'
+			|| ( $source->{kind} || '' ) eq 'voice';
 		next unless JawnOS::Audio::Plan::audio_plan_on_this_machine($source->{machine});
 		next unless defined $source->{node} && $source->{node} =~ /\Q$bus\E/;
 		$source->{node} = '';

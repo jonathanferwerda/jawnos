@@ -225,7 +225,10 @@ class EchoCancelTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(voice.aec_state_path()))
         self.assertTrue(any(c[:2] == ("load-module", "module-echo-cancel")
                             and "source_master=mic-default" in c
-                            and "sink_master=master" in c for c in calls))
+                            and "sink_master=master" in c
+                            and ("aec_args=" + voice.AEC_ARGS) in c
+                            and voice.AEC_ARGS == "webrtc.mobile_mode=true"
+                            for c in calls))
         self.assertIn(("move-sink-input", "11", voice.AEC_SINK), calls)
         self.assertNotIn(("move-sink-input", "12", voice.AEC_SINK), calls)
 
@@ -1174,6 +1177,10 @@ class EngineTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def _serve(self, payload):
+        try:
+            os.unlink(self.sock_path)
+        except OSError:
+            pass
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(self.sock_path)
         server.listen(1)
@@ -1204,6 +1211,71 @@ class EngineTests(unittest.TestCase):
         summary = voice.engine_summary(status)
         self.assertEqual(voice.resolve_input({"input": "engine"}, summary),
                          "alsa_input.usb-Mic")
+
+    def test_the_engine_voice_source_replaces_the_module_canceller(self):
+        self._serve({"ok": True, "plan": {
+            "inputs": [{"id": "mic", "node": "alsa_input.usb-Mic"}],
+            "voice": "capturing",
+            "voice_source": {"id": "laptop-voice", "node": "jawn_voice_aec.monitor"},
+        }})
+        status = voice.audio_engine_status()
+        self.assertEqual(voice.engine_voice_node(status), "jawn_voice_aec.monitor")
+        summary = voice.engine_summary(status)
+        self.assertTrue(summary["aec"])
+        self.assertEqual(voice.resolve_input({"input": "engine"}, summary),
+                         "jawn_voice_aec.monitor")
+        self.assertEqual(
+            voice.resolve_input({"input": "engine", "filter_machine": 0}, summary),
+            "alsa_input.usb-Mic")
+
+    def test_an_engine_voice_source_needs_capturing_and_a_node(self):
+        self._serve({"ok": True, "plan": {
+            "voice": "pending",
+            "voice_source": {"id": "mic", "node": "jawn_voice_aec.monitor"},
+        }})
+        status = voice.audio_engine_status()
+        self.assertEqual(voice.engine_voice_node(status), "")
+        self._serve({"ok": True, "plan": {
+            "voice": "capturing",
+            "voice_source": {"id": "mic", "node": "@DEFAULT_SOURCE@"},
+        }})
+        status = voice.audio_engine_status()
+        self.assertEqual(voice.engine_voice_node(status), "")
+
+    def test_the_engine_canceller_skips_the_module_and_falls_back(self):
+        daemon = voice.Daemon()
+        daemon.settings = dict(voice.DEFAULTS)
+        daemon.settings["input"] = "engine"
+        daemon.engine = {"ok": True, "input": "alsa_input.usb-Mic",
+                         "aec": True, "aec_node": "jawn_voice_aec.monitor"}
+        daemon.resolved_input = voice.resolve_input(daemon.settings, daemon.engine)
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(daemon.aec, "start") as start, \
+                mock.patch.object(voice, "_source_volume_percent", return_value=56), \
+                mock.patch.object(voice, "_pactl_source_names",
+                                  return_value={"alsa_input.usb-Mic"}), \
+                mock.patch.object(voice, "_pactl") as pactl:
+            daemon._ensure_aec()
+            self.assertTrue(daemon.engine_aec)
+            self.assertTrue(daemon._echo_active())
+            start.assert_not_called()
+            self.assertEqual(daemon.resolved_input, "jawn_voice_aec.monitor")
+            self.assertIn(mock.call("set-source-volume", "alsa_input.usb-Mic",
+                                    "30%", timeout=2), pactl.call_args_list)
+            daemon._stop_aec()
+            self.assertIn(mock.call("set-source-volume", "alsa_input.usb-Mic",
+                                    "56%", timeout=2), pactl.call_args_list)
+            self.assertFalse(daemon.engine_aec)
+            self.assertFalse(daemon._echo_active())
+
+        daemon.engine = {"ok": True, "input": "alsa_input.usb-Mic",
+                         "aec": False, "aec_node": ""}
+        daemon.resolved_input = voice.resolve_input(daemon.settings, daemon.engine)
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(daemon.aec, "start", return_value=True) as start:
+            daemon._ensure_aec()
+        self.assertFalse(daemon.engine_aec)
+        start.assert_called_once_with("engine", "alsa_input.usb-Mic")
 
     def test_a_microphone_source_wins_over_the_guitar(self):
         self._serve({"ok": True, "plan": {"inputs": [

@@ -123,6 +123,19 @@ local $ENV{PATH} = tempdir(CLEANUP => 1);
 	};
 	is(JawnOS::Audio::SystemMix::plan_mode($unrouted, ''), 'playback',
 		'an unrouted input needs playback only');
+
+	my $voice = {
+		sources => [
+			{ id => 'mic', kind => 'voice', machine => 'vivotop', channel => 0 },
+		],
+		buses   => [],
+		sinks   => [],
+		routes  => [],
+	};
+	is(JawnOS::Audio::SystemMix::plan_mode($voice, 'vivotop'), 'duplex',
+		'a local voice source needs the card capture even with no route');
+	is(JawnOS::Audio::SystemMix::plan_mode($voice, 'table'), 'playback',
+		'and a voice source for another machine does not');
 }
 
 # --- a device change while manage is on asks the old engine to quit ---------

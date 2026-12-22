@@ -385,6 +385,26 @@ sub route {
 		'a node on a sink is refused on save');
 }
 
+# --- a voice source is the engine's echo-cancelled microphone --------------
+{
+	my $voice = normalize({
+		sources => [ source('mic', kind => 'voice', node => 'alsa_input.usb-Mic') ],
+		buses   => [],
+		sinks   => [],
+		routes  => [],
+	});
+	is($voice->{sources}[0]{kind}, 'voice', 'a voice source is kept with its kind');
+	is($voice->{sources}[0]{node}, 'alsa_input.usb-Mic', 'and it may name its capture node');
+	ok(valid({ sources => [ source('mic', kind => 'voice', node => 'alsa_input.usb-Mic') ],
+		buses => [], sinks => [], routes => [] }), 'a voice source with a node is valid');
+	ok(!valid({ sources => [ source('mic', kind => 'voice', node => '-device') ],
+		buses => [], sinks => [], routes => [] }), 'and a bad node is refused like an input\'s');
+	my $device_voice = normalize({
+		sources => [ source('mic', kind => 'voice', node => 'alsa_input.usb-Mic') ],
+		buses => [], sinks => [], routes => [] });
+	is($device_voice->{sources}[0]{node}, 'alsa_input.usb-Mic', 'the read path keeps a valid voice node');
+}
+
 # --- declared latency --------------------------------------------------------
 {
 	my $raw = {

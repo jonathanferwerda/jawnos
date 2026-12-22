@@ -151,6 +151,7 @@
 				<input type="text" id="sound_source_id" placeholder="<%= &subs::ui('source name') %>">
 				<select id="sound_source_kind">
 					<option value="input">input</option>
+					<option value="voice">voice</option>
 					<option value="player">player</option>
 					<option value="peer">peer</option>
 					<option value="handset">handset</option>

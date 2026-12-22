@@ -10,6 +10,7 @@
 mod patchbay;
 mod system_capture;
 mod socket;
+mod voice;
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
@@ -2775,6 +2776,23 @@ fn run_patch(options: &Options) -> Result<ExitCode, String> {
     // when the plan declares a `handset` source. A sink this machine does not
     // offer is reported silent; the rest of the patch still runs.
     let handset = attach_patch_handset(options, &mut patchbay);
+    let voice = if patchbay.wants_voice()
+        && matches!(options.backend, BackendKind::Alsa | BackendKind::PipeWire)
+    {
+        match crate::voice::VoiceOutput::start(options.rate) {
+            Ok((output, producer)) => {
+                patchbay.attach_voice(Arc::new(producer));
+                Some(output)
+            }
+            Err(error) => {
+                eprintln!("jawn-audio: voice: {error}");
+                patchbay.voice_unavailable();
+                None
+            }
+        }
+    } else {
+        None
+    };
     // The summary is taken before the ALSA arm moves the graph to the device
     // loop, and it is what the report says either way.
     let summary = patchbay.summary().clone();
@@ -2812,6 +2830,9 @@ fn run_patch(options: &Options) -> Result<ExitCode, String> {
     // graph, so the process handle is all that is left here.
     if let Some(mut capture) = handset {
         capture.stop();
+    }
+    if let Some(mut output) = voice {
+        output.finish();
     }
 
     match outcome {

@@ -42,7 +42,10 @@ With **Ignore sound playing on this machine** on (the `filter_machine` setting),
 daemon first loads PipeWire/PulseAudio's WebRTC echo-cancel module with a private source
 and sink, moves the playback streams on the machine's default sink into that sink (it
 forwards them to the real sink, so nothing is silenced), and captures the cancelled
-source. The show or song is cancelled at any volume while the person's voice passes
+source. It asks the canceller for WebRTC's mobile AEC: full AEC3 pins a core at
+~47% after any playback has gone through the module on the laptop, while the
+mobile canceller holds ~6% and cancels the built-in speakers at least as well.
+The show or song is cancelled at any volume while the person's voice passes
 through, and a new playback stream is moved into the canceller within a few seconds; on
 stop or a route change the streams are moved back and the module is unloaded. While the
 canceller runs, the microphone source volume is held at 30% (restored on stop) so a loud
@@ -54,6 +57,15 @@ back to capturing the monitor source and comparing short-time level envelopes wi
 microphone every 100 ms; machine-only frames are fed to the wake gate and pre-roll as
 silence while the person speaking over it passes through. The fallback is a few thousand
 arithmetic ops a tick in pure Python, with no FFT and no second model.
+
+When the audio engine owns the machine and the plan declares a local `voice` source,
+the listener captures the engine's published `jawn_voice_aec.monitor` instead and does
+not load the PipeWire module at all. The engine subtracts its own output block from the
+microphone with a pure-Rust echo canceller, plays the cleaned voice into a private null
+sink, and reports the source as `voice_source` in its status; `input: engine` follows it
+until the engine or plan goes away, then falls back to the module path. While it
+runs the listener holds the engine's microphone source at 30% and restores it on
+stop, the same protection against clipping the captured echo.
 
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
 the privacy default this file asked for. A wake claims the room through the house arbiter

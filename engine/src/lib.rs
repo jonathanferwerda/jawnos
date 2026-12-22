@@ -13,6 +13,7 @@
 // The `jawn-asr` command line, model-file discovery and JSON output. Always
 // compiled: they need no C library, so the default suite tests them
 // (docs/engine-asr.md).
+pub mod aec;
 pub mod asr_args;
 pub mod auth;
 pub mod backends;
@@ -69,6 +70,7 @@ pub mod sherpa;
 pub mod speaker;
 
 pub use auth::{mac_tag, tags_match, MAC_LEN};
+pub use aec::EchoCanceller;
 pub use backends::{availability, Availability, BackendKind, RunReport};
 pub use bearing::{
     audio_stream, is_audio_stream, Accepted, AudioBearer, AudioReceiver, BearerError,

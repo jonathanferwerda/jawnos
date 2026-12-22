@@ -44,6 +44,11 @@ FRAME_MS = 10
 SILENCE_FRAME = b"\x00" * FRAME_BYTES
 AEC_SOURCE = "jawn_voice_aec_source"
 AEC_SINK = "jawn_voice_aec_sink"
+# Full WebRTC AEC3 runs ~8x hotter than the mobile canceller after a playback
+# stream has passed through the module (47% vs 6% of a core on the laptop), and
+# its residual on the laptop speakers was no better. Pass the key with the
+# `webrtc.` prefix: the PipeWire pulse wrapper only renames its own short names.
+AEC_ARGS = "webrtc.mobile_mode=true"
 # The built-in microphone clips over a loud speaker, and a clipped echo cannot
 # be cancelled. This gain is low enough to stay linear at 100% output while a
 # near-end voice still crosses the gate; the original is restored on stop.
@@ -135,6 +140,11 @@ def aec_state_path():
     return os.path.join(core_paths.state_dir(), "voice-aec.json")
 
 
+def engine_mic_state_path():
+    """The marker that lets a crash recovery put the engine microphone back."""
+    return os.path.join(core_paths.state_dir(), "voice-engine-mic.json")
+
+
 def mute_path():
     """The token file the manager writes to mute the reply now speaking."""
     return os.path.join(core_paths.state_dir(), "voice-mute")
@@ -222,6 +232,30 @@ def audio_engine_status(timeout=1.0):
     return answer if isinstance(answer, dict) else None
 
 
+def engine_voice_node(status=None):
+    """The engine's published echo-cancelled source, or ''.
+
+    A managed plan's `voice` source is the microphone the engine cancels
+    against its own output and publishes as `jawn_voice_aec.monitor`. The
+    listener captures that node instead of loading `module-echo-cancel`; when
+    the engine is not managing this machine the plan has no voice source and
+    the listener falls back to the module.
+    """
+    status = status if status is not None else audio_engine_status()
+    plan = (status or {}).get("plan") if isinstance(status, dict) else None
+    if not isinstance(plan, dict):
+        return ""
+    if str(plan.get("voice") or "") != "capturing":
+        return ""
+    source = plan.get("voice_source")
+    if not isinstance(source, dict):
+        return ""
+    node = str(source.get("node") or "")
+    if not node or node == "@DEFAULT_SOURCE@":
+        return ""
+    return node
+
+
 def engine_input_node(status=None):
     """The patchbay's first bound input node, or ''.
 
@@ -279,6 +313,8 @@ def engine_summary(status=None):
     return {
         "ok": bool(isinstance(status, dict) and status.get("ok")),
         "input": engine_input_node(status),
+        "aec": bool(engine_voice_node(status)),
+        "aec_node": engine_voice_node(status),
         "patching": bool(plan),
         "mode": str(plan.get("mode") or ""),
         "inputs": len(plan.get("inputs") or []) if isinstance(plan.get("inputs"), list) else 0,
@@ -297,7 +333,9 @@ def resolve_input(settings, engine=None):
     if choice != "engine":
         return choice
     summary = engine if isinstance(engine, dict) else engine_summary()
-    return str(summary.get("input") or "")
+    aec = (str(summary.get("aec_node") or "")
+           if settings.get("filter_machine", True) else "")
+    return str(aec or summary.get("input") or "")
 
 
 def load_settings():
@@ -1017,6 +1055,7 @@ class EchoCancel:
         out = _pactl(
             "load-module", "module-echo-cancel",
             "use_master_format=1", "aec_method=webrtc",
+            "aec_args=" + AEC_ARGS,
             "source_name=" + AEC_SOURCE, "sink_name=" + AEC_SINK,
             "source_master=" + source_master, "sink_master=" + master_sink,
             timeout=5)
@@ -1635,6 +1674,8 @@ class Daemon:
         self.monitor_failed = False
         self.machine_filter = MachineAudioFilter(self.log)
         self.aec = EchoCancel(self.log)
+        self.engine_aec = False
+        self.engine_mic_gain = None
         self.aec_check_at = 0.0
         self.gate_audio_at = 0.0
         self.state_at = 0.0
@@ -1689,7 +1730,7 @@ class Daemon:
             "capturing": self.capture is not None,
             "speaking": bool(self.speaking),
             "conversation_active": bool(self.conversation_active),
-            "filter": ("echo" if self.aec.active()
+            "filter": ("echo" if self._echo_active()
                        else ("monitor" if self.monitor else "")),
         })
         try:
@@ -1710,6 +1751,7 @@ class Daemon:
         self.log.info("voice daemon starting")
         Ducker.recover(self.log)
         self.aec.recover()
+        self._engine_mic_recover()
         self._publish(running=True, error="")
         while not self.stop_event.is_set():
             if not self.settings.get("enabled"):
@@ -1803,10 +1845,31 @@ class Daemon:
         return False, ("no microphone produced audio; check the input setting "
                        "(`jawnosctl voice status`)")
 
+    def _echo_active(self):
+        """True when this listener's microphone is already echo-cancelled.
+
+        Either the PipeWire module owns the canceller or the managed engine
+        published an AEC source; both mean no monitor fallback and the echo
+        residue gate.
+        """
+        return bool(self.aec.active() or self.engine_aec)
+
     def _ensure_aec(self):
+        self.engine_aec = False
         if not self.settings.get("filter_machine", True):
             self._stop_aec()
             return
+        engine_aec = (str(self.engine.get("aec_node") or "")
+                      if self.resolved_input
+                      == str(self.engine.get("aec_node") or "") else "")
+        if engine_aec:
+            if self.aec.active():
+                self._stop_aec()
+            self.engine_aec = True
+            self._engine_mic_lower(str(self.engine.get("input") or ""))
+            self.log.info("listening through the engine's echo-cancelled microphone")
+            return
+        self._engine_mic_restore()
         setting = self.settings.get("input") or ""
         if self.aec.active() and self.aec.matches(setting, self.resolved_input):
             return
@@ -1817,7 +1880,66 @@ class Daemon:
         else:
             self.log.info("echo cancellation unavailable; using the monitor envelope filter")
 
+    def _engine_mic_lower(self, node):
+        """Hold the engine's microphone source at the same low gain the module
+        path uses, so a loud speaker cannot clip the captured echo before the
+        canceller sees it. Restored by `_engine_mic_restore` on stop."""
+        if not node:
+            return
+        if self.engine_mic_gain and self.engine_mic_gain[0] == node:
+            return
+        self._engine_mic_restore()
+        original = _source_volume_percent(node)
+        if original is not None and original > AEC_MIC_VOLUME:
+            path = engine_mic_state_path()
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump({"node": node, "source_volume": original}, fh)
+                    fh.write("\n")
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, path)
+            except OSError:
+                pass
+            _pactl("set-source-volume", node, "%d%%" % AEC_MIC_VOLUME, timeout=2)
+            self.engine_mic_gain = (node, original)
+
+    def _engine_mic_restore(self):
+        if not self.engine_mic_gain:
+            return
+        node, original = self.engine_mic_gain
+        self.engine_mic_gain = None
+        if node in _pactl_source_names():
+            _pactl("set-source-volume", node, "%d%%" % original, timeout=2)
+        try:
+            os.unlink(engine_mic_state_path())
+        except OSError:
+            pass
+
+    def _engine_mic_recover(self):
+        """Undo a lowered engine microphone a crashed listener left behind."""
+        path = engine_mic_state_path()
+        data = None
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            node = str(data.get("node") or "")
+            volume = data.get("source_volume")
+            if node and isinstance(volume, int) and volume > 0:
+                if node in _pactl_source_names():
+                    _pactl("set-source-volume", node, "%d%%" % volume, timeout=2)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
     def _stop_aec(self):
+        self.engine_aec = False
+        self._engine_mic_restore()
         if self.aec.active():
             self.aec.stop()
             self.log.info("echo cancellation stopped; audio routing restored")
@@ -1840,6 +1962,19 @@ class Daemon:
                     "to the microphone", error)
                 self._stop_aec()
                 ok, error = self._open_microphone(self.resolved_input)
+            if not ok and self.engine_aec:
+                self.log.warning(
+                    "the engine's echo-cancelled source did not open (%s); "
+                    "falling back to the module canceller", error)
+                self.engine_aec = False
+                self.engine = dict(self.engine)
+                self.engine["aec"] = False
+                self.engine["aec_node"] = ""
+                self.resolved_input = str(self.engine.get("input") or "")
+                self._ensure_aec()
+                device = (self.aec.source if self.aec.active()
+                          else self.resolved_input)
+                ok, error = self._open_microphone(device)
             if not ok:
                 raise VoiceError(error)
         if self.gate is None or not self.gate.alive():
@@ -1864,7 +1999,7 @@ class Daemon:
                 self.notified_on = True
                 self._notice("listening", 'Listening for "%s".' % MODES.get(
                     self.settings.get("mode"), "the wake word"), persistent=True)
-        if self.aec.active():
+        if self._echo_active():
             self._close_monitor()
         elif self.settings.get("filter_machine", True):
             self._ensure_monitor()
@@ -1993,8 +2128,12 @@ class Daemon:
                 status = audio_engine_status()
                 if engine_usable(status):
                     summary = engine_summary(status)
-                    node = str(summary.get("input") or "")
-                    if node != self.resolved_input:
+                    node = resolve_input(self.settings, summary)
+                    want_aec = (bool(summary.get("aec"))
+                                if self.settings.get("filter_machine", True)
+                                else False)
+                    had_aec = bool(self.engine.get("aec"))
+                    if node != self.resolved_input or want_aec != had_aec:
                         self.log.info("the engine's input changed to %s; reopening the mic",
                                       node or "(system default)")
                         self.engine = summary
@@ -2085,7 +2224,7 @@ class Daemon:
         if (mon_frame is not None
                 and self.settings.get("filter_machine", True)):
             suppressed = self.machine_filter.feed(frame, mon_frame)
-        elif self.aec.active() and self.capture is None:
+        elif self._echo_active() and self.capture is None:
             # The echo canceller leaves a quiet residual of the show; the VAD
             # feature front-end normalises that residue to full scale, so keep
             # anything under the room/echo floor out of the gate and pre-roll.
@@ -2178,7 +2317,7 @@ class Daemon:
 
     def _speech(self, level):
         floor = self.floor if self.floor is not None else 0.0
-        if self.aec.active():
+        if self._echo_active():
             # The echo-cancelled microphone runs at a lower gain so a loud
             # speaker cannot clip it; the residual is gated out anyway, so the
             # endpoint threshold must follow the quieter voice or a sentence

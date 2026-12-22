@@ -47,6 +47,20 @@ source, and a machine whose plan is not armed falls back to the system default.
 The reading is one line on the engine socket, cached by the daemon for five
 seconds, so a busy engine is simply "keep the last input", not a restart.
 
+**The engine's AEC stage.** A plan's local `voice` source is the microphone with
+pure-Rust acoustic echo cancellation in front of it (`engine/src/aec.rs`: a
+partitioned block frequency-domain adaptive filter, 16 × 256 = 4096 taps, about
+85 ms at 48 kHz, constrained and per-bin normalized with a relative power
+floor). The patchbay learns the
+room path from the previous block's final output to the microphone, suppresses
+nothing else, and publishes the cleaned mono voice into a private null sink
+`jawn_voice_aec` (monitor `jawn_voice_aec.monitor`) through a `pacat` drain
+(`engine/src/voice.rs`). The status reports `voice`, `voice_id` and
+`voice_source`; the desktop listener's `input: engine` follows that node and
+skips `module-echo-cancel`, falling back to the module when the plan or engine
+does not publish it. A voice source needs the card's capture even with no route
+of its own, so `SystemMix::plan_mode` keeps a managed machine on `duplex`.
+
 **Where a guitar stands, 2026-11-17.** Everything below the browser works: capture at 2.7 ms on
 `table`, one to N tracks, the inserts, playback through the strips, overdub with a measured start
 offset, a control socket and a supervisor. The **live monitoring path** — input → its strip → the

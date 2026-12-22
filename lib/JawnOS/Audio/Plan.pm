@@ -23,7 +23,7 @@ use Scalar::Util qw(blessed looks_like_number);
 
 # A source is anything that makes samples; a sink is anything that takes them.
 # Anything else is either a bus or a typo, and neither belongs in these lists.
-our @audio_plan_source_kinds = qw(input player peer handset device);
+our @audio_plan_source_kinds = qw(input voice player peer handset device);
 our @audio_plan_sink_kinds   = qw(interface speakers zone peer);
 
 # A bus may feed a bus (a send), but only so far. The limit is the number of
@@ -404,7 +404,7 @@ sub _audio_plan_node {
 	# fails the charset is dropped rather than carried to the engine, where it
 	# would be a command option rather than a source.
 	my $node = _audio_plan_text($entry->{node});
-	$node = undef unless defined $node && $kind eq 'input' && audio_plan_node_valid($node);
+	$node = undef unless defined $node && ($kind eq 'input' || $kind eq 'voice') && audio_plan_node_valid($node);
 	# A peer's placement is bounded by what the engine accepts: the non-negative
 	# rule below, plus the engine's sanity limit. A local input keeps the whole
 	# non-negative range; the engine does not place that declaration on this path.
@@ -684,7 +684,7 @@ sub _audio_plan_valid_node {
 		return 0 if ref $node;
 		$node = '' unless defined $node;
 		if (length "$node") {
-			return 0 unless $kind eq 'input' && audio_plan_node_valid($node);
+			return 0 unless ($kind eq 'input' || $kind eq 'voice') && audio_plan_node_valid($node);
 		}
 	}
 	# The source's own trim, before its inserts. A sink has no trim of its own.

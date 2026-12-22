@@ -14,7 +14,9 @@
 //!
 //! * **A node the machine cannot bind is silent, not fatal.** A plan may name a
 //!   phone, a peer machine or a zone. On this machine an `input` source is a
-//!   capture channel, a `device` source is the machine's own system mix (Music,
+//!   capture channel, a `voice` source is a microphone the engine echo-cancels
+//!   against its own output and publishes for the desktop listener, a `device`
+//!   source is the machine's own system mix (Music,
 //!   video, notifications, calls), a `handset` source is the reception mixer's
 //!   screened-call monitor (`jawn_call_in.monitor`), a `peer` source is another
 //!   machine's input carried over the uplink (`uplink.rs`), a `player` source is
@@ -66,7 +68,7 @@ use crate::system_capture::DEFAULT_INPUT;
 /// `player` is a Studio app's own PCM carried by this machine's local audio
 /// input. Each kind asks for a different capture, and none of them borrows an
 /// interface channel unless it is an `input`.
-const SOURCE_KINDS: &[&str] = &["input", "player", "peer", "handset", "device"];
+const SOURCE_KINDS: &[&str] = &["input", "voice", "player", "peer", "handset", "device"];
 
 /// The sink kinds a saved plan may name. `interface` and `speakers` are the
 /// local stereo output; `zone` and `peer` are elsewhere.
@@ -121,6 +123,9 @@ struct Source {
     node: Option<String>,
     system: bool,
     handset: bool,
+    /// A microphone the engine echo-cancels against its own output and
+    /// publishes to the desktop listener as `VOICE_SOURCE`.
+    voice: bool,
     /// Another machine's input on the uplink. It has no interface channel: the
     /// uplink fills a stereo ring of its own, which the block mixes like a
     /// `parec` input, and it asks for no card capture and no `parec`.
@@ -162,6 +167,9 @@ pub struct InputStream {
     pub channel: usize,
     /// The named capture node, or `None` for the machine's default source.
     pub node: Option<String>,
+    /// A voice source stays open for the desktop listener, not only while a
+    /// take's capture lease is warm.
+    pub always: bool,
 }
 
 /// Which streams a patch asks the device worker to open.
@@ -300,6 +308,13 @@ pub struct PatchSummary {
     /// and `off` when the plan declares no player source on this machine. A
     /// player on another machine is `silent` instead, like a peer.
     pub player: &'static str,
+    /// `off` when the plan has no `voice` source on this machine, `pending`
+    /// before its capture opens, `capturing` while the patch renders it, and
+    /// `unavailable` when its capture node cannot bind.
+    pub voice: &'static str,
+    pub voice_id: String,
+    /// The Pulse source the desktop listener captures (`jawn_voice_aec.monitor`).
+    pub voice_node: String,
 }
 
 impl PatchSummary {
@@ -349,8 +364,13 @@ impl PatchSummary {
             .map(|name| format!("\"{}\"", jawn_audio::loopback::json_escape(name)))
             .collect::<Vec<String>>()
             .join(",");
+        let voice_node = format!(
+            "{{\"id\":\"{}\",\"node\":\"{}\"}}",
+            jawn_audio::loopback::json_escape(&self.voice_id),
+            jawn_audio::loopback::json_escape(&self.voice_node)
+        );
         format!(
-            "\"sources\":{},\"buses\":{},\"sinks\":{},\"routes\":{},\"bound_sources\":{},\"bound_sinks\":{},\"silent\":[{}],\"inputs\":[{}],\"source_effects\":[{}],\"master\":[{}],\"system_route\":\"{}\",\"handset\":\"{}\",\"mode\":\"{}\",\"peer\":\"{}\",\"player\":\"{}\"",
+            "\"sources\":{},\"buses\":{},\"sinks\":{},\"routes\":{},\"bound_sources\":{},\"bound_sinks\":{},\"silent\":[{}],\"inputs\":[{}],\"source_effects\":[{}],\"master\":[{}],\"system_route\":\"{}\",\"handset\":\"{}\",\"mode\":\"{}\",\"peer\":\"{}\",\"player\":\"{}\",\"voice\":\"{}\",\"voice_source\":{}",
             self.sources,
             self.buses,
             self.sinks,
@@ -365,7 +385,9 @@ impl PatchSummary {
             self.handset,
             self.mode,
             self.peer,
-            self.player
+            self.player,
+            self.voice,
+            voice_node,
         )
     }
 }
@@ -462,6 +484,14 @@ pub struct Patchbay {
     /// exactly as the transport's tap follows its source, so the stream hears
     /// what the room hears. `None` for a CLI `--patch`, which has no monitor.
     monitor: Option<Arc<Producer>>,
+    /// The echo-cancelled voice ring's push side, attached when the engine
+    /// publishes a `voice` source. The echo canceller learns the path from the
+    /// previous block's output to the microphone, so the listener hears the
+    /// person without the room's own playback.
+    voice_producer: Option<Arc<Producer>>,
+    /// The one local `voice` source's canceller and buffers, built in
+    /// [`Patchbay::prepared`].
+    voice_state: Option<VoiceState>,
     /// Peak levels since the last [`Patchbay::take_levels`], one slot per
     /// source, route (plan order), bus and sink. The block loop only ever
     /// raises a slot, so taking them is a clone and a fill with silence.
@@ -475,6 +505,41 @@ pub struct Patchbay {
     block_source_peaks: Vec<f32>,
     /// This block's per-bus peaks, the same arrangement for the bus sends.
     block_bus_peaks: Vec<f32>,
+}
+
+/// One local `voice` source's echo canceller and its per-block buffers.
+/// Allocation happens in [`Patchbay::prepared`]; the block only reads and
+/// writes these. The reference is the previous block's final output, one block
+/// behind the microphone, and the canceller learns the rest of the acoustic
+/// path itself.
+struct VoiceState {
+    index: usize,
+    aec: jawn_audio::EchoCanceller,
+    mic: Vec<f32>,
+    reference: Vec<f32>,
+    cleaned: Vec<f32>,
+    stereo: Vec<f32>,
+}
+
+impl std::fmt::Debug for VoiceState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceState")
+            .field("index", &self.index)
+            .finish()
+    }
+}
+
+impl VoiceState {
+    fn new(index: usize, rate: u32, period: usize) -> Self {
+        VoiceState {
+            index,
+            aec: jawn_audio::EchoCanceller::new(rate, period),
+            mic: vec![0.0; period],
+            reference: vec![0.0; period],
+            cleaned: vec![0.0; period],
+            stereo: vec![0.0; period.saturating_mul(2)],
+        }
+    }
 }
 
 /// One WAV writer's attachment to one compiled bus.
@@ -646,7 +711,7 @@ impl Patchbay {
             let kind = text(entry, "kind").unwrap_or_default();
             if !SOURCE_KINDS.contains(&kind.as_str()) {
                 return Err(format!(
-                    "{id} has kind \"{kind}\"; a source is input, player, peer, handset or device"
+                    "{id} has kind \"{kind}\"; a source is input, voice, player, peer, handset or device"
                 ));
             }
             let channel = integer(entry, "channel")?.unwrap_or(0);
@@ -672,6 +737,10 @@ impl Patchbay {
             let system = kind == "device" && on_this_machine;
             let handset = kind == "handset" && on_this_machine;
             let peer = kind == "peer" && on_this_machine;
+            // A `voice` source is this machine's microphone with the engine's
+            // echo canceller in front of it, published for the desktop
+            // listener instead of (or as well as) the room's outputs.
+            let voice = kind == "voice" && on_this_machine;
             // A `player` is a Studio app's own PCM, carried by this machine's
             // local audio input. It is bound here only when the plan places it
             // on this machine, exactly like a peer; elsewhere it is silent.
@@ -706,7 +775,9 @@ impl Patchbay {
             } else {
                 None
             };
-            let mut reachable = kind == "input" && on_this_machine && channel < config_channels;
+            let mut reachable = (kind == "input" || kind == "voice")
+                && on_this_machine
+                && channel < config_channels;
             // A named node this machine does not offer is silent, like a
             // channel the interface does not have. Falling back to the default
             // source would record the wrong microphone and say nothing.
@@ -751,6 +822,7 @@ impl Patchbay {
                 node: reachable.then_some(node).flatten(),
                 system,
                 handset,
+                voice,
                 peer,
                 player,
                 lead_ms,
@@ -759,6 +831,10 @@ impl Patchbay {
                 input: None,
                 routes: Vec::new(),
             });
+        }
+
+        if sources.iter().filter(|source| source.voice).count() > 1 {
+            return Err("a plan may declare one voice source on a machine".to_string());
         }
 
         for entry in list(object, "buses")? {
@@ -990,6 +1066,20 @@ impl Patchbay {
                     .collect(),
             })
             .collect();
+        let local_voice = sources.iter().find(|source| source.voice);
+        let voice_state = match local_voice {
+            None => "off",
+            Some(source) if source.channel.is_some() => "pending",
+            Some(_) => "unavailable",
+        };
+        let voice_id = local_voice
+            .map(|source| source.id.clone())
+            .unwrap_or_default();
+        let voice_node = if local_voice.is_some() {
+            crate::voice::VOICE_SOURCE.to_string()
+        } else {
+            String::new()
+        };
         let summary = PatchSummary {
             sources: sources.len(),
             buses: buses.len(),
@@ -1017,6 +1107,9 @@ impl Patchbay {
             mode,
             peer: peer_state,
             player: player_state,
+            voice: voice_state,
+            voice_id,
+            voice_node,
         };
 
         let bus_count = buses.len();
@@ -1057,6 +1150,8 @@ impl Patchbay {
             tap: Arc::new(BusTap::new(bus_count)),
             tap_active: None,
             monitor: None,
+            voice_producer: None,
+            voice_state: None,
             source_levels: vec![0.0; source_count],
             route_levels: vec![0.0; route_count],
             bus_levels: vec![0.0; bus_count],
@@ -1182,7 +1277,7 @@ impl Patchbay {
                         return None;
                     }
                     let channel = source.channel?;
-                    if source.routes.is_empty() {
+                    if source.routes.is_empty() && !source.voice {
                         return None;
                     }
                     Some(InputStream {
@@ -1190,6 +1285,7 @@ impl Patchbay {
                         id: source.id.clone(),
                         channel,
                         node: source.node.clone(),
+                        always: source.voice,
                     })
                 })
                 .collect()
@@ -1210,13 +1306,16 @@ impl Patchbay {
     /// `pending` to `capturing`.
     #[cfg_attr(not(feature = "alsa"), allow(dead_code))]
     pub fn attach_input(&mut self, index: usize, consumer: Consumer) {
-        let peer = match self.sources.get_mut(index) {
+        let (peer, voice) = match self.sources.get_mut(index) {
             Some(source) => {
                 source.input = Some(consumer);
-                source.peer
+                (source.peer, source.voice)
             }
             None => return,
         };
+        if voice {
+            self.summary.voice = "capturing";
+        }
         if peer {
             // A caller may attach the uplink after `prepared` (the socket
             // attaches before its worker starts, but the tests and a future
@@ -1293,6 +1392,9 @@ impl Patchbay {
             return;
         };
         source.input = None;
+        if source.voice {
+            self.summary.voice = "pending";
+        }
     }
 
     /// An input's capture could not start. Only that source is silenced: the
@@ -1309,6 +1411,9 @@ impl Patchbay {
         source.input = None;
         source.routes.clear();
         let id = source.id.clone();
+        if source.voice {
+            self.summary.voice = "unavailable";
+        }
         if !self.summary.silent.iter().any(|name| name == &id) {
             self.summary.silent.push(id);
         }
@@ -1356,6 +1461,26 @@ impl Patchbay {
             .filter(|source| source_feeds(source))
             .count();
         self.handset = None;
+    }
+
+    /// Attach the echo-cancelled voice ring's producer. The block
+    /// pushes the cleaned voice after it has been cancelled against the
+    /// previous block's output; the engine's voice sink drains the ring.
+    pub fn attach_voice(&mut self, producer: Arc<Producer>) {
+        self.voice_producer = Some(producer);
+    }
+
+    /// Whether this plan asks this machine to publish an echo-cancelled voice.
+    pub fn wants_voice(&self) -> bool {
+        self.sources
+            .iter()
+            .any(|source| source.voice && source.channel.is_some())
+    }
+
+    /// The engine could not open the voice sink. The plan still runs; the
+    /// desktop listener sees the node as unavailable and keeps its fallback.
+    pub fn voice_unavailable(&mut self) {
+        self.summary.voice = "unavailable";
     }
 
     /// The shared control ring the socket's `param` pushes to. The block
@@ -1482,6 +1607,9 @@ impl Patchbay {
             if let Some(channel) = source.channel {
                 if channel >= channels {
                     source.channel = None;
+                    if source.voice {
+                        self.summary.voice = "unavailable";
+                    }
                     if !self.summary.silent.iter().any(|id| id == &source.id) {
                         self.summary.silent.push(source.id.clone());
                     }
@@ -1547,6 +1675,14 @@ impl Patchbay {
             *sink = vec![0.0; period.saturating_mul(2)];
         }
         self.mix = vec![0.0; period.saturating_mul(2)];
+        self.voice_state = self
+            .sources
+            .iter()
+            .position(|source| source.voice && source.channel.is_some())
+            .map(|index| VoiceState::new(index, rate, period));
+        if self.voice_state.is_some() {
+            self.summary.voice = "capturing";
+        }
         Ok(())
     }
 
@@ -1750,6 +1886,36 @@ impl Patchbay {
             consumer.pop(&mut self.handset_block[..stereo]);
         }
 
+        // The local voice source is cancelled against the previous block's
+        // final output (the room's own playback) before any route or trim sees
+        // it. The cleaned signal is published straight away; a plan that also
+        // routes the voice source reads the same cleaned samples below.
+        if let Some(state) = self.voice_state.as_mut() {
+            let channels = self.channels;
+            if let Some(channel) = self
+                .sources
+                .get(state.index)
+                .and_then(|source| source.channel)
+            {
+                for frame in 0..frames {
+                    state.mic[frame] = self.input[frame * channels + channel];
+                }
+                state.aec.process(
+                    &state.mic[..frames],
+                    &state.reference[..frames],
+                    &mut state.cleaned[..frames],
+                );
+                if let Some(producer) = self.voice_producer.as_ref() {
+                    for frame in 0..frames {
+                        let sample = state.cleaned[frame];
+                        state.stereo[frame * 2] = sample;
+                        state.stereo[frame * 2 + 1] = sample;
+                    }
+                    let _ = producer.push(&state.stereo[..stereo]);
+                }
+            }
+        }
+
         // Sources first: each one is read once, then its own trim and inserts
         // run, then it is summed into every place it was routed to. An `input`
         // source is one capture channel; a `device` source is the machine's
@@ -1758,7 +1924,52 @@ impl Patchbay {
             if source.routes.is_empty() {
                 continue;
             }
-            if let Some(channel) = source.channel {
+            if source.voice {
+                let Some(state) = self.voice_state.as_ref() else {
+                    continue;
+                };
+                if state.index != index {
+                    continue;
+                }
+                self.mono[..frames].copy_from_slice(&state.cleaned[..frames]);
+                let gain = source.gain.get() * source.mute.get();
+                for sample in &mut self.mono[..frames] {
+                    *sample *= gain;
+                }
+                if let Some(chain) = source.chains.get_mut(0) {
+                    chain
+                        .process(&mut self.mono[..frames])
+                        .map_err(|error| format!("source {index} inserts: {error:?}"))?;
+                }
+                self.block_source_peaks[index] = peak(&self.mono[..frames]);
+                for route in &source.routes {
+                    match route {
+                        SourceRoute::Bus { index, strip } => {
+                            let Some(strip) = &self.strips[*strip] else {
+                                continue;
+                            };
+                            mix_mono_into_stereo(
+                                &mut self.buses[*index][..stereo],
+                                &self.mono[..frames],
+                                strip,
+                            )
+                            .map_err(|error| format!("bus {index}: {error:?}"))?;
+                        }
+                        SourceRoute::Sink { index, strip } => {
+                            let Some(strip) = &self.strips[*strip] else {
+                                continue;
+                            };
+                            mix_mono_into_stereo(
+                                &mut self.sink_buffers[*index][..stereo],
+                                &self.mono[..frames],
+                                strip,
+                            )
+                            .map_err(|error| format!("sink {index}: {error:?}"))?;
+                        }
+                    }
+                }
+            }
+            else if let Some(channel) = source.channel {
                 for frame in 0..frames {
                     self.mono[frame] = self.input[frame * self.channels + channel];
                 }
@@ -2157,6 +2368,15 @@ impl Patchbay {
         if let Some(producer) = self.monitor.as_ref() {
             let _ = producer.push(&self.mix[..stereo]);
         }
+        // The next block's canceller reference is this block's final output:
+        // the same samples the device plays, after every route, the system mix,
+        // the master rack and the click.
+        if let Some(state) = self.voice_state.as_mut() {
+            for frame in 0..frames {
+                state.reference[frame] =
+                    0.5 * (self.mix[frame * 2] + self.mix[frame * 2 + 1]);
+            }
+        }
         Ok(())
     }
 }
@@ -2221,6 +2441,7 @@ fn source_feeds(source: &Source) -> bool {
     source.channel.is_some()
         || source.system
         || source.handset
+        || source.voice
         || source.peer
         || source.player
 }
@@ -2230,7 +2451,9 @@ fn source_feeds(source: &Source) -> bool {
 fn sources_want_input(sources: &[Source]) -> bool {
     sources
         .iter()
-        .any(|source| source.channel.is_some() && !source.peer && !source.routes.is_empty())
+        .any(|source| source.channel.is_some()
+            && !source.peer
+            && (!source.routes.is_empty() || source.voice))
 }
 
 /// Every bound local `input` and the node it captures: the plan's own name, or
@@ -2371,7 +2594,7 @@ fn source_node(object: &Object, kind: &str) -> Result<Option<String>, String> {
     let Some(node) = text(object, "node") else {
         return Ok(None);
     };
-    if kind != "input" {
+    if kind != "input" && kind != "voice" {
         return Ok(None);
     }
     if !capture_node_name_ok(&node) {
@@ -3850,6 +4073,96 @@ mod tests {
         .expect("parse");
         let error = Patchbay::from_object(&object, 2, "local").expect_err("refused");
         assert!(error.contains("gain"), "{error}");
+    }
+
+    // --- the echo-cancelled voice source -------------------------------------
+
+    #[test]
+    fn a_voice_source_is_cancelled_against_the_output_and_published() {
+        let mut patchbay = bay_probing(
+            r#"{
+                "sources":[{"id":"mic","kind":"voice","node":"alsa_input.usb-Mic","channel":0}],
+                "buses":[],
+                "sinks":[],
+                "routes":[]
+            }"#,
+            &|_| Some(true),
+        );
+        assert!(patchbay.wants_voice());
+        assert_eq!(patchbay.summary().voice, "pending");
+        assert_eq!(patchbay.summary().voice_node, crate::voice::VOICE_SOURCE);
+        let streams = patchbay.stream_plan(BackendKind::PipeWire);
+        assert_eq!(streams.inputs.len(), 1, "a voice source captures without a route");
+        assert!(streams.inputs[0].always, "and stays open for the listener");
+        let line = patchbay.summary().json();
+        assert!(line.contains("\"voice\":\"pending\""), "{line}");
+        assert!(line.contains("\"voice_source\":{\"id\":\"mic\",\"node\":\"jawn_voice_aec.monitor\"}"), "{line}");
+        patchbay.prepared(48_000, 256, 1).expect("prepare");
+        assert_eq!(patchbay.summary().voice, "capturing");
+        let (producer, consumer) = jawn_audio::monbus::MonitorBus::new(65_536);
+        patchbay.attach_voice(Arc::new(producer));
+
+        // The room hears the machine's fallback system mix. Its echo reaches
+        // the microphone 756 samples later, which the canceller learns while
+        // the plan has no route on the voice source at all.
+        let mut noise = Noise(0x0bad_f00du32);
+        let reference: Vec<f32> = (0..48_000 * 3).map(|_| noise.next() * 0.25).collect();
+        let mic: Vec<f32> = (0..reference.len())
+            .map(|index| {
+                if index >= 756 {
+                    0.5 * reference[index - 756]
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let mut input = vec![0.0f32; 256];
+        let mut system = vec![0.0f32; 256 * 2];
+        let mut output = vec![0.0f32; 256 * 2];
+        let mut heard = Vec::with_capacity(48_000 * 3);
+        let mut voice = vec![0.0f32; 256 * 2];
+        for block in 0..reference.len() / 256 {
+            let start = block * 256;
+            input.copy_from_slice(&mic[start..start + 256]);
+            for frame in 0..256 {
+                system[frame * 2] = reference[start + frame];
+                system[frame * 2 + 1] = reference[start + frame];
+            }
+            patchbay
+                .block_f32_with_system(&input, &system, &mut output)
+                .expect("run");
+            let got = consumer.pop(&mut voice);
+            for frame in 0..got {
+                heard.push(voice[frame * 2]);
+            }
+        }
+        let judge = 48_000..48_000 * 2;
+        let raw = rms(&mic[judge.clone()]);
+        let cleaned = rms(&heard[judge]);
+        assert!(
+            cleaned < raw * 0.2,
+            "voice echo was not cancelled: raw {raw:.4}, cleaned {cleaned:.4}"
+        );
+        assert!(cleaned.is_finite());
+    }
+
+    struct Noise(u32);
+    impl Noise {
+        fn next(&mut self) -> f32 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            self.0 = x;
+            ((x >> 8) & 0xffff) as f32 / 32768.0 - 1.0
+        }
+    }
+
+    fn rms(samples: &[f32]) -> f32 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        (samples.iter().map(|value| value * value).sum::<f32>() / samples.len() as f32).sqrt()
     }
 
     // --- the machine's own mix -------------------------------------------------

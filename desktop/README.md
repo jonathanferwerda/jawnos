@@ -202,7 +202,9 @@ even if the daemon is restarted mid-capture.
 
 **Machine audio is filtered out of the gate.** With **Ignore sound playing on
 this machine** on, the daemon first asks PipeWire/PulseAudio for its WebRTC
-echo-cancel module: it loads a private canceller, moves the playback streams on
+echo-cancel module (mobile mode, which keeps the cost near 6% of a core instead
+of full AEC3's ~47% after a playback stream has passed through it): it loads a
+private canceller, moves the playback streams on
 this machine's default sink into the canceller's virtual sink (the module
 forwards them to the real sink, so nothing goes silent), captures the cancelled
 source instead of the raw microphone, and moves the streams back and unloads
@@ -220,6 +222,13 @@ envelopes with the microphone every 100 ms: machine-only frames are fed to the
 wake gate and pre-roll as silence, while the person speaking over it passes
 through. The fallback is a few thousand arithmetic ops a tick in pure Python,
 with no FFT and no extra model.
+
+When the audio engine owns the machine and its plan has a local `voice` source,
+the listener follows the engine's published `jawn_voice_aec.monitor` instead and
+loads no module: the engine subtracts its own output block from the microphone
+with its pure-Rust echo canceller and publishes the cleaned voice on a private
+null sink (`engine/src/aec.rs`, `engine/src/voice.rs`). It holds the engine's
+microphone source at 30% while it listens and restores the source on stop.
 
 The spoken turn goes to the same `voice_brain` the watch and Pen page use, so it
 can act — play/pause, appointments, notes — and ask its own confirmation, not

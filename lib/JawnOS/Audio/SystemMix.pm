@@ -413,6 +413,16 @@ sub plan_mode {
 	$bus{ $_->{id} }    = 1  for @{ $clean->{buses}   || [] };
 	my $host = defined $machine ? "$machine" : '';
 
+	# A local voice source is the microphone the engine echo-cancels and
+	# publishes for the desktop listener; it needs the card's capture even
+	# though it has no route of its own.
+	foreach my $source (@{ $clean->{sources} || [] }) {
+		next unless ( $source->{'kind'} // '' ) eq 'voice';
+		next unless _plan_on_this_machine( $source->{'machine'}, $host );
+		next unless defined $source->{'channel'};
+		return 'duplex';
+	}
+
 	foreach my $route (@{ $clean->{routes} || [] }) {
 		next if $route->{'mute'};
 		my $from = $source{ $route->{'from'} // '' } or next;
