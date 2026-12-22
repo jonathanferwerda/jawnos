@@ -254,6 +254,15 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   surface (Wayland has no global pointer for clients).
 - The widget's systemd unit needs the session environment (or the desktop app
   starts it inside the session as it already does with `--desktop-pid`).
+- **Built:** on Wayland the face is a `gtk-layer-shell` overlay surface
+  (`jawnos-voice`, overlay layer, no exclusive zone, keyboard `ON_DEMAND` only
+  while the Ask entry wants typing) positioned by layer margins instead of
+  `window.move()`; dragging follows local pointer deltas, gaze reads the local
+  motion events (no X11 RECORD/poll), and the circle overlay is its own
+  full-output layer surface. The X11 path stays for the XFCE fallback session.
+  `sway.conf`'s `no_focus` now matches only the face title (`^Jawn$`) so the
+  Guide panel (`Jawn — Guide`) can still take the keyboard. Tests:
+  `t/2093-sway-voice-widget.t`.
 
 ### 7. Guide desktop read/control on Sway
 

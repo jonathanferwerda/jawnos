@@ -40,6 +40,12 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Rsvg", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Rsvg  # noqa: E402
 
+try:  # wlr-layer-shell on Wayland: overlay layer, no focus steal, margins
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell  # noqa: E402
+except Exception:  # X11 session (or gtk-layer-shell not installed)
+    GtkLayerShell = None
+
 from . import core, core_paths, placement, usage  # noqa: E402
 
 try:  # native cairo face rig; librsvg face_pixbuf stays the fallback
@@ -901,6 +907,11 @@ class FloatingJawn:
         # the page stamps its own drops with.
         self.spot_at = 0
         self.window = None
+        # Wayland: the face is a wlr-layer-shell overlay positioned by margins;
+        # win_pos tracks what window.move() would have held on X11.
+        self.layer_shell = False
+        self.win_pos = (0, 0)
+        self.drag_press_local = None
         # The face's spot on the glass, remembered while the window is hidden.
         self.face_pos = None
         self.face = None
@@ -1068,6 +1079,68 @@ class FloatingJawn:
         self.pulse_timer = 0
         self.pulse_on = False
 
+    # ---- Wayland layer-shell / window placement --------------------------
+
+    def _display_is_wayland(self):
+        try:
+            return str(Gdk.Display.get_default().get_name() or "").startswith("wayland")
+        except Exception:
+            return False
+
+    def _init_layer_shell(self, window, namespace, keyboard=False, edges=None):
+        """Attach a GTK window to wlr-layer-shell on Wayland.
+
+        The face used X11's NOTIFICATION type hint, keep-above, stick and
+        window.move() for its stacking and its spot on the glass; Wayland has
+        none of those. gtk-layer-shell puts it in the overlay layer (above
+        native windows), keeps it from taking focus, and positions it with
+        margins. Returns True when attached; X11 keeps the old path.
+        """
+        if GtkLayerShell is None or not self._display_is_wayland():
+            return False
+        try:
+            GtkLayerShell.init_for_window(window)
+            GtkLayerShell.set_namespace(window, namespace)
+            GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+            GtkLayerShell.set_exclusive_zone(window, -1)
+            GtkLayerShell.set_keyboard_mode(
+                window,
+                GtkLayerShell.KeyboardMode.ON_DEMAND if keyboard
+                else GtkLayerShell.KeyboardMode.NONE)
+            edges = edges or (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.TOP)
+            for edge in edges:
+                GtkLayerShell.set_anchor(window, edge, True)
+            return True
+        except Exception as exc:
+            self.log.warning("layer-shell unavailable: %s", exc)
+            return False
+
+    def _window_origin(self):
+        """The window's top-left on the glass: tracked margins on Wayland."""
+        if self.layer_shell:
+            return self.win_pos
+        try:
+            return self.window.get_position()
+        except Exception:
+            return self.win_pos
+
+    def _move_window(self, left, top):
+        """Move the window origin: layer margins on Wayland, move() on X11."""
+        left, top = int(round(left)), int(round(top))
+        self.win_pos = (left, top)
+        if not self.window:
+            return
+        if self.layer_shell:
+            try:
+                GtkLayerShell.set_margin(
+                    self.window, GtkLayerShell.Edge.LEFT, left)
+                GtkLayerShell.set_margin(
+                    self.window, GtkLayerShell.Edge.TOP, top)
+            except Exception:
+                pass
+            return
+        self.window.move(left, top)
+
     # ---- construction ----------------------------------------------------
 
     def build(self):
@@ -1075,14 +1148,17 @@ class FloatingJawn:
         window.set_title("Jawn")
         window.set_decorated(False)
         window.set_resizable(False)
-        window.set_keep_above(True)
-        window.set_skip_taskbar_hint(True)
-        window.set_skip_pager_hint(True)
-        # The notification layer stays above a focused, maximized desktop page
-        # and an active terminal without taking focus. A dock layer was still
-        # buried under the active terminal on XFCE; this layer is the one that
-        # keeps a desktop ornament on the glass.
-        window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        self.layer_shell = self._init_layer_shell(window, "jawnos-voice")
+        if not self.layer_shell:
+            window.set_keep_above(True)
+            window.set_skip_taskbar_hint(True)
+            window.set_skip_pager_hint(True)
+            # The notification layer stays above a focused, maximized desktop page
+            # and an active terminal without taking focus. A dock layer was still
+            # buried under the active terminal on XFCE; this layer is the one that
+            # keeps a desktop ornament on the glass.
+            window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+            window.stick()
         # A desk ornament, not a dialog: mapping him, or rebuilding him on a
         # page reload, must never take the keyboard away from another window.
         # _set_bubble_typing_focus lifts this only while the Ask entry is
@@ -1091,7 +1167,8 @@ class FloatingJawn:
         window.set_focus_on_map(False)
         window.set_can_focus(False)
         window.set_app_paintable(True)
-        window.stick()
+        if not self.layer_shell:
+            window.stick()
         screen = window.get_screen()
         visual = screen.get_rgba_visual()
         if visual and screen.is_composited():
@@ -1099,9 +1176,12 @@ class FloatingJawn:
         window.connect("destroy", self._on_destroy)
         window.connect("button-press-event", self._on_window_press)
         window.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK
-                          | Gdk.EventMask.POINTER_MOTION_MASK)
+                          | Gdk.EventMask.POINTER_MOTION_MASK
+                          | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         window.connect("enter-notify-event", self._bubble_interacted)
         window.connect("motion-notify-event", self._bubble_interacted)
+        window.connect("motion-notify-event", self._on_local_pointer_motion)
+        window.connect("leave-notify-event", self._on_local_pointer_leave)
 
         provider = Gtk.CssProvider()
         provider.load_from_data(_CSS.encode("utf-8"))
@@ -1598,7 +1678,7 @@ class FloatingJawn:
             left, top, ax, ay, width, height,
             self.face_w, self.face_h, over=self._frame_over())
         self._log_move("initial", left, top)
-        self.window.move(left, top)
+        self._move_window(left, top)
 
     def _hide_window(self):
         """Hide the window, remembering where his face stood on the glass.
@@ -1673,12 +1753,12 @@ class FloatingJawn:
                 screen.get_width(), screen.get_height(),
                 self.face_w, self.face_h, over=self._frame_over())
             try:
-                current = self.window.get_position()
+                current = self._window_origin()
             except Exception:
                 current = None
             if current != (left, top):
                 self._log_move("restore", left, top)
-                self.window.move(left, top)
+                self._move_window(left, top)
         except Exception:
             pass
         return False
@@ -1917,7 +1997,7 @@ class FloatingJawn:
             self._apply_face()
         if self.window is not None:
             try:
-                x, y = self.window.get_position()
+                x, y = self._window_origin()
                 alloc = self.portrait.get_allocation() if self.portrait else None
                 over = self._frame_over()
                 screen = self.window.get_screen()
@@ -1932,7 +2012,7 @@ class FloatingJawn:
                 if (target_left, target_top) != (x, y):
                     self._log_move("size", target_left, target_top,
                                    extra={"size": size})
-                self.window.move(target_left, target_top)
+                self._move_window(target_left, target_top)
             except Exception:
                 pass
         self._queue_canvas()
@@ -1982,7 +2062,7 @@ class FloatingJawn:
         if self.capturing or self.blinking:
             return False
         try:
-            wx, wy = self.window.get_position()
+            wx, wy = self._window_origin()
         except Exception:
             return False
         gx, gy = self._pointer_gaze(px, py, wx, wy)
@@ -1990,6 +2070,24 @@ class FloatingJawn:
             self.gaze_x, self.gaze_y = gx, gy
             self._apply_face()
         self._tickle_at(px, py, now)
+        return False
+
+    def _on_local_pointer_motion(self, _widget, event):
+        """Wayland: the client only sees the pointer while it is over us."""
+        if not self.layer_shell:
+            return False
+        wx, wy = self._window_origin()
+        self._on_pointer_at(wx + event.x, wy + event.y, time.monotonic())
+        return False
+
+    def _on_local_pointer_leave(self, *_args):
+        if not self.layer_shell:
+            return False
+        if self.gaze_x or self.gaze_y:
+            self.gaze_x = 0
+            self.gaze_y = 0
+            if not self.blinking and not self.capturing:
+                self._apply_face()
         return False
 
     def _reset_tickle(self):
@@ -2083,7 +2181,7 @@ class FloatingJawn:
                          min(target_top,
                              vh - self.face_h + over["bottom"] - alloc.y))
         try:
-            wx, wy = self.window.get_position()
+            wx, wy = self._window_origin()
         except Exception:
             wx, wy = target_left, target_top
         if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
@@ -2123,7 +2221,7 @@ class FloatingJawn:
             return False
         try:
             _screen, px, py, _mask = self.window.get_display().get_pointer()
-            wx, wy = self.window.get_position()
+            wx, wy = self._window_origin()
         except Exception:
             return True
         dx = px - (wx + self.face_w / 2.0)
@@ -2161,6 +2259,11 @@ class FloatingJawn:
 
     def _start_pointer_listener(self):
         """Prefer a real pointer listener; fall back to a slow poll."""
+        if self.layer_shell:
+            # Wayland hides the global pointer from clients; the local motion
+            # events on our own surface are the gaze source (see build).
+            self.log.info("looking at local pointer events, not a timer")
+            return False
         if not self.pointer_listener and PointerListener is not None:
             try:
                 listener = PointerListener(
@@ -2311,7 +2414,7 @@ class FloatingJawn:
             return False
         self._stop_glide()
         self._reset_tickle()
-        x, y = self.window.get_position()
+        x, y = self._window_origin()
         try:
             alloc = self.portrait.get_allocation()
         except Exception:
@@ -2320,14 +2423,19 @@ class FloatingJawn:
         # side of the face, so the window's origin is not where his face is.
         face_x = x + (alloc.x if alloc is not None else 0)
         face_y = y + (alloc.y if alloc is not None else 0)
-        self.drag = (event.x_root, event.y_root, face_x, face_y)
+        # Wayland has no global pointer coordinates; the drag follows the
+        # pointer's movement inside the surface instead (see _on_face_motion).
+        self.drag_press_local = (event.x, event.y) if self.layer_shell else None
+        start_x = event.x if self.layer_shell else event.x_root
+        start_y = event.y if self.layer_shell else event.y_root
+        self.drag = (start_x, start_y, face_x, face_y)
         self.drag_moved = False
         self.drag_speed = 0.0
         self.drag_distance = 0.0
         self.drag_started_at = time.time()
         self.drag_last_at = self.drag_started_at
-        self.drag_last_x = event.x_root
-        self.drag_last_y = event.y_root
+        self.drag_last_x = start_x
+        self.drag_last_y = start_y
         self.drag_left = x
         self.drag_top = y
         self.circle = circle_new()
@@ -2338,25 +2446,49 @@ class FloatingJawn:
         if not self.drag:
             return False
         sx, sy, ox, oy = self.drag
-        dx = int(event.x_root - sx)
-        dy = int(event.y_root - sy)
+        try:
+            alloc = self.portrait.get_allocation()
+            ax, ay = alloc.x, alloc.y
+        except Exception:
+            ax, ay = 0, 0
+        if self.layer_shell:
+            l0x, l0y = self.drag_press_local or (event.x, event.y)
+            wx, wy = self._window_origin()
+            px = wx + ax + event.x
+            py = wy + ay + event.y
+            raw_left = wx + ax + (event.x - l0x)
+            raw_top = wy + ay + (event.y - l0y)
+            screen = self.window.get_screen()
+            over = self._frame_over()
+            left = max(-over["left"], min(int(raw_left),
+                       max(0, screen.get_width() - self.face_w + over["right"])))
+            top = max(-over["top"], min(int(raw_top),
+                      max(0, screen.get_height() - self.face_h + over["bottom"])))
+            dx = int(left - ox)
+            dy = int(top - oy)
+            step = math.hypot(px - self.drag_last_x, py - self.drag_last_y)
+            self.drag_last_x = px
+            self.drag_last_y = py
+        else:
+            px, py = event.x_root, event.y_root
+            dx = int(px - sx)
+            dy = int(py - sy)
+            step = math.hypot(px - self.drag_last_x, py - self.drag_last_y)
+            self.drag_last_x = px
+            self.drag_last_y = py
+            left, top = self._drag_target(px, py)
         if abs(dx) + abs(dy) > 3:
             self.drag_moved = True
         now = time.time()
         dt = max(0.001, now - self.drag_last_at)
-        step = ((event.x_root - self.drag_last_x) ** 2
-                + (event.y_root - self.drag_last_y) ** 2) ** 0.5
         speed = step / dt
         self.drag_speed = (self.drag_speed * 0.65 + speed * 0.35
                            if self.drag_speed else speed)
         self.drag_distance = (dx * dx + dy * dy) ** 0.5
         self.drag_last_at = now
-        self.drag_last_x = event.x_root
-        self.drag_last_y = event.y_root
-        left, top = self._drag_target(event.x_root, event.y_root)
         self.drag_left = left
         self.drag_top = top
-        circle_add(self.circle, event.x_root, event.y_root)
+        circle_add(self.circle, px, py)
         if self.circle and self.circle["started"]:
             self._circle_draw()
         if self.bubble.get_visible():
@@ -2364,12 +2496,7 @@ class FloatingJawn:
             # so it flips to the side of him that has room. Flip first, then
             # move: the allocation the target is converted with is this one.
             self._bubble_side()
-        try:
-            alloc = self.portrait.get_allocation()
-            ax, ay = alloc.x, alloc.y
-        except Exception:
-            ax, ay = 0, 0
-        self.window.move(int(left - ax), int(top - ay))
+        self._move_window(int(left - ax), int(top - ay))
         return True
 
     def _on_face_release(self, _widget, _event):
@@ -2416,9 +2543,12 @@ class FloatingJawn:
                 self._glide_to(wx, wy)
                 self._open_chat(toggle=True, bubble_delay=300)
                 return True
-            x_root = getattr(_event, "x_root", self.drag_last_x)
-            y_root = getattr(_event, "y_root", self.drag_last_y)
-            left, top = self._drag_target(x_root, y_root)
+            if self.layer_shell:
+                left, top = self.drag_left, self.drag_top
+            else:
+                x_root = getattr(_event, "x_root", self.drag_last_x)
+                y_root = getattr(_event, "y_root", self.drag_last_y)
+                left, top = self._drag_target(x_root, y_root)
             if self.bubble.get_visible():
                 # He moved: an open bubble must still fit beside him.
                 self._bubble_side()
@@ -2429,7 +2559,7 @@ class FloatingJawn:
                 ax, ay = 0, 0
             self._log_move("drop", int(left - ax), int(top - ay),
                             extra={"manual": 1})
-            self.window.move(int(left - ax), int(top - ay))
+            self._move_window(int(left - ax), int(top - ay))
             self.spots = placement.remember_spot(
                 self.spots, left, top, time.time())
             self.manual_spot = (left, top)
@@ -2463,8 +2593,9 @@ class FloatingJawn:
                 win.set_accept_focus(False)
                 win.set_focus_on_map(False)
                 win.set_can_focus(False)
-                win.set_keep_above(True)
-                win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+                if not self.layer_shell:
+                    win.set_keep_above(True)
+                    win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
                 win.set_app_paintable(True)
                 visual = win.get_screen().get_rgba_visual()
                 if visual and win.get_screen().is_composited():
@@ -2474,8 +2605,19 @@ class FloatingJawn:
                 area.connect("draw", self._draw_circle)
                 win.add(area)
                 screen = win.get_screen()
-                win.move(0, 0)
-                win.resize(screen.get_width(), screen.get_height())
+                if self.layer_shell and GtkLayerShell is not None:
+                    GtkLayerShell.init_for_window(win)
+                    GtkLayerShell.set_namespace(win, "jawnos-voice-circle")
+                    GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
+                    GtkLayerShell.set_exclusive_zone(win, -1)
+                    GtkLayerShell.set_keyboard_mode(
+                        win, GtkLayerShell.KeyboardMode.NONE)
+                    for edge in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT,
+                                 GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM):
+                        GtkLayerShell.set_anchor(win, edge, True)
+                else:
+                    win.move(0, 0)
+                    win.resize(screen.get_width(), screen.get_height())
                 self.circle_window = win
                 self.circle_area = area
                 win.show_all()
@@ -3614,7 +3756,7 @@ class FloatingJawn:
         process spawn every 1.5 s, and neither form takes keyboard focus, so
         the Guide's composer keeps the caret.
         """
-        if not self.window:
+        if not self.window or self.layer_shell:
             return False
         try:
             self.window.set_keep_above(True)
@@ -3634,6 +3776,9 @@ class FloatingJawn:
         out of the Guide.
         """
         if not self.window or self.fullscreen_hidden or self.adaptive_hidden:
+            return True
+        if self.layer_shell:
+            # wlr-layer-shell keeps the overlay above normal windows itself.
             return True
         try:
             if self.window.get_visible():
@@ -4318,7 +4463,7 @@ class FloatingJawn:
     def _face_screen_pos(self):
         """Where the face's top-left sits on the screen right now."""
         try:
-            wx, wy = self.window.get_position()
+            wx, wy = self._window_origin()
             alloc = self.portrait.get_allocation()
         except Exception:
             return None
@@ -4377,11 +4522,11 @@ class FloatingJawn:
             left, top = placement.anchor_window_origin(
                 face_x, face_y, alloc.x, alloc.y, ww, wh,
                 screen.get_width(), screen.get_height())
-            current = self.window.get_position()
+            current = self._window_origin()
             if abs(current[0] - left) < 1 and abs(current[1] - top) < 1:
                 return False
             self._log_move("bubble-anchor", left, top)
-            self.window.move(left, top)
+            self._move_window(left, top)
         except Exception:
             pass
         return False
@@ -4406,9 +4551,23 @@ class FloatingJawn:
         self._bubble_typing = want
         if not self.window:
             return False
+        if self.layer_shell and GtkLayerShell is not None:
+            # Layer-shell keyboard mode replaces the X11 window hint: NONE is
+            # the desk ornament; ON_DEMAND lets the Ask entry take the keys
+            # while someone is typing, without mapping a new window.
+            try:
+                GtkLayerShell.set_keyboard_mode(
+                    self.window,
+                    GtkLayerShell.KeyboardMode.ON_DEMAND if want
+                    else GtkLayerShell.KeyboardMode.NONE)
+                if want:
+                    self.window.present()
+            except Exception:
+                pass
+            return False
         try:
             visible = self.window.get_visible()
-            pos = self.window.get_position() if visible else None
+            pos = self._window_origin() if visible else None
             if visible:
                 self.window.hide()
             self.window.set_accept_focus(want)
@@ -5125,7 +5284,7 @@ class FloatingJawn:
         before = None
         try:
             if self.window is not None:
-                before = self.window.get_position()
+                before = self._window_origin()
         except Exception:
             before = None
         self.log.info(placement.movement_line(
@@ -5184,7 +5343,7 @@ class FloatingJawn:
         self.bubble_anchor = None
         self.bubble_anchor_gen += 1
         try:
-            current = self.window.get_position()
+            current = self._window_origin()
         except Exception:
             return
         if abs(current[0] - left) < 1 and abs(current[1] - top) < 1:
@@ -5208,7 +5367,7 @@ class FloatingJawn:
         top = int(round(
             self.glide_from[1] + (self.glide_to[1] - self.glide_from[1]) * ease))
         try:
-            self.window.move(left, top)
+            self._move_window(left, top)
         except Exception:
             pass
         if t >= 1.0:
@@ -5509,7 +5668,7 @@ class FloatingJawn:
         # avoidance step below moves him off it and keeps that spot as
         # displaced_from so he returns when the desk clears.
         alloc = self.portrait.get_allocation()
-        wx, wy = self.window.get_position()
+        wx, wy = self._window_origin()
         current = {"left": wx + alloc.x, "top": wy + alloc.y}
         width = max(1, alloc.width)
         height = max(1, alloc.height)

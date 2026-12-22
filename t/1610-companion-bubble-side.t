@@ -38,9 +38,9 @@ like($widget, qr{if right:\n            side = "right"\n        elif left:\n    
 	'right is preferred, then left, whichever has room');
 like($widget, qr{# He moved: an open bubble must still fit beside him\.\n\s*self\._bubble_side\(\)},
 	'a dropped face flips an open bubble to a side that fits');
-like($widget, qr{self\._bubble_side\(\)\n        try:\n            alloc = self\.portrait\.get_allocation\(\)\n            ax, ay = alloc\.x, alloc\.y},
+like($widget, qr{self\._bubble_side\(\)\n\s+self\._move_window\(int\(left - ax\), int\(top - ay\)\)},
 	'a bubble stays on a fitting side while the face is dragged');
-like($widget, qr{self\.window\.move\(int\(left - ax\), int\(top - ay\)\)},
+like($widget, qr{self\._move_window\(int\(left - ax\), int\(top - ay\)\)},
 	'a drag moves the window so the face lands under the pointer');
 like($widget, qr{def _on_row_allocate\(self, \*_args\)},
 	'a bubble reflow re-anchors the face instead of leaving it pushed aside');
@@ -62,7 +62,7 @@ like($placement, qr{def anchor_window_origin\b},
 # from the press-time origin drags the bubble out from under the pointer.
 like($widget, qr{face_x = x \+ \(alloc\.x if alloc is not None else 0\)},
 	'a press adds the allocation to reach the face');
-like($widget, qr{self\.drag = \(event\.x_root, event\.y_root, face_x, face_y\)},
+like($widget, qr{self\.drag = \(start_x, start_y, face_x, face_y\)},
 	'the drag remembers the face spot, not the window origin');
 like($widget, qr{if was_visible and was and was != side and pos and not self\.drag:},
 	'a flip in the middle of a drag does not anchor a second time');
