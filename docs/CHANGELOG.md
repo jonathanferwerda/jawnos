@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6831 - downloads: the app release names 0.118.543 (jawnos-app-1541-0.118.543.apk)
 - v0.1.6830 - phone piper: full piper1-gpl libpiper 1.9.2 CLI and ONNX Runtime 1.22
 - v0.1.6829 - voice: engine AEC stage and managed laptop voice source
 - v0.1.6828 - accessibility: fresh ledger capture via context, not probe
