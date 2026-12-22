@@ -2,7 +2,7 @@
 # covers:    the camera gesture engine and its Guide panel: the fifteen row
 #            bindings (gesture/action ids, text, compiled), the watch switch
 #            and status line, the help topic, the gesture route posts, the
-#            unified bounded camera window and 6s/9s duty cycle, action
+#            unified bounded camera window and 6s/2s duty cycle, action
 #            dispatch (rate, wake, close_all, yes/no, compiled Guide action),
 #            the close_all/fuck_you shim, privacy guards, and functional node
 #            tests of the pure helpers jawnosHandGesture, jawnosWaveState,
@@ -86,15 +86,16 @@ like($topics, qr/Nod yes and Shake head no answer yes or no/, 'the topic says no
 like($topics, qr/Thumbs up and Thumbs down rate the answer good or bad/, 'the topic says thumbs rate the answer');
 like($topics, qr/Ask the Guide sends your typed sentence through the Guide/,
 	'the topic says Ask the Guide compiles a typed sentence');
-like($topics, qr/six seconds long every fifteen seconds/, 'the topic documents the watch duty cycle');
+like($topics, qr/six seconds long every eight seconds/, 'the topic documents the watch duty cycle');
 like($topics, qr/Nothing is uploaded or stored/, 'the topic states the privacy rule');
 
 # --- the engine wiring --------------------------------------------------------
 like($js, qr/var SESSION_MS = 7000;/, 'a rating window is seven seconds');
 like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'a watch window is six seconds');
-like($js, qr/var WATCH_WAIT_MS = 9000;/, 'the watch waits nine seconds between windows');
-like($js, qr/var SAMPLE_MS = 200;/, 'hand sampling is about five hertz');
-like($js, qr/var FACE_SAMPLE_MS = 400;/, 'face sampling is about two and a half hertz');
+like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between windows');
+like($js, qr/var SAMPLE_MS = 120;/, 'hand sampling is about eight hertz');
+like($js, qr/var FACE_SAMPLE_MS = 250;/, 'face sampling is about four hertz');
+like($js, qr/var CONFIRM_SAMPLES = 2;/, 'a static hold confirms on two samples');
 like($js, qr/var COOLDOWN_MS = 2500;/, 'each gesture has a 2.5 s cooldown');
 like($js, qr/function startWindow\(ms, bar, kind\)/,
 	'one camera window function handles both rating and watch windows');
@@ -219,7 +220,7 @@ my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 my $have_node = ($node && -x $node) ? 1 : 0;
 SKIP: {
-	skip 'node not installed', 30 unless $have_node;
+	skip 'node not installed', 34 unless $have_node;
 
 	my $sandbox = <<'JS';
 var fs = require('fs'), vm = require('vm');
@@ -353,6 +354,26 @@ out.push('SAVE_BARE=' + W.jawnosGestureSaveAction('rate_good', '  '));
 var ps2 = null;
 ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7); ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7); ps2 = feed(ps2, 'Peace', 0.9, 3, 0.7);
 out.push('PEACE_CONFIRM=' + ps2.confirmed);
+// Landmarks present are authoritative: a Pointing_Up label on a fist
+// frame must not relabel it Fingers_1 (that read a middle finger as one).
+var fist = baseHand();
+[6, 10, 14, 18].forEach(function (pip) { fist[pip + 2] = pt(fist[pip].x, fist[pip].y + 0.02); });
+fist[4] = pt(fist[2].x - 0.01, fist[2].y + 0.02);
+out.push('FIST_POINT=' + hand('Pointing_Up', 0.9, fist, 1));
+// Comparative middle finger: pip moved up near the tip so the strict
+// extension ratio fails, but the tip still reaches farthest by far.
+var mf2 = baseHand();
+mf2[6] = pt(mf[6].x, mf[6].y); mf2[8] = pt(mf[8].x, mf[8].y);
+mf2[14] = pt(mf[14].x, mf[14].y); mf2[16] = pt(mf[16].x, mf[16].y);
+mf2[18] = pt(mf[18].x, mf[18].y); mf2[20] = pt(mf[20].x, mf[20].y);
+mf2[10] = pt(mf2[12].x, mf2[12].y + 0.03);
+out.push('MF_COMPARE=' + hand('', 0, mf2, 1));
+// Flicker: an empty frame holds the streak instead of breaking it.
+var fl = feed(null, 'Middle_Finger', 0.9, 2, 0.7);
+fl = feed(fl, '', 0, 2, 0.7);
+out.push('FLICKER_HOLD=' + fl.streak + ':' + fl.label);
+fl = feed(fl, 'Middle_Finger', 0.9, 2, 0.7);
+out.push('FLICKER_CONFIRM=' + fl.confirmed);
 console.log(out.join('\n'));
 JS
 	my ($sh, $spath) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -390,6 +411,10 @@ JS
 	is($lines[27], 'SAVE_TYPED=guide', 'typed text saves as the guide action whatever the picker says');
 	is($lines[28], 'SAVE_BARE=rate_good', 'an empty text box keeps the picked action');
 	is($lines[29], 'PEACE_CONFIRM=Peace', 'three peace samples confirm');
+	is($lines[30], 'FIST_POINT=', 'landmarks in hand beat a Pointing_Up label on a fist frame');
+	is($lines[31], 'MF_COMPARE=Middle_Finger', 'the farthest tip alone is the middle finger even when strict extension misses');
+	is($lines[32], 'FLICKER_HOLD=1:Middle_Finger', 'an empty frame holds a forming streak');
+	is($lines[33], 'FLICKER_CONFIRM=Middle_Finger', 'the next real sample completes the flickered hold');
 }
 
 done_testing();

@@ -7,7 +7,7 @@
      a Guide answer; Thumb_Up / Thumb_Down press that bar's own verdict span, so
      the page's own click handler still POSTs /manager/help/feedback.
    - "Watch for camera gestures" (window.jawnos_guide_gestures_watch) runs a
-     duty-cycled watch: a 6 s camera window every 15 s (6 s on, 9 s waiting),
+     duty-cycled watch: a 6 s camera window every 8 s (6 s on, 2 s waiting),
      only while the page is visible. Off means no window and no camera.
 
    Seven gestures were recognised locally and assigned to actions in the panel:
@@ -34,10 +34,10 @@
 	// --- timing and thresholds ------------------------------------------------
 	var SESSION_MS = 7000;          // rating window after an answer
 	var WATCH_WINDOW_MS = 6000;     // one watch window
-	var WATCH_WAIT_MS = 9000;       // wait between watch windows (6 on / 9 off)
-	var SAMPLE_MS = 200;            // hand sampling, ~5 Hz
-	var FACE_SAMPLE_MS = 400;       // face landmark sampling, ~2.5 Hz
-	var CONFIRM_SAMPLES = 3;
+	var WATCH_WAIT_MS = 2000;       // wait between watch windows (6 on / 2 off)
+	var SAMPLE_MS = 120;            // hand sampling, ~8 Hz
+	var FACE_SAMPLE_MS = 250;       // face landmark sampling, ~4 Hz
+	var CONFIRM_SAMPLES = 2;
 	var CONFIRM_SCORE = 0.7;
 	var COOLDOWN_MS = 2500;         // one firing per gesture per cooldown
 	var WAVE_WINDOW_MS = 1500;
@@ -108,14 +108,19 @@
 	// --- pure seams (exported on window for the tests) -----------------------
 
 	// The static-gesture confirmation state machine: the same label must appear
-	// `need` times in a row at or above `min` before it confirms exactly once.
-	// Static holds are the hand holds and the face holds (STATIC_GESTURES);
-	// anything else breaks the streak.
+	// `need` times at or above `min` before it confirms exactly once. Static
+	// holds are the hand holds and the face holds (STATIC_GESTURES); any other
+	// label breaks the streak, but an empty sample (no hand / no face this
+	// frame) merely holds it, so one flickered frame cannot discard a hold
+	// that is already forming.
 	function jawnosGestureConfirmState(prev, name, score, need, min) {
 		prev = (prev && typeof prev === 'object') ? prev : {};
 		need = Math.max(1, parseInt(need, 10) || CONFIRM_SAMPLES);
 		min = (typeof min === 'number' && isFinite(min)) ? min : CONFIRM_SCORE;
 		var staticLabel = STATIC_GESTURES[name] ? name : '';
+		if (!staticLabel && !name && prev.label && STATIC_GESTURES[prev.label]) {
+			return { label: prev.label, streak: parseInt(prev.streak, 10) || 0, confirmed: '' };
+		}
 		var ok = staticLabel && typeof score === 'number' && score >= min;
 		var streak = (ok && prev.label === staticLabel)
 			? ((parseInt(prev.streak, 10) || 0) + 1)
@@ -146,7 +151,7 @@
 		var dt = handDist(lm[0], lm[tip], aspect);
 		var dp = handDist(lm[0], lm[pip], aspect);
 		var dm = handDist(lm[0], lm[mcp], aspect);
-		return dt > dp * 1.12 && dt > dm * 1.15;
+		return dt > dp * 1.08 && dt > dm * 1.10;
 	}
 	// The thumb extended out of the palm: tip (4) well past the thumb's own
 	// knuckles (2, 3) measured from the wrist. A folded thumb held over the
@@ -185,6 +190,14 @@
 			var thumbExt = thumbExtended(lm, aspect);
 			// Middle finger: only the middle finger out, thumb either way.
 			if (middleExt && !indexExt && !ringExt && !pinkyExt) { return { gesture: 'Middle_Finger', score: LANDMARK_SCORE }; }
+			// The same hold seen comparatively: the middle tip reaches clearly
+			// farther from the wrist than every other fingertip, even when the
+			// strict extension ratios above miss it (a foreshortened middle
+			// finger next to a thumb-folded index). This must win over
+			// Fingers_1, which a stray index extension would otherwise claim.
+			var tipI = handDist(wrist, lm[8], aspect), tipM = handDist(wrist, lm[12], aspect);
+			var tipR = handDist(wrist, lm[16], aspect), tipP = handDist(wrist, lm[20], aspect);
+			if (tipM > tipI * 1.12 && tipM > tipR * 1.12 && tipM > tipP * 1.12 && handDist(wrist, lm[10], aspect) < tipM) { return { gesture: 'Middle_Finger', score: LANDMARK_SCORE }; }
 			// A-OK: thumb tip touches index tip, the other three fingers out.
 			var pinch = handDist(lm[4], lm[8], aspect);
 			if (pinch <= scale * 0.45 && middleExt && ringExt && pinkyExt) { return { gesture: 'A_OK', score: LANDMARK_SCORE }; }
@@ -206,9 +219,13 @@
 			if (indexExt && !middleExt && !ringExt && !pinkyExt && !thumbExt) { return { gesture: 'Fingers_1', score: LANDMARK_SCORE }; }
 		}
 		if ((label === 'Thumb_Up' || label === 'Thumb_Down') && score >= 0.5) { return { gesture: label, score: score }; }
-		if (label === 'Victory' && score >= 0.5) { return { gesture: 'Peace', score: score }; }
-		if (label === 'Pointing_Up' && score >= 0.5) { return { gesture: 'Fingers_1', score: score }; }
-		if (label === 'Open_Palm' && score >= 0.5) { return { gesture: 'Open_Palm', score: score }; }
+		// With landmarks in hand they are authoritative for the finger holds:
+		// a Pointing_Up/Victory/Open_Palm label must not relabel a landmark
+		// frame that matched no hold (that read a middle finger as
+		// Fingers_1). The built-ins stand in only when landmarks are absent.
+		if (!lm && label === 'Victory' && score >= 0.5) { return { gesture: 'Peace', score: score }; }
+		if (!lm && label === 'Pointing_Up' && score >= 0.5) { return { gesture: 'Fingers_1', score: score }; }
+		if (!lm && label === 'Open_Palm' && score >= 0.5) { return { gesture: 'Open_Palm', score: score }; }
 		return { gesture: '', score: 0 };
 	}
 	// Pure: which hand gesture does this sample show? (Name only; see
@@ -473,7 +490,7 @@
 	var watchTimer = null;
 	var activeConfirm = { label: '', streak: 0, confirmed: '' };
 	var faceConfirm = { label: '', streak: 0, confirmed: '' };
-	var PALM_HOLD_SAMPLES = 6;
+	var PALM_HOLD_SAMPLES = 9;
 	var wavePrev = null;
 	var headPrev = null;
 	var lastFired = {};

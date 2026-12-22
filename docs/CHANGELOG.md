@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6770 - guide gestures: faster detection (2-sample confirm, 120ms sampling, 6s/2s watch) and middle finger wins over one-finger
 - v0.1.6769 - marketing: weekly digest drafts, supporters page, sponsor plumbing
 - v0.1.6768 - guide gestures: fifteen gestures with icons, typed text always compiles, landmark holds confirm on their own score
 - v0.1.6767 - sway desktop: the floating Jawn rides a Wayland layer-shell overlay (margins, local pointer drag/gaze, on-demand keyboard, circle overlay) instead of X11 window hints and moves

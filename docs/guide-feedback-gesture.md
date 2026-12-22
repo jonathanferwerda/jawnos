@@ -67,8 +67,9 @@ The rows appear in catalog order:
 | `Smile` | Smile | face-api mouth: corners (48/54) lifted above the top lip (51) by >= 0.07 mouth widths with the mouth partly open, held for 3 face samples (`jawnosFaceExpression`) | `none` |
 | `Gasp` | Gasp | face-api mouth: top-to-bottom lip distance (51 to 57) >= 0.38 mouth widths, held for 3 face samples | `none` |
 
-Static hand gestures use the 3-in-a-row confirmation state
-(`jawnosGestureConfirmState`, 3 samples at >= 0.7). **Landmark-derived holds
+Static hand gestures use the 2-in-a-row confirmation state
+(`jawnosGestureConfirmState`, 2 samples at >= 0.7, sampled every 120 ms; an
+empty frame holds the streak instead of breaking it). **Landmark-derived holds
 confirm on a fixed landmark score (0.9) from `jawnosHandSample`, not on the
 recognizer's top-category score** - that score describes its own label
 (often `None` or `Closed_Fist` for a middle finger), and feeding it to the
@@ -144,16 +145,17 @@ Never does this script call the browser's camera API itself.
 Only one window is active at a time. A **rating window** is 7 s and opens when
 a fresh verdict bar appears and the rating switch is on. A **watch window** is
 6 s and, while "Watch for camera gestures" is on and the page is visible,
-repeats on a **6 s on / 9 s wait** duty cycle (a 15 s period, 40% duty). On a
+repeats on a **6 s on / 2 s wait** duty cycle (an 8 s period, 75% duty), so a
+held gesture waits at most about two seconds for a window to open. On a
 hidden page, or when the switch goes off, the window ends (`sessionEnd()`) and
 timers are cancelled. A verdict bar arriving during a watch window reuses it
 and remembers the bar; extra pending bars are capped at 4. Hand landmarks are
-sampled about 5 Hz (`200 ms`), face landmarks about 2.5 Hz (`400 ms`).
+sampled about 8 Hz (`120 ms`), face landmarks about 4 Hz (`250 ms`).
 
 ## Privacy, battery and limits
 
 - The camera opens only inside the bounded windows; off means no window and no
-  camera. The watch switch uses battery by design (6 s every 15 s), which is
+  camera. The watch switch uses battery by design (6 s every 8 s), which is
   why it is off by default and separate from the rating switch.
 - No picture is uploaded and none is kept: frames are read sample by sample
   from the borrowed video and dropped, the face canvas is memory-only, and

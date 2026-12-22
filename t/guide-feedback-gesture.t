@@ -138,7 +138,7 @@ like($js, qr/\$\.post\('\/manager\/intelligence\/gesture', \{ gesture: gesture, 
 like($js, qr/window\.jawnos_guide_gestures_watch = on;/,
 	'the watch switch keeps the layout global in step with the reply');
 like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'one watch window is six seconds');
-like($js, qr/var WATCH_WAIT_MS = 9000;/, 'the watch waits nine seconds between windows');
+like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between windows');
 like($js, qr/visibilityState === 'hidden'/, 'a hidden page stops the watch cycle');
 like($js, qr/window\.close_all\(\)/, 'close_all dispatches the middle-finger action');
 like($js, qr/window\.thejawnCompanionConverse\(\)/, 'wake tries the companion first');
