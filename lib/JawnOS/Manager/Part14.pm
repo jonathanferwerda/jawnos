@@ -163,6 +163,14 @@ sub manager_reset($c) {
 			if defined $resume_source_uuid;
 	}
 	my $returner = { app => $app, timestamp => $timestamp, server_time => $server_time, init => $init, uuid => $uuid };
+	# A gallery_appts appointment (account gallery: a music play) is sent to the
+	# peers through the relay utility, not left for the next remote_sync pass. The
+	# priority key makes an absent or failed peer hold the change on the queue.
+	# The played announcement below belongs to the same row, so its early return
+	# relays too.
+	my $gallery_appt = (($c->param('account') // '') eq 'gallery') ? 1 : 0;
+	my $relay_params = { dissemination => 'yes' };
+	$relay_params->{'relay_key'} = '__president/gallery_appts' if $gallery_appt;
 	# A music play that passes the house's floor announces itself while it is
 	# still running, so the appointment counts from that moment instead of
 	# waiting for a stop a short skip never sends. The server is the judge: it
@@ -207,6 +215,10 @@ sub manager_reset($c) {
 			$returner->{'uuid'} = $play_row->{'uuid'};
 		}
 		$returner->{'played'} = $played;
+		&subs::subprocessor(sub {
+		  Mojo::IOLoop->reset;
+			&remote_relay_request($c, $relay_params);
+		}, { name => 'reset remote relay' });
 		return $returner;
 	}
 	# A media press names the machine that does the work (the camera, scan and
@@ -264,7 +276,6 @@ sub manager_reset($c) {
 		$c->param('duration', $usual_duration)
 	}
 	my ($appt_header, $header_appts);
-	my $relay_params = { dissemination => 'yes' };
 	$relay_params->{'detach_source'} = $c->param('detach_source') // '' if $type eq 'resume';
 	&subs::subprocessor(sub {
 	  Mojo::IOLoop->reset;

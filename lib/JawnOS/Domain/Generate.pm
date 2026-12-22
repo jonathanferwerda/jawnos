@@ -283,6 +283,45 @@ sub usual_appointment_maker {
 	return ($model,$options,$jmodel,$joptions);
 }
 
+# Restore the default model/option sessions beneath an appointment that came back
+# from an undo snapshot or a records recovery. Those writers re-insert or update
+# the row directly, so the children the live writer had started (and delete_app
+# or the lost-session cleanup removed with it) are missing. The row is already in
+# the table, so the maker writes each default closed over its recorded span or
+# open from its recorded start, and source_appt_writer's same-app/source_uuid
+# check leaves any child that is still there alone. The parent's details list
+# takes the defaults only where the restored snapshot left them empty, so a hand-
+# picked model or option survives the restore.
+sub appointment_defaults_restore {
+	my ($row, $settings) = @_;
+	return 0 unless ref $row eq 'HASH';
+	my $app = &subs::unformat_name($row->{'app'} // '');
+	my $uuid = $row->{'uuid'} // '';
+	my $type = lc($row->{'type'} // '');
+	return 0 unless length $app && length $uuid;
+	return 0 unless $type =~ /^(?:start|record|usual|stop)$/;
+	$settings = &subs::settings_grabber({ app => $app }) unless ref $settings eq 'HASH';
+	my %data = %{$row};
+	$data{'app'} = $app;
+	$data{'uuid'} = $uuid;
+	my ($model, $options, $jmodel, $joptions) = &subs::usual_appointment_maker(\%data, $settings);
+	$model ||= {};
+	my %set;
+	$set{'model'} = $jmodel if defined $jmodel && !(defined $row->{'model'} && length $row->{'model'});
+	$set{'options'} = $joptions if defined $joptions && !(defined $row->{'options'} && length $row->{'options'});
+	$set{'unit'} = $model->{'unit'} if defined $model->{'unit'} && length "$model->{'unit'}"
+		&& !(defined $row->{'unit'} && length $row->{'unit'});
+	$set{'quantity'} = $model->{'quantity'} if defined $model->{'quantity'} && length "$model->{'quantity'}"
+		&& !(defined $row->{'quantity'} && length $row->{'quantity'});
+	$set{'manufacturer'} = $model->{'manufacturer'} if defined $model->{'manufacturer'} && length "$model->{'manufacturer'}"
+		&& !(defined $row->{'manufacturer'} && length $row->{'manufacturer'});
+	if (keys %set) {
+		&subs::db_update('appointments', \%set, { uuid => $uuid, app => $app });
+		$row->{$_} = $set{$_} for keys %set;
+	}
+	return 1;
+}
+
 sub default_attribute_time_checker {
 	my $d = shift;
 	my $timestamp = shift;

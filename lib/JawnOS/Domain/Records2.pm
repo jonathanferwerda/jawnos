@@ -153,6 +153,9 @@ sub records_recover_apply {
 		if (!$old || !$old->{'uuid'}) { $skipped++; next; }
 		my $ok = eval {
 			my $live = &subs::db_select('appointments', undef, { uuid => $old->{'uuid'} })->hash;
+			my %restored = %{$old};
+			delete $restored{$_} for qw(rowid id);
+			$restored{'server_time'} = $now;
 			if ($live) {
 				&db_update('appointments', {
 					stop_timestamp => $old->{'stop_timestamp'},
@@ -164,11 +167,9 @@ sub records_recover_apply {
 				}, { uuid => $old->{'uuid'} });
 			}
 			else {
-				my %copy = %{$old};
-				delete $copy{$_} for qw(rowid id);
-				$copy{'server_time'} = $now;
-				&db_insert('appointments', \%copy);
+				&db_insert('appointments', \%restored);
 			}
+			eval { &subs::appointment_defaults_restore(\%restored); };
 			1;
 		};
 		if ($ok) {

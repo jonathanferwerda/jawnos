@@ -271,6 +271,29 @@ $gb::database_holder = {
 	ok($share_default && $share_default->{'uuid'},
 		'a non-session child sharing source_uuid does not suppress the default');
 
+	# A row restored from an undo log or records recovery runs the same helper
+	# against the row it put back; a missing default child is re-created and the
+	# row takes the model/options on its details list.
+	$db->insert('model', {
+		app => 'restore-test', name => 'restore-child-test', uuid => 'model-restore',
+		def => 'on', save_app => 'on', quantity => 1, unit => 'x',
+	});
+	my $restore_parent = 'restore-parent';
+	$db->insert('appointments', {
+		app => 'restore-test', uuid => $restore_parent, type => 'stop',
+		timestamp => $now - 400_000, stop_timestamp => $now - 100_000, duration => -300_000,
+		server_time => $now - 100_000, seen => 'yes', stop_seen => 'yes',
+	});
+	ok(&subs::appointment_defaults_restore({
+		app => 'restore-test', uuid => $restore_parent, type => 'stop',
+		timestamp => $now - 400_000, duration => -300_000,
+	}), 'the restore helper handles a restored stop row');
+	my $restore_child = $db->query('select * from appointments where app = ? and source_uuid = ?', 'restore-child-test', $restore_parent)->hash;
+	ok($restore_child && $restore_child->{'uuid'}, 'a missing default child is written back');
+	is($restore_child->{'type'}, 'stop', 'closed over the restored span');
+	my $restore_row = $db->query('select * from appointments where uuid = ?', $restore_parent)->hash;
+	like($restore_row->{'model'} // '', qr/restore-child-test/, 'the restored row names its default model');
+
 	# The child's app key is unformatted: an option named `Cream Test` writes the
 	# existing `cream_test` app, and the recursion check looks there too.
 	my $tea_cap = 'tea-uuid-capital';

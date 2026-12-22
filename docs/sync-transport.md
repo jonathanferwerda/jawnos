@@ -83,7 +83,10 @@ not protected, so the settings merge carries it). Values: `auto`, `mesh`, `hub`.
 Some settings must apply at once: navigation Autostop, phone routing and IVR,
 the house home plate, silence and sound level, notification read marks, tasks,
 app measures, NFC actions, the padlock opens, the utility controller schedule,
-and alarm edits. A change to one of these is sent to every active peer now; for
+and alarm edits. Gallery appointments (account gallery: music plays, including the
+`played` mark) use the same priority queue under the relay key
+`__president/gallery_appts`, so an away peer receives the play when it returns.
+A change to one of these is sent to every active peer now; for
 a peer that is inactive, or whose send failed, the same request is held on the
 headless relay queue (`__president/remote_relay_queue`, local to the machine
 that made the change):

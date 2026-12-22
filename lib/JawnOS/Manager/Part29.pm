@@ -486,11 +486,11 @@ sub appointment_log_apply($entry,$opts) {
 	my $target_state = $target ? &appointment_log_state({ %{$target}, uuid => $uuid }) : undef;
 	my $app = ($target_state || $current_state || {})->{'app'} // $entry->{'app'} // '';
 	if ($target_state) {
+		my %restored = %{$target_state};
+		$restored{'uuid'} = $uuid;
 		if (!$current) {
-			my %insert = %{$target_state};
-			$insert{'uuid'} = $uuid;
-			$insert{'server_time'} = &subs::rightNow();
-			&subs::db_insert('appointments', \%insert);
+			$restored{'server_time'} = &subs::rightNow();
+			&subs::db_insert('appointments', \%restored);
 		}
 		else {
 			my $diff = &appointment_log_diff($current_state,$target_state);
@@ -503,6 +503,9 @@ sub appointment_log_apply($entry,$opts) {
 				&subs::db_update('appointments', \%set, { uuid => $uuid });
 			}
 		}
+		# The restored row gets back the default model/option sessions its live
+		# write started; delete_app removed the children with their parent.
+		eval { &subs::appointment_defaults_restore(\%restored); };
 	}
 	elsif ($current) {
 		local $APPOINTMENT_LOG_SILENT = 1;
