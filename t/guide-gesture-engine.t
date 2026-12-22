@@ -96,6 +96,7 @@ like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between wi
 like($js, qr/var SAMPLE_MS = 120;/, 'hand sampling is about eight hertz');
 like($js, qr/var FACE_SAMPLE_MS = 250;/, 'face sampling is about four hertz');
 like($js, qr/var CONFIRM_SAMPLES = 2;/, 'a static hold confirms on two samples');
+like($js, qr/var CONFIRM_SCORE = 0\.6;/, 'the confirm floor sits where laptop thumb scores actually hover');
 like($js, qr/var COOLDOWN_MS = 2500;/, 'each gesture has a 2.5 s cooldown');
 like($js, qr/function startWindow\(ms, bar, kind\)/,
 	'one camera window function handles both rating and watch windows');

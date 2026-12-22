@@ -72,7 +72,9 @@ The rows appear in catalog order:
 | `Face_Hold` | Hold my face in both hands | two hand landmark sets (recognizer now runs `numHands: 2`) whose centroids sit on opposite sides of the face centre inside the expanded face box, fingers up (`jawnosFaceHoldGesture`) | `none` |
 
 Static hand gestures use the 2-in-a-row confirmation state
-(`jawnosGestureConfirmState`, 2 samples at >= 0.7, sampled every 120 ms; an
+(`jawnosGestureConfirmState`, 2 samples at >= 0.6 — built-in thumb scores
+on a laptop webcam hover around 0.62–0.68, landmark holds pass 0.9 — sampled
+every 120 ms; an
 empty frame holds the streak instead of breaking it). **Landmark-derived holds
 confirm on a fixed landmark score (0.9) from `jawnosHandSample`, not on the
 recognizer's top-category score** - that score describes its own label

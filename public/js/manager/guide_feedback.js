@@ -47,7 +47,7 @@
 	var SAMPLE_MS = 120;            // hand sampling, ~8 Hz
 	var FACE_SAMPLE_MS = 250;       // face landmark sampling, ~4 Hz
 	var CONFIRM_SAMPLES = 2;
-	var CONFIRM_SCORE = 0.7;
+	var CONFIRM_SCORE = 0.6;        // built-in thumb scores hover ~0.62-0.68 on a laptop webcam; landmark holds pass 0.9
 	var COOLDOWN_MS = 2500;         // one firing per gesture per cooldown
 	var WAVE_WINDOW_MS = 1500;
 	var WAVE_MIN_STEP = 0.01;
