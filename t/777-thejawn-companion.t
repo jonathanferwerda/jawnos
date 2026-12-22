@@ -1062,4 +1062,14 @@ require "$root/lib/JawnOS/Domain/TheJawnMood.pm";
 	unlike($trimmed, qr/In this voice: "c+/, 'the second pair is the one truncated away');
 }
 
+# The widget's startup size and the page's stuck-overlay heal (2026-12-22):
+# the layout file watch is the path that fires, so it applies the size the
+# page reports; a missed overlay-off injection must not hide the page face
+# for good once the surface is webui.
+like($companion_widget, qr/GLib\.idle_add\(self\._apply_size, str\(layout\.get\("size"\)\)\)/,
+	'the layout file watch applies the reported size, not only the menu refresh');
+like($companion, qr/function thejawnVoiceSurfaceResync\s*\(/, 'a focus return can resync a stuck native overlay');
+like($companion, qr/surface resync webui; clearing stuck native overlay/, 'the resync logs the webui heal');
+like($companion, qr/String\(w\.surface \|\| ''\) !== 'webui'\).*return;/s, 'the resync leaves a desktop or adaptive overlay alone');
+
 done_testing();

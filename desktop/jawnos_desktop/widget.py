@@ -5282,6 +5282,13 @@ class FloatingJawn:
         GLib.idle_add(self._apply_status,
                       str(layout.get("status") or "active"))
         self._apply_layout_character(layout)
+        # The house size rides the layout the page reports: he carries the
+        # same setting the page drew at, and this file watch is the path
+        # that actually fires (the poll's changed gate rarely does once
+        # the file has updated the layout). Without this the startup face
+        # stayed at the FACE_W x FACE_H pre-fetch box until the menu opened.
+        if layout.get("size"):
+            GLib.idle_add(self._apply_size, str(layout.get("size")))
         GLib.idle_add(self._apply_layout_change)
 
     def _apply_layout_change(self):

@@ -6806,6 +6806,44 @@ function jawnosCompanionOverlay(on) {
 }
 if (typeof window !== 'undefined') { window.jawnosCompanionOverlay = jawnosCompanionOverlay; }
 
+/* Self-heal a stuck native overlay: the app drives jawnosCompanionOverlay
+   on focus changes, and one injection can be missed (it lands while the
+   page is still loading, or the app stops calling it once the surface is
+   webui), leaving data-voice-overlay=1 and the page face hidden for good:
+   the start watch stands down while the overlay is up, and adaptive apply
+   returns early on it. On a focus return, ask the manager: only a webui
+   surface heals here, so a real desktop/adaptive overlay is untouched. */
+var thejawnVoiceResyncBusy = false;
+function thejawnVoiceSurfaceResync() {
+	var el = thejawnCompanionEl();
+	if (!el.length || el.attr('data-voice-overlay') !== '1' || thejawnVoiceResyncBusy) { return; }
+	thejawnVoiceResyncBusy = true;
+	$.get('/manager/sound/wake', function (w) {
+		thejawnVoiceResyncBusy = false;
+		var now = thejawnCompanionEl();
+		if (!now.length || now.attr('data-voice-overlay') !== '1') { return; }
+		if (!w || String(w.surface || '') !== 'webui') { return; }
+		thejawnCompanionLog('surface resync webui; clearing stuck native overlay');
+		now.attr('data-voice-surface', 'webui');
+		jawnosCompanionOverlay(false);
+		var after = thejawnCompanionEl();
+		if (after.length && after.attr('data-companion-on') === 'on') {
+			thejawnCompanionSet(true);
+		}
+	}, 'json').fail(function () { thejawnVoiceResyncBusy = false; });
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+	window.addEventListener('focus', thejawnVoiceSurfaceResync);
+	window.addEventListener('pageshow', function (event) {
+		if (event && event.persisted) { thejawnVoiceSurfaceResync(); }
+	});
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('visibilitychange', function () {
+		if (document.visibilityState === 'visible') { thejawnVoiceSurfaceResync(); }
+	});
+}
+
 function thejawnVoiceWidgetStartWatch() {
 	var el = thejawnCompanionEl();
 	if (!el.length || el.attr('data-voice-native') === '1'
