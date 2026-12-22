@@ -2016,6 +2016,24 @@ fn vision_config_from(object: &Map<String, Value>) -> Result<VisionConfig, Strin
             ));
         }
     }
+    let model_dir = match object.get("model_dir").or_else(|| source.get("model_dir")) {
+        None | Some(Value::Null) => std::env::var_os("JAWNOS_VISION_MODEL_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
+        Some(Value::String(text)) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let path = PathBuf::from(trimmed);
+                if !path.is_absolute() {
+                    return Err("vision \"model_dir\" must be an absolute path".to_string());
+                }
+                Some(path)
+            }
+        }
+        Some(_) => return Err("vision \"model_dir\" must be a string path".to_string()),
+    };
     match resolve_camera(source)? {
         SourceSpec::Camera {
             device,
@@ -2027,6 +2045,7 @@ fn vision_config_from(object: &Map<String, Value>) -> Result<VisionConfig, Strin
             width,
             height,
             fps,
+            model_dir,
         }),
         other => Err(format!(
             "the vision source is not a camera: {}",
@@ -2051,6 +2070,8 @@ fn vision_status_json(status: Option<&VisionStatus>) -> Value {
             "motion_frames": status.motion_frames,
             "motion": status.motion,
             "error": status.error,
+            "model_dir": status.model_dir.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            "tflite": status.tflite,
         }),
         None => json!({"running": false}),
     }
@@ -8316,6 +8337,26 @@ mod tests {
         assert!(
             bad_path["error"].as_str().unwrap_or("").contains("/dev/"),
             "the device rule is enforced: {bad_path}"
+        );
+
+        let relative_dir = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_start","model_dir":"models","source":{"kind":"camera","device":"/dev/video0"}}"#,
+        ));
+        assert_eq!(relative_dir["ok"], 0, "{relative_dir}");
+        assert!(
+            relative_dir["error"].as_str().unwrap_or("").contains("absolute"),
+            "a relative model directory is refused: {relative_dir}"
+        );
+
+        let missing_dir = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_start","model_dir":"/nonexistent/vision-models","source":{"kind":"camera","device":"/dev/video0"}}"#,
+        ));
+        assert_eq!(missing_dir["ok"], 0, "{missing_dir}");
+        assert!(
+            missing_dir["error"].as_str().unwrap_or("").contains("model directory"),
+            "a missing model directory is refused before the camera opens: {missing_dir}"
         );
     }
 

@@ -1,0 +1,81 @@
+//! Link the prebuilt TensorFlow Lite C API when `--features vision` is on.
+//!
+//! The default engine has no build-script work and no C dependency. With the
+//! feature on, `TFLITE_LIB_DIR` must name the directory that holds
+//! `libtensorflowlite_c.so` (and any sibling XNNPACK library the asset ships);
+//! this script emits the search path and link names. There is deliberately no
+//! download and no crate: docs/vision-engine.md.
+//!
+//! A missing variable or library is a loud, one-line failure. Falling through
+//! to a build without the feature would stage a vision worker that cannot load
+//! its models.
+
+use std::env;
+use std::path::{Path, PathBuf};
+
+fn main() {
+    // Off is the ordinary case: emit nothing, so the default build and the
+    // offline suite are byte-for-byte what they were before this script.
+    if env::var_os("CARGO_FEATURE_VISION").is_none() {
+        return;
+    }
+
+    println!("cargo:rerun-if-env-changed=TFLITE_LIB_DIR");
+
+    let value = match env::var_os("TFLITE_LIB_DIR") {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => fail(
+            "TFLITE_LIB_DIR is unset: point it at the directory holding \
+             libtensorflowlite_c.so (docs/vision-engine.md)",
+        ),
+    };
+
+    if !has_library(&value, "tensorflowlite_c") {
+        fail(&format!(
+            "{} has no libtensorflowlite_c.so: point TFLITE_LIB_DIR at the \
+             directory holding the TensorFlow Lite C shared library (docs/vision-engine.md)",
+            value.display()
+        ));
+    }
+
+    println!("cargo:rustc-link-search=native={}", value.display());
+    println!("cargo:rustc-link-lib=dylib=tensorflowlite_c");
+    // Some builds ship XNNPACK as a sibling shared library; link it when the
+    // asset has it. TFLite builds with XNNPACK compiled in need no second name,
+    // and a missing sibling is not an error here.
+    if has_library(&value, "xnnpack") {
+        println!("cargo:rustc-link-lib=dylib=xnnpack");
+    }
+
+    // The video supervisor stages the shared library beside the binary, so the
+    // pair moves together without a caller's LD_LIBRARY_PATH.
+    let target = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target == "linux" || target == "android" {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    } else if target == "macos" || target == "ios" {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path");
+    }
+}
+
+/// `lib<name>.so`, a versioned `lib<name>.so.N`, or a dylib.
+fn has_library(dir: &Path, name: &str) -> bool {
+    let lib = format!("lib{name}");
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return false,
+    };
+    entries.flatten().any(|entry| {
+        let file = entry.file_name();
+        let file = file.to_string_lossy();
+        file == format!("{lib}.so")
+            || file.starts_with(&format!("{lib}.so."))
+            || file == format!("{lib}.dylib")
+    })
+}
+
+/// A build-script failure that reads as one actionable line rather than a
+/// panic and a backtrace.
+fn fail(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1)
+}

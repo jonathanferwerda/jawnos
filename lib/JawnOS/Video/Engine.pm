@@ -237,6 +237,24 @@ sub video_engine_cameras {
 	return video_engine_command({ cmd => 'video', action => 'cameras' });
 }
 
+# The always-on vision worker's camera and motion gate. The source is a camera
+# object (`device`, `width`, `height`, `fps`) and optionally `model_dir`.
+sub video_engine_vision_start {
+	my ($source) = @_;
+	return video_engine_command({
+		cmd => 'video', action => 'vision_start',
+		source => (ref $source eq 'HASH' ? $source : {}),
+	});
+}
+
+sub video_engine_vision_stop {
+	return video_engine_command({ cmd => 'video', action => 'vision_stop' });
+}
+
+sub video_engine_vision_status {
+	return video_engine_command({ cmd => 'video', action => 'vision_status' });
+}
+
 # Change the live MJPEG broadcast encoder's quality in place. `q` is ffmpeg's
 # `-q:v` and `height` caps the output; the worker drops and respawns only the
 # encoder, keeping the listener, its port and every viewer. With no broadcast

@@ -61,6 +61,8 @@ pub mod serve;
 mod sink;
 mod source;
 mod timeline;
+#[cfg(feature = "vision")]
+mod tflite;
 mod vision;
 
 pub use camera::{CameraCapture, CameraHub, CameraSubscriber};
@@ -92,6 +94,8 @@ pub use remote::{RemoteEvent, RemoteHost};
 pub use screen::{v4l2_arguments, GrimScreenSource, V4l2Sink};
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 pub use timeline::{BlendMode, TimelineOp, TimelinePlan, TimelineStage, WipeDirection};
+#[cfg(feature = "vision")]
+pub use tflite::{TfliteInterpreter, TfliteModel, TfliteTensor};
 pub use vision::{VisionConfig, VisionStatus, VisionWorker};
 
 /// Bytes in one RGBA8 pixel.

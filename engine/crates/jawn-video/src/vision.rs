@@ -36,6 +36,8 @@ pub struct VisionConfig {
     pub height: u32,
     /// Capture rate.
     pub fps: FrameRate,
+    /// The directory holding the `.tflite` vision models, when configured.
+    pub model_dir: Option<PathBuf>,
 }
 
 /// The vision worker's live counters.
@@ -59,6 +61,10 @@ pub struct VisionStatus {
     pub motion: bool,
     /// The last capture error, if the source ended or failed.
     pub error: Option<String>,
+    /// The configured model directory, when one was named.
+    pub model_dir: Option<PathBuf>,
+    /// Whether this binary was built with the TFLite vision runtime.
+    pub tflite: bool,
 }
 
 struct VisionInner {
@@ -104,6 +110,14 @@ pub struct VisionWorker {
 impl VisionWorker {
     /// Subscribe to `hub` at the config's mode and start the motion gate.
     pub fn start(hub: CameraHub, config: VisionConfig) -> Result<Self, String> {
+        if let Some(dir) = &config.model_dir {
+            if !dir.is_dir() {
+                return Err(format!(
+                    "the vision model directory {} does not exist",
+                    dir.display()
+                ));
+            }
+        }
         let mut source = hub.subscribe(&config.device, config.width, config.height, config.fps)?;
         let state = Arc::new(VisionState::new());
         let stop = Arc::new(AtomicBool::new(false));
@@ -143,6 +157,8 @@ impl VisionWorker {
             motion_frames: inner.motion_frames,
             motion: inner.motion,
             error: inner.error.clone(),
+            model_dir: self.config.model_dir.clone(),
+            tflite: cfg!(feature = "vision"),
         }
     }
 
@@ -306,6 +322,7 @@ mod tests {
             width: 4,
             height: 4,
             fps: FrameRate::hz(100),
+            model_dir: None,
         };
         let worker = VisionWorker::start(hub.clone(), config.clone()).expect("vision starts");
         let mut studio = hub

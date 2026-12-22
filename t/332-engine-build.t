@@ -645,4 +645,18 @@ SH
 	like( $asr, qr/asr_args::tail_silence\(/, 'and append it, so the last word is not clipped' );
 }
 
+# --- the video vision runtime is optional and linked by env ---------------
+{
+	my $cargo = `cat "$root/engine/crates/jawn-video/Cargo.toml"`;
+	my $build_rs = `cat "$root/engine/crates/jawn-video/build.rs"`;
+	my $tflite = `cat "$root/engine/crates/jawn-video/src/tflite.rs"`;
+	like( $cargo, qr/^vision = \[\]/m, 'jawn-video has an opt-in vision feature' );
+	like( $build_rs, qr/TFLITE_LIB_DIR/, 'build.rs reads TFLITE_LIB_DIR' );
+	like( $build_rs, qr/tensorflowlite_c/, 'and links the TensorFlow Lite C library' );
+	like( $build_rs, qr/xnnpack/, 'and the sibling XNNPACK library when present' );
+	like( $tflite, qr/TfLiteModelCreateFromFile/, 'the binding loads a model file' );
+	like( $tflite, qr/TfLiteXNNPackDelegateCreate/, 'and attaches the XNNPACK delegate' );
+	like( $tflite, qr/TfLiteInterpreterInvoke/, 'and invokes the interpreter' );
+}
+
 done_testing();

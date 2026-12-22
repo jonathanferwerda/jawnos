@@ -8,6 +8,7 @@
 #
 #   perl scripts/build_video.pl                   # serve, plus gst when present
 #   perl scripts/build_video.pl --features gst    # ask for extra features
+#   TFLITE_LIB_DIR=/path perl scripts/build_video.pl --features vision
 #   perl scripts/build_video.pl --check           # report whether it is staged
 #   perl scripts/build_video.pl --if-stale        # build only when the crate changed
 #   perl scripts/build_video.pl --debug           # build without --release
@@ -181,6 +182,15 @@ my %seen;
 @features = grep { !$seen{$_}++ } @features;
 my $features = join( ',', @features );
 
+# TensorFlow Lite is opt-in like sherpa: `--features vision` needs a directory
+# holding libtensorflowlite_c.so (once), and a missing directory stops the
+# build with one sentence (docs/vision-engine.md).
+my $vision_requested = scalar grep { $_ eq 'vision' } @features;
+my $tflite_lib_dir;
+if ($vision_requested) {
+	$tflite_lib_dir = resolve_tflite_lib_dir();
+}
+
 sub run_build {
 	my ($feature_list) = @_;
 	my @cmd = (
@@ -227,3 +237,57 @@ if ( !copy( $built, $tmp ) || !chmod( 0755, $tmp ) || !rename( $tmp, $out ) ) {
 	die "could not stage $built at $out: $!\n";
 }
 print "staged: $out\n";
+
+# A vision build also stages the TensorFlow Lite shared libraries beside the
+# binary; the rpath build.rs adds makes the pair independent of LD_LIBRARY_PATH.
+if ( defined $tflite_lib_dir ) {
+	for my $lib ( tflite_libs($tflite_lib_dir) ) {
+		stage_file( File::Spec->catfile( $tflite_lib_dir, $lib ),
+			File::Spec->catfile( $parent, $lib ), 0644 );
+	}
+	print "staged: TensorFlow Lite shared libraries beside $out\n";
+}
+
+# --- TensorFlow Lite helpers -------------------------------------------------
+
+sub tflite_libs {
+	my ($dir) = @_;
+	opendir( my $dh, $dir ) or return ();
+	my @libs = sort grep { !/^\.\.?$/ && /\.(?:so(?:\.|$)|dylib$)/ } readdir $dh;
+	closedir $dh;
+	return @libs;
+}
+
+sub tflite_libs_present {
+	my ($dir) = @_;
+	return 0 unless defined $dir && length $dir && -d $dir;
+	return scalar grep { /^libtensorflowlite_c\./ } tflite_libs($dir);
+}
+
+sub resolve_tflite_lib_dir {
+	my $dir = $ENV{'TFLITE_LIB_DIR'};
+	die "the vision feature needs TFLITE_LIB_DIR: point it at the directory "
+		. "holding libtensorflowlite_c.so (docs/vision-engine.md)\n"
+		unless defined $dir && length $dir;
+	die "TFLITE_LIB_DIR=$dir does not exist: point it at the directory "
+		. "holding libtensorflowlite_c.so (docs/vision-engine.md)\n"
+		unless -d $dir;
+	die "TFLITE_LIB_DIR=$dir has no libtensorflowlite_c.so: point it at the "
+		. "directory holding the TensorFlow Lite C shared library "
+		. "(docs/vision-engine.md)\n"
+		unless tflite_libs_present($dir);
+	return $dir;
+}
+
+sub stage_file {
+	my ($from, $to, $mode) = @_;
+	my $dir = dirname($to);
+	make_path($dir) unless -d $dir;
+	my ( $fh, $tmp ) = tempfile( 'stage.XXXXXX', DIR => $dir, UNLINK => 0 );
+	close $fh;
+	if ( !copy( $from, $tmp ) || !chmod( $mode, $tmp ) || !rename( $tmp, $to ) ) {
+		my $err = $!;
+		unlink $tmp if -e $tmp;
+		die "could not stage $from at $to: $err\n";
+	}
+}

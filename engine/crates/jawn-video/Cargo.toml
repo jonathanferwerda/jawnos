@@ -45,6 +45,11 @@ remote = [
     "dep:base64",
 ]
 
+# The always-on vision worker through the prebuilt TensorFlow Lite C API.
+# A flag, not a crate: build.rs links `tensorflowlite_c` (and XNNPACK when the
+# asset carries it) from $TFLITE_LIB_DIR, so the default build and its offline
+# suite never need the library or a model (docs/vision-engine.md).
+vision = []
 # The frame-graph process. `required-features` keeps it invisible to a plain
 # `cargo test` while still building it for anyone who asks for `serve`.
 [[bin]]

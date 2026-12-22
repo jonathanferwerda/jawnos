@@ -962,7 +962,9 @@ absent on the house box. The remaining unmeasured items are listed there.
   camera hub. Its first stage is a 32×24 luma frame-difference gate, measured
   through `video` actions `vision_start` / `vision_stop` / `vision_status`
   (`frames`, `motion_frames`, `motion`); the gaze and gesture models join this
-  subscriber behind the gate in the next step.
+  subscriber behind the gate in the next step. The optional `vision` feature
+  links TensorFlow Lite and XNNPACK through `TFLITE_LIB_DIR` and carries an
+  optional model directory (`docs/vision-engine.md`).
 - `lib/JawnOS/Video/Clock.pm` and the supervisor's `feed_clock`: while the video
   engine is up, `perl/Video.pl` polls the audio transport status every 200 ms
   and forwards its `position` × `rate` as `master_sample`. A stopped or absent
