@@ -46,7 +46,7 @@ like($guide, qr/never opens for gestures/, 'the note says the camera is off whil
 like($guide, qr/No picture is uploaded or kept/, 'the note states nothing is uploaded or stored');
 like($guide, qr/Ask the Guide compiles your typed sentence/, 'the note explains the LLM compile');
 like($guide, qr/id="health_gesture_rows"/, 'the rows live in the gesture rows container');
-like($guide, qr/class="health_gesture_row" data-gesture="<%= \$ggid %>" data-action="<%= \$ggact %>" data-text="<%= \$ggtext %>" data-compiled="<%= \$ggcomp %>"/,
+like($guide, qr/class="health_gesture_row" data-gesture="<%= \$ggid %>" data-action="<%= \$ggact %>" data-text="<%= \$ggtext %>" data-compiled="<%= \$ggcomp %>" data-floor="<%= \$ggfloor %>"/,
 	'each row carries data-gesture/action/text/compiled');
 like($guide, qr/class="health_input guide_gesture_action"/, 'each row has the action picker');
 like($guide, qr/class="health_input guide_gesture_text" maxlength="300"/, 'each row has the 300-char instruction box');
@@ -73,7 +73,7 @@ for my $label ('Do nothing', 'Rate the answer good', 'Rate the answer bad', 'Wak
 for my $label ('Watch for camera gestures', 'Thumbs up', 'Thumbs down', 'Wave hello', 'Middle finger',
 	'A-OK', 'Nod yes', 'Shake head no', 'Peace sign', 'Live long and prosper', 'Hold up 1 finger',
 	'Hold up 3 fingers', 'Hold up 4 fingers', 'Hold up 5 fingers', 'Smile', 'Gasp', 'Point at my head', 'Point at my eyes', 'Point at my mouth', 'Hold my face in both hands', 'Do nothing', 'Rate the answer good', 'Rate the answer bad',
-	'Wake the Guide', 'Close all windows', 'Answer yes', 'Answer no', 'Ask the Guide', 'Save',
+	'Wake the Guide', 'Close all windows', 'Answer yes', 'Answer no', 'Ask the Guide', 'Save', 'Train',
 	'What should the Guide do?') {
 	like($topics, qr/'\Q$label\E'/, "the help controls list names '$label'");
 }
@@ -96,6 +96,11 @@ like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between wi
 like($js, qr/var SAMPLE_MS = 120;/, 'hand sampling is about eight hertz');
 like($js, qr/var FACE_SAMPLE_MS = 250;/, 'face sampling is about four hertz');
 like($js, qr/var CONFIRM_SAMPLES = 2;/, 'a static hold confirms on two samples');
+like($guide, qr/class="health_action guide_gesture_train"/, 'thumb rows carry a Train button');
+like($js, qr/jawnosTrainFloor/, 'the trained floor is a pure helper');
+like($js, qr/guide_gesture_train/, 'the train button posts the training save');
+like($js, qr/train: '1', floor: String\(floor\)/, 'training posts gesture, train flag and floor');
+like($topics, qr/Train on a thumbs row learns your own confirm floor/, 'the topic describes training');
 like($js, qr/var CONFIRM_SCORE = 0\.6;/, 'the confirm floor sits where laptop thumb scores actually hover');
 like($js, qr/var COOLDOWN_MS = 2500;/, 'each gesture has a 2.5 s cooldown');
 like($js, qr/function startWindow\(ms, bar, kind\)/,
@@ -232,7 +237,7 @@ my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 my $have_node = ($node && -x $node) ? 1 : 0;
 SKIP: {
-	skip 'node not installed', 47 unless $have_node;
+	skip 'node not installed', 51 unless $have_node;
 
 	my $sandbox = <<'JS';
 var fs = require('fs'), vm = require('vm');
@@ -413,6 +418,10 @@ out.push('OVERRIDE_UP=' + W.jawnosRatingOverride('Thumb_Up', true, 100, 200));
 out.push('OVERRIDE_OFF=' + W.jawnosRatingOverride('Thumb_Up', false, 100, 200));
 out.push('OVERRIDE_LATE=' + W.jawnosRatingOverride('Thumb_Down', true, 300, 200));
 out.push('OVERRIDE_NOD=' + W.jawnosRatingOverride('Nod', true, 100, 200));
+out.push('TRAIN_MID=' + W.jawnosTrainFloor([0.65, 0.7, 0.62, 0.68]));
+out.push('TRAIN_HIGH=' + W.jawnosTrainFloor([0.9, 0.95, 0.92]));
+out.push('TRAIN_LOW=' + W.jawnosTrainFloor([0.52, 0.55, 0.6]));
+out.push('TRAIN_FEW=' + W.jawnosTrainFloor([0.62, 0.65]));
 console.log(out.join('\n'));
 JS
 	my ($sh, $spath) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -467,6 +476,10 @@ JS
 	is($lines[44], 'OVERRIDE_OFF=', 'with rating off there is no override');
 	is($lines[45], 'OVERRIDE_LATE=', 'an expired rating override falls back to the assigned action');
 	is($lines[46], 'OVERRIDE_NOD=', 'non-thumb gestures are never overridden');
+	is($lines[47], 'TRAIN_MID=0.58', 'a trained floor sits just under the weakest held sample');
+	is($lines[48], 'TRAIN_HIGH=0.6', 'a strong thumb trains up only to the default floor');
+	is($lines[49], 'TRAIN_LOW=0.5', 'a weak thumb trains down only to the 0.5 bound');
+	is($lines[50], 'TRAIN_FEW=null', 'too few samples trains nothing');
 }
 
 done_testing();

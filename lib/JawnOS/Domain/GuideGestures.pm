@@ -70,6 +70,13 @@ sub _guide_gestures_compiled_ok {
 	return (ref $parsed eq 'HASH') ? 1 : 0;
 }
 
+sub _guide_gestures_floor {
+	my ($floor) = @_;
+	return '' unless defined $floor && !ref $floor && $floor =~ /^\d+(?:\.\d+)?$/;
+	return '' if $floor < 0.5 || $floor > 0.75;
+	return sprintf('%.2f', $floor);
+}
+
 sub _guide_gestures_clean {
 	my ($rows) = @_;
 	my %by_gesture;
@@ -92,6 +99,7 @@ sub _guide_gestures_clean {
 				action   => $action,
 				text     => $text,
 				compiled => $compiled,
+				floor    => _guide_gestures_floor($row->{'floor'}),
 			};
 		}
 	}
@@ -103,6 +111,7 @@ sub _guide_gestures_clean {
 			action   => $GESTURE_DEFAULT{$gesture},
 			text     => '',
 			compiled => '',
+			floor    => '',
 		};
 		$row->{'compiled'} = '' unless $row->{'action'} eq 'guide';
 		push @out, $row;
@@ -212,6 +221,26 @@ sub guide_gesture_bind {
 		compiled => $compiled,
 		rows     => $out_rows,
 	};
+}
+
+# Training: learn this person's confirm floor for one gesture from held
+# samples (the browser measures, the domain only bounds and stores). Only
+# the floor changes; the row's action, text and compiled action stand.
+sub guide_gesture_train_floor {
+	my ($gesture, $floor) = @_;
+	return { ok => 0, error => 'unknown gesture' }
+		unless defined $gesture && !ref $gesture && $GESTURE_OK{$gesture};
+	my $clean_floor = _guide_gestures_floor($floor);
+	return { ok => 0, error => 'that trained floor is out of range' } unless length $clean_floor;
+	my $rows = guide_gestures_read();
+	for my $row (@{$rows}) {
+		next unless $row->{'gesture'} eq $gesture;
+		$row->{'floor'} = $clean_floor;
+	}
+	my $out_rows = _guide_gestures_clean($rows);
+	my $saved = guide_gestures_write($out_rows);
+	return { ok => 0, error => 'the trained floor could not be saved' } unless $saved;
+	return { ok => 1, gesture => $gesture, floor => $clean_floor, rows => $out_rows };
 }
 
 1;

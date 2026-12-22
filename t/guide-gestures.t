@@ -23,7 +23,7 @@ use JawnOSTest;
 my $root = root();
 
 require "$root/lib/JawnOS/Domain/Loader.pm";
-subs::preload($_) for qw(text_chars guide_gestures_read guide_gestures_write guide_gesture_compile guide_gesture_bind guide_contract_normalize);
+subs::preload($_) for qw(text_chars guide_gestures_read guide_gestures_write guide_gesture_compile guide_gesture_bind guide_gesture_train_floor _guide_gestures_floor guide_contract_normalize);
 
 my @GESTURES = qw(Thumb_Up Thumb_Down Wave Middle_Finger A_OK Nod Shake Peace Vulcan Fingers_1 Fingers_3 Fingers_4 Fingers_5 Smile Gasp Point_Head Point_Eyes Point_Mouth Face_Hold);
 my %DEFAULTS = (
@@ -82,7 +82,7 @@ sub json_or_undef {
 	my $stored = encode_json([
 		'not a hash',
 		{ gesture => 'Unknown_Gesture', action => 'wake' },
-		{ gesture => 'Thumb_Up', action => 'guide', text => "  play\n  music   now  ", compiled => '{"action":"play_music"}' },
+		{ gesture => 'Thumb_Up', action => 'guide', text => "  play\n  music   now  ", compiled => '{"action":"play_music"}', floor => '0.62' },
 		{ gesture => 'Thumb_Up', action => 'wake', text => 'duplicate ignored' },
 		{ gesture => 'Wave', action => 'sing' },
 		{ gesture => 'Nod', action => 'yes', text => ('x' x 400) },
@@ -96,6 +96,7 @@ sub json_or_undef {
 	is($row{'Thumb_Up'}{'action'}, 'guide', 'the first valid row for a gesture wins');
 	is($row{'Thumb_Up'}{'text'}, 'play music now', 'text is trimmed and whitespace-collapsed');
 	is($row{'Thumb_Up'}{'compiled'}, '{"action":"play_music"}', 'guide keeps compiled JSON that is an object');
+	is($row{'Thumb_Up'}{'floor'}, '0.62', 'a trained floor in range is kept');
 	is($row{'Wave'}{'action'}, 'wake', 'an unknown action drops the row and the default fills it');
 	is(length($row{'Nod'}{'text'}), 300, 'oversized text is bounded to 300 characters');
 	is($row{'Shake'}{'action'}, 'guide', 'a guide row with bad compiled JSON is kept');
@@ -271,6 +272,21 @@ sub json_or_undef {
 	ok(!&subs::guide_gesture_bind('Wave', 'dance', '')->{'ok'}, 'an unknown action is refused');
 }
 
+# -------------------------------------------------------- trained floor
+{
+	my %store;
+	local *subs::setting_grabber = sub { return $store{ $_[0]{'setting'} } };
+	local *subs::setting_setter = sub { $store{ $_[0]{'setting'} } = $_[0]{'value'}; 1 };
+	my $trained = &subs::guide_gesture_train_floor('Thumb_Up', '0.62');
+	ok($trained->{'ok'}, 'a trained floor saves');
+	is($trained->{'floor'}, '0.62', 'the floor is returned');
+	my ($tu) = grep { $_->{'gesture'} eq 'Thumb_Up' } @{ $trained->{'rows'} };
+	is($tu->{'action'}, 'rate_good', 'training leaves the row action untouched');
+	is(&subs::guide_gestures_read()->[0]{'floor'}, '0.62', 'the trained floor reads back');
+	ok(!&subs::guide_gesture_train_floor('Thumb_Up', '0.80')->{'ok'}, 'an out-of-range floor is refused');
+	ok(!&subs::guide_gesture_train_floor('Clap', '0.62')->{'ok'}, 'an unknown gesture is refused for training');
+}
+
 # ----------------------------------------------------------- source assertions
 my $module = read_file("$root/lib/JawnOS/Domain/GuideGestures.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
@@ -279,8 +295,8 @@ my $ctrl   = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
 my $layout = read_file("$root/templates/layouts/manager.html.ep");
 
-for my $sub (qw(guide_gestures_read guide_gestures_write guide_gesture_compile guide_gesture_bind
-	_guide_gestures_clean _guide_gestures_text _guide_gestures_compiled_ok)) {
+for my $sub (qw(guide_gestures_read guide_gestures_write guide_gesture_compile guide_gesture_bind guide_gesture_train_floor
+	_guide_gestures_clean _guide_gestures_text _guide_gestures_compiled_ok _guide_gestures_floor)) {
 	like($module, qr/^sub \Q$sub\E\b/m, "$sub is defined in GuideGestures.pm");
 	ok(subs::provides($sub), "$sub is mapped in the domain loader");
 	like($loader, qr/JawnOS::Domain::GuideGestures' for qw\([^)]*\b\Q$sub\E\b/, "$sub is in the GuideGestures loader row");

@@ -148,6 +148,21 @@
 		};
 	}
 
+	// Pure: a trained confirm floor from held samples of one gesture: just
+	// under the weakest sample seen, bounded to [0.5, CONFIRM_SCORE], or
+	// null when fewer than three usable samples were caught.
+	function jawnosTrainFloor(scores) {
+		if (!scores || scores.length < 3) { return null; }
+		var min = Infinity;
+		for (var i = 0; i < scores.length; i++) {
+			var s = Number(scores[i]);
+			if (!isFinite(s) || s < 0.5) { continue; }
+			if (s < min) { min = s; }
+		}
+		if (!isFinite(min)) { return null; }
+		var f = Math.min(CONFIRM_SCORE, Math.max(0.5, min - 0.04));
+		return Math.round(f * 100) / 100;
+	}
 	// Pure: the layout global after a settings reply ('on' -> 1, else 0).
 	function jawnosFeedbackTogglePatch(r) {
 		if (!r || !r.ok) { return 0; }
@@ -468,6 +483,7 @@
 	window.jawnosFacePointGesture = jawnosFacePointGesture;
 	window.jawnosFaceHoldGesture = jawnosFaceHoldGesture;
 	window.jawnosRatingOverride = jawnosRatingOverride;
+	window.jawnosTrainFloor = jawnosTrainFloor;
 	window.jawnosGestureSaveAction = jawnosGestureSaveAction;
 	window.jawnosWaveState = jawnosWaveState;
 	window.jawnosHeadGestureState = jawnosHeadGestureState;
@@ -551,7 +567,7 @@
 	var bindings = {};
 	function defaultBinding(gesture) {
 		var d = GESTURE_DEFAULTS[gesture] || { action: 'none', text: '', compiled: '' };
-		return { action: d.action, text: d.text || '', compiled: d.compiled || '', row: null };
+		return { action: d.action, text: d.text || '', compiled: d.compiled || '', floor: d.floor || '', row: null };
 	}
 	function readRows() {
 		bindings = {};
@@ -569,6 +585,7 @@
 				action: row.getAttribute('data-action') || def.action,
 				text: row.getAttribute('data-text') || def.text || '',
 				compiled: row.getAttribute('data-compiled') || def.compiled || '',
+				floor: row.getAttribute('data-floor') || '',
 				row: row
 			};
 		}
@@ -604,6 +621,7 @@
 	var faceConfirm = { label: '', streak: 0, confirmed: '' };
 	var latestFaceFrame = null;
 	var latestFaceAt = 0;
+	var training = null;
 	var ratingUntil = 0;
 	var RATING_OVERRIDE_MS = 7000;
 	var PALM_HOLD_SAMPLES = 9;
@@ -683,7 +701,43 @@
 		closeSession();
 		if (bar && msg) { setBarStatus(bar, msg); }
 		if (msg) { setStatus(msg); }
+		if (training) { finishTraining(); }
 		if (wasActive) { scheduleNextWindow(); }
+	}
+
+	// Training window closed: learn the floor from the held samples and
+	// save it (action/text/compiled on the row stand untouched).
+	function finishTraining() {
+		var t = training;
+		training = null;
+		if (!t) { return; }
+		var floor = jawnosTrainFloor(t.scores);
+		var label = gfT(GESTURE_LABELS[t.gesture] || t.gesture);
+		if (floor == null) {
+			setNote(gfT('Training caught too few clear samples — hold the gesture up longer and try again.'));
+			return;
+		}
+		if (typeof $ !== 'function') { return; }
+		$.post('/manager/intelligence/gesture', { gesture: t.gesture, train: '1', floor: String(floor) }, function (r) {
+			if (!r || !r.ok) {
+				setNote((r && r.error) ? String(r.error) : gfT('The trained floor could not be saved.'));
+				return;
+			}
+			if (Array.isArray(r.rows)) {
+				for (var i = 0; i < r.rows.length; i++) {
+					var rr = r.rows[i];
+					if (!rr || !rr.gesture) { continue; }
+					var root = document.getElementById('health_gesture_rows');
+					var el = root && root.querySelector ? root.querySelector('.health_gesture_row[data-gesture="' + rr.gesture + '"]') : null;
+					if (el) { el.setAttribute('data-floor', rr.floor == null ? '' : String(rr.floor)); }
+				}
+			}
+			readRows();
+			setNote(label + gfT(' trained: confirm floor ') + String(floor) + gfT(' from ') + t.scores.length + gfT(' samples.'));
+			setStatus(label + gfT(' trained.'));
+		}, 'json').fail(function () {
+			setNote(gfT('The trained floor could not be saved.'));
+		});
 	}
 
 	function openNextPending() {
@@ -803,6 +857,9 @@
 			} else if (hold === '') {
 			var sample = jawnosHandSample(label, score, lm, aspect, faceFrame);
 			var hand = sample.gesture;
+			if (training && hand === training.gesture && sample.score >= 0.5) {
+				training.scores.push(sample.score);
+			}
 			if (hand === 'Open_Palm') {
 				var waved = false;
 				if (lm && lm[0]) {
@@ -819,7 +876,9 @@
 				}
 			} else {
 				wavePrev = null;
-				var state = jawnosGestureConfirmState(activeConfirm, hand, sample.score, CONFIRM_SAMPLES, CONFIRM_SCORE);
+				var trainedFloor = parseFloat(bindingFor(hand).floor);
+				var minScore = (trainedFloor >= 0.5 && trainedFloor <= 0.75) ? trainedFloor : CONFIRM_SCORE;
+				var state = jawnosGestureConfirmState(activeConfirm, hand, sample.score, CONFIRM_SAMPLES, minScore);
 				activeConfirm = state;
 				if (state.confirmed) {
 					resetConfirm();
@@ -1083,6 +1142,7 @@
 
 	function dispatchGesture(name) {
 		if (!windowActive || documentHidden()) { return; }
+		if (training && name === training.gesture) { return; }
 		var t = nowMs();
 		if (lastFired[name] && (t - lastFired[name]) < COOLDOWN_MS) { return; }
 		lastFired[name] = t;
@@ -1185,6 +1245,19 @@
 				if (window.jawnos_guide_gestures_watch) { startWatch(); } else { stopWatch(); }
 			});
 		});
+		// Train: hold the gesture up through one camera window; the scores
+		// seen become this row's personal confirm floor.
+		$(document).on('click', '.guide_gesture_train', function () {
+			var row = (this.closest) ? this.closest('.health_gesture_row') : null;
+			if (!row) { return; }
+			var gesture = row.getAttribute('data-gesture') || '';
+			if (!gesture) { return; }
+			training = { gesture: gesture, scores: [] };
+			var label = gfT(GESTURE_LABELS[gesture] || gesture);
+			setNote(label + gfT(' — hold it up to the camera until the window closes…'));
+			setStatus(gfT('Training…'));
+			if (!windowActive) { startWindow(8000, null, 'watch'); }
+		});
 		// Save binding: POST the row's gesture/action/text and keep the row's
 		// data-* attributes (including compiled) in step with the reply.
 		$(document).on('click', '.guide_gesture_save', function () {
@@ -1226,6 +1299,7 @@
 						el.setAttribute('data-text', rr.text == null ? '' : String(rr.text));
 						var rc = rr.compiled == null ? '' : (typeof rr.compiled === 'string' ? rr.compiled : JSON.stringify(rr.compiled));
 						el.setAttribute('data-compiled', rc);
+							el.setAttribute('data-floor', rr.floor == null ? '' : String(rr.floor));
 						var rs = el.querySelector ? el.querySelector('.guide_gesture_action') : null;
 						var ri = el.querySelector ? el.querySelector('.guide_gesture_text') : null;
 						if (rs) { rs.value = rr.action || 'none'; }

@@ -1146,6 +1146,19 @@ sub action_92411 {
 	my $gesture = $c->param('gesture');
 	my $action = $c->param('action');
 	my $text = $c->param('text');
+	# Training save: learn this person's confirm floor for the gesture from
+	# held samples the browser measured; action/text/compiled stand.
+	if (defined $c->param('train') && length $c->param('train')) {
+		my $trained = eval { &subs::guide_gesture_train_floor($gesture, $c->param('floor')) };
+		$trained = { ok => 0, error => 'the trained floor could not be saved' }
+			unless ref $trained eq 'HASH';
+		if ($trained->{'ok'}) {
+			$c->render(json => { ok => 1, gesture => $trained->{'gesture'}, floor => $trained->{'floor'}, rows => $trained->{'rows'} });
+			return;
+		}
+		$c->render(json => { ok => 0, error => $trained->{'error'} || 'the trained floor could not be saved' });
+		return;
+	}
 	unless (defined $gesture && !ref $gesture && defined $action && !ref $action
 		&& (!defined $text || !ref $text)) {
 		$c->render(json => { ok => 0, error => 'bad gesture request' });
