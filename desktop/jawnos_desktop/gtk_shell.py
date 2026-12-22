@@ -1131,7 +1131,7 @@ class WebViewPanel(Gtk.Box):
                           "rtc_sidecar", "screen_list", "screen_want",
                           "screen_cancel", "gaze_overlay", "native_apps",
                           "native_launch", "sway_windows",
-                          "sway_window_action"):
+                          "sway_window_action", "sway_desk"):
             return False
         if action == "open_manager" and not self._can_open_windows:
             return False
@@ -1147,7 +1147,7 @@ class WebViewPanel(Gtk.Box):
             _gaze_overlay_command(message, self)
             return False
         if action in ("native_apps", "native_launch",
-                      "sway_windows", "sway_window_action"):
+                      "sway_windows", "sway_window_action", "sway_desk"):
             msg_id = message.get("id") or ""
             args = message.get("args") or {}
             try:
@@ -1157,6 +1157,8 @@ class WebViewPanel(Gtk.Box):
                     reply = native_apps.launch(str(args.get("id") or ""))
                 elif action == "sway_windows":
                     reply = {"ok": True, "windows": native_windows.windows()}
+                elif action == "sway_desk":
+                    reply = native_windows.switch_desk(args.get("id"))
                 else:
                     reply = native_windows.action(args.get("id"),
                                                   args.get("action"))

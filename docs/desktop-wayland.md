@@ -64,8 +64,8 @@ was built and booted on VM103, `docs/roadmap.md` step 3).
 Sway (WLROOT; XWayland for X11-only apps)
 ├── jawn (server/workers, systemd --user jawnos-watch)
 ├── jawnos-desktop --webview     Qt WebEngine page, tiled/fullscreen (app_id jawnos)
-├── jawnos-shell                  Qt layer-shell bar: launcher, workspaces,
-│                                 focused app, app time, clock, [taskbar]  (30px exclusive zone)
+├── jawnos-shell                  Qt layer-shell bar: launcher, focused app,
+│                                 native window list, app time, clock  (30px exclusive zone)
 ├── jawnos-wallpaper              keeps swaybg on the device's Display pick
 ├── jawnos-usage                  Sway focus watcher -> usage_sessions (app time)
 ├── jawnos-voice(+widget)         wake listener + floating Jawn (native Wayland window)
@@ -83,7 +83,7 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 | Piece | Where | State |
 |---|---|---|
 | Qt desktop window on Wayland | `desktop/jawnos_desktop/qt_shell.py` (`prepare_wayland_env`), `--webview` | ready; runs on VM103 |
-| Session bar | `desktop/jawnos_shell` / `desktop/jawnos_desktop/shell.py` | layer-shell top bar, launcher (fuzzel), Sway workspaces, focused app, today's app time, now playing, clock; no taskbar list/tray yet |
+| Session bar | `desktop/jawnos_shell` / `desktop/jawnos_desktop/shell.py` | layer-shell top bar, launcher (fuzzel), focused app, native window list, today's app time, now playing, clock; JawnOS desks are the workspaces (no Sway workspace buttons) |
 | Session launcher | `desktop/wayland/jawnos-session`, `jawnos-audio` | starts audio, jawn, the view; read for the image's session |
 | Sway config | `desktop/wayland/sway.conf`, image config `desktop/mkosi/mkosi.extra/opt/jawnos/home-skel/.config/sway/config` | installed session; pinned by `t/209` |
 | App time | `desktop/jawnos_desktop/usage.py` (Sway focus source) | `swaymsg -t subscribe` + tree; systemd unit passes `WAYLAND_DISPLAY`/`SWAYSOCK` |
@@ -249,9 +249,13 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   listed like any JawnOS window and its tile can focus, fullscreen, float or
   close it. Dock/taskbar remains JawnOS's own — the replacement for the XFCE
   panel's tasklist.
-- **Workspaces:** Sway workspaces are the real desktops (the bar already lists
-  them); JawnOS's in-page desks stay an in-page concept until we decide to
-  align them. Product decision, not blocking the first slice.
+- **Workspaces:** JawnOS's in-page desks are the workspaces. Each desk owns an
+  internal Sway workspace (`jawnos-<desk id>`): the desktop bridge action
+  `sway_desk` (`native_windows.switch_desk`) renames the first focused Sway
+  workspace to the active desk and on later switches moves the JawnOS page to
+  the target desk workspace and focuses it, while native windows stay on the
+  desk workspace they were opened on. The session bar no longer shows Sway
+  workspace buttons; the page's desk switcher is the only workspace UI.
 - **Stackability:** all of the above are ordinary Sway surfaces, so the page,
   floating Jawn/voice widget and native apps tile/tab/float together.
 
@@ -366,13 +370,14 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 
 ## Decisions after the first slice (2026-12-22)
 
-- **In-page desks stay separate from Sway workspaces.** Sway workspaces belong
-  to the compositor (native windows live there; the session bar lists and
-  switches them). JawnOS's desks belong to the page and move its own windows.
-  Mapping one onto the other would need two switchers fighting over what a
-  desktop is and moving the single page surface between workspaces; keep them
-  separate until native apps need per-desk placement. The bar's workspace
-  buttons are the native-app desktops; the page's desk switcher is the page's.
+- **JawnOS desks are the workspaces; Sway workspaces are internal per-desk
+  containers.** The page's desk switcher is the only workspace UI (the session
+  bar's Sway workspace buttons are hidden). Each desk owns one internal Sway
+  workspace (`jawnos-<desk id>`): on the first sync the focused Sway workspace is
+  renamed to that desk, and a desk switch moves the JawnOS page to the target
+  desk's workspace and focuses it while native windows stay on the desk
+  workspace they were opened on. The desktop bridge action is `sway_desk`
+  (`native_windows.switch_desk`).
 - **Notification press opens the app.** A native notification card press asks
   the Manager to broadcast `notificationOpen` (`POST /manager/notifications/open`),
   and the page opens the app the notice names with `jawnosNotificationOpener`,

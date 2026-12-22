@@ -689,7 +689,10 @@ class Shell(QWidget):
         self.ws_layout.setContentsMargins(0, 0, 0, 0)
         self.ws_layout.setSpacing(2)
         self.ws_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        left_box.addWidget(self.ws_box)
+        # JawnOS's in-page desks are the user-visible workspaces now; Sway's
+        # workspaces are internal per-desk containers and the page switcher
+        # owns them. Keep the widget off the bar.
+        self.ws_box.setVisible(False)
 
         self.app_box = QWidget()
         app_layout = QHBoxLayout(self.app_box)

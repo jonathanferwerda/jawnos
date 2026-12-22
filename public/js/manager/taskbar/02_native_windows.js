@@ -19,6 +19,7 @@ var jawnosNativeAppsLoading = false;
 var jawnosNativeWindowSeqById = {};
 var jawnosNativeWindowSeqLast = 0;
 var jawnosNativeWindowsTimer = 0;
+var jawnosSwayDeskSent = '';
 
 var JAWNOS_NATIVE_WINDOW_ICON = '/images/decipherable/windows.png';
 
@@ -144,6 +145,10 @@ function jawnosNativeWindowsRender() {
 
 function jawnosNativeWindowsRefresh() {
 	if (jawnosNativeWindowsInFlight || !jawnosNativeWindowsSupported()) { return; }
+	if (!jawnosSwayDeskSent && typeof jawnosShellActiveWorkspace === 'function') {
+		var active_desk = jawnosShellActiveWorkspace();
+		if (active_desk) { jawnosSwayDeskSync(active_desk); }
+	}
 	jawnosNativeWindowsInFlight = true;
 	jawnosDesktopCall('sway_windows', {}, 4000).then(function (res) {
 		jawnosNativeWindowsInFlight = false;
@@ -214,9 +219,32 @@ $(document).on('click', '.taskbar_context_selection[act="native_window_action"]'
 	if (typeof jawnosTaskbarContextClose === 'function') { jawnosTaskbarContextClose(); }
 });
 
+// JawnOS desks are the workspaces; Sway keeps one internal workspace per desk
+// so the native windows opened on a desk stay there. Switching a desk in the
+// page moves the JawnOS page to that desk's workspace and focuses it.
+function jawnosSwayDeskSync(desk) {
+	if (!jawnosNativeWindowsSupported()) { return; }
+	if (desk && typeof desk === 'object' && desk.kind === 'peer') { return; }
+	var id = (desk && typeof desk === 'object') ? desk.id : desk;
+	if (id === undefined || id === null) { return; }
+	id = String(id);
+	if (!id || id === jawnosSwayDeskSent) { return; }
+	jawnosSwayDeskSent = id;
+	jawnosDesktopCall('sway_desk', { id: id }, 5000).then(function (res) {
+		if (!res || !res.ok) { jawnosSwayDeskSent = ''; }
+		setTimeout(jawnosNativeWindowsRefresh, 150);
+	}, function () {
+		jawnosSwayDeskSent = '';
+	});
+}
+
 function jawnosNativeWindowsStart() {
 	if (!jawnosNativeWindowsSupported()) { return; }
 	jawnosNativeAppsLoad();
+	if (typeof jawnosShellActiveWorkspace === 'function') {
+		var active = jawnosShellActiveWorkspace();
+		if (active) { jawnosSwayDeskSync(active); }
+	}
 	jawnosNativeWindowsRefresh();
 	if (jawnosNativeWindowsTimer) { return; }
 	jawnosNativeWindowsTimer = setInterval(function () {

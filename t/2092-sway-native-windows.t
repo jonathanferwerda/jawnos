@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/native_windows.py desktop/tests/test_native_windows.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_shell.py public/js/manager/taskbar/02_native_windows.js public/js/manager/taskbar.js public/js/manager/windows.js public/js/manager/keyboard.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_edit.js desktop/wayland/sway.conf desktop/wayland/jawnos-session perl/help/topics_features.pl docs/desktop-wayland.md
+# tests-for: desktop/jawnos_desktop/native_windows.py desktop/tests/test_native_windows.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/shell.py public/js/manager/taskbar/02_native_windows.js public/js/manager/taskbar.js public/js/manager/windows.js public/js/manager/keyboard.js public/js/manager/shell_layout.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_edit.js desktop/wayland/sway.conf desktop/wayland/jawnos-session perl/help/topics_features.pl docs/desktop-wayland.md
 # covers:    native Sway windows as JawnOS windows: the shared window list and
 #            whitelisted actions (focus/close/fullscreen/floating), the desktop
 #            bridge on both engines, the in-page taskbar and dock tiles with
@@ -27,6 +27,7 @@ my $keyboard = read_file("$root/public/js/manager/keyboard.js");
 my $events = read_file("$root/public/js/manager/taskbar_edit/01_window_events.js");
 my $edit = read_file("$root/public/js/manager/taskbar_edit.js");
 my $taskbar = read_file("$root/public/js/manager/taskbar.js");
+my $layout = read_file("$root/public/js/manager/shell_layout.js");
 my $sway = read_file("$root/desktop/wayland/sway.conf");
 my $session = read_file("$root/desktop/wayland/jawnos-session");
 my $help = read_file("$root/perl/help/topics_features.pl");
@@ -103,5 +104,23 @@ like($session, qr/export XCURSOR_SIZE=\$\{XCURSOR_SIZE:-31\}/,
 like($help, qr/joins the JawnOS taskbar and dock like any other window/,
 	'the help topic describes native windows as JawnOS windows');
 like($doc, qr/Native windows as JawnOS windows/, 'the desktop plan records the native window slice');
+
+# JawnOS desks are the workspaces; Sway keeps one internal workspace per desk.
+like($module, qr/^def switch_desk\(desk_id, runner=None\):/m, 'the bridge switches a JawnOS desk');
+like($module, qr/^DESK_PREFIX = "jawnos-"/m, 'with one internal Sway workspace per desk');
+like($qt, qr/"sway_desk"/, 'the Qt bridge allows sway_desk');
+like($qt, qr/native_windows\.switch_desk\(args\.get\("id"\)\)/, 'and calls the desk switch');
+like($gtk, qr/"sway_desk"/, 'the GTK bridge allows sway_desk');
+like($gtk, qr/native_windows\.switch_desk\(args\.get\("id"\)\)/, 'and calls the desk switch');
+like($js, qr/function jawnosSwayDeskSync\(desk\)/, 'the page syncs the active desk to Sway');
+like($js, qr/jawnosDesktopCall\('sway_desk', \{ id: id \}, 5000\)/, 'through the sway_desk bridge action');
+like($js, qr/if \(desk && typeof desk === 'object' && desk\.kind === 'peer'\) \{ return; \}/,
+	'a peer desk does not switch the local Sway workspace');
+like($layout, qr/if \(typeof jawnosSwayDeskSync == 'function'\) \{ jawnosSwayDeskSync\(active\); \}/,
+	'every shell layout apply keeps Sway on the active JawnOS desk');
+like($shell, qr/self\.ws_box\.setVisible\(False\)/, 'the session bar no longer shows Sway workspaces');
+like($doc, qr/JawnOS desks are the workspaces; Sway workspaces are internal per-desk/,
+	'the desktop plan records JawnOS desks as the workspaces');
+like($help, qr/JawnOS\\'s desks are the workspaces/, 'the help topic says the same');
 
 done_testing();

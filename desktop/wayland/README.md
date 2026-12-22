@@ -78,7 +78,7 @@ sudo pacman -S zed
 | `sway.conf` | `~/.config/sway/config` | floats Zed/foot/Nautilus, leaves the manager an ordinary tiled window, maps a Super tap to the JawnOS start menu, keybinds, starts the session, wallpaper helper and bar |
 | `jawnos-session` | run from `sway.conf`'s `exec` | starts the sound server, then jawn (and the BLE bridge), waits for the port, and opens the view |
 | `jawnos-audio` | run by `jawnos-session` | starts PipeWire, pipewire-pulse and WirePlumber when the session has not, and says so plainly when the view would have no audio |
-| `../jawnos-shell` | run from `sway.conf`'s `exec` | the JawnOS session bar (launcher, workspaces, focused app, today's app time, clock, optional now-playing, native notification cards) |
+| `../jawnos-shell` | run from `sway.conf`'s `exec` | the JawnOS session bar (launcher, focused app, native window list, today's app time, clock, optional now-playing, native notification cards) |
 | `../jawnos_desktop/shell.py` | imported by `jawnos-shell` | the bar and notification-card implementation |
 | `../jawnos-wallpaper` | run from `sway.conf`'s `exec` | keeps swaybg on the JawnOS Display pick (including shuffle and theme changes) |
 | `../jawnos_desktop/wallpaper.py` | imported by `jawnos-wallpaper` | the wallpaper helper's implementation |
@@ -93,8 +93,10 @@ lower edge instead of sliding under it. Left to right:
 
 - **Jawn** — runs `fuzzel`; if fuzzel is not installed it opens a Qt command
   entry instead.
-- **Workspace buttons** — read from `swaymsg -t get_workspaces`; a click runs
-  `swaymsg workspace <name>`.
+- **No Sway workspace buttons** — JawnOS's own desks are the workspaces. The
+  page's desk switcher is the only workspace UI; each JawnOS desk keeps an
+  internal Sway workspace so native windows stay on the desk they were opened
+  on.
 - **Focused app** — icon and name from Sway's tree (`app_id`, else the X11
   class), refreshed on Sway window and workspace events.
 - **Today's app time** — the manager's `/manager/usage/summary` total for today,
@@ -212,9 +214,9 @@ Caveats specific to JawnOS:
 ## What is still open
 
 1. **JawnOS's own bar** is now `desktop/jawnos-shell` (see above): a Qt
-   layer-shell panel with the launcher, workspaces, focused app, today's app time
-   and clock. It is native chrome, not the DOM; item 2 is what would bring the
-   window list into the HTML taskbar.
+   layer-shell panel with the launcher, focused app, native window list, today's
+   app time and clock. It is native chrome, not the DOM; the window list has
+   also been brought into the HTML taskbar through the desktop bridge.
 2. **JawnOS's DOM taskbar for native apps.** A small helper subscribes to
    `zwlr_foreign_toplevel_management` (the client list, titles, activation) and
    relays it to JawnOS over a websocket, so the HTML taskbar can render Zed and

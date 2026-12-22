@@ -2807,7 +2807,8 @@ def main(argv=None):
                           "resume_fullscreen",
                           "video_embed", "video_native", "rtc_sidecar",
                           "native_apps", "native_launch",
-                          "sway_windows", "sway_window_action"):
+                          "sway_windows", "sway_window_action",
+                          "sway_desk"):
             return
         # Only the manager's own origin may use the bridge. A public page
         # loaded in this view must not be able to borrow the app's key.
@@ -2910,7 +2911,7 @@ def main(argv=None):
                 sys.stderr.write("qt-gaze %s\n" % (message.get("op"),))
             return
         if action in ("native_apps", "native_launch",
-                      "sway_windows", "sway_window_action"):
+                      "sway_windows", "sway_window_action", "sway_desk"):
             msg_id = message.get("id") or ""
             args = message.get("args") or {}
             try:
@@ -2921,6 +2922,8 @@ def main(argv=None):
                     reply = native_apps.launch(str(args.get("id") or ""))
                 elif action == "sway_windows":
                     reply = {"ok": True, "windows": native_windows.windows()}
+                elif action == "sway_desk":
+                    reply = native_windows.switch_desk(args.get("id"))
                 else:
                     reply = native_windows.action(args.get("id"),
                                                   args.get("action"))

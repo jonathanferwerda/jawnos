@@ -121,5 +121,65 @@ class ActionTests(unittest.TestCase):
             {"ok": False, "error": "could not reach the window"})
 
 
+class DeskTests(unittest.TestCase):
+    def test_workspace_name_is_internal_and_safe(self):
+        self.assertEqual(native_windows.desk_workspace_name("ws-main"),
+                         "jawnos-ws-main")
+        self.assertEqual(native_windows.desk_workspace_name("desk 1/a"),
+                         "jawnos-desk-1-a")
+        self.assertEqual(native_windows.desk_workspace_name(""),
+                         "jawnos-main")
+
+    def test_first_sync_renames_the_plain_force_workspace(self):
+        commands = native_windows.desk_switch_commands("1", "jawnos-ws-main",
+                                                      False)
+        self.assertEqual(commands,
+                         ['rename workspace "1" to "jawnos-ws-main"'])
+
+    def test_later_switch_moves_the_page_and_focuses_the_desk(self):
+        commands = native_windows.desk_switch_commands("jawnos-a", "jawnos-b",
+                                                      False)
+        self.assertEqual(commands, [
+            '[app_id="^(jawnos|jawnos-desktop)$"] move container to workspace "jawnos-b"',
+            'workspace "jawnos-b"',
+        ])
+
+    def test_same_workspace_needs_no_commands(self):
+        self.assertEqual(
+            native_windows.desk_switch_commands("jawnos-a", "jawnos-a", True),
+            [])
+
+    def test_switch_desk_uses_the_focused_workspace(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            if args[:2] == ["-t", "get_workspaces"]:
+                return [
+                    {"name": "1", "focused": True},
+                    {"name": "jawnos-other", "focused": False},
+                ]
+            return [{"success": True}]
+
+        out = native_windows.switch_desk("ws-main", runner=runner)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["workspace"], "jawnos-ws-main")
+        self.assertEqual(calls[1],
+                         ["-t", "command",
+                          'rename workspace "1" to "jawnos-ws-main"'])
+
+    def test_switch_desk_already_there_does_nothing(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            return [{"name": "jawnos-ws-main", "focused": True}]
+
+        out = native_windows.switch_desk("ws-main", runner=runner)
+        self.assertEqual(out["commands"], [])
+        self.assertTrue(out["ok"])
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

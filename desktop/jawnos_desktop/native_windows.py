@@ -9,10 +9,18 @@ dock can treat a native app the same as a JawnOS window.
     sway_windows(tree, skip_apps=...)  -- pure selection from a get_tree answer
     windows(runner=None)               -- the current rows, via swaymsg
     action(con_id, name, runner=None)  -- one whitelisted window action
+    switch_desk(desk_id, runner=None)  -- make one JawnOS desk the Sway workspace
+
+Sway workspaces are an implementation detail for native windows: each JawnOS
+desk owns one (`jawnos-<desk id>`), the JawnOS page moves to it, and native
+windows stay on the desk workspace they were opened on. JawnOS's in-page desks
+are the user-visible workspaces.
 
 The selection helper lives here (not in ``shell.py``) so importing the bridge
 on a GTK or headless desktop never pulls in PySide6.
 """
+
+import re
 
 from . import usage
 
@@ -22,6 +30,10 @@ TASKBAR_SKIP_APPS = ("jawnos-session", "jawnos-voice-widget")
 
 # The JawnOS page is the desktop's own surface, not a window in its taskbar.
 PAGE_APPS = ("jawnos", "jawnos-desktop")
+
+# Each JawnOS desk owns one Sway workspace; the name is internal and is never
+# shown as a Sway desktop (the page's desk switcher is the workspace UI).
+DESK_PREFIX = "jawnos-"
 
 # The action names the page may ask for, and the sway criteria command each
 # one runs. Never a raw command from the page.
@@ -83,6 +95,13 @@ def windows(runner=None, skip_apps=TASKBAR_SKIP_APPS + PAGE_APPS):
     return sway_windows(tree, skip_apps=skip_apps)
 
 
+def _reply_ok(reply):
+    if isinstance(reply, list):
+        return any(isinstance(row, dict) and row.get("success")
+                   for row in reply)
+    return bool(reply)
+
+
 def _run(args, runner=None):
     if runner is not None:
         reply = runner(list(args))
@@ -90,10 +109,7 @@ def _run(args, runner=None):
         if not usage.swaymsg_available():
             return False
         reply = usage.swaymsg(list(args))
-    if isinstance(reply, list):
-        return any(isinstance(row, dict) and row.get("success")
-                   for row in reply)
-    return bool(reply)
+    return _reply_ok(reply)
 
 
 def action(con_id, name, runner=None):
@@ -112,3 +128,71 @@ def action(con_id, name, runner=None):
     if not ok:
         return {"ok": False, "error": "could not reach the window"}
     return {"ok": True}
+
+
+def desk_workspace_name(desk_id):
+    """The internal Sway workspace name for one JawnOS desk."""
+    raw = str(desk_id if desk_id is not None else "").strip()
+    clean = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw).strip("-")
+    if not clean:
+        clean = "main"
+    return DESK_PREFIX + clean[:60]
+
+
+def desk_switch_commands(current, target, target_exists=False):
+    """Sway commands to make one JawnOS desk the visible workspace.
+
+    On the first sync the focused workspace is not a JawnOS desk workspace yet
+    (Sway starts on "1"): rename it so the page and its visible native windows
+    carry over together. On a later desk switch move the JawnOS page to the
+    target desk workspace and focus it; the native windows stay on the desk
+    workspace they were opened on.
+    """
+    current = str(current or "")
+    target = str(target or "")
+    if not target or current == target:
+        return []
+    if not target_exists and current and not current.startswith(DESK_PREFIX):
+        old = current.replace('"', '')
+        return ['rename workspace "%s" to "%s"' % (old, target)]
+    return [
+        '[app_id="^(jawnos|jawnos-desktop)$"] move container to workspace "%s"'
+        % target,
+        'workspace "%s"' % target,
+    ]
+
+
+def switch_desk(desk_id, runner=None):
+    """Make one JawnOS desk visible: switch its Sway workspace, keep the page."""
+    name = desk_workspace_name(desk_id)
+    if not name:
+        return {"ok": False, "error": "bad desk"}
+    if runner is not None:
+        workspaces = runner(["-t", "get_workspaces"])
+    else:
+        if not usage.swaymsg_available():
+            return {"ok": False, "error": "unavailable"}
+        workspaces = usage.swaymsg(["-t", "get_workspaces"])
+    if not isinstance(workspaces, list):
+        return {"ok": False, "error": "could not read the workspaces"}
+    current = ""
+    exists = False
+    for ws in workspaces:
+        if not isinstance(ws, dict):
+            continue
+        label = str(ws.get("name") or "")
+        if label == name:
+            exists = True
+        if ws.get("focused"):
+            current = label
+    commands = desk_switch_commands(current, name, exists)
+    for command in commands:
+        if runner is not None:
+            ok = _reply_ok(runner(["-t", "command", command]))
+        else:
+            ok = _run(["-t", "command", command])
+        if not ok:
+            return {"ok": False, "error": "could not switch the workspace",
+                    "workspace": name}
+    return {"ok": True, "workspace": name, "commands": commands,
+            "switched": bool(commands)}

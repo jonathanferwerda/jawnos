@@ -517,6 +517,9 @@ function jawnosShellApply() {
 	// The switcher's own reading follows the active desk; the extra bars copy
 	// the first one's widgets, so it is painted before they are cloned.
 	if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
+	// JawnOS desks are the workspaces: keep the native Sway workspace and the
+	// JawnOS page on the desk in front.
+	if (typeof jawnosSwayDeskSync == 'function') { jawnosSwayDeskSync(active); }
 	if (!jawnosShell.syncing) {
 		jawnosShellTaskbarSync();
 		jawnosShellDockSync();
