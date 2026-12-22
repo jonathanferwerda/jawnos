@@ -1,0 +1,349 @@
+//! The always-on vision camera consumer.
+//!
+//! The gaze and gesture models will sit behind a cheap first stage: a
+//! downscaled luma frame-difference gate that decides whether the picture
+//! changed enough to wake the heavier work. This worker is the camera-hub
+//! subscriber for that path, so the Studio program source and vision share the
+//! one physical capture. Keeping the gate here, separate from the models, makes
+//! the always-on cost measurable and lets each later model join a frame stream
+//! that is already open.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+
+use crate::camera::CameraHub;
+use crate::source::{FrameRate, Source};
+use crate::Frame;
+
+/// The downscaled luma grid the motion gate compares.
+const GRID_W: u32 = 32;
+const GRID_H: u32 = 24;
+
+/// Mean absolute luma difference (0-255) from the previous frame that counts as
+/// motion. A still camera sits well below this; a moving hand or head crosses it.
+const MOTION_THRESHOLD: f32 = 1.5;
+
+/// What one vision worker is watching.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisionConfig {
+    /// The V4L2 device node.
+    pub device: PathBuf,
+    /// Capture width (the mode must match any other subscriber on the device).
+    pub width: u32,
+    /// Capture height.
+    pub height: u32,
+    /// Capture rate.
+    pub fps: FrameRate,
+}
+
+/// The vision worker's live counters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VisionStatus {
+    /// True while the capture thread is alive.
+    pub running: bool,
+    /// The device being watched.
+    pub device: PathBuf,
+    /// Capture width.
+    pub width: u32,
+    /// Capture height.
+    pub height: u32,
+    /// Capture rate.
+    pub fps: FrameRate,
+    /// Frames examined since the worker started.
+    pub frames: u64,
+    /// Frames the motion gate marked as changed.
+    pub motion_frames: u64,
+    /// Whether the most recent frame differed from the one before it.
+    pub motion: bool,
+    /// The last capture error, if the source ended or failed.
+    pub error: Option<String>,
+}
+
+struct VisionInner {
+    frames: u64,
+    motion_frames: u64,
+    motion: bool,
+    running: bool,
+    error: Option<String>,
+}
+
+struct VisionState {
+    inner: Mutex<VisionInner>,
+}
+
+impl VisionState {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(VisionInner {
+                frames: 0,
+                motion_frames: 0,
+                motion: false,
+                running: true,
+                error: None,
+            }),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// A vision consumer on the shared camera capture.
+pub struct VisionWorker {
+    config: VisionConfig,
+    state: Arc<VisionState>,
+    stop: Arc<AtomicBool>,
+}
+
+impl VisionWorker {
+    /// Subscribe to `hub` at the config's mode and start the motion gate.
+    pub fn start(hub: CameraHub, config: VisionConfig) -> Result<Self, String> {
+        let mut source = hub.subscribe(&config.device, config.width, config.height, config.fps)?;
+        let state = Arc::new(VisionState::new());
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_state = Arc::clone(&state);
+        let thread_stop = Arc::clone(&stop);
+        let spawned = thread::Builder::new()
+            .name("vision-camera".to_string())
+            .spawn(move || {
+                let outcome = watch_frames(&mut source, &thread_state, &thread_stop);
+                let mut inner = lock(&thread_state.inner);
+                inner.running = false;
+                inner.motion = false;
+                if let Some(error) = outcome {
+                    inner.error = Some(error);
+                }
+            });
+        if let Err(error) = spawned {
+            return Err(format!("could not start the vision camera: {error}"));
+        }
+        Ok(Self {
+            config,
+            state,
+            stop,
+        })
+    }
+
+    /// The worker's configuration and counters.
+    pub fn status(&self) -> VisionStatus {
+        let inner = lock(&self.state.inner);
+        VisionStatus {
+            running: inner.running,
+            device: self.config.device.clone(),
+            width: self.config.width,
+            height: self.config.height,
+            fps: self.config.fps,
+            frames: inner.frames,
+            motion_frames: inner.motion_frames,
+            motion: inner.motion,
+            error: inner.error.clone(),
+        }
+    }
+
+    /// Ask the capture loop to stop. The source is released on its next frame
+    /// boundary, which also stops the shared capture when no one else holds it.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for VisionWorker {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn watch_frames(
+    source: &mut crate::camera::CameraSubscriber,
+    state: &Arc<VisionState>,
+    stop: &Arc<AtomicBool>,
+) -> Option<String> {
+    let mut previous: Option<Vec<u8>> = None;
+    while !stop.load(Ordering::SeqCst) {
+        match source.next_frame() {
+            Ok(Some(frame)) => {
+                let grid = luma_grid(&frame);
+                let moving = match &previous {
+                    Some(prev) => mean_abs_diff(prev, &grid) >= MOTION_THRESHOLD,
+                    // The first frame has no earlier picture to differ from;
+                    // treat it as changed so a face already present wakes up.
+                    None => true,
+                };
+                previous = Some(grid);
+                let mut inner = lock(&state.inner);
+                inner.frames = inner.frames.saturating_add(1);
+                inner.motion = moving;
+                if moving {
+                    inner.motion_frames = inner.motion_frames.saturating_add(1);
+                }
+            }
+            Ok(None) => return Some("the camera source ended".to_string()),
+            Err(error) => return Some(error.to_string()),
+        }
+    }
+    None
+}
+
+fn luma_grid(frame: &Frame) -> Vec<u8> {
+    let width = frame.width().max(1);
+    let height = frame.height().max(1);
+    let mut grid = vec![0u8; (GRID_W * GRID_H) as usize];
+    for y in 0..GRID_H {
+        let sy = (y * height) / GRID_H;
+        for x in 0..GRID_W {
+            let sx = (x * width) / GRID_W;
+            let px = frame.pixel(sx.min(width - 1), sy.min(height - 1)).unwrap_or([0, 0, 0, 255]);
+            grid[(y * GRID_W + x) as usize] =
+                ((54u32 * px[0] as u32 + 183u32 * px[1] as u32 + 19u32 * px[2] as u32) >> 8) as u8;
+        }
+    }
+    grid
+}
+
+fn mean_abs_diff(a: &[u8], b: &[u8]) -> f32 {
+    if a.is_empty() || a.len() != b.len() {
+        return 0.0;
+    }
+    let sum: u64 = a
+        .iter()
+        .zip(b)
+        .map(|(left, right)| (*left as i32 - *right as i32).unsigned_abs() as u64)
+        .sum();
+    sum as f32 / a.len() as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, Instant};
+
+    struct PacedSource {
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+        delay: Duration,
+        index: u64,
+    }
+
+    impl Source for PacedSource {
+        fn name(&self) -> &'static str {
+            "camera"
+        }
+
+        fn next_frame(&mut self) -> Result<Option<Frame>, crate::SourceError> {
+            thread::sleep(self.delay);
+            let mut frame = Frame::new(
+                self.width,
+                self.height,
+                self.fps.frame_duration_ns(self.index),
+            );
+            let value = if self.index % 2 == 0 { 20 } else { 220 };
+            frame.set_pixel(0, 0, [value, value, value, 255]);
+            self.index += 1;
+            Ok(Some(frame))
+        }
+
+        fn describe(&self) -> crate::SourceInfo {
+            crate::SourceInfo {
+                format: crate::PixelFormat::Rgba8,
+                width: self.width,
+                height: self.height,
+                fps: self.fps,
+                frame_count: None,
+            }
+        }
+    }
+
+    fn wait_for_frames(worker: &VisionWorker, want: u64) -> VisionStatus {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            let status = worker.status();
+            if status.frames >= want {
+                return status;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("vision saw {} frames", worker.status().frames);
+    }
+
+    fn wait_until_stopped(worker: &VisionWorker) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            if !worker.status().running {
+                return;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("vision worker did not stop");
+    }
+
+    fn hub_with_counter(opens: Arc<AtomicUsize>) -> CameraHub {
+        CameraHub::with_opener(Arc::new(move |_device, width, height, fps| {
+            opens.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(PacedSource {
+                width,
+                height,
+                fps,
+                delay: Duration::from_millis(2),
+                index: 0,
+            }) as Box<dyn Source>)
+        }))
+    }
+
+    #[test]
+    fn vision_shares_the_studio_capture_on_one_device() {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let hub = hub_with_counter(Arc::clone(&opens));
+        let config = VisionConfig {
+            device: PathBuf::from("/dev/fake0"),
+            width: 4,
+            height: 4,
+            fps: FrameRate::hz(100),
+        };
+        let worker = VisionWorker::start(hub.clone(), config.clone()).expect("vision starts");
+        let mut studio = hub
+            .subscribe(&config.device, config.width, config.height, config.fps)
+            .expect("studio shares the capture");
+        let status = wait_for_frames(&worker, 2);
+        assert!(status.running, "worker is running");
+        assert!(status.motion, "alternating frames are motion");
+        assert!(status.motion_frames >= 2);
+        assert_eq!(opens.load(Ordering::SeqCst), 1, "one physical capture");
+        assert_eq!(hub.active()[0].subscribers, 2, "vision and studio both subscribed");
+        let _ = studio.next_frame().expect("frame").expect("studio frame");
+        drop(studio);
+        assert_eq!(hub.active()[0].subscribers, 1, "studio left, vision stays");
+        worker.stop();
+        wait_until_stopped(&worker);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline && !hub.active().is_empty() {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(hub.active().is_empty(), "the capture stops with the last subscriber");
+    }
+
+    #[test]
+    fn a_still_frame_is_not_motion() {
+        let still = Frame::new(64, 48, 0);
+        let grid = luma_grid(&still);
+        assert_eq!(mean_abs_diff(&grid, &grid), 0.0);
+        assert!(mean_abs_diff(&grid, &grid) < MOTION_THRESHOLD);
+        let mut one_pixel = Frame::new(64, 48, 0);
+        one_pixel.set_pixel(0, 0, [255, 255, 255, 255]);
+        assert!(mean_abs_diff(&grid, &luma_grid(&one_pixel)) < MOTION_THRESHOLD);
+        let mut moved = Frame::new(64, 48, 0);
+        for y in 0..48 {
+            for x in 0..64 {
+                moved.set_pixel(x, y, [200, 200, 200, 255]);
+            }
+        }
+        assert!(mean_abs_diff(&grid, &luma_grid(&moved)) >= MOTION_THRESHOLD);
+    }
+}

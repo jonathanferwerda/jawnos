@@ -33,6 +33,7 @@
 
 use std::fmt;
 
+mod camera;
 mod context;
 mod effects;
 mod ffmpeg;
@@ -60,7 +61,9 @@ pub mod serve;
 mod sink;
 mod source;
 mod timeline;
+mod vision;
 
+pub use camera::{CameraCapture, CameraHub, CameraSubscriber};
 pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
 pub use effects::*;
 pub use ffmpeg::FfmpegSource;
@@ -89,6 +92,7 @@ pub use remote::{RemoteEvent, RemoteHost};
 pub use screen::{v4l2_arguments, GrimScreenSource, V4l2Sink};
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 pub use timeline::{BlendMode, TimelineOp, TimelinePlan, TimelineStage, WipeDirection};
+pub use vision::{VisionConfig, VisionStatus, VisionWorker};
 
 /// Bytes in one RGBA8 pixel.
 pub const BYTES_PER_PIXEL: usize = 4;

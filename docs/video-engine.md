@@ -953,6 +953,16 @@ absent on the house box. The remaining unmeasured items are listed there.
   those cameras to its source list. Choosing one takes the engine-native path;
   the browser `publish` camera path remains the fallback when the engine or a
   device is absent. A browser blob never reaches the engine.
+- `src/camera.rs` — `CameraHub`: one native V4L2 capture per device (its mode
+  must match), fanned out to `CameraSubscriber` sources. A Studio program
+  source and the vision worker subscribe to the same capture; the last
+  subscriber leaving stops the ffmpeg child. The `cameras` action also reports
+  `active` captures with their subscriber count.
+- `src/vision.rs` — `VisionWorker`: the always-on vision subscriber on the
+  camera hub. Its first stage is a 32×24 luma frame-difference gate, measured
+  through `video` actions `vision_start` / `vision_stop` / `vision_status`
+  (`frames`, `motion_frames`, `motion`); the gaze and gesture models join this
+  subscriber behind the gate in the next step.
 - `lib/JawnOS/Video/Clock.pm` and the supervisor's `feed_clock`: while the video
   engine is up, `perl/Video.pl` polls the audio transport status every 200 ms
   and forwards its `position` × `rate` as `master_sample`. A stopped or absent

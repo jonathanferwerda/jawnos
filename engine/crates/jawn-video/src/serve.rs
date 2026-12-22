@@ -32,7 +32,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::camera::CameraHub;
 use crate::hwaccel::{self, HwEncoder};
+use crate::vision::{VisionConfig, VisionStatus, VisionWorker};
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::publish::{PublishCatalog, PublishConfig, PublishHub};
@@ -497,6 +499,10 @@ pub struct Engine {
     readahead_ms: u64,
     /// The per-id loopback listeners for browser-published cameras.
     publish: Arc<PublishHub>,
+    /// The shared native camera captures (one per device, fanned out).
+    cameras: CameraHub,
+    /// The always-on vision camera consumer (motion gate; models later).
+    vision: Option<VisionWorker>,
     /// The state a worker publishes.
     shared: Arc<Shared>,
     /// Set to ask the worker to stop at its next check.
@@ -521,6 +527,8 @@ impl Engine {
             mux_audio: true,
             readahead_ms: 0,
             publish: Arc::new(PublishHub::new()),
+            cameras: CameraHub::new(),
+            vision: None,
             shared: Arc::new(Shared {
                 inner: Mutex::new(SharedInner {
                     video_plan: VideoPlan::new(),
@@ -665,7 +673,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras or status",
+                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status or status",
             )
         }
     };
@@ -684,10 +692,13 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "broadcast_quality" => broadcast_quality_command(engine, object),
         "remote_begin" | "remote_answer" | "remote_ice" | "remote_input" | "remote_camera"
         | "remote_poll" | "remote_close" => remote_command(engine, object, action),
-        "cameras" => cameras_command(),
+        "cameras" => cameras_command(&engine.cameras),
+        "vision_start" => vision_start_command(engine, object),
+        "vision_stop" => vision_stop_command(engine),
+        "vision_status" => vision_status_command(engine),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras or status"
+            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status or status"
         )),
     }
 }
@@ -1044,6 +1055,7 @@ fn start_command(engine: &mut Engine) -> String {
     let shared = Arc::clone(&engine.shared);
     let stop = Arc::clone(&engine.stop);
     let publish = Arc::clone(&engine.publish);
+    let cameras = engine.cameras.clone();
     let worker_source = source.clone();
     let worker_sinks = sinks.clone();
     let worker_record = armed_record.clone();
@@ -1057,6 +1069,7 @@ fn start_command(engine: &mut Engine) -> String {
                 stop,
                 worker_record,
                 publish,
+                cameras,
             )
         });
 
@@ -1929,7 +1942,7 @@ fn resolve_camera(source: &Map<String, Value>) -> Result<SourceSpec, String> {
 /// A non-Linux machine answers `supported: false` with an empty list so the
 /// caller falls back to the browser camera path; a missing /dev entry is an
 /// empty list, not an error.
-fn cameras_command() -> String {
+fn cameras_command(hub: &CameraHub) -> String {
     let mut cameras: Vec<Value> = Vec::new();
     #[cfg(target_os = "linux")]
     {
@@ -1960,10 +1973,129 @@ fn cameras_command() -> String {
             }
         }
     }
+    let active: Vec<Value> = hub
+        .active()
+        .into_iter()
+        .map(|capture| {
+            json!({
+                "device": capture.device.to_string_lossy(),
+                "width": capture.width,
+                "height": capture.height,
+                "fps": {
+                    "numerator": capture.fps.numerator,
+                    "denominator": capture.fps.denominator,
+                    "value": capture.fps.as_f64(),
+                },
+                "subscribers": capture.subscribers,
+            })
+        })
+        .collect();
     json!({
         "ok": 1,
         "supported": cfg!(target_os = "linux"),
         "cameras": cameras,
+        "active": active,
+    })
+    .to_string()
+}
+
+/// Parse the camera configuration a `vision_start` request names. The source
+/// object is the same shape a plan's camera source uses (`device`, `width`,
+/// `height`, `fps`); a bare `test` or other kind is refused here rather than
+/// opening a camera by accident.
+fn vision_config_from(object: &Map<String, Value>) -> Result<VisionConfig, String> {
+    let source = match object.get("source") {
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err("vision \"source\" must be an object".to_string()),
+        None => object,
+    };
+    if let Some(kind) = source.get("kind").and_then(Value::as_str) {
+        if kind != "camera" {
+            return Err(format!(
+                "the vision source must be a camera, not {kind:?}"
+            ));
+        }
+    }
+    match resolve_camera(source)? {
+        SourceSpec::Camera {
+            device,
+            width,
+            height,
+            fps,
+        } => Ok(VisionConfig {
+            device,
+            width,
+            height,
+            fps,
+        }),
+        other => Err(format!(
+            "the vision source is not a camera: {}",
+            other.display_name()
+        )),
+    }
+}
+
+fn vision_status_json(status: Option<&VisionStatus>) -> Value {
+    match status {
+        Some(status) => json!({
+            "running": status.running,
+            "device": status.device.to_string_lossy(),
+            "width": status.width,
+            "height": status.height,
+            "fps": {
+                "numerator": status.fps.numerator,
+                "denominator": status.fps.denominator,
+                "value": status.fps.as_f64(),
+            },
+            "frames": status.frames,
+            "motion_frames": status.motion_frames,
+            "motion": status.motion,
+            "error": status.error,
+        }),
+        None => json!({"running": false}),
+    }
+}
+
+fn vision_start_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    if let Some(worker) = engine.vision.as_ref() {
+        if worker.status().running {
+            return error_line("the vision camera is already running");
+        }
+    }
+    engine.vision = None;
+    let config = match vision_config_from(object) {
+        Ok(config) => config,
+        Err(message) => return error_line(message),
+    };
+    let worker = match VisionWorker::start(engine.cameras.clone(), config) {
+        Ok(worker) => worker,
+        Err(message) => return error_line(message),
+    };
+    let status = worker.status();
+    engine.vision = Some(worker);
+    json!({
+        "ok": 1,
+        "vision": vision_status_json(Some(&status)),
+    })
+    .to_string()
+}
+
+fn vision_stop_command(engine: &mut Engine) -> String {
+    if let Some(worker) = engine.vision.take() {
+        worker.stop();
+    }
+    json!({
+        "ok": 1,
+        "vision": vision_status_json(None),
+    })
+    .to_string()
+}
+
+fn vision_status_command(engine: &Engine) -> String {
+    let status = engine.vision.as_ref().map(|worker| worker.status());
+    json!({
+        "ok": 1,
+        "vision": vision_status_json(status.as_ref()),
     })
     .to_string()
 }
@@ -2982,8 +3114,9 @@ fn build_source(
     spec: &SourceSpec,
     time: &TimePlan,
     publish: &PublishHub,
+    cameras: &CameraHub,
 ) -> Result<Box<dyn Source>, String> {
-    let source = build_plain_source(spec, publish)?;
+    let source = build_plain_source(spec, publish, cameras)?;
     if !should_retime(spec, time) {
         return Ok(source);
     }
@@ -2991,7 +3124,11 @@ fn build_source(
 }
 
 /// Build the source itself, before any speed stage wraps it.
-fn build_plain_source(spec: &SourceSpec, publish: &PublishHub) -> Result<Box<dyn Source>, String> {
+fn build_plain_source(
+    spec: &SourceSpec,
+    publish: &PublishHub,
+    cameras: &CameraHub,
+) -> Result<Box<dyn Source>, String> {
     match spec {
         SourceSpec::Test {
             width,
@@ -3037,9 +3174,9 @@ fn build_plain_source(spec: &SourceSpec, publish: &PublishHub) -> Result<Box<dyn
             width,
             height,
             fps,
-        } => FfmpegSource::camera(device, *width, *height, *fps)
-            .map(|source| Box::new(source) as Box<dyn Source>)
-            .map_err(|error| error.to_string()),
+        } => cameras
+            .subscribe(device, *width, *height, *fps)
+            .map(|source| Box::new(source) as Box<dyn Source>),
     }
 }
 
@@ -3383,6 +3520,7 @@ fn restart_source(
     stop: &AtomicBool,
     time: &TimePlan,
     publish: &PublishHub,
+    cameras: &CameraHub,
     error: &SourceError,
 ) -> RestartResult {
     let resume_pts = last_output
@@ -3397,7 +3535,7 @@ fn restart_source(
     let mut last_failure = error.to_string();
     while *attempts < MAX_DECODER_RESTARTS {
         *attempts += 1;
-        match build_source(spec, time, publish) {
+        match build_source(spec, time, publish, cameras) {
             Ok(source) => {
                 let mut fresh = ProgramMixer::new(source);
                 let seek_error = fresh.seek_to(resume_pts).err();
@@ -4193,6 +4331,7 @@ fn run_worker(
     stop: Arc<AtomicBool>,
     initial_record: Option<RecordRequest>,
     publish: Arc<PublishHub>,
+    cameras: CameraHub,
 ) {
     let mut recorder: Option<RecordSink> = None;
     let mut pending_record = initial_record;
@@ -4244,7 +4383,7 @@ fn run_worker(
         }
     }
 
-    let source = match build_source(&source_spec, &time, &publish) {
+    let source = match build_source(&source_spec, &time, &publish, &cameras) {
         Ok(source) => source,
         Err(message) => {
             finalize_recording(&shared, &mut recorder, &mut pending_record);
@@ -4568,7 +4707,7 @@ fn run_worker(
             inner.switch_request.take()
         };
         if let Some(request) = switch {
-            match build_source(&request.source, &time, &publish) {
+            match build_source(&request.source, &time, &publish, &cameras) {
                 Ok(target) => {
                     let name = request.source.display_name().to_string();
                     let transition = request.transition.resolve(&mixer.program_info().fps);
@@ -4646,6 +4785,7 @@ fn run_worker(
                     &stop,
                     &time,
                     &publish,
+                    &cameras,
                     &error,
                 ) {
                     RestartResult::Ready(fresh) => {
@@ -8142,6 +8282,44 @@ mod tests {
     }
 
     #[test]
+    fn vision_commands_answer_and_refuse_a_non_camera_source() {
+        let mut engine = Engine::new();
+        let idle = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_status"}"#,
+        ));
+        assert_eq!(idle["ok"], 1, "{idle}");
+        assert_eq!(idle["vision"]["running"], false);
+
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_stop"}"#,
+        ));
+        assert_eq!(stopped["ok"], 1, "{stopped}");
+        assert_eq!(stopped["vision"]["running"], false);
+
+        let refused = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_start","source":{"kind":"test"}}"#,
+        ));
+        assert_eq!(refused["ok"], 0, "{refused}");
+        assert!(
+            refused["error"].as_str().unwrap_or("").contains("camera"),
+            "the refusal names the camera rule: {refused}"
+        );
+
+        let bad_path = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_start","source":{"kind":"camera","device":"/tmp/video0"}}"#,
+        ));
+        assert_eq!(bad_path["ok"], 0, "{bad_path}");
+        assert!(
+            bad_path["error"].as_str().unwrap_or("").contains("/dev/"),
+            "the device rule is enforced: {bad_path}"
+        );
+    }
+
+    #[test]
     fn a_camera_source_is_planned_and_can_be_enumerated() {
         let mut engine = Engine::new();
         let plan = json!({
@@ -8179,6 +8357,7 @@ mod tests {
         ));
         assert_eq!(listed["ok"], 1, "camera list: {listed}");
         assert!(listed["cameras"].is_array(), "cameras is an array: {listed}");
+        assert!(listed["active"].is_array(), "active captures are listed: {listed}");
     }
 
     #[test]
