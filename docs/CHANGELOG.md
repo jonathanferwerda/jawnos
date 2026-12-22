@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6817 - docs: phone piper CLI note for newer voices
+- phone piper: patched aarch64 CLI for newer voices and link the bundle to it
 - v0.1.6816 - jawnos compositor: session wrapper, startup services and Wayland session entry
 - v0.1.6815 - mcp: add jawnos_fetch tool (public page fetch for Zed and subagents)
 - v0.1.6814 - clothesline: read the predictor, days and forecast on the house clock

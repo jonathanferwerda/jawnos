@@ -353,9 +353,11 @@ copy arrives first (`lib/JawnOS/Domain/Ai.pm`, `docs/transcription-roadmap.md`).
    **The phone's own voice first, then piper.** App 0.118.377 (versionCode 1375) added
    `speech.synth`, which writes a WAV inside the app's `getFilesDir()`. The phone prefers its
    own piper bundle when installed (run through the APK's glibc loader, `libbin_ld_linux.so`,
-   with `usr/libexec/glibc` on `--library-path`); where no bundle is present, `reply_pcm_8k`
-   asks the bridge and transcodes that file to 8 kHz (`device:tts`) before asking a peer or
-   the cloud. The sentence stays on the device, and the house voice is still preferred
-   wherever piper can run.
+   with `usr/libexec/glibc` on `--library-path`); the APK's piper CLI is the 1.2.0 source
+   rebuilt to skip newer voice configs' multi-codepoint phoneme entries, so
+   `en_US-jonathan-medium` and similar custom voices load too. Where no bundle is present,
+   `reply_pcm_8k` asks the bridge and transcodes that file to 8 kHz (`device:tts`) before
+   asking a peer or the cloud. The sentence stays on the device, and the house voice is still
+   preferred wherever piper can run.
 
 The spoken-input brain those all feed is the guide's; see `docs/voice-brain-handoff.md`.
