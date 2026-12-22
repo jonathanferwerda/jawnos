@@ -16,7 +16,7 @@ var jawnosNativeWindowsInFlight = false;
 var jawnosNativeWindowsUnavailable = false;
 var jawnosNativeAppsById = null;
 var jawnosNativeAppsLoading = false;
-var jawnosNativeWindowSeq = {};
+var jawnosNativeWindowSeqById = {};
 var jawnosNativeWindowSeqLast = 0;
 var jawnosNativeWindowsTimer = 0;
 
@@ -76,9 +76,9 @@ function jawnosNativeWindowName(win) {
 function jawnosNativeWindowSeq(w) {
 	var id = String(w && w.id !== undefined ? w.id : '');
 	if (!id) { return 0; }
-	if (jawnosNativeWindowSeq[id]) { return jawnosNativeWindowSeq[id]; }
+	if (jawnosNativeWindowSeqById[id]) { return jawnosNativeWindowSeqById[id]; }
 	jawnosNativeWindowSeqLast = Math.max(Date.now(), jawnosNativeWindowSeqLast + 1);
-	jawnosNativeWindowSeq[id] = jawnosNativeWindowSeqLast;
+	jawnosNativeWindowSeqById[id] = jawnosNativeWindowSeqLast;
 	return jawnosNativeWindowSeqLast;
 }
 
