@@ -201,6 +201,7 @@ sub desk_bootstrap_stable {
 		button_border_colour => &subs::misc_setting('button_border_colour') || '',
 		clothesline_height => &subs::misc_setting('clothesline_height') || 40,
 		clothesline_on => &subs::misc_setting('clothesline_on') || 'on',
+		windows_cover_clotheslines => &subs::misc_setting('windows_cover_clotheslines') || 'off',
 		appt_walkman_global => &subs::setting_grabber({ app => 'keyboard', setting => 'appt_walkman_global' }) || 'unchecked',
 		dock_pins_json => encode_json(eval { decode_json(&subs::misc_setting('dock_pins')) } || undef),
 		shell_layout_json => encode_json(eval { decode_json(&subs::misc_setting('shell_layout')) } || undef),

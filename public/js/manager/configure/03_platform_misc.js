@@ -363,6 +363,12 @@ $(document).on('change','.misc_setting', function() {
 					// now, not on the next reload
 					if (typeof jawnosWindowsIndexModeApply == 'function') { jawnosWindowsIndexModeApply(v.value); }
 				}
+				if (v.setting == 'windows_cover_clotheslines'
+					&& ((typeof signatorial != 'undefined' && String(v.device) === String(signatorial))
+						|| (typeof device != 'undefined' && v.device == device))) {
+					// the snap line is this machine's desk: a switch takes effect now
+					if (typeof jawnosWindowsCoverClotheslinesApply == 'function') { jawnosWindowsCoverClotheslinesApply(v.value); }
+				}
 				if ($('#' + object)) {
 					$('#' + object).css({'background-color': value});
 				}

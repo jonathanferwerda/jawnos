@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6802 - windows: per-device Misc setting to let windows cover the clothesline
 - v0.1.6801 - companion: widget applies reported size on layout-file watch; webui self-heals stuck overlay
 - v0.1.6800 - docs: jawn_do notebook gains chunked-validation patch cell (9b) - streamed validation/ROC instead of whole-set float32 loads that OOM a 12 GB runtime, eval interval restored to 500 for best_weights selection
 - v0.1.6799 - time machine: read written dates in the house zone, so a late-evening all-day appointment keeps its day

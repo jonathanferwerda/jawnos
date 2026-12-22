@@ -191,6 +191,8 @@
 				clothesline_height: '<%= $bar->{'clothesline_height'} %>',
 				// whether the rail is worn at all; unset means on, as it always was
 				clothesline_on: '<%= $bar->{'clothesline_on'} %>',
+				// whether windows may sit over the rail instead of stopping under it
+				windows_cover_clotheslines: '<%= $bar->{'windows_cover_clotheslines'} %>',
 				// whether an appointment window's reverse/forward walkman carries the
 				// whole house to that moment; unset means it moves only that app
 				appt_walkman_global: '<%= $bar->{'appt_walkman_global'} %>',

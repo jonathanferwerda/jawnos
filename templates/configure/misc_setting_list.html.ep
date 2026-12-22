@@ -594,6 +594,11 @@
 					</label>
 				<% } %>
 			<% } %>
+			<% my $cover_clotheslines = (&subs::misc_setting('windows_cover_clotheslines', $dt) || 'off') eq 'on'; %>
+			<label style="align-items:center;">
+				<input type="checkbox" id="windows_cover_clotheslines" data-reading="configure.misc.<%= &subs::html_name($dt) %>.windows_cover_clotheslines" class="misc_setting" device="<%= $dt %>" setting="windows_cover_clotheslines"<% if ($cover_clotheslines) { %> checked<% } %>>
+				<b><%= &subs::ui('Windows Cover Clotheslines') %></b>
+			</label>
 		</div>
 	</details>
 

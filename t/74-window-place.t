@@ -94,8 +94,10 @@ like($fit, qr/var foot = viewH - \(\(typeof windowBottomClearance == 'function'\
 like($fit, qr/if \(\(!windowPhoneChecker\(\) \|\| \$\('body'\)\.hasClass\('soft_kb_open'\)\) && winTop \+ win\.height\(\) > foot\)/,
 	'and a piled window is clamped too, so a saved height cannot run off the bottom (a phone window too while the keys are up)');
 like($windows, qr/var limit = .*typeof headerHeight.*reservedSpots.*header/, 'the top line comes from the measured bar, not a printer-only reserve');
-like($windows, qr/if \(typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0\)/,
-	'the rail band is reserved from its setting, not from its first paint');
+like($windows, qr/if \(!jawnosWindowsCoverClotheslines\(\) && typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0\)/,
+	'the rail band is reserved from its setting unless this device lets windows cover it');
+like($windows, qr/function jawnosWindowsCoverClotheslinesApply\(value\)/,
+	'a cover switch takes effect on the desk without a reload');
 like($windows, qr/function windowTopLineApply\(\)[\s\S]{0,400}windowTiledRelayout\(\)/,
 	'a line that moves after the restore lays the piles out again');
 like($clothesline, qr/if \(typeof windowTopLineApply == 'function'\) \{ windowTopLineApply\(\); \}/,
@@ -413,6 +415,12 @@ dom = [new El('window_a', { pre_dimensioned: '0', tile: '0' })];
 dom[0].style.top = '44px';
 ctx.windowTopLineApply();
 eq(dom[0].style.top, 89, 'a line that moves after the restore re-anchors the pile');
+ctx.jawnosWindowsCoverClotheslinesApply('on');
+eq(ctx.windowTopLimit(), 44, 'a cover switch leaves only the top bar as the line');
+eq(dom[0].style.top, 44, 'and the pile follows it over the rail');
+ctx.jawnosWindowsCoverClotheslinesApply('off');
+eq(ctx.windowTopLimit(), 89, 'turning it off puts the rail band back');
+eq(dom[0].style.top, 89, 'and the pile returns under the rail');
 ctx.clothesLineHeight = 0;
 ctx.clothesLinePos = { exists: 0 };
 delete ctx.headerHeight;

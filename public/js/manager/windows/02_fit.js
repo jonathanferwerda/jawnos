@@ -1085,7 +1085,8 @@ function windowFit(win) {
 		&& typeof jawnSoftField != 'undefined' && jawnSoftField
 		&& jawnSoftField.closest && jawnSoftField.closest('.wind') === win[0]) {
 		var kb_top = top_limit;
-		if (typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0) {
+		if (typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0
+			&& !(typeof jawnosWindowsCoverClotheslines == 'function' && jawnosWindowsCoverClotheslines())) {
 			kb_top = Math.max(0, top_limit - clothesLineHeight
 				- ((typeof clothesLinePos != 'undefined' && clothesLinePos['bordersize']) || 0));
 		}

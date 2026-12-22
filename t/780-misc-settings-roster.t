@@ -171,6 +171,7 @@ my %exempt = (
 	button_border_colour         => 'colour picker, not a select/range',
 	archive_dir                  => 'folder picker, not a select/range',
 	files_on_demand              => 'checkbox, not a select/range',
+	windows_cover_clotheslines   => 'checkbox, not a select/range',
 	files_cache_full_percent     => 'number-input percent with a sentence-fragment label; deferred',
 	'*_location'                 => 'generated folder pickers, one per location type',
 	'*_archive'                  => 'generated archive-machine pickers, one per location type',

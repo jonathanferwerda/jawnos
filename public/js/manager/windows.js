@@ -1298,7 +1298,8 @@ function windowMaker(response, fragment, refreshWin, options) {
 }
 
 // Where a window's top may sit: under the top bar, and under the clothesline
-// too when the desk wears one - on every device, not only phones. headerHeight
+// too when the desk wears one and this device keeps windows below it - on every
+// device, not only phones. headerHeight
 // is the measured line jawnosBarsApply writes whenever a bar takes the top
 // edge; reservedSpots is only refreshed by a printer, and a desk with a
 // background picture never draws one - a stale 0 there put a reload's cascade
@@ -1306,9 +1307,21 @@ function windowMaker(response, fragment, refreshWin, options) {
 // from clothesLinePos' first paint: clothesLineHeight is seeded at parse, while
 // `exists` only turns on once a garment has been drawn - and a reload restores
 // its windows before that, which put the default pile over the clothesline.
+// Whether windows may cover the clothesline: a per-device Misc setting seeded
+// into jawnos_bar_settings. Off (the default) keeps a window's top under the
+// rail; on leaves only the top bar as the line.
+function jawnosWindowsCoverClotheslines() {
+	return (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings['windows_cover_clotheslines'] === 'on');
+}
+function jawnosWindowsCoverClotheslinesApply(value) {
+	if (typeof jawnos_bar_settings == 'undefined') { jawnos_bar_settings = {}; }
+	jawnos_bar_settings['windows_cover_clotheslines'] = (value === 'on' || value === true) ? 'on' : 'off';
+	if (typeof windowTopLineApply == 'function') { windowTopLineApply(); }
+	if (typeof jawnosWindowFootApply == 'function') { jawnosWindowFootApply(); }
+}
 function windowTopLimit() {
 	var limit = (typeof headerHeight != 'undefined') ? Math.max(0, headerHeight || 0) : (reservedSpots['header'] || 0);
-	if (typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0) {
+	if (!jawnosWindowsCoverClotheslines() && typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0) {
 		limit = limit + clothesLineHeight + ((typeof clothesLinePos != 'undefined' && clothesLinePos['bordersize']) || 0);
 	}
 	return limit;

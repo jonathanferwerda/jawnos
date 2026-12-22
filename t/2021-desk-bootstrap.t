@@ -95,6 +95,7 @@ unlike($layout, qr/open\(my \$pf, '<', \$probe_file\)/, 'the probe file is not o
 		button_border_colour => '#defdef',
 		clothesline_height   => '60',
 		clothesline_on       => 'off',
+		windows_cover_clotheslines => 'on',
 		clock_format         => '12',
 		clock_timezone       => 'America/Toronto',
 		clock_notifications  => 'off',
@@ -165,6 +166,7 @@ unlike($layout, qr/open\(my \$pf, '<', \$probe_file\)/, 'the probe file is not o
 	is($b->{'machine_hostname_json'}, encode_json('testhost'), 'encoded for the page');
 	is($b->{'bar'}{'dock_position'}, 'top', 'the bar reads its settings once');
 	is($b->{'bar'}{'appt_walkman_global'}, 'checked', 'the walkman tick');
+	is($b->{'bar'}{'windows_cover_clotheslines'}, 'on', 'the per-device clothesline cover switch');
 	is_deeply(decode_json($b->{'bar'}{'dock_pins_json'}), { left => [ { app => 'music' } ] }, 'dock pins are JSON');
 	is($b->{'bar'}{'house_workspace_json'}, encode_json([ { id => 'desk-1' } ]), 'the house desks are JSON');
 	is($b->{'builtin_apps_json'}, encode_json({ alpha => 1, beta => 1 }), 'the built-in app set');
