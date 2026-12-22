@@ -676,11 +676,6 @@ sub usual_task_replay {
 			completed_at => $press_ms,
 			parent_uuid => $parent_uuid,
 			quiet_child => 1,
-			# A task's app can carry default models/options of its own (wash
-			# hands starts liquid soap). The usual press replays the tasks but
-			# never starts those apps open, so the completion writer must run
-			# the maker against the task row it writes.
-			record_defaults => 1,
 		});
 		next unless ref $updated eq 'ARRAY';
 		# task_writer re-reads the list on every call, so only this task's own

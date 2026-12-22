@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6756 - appointments: a completed record starts the app's default models and options
 - v0.1.6755 - local semantic indexes: keep raw local text and vectors
 - v0.1.6754 - MCP: rebuild privacy term matchers for shared state
 - v0.1.6753 - MCP: serialize thread create/join so yielding calls cannot freeze

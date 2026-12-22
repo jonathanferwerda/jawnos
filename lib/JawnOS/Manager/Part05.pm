@@ -333,6 +333,23 @@ sub appointment_writer($c,$app) {
 		# and no child to settle.
 		&subs::db_insert('appointments', $app);
 		$appt_header = &subs::appt_header_printer({ app => $app->{'app'}, timestamp => $app->{'timestamp'} });
+		# A finished record still carries the app's default models and options:
+		# the row is in place, so the maker writes each default closed over this
+		# record's span and recurses into their own defaults. A mirror already
+		# had them written by the origin.
+		unless ($mirror) {
+			my ($model,$options,$jmodel,$joptions) = &subs::usual_appointment_maker($app,$settings);
+			$app->{'model'} = $jmodel if defined $jmodel;
+			$app->{'options'} = $joptions if defined $joptions;
+			if ($model->{'unit'} && !$app->{'unit'}) {
+				$app->{'unit'} = $model->{'unit'};
+			}
+			if ($model->{'quantity'} && !$app->{'quantity'}) {
+				$app->{'quantity'} = $model->{'quantity'};
+			}
+			my %maker_fields = map { $_ => $app->{$_} } grep { defined $app->{$_} } qw/model options unit quantity manufacturer seen/;
+			&subs::db_update('appointments', { %maker_fields, app => $app->{'app'}, server_time => &subs::rightNow() }, { app => $app->{'app'}, uuid => $app->{'uuid'} }) if keys %maker_fields;
+		}
 	}
 	elsif ($app->{'type'} eq 'stop') {
 		# A stop's own timestamp is the moment it was pressed. One that is hours old

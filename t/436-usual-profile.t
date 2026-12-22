@@ -387,7 +387,6 @@ my @queries;
 		is($calls[0]{'completed_at'}, 1_699_999_000_000, 'the checklist is marked at the press');
 		is($calls[0]{'parent_uuid'}, 'parent-uuid', 'and each task links to the parent usual row');
 		ok($calls[0]{'quiet_child'}, 'each task row is a quiet child');
-		ok($calls[0]{'record_defaults'}, 'and asks the writer for the task app\'s own defaults');
 		is(scalar @writes, 1, 'the tasks JSON is written once');
 		my $written = decode_json($writes[0]{'value'});
 		my %by_uuid = map { $_->{'uuid'} => $_ } @{$written};
