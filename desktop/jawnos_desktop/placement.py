@@ -482,3 +482,50 @@ def layout_obstacles_fresh(layout, at, now, max_age=8.0):
     if layout.get("focused") is False:
         return False
     return True
+
+
+def _log_point(value):
+    if value is None:
+        return "?"
+    try:
+        return "%d,%d" % (int(round(float(value[0]))), int(round(float(value[1]))))
+    except (TypeError, ValueError, IndexError, KeyError):
+        return "?"
+
+
+def obstacle_summary(obstacles):
+    """Counts by obstacle kind, e.g. ``3(control=1,text=2)``."""
+    counts = {}
+    for obstacle in obstacles or []:
+        kind = str((obstacle or {}).get("kind") or "box").strip().lower() or "box"
+        counts[kind] = counts.get(kind, 0) + 1
+    detail = ",".join("%s=%d" % (kind, counts[kind]) for kind in sorted(counts))
+    total = sum(counts.values())
+    return "%d(%s)" % (total, detail) if detail else "%d" % total
+
+
+def movement_line(reason, before=None, after=None, obstacles=None, surface="",
+                  extra=None):
+    """One compact, stable line for every floating-Jawn move or visibility event.
+
+    The log is read by a person trying to explain a Jawn who wanders while the
+    desk is still, and by the double-Jawn report, so it names the cause, both
+    endpoints, the surface and the obstacle counts that drove the choice.
+    Field order is fixed and optional fields are dropped when empty, so tests
+    can pin the exact string.
+    """
+    parts = ["thejawn", "reason=" + str(reason or "move")]
+    if before is not None or after is not None:
+        parts.append("from=" + _log_point(before))
+        parts.append("to=" + _log_point(after))
+    if surface:
+        parts.append("surface=" + str(surface))
+    if obstacles is not None:
+        parts.append("obstacles=" + obstacle_summary(obstacles))
+    if isinstance(extra, dict):
+        for key in sorted(extra):
+            value = extra[key]
+            if value is None or value == "":
+                continue
+            parts.append("%s=%s" % (key, value))
+    return " ".join(parts)

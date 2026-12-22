@@ -915,6 +915,10 @@ class FloatingJawn:
         self.surface = "desktop"
         self.fullscreen_hidden = False
         self.adaptive_hidden = False
+        # The last blocked/soft verdict, so the movement log records a state
+        # change instead of every 500ms avoidance tick.
+        self.avoid_blocked = False
+        self.avoid_soft = False
         self.mode_label = "Hey Jawn"
         self.last_heard = ""
         self.last_reply = ""
@@ -1593,6 +1597,7 @@ class FloatingJawn:
         left, top = placement.origin_for_spot(
             left, top, ax, ay, width, height,
             self.face_w, self.face_h, over=self._frame_over())
+        self._log_move("initial", left, top)
         self.window.move(left, top)
 
     def _hide_window(self):
@@ -1602,6 +1607,10 @@ class FloatingJawn:
         notification window is placed anew by the window manager when it is
         mapped, so the spot has to come from before the hide.
         """
+        self._log_event("hide", extra={
+            "adaptive_hidden": int(bool(self.adaptive_hidden)),
+            "fullscreen_hidden": int(bool(self.fullscreen_hidden)),
+        })
         pos = self._face_screen_pos()
         if pos is not None:
             self.face_pos = (int(round(pos[0])), int(round(pos[1])))
@@ -1628,6 +1637,10 @@ class FloatingJawn:
         newly mapped window on its own, and that placement lands after this
         callback.
         """
+        self._log_event("show", extra={
+            "adaptive_hidden": int(bool(self.adaptive_hidden)),
+            "fullscreen_hidden": int(bool(self.fullscreen_hidden)),
+        })
         if self.surface == "adaptive":
             self._adopt_page_spot()
         if self.obstacle_watcher is not None:
@@ -1659,7 +1672,13 @@ class FloatingJawn:
                 pos[0], pos[1], alloc.x, alloc.y,
                 screen.get_width(), screen.get_height(),
                 self.face_w, self.face_h, over=self._frame_over())
-            self.window.move(left, top)
+            try:
+                current = self.window.get_position()
+            except Exception:
+                current = None
+            if current != (left, top):
+                self._log_move("restore", left, top)
+                self.window.move(left, top)
         except Exception:
             pass
         return False
@@ -1908,8 +1927,12 @@ class FloatingJawn:
                 top = max(-over["top"],
                           min(y + (alloc.y if alloc else 0),
                               max(0, screen.get_height() - height + over["bottom"])))
-                self.window.move(int(left - (alloc.x if alloc else 0)),
-                                   int(top - (alloc.y if alloc else 0)))
+                target_left = int(left - (alloc.x if alloc else 0))
+                target_top = int(top - (alloc.y if alloc else 0))
+                if (target_left, target_top) != (x, y):
+                    self._log_move("size", target_left, target_top,
+                                   extra={"size": size})
+                self.window.move(target_left, target_top)
             except Exception:
                 pass
         self._queue_canvas()
@@ -2065,8 +2088,9 @@ class FloatingJawn:
             wx, wy = target_left, target_top
         if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
             return False
-        self.log.info("tickled off %d,%d to %d,%d",
-                      face_left, face_top, target_left, target_top)
+        self._log_move("tickle", target_left, target_top,
+                    obstacles=obstacles,
+                    extra={"source": plan.get("source")})
         self._glide_to(target_left, target_top)
         self.avoid_last_move = now
         self.blocked_since = 0.0
@@ -2388,6 +2412,7 @@ class FloatingJawn:
                     wx, wy = int(left - alloc.x), int(top - alloc.y)
                 except Exception:
                     wx, wy = int(left), int(top)
+                self._log_move("fling-return", wx, wy)
                 self._glide_to(wx, wy)
                 self._open_chat(toggle=True, bubble_delay=300)
                 return True
@@ -2402,6 +2427,8 @@ class FloatingJawn:
                 ax, ay = alloc.x, alloc.y
             except Exception:
                 ax, ay = 0, 0
+            self._log_move("drop", int(left - ax), int(top - ay),
+                            extra={"manual": 1})
             self.window.move(int(left - ax), int(top - ay))
             self.spots = placement.remember_spot(
                 self.spots, left, top, time.time())
@@ -3416,7 +3443,10 @@ class FloatingJawn:
 
     def _set_surface(self, surface):
         surface = surface if surface in ("webui", "desktop", "adaptive") else "desktop"
+        previous = self.surface
         self.surface = surface
+        if previous != surface:
+            self._log_event("surface", extra={"from": previous, "to": surface})
         result = None
         try:
             result = self.client.post_form("/manager/sound/wake/surface",
@@ -4350,6 +4380,7 @@ class FloatingJawn:
             current = self.window.get_position()
             if abs(current[0] - left) < 1 and abs(current[1] - top) < 1:
                 return False
+            self._log_move("bubble-anchor", left, top)
             self.window.move(left, top)
         except Exception:
             pass
@@ -4857,8 +4888,20 @@ class FloatingJawn:
             return False
         surface = str(data.get("surface") or "")
         if surface in ("webui", "desktop", "adaptive"):
+            previous_surface = self.surface
             became_adaptive = surface == "adaptive" and self.surface != "adaptive"
             self.surface = surface
+            if previous_surface != surface:
+                self._log_event("surface", extra={
+                    "from": previous_surface, "to": surface})
+            if surface == "webui":
+                # The page owns the face: a widget that missed the menu route
+                # (started by hand or a unit) must not stay on the glass beside
+                # the WebUI companion.
+                self.log.info(
+                    "the WebUI surface took the face; closing the floating Jawn")
+                self._quit()
+                return False
             if became_adaptive:
                 # The page needs a spot even if he has not moved this run.
                 GLib.idle_add(self._publish_spot)
@@ -4966,6 +5009,7 @@ class FloatingJawn:
                         self.layout = layout
                         self.layout_at = time.time()
                     if changed:
+                        self._log_layout("poll", layout)
                         GLib.idle_add(
                             self._apply_status,
                             str(layout.get("status") or "active"))
@@ -5045,6 +5089,7 @@ class FloatingJawn:
                 return
             self.layout = layout
             self.layout_at = time.time()
+        self._log_layout("file", layout)
         GLib.idle_add(self._apply_status,
                       str(layout.get("status") or "active"))
         self._apply_layout_character(layout)
@@ -5053,6 +5098,54 @@ class FloatingJawn:
     def _apply_layout_change(self):
         self._avoid_tick(force=True)
         return False
+
+    def _log_move(self, reason, left, top, obstacles=None, extra=None):
+        """Log a relocation with its cause, endpoints and driving obstacles."""
+        before = None
+        try:
+            if self.window is not None:
+                before = self.window.get_position()
+        except Exception:
+            before = None
+        self.log.info(placement.movement_line(
+            reason, before, (left, top), obstacles=obstacles,
+            surface=self.surface, extra=extra))
+
+    def _log_event(self, reason, obstacles=None, extra=None):
+        """Log a decision or visibility change that is not itself a move."""
+        self.log.info(placement.movement_line(
+            reason, obstacles=obstacles, surface=self.surface, extra=extra))
+
+    def _log_layout(self, source, layout):
+        """Log the compact facts of a layout report that woke the avoidance pass."""
+        layout = layout if isinstance(layout, dict) else {}
+        def count(field):
+            value = layout.get(field)
+            return len(value) if isinstance(value, (list, tuple)) else 0
+        self.log.info(
+            "thejawn layout %s: front=%s focused=%s visible=%s "
+            "fullscreen=%s windows=%d controls=%d soft=%d spots=%s",
+            source, str(layout.get("front") or "-"),
+            layout.get("focused"), layout.get("visible"),
+            bool(layout.get("fullscreen")), count("windows"),
+            count("controls"), count("soft"),
+            "yes" if layout.get("spots") else "no")
+
+    def _note_blocked(self, blocked, obstacles=None):
+        """Log a blocked/clear transition, not every unchanged avoidance tick."""
+        blocked = bool(blocked)
+        if blocked == getattr(self, "avoid_blocked", False):
+            return
+        self.avoid_blocked = blocked
+        self._log_event("blocked" if blocked else "clear", obstacles=obstacles)
+
+    def _note_soft(self, soft, obstacles=None):
+        """Log a soft-covered transition (text/pictures under the face)."""
+        soft = bool(soft)
+        if soft == getattr(self, "avoid_soft", False):
+            return
+        self.avoid_soft = soft
+        self._log_event("soft" if soft else "clear-soft", obstacles=obstacles)
 
     def _stop_glide(self):
         if self.glide_timer:
@@ -5272,8 +5365,8 @@ class FloatingJawn:
                     self.spots, manual=manual, at=page_at)
         self._publish_spot_at(self.face_pos[0], self.face_pos[1],
                               advance=False, manual=manual)
-        self.log.info("taking the page's spot at %d,%d",
-                      self.face_pos[0], self.face_pos[1])
+        self._log_move("adopt-page", self.face_pos[0], self.face_pos[1],
+                        extra={"manual": int(bool(manual))})
         return True
 
     def _layout_spots(self, sx, sy, vw, vh, width, height):
@@ -5412,9 +5505,11 @@ class FloatingJawn:
             self.blocked_since = 0.0
             self.manual_obstacles = signature
             return True
-        if not any(placement.overlaps(box, obstacle, 2)
-                   for obstacle in obstacles
-                   if not placement.is_soft(obstacle)):
+        blocked = any(placement.overlaps(box, obstacle, 2)
+                      for obstacle in obstacles
+                      if not placement.is_soft(obstacle))
+        self._note_blocked(blocked, obstacles)
+        if not blocked:
             self.blocked_since = 0.0
             if self.manual_spot:
                 self.manual_obstacles = signature
@@ -5455,11 +5550,12 @@ class FloatingJawn:
                         self.displaced_from = None
                         self.displaced_manual = False
                     elif time.time() - self.avoid_last_move >= 0.5:
-                        self.log.info("home spot is clear; returning to %d,%d",
-                                      target_left, target_top)
+                        manual_home = bool(self.displaced_manual)
+                        self._log_move("home", target_left, target_top,
+                                        obstacles=obstacles,
+                                        extra={"manual": int(manual_home)})
                         self._glide_to(target_left, target_top)
                         self.avoid_last_move = time.time()
-                        manual_home = bool(self.displaced_manual)
                         self.displaced_from = None
                         self.displaced_manual = False
                         if manual_home:
@@ -5484,6 +5580,7 @@ class FloatingJawn:
             soft_covered = any(placement.overlaps(box, obstacle, 2)
                                for obstacle in obstacles
                                if placement.is_soft(obstacle))
+            self._note_soft(soft_covered, obstacles)
             if (soft_covered and not self.manual_spot
                     and time.time() - self.avoid_last_move >= 0.5):
                 plan = placement.choose_spot(
@@ -5500,8 +5597,9 @@ class FloatingJawn:
                     target_top = max(-over["top"] - alloc.y,
                                      min(target_top, vh - self.face_h + over["bottom"] - alloc.y))
                     if abs(target_left - wx) >= 4 or abs(target_top - wy) >= 4:
-                        self.log.info("stepping off text to %d,%d",
-                                      target_left, target_top)
+                        self._log_move("text", target_left, target_top,
+                                        obstacles=obstacles,
+                                        extra={"source": plan.get("source")})
                         self._glide_to(target_left, target_top)
                         self.avoid_last_move = time.time()
                         save_layout(int(round(plan["left"])),
@@ -5539,7 +5637,9 @@ class FloatingJawn:
                          min(target_top, vh - self.face_h + over["bottom"] - alloc.y))
         if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
             return True
-        self.log.info("stepping off a window to %d,%d", target_left, target_top)
+        self._log_move("escape", target_left, target_top,
+                        obstacles=obstacles,
+                        extra={"source": plan.get("source")})
         self._glide_to(target_left, target_top)
         self.avoid_last_move = now
         self.blocked_since = 0.0

@@ -564,6 +564,10 @@ like($companion, qr{focused: .*document\.hasFocus|document\.hasFocus\(\)}, 'the 
 like($companion, qr{thejawnVoiceAdaptivePageFront}, 'the page hands the face over on blur and takes it back on focus');
 like($companion, qr{String\(w\.surface\) === 'webui'}, 'a switch back to WebUI restores a face adaptive hid on blur');
 like($widget, qr{surface:adaptive}, 'the native fallback menu offers the adaptive surface');
+like($widget, qr{the WebUI surface took the face; closing the floating Jawn},
+	'the widget leaves the glass when the WebUI surface owns the face');
+like($widget, qr{def _log_move\(self, reason, left, top},
+	'the widget has one move logger for automatic and manual moves');
 like($widget, qr{def _layout_focused}, 'the widget hides itself while the page window is focused');
 like($widget, qr{def _hide_window}, 'the widget remembers his spot before adaptive hides him');
 like($widget, qr{def _show_window}, 'and shows him back on that spot');

@@ -27,6 +27,53 @@ var thejawnOverlayDisplacedFrom = null;
 var thejawnOverlayStateTimer = null;
 var thejawnOverlayManualUntil = 0;
 var thejawnOverlayStateKey = '';
+/* The move log: every automatic placement decision is recorded with its cause
+   and the obstacles that drove it, so a companion that walks the screen while
+   nothing moves can be read from the WebView console (and from logcat when the
+   native side forwards console messages). Also kept on window as a bounded
+   ring so a live debugging session can read it without a debugger. */
+var thejawnOverlayLogLines = [];
+var thejawnOverlayLastSkip = '';
+var thejawnOverlaySurfaceSeen = '';
+var thejawnOverlayHidForSurface = false;
+
+function thejawnOverlayLog(message) {
+	var line = '[thejawn overlay] ' + String(message || '');
+	thejawnOverlayLogLines.push(line);
+	if (thejawnOverlayLogLines.length > 200) { thejawnOverlayLogLines.shift(); }
+	if (typeof window !== 'undefined') { window.thejawnOverlayLogLines = thejawnOverlayLogLines; }
+	try {
+		var bridge = thejawnOverlayBridge();
+		if (bridge && typeof bridge.log === 'function') { bridge.log(line); }
+	} catch (e) { /* a bridge without a log is fine */ }
+	try {
+		if (typeof console !== 'undefined' && console.log) { console.log(line); }
+	} catch (e) { /* logging must never break the face */ }
+}
+
+function thejawnOverlayObstacleSummary(obstacles) {
+	var counts = {}, total = 0;
+	var list = obstacles || [];
+	for (var i = 0; i < list.length; i++) {
+		var kind = String((list[i] || {}).kind || 'window').toLowerCase();
+		counts[kind] = (counts[kind] || 0) + 1;
+		total++;
+	}
+	var names = Object.keys(counts).sort();
+	var parts = [];
+	for (var j = 0; j < names.length; j++) {
+		parts.push(names[j] + '=' + counts[names[j]]);
+	}
+	return total + '(' + parts.join(',') + ')';
+}
+
+/* Log a held state once per transition, not on every layout report. */
+function thejawnOverlayNoteSkip(reason, detail) {
+	var key = String(reason || '') + (detail ? ' ' + detail : '');
+	if (key === thejawnOverlayLastSkip) { return; }
+	thejawnOverlayLastSkip = key;
+	thejawnOverlayLog('hold: ' + key);
+}
 
 function thejawnOverlayBridge() {
 	return (typeof window !== 'undefined' && window.JawnCompanion) ? window.JawnCompanion : null;
@@ -282,16 +329,29 @@ function thejawnOverlayLayoutObstacles(layout) {
    the page's own space and the answer is translated back. */
 function thejawnOverlayAvoid(layout) {
 	if (!layout || typeof layout !== 'object') { return; }
-	if (Date.now() < thejawnOverlayManualUntil) { return; }
+	if (Date.now() < thejawnOverlayManualUntil) {
+		thejawnOverlayNoteSkip('manual-until');
+		return;
+	}
 	var metrics = thejawnOverlayMetrics();
 	/* Mid-drag the native window is placing him: never move him out from
 	   under the person's finger, whatever window he is covering. */
-	if (metrics && metrics.dragging) { return; }
-	if (!metrics || !metrics.width || !metrics.height) { return; }
+	if (metrics && metrics.dragging) {
+		thejawnOverlayNoteSkip('dragging');
+		return;
+	}
+	if (!metrics || !metrics.width || !metrics.height) {
+		thejawnOverlayNoteSkip('no-metrics');
+		return;
+	}
 	/* A drag or the menu's number 1 pin is the person's choice; the auto-move
 	   leaves it alone while the native window says it is manual. A manual
 	   spot is a new home, so any pending return is cancelled. */
-	if (metrics.manual) { thejawnOverlayDisplacedFrom = null; return; }
+	if (metrics.manual) {
+		thejawnOverlayDisplacedFrom = null;
+		thejawnOverlayNoteSkip('manual');
+		return;
+	}
 	var page = layout.screen || {};
 	var vw = thejawnOverlayNum(page.w, thejawnOverlayNum(metrics.screenWidth, 0));
 	var vh = thejawnOverlayNum(page.h, thejawnOverlayNum(metrics.screenHeight, 0));
@@ -321,21 +381,39 @@ function thejawnOverlayAvoid(layout) {
 	   anything else (a grid cell, his current cell) means home is still
 	   covered and he stays put. This runs with no obstacles at all too:
 	   the window that pushed him off may have closed entirely. */
+	var atX = Math.round(thejawnOverlayNum(metrics.x, 0));
+	var atY = Math.round(thejawnOverlayNum(metrics.y, 0));
 	if (!blocked) {
-		if (!thejawnOverlayDisplacedFrom) { return; }
+		if (!thejawnOverlayDisplacedFrom) {
+			thejawnOverlayNoteSkip('steady');
+			return;
+		}
 		var home = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height, over);
-		if (!home || home.source !== 'spot') { return; }
+		if (!home || home.source !== 'spot') {
+			thejawnOverlayNoteSkip('home-covered');
+			return;
+		}
 		var nowHome = Date.now();
-		if (nowHome - thejawnOverlayLastMove < 300) { return; }
+		if (nowHome - thejawnOverlayLastMove < 300) {
+			thejawnOverlayNoteSkip('throttle');
+			return;
+		}
 		var homeLX = Math.round(home.left + ox);
 		var homeLY = Math.round(home.top + oy);
-		if (Math.abs(homeLX - thejawnOverlayNum(metrics.x, 0)) < 4
-				&& Math.abs(homeLY - thejawnOverlayNum(metrics.y, 0)) < 4) {
+		if (Math.abs(homeLX - atX) < 4 && Math.abs(homeLY - atY) < 4) {
 			thejawnOverlayDisplacedFrom = null;
+			thejawnOverlayNoteSkip('at-home');
 			return;
 		}
 		var homeBridge = thejawnOverlayBridge();
 		if (homeBridge && typeof homeBridge.moveTo === 'function') {
+			thejawnOverlayLog('move home from=' + atX + ',' + atY
+				+ ' to=' + homeLX + ',' + homeLY
+				+ ' source=' + String(home.source || '')
+				+ ' obstacles=' + thejawnOverlayObstacleSummary(obstacles)
+				+ ' spots=' + spots.length
+				+ ' origin=' + Math.round(ox) + ',' + Math.round(oy));
+			thejawnOverlayLastSkip = '';
 			homeBridge.moveTo(homeLX, homeLY);
 			thejawnOverlayLastMove = nowHome;
 			thejawnOverlayDisplacedFrom = null;
@@ -345,15 +423,27 @@ function thejawnOverlayAvoid(layout) {
 	/* A real overlap moves on this report. The throttle only keeps the animation
 	   from restarting mid-flight, not a settle delay. */
 	var now = Date.now();
-	if (now - thejawnOverlayLastMove < 300) { return; }
+	if (now - thejawnOverlayLastMove < 300) {
+		thejawnOverlayNoteSkip('throttle');
+		return;
+	}
 	var plan = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height, over);
 	if (!plan) { return; }
 	var targetX = Math.round(plan.left + ox);
 	var targetY = Math.round(plan.top + oy);
-	if (Math.abs(targetX - thejawnOverlayNum(metrics.x, 0)) < 4
-			&& Math.abs(targetY - thejawnOverlayNum(metrics.y, 0)) < 4) { return; }
+	if (Math.abs(targetX - atX) < 4 && Math.abs(targetY - atY) < 4) {
+		thejawnOverlayNoteSkip('at-target');
+		return;
+	}
 	var bridge = thejawnOverlayBridge();
 	if (bridge && typeof bridge.moveTo === 'function') {
+		thejawnOverlayLog('move escape from=' + atX + ',' + atY
+			+ ' to=' + targetX + ',' + targetY
+			+ ' source=' + String(plan.source || '')
+			+ ' obstacles=' + thejawnOverlayObstacleSummary(obstacles)
+			+ ' spots=' + spots.length
+			+ ' origin=' + Math.round(ox) + ',' + Math.round(oy));
+		thejawnOverlayLastSkip = '';
 		bridge.moveTo(targetX, targetY);
 		thejawnOverlayLastMove = now;
 		/* Remember the spot this escape pushed him from, once. The return
@@ -534,13 +624,32 @@ function thejawnOverlayStateTick() {
 		.then(function (r) { return r.json(); })
 		.then(function (state) {
 			if (!state || typeof state !== 'object') { return; }
+			var bridge = thejawnOverlayBridge();
+			if (state.surface && String(state.surface) !== thejawnOverlaySurfaceSeen) {
+				thejawnOverlayLog('surface ' + (thejawnOverlaySurfaceSeen || '(none)')
+					+ ' -> ' + String(state.surface));
+				thejawnOverlaySurfaceSeen = String(state.surface);
+			}
+			/* WebUI Jawn means the manager page owns the face: take the native
+			   window off the glass so the two can never be visible at once. */
+			if (String(state.surface || '') === 'webui') {
+				if (!thejawnOverlayHidForSurface && bridge
+						&& typeof bridge.hide === 'function') {
+					thejawnOverlayHidForSurface = true;
+					thejawnOverlayLog('surface=webui; hiding the native overlay');
+					try { bridge.hide(); }
+					catch (e) { thejawnOverlayLog('hide failed: ' + e); }
+				}
+			}
+			else {
+				thejawnOverlayHidForSurface = false;
+			}
 			if (state.outfits && typeof thejawnFaceSetOutfits === 'function') {
 				thejawnFaceSetOutfits(state.outfits);
 			}
 			/* The page has the session the native HTTP client may not have yet:
 			   hand the greeting pools to the window so the bubble's first tap
 			   uses them. */
-			var bridge = thejawnOverlayBridge();
 			if (state.greetings && bridge && typeof bridge.greetings === 'function') {
 				try { bridge.greetings(JSON.stringify(state.greetings)); } catch (e) { /* keep the face */ }
 			}
@@ -550,6 +659,8 @@ function thejawnOverlayStateTick() {
 			var key = [state.version || '', state.on ? 1 : 0, state.character, state.size, state.status, state.mood].join('|');
 			if (!thejawnOverlayStateKey) { thejawnOverlayStateKey = key; return; }
 			if (key === thejawnOverlayStateKey) { return; }
+			thejawnOverlayLog('state changed; reloading (' + thejawnOverlayStateKey
+				+ ' -> ' + key + ')');
 			/* A coat, a character, a mood, a size or a jawnos version (the canvas
 			   renderer and its script list): the smallest correct answer is one
 			   reload of the small transparent page. */
@@ -594,10 +705,16 @@ function thejawnOverlayMount() {
 
 	var on = thejawnOverlayBody('data-companion-on') === 'on';
 	var bridge = thejawnOverlayBridge();
+	thejawnOverlayLog('mount companion=' + (on ? 'on' : 'off')
+		+ ' surface=' + (bridge ? 'bridge' : 'no-bridge')
+		+ ' status=' + (thejawnOverlayBody('data-status') || 'active')
+		+ ' size=' + (thejawnOverlayBody('data-size') || '')
+		+ ' character=' + (svg.getAttribute('data-character') || thejawnOverlayBody('data-character') || ''));
 	/* The reading keeps coming even while he is off, so turning him back on
 	   in Health reaches this window without an app restart. */
 	thejawnOverlayStateTick();
 	if (!on) {
+		thejawnOverlayLog('companion off; hiding the native overlay');
 		if (bridge && typeof bridge.hide === 'function') { bridge.hide(); }
 		return;
 	}

@@ -222,6 +222,16 @@ unlike($companion, qr/var thejawnVoiceLayoutQuietSelector = '[^']*#thejawn_compa
 like($companion, qr/if \(thejawnVoiceLayoutRelevant\(records\)\)/, 'an irrelevant mutation does not broadcast a report');
 like($companion, qr/'data-status', 'data-size'/, 'status and size changes are watched directly');
 like($companion, qr/querySelectorAll\('\.wind, \.assistant_view'\)/, 'the avoidance reads the shell windows and the Guide');
+like($companion, qr/function thejawnCompanionLog\s*\(/, 'every companion move can be logged');
+like($companion, qr/thejawnCompanionLog\('move ' \+ moveReason/, 'an avoidance move is logged with its reason');
+like($companion, qr/thejawnCompanionLog\('move escape/, 'an escape move is logged');
+like($companion, qr/thejawnCompanionLog\('layout changed \[/, 'a layout change logs which fields moved');
+like($companion, qr/window\.thejawnCompanionLogLines/, 'the page keeps a bounded move log for live debugging');
+like($companion, qr/adaptive hide page face/, 'adaptive hand-off to the native overlay is logged');
+like($companion, qr/adaptive show page face/, 'adaptive hand-back to the page is logged');
+like($companion_widget, qr/def _log_move/, 'the native widget has one move logger');
+like($companion_widget, qr/placement\.movement_line/, 'the native widget logs moves through the shared movement line');
+like($companion_widget, qr/thejawn layout %s/, 'layout changes that wake the avoidance pass are logged');
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');
 like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
@@ -916,6 +926,16 @@ check(sandbox.thejawnVoiceLayoutRelevant([ { target: quietEl }, { target: moving
 check(sandbox.thejawnVoiceLayoutRelevant([ { target: musicClocks[0] }, { target: companionEl } ]) === true,
 	'a Music readout beside a companion change still broadcasts');
 check(sandbox.thejawnVoiceLayoutRelevant([]) === false, 'no records do nothing');
+
+/* movement log: a changed layout names its fields and a log line is kept */
+check(sandbox.thejawnVoiceLayoutChangedFields(null, { a: 1 })[0] === 'initial',
+	'the first layout report is flagged initial');
+check(JSON.stringify(sandbox.thejawnVoiceLayoutChangedFields({ a: 1, b: [1] }, { b: [2], a: 1 })) === '["b"]',
+	'layout log names only the fields that changed');
+sandbox.thejawnCompanionLog('hello');
+check(sandbox.thejawnCompanionLogLines.length === 1
+	&& sandbox.thejawnCompanionLogLines[0] === '[thejawn] hello',
+	'a move log line is prefixed and kept on the window ring');
 
 if (bad.length) {
 	console.log(bad.join('\n'));

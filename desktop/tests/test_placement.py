@@ -289,6 +289,24 @@ class PlacementTest(unittest.TestCase):
             {"left": 100, "top": 100}, None, 500))
         self.assertFalse(placement.spot_hinted(None, hint, 500))
 
+    def test_movement_line_names_cause_endpoints_and_obstacles(self):
+        line = placement.movement_line(
+            "escape", (10, 20), (30, 40),
+            obstacles=[
+                {"kind": "window"}, {"kind": "text"}, {"kind": "text"},
+            ],
+            surface="desktop", extra={"source": "spot", "manual": 1})
+        self.assertEqual(
+            line,
+            "thejawn reason=escape from=10,20 to=30,40 surface=desktop "
+            "obstacles=3(text=2,window=1) manual=1 source=spot")
+        self.assertEqual(
+            placement.movement_line("hide", surface="adaptive"),
+            "thejawn reason=hide surface=adaptive")
+        self.assertEqual(
+            placement.movement_line("escape", None, (5.6, 7.2), obstacles=[]),
+            "thejawn reason=escape from=? to=6,7 obstacles=0")
+
     def test_page_obstacles_only_apply_while_the_page_is_focused(self):
         page = {"focused": True, "visible": True}
         self.assertTrue(placement.layout_obstacles_fresh(page, 100, 104))

@@ -28,6 +28,30 @@ var thejawnCompanionSuppressClickUntil = 0;
 var thejawnCompanionAreas = [];
 var thejawnCompanionManualSpot = null;
 
+/* Every automatic move is logged with its reason, both endpoints and the
+   obstacles that drove it, so a companion that wanders while the desk is
+   still can be read from the browser console. The last 200 lines are also
+   kept on window.thejawnCompanionLogLines. Logging never throws and never
+   changes a placement decision. */
+var thejawnCompanionLogLines = [];
+var thejawnCompanionAvoidState = '';
+
+function thejawnCompanionLog(message) {
+	var line = '[thejawn] ' + String(message || '');
+	thejawnCompanionLogLines.push(line);
+	if (thejawnCompanionLogLines.length > 200) { thejawnCompanionLogLines.shift(); }
+	if (typeof window !== 'undefined') { window.thejawnCompanionLogLines = thejawnCompanionLogLines; }
+	try {
+		if (typeof console !== 'undefined' && console.log) { console.log(line); }
+	} catch (e) { /* logging must never break him */ }
+}
+
+function thejawnCompanionObstacleSummary(windows, controls, soft) {
+	return 'windows=' + ((windows || []).length)
+		+ ' controls=' + ((controls || []).length)
+		+ ' soft=' + ((soft || []).length);
+}
+
 /* The three desktop statuses, from the right-click / long-press menu. Active is
    the full life; calm keeps him still apart from a short blink, the pointer
    gaze, a hover reaction and one quiet act every couple of minutes; idle is no
@@ -1384,6 +1408,10 @@ function thejawnCompanionRestore(el) {
 	}
 	if (spot) {
 		var placed = thejawnCompanionPlace(el, spot);
+		thejawnCompanionLog('restore from=' + Math.round(stored.spot ? stored.spot.left : 0)
+			+ ',' + Math.round(stored.spot ? stored.spot.top : 0)
+			+ ' to=' + placed.left + ',' + placed.top
+			+ ' source=' + (plan.manual ? 'manual' : 'spot'));
 		/* A saved manual spot holds even when it is no longer clear: the
 		   person put him there, so a load never evicts it. (The save below
 		   only fires if a future plan ever drops a manual spot.) */
@@ -1392,6 +1420,7 @@ function thejawnCompanionRestore(el) {
 	}
 	thejawnCompanionManualSpot = null;
 	var fallback = thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar, g.over));
+	thejawnCompanionLog('restore to=' + fallback.left + ',' + fallback.top + ' source=default');
 	if (stored.manual) { thejawnCompanionSave(el); }
 	return fallback;
 }
@@ -1486,6 +1515,8 @@ function thejawnCompanionKeepVisible(el) {
 	}
 	else if (visTop > safeTop) { dy = safeTop - visTop; }
 	if (!dy) { return false; }
+	thejawnCompanionLog('move viewport from=' + Math.round(left) + ',' + Math.round(top)
+		+ ' to=' + Math.round(left) + ',' + Math.round(top + dy) + ' dy=' + Math.round(dy));
 	el.addClass('thejawn_companion_moving');
 	thejawnCompanionPlace(el, { left: left, top: top + dy });
 	thejawnCompanionSave(el);
@@ -1570,6 +1601,8 @@ function thejawnCompanionDodgeKeyboard() {
 		top: Math.max(48, Math.round(parkTop))
 	});
 	thejawnCompanionDodgeTo = { left: to.left, top: to.top };
+	thejawnCompanionLog('move keyboard from=' + Math.round(left) + ',' + Math.round(top)
+		+ ' to=' + to.left + ',' + to.top);
 	/* The keyboard is a kick: the manual place no longer holds, and the
 	   undodge returns to the ranking's highest clear spot. */
 	thejawnCompanionManualSpot = null;
@@ -1613,6 +1646,8 @@ function thejawnCompanionUndodgeKeyboard() {
 	/* The keyboard was an interruption, not a new place: go to the highest-ranked
 	   usual spot that is clear, and only to the spot he left when none is. */
 	var target = thejawnCompanionAreaHome(thejawnCompanionAreas, geometry) || from;
+	thejawnCompanionLog('move keyboard-return from=' + Math.round(left) + ',' + Math.round(top)
+		+ ' to=' + Math.round(target.left) + ',' + Math.round(target.top));
 	el.addClass('thejawn_companion_moving');
 	thejawnCompanionPlace(el, target);
 	thejawnCompanionSave(el);
@@ -2058,6 +2093,7 @@ function thejawnCompanionArmDrag(el) {
 				   is a window to the avoidance pass, so if it opens over this
 				   spot he steps out from under it. A second fling closes the
 				   panel the first one opened. */
+				thejawnCompanionLog('fling-return to=' + Math.round(homeLeft) + ',' + Math.round(homeTop));
 				el.addClass('thejawn_companion_moving');
 				if (el[0] && el[0].offsetWidth !== undefined) { void el[0].offsetWidth; }
 				thejawnCompanionPlace(el, { left: homeLeft, top: homeTop });
@@ -2071,6 +2107,9 @@ function thejawnCompanionArmDrag(el) {
 			}
 			/* A drop is one of the three usual spots, and it is where he will
 			   return to when a window that covered it moves away. */
+			thejawnCompanionLog('drop from=' + Math.round(homeLeft) + ',' + Math.round(homeTop)
+				+ ' to=' + Math.round(parseFloat(el.css('left')) || 0)
+				+ ',' + Math.round(parseFloat(el.css('top')) || 0));
 			thejawnCompanionRecordArea(el);
 			/* A bubble left hanging where he was dragged to may now hang
 			   off the glass; re-place it at the new edge. */
@@ -2099,7 +2138,11 @@ function thejawnCompanionSize(size) {
 	el.css({ width: px.w + 'px', height: px.h + 'px' });
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (isFinite(left) && isFinite(top)) {
-		thejawnCompanionPlace(el, { left: left, top: top });
+		var placed = thejawnCompanionPlace(el, { left: left, top: top });
+		if (placed && (placed.left !== Math.round(left) || placed.top !== Math.round(top))) {
+			thejawnCompanionLog('move size from=' + Math.round(left) + ',' + Math.round(top)
+				+ ' to=' + placed.left + ',' + placed.top + ' size=' + String(size || 'medium'));
+		}
 		thejawnCompanionSave(el);
 	}
 }
@@ -4528,6 +4571,14 @@ function thejawnCompanionAvoid() {
 	for (i = 0; i < soft.length; i++) {
 		if (thejawnCompanionOverlaps(me, soft[i], thejawnCompanionSoftMargin)) { softCovered = true; break; }
 	}
+	var avoidState = (blocked ? 'blocked' : 'clear') + '|' + (softCovered ? 'soft' : 'clear');
+	if (avoidState !== thejawnCompanionAvoidState) {
+		thejawnCompanionAvoidState = avoidState;
+		thejawnCompanionLog('state ' + avoidState
+			+ ' at=' + Math.round(isFinite(left) ? left : me.left)
+			+ ',' + Math.round(isFinite(top) ? top : me.top)
+			+ ' ' + thejawnCompanionObstacleSummary(windows, controls, soft));
+	}
 	var geometry = {
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
 		windows: windows, controls: controls, soft: soft,
@@ -4548,6 +4599,7 @@ function thejawnCompanionAvoid() {
 			thejawnCompanionSave(el);
 		}
 		var target = plan.spot;
+		var moveReason = plan.manual ? 'manual-home' : 'home';
 		/* The person's own drop holds, even when it covers text or a picture.
 		   Only an automatic target gives way to a fully clear spot. */
 		var manualHold = !!plan.manual;
@@ -4558,13 +4610,18 @@ function thejawnCompanionAvoid() {
 				w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
 				windows: windows, controls: controls, soft: soft, over: g.over
 			});
-			if (clearSpot && clearSpot.free) { target = clearSpot; }
+			if (clearSpot && clearSpot.free) { target = clearSpot; moveReason = 'soft'; }
 		}
 		if (!target) { return false; }
 		if (isFinite(left) && isFinite(top)
 			&& Math.abs(target.left - left) < 2 && Math.abs(target.top - top) < 2) {
 			return false;
 		}
+		thejawnCompanionLog('move ' + moveReason
+			+ ' from=' + Math.round(isFinite(left) ? left : me.left)
+			+ ',' + Math.round(isFinite(top) ? top : me.top)
+			+ ' to=' + Math.round(target.left) + ',' + Math.round(target.top)
+			+ ' ' + thejawnCompanionObstacleSummary(windows, controls, soft));
 		el.addClass('thejawn_companion_moving');
 		thejawnCompanionPlace(el, target);
 		thejawnCompanionSave(el);
@@ -4598,6 +4655,11 @@ function thejawnCompanionAvoid() {
 		&& Math.abs(spot.left - left) < 2 && Math.abs(spot.top - top) < 2) {
 		return false;
 	}
+	thejawnCompanionLog('move escape from=' + Math.round(isFinite(left) ? left : me.left)
+		+ ',' + Math.round(isFinite(top) ? top : me.top)
+		+ ' to=' + Math.round(spot.left) + ',' + Math.round(spot.top)
+		+ ' source=' + (spot === avoid ? 'grid' : 'home')
+		+ ' ' + thejawnCompanionObstacleSummary(windows, controls, soft));
 	el.addClass('thejawn_companion_moving');
 	thejawnCompanionPlace(el, spot);
 	thejawnCompanionSave(el);
@@ -5370,6 +5432,7 @@ function thejawnCompanionNoteSurface(surface) {
 function thejawnCompanionUseWebUI() {
 	thejawnCompanionSurfacePost('webui', function () {
 		var el = thejawnCompanionEl();
+		thejawnCompanionLog('surface webui; page face on, native overlay off');
 		thejawnCompanionNoteSurface('webui');
 		el.attr('data-voice-surface', 'webui');
 		el.removeAttr('data-voice-native');
@@ -5398,6 +5461,7 @@ function thejawnCompanionUseDesktop() {
 			thejawnBubbleShowLocal('The desktop overlay is not available on this machine.', false);
 			return;
 		}
+		thejawnCompanionLog('surface desktop; handing the face to the native overlay');
 		thejawnCompanionNoteSurface('desktop');
 		el.attr('data-voice-surface', 'desktop');
 		el.attr('data-voice-native', '1');
@@ -5418,6 +5482,7 @@ function thejawnCompanionUseDesktop() {
 function thejawnCompanionUseAdaptive() {
 	thejawnCompanionSurfacePost('adaptive', function (r) {
 		var el = thejawnCompanionEl();
+		thejawnCompanionLog('surface adaptive; page in front, native overlay when not');
 		thejawnCompanionNoteSurface('adaptive');
 		el.attr('data-voice-surface', 'adaptive');
 		el.removeAttr('data-voice-native');
@@ -6221,7 +6286,24 @@ function thejawnVoiceLayoutPayload() {
 
 var THEJAWN_VOICE_LAYOUT_BEAT_MS = 30000;
 var thejawnVoiceLayoutLast = "";
+var thejawnVoiceLayoutLastPayload = null;
 var thejawnVoiceLayoutPostedAt = 0;
+
+/* Which payload fields changed since the last report, for the move log. */
+function thejawnVoiceLayoutChangedFields(prev, next) {
+	if (!prev) { return ['initial']; }
+	var keys = {}, k;
+	for (k in prev) { if (Object.prototype.hasOwnProperty.call(prev, k)) { keys[k] = true; } }
+	for (k in next) { if (Object.prototype.hasOwnProperty.call(next, k)) { keys[k] = true; } }
+	var names = Object.keys(keys).sort();
+	var out = [];
+	for (var i = 0; i < names.length; i++) {
+		if (JSON.stringify(prev[names[i]]) !== JSON.stringify(next[names[i]])) {
+			out.push(names[i]);
+		}
+	}
+	return out;
+}
 
 /* The native window (desktop widget or phone overlay) needs the page's desk
    report. Adaptive keeps the page face, but the widget still needs the same
@@ -6257,6 +6339,19 @@ function thejawnVoiceLayoutReport() {
 	var key = JSON.stringify(payload);
 	var now = Date.now();
 	var changed = signature !== thejawnVoiceLayoutLast;
+	if (changed) {
+		var changedFields = thejawnVoiceLayoutChangedFields(thejawnVoiceLayoutLastPayload, compare);
+		thejawnCompanionLog('layout changed [' + changedFields.join(',') + ']'
+			+ ' front=' + String(payload.front || '-')
+			+ ' focused=' + !!payload.focused
+			+ ' visible=' + !!payload.visible
+			+ ' windows=' + ((payload.windows || []).length)
+			+ ' controls=' + ((payload.controls || []).length)
+			+ ' soft=' + ((payload.soft || []).length)
+			+ ' spots=' + ((payload.spots && payload.spots.areas)
+				? payload.spots.areas.length : 0));
+		thejawnVoiceLayoutLastPayload = compare;
+	}
 	/* The manager and the floating window share one process on Android. Hand
 	   a changed report straight to the native bridge so the face moves on
 	   this frame, not on the overlay's next poll. An unchanged desk does not
@@ -6412,6 +6507,7 @@ window.jawnosShellGeometryChanged = thejawnVoiceLayoutBroadcast;
 window.jawnosWindowsMoved = thejawnVoiceLayoutSubscribe;
 
 var thejawnVoiceWidgetStartTimer = null;
+var thejawnVoiceWatchSeen = '';
 
 /* The native widget can come back while this page is already open. Take the
    page companion off the glass again and resume the layout report, without a
@@ -6522,10 +6618,13 @@ function thejawnVoiceAdaptiveApply() {
 	if (!front && thejawnVoiceAdaptiveNativeUp) {
 		/* Leaving the window is not turning him off: keep data-on and the
 		   setting, and let the native companion take over until focus returns. */
+		thejawnCompanionLog('adaptive hide page face front=0 native=1');
 		thejawnCompanionSet(false);
 	}
 	else if (front && el.attr('data-companion-on') === 'on'
 			&& el.css('display') === 'none') {
+		thejawnCompanionLog('adaptive show page face front=1 native='
+			+ (thejawnVoiceAdaptiveNativeUp ? 1 : 0));
 		if (thejawnVoiceAdaptiveNativeUp) {
 			thejawnVoiceSpotAdopt(function () { thejawnCompanionSet(true); });
 		}
@@ -6575,6 +6674,8 @@ function thejawnVoiceAdoptNative() {
 		thejawnVoiceAdaptiveStart();
 		return;
 	}
+	thejawnCompanionLog('adopt native surface=' + (el.attr('data-voice-surface') || '-')
+		+ '; page face hidden');
 	el.attr('data-voice-native', '1');
 	el.attr('data-on', 'off');
 	el.removeClass('thejawn_companion_listening thejawn_companion_hearing thejawn_companion_understood');
@@ -6596,6 +6697,7 @@ function jawnosCompanionOverlay(on) {
 	clearTimeout(thejawnVoiceWidgetStartTimer);
 	thejawnVoiceWidgetStartTimer = null;
 	if (on) {
+		thejawnCompanionLog('native overlay on; page face hidden');
 		el.attr('data-voice-overlay', '1');
 		thejawnCompanionSet(false);
 		thejawnVoiceLayoutReport();
@@ -6605,6 +6707,7 @@ function jawnosCompanionOverlay(on) {
 	clearTimeout(thejawnVoiceLayoutTimer);
 	thejawnVoiceLayoutTimer = null;
 	var wasOn = el.attr('data-companion-on') === 'on';
+	thejawnCompanionLog('native overlay off; page companion ' + (wasOn ? 'on' : 'off'));
 	el.attr('data-on', wasOn ? 'on' : 'off');
 	if (wasOn) {
 		if (String(el.attr('data-voice-surface') || '') === 'adaptive') {
@@ -6630,6 +6733,16 @@ function thejawnVoiceWidgetStartWatch() {
 	thejawnVoiceWidgetStartTimer = setTimeout(function () {
 		$.get('/manager/sound/wake', function (w) {
 			thejawnCompanionAdoptSpec(w);
+			var watch = w ? [String(w.surface || ''), w.widget_running ? 1 : 0,
+				w.listening ? 1 : 0].join('|') : '';
+			if (watch && watch !== thejawnVoiceWatchSeen) {
+				thejawnVoiceWatchSeen = watch;
+				thejawnCompanionLog('watch surface=' + String((w && w.surface) || '-')
+					+ ' widget_running=' + (w && w.widget_running ? 1 : 0)
+					+ ' listening=' + (w && w.listening ? 1 : 0)
+					+ ' page_native=' + (thejawnCompanionEl().attr('data-voice-native') || '0')
+					+ ' page_overlay=' + (thejawnCompanionEl().attr('data-voice-overlay') || '0'));
+			}
 			/* The overlay may have moved while the page was behind it; the
 			   same reading carries the spot it last reported. */
 			if (w && String(w.surface) === 'adaptive' && w.widget_spot) {
@@ -6719,6 +6832,12 @@ function thejawnVoiceNativeWatch() {
 
 $(function () {
 	var el = thejawnCompanionEl();
+	if (el.length) {
+		thejawnCompanionLog('boot surface=' + (el.attr('data-voice-surface') || '-')
+			+ ' native=' + (el.attr('data-voice-native') || '0')
+			+ ' overlay=' + (el.attr('data-voice-overlay') || '0')
+			+ ' companion_on=' + (el.attr('data-companion-on') || '-'));
+	}
 	if (el.attr('data-voice-native') === '1') {
 		thejawnVoiceNativeWatch();
 		thejawnVoiceLayoutReport();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6759 - companion: log every move, layout change and surface hand-over
 - v0.1.6758 - appointments: close remaining default model/option gaps
 - v0.1.6757 - Ai2: fix privacy comment for peer Ollama
 - v0.1.6756 - appointments: a completed record starts the app's default models and options

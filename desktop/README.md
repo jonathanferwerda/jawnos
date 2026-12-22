@@ -317,6 +317,15 @@ the widget echoes an adopted page spot back on the same stamp. A drag on either
 half is the spot the other keeps, and an avoidance step never becomes the
 person's pin.
 
+Every move the floating Jawn makes is logged with its cause, both endpoints,
+the surface and the obstacle counts that drove it. The GTK widget writes to
+`~/.local/state/jawnos/voice-widget.log` (`thejawn reason=...`); the Android
+overlay and the in-page WebUI companion log the same lines to their browser
+console and keep the last 200 on `window.thejawnOverlayLogLines` /
+`window.thejawnCompanionLogLines`. Layout-change lines (`thejawn layout ...`,
+`layout changed [...]`) show which report field woke the avoidance pass, which
+is the quickest way to explain a face that moves while the desk looks still.
+
 A voice turn shares the typed Guide's abilities: the deterministic intent chain,
 the general `data` read, definitions, gestures and app actions run through
 `voice_brain` with only the device's Voice controls as the ceiling. An action

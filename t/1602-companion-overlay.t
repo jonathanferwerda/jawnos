@@ -61,12 +61,19 @@ unlike($overlay, qr{content: "● Listening"}, 'the overlay has no text listenin
 
 my $js = read_file("$root/public/js/manager/companion_overlay.js");
 like($js, qr{function thejawnOverlayMount}, 'the overlay mounts the rig');
+like($js, qr{function thejawnOverlayLog\s*\(}, 'the overlay defines the movement log helper it calls');
+like($js, qr{thejawnOverlayLog\('move escape}, 'an escape move is logged with its cause');
+like($js, qr{thejawnOverlayLog\('move home}, 'a return-home move is logged with its cause');
+like($js, qr{thejawnOverlayObstacleSummary}, 'the log carries the obstacle counts');
+like($js, qr{window\.thejawnOverlayLogLines}, 'the overlay keeps a bounded move log for live debugging');
+like($js, qr{surface=webui; hiding the native overlay}, 'a WebUI surface hides the native overlay so only one Jawn shows');
 like($js, qr{thejawnFaceMount}, 'the overlay uses the shared face mount');
 like($js, qr{thejawnOutfitForDay}, 'the overlay follows the day\'s coat');
 like($js, qr{shuffleMinutes}, 'the overlay follows the character shuffle');
 like($js, qr{thejawnOverlayChooseSpot}, 'the overlay ports the desktop placement rules');
 like($js, qr{function thejawnOverlayAvoid}, 'the overlay steps off an in-app window');
 like($js, qr{window\.thejawnOverlayAvoid}, 'the native window can hand it the live layout');
+like($js, qr{thejawnOverlayNoteSkip\('steady'\)}, 'a steady desk is logged once, not on every report');
 unlike($js, qr{thejawnOverlayLayoutTick|thejawnOverlayVoiceTick},
 	'it no longer polls the manager for layout or voice');
 unlike($js, qr{thejawnOverlayBlockedSince}, 'a blocked face moves without the old settle delay');
