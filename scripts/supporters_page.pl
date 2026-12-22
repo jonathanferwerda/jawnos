@@ -188,8 +188,10 @@ sub render {
 		. "The current goal is \$" . $opt->{goal_usd} . " USD a month "
 		. "(see `scripts/sponsors_goal.pl`).\n\n";
 	if (!@sorted) {
-		$out .= "No sponsors are listed yet — the first name here takes the "
-			. "top slot, and every tier is thanked on this page.\n";
+		$out .= "No sponsors yet. The first names on this page are its "
+			. "**founding supporters** — they opened the accounts that keep "
+			. "JawnOS developed, and they stay at the top. "
+			. "[Become a founding supporter]($opt->{sponsor_url}).\n";
 		return $out;
 	}
 	$out .= '$' . money($total) . " a month pledged so far (goal \$"

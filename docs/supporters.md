@@ -4,4 +4,4 @@
 
 JawnOS is free and BSD-licensed. Sponsorship pays its running costs — AI tokens, the VPS and the phone that runs it — directly: [https://github.com/sponsors/jonathanferwerda](https://github.com/sponsors/jonathanferwerda). The current goal is $375 USD a month (see `scripts/sponsors_goal.pl`).
 
-No sponsors are listed yet — the first name here takes the top slot, and every tier is thanked on this page.
+No sponsors yet. The first names on this page are its **founding supporters** — they opened the accounts that keep JawnOS developed, and they stay at the top. [Become a founding supporter](https://github.com/sponsors/jonathanferwerda).

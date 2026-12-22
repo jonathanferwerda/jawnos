@@ -123,6 +123,10 @@ like($err, qr/no valid login/, 'refusal names the bad entry');
 isnt($code, 0, 'tokenless --fetch refused (never overwrites with a guess)');
 like($err, qr/SPONSORS_TOKEN/, 'fetch refusal names the missing token');
 
+write_file($sup, '{"sponsors":[]}');
+my $empty = `perl "$root/scripts/supporters_page.pl" --input "$sup" --stdout 2>/dev/null`;
+like($empty, qr/founding supporters/, 'empty list frames founding supporters');
+
 # The committed page must match what the generator renders from the
 # committed JSON, so the thank-you list can never drift by hand.
 my $rendered = `perl "$root/scripts/supporters_page.pl" --stdout 2>/dev/null`;
