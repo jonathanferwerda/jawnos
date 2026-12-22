@@ -1531,10 +1531,11 @@ sub accessibility_ledger_check {
 			$package = $linux->{'package'} if defined $linux->{'package'} && length $linux->{'package'};
 		}
 		else {
-			# A manual check reads the screen as it is now: probe captures a
-			# fresh frame, while the snapshot call only returns the newest
+			# A manual check reads the screen as it is now: context captures a
+			# fresh frame from the topmost app window (skipping the companion
+			# overlay itself), while the snapshot call only returns the newest
 			# ring frame, which can be days old if the list never scrolled.
-			my $probe = &subs::accessibility_bridge_call('accessibility.probe', { package => $package, capture_text => 1 }, 8);
+			my $probe = &subs::accessibility_bridge_call('accessibility.context', { package => $package, capture_text => 1 }, 8);
 			if (ref $probe eq 'HASH' && $probe->{'ok'} && ref $probe->{'result'} eq 'HASH'
 				&& length($probe->{'result'}->{'text'} || '')
 				&& (!length($probe->{'result'}->{'package'} || '') || !length($package) || ($probe->{'result'}->{'package'} || '') eq $package)) {

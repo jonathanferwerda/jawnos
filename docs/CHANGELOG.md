@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6828 - accessibility: fresh ledger capture via context, not probe
 - v0.1.6827 - budget: mark sign-flipped reconcile pairs reconciled
 - v0.1.6826 - jawnos compositor: per-window snapshot IPC and Guide OCR read
 - v0.1.6825 - intelligence: retire the unreadable Alibaba Credits AccessKey

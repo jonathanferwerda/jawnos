@@ -391,6 +391,38 @@ my @written;
 	is_deeply([ map { $_->{'id'} } @{$res->{'suggestions'}->[0]->{'actions'}} ], [ 'mark', 'dismiss' ], 'a flipped pair offers Mark reconciled and Dismiss');
 }
 
+# --- manual check captures a fresh frame via context --------------------------
+{
+	my @methods;
+	my @written4;
+	no warnings 'redefine';
+	local *subs::device_setter = sub { return 'mobile' };
+	local *subs::accessibility_for = sub { return { apps => [ { package => 'ca.koho', label => 'Koho', mode => 'ledger', account => 'koho' } ] } };
+	local *subs::accessibility_account_for = sub { return 'koho' };
+	local *subs::signatorial_designer = sub { return 'a' x 32 };
+	local *subs::rightNow = sub { return 1798100000000 };
+	local *subs::log_writer = sub { return 1 };
+	local *subs::accessibility_suggestions_write = sub { push @written4, $_[0]; return 1 };
+	local *subs::accessibility_bridge_call = sub {
+		my ($method) = @_;
+		push @methods, $method;
+		return { ok => 1, result => { package => 'ca.koho', captured_at => 1798050000000,
+			text => "December 19, 2026\nAlibaba Cloud 9:08 pm \x{2022} Other \$62.29\n" } }
+			if $method eq 'accessibility.context';
+		return { ok => 1, result => { snapshot => { package => 'ca.koho', at => 1797000000000, text => 'stale' } } };
+	};
+	local *Manager::bank_reconcile_result = sub {
+		my ($account, $lines) = @_;
+		return { lines => $lines, outstanding => [], matched_count => 0, unmatched_count => scalar(@{$lines}),
+			covered_count => 0, delta_defined => 0, delta => undef, statement_balance => '', ledger_balance => 0 };
+	};
+	my $res = Manager::accessibility_ledger_check({ package => 'ca.koho', account => 'koho' });
+	is($res->{'ok'}, 1, 'the manual check runs from a fresh context capture');
+	is($methods[0], 'accessibility.context', 'context is asked before the ring snapshot');
+	is($res->{'snapshot_at'}, 1798050000000, 'the fresh capture time rides in the payload');
+	is($res->{'lines_count'}, 1, 'the fresh frame feeds the parser');
+}
+
 # --- routes, templates and companion hooks -----------------------------------
 {
 	my %routes = map { $_->[2] => [ $_->[1], $_->[3] ] } JawnOS::Routes::manager_help->routes;
