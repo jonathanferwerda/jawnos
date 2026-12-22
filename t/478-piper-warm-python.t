@@ -15,7 +15,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use JawnOSTest;
 use File::Path qw(make_path);
-use File::Slurp qw(write_file);
+use File::Slurp qw(read_file write_file);
 use File::Spec ();
 use File::Temp qw(tempdir);
 use IO::Socket::INET ();
@@ -56,6 +56,8 @@ FAKE_PIPER
 	write_file($model, 'not really a model');
 	my $script = root() . '/scripts/piper_server.py';
 	ok(-f $script, 'the Python warm server is in scripts/');
+	like(read_file($script), qr/"--idle",[^\n]*default=14400/,
+		'the daemon default idle window is four hours');
 
 	my $probe = IO::Socket::INET->new(
 		LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1, Proto => 'tcp');

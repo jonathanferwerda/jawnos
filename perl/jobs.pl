@@ -447,10 +447,10 @@ sub job_voice_sync {
 # the per-call model load the one-shot CLI pays. The server is started by
 # demand: any transcription request touches ~/.president/whisper-want, and
 # this loop starts the server while that marker is fresh and stops the one it
-# started once the house has been quiet for ten minutes.
+# started once the house has been quiet for four hours.
 sub job_whisper_server {
 	my ($args) = @_;
-	my $idle_limit = 600;      # ten quiet minutes, then the model goes back
+	my $idle_limit = 14400;    # four quiet hours, then the model goes back
 	my $want_at = 0;           # when a transcription last asked for the server
 	my $server_pid = 0;        # the one this loop started (0: none of ours)
 	# A server started by the tree this one replaced outlived it, and the

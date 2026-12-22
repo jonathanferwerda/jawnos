@@ -13,7 +13,7 @@
 # no piper never starts it: the caller checks the binary and the model first.
 #
 #   perl scripts/piper_server.pl --piper BIN --model FILE --port 8179 \
-#        [--runner BIN] [--espeak-data DIR] [--idle 600] [--max-age 3600] \
+#        [--runner BIN] [--espeak-data DIR] [--idle 14400] [--max-age 43200] \
 #        [--timeout 30] [--log FILE]
 #
 #   GET  /health   -> {"ok":1,"pid":...,"model":...,"port":...,"started":...}
@@ -41,8 +41,8 @@ use Time::HiRes qw(time);
 
 my %opt = (
 	port    => 8179,
-	idle    => 600,
-	max_age => 3600,
+	idle    => 14400,
+	max_age => 43200,
 	timeout => 30,
 	log     => '',
 );
@@ -59,7 +59,7 @@ sub usage {
 	my ($code) = @_;
 	print STDERR <<'USAGE';
 usage: piper_server.pl --piper BIN --model FILE [--runner BIN]
-       [--espeak-data DIR] [--port 8179] [--idle 600] [--max-age 3600]
+       [--espeak-data DIR] [--port 8179] [--idle 14400] [--max-age 43200]
        [--timeout 30] [--log FILE]
 USAGE
 	exit $code;

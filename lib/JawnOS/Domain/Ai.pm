@@ -262,7 +262,7 @@ sub whisper_server_port { return 8178; }
 # a 148 MB file and more resident) and a machine that takes no dictation and
 # no call should not pay for it. Every transcription request touches this
 # marker; President.pl's own loop starts the server while the marker is fresh
-# and stops the one it started after ten quiet minutes. Returns the marker's
+# and stops the one it started after four quiet hours. Returns the marker's
 # mtime, 0 when nothing has ever asked.
 sub whisper_server_wanted {
 	my ($touch) = @_;
@@ -372,7 +372,7 @@ sub whisper_server_transcribe {
 	# while the model loads: the next clip is the one that finds it up.
 	&whisper_server_wanted(1);
 	&subs::guide_timing_mark($timing, 'whisper.want') if $timing;
-	# A cold machine (the first clip after ten quiet minutes) has no server
+	# A cold machine (the first clip after four quiet hours) has no server
 	# listening yet, and the caller falls back to the one-shot CLI - which
 	# converts with its own ffmpeg. Converting here first only to fail the
 	# POST paid that ffmpeg twice on exactly the clips that already wait

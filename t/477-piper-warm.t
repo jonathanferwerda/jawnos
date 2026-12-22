@@ -234,6 +234,8 @@ FAKE
 	write_file($model, 'not really a model');
 	my $log = "$tmp/piper-warm.log";
 	my $script = root() . '/scripts/piper_server.pl';
+	like(read_file($script), qr/idle\s*=> 14400/,
+		'the daemon default idle window is four hours');
 
 	my $probe = IO::Socket::INET->new(
 		LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1, Proto => 'tcp');

@@ -1561,9 +1561,9 @@ sub ai_ollama_role_override {
 
 # How long a daemon is asked to keep the model loaded after the call. Ollama's
 # own default is five minutes, which is shorter than the gap between most turns
-# on this box: the next turn then pays the model's load again. Fifteen minutes
-# covers a working session without holding the weights all night.
-our $ai_ollama_keep_alive = '15m';
+# on this box: the next turn then pays the model's load again. Four hours keeps
+# a working session warm, the same window whisper and piper hold.
+our $ai_ollama_keep_alive = '4h';
 
 sub ai_ollama_keep_alive {
 	my ($role, $opt) = @_;
@@ -1688,6 +1688,8 @@ sub ai_ollama_payload {
 # turn by turn. The peer holds the model, so this machine's memory ceiling is not
 # applied here; the model's own window stands, and an unknown model keeps the
 # role-less fallback. `format` is the caller's request and travels with the rest.
+# keep_alive travels too: without it the peer daemon's own five-minute default
+# let the model go cold between turns.
 sub ai_ollama_remote_payload {
 	my ($model, $system, $wire, $opt, $role, $thinking) = @_;
 	my $window = &ai_model_context_window($model);
@@ -1697,6 +1699,7 @@ sub ai_ollama_remote_payload {
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
 		options => { num_ctx => $window, num_predict => &ai_chat_output_budget($model, $role, $opt, $thinking) },
+		keep_alive => &ai_ollama_keep_alive($role, $opt),
 	};
 	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
 	return $payload;

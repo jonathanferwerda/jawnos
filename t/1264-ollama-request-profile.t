@@ -147,22 +147,24 @@ is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, undef, 'help_
 	2048, 'the peer Ollama body carries the role budget' );
 is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, { num_predict => 16384 }, 'coding_assistant')->{'options'}{'num_predict'},
 	16384, 'the peer Ollama body carries a caller escalation' );
+is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, undef, 'help_assistant')->{'keep_alive'}, '4h',
+	'the peer Ollama body carries keep_alive, so the peer daemon holds the model too' );
 
 # ---- keep_alive ------------------------------------------------------------
 
-is( subs::ai_ollama_keep_alive('help_assistant', {}), '15m',
+is( subs::ai_ollama_keep_alive('help_assistant', {}), '4h',
 	'a local call asks the daemon to hold the model past the default five minutes' );
 is( subs::ai_ollama_keep_alive('help_assistant', { keep_alive => '30m' }), '30m',
 	'a caller can ask for a different hold' );
 is( subs::ai_ollama_keep_alive('help_assistant', { keep_alive => 0 }), '0',
 	'a zero hold (unload when done) is honoured' );
-is( subs::ai_ollama_keep_alive('help_assistant', { keep_alive => 'forever' }), '15m',
+is( subs::ai_ollama_keep_alive('help_assistant', { keep_alive => 'forever' }), '4h',
 	'a nonsense hold falls back to the default' );
 
 my @wire = ( { role => 'user', content => 'hello' } );
 my $payload = subs::ai_ollama_payload('llama3.2', 'system text', \@wire, 8, 64 * $GB, undef,
 	'help_assistant');
-is( $payload->{'keep_alive'}, '15m', 'the local body carries keep_alive' );
+is( $payload->{'keep_alive'}, '4h', 'the local body carries keep_alive' );
 is( $payload->{'options'}{'num_ctx'}, 16384, 'the local body carries the role window' );
 is( $payload->{'options'}{'num_predict'}, 2048, 'the local body carries the role budget' );
 is( $payload->{'options'}{'temperature'}, 0.2, 'the local body carries the pinned temperature' );

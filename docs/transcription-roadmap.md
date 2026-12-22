@@ -201,7 +201,7 @@ What remains is operational, not transcription accuracy: R6–R8 below.
   after one stdin line and buffers its path on stderr); `scripts/piper_server.pl` remains for
   a native piper. A voice clip touches `~/.president/piper-want`, and the Crew job `say.warm`
   (needs `piper`, no cache) warms a peer while whisper and the Guide are thinking; the peer's
-  `say.render` then uses the warm process. The daemon stops after ten quiet minutes and at a
+  `say.render` then uses the warm process. The daemon stops after four quiet hours and at a
   hard maximum age, and a `say_voice` change reloads it; a machine with no piper never starts
   it. Measured, same sentence: dev cold 0.86–1.10 s / warm 0.31–0.32 s; ARM Table cold ~2–3 s /
   warm 0.27 s first and 0.21 s repeat.

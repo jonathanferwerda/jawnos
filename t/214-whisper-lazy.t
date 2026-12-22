@@ -1,6 +1,6 @@
 # tests-for: perl/President.pl perl/jobs.pl lib/JawnOS/Domain/Ai.pm lib/JawnOS/Sco/Gateway.pm lib/JawnOS/Domain/Loader.pm
 # covers:    The warm whisper.cpp server is started by demand, not at boot, and
-#            stopped once the house has been quiet for ten minutes. It held
+#            stopped once the house has been quiet for four hours. It held
 #            147 MB resident at ggml-tiny on a 1.8 GB handheld that took no
 #            dictation and no call. Every transcription request touches the
 #            demand marker, a screened call touches it at arm time, and the loop
@@ -84,8 +84,8 @@ my ($loop) = $jobs =~ /(sub job_whisper_server \{.*?\n\})/s;
 ok($loop, 'the whisper server loop is still a named subprocessor job');
 like($loop, qr/my \$want = &subs::whisper_server_wanted\(\);/,
 	'the loop reads the demand marker');
-like($loop, qr/my \$idle_limit = 600;/,
-	'ten quiet minutes before the model is let go');
+like($loop, qr/my \$idle_limit = 14400;/,
+	'four quiet hours before the model is let go');
 like($loop, qr/if \(!\$up && !\$server_pid && \$recent && -x \$bin && -e \$model\)/,
 	'the server starts only for a fresh demand and only when it is not already up');
 like($loop, qr/elsif \(\$up && \$server_pid && \$idle\)/,

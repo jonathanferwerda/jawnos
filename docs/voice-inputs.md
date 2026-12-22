@@ -345,7 +345,7 @@ copy arrives first (`lib/JawnOS/Domain/Ai.pm`, `docs/transcription-roadmap.md`).
    (the CLI daemon) remains for a native piper. A voice clip touches
    `~/.president/piper-want`, and the Crew job `say.warm` warms a peer while whisper and the
    Guide are thinking; the peer's `say.render` then uses the warm process. The daemon stops
-   after ten quiet minutes and at a hard maximum age, and a `say_voice` change reloads it, and
+   after four quiet hours and at a hard maximum age, and a `say_voice` change reloads it, and
    never starts on a machine without piper. Measured: the one-shot cold render is 0.86–1.10 s
    on the dev box and ~2–3 s on the ARM Table; the warm daemon is 0.31–0.32 s on the dev box
    and 0.27 s / 0.21 s (first / repeat) on the ARM Table — warm removes the model load.

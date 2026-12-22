@@ -981,7 +981,7 @@ sub transcode_pcm_8k {
 # It follows the warm whisper server's shape (Ai.pm): a demand marker,
 # ~/.president/piper-want, that a voice clip touches, a President loop that
 # starts the daemon while the marker is fresh and stops the one it started after
-# ten quiet minutes, and no server on a machine that has no piper (the Android
+# four quiet hours, and no server on a machine that has no piper (the Android
 # app runtime). The daemon also stops itself, so a server a Crew job started on
 # a peer cannot outlive its welcome either.
 # ---------------------------------------------------------------------------
@@ -1255,7 +1255,7 @@ sub piper_server_stop_orphans {
 # act on is a voice change: the resident model is the old voice, so it is
 # stopped and (while the house is still talking) the new one is started.
 sub piper_server_demand_loop {
-	my $idle_limit = 600;      # ten quiet minutes, then the model goes back
+	my $idle_limit = 14400;    # four quiet hours, then the model goes back
 	my $want_at = 0;
 	my $server_pid = 0;
 	my $orphans = &piper_server_stop_orphans();

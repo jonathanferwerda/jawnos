@@ -729,8 +729,8 @@ sub manager_starter() {
 
 	# Warm Piper, the same demand shape for the spoken reply. A voice clip asks
 	# for it (say.warm, or the local reply path), a resident piper then skips the
-	# per-call model load, and the loop stops the one it started after ten quiet
-	# minutes. It is started only where piper can really run: the phone's app
+	# per-call model load, and the loop stops the one it started after four quiet
+	# hours. It is started only where piper can really run: the phone's app
 	# runtime has none, and its reply goes to a peer or its own voice. The loop
 	# needs fork (a no-fork desktop keeps the one-shot render), which every
 	# machine with a piper this loop would start has.
@@ -1025,7 +1025,7 @@ sub manager_starter() {
 			# the port, or the boot skipped a dying server and left none.
 			&subs::subprocessor(sub {
 				if ($^O eq 'MSWin32') {
-					`OLLAMA_IGPU_ENABLE=1 OLLAMA_VULKAN=1 HIP_VISIBLE_DEVICES=-1 OLLAMA_NOHISTORY=1 ollama serve`;
+					`OLLAMA_KEEP_ALIVE=4h OLLAMA_IGPU_ENABLE=1 OLLAMA_VULKAN=1 HIP_VISIBLE_DEVICES=-1 OLLAMA_NOHISTORY=1 ollama serve`;
 					return;
 				}
 				# Double-fork the way the Coding daemon does: the intermediate
@@ -1056,6 +1056,7 @@ sub manager_starter() {
 					POSIX::_exit(0) if defined $status && $status =~ m{HTTP/1\.[01] 200};
 					sleep 1;
 				}
+				$ENV{'OLLAMA_KEEP_ALIVE'} = '4h';
 				$ENV{'OLLAMA_IGPU_ENABLE'} = 1;
 				$ENV{'OLLAMA_VULKAN'} = 1;
 				$ENV{'HIP_VISIBLE_DEVICES'} = '-1';
