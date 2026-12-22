@@ -12,6 +12,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <assert.h>
+#include <errno.h>
 #include <getopt.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -21,6 +22,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include <drm_fourcc.h>
 
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
@@ -362,6 +365,120 @@ static bool ipc_cycle_cb(void *data, int direction) {
 	return true;
 }
 
+static bool write_ppm(const char *path, const unsigned char *pixels,
+		int width, int height, uint32_t format, char *err, size_t errlen) {
+	int ro = 0, go = 1, bo = 2;
+	switch (format) {
+	case DRM_FORMAT_ARGB8888:
+	case DRM_FORMAT_XRGB8888:
+		/* [31:0] A/X:R:G:B little-endian -> B,G,R,A in memory */
+		ro = 2; go = 1; bo = 0;
+		break;
+	case DRM_FORMAT_ABGR8888:
+	case DRM_FORMAT_XBGR8888:
+		/* [31:0] A/X:B:G:R little-endian -> R,G,B,A in memory */
+		ro = 0; go = 1; bo = 2;
+		break;
+	case DRM_FORMAT_RGBA8888:
+		/* [31:0] R:G:B:A little-endian -> A,B,G,R in memory */
+		ro = 3; go = 2; bo = 1;
+		break;
+	case DRM_FORMAT_BGRA8888:
+		/* [31:0] B:G:R:A little-endian -> A,R,G,B in memory */
+		ro = 1; go = 2; bo = 3;
+		break;
+	default:
+		snprintf(err, errlen, "unsupported window pixel format 0x%x",
+			format);
+		return false;
+	}
+	FILE *fh = fopen(path, "wb");
+	if (fh == NULL) {
+		snprintf(err, errlen, "cannot write %s: %s", path, strerror(errno));
+		return false;
+	}
+	bool ok = fprintf(fh, "P6\n%d %d\n255\n", width, height) > 0;
+	unsigned char *row = malloc((size_t)width * 3);
+	if (row == NULL) {
+		ok = false;
+	} else {
+		for (int y = 0; ok && y < height; y++) {
+			const unsigned char *src = pixels
+				+ (size_t)y * (size_t)width * 4;
+			for (int x = 0; x < width; x++) {
+				row[x * 3 + 0] = src[x * 4 + ro];
+				row[x * 3 + 1] = src[x * 4 + go];
+				row[x * 3 + 2] = src[x * 4 + bo];
+			}
+			if (fwrite(row, 1, (size_t)width * 3, fh)
+					!= (size_t)width * 3) {
+				ok = false;
+			}
+		}
+		free(row);
+	}
+	if (fclose(fh) != 0) {
+		ok = false;
+	}
+	if (!ok) {
+		snprintf(err, errlen, "cannot write %s: %s", path, strerror(errno));
+	}
+	return ok;
+}
+
+static bool ipc_snapshot_cb(void *data, uint32_t id, const char *path,
+		int *width, int *height, char *err, size_t errlen) {
+	struct jw_server *server = data;
+	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
+	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
+		snprintf(err, errlen, "no such window");
+		return false;
+	}
+	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	struct wlr_texture *texture = wlr_surface_get_texture(surface);
+	if (texture == NULL) {
+		snprintf(err, errlen, "window has no buffer");
+		return false;
+	}
+	int w = (int)texture->width;
+	int h = (int)texture->height;
+	if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+		snprintf(err, errlen, "window buffer has an unsupported size");
+		return false;
+	}
+	uint32_t format = wlr_texture_preferred_read_format(texture);
+	if (format == DRM_FORMAT_INVALID) {
+		snprintf(err, errlen, "window format cannot be read");
+		return false;
+	}
+	size_t stride = (size_t)w * 4;
+	unsigned char *pixels = calloc((size_t)h, stride);
+	if (pixels == NULL) {
+		snprintf(err, errlen, "out of memory for capture");
+		return false;
+	}
+	struct wlr_texture_read_pixels_options options = {
+		.data = pixels,
+		.format = format,
+		.stride = (uint32_t)stride,
+		.dst_x = 0,
+		.dst_y = 0,
+	};
+	bool read_ok = wlr_texture_read_pixels(texture, &options);
+	bool write_ok = read_ok
+		&& write_ppm(path, pixels, w, h, format, err, errlen);
+	if (!read_ok) {
+		snprintf(err, errlen, "could not read window pixels");
+	}
+	free(pixels);
+	if (!write_ok) {
+		return false;
+	}
+	*width = w;
+	*height = h;
+	return true;
+}
+
 static void ipc_start(struct jw_server *server) {
 	struct jw_ipc_ops ops = {
 		.data = server,
@@ -373,6 +490,7 @@ static void ipc_start(struct jw_server *server) {
 		.move = ipc_move_cb,
 		.desk = ipc_desk_cb,
 		.cycle = ipc_cycle_cb,
+		.snapshot = ipc_snapshot_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
 		NULL);

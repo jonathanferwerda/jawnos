@@ -925,7 +925,28 @@ sub live_compositor_window_info {
 
 sub live_compositor_ocr_tsv {
 	my ($info, $timeout) = @_;
-	return (undef, 'The JawnOS compositor does not expose window capture yet.', '');
+	my $tesseract = which('tesseract');
+	return (undef, 'tesseract is not installed.', '') unless length $tesseract;
+	my $wid = int($info->{'window_id'} // 0);
+	return (undef, 'No active window to capture.', '') unless $wid > 0;
+	my $run_timeout = defined $timeout && $timeout > 0 ? $timeout : $DEFAULT_TIMEOUT;
+	my $tmp = File::Temp->newdir(CLEANUP => 1);
+	my $ppm = "$tmp/window.ppm";
+	my $snap = compositor_request("snapshot $wid $ppm", $run_timeout);
+	if (!$snap->{'ok'} || !($snap->{'data'}->{'ok'} // 0)) {
+		my $why = $snap->{'error'} || $snap->{'data'}->{'error'}
+			|| 'the compositor did not capture the window';
+		return (undef, 'JawnOS compositor capture failed: ' . $why, '');
+	}
+	return (undef, 'The JawnOS compositor wrote no snapshot image.', '')
+		unless -s $ppm;
+	my $ocr = run_capture($run_timeout + 10, $tesseract, $ppm, 'stdout', '--psm', '11', 'tsv');
+	if (!$ocr->{'ok'} || $ocr->{'timed_out'}
+			|| (($ocr->{'status'} || 0) != 0 && !length($ocr->{'stdout'} // ''))) {
+		return (undef, 'Tesseract OCR failed: '
+			. trim($ocr->{'stderr'} || $ocr->{'error'} || 'timed out'), '');
+	}
+	return ($ocr->{'stdout'}, '', 'window');
 }
 
 sub do_act_compositor {

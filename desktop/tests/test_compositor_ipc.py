@@ -201,6 +201,27 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(res["error"], "bad desk")
 
 
+class SnapshotTests(unittest.TestCase):
+    def test_snapshot_sends_the_window_and_path(self):
+        payload = {"ok": True, "id": 7, "path": "/tmp/w.ppm",
+                   "width": 896, "height": 504}
+        fake = FakeCompositor([payload])
+        try:
+            res = compositor_ipc.snapshot(7, "/tmp/w.ppm", ipc_path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["width"], 896)
+            self.assertEqual(fake.requests, ["snapshot 7 /tmp/w.ppm"])
+        finally:
+            fake.close()
+
+    def test_snapshot_refuses_bad_paths_and_ids(self):
+        self.assertEqual(compositor_ipc.snapshot(7, "/tmp/a b.ppm")["error"], "bad path")
+        self.assertEqual(compositor_ipc.snapshot(7, "")["error"], "bad path")
+        self.assertEqual(compositor_ipc.snapshot(0, "/tmp/a.ppm")["error"], "bad window")
+        res = compositor_ipc.snapshot(7, "/tmp/a.ppm", ipc_path="/nonexistent/x.sock")
+        self.assertFalse(res["ok"])
+
+
 class NativeWindowsCompositorTests(unittest.TestCase):
     def test_windows_prefers_compositor_and_skips_page_and_bar(self):
         fake = FakeCompositor([list_response()])

@@ -145,6 +145,21 @@ def action(con_id, name, path=None):
     return {"ok": True, "id": cid}
 
 
+def snapshot(con_id, output_path=None, timeout=5.0, ipc_path=None):
+    """Capture one window's surface into a PPM file via the compositor."""
+    try:
+        cid = int(con_id)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad window"}
+    if cid <= 0:
+        return {"ok": False, "error": "bad window"}
+    target = str(output_path or "").strip()
+    if not target or any(ch.isspace() for ch in target):
+        return {"ok": False, "error": "bad path"}
+    return request("snapshot %d %s" % (cid, target), timeout=timeout,
+                   path=ipc_path)
+
+
 def switch_desk(desk_id, path=None):
     try:
         desk = int(str(desk_id).strip())

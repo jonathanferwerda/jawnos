@@ -341,6 +341,30 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 		}
 		return;
 	}
+	if (strcmp(cmd, "snapshot") == 0) {
+		uint32_t id = 0;
+		if (ntok != 3 || !parse_u32(tokens[1], &id)) {
+			json_error(sb, "usage: snapshot <id> <path>");
+			return;
+		}
+		if (ipc->ops.snapshot == NULL) {
+			json_error(sb, "snapshot is unavailable");
+			return;
+		}
+		int width = 0, height = 0;
+		char err[256] = {0};
+		if (!ipc->ops.snapshot(ipc->ops.data, id, tokens[2],
+				&width, &height, err, sizeof(err))) {
+			json_error(sb, err[0] != '\0' ? err : "could not capture the window");
+			return;
+		}
+		sbuf_appendf(sb, "{\"ok\":true,\"id\":%u,\"path\":",
+			(unsigned int)id);
+		sbuf_json_string(sb, tokens[2]);
+		sbuf_appendf(sb, ",\"width\":%d,\"height\":%d}\n",
+			width, height);
+		return;
+	}
 	if (strcmp(cmd, "cycle") == 0) {
 		int direction = 0;
 		if (ntok != 2 || !parse_int(tokens[1], &direction)

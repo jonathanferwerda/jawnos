@@ -428,6 +428,13 @@ render/effect layer; it is not a Sway fork.
   `--status`/`--windows`/`--window`/`--act` (capture for `--read` is still
   pending). Tests: `t/jawnos-compositor-ipc.t`,
   `desktop/tests/test_compositor_ipc.py`.
-- **Next slices:** per-window capture for the Guide (the compositor readback
-  protocol), then JawnOS chrome/animations and per-window surfaces or
-  compositor quads so native apps interleave with the page's windows.
+- **Per-window capture:** the IPC `snapshot <id> <path>` command reads the
+  window surface texture with `wlr_texture_read_pixels` and writes a PPM P6
+  image independent of stacking/occlusion (main surfaces first; subsurfaces
+  and scaling follow up). `scripts/desktop_x11.pl --read` snapshots the
+  focused window and runs tesseract on it, returning the same OCR JSON shape
+  as the Sway backend. Tests: `t/jawnos-compositor-ipc.t`,
+  `desktop/tests/test_compositor_ipc.py`.
+- **Next slices:** subsurfaces/scaling for capture, then JawnOS
+  chrome/animations and per-window surfaces or compositor quads so native
+  apps interleave with the page's windows.

@@ -38,6 +38,8 @@ like($ipc_h, qr/^struct jw_ipc \*jw_ipc_create\(/m, 'the IPC header creates the 
 like($ipc_h, qr/^void jw_ipc_default_socket_path\(/m, 'and resolves the default path');
 like($ipc_h, qr/bool \(\*focus\)\(void \*data, uint32_t id\);/,
 	'and carries whitelisted action callbacks');
+like($ipc_h, qr/bool \(\*snapshot\)\(void \*data, uint32_t id, const char \*path,/,
+	'including the per-window snapshot callback');
 like($ipc_c, qr/JAWNOS_COMPOSITOR_SOCKET/, 'the socket honours the explicit env path');
 like($ipc_c, qr/jawnos-compositor\.sock/, 'and uses the runtime-dir default');
 like($ipc_c, qr/wl_event_loop_add_fd\(/, 'it is served from the wlroots event loop');
@@ -48,6 +50,8 @@ like($ipc_c, qr/strcmp\(cmd, "focus"\) == 0/, 'focus is a command');
 like($ipc_c, qr/strcmp\(cmd, "move"\) == 0/, 'move is a command');
 like($ipc_c, qr/strcmp\(cmd, "desk"\) == 0/, 'desk is a command');
 like($ipc_c, qr/strcmp\(cmd, "cycle"\) == 0/, 'cycle is a command');
+like($ipc_c, qr/strcmp\(cmd, "snapshot"\) == 0/, 'snapshot is a command');
+like($ipc_c, qr/snapshot <id> <path>/, 'snapshot documents its arguments');
 like($ipc_c, qr/backend/, 'list names a backend');
 like($ipc_c, qr/jawnos-compositor/, 'the compositor backend is named');
 like($ipc_c, qr/sbuf_json_string/, 'window names are JSON-escaped');
@@ -63,6 +67,13 @@ like($main_c, qr/static bool ipc_move_cb\(void \*data, uint32_t id, int x, int y
 	'and move');
 like($main_c, qr/ipc_start\(&server\);/, 'main starts the IPC socket');
 like($main_c, qr/jw_ipc_destroy\(server\.ipc\);/, 'and removes it on exit');
+like($main_c, qr/static bool ipc_snapshot_cb\(void \*data, uint32_t id, const char \*path,/,
+	'main.c implements the per-window snapshot callback');
+like($main_c, qr/wlr_texture_read_pixels\(texture, &options\)/,
+	'reading the window texture pixels');
+like($main_c, qr/static bool write_ppm\(/,
+	'and writes a PPM snapshot');
+like($main_c, qr/\.snapshot = ipc_snapshot_cb,/, 'the callback is registered');
 like($build, qr/"\$HERE\/ipc\.c"/, 'the build compiles ipc.c');
 
 # --- the Python client and native_windows routing --------------------------
@@ -75,6 +86,9 @@ like($client, qr/^def windows\(active_only=True, path=None\)/m,
 like($client, qr/"focus": "focus"/, 'the client whitelists focus');
 like($client, qr/^def action\(con_id, name, path=None\)/m, 'and actions');
 like($client, qr/^def switch_desk\(desk_id, path=None\)/m, 'and desk switches');
+like($client, qr/^def snapshot\(con_id, output_path=None, timeout=5\.0, ipc_path=None\)/m,
+	'and per-window snapshots');
+like($client, qr/"snapshot %d %s"/, 'sending the snapshot verb');
 like($native, qr/from \. import compositor_ipc, usage/,
 	'native_windows imports the compositor client');
 like($native, qr/elif compositor_ipc\.available\(\):/,
@@ -89,6 +103,12 @@ like($desktop, qr/^sub compositor_request \{/m, 'and sends one command');
 like($desktop, qr/^sub parse_compositor_windows \{/m, 'and maps the IPC list to window rows');
 like($desktop, qr/^sub live_compositor_windows \{/m, 'with a windows backend');
 like($desktop, qr/^sub live_compositor_window_info \{/m, 'and a focused-window backend');
+like($desktop, qr/compositor_request\("snapshot \$wid \$ppm", \$run_timeout\)/,
+	'--read snapshots the focused window over the IPC socket');
+like($desktop, qr/tesseract, \$ppm, 'stdout', '--psm', '11', 'tsv'/,
+	'and OCRs the snapshot');
+unlike($desktop, qr/does not expose window capture yet/,
+	'and no longer reports capture as pending');
 like($desktop, qr/^sub do_act_compositor \{/m, 'and compositor window actions');
 like($desktop, qr/return 'jawnos' if !length\(\$want\) && length resolve_compositor_socket\(\);/,
 	'auto picks the compositor when its socket exists');

@@ -51,8 +51,17 @@ Super+1..9 switches desk, Super+Shift+E exits.
   `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
   socket exists.
 
+## Capture
+
+- The IPC `snapshot <id> <path>` command reads the window surface's texture
+  (`wlr_texture_read_pixels`) and writes a binary PPM P6 image of that window,
+  independent of stacking or occlusion. Main surfaces are covered in this
+  slice; subsurfaces/popups are a follow-up.
+- `scripts/desktop_x11.pl --read` snapshots the focused window, runs tesseract
+  on the PPM and returns the same OCR node JSON shape as the Sway backend.
+
 ## Next slices
 
-- Per-window capture for the Guide (the compositor readback protocol).
+- Subsurface/popup capture and scaled snapshots.
 - Window chrome and animations from the JawnOS theme; per-window surfaces or
   compositor quads so native apps interleave with the page windows.
