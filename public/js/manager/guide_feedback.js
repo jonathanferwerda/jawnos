@@ -572,14 +572,29 @@
 
 	// --- status lines ---------------------------------------------------------
 	var lastStatusText = '';
+	var lastStatusBase = '';
 	function syncStatusDom() {
 		var el = (typeof document !== 'undefined' && document && document.getElementById)
 			? document.getElementById('health_gesture_status') : null;
 		if (el && el.textContent !== lastStatusText) { el.textContent = lastStatusText; }
 	}
-	function setStatus(text) {
-		lastStatusText = text ? clip(text) : '';
+	// Append the shared camera's chosen mode while a window has it open.
+	function cameraStatusSuffix() {
+		var text = '';
+		try {
+			if (window.jawnosFaceGate && typeof window.jawnosFaceGate.cameraText === 'function') {
+				text = String(window.jawnosFaceGate.cameraText() || '');
+			}
+		} catch (e) { text = ''; }
+		return text ? (' · ' + gfT('Camera') + ': ' + text) : '';
+	}
+	function refreshStatus() {
+		lastStatusText = lastStatusBase ? clip(lastStatusBase + cameraStatusSuffix()) : '';
 		syncStatusDom();
+	}
+	function setStatus(text) {
+		lastStatusBase = text ? clip(text) : '';
+		refreshStatus();
 	}
 
 	// MediaPipe Tasks Vision uploads each frame through WebGL. A window whose
@@ -841,6 +856,7 @@
 		windowToken++;
 		clearWindowTimers();
 		closeSession();
+		refreshStatus();
 		if (bar && msg) { setBarStatus(bar, msg); }
 		if (msg) { setStatus(msg); }
 		if (training) { finishTraining(); }
@@ -979,6 +995,7 @@
 		window.jawnosFaceGate.session(dur).then(function (video) {
 			if (!windowActive || token !== windowToken) { return; }
 			activeVideo = video;
+			refreshStatus();
 			return gfLoad().then(function () {
 				if (!windowActive || token !== windowToken) { return; }
 				runHandLoop(token, video);

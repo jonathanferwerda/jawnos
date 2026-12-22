@@ -49,6 +49,16 @@
 		var next = text || '';
 		if (el && el.textContent !== next) { el.textContent = next; }
 	}
+	// Show the shared camera's chosen mode beside the gaze status while it is
+	// driving the pointer (for example: Camera: 1280×720 @ 30 fps).
+	function eyeCameraSuffix() {
+		if (gaze.source !== 'camera') { return ''; }
+		var gate = window.jawnosFaceGate;
+		if (!gate || typeof gate.cameraText !== 'function') { return ''; }
+		var text = '';
+		try { text = String(gate.cameraText() || ''); } catch (e) { text = ''; }
+		return text ? (' · ' + eyeT('Camera') + ': ' + text) : '';
+	}
 	// While this page is hidden the camera normally stops. It keeps running
 	// when the desktop/adaptive Jawn is on the glass (the companion script
 	// owns that fact), so minimizing the WebUI does not kill the pointer.
@@ -280,7 +290,7 @@
 		var dragging = gaze.drag ? (' · ' + eyeT('Dragging')) : '';
 		eyeStatus((gaze.locked ? eyeT('Eye tracking is locked') : active)
 			+ (gaze.why ? (': ' + gaze.why) : '')
-			+ paused + detached + dragging
+			+ paused + detached + dragging + eyeCameraSuffix()
 			+ (faceOn() ? (' · ' + eyeT('Samples') + ': ' + gaze.samples) : ''));
 	}
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6789 - camera: show the chosen mode (width×height @ fps) in the gaze and gesture status lines
 - v0.1.6788 - sway desktop: JawnOS desks are the workspaces; one internal Sway workspace per desk, page follows the desk switch, bar drops Sway workspace buttons
 - v0.1.6787 - guide gestures: train buttons on every row with per-row training status and learned thresholds
 - v0.1.6786 - guide browser: watch sitemap title opens its episode and plays

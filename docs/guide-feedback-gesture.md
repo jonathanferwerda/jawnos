@@ -51,6 +51,9 @@ assignment table:
 - **The status line** `#health_gesture_status` (beside `#health_eye_status`)
   says when gestures are off, when the camera is watching for a gesture, which
   gesture fired and what happened, or that the camera/model is unavailable.
+  While a window has the shared camera open it also names the chosen mode (for
+  example `Camera: 1280×720 @ 30 fps`), read from the live video track; the eye
+  tracking status line shows the same reading.
   `#health_gesture_note` carries save/compile feedback.
 - The help topic (`perl/help/topics_apps.pl`, Intelligence) names every
   control and describes the gestures.

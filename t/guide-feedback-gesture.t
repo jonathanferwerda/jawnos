@@ -140,6 +140,14 @@ like($js, qr/window\.jawnos_guide_gestures_watch = on;/,
 like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'one watch window is six seconds');
 like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between windows');
 like($js, qr/visibilityState === 'hidden'/, 'a hidden page stops the watch cycle');
+like($js, qr/function cameraStatusSuffix/, 'the gesture status adds the chosen camera mode');
+like($js, qr/window\.jawnosFaceGate\.cameraText/, 'reading it from the face gate');
+like($js, qr/gfT\('Camera'\)/, 'with a Camera label');
+like($js, qr/function refreshStatus/, 'refreshing once the camera opens or closes');
+like($js, qr/activeVideo = video;\n\t\t\trefreshStatus\(\);/, 'when the window has the video');
+like($js, qr/closeSession\(\);\n\t\trefreshStatus\(\);/, 'and removing it when the window closes');
+like($topics, qr/the camera mode it is using while open/, 'the help topic says the gesture status shows the camera mode');
+like($doc, qr/names the chosen mode/, 'the doc explains the camera mode in the status line');
 like($js, qr/return !window\.jawnosCompanionCameraAllowed\(\);/, 'the pause rule asks the companion camera rule');
 like($js, qr/window\.jawnosCompanionCameraAllowed/, 'a hidden page keeps watching when the desktop/adaptive Jawn is active');
 like($js, qr/function gestureVisibilitySync/, 'one sync function re-checks the watch on visibility or surface change');

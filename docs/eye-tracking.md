@@ -158,6 +158,11 @@ fractions.
 The screen point is median-of-three filtered to reject a single glitch, then run
 through a One Euro filter: a still point is smoothed heavily, a fast saccade
 passes with low lag. A frame gap (the face left the camera) restarts the filter.
+The eye status line appends `Camera: 1280×720 @ 30 fps` while the camera drives
+the gaze, read from the live video track's settings
+(`window.jawnosFaceGate.cameraText()`); the gesture status line shows the same
+reading while a gesture window has the shared camera open. A closed camera or
+the mouse-test source appends nothing.
 Moving the physical mouse pauses the injected pointer for 1.5 seconds so the
 person can always take over; a pointer event at the window edge while the gaze
 target is outside the viewport is our own injected move leaving the page, so it

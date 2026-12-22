@@ -204,6 +204,45 @@
 		}
 	}
 
+	// The chosen mode of the one shared camera: the live video track's real
+	// settings (width, height and frame rate), with the video's own extents as a
+	// fallback when getSettings() is absent. Null while the camera is closed.
+	function faceCameraReading() {
+		var video = faceState.video;
+		var track = null;
+		try {
+			if (faceState.stream && typeof faceState.stream.getVideoTracks === 'function') {
+				track = faceState.stream.getVideoTracks()[0] || null;
+			}
+		} catch (e) { track = null; }
+		var settings = null;
+		try {
+			if (track && typeof track.getSettings === 'function') { settings = track.getSettings(); }
+		} catch (e) { settings = null; }
+		var width = Number(settings && settings.width) || Number(video && video.videoWidth) || 0;
+		var height = Number(settings && settings.height) || Number(video && video.videoHeight) || 0;
+		var fps = Number(settings && settings.frameRate) || 0;
+		if (!(width > 0 && height > 0)) { return null; }
+		var label = '';
+		try { label = (track && track.label) ? String(track.label) : ''; } catch (e) { label = ''; }
+		return {
+			width: Math.round(width),
+			height: Math.round(height),
+			frameRate: (fps > 0) ? Math.round(fps) : 0,
+			label: label
+		};
+	}
+	function faceCameraFormat(reading) {
+		if (!reading || !(reading.width > 0) || !(reading.height > 0)) { return ''; }
+		var text = Math.round(reading.width) + '×' + Math.round(reading.height);
+		var fps = Number(reading.frameRate);
+		if (fps > 0) { text += ' @ ' + Math.round(fps) + ' fps'; }
+		return text;
+	}
+	function faceCameraText() {
+		return faceCameraFormat(faceCameraReading());
+	}
+
 	function faceDetect() {
 		var faceapi = null;
 		return faceLoad().then(function (api) {
@@ -536,6 +575,8 @@
 		holdStart: faceHoldStart,
 		holdStop: faceHoldStop,
 		holdActive: faceHoldActive,
+		camera: faceCameraReading,
+		cameraText: faceCameraText,
 		state: function () { return faceState.gate; },
 		profilesRender: faceProfilesRender
 	};

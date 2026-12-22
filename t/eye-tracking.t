@@ -382,6 +382,16 @@ like($eye_js, qr/if \(!faceOn\(\) \|\| !eyeBackgroundActive\(\) \|\| !unlocked/,
 like($gaze_js, qr/function gazeBackgroundAllowed/, 'the gaze loop asks the same question');
 like($gaze_js, qr/if \(!gazeOn\(\) \|\| !gazeFaceOn\(\) \|\| !gazeBackgroundAllowed\(\)\) \{ gazeStop\(\); return; \}/, 'it keeps running while hidden only when the native Jawn is active');
 like($face_js, qr/function faceCameraAllowed/, 'the face gate asks the same question');
+like($face_js, qr/function faceCameraReading/, 'the face gate reads the live camera mode');
+like($face_js, qr/getVideoTracks\(\)/, 'from the video track settings');
+like($face_js, qr/function faceCameraFormat/, 'and formats it as width×height @ fps');
+like($face_js, qr/camera: faceCameraReading,/, 'exposed on the face gate as camera()');
+like($face_js, qr/cameraText: faceCameraText,/, 'and cameraText()');
+like($eye_js, qr/function eyeCameraSuffix/, 'the gaze status adds the chosen camera mode');
+like($eye_js, qr/gate\.cameraText\(\)/, 'reading it from the face gate');
+like($eye_js, qr/eyeT\('Camera'\)/, 'with a Camera label');
+like($eye_js, qr/dragging \+ eyeCameraSuffix\(\)/, 'shown beside the active gaze status');
+like($help, qr/status line names the mode it is using/, 'the topic says the eye status shows the camera mode');
 like($face_js, qr/if \(!faceCameraAllowed\(\) \|\| !faceState\.wantVerify \|\| !faceNeedCamera\(\)\) \{ return; \}/, 'face re-verification continues for the pointer while hidden with the native Jawn');
 like($face_js, qr/if \(!faceCameraAllowed\(\) && !faceState\.stream\)/, 'a hidden session still opens the camera when the native Jawn is active');
 like($help, qr/Facial recognition on its own does not run the camera/, 'the topic says facial recognition alone does not open the camera');
