@@ -2435,12 +2435,44 @@ sub browser_transcript_asked {
 	return 0;
 }
 
+# Did the words name the browser itself, strongly enough to win over a
+# WebUI window in front of the person? "tab" alone does not count: WebUI
+# windows have tabs too.
+sub browser_explicit_asked {
+	my ($question) = @_;
+	return 0 unless defined $question && length "$question";
+	return lc("$question") =~ /\b(?:browser|browse|website|web\s*page|web\s*site)\b|jawnos[-_]?brows(?:e|er)\b/ ? 1 : 0;
+}
+
+# Is this a JawnOS browser turn, given where the person is looking? Weak
+# signals (browsing verbs, a browser exchange just before) count only when
+# no WebUI window is in front: a manager window app in the context, or an
+# attached page/controls payload, means the follow-up belongs to that page.
+# Explicit browser words always win, and so does a browser window that
+# reports itself focused. This is the one place the WebUI page agent and
+# the browser page are kept from both claiming the turn.
+sub guide_browser_turn {
+	my ($question, $transcript, $page_available, $window_app, $browser_focused) = @_;
+	return 0 unless browser_transcript_asked($transcript)
+		|| browser_question_asked($question);
+	return 1 if browser_explicit_asked($question);
+	return 1 if $browser_focused;
+	my $webui_front = $page_available
+		|| (defined $window_app && length "$window_app"
+			&& "$window_app" !~ /^(?:jawnos[-_]?brows(?:e|er)|browse|browser)$/i);
+	return $webui_front ? 0 : 1;
+}
+
 sub prompt_tool_set {
 	my ($question, $surface, $app, $page_available, $browser_available) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
 	my $page = $page_available ? 1 : 0;
-	my $browser = ($browser_available || browser_question_asked($question)) ? 1 : 0;
+	# A defined fifth argument is the caller's focus decision and stands;
+	# only a caller that passes nothing falls back to the words alone.
+	my $browser = defined $browser_available
+		? ($browser_available ? 1 : 0)
+		: (browser_question_asked($question) ? 1 : 0);
 	my $norm = lc(defined $question ? "$question" : '');
 	$norm =~ s/[^a-z0-9]+/ /g;
 	$norm =~ s/^\s+|\s+$//g;
@@ -8850,7 +8882,7 @@ sub guide_contract_prompt {
   {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
   {"verb":"act","do":"open_url","url":"https://facebook.com","browser":"chromium"}  open a web address in a browser; browser is optional (chromium, chrome, firefox, jawnos-browse), omitted for the system browser; leave url out with browser to open the browser alone
   {"verb":"act","do":"browser","action":"read"}  read the JawnOS browser page: title, URL, visible text and keyed controls (b1, b2, f1)
-  {"verb":"act","do":"browser","action":"click","target":"b3"}  work the JawnOS browser page: read first, then click or hover a key, fill/type a field (target, text), select an option from a list (target, text), press a key (key: Enter, Escape, Tab, Space, an arrow, Home, End, PageUp, PageDown; optional shift), scroll (direction, amount), back, forward, reload, search (query) or open (url; new_tab false reuses the current tab). Tabs ride on the same actions: tabs lists the tab strip, switch_tab and close_tab take target (a tab number from that list, or a title/address fragment), and new_tab opens a blank tab or one at url. wait_for waits until text, url, title or a control label is seen (timeout seconds, default 15), find searches the page text (query; next true for the next match), and media takes media_action play, pause, toggle, mute, unmute, fullscreen or exit_fullscreen
+  {"verb":"act","do":"browser","action":"click","target":"b3"}  work the JawnOS browser page: read first, then click or hover a key, fill/type a field (target, text), select an option from a list (target, text), press a key (key: Enter, Escape, Tab, Space, an arrow, Home, End, PageUp, PageDown; optional shift), scroll (direction, amount), back, forward, reload, search (query) or open (url; new_tab false reuses the current tab). Tabs ride on the same actions: tabs lists the tab strip, switch_tab and close_tab take target (a tab number from that list, or a title/address fragment), and new_tab opens a blank tab or one at url. wait_for waits until text, url, title or a control label is seen (timeout seconds, default 15), find searches the page text (query; next true for the next match), and media takes media_action play, pause, toggle, mute, unmute, fullscreen, exit_fullscreen or seek (position in seconds or percent), and download takes a url or a target control with an optional filename and saves to Downloads without the save dialog
   {"verb":"act","do":"browser","action":"sitemap","site":"tubitv.com","query":"Coraline"}  find a page from a site's sitemap.xml and open an exact title match, else name the closest matches; with season/episode it then chooses that episode on the opened page, and play presses its play control
   {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
   {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up; amount is wheel clicks (default 3; a percentage such as 200% is accepted)
@@ -8968,7 +9000,7 @@ Rules:
 - Use answer to explain what the house, an app or a project is or can do, how something works, or what you already know. When the person asks which app to use, name an app only when it appears in the candidate list or the APP ACTIONS block; if none plainly fits, use ask for what they mean instead of answering or searching.
 - Use ask only when a required value is missing, or when the person's words name a thing you cannot place. A clarifying question is ask, never answer or search.
 - Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music, remind, open_url, browser and screen shapes above are always allowed; for open and close the app is the app the person named, never a word copied from an example. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A screen action is a write and is proposed for confirmation; a screen read is read-only. A write is only proposed until the person confirms it; never say it is done before the result says so.
-- For the JawnOS browser use act with do "browser" one step at a time, not inside a plan, so each fresh read guides the next action. Read the page first; a BROWSER PAGE block on a later turn lists the page's controls with keys (b1, b2 for links and buttons, f1, f2 for fields) valid for that snapshot, and a label that matches exactly one control may be used as target instead. fill replaces a field's text and type appends to it; select chooses an option from a list by its label or value (target and text); key presses Enter, Escape, Tab, Space, an arrow, Home, End, PageUp or PageDown, with optional shift; hover targets a control without clicking. search takes query; open takes a url and optional new_tab (false reuses the current tab); scroll takes direction and amount; back, forward and reload need no extra field. When the site has a sitemap (for example Tubi for a film), use action sitemap with site (tubitv.com) and query (the title) before searching a site's own image-only cards; an exact unique title or slug match opens directly, and otherwise the closest matches are named so you can open one or say it is not there. When the person names a season or episode, or asks to watch/play, carry season, episode and play with the sitemap action: the browser chooses that episode on the opened page (season list first, then scrolling) and presses play when asked, all in the same step. Every browser action returns a fresh read. Destructive controls are refused: ask the person before anything that buys, pays, sends, deletes or signs out, and never fill a password field; delete/backspace and ctrl/alt/meta keys also need the person's confirmation. Carry expect as an object with url_contains, title_contains or text_contains to check the result. The tab strip lists in the BROWSER PAGE block; switch, open and close tabs by the listed number or a unique title fragment, and only one tab remains closable down to the last one. wait_for (text/url/title/label, timeout) polls until the condition holds instead of answering at once, find counts and jumps to a match on the page, and media play/pause/toggle/mute/unmute/fullscreen works the page's first audio or video.
+- For the JawnOS browser use act with do "browser" one step at a time, not inside a plan, so each fresh read guides the next action. Read the page first; a BROWSER PAGE block on a later turn lists the page's controls with keys (b1, b2 for links and buttons, f1, f2 for fields) valid for that snapshot, and a label that matches exactly one control may be used as target instead. fill replaces a field's text and type appends to it; select chooses an option from a list by its label or value (target and text); key presses Enter, Escape, Tab, Space, an arrow, Home, End, PageUp or PageDown, with optional shift; hover targets a control without clicking. search takes query; open takes a url and optional new_tab (false reuses the current tab); scroll takes direction and amount; back, forward and reload need no extra field. When the site has a sitemap (for example Tubi for a film), use action sitemap with site (tubitv.com) and query (the title) before searching a site's own image-only cards; an exact unique title or slug match opens directly, and otherwise the closest matches are named so you can open one or say it is not there. When the person names a season or episode, or asks to watch/play, carry season, episode and play with the sitemap action: the browser chooses that episode on the opened page (season list first, then scrolling) and presses play when asked, all in the same step. Every browser action returns a fresh read. Destructive controls are refused: ask the person before anything that buys, pays, sends, deletes or signs out, and never fill a password field; delete/backspace and ctrl/alt/meta keys also need the person's confirmation. Carry expect as an object with url_contains, title_contains or text_contains to check the result. The tab strip lists in the BROWSER PAGE block; switch, open and close tabs by the listed number or a unique title fragment, and only one tab remains closable down to the last one. wait_for (text/url/title/label, timeout) polls until the condition holds instead of answering at once, find counts and jumps to a match on the page, and media play/pause/toggle/mute/unmute/fullscreen works the page's first audio or video; seek takes position (seconds) or percent; download (url or target, optional filename) saves to Downloads without asking.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step. Use plan for several app writes or a batch too - several ledger entries, or a Studio or Marker batch: put the app actions in order in one plan; each step is validated and previewed before the one confirmation. Use screen_context or accounting_query to resolve an unknown account, date, fee or Pay Later amount instead of guessing; never invent an advance or fee amount from memory.
 - Use stop to stop what an app has running: give app, and when only if the person said a time ("in 10 minutes", "at 5pm"). It acts at once and is not staged; say briefly what you stopped, and ask which app when the words do not name one.
 - Use generate to make media: kind is image, audio or video, prompt is a full description in the person's words, and app is optional and names the appointment it belongs to. Without an app the media waits in the Camera pool. It is not staged.

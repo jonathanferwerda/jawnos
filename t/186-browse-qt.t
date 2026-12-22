@@ -178,8 +178,20 @@ like($src, qr/def _control_open\(self, uri, new_tab=True\):/,
 	'open reuses a blank tab or adds one');
 like($src, qr/def _control_snapshot\(self, respond, expect=None, meta=None\):/,
 	'read takes a read-only page snapshot');
-like($src, qr/def snapshot_payload\(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None, media=None\):/,
-	'with the visible text capped and media listed bounded');
+like($src, qr/def snapshot_payload\(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None, media=None, focused=False\):/,
+	'with the visible text capped, media listed bounded and focus reported');
+like($src, qr/shadowRoot/,
+	'the snapshot walk enters shadow trees');
+like($src, qr/collectFrames\(window, 0\)/,
+	'and same-origin frames');
+like($src, qr/inView/,
+	'listing in-viewport controls first');
+like($src, qr/__jawnosFindKey/,
+	'and installs the deep key finder the action scripts prefer');
+like($src, qr/def _control_download\(/,
+	'a download action arms the dialog-free save');
+like($src, qr/_guide_download/,
+	'and the download handler honours a fresh arm only');
 like($src, qr/runJavaScript\(_SNAPSHOT_JS, got\)/,
 	'reading the page runs one fixed snapshot script');
 like($src, qr/data-jawnos-key/,

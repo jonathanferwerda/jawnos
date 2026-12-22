@@ -146,6 +146,29 @@ subs::preload($_) for qw(
 	];
 	ok(!help::browser_transcript_asked($stale_browser), 'a browser exchange two turns back no longer counts');
 	ok(!help::browser_transcript_asked('not a transcript'), 'and a non-array transcript never counts');
+
+	# The focus gate: weak browsing signals belong to the WebUI page when one
+	# is in front; explicit browser words and a focused browser window win.
+	ok(!help::guide_browser_turn('scroll down', [], 0, 'mail', undef),
+		'a weak follow-up in front of a WebUI window is not a browser turn');
+	ok(!help::guide_browser_turn('scroll down', [], 1, '', undef),
+		'and the same with an attached WebUI page');
+	ok(help::guide_browser_turn('scroll down', [], 1, 'mail', 1),
+		'but a focused browser window wins over the WebUI');
+	ok(help::guide_browser_turn('click it in the browser', [], 1, 'mail', undef),
+		'and explicit browser words win too');
+	ok(help::guide_browser_turn('play episode 4', [], 0, '', undef),
+		'with no WebUI in front a weak follow-up is a browser turn');
+	ok(help::guide_browser_turn('play episode 4', [], 0, 'jawnos-browse', undef),
+		'and when the browser itself is the front app');
+	ok(!help::guide_browser_turn('play episode 4', [], 0, 'internet', undef),
+		'but not from the Internet window in the WebUI');
+	ok(!help::guide_browser_turn('now episode 4', $prev_browser, 1, 'mail', undef),
+		'a transcript follow-up also yields to the WebUI in front');
+	ok(help::guide_browser_turn('now episode 4', $prev_browser, 1, 'mail', 1),
+		'unless the browser window is focused');
+	ok(!help::guide_browser_turn('what is the weather', [], 0, '', 1),
+		'an unrelated question is not a browser turn even when focused');
 }
 
 # ------------------------------------------------------------ open_url: desktop
@@ -427,6 +450,24 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 	});
 	is($md2->{'do'}, 'media', 'a bare pause is the media action');
 	is($md2->{'media_action'}, 'pause', 'with pause as its media action');
+	my $sk = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'media', media_action => 'seek', percent => 50,
+	});
+	is($sk->{'media_action'}, 'seek', 'and a seek media action');
+	is($sk->{'percent'}, 50, 'with its percent');
+	is(subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'media', media_action => 'seek',
+	})->{'action'}, 'ask', 'a seek with nowhere to go asks');
+	my $dl = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'download',
+		url => 'example.com/report.pdf', filename => 'report.pdf',
+	});
+	is($dl->{'do'}, 'download', 'and a download action');
+	is($dl->{'url'}, 'example.com/report.pdf', 'with its address');
+	is($dl->{'filename'}, 'report.pdf', 'and the name to save as');
+	is(subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'download',
+	})->{'action'}, 'ask', 'a download with neither address nor control asks');
 	my $fd = subs::guide_contract_normalize({
 		verb => 'act', do => 'browser', action => 'find', query => 'episode',
 	});
@@ -1101,7 +1142,14 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 				$playing = 1 if $a eq 'play';
 				$playing = 0 if $a eq 'pause';
 				$playing = !$playing if $a eq 'toggle';
-				$ans = $snap->(action => 'media', media_action => $a);
+				my %extra;
+				$extra{'position'} = $req->{'position'} if exists $req->{'position'};
+				$extra{'percent'} = $req->{'percent'} if exists $req->{'percent'};
+				$ans = $snap->(action => 'media', media_action => $a, %extra);
+			} elsif ($cmd eq 'download') {
+				my $name = $req->{'filename'} || 'report.pdf';
+				$ans = $snap->(action => 'download', url => $req->{'url'} // '',
+					download => { filename => $name, path => "Downloads/$name" });
 			} else {
 				$ans = { ok => 0, error => 'unknown command' };
 			}
@@ -1167,6 +1215,20 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		my $bogus = subs::guide_device_browse({ do => 'media', media_action => 'rewind' });
 		ok(!$bogus->{'ok'}, 'an unknown media action fails');
 		like($bogus->{'speech'}, qr/Which media action/, 'asking which one');
+		my $seeked = subs::guide_device_browse({ do => 'media', media_action => 'seek', percent => 50 });
+		ok($seeked->{'ok'}, 'a seek runs');
+		like($seeked->{'speech'}, qr/^Media seek\./, 'and names the seek');
+		is($seeked->{'percent'}, 50, 'with the percent in the result');
+		my $noseek = subs::guide_device_browse({ do => 'media', media_action => 'seek' });
+		ok(!$noseek->{'ok'}, 'a seek with nowhere to go fails');
+
+		my $downloaded = subs::guide_device_browse({
+			do => 'download', url => 'example.com/report.pdf', filename => 'report.pdf',
+		});
+		ok($downloaded->{'ok'}, 'a download runs');
+		like($downloaded->{'speech'}, qr/^Downloading report\.pdf\./, 'and names the file');
+		my $no_download = subs::guide_device_browse({ do => 'download' });
+		ok(!$no_download->{'ok'}, 'a download with neither address nor control fails');
 
 		my $newtab = subs::guide_device_browse({ do => 'new_tab', url => 'example.com' });
 		ok($newtab->{'ok'}, 'a new tab with an address runs');
@@ -1185,6 +1247,11 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		is($media_req->{'action'}, 'pause', 'and the media action reached the socket');
 		my ($new_req) = grep { ($_->{'cmd'} // '') eq 'new_tab' } @{$reqs};
 		is($new_req->{'url'}, 'https://example.com', 'and the new tab address was normalised');
+		my ($seek_req) = grep { ($_->{'cmd'} // '') eq 'media' && ($_->{'action'} // '') eq 'seek' } @{$reqs};
+		is($seek_req->{'percent'}, 50, 'and the seek percent reached the socket');
+		my ($dl_req) = grep { ($_->{'cmd'} // '') eq 'download' } @{$reqs};
+		is($dl_req->{'url'}, 'https://example.com/report.pdf', 'and the download address was normalised');
+		is($dl_req->{'filename'}, 'report.pdf', 'with the save name');
 		1;
 	};
 	my $guard_error = $@;

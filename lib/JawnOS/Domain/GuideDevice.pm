@@ -258,6 +258,7 @@ my $browse_snapshot_from = sub {
 		loading => $answer->{'loading'} ? 1 : 0,
 		text => defined $answer->{'text'} && !ref $answer->{'text'} ? "$answer->{'text'}" : '',
 		truncated => $answer->{'truncated'} ? 1 : 0,
+		focused => $answer->{'focused'} ? 1 : 0,
 		controls => ref $answer->{'controls'} eq 'ARRAY' ? $answer->{'controls'} : [],
 	};
 	if (defined $answer->{'verified'}) {
@@ -571,7 +572,7 @@ sub guide_device_browse($args = undef) {
 	);
 	$do = $alias{$do} if defined $alias{$do};
 	return $browse_error->('I do not know that browser action.')
-		unless $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap|tabs|switch_tab|new_tab|close_tab|wait_for|find|media)$/;
+		unless $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap|tabs|switch_tab|new_tab|close_tab|wait_for|find|media|download)$/;
 	my $expect;
 	if (ref $args->{'expect'} eq 'HASH') {
 		$expect = { %{ $args->{'expect'} } };
@@ -865,10 +866,43 @@ sub guide_device_browse($args = undef) {
 		my %media_alias = (play_pause => 'toggle', playpause => 'toggle',
 			resume => 'play', stop => 'pause', full_screen => 'fullscreen');
 		$sub = $media_alias{$sub} if defined $media_alias{$sub};
-		unless ($sub =~ /^(?:play|pause|toggle|mute|unmute|fullscreen|exit_fullscreen)$/) {
-			return $browse_error->('Which media action should I use: play, pause, toggle, mute, unmute, fullscreen or exit fullscreen?');
+		unless ($sub =~ /^(?:play|pause|toggle|mute|unmute|fullscreen|exit_fullscreen|seek)$/) {
+			return $browse_error->('Which media action should I use: play, pause, toggle, mute, unmute, fullscreen, exit fullscreen or seek?');
 		}
 		$request{'action'} = $sub;
+		if ($sub eq 'seek') {
+			my $got_seek = 0;
+			foreach my $pair (['position', 'position'], ['seconds', 'position'],
+				['percent', 'percent'], ['percentage', 'percent']) {
+				my ($from, $to) = @{$pair};
+				next if $got_seek && $to eq 'percent' && exists $request{'percent'};
+				my $v = $args->{$from};
+				next unless defined $v && !ref $v && "$v" =~ /^\d+(?:\.\d+)?$/;
+				$request{$to} = 0 + "$v";
+				$got_seek = 1;
+			}
+			unless (exists $request{'position'} || exists $request{'percent'}) {
+				return $browse_error->('Seek to where: a position in seconds or a percent?');
+			}
+		}
+	}
+	elsif ($do eq 'download') {
+		my $raw_url = $args->{'url'} // $args->{'address'} // $args->{'link'};
+		my $target = $clean->($args->{'target'} // $args->{'control'} // $args->{'key'}, 120);
+		my $filename = $clean->($args->{'filename'} // $args->{'name'}, 120);
+		if (defined $raw_url && !ref $raw_url && length "$raw_url") {
+			my ($uri, $why) = $normalize_url->($raw_url);
+			return $browse_error->($why || 'Which address should I download?')
+				unless defined $uri && length $uri;
+			$request{'url'} = $uri;
+		}
+		if (length $target) {
+			$request{'target'} = $target;
+		}
+		unless (defined $request{'url'} || length $target) {
+			return $browse_error->('What should I download: an address or the download control?');
+		}
+		$request{'filename'} = $filename if length $filename;
 	}
 	elsif ($do eq 'search') {
 		my $query = $clean->($args->{'query'} // $args->{'q'} // $args->{'text'}, 300);
@@ -987,9 +1021,15 @@ sub guide_device_browse($args = undef) {
 	elsif ($act eq 'media') {
 		$prefix = 'Media ' . $clean->($answer->{'media_action'}, 20) . '.';
 	}
+	elsif ($act eq 'download') {
+		my $dl = ref $answer->{'download'} eq 'HASH' ? $answer->{'download'} : {};
+		my $name = $clean->($dl->{'filename'}, 80);
+		$name = $clean->($answer->{'url'}, 120) unless length $name;
+		$prefix = 'Downloading ' . (length $name ? $name : 'the file') . '.';
+	}
 	my $speech = $browse_summary->($snap, $prefix);
 	my $out = { ok => 1, volatile => 1, speech => $speech, snapshot => $snap };
-	foreach my $k (qw(found waited_ms matches tab_index media_action query want)) {
+	foreach my $k (qw(found waited_ms matches tab_index media_action query want download position percent)) {
 		$out->{$k} = $answer->{$k} if exists $answer->{$k};
 	}
 	return $out;

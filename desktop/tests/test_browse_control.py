@@ -248,6 +248,32 @@ class RequestValidationTests(unittest.TestCase):
             snap, {"text_contains": "episode 4", "title_contains": "news"}))
         payload = browser.snapshot_payload("https://x/", "T", False, "body", media=media)
         self.assertEqual(payload["media"], media)
+        self.assertFalse(payload["focused"])
+        focused = browser.snapshot_payload("https://x/", "T", False, "body", focused=True)
+        self.assertTrue(focused["focused"])
+
+    def test_seek_and_download_requests(self):
+        self.assertEqual(browser.control_parse_request(
+            '{"cmd":"media","action":"seek","position":120}'),
+            ({"cmd": "media", "action": "seek", "position": 120.0}, None))
+        self.assertEqual(browser.control_parse_request(
+            '{"cmd":"media","action":"seek","percent":50}'),
+            ({"cmd": "media", "action": "seek", "percent": 50.0}, None))
+        self.assertEqual(browser.control_parse_request(
+            '{"cmd":"download","url":"example.com/report.pdf","filename":"report.pdf"}'),
+            ({"cmd": "download", "url": "https://example.com/report.pdf",
+              "filename": "report.pdf"}, None))
+        self.assertEqual(browser.control_parse_request(
+            '{"cmd":"download","target":"b3"}'),
+            ({"cmd": "download", "target": "b3"}, None))
+        for payload in ({"cmd": "media", "action": "seek"},
+                        {"cmd": "media", "action": "seek", "position": "soon"},
+                        {"cmd": "download"},
+                        {"cmd": "download", "url": "ftp://example.com/x"},
+                        {"cmd": "download", "target": 3}):
+            request, error = browser.control_parse_request(json.dumps(payload))
+            self.assertIsNone(request, payload)
+            self.assertTrue(error, payload)
 
     def test_bad_requests_are_refused(self):
         cases = ["", "not json", "[]", "{}", '{"cmd":"eval"}',

@@ -495,20 +495,107 @@ _SNAPSHOT_JS = r"""
       if (!label) { label = el.getAttribute('alt') || ''; }
       return clean(label, 90);
     }
-    var controls = [];
-    var nodes = document.querySelectorAll(
-      'a[href], button, input, textarea, select, ' +
+    var SEL = 'a[href], button, input, textarea, select, ' +
       '[role="button"], [role="link"], [role="textbox"], [role="tab"], ' +
       '[role="menuitem"], [role="checkbox"], [role="radio"], ' +
-      '[tabindex]:not([tabindex="-1"])');
-    var nb = 0, nf = 0;
-    for (var j = 0; j < nodes.length && controls.length < MAX; j++) {
-      var el = nodes[j];
+      '[tabindex]:not([tabindex="-1"])';
+    var collected = [];
+    var seenEls = [];
+    var scanned = 0;
+    function matchesSel(el) { try { return el.matches(SEL); } catch (e) { return false; } }
+    function collectFrom(root) {
+      if (!root || !root.querySelectorAll) { return; }
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) {
+        if (++scanned > 3000) { return; }
+        var el = all[i];
+        if (el.shadowRoot) { collectFrom(el.shadowRoot); }
+        if (matchesSel(el) && seenEls.indexOf(el) < 0) {
+          seenEls.push(el);
+          collected.push(el);
+        }
+      }
+    }
+    function collectFrames(win, depth) {
+      if (depth > 2) { return; }
+      var fl = null;
+      try { fl = win.frames; } catch (e) { return; }
+      if (!fl) { return; }
+      for (var i = 0; i < fl.length; i++) {
+        try {
+          var fw = fl[i];
+          collectFrom(fw.document);
+          collectFrames(fw, depth + 1);
+        } catch (e) {}
+      }
+    }
+    function findInRoot(root, key) {
+      if (!root || !root.querySelectorAll) { return null; }
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (el.getAttribute && el.getAttribute('data-jawnos-key') === key) { return el; }
+        if (el.shadowRoot) { var s = findInRoot(el.shadowRoot, key); if (s) { return s; } }
+      }
+      return null;
+    }
+    function findKeyFn(key) {
+      try {
+        var d = document.querySelector('[data-jawnos-key="' + key + '"]');
+        if (d) { return d; }
+      } catch (e) {}
+      var hit = findInRoot(document, key);
+      if (hit) { return hit; }
+      var inFrames = function (win, depth) {
+        if (depth > 2) { return null; }
+        var fl = null;
+        try { fl = win.frames; } catch (e) { return null; }
+        if (!fl) { return null; }
+        for (var i = 0; i < fl.length; i++) {
+          try {
+            var fw = fl[i];
+            var f = findInRoot(fw.document, key);
+            if (f) { return f; }
+            var n = inFrames(fw, depth + 1);
+            if (n) { return n; }
+          } catch (e) {}
+        }
+        return null;
+      };
+      return inFrames(window, 0);
+    }
+    collectFrom(document);
+    collectFrames(window, 0);
+    try { window.__jawnosFindKey = findKeyFn; } catch (e) {}
+    for (var c0 = 0; c0 < collected.length; c0++) {
+      try { collected[c0].removeAttribute('data-jawnos-key'); } catch (e) {}
+    }
+    var cands = [];
+    for (var j = 0; j < collected.length; j++) {
+      var el = collected[j];
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') { continue; }
       var tag = (el.tagName || '').toLowerCase();
       var type = (el.getAttribute('type') || '').toLowerCase();
       if (tag === 'input' && (type === 'password' || type === 'hidden')) { continue; }
-      if (!visible(el)) { continue; }
+      var rect;
+      try { rect = el.getBoundingClientRect(); } catch (e) { continue; }
+      if (!rect || rect.width <= 0 || rect.height <= 0) { continue; }
+      try {
+        var view = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+        var style = view.getComputedStyle(el);
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) { continue; }
+      } catch (e) { continue; }
+      var inView = rect.bottom > 0 && rect.right > 0 &&
+        rect.top < window.innerHeight && rect.left < window.innerWidth;
+      cands.push({ el: el, tag: tag, type: type, inView: inView });
+    }
+    cands.sort(function (a, b) { return (b.inView ? 1 : 0) - (a.inView ? 1 : 0); });
+    var controls = [];
+    var nb = 0, nf = 0;
+    for (var j = 0; j < cands.length && controls.length < MAX; j++) {
+      var el = cands[j].el;
+      var tag = cands[j].tag;
+      var type = cands[j].type;
       var is_toggle = (tag === 'input' && (type === 'checkbox' || type === 'radio'));
       var field = (tag === 'input' || tag === 'textarea' || tag === 'select') && !is_toggle;
       if (tag === 'input' && (type === 'submit' || type === 'button' || type === 'reset' || type === 'image')) {
@@ -548,19 +635,50 @@ _SNAPSHOT_JS = r"""
     }
     var text = String((document.body && document.body.innerText)
       || (document.documentElement && document.documentElement.innerText) || '');
+    try {
+      var frameText = function (win, depth) {
+        if (depth > 2 || text.length > 12000) { return; }
+        var fl = null;
+        try { fl = win.frames; } catch (e) { return; }
+        if (!fl) { return; }
+        for (var i = 0; i < fl.length; i++) {
+          try {
+            var fw = fl[i];
+            var ft = fw.document && fw.document.body && fw.document.body.innerText;
+            if (ft) { text += '\n' + String(ft).slice(0, 2000); }
+            frameText(fw, depth + 1);
+          } catch (e) {}
+        }
+      };
+      frameText(window, 0);
+    } catch (e) {}
     var media = [];
     try {
-      var ms = document.querySelectorAll('video, audio');
-      for (var m = 0; m < ms.length && m < 5; m++) {
-        var me = ms[m];
-        media.push({
-          kind: me.tagName.toLowerCase(),
-          paused: !!me.paused, muted: !!me.muted,
-          time: isFinite(me.currentTime) ? Math.round(me.currentTime) : 0,
-          duration: isFinite(me.duration) ? Math.round(me.duration) : 0,
-          label: clean(me.title || me.getAttribute('aria-label') || '', 60)
-        });
-      }
+      var mediaFrom = function (doc) {
+        if (!doc || !doc.querySelectorAll || media.length >= 5) { return; }
+        var ms = doc.querySelectorAll('video, audio');
+        for (var m = 0; m < ms.length && media.length < 5; m++) {
+          var me = ms[m];
+          media.push({
+            kind: me.tagName.toLowerCase(),
+            paused: !!me.paused, muted: !!me.muted,
+            time: isFinite(me.currentTime) ? Math.round(me.currentTime) : 0,
+            duration: isFinite(me.duration) ? Math.round(me.duration) : 0,
+            label: clean(me.title || me.getAttribute('aria-label') || '', 60)
+          });
+        }
+      };
+      mediaFrom(document);
+      var frameMedia = function (win, depth) {
+        if (depth > 2 || media.length >= 5) { return; }
+        var fl = null;
+        try { fl = win.frames; } catch (e) { return; }
+        if (!fl) { return; }
+        for (var i = 0; i < fl.length; i++) {
+          try { mediaFrom(fl[i].document); frameMedia(fl[i], depth + 1); } catch (e) {}
+        }
+      };
+      frameMedia(window, 0);
     } catch (e) {}
     return JSON.stringify({ controls: controls, text: text, media: media });
   } catch (e) {
@@ -688,7 +806,7 @@ def snapshot_media(raw):
     return out
 
 
-def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None, media=None):
+def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None, media=None, focused=False):
     """The read-only page snapshot, with visible text and controls capped."""
     if not isinstance(url, str):
         url = ""
@@ -710,6 +828,7 @@ def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, control
         "truncated": truncated,
         "controls": snapshot_controls(controls),
         "media": snapshot_media(media),
+        "focused": bool(focused),
     }
 
 
@@ -1100,9 +1219,51 @@ def control_parse_request(raw):
                         "resume": "play", "stop": "pause",
                         "full_screen": "fullscreen"}.get(media_action, media_action)
         if media_action not in ("play", "pause", "toggle", "mute", "unmute",
-                                "fullscreen", "exit_fullscreen"):
-            return None, "media action must be play, pause, toggle, mute, unmute, fullscreen or exit_fullscreen"
+                                "fullscreen", "exit_fullscreen", "seek"):
+            return None, "media action must be play, pause, toggle, mute, unmute, fullscreen, exit_fullscreen or seek"
         request = {"cmd": "media", "action": media_action}
+        if media_action == "seek":
+            got_seek = False
+            for src, dst, lo, hi in (("position", "position", 0.0, 86400.0),
+                                     ("seconds", "position", 0.0, 86400.0),
+                                     ("percent", "percent", 0.0, 100.0),
+                                     ("percentage", "percent", 0.0, 100.0)):
+                if dst in request or src not in payload or payload.get(src) is None:
+                    continue
+                raw_num = payload.get(src)
+                if isinstance(raw_num, str) and raw_num.strip().isdigit():
+                    raw_num = int(raw_num.strip())
+                if isinstance(raw_num, bool) or not isinstance(raw_num, (int, float)):
+                    return None, "seek position must be seconds or a percent"
+                request[dst] = max(lo, min(hi, float(raw_num)))
+                got_seek = True
+            if not got_seek:
+                return None, "seek needs a position in seconds or a percent"
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "download":
+        request = {"cmd": "download"}
+        if "url" in payload and payload.get("url") is not None:
+            raw_url = payload.get("url")
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                return None, "missing url"
+            uri = normalise_url(raw_url)
+            if not uri:
+                return None, "not an http or https address"
+            request["url"] = uri
+        if "target" in payload and payload.get("target") is not None:
+            raw_target = payload.get("target")
+            if not isinstance(raw_target, str) or not raw_target.strip():
+                return None, "missing target"
+            request["target"] = control_clean_text(raw_target, 120)
+        if "filename" in payload and payload.get("filename") is not None:
+            raw_name = payload.get("filename")
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                return None, "filename must be text"
+            request["filename"] = control_clean_text(raw_name, 120)
+        if "url" not in request and "target" not in request:
+            return None, "download needs a url or a target control"
         if expect:
             request["expect"] = expect
         return request, None
@@ -3598,6 +3759,41 @@ class BrowserWindow(_MainWindowBase):
             QStandardPaths.StandardLocation.DownloadLocation)
         if not folder:
             folder = os.path.expanduser("~")
+        # A Guide-armed download (the download action, within 30 seconds)
+        # saves to Downloads under its suggested or asked name instead of
+        # the save dialog, which a spoken request cannot answer. A stale
+        # arm is dropped, so a later manual download still asks.
+        pending = getattr(self, "_guide_download", None)
+        self._guide_download = None
+        if pending and time.monotonic() - pending.get("at", 0) < 30:
+            try:
+                os.makedirs(folder, exist_ok=True)
+                name = os.path.basename(
+                    str(pending.get("filename") or suggested).replace("\\", "/")) or suggested
+                stem, ext = os.path.splitext(name)
+                candidate = name
+                counter = 1
+                while os.path.exists(os.path.join(folder, candidate)):
+                    counter += 1
+                    candidate = "%s (%d)%s" % (stem, counter, ext)
+                item.setDownloadDirectory(folder)
+                item.setDownloadFileName(candidate)
+                item.receivedBytesChanged.connect(
+                    lambda: self.on_download_progress(item))
+                item.stateChanged.connect(
+                    lambda state: self.on_download_state(item, state))
+                item.accept()
+                self._downloads.add(item)
+                self._last_guide_download = {
+                    "filename": candidate,
+                    "path": os.path.join(folder, candidate),
+                }
+                self._set_status("Downloading %s\u2026" % candidate)
+                self.progress_bar.setValue(0)
+                self.progress_bar.setVisible(True)
+                return
+            except Exception:
+                LOG.exception("guide download could not start; asking instead")
         path, _selected = QFileDialog.getSaveFileName(
             self, "Save download", os.path.join(folder, suggested))
         if not path:
@@ -4068,6 +4264,12 @@ class BrowserWindow(_MainWindowBase):
                         "active": i == current})
         return out
 
+    def _control_focused(self):
+        try:
+            return bool(self.isActiveWindow())
+        except Exception:
+            return False
+
     def _control_snapshot(self, respond, expect=None, meta=None):
         tab = self.current_tab()
         if tab is None:
@@ -4101,7 +4303,8 @@ class BrowserWindow(_MainWindowBase):
             controls = snapshot_controls(parsed.get("controls"))
             self._last_controls = controls
             payload = snapshot_payload(uri, title, loading, text, controls=controls,
-                                       media=parsed.get("media"))
+                                       media=parsed.get("media"),
+                                       focused=getattr(self, "_control_focused", lambda: False)())
             payload["tabs"] = self._control_tabs_list()
             if isinstance(expect, dict) and expect:
                 payload.update(control_expect_check(payload, expect))
@@ -4237,15 +4440,15 @@ class BrowserWindow(_MainWindowBase):
         meta = {"action": "click", "target": key,
                 "label": control.get("label") or ""}
         script = (
-            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
-            "if(!el)return 'missing';if(el.disabled)return 'disabled';"
+            "(function(){try{var el=(window.__jawnosFindKey?window.__jawnosFindKey('%s'):document.querySelector('[data-jawnos-key=\"%s\"]'));"
+            "if(!el)return 'missing';if(el.ownerDocument&&el.ownerDocument!==document)return 'frame';if(el.disabled)return 'disabled';"
             "var r=el.getBoundingClientRect();"
             "if(r.width<=0||r.height<=0){try{el.scrollIntoView({block:'center',inline:'center'});}"
             "catch(e){}r=el.getBoundingClientRect();}"
             "if(r.width<=0||r.height<=0)return 'invisible';"
             "return JSON.stringify({ok:1,x:r.left+r.width/2,y:r.top+r.height/2,"
             "w:window.innerWidth,h:window.innerHeight});}"
-            "catch(e){return 'error:'+String(e);}})()" % key
+            "catch(e){return 'error:'+String(e);}})()" % (key, key)
         )
 
         def fallback_after(result):
@@ -4253,6 +4456,12 @@ class BrowserWindow(_MainWindowBase):
                 respond({"ok": False, "error": "The page did not accept that action."})
                 return
             self._control_settle(respond, expect=expect, meta=meta)
+
+        fallback = (
+            "(function(){try{var el=(window.__jawnosFindKey?window.__jawnosFindKey('%s'):document.querySelector('[data-jawnos-key=\"%s\"]'));"
+            "if(!el)return 'missing';el.click();return 'ok';}"
+            "catch(e){return 'error';}})()" % (key, key)
+        )
 
         def after(result):
             if result is None or result == "missing":
@@ -4265,6 +4474,14 @@ class BrowserWindow(_MainWindowBase):
             if result == "invisible":
                 respond({"ok": False, "error": "That control is not visible on the page."})
                 return
+            if result == "frame":
+                # Frame-relative coordinates would click the wrong place in
+                # the top page; the element's own click() is the honest path.
+                try:
+                    tab.page.runJavaScript(fallback, fallback_after)
+                except Exception:
+                    respond({"ok": False, "error": "The page could not run that action."})
+                return
             text = str(result or "")
             if text.startswith("error"):
                 respond({"ok": False, "error": "The page did not accept that action."})
@@ -4276,11 +4493,6 @@ class BrowserWindow(_MainWindowBase):
             if self._control_click_point(tab, data):
                 self._control_settle(respond, expect=expect, meta=meta)
                 return
-            fallback = (
-                "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
-                "if(!el)return 'missing';el.click();return 'ok';}"
-                "catch(e){return 'error';}})()" % key
-            )
             try:
                 tab.page.runJavaScript(fallback, fallback_after)
             except Exception:
@@ -4298,7 +4510,7 @@ class BrowserWindow(_MainWindowBase):
         key = control["key"]
         text = text if isinstance(text, str) else ""
         script = (
-            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+            "(function(){try{var el=(window.__jawnosFindKey?window.__jawnosFindKey('%s'):document.querySelector('[data-jawnos-key=\"%s\"]'));"
             "if(!el)return 'missing';var tag=(el.tagName||'').toLowerCase();"
             "if(tag==='input'&&(String(el.type||'').toLowerCase()==='password'||"
             "String(el.type||'').toLowerCase()==='file'))return 'secret';"
@@ -4307,15 +4519,17 @@ class BrowserWindow(_MainWindowBase):
             "if(tag==='select'){var found=null;for(var i=0;i<el.options.length;i++){"
             "var o=el.options[i];if(o.value===want||String(o.textContent||'').trim()===want){found=o;break;}}"
             "if(!found)return 'no_option';found.selected=true;el.value=found.value;}"
-            "else{var proto=tag==='textarea'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;"
+            "else{var vw=(el.ownerDocument&&el.ownerDocument.defaultView)||window;"
+            "var proto=tag==='textarea'?vw.HTMLTextAreaElement.prototype:vw.HTMLInputElement.prototype;"
             "var desc=Object.getOwnPropertyDescriptor(proto,'value');"
             "var value=append?String(el.value||'')+want:want;"
             "if(desc&&desc.set){desc.set.call(el,value);}else{el.value=value;}}"
             "if(el.focus){try{el.focus();}catch(e){}}"
-            "el.dispatchEvent(new Event('input',{bubbles:true}));"
-            "el.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';}"
+            "var vw2=(el.ownerDocument&&el.ownerDocument.defaultView)||window;"
+            "el.dispatchEvent(new vw2.Event('input',{bubbles:true}));"
+            "el.dispatchEvent(new vw2.Event('change',{bubbles:true}));return 'ok';}"
             "catch(e){return 'error:'+String(e);}})()"
-        ) % (key, json.dumps(text), "true" if append else "false")
+        ) % (key, key, json.dumps(text), "true" if append else "false")
         self._control_run_script(
             script, respond, expect=expect,
             meta={"action": "type" if append else "fill", "target": key,
@@ -4330,7 +4544,7 @@ class BrowserWindow(_MainWindowBase):
             return
         key = control["key"]
         script = (
-            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+            "(function(){try{var el=(window.__jawnosFindKey?window.__jawnosFindKey('%s'):document.querySelector('[data-jawnos-key=\"%s\"]'));"
             "if(!el)return 'missing';if((el.tagName||'').toLowerCase()!=='select')return 'not_select';"
             "if(el.disabled)return 'disabled';var want=String(%s).trim();"
             "var found=null;for(var i=0;i<el.options.length;i++){var o=el.options[i];"
@@ -4339,10 +4553,11 @@ class BrowserWindow(_MainWindowBase):
             "if(String(p.value).toLowerCase()===want.toLowerCase()||"
             "String(p.textContent||'').trim().toLowerCase()===want.toLowerCase()){found=p;break;}}}"
             "if(!found)return 'no_option';found.selected=true;el.value=found.value;"
-            "el.dispatchEvent(new Event('input',{bubbles:true}));"
-            "el.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';}"
+            "var vw=(el.ownerDocument&&el.ownerDocument.defaultView)||window;"
+            "el.dispatchEvent(new vw.Event('input',{bubbles:true}));"
+            "el.dispatchEvent(new vw.Event('change',{bubbles:true}));return 'ok';}"
             "catch(e){return 'error:'+String(e);}})()"
-        ) % (key, json.dumps(text))
+        ) % (key, key, json.dumps(text))
         self._control_run_script(
             script, respond, expect=expect,
             meta={"action": "select", "target": key,
@@ -4354,7 +4569,7 @@ class BrowserWindow(_MainWindowBase):
             return
         key = control["key"]
         script = (
-            "(function(){try{var el=document.querySelector('[data-jawnos-key=\"%s\"]');"
+            "(function(){try{var el=(window.__jawnosFindKey?window.__jawnosFindKey('%s'):document.querySelector('[data-jawnos-key=\"%s\"]'));"
             "if(!el)return 'missing';var r=el.getBoundingClientRect();"
             "var opts={bubbles:true,cancelable:true,view:window,"
             "clientX:r.left+r.width/2,clientY:r.top+r.height/2};"
@@ -4362,7 +4577,7 @@ class BrowserWindow(_MainWindowBase):
             "try{el.dispatchEvent(new MouseEvent(t,opts));}catch(e){}});"
             "return JSON.stringify({ok:1,x:r.left+r.width/2,y:r.top+r.height/2,"
             "w:window.innerWidth,h:window.innerHeight});}"
-            "catch(e){return 'error:'+String(e);}})()" % key
+            "catch(e){return 'error:'+String(e);}})()" % (key, key)
         )
         tab = self.current_tab()
         if tab is None:
@@ -4625,7 +4840,7 @@ class BrowserWindow(_MainWindowBase):
         except Exception:
             after_count("0")
 
-    def _control_media(self, action, respond, expect=None):
+    def _control_media(self, action, respond, expect=None, position=None, percent=None):
         snippets = {
             "play": "if(el.paused){var p=el.play();if(p&&p.catch)p.catch(function(){});}",
             "pause": "if(!el.paused)el.pause();",
@@ -4635,6 +4850,22 @@ class BrowserWindow(_MainWindowBase):
             "fullscreen": "var t=el.requestFullscreen?el:document.documentElement;if(t&&t.requestFullscreen)t.requestFullscreen();",
         }
         meta = {"action": "media", "media_action": action}
+        if action == "seek":
+            if percent is not None:
+                snippet = ("if(isFinite(el.duration)&&el.duration>0)"
+                           "el.currentTime=el.duration*(%s/100);" % json.dumps(float(percent)))
+                meta["percent"] = percent
+            else:
+                snippet = "el.currentTime=%s;" % json.dumps(float(position or 0))
+                meta["position"] = position
+            script = (
+                "(function(){try{var el=document.querySelector('video')||document.querySelector('audio');"
+                "if(!el)return 'missing';%sreturn 'ok';}"
+                "catch(e){return 'error:'+String(e);}})()" % snippet
+            )
+            self._control_run_script(script, respond, expect=expect, meta=meta,
+                                     missing_message="There is no audio or video on this page.")
+            return
         if action == "exit_fullscreen":
             script = ("(function(){try{if(document.fullscreenElement)document.exitFullscreen();"
                       "return 'ok';}catch(e){return 'error:'+String(e);}})()")
@@ -4649,6 +4880,57 @@ class BrowserWindow(_MainWindowBase):
         )
         self._control_run_script(script, respond, expect=expect, meta=meta,
                                  missing_message="There is no audio or video on this page.")
+
+    def _arm_guide_download(self, filename):
+        self._guide_download = {"filename": filename or "", "at": time.monotonic()}
+        self._last_guide_download = None
+
+    def _control_download(self, url, filename, target, respond, expect=None):
+        """Start a download without the save dialog: by address, or by
+        clicking the control that downloads. The dialog handler honours
+        the arm only within 30 seconds (see on_download_requested)."""
+        if target is not None:
+            control = self._control_target(target, respond)
+            if control is None:
+                return
+            self._arm_guide_download(filename)
+
+            def wrapped(result):
+                if isinstance(result, dict) and result.get("ok"):
+                    result["action"] = "download"
+                    result["download"] = (
+                        getattr(self, "_last_guide_download", None)
+                        or {"filename": filename or control.get("label") or ""})
+                respond(result)
+
+            self._control_click(target, wrapped, expect=expect)
+            return
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+        page = tab.page
+        if not hasattr(page, "download"):
+            respond({"ok": False,
+                     "error": "This browser build cannot download by address; ask me to click the download link instead."})
+            return
+        self._arm_guide_download(filename)
+        try:
+            if filename:
+                try:
+                    page.download(QUrl(url), filename)
+                except TypeError:
+                    page.download(QUrl(url))
+            else:
+                page.download(QUrl(url))
+        except Exception:
+            self._guide_download = None
+            respond({"ok": False, "error": "That download could not be started."})
+            return
+        self._control_settle(respond, expect=expect,
+                             meta={"action": "download", "url": url,
+                                   "download": getattr(self, "_last_guide_download", None)
+                                   or {"filename": filename or ""}})
 
     def _handle_control(self, request, respond):
         cmd = request.get("cmd")
@@ -4701,7 +4983,13 @@ class BrowserWindow(_MainWindowBase):
             self._control_find(request.get("query") or "",
                                bool(request.get("next")), respond, expect=expect)
         elif cmd == "media":
-            self._control_media(request.get("action") or "", respond, expect=expect)
+            self._control_media(request.get("action") or "", respond, expect=expect,
+                                position=request.get("position"),
+                                percent=request.get("percent"))
+        elif cmd == "download":
+            self._control_download(request.get("url") or "",
+                                   request.get("filename") or "",
+                                   request.get("target"), respond, expect=expect)
         else:
             respond({"ok": False, "error": "unknown command"})
 

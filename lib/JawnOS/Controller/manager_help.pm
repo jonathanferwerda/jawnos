@@ -2006,19 +2006,41 @@ sub action_34818 {
 		? $t->{'app'}
 		: (defined $context->{'app'} && length $context->{'app'} ? $context->{'app'} : $window_app);
 	$prompt_app = '' unless defined $prompt_app;
-	# Is this a JawnOS browser turn? The previous exchange working the browser
-	# counts (a follow-up drops the subject), and so do the person's browsing
-	# words. Decided here so the tool narrowing below and the BROWSER PAGE
-	# snapshot further down agree; the snapshot itself is taken only when a
-	# browser window answers, and stays volatile for this prompt.
+	# Is this a JawnOS browser turn, or a WebUI turn? Weak browsing signals
+	# (the previous exchange, browsing verbs) count only when no WebUI window
+	# is in front - an attached page/controls payload or a manager front app
+	# means the follow-up belongs to that page. Explicit browser words always
+	# win, and so does a browser window that reports itself focused (asked
+	# only when the weak signals are present and the gate said no). Decided
+	# here so the tool narrowing below, the page blocks and the BROWSER PAGE
+	# snapshot further down agree; the snapshot stays volatile for this prompt.
 	my $browser_asked = 0;
-	if (my $asked = help->can('browser_transcript_asked')) {
-		$browser_asked = eval { $asked->($transcript) } ? 1 : 0;
-	}
-	if (!$browser_asked && (my $asked = help->can('browser_question_asked'))) {
-		$browser_asked = eval { $asked->($question) } ? 1 : 0;
-	}
-	# The other Guide agent may narrow the tool list by the question. Until it
+	my $browser_snapshot_prompt = '';
+	{
+		my $weak_asked = 0;
+		if (my $asked = help->can('browser_transcript_asked')) {
+			$weak_asked = eval { $asked->($transcript) } ? 1 : 0;
+		}
+		if (!$weak_asked && (my $asked = help->can('browser_question_asked'))) {
+			$weak_asked = eval { $asked->($question) } ? 1 : 0;
+		}
+		if (my $gate = help->can('guide_browser_turn')) {
+			$browser_asked = eval { $gate->($question, $transcript, $page_available, $window_app, undef) } ? 1 : 0;
+			if (!$browser_asked && $weak_asked) {
+				my $probe = eval { &subs::guide_device_browse_snapshot({}) };
+				if (ref $probe eq 'HASH' && $probe->{'ok'}
+					&& ref $probe->{'snapshot'} eq 'HASH' && $probe->{'snapshot'}->{'focused'}) {
+					my $focused_turn = eval { $gate->($question, $transcript, $page_available, $window_app, 1) } ? 1 : 0;
+					if ($focused_turn) {
+						$browser_asked = 1;
+						$browser_snapshot_prompt = $probe->{'prompt'} // '';
+					}
+				}
+			}
+		} else {
+			$browser_asked = $weak_asked;
+		}
+	}	# The other Guide agent may narrow the tool list by the question. Until it
 	# lands prompt_tool_set is not defined, so ask the package whether it can:
 	# actions_prompt then gets undef, its own "every matching tool" default.
 	my $only;
@@ -2232,7 +2254,9 @@ sub action_34818 {
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described here, keyed the way page_agent.js wrote it onto the elements, so
 	# the model names a real field rather than guessing a selector.
-	if ($page_on) {
+	# A browser turn wins over the WebUI page blocks below: the two surfaces
+	# never both claim the turn.
+	if ($page_on && !$browser_asked) {
 		my $clean = sub {
 			my ($v, $max) = @_;
 			$v = '' unless defined $v;
@@ -2274,7 +2298,7 @@ sub action_34818 {
 	# The controls on screen: the panel is scoped to an app window but the person
 	# has not attached the Guide to its form. Keyed the way the browser wrote each
 	# control, so the page verb names a real key or id instead of guessing one.
-	if ($controls_on && !$page_on) {
+	if ($controls_on && !$page_on && !$browser_asked) {
 		my $clean = sub {
 			my ($v, $max) = @_;
 			$v = '' unless defined $v;
@@ -2306,9 +2330,13 @@ sub action_34818 {
 	# can choose a control without a screen read. The snapshot stays for this
 	# prompt only and is never written to a row or a cache.
 	if ($browser_asked) {
-		my $browse = eval { &subs::guide_device_browse_snapshot({}) };
-		if (ref $browse eq 'HASH' && $browse->{'ok'} && length($browse->{'prompt'} // '')) {
-			$system .= "\n" . $browse->{'prompt'};
+		if (length $browser_snapshot_prompt) {
+			$system .= "\n" . $browser_snapshot_prompt;
+		} else {
+			my $browse = eval { &subs::guide_device_browse_snapshot({}) };
+			if (ref $browse eq 'HASH' && $browse->{'ok'} && length($browse->{'prompt'} // '')) {
+				$system .= "\n" . $browse->{'prompt'};
+			}
 		}
 	}
 	&subs::guide_timing_mark($guide_timing, 'prompt.system');

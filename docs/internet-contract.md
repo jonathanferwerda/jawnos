@@ -283,7 +283,8 @@ JSON line and exits instead of starting a second profile owner.
   `open_url_intent_plan`. It works the page with `act` `do: "browser"`
   (`read`, `click`, `hover`, `fill`, `type`, `select`, `key`, `scroll`,
   `back`, `forward`, `reload`, `search`, `open`, `sitemap`, `focus`, `tabs`,
-  `switch_tab`, `new_tab`, `close_tab`, `wait_for`, `find`, `media`): `guide_device_browse` speaks the socket and
+  `switch_tab`, `new_tab`, `close_tab`, `wait_for`, `find`, `media`,
+  `download`): `guide_device_browse` speaks the socket and
   `guide_device_browse_snapshot` builds a `BROWSER PAGE` prompt block on
   browser turns only, from the same read. A turn is a browser turn when the
   previous exchange worked the browser or the words are browsing words
@@ -305,3 +306,25 @@ JSON line and exits instead of starting a second profile owner.
   the match count. `media` runs a fixed script on the first `<video>`/`<audio>`
   (play, pause, toggle, mute, unmute, fullscreen, exit fullscreen); with no
   media element it refuses and names that, rather than touching a control.
+  `seek` takes a position in seconds or a percent through the media.
+  `download` (by address, or by clicking the download control) arms the
+  download handler for 30 seconds: the file saves to Downloads under its
+  suggested or asked name with no save dialog for a voice request to answer,
+  and a stale arm lapses so a later manual download still asks. The snapshot
+  script walks shadow trees and same-origin frames (cross-origin frames are
+  not readable from the page), lists in-viewport controls first among its
+  60, appends same-origin frame text and media, installs a deep key finder
+  (`window.__jawnosFindKey`) that the click/fill/select/hover scripts prefer
+  (frame elements are clicked with their own `click()` rather than trusted
+  coordinates, which would land wrong), and reports `focused` from the
+  window itself so the Guide can tell which surface is in front.
+- Surface routing: one turn, one surface. `guide_browser_turn` (help.pl)
+  gates the browser snapshot and tool — explicit browser words win, then a
+  focused browser window, then weak browsing signals only when no WebUI
+  window is in front (attached page/controls, or a manager front app) — and
+  a browser turn suppresses the WebUI page/controls prompt blocks.
+  Deterministic plans (open a site, sitemap watch) are explicit utterances
+  and bypass the gate by design; `open_url` to a system browser has no
+  read-back and is read, if at all, through the focused-window `screen`
+  tool. The `page` tool stays gated on an attached WebUI page payload, the
+  mirror image of the browser gate.

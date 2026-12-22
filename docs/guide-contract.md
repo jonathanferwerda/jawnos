@@ -51,7 +51,8 @@ or the system browser, on the desktop, and through the phone's `open.url`
 bridge on Android. `act` with `do: "browser"` works the JawnOS browser page:
 `action` (or `op`) is `read`, `click`, `hover`, `fill`, `type`, `select`, `key`,
 `scroll`, `back`, `forward`, `reload`, `search`, `open`, `sitemap`, `tabs`,
-`switch_tab`, `new_tab`, `close_tab`, `wait_for`, `find` or `media`. A click, hover,
+`switch_tab`, `new_tab`, `close_tab`, `wait_for`, `find`, `media` or
+`download`. A click, hover,
 fill, type or select takes `target` (a key such as `b3` or `f1` from the last
 read, or a label matching exactly one control); fill and type take `text` (fill
 replaces the value, type appends to it); select takes `text` as the option
@@ -88,8 +89,20 @@ a unique title/address fragment; the last tab is not closable this way),
 the reply carries `found` and `waited_ms`), `find` counts matches of `query`
 on the page and jumps to one (`next` for the following match), and `media`
 takes `media_action` `play`, `pause`, `toggle`, `mute`, `unmute`,
-`fullscreen` or `exit_fullscreen` on the page's first audio/video (snapshots
-carry a `media` list). Destructive controls are refused, and a password or
+`fullscreen`, `exit_fullscreen` or `seek` (seek takes `position` in seconds
+or `percent`) on the page's first audio/video (snapshots
+carry a `media` list), and `download` takes `url` or `target` with an
+optional `filename`, saving to Downloads without the save dialog. The
+snapshot walk now includes shadow-tree controls and same-origin frame
+controls (cross-origin frames stay unreadable), puts in-viewport controls
+first, and reports whether the browser window itself is focused.
+A turn is routed to exactly one surface: `guide_browser_turn` in
+`help.pl` decides it — explicit browser words win, then a focused browser
+window, then weak browsing signals only when no WebUI window is in front
+(an attached page/controls payload or a manager front app). The WebUI
+`page` blocks are suppressed on a browser turn, and the `browser` tool is
+not forced into the narrowed prompt on a WebUI turn; `prompt_tool_set`'s
+fifth argument, when given, is that decision and stands. Destructive controls are refused, and a password or
 file field is never filled. `screen` with `action: "read"`
 returns the active screen's visible text and node ids. On the phone it uses the
 Android accessibility service; on an X11 desktop it runs at the OS level through

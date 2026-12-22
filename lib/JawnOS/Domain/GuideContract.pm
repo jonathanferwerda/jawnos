@@ -692,8 +692,8 @@ sub guide_contract_normalize {
 			);
 			my $sub_raw = $sub;
 			$sub = $alias{$sub} if defined $alias{$sub};
-			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, hover, fill, type, select, key, scroll, back, forward, reload, focus, sitemap, tabs, switch_tab, new_tab, close_tab, wait_for, find or media.' }
-				unless $sub =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap|tabs|switch_tab|new_tab|close_tab|wait_for|find|media)$/;
+			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, hover, fill, type, select, key, scroll, back, forward, reload, focus, sitemap, tabs, switch_tab, new_tab, close_tab, wait_for, find, media or download.' }
+				unless $sub =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap|tabs|switch_tab|new_tab|close_tab|wait_for|find|media|download)$/;
 			my %browse = (action => 'browser', do => $sub);
 			my $target = '';
 			foreach my $bag ($action, $params) {
@@ -999,9 +999,57 @@ sub guide_contract_normalize {
 				my %media_alias = (play_pause => 'toggle', playpause => 'toggle',
 					resume => 'play', stop => 'pause', full_screen => 'fullscreen');
 				$media_action = $media_alias{$media_action} if defined $media_alias{$media_action};
-				return { action => 'ask', text => 'Which media action should I use: play, pause, toggle, mute, unmute, fullscreen or exit fullscreen?' }
-					unless $media_action =~ /^(?:play|pause|toggle|mute|unmute|fullscreen|exit_fullscreen)$/;
+				return { action => 'ask', text => 'Which media action should I use: play, pause, toggle, mute, unmute, fullscreen, exit fullscreen or seek?' }
+					unless $media_action =~ /^(?:play|pause|toggle|mute|unmute|fullscreen|exit_fullscreen|seek)$/;
 				$browse{'media_action'} = $media_action;
+				if ($media_action eq 'seek') {
+					foreach my $pair (['position', 'position'], ['seconds', 'position'],
+						['percent', 'percent'], ['percentage', 'percent']) {
+						my ($from, $to) = @{$pair};
+						next if exists $browse{$to};
+						foreach my $bag ($action, $params) {
+							next unless ref $bag eq 'HASH';
+							my $v = $bag->{$from};
+							next unless defined $v && !ref $v && "$v" =~ /^\d+(?:\.\d+)?$/;
+							$browse{$to} = 0 + "$v";
+							last;
+						}
+					}
+					return { action => 'ask', text => 'Seek to where: a position in seconds or a percent?' }
+						unless exists $browse{'position'} || exists $browse{'percent'};
+				}
+			}
+			if ($sub eq 'download') {
+				my $url = '';
+				my $target = '';
+				my $filename = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(url address link href)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$url = "$v"; last;
+					}
+					foreach my $k (qw(target control key)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$target = "$v"; last;
+					}
+					foreach my $k (qw(filename name)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$filename = "$v"; last;
+					}
+					last if length $url || length $target;
+				}
+				$url =~ s/^\s+|\s+$//g;
+				$target =~ s/^\s+|\s+$//g;
+				$filename =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'What should I download: an address or the download control?' }
+					unless length $url || length $target;
+				$browse{'url'} = substr($url, 0, 1800) if length $url;
+				$browse{'target'} = substr($target, 0, 120) if length $target;
+				$browse{'filename'} = substr($filename, 0, 120) if length $filename;
 			}
 			if (defined $action->{'new_tab'}) {
 				$browse{'new_tab'} = $action->{'new_tab'} ? 1 : 0;
