@@ -264,6 +264,45 @@ my $browse_snapshot_from = sub {
 		$snap->{'verified'} = $answer->{'verified'} ? 1 : 0;
 		$snap->{'verify_miss'} = ref $answer->{'verify_miss'} eq 'ARRAY' ? $answer->{'verify_miss'} : [];
 	}
+	if (ref $answer->{'tabs'} eq 'ARRAY') {
+		my @tabs;
+		foreach my $t (@{ $answer->{'tabs'} }) {
+			last if @tabs >= 20;
+			next unless ref $t eq 'HASH';
+			my $idx = $t->{'index'};
+			next unless defined $idx && !ref $idx && "$idx" =~ /^\d+$/;
+			push @tabs, {
+				index => 0 + "$idx",
+				title => $clean->($t->{'title'}, 100),
+				url => $clean->($t->{'url'}, 300),
+				active => $t->{'active'} ? 1 : 0,
+			};
+		}
+		$snap->{'tabs'} = \@tabs;
+	}
+	if (ref $answer->{'media'} eq 'ARRAY') {
+		my @media;
+		foreach my $m (@{ $answer->{'media'} }) {
+			last if @media >= 5;
+			next unless ref $m eq 'HASH';
+			my $kind = lc $clean->($m->{'kind'}, 10);
+			next unless $kind eq 'video' || $kind eq 'audio';
+			my $secs = sub {
+				my ($v) = @_;
+				return 0 + $1 if defined $v && !ref $v && "$v" =~ /^(\d+)$/;
+				return 0;
+			};
+			push @media, {
+				kind => $kind,
+				label => $clean->($m->{'label'}, 60),
+				paused => $m->{'paused'} ? 1 : 0,
+				muted => $m->{'muted'} ? 1 : 0,
+				time => $secs->($m->{'time'}),
+				duration => $secs->($m->{'duration'}),
+			};
+		}
+		$snap->{'media'} = \@media;
+	}
 	return $snap;
 };
 
@@ -275,6 +314,30 @@ my $browse_prompt = sub {
 	push @lines, 'Title: ' . ($clean->($snap->{'title'}, 120) || '(untitled)');
 	push @lines, 'URL: ' . ($clean->($snap->{'url'}, 400) || '(none)');
 	push @lines, 'Loading: ' . ($snap->{'loading'} ? 'yes' : 'no');
+	if (ref $snap->{'tabs'} eq 'ARRAY' && @{ $snap->{'tabs'} }) {
+		my @tab_lines;
+		foreach my $t (@{ $snap->{'tabs'} }) {
+			next unless ref $t eq 'HASH';
+			my $line = '  [' . $t->{'index'} . '] ' . ($clean->($t->{'title'}, 80) || '(untitled)');
+			$line .= ' -> ' . $clean->($t->{'url'}, 160) if length($t->{'url'} // '');
+			$line .= ' *current*' if $t->{'active'};
+			push @tab_lines, $line;
+		}
+		push @lines, 'Tabs (switch_tab/new_tab/close_tab by index or title):', @tab_lines if @tab_lines;
+	}
+	if (ref $snap->{'media'} eq 'ARRAY' && @{ $snap->{'media'} }) {
+		my @media_lines;
+		foreach my $m (@{ $snap->{'media'} }) {
+			next unless ref $m eq 'HASH';
+			my $line = '  ' . $m->{'kind'}
+				. (length($m->{'label'} // '') ? ' "' . $clean->($m->{'label'}, 60) . '"' : '')
+				. ($m->{'paused'} ? ' paused' : ' playing')
+				. ($m->{'muted'} ? ', muted' : '')
+				. ', ' . ($m->{'time'} // 0) . 's of ' . ($m->{'duration'} // 0) . 's';
+			push @media_lines, $line;
+		}
+		push @lines, 'Media (media action play/pause/toggle/mute/unmute/fullscreen):', @media_lines if @media_lines;
+	}
 	my $controls = ref $snap->{'controls'} eq 'ARRAY' ? $snap->{'controls'} : [];
 	if (@{$controls}) {
 		push @lines, 'Controls (use the key as target):';
@@ -477,8 +540,9 @@ sub guide_device_browse_snapshot($opts = undef) {
 }
 
 # The Guide's browser action. A closed vocabulary: read, open, search, click,
-# hover, fill, type, select, key, scroll, back, forward, reload, focus and
-# sitemap. open/search starts the JawnOS browser when it is not running; every
+# hover, fill, type, select, key, scroll, back, forward, reload, focus,
+# sitemap, tabs, switch_tab, new_tab, close_tab, wait_for, find and media.
+# open/search starts the JawnOS browser when it is not running; every
 # action returns a fresh read, and the page text stays volatile for this answer
 # only. sitemap reads the site's public sitemap through Web.pm and opens an
 # exact title match, or names the closest matches when there is no exact one.
@@ -488,17 +552,26 @@ sub guide_device_browse($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $do = lc($clean->($args->{'do'} // $args->{'action'} // $args->{'op'}, 40));
 	$do =~ s/[-\s]+/_/g;
+	my $do_raw = $do;
 	my %alias = (
 		snapshot => 'read', get => 'read', describe => 'read',
 		press => 'click', tap => 'click',
 		set => 'fill', enter => 'fill',
 		navigate => 'open', goto => 'open', go => 'open', visit => 'open', url => 'open',
-		find => 'search', query => 'search',
+		query => 'search',
 		refresh => 'reload', backward => 'back', raise => 'focus', site_map => 'sitemap',
+		wait => 'wait_for',
+		list_tabs => 'tabs', show_tabs => 'tabs',
+		focus_tab => 'switch_tab', goto_tab => 'switch_tab', activate_tab => 'switch_tab',
+		open_tab => 'new_tab', create_tab => 'new_tab',
+		find_in_page => 'find', find_text => 'find', find_next => 'find',
+		play_media => 'media', media_control => 'media',
+		play => 'media', pause => 'media', toggle => 'media',
+		mute => 'media', unmute => 'media', fullscreen => 'media',
 	);
 	$do = $alias{$do} if defined $alias{$do};
 	return $browse_error->('I do not know that browser action.')
-		unless $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap)$/;
+		unless $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap|tabs|switch_tab|new_tab|close_tab|wait_for|find|media)$/;
 	my $expect;
 	if (ref $args->{'expect'} eq 'HASH') {
 		$expect = { %{ $args->{'expect'} } };
@@ -653,7 +726,7 @@ sub guide_device_browse($args = undef) {
 		return { ok => 1, volatile => 1, speech => $speech,
 			sitemap => { site => $site_label, matches => $matches } };
 	}
-	if ($expect && %{$expect} && $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload)$/) {
+	if ($expect && %{$expect} && $do =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|tabs|switch_tab|new_tab|close_tab|find|media)$/) {
 		my %clean_expect;
 		foreach my $k (qw(url_contains title_contains text_contains)) {
 			my $v = $expect->{$k};
@@ -719,18 +792,103 @@ sub guide_device_browse($args = undef) {
 			$request{'new_tab'} = $args->{'new_tab'} ? JSON::PP::true : JSON::PP::false;
 		}
 	}
+	elsif ($do eq 'tabs') {
+		# No fields: the answer carries the tab strip with the snapshot.
+	}
+	elsif ($do eq 'switch_tab' || $do eq 'close_tab') {
+		my $target = $args->{'target'} // $args->{'tab'} // $args->{'index'} // $args->{'title'};
+		if (defined $target && !ref $target && "$target" =~ /^\d+$/) {
+			$request{'target'} = 0 + "$target";
+		} elsif (defined $target && !ref $target && length $clean->("$target", 120)) {
+			$request{'target'} = $clean->("$target", 120);
+		} elsif ($do eq 'switch_tab') {
+			return $browse_error->('Which tab should I switch to?');
+		}
+	}
+	elsif ($do eq 'new_tab') {
+		my $raw = $args->{'url'} // $args->{'address'} // $args->{'link'};
+		if (defined $raw && !ref $raw && length "$raw") {
+			my ($uri, $why) = $normalize_url->($raw);
+			return $browse_error->($why || 'Which address should I open in the new tab?')
+				unless defined $uri && length $uri;
+			$request{'url'} = $uri;
+		}
+	}
+	elsif ($do eq 'wait_for') {
+		my %want;
+		my $take = sub {
+			my ($name, @keys) = @_;
+			foreach my $k (@keys) {
+				my $v = $args->{$k};
+				next unless defined $v && !ref $v && length $clean->("$v", 300);
+				$want{$name} = $clean->("$v", $name eq 'label' ? 120 : 300);
+				last;
+			}
+		};
+		$take->('text_contains', qw(text_contains text query contains));
+		$take->('url_contains', qw(url_contains url));
+		$take->('title_contains', qw(title_contains title));
+		$take->('label', qw(label target control));
+		unless (%want) {
+			return $browse_error->('What should I wait for on the page?');
+		}
+		my $timeout = $args->{'timeout'};
+		$timeout = 15 unless defined $timeout && !ref $timeout && "$timeout" =~ /^\d+$/;
+		$timeout = 1 if $timeout < 1;
+		$timeout = 60 if $timeout > 60;
+		$request{'want'} = \%want;
+		$request{'timeout'} = int($timeout);
+	}
+	elsif ($do eq 'find') {
+		my $query = $clean->($args->{'query'} // $args->{'q'} // $args->{'text'}, 300);
+		return $browse_error->('What should I find on the page?') unless length $query;
+		$request{'query'} = $query;
+		if (exists $args->{'next'}) {
+			$request{'next'} = $args->{'next'} ? JSON::PP::true : JSON::PP::false;
+		}
+	}
+	elsif ($do eq 'media') {
+		my $sub = lc $clean->($args->{'media_action'}, 40);
+		if (!length $sub) {
+			foreach my $k (qw(action op sub)) {
+				my $v = $args->{$k};
+				next unless defined $v && !ref $v;
+				my $x = lc $clean->("$v", 40);
+				$x =~ s/[-\s]+/_/g;
+				next if $x eq '' || $x eq 'browser' || $x eq 'media';
+				$sub = $x;
+				last;
+			}
+		}
+		$sub = $do_raw if $do_raw =~ /^(?:play|pause|toggle|mute|unmute|fullscreen)$/;
+		$sub =~ s/[\s]+/_/g;
+		my %media_alias = (play_pause => 'toggle', playpause => 'toggle',
+			resume => 'play', stop => 'pause', full_screen => 'fullscreen');
+		$sub = $media_alias{$sub} if defined $media_alias{$sub};
+		unless ($sub =~ /^(?:play|pause|toggle|mute|unmute|fullscreen|exit_fullscreen)$/) {
+			return $browse_error->('Which media action should I use: play, pause, toggle, mute, unmute, fullscreen or exit fullscreen?');
+		}
+		$request{'action'} = $sub;
+	}
 	elsif ($do eq 'search') {
 		my $query = $clean->($args->{'query'} // $args->{'q'} // $args->{'text'}, 300);
 		return $browse_error->('What should I search for?') unless length $query;
 		$request{'query'} = $query;
 	}
+	my $call_timeout = $args->{'timeout'};
+	if ($do eq 'wait_for') {
+		my $need = int($request{'timeout'} // 15) + 10;
+		if (!defined $call_timeout || ref $call_timeout || "$call_timeout" !~ /^\d+$/ || $call_timeout < $need) {
+			$call_timeout = $need;
+		}
+	}
 	my ($answer, $err) = $browse_call->(\%request, {
 		'socket' => $args->{'socket'},
-		'timeout' => $args->{'timeout'},
+		'timeout' => $call_timeout,
 	});
 	if (!defined $answer && ($err // '') eq 'no browser window is open'
-		&& ($do eq 'open' || $do eq 'search')) {
-		my $uri = $do eq 'open' ? $request{'url'} : $browse_search_url->($request{'query'});
+		&& ($do eq 'open' || $do eq 'search' || ($do eq 'new_tab' && defined $request{'url'}))) {
+		my $uri = $do eq 'search' ? $browse_search_url->($request{'query'}) : $request{'url'};
 		unless ($browse_start->($uri)) {
 			return $browse_error->('I could not start the JawnOS browser on this machine; it may not be installed.');
 		}
@@ -746,12 +904,14 @@ sub guide_device_browse($args = undef) {
 			return { ok => 1, volatile => 1,
 				speech => ($do eq 'open'
 					? 'Opened ' . $uri . ' in the JawnOS browser.'
+					: $do eq 'new_tab'
+					? 'Opened a new tab at ' . $uri . ' in the JawnOS browser.'
 					: 'Searched the web in the JawnOS browser.'),
 				started => 1 };
 		}
 		$answer = $snap;
 		$answer->{'action'} = $do;
-		$answer->{'url'} = $uri if $do eq 'open' && !length($answer->{'url'} // '');
+		$answer->{'url'} = $uri if ($do eq 'open' || $do eq 'new_tab') && !length($answer->{'url'} // '');
 	}
 	unless (defined $answer) {
 		return $browse_error->(($err // '') eq 'no browser window is open'
@@ -794,8 +954,45 @@ sub guide_device_browse($args = undef) {
 	elsif ($act eq 'search') {
 		$prefix = 'Searched the web.';
 	}
+	elsif ($act eq 'tabs') {
+		my @parts;
+		foreach my $t (@{ ref $snap->{'tabs'} eq 'ARRAY' ? $snap->{'tabs'} : [] }) {
+			next unless ref $t eq 'HASH';
+			my $part = $t->{'index'} . ': ' . ($clean->($t->{'title'}, 40) || 'untitled');
+			$part .= ' (current)' if $t->{'active'};
+			push @parts, $part;
+		}
+		$prefix = @parts ? 'Tabs: ' . join('; ', @parts) . '.' : 'No tabs.';
+	}
+	elsif ($act eq 'switch_tab') {
+		$prefix = 'Switched to tab ' . (defined $answer->{'tab_index'} ? int($answer->{'tab_index'}) : 0) . '.';
+	}
+	elsif ($act eq 'new_tab') {
+		$prefix = 'Opened a new tab.';
+	}
+	elsif ($act eq 'close_tab') {
+		$prefix = 'Closed tab ' . (defined $answer->{'tab_index'} ? int($answer->{'tab_index'}) : 0) . '.';
+	}
+	elsif ($act eq 'wait_for') {
+		$prefix = $answer->{'found'} ? 'Found it.' : 'Still not seen after waiting.';
+	}
+	elsif ($act eq 'find') {
+		my $matches = defined $answer->{'matches'} && !ref $answer->{'matches'} && "$answer->{'matches'}" =~ /^\d+$/
+			? 0 + "$answer->{'matches'}" : 0;
+		my $q = $clean->($answer->{'query'}, 60);
+		$prefix = $matches == 0 ? 'No match' . (length $q ? ' for "' . $q . '"' : '') . '.'
+			: 'Found ' . $matches . ($matches == 1 ? ' match' : ' matches')
+			. (length $q ? ' for "' . $q . '"' : '') . '.';
+	}
+	elsif ($act eq 'media') {
+		$prefix = 'Media ' . $clean->($answer->{'media_action'}, 20) . '.';
+	}
 	my $speech = $browse_summary->($snap, $prefix);
-	return { ok => 1, volatile => 1, speech => $speech, snapshot => $snap };
+	my $out = { ok => 1, volatile => 1, speech => $speech, snapshot => $snap };
+	foreach my $k (qw(found waited_ms matches tab_index media_action query want)) {
+		$out->{$k} = $answer->{$k} if exists $answer->{$k};
+	}
+	return $out;
 }
 
 my $node_label = sub {

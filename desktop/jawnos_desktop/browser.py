@@ -548,7 +548,21 @@ _SNAPSHOT_JS = r"""
     }
     var text = String((document.body && document.body.innerText)
       || (document.documentElement && document.documentElement.innerText) || '');
-    return JSON.stringify({ controls: controls, text: text });
+    var media = [];
+    try {
+      var ms = document.querySelectorAll('video, audio');
+      for (var m = 0; m < ms.length && m < 5; m++) {
+        var me = ms[m];
+        media.push({
+          kind: me.tagName.toLowerCase(),
+          paused: !!me.paused, muted: !!me.muted,
+          time: isFinite(me.currentTime) ? Math.round(me.currentTime) : 0,
+          duration: isFinite(me.duration) ? Math.round(me.duration) : 0,
+          label: clean(me.title || me.getAttribute('aria-label') || '', 60)
+        });
+      }
+    } catch (e) {}
+    return JSON.stringify({ controls: controls, text: text, media: media });
   } catch (e) {
     return JSON.stringify({ controls: [], text: '', error: String(e) });
   }
@@ -648,7 +662,33 @@ def snapshot_controls(raw, limit=SNAPSHOT_MAX_CONTROLS):
     return out
 
 
-def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None):
+def snapshot_media(raw):
+    """Sanitize the page's media elements into the bounded shape."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw[:5]:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "").lower()
+        if kind not in ("video", "audio"):
+            continue
+        def _secs(value):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return 0
+            return max(0, min(86400, int(value)))
+        out.append({
+            "kind": kind,
+            "label": control_clean_text(item.get("label"), 60),
+            "paused": bool(item.get("paused")),
+            "muted": bool(item.get("muted")),
+            "time": _secs(item.get("time")),
+            "duration": _secs(item.get("duration")),
+        })
+    return out
+
+
+def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None, media=None):
     """The read-only page snapshot, with visible text and controls capped."""
     if not isinstance(url, str):
         url = ""
@@ -669,6 +709,7 @@ def snapshot_payload(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, control
         "text": text,
         "truncated": truncated,
         "controls": snapshot_controls(controls),
+        "media": snapshot_media(media),
     }
 
 
@@ -689,6 +730,61 @@ def control_expect_check(snapshot, expect):
         if want.lower() not in hay[name]:
             miss.append(name)
     return {"verified": 1 if not miss else 0, "verify_miss": miss}
+
+
+def resolve_tab_target(tabs, target):
+    """Find one tab by its listed index, or a unique title/URL fragment.
+
+    Tabs are plain dicts {index, title, url, active} in tab-strip order;
+    the index form is copied from a tabs listing, the text form matches one
+    tab's title or address, case-insensitively, and refuses ambiguity.
+    """
+    if not isinstance(tabs, list) or not tabs:
+        return None, "There is no tab to use."
+    if isinstance(target, bool):
+        return None, "Which tab should I use?"
+    if isinstance(target, int):
+        for tab in tabs:
+            if tab.get("index") == target:
+                return target, None
+        return None, "There is no tab %d; ask for the tab list." % target
+    if not isinstance(target, str) or not target.strip():
+        return None, "Which tab should I use?"
+    want = " ".join(target.split()).strip()
+    if want.isdigit():
+        return resolve_tab_target(tabs, int(want))
+    low = want.lower()
+    hits = [tab["index"] for tab in tabs
+            if low in str(tab.get("title") or "").lower()
+            or low in str(tab.get("url") or "").lower()]
+    if len(hits) == 1:
+        return hits[0], None
+    if len(hits) > 1:
+        return None, "More than one tab matches \"%s\"; use its number from the tab list." % want
+    return None, "I could not find a tab matching \"%s\"." % want
+
+
+def wait_want_match(snapshot, want):
+    """Does a snapshot meet every wait_for condition given?"""
+    if not isinstance(want, dict) or not want:
+        return False
+    hay = {
+        "url_contains": str(snapshot.get("url") or "").lower(),
+        "title_contains": str(snapshot.get("title") or "").lower(),
+        "text_contains": str(snapshot.get("text") or "").lower(),
+    }
+    for name, needle in hay.items():
+        value = want.get(name)
+        if value is not None and str(value).lower() not in needle:
+            return False
+    label = want.get("label")
+    if label is not None:
+        low = str(label).lower()
+        controls = snapshot.get("controls") if isinstance(snapshot.get("controls"), list) else []
+        if not any(low in str(c.get("label") or "").lower()
+                   for c in controls if isinstance(c, dict)):
+            return False
+    return True
 
 
 def resolve_control_target(controls, target):
@@ -785,6 +881,18 @@ def control_key_parse(raw_key, raw_mods=None):
     return request, None
 
 
+def _control_tab_target(payload):
+    """A tab target as listed (number) or as text, for switch/close."""
+    raw = payload.get("target", payload.get("tab", payload.get("index")))
+    if isinstance(raw, bool):
+        return None, "tab target must be a number or text"
+    if isinstance(raw, int):
+        return raw, None
+    if isinstance(raw, str) and raw.strip():
+        return control_clean_text(raw, 120), None
+    return None, "missing tab target"
+
+
 def control_parse_request(raw):
     """Validate one control request line -> (request, error).
 
@@ -792,6 +900,8 @@ def control_parse_request(raw):
     https address, optionally in a new tab), search (the browser's own search),
     click, hover, fill/type, select, key, scroll, back, forward, reload, focus,
     read/snapshot and ping. Anything else is refused before it reaches a page.
+    Tabs (tabs/switch_tab/new_tab/close_tab), wait_for, find in the page and
+    media (play/pause/toggle/mute/unmute/fullscreen) rides the same socket.
     """
     if not isinstance(raw, str):
         return None, "empty request"
@@ -913,6 +1023,86 @@ def control_parse_request(raw):
             return None, "amount must be a number of steps"
         amount = max(1, min(20, amount))
         request = {"cmd": "scroll", "direction": direction, "amount": amount}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "tabs":
+        request = {"cmd": "tabs"}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd in ("switch_tab", "close_tab"):
+        target, tab_error = _control_tab_target(payload)
+        if tab_error:
+            if cmd == "switch_tab":
+                return None, tab_error
+            target = None
+        request = {"cmd": cmd}
+        if target is not None:
+            request["target"] = target
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "new_tab":
+        request = {"cmd": "new_tab"}
+        if "url" in payload and payload.get("url") is not None:
+            raw_url = payload.get("url")
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                return None, "missing url"
+            uri = normalise_url(raw_url)
+            if not uri:
+                return None, "not an http or https address"
+            request["url"] = uri
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd in ("wait_for", "wait"):
+        want = {}
+        for name, keys, limit in (
+                ("text_contains", ("text_contains", "text", "query", "contains"), 300),
+                ("url_contains", ("url_contains", "url"), 300),
+                ("title_contains", ("title_contains", "title"), 200),
+                ("label", ("label",), 120)):
+            for key in keys:
+                if key not in payload or payload.get(key) is None:
+                    continue
+                value = payload.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    return None, "wait_for values must be text"
+                want[name] = control_clean_text(value, limit)
+                break
+        if not want:
+            return None, "wait_for needs a text, url, title or label to wait for"
+        raw_timeout = payload.get("timeout", 15)
+        if isinstance(raw_timeout, str) and raw_timeout.strip().isdigit():
+            raw_timeout = int(raw_timeout.strip())
+        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+            return None, "timeout must be a number of seconds"
+        timeout = max(1, min(60, int(round(float(raw_timeout)))))
+        return {"cmd": "wait_for", "want": want, "timeout": timeout}, None
+    if cmd == "find":
+        raw_q = payload.get("query") if "query" in payload else payload.get("text")
+        if not isinstance(raw_q, str) or not raw_q.strip():
+            return None, "missing query"
+        nxt = payload.get("next", False)
+        if not isinstance(nxt, bool):
+            return None, "next must be true or false"
+        request = {"cmd": "find", "query": control_clean_text(raw_q, 300), "next": nxt}
+        if expect:
+            request["expect"] = expect
+        return request, None
+    if cmd == "media":
+        raw_action = payload.get("action") or payload.get("media_action") or payload.get("op")
+        if not isinstance(raw_action, str) or not raw_action.strip():
+            return None, "missing media action"
+        media_action = "_".join(raw_action.strip().lower().replace("-", " ").split())
+        media_action = {"play_pause": "toggle", "playpause": "toggle",
+                        "resume": "play", "stop": "pause",
+                        "full_screen": "fullscreen"}.get(media_action, media_action)
+        if media_action not in ("play", "pause", "toggle", "mute", "unmute",
+                                "fullscreen", "exit_fullscreen"):
+            return None, "media action must be play, pause, toggle, mute, unmute, fullscreen or exit_fullscreen"
+        request = {"cmd": "media", "action": media_action}
         if expect:
             request["expect"] = expect
         return request, None
@@ -3779,7 +3969,13 @@ class BrowserWindow(_MainWindowBase):
             return {"ok": False, "error": "the browser is closing"}
         box = {"event": threading.Event(), "value": None}
         self._control_queue.put((request, box))
-        if not box["event"].wait(CONTROL_HANDLER_WAIT):
+        wait = CONTROL_HANDLER_WAIT
+        if request.get("cmd") == "wait_for":
+            try:
+                wait = float(request.get("timeout") or 15) + 10.0
+            except (TypeError, ValueError):
+                pass
+        if not box["event"].wait(wait):
             return {"ok": False, "error": "the browser did not answer"}
         return box["value"] or {"ok": False, "error": "the browser did not answer"}
 
@@ -3841,6 +4037,37 @@ class BrowserWindow(_MainWindowBase):
         self._raise_window()
         return self._navigate(uri, tab)
 
+    def _control_tabs_list(self):
+        """The tab strip as {index, title, url, active} dicts, in order."""
+        out = []
+        try:
+            count = self.tabs.count()
+            current = self.tabs.currentIndex()
+        except Exception:
+            return out
+        for i in range(count):
+            widget = self.tabs.widget(i)
+            url = ""
+            try:
+                url = widget.page.url().toString()
+            except Exception:
+                pass
+            title = ""
+            try:
+                title = widget.current_title() or ""
+            except Exception:
+                pass
+            if not title:
+                try:
+                    title = self.tabs.tabText(i) or ""
+                except Exception:
+                    pass
+            out.append({"index": i,
+                        "title": control_clean_text(title, 120),
+                        "url": control_clean_text(url, 300),
+                        "active": i == current})
+        return out
+
     def _control_snapshot(self, respond, expect=None, meta=None):
         tab = self.current_tab()
         if tab is None:
@@ -3873,7 +4100,9 @@ class BrowserWindow(_MainWindowBase):
             text = parsed.get("text")
             controls = snapshot_controls(parsed.get("controls"))
             self._last_controls = controls
-            payload = snapshot_payload(uri, title, loading, text, controls=controls)
+            payload = snapshot_payload(uri, title, loading, text, controls=controls,
+                                       media=parsed.get("media"))
+            payload["tabs"] = self._control_tabs_list()
             if isinstance(expect, dict) and expect:
                 payload.update(control_expect_check(payload, expect))
             if isinstance(meta, dict):
@@ -3907,7 +4136,7 @@ class BrowserWindow(_MainWindowBase):
             return
         self._control_snapshot(respond, expect=expect, meta=meta)
 
-    def _control_run_script(self, script, respond, expect=None, meta=None):
+    def _control_run_script(self, script, respond, expect=None, meta=None, missing_message=None):
         """Run one fixed action script and then return a fresh page snapshot."""
         tab = self.current_tab()
         if tab is None:
@@ -3917,7 +4146,7 @@ class BrowserWindow(_MainWindowBase):
         def after(result):
             if result is None or result == "missing":
                 respond({"ok": False,
-                         "error": "That control is no longer on the page; read the page again."})
+                         "error": missing_message or "That control is no longer on the page; read the page again."})
                 return
             if result == "secret":
                 respond({"ok": False,
@@ -4277,6 +4506,150 @@ class BrowserWindow(_MainWindowBase):
         uri = SEARCH_PREFIX + urllib.parse.quote_plus(query)
         self._control_navigate(uri, True, respond, expect=expect, action="search")
 
+    def _control_switch_tab(self, target, respond, expect=None):
+        index, error = resolve_tab_target(self._control_tabs_list(), target)
+        if error:
+            respond({"ok": False, "error": error})
+            return
+        try:
+            self.tabs.setCurrentIndex(index)
+        except Exception:
+            respond({"ok": False, "error": "That tab could not be shown."})
+            return
+        self._raise_window()
+        self._control_settle(respond, expect=expect,
+                             meta={"action": "switch_tab", "tab_index": index,
+                                   "tabs": self._control_tabs_list()})
+
+    def _control_new_tab(self, url, respond, expect=None):
+        if url:
+            if not self._control_open(url, True):
+                message = ""
+                try:
+                    message = self.status_label.text()
+                except Exception:
+                    pass
+                respond({"ok": False, "error": message or "the page could not be opened"})
+                return
+            self._control_settle(respond, expect=expect,
+                                 meta={"action": "new_tab", "url": url,
+                                       "tabs": self._control_tabs_list()})
+            return
+        tab = self.new_tab(uri=None, placeholder=True, switch=True)
+        if tab is None:
+            respond({"ok": False, "error": "A new tab could not be opened."})
+            return
+        self._raise_window()
+        self._control_settle(respond, expect=expect,
+                             meta={"action": "new_tab", "tabs": self._control_tabs_list()})
+
+    def _control_close_tab(self, target, respond, expect=None):
+        tabs = self._control_tabs_list()
+        if len(tabs) <= 1:
+            respond({"ok": False,
+                     "error": "That is the only tab; close the browser window to close it."})
+            return
+        if target is None:
+            try:
+                index = self.tabs.currentIndex()
+            except Exception:
+                index = 0
+        else:
+            index, error = resolve_tab_target(tabs, target)
+            if error:
+                respond({"ok": False, "error": error})
+                return
+        tab = self.tabs.widget(index)
+        if not isinstance(tab, BrowserTab):
+            respond({"ok": False, "error": "That tab could not be closed."})
+            return
+        self.close_tab(tab)
+        self._control_settle(respond, expect=expect,
+                             meta={"action": "close_tab", "tab_index": index,
+                                   "tabs": self._control_tabs_list()})
+
+    def _control_wait_for(self, want, timeout, respond, expect=None):
+        """Poll snapshots until every condition holds or the timeout passes."""
+        start = time.monotonic()
+        deadline = start + float(timeout)
+
+        def check():
+            if self._closing:
+                respond({"ok": False, "error": "the browser is closing"})
+                return
+
+            def got(payload):
+                if not isinstance(payload, dict) or not payload.get("ok"):
+                    respond(payload if isinstance(payload, dict)
+                            else {"ok": False, "error": "the page could not be read"})
+                    return
+                found = wait_want_match(payload, want)
+                now = time.monotonic()
+                if found or now >= deadline:
+                    payload["action"] = "wait_for"
+                    payload["found"] = 1 if found else 0
+                    payload["waited_ms"] = int((now - start) * 1000)
+                    payload["want"] = want
+                    respond(payload)
+                    return
+                QTimer.singleShot(300, check)
+
+            self._control_snapshot(got, expect=expect)
+
+        check()
+
+    def _control_find(self, query, nxt, respond, expect=None):
+        tab = self.current_tab()
+        if tab is None:
+            respond({"ok": False, "error": "there is no page open"})
+            return
+        script = (
+            "(function(){try{var hay=String(document.body?document.body.innerText:'').toLowerCase();"
+            "var needle=%s;if(!needle)return '0';var n=0;var i=0;"
+            "while((i=hay.indexOf(needle,i))>=0&&n<1000){n++;i+=needle.length;}"
+            "return String(n);}catch(e){return '0';}})()" % json.dumps(query.lower())
+        )
+
+        def after_count(result):
+            try:
+                matches = int(str(result))
+            except (TypeError, ValueError):
+                matches = 0
+            self._find(query)
+            self._control_settle(respond, expect=expect,
+                                 meta={"action": "find", "query": query,
+                                       "matches": matches, "next": bool(nxt)})
+
+        try:
+            tab.page.runJavaScript(script, after_count)
+        except Exception:
+            after_count("0")
+
+    def _control_media(self, action, respond, expect=None):
+        snippets = {
+            "play": "if(el.paused){var p=el.play();if(p&&p.catch)p.catch(function(){});}",
+            "pause": "if(!el.paused)el.pause();",
+            "toggle": "if(el.paused){var p=el.play();if(p&&p.catch)p.catch(function(){});}else el.pause();",
+            "mute": "el.muted=true;",
+            "unmute": "el.muted=false;",
+            "fullscreen": "var t=el.requestFullscreen?el:document.documentElement;if(t&&t.requestFullscreen)t.requestFullscreen();",
+        }
+        meta = {"action": "media", "media_action": action}
+        if action == "exit_fullscreen":
+            script = ("(function(){try{if(document.fullscreenElement)document.exitFullscreen();"
+                      "return 'ok';}catch(e){return 'error:'+String(e);}})()")
+            self._control_run_script(script, respond, expect=expect, meta=meta,
+                                     missing_message="There is no fullscreen media to leave.")
+            return
+        snippet = snippets.get(action, "")
+        script = (
+            "(function(){try{var el=document.querySelector('video')||document.querySelector('audio');"
+            "if(!el)return 'missing';%sreturn 'ok';}"
+            "catch(e){return 'error:'+String(e);}})()" % snippet
+        )
+        self._control_run_script(script, respond, expect=expect, meta=meta,
+                                 missing_message="There is no audio or video on this page.")
+
     def _handle_control(self, request, respond):
         cmd = request.get("cmd")
         expect = request.get("expect")
@@ -4312,6 +4685,23 @@ class BrowserWindow(_MainWindowBase):
                                  request.get("amount") or 3, respond, expect=expect)
         elif cmd in ("back", "forward", "reload"):
             self._control_history(cmd, respond, expect=expect)
+        elif cmd == "tabs":
+            self._control_snapshot(respond, expect=expect,
+                                   meta={"action": "tabs", "tabs": self._control_tabs_list()})
+        elif cmd == "switch_tab":
+            self._control_switch_tab(request.get("target"), respond, expect=expect)
+        elif cmd == "new_tab":
+            self._control_new_tab(request.get("url") or "", respond, expect=expect)
+        elif cmd == "close_tab":
+            self._control_close_tab(request.get("target"), respond, expect=expect)
+        elif cmd == "wait_for":
+            self._control_wait_for(request.get("want") or {},
+                                   request.get("timeout") or 15, respond, expect=expect)
+        elif cmd == "find":
+            self._control_find(request.get("query") or "",
+                               bool(request.get("next")), respond, expect=expect)
+        elif cmd == "media":
+            self._control_media(request.get("action") or "", respond, expect=expect)
         else:
             respond({"ok": False, "error": "unknown command"})
 

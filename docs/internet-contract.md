@@ -282,7 +282,8 @@ JSON line and exits instead of starting a second profile owner.
   `--url`, and "open the JawnOS browser" resolves through
   `open_url_intent_plan`. It works the page with `act` `do: "browser"`
   (`read`, `click`, `hover`, `fill`, `type`, `select`, `key`, `scroll`,
-  `back`, `forward`, `reload`, `search`, `open`, `sitemap`, `focus`): `guide_device_browse` speaks the socket and
+  `back`, `forward`, `reload`, `search`, `open`, `sitemap`, `focus`, `tabs`,
+  `switch_tab`, `new_tab`, `close_tab`, `wait_for`, `find`, `media`): `guide_device_browse` speaks the socket and
   `guide_device_browse_snapshot` builds a `BROWSER PAGE` prompt block on
   browser turns only, from the same read. A turn is a browser turn when the
   previous exchange worked the browser or the words are browsing words
@@ -292,3 +293,15 @@ JSON line and exits instead of starting a second profile owner.
   volatile for the turn and never written to a row, a setting or a log; the
   browser's open and search actions start the launcher when no window is
   running.
+- Tabs, waiting, find-in-page and media ride the same socket. Every snapshot
+  also carries `tabs` (index, title, address, active) and `media` (kind, label,
+  paused, muted, position and duration). `switch_tab`/`close_tab` resolve a
+  listed number or a unique title/address fragment in the browser and refuse
+  ambiguity; closing the last tab through the socket is refused (it would
+  close the window, as the tab strip's own close does). `wait_for` polls
+  snapshots server-side until its text/url/title/label conditions all hold or
+  `timeout` (default 15s, capped 60s) passes, answering with `found` and
+  `waited_ms` either way. `find` jumps with the browser's own find and reports
+  the match count. `media` runs a fixed script on the first `<video>`/`<audio>`
+  (play, pause, toggle, mute, unmute, fullscreen, exit fullscreen); with no
+  media element it refuses and names that, rather than touching a control.

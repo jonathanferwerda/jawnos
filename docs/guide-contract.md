@@ -50,7 +50,8 @@ https) in `browser` when named (including `jawnos-browse`, the JawnOS browser),
 or the system browser, on the desktop, and through the phone's `open.url`
 bridge on Android. `act` with `do: "browser"` works the JawnOS browser page:
 `action` (or `op`) is `read`, `click`, `hover`, `fill`, `type`, `select`, `key`,
-`scroll`, `back`, `forward`, `reload`, `search`, `open` or `sitemap`. A click, hover,
+`scroll`, `back`, `forward`, `reload`, `search`, `open`, `sitemap`, `tabs`,
+`switch_tab`, `new_tab`, `close_tab`, `wait_for`, `find` or `media`. A click, hover,
 fill, type or select takes `target` (a key such as `b3` or `f1` from the last
 read, or a label matching exactly one control); fill and type take `text` (fill
 replaces the value, type appends to it); select takes `text` as the option
@@ -79,7 +80,16 @@ previous exchange worked the browser (`browser_transcript_asked`) or the
 words are browsing words (`browser_question_asked`: episode/season, click,
 scroll, watch/play a video, and the like), so "play episode 4" keeps both the
 snapshot and the `browser` tool in the narrowed prompt. `open` also takes
-`new_tab`; false reuses the current tab. Destructive controls are refused, and a password or
+`new_tab`; false reuses the current tab. `tabs` lists the tab strip (also in
+every snapshot), `switch_tab`/`close_tab` take `target` (a listed tab number or
+a unique title/address fragment; the last tab is not closable this way),
+`new_tab` opens a blank tab or one at `url`, `wait_for` polls snapshots until
+`text`/`url`/`title`/`label` conditions hold (`timeout` 1–60s, default 15;
+the reply carries `found` and `waited_ms`), `find` counts matches of `query`
+on the page and jumps to one (`next` for the following match), and `media`
+takes `media_action` `play`, `pause`, `toggle`, `mute`, `unmute`,
+`fullscreen` or `exit_fullscreen` on the page's first audio/video (snapshots
+carry a `media` list). Destructive controls are refused, and a password or
 file field is never filled. `screen` with `action: "read"`
 returns the active screen's visible text and node ids. On the phone it uses the
 Android accessibility service; on an X11 desktop it runs at the OS level through

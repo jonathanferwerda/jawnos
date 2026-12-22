@@ -172,6 +172,83 @@ class RequestValidationTests(unittest.TestCase):
         self.assertEqual(browser.control_parse_request('{"cmd":"focus"}'), ({"cmd": "focus"}, None))
         self.assertEqual(browser.control_parse_request('{"cmd":"ping"}'), ({"cmd": "ping"}, None))
 
+    def test_tabs_switch_new_and_close_requests(self):
+        self.assertEqual(browser.control_parse_request('{"cmd":"tabs"}'),
+                         ({"cmd": "tabs"}, None))
+        self.assertEqual(browser.control_parse_request('{"cmd":"switch_tab","target":2}'),
+                         ({"cmd": "switch_tab", "target": 2}, None))
+        self.assertEqual(browser.control_parse_request('{"cmd":"switch_tab","target":"Red Green"}'),
+                         ({"cmd": "switch_tab", "target": "Red Green"}, None))
+        self.assertEqual(browser.control_parse_request('{"cmd":"close_tab"}'),
+                         ({"cmd": "close_tab"}, None))
+        self.assertEqual(browser.control_parse_request('{"cmd":"new_tab","url":"example.com"}'),
+                         ({"cmd": "new_tab", "url": "https://example.com"}, None))
+        self.assertEqual(browser.control_parse_request('{"cmd":"new_tab"}'),
+                         ({"cmd": "new_tab"}, None))
+        for payload in ({"cmd": "switch_tab"}, {"cmd": "switch_tab", "target": True},
+                        {"cmd": "new_tab", "url": "ftp://example.com"}):
+            request, error = browser.control_parse_request(json.dumps(payload))
+            self.assertIsNone(request, payload)
+            self.assertTrue(error, payload)
+
+    def test_wait_for_find_and_media_requests(self):
+        request, error = browser.control_parse_request(
+            '{"cmd":"wait_for","text":"Now playing","timeout":10}')
+        self.assertIsNone(error)
+        self.assertEqual(request, {"cmd": "wait_for",
+                                   "want": {"text_contains": "Now playing"}, "timeout": 10})
+        request, _ = browser.control_parse_request(
+            '{"cmd":"wait","url_contains":"tubi","label":"Play","timeout":999}')
+        self.assertEqual(request["timeout"], 60)
+        self.assertEqual(request["want"]["label"], "Play")
+        self.assertEqual(browser.control_parse_request('{"cmd":"find","query":"episode"}'),
+                         ({"cmd": "find", "query": "episode", "next": False}, None))
+        self.assertEqual(browser.control_parse_request('{"cmd":"media","action":"full-screen"}'),
+                         ({"cmd": "media", "action": "fullscreen"}, None))
+        self.assertEqual(browser.control_parse_request('{"cmd":"media","media_action":"stop"}'),
+                         ({"cmd": "media", "action": "pause"}, None))
+        for payload in ({"cmd": "wait_for"}, {"cmd": "wait_for", "timeout": "soon"},
+                        {"cmd": "wait_for", "text": 3},
+                        {"cmd": "find"}, {"cmd": "find", "query": "x", "next": "yes"},
+                        {"cmd": "media"}, {"cmd": "media", "action": "rewind"}):
+            request, error = browser.control_parse_request(json.dumps(payload))
+            self.assertIsNone(request, payload)
+            self.assertTrue(error, payload)
+
+    def test_resolve_tab_target_by_index_or_unique_text(self):
+        tabs = [{"index": 0, "title": "Tubi", "url": "https://tubitv.com/", "active": True},
+                {"index": 1, "title": "Red Green S1E4", "url": "https://tubitv.com/shows/1", "active": False},
+                {"index": 2, "title": "News", "url": "https://example.com/news", "active": False}]
+        self.assertEqual(browser.resolve_tab_target(tabs, 1), (1, None))
+        self.assertEqual(browser.resolve_tab_target(tabs, "red green"), (1, None))
+        self.assertEqual(browser.resolve_tab_target(tabs, "tubitv.com/shows"), (1, None))
+        _, error = browser.resolve_tab_target(tabs, "tubitv")
+        self.assertIn("More than one tab", error)
+        _, error = browser.resolve_tab_target(tabs, 9)
+        self.assertIn("no tab 9", error)
+        _, error = browser.resolve_tab_target(tabs, "missing")
+        self.assertTrue(error)
+
+    def test_snapshot_media_and_wait_match(self):
+        media = browser.snapshot_media([
+            {"kind": "video", "label": " Show ", "paused": False, "muted": True,
+             "time": 42.7, "duration": 1800},
+            {"kind": "track", "paused": True},
+            {"kind": "audio", "paused": True, "muted": False, "time": "x", "duration": None},
+        ])
+        self.assertEqual(len(media), 2)
+        self.assertEqual(media[0], {"kind": "video", "label": "Show", "paused": False,
+                                    "muted": True, "time": 42, "duration": 1800})
+        self.assertEqual(media[1]["time"], 0)
+        snap = {"url": "https://tubitv.com/shows/1", "title": "Now Playing",
+                "text": "Season 1 Episode 4", "controls": [{"label": "Play"}]}
+        self.assertTrue(browser.wait_want_match(
+            snap, {"text_contains": "episode 4", "label": "play"}))
+        self.assertFalse(browser.wait_want_match(
+            snap, {"text_contains": "episode 4", "title_contains": "news"}))
+        payload = browser.snapshot_payload("https://x/", "T", False, "body", media=media)
+        self.assertEqual(payload["media"], media)
+
     def test_bad_requests_are_refused(self):
         cases = ["", "not json", "[]", "{}", '{"cmd":"eval"}',
                  json.dumps({"cmd": "open"}),

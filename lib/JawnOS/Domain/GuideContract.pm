@@ -679,12 +679,21 @@ sub guide_contract_normalize {
 				press => 'click', tap => 'click',
 				set => 'fill', enter => 'fill',
 				navigate => 'open', goto => 'open', go => 'open', visit => 'open', url => 'open',
-				find => 'search', query => 'search',
+				query => 'search',
 				refresh => 'reload', backward => 'back', raise => 'focus', site_map => 'sitemap',
+				wait => 'wait_for',
+				list_tabs => 'tabs', show_tabs => 'tabs',
+				focus_tab => 'switch_tab', goto_tab => 'switch_tab', activate_tab => 'switch_tab',
+				open_tab => 'new_tab', create_tab => 'new_tab',
+				find_in_page => 'find', find_text => 'find', find_next => 'find',
+				play_media => 'media', media_control => 'media',
+				play => 'media', pause => 'media', toggle => 'media',
+				mute => 'media', unmute => 'media', fullscreen => 'media',
 			);
+			my $sub_raw = $sub;
 			$sub = $alias{$sub} if defined $alias{$sub};
-			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, hover, fill, type, select, key, scroll, back, forward, reload, focus or sitemap.' }
-				unless $sub =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap)$/;
+			return { action => 'ask', text => 'I do not know that browser action. Say read, open, search, click, hover, fill, type, select, key, scroll, back, forward, reload, focus, sitemap, tabs, switch_tab, new_tab, close_tab, wait_for, find or media.' }
+				unless $sub =~ /^(?:read|open|search|click|hover|fill|type|select|key|scroll|back|forward|reload|focus|sitemap|tabs|switch_tab|new_tab|close_tab|wait_for|find|media)$/;
 			my %browse = (action => 'browser', do => $sub);
 			my $target = '';
 			foreach my $bag ($action, $params) {
@@ -882,6 +891,117 @@ sub guide_contract_normalize {
 				}
 				$browse{'direction'} = $direction;
 				$browse{'amount'} = $amount if defined $amount;
+			}
+			if ($sub eq 'switch_tab' || $sub eq 'close_tab') {
+				my $target = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(target tab index title id)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$target = "$v"; last;
+					}
+					last if length $target;
+				}
+				$target =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'Which tab should I switch to?' }
+					if $sub eq 'switch_tab' && !length $target;
+				$browse{'target'} = substr($target, 0, 120) if length $target;
+			}
+			if ($sub eq 'new_tab') {
+				my $url = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(url address link href)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$url = "$v"; last;
+					}
+					last if length $url;
+				}
+				$url =~ s/^\s+|\s+$//g;
+				$browse{'url'} = substr($url, 0, 1800) if length $url;
+			}
+			if ($sub eq 'wait_for') {
+				my %want_fields = (
+					text_contains => [qw(text_contains text query contains)],
+					url_contains => [qw(url_contains url)],
+					title_contains => [qw(title_contains title)],
+					label => [qw(label target control)],
+				);
+				my $got_want = 0;
+				foreach my $name (sort keys %want_fields) {
+					foreach my $bag ($action, $params) {
+						next unless ref $bag eq 'HASH';
+						foreach my $k (@{ $want_fields{$name} }) {
+							my $v = $bag->{$k};
+							next if !defined $v || ref $v || !length "$v";
+							$browse{$name} = substr("$v", 0, $name eq 'label' ? 120 : 300);
+							$got_want = 1;
+							last;
+						}
+						last if $got_want && exists $browse{$name};
+					}
+				}
+				return { action => 'ask', text => 'What should I wait for on the page?' }
+					unless $got_want;
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					my $v = $bag->{'timeout'};
+					next unless defined $v && !ref $v && "$v" =~ /^\d+$/;
+					my $t = int("$v");
+					$t = 1 if $t < 1;
+					$t = 60 if $t > 60;
+					$browse{'timeout'} = $t;
+					last;
+				}
+			}
+			if ($sub eq 'find') {
+				my $query = '';
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(query q text search)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$query = "$v"; last;
+					}
+					last if length $query;
+				}
+				$query =~ s/^\s+|\s+$//g;
+				return { action => 'ask', text => 'What should I find on the page?' }
+					unless length $query;
+				$browse{'query'} = substr($query, 0, 300);
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH' && exists $bag->{'next'};
+					my $v = $bag->{'next'};
+					$browse{'next'} = (ref $v eq 'JSON::PP::Boolean' ? ($v ? 1 : 0)
+						: (!ref $v && "$v" =~ /^(?:1|true|yes)$/i ? 1 : 0));
+					last;
+				}
+			}
+			if ($sub eq 'media') {
+				my $media_action = '';
+				if ($sub_raw =~ /^(?:play|pause|toggle|mute|unmute|fullscreen)$/) {
+					$media_action = $sub_raw;
+				} else {
+					foreach my $bag ($action, $params) {
+						next unless ref $bag eq 'HASH';
+						foreach my $k (qw(media_action media mode value)) {
+							my $v = $bag->{$k};
+							next if !defined $v || ref $v || !length "$v";
+							$media_action = lc "$v"; last;
+						}
+						last if length $media_action;
+					}
+				}
+				$media_action =~ s/^\s+|\s+$//g;
+				$media_action =~ s/[-\s]+/_/g;
+				my %media_alias = (play_pause => 'toggle', playpause => 'toggle',
+					resume => 'play', stop => 'pause', full_screen => 'fullscreen');
+				$media_action = $media_alias{$media_action} if defined $media_alias{$media_action};
+				return { action => 'ask', text => 'Which media action should I use: play, pause, toggle, mute, unmute, fullscreen or exit fullscreen?' }
+					unless $media_action =~ /^(?:play|pause|toggle|mute|unmute|fullscreen|exit_fullscreen)$/;
+				$browse{'media_action'} = $media_action;
 			}
 			if (defined $action->{'new_tab'}) {
 				$browse{'new_tab'} = $action->{'new_tab'} ? 1 : 0;

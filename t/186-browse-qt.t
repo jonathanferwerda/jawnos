@@ -178,8 +178,8 @@ like($src, qr/def _control_open\(self, uri, new_tab=True\):/,
 	'open reuses a blank tab or adds one');
 like($src, qr/def _control_snapshot\(self, respond, expect=None, meta=None\):/,
 	'read takes a read-only page snapshot');
-like($src, qr/def snapshot_payload\(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None\):/,
-	'with the visible text capped');
+like($src, qr/def snapshot_payload\(url, title, loading, text, limit=SNAPSHOT_MAX_TEXT, controls=None, media=None\):/,
+	'with the visible text capped and media listed bounded');
 like($src, qr/runJavaScript\(_SNAPSHOT_JS, got\)/,
 	'reading the page runs one fixed snapshot script');
 like($src, qr/data-jawnos-key/,

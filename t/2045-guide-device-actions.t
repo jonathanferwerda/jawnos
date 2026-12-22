@@ -407,6 +407,41 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 	is($sm->{'episode'}, 4, 'and the named episode');
 	is($sm->{'play'}, 1, 'and play as a boolean');
 
+	my $wt = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'wait_for',
+		text => 'Now playing', timeout => 9999,
+	});
+	is($wt->{'do'}, 'wait_for', 'a wait_for action normalizes');
+	is($wt->{'text_contains'}, 'Now playing', 'and keeps the text to wait for');
+	is($wt->{'timeout'}, 60, 'and clamps the timeout');
+	my $sw = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'switch_tab', target => 2,
+	});
+	is($sw->{'target'}, '2', 'and a tab target by number');
+	my $md = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'media', media_action => 'pause',
+	});
+	is($md->{'media_action'}, 'pause', 'and a media action');
+	my $md2 = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'pause',
+	});
+	is($md2->{'do'}, 'media', 'a bare pause is the media action');
+	is($md2->{'media_action'}, 'pause', 'with pause as its media action');
+	my $fd = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'find', query => 'episode',
+	});
+	is($fd->{'query'}, 'episode', 'and a find query');
+	my $tb = subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'tabs',
+	});
+	is($tb->{'do'}, 'tabs', 'and a tabs listing');
+	is(subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'switch_tab',
+	})->{'action'}, 'ask', 'a switch with no tab asks');
+	is(subs::guide_contract_normalize({
+		verb => 'act', do => 'browser', action => 'wait_for',
+	})->{'action'}, 'ask', 'and a wait with nothing to wait for asks');
+
 	my @spawned;
 	local $JawnOS::Platform::Shell::TOOL_LOOKUP = sub { return $_[0] eq 'chromium' ? '/usr/bin/chromium' : undef };
 	local $JawnOS::Platform::Shell::SPAWN = sub { push @spawned, [ @{$_[0]} ]; return 1; };
@@ -981,6 +1016,175 @@ like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 		is($reqs->[2]{'target'}, 'b3', 'by its snapshot key');
 		is($reqs->[3]{'cmd'}, 'click', 'and finally pressed play');
 		is($reqs->[3]{'target'}, 'b1', 'on the Watch Now control');
+		1;
+	};
+	my $guard_error = $@;
+	$stop->();
+	die $guard_error unless $ok_guard;
+}
+
+# ------------------------------------------------------------ tabs, wait, find, media
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $sock_path = "$dir/browse.sock";
+	my $log = "$dir/requests.jsonl";
+	local $ENV{'JAWNOS_BROWSE_SOCKET'} = $sock_path;
+	require IO::Socket::UNIX;
+	my $server = IO::Socket::UNIX->new(
+		Type => SOCK_STREAM, Local => $sock_path, Listen => 5,
+	) or die "cannot listen on $sock_path: $!";
+	my $pid = fork();
+	die "fork failed: $!" unless defined $pid;
+	if ($pid == 0) {
+		$SIG{TERM} = sub { exit 0 };
+		open my $lf, '>>', $log or exit 1;
+		my @tabs = (
+			{ title => 'Tubi', url => 'https://tubitv.com/' },
+			{ title => 'The Red Green Show', url => 'https://tubitv.com/shows/1' },
+			{ title => 'News', url => 'https://example.com/news' },
+		);
+		my $cur = 0;
+		my $playing = 0;
+		my $snap = sub {
+			my (%over) = @_;
+			my @tab_list = map {
+				{ index => $_, title => $tabs[$_]{'title'}, url => $tabs[$_]{'url'},
+				  active => ($_ == $cur ? JSON::PP::true : JSON::PP::false) }
+			} 0 .. $#tabs;
+			return { ok => 1,
+				url => $tabs[$cur]{'url'}, title => $tabs[$cur]{'title'},
+				loading => JSON::PP::false, truncated => JSON::PP::false,
+				text => $cur == 1 ? 'Season 1 Episode 4 now playing' : 'Page text',
+				controls => [ { key => 'b1', role => 'button', label => 'Play', field => 0 } ],
+				media => [ { kind => 'video', label => 'Show', paused => $playing ? 0 : 1,
+					muted => 0, time => 42, duration => 1800 } ],
+				tabs => \@tab_list, %over };
+		};
+		my $n = 0;
+		while (my $conn = $server->accept()) {
+			my $line = <$conn>;
+			last unless defined $line;
+			my $req = eval { JSON::PP->new->decode($line) } || {};
+			print {$lf} JSON::PP->new->canonical->encode($req) . "\n";
+			$lf->flush if $lf->can('flush');
+			my $cmd = $req->{'cmd'} // '';
+			my $ans;
+			if ($cmd eq 'read' || $cmd eq 'tabs') {
+				$ans = $snap->(action => $cmd);
+			} elsif ($cmd eq 'switch_tab') {
+				$cur = $req->{'target'};
+				$ans = $snap->(action => 'switch_tab', tab_index => $cur);
+			} elsif ($cmd eq 'new_tab') {
+				push @tabs, { title => 'New tab', url => $req->{'url'} // '' };
+				$cur = $#tabs;
+				$ans = $snap->(action => 'new_tab', tab_index => $cur);
+			} elsif ($cmd eq 'close_tab') {
+				my $idx = defined $req->{'target'} ? $req->{'target'} : $cur;
+				splice(@tabs, $idx, 1);
+				$cur = $cur > $#tabs ? $#tabs : $cur;
+				$ans = $snap->(action => 'close_tab', tab_index => $idx);
+			} elsif ($cmd eq 'wait_for') {
+				my $want = ref $req->{'want'} eq 'HASH' ? $req->{'want'} : {};
+				my $text = $cur == 1 ? 'Season 1 Episode 4 now playing' : 'Page text';
+				my $found = 1;
+				foreach my $k (keys %{$want}) {
+					if ($k eq 'text_contains') { $found = 0 unless index(lc($text), lc($want->{$k})) >= 0; }
+					elsif ($k eq 'label') { $found = 0 unless index('play', lc($want->{$k})) >= 0; }
+				}
+				$ans = $snap->(action => 'wait_for', found => $found ? 1 : 0,
+					waited_ms => $found ? 42 : 15000, want => $want);
+			} elsif ($cmd eq 'find') {
+				$ans = $snap->(action => 'find', query => $req->{'query'}, matches => 3,
+					next => $req->{'next'} ? JSON::PP::true : JSON::PP::false);
+			} elsif ($cmd eq 'media') {
+				my $a = $req->{'action'} // '';
+				$playing = 1 if $a eq 'play';
+				$playing = 0 if $a eq 'pause';
+				$playing = !$playing if $a eq 'toggle';
+				$ans = $snap->(action => 'media', media_action => $a);
+			} else {
+				$ans = { ok => 0, error => 'unknown command' };
+			}
+			print $conn JSON::PP->new->canonical->encode($ans) . "\n";
+			close $conn;
+			last if ++$n >= 40;
+		}
+		close $lf;
+		exit 0;
+	}
+	close $server;
+	my $stop = sub {
+		return unless defined $pid && $pid > 0;
+		kill 'TERM', $pid;
+		waitpid($pid, 0);
+		$pid = undef;
+	};
+	my $read_requests = sub {
+		open my $fh, '<', $log or return [];
+		return [ map { eval { JSON::PP->new->decode($_) } || {} } grep { length } <$fh> ];
+	};
+	my $ok_guard = eval {
+		my $tabs = subs::guide_device_browse({ do => 'tabs' });
+		ok(ref $tabs eq 'HASH' && $tabs->{'ok'}, 'a tabs listing answers');
+		like($tabs->{'speech'}, qr/^Tabs: 0: Tubi \(current\); 1: The Red Green Show; 2: News\./,
+			'naming every tab with the current one marked');
+		is(scalar @{ $tabs->{'snapshot'}{'tabs'} }, 3, 'and carries the tab strip in the snapshot');
+		my $prompt_snap = subs::guide_device_browse_snapshot({});
+		like($prompt_snap->{'prompt'}, qr/Tabs \(switch_tab\/new_tab\/close_tab by index or title\):\n  \[0\] Tubi -> https:\/\/tubitv\.com\/ \*current\*/,
+			'with the tab strip in the prompt block');
+		like($prompt_snap->{'prompt'}, qr/Media \(media action play\/pause\/toggle\/mute\/unmute\/fullscreen\):\n  video "Show" paused, 42s of 1800s/,
+			'and the media line');
+
+		my $switched = subs::guide_device_browse({ do => 'switch_tab', target => 1 });
+		ok($switched->{'ok'}, 'switching tab runs');
+		like($switched->{'speech'}, qr/^Switched to tab 1\. .*Browser page: The Red Green Show/s,
+			'and reports the new current page');
+
+		my $waited = subs::guide_device_browse({
+			do => 'wait_for', text => 'Now playing', timeout => 20,
+		});
+		ok($waited->{'ok'}, 'wait_for runs');
+		is($waited->{'found'}, 1, 'and passes the found flag through');
+		like($waited->{'speech'}, qr/^Found it\./, 'saying it was seen');
+		my $unseen = subs::guide_device_browse({ do => 'wait_for', label => 'No Such Button' });
+		ok($unseen->{'ok'}, 'a wait that times out still answers');
+		is($unseen->{'found'}, 0, 'with found false');
+		like($unseen->{'speech'}, qr/^Still not seen after waiting\./, 'and says so');
+		my $no_wait = subs::guide_device_browse({ do => 'wait_for' });
+		ok(!$no_wait->{'ok'}, 'a wait with nothing to wait for fails');
+
+		my $found = subs::guide_device_browse({ do => 'find', query => 'episode' });
+		ok($found->{'ok'}, 'find runs');
+		like($found->{'speech'}, qr/^Found 3 matches for "episode"\./, 'and reports the match count');
+		is($found->{'matches'}, 3, 'with the count in the result');
+
+		my $paused = subs::guide_device_browse({ do => 'media', media_action => 'pause' });
+		ok($paused->{'ok'}, 'a media action runs');
+		like($paused->{'speech'}, qr/^Media pause\./, 'and names the action');
+		my $bare = subs::guide_device_browse({ do => 'play' });
+		ok($bare->{'ok'}, 'a bare play is the media play action');
+		like($bare->{'speech'}, qr/^Media play\./, 'and reports play');
+		my $bogus = subs::guide_device_browse({ do => 'media', media_action => 'rewind' });
+		ok(!$bogus->{'ok'}, 'an unknown media action fails');
+		like($bogus->{'speech'}, qr/Which media action/, 'asking which one');
+
+		my $newtab = subs::guide_device_browse({ do => 'new_tab', url => 'example.com' });
+		ok($newtab->{'ok'}, 'a new tab with an address runs');
+		like($newtab->{'speech'}, qr/^Opened a new tab\./, 'and reports it');
+		my $closed = subs::guide_device_browse({ do => 'close_tab', target => 2 });
+		ok($closed->{'ok'}, 'closing a tab runs');
+		like($closed->{'speech'}, qr/^Closed tab 2\./, 'and reports it');
+		my $no_switch = subs::guide_device_browse({ do => 'switch_tab' });
+		ok(!$no_switch->{'ok'}, 'a switch with no tab fails');
+
+		my $reqs = $read_requests->();
+		my ($wait_req) = grep { ($_->{'cmd'} // '') eq 'wait_for' } @{$reqs};
+		is($wait_req->{'want'}{'text_contains'}, 'Now playing', 'the wait reached the socket as a text condition');
+		is($wait_req->{'timeout'}, 20, 'with its timeout');
+		my ($media_req) = grep { ($_->{'cmd'} // '') eq 'media' } @{$reqs};
+		is($media_req->{'action'}, 'pause', 'and the media action reached the socket');
+		my ($new_req) = grep { ($_->{'cmd'} // '') eq 'new_tab' } @{$reqs};
+		is($new_req->{'url'}, 'https://example.com', 'and the new tab address was normalised');
 		1;
 	};
 	my $guard_error = $@;
