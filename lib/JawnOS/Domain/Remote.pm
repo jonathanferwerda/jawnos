@@ -160,7 +160,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 				# both identities so a picture from another machine can be relayed by
 				# whichever one the row carries.
 				$remote_machines = &subs::remote_machine_lister({ connection => 'active', signatorial => $remote_uuid })
-					unless ref $remote_machines eq 'ARRAY' && scalar @{$remote_machines};
+					unless (ref $remote_machines eq 'ARRAY' || ref $remote_machines eq 'Mojo::Collection') && scalar @{$remote_machines};
 			}
 			else {
 				# Flood: hand it to every machine we can currently reach, bar
@@ -231,7 +231,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 				return 1;
 			};
 			if ($priority_key && $relay_origin) {
-				my @active = ref $remote_machines eq 'ARRAY' ? @{$remote_machines} : ();
+				my @active = (ref $remote_machines eq 'ARRAY' || ref $remote_machines eq 'Mojo::Collection') ? @{$remote_machines} : ();
 				my %active = map { ($_->{'signatorial'} || '') => 1 } @active;
 				my @rows;
 				if ($remote_uuid) {

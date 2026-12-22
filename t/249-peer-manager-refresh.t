@@ -531,4 +531,42 @@ is(scalar @{$ok_ua->{'tried'}}, 2, 'the dead route short-circuits at the answer'
 	like($get_ua->{'tried'}->[0] // '', qr/\?target=laptop-uuid&/, 'and starts with the real pair');
 }
 
+# --- a Collection roster must not lose a uuid hit to the signatorial fallback --
+# remote_machine_lister returns db_select->hashes, a Mojo::Collection, not a
+# plain ARRAY. The relay fallback tested `ref eq 'ARRAY'`, so it always ran
+# and overwrote the uuid hit with an empty signatorial lookup: every
+# uuid-targeted relay reached nobody (Folders' machine picker showed this
+# machine's own folders under the picked machine's name).
+{
+	my $run_collection_relay = sub {
+		my ($by_uuid, $by_signatorial) = @_;
+		my $ua = RelayFakeUA->new(sub {
+			return RelayFakeTx->new(response => RelayFakeResponse->new(200, '{"ok":1}'));
+		});
+		my @calls;
+		my $c = RelayFakeController2->new(remote_uuid => 'laptop-uuid');
+		no warnings qw(redefine once);
+		local *subs::signatorial_designer = sub { return 'this-machine' };
+		local *subs::remote_machine_lister = sub {
+			my ($data) = @_;
+			push @calls, $data;
+			return bless([ { %{$peer_row} } ], 'Mojo::Collection') if $data->{'uuid'} && $by_uuid;
+			return bless([ { %{$peer_row} } ], 'Mojo::Collection') if $data->{'signatorial'} && $by_signatorial;
+			return bless([], 'Mojo::Collection');
+		};
+		local *subs::remote_useragent_maker = sub { return { %{ $_[0]->{'rm'} }, ua => $ua } };
+		my $body = eval { &subs::remote_relay_request($c) };
+		return ($body, \@calls, $ua);
+	};
+
+	my ($body, $calls) = $run_collection_relay->(1, 0);
+	is($body, '{"ok":1}', 'a uuid hit held in a Mojo::Collection reaches the peer');
+	is(scalar(grep { $_->{'signatorial'} } @{$calls}), 0,
+		'and the signatorial fallback does not overwrite it with an empty lookup');
+
+	($body, $calls) = $run_collection_relay->(0, 1);
+	is($body, '{"ok":1}', 'a signatorial-only peer is still found by the fallback');
+	ok(scalar(grep { $_->{'signatorial'} } @{$calls}), 'when the uuid lookup came back empty');
+}
+
 done_testing();

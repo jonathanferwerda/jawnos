@@ -385,6 +385,10 @@ function foldersOpener(data) {
 			var same_folder = (previous_folder !== undefined && response.fo.folder === previous_folder);
 			var changed = (previous_folder !== undefined && response.fo.folder !== previous_folder);
 			var machine_changed = (previous_remote !== undefined && previous_remote !== remote_uuid);
+			// the machine the listing was actually read from: a relay that reached
+			// nobody falls back to a local listing, which the server names '' so
+			// this tab does not keep calling this machine's files the picked one's
+			var actual_remote_uuid = (response.remote_uuid !== undefined) ? response.remote_uuid : remote_uuid;
 			// Re-query the root at success time: a concurrent refresh (the
 			// lockdown's media + private passes fire foldersOpener twice in
 			// one tick) replaces this window's contents, destroying the
@@ -399,10 +403,10 @@ function foldersOpener(data) {
 			tab.display_name = response.fo.display_name || '';
 			tab.disk = response.fo.disk;
 			tab.files = response.fo.files;
-			tab.remote_uuid = remote_uuid;
+			tab.remote_uuid = actual_remote_uuid;
 			try {
 				localStorage.setItem('folders_last_folder', response.fo.folder || '');
-				localStorage.setItem('folders_last_remote_uuid', remote_uuid || '');
+				localStorage.setItem('folders_last_remote_uuid', actual_remote_uuid || '');
 			} catch (e) {}
 			tab.selected = [];
 			tab.path = undefined;
@@ -455,11 +459,11 @@ function foldersOpener(data) {
 			// A peer that has not been updated renders the listing without a row
 			// for itself (it is "self" there). Keep the toolbar naming the machine
 			// being read rather than letting the choice fall back to This machine.
-			if (remote_uuid && !machine_select.find('option').filter(function () { return this.value === remote_uuid; }).length) {
-				machine_select.append($('<option></option>').attr('value', remote_uuid).text(remote_uuid));
+			if (actual_remote_uuid && !machine_select.find('option').filter(function () { return this.value === actual_remote_uuid; }).length) {
+				machine_select.append($('<option></option>').attr('value', actual_remote_uuid).text(actual_remote_uuid));
 			}
-			machine_select.val(remote_uuid);
-			scoped_root.find('.folders_toolbar').attr('data-remote', remote_uuid ? 'yes' : '');
+			machine_select.val(actual_remote_uuid);
+			scoped_root.find('.folders_toolbar').attr('data-remote', actual_remote_uuid ? 'yes' : '');
 			foldersApplyView(scoped_root);
 			foldersDraggable();
 			if (is_active) {

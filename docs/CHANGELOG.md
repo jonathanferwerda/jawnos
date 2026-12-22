@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6778 - relay: honour a Mojo::Collection peer roster; Folders fallback stays labelled local
 - v0.1.6777 - guide gestures: refresh bindings when panel rows render after load
 - v0.1.6776 - sway desktop: the Guide reads and controls native Sway windows (swaymsg tree/actions, grim+tesseract, same JSON shape); remote input discovers the Wayland and Sway sockets from XDG_RUNTIME_DIR
 - v0.1.6775 - guide gestures: confirm floor 0.6 so laptop thumbs-up scores (0.62-0.68) confirm

@@ -69,6 +69,7 @@ sub action_29094 {
 	my $timestamp = $c->param('timestamp');
 	# a machine picked in the toolbar: the listing has to come from that machine,
 	# which is also the only machine that can stat its own paths
+	my $relay_failed = 0;
 	if ($c->param('remote_uuid') && $c->param('remoted') ne 'yes') {
 		my $result = &Manager::remote_relay_request($c);
 		if (length $result) {
@@ -78,6 +79,9 @@ sub action_29094 {
 			$c->render(text => $result);
 			return;
 		}
+		# No machine answered: the listing below is this machine's, so it must
+		# not be labelled with the picked machine's uuid (see $remote_uuid).
+		$relay_failed = 1;
 	}
 	my $folder = $c->param('folder') || &subs::home('~');
 	my $command = $c->param('command');
@@ -104,7 +108,7 @@ sub action_29094 {
 	# the address bar uses; every command still works on the real path
 	my $named_folder = $fo->{'display_name'} || '';
 	my $window_name = &subs::ui('Folders') . (length $named_folder ? ' - ' . $named_folder : '');
-	my $remote_uuid = $c->param('remote_uuid') || '';
+	my $remote_uuid = $relay_failed ? '' : ($c->param('remote_uuid') || '');
 	my $machines = &subs::remote_machine_lister({ self => 'no' });
 	# A remote listing is rendered by the machine being read, where that machine
 	# is "self" and so absent from its peer list. Keep an option for it: the
@@ -141,7 +145,7 @@ sub action_29094 {
 	);
 
 	my $html = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'folders', window_id => $folders_id, window_name => $window_name, contents => $contents }, $timestamp);
-	$c->render(json => { html => $html, fo => $fo, window_id => $folders_id, tab_id => $tab_id, window_name => $window_name, unlocked => $unlocked });
+	$c->render(json => { html => $html, fo => $fo, window_id => $folders_id, tab_id => $tab_id, window_name => $window_name, unlocked => $unlocked, remote_uuid => $remote_uuid, remote_failed => ($relay_failed ? 1 : 0) });
 }
 
 # The desk behind the manager: the same Folders listing drawn as icons on the

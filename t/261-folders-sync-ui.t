@@ -216,4 +216,18 @@ like($help, qr/CloudSync row at the foot of Places opens the watch list/,
 	'the help puts the CloudSync list in the listing');
 like($help, qr/only a folder inside your home can sync/, 'and states the home rule');
 
+# ---- a machine switch that reaches nobody stays labelled local ----------------
+#
+# Picking another machine in the toolbar relays the listing to that machine.
+# When it answers nothing, this route falls back to a local listing; that
+# listing must be named as this machine's (an empty remote_uuid, a
+# remote_failed flag) and the tab must adopt that name, or this machine's
+# files sit under the picked machine's name.
+like($listing_controller, qr/\$relay_failed = 1;/, 'a relay that answers nothing is remembered');
+like($listing_controller, qr/my \$remote_uuid = \$relay_failed \? ''/, 'so the fallback listing is rendered as this machine, not the picked one');
+like($listing_controller, qr/remote_failed =>/, 'and the answer tells the browser the relay failed');
+like($js, qr/var actual_remote_uuid = \(response\.remote_uuid !== undefined\)/, 'the tab adopts the machine the listing actually came from');
+like($js, qr/tab\.remote_uuid = actual_remote_uuid;/, 'so its later visits stay on that machine');
+unlike($js, qr/tab\.remote_uuid = remote_uuid;/, 'and no longer assumes the picked machine answered');
+
 done_testing();

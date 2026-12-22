@@ -961,12 +961,15 @@ sub remote_machine_lister {
 	}
 	if ($data->{'limit'}) {
 		if ($data->{'limit'} == 1) {
-			$remote_machines = $remote_machines->[0];
-		} else {
-			splice @{$remote_machines}, $data->{'limit'};
+			return $remote_machines->[0];
 		}
+		splice @{$remote_machines}, $data->{'limit'};
 	}
-	return $remote_machines;
+	# db_select->hashes hands back a Mojo::Collection; callers test
+	# `ref ... eq 'ARRAY'` on this roster (the relay's uuid/signatorial
+	# fallback did, and always fell through to an empty second lookup),
+	# so hand back the plain arrayref every caller dereferences.
+	return [ @{$remote_machines} ];
 
 
 
