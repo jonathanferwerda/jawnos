@@ -314,18 +314,21 @@ subs::preload($_) for qw(
 	is(&JawnOSTest::ymd($year->{'timestamp'}), '2027-01-14',
 		'a bare year moves the year and keeps the month and day');
 	my @y = localtime($year->{'timestamp'} / 1000);
-	is($y[2], 15, 'and keeps the clock time the appointment had');
+	is(0 + &subs::clock_zone_text($year->{'timestamp'}, &subs::clock_zone_house(), '%H'), 15,
+		'and keeps the clock time the appointment had (read in the house zone)');
 
 	my $md = &Manager::guide_update_changes($target, { when => '2-27' });
 	is(&JawnOSTest::ymd($md->{'timestamp'}), '2026-02-27',
 		'a month-day correction moves the day and keeps the year');
 	my @m = localtime($md->{'timestamp'} / 1000);
-	is($m[2], 15, 'and its clock time');
+	is(0 + &subs::clock_zone_text($md->{'timestamp'}, &subs::clock_zone_house(), '%H'), 15,
+		'and its clock time (read in the house zone)');
 
 	my $full = &Manager::guide_update_changes($target, { when => '2027-03-04 09:30' });
 	my @g = localtime($full->{'timestamp'} / 1000);
 	is(&JawnOSTest::ymd($full->{'timestamp'}), '2027-03-04', 'a full moment still moves everything');
-	is($g[2], 9, 'including the hour');
+	is(0 + &subs::clock_zone_text($full->{'timestamp'}, &subs::clock_zone_house(), '%H'), 9,
+		'including the hour (read in the house zone)');
 	is($g[1], 30, 'and the minute');
 
 	ok(!defined &Manager::guide_correction_ms('sometime soon', $target),

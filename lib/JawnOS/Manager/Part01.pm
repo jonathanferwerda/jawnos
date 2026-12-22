@@ -221,6 +221,13 @@ sub time_machine_read {
 	my ($spec, $timestamp, $deep, $time_only) = @_;
 	return undef unless defined $spec && $spec =~ /\S/;
 	$timestamp = &subs::rightNow() unless defined $timestamp;
+	# The phrase is read on the person's clock, not the worker's: the box keeps
+	# UTC, so a written date resolved here kept the UTC time of day and a
+	# late-evening "dec 23" (23:57 EST = 04:57 UTC) landed at 04:57 UTC on the
+	# 23rd - still Dec 22 in the house zone, and an all-day press floored it
+	# there by day_span, a day early. The habit branch below already adopts
+	# the house zone for the same reason.
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my $ms = &subs::resolve_when($spec, $timestamp);
 	# a date with a name still attached ("sept 11 attacks") is an event, not that
 	# date: the guide reads it, and the plain date is kept only if it has nothing
@@ -310,6 +317,7 @@ sub time_machine_read {
 		my $guide = &guide_time_machine($spec, $timestamp, $time_only);
 		$ms = $guide if defined $guide;
 	}
+	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return $ms;
 }
 

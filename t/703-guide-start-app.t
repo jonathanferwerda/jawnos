@@ -22,7 +22,11 @@
 #           ("after dinner", "at dinner", "around dinner time") resolve to the
 #           moments they name.
 #           guide_when_ms reads the plan's words as the moment the stage route
-#           writes.
+#           writes. A written date keeps the house time of day: on a UTC box a
+#           late-evening phrase (23:57 EST) used to resolve to the small UTC
+#           hours of the named date, which is still the evening before in the
+#           house zone - so an all-day appointment for that date was floored
+#           by day_span to the day before it.
 
 use strict;
 use warnings;
@@ -408,6 +412,12 @@ is_deeply(
 			'2026-12-13 18:00', 'the time machine alone reads "around dinner time" as the meal');
 		is($house->(Manager::time_machine_resolve('about dinner time', timegm(0, 0, 21, 13, 11, 2026) * 1000)),
 			'2026-12-13 18:00', 'and "about dinner time" the same way');
+		# 04:57 UTC is 23:57 EST the night before: a written date keeps that
+		# house time of day, so "dec 23" is the evening of the 23rd, not the
+		# small hours of the 22nd in the house zone. An all-day press floored
+		# the UTC reading to Dec 22.
+		is($house->(Manager::time_machine_resolve('dec 23', timegm(0, 57, 4, 22, 11, 2026) * 1000)),
+			'2026-12-23 23:57', 'a written date is read with the house time of day, not the box UTC');
 		my $around_clock = help::delayed_intent_plan('I want to take a walk around 3pm');
 		is($around_clock->{'action'}, 'say',
 			'"around 3pm" is a clock the meal matcher leaves alone');

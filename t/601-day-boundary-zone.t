@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Device2.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Recall.pm lib/JawnOS/Domain/LifeVoice.pm lib/JawnOS/Manager/Part28.pm
+# tests-for: lib/JawnOS/Domain/Device2.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Recall.pm lib/JawnOS/Domain/LifeVoice.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Part01.pm
 # covers:    "Today" is the person's calendar, not the box's. The house keeps its
 #            operating-system clock on UTC on purpose, so period_bounds used to
 #            start the day at midnight UTC; the Guide's prompt even told the model
@@ -103,6 +103,10 @@ like($guide, qr/clock_zone_adopt\(&subs::clock_zone_house\(\)\)/,
 my $part28 = read_file(root() . '/lib/JawnOS/Manager/Part28.pm');
 like($part28, qr/clock_zone_adopt\(&subs::clock_zone_house\(\)\)/,
 	'help_where parses a written moment in the house zone');
+
+my $part01 = read_file(root() . '/lib/JawnOS/Manager/Part01.pm');
+like($part01, qr/clock_zone_adopt\(&subs::clock_zone_house\(\)\)/,
+	'the time machine reads a written date in the house zone, so a late-evening phrase keeps its day');
 
 # --- a span is not a calendar period ---------------------------------------
 {
