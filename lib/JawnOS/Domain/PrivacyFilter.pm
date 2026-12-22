@@ -20,13 +20,14 @@ package subs;
 # Placeholders are readable: restored categories get numbered tokens such as
 # [[EMAIL_1]] or [[ANATOMY_4]], and the reply can be mapped back locally before
 # the person sees it, so the provider never needed the original value. Categories
-# whose restore default is off use fixed labels ([redacted credential],
-# [expletive], [redacted id]) and are never mapped back. Locator and agent
-# output use fixed labels too (privacy_filter_index_state), so the same word
-# always becomes the same token across calls and processes.
+# whose restore is off uses a fixed label ([redacted credential],
+# [expletive], [redacted id]) and is not mapped back. Locator and agent output use fixed
+# labels too (privacy_filter_index_state), so the same word always becomes the
+# same token across calls and processes.
 #
-# Policy: the default applies to every remote provider; local and peer Ollama are
-# left alone unless the setting says mode "all". A setting is JSON in
+# Policy: the default applies to every remote provider; local Ollama is left
+# alone unless the setting says mode "all", while a peer machine's Ollama is
+# filtered like a remote provider. A setting is JSON in
 # __president/privacy_filter and may override categories, restore, extra_terms
 # and per-provider categories. A caller can pass opt->{privacy_filter} as 0 or a
 # partial config hash for one call.
@@ -702,6 +703,32 @@ sub _pf_fixture_name {
 	return 0;
 }
 
+# Contact columns are not always person names: device and app labels (desktop,
+# phone, self, ...) and email addresses would otherwise hide ordinary words in
+# every prompt and tool result. Fixture rows and these obvious non-names are
+# skipped; a real person name is still hidden.
+my %PF_NON_NAME_WORDS = map { $_ => 1 } qw(
+	self me you system admin administrator house home local remote device dev desktop
+	laptop phone mobile tablet watch hub server coding pen guide voice mail sms chat
+	calendar weather clock camera music store health office market budget folders files
+	settings configure email password secret token null none unknown
+);
+
+sub _pf_name_candidate {
+	my ($name) = @_;
+	return 0 unless defined $name && !ref $name;
+	my $n = "$name";
+	$n =~ s/^\s+|\s+$//g;
+	$n =~ s/\s+/ /g;
+	return 0 unless length $n;
+	return 0 if $n =~ /^[\d\W_]+$/;
+	return 0 if _pf_fixture_name($n);
+	return 0 if $n =~ /\@/ || $n =~ m{^(?:https?|ftp)://}i;
+	return 0 if $n =~ /^\+?[\d\s().\-]{7,}$/;
+	return 0 if $n =~ /^[a-z][a-z0-9._-]*$/ && $PF_NON_NAME_WORDS{$n};
+	return 1;
+}
+
 my @KNOWN_NAME_SOURCES = (
 	[ 'people', 'name' ],
 	[ 'mailbox', 'contact' ],
@@ -727,8 +754,8 @@ sub privacy_filter_known_names() {
 		my (%seen, @out);
 		for my $t (split /[,\n]/, "$env") {
 			$t =~ s/^\s+|\s+$//g;
-			next unless length $t;
-			next if $t =~ /^[\d\W_]+$/;
+			$t =~ s/\s+/ /g;
+			next unless _pf_name_candidate($t);
 			$t = substr($t, 0, 120);
 			next if $seen{lc $t}++;
 			push @out, $t;
@@ -788,9 +815,7 @@ sub privacy_filter_known_names() {
 		$n = "$n";
 		$n =~ s/^\s+|\s+$//g;
 		$n =~ s/\s+/ /g;
-		next unless length $n;
-		next if $n =~ /^[\d\W_]+$/;
-		next if _pf_fixture_name($n);
+		next unless _pf_name_candidate($n);
 		$n = substr($n, 0, 120);
 		next if $seen{lc $n}++;
 		push @clean, $n;
@@ -1293,6 +1318,34 @@ sub _pf_count {
 	return;
 }
 
+# Placeholder shielding: each category pass rewrites the text, so a term in a
+# later category (a custom name such as "phone", a sensitive phrase) would
+# otherwise match the words inside a token an earlier pass produced (3145344,
+# [redacted email]) and corrupt it. Every token produced or already present in
+# the input is held as a control-character sentinel during apply and swapped back
+# after the last pass; no word regex can match a sentinel.
+our $PF_SHIELD;
+
+sub _pf_shield_token {
+	my ($token) = @_;
+	return $token unless ref $PF_SHIELD eq 'HASH';
+	my $n = $PF_SHIELD->{'n'}++;
+	my $id = '';
+	do { $id = chr(1 + ($n % 8)) . $id; $n = int($n / 8); } while ($n > 0);
+	my $key = "\x00\x1f" . $id . "\x1f\x00";
+	$PF_SHIELD->{'map'}{$key} = defined $token ? "$token" : '';
+	return $key;
+}
+
+sub _pf_shield_restore {
+	my ($text) = @_;
+	return $text unless defined $text && !ref $text;
+	return $text unless ref $PF_SHIELD eq 'HASH' && ref $PF_SHIELD->{'map'} eq 'HASH' && %{ $PF_SHIELD->{'map'} };
+	my $map = $PF_SHIELD->{'map'};
+	$text =~ s/(\x00\x1f[\x01-\x08]+\x1f\x00)/exists $map->{$1} ? $map->{$1} : $1/ge;
+	return $text;
+}
+
 sub _pf_take {
 	my ($state, $prefix, $category, $value, $no_restore) = @_;
 	_pf_count($state, $category, 1);
@@ -1319,15 +1372,15 @@ sub _pf_take {
 			$state->{'restore_map'}{$ph} = $value;
 			$state->{'vault_dirty'} = 1 if defined $state->{'scope'};
 		}
-		return $ph;
+		return _pf_shield_token($ph);
 	}
-	return $FIXED_TOKEN{$prefix} || $FIXED_TOKEN{$category} || '[redacted]';
+	return _pf_shield_token($FIXED_TOKEN{$prefix} || $FIXED_TOKEN{$category} || '[redacted]');
 }
 
 sub _pf_credential {
 	my ($state, $label) = @_;
 	_pf_count($state, 'secret', 1);
-	return $label . '=[redacted credential]';
+	return _pf_shield_token($label . '=[redacted credential]');
 }
 
 sub _pf_credential_value_is_code {
@@ -1445,8 +1498,14 @@ sub _pf_clean_image_media {
 	}
 	if (ref $value eq 'HASH') {
 		my %copy = %$value;
-		$copy{'data'} = _pf_clean_image_data($copy{'data'})
-			if defined $copy{'data'} && !ref $copy{'data'};
+		for my $key (qw(data url)) {
+			next unless defined $copy{$key} && !ref $copy{$key};
+			$copy{$key} = _pf_clean_image_data($copy{$key});
+		}
+		for my $key (keys %copy) {
+			next if $key eq 'data' || $key eq 'url';
+			$copy{$key} = _pf_clean_image_media($copy{$key}) if ref $copy{$key};
+		}
 		return \%copy;
 	}
 	return $value;
@@ -1516,9 +1575,14 @@ sub _pf_state_term_re {
 
 sub privacy_filter_apply($state, $text) {
 	return $text unless ref $state eq 'HASH' && defined $text && !ref $text && length $text;
+	local $PF_SHIELD = { n => 0, map => {} };
 	my $policy = $state->{'policy'} || {};
 	my $cats = $policy->{'categories'} || {};
 	my $out = $text;
+	# Hold canonical placeholders and fixed labels already in the input so a
+	# later pass cannot rewrite another filter's token.
+	$out =~ s/(\[\[\s*[A-Za-z][A-Za-z0-9]*_[0-9A-Fa-f]+\s*\]\])/_pf_shield_token($1)/ge;
+	$out =~ s/(\[redacted(?: [A-Za-z][A-Za-z ]*)?\]|\[expletive\])/_pf_shield_token($1)/ge;
 
 	if ($cats->{'secret'}) {
 		# Whole Authorization schemes first, then URI userinfo, then label=value,
@@ -1588,7 +1652,7 @@ sub privacy_filter_apply($state, $text) {
 		}
 	}
 
-	return $out;
+	return _pf_shield_restore($out);
 }
 
 sub privacy_filter_restore($text, $state_or_map) {
@@ -1632,6 +1696,16 @@ sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 		return _pf_bool($media_cfg->{$kind}, $kind eq 'audio' ? 0 : 1);
 	};
 	my @out;
+	my $part_kind = sub {
+		my ($type) = @_;
+		$type = lc(defined $type ? "$type" : '');
+		return 'image' if $type =~ /^image/;
+		return 'audio' if $type =~ /^(?:input_)?audio/;
+		return 'video' if $type =~ /^video/;
+		return 'documents' if $type =~ /^document/;
+		return 'files' if $type =~ /^file/;
+		return undef;
+	};
 	my $clean_content = sub {
 		my ($c) = @_;
 		return privacy_filter_apply($state, $c) unless ref $c;
@@ -1640,12 +1714,14 @@ sub privacy_filter_outbound($provider, $role, $opt, $system_ref, $messages) {
 			for my $p (@$c) {
 				if (ref $p eq 'HASH') {
 					my $type = $p->{'type'} // '';
-					next if $type =~ /^image/i && !$media_on->('image');
-					next if $type =~ /^(?:input_)?audio/i && !$media_on->('audio');
-					next if $type =~ /^video/i && !$media_on->('video');
+					my $kind = $part_kind->($type);
+					next if defined $kind && !$media_on->($kind);
 					my %copy = %$p;
+					if (defined $kind && $kind eq 'image') {
+						%copy = %{ _pf_clean_image_media(\%copy) };
+					}
 					if (defined $copy{'text'} && !ref $copy{'text'}
-						&& $type !~ /^(?:image|input_audio|audio|document)/i) {
+						&& (!defined $kind || $kind eq 'documents' || $kind eq 'files')) {
 						$copy{'text'} = privacy_filter_apply($state, $copy{'text'});
 					}
 					push @parts, \%copy;
@@ -1713,7 +1789,7 @@ sub privacy_filter_stream_push($state, $kind, $piece, $sink) {
 	$buf = '' unless defined $buf;
 	$buf .= defined $piece ? "$piece" : '';
 	my $hold = 0;
-	if ($buf =~ /(\[\[[A-Z0-9_]*\]?)\z/) { $hold = length($1); }
+	if ($buf =~ /(\[\[[A-Za-z0-9_]*\]?)\z/) { $hold = length($1); }
 	elsif ($buf =~ /(\[)\z/) { $hold = 1; }
 	$hold = 0 if $hold > 80;
 	my $emit = $hold ? substr($buf, 0, length($buf) - $hold) : $buf;

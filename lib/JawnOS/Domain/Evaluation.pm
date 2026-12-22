@@ -958,6 +958,16 @@ sub ai_image_edit {
 	my ($safe_ask, $pf_err) = $ai_privacy_text->($provider, 'image_edit', $ask, {});
 	return (undef, undef, $pf_err) if defined $pf_err;
 	$ask = $safe_ask;
+	# The uploaded picture may carry EXIF/GPS/text metadata; strip it before a
+	# remote edit call, the same way the model wire cleans an image part.
+	my $pf_policy = eval { defined &subs::privacy_filter_policy ? &subs::privacy_filter_policy($provider, 'image_edit', {}) : undef };
+	if (ref $pf_policy eq 'HASH' && $pf_policy->{'enabled'}) {
+		eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::_pf_clean_image_data;
+		if (defined &subs::_pf_clean_image_data) {
+			my $clean = eval { &subs::_pf_clean_image_data($image) };
+			$image = $clean if defined $clean && length $clean;
+		}
+	}
 
 	# OpenAI's edit endpoint takes the picture as a multipart file, never base64.
 	if ($provider eq 'openai' && $real =~ /gpt-image/i) {

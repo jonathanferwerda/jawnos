@@ -96,6 +96,26 @@ local *subs::setting_grabber = sub { '' };
 	unlike($payload->{prompt}, qr/jane\@example\.com/, 'the image edit prompt is filtered');
 }
 
+# image edit strips metadata from the picture as well as filtering the prompt
+{
+	$PFakeUA2048::FAIL2048 = 1;
+	local *subs::ai_model_provider = sub { 'cloudflare' };
+	my $png = "\x89PNG\r\n\x1a\n"
+		. pack('N', 13) . 'IHDR' . ("\0" x 13) . ("\0" x 4)
+		. pack('N', length('secret-location')) . 'tEXt' . 'secret-location' . ("\0" x 4)
+		. pack('N', 0) . 'IEND' . ("\0" x 4);
+	my $b64 = MIME::Base64::encode_base64($png, '');
+	my (undef, undef, $err) = subs::ai_image_edit({
+		model => 'cloudflare:test',
+		prompt => 'edit the picture',
+		image => $b64,
+	});
+	my $payload = $ua->{payloads}[-1]{payload};
+	my $clean = MIME::Base64::decode_base64($payload->{image});
+	like($clean, qr/^\x89PNG/s, 'the image bytes survive the edit request');
+	unlike($clean, qr/secret-location/, 'image metadata is stripped from the edit request');
+}
+
 # ---------------------------------------------------------------- video
 {
 	$PFakeUA2048::FAIL2048 = 1;

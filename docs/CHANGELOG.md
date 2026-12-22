@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-22
 
+- v0.1.6806 - privacy filter: shield placeholders, filter media content parts, trim non-name contacts, strip edited-image metadata
 - v0.1.6805 - warm windows: four-hour keep-alive for Ollama, whisper and piper
 - v0.1.6804 - guide: stack deterministic commands and resolve sound-alike app names
 - v0.1.6803 - sway desktop: borderless page flush with the screen edges; reap the usage swaymsg subscriber

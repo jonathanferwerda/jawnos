@@ -30,6 +30,11 @@ Envelope-style and JSON secret labels (`OPENAI_API_KEY=`, `"password": "..."`),
 whole `Authorization: Bearer` / `Basic` headers and URI userinfo
 (`postgres://user:pass@host`) are hidden too.
 
+A token or fixed label produced by one category (or already present in the
+input) is held as a control-character sentinel while the remaining categories
+run and swapped back at the end, so a later term such as a custom name `phone`
+cannot rewrite `3145344` or `[redacted email]`.
+
 Not covered automatically: non-English word lists (add terms with `extra_terms`),
 image/vision content (the text prompt is filtered and image metadata is stripped
 for remote calls, but the pixels themselves are not redacted; `media.image: 0`
@@ -49,9 +54,10 @@ embedding endpoint, so a local Ollama embedding call is untouched.
   other remote provider.
 - **Direct media and speech endpoints:** `Evaluation.pm` filters the text prompt
   for image generation, image editing, video generation (including Veo), and
-  text-to-speech; `ai_embedding_texts` filters every embedding batch for a remote
-  endpoint; `ai_transcribe_cloud_result` refuses raw cloud speech unless
-  `media.audio` is explicitly allowed.
+  text-to-speech, and `ai_image_edit` strips the uploaded picture's metadata
+  before the remote request; `ai_embedding_texts` filters every embedding batch
+  for a remote endpoint; `ai_transcribe_cloud_result` refuses raw cloud speech
+  unless `media.audio` is explicitly allowed.
 - **Coding `sql` tool:** `lib/JawnOS/Manager/Part29.pm` redacts secret/PII
   columns whole and filters every cell value and column header; the result
   reports how many values were replaced.
@@ -113,7 +119,10 @@ subagent handoffs without ever leaking a raw value to the provider.
   `~/.local/state/jawnos/privacy-vault/`), mode 0600, as a `PV1:` blob: PBKDF2
   (10000, SHA-256) over the machine house key (`~/.house.key`) plus the scope
   id, AES-256-GCM with the scope bound into the AAD. Only the placeholder map is
-  stored; secrets and profanity are fixed labels and are never persisted. It
+  stored; secrets and fixed labels (categories with restore off, including
+profanity by default) are never persisted. The MCP server turns restore on for
+profanity so a code comment can be read and written back, so a scoped thread's
+profanity tokens are stored like other restorable categories. It
   lives outside `~/.president`, which `./jawn` wipes at boot, and is never put
   in the database, sync or backups.
 - **Temporary.** A sliding expiry (default TTL 4h, under 5h) refreshes at most
@@ -172,15 +181,19 @@ categories, personal and anatomy restored, local Ollama untouched).
   are merged in automatically when `known_names` is on (default); set
   `known_names: 0` to turn that off. Short names that are also everyday words
   (`Will`, `May`, `Mark`) match case-sensitively. Fixture people rows (`test`,
-  `testing`, `Email Tester`, `phase1-test`, ...) are skipped, so test names and
-  code words such as `test`/`Test::More` stay readable in tool and locator output.
+  `testing`, `Email Tester`, `phase1-test`, ...), device/app labels
+  (`desktop`, `phone`, `self`, ...) and email addresses are skipped, so test
+  names and code words such as `test`/`Test::More` stay readable in tool and
+  locator output.
 - `known_places`: place names, house rooms and addresses to hide as `[[CUSTOM_n]]`.
 - `sensitive_terms`: extra health, financial, legal or relationship terms for the
   `sensitive` category; the built-in list covers common diagnosis, medication,
   condition and related words.
 - `media`: per-kind media policy for remote model calls. `image`, `video`, `files`
   and `documents` default to 1 (`media.image` also strips EXIF/text metadata from
-  JPEG/PNG/WebP data and drops the media key when 0); `audio` defaults to 0, which
+  JPEG/PNG/WebP data, including a `data:` URL and the image parts of a content
+  array, and drops the media key when 0; `files`/`documents` content parts obey
+  the same flags); `audio` defaults to 0, which
   drops audio media and refuses cloud and peer speech transcription. Set
   `media.audio: 1` to allow raw audio while the filter is on.
 - `vault`: the scoped agent-thread vault. `ttl` is the idle lifetime in seconds
@@ -211,7 +224,8 @@ for every tool/index call does not open the database each time;
 - `subs::privacy_filter_known_names` - cached person names from `people` and
   contact tables (or the `JAWNOS_PRIVACY_NAMES` test hook), merged into
   `extra_terms`; ambiguous short names are matched case-sensitively and fixture
-  rows are skipped by `_pf_fixture_name`.
+  rows, device/app labels and email addresses are skipped by `_pf_fixture_name`
+  and `_pf_name_candidate`.
 - `subs::privacy_filter_known_places` / `_pf_known_sensitive_terms` - configured
   place names and sensitive terms.
 - `subs::_pf_settings_ttl` - the pure-process settings cache lifetime (5s by
@@ -221,6 +235,9 @@ for every tool/index call does not open the database each time;
   state per call (or one scoped state per thread); `apply` returns filtered
   text, `restore` maps tokens back, `report` carries counts only (never hidden
   values).
+- `subs::_pf_shield_token` / `_pf_shield_restore` - hold generated tokens and
+  fixed labels, and tokens already in the input, as sentinels while the later
+  category passes run so a later term cannot rewrite an earlier placeholder.
 - `subs::privacy_filter_outbound` - filters a system prompt plus messages and
   takes the scope from `opt->{privacy_scope}`.
 - `subs::privacy_filter_flush` - saves a dirty scoped vault and slides its

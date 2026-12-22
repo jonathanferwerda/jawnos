@@ -714,4 +714,102 @@ sub run_script {
 	$db->disconnect;
 }
 
+# placeholder tokens are shielded from later category passes
+{
+	my $phone = join('-', '555', '123', '4567');
+	my $mail = join('@', 'jane', 'example.com');
+	my $ssn = join('-', '123', '45', '6789');
+	my $phone_tok = join('', '[', '[', 'PHONE_1', ']', ']');
+	my $email_tok = join('', '[', '[', 'EMAIL_2', ']', ']');
+	my $state = subs::privacy_filter_start(policy('alibaba', {
+		privacy_filter => { known_names => 0, extra_terms => ['phone', 'email', 'credential'],
+			sensitive_terms => ['address'] },
+	}));
+	my $orig = "call $phone, mail $mail, id $ssn";
+	my $out = subs::privacy_filter_apply($state, $orig);
+	like($out, qr/\[\[PHONE_1\]\]/, 'a custom term matching a token prefix does not rewrite the phone placeholder');
+	like($out, qr/\[\[EMAIL_1\]\]/, 'nor the email placeholder');
+	like($out, qr/\[redacted id\]/, 'nor a fixed label from an earlier pass');
+	is(subs::privacy_filter_restore($out, $state), "call $phone, mail $mail, id [redacted id]",
+		'and the shielded placeholders still restore to the original values');
+	my $already = "keeps $phone_tok and $email_tok intact";
+	is(subs::privacy_filter_apply($state, $already), $already,
+		'tokens already in the input are not re-filtered');
+}
+
+# contact-column non-names do not hide ordinary words, while a real name still does
+{
+	local $ENV{'JAWNOS_PRIVACY_NAMES'} = 'phone,self,desktop,Jordan';
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	my $out = subs::privacy_filter_apply($state, 'the phone, self and desktop note for Jordan');
+	like($out, qr/\bphone\b/, 'a device label in the contact list does not hide the word phone');
+	like($out, qr/\bself\b/, 'nor self');
+	like($out, qr/\bdesktop\b/, 'nor desktop');
+	unlike($out, qr/Jordan/, 'a real person name from the list is still hidden');
+}
+
+# media content parts obey the media policy and carry clean image data
+{
+	my $mail = join('@', 'jane', 'example.com');
+	my $png = "\x89PNG\r\n\x1a\n"
+		. pack('N', 13) . 'IHDR' . ("\0" x 13) . ("\0" x 4)
+		. pack('N', length('secret-location')) . 'tEXt' . 'secret-location' . ("\0" x 4)
+		. pack('N', 0) . 'IEND' . ("\0" x 4);
+	my $b64 = encode_base64($png, '');
+	my $system = 'Rules';
+	my $msgs = [ { role => 'user', content => [
+		{ type => 'text', text => 'look' },
+		{ type => 'image_url', image_url => { url => 'data:image/png;base64,' . $b64 } },
+	] } ];
+	my (undef, undef, $out) = subs::privacy_filter_outbound('openai', 'visual_assistant',
+		{ privacy_filter => { known_names => 0 } }, \$system, $msgs);
+	my $url = $out->[0]{'content'}[1]{'image_url'}{'url'};
+	$url =~ s/^data:[^,]*,//;
+	my $clean = decode_base64($url);
+	like($clean, qr/^\x89PNG/s, 'a content-part image survives');
+	unlike($clean, qr/secret-location/, 'and its metadata is stripped');
+	my $amd = [ { role => 'user', content => [
+		{ type => 'image', source => { type => 'base64', media_type => 'image/png', data => $b64 } },
+	] } ];
+	my (undef, undef, $aout) = subs::privacy_filter_outbound('anthropic', 'visual_assistant',
+		{ privacy_filter => { known_names => 0 } }, \$system, $amd);
+	unlike(decode_base64($aout->[0]{'content'}[0]{'source'}{'data'}), qr/secret-location/,
+		'an Anthropic image source is stripped too');
+	my $umsgs = [ { role => 'user', content => 'x',
+		images => [ { url => 'data:image/png;base64,' . $b64 } ] } ];
+	my (undef, undef, $uout) = subs::privacy_filter_outbound('openai', 'visual_assistant',
+		{ privacy_filter => { known_names => 0 } }, \$system, $umsgs);
+	my $uurl = $uout->[0]{'images'}[0]{'url'};
+	$uurl =~ s/^data:[^,]*,//;
+	unlike(decode_base64($uurl), qr/secret-location/, 'a top-level image url is stripped as well');
+	my $doc = [ { role => 'user', content => [
+		{ type => 'text', text => 'mail ' . $mail },
+		{ type => 'document', source => { type => 'base64', data => 'QUJD' } },
+		{ type => 'file', file => { data => 'QUJD' } },
+	] } ];
+	my (undef, undef, $dout) = subs::privacy_filter_outbound('openai', 'test',
+		{ privacy_filter => { known_names => 0, media => { documents => 0, files => 0 } } }, \$system, $doc);
+	is(scalar @{ $dout->[0]{'content'} }, 1, 'media.files/documents=0 drop content parts');
+	like($dout->[0]{'content'}[0]{'text'}, qr/\[\[EMAIL_1\]\]/, 'the text part is still filtered');
+	my (undef, undef, $don) = subs::privacy_filter_outbound('openai', 'test',
+		{ privacy_filter => { known_names => 0, media => { documents => 1, files => 1 } } }, \$system, $doc);
+	is(scalar @{ $don->[0]{'content'} }, 3, 'and keep them when allowed');
+}
+
+# streaming holds a lowercase placeholder split across deltas
+{
+	my $mail = join('@', 'jane', 'example.com');
+	my $state = subs::privacy_filter_start(policy('alibaba', { privacy_filter => { known_names => 0 } }));
+	my $filtered = subs::privacy_filter_apply($state, 'mail ' . $mail);
+	my ($tok) = $filtered =~ /(\[\[EMAIL_\d+\]\])/;
+	ok(defined $tok, 'the filtered text carries an email token');
+	my @seen;
+	my $sink = sub { push @seen, $_[1] };
+	my $lc = lc($tok // '');
+	subs::privacy_filter_stream_push($state, 'text', substr($lc, 0, 5), $sink);
+	subs::privacy_filter_stream_push($state, 'text', substr($lc, 5), $sink);
+	subs::privacy_filter_stream_finish($state, $sink);
+	like(join('', @seen), qr/\Q$mail\E/, 'a lowercase placeholder split across deltas restores');
+}
+
 done_testing();
