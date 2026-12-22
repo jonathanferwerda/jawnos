@@ -8,6 +8,7 @@ without the desktop stack.
 """
 
 import math
+import os
 
 DEFAULT_TOP = 40
 DEFAULT_BOTTOM = 8
@@ -21,6 +22,7 @@ DEFAULT_MARGIN = 6
 # frozen page still hands the glass over after this window.
 LAYOUT_HEARTBEAT_SECONDS = 30.0
 LAYOUT_FRESH_SECONDS = 40.0
+LAYOUT_BEAT_FILENAME = "voice-widget-layout.beat"
 
 
 def box(left, top, width, height):
@@ -468,6 +470,21 @@ def spot_hinted(spot, hint, now, radius=HINT_RADIUS):
         return False
     radius = max(0.0, float(radius))
     return abs(left - hleft) <= radius and abs(top - htop) <= radius
+
+
+def layout_beat_path(state_dir):
+    """The tiny file the manager refreshes on every accepted layout report."""
+    return os.path.join(str(state_dir or ""), LAYOUT_BEAT_FILENAME)
+
+
+def layout_beat_read(state_dir):
+    """The page's last layout report time (epoch seconds), or 0.0."""
+    try:
+        with open(layout_beat_path(state_dir), "r", encoding="utf-8") as fh:
+            beat = float(fh.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0.0
+    return beat if beat > 0 else 0.0
 
 
 def layout_report_fresh(at, now, max_age=None):

@@ -406,6 +406,10 @@ like($placement, qr{def layout_obstacles_fresh}, 'and the focused-page obstacle 
 like($placement, qr{LAYOUT_HEARTBEAT_SECONDS = 30\.0}, 'layout freshness is aligned with the page\'s 30s heartbeat');
 like($placement, qr{LAYOUT_FRESH_SECONDS = 40\.0}, 'with one heartbeat plus slack');
 like($placement, qr{def layout_report_fresh}, 'one freshness check for every widget layout decision');
+like($placement, qr{LAYOUT_BEAT_FILENAME = "voice-widget-layout\.beat"}, 'the heartbeat filename is shared');
+my $voice_py = do { open my $fh, '<', "$root/desktop/jawnos_desktop/voice.py" or die $!; local $/; <$fh> };
+like($voice_py, qr{placement\.layout_beat_read\(core_paths\.state_dir\(\)\)}, 'the listener reads the page heartbeat');
+like($voice_py, qr{placement\.layout_report_fresh\(beat, time\.time\(\)\)}, 'and uses the same freshness window as the widget');
 like($widget, qr{layout_every = min\(every, 6\)}, 'the Idle layout poll stays inside the freshness window');
 like($widget, qr{not placement\.layout_report_fresh\(at, time\.time\(\)\)}, 'the widget uses the shared freshness check');
 like($placement, qr{def remember_spot}, 'a person\'s drop is remembered as a usual spot');

@@ -35,7 +35,7 @@ import threading
 import time
 import uuid
 
-from . import core, core_paths, session, usage
+from . import core, core_paths, placement, session, usage
 
 RATE = 16000
 FRAME_SAMPLES = 160
@@ -645,9 +645,11 @@ def desktop_device_id():
 def ui_focused():
     """True when the manager page (or its companion) is the focused window.
 
-    The page reports this in the layout file the floating Jawn already reads;
-    a report older than two minutes is treated as absent so a closed page does
-    not keep claiming the room."""
+    The page reports this in the layout file the floating Jawn reads, and every
+    accepted layout report refreshes the separate beat file. When a beat exists
+    it is the page's own report clock, using the same placement.LAYOUT_FRESH_SECONDS
+    window as the widget; a layout file with no beat (an older manager) still
+    falls back to its own `at` stamp with the two-minute cutoff."""
     path = os.path.join(core_paths.state_dir(), "voice-widget-layout.json")
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -656,6 +658,9 @@ def ui_focused():
         return False
     if not isinstance(data, dict) or not data.get("focused"):
         return False
+    beat = placement.layout_beat_read(core_paths.state_dir())
+    if beat > 0:
+        return placement.layout_report_fresh(beat, time.time())
     at = data.get("at")
     if isinstance(at, (int, float)) and at > 0:
         try:

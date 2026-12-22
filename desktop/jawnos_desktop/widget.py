@@ -5056,9 +5056,6 @@ class FloatingJawn:
     def _layout_file_path(self):
         return os.path.join(core_paths.state_dir(), "voice-widget-layout.json")
 
-    def _layout_beat_path(self):
-        return os.path.join(core_paths.state_dir(), "voice-widget-layout.beat")
-
     def _read_layout_file(self):
         try:
             with open(self._layout_file_path(), "r", encoding="utf-8") as fh:
@@ -5066,14 +5063,6 @@ class FloatingJawn:
         except (OSError, ValueError):
             return None
         return layout if isinstance(layout, dict) else None
-
-    def _read_layout_beat(self):
-        try:
-            with open(self._layout_beat_path(), "r", encoding="utf-8") as fh:
-                beat = float(fh.read().strip() or 0)
-        except (OSError, ValueError):
-            return 0.0
-        return beat if beat > 0 else 0.0
 
     def _watch_layout_file(self):
         """React the moment the page writes a moved window or fullscreen change.
@@ -5106,7 +5095,7 @@ class FloatingJawn:
             # The page's layout heartbeat: the report is alive, even when its
             # content did not change, so keep the layout fresh without waking
             # the avoidance pass.
-            beat = self._read_layout_beat()
+            beat = placement.layout_beat_read(core_paths.state_dir())
             if beat > 0:
                 with self.layout_lock:
                     self.layout_at = min(beat, time.time())

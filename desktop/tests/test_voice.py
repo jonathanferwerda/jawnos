@@ -892,6 +892,28 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(voice.load_settings().get("preference"), "avoid")
         self.assertEqual(voice.DEFAULTS.get("preference"), "auto")
 
+    def test_ui_focus_follows_the_page_heartbeat(self):
+        state = os.path.join(os.environ["XDG_STATE_HOME"], "jawnos")
+        os.makedirs(state, exist_ok=True)
+        layout_path = os.path.join(state, "voice-widget-layout.json")
+        beat_path = os.path.join(state, "voice-widget-layout.beat")
+        # A fresh beat beats a stale layout `at` stamp.
+        with open(layout_path, "w", encoding="utf-8") as fh:
+            json.dump({"focused": True, "at": 1000}, fh)
+        with open(beat_path, "w", encoding="utf-8") as fh:
+            fh.write(str(int(time.time())))
+        self.assertTrue(voice.ui_focused())
+        # A stale beat is ignored even when the layout still says focused.
+        with open(beat_path, "w", encoding="utf-8") as fh:
+            fh.write(str(int(time.time() - 1000)))
+        self.assertFalse(voice.ui_focused(), "a stale page heartbeat is ignored")
+        # A fresh beat does not resurrect a layout that says the page is away.
+        with open(layout_path, "w", encoding="utf-8") as fh:
+            json.dump({"focused": False, "at": int(time.time() * 1000)}, fh)
+        with open(beat_path, "w", encoding="utf-8") as fh:
+            fh.write(str(int(time.time())))
+        self.assertFalse(voice.ui_focused())
+
     def test_ui_focus_comes_from_the_page_layout(self):
         path = os.path.join(os.environ["XDG_STATE_HOME"], "jawnos",
                             "voice-widget-layout.json")

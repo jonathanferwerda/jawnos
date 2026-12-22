@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
@@ -306,6 +307,18 @@ class PlacementTest(unittest.TestCase):
         self.assertEqual(
             placement.movement_line("escape", None, (5.6, 7.2), obstacles=[]),
             "thejawn reason=escape from=? to=6,7 obstacles=0")
+
+    def test_layout_beat_file_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(placement.layout_beat_read(tmp), 0.0)
+            path = placement.layout_beat_path(tmp)
+            self.assertTrue(path.endswith(placement.LAYOUT_BEAT_FILENAME))
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("1234.5")
+            self.assertEqual(placement.layout_beat_read(tmp), 1234.5)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("not a number")
+            self.assertEqual(placement.layout_beat_read(tmp), 0.0)
 
     def test_layout_freshness_covers_the_page_heartbeat(self):
         self.assertEqual(placement.LAYOUT_HEARTBEAT_SECONDS, 30.0)

@@ -330,10 +330,11 @@ Layout freshness is the page's 30 s heartbeat plus slack
 window, so a focused but still page never reads as stale and makes adaptive
 flash both Jawns. Every layout report also refreshes a separate heartbeat file
 (`voice-widget-layout.beat`) without rewriting the watched layout file; the
-widget reads it through the layout GET and its directory watch, and the page
-beacons a `focused:false` report on `pagehide`, so a closed or crashed page
-hands the glass back instead of leaving the widget believing a stale
-`focused:true` layout is still live.
+widget reads it through the layout GET and its directory watch, and both the
+widget and the wake listener's `ui_focused()` use that same freshness window.
+The page beacons a `focused:false` report on `pagehide`, so a closed or
+crashed page hands the glass back instead of leaving a surface believing a
+stale `focused:true` layout is still live.
 
 A voice turn shares the typed Guide's abilities: the deterministic intent chain,
 the general `data` read, definitions, gestures and app actions run through
