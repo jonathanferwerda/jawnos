@@ -250,22 +250,26 @@ sub say_piper_argv {
 	my $piper = &subs::say_piper_binary();
 	return () unless $piper;
 	if ($device eq 'mobile') {
-		my $loader = JawnOS::Platform::tool_path('ld-linux-aarch64.so.1');
-		$loader = $ENV{'PREFIX'} . '/bin/ld-linux-aarch64.so.1'
-			if (!defined $loader || !length $loader)
-				&& defined $ENV{'PREFIX'} && length $ENV{'PREFIX'};
-		$loader = &subs::home('~/../usr/bin/ld-linux-aarch64.so.1')
-			unless defined $loader && length $loader;
-		$loader = '' unless defined $loader && length $loader && -x $loader;
-		if (length $loader) {
-			my $libexec = &subs::say_piper_dir(&subs::say_piper_dir($loader)) . '/libexec/glibc';
-			my $bundle = &subs::say_piper_dir($piper);
-			return ($loader, '--library-path', "$libexec:$bundle", $piper)
-				if -d $libexec && -d $bundle;
-		}
-		if ($piper eq &subs::home('~/.local/share/jawnos/piper/piper')) {
+		my $installed = &subs::home('~/.local/share/jawnos/piper/piper');
+		if ($piper eq $installed) {
+			my $loader = JawnOS::Platform::tool_path('ld-linux-aarch64.so.1');
+			$loader = $ENV{'PREFIX'} . '/bin/ld-linux-aarch64.so.1'
+				if (!defined $loader || !length $loader)
+					&& defined $ENV{'PREFIX'} && length $ENV{'PREFIX'};
+			$loader = &subs::home('~/../usr/bin/ld-linux-aarch64.so.1')
+				unless defined $loader && length $loader;
+			$loader = '' unless defined $loader && length $loader && -x $loader;
+			if (length $loader) {
+				my $libexec = &subs::say_piper_dir(&subs::say_piper_dir($loader)) . '/libexec/glibc';
+				my $bundle = &subs::say_piper_dir($piper);
+				return ($loader, '--library-path', "$libexec:$bundle", $piper)
+					if -d $libexec && -d $bundle;
+			}
 			my $runner = JawnOS::Platform::tool_path('glibc-runner');
 			return ($runner, $piper) if $runner;
+			# A glibc bundle with no loader here cannot run under bionic; say so
+			# rather than handing the caller a binary exec will refuse.
+			return ();
 		}
 	}
 	return ($piper);
@@ -1216,7 +1220,8 @@ sub piper_server_spawn {
 			'--port', &piper_server_port(), '--log', $log);
 		# Every leading runner element (the glibc loader and its --library-path,
 		# or a glibc-runner launcher) goes to the daemon ahead of the piper binary.
-		push @cmd, map { ('--runner', $_) } @{$argv}[0 .. $#{$argv} - 1]
+		# --runner=VALUE keeps a value like --library-path from looking like an option.
+		push @cmd, map { ('--runner=' . $_) } @{$argv}[0 .. $#{$argv} - 1]
 			if scalar(@{$argv}) > 1;
 		my $espeak_dir = (@{ $espeak || [] } >= 2 && $espeak->[0] eq '--espeak_data')
 			? $espeak->[1] : '';

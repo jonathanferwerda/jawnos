@@ -251,6 +251,12 @@ require(root() . '/perl/crew.pl');
 	};
 	is_deeply([ subs::say_piper_argv() ], [ $runner, $piper ],
 		'a host with only glibc-runner still wraps piper with it');
+	{
+		local *JawnOS::Platform::tool_path = sub { return undef };
+		local $ENV{'PREFIX'} = '';
+		is_deeply([ subs::say_piper_argv() ], [],
+			'a glibc bundle with no loader is refused rather than exec-refused');
+	}
 }
 {
 	no warnings 'redefine';
