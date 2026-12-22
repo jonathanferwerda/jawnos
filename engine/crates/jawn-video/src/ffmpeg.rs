@@ -61,6 +61,8 @@ pub struct FfmpegSource {
     stderr_tail: Arc<Mutex<String>>,
     index: u64,
     finished: bool,
+    /// True for a live camera input (V4L2); a camera cannot seek.
+    camera: bool,
 }
 
 /// The rate the RGBA pipe actually carries: the cap when one is set, else the
@@ -120,6 +122,22 @@ impl FfmpegSource {
         Self::open(path.into(), width, height, fps, None, Some(fps_cap))
     }
 
+    /// Open a live V4L2 camera on `device` through one ffmpeg child.
+    ///
+    /// The camera is captured at `width`x`height`, `fps` and handed back as
+    /// tightly packed RGBA, the same frame contract a file decode uses. A
+    /// camera has no seek and no probe: the caller names the mode, and a
+    /// missing camera or ffmpeg is a [`SourceError::Io`] when the source is
+    /// built.
+    pub fn camera(
+        device: impl Into<PathBuf>,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+    ) -> Result<Self, SourceError> {
+        Self::open_camera(device.into(), width, height, fps)
+    }
+
     /// Like [`FfmpegSource::scaled`], but also drops frames to `fps_cap`.
     pub fn scaled_capped(
         path: impl Into<PathBuf>,
@@ -175,6 +193,45 @@ impl FfmpegSource {
             stderr_tail: spawned.stderr_tail,
             index: 0,
             finished: false,
+            camera: false,
+        })
+    }
+
+    fn open_camera(
+        device: PathBuf,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+    ) -> Result<Self, SourceError> {
+        if width == 0 || height == 0 {
+            return Err(SourceError::InvalidConfig(
+                "camera source needs a non-zero width and height".to_string(),
+            ));
+        }
+        let frame_bytes = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(BYTES_PER_PIXEL))
+            .ok_or_else(|| {
+                SourceError::InvalidConfig(
+                    "camera frame dimensions overflow the address space".to_string(),
+                )
+            })?;
+        let spawned = spawn_ffmpeg_args(camera_arguments(&device, width, height, fps))?;
+        Ok(Self {
+            width,
+            height,
+            fps,
+            frame_bytes,
+            scale: None,
+            fps_cap: None,
+            path: device,
+            child: spawned.child,
+            stdout: spawned.stdout,
+            stderr_reader: Some(spawned.stderr_reader),
+            stderr_tail: spawned.stderr_tail,
+            index: 0,
+            finished: false,
+            camera: true,
         })
     }
 
@@ -262,7 +319,11 @@ impl FfmpegSource {
 
 impl Source for FfmpegSource {
     fn name(&self) -> &'static str {
-        "ffmpeg"
+        if self.camera {
+            "camera"
+        } else {
+            "ffmpeg"
+        }
     }
 
     fn next_frame(&mut self) -> Result<Option<Frame>, SourceError> {
@@ -345,6 +406,11 @@ impl Source for FfmpegSource {
     /// `pts` of the first new frame matches the seek position. A target at or
     /// before zero starts from the beginning.
     fn seek_to(&mut self, pts_ns: i64) -> Result<(), SourceError> {
+        if self.camera {
+            return Err(SourceError::InvalidConfig(
+                "a camera source cannot seek".to_string(),
+            ));
+        }
         let target = pts_ns.max(0);
         // Stop and reap a live decoder exactly once; a finished one was already
         // reaped by `next_frame`.
@@ -410,6 +476,11 @@ fn spawn_ffmpeg(
         scale,
         fps_cap,
     );
+    spawn_ffmpeg_args(arguments)
+}
+
+/// Spawn one ffmpeg child for an already built argument list.
+fn spawn_ffmpeg_args(arguments: Vec<String>) -> Result<Spawned, SourceError> {
     let mut command = Command::new("ffmpeg");
     command
         .args(&arguments)
@@ -505,6 +576,33 @@ fn decode_arguments(
     }
     args.extend(
         ["-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+            .iter()
+            .map(|part| part.to_string()),
+    );
+    args
+}
+
+/// The ffmpeg argument list for a live V4L2 camera.
+///
+/// The input options select the device, its capture mode and its rate; the
+/// output is raw RGBA on stdout, exactly like a file decode. `-an` keeps the
+/// pipe video-only. Kept pure so a test can pin the capture contract without
+/// a camera or ffmpeg on the machine.
+fn camera_arguments(device: &Path, width: u32, height: u32, fps: FrameRate) -> Vec<String> {
+    let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"]
+        .iter()
+        .map(|part| part.to_string())
+        .collect();
+    args.push("-f".to_string());
+    args.push("v4l2".to_string());
+    args.push("-framerate".to_string());
+    args.push(format!("{}/{}", fps.numerator, fps.denominator));
+    args.push("-video_size".to_string());
+    args.push(format!("{width}x{height}"));
+    args.push("-i".to_string());
+    args.push(device.to_string_lossy().into_owned());
+    args.extend(
+        ["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
             .iter()
             .map(|part| part.to_string()),
     );
@@ -936,6 +1034,34 @@ mod tests {
         let args = decode_arguments(path, 0.0, false, None, Some(FrameRate::new(24_000, 1_001)));
         let filter = args.iter().position(|a| a == "-vf").expect("an fps filter");
         assert_eq!(args[filter + 1], "fps=24000/1001");
+    }
+
+    #[test]
+    fn camera_arguments_capture_the_named_v4l2_mode_as_rgba() {
+        let device = Path::new("/dev/video2");
+        let args = camera_arguments(device, 640, 480, FrameRate::hz(10));
+        let joined = args.join(" ");
+        assert!(
+            args.windows(2).any(|w| w == ["-f", "v4l2"]),
+            "the input is a v4l2 device: {joined}"
+        );
+        assert!(
+            args.windows(2).any(|w| w == ["-framerate", "10/1"]),
+            "the capture rate is named before the input: {joined}"
+        );
+        assert!(
+            args.windows(2).any(|w| w == ["-video_size", "640x480"]),
+            "the capture mode is named before the input: {joined}"
+        );
+        let input = args.iter().position(|a| a == "-i").expect("an input flag");
+        assert_eq!(args[input + 1], "/dev/video2");
+        assert!(args.contains(&"-an".to_string()), "the camera is video-only: {joined}");
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        assert!(joined.ends_with("-f rawvideo -pix_fmt rgba -"), "{joined}");
+        assert!(
+            !args.contains(&"-hwaccel".to_string()),
+            "a camera has no hardware decode flag: {joined}"
+        );
     }
 
     #[test]

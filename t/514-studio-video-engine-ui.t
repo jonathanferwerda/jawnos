@@ -95,6 +95,8 @@ like($engine, qr/action:\s*'stop'/, 'the part sends the stop action');
 # --- the source object -------------------------------------------------------
 like($engine, qr/studio_video_engine_source/, 'the part reads the source selector');
 like($engine, qr/studioVideoCameraMode/, 'camera mode is honoured by the source');
+like($engine, qr/studioVideoEngineCameraDevice/, 'a native engine camera device is honoured by the source');
+like($engine, qr/kind: 'camera',/, 'the source sends the native camera kind');
 like($engine, qr/studioVideoCameraProgramSource\(\)/, 'the program camera is a source');
 like($engine, qr/kind:\s*'test'/, 'the test choice builds a test source');
 like($engine, qr/kind:\s*'take',\s*src:\s*src/, 'the take choice carries the selected take src');

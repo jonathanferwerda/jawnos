@@ -1814,6 +1814,20 @@ sub action_44023 {
 	return;
 }
 
+# GET /manager/studio/cameras
+#
+# The Studio camera picker's native V4L2 devices, read from the video engine.
+# A missing engine is its usual {ok:0,error} sentence; the page falls back to
+# the browser camera path when the list is unavailable.
+sub action_44047 {
+	my $c = shift;
+	require JawnOS::Video::Engine;
+	my $answer = eval { &JawnOS::Video::Engine::video_engine_cameras() };
+	$answer = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+		unless ref $answer eq 'HASH';
+	$c->render(json => $answer);
+}
+
 # GET /manager/studio/take_file
 #
 # Serve one take the engine or the browser recorded for this Studio. The engine

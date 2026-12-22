@@ -256,6 +256,17 @@ enum SourceSpec {
         /// The configured frame rate.
         fps: FrameRate,
     },
+    /// A native V4L2 camera captured by one ffmpeg child.
+    Camera {
+        /// The device node, for example `/dev/video0`.
+        device: PathBuf,
+        /// The requested capture width.
+        width: u32,
+        /// The requested capture height.
+        height: u32,
+        /// The requested capture rate.
+        fps: FrameRate,
+    },
 }
 
 impl SourceSpec {
@@ -267,6 +278,7 @@ impl SourceSpec {
             SourceSpec::Gst { .. } => "gst",
             SourceSpec::Test { .. } => "test-pattern",
             SourceSpec::Publish { .. } => "publish",
+            SourceSpec::Camera { .. } => "camera",
         }
     }
 
@@ -278,6 +290,7 @@ impl SourceSpec {
             SourceSpec::Gst { width, height, .. } => (*width, *height),
             SourceSpec::Test { width, height, .. } => (*width, *height),
             SourceSpec::Publish { width, height, .. } => (*width, *height),
+            SourceSpec::Camera { width, height, .. } => (*width, *height),
         }
     }
 
@@ -289,6 +302,7 @@ impl SourceSpec {
             SourceSpec::Gst { .. } => None,
             SourceSpec::Test { .. } => None,
             SourceSpec::Publish { .. } => None,
+            SourceSpec::Camera { .. } => None,
         }
     }
 
@@ -300,6 +314,7 @@ impl SourceSpec {
             SourceSpec::Gst { .. } => None,
             SourceSpec::Test { .. } => None,
             SourceSpec::Publish { .. } => None,
+            SourceSpec::Camera { .. } => None,
         }
     }
 
@@ -311,6 +326,7 @@ impl SourceSpec {
             SourceSpec::Gst { fps, .. } => *fps,
             SourceSpec::Test { fps, .. } => *fps,
             SourceSpec::Publish { fps, .. } => *fps,
+            SourceSpec::Camera { fps, .. } => *fps,
         }
     }
 
@@ -326,6 +342,7 @@ impl SourceSpec {
             SourceSpec::Gst { .. } => None,
             SourceSpec::Test { .. } => None,
             SourceSpec::Publish { .. } => None,
+            SourceSpec::Camera { .. } => None,
         }
     }
 }
@@ -648,7 +665,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality or status",
+                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras or status",
             )
         }
     };
@@ -667,9 +684,10 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "broadcast_quality" => broadcast_quality_command(engine, object),
         "remote_begin" | "remote_answer" | "remote_ice" | "remote_input" | "remote_camera"
         | "remote_poll" | "remote_close" => remote_command(engine, object, action),
+        "cameras" => cameras_command(),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality or status"
+            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras or status"
         )),
     }
 }
@@ -1753,6 +1771,7 @@ fn parse_source(
         }
         "ffmpeg" => resolve_ffmpeg(source, max_height, max_fps),
         "gst" => resolve_gst(source),
+        "camera" => resolve_camera(source),
         "publish" => {
             let id = source
                 .get("id")
@@ -1774,7 +1793,7 @@ fn parse_source(
             })
         }
         other => Err(format!(
-            "unknown source kind {other:?}; expected \"ffmpeg\", \"gst\", \"test\" or \"publish\""
+            "unknown source kind {other:?}; expected \"ffmpeg\", \"gst\", \"test\", \"publish\" or \"camera\""
         )),
     }
 }
@@ -1872,6 +1891,81 @@ fn parse_readahead_ms(plan: &Map<String, Value>) -> Result<u64, String> {
         .filter(|millis| millis.is_finite() && *millis >= 0.0)
         .ok_or_else(|| "plan \"readahead_ms\" must be a non-negative integer".to_string())?;
     Ok((millis.round() as u64).min(MAX_READAHEAD_MS))
+}
+
+/// Resolve a live V4L2 camera source. The device must be a node under /dev/
+/// (for example `/dev/video0`); the caller names the capture mode and the
+/// engine refuses a relative or non-device path before ffmpeg is spawned.
+fn resolve_camera(source: &Map<String, Value>) -> Result<SourceSpec, String> {
+    let device = match source.get("device") {
+        Some(Value::String(text)) => text.trim().to_string(),
+        Some(Value::Null) | None => "/dev/video0".to_string(),
+        Some(_) => return Err("camera \"device\" must be a string path".to_string()),
+    };
+    if device.is_empty() || device.len() > 4096 {
+        return Err("camera \"device\" must be a bounded device path".to_string());
+    }
+    if device.chars().any(char::is_control) {
+        return Err("camera \"device\" contains a control character".to_string());
+    }
+    let path = PathBuf::from(&device);
+    if !path.starts_with("/dev/") {
+        return Err("camera \"device\" must name a device under /dev/ (for example /dev/video0)".to_string());
+    }
+    let width = optional_u32(source, "width")?.unwrap_or(1280);
+    let height = optional_u32(source, "height")?.unwrap_or(720);
+    validate_dimensions(width, height)?;
+    let fps = optional_fps(source)?.unwrap_or(FrameRate::hz(15));
+    Ok(SourceSpec::Camera {
+        device: path,
+        width,
+        height,
+        fps,
+    })
+}
+
+/// Enumerate the machine's V4L2 capture nodes for the Studio camera picker.
+///
+/// A non-Linux machine answers `supported: false` with an empty list so the
+/// caller falls back to the browser camera path; a missing /dev entry is an
+/// empty list, not an error.
+fn cameras_command() -> String {
+    let mut cameras: Vec<Value> = Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = fs::read_dir("/dev") {
+            let mut found: Vec<(u32, String)> = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let Some(rest) = name.strip_prefix("video") else {
+                    continue;
+                };
+                let Ok(index) = rest.parse::<u32>() else {
+                    continue;
+                };
+                let label = fs::read_to_string(format!("/sys/class/video4linux/{name}/name"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                found.push((index, label));
+            }
+            found.sort_by_key(|(index, _)| *index);
+            for (index, label) in found {
+                cameras.push(json!({
+                    "path": format!("/dev/video{index}"),
+                    "name": label,
+                    "index": index,
+                }));
+            }
+        }
+    }
+    json!({
+        "ok": 1,
+        "supported": cfg!(target_os = "linux"),
+        "cameras": cameras,
+    })
+    .to_string()
 }
 
 /// Resolve a GStreamer source, or explain the missing feature.
@@ -2938,6 +3032,14 @@ fn build_plain_source(spec: &SourceSpec, publish: &PublishHub) -> Result<Box<dyn
             || Err(format!("publish source {id:?} is not bound in this plan")),
             |source| Ok(Box::new(source) as Box<dyn Source>),
         ),
+        SourceSpec::Camera {
+            device,
+            width,
+            height,
+            fps,
+        } => FfmpegSource::camera(device, *width, *height, *fps)
+            .map(|source| Box::new(source) as Box<dyn Source>)
+            .map_err(|error| error.to_string()),
     }
 }
 
@@ -8037,6 +8139,68 @@ mod tests {
         let metadata = fs::metadata(&path).expect("the recording exists");
         assert!(metadata.len() > 0, "the recording is not empty");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_camera_source_is_planned_and_can_be_enumerated() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {
+                    "kind": "camera", "device": "/dev/video2",
+                    "width": 640, "height": 480, "fps": 10
+                },
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "camera plan: {planned}");
+        assert_eq!(planned["source"], "camera");
+        match engine.source.as_ref() {
+            Some(SourceSpec::Camera {
+                device,
+                width,
+                height,
+                fps,
+            }) => {
+                assert_eq!(device, Path::new("/dev/video2"));
+                assert_eq!((*width, *height), (640, 480));
+                assert_eq!(*fps, FrameRate::hz(10));
+            }
+            other => panic!("the program did not resolve to camera: {other:?}"),
+        }
+
+        let listed = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"cameras"}"#,
+        ));
+        assert_eq!(listed["ok"], 1, "camera list: {listed}");
+        assert!(listed["cameras"].is_array(), "cameras is an array: {listed}");
+    }
+
+    #[test]
+    fn a_camera_source_refuses_a_path_outside_dev() {
+        let mut engine = Engine::new();
+        for bad in ["relative", "/tmp/video0"] {
+            let plan = json!({
+                "cmd": "video",
+                "action": "plan",
+                "plan": {
+                    "source": {"kind": "camera", "device": bad},
+                    "sinks": [{"kind": "preview", "port": 0}]
+                }
+            })
+            .to_string();
+            let refused = reply(&handle_line(&mut engine, &plan));
+            assert_eq!(refused["ok"], 0, "bad device {bad}: {refused}");
+            assert!(
+                refused["error"].as_str().unwrap_or("").contains("/dev/"),
+                "the refusal names the /dev rule: {refused}"
+            );
+        }
     }
 
     #[test]

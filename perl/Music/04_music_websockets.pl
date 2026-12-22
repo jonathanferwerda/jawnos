@@ -3046,10 +3046,34 @@ sub studio_video_source_resolve {
 			unless defined $id;
 		return (undef, { kind => 'publish', id => $id });
 	}
+	if ($kind eq 'camera') {
+		# A native V4L2 camera the engine opens itself. The device must be a
+		# bounded node under /dev/; the engine refuses the same shape again
+		# before ffmpeg is spawned, so the manager only keeps the wire clean.
+		my $device = $source->{'device'};
+		$device = '' unless defined $device && !ref $device;
+		return ('the camera source needs a device under /dev/ (for example /dev/video0)', undef)
+			unless $device =~ m{\A/dev/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z};
+		my %bounds = (
+			width  => [ 1280, 16, 8192 ],
+			height => [ 720, 16, 8192 ],
+			fps    => [ 15, 1, 60 ],
+		);
+		my %spec = ( kind => 'camera', device => $device );
+		for my $key (qw(width height fps)) {
+			my ($default, $min, $max) = @{ $bounds{$key} };
+			my $value = $source->{$key};
+			$value = $default unless defined $value && !ref $value && length $value;
+			return ("the camera source $key must be an integer from $min to $max", undef)
+				unless !ref $value && $value =~ /\A\d+\z/ && $value >= $min && $value <= $max;
+			$spec{$key} = $value + 0;
+		}
+		return (undef, \%spec);
+	}
 	return studio_video_source_file($source->{'path'}) if $kind eq 'path';
 	return studio_video_source_take($source->{'src'}) if $kind eq 'take';
 	return studio_video_source_music() if $kind eq 'music';
-	return ('the video source must be test, path, take, music or publish', undef);
+	return ('the video source must be test, path, take, music, publish or camera', undef);
 }
 
 # Defaults and caps for a switch's transition. A field the browser sends as
@@ -3536,6 +3560,8 @@ sub studio_video_command {
 		if $action eq 'resume';
 	return &JawnOS::Video::Engine::video_engine_status()
 		if $action eq 'status';
+	return &JawnOS::Video::Engine::video_engine_cameras()
+		if $action eq 'cameras';
 	if ($action eq 'param') {
 		my $name = $d->{'name'};
 		return { ok => 0, error => 'a video parameter needs a control name' }

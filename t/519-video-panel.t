@@ -140,6 +140,12 @@ like($switcher, qr/\$\(document\)\.on\('click', '#studio_video_sources \.studio_
 
 # --- multi-camera ------------------------------------------------------------
 like($switcher, qr/function studioVideoCameras\(\)/, 'the switcher enumerates the live cameras');
+like($switcher, qr/\/manager\/studio\/cameras/, 'the page asks the manager for the engine cameras');
+like($switcher, qr/function studioVideoEngineCamerasLoad\(/, 'one loader fetches the native camera list');
+like($switcher, qr/data-video-kind': 'engine_camera/, 'a native camera is a source kind of its own');
+like($switcher, qr/kind: 'camera',/, 'a native camera source is planned as a camera');
+like($switcher, qr/studioVideoEngineCameraDevice = device/, 'choosing a native camera remembers its device');
+like($switcher, qr/studioVideoCameraFallback\(\)/, 'the browser camera path stays the fallback');
 like($switcher, qr/media\.active[^\n]*media\.video/, 'only an active video channel is a camera');
 like($switcher, qr/plug\['type'\] !== 'usermedia'/, 'a camera is a usermedia plug');
 like($switcher, qr/plug\['av'\][^\n]*indexOf\('v'\)/, 'the plug must carry a video kind');

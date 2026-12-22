@@ -945,8 +945,14 @@ absent on the house box. The remaining unmeasured items are listed there.
   media roots (symlinks resolved); `take` accepts a server-backed take (a
   `take_file` is WAV-only, so a recorded audio take is refused; a `blob:` URL
   means the take must be saved or imported first); `music` reads the player
-  cache and refuses a peer-owned track. A browser blob never reaches the
-  engine.
+  cache and refuses a peer-owned track; `camera` is a native V4L2 capture node
+  (`{kind:"camera", device:"/dev/videoN", width, height, fps}`) the engine
+  opens itself through ffmpeg's `v4l2` input. The engine's `cameras` action
+  lists the machine's `/dev/video*` nodes (path, name, index),
+  `GET /manager/studio/cameras` exposes that list, and the Video panel adds
+  those cameras to its source list. Choosing one takes the engine-native path;
+  the browser `publish` camera path remains the fallback when the engine or a
+  device is absent. A browser blob never reaches the engine.
 - `lib/JawnOS/Video/Clock.pm` and the supervisor's `feed_clock`: while the video
   engine is up, `perl/Video.pl` polls the audio transport status every 200 ms
   and forwards its `position` × `rate` as `master_sample`. A stopped or absent

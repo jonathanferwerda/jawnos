@@ -1,11 +1,12 @@
-# tests-for: perl/Music/04_music_websockets.pl
+# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm
 # covers:    The Studio video engine's source selector: the test default, a
 #            path resolved inside the same media roots /file_open uses (and
 #            refused when relative, climbing, missing, non-video or outside),
 #            a take's server URL resolved through the take-file or file_open
-#            rule, a browser blob refused with one sentence, and the Music
-#            app's current file read through its player cache when the helper
-#            exists and refused when it does not.
+#            rule, a browser blob refused with one sentence, a native V4L2
+#            camera source, the engine's camera list action and route, and the
+#            Music app's current file read through its player cache when the
+#            helper exists and refused when it does not.
 
 use strict;
 use warnings;
@@ -16,7 +17,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
-use File::Slurp qw(write_file);
+use File::Slurp qw(read_file write_file);
 use Cwd qw(abs_path);
 use JawnOSTest;
 use JawnOS::Video::Engine ();
@@ -272,7 +273,64 @@ subs::archive_root();
 	ok(defined $error, 'a publish source without an id is refused');
 
 	($error, $spec) = Manager::studio_video_source_resolve({ kind => 'dance' });
-	like($error, qr/publish/, 'the kind refusal now names publish too');
+	like($error, qr/camera/, 'the kind refusal names camera too');
+}
+
+# --- a native camera source names a /dev node -------------------------------
+
+{
+	my ($error, $spec) = Manager::studio_video_source_resolve({
+		kind => 'camera', device => '/dev/video0',
+	});
+	ok(!defined $error, 'a native camera source is accepted') or diag($error);
+	is_deeply($spec,
+		{ kind => 'camera', device => '/dev/video0', width => 1280, height => 720, fps => 15 },
+		'a native camera source keeps the device and the default mode');
+
+	($error, $spec) = Manager::studio_video_source_resolve({
+		kind => 'camera', device => '/dev/video2', width => 640, height => 480, fps => 10,
+	});
+	ok(!defined $error, 'a native camera source accepts an explicit mode') or diag($error);
+	is_deeply($spec,
+		{ kind => 'camera', device => '/dev/video2', width => 640, height => 480, fps => 10 },
+		'the explicit mode is carried');
+
+	for my $bad (undef, '', 'video0', '/tmp/video0', '/dev/../video0') {
+		($error, $spec) = Manager::studio_video_source_resolve({
+			kind => 'camera', defined $bad ? (device => $bad) : (),
+		});
+		ok(defined $error, 'a camera device outside /dev/ is refused');
+		like($error, qr#/dev/#, 'the refusal names the /dev/ rule');
+	}
+
+	($error, $spec) = Manager::studio_video_source_resolve({
+		kind => 'camera', device => '/dev/video0', width => 0,
+	});
+	ok(defined $error, 'a zero camera width is refused');
+	like($error, qr/width/, 'the refusal names the width');
+
+	($error, $spec) = Manager::studio_video_source_resolve({
+		kind => 'camera', device => '/dev/video0', fps => 120,
+	});
+	ok(defined $error, 'an unsupported camera rate is refused');
+	like($error, qr/fps/, 'the refusal names the rate');
+}
+
+# --- the engine's camera list and route --------------------------------------
+
+{
+	my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc9.pm");
+	my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
+	like($routes, qr/\[\s*44047\s*,\s*'get'\s*,\s*'\/manager\/studio\/cameras'\s*,\s*'action_44047'\s*\]/,
+		'GET /manager/studio/cameras is registered with its action');
+	like($controller, qr/^sub action_44047\b/m, 'the controller defines action_44047');
+
+	my $reply = { ok => 1, supported => 1, cameras => [{ path => '/dev/video0', name => 'Cam', index => 0 }] };
+	local *JawnOS::Video::Engine::video_engine_cameras = sub {
+		return $reply;
+	};
+	my $answer = Manager::studio_video_command('cameras', {});
+	is_deeply($answer, $reply, 'the cameras action relays the engine list');
 }
 
 # --- the command builds the engine plan from the resolved source -------------
@@ -295,6 +353,14 @@ subs::archive_root();
 	is($reply->{'ok'}, 1, 'a resolvable source is planned');
 	is_deeply($reply->{'plan'}{'source'}, { kind => 'ffmpeg', path => abs_path($video) },
 		'the plan carries the resolved absolute path');
+
+	$reply = Manager::studio_video_command('plan', {
+		source => { kind => 'camera', device => '/dev/video0', width => 640, height => 480, fps => 10 },
+	});
+	is($reply->{'ok'}, 1, 'a native camera source is planned');
+	is_deeply($reply->{'plan'}{'source'},
+		{ kind => 'camera', device => '/dev/video0', width => 640, height => 480, fps => 10 },
+		'the plan carries the resolved camera source');
 	is_deeply($reply->{'plan'}{'inserts'}, [], 'the plan starts with no inserts');
 	is_deeply($reply->{'plan'}{'sinks'}, [
 		{ kind => 'preview',   port => 0 },

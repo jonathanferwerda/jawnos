@@ -230,6 +230,13 @@ sub video_engine_status {
 	return video_engine_command({ cmd => 'video', action => 'status' });
 }
 
+# The machine's V4L2 capture nodes, for the Studio camera picker. A machine
+# without the engine answers the usual sentence; one with the engine but no
+# camera answers an empty list.
+sub video_engine_cameras {
+	return video_engine_command({ cmd => 'video', action => 'cameras' });
+}
+
 # Change the live MJPEG broadcast encoder's quality in place. `q` is ffmpeg's
 # `-q:v` and `height` caps the output; the worker drops and respawns only the
 # encoder, keeping the listener, its port and every viewer. With no broadcast

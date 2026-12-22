@@ -199,10 +199,13 @@ SKIP: {
 	my $remote_closed = JawnOS::Video::Engine::video_engine_remote_close();
 	ok($remote_closed->{'ok'}, 'remote close returns the decoded reply');
 
+	my $cameras = JawnOS::Video::Engine::video_engine_cameras();
+	ok($cameras->{'ok'}, 'cameras returns the decoded reply');
+
 	my @seen = logged_requests($log);
-	is(scalar @seen, 17, 'one request per wrapper call, over separate connections');
+	is(scalar @seen, 18, 'one request per wrapper call, over separate connections');
 	is_deeply([ map { $_->{'cmd'} } @seen ],
-		[qw(video video video video video video video param video video video video video video video video video)], 'each wrapper sends its own cmd');
+		[qw(video video video video video video video param video video video video video video video video video video)], 'each wrapper sends its own cmd');
 
 	is($seen[0]{'action'}, 'status', 'available probes with a status command');
 	is($seen[1]{'action'}, 'plan', 'plan sends the plan action');
@@ -242,6 +245,7 @@ SKIP: {
 	is($seen[14]{'jpeg_b64'}, '/wAA=', 'and forwards the frame');
 	is($seen[15]{'action'}, 'remote_poll', 'remote poll sends its action');
 	is($seen[16]{'action'}, 'remote_close', 'remote close sends its action');
+	is($seen[17]{'action'}, 'cameras', 'cameras sends its action');
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);

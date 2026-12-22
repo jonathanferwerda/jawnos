@@ -63,11 +63,23 @@ var studioVideoBroadcastMjpegSeq = -1;
 // the default, so the button still works on a page with no media file. A program
 // camera is the source while camera mode is on; choosing Test, Music or a take
 // in the source list turns that mode off.
+var studioVideoEngineCameraDevice = '';
 function studioVideoEngineSource() {
 	if (typeof studioVideoCameraMode !== 'undefined' && studioVideoCameraMode
 		&& typeof studioVideoCameraProgramSource === 'function') {
 		var camera = studioVideoCameraProgramSource();
 		if (camera) { return camera; }
+	}
+	if (studioVideoEngineCameraDevice) {
+		var size = (typeof STUDIO_VIDEO_CAMERA_SIZE !== 'undefined')
+			? STUDIO_VIDEO_CAMERA_SIZE : { width: 1280, height: 720, fps: 15 };
+		return {
+			kind: 'camera',
+			device: studioVideoEngineCameraDevice,
+			width: size.width,
+			height: size.height,
+			fps: size.fps
+		};
 	}
 	var choice = studioDom('#studio_video_engine_source').val() || 'test';
 	if (choice === 'music') { return { kind: 'music' }; }

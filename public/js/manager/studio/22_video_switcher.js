@@ -37,6 +37,14 @@ var studioVideoCameraMode = false;
 // The ports the engine's last plan/status reply named, and the live publishers.
 var studioVideoPublishPorts = {};
 var studioVideoPublishers = {};
+// Native V4L2 cameras the engine listed for the Studio picker, and whether the
+// page has asked for them. A machine with no engine or no camera leaves the
+// list empty and the existing browser camera path untouched.
+var studioVideoEngineCameras = [];
+var studioVideoEngineCamerasAsked = false;
+if (typeof studioVideoEngineCameraDevice === 'undefined') {
+	var studioVideoEngineCameraDevice = '';
+}
 
 function studioVideoCameraLabel(ch) {
 	ch = String(ch);
@@ -124,6 +132,39 @@ function studioVideoCameraPlanSources() {
 		displayed.push(name);
 	});
 	return { sources: sources, displayed: displayed };
+}
+
+// ---- native engine cameras --------------------------------------------------
+// The engine's own V4L2 capture nodes, offered beside the browser camera in
+// the source list. Choosing one makes the engine open the device itself; the
+// browser camera (publish) path remains the fallback when the engine or a
+// device is absent.
+function studioVideoEngineCameraLabel(cam) {
+	var name = (cam && cam.name) ? String(cam.name) : '';
+	var path = (cam && cam.path) ? String(cam.path) : '';
+	if (name && path) { return name + ' (' + path + ')'; }
+	return name || path || '';
+}
+
+function studioVideoEngineCamerasLoad(force) {
+	if (studioVideoEngineCamerasAsked && !force) { return; }
+	studioVideoEngineCamerasAsked = true;
+	$.ajax({
+		url: '/manager/studio/cameras',
+		type: 'GET',
+		dataType: 'json',
+		timeout: 5000
+	}).done(function (reply) {
+		if (reply && reply.ok && $.isArray(reply.cameras)) {
+			studioVideoEngineCameras = reply.cameras;
+			studioVideoSwitcherRender();
+		}
+		else {
+			studioVideoEngineCamerasAsked = false;
+		}
+	}).fail(function () {
+		studioVideoEngineCamerasAsked = false;
+	});
 }
 
 // Paint the program/preview markers on the tiles. A channel can only be one of
@@ -546,6 +587,29 @@ function studioVideoSwitcherRender() {
 			.text(studioVideoCameraLabel(preview)).appendTo(pv);
 		list.append(pv);
 	}
+	// Native engine cameras, when the engine listed them. They are program
+	// sources of their own and never open the browser camera path.
+	if (typeof studioVideoEngineCameras !== 'undefined' && studioVideoEngineCameras) {
+		$.each(studioVideoEngineCameras, function (_, cam) {
+			if (!cam || !cam.path) { return; }
+			var label = studioVideoEngineCameraLabel(cam);
+			var chosen = (typeof studioVideoEngineCameraDevice !== 'undefined')
+				&& studioVideoEngineCameraDevice === String(cam.path);
+			var engineCamera = $('<button type="button" class="studio_video_source studio_video_source_camera studio_video_source_engine_camera hover"></button>');
+			engineCamera.attr({
+				'data-video-kind': 'engine_camera',
+				'data-video-device': cam.path,
+				'data-video-label': studioVideoSwitcherText('Camera') + ' · ' + label,
+				'aria-pressed': chosen ? 'true' : 'false'
+			});
+			if (chosen) { engineCamera.addClass('studio_video_source_selected'); }
+			$('<span class="studio_video_source_track"></span>')
+				.text(studioVideoSwitcherText('Camera')).appendTo(engineCamera);
+			$('<span class="studio_video_source_name"></span>')
+				.text(label).appendTo(engineCamera);
+			list.append(engineCamera);
+		});
+	}
 	var rows = studioVideoSwitcherVideoTakes();
 	if (!rows.length) {
 		$('<span class="studio_video_sources_empty"></span>')
@@ -699,10 +763,11 @@ function studioVideoSwitcherChoose(button) {
 		return false;
 	}
 	var source = null;
-	if (kind === 'test') { studioVideoCameraMode = false; source = { kind: 'test' }; }
-	else if (kind === 'music') { studioVideoCameraMode = false; source = { kind: 'music' }; }
+	if (kind === 'test') { studioVideoCameraMode = false; studioVideoEngineCameraDevice = ''; source = { kind: 'test' }; }
+	else if (kind === 'music') { studioVideoCameraMode = false; studioVideoEngineCameraDevice = ''; source = { kind: 'music' }; }
 	else if (kind === 'take') {
 		studioVideoCameraMode = false;
+		studioVideoEngineCameraDevice = '';
 		var src = String(button.attr('data-video-src') || '');
 		if (!src) {
 			studioVideoSwitcherStatus(studioVideoSwitcherText(studioVideoSwitcherBlobText));
@@ -720,6 +785,7 @@ function studioVideoSwitcherChoose(button) {
 		// switch can blend them in place. The old program becomes the preview, so
 		// the pair stays published and a switch back is one press away.
 		var previous = parseInt(studioVideoDisplayed.program, 10);
+		studioVideoEngineCameraDevice = '';
 		studioVideoCameraSet('program', camera, true);
 		if (isFinite(previous) && previous > 0 && previous !== camera) {
 			studioVideoCameraSet('preview', previous, true);
@@ -727,6 +793,21 @@ function studioVideoSwitcherChoose(button) {
 		studioVideoCameraMode = true;
 		source = studioVideoCameraProgramSource();
 		if (!source) { return false; }
+	}
+	else if (kind === 'engine_camera') {
+		var device = String(button.attr('data-video-device') || '');
+		if (!device) { return false; }
+		studioVideoCameraMode = false;
+		studioVideoEngineCameraDevice = device;
+		var engineSize = (typeof STUDIO_VIDEO_CAMERA_SIZE !== 'undefined')
+			? STUDIO_VIDEO_CAMERA_SIZE : { width: 1280, height: 720, fps: 15 };
+		source = {
+			kind: 'camera',
+			device: device,
+			width: engineSize.width,
+			height: engineSize.height,
+			fps: engineSize.fps
+		};
 	}
 	else { return false; }
 	return studioVideoSwitcherSwitch(source, label);
@@ -796,6 +877,7 @@ $(document).on('click', '#studio_video_sources .studio_video_source', function (
 // camera selection is not silently substituted for the chosen Test/Music/take.
 $(document).on('change', '#studio_video_engine_source', function () {
 	studioVideoCameraMode = false;
+	if (typeof studioVideoEngineCameraDevice !== 'undefined') { studioVideoEngineCameraDevice = ''; }
 });
 
 // A tile press makes its camera the program; the small Preview button toggles
@@ -816,6 +898,7 @@ $(document).on('click', '#studio_video_monitors .studio_video_monitor_preview', 
 // The take list changes when media is imported or a take is recorded, so refresh
 // it when the panel is opened and when the Media sheet is rebuilt.
 $(document).on('click', '.studio_panel_task[data-panel="video"]', function () {
+	if (typeof studioVideoEngineCamerasLoad === 'function') { studioVideoEngineCamerasLoad(true); }
 	setTimeout(studioVideoSwitcherRender, 0);
 });
 $(document).on('click', '#studio_media_refresh, #studio_media_close', function () {
@@ -855,4 +938,4 @@ $(document).on('click', '#studio_video_bounce', function (e) {
 	studioVideoSwitcherStatus(studioVideoSwitcherText('Select a range or a video take with video in it first.'));
 });
 
-$(function () { studioVideoSwitcherRender(); studioVideoCamerasRender(); });
+$(function () { studioVideoSwitcherRender(); studioVideoCamerasRender(); studioVideoEngineCamerasLoad(); });
