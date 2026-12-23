@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6865 - studio: log camera share peer dial and watch failures
 - v0.1.6864 - studio: share engine cameras between machines over the signed peer rail
 - v0.1.6863 - grep: extend exact prefilter to lookarounds, backrefs and Unicode
 - v0.1.6862 - engine: verify wayland adapter on table and measure phone baseline

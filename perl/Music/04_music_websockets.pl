@@ -3847,6 +3847,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 			if ($err || !$stream) {
 				$st->{'closed'} = 1;
 				$stop_watch->();
+				eval { &subs::log_writer('studio camera peer ' . $id . ': loopback open failed: ' . ($err || 'no stream')) };
 				$reply->({ ok => 0, error => 'the camera stream could not be opened' });
 				eval { $c->finish };
 				return;
@@ -3864,6 +3865,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 				}
 				if (defined $parse_error) {
 					$st->{'closed'} = 1;
+					eval { &subs::log_writer('studio camera peer ' . $id . ': ' . $parse_error) };
 					$reply->({ ok => 0, error => $parse_error });
 					$close_stream->();
 					$stop_watch->();
@@ -3876,6 +3878,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 				return if $st->{'closed'};
 				$st->{'closed'} = 1;
 				my $watch_error = studio_camera_watch_error($st->{'id'});
+				eval { &subs::log_writer('studio camera peer ' . $id . ': ' . ($watch_error || 'stream ended')) };
 				$stop_watch->();
 				$reply->({ ok => 0, error => length $watch_error ? $watch_error : 'the camera stream stopped' });
 				eval { $c->finish };
@@ -4037,6 +4040,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 				unless ($tx && $tx->is_websocket) {
 					$st->{'closed'} = 1;
 					$st->{'peer_started'} = 0;
+					eval { &subs::log_writer('studio camera target ' . $target . ': dial failed (HTTP ' . (($tx && $tx->res) ? ($tx->res->code // '?') : '?') . ')') };
 					$reply->({ ok => 0, error => 'that machine did not answer' });
 					eval { $c->finish };
 					return;
