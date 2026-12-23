@@ -21,8 +21,11 @@ model, builds an index, and scores a gold set.
   `coding.js`. The full surface is **4,812 chunks** by the shipped chunker;
   `--paths` samples a subtree or file list and `--limit N` caps by whole files,
   keeping any file that holds a gold target.
-- **Chunk text:** the shipped `code_index_chunk_file` — one per top-level
-  `sub`/`function`: a header (`path kind name`; the line range lives in the row's
+- **Chunk text:** the shipped `code_index_chunk_file` (chunker 4) — one per
+  top-level `sub`/`function`, including JS `export`/arrow functions and class
+  methods and Perl `my $x = sub`; the end line follows brace depth with quoted
+  strings and comments stripped, so a nested block does not cut a chunk. A
+  header (`path kind name`; the line range lives in the row's
   columns, never in the embedded text, so a shift above a symbol does not
   re-embed it), a **words** line, the doc comment, then the body. The words line
   is the filtered body string
@@ -42,7 +45,15 @@ model, builds an index, and scores a gold set.
   runs a quoted, OR-joined match and uses **0.6 × cosine + 0.2 × lexical +
   0.2 × BM25** (BM25 normalised 0..1 across the candidates). Without FTS5, or
   when no term survives, it keeps the earlier **0.75 × cosine + 0.25 ×
-  lexical**. Either way it keeps at most four chunks per path.
+  lexical**. The lexical component gives a term in the symbol name or path a
+  small lift over one only in the body, and an exact symbol-name query adds a
+  direct-hit bonus. The path filter runs in SQL (`path = ? or path like ?
+  escape`), the schema/FTS flags are cached per db file shape, the path/name
+  word split is memoised per query, and on a corpus over 512 rows the vector
+  scan is narrowed to the union of the lexical and BM25 leaders. The cosine
+  uses PDL when available. Query embeddings are cached per model and text, the
+  ledger connection is reused and a duplicate query in the same minute is not
+  logged twice. Either way it keeps at most four chunks per path.
 - **Gold set:** short natural-language phrases **and** long imperative task
   prose of the shape the production prompt sends; one expected symbol each.
   Short and long are scored separately.
@@ -66,6 +77,15 @@ match the sample.
 
 Cold-load is removed by a warmup; times are wall-clock for the build of the
 210 chunks (embedding plus index write).
+
+## Incremental writes
+
+A build computes the delta by chunk id and text hash (plus the metadata
+columns, so a line shift updates `start`/`end` without re-embedding) and
+upserts only the changed rows, deleting ids that disappeared. The `chunk_fts`
+mirror follows the same delta (or is filled from all current rows when it was
+created empty beside existing chunks). `chunk(name)` and `chunk(path, start)`
+carry indexes for by-name lookup and path filtering.
 
 ## Live query shape
 

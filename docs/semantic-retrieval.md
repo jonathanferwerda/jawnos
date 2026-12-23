@@ -20,9 +20,20 @@ its page. The model backend embeds one text per topic; that text leads with the
 title, summary and declared/taught aliases, repeated, so the head is not pushed
 off the 4,000-character truncation by a long body. A help topic may declare its
 own `aliases` (the words people use for it), which the funnel catalog merges into
-the head for both backends. The index version is 2; a version 1 file is ignored
+the head for both backends. The index version is 4; an older file is ignored
 and rebuilt. Each document row also stores the hash of the text that produced
 its vector, so a model rebuild can reuse it (see *Incremental rebuilds*).
+
+Vectors are stored on disk as packed base64 float32 (`vector_f32`, `head_f32`,
+`body_f32`) rather than JSON number arrays, and `semantic_load` accepts either
+shape, so an index written by an older build still loads. A hashed index
+records `hash_version`; version 2 uses signed feature hashing (an independent
+sign hash per word), so colliding words cancel instead of always reinforcing,
+while an older unsigned index keeps answering with its own version until its
+next rebuild. A nomic model index records `prefix` and embeds documents with
+`search_document:` and queries with `search_query:`; an older prefixless nomic
+index is treated as stale and rebuilt once. The catalogue documents and token
+sets are memoised per process.
 
 ## Build and inspect
 
@@ -213,12 +224,12 @@ dev box's 104-topic × 512-dimension hashed index, the pure loop measured about
 catalogue and vector width; at the current size either is fast enough.
 
 The index carries `version`, `dim`, `backend`, `model`, `source_hash`, `built_at`
-and `embedded` (how many documents that build sent to the model), and each
-document carries `text_hash` and its vector. Bump `$SEMANTIC_VERSION` when the
-hashing or vector meaning changes; an old file is then ignored rather than read
-with the wrong meaning. The version stays 2 for the per-document hash: the
-vectors mean the same thing, and a hashless version 2 file simply refills the
-hashes on its next build.
+and `embedded` (how many documents that build sent to the model), plus
+`hash_version` on a hashed index and `prefix` on a nomic model index; each
+document carries `text_hash` and its packed vector fields. Bump
+`$SEMANTIC_VERSION` when the hashing or vector meaning changes; an old file is
+then ignored rather than read with the wrong meaning. A hashless older file
+simply refills the hashes on its next build.
 
 ## The scheduled rebuild
 
@@ -298,12 +309,15 @@ with the head twice before the body. The scope margin is 0.005 (was 0.01): a
 `semantic_query` keeps a short per-process memo of the full ranking, keyed by
 the index path, its mtime, the backend, the model and the query text. The
 caller's `limit` slices that ranking, every caller gets fresh row hashes (the
-scope adjusts scores in place), and writing the index clears the memo. Within
-one turn the lexical/semantic scope, the prompt action hint and the semantic
-shadow therefore share one embedding and one ranking instead of asking the
-embedder several times. The learned perceptron hint in `Guide.pm` is reused
-while the successful ledger rows it trained on are unchanged, so a voice turn
-that asks for the hint twice trains once.
+scope adjusts scores in place), and writing the index clears the memo. A second
+per-text vector cache (model + SHA-256 of the text) is shared by the model
+query and `semantic_rerank_rows`, so the scope, the rerank and a learned hint in
+one turn reuse the question vector and unchanged candidates instead of asking
+the embedder again; an injected embedder bypasses it. Both caches clear when
+the index is written. The embedding transport keeps one `Mojo::UserAgent` per
+process and re-applies its timeouts per call. The learned perceptron hint in
+`Guide.pm` is reused while the successful ledger rows it trained on are
+unchanged, so a voice turn that asks for the hint twice trains once.
 
 ## Current state
 

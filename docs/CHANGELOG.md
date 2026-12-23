@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6846 - semantic indexes: cache embeddings/catalogue, pack vectors, incremental code build
 - v0.1.6845 - docs: compositor-backed engine design note and slices
 - v0.1.6844 - webui: pause idle canvas repaint while the window is unfocused
 - v0.1.6843 - grep: stream git matches and accept repo-root path

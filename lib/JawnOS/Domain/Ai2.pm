@@ -1793,6 +1793,10 @@ sub ai_embedding_fallback_endpoint {
 	return { url => $url, key => $key, local => $local };
 }
 
+# One user agent per process: a turn can make several embedding calls (scope,
+# rerank, code index), and each Mojo::UserAgent->new builds a fresh connection
+# pool. The timeouts are re-applied per call.
+our $EMBED_UA;
 sub ai_embedding_texts {
 	my ($texts, $model, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1822,7 +1826,7 @@ sub ai_embedding_texts {
 		push @endpoints, $fallback if $fallback;
 	}
 	require Mojo::UserAgent;
-	my $ua = Mojo::UserAgent->new;
+	my $ua = ($EMBED_UA ||= Mojo::UserAgent->new);
 	# A query miss must not hang the Guide for the chat timeout: the embedding
 	# call is a bounded 4s connect / 10s request. A build sends a few batches and
 	# may take a little longer, but a dead provider fails fast and the cooldown in

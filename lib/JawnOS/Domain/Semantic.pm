@@ -63,10 +63,33 @@ our %SEMANTIC_QUERY_CACHE;
 my @SEMANTIC_QUERY_CACHE_ORDER;
 our $SEMANTIC_QUERY_CACHE_MAX = 32;
 our $SEMANTIC_QUERY_CACHE_TTL = 60;
+# Signed hashing is hash_version 2; an older hashed index keeps answering with
+# its own version until the next rebuild, so a model index is not re-embedded.
+our $SEMANTIC_HASH_VERSION = 2;
+# Tokenising every help topic, action and health term is the expensive part of
+# a catalogue rebuild or a stale check; memoise each text's token set.
+our %SEMANTIC_TOKENS_CACHE;
+my @SEMANTIC_TOKENS_CACHE_ORDER;
+our $SEMANTIC_TOKENS_CACHE_MAX = 1024;
+# A turn can embed the same question for the scope, the rerank and a learned
+# hint; cache vectors per model and text so only a new text reaches the model.
+our %SEMANTIC_EMBED_CACHE;
+my @SEMANTIC_EMBED_CACHE_ORDER;
+our $SEMANTIC_EMBED_CACHE_MAX = 256;
+our $SEMANTIC_EMBED_CACHE_TTL = 600;
+# The catalogue documents are derived from help topics, app actions and the
+# health vocabulary, none of which change inside a running process.
+our %SEMANTIC_DOCS_MEMO;
 
 sub _semantic_query_cache_clear {
 	%SEMANTIC_QUERY_CACHE = ();
 	@SEMANTIC_QUERY_CACHE_ORDER = ();
+	return 1;
+}
+
+sub _semantic_embed_cache_clear {
+	%SEMANTIC_EMBED_CACHE = ();
+	@SEMANTIC_EMBED_CACHE_ORDER = ();
 	return 1;
 }
 
@@ -152,6 +175,12 @@ sub _semantic_stem {
 # catalogue's own stop list and length rule come from voice_funnel_words.
 sub semantic_tokens {
 	my ($text) = @_;
+	$text = '' unless defined $text;
+	my $cacheable = length($text) <= 8000 ? 1 : 0;
+	if ($cacheable) {
+		my $hit = $SEMANTIC_TOKENS_CACHE{$text};
+		return $hit if ref $hit eq 'HASH';
+	}
 	my $set = eval { &voice_funnel_words($text) } || {};
 	$set = {} unless ref $set eq 'HASH';
 	my %out = %$set;
@@ -160,6 +189,14 @@ sub semantic_tokens {
 		$out{$syn} = 1 if length $syn;
 		my $stem = &_semantic_stem($word);
 		$out{$stem} = 1 if length($stem) && $stem ne $word;
+	}
+	if ($cacheable) {
+		$SEMANTIC_TOKENS_CACHE{$text} = \%out;
+		push @SEMANTIC_TOKENS_CACHE_ORDER, $text;
+		while (@SEMANTIC_TOKENS_CACHE_ORDER > $SEMANTIC_TOKENS_CACHE_MAX) {
+			my $old = shift @SEMANTIC_TOKENS_CACHE_ORDER;
+			delete $SEMANTIC_TOKENS_CACHE{$old} if defined $old;
+		}
 	}
 	return \%out;
 }
@@ -192,6 +229,14 @@ sub _semantic_dot {
 	my $limit = @{$a} < @{$b} ? @{$a} : @{$b};
 	for my $i (0 .. $limit - 1) { $sum += $a->[$i] * $b->[$i]; }
 	return $sum;
+}
+
+# Signed feature hashing (hash_version 2): the sign comes from an independent
+# hash of the word, so two words colliding in one slot tend to cancel instead
+# of always reinforcing. The expected inner product stays unbiased.
+sub _semantic_hash_sign {
+	my ($word) = @_;
+	return (&_semantic_hash("sign\x1f$word") & 1) ? -1 : 1;
 }
 
 # Expand synonyms and stems once, for a query or a document. The catalogue's
@@ -241,9 +286,27 @@ sub _semantic_doc_fields {
 # summary weights keep a page's own subject ahead of a passing mention. It is
 # the same help topic the lexical matcher reads, never a second copy.
 sub semantic_documents {
-	my @docs;
 	&_semantic_registry_ensure();
 	my $catalog = eval { &voice_funnel_catalog() } || [];
+	my @sig = (
+		scalar @{$catalog}, scalar @gb::app_actions,
+		(scalar(keys %help::topic) // 0),
+		map {
+			ref $_ eq 'HASH'
+				? (($_->{'id'} // '') . "\x1c" . ($_->{'title'} // '')
+					. "\x1c" . ($_->{'summary'} // '')
+					. "\x1c" . join(',', @{ ref $_->{'aliases'} eq 'ARRAY' ? $_->{'aliases'} : [] }))
+				: ''
+		} @{$catalog},
+		map { ref $_ eq 'HASH' ? (($_->{'app'} // '') . '/' . ($_->{'do'} // '')) : '' } @gb::app_actions,
+	);
+	my $sig = join("\x1d", @sig);
+	if (%SEMANTIC_DOCS_MEMO
+		&& ($SEMANTIC_DOCS_MEMO{'sig'} // '') eq $sig
+		&& ref $SEMANTIC_DOCS_MEMO{'docs'} eq 'ARRAY') {
+		return $SEMANTIC_DOCS_MEMO{'docs'};
+	}
+	my @docs;
 	foreach my $entry (@{$catalog}) {
 		next unless ref $entry eq 'HASH';
 		my $id = $entry->{'id'} // '';
@@ -327,6 +390,7 @@ sub semantic_documents {
 	# hear, so a paraphrase reaches the feel action and carries the canonical
 	# reading. It is data, rebuilt with the rest of the index.
 	push @docs, @{ &semantic_health_vocabulary_documents() };
+	%SEMANTIC_DOCS_MEMO = ( sig => $sig, docs => \@docs );
 	return \@docs;
 }
 
@@ -571,11 +635,47 @@ sub _semantic_model_row_cached {
 	};
 }
 
+# Vectors are stored as packed base64 float32 (four bytes a value) instead of
+# JSON number arrays: the file is several times smaller and loads without
+# parsing thousands of decimal numbers. semantic_load accepts both shapes, so an
+# index written by an older build still loads.
+sub _semantic_pack_vector {
+	my ($array) = @_;
+	return undef unless ref $array eq 'ARRAY';
+	require MIME::Base64;
+	return MIME::Base64::encode_base64(pack('f*', map { 0 + $_ } @{$array}), '');
+}
+
+sub _semantic_unpack_vector {
+	my ($b64) = @_;
+	return undef unless defined $b64 && !ref $b64 && length $b64;
+	require MIME::Base64;
+	my $bytes = eval { MIME::Base64::decode_base64($b64) };
+	return undef unless defined $bytes && length $bytes;
+	my @v = unpack('f*', $bytes);
+	return \@v;
+}
+
 # Write one built index atomically and describe it. The result carries the
 # backend and model so the CLI and the report can say what produced the file.
 sub _semantic_write_index {
 	my ($index, $path) = @_;
-	my $json = encode_json($index);
+	my %stored = %{$index};
+	my @stored_docs;
+	foreach my $row (@{ $index->{'docs'} || [] }) {
+		next unless ref $row eq 'HASH';
+		my %r = %{$row};
+		foreach my $field (qw(vector head body)) {
+			next unless ref $r{$field} eq 'ARRAY';
+			my $packed = &_semantic_pack_vector($r{$field});
+			next unless defined $packed;
+			$r{$field . '_f32'} = $packed;
+			delete $r{$field};
+		}
+		push @stored_docs, \%r;
+	}
+	$stored{'docs'} = \@stored_docs if @stored_docs;
+	my $json = encode_json(\%stored);
 	my $dir = $path;
 	$dir =~ s{/[^/]*\z}{};
 	File::Path::make_path($dir) if length($dir) && !-d $dir;
@@ -590,6 +690,7 @@ sub _semantic_write_index {
 	}
 	delete $SEMANTIC_CACHE{$path};
 	&_semantic_query_cache_clear();
+	&_semantic_embed_cache_clear();
 	return {
 		ok => 1,
 		path => $path,
@@ -624,6 +725,82 @@ sub _semantic_embed {
 	return $r;
 }
 
+# nomic-embed-text is trained with task prefixes; a query and a document are
+# embedded with their own prefix so a short question matches a longer page.
+# Other embedders take the plain text.
+sub _semantic_is_nomic {
+	my ($model) = @_;
+	return (defined $model && $model =~ /nomic/i) ? 1 : 0;
+}
+
+sub _semantic_prefix_document {
+	my ($model, $text) = @_;
+	return &_semantic_is_nomic($model) ? ('search_document: ' . $text) : $text;
+}
+
+sub _semantic_prefix_query {
+	my ($model, $text) = @_;
+	return &_semantic_is_nomic($model) ? ('search_query: ' . $text) : $text;
+}
+
+# The per-text vector cache: the scope, the rerank and a learned hint in one
+# turn all ask for the same question, and a rerank re-asks the same candidates.
+# An injected embedder (tests, a caller with its own transport) is never cached.
+sub _semantic_embed_cached {
+	my ($texts, $model, $opts) = @_;
+	$texts = [] unless ref $texts eq 'ARRAY';
+	return &_semantic_embed($texts, $model, $opts) unless @{$texts};
+	my $m = (defined $model && length $model) ? $model : 'nomic-embed-text';
+	my ($now, $ttl) = (time(), $SEMANTIC_EMBED_CACHE_TTL);
+	my (@out, @miss_idx, @miss_texts, @miss_key);
+	for my $i (0 .. $#{$texts}) {
+		my $raw = defined $texts->[$i] ? "$texts->[$i]" : '';
+		my $key = $m . "\x1f" . sha256_hex($raw);
+		my $hit = $SEMANTIC_EMBED_CACHE{$key};
+		if (ref $hit eq 'HASH' && $hit->{'at'} > $now - $ttl
+			&& ref $hit->{'vector'} eq 'ARRAY') {
+			$out[$i] = [ @{ $hit->{'vector'} } ];
+		}
+		else {
+			push @miss_idx, $i;
+			push @miss_texts, $texts->[$i];
+			push @miss_key, $key;
+		}
+	}
+	my (%result, $dim);
+	if (@miss_idx) {
+		my $r = &_semantic_embed(\@miss_texts, $m, $opts);
+		return $r unless ref $r eq 'HASH' && $r->{'ok'};
+		%result = %{$r};
+		$dim = $r->{'dim'};
+		my $embs = ref $r->{'embeddings'} eq 'ARRAY' ? $r->{'embeddings'} : [];
+		return { ok => 0, error => 'the embedding service returned no vectors' }
+			unless @{$embs} == @miss_idx;
+		for my $j (0 .. $#miss_idx) {
+			my $i = $miss_idx[$j];
+			my $vec = $embs->[$j];
+			$out[$i] = $vec;
+			next unless ref $vec eq 'ARRAY' && @{$vec};
+			my $copy = [ map { 0 + $_ } @{$vec} ];
+			$SEMANTIC_EMBED_CACHE{ $miss_key[$j] } = { at => $now, vector => $copy };
+			push @SEMANTIC_EMBED_CACHE_ORDER, $miss_key[$j];
+			while (@SEMANTIC_EMBED_CACHE_ORDER > $SEMANTIC_EMBED_CACHE_MAX) {
+				my $old = shift @SEMANTIC_EMBED_CACHE_ORDER;
+				delete $SEMANTIC_EMBED_CACHE{$old} if defined $old;
+			}
+		}
+	}
+	unless (defined $dim) {
+		my $first = $out[0];
+		$dim = ref $first eq 'ARRAY' ? scalar @{$first} : 0;
+	}
+	$result{'embeddings'} = \@out;
+	$result{'dim'} = $dim if defined $dim;
+	$result{'ok'} = 1;
+	$result{'model'} = $m unless defined $result{'model'};
+	return \%result;
+}
+
 # Build the index from the catalogue (or an explicit document list for a test).
 # The hashed backend reads the document frequency once and writes two fields;
 # the model backend asks the embedding service for one vector per topic. A
@@ -643,6 +820,10 @@ sub semantic_build {
 
 	if ($backend ne 'hashed') {
 		my $model = $opts->{'model'} // 'nomic-embed-text';
+		# nomic-embed-text is trained with task prefixes; an index records whether
+		# its stored vectors used them, so an older prefixless index still ranks
+		# with its own query format until it is rebuilt.
+		my $use_prefix = &_semantic_is_nomic($model) ? 1 : 0;
 		# A slow machine can cold-load the model for longer than a query may wait:
 		# a build takes its own batch size and timeout, set by the caller or the
 		# settings the scheduled rebuild uses.
@@ -671,6 +852,7 @@ sub semantic_build {
 			&& ($prev->{'version'} // 0) == $SEMANTIC_VERSION
 			&& ($prev->{'backend'} // '') eq $backend
 			&& ($prev->{'model'} // '') eq $model
+			&& int($prev->{'prefix'} // 0) == $use_prefix
 			&& ref $prev->{'docs'} eq 'ARRAY') {
 			foreach my $row (@{ $prev->{'docs'} }) {
 				next unless ref $row eq 'HASH';
@@ -694,7 +876,8 @@ sub semantic_build {
 			}
 			else {
 				push @embed_idx, $i;
-				push @texts, &_semantic_embed_text($doc);
+				my $text = &_semantic_embed_text($doc);
+				push @texts, ($use_prefix ? &_semantic_prefix_document($model, $text) : $text);
 			}
 		}
 
@@ -717,7 +900,10 @@ sub semantic_build {
 			}
 			if ($mismatch) {
 				%reuse = ();
-				my @all = map { &_semantic_embed_text($_) } @{$docs};
+				my @all = map {
+					my $text = &_semantic_embed_text($_);
+					$use_prefix ? &_semantic_prefix_document($model, $text) : $text;
+				} @{$docs};
 				&subs::subprocessor_keepalive();
 				my $full = &_semantic_embed(\@all, $model, $embed_opts);
 				&subs::subprocessor_keepalive();
@@ -751,6 +937,7 @@ sub semantic_build {
 			dim => $dim,
 			backend => $backend,
 			model => $model,
+			prefix => $use_prefix,
 			pdl => (&semantic_pdl_available() ? 1 : 0),
 			source_hash => &semantic_source_hash($docs),
 			built_at => int(time() * 1000),
@@ -780,11 +967,13 @@ sub semantic_build {
 		my @body_vec = (0) x $dim;
 		foreach my $word (keys %{$head}) {
 			my $slot = &_semantic_hash($word) % $dim;
-			$head_vec[$slot] += (1 + log($head->{$word})) * $idf[$slot];
+			my $sign = &_semantic_hash_sign($word);
+			$head_vec[$slot] += $sign * (1 + log($head->{$word})) * $idf[$slot];
 		}
 		foreach my $word (keys %{$body}) {
 			my $slot = &_semantic_hash($word) % $dim;
-			$body_vec[$slot] += (1 + log($body->{$word})) * $idf[$slot];
+			my $sign = &_semantic_hash_sign($word);
+			$body_vec[$slot] += $sign * (1 + log($body->{$word})) * $idf[$slot];
 		}
 		&_semantic_normalize(\@head_vec);
 		&_semantic_normalize(\@body_vec);
@@ -808,6 +997,7 @@ sub semantic_build {
 		version => $SEMANTIC_VERSION,
 		dim => $dim,
 		backend => 'hashed',
+		hash_version => $SEMANTIC_HASH_VERSION,
 		pdl => (&semantic_pdl_available() ? 1 : 0),
 		source_hash => &semantic_source_hash($docs),
 		built_at => int(time() * 1000),
@@ -833,6 +1023,18 @@ sub semantic_load {
 	return undef unless ref $index eq 'HASH';
 	return undef unless ($index->{'version'} // 0) == $SEMANTIC_VERSION;
 	return undef unless ref $index->{'docs'} eq 'ARRAY' && @{ $index->{'docs'} };
+	foreach my $row (@{ $index->{'docs'} }) {
+		next unless ref $row eq 'HASH';
+		foreach my $field (qw(vector head body)) {
+			next if ref $row->{$field} eq 'ARRAY';
+			my $packed = $row->{$field . '_f32'};
+			next unless defined $packed;
+			my $v = &_semantic_unpack_vector($packed);
+			next unless ref $v eq 'ARRAY';
+			$row->{$field} = $v;
+			delete $row->{$field . '_f32'};
+		}
+	}
 	$SEMANTIC_CACHE{$file} = { mtime => $mtime, index => $index };
 	return $index;
 }
@@ -872,7 +1074,8 @@ sub semantic_query {
 	my $backend = 'pure';
 	my @query;
 	if ($model_backend) {
-		my $emb = &_semantic_embed([$text], $index->{'model'});
+		my $embed_text = $index->{'prefix'} ? &_semantic_prefix_query($index->{'model'}, $text) : $text;
+		my $emb = &_semantic_embed_cached([$embed_text], $index->{'model'});
 		return { ok => 0, error => ((ref $emb eq 'HASH' && ($emb->{'error'} // '')) || 'the embedding service is unavailable') }
 			unless ref $emb eq 'HASH' && $emb->{'ok'};
 		@query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
@@ -884,10 +1087,12 @@ sub semantic_query {
 	else {
 		my $tokens = &semantic_tokens($text);
 		my $idf = ref $index->{'idf'} eq 'ARRAY' ? $index->{'idf'} : [];
+		my $hash_version = int($index->{'hash_version'} // 1);
 		@query = (0) x $dim;
 		foreach my $word (keys %{$tokens}) {
 			my $slot = &_semantic_hash($word) % $dim;
-			$query[$slot] += (defined $idf->[$slot] ? $idf->[$slot] : 1);
+			my $sign = $hash_version >= 2 ? &_semantic_hash_sign($word) : 1;
+			$query[$slot] += $sign * (defined $idf->[$slot] ? $idf->[$slot] : 1);
 		}
 		&_semantic_normalize(\@query);
 	}
@@ -994,15 +1199,27 @@ sub semantic_rerank_rows {
 	# A caller (or a test) may inject the embedder; otherwise the same
 	# model-backed helper the index uses, with its short failure cooldown. The
 	# model defaults to the index's own so a query vector matches a built index.
-	my $embedder = ref $opts->{'embedder'} eq 'CODE' ? $opts->{'embedder'} : \&_semantic_embed;
+	# The default path uses the per-text vector cache, so a rerank reuses the
+	# question vector the scope already embedded and an unchanged candidate.
+	my $embedder = ref $opts->{'embedder'} eq 'CODE' ? $opts->{'embedder'} : undef;
 	my $model = (defined $opts->{'model'} && length $opts->{'model'})
 		? "$opts->{'model'}" : 'nomic-embed-text';
+	my @embed_texts = @texts;
+	if (&_semantic_is_nomic($model)) {
+		$embed_texts[0] = &_semantic_prefix_query($model, $texts[0]);
+		$embed_texts[$_] = &_semantic_prefix_document($model, $texts[$_])
+			for 1 .. $#texts;
+	}
 	my %embed_opts;
 	$embed_opts{'connect_timeout'} = int($opts->{'connect_timeout'})
 		if defined $opts->{'connect_timeout'};
 	$embed_opts{'request_timeout'} = int($opts->{'request_timeout'})
 		if defined $opts->{'request_timeout'};
-	my $emb = eval { $embedder->(\@texts, $model, \%embed_opts) };
+	my $emb = eval {
+		$embedder
+			? $embedder->(\@embed_texts, $model, \%embed_opts)
+			: &_semantic_embed_cached(\@embed_texts, $model, \%embed_opts)
+	};
 	return { ok => 0, error => ($@ || 'the embedding service is unavailable') }
 		unless ref $emb eq 'HASH';
 	return { ok => 0, error => (($emb->{'error'} // '') || 'the embedding service is unavailable') }
@@ -1320,6 +1537,12 @@ sub semantic_index_stale {
 	$opts = {} unless ref $opts eq 'HASH';
 	my $index = &semantic_load($opts->{'path'});
 	return 1 unless ref $index eq 'HASH';
+	if (($index->{'backend'} // 'hashed') eq 'hashed') {
+		return 1 if int($index->{'hash_version'} // 0) < $SEMANTIC_HASH_VERSION;
+	}
+	elsif (&_semantic_is_nomic($index->{'model'}) && !$index->{'prefix'}) {
+		return 1;
+	}
 	my $want = &semantic_source_hash(&semantic_index_documents($opts));
 	return (($index->{'source_hash'} // '') ne $want) ? 1 : 0;
 }

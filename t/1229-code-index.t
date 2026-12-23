@@ -529,6 +529,7 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	delete $ENV{'JAWNOS_ORIGIN'};
 	local $ENV{'JAWNOS_AGENT'} = 'coding-agent';
 	subs::code_index_query('show the companion menu', { path => $index, limit => 2 });
+	subs::code_index_query('show the companion menu', { path => $index, limit => 2 });
 
 	local $ENV{'JAWNOS_AGENT'};
 	delete $ENV{'JAWNOS_AGENT'};
@@ -569,6 +570,69 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $out = <$fh> // '';
 	close $fh;
 	is($out, 'agent/zed', 'the remote terminal wrapper is credited as agent zed');
+}
+
+# --- the chunker covers more declarations and nested braces --------------
+{
+	my $pm2 = "my \$helper = sub {\n\tif (1) {\n\t\treturn 2;\n\t}\n};\n";
+	my $c = subs::code_index_chunk_file('lib/H.pm', $pm2);
+	is($c->[0]{'name'}, 'helper', 'a my $x = sub is a chunk');
+	is($c->[0]{'end'}, 5, 'the chunk ends at its closing brace, not the nested if');
+	my $js2 = "export const paint = (el) => {\n\tif (el) {\n\t\treturn el;\n\t}\n};\n";
+	my $jc2 = subs::code_index_chunk_file('public/js/p.js', $js2);
+	is($jc2->[0]{'name'}, 'paint', 'an exported arrow function is a chunk');
+	is($jc2->[0]{'end'}, 5, 'and its nested braces do not end it early');
+	my $cls = "class Widget {\n\trender() {\n\t\treturn 1;\n\t}\n}\n";
+	my $cc = subs::code_index_chunk_file('public/js/c.js', $cls);
+	is($cc->[0]{'name'}, 'render', 'a class method is a chunk');
+}
+
+# --- a repeated query reuses its embedding; a rebuild only touches the delta
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	my $file = "$tmp/lib/Menu.pm";
+	write_file($file, "sub companionMenuShow {\n\treturn 'open the companion overlay';\n}\nsub oldThing {\n\treturn 2;\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	my $calls = 0;
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		$calls++;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ], indexed_commit => 'abc',
+	});
+	ok($built->{'ok'}, 'the cache fixture builds');
+	$calls = 0;
+	subs::code_index_query('show the companion menu', { path => $db, limit => 2 });
+	subs::code_index_query('show the companion menu', { path => $db, limit => 2 });
+	is($calls, 1, 'a repeated query reuses the cached embedding');
+
+	write_file($file, "sub companionMenuShow {\n\treturn 'open the companion overlay';\n}\nsub brandNew {\n\treturn 3;\n}\n");
+	$calls = 0;
+	my $second = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => [ 'lib' ], indexed_commit => 'def',
+	});
+	ok($second->{'ok'}, 'the incremental rebuild succeeds');
+	is($second->{'embedded'}, 1, 'only the new symbol is embedded');
+	my $rep = subs::code_index_report({ path => $db });
+	is($rep->{'chunks'}, 2, 'the removed symbol is gone from the index');
+	my $gone = subs::code_index_get_by_name({ name => 'oldThing', path => $db });
+	is(scalar @{ $gone->{'matches'} || [] }, 0, 'the removed symbol no longer resolves');
+	SKIP: {
+		skip 'this SQLite has no FTS5', 2 unless $second->{'fts'};
+		require DBI;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+		my ($fts_n) = $dbh->selectrow_array('select count(*) from chunk_fts');
+		is($fts_n, 2, 'the FTS mirror follows the delta and keeps both current symbols');
+		my $idx = $dbh->selectall_arrayref("select name from sqlite_master where type='index' and name='idx_chunk_name'");
+		ok(scalar @$idx, 'the name lookup index exists');
+		$dbh->disconnect;
+	}
 }
 
 done_testing();

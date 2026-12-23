@@ -29,9 +29,27 @@ our $CODE_INDEX_WINDOWS_MAX = 7;
 # Bumped when the chunk text changes shape. code_index_due and the report compare
 # it, so a new chunker re-chunks once (reusing the vectors it already has) instead
 # of being skipped forever on an unchanged tree.
-our $CODE_INDEX_CHUNKER = 3;
+our $CODE_INDEX_CHUNKER = 4;
 our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
+# Vector/embedding and schema caches: a Coding turn can query the same text
+# through the prompt block and the semantic tool, and every query would
+# otherwise re-embed it and re-read the table schema.
+our %CODE_INDEX_EMBED_CACHE;
+my @CODE_INDEX_EMBED_CACHE_ORDER;
+our $CODE_INDEX_EMBED_CACHE_MAX = 128;
+our $CODE_INDEX_EMBED_CACHE_TTL = 600;
+our %CODE_INDEX_SCHEMA_CACHE;
+# A large corpus is narrowed to the union of its lexical and BM25 leaders
+# before vectors are unpacked; a small one scores every chunk.
+our $CODE_INDEX_CANDIDATE_CAP = 512;
+my $CODE_INDEX_PDL;
+my $CODE_INDEX_PDL_CHECKED = 0;
+# The lookup ledger's connection and this minute's keys: a repeated query in
+# one process reuses the handle instead of connecting twice per call.
+our $CODE_INDEX_LOG_DBH;
+our $CODE_INDEX_LOG_DB_PATH;
+our %CODE_INDEX_LOG_SEEN;
 
 # The coding agent's surface. A full tree is a background build; the benchmark
 # and the first A/B use this scope so both sides see the same corpus. It covers
@@ -209,6 +227,22 @@ sub _code_index_chunk_words {
 # One primary chunk per top-level Perl sub / JS function: a header, the doc
 # comment, and the body, capped - plus window chunks (name~2, ...) past the
 # cap for long bodies. Pure: a path and its text in, chunk hashes out.
+# Brace delta of one line with quoted strings and comments removed, so a
+# nested block does not end a chunk early and a brace in a literal does not
+# look like code. A multi-line block comment is rare in the chunked surface.
+sub _code_index_brace_delta {
+	my ($line, $is_js) = @_;
+	my $s = defined $line ? $line : '';
+	$s =~ s/'(?:\\.|[^'\\])*'/''/g;
+	$s =~ s/"(?:\\.|[^"\\])*"/""/g;
+	$s =~ s{/\*.*?\*/}{}g;
+	$s =~ s{//.*$}{} if $is_js;
+	$s =~ s{#.*$}{} unless $is_js;
+	my $open = () = $s =~ /\{/g;
+	my $close = () = $s =~ /\}/g;
+	return $open - $close;
+}
+
 sub code_index_chunk_file {
 	my ($path, $text) = @_;
 	return [] unless defined $path && defined $text && length $text;
@@ -222,8 +256,20 @@ sub code_index_chunk_file {
 		if ($path =~ /\.(?:pm|pl)$/ && $line =~ /^\s*sub\s+([A-Za-z_]\w*)/) {
 			($name, $kind) = ($1, 'sub');
 		}
-		elsif ($path =~ /\.js$/ && $line =~ /^\s*(?:async\s+)?function\s+([A-Za-z_\$][\w\$]*)\s*\(/) {
-			($name, $kind) = ($1, 'function');
+		elsif ($path =~ /\.(?:pm|pl)$/ && $line =~ /^\s*(?:my\s+)?\$([A-Za-z_]\w*)\s*=\s*sub\b/) {
+			($name, $kind) = ($1, 'sub');
+		}
+		elsif ($path =~ /\.js$/) {
+			if ($line =~ /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_\$][\w\$]*)\s*\(/) {
+				($name, $kind) = ($1, 'function');
+			}
+			elsif ($line =~ /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_\$][\w\$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_\$][\w\$]*)\s*=>/) {
+				($name, $kind) = ($1, 'function');
+			}
+			elsif ($line =~ /^\s*(?:static\s+)?(?:async\s+)?(?:get\s+|set\s+)?([A-Za-z_\$][\w\$]*)\s*\([^)]*\)\s*\{/
+				&& $1 !~ /^(?:if|else|for|while|switch|catch|function|return|do|try|with|new|typeof)$/) {
+				($name, $kind) = ($1, 'method');
+			}
 		}
 		unless (defined $name) { $i++; next; }
 		my @doc;
@@ -249,16 +295,28 @@ sub code_index_chunk_file {
 			}
 			$r--;
 		}
+		my $is_js = ($path =~ /\.js$/) ? 1 : 0;
 		my $open = () = $line =~ /\{/g;
 		my $close = () = $line =~ /\}/g;
 		my $end = $i;
-		if (!$open || $open != $close) {
+		if (!$open) {
 			my $j = $i + 1;
 			while ($j < @lines) {
 				if ($lines[$j] =~ /^\}/) { $end = $j; last; }
 				$j++;
 			}
 			$end = $j if $j < @lines;
+		}
+		elsif ($open != $close) {
+			my $depth = &_code_index_brace_delta($line, $is_js);
+			my $j = $i + 1;
+			my $found = 0;
+			while ($j < @lines) {
+				$depth += &_code_index_brace_delta($lines[$j], $is_js);
+				if ($depth <= 0) { $end = $j; $found = 1; last; }
+				$j++;
+			}
+			$end = $j if !$found && $j < @lines;
 		}
 		my $body = join "\n", @lines[$i .. $end];
 		# A long function with no adjacent doc earns the regional harvest; a
@@ -423,6 +481,8 @@ sub _code_index_db {
 		unless (grep { ($_->{'name'} // '') eq 'words' } @$cols) {
 			$dbh->do('alter table chunk add column words text');
 		}
+		$dbh->do('create index if not exists idx_chunk_name on chunk(name)');
+		$dbh->do('create index if not exists idx_chunk_path on chunk(path, start)');
 		# The FTS5 mirror of the chunk text, for BM25 in the hybrid query. An
 		# SQLite without FTS5 fails the create and is left without a mirror: the
 		# query keeps its cosine+lexical score and the build records fts=0, so
@@ -473,7 +533,7 @@ sub code_index_build {
 
 	my %existing;
 	my %by_hash;
-	my $rows = $dbh->selectall_arrayref('select id, text_hash, dim, vector from chunk', { Slice => {} });
+	my $rows = $dbh->selectall_arrayref('select id, path, name, kind, start, "end", words, text_hash, dim, vector from chunk', { Slice => {} });
 	foreach my $row ( @{ $rows || [] } ) {
 		next unless defined $row->{'vector'} && length $row->{'vector'};
 		$existing{ $row->{'id'} } = $row;
@@ -563,27 +623,66 @@ sub code_index_build {
 	}
 
 	$dbh->begin_work;
-	$dbh->do('delete from chunk');
 	my $ins = $dbh->prepare('insert or replace into chunk (id, path, name, kind, start, "end", words, text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?,?)');
 	my $n = 0;
-	my @written;
+	my (%current_ids, @changed_ids, @changed_rows, @written);
 	foreach my $c ( @$chunks ) {
 		my $vec = $c->{'vector'};
 		next unless defined $vec && length $vec;
-		$ins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $vec);
+		$current_ids{ $c->{'id'} } = 1;
 		push @written, $c;
 		$n++;
+		my $old = $existing{ $c->{'id'} };
+		# An unchanged chunk keeps its row; a changed metadata field (the line
+		# range after an insertion above) or a new hash updates just that row.
+		my $same = $old
+			&& ($old->{'text_hash'} // '') eq ($c->{'hash'} // '')
+			&& ($old->{'path'} // '') eq ($c->{'path'} // '')
+			&& ($old->{'name'} // '') eq ($c->{'name'} // '')
+			&& ($old->{'kind'} // '') eq ($c->{'kind'} // '')
+			&& int($old->{'start'} // 0) == int($c->{'start'} // 0)
+			&& int($old->{'end'} // 0) == int($c->{'end'} // 0)
+			&& ($old->{'words'} // '') eq ($c->{'words'} // '')
+			&& int($old->{'dim'} // 0) == int($c->{'dim'} // 0);
+		next if $same;
+		$ins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $vec);
+		push @changed_ids, $c->{'id'};
+		push @changed_rows, $c;
 	}
 	$ins->finish;
-	# The FTS5 mirror, cleared and repopulated from the rows just written. An
-	# engine without FTS5 (no table, or the mirror missing for any reason) skips
-	# it and records fts=0; the build never fails for the mirror.
+	my @removed_ids = grep { !$current_ids{$_} } keys %existing;
+	if (@removed_ids) {
+		my $del = $dbh->prepare('delete from chunk where id = ?');
+		if ($del) {
+			$del->execute($_) for @removed_ids;
+			$del->finish;
+		}
+	}
+	# The FTS5 mirror changes with the chunk rows only: delete the changed or
+	# removed ids and insert the changed rows. An engine without FTS5 (no table,
+	# or the mirror missing for any reason) skips it and records fts=0.
 	my $fts = 0;
-	if (defined $dbh->do('delete from chunk_fts')) {
-		my $fins = $dbh->prepare('insert into chunk_fts (id, path, name, words) values (?,?,?,?)');
+	if (&_code_index_fts_present($dbh)) {
+		# A mirror that was created empty beside existing chunk rows (a schema
+		# upgrade) gets every row inserted, not just the delta.
+		my @fts_rows = @changed_rows;
+		my @fts_delete = (@changed_ids, @removed_ids);
+		if ($n > 0) {
+			my $fts_count = $dbh->selectrow_array('select count(*) from chunk_fts') // 0;
+			if ($fts_count == 0) { @fts_rows = @written; @fts_delete = @removed_ids; }
+		}
+		my $del_fts = $dbh->prepare('delete from chunk_fts where id = ?');
+		my $ok_fts = $del_fts ? 1 : 0;
+		if ($del_fts) {
+			for my $id (@fts_delete) {
+				unless ($del_fts->execute($id)) { $ok_fts = 0; last; }
+			}
+			$del_fts->finish;
+		}
+		my $fins = $ok_fts ? $dbh->prepare('insert into chunk_fts (id, path, name, words) values (?,?,?,?)') : undef;
 		if ($fins) {
 			$fts = 1;
-			foreach my $c ( @written ) {
+			foreach my $c ( @fts_rows ) {
 				unless ($fins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'words'} // '')) {
 					$fts = 0;
 					last;
@@ -601,6 +700,9 @@ sub code_index_build {
 		$dbh->do('insert or replace into meta (k,v) values (?,?)', undef, $k, $meta{$k});
 	}
 	$dbh->commit;
+	%CODE_INDEX_EMBED_CACHE = ();
+	@CODE_INDEX_EMBED_CACHE_ORDER = ();
+	%CODE_INDEX_SCHEMA_CACHE = ();
 	$dbh->disconnect;
 	return { ok => 1, path => $path, model => $model, count => $n,
 		embedded => scalar @need, dim => $dim, seconds => time - $started,
@@ -751,19 +853,41 @@ sub _code_index_query_text {
 # each term as a space-delimited token avoids building a per-row hash of every
 # word across the corpus, which was a third of a semantic query's wall time.
 sub _code_index_lexical_score {
-	my ($terms, $words, $path, $name) = @_;
+	my ($terms, $words, $path, $name, $cache) = @_;
 	return 0 unless ref $terms eq 'ARRAY' && @$terms;
 	my $w = defined $words ? "$words" : '';
 	$w = join(' ', &_code_index_words($w)) if $w =~ /[^a-z0-9 ]/;
-	my $pn = join(' ', &_code_index_words(join(' ',
-		map { defined $_ ? "$_" : '' } ($path, $name))));
-	my $hay = ' ' . $w . ' ' . $pn . ' ';
-	my $hit = 0;
+	my $pn;
+	if (ref $cache eq 'HASH') {
+		my $pk = (defined $path ? $path : '') . "\x1f" . (defined $name ? $name : '');
+		$pn = $cache->{$pk};
+		unless (defined $pn) {
+			$pn = join(' ', &_code_index_words(join(' ',
+				map { defined $_ ? "$_" : '' } ($path, $name))));
+			$cache->{$pk} = $pn;
+		}
+	}
+	else {
+		$pn = join(' ', &_code_index_words(join(' ',
+			map { defined $_ ? "$_" : '' } ($path, $name))));
+	}
+	my $w_hay = ' ' . $w . ' ';
+	my $pn_hay = ' ' . $pn . ' ';
+	my ($matched, $pn_matched) = (0, 0);
 	foreach my $term ( @$terms ) {
 		next unless defined $term && !ref $term && length $term;
-		$hit++ if index($hay, " $term ") >= 0;
+		my $needle = " $term ";
+		my $inw = index($w_hay, $needle) >= 0 ? 1 : 0;
+		my $inp = index($pn_hay, $needle) >= 0 ? 1 : 0;
+		$matched++ if $inw || $inp;
+		$pn_matched++ if $inp;
 	}
-	return $hit / scalar @$terms;
+	return 0 unless $matched;
+	my $base = $matched / scalar @$terms;
+	my $boost = $pn_matched / scalar @$terms;
+	# A term in the symbol name or path is more specific than one loose in the
+	# body, so matching there lifts the component without changing its 0..1 range.
+	return $base + (1 - $base) * 0.15 * $boost;
 }
 
 # An FTS5 MATCH string from the query terms: each term quoted, OR-joined. The
@@ -909,10 +1033,16 @@ sub _code_index_log_query {
 		require POSIX;
 		require JSON::PP;
 		require Cwd;
-		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 0, PrintError => 0, AutoCommit => 1,
-			sqlite_busy_timeout => 2000,
-		}) or die "connect\n";
+		my $dbh = $CODE_INDEX_LOG_DBH;
+		if (!$dbh || ($CODE_INDEX_LOG_DB_PATH // '') ne $db || !eval { $dbh->ping }) {
+			eval { $CODE_INDEX_LOG_DBH->disconnect } if $CODE_INDEX_LOG_DBH;
+			$dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+				RaiseError => 0, PrintError => 0, AutoCommit => 1,
+				sqlite_busy_timeout => 2000,
+			}) or die "connect\n";
+			$CODE_INDEX_LOG_DBH = $dbh;
+			$CODE_INDEX_LOG_DB_PATH = $db;
+		}
 		my @chain = &_code_index_proc_chain();
 		my ($origin, $agent) = &_code_index_caller($opts);
 		my $now    = time() * 1000;
@@ -925,6 +1055,9 @@ sub _code_index_log_query {
 			? scalar @{ $result->{'matches'} } : 0;
 		my $model = (ref $result eq 'HASH' && defined $result->{'model'})
 			? substr(&_code_index_text_utf8($result->{'model'}), 0, 100) : '';
+		my $log_key = join("\x1f", $minute, $origin, $agent, $query, $matches, $model);
+		%CODE_INDEX_LOG_SEEN = () if keys %CODE_INDEX_LOG_SEEN >= 512;
+		return 1 if $CODE_INDEX_LOG_SEEN{$log_key}++;
 		my $context = {
 			cwd         => substr(&_code_index_text_utf8(eval { Cwd::getcwd() } // ($ENV{'PWD'} // '')), 0, 300),
 			parent      => substr(&_code_index_text_utf8($chain[0] // ''), 0, 300),
@@ -939,7 +1072,6 @@ sub _code_index_log_query {
 			undef, $uuid, Sys::Hostname::hostname(), $minute, $query, $matches + 0, $model,
 			JSON::PP->new->canonical->encode($context), $now, $now,
 		);
-		$dbh->disconnect;
 		1;
 	};
 	return $ok ? 1 : 0;
@@ -965,6 +1097,88 @@ sub _code_index_filter_path {
 	return $p;
 }
 
+# Query-time helpers: schema flags cached by the db file's shape, an embedding
+# cache keyed on model and text, and an optional PDL matrix product for the
+# cosine scan.
+sub _code_index_pdl_available {
+	return $CODE_INDEX_PDL ? 1 : 0 if $CODE_INDEX_PDL_CHECKED;
+	$CODE_INDEX_PDL_CHECKED = 1;
+	$CODE_INDEX_PDL = eval { require PDL; PDL->import; 1 } ? 1 : 0;
+	return $CODE_INDEX_PDL ? 1 : 0;
+}
+
+sub _code_index_schema {
+	my ($dbh, $path) = @_;
+	my @st = stat($path);
+	my @wst = stat("$path-wal");
+	my $key = join(':', $path, $st[9] // 0, $st[7] // 0, $wst[9] // 0, $wst[7] // 0);
+	my $hit = $CODE_INDEX_SCHEMA_CACHE{$key};
+	return $hit if ref $hit eq 'HASH';
+	my $cols = $dbh->selectall_arrayref('pragma table_info(chunk)', { Slice => {} }) || [];
+	my $has_words = grep { ($_->{'name'} // '') eq 'words' } @$cols;
+	my $schema = {
+		has_words => ($has_words ? 1 : 0),
+		fts => &_code_index_fts_present($dbh),
+	};
+	%CODE_INDEX_SCHEMA_CACHE = () if keys %CODE_INDEX_SCHEMA_CACHE >= 8;
+	$CODE_INDEX_SCHEMA_CACHE{$key} = $schema;
+	return $schema;
+}
+
+sub _code_index_embed_cached {
+	my ($texts, $model, $opts) = @_;
+	$texts = [] unless ref $texts eq 'ARRAY';
+	return &_semantic_embed($texts, $model, $opts) unless @{$texts};
+	my $m = (defined $model && length $model) ? $model : &code_index_model();
+	my ($now, $ttl) = (time(), $CODE_INDEX_EMBED_CACHE_TTL);
+	my (@out, @miss_idx, @miss_texts, @miss_key);
+	for my $i (0 .. $#{$texts}) {
+		my $raw = defined $texts->[$i] ? "$texts->[$i]" : '';
+		my $key = $m . "\x1f" . sha256_hex($raw);
+		my $hit = $CODE_INDEX_EMBED_CACHE{$key};
+		if (ref $hit eq 'HASH' && $hit->{'at'} > $now - $ttl
+			&& ref $hit->{'vector'} eq 'ARRAY') {
+			$out[$i] = [ @{ $hit->{'vector'} } ];
+		}
+		else {
+			push @miss_idx, $i;
+			push @miss_texts, $texts->[$i];
+			push @miss_key, $key;
+		}
+	}
+	my (%result, $dim);
+	if (@miss_idx) {
+		my $r = &_semantic_embed(\@miss_texts, $m, $opts);
+		return $r unless ref $r eq 'HASH' && $r->{'ok'};
+		%result = %{$r};
+		$dim = $r->{'dim'};
+		my $embs = ref $r->{'embeddings'} eq 'ARRAY' ? $r->{'embeddings'} : [];
+		return { ok => 0, error => 'the embedding service returned no vectors' }
+			unless @{$embs} == @miss_idx;
+		for my $j (0 .. $#miss_idx) {
+			my $i = $miss_idx[$j];
+			my $vec = $embs->[$j];
+			$out[$i] = $vec;
+			next unless ref $vec eq 'ARRAY' && @{$vec};
+			$CODE_INDEX_EMBED_CACHE{ $miss_key[$j] } = { at => $now, vector => [ map { 0 + $_ } @{$vec} ] };
+			push @CODE_INDEX_EMBED_CACHE_ORDER, $miss_key[$j];
+			while (@CODE_INDEX_EMBED_CACHE_ORDER > $CODE_INDEX_EMBED_CACHE_MAX) {
+				my $old = shift @CODE_INDEX_EMBED_CACHE_ORDER;
+				delete $CODE_INDEX_EMBED_CACHE{$old} if defined $old;
+			}
+		}
+	}
+	unless (defined $dim) {
+		my $first = $out[0];
+		$dim = ref $first eq 'ARRAY' ? scalar @{$first} : 0;
+	}
+	$result{'embeddings'} = \@out;
+	$result{'dim'} = $dim if defined $dim;
+	$result{'ok'} = 1;
+	$result{'model'} = $m unless defined $result{'model'};
+	return \%result;
+}
+
 sub code_index_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -982,12 +1196,10 @@ sub code_index_query {
 	$limit = 20 if $limit > 20;
 	my $min_score = defined $opts->{'min_score'} ? $opts->{'min_score'} + 0 : 0;
 	# A DB built before the words column has none; query it without rather than
-	# fail. The next build adds and fills it.
-	my $cols = $dbh->selectall_arrayref('pragma table_info(chunk)', { Slice => {} }) || [];
-	my $has_words = grep { ($_->{'name'} // '') eq 'words' } @$cols;
-	my $sql = 'select id, path, name, kind, start, "end"' . ($has_words ? ', words' : '')
-		. ', dim, vector from chunk';
-	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }) || [];
+	# fail. The next build adds and fills it. The schema and FTS flags are cached
+	# by the db file's shape instead of asked every query.
+	my $schema = &_code_index_schema($dbh, $path);
+	my $has_words = $schema->{'has_words'};
 	my @filters;
 	if (ref $opts->{'paths'} eq 'ARRAY') {
 		foreach my $fp ( @{ $opts->{'paths'} } ) {
@@ -995,15 +1207,24 @@ sub code_index_query {
 			push @filters, $f if length $f;
 		}
 	}
+	my ($where, @bind) = ('', ());
 	if (@filters) {
-		$rows = [ grep {
-			my $rp = $_->{'path'} // '';
-			grep { $rp eq $_ || index($rp, "$_/") == 0 } @filters;
-		} @$rows ];
-		unless (@$rows) {
-			$dbh->disconnect;
-			return &_code_index_query_finish($text, $opts, { ok => 1, model => $model, matches => [] });
+		$where = ' where ('
+			. join(' or ', map { "path = ? or path like ? escape '\\'" } @filters)
+			. ')';
+		foreach my $f (@filters) {
+			(my $esc = $f) =~ s/([\\%_])/\\$1/g;
+			push @bind, $f, "$esc/%";
 		}
+	}
+	my $sql = 'select id, path, name, kind, start, "end"' . ($has_words ? ', words' : '')
+		. ', dim, vector from chunk' . $where;
+	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }, @bind) || [];
+	unless (@$rows) {
+		$dbh->disconnect;
+		return @filters
+			? &_code_index_query_finish($text, $opts, { ok => 1, model => $model, matches => [] })
+			: &_code_index_query_finish($text, $opts, { ok => 0, error => 'the code index is empty' });
 	}
 	# Embed the substantive prose, not the whole task: a sentence that says
 	# "add a test" or "do not commit" is not a description of the code.
@@ -1014,7 +1235,7 @@ sub code_index_query {
 	# or an empty match keeps the cosine+lexical fallback.
 	my %bm25;
 	my $fts_match = '';
-	if (&_code_index_fts_present($dbh)) {
+	if ($schema->{'fts'}) {
 		$fts_match = &_code_index_fts_match(\@terms);
 		if (length $fts_match) {
 			my $frows = $dbh->selectall_arrayref(
@@ -1030,7 +1251,7 @@ sub code_index_query {
 	}
 	$dbh->disconnect;
 	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the code index is empty' }) unless @$rows;
-	my $emb = &_semantic_embed([$query_text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
+	my $emb = &_code_index_embed_cached([$query_text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
 	return &_code_index_query_finish($text, $opts, { ok => 0, error => ($emb->{'error'} // 'the embedding call failed'), model => $model })
 		unless ref $emb eq 'HASH' && $emb->{'ok'};
 	my @query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
@@ -1047,13 +1268,71 @@ sub code_index_query {
 		}
 	}
 	my $hybrid = length $fts_match ? 1 : 0;
-	my @scored;
+	# Lexical for every row (cheap; the path/name split is memoised per query).
+	my %lex_cache;
 	foreach my $row ( @$rows ) {
+		$row->{'__lex'} = &_code_index_lexical_score(\@terms, $row->{'words'}, $row->{'path'}, $row->{'name'}, \%lex_cache);
+	}
+	# On a large corpus, score vectors only for the lexical and BM25 leaders;
+	# a small corpus is scanned whole.
+	my @cand;
+	if (@$rows > $CODE_INDEX_CANDIDATE_CAP && ($hybrid || @terms)) {
+		my $half = int($CODE_INDEX_CANDIDATE_CAP / 2);
+		$half = 1 if $half < 1;
+		my @by_lex = sort { ($rows->[$b]{'__lex'} // 0) <=> ($rows->[$a]{'__lex'} // 0) } 0 .. $#$rows;
+		my @by_bm = sort {
+			($bm25{ $rows->[$b]{'id'} } // -1) <=> ($bm25{ $rows->[$a]{'id'} } // -1)
+		} grep { exists $bm25{ $rows->[$_]{'id'} } } 0 .. $#$rows;
+		my %seen;
+		my $lex_last = $#by_lex < $half - 1 ? $#by_lex : $half - 1;
+		foreach my $i ( @by_lex[0 .. $lex_last] ) {
+			next unless defined $i;
+			push @cand, $rows->[$i] unless $seen{$i}++;
+		}
+		my $bm_last = $#by_bm < $half - 1 ? $#by_bm : $half - 1;
+		if ($bm_last >= 0) {
+			foreach my $i ( @by_bm[0 .. $bm_last] ) {
+				next unless defined $i;
+				push @cand, $rows->[$i] unless $seen{$i}++;
+			}
+		}
+	}
+	else {
+		@cand = @$rows;
+	}
+	# Unpack and score only the candidates; PDL does the matrix product when it
+	# is installed, the pure-Perl loop is the same arithmetic.
+	my @valid;
+	foreach my $row ( @cand ) {
 		my @vec = unpack('f*', $row->{'vector'} // '');
 		next unless @vec && @vec == @query;
-		my $dot = 0;
-		$dot += $vec[$_] * $query[$_] for 0 .. $#query;
-		my $lex = &_code_index_lexical_score(\@terms, $row->{'words'}, $row->{'path'}, $row->{'name'});
+		push @valid, [ $row, \@vec ];
+	}
+	my @dots;
+	if (@valid) {
+		my $done = 0;
+		if (&_code_index_pdl_available()) {
+			my $d = eval {
+				my $mat = pdl([ map { $_->[1] } @valid ]);
+				my $v = pdl([ map { [$_] } @query ]);
+				[ ($mat x $v)->list ];
+			};
+			if (ref $d eq 'ARRAY' && @$d == @valid) { @dots = @$d; $done = 1; }
+		}
+		unless ($done) {
+			for my $i (0 .. $#valid) {
+				my $vec = $valid[$i][1];
+				my $sum = 0;
+				$sum += $vec->[$_] * $query[$_] for 0 .. $#query;
+				$dots[$i] = $sum;
+			}
+		}
+	}
+	my @scored;
+	for my $i (0 .. $#valid) {
+		my $row = $valid[$i][0];
+		my $dot = $dots[$i] // 0;
+		my $lex = $row->{'__lex'} // 0;
 		my $score;
 		if ($hybrid) {
 			my $fts_norm = 0;
@@ -1066,6 +1345,10 @@ sub code_index_query {
 		}
 		else {
 			$score = 0.75 * $dot + 0.25 * $lex;
+		}
+		# An exact symbol name in the query is a direct hit, not a similarity.
+		if (length($query_text) && lc($row->{'name'} // '') eq lc($query_text)) {
+			$score += 0.2;
 		}
 		next if $score < $min_score;
 		push @scored, {

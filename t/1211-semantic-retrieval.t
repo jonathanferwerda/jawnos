@@ -503,4 +503,74 @@ my @docs = (
 	is($calls, 1, 'writing the index clears the query cache');
 }
 
+# ---------------------------------------------------------------- packed vectors and signed hashing
+{
+	my $pack_path = "$dir/packed_index.json";
+	my @p = (
+		{ id => 'a', app => 'a', title => 'Accounting', text => 'sale expense ledger' },
+		{ id => 'b', app => 'b', title => 'Music', text => 'play pause track' },
+	);
+	my $built = subs::semantic_build({ documents => \@p, dim => 128, path => $pack_path });
+	ok($built->{'ok'}, 'a hashed index builds for the compact format');
+	my $raw = decode_json(read_file($pack_path));
+	ok(!(grep { ref $_->{'head'} eq 'ARRAY' || ref $_->{'body'} eq 'ARRAY' } @{ $raw->{'docs'} }),
+		'vectors are stored packed, not as JSON arrays');
+	ok((grep { defined $_->{'head_f32'} && defined $_->{'body_f32'} } @{ $raw->{'docs'} }) == 2,
+		'packed head and body fields are present');
+	is($raw->{'hash_version'}, 2, 'the signed hashing version is recorded');
+	my $loaded = subs::semantic_load($pack_path);
+	ok(ref $loaded->{'docs'}[0]{'head'} eq 'ARRAY', 'load hydrates the packed vectors');
+	my $q = subs::semantic_query('i bought a laptop with a payment', { path => $pack_path, limit => 1 });
+	is($q->{'matches'}[0]{'id'}, 'a', 'the signed query still ranks the ledger topic');
+	my $old = decode_json(read_file($pack_path));
+	delete $old->{'hash_version'};
+	my $old_path = "$dir/old_hash_index.json";
+	write_file($old_path, encode_json($old));
+	ok(subs::semantic_index_stale({ path => $old_path, documents => \@p }),
+		'an unsigned hashed index is stale');
+}
+
+# ---------------------------------------------------------------- model prefix and vector reuse
+{
+	my $prefix_path = "$dir/prefix_index.json";
+	my @ptexts;
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	local *subs::ai_embedding_texts = sub {
+		my ($texts, $model) = @_;
+		push @ptexts, @{$texts || []};
+		return { ok => 1, model => ($model // 'nomic-embed-text'), dim => 3,
+			embeddings => [ map { [1, 0, 0] } @{$texts || []} ] };
+	};
+	my @pdocs = (
+		{ id => 'sale', app => 'budget', title => 'Accounting', text => 'sale income expense ledger' },
+		{ id => 'music', app => 'music', title => 'Music', text => 'play pause track album' },
+	);
+	my $built = subs::semantic_build({ backend => 'ollama', model => 'nomic-embed-text',
+		documents => \@pdocs, path => $prefix_path });
+	ok($built->{'ok'}, 'a nomic model index builds');
+	like($ptexts[0] // '', qr/^search_document: /,
+		'a nomic document is embedded with its search prefix');
+	my $raw = decode_json(read_file($prefix_path));
+	ok($raw->{'prefix'}, 'the index records that its vectors used prefixes');
+	@ptexts = ();
+	my $q = subs::semantic_query('i sold a tablet and paid', { path => $prefix_path, limit => 1 });
+	ok($q->{'ok'}, 'the prefixed model query runs');
+	like($ptexts[0] // '', qr/^search_query: /, 'the query uses the search_query prefix');
+	@ptexts = ();
+	my $rr = subs::semantic_rerank_rows('i sold a tablet and paid', [
+		{ text => 'sale income expense' },
+		{ text => 'play pause track' },
+	], { model => 'nomic-embed-text' });
+	ok($rr->{'ok'}, 'a rerank runs with the cached query vector');
+	ok(!(grep { /^search_query: i sold a tablet and paid$/ } @ptexts),
+		'the question vector is not embedded twice');
+}
+
+# ---------------------------------------------------------------- catalogue memo
+{
+	my $one = subs::semantic_documents();
+	my $two = subs::semantic_documents();
+	is($two, $one, 'the catalogue documents are memoised in process');
+}
+
 done_testing();
