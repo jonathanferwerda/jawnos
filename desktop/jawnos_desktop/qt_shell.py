@@ -49,7 +49,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, core, engine, errorpage, gps, gpu, native_apps, native_windows, single_instance, theme, trust, video_native, webauthn
+from . import bridge, companion, compositor_ipc, core, engine, errorpage, gps, gpu, native_apps, native_windows, single_instance, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -292,6 +292,28 @@ def black_page(page_obj, view_obj):
         view_obj.setPalette(palette)
         view_obj.setAutoFillBackground(True)
         view_obj.setStyleSheet("background-color: #000000; color: #ffffff;")
+    except Exception:
+        pass
+
+
+def transparent_page(page_obj, view_obj):
+    """Let the compositor background show through the main page surface.
+
+    Used only when the JawnOS compositor owns the backdrop: the page's
+    #background canvas is left empty and its document background is
+    transparent, while windows, panels and canvases keep their own paint.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
+
+    try:
+        page_obj.setBackgroundColor(QColor(0, 0, 0, 0))
+    except Exception:
+        pass
+    try:
+        view_obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        view_obj.setAutoFillBackground(False)
+        view_obj.setStyleSheet("background: transparent; color: #ffffff;")
     except Exception:
         pass
 
@@ -2046,8 +2068,11 @@ def main(argv=None):
 
     view = JawnView(settings, not args.probe)
     page = JawnPage(profile, view, on_new_window=dispatch_new_window)
+    host_backdrop = (not args.probe) and bool(compositor_ipc.available())
     view.setPage(page)
     black_page(page, view)
+    if host_backdrop:
+        transparent_page(page, view)
     view.setWindowTitle("JawnOS")
     icon_path = os.path.join(DESKTOP_DIR, "icons", "jawnos.png")
     if os.path.exists(icon_path):
@@ -2607,7 +2632,8 @@ def main(argv=None):
         return {"ok": False, "error": "bad op"}
 
     def install_bridge(page_obj, view_obj, allowed_host, manager_base,
-                       extra_js="", native_origin="", native_local=False):
+                       extra_js="", native_origin="", native_local=False,
+                       host_backdrop=False):
         # The one local-only action (video_native) must compare the page with
         # the primary Manager's exact origin, not with the shell-wide loopback
         # allowlist. Keep that origin and the locality on the view so the
@@ -2642,6 +2668,8 @@ def main(argv=None):
                    engine.caps_js("qt") + "\n" +
                    bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS + "\n" +
                    bridge.video_host_js(True, video_embed_enabled()))
+        if host_backdrop:
+            source += "\n" + bridge.HOST_BACKDROP_JS
         if video_native.available() and native_local:
             source += ("\nif (window.JawnDesktop && window.JawnDesktop.videoHost) "
                        "{ window.JawnDesktop.videoHost.native = true; "
@@ -3116,7 +3144,7 @@ def main(argv=None):
     install_bridge(page, view, host or "", manager_base,
                    desktop_js,
                    native_origin=url_origin(manager) if manager else "",
-                   native_local=bool(manager))
+                   native_local=bool(manager), host_backdrop=host_backdrop)
 
     if args.probe:
         def _timeout():

@@ -11,6 +11,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use JSON::PP qw(decode_json);
 use File::Temp qw(tempfile);
+use File::Slurp qw(read_file);
 use JawnOSTest;
 
 my $repo = root();
@@ -57,6 +58,13 @@ cmp_ok($result->{'shown_watchdog_redraws'}, '>', 0,
 	'showing it lets the watchdog repaint a lost store again');
 is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
 is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
+my $bgjs = read_file("$repo/public/js/chunks/backgroundprinter.js");
+like($bgjs, qr/function backgroundHostOwns\(/, 'the backdrop knows when the compositor owns it');
+like($bgjs, qr/window\.JawnDesktop\.hostBackdrop/, 'from the host-backdrop bridge marker');
+like($bgjs, qr/backgroundHostTone\(source\)/, 'the host backdrop still publishes its tone/ink');
+like($bgjs, qr/currentBackground = 'host'/, 'and leaves the page canvas empty');
+like($bgjs, qr/if \(backgroundHostOwns\(\)\) \{ return; \}/,
+	'the watchdog is off while the host owns the backdrop');
 
 # --- plain and fallback repaints are skipped too ----------------------------
 # A plain backdrop holds no pixels: the backing store is released once, not

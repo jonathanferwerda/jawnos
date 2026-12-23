@@ -195,6 +195,28 @@ def dpms(on, path=None, timeout=2.0):
                    path=path)
 
 
+def background_colour(colour, path=None, timeout=2.0):
+    """Set the compositor background to a solid #RRGGBB colour."""
+    text = str(colour or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return {"ok": False, "error": "bad colour"}
+    return request("background plain %s" % text, timeout=timeout, path=path)
+
+
+def background_image(image_path, colour=None, path=None, timeout=5.0):
+    """Set the compositor background picture to a PPM file."""
+    target = str(image_path or "").strip()
+    if not target or any(ch.isspace() for ch in target):
+        return {"ok": False, "error": "bad path"}
+    command = "background image %s" % target
+    if colour is not None and str(colour).strip():
+        paint = str(colour).strip()
+        if any(ch.isspace() for ch in paint):
+            return {"ok": False, "error": "bad colour"}
+        command += " " + paint
+    return request(command, timeout=timeout, path=path)
+
+
 def switch_desk(desk_id, path=None):
     try:
         desk = int(str(desk_id).strip())

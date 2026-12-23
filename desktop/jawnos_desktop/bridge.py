@@ -33,6 +33,33 @@ DESKTOP_MARKER_JS = "window.JawnDesktop = window.JawnDesktop || {};"
 GAZE_OVERLAY_JS = ("window.JawnDesktop = window.JawnDesktop || {}; "
                    "window.JawnDesktop.gazeOverlay = true;")
 
+# On the JawnOS compositor the compositor paints the wallpaper behind the page.
+# When this marker is present the page leaves its full-screen #background canvas
+# empty (and makes its document background transparent) so the compositor's
+# background layer shows through; the wallpaper tone/ink helpers still run.
+HOST_BACKDROP_JS = """
+(function () {
+    window.JawnDesktop = window.JawnDesktop || {};
+    window.JawnDesktop.hostBackdrop = true;
+    function mark() {
+        try {
+            if (document.documentElement && document.documentElement.classList) {
+                document.documentElement.classList.add('host_backdrop');
+            }
+            if (document.body && document.body.classList) {
+                document.body.classList.add('host_backdrop');
+            }
+        } catch (e) {}
+    }
+    mark();
+    try {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', mark);
+        }
+    } catch (e) {}
+})();
+"""
+
 # The Internet app's Browse tab calls JawnBrowse.open(url, mode, app, uuid).
 # This shim is the desktop half of that contract: a real browser window is a
 # sibling process, so the manager page can only ask this app to start it. The

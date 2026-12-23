@@ -2,6 +2,7 @@
 
 #include "wm.h"
 #include "config.h"
+#include "background.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -230,6 +231,45 @@ static void test_usable_area_change_relayouts(void) {
 	CHECK(term->geometry.y == 141);
 }
 
+static void test_background_helpers(void) {
+	uint8_t rgb[3];
+	CHECK(jw_parse_colour("#2e3440", rgb));
+	CHECK(rgb[0] == 0x2e && rgb[1] == 0x34 && rgb[2] == 0x40);
+	CHECK(jw_parse_colour("ff0000", rgb));
+	CHECK(rgb[0] == 255 && rgb[1] == 0 && rgb[2] == 0);
+	CHECK(!jw_parse_colour("#12", rgb));
+	CHECK(!jw_parse_colour("#gggggg", rgb));
+
+	char path[] = "/tmp/jw-bg-test-XXXXXX";
+	int fd = mkstemp(path);
+	CHECK(fd >= 0);
+	FILE *fh = fdopen(fd, "wb");
+	CHECK(fh != NULL);
+	if (fh != NULL) {
+		const char *header = "P6\n# note\n2 2\n255\n";
+		fwrite(header, 1, strlen(header), fh);
+		fputc(255, fh); fputc(0, fh); fputc(0, fh);
+		fputc(0, fh); fputc(255, fh); fputc(0, fh);
+		fputc(0, fh); fputc(0, fh); fputc(255, fh);
+		fputc(255, fh); fputc(255, fh); fputc(255, fh);
+		fclose(fh);
+	}
+	int w = 0, h = 0;
+	unsigned char *pixels = NULL;
+	char err[128] = {0};
+	CHECK(jw_load_ppm(path, &w, &h, &pixels, err, sizeof(err)));
+	CHECK(w == 2 && h == 2 && pixels != NULL);
+	if (pixels != NULL) {
+		CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 255 && pixels[3] == 255);
+		CHECK(pixels[4] == 0 && pixels[5] == 255 && pixels[6] == 0 && pixels[7] == 255);
+		free(pixels);
+	}
+	unlink(path);
+	w = 0; h = 0; pixels = NULL;
+	CHECK(!jw_load_ppm("/tmp/jw-bg-missing.ppm", &w, &h, &pixels, err, sizeof(err)));
+	CHECK(pixels == NULL);
+}
+
 int main(void) {
 	test_page_fills_usable_and_native_floats();
 	test_app_id_update_makes_page();
@@ -240,6 +280,7 @@ int main(void) {
 	test_desks_move_page_and_keep_native();
 	test_output_mode_config();
 	test_usable_area_change_relayouts();
+	test_background_helpers();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
 		return 1;

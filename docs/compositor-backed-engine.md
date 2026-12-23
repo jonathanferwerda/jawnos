@@ -203,6 +203,18 @@ matrix, and a measured WebKitGTK/GPU verdict.
   surfaces/buffers. A compositor-owned background/backdrop handoff remains a
   cheap win and may land before the engine host is ready.
 
+**Compositor background/backdrop handoff landed 2026-12-23** (the cheap
+win named above, before the engine host): named scene trees
+(`background_tree`, `windows_tree`, `chrome_tree`, `overlay_tree`), the
+compositor IPC `background plain <#RRGGBB>` / `background image <PPM>
+[<#RRGGBB>]` commands, `jawnos-wallpaper` feeding the compositor on its
+session (Sway keeps `swaybg`), and the page's `host_backdrop` bridge
+marker: the main page uses a transparent Qt WebEngine surface and leaves
+`#background` empty while keeping the tone/ink helpers. Tests:
+`t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
+`t/2088-sway-wallpaper.t`, `t/736-background-repaint.t`,
+`t/185-desktop-qt-shell.t`, `desktop/tests/test_wallpaper.py`.
+
 **Exit:** the same scene renders through wgpu on the table/laptop and through
 the Android adapter; idle produces zero frames; host tests pass on a machine
 with no GPU.

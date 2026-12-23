@@ -195,12 +195,16 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 - `GET /manager/display/pick` returns `{ ok, wallpaper: <wallpaper_pick>, background_colour }`
   for this machine — the same pick the page's `__specs.wallpaper` carries.
 - `desktop/jawnos-wallpaper` (`desktop/jawnos_desktop/wallpaper.py`) polls the
-  route (every ~20 s) and keeps one `swaybg` alive: a landscape/house picture
-  is downloaded with the desktop's ticket to
+  route (every ~20 s). On Sway it keeps one `swaybg` alive: a landscape/house
+  picture is downloaded with the desktop's ticket to
   `$XDG_STATE_HOME/jawnos/wallpaper.<ext>` and given to `swaybg -i … -m fill`;
-  `plain`/`theme`-no-picture gives `swaybg -c <background_colour>`. A changed
-  pick (including shuffle's timeout window and a theme switch) restarts
-  `swaybg`; an unchanged pick does nothing. Opacity below 1 is blended with
+  `plain`/`theme`-no-picture gives `swaybg -c <background_colour>`. On the
+  JawnOS compositor it feeds the compositor IPC instead: the picture is
+  converted to an 8-bit PPM (or the plain colour is sent) and drawn by the
+  compositor's background scene layer, with a missing converter falling back to
+  the colour. A changed
+  pick (including shuffle's timeout window and a theme switch) updates the
+  background; an unchanged pick does nothing. Opacity below 1 is blended with
   ImageMagick when it is installed.
 - `sway.conf` starts `jawnos-wallpaper` instead of a fixed `swaybg` line and
   sets `swaybg_command -` so Sway 1.12 does not spawn its own default swaybg
@@ -450,6 +454,15 @@ render/effect layer; it is not a Sway fork.
   approval). `jawnos-idle` picks the compositor commands when its socket
   exists and `jawnos-compositor-ctl` turns outputs off/on; Power reports the
   `compositor` method. Tests: `t/jawnos-lock.t`, `t/2095-sway-idle.t`.
+- **Scene layers and the compositor background:** the compositor has named
+  scene trees (`background_tree` < `windows_tree` < `chrome_tree` <
+  `overlay_tree`). The IPC serves `background plain <#RRGGBB>` and `background
+  image <ppm> [<#RRGGBB>]`; `jawnos-wallpaper` feeds it on the compositor
+  session (Sway keeps `swaybg`), and the main page gets the
+  `JawnDesktop.hostBackdrop` marker, a transparent Qt WebEngine surface and an
+  empty `#background` canvas while keeping the tone/ink logic. Tests:
+  `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`, `t/2088-sway-wallpaper.t`,
+  `t/736-background-repaint.t`, `t/185-desktop-qt-shell.t`.
 - **Next slices:** JawnOS chrome/animations and per-window surfaces or
   compositor quads so native apps interleave with the page's windows; input and
   desktop conventions (touch/tablet, XWayland, multi-output, portal/screencopy,

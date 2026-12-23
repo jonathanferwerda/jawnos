@@ -112,8 +112,45 @@ function backgroundCanvasTopLevel(canvas) {
    check; a hidden page skips it, and focus/visibility resumes with one from
    universal.js jawn_rest_change. */
 var backgroundWatchdogTimer = null;
+// The JawnOS compositor paints the desktop background when it owns the
+// backdrop (window.JawnDesktop.hostBackdrop). The page then keeps the tone/ink
+// helpers running but leaves its full-screen #background canvas empty so the
+// compositor's background layer shows through.
+function backgroundHostOwns() {
+	return !!(typeof window !== 'undefined' && window.JawnDesktop && window.JawnDesktop.hostBackdrop);
+}
+function backgroundHostApply() {
+	var on = backgroundHostOwns();
+	try {
+		if (typeof document !== 'undefined') {
+			if (document.documentElement && document.documentElement.classList) {
+				if (on) { document.documentElement.classList.add('host_backdrop'); }
+				else { document.documentElement.classList.remove('host_backdrop'); }
+			}
+			if (document.body && document.body.classList) {
+				if (on) { document.body.classList.add('host_backdrop'); }
+				else { document.body.classList.remove('host_backdrop'); }
+			}
+		}
+	} catch (e) {}
+	return on;
+}
+function backgroundHostTone(source) {
+	backgroundToneApply(source);
+	if (!source || source.kind === 'plain' || !source.url) { return; }
+	if (source.tone === 'light' || source.tone === 'dark') { return; }
+	if (Object.prototype.hasOwnProperty.call(jawnosWallpaperToneCache, source.url)) { return; }
+	if (typeof Image !== 'function') { return; }
+	try {
+		var img = new Image();
+		img.onload = function () { backgroundToneProbe(source, img); };
+		img.src = source.url;
+	} catch (e) {}
+}
+
 function backgroundWatchdog() {
 	try {
+		if (backgroundHostOwns()) { return; }
 		if (!backgroundLastPictureAppts) { return; }
 		if (typeof document !== 'undefined' && document.hidden) { return; }
 		var canvas = document.getElementById('background');
@@ -198,6 +235,17 @@ function backgroundPrinter(appts,respons) {
 		else { window.displayWallpaperHold = null; }
 	}
 	var source = backgroundSource(specs);
+	if (backgroundHostApply()) {
+		backgroundHostTone(source);
+		var host_canvas = document.getElementById('background');
+		if (host_canvas) {
+			if (host_canvas.width || host_canvas.height) { host_canvas.width = 0; host_canvas.height = 0; }
+			if (host_canvas.style && host_canvas.style.height) { host_canvas.style.height = ''; }
+			try { $('#background').hide(); } catch (e) {}
+		}
+		currentBackground = 'host';
+		return;
+	}
 	if (source && source.url) {
 		backgroundLastPictureAppts = appts;
 		backgroundLastPictureRespons = respons;
@@ -285,6 +333,7 @@ function backgroundPrinter(appts,respons) {
 // same-picture guard so the pixels are drawn again. False when nothing
 // has been painted yet.
 function backgroundPrinterRefresh() {
+	if (backgroundHostOwns()) { backgroundHostApply(); return false; }
 	var appts = backgroundLastPictureAppts || backgroundLastAppts;
 	if (!appts) { return false; }
 	currentBackground = '';

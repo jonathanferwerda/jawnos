@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/config.h desktop/compositor/config.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
+# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/config.h desktop/compositor/config.c desktop/compositor/background.h desktop/compositor/background.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
 # covers:    jawnos-compositor first slice: the pure window-manager model
 #            (page fills the usable area, native windows float, desks, stack
 #            order, focus, fullscreen/floating restore), the wlroots 0.20 glue
@@ -21,6 +21,7 @@ my $wm_c = read_file("$dir/wm.c");
 my $config_h = read_file("$dir/config.h");
 my $config_c = read_file("$dir/config.c");
 my $main_c = read_file("$dir/main.c");
+my $background_c = read_file("$dir/background.c");
 my $build = read_file("$dir/build.sh");
 my $readme = read_file("$dir/README.md");
 my $proto = read_file("$dir/wlr-layer-shell-unstable-v1.xml");
@@ -35,7 +36,7 @@ if (!length $cc) {
 subtest 'window-manager model compiles and its unit tests pass' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
 	my $bin = "$tmp/wm_test";
-	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/config.c' '$dir/wm_test.c' -o '$bin'";
+	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/config.c' '$dir/background.c' '$dir/wm_test.c' -o '$bin'";
 	my $out = `$cmd 2>&1`;
 	is($? >> 8, 0, 'wm.c + wm_test.c compile') or diag($out);
 	my $run = `'$bin' 2>&1`;
@@ -97,8 +98,15 @@ like($main_c, qr/wlr_session_lock_v1_send_locked\(/,
 	'sending the locked event after a frame is presented');
 like($main_c, qr/static void session_lock_unlock\(/, 'and restores the content on unlock');
 like($main_c, qr/struct jw_session_lock/, 'tracking the lock and its surfaces');
-like($main_c, qr/server->content_tree/, 'with a separate content tree hidden while locked');
-like($main_c, qr/server->lock_tree/, 'and a lock tree above it');
+like($main_c, qr/server->windows_tree/, 'with a separate windows tree hidden while locked');
+like($main_c, qr/server->overlay_tree/, 'and an overlay tree above it');
+like($main_c, qr/server->background_tree/, 'and a named background tree');
+like($main_c, qr/server->chrome_tree/, 'and a named chrome tree');
+like($main_c, qr/wlr_scene_rect_create\(server\.background_tree,/, 'the background is a scene rect');
+like($main_c, qr/static void background_update_layout\(/, 'that covers the output layout');
+like($main_c, qr/static bool ipc_background_colour_cb\(/, 'with an IPC colour command');
+like($main_c, qr/static bool ipc_background_image_cb\(/, 'and an image command');
+like($background_c, qr/bool jw_load_ppm\(/, 'the pure PPM loader exists');
 like($main_c, qr/static bool ipc_dpms_cb\(/, 'and an output DPMS IPC action');
 like($build, qr/"\$HERE\/config\.c"/, 'and the build compiles config.c');
 

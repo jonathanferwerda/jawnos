@@ -72,8 +72,8 @@ like($main_c, qr/wlr_session_lock_surface_v1_configure\(/,
 	'configuring lock surfaces');
 like($main_c, qr/struct jw_session_lock/, 'and tracking the active lock');
 like($main_c, qr/static void session_lock_unlock\(/, 'and handling unlock');
-like($main_c, qr/wlr_scene_node_set_enabled\(&server->content_tree->node, false\)/,
-	'hiding the content while locked');
+like($main_c, qr/static void set_content_visible\(/, 'hiding the content while locked');
+like($main_c, qr/set_content_visible\(server, false\)/, 'and restoring it after unlock');
 like($main_c, qr/session is locked/, 'and refusing capture while locked');
 like($main_c, qr/static void lock_update_backdrop\(/, 'and blanking all outputs');
 like($main_c, qr/static bool ipc_dpms_cb\(/, 'and handling the dpms command');

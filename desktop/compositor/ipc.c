@@ -341,6 +341,51 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 		}
 		return;
 	}
+	if (strcmp(cmd, "background") == 0) {
+		if (ntok == 3 && (strcmp(tokens[1], "plain") == 0
+				|| strcmp(tokens[1], "colour") == 0
+				|| strcmp(tokens[1], "color") == 0)) {
+			if (ipc->ops.background_colour == NULL) {
+				json_error(sb, "background is unavailable");
+				return;
+			}
+			char err[256] = {0};
+			if (!ipc->ops.background_colour(ipc->ops.data, tokens[2],
+					err, sizeof(err))) {
+				json_error(sb, err[0] != '\0' ? err : "could not set the background");
+				return;
+			}
+			sbuf_append(sb, "{\"ok\":true,\"background\":\"plain\",\"colour\":");
+			sbuf_json_string(sb, tokens[2]);
+			sbuf_append(sb, "}\n");
+			return;
+		}
+		if ((ntok == 3 || ntok == 4) && strcmp(tokens[1], "image") == 0) {
+			if (ipc->ops.background_image == NULL) {
+				json_error(sb, "background is unavailable");
+				return;
+			}
+			int width = 0, height = 0;
+			char err[256] = {0};
+			const char *colour = ntok == 4 ? tokens[3] : NULL;
+			if (!ipc->ops.background_image(ipc->ops.data, tokens[2],
+					colour, &width, &height, err, sizeof(err))) {
+				json_error(sb, err[0] != '\0' ? err : "could not set the background image");
+				return;
+			}
+			sbuf_append(sb, "{\"ok\":true,\"background\":\"image\",\"path\":");
+			sbuf_json_string(sb, tokens[2]);
+			sbuf_appendf(sb, ",\"width\":%d,\"height\":%d", width, height);
+			if (colour != NULL) {
+				sbuf_append(sb, ",\"colour\":");
+				sbuf_json_string(sb, colour);
+			}
+			sbuf_append(sb, "}\n");
+			return;
+		}
+		json_error(sb, "usage: background plain|colour <#RRGGBB> | background image <path> [<#RRGGBB>]");
+		return;
+	}
 	if (strcmp(cmd, "snapshot") == 0) {
 		uint32_t id = 0;
 		int scale = 1;

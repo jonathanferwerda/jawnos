@@ -330,5 +330,58 @@ class NativeWindowsCompositorTests(unittest.TestCase):
             fake.close()
 
 
+class BackgroundTests(unittest.TestCase):
+    def test_background_colour_and_image_send_the_new_verbs(self):
+        fake = FakeCompositor([
+            {"ok": True, "background": "plain", "colour": "#102030"},
+            {"ok": True, "background": "image", "path": "/tmp/b.ppm",
+             "width": 800, "height": 600},
+            {"ok": True, "background": "image", "path": "/tmp/b.ppm",
+             "width": 800, "height": 600, "colour": "#102030"},
+        ])
+        try:
+            self.assertTrue(compositor_ipc.background_colour(
+                "#102030", path=fake.path)["ok"])
+            self.assertTrue(compositor_ipc.background_image(
+                "/tmp/b.ppm", path=fake.path)["ok"])
+            self.assertTrue(compositor_ipc.background_image(
+                "/tmp/b.ppm", "#102030", path=fake.path)["ok"])
+            self.assertEqual(fake.requests, [
+                "background plain #102030",
+                "background image /tmp/b.ppm",
+                "background image /tmp/b.ppm #102030",
+            ])
+        finally:
+            fake.close()
+
+    def test_background_refuses_bad_paths_and_colours(self):
+        self.assertEqual(compositor_ipc.background_colour("")["error"],
+                         "bad colour")
+        self.assertEqual(compositor_ipc.background_colour("red green")["error"],
+                         "bad colour")
+        self.assertEqual(compositor_ipc.background_image("/tmp/a b.ppm")["error"],
+                         "bad path")
+        self.assertEqual(compositor_ipc.background_image(
+            "/tmp/a.ppm", "#00 00")["error"], "bad colour")
+
+    def test_compositor_ctl_background_main(self):
+        fake = FakeCompositor([
+            {"ok": True, "background": "plain", "colour": "#abcdef"},
+            {"ok": True, "background": "image", "path": "/tmp/b.ppm",
+             "width": 1, "height": 1},
+        ])
+        try:
+            self.assertEqual(compositor_ctl.main([
+                "background", "plain", "#abcdef", "--socket", fake.path]), 0)
+            self.assertEqual(compositor_ctl.main([
+                "background", "image", "/tmp/b.ppm", "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, [
+                "background plain #abcdef",
+                "background image /tmp/b.ppm",
+            ])
+        finally:
+            fake.close()
+
+
 if __name__ == "__main__":
     unittest.main()

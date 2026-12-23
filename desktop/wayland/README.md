@@ -80,7 +80,7 @@ sudo pacman -S zed
 | `jawnos-audio` | run by `jawnos-session` | starts PipeWire, pipewire-pulse and WirePlumber when the session has not, and says so plainly when the view would have no audio |
 | `../jawnos-shell` | run from `sway.conf`'s `exec` | the JawnOS session bar (launcher, focused app, native window list, today's app time, clock, optional now-playing, native notification cards) |
 | `../jawnos_desktop/shell.py` | imported by `jawnos-shell` | the bar and notification-card implementation |
-| `../jawnos-wallpaper` | run from `sway.conf`'s `exec` | keeps swaybg on the JawnOS Display pick (including shuffle and theme changes) |
+| `../jawnos-wallpaper` | run from `sway.conf`'s `exec` | keeps swaybg on Sway, and feeds the JawnOS compositor's background layer, on the JawnOS Display pick (including shuffle and theme changes) |
 | `../jawnos_desktop/wallpaper.py` | imported by `jawnos-wallpaper` | the wallpaper helper's implementation |
 | `../jawnos-idle` | run from `sway.conf`'s `exec` (and the compositor services) | keeps swayidle in step with Power's idle policy: on Sway with swaylock and swaymsg, on the JawnOS compositor with jawnos-lock and jawnos-compositor-ctl |
 | `../jawnos-lock` | run by `jawnos-idle` / before-sleep | the padlock session lock screen for the JawnOS compositor; unlocks when a paired phone or laptop confirms its fingerprint |

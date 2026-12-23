@@ -3,17 +3,23 @@
 The JawnOS Wayland compositor: JawnOS owns the session, the window manager and
 the scene, instead of running as a client under Sway.
 
-This is the first slice:
+This slice covers:
 
 - `wm.c` / `wm.h` — the pure window-manager model: the JawnOS page fills the
   usable area, native windows float by default, desks, focus/stack order,
   hit testing, fullscreen/floating restore and the usable area left by the
   session bar.
-- `main.c` — wlroots 0.20 glue: one seat, outputs, xdg-shell toplevels,
-  layer-shell (the `jawnos-shell` bar), clipboard/data-device, cursor and
-  keyboard bindings, scene graph rendering.
-- `wm_test.c` — unit tests for the policy model, compiled without wlroots.
-- `build.sh` — compiles `main.c` + `wm.c` into `build/jawnos-compositor`.
+- `background.c` / `background.h` — the pure background helpers: `#RRGGBB`
+  parsing and the 8-bit PPM P6 loader.
+- `main.c` — wlroots 0.20 glue: one seat, outputs, named scene trees
+  (`background_tree` < `windows_tree` < `chrome_tree` < `overlay_tree`),
+  xdg-shell toplevels, layer-shell (the `jawnos-shell` bar), clipboard/data-
+  device, cursor, keyboard bindings, ext-session-lock-v1, DPMS and scene graph
+  rendering.
+- `wm_test.c` — unit tests for the policy and background helpers, compiled
+  without wlroots.
+- `build.sh` — compiles `main.c` + `wm.c` + `background.c` into
+  `build/jawnos-compositor`.
 
 ## Build
 
@@ -50,9 +56,16 @@ and input resets idle.
   wallpaper, shell, usage, idle, polkit).
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
   `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
-  `screenshot` and `dpms` as one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py`
-  is the shared client; `native_windows.py` and the Guide's
-  `scripts/desktop_x11.pl` use it when the socket exists.
+  `screenshot`, `dpms` and `background` as one-line JSON.
+  `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
+  `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
+  socket exists.
+- `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets
+  the compositor's background layer; `jawnos-wallpaper` feeds it on the
+  compositor session (Sway keeps `swaybg`). The main page sees
+  `window.JawnDesktop.hostBackdrop`, uses a transparent Qt WebEngine surface
+  and leaves its `#background` canvas empty while the tone/ink helpers still
+  run.
 - The compositor implements `ext-session-lock-v1`. `desktop/compositor/build-lock.sh`
   builds `jawnos-lock-ui`, the padlock lock surface; `desktop/jawnos-lock`
   drives it against the manager's padlock state, so a paired phone or laptop's

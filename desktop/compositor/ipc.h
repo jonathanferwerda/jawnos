@@ -34,6 +34,11 @@ struct jw_ipc_ops {
 		int *width, int *height, int *origin_x, int *origin_y,
 		char *err, size_t errlen);
 	bool (*dpms)(void *data, bool on);
+	bool (*background_colour)(void *data, const char *colour,
+		char *err, size_t errlen);
+	bool (*background_image)(void *data, const char *path,
+		const char *colour, int *width, int *height,
+		char *err, size_t errlen);
 };
 
 void jw_ipc_default_socket_path(char *buf, size_t len);

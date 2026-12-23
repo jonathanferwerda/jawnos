@@ -183,5 +183,96 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.calls, [["swaybg", "-c", "#101010"]])
 
 
+class FakeCompositorIpc:
+    def __init__(self, answer=None):
+        self.answer = answer or {"ok": True}
+        self.calls = []
+
+    def background_colour(self, colour):
+        self.calls.append(("colour", colour))
+        return self.answer
+
+    def background_image(self, image_path, colour=None):
+        self.calls.append(("image", image_path, colour))
+        return self.answer
+
+
+class CompositorWallpaperTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.answers = []
+
+    def sync(self, answer, data=b"IMG", converter="magick", convert_ok=True):
+        client = FakeClient(answer=answer, data=data)
+        ipc = FakeCompositorIpc()
+        calls = []
+
+        def convert(argv):
+            calls.append(argv)
+            if not convert_ok:
+                return 1
+            with open(argv[-1], "wb") as handle:
+                handle.write(b"P6\n1 1\n255\n\001\002\003")
+            return 0
+
+        sync = wallpaper.WallpaperSync(
+            client, cache_dir=self.tmp.name, converter=converter,
+            compositor_ipc=ipc, converter_runner=convert)
+        return sync, client, ipc, calls
+
+    def test_plain_sets_the_compositor_colour(self):
+        answer = {"ok": 1, "background_colour": "#abcdef",
+                  "wallpaper": {"kind": "plain", "value": "theme"}}
+        sync, client, ipc, calls = self.sync(answer)
+        self.assertTrue(sync.apply(answer))
+        self.assertEqual(ipc.calls, [("colour", "#abcdef")])
+        self.assertEqual(client.urls, [])
+        self.assertEqual(calls, [])
+        self.assertFalse(sync.apply(answer))
+        self.assertEqual(len(ipc.calls), 1)
+
+    def test_picture_converts_and_feeds_the_compositor(self):
+        answer = {"ok": 1, "background_colour": "#000000",
+                  "wallpaper": {"kind": "landscape", "url": "/images/one.jpg",
+                                "opacity": 1}}
+        sync, client, ipc, calls = self.sync(answer)
+        self.assertTrue(sync.apply(answer))
+        path = os.path.join(self.tmp.name, "wallpaper.jpg")
+        ppm = os.path.join(self.tmp.name, "wallpaper.ppm")
+        self.assertEqual(client.urls, ["/images/one.jpg"])
+        self.assertEqual(calls[0][0], "magick")
+        self.assertEqual(calls[0][1], path)
+        self.assertEqual(calls[0][2:4], ["-depth", "8"])
+        tmp_ppm = os.path.join(self.tmp.name, "wallpaper.tmp.ppm")
+        self.assertEqual(calls[0][4], tmp_ppm)
+        self.assertEqual(ipc.calls, [("image", ppm, "#000000")])
+
+    def test_changed_picture_keeps_the_compositor_updated(self):
+        first = {"ok": 1, "background_colour": "#000000",
+                 "wallpaper": {"kind": "landscape", "url": "/a.jpg"}}
+        second = {"ok": 1, "background_colour": "#000000",
+                  "wallpaper": {"kind": "landscape", "url": "/b.jpg"}}
+        sync, client, ipc, calls = self.sync(first)
+        self.assertTrue(sync.apply(first))
+        self.assertTrue(sync.apply(second))
+        self.assertEqual([c[0] for c in ipc.calls], ["image", "image"])
+        self.assertEqual(client.urls, ["/a.jpg", "/b.jpg"])
+
+    def test_missing_converter_falls_back_to_colour(self):
+        answer = {"ok": 1, "background_colour": "#123456",
+                  "wallpaper": {"kind": "landscape", "url": "/a.jpg"}}
+        sync, client, ipc, calls = self.sync(answer, converter="", convert_ok=False)
+        self.assertTrue(sync.apply(answer))
+        self.assertEqual(ipc.calls, [("colour", "#123456")])
+
+    def test_failed_download_keeps_the_old_background(self):
+        answer = {"ok": 1, "background_colour": "#000000",
+                  "wallpaper": {"kind": "landscape", "url": "/a.jpg"}}
+        sync, client, ipc, calls = self.sync(answer, data=b"")
+        self.assertFalse(sync.apply(answer))
+        self.assertEqual(ipc.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

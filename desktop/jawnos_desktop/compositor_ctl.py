@@ -26,6 +26,13 @@ def main(argv=None):
     power.add_argument("state", choices=("on", "off", "1", "0"))
     power.add_argument("--socket", default=None,
                        help="compositor IPC socket path")
+    bg = sub.add_parser("background", help="set the compositor background")
+    bg.add_argument("kind", choices=("plain", "colour", "color", "image"))
+    bg.add_argument("value", help="#RRGGBB for plain/colour, or a PPM path for image")
+    bg.add_argument("paint", nargs="?", default=None,
+                    help="optional #RRGGBB behind an image")
+    bg.add_argument("--socket", default=None,
+                    help="compositor IPC socket path")
     status = sub.add_parser("status", help="read the compositor window list")
     status.add_argument("--socket", default=None,
                         help="compositor IPC socket path")
@@ -34,6 +41,13 @@ def main(argv=None):
     if args.command == "dpms":
         on = args.state in ("on", "1")
         answer = dpms(on, path=args.socket)
+    elif args.command == "background":
+        if args.kind == "image":
+            answer = compositor_ipc.background_image(
+                args.value, args.paint, path=args.socket)
+        else:
+            answer = compositor_ipc.background_colour(args.value,
+                                                      path=args.socket)
     else:
         answer = compositor_ipc.status(path=args.socket)
 

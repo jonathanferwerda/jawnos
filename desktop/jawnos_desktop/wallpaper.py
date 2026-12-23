@@ -1,14 +1,20 @@
-"""jawnos-wallpaper -- keep the Sway desktop's wallpaper in step with JawnOS.
+"""jawnos-wallpaper -- keep the desktop's wallpaper in step with JawnOS.
 
 The page paints its own backdrop from the Display pick (``__specs.wallpaper``);
-on a Sway session the desktop behind every window is swaybg's surface. This
-helper polls ``GET /manager/display/pick`` for this machine and keeps one
-swaybg alive: a landscape or house picture is downloaded with the desktop's
+on a Sway session the desktop behind every window is swaybg's surface, and on
+the JawnOS compositor it is the compositor's background layer. This helper
+polls ``GET /manager/display/pick`` for this machine and keeps one swaybg
+alive on Sway: a landscape or house picture is downloaded with the desktop's
 ticket into the state directory and handed to ``swaybg -i ... -m fill``; a
 plain or theme-less pick is ``swaybg -c <background_colour>``. A changed pick -
 including a shuffle's next picture and a theme switch - restarts swaybg; an
 unchanged pick does nothing. When the pick's opacity is below 1 and ImageMagick
 is installed, the picture is blended with the background colour first.
+
+On the JawnOS compositor it feeds the compositor IPC instead: a plain pick is
+``background plain <colour>`` and a picture is converted to a binary PPM and
+sent with ``background image <ppm> <colour>``. Sway and the compositor share
+the same pick poll and cache.
 """
 
 import argparse
@@ -22,6 +28,7 @@ import sys
 import threading
 import urllib.parse
 
+from . import compositor_ipc as compositor_client
 from . import core_paths, usage
 
 LOG = logging.getLogger("jawnos.wallpaper")
@@ -105,15 +112,23 @@ def blend_argv(tool, source, target, background, percent):
             "%d%%" % int(percent), str(target)]
 
 
-class WallpaperSync:
-    """Apply one resolved pick and keep the one swaybg it owns."""
+def ppm_argv(tool, source, target):
+    """Convert a picture to the 8-bit PPM the compositor background reads."""
+    return [tool, str(source), "-depth", "8", str(target)]
 
-    def __init__(self, client, cache_dir=None, runner=None, converter=None):
+
+class WallpaperSync:
+    """Apply one resolved pick: swaybg on Sway, IPC on the JawnOS compositor."""
+
+    def __init__(self, client, cache_dir=None, runner=None, converter=None,
+                 compositor_ipc=None, converter_runner=None):
         self.client = client
         self.cache_dir = cache_dir or os.path.join(core_paths.state_dir(), "wallpaper")
         self.runner = runner or self._spawn
         self.converter = converter if converter is not None else (
             shutil.which("magick") or shutil.which("convert"))
+        self.compositor_ipc = compositor_ipc
+        self.converter_runner = converter_runner
         self._key = None
         self._process = None
         self._path = None
@@ -167,8 +182,53 @@ class WallpaperSync:
             return path
         return out if done.returncode == 0 and os.path.exists(out) else path
 
+    def _convert_ppm(self, source):
+        """A binary PPM for the compositor, or '' when no converter is usable."""
+        if not source:
+            return ""
+        if str(source).lower().endswith(".ppm"):
+            return source
+        if not self.converter:
+            return ""
+        os.makedirs(self.cache_dir, exist_ok=True)
+        target = os.path.join(self.cache_dir, "wallpaper.ppm")
+        tmp = os.path.join(self.cache_dir, "wallpaper.tmp.ppm")
+        argv = ppm_argv(self.converter, source, tmp)
+        try:
+            if self.converter_runner is not None:
+                done = self.converter_runner(argv)
+                code = getattr(done, "returncode", done)
+            else:
+                done = subprocess.run(argv, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=20)
+                code = done.returncode
+        except Exception:
+            return ""
+        if code != 0 or not os.path.exists(tmp):
+            return ""
+        os.replace(tmp, target)
+        return target
+
+    def _apply_compositor(self, picture, background, key):
+        if picture:
+            ppm = self._convert_ppm(picture)
+            if ppm:
+                answer = self.compositor_ipc.background_image(ppm, background)
+            else:
+                LOG.warning("no image converter; using the background colour")
+                answer = self.compositor_ipc.background_colour(background)
+        else:
+            answer = self.compositor_ipc.background_colour(background)
+        if not isinstance(answer, dict) or not answer.get("ok"):
+            LOG.debug("compositor background refused: %s", answer)
+            return False
+        self._key = key
+        self._path = picture
+        LOG.debug("compositor background set: %s", key)
+        return True
+
     def apply(self, answer):
-        """Apply one /manager/display/pick answer. True when swaybg changed."""
+        """Apply one /manager/display/pick answer. True when the wallpaper changed."""
         if not isinstance(answer, dict) or not answer.get("ok"):
             return False
         pick = answer.get("wallpaper")
@@ -185,6 +245,8 @@ class WallpaperSync:
                 LOG.debug("wallpaper download failed for %s", url)
                 return False
             picture = self._blend(path, background, opacity_percent(pick))
+        if self.compositor_ipc is not None:
+            return self._apply_compositor(picture, background, key)
         self._stop()
         argv = swaybg_argv(picture, background)
         process = self.runner(argv)
@@ -217,7 +279,7 @@ class WallpaperSync:
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="jawnos-wallpaper",
-        description="Keep Sway's wallpaper in step with the JawnOS Display pick.")
+        description="Keep the desktop wallpaper in step with the JawnOS Display pick.")
     parser.add_argument("--jawn-dir", default=None,
                         help="the jawn tree (default: the desktop setting)")
     parser.add_argument("--interval", type=float, default=POLL_SECONDS,
@@ -234,11 +296,13 @@ def main(argv=None):
     )
     if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
         LOG.warning("no Wayland display; the wallpaper will not be painted")
-    if not shutil.which("swaybg"):
+    use_compositor = compositor_client.available()
+    if not use_compositor and not shutil.which("swaybg"):
         LOG.error("swaybg is not installed; the Sway wallpaper cannot be painted")
         return 1
     client = usage.ManagerClient(jawn_dir=args.jawn_dir, timeout=6.0)
-    sync = WallpaperSync(client)
+    sync = WallpaperSync(client,
+                         compositor_ipc=compositor_client if use_compositor else None)
     if args.once:
         answer = client.get_json("/manager/display/pick")
         if not answer:

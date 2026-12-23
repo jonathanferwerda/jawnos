@@ -43,6 +43,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_session_lock_v1.h>
@@ -56,6 +57,7 @@
 #include "wm.h"
 #include "ipc.h"
 #include "config.h"
+#include "background.h"
 
 enum jw_cursor_mode {
 	JW_CURSOR_PASSTHROUGH,
@@ -70,8 +72,15 @@ struct jw_server {
 	struct wlr_allocator *allocator;
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
-	struct wlr_scene_tree *content_tree;
-	struct wlr_scene_tree *lock_tree;
+	struct wlr_scene_tree *background_tree;
+	struct wlr_scene_tree *windows_tree;
+	struct wlr_scene_tree *chrome_tree;
+	struct wlr_scene_tree *overlay_tree;
+	struct wlr_scene_rect *background_rect;
+	struct wlr_scene_buffer *background_image;
+	int background_image_width;
+	int background_image_height;
+	uint8_t background_rgb[3];
 	struct wlr_scene_rect *lock_blank;
 	struct wlr_output_layout *output_layout;
 
@@ -371,10 +380,7 @@ static void schedule_frames(struct jw_server *server) {
 	}
 }
 
-static void lock_update_backdrop(struct jw_server *server) {
-	if (server->lock_blank == NULL) {
-		return;
-	}
+static bool server_layout_box(struct jw_server *server, struct wlr_box *out) {
 	bool any = false;
 	int min_x = 0, min_y = 0, max_x = 0, max_y = 0;
 	struct jw_output *output;
@@ -404,10 +410,64 @@ static void lock_update_backdrop(struct jw_server *server) {
 		max_x = 1024;
 		max_y = 768;
 	}
-	wlr_scene_rect_set_size(server->lock_blank,
-		max_x - min_x, max_y - min_y);
-	wlr_scene_node_set_position(&server->lock_blank->node,
-		min_x, min_y);
+	out->x = min_x;
+	out->y = min_y;
+	out->width = max_x - min_x;
+	out->height = max_y - min_y;
+	return any;
+}
+
+static void background_update_layout(struct jw_server *server) {
+	struct wlr_box box;
+	server_layout_box(server, &box);
+	if (server->background_rect != NULL) {
+		wlr_scene_rect_set_size(server->background_rect,
+			box.width, box.height);
+		wlr_scene_node_set_position(&server->background_rect->node,
+			box.x, box.y);
+	}
+	if (server->background_image != NULL
+			&& server->background_image_width > 0
+			&& server->background_image_height > 0) {
+		int iw = server->background_image_width;
+		int ih = server->background_image_height;
+		struct wlr_fbox src = {0, 0, iw, ih};
+		double box_ar = (double)box.width / (double)box.height;
+		double img_ar = (double)iw / (double)ih;
+		if (img_ar > box_ar) {
+			double sw = ih * box_ar;
+			src.x = (iw - sw) / 2.0;
+			src.width = sw;
+		} else if (img_ar < box_ar) {
+			double sh = iw / box_ar;
+			src.y = (ih - sh) / 2.0;
+			src.height = sh;
+		}
+		wlr_scene_buffer_set_source_box(server->background_image, &src);
+		wlr_scene_buffer_set_dest_size(server->background_image,
+			box.width, box.height);
+		wlr_scene_node_set_position(&server->background_image->node,
+			box.x, box.y);
+	}
+}
+
+static void lock_update_backdrop(struct jw_server *server) {
+	if (server->lock_blank == NULL) {
+		return;
+	}
+	struct wlr_box box;
+	server_layout_box(server, &box);
+	wlr_scene_rect_set_size(server->lock_blank, box.width, box.height);
+	wlr_scene_node_set_position(&server->lock_blank->node, box.x, box.y);
+}
+
+static void set_content_visible(struct jw_server *server, bool visible) {
+	if (server->windows_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->windows_tree->node, visible);
+	}
+	if (server->chrome_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->chrome_tree->node, visible);
+	}
 }
 
 static void focus_lock_surface(struct jw_server *server,
@@ -482,11 +542,11 @@ static void maybe_send_locked(struct jw_server *server) {
 
 static struct wlr_surface *lock_surface_at(struct jw_server *server,
 		double lx, double ly, double *sx, double *sy) {
-	if (server->lock_tree == NULL) {
+	if (server->overlay_tree == NULL) {
 		return NULL;
 	}
 	struct wlr_scene_node *node = wlr_scene_node_at(
-		&server->lock_tree->node, lx, ly, sx, sy);
+		&server->overlay_tree->node, lx, ly, sx, sy);
 	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
 		return NULL;
 	}
@@ -537,8 +597,8 @@ static void session_lock_new_surface(struct wl_listener *listener,
 	ls->lock = sl;
 	ls->surface = lock_surface;
 	lock_surface->data = ls;
-	if (server->lock_tree != NULL) {
-		ls->scene_tree = wlr_scene_tree_create(server->lock_tree);
+	if (server->overlay_tree != NULL) {
+		ls->scene_tree = wlr_scene_tree_create(server->overlay_tree);
 		if (ls->scene_tree != NULL) {
 			wlr_scene_surface_create(ls->scene_tree,
 				lock_surface->surface);
@@ -584,12 +644,10 @@ static void session_lock_unlock(struct wl_listener *listener, void *data) {
 	sl->unlocked = true;
 	server->locked = false;
 	server->session_lock = NULL;
-	if (server->lock_tree != NULL) {
-		wlr_scene_node_set_enabled(&server->lock_tree->node, false);
+	if (server->overlay_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->overlay_tree->node, false);
 	}
-	if (server->content_tree != NULL) {
-		wlr_scene_node_set_enabled(&server->content_tree->node, true);
-	}
+	set_content_visible(server, true);
 	focus_focused_wm(server);
 	schedule_frames(server);
 	if (sl->unlock_linked) {
@@ -627,24 +685,19 @@ static void session_lock_destroy(struct wl_listener *listener, void *data) {
 	 * before the locked event was sent never took effect, so release it. */
 	if (!sl->unlocked && server->locked) {
 		if (sl->locked_sent) {
-			if (server->content_tree != NULL) {
-				wlr_scene_node_set_enabled(&server->content_tree->node,
-					false);
-			}
-			if (server->lock_tree != NULL) {
-				wlr_scene_node_set_enabled(&server->lock_tree->node, true);
-				wlr_scene_node_raise_to_top(&server->lock_tree->node);
+			set_content_visible(server, false);
+			if (server->overlay_tree != NULL) {
+				wlr_scene_node_set_enabled(&server->overlay_tree->node, true);
+				wlr_scene_node_raise_to_top(&server->overlay_tree->node);
 			}
 			lock_update_backdrop(server);
 			schedule_frames(server);
 		} else {
 			server->locked = false;
-			if (server->lock_tree != NULL) {
-				wlr_scene_node_set_enabled(&server->lock_tree->node, false);
+			if (server->overlay_tree != NULL) {
+				wlr_scene_node_set_enabled(&server->overlay_tree->node, false);
 			}
-			if (server->content_tree != NULL) {
-				wlr_scene_node_set_enabled(&server->content_tree->node, true);
-			}
+			set_content_visible(server, true);
 			focus_focused_wm(server);
 			schedule_frames(server);
 		}
@@ -679,13 +732,11 @@ static void server_new_session_lock(struct wl_listener *listener,
 	sl->unlock_linked = true;
 	sl->destroy.notify = session_lock_destroy;
 	wl_signal_add(&lock->events.destroy, &sl->destroy);
-	if (server->content_tree != NULL) {
-		wlr_scene_node_set_enabled(&server->content_tree->node, false);
-	}
+	set_content_visible(server, false);
 	lock_update_backdrop(server);
-	if (server->lock_tree != NULL) {
-		wlr_scene_node_set_enabled(&server->lock_tree->node, true);
-		wlr_scene_node_raise_to_top(&server->lock_tree->node);
+	if (server->overlay_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->overlay_tree->node, true);
+		wlr_scene_node_raise_to_top(&server->overlay_tree->node);
 	}
 	reset_cursor_mode(server);
 	if (server->seat != NULL) {
@@ -1067,10 +1118,53 @@ static void capture_draw_iter(struct wlr_scene_buffer *sb, int sx, int sy,
 static bool write_ppm(const char *path, const unsigned char *pixels,
 		int width, int height, uint32_t format, char *err, size_t errlen);
 
+static void capture_draw_rect(struct wlr_scene_rect *rect,
+		struct jw_capture *capture) {
+	int lx = 0, ly = 0;
+	if (!wlr_scene_node_coords(&rect->node, &lx, &ly)) {
+		return;
+	}
+	int out_x = (lx - capture->origin_x) * capture->scale;
+	int out_y = (ly - capture->origin_y) * capture->scale;
+	int out_w = rect->width * capture->scale;
+	int out_h = rect->height * capture->scale;
+	if (out_w <= 0 || out_h <= 0) {
+		return;
+	}
+	int x0 = out_x < 0 ? 0 : out_x;
+	int y0 = out_y < 0 ? 0 : out_y;
+	int x1 = out_x + out_w;
+	int y1 = out_y + out_h;
+	if (x1 > capture->width) x1 = capture->width;
+	if (y1 > capture->height) y1 = capture->height;
+	if (x0 >= x1 || y0 >= y1) {
+		return;
+	}
+	double r = rect->color[0] * 255.0;
+	double g = rect->color[1] * 255.0;
+	double b = rect->color[2] * 255.0;
+	double a = rect->color[3];
+	for (int y = y0; y < y1; y++) {
+		for (int x = x0; x < x1; x++) {
+			unsigned char *d = capture->pixels
+				+ ((size_t)y * (size_t)capture->width + (size_t)x) * 4;
+			if (a >= 0.999) {
+				d[0] = (unsigned char)(r + 0.5);
+				d[1] = (unsigned char)(g + 0.5);
+				d[2] = (unsigned char)(b + 0.5);
+			} else {
+				d[0] = (unsigned char)(r * a + d[0] * (1.0 - a) + 0.5);
+				d[1] = (unsigned char)(g * a + d[1] * (1.0 - a) + 0.5);
+				d[2] = (unsigned char)(b * a + d[2] * (1.0 - a) + 0.5);
+			}
+		}
+	}
+}
+
 static bool capture_region_ppm(struct jw_server *server,
 		struct wlr_scene_node *node, int origin_x, int origin_y,
 		int width, int height, int scale, const char *path,
-		char *err, size_t errlen) {
+		bool include_background, char *err, size_t errlen) {
 	if (width <= 0 || height <= 0 || scale < 1 || scale > 4) {
 		snprintf(err, errlen, "capture region has an unsupported size");
 		return false;
@@ -1096,6 +1190,9 @@ static bool capture_region_ppm(struct jw_server *server,
 		.scale = scale,
 		.pixels = pixels,
 	};
+	if (include_background && server->background_rect != NULL) {
+		capture_draw_rect(server->background_rect, &capture);
+	}
 	wlr_scene_node_for_each_buffer(node, capture_draw_iter, &capture);
 	/* capture_draw_iter stores pixels in R,G,B,A byte order; ABGR8888 reads
 	 * bytes 0,1,2 as R,G,B in write_ppm(). */
@@ -1139,7 +1236,7 @@ static bool ipc_snapshot_cb(void *data, uint32_t id, const char *path,
 	int w = bounds.max_x - bounds.min_x;
 	int h = bounds.max_y - bounds.min_y;
 	if (!capture_region_ppm(server, &toplevel->scene_tree->node,
-			bounds.min_x, bounds.min_y, w, h, scale, path,
+			bounds.min_x, bounds.min_y, w, h, scale, path, false,
 			err, errlen)) {
 		return false;
 	}
@@ -1180,7 +1277,7 @@ static bool ipc_screenshot_cb(void *data, const char *path,
 		return false;
 	}
 	if (!capture_region_ppm(server, &server->scene->tree.node,
-			box.x, box.y, box.width, box.height, 1, path,
+			box.x, box.y, box.width, box.height, 1, path, true,
 			err, errlen)) {
 		return false;
 	}
@@ -1188,6 +1285,133 @@ static bool ipc_screenshot_cb(void *data, const char *path,
 	*height = box.height;
 	*origin_x = box.x;
 	*origin_y = box.y;
+	return true;
+}
+
+struct jw_bg_buffer {
+	struct wlr_buffer base;
+	unsigned char *pixels;
+};
+
+static void jw_bg_buffer_destroy(struct wlr_buffer *buffer) {
+	struct jw_bg_buffer *bg = (struct jw_bg_buffer *)buffer;
+	free(bg->pixels);
+	free(bg);
+}
+
+static bool jw_bg_buffer_begin_data_ptr_access(struct wlr_buffer *buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	if (!(flags & WLR_BUFFER_DATA_PTR_ACCESS_READ)) {
+		return false;
+	}
+	struct jw_bg_buffer *bg = (struct jw_bg_buffer *)buffer;
+	*data = bg->pixels;
+	*format = DRM_FORMAT_ARGB8888;
+	*stride = (size_t)buffer->width * 4;
+	return true;
+}
+
+static void jw_bg_buffer_end_data_ptr_access(struct wlr_buffer *buffer) {
+	(void)buffer;
+}
+
+static const struct wlr_buffer_impl jw_bg_buffer_impl = {
+	.destroy = jw_bg_buffer_destroy,
+	.begin_data_ptr_access = jw_bg_buffer_begin_data_ptr_access,
+	.end_data_ptr_access = jw_bg_buffer_end_data_ptr_access,
+};
+
+static void background_clear_image(struct jw_server *server) {
+	if (server->background_image != NULL) {
+		wlr_scene_node_destroy(&server->background_image->node);
+		server->background_image = NULL;
+	}
+	server->background_image_width = 0;
+	server->background_image_height = 0;
+}
+
+static void background_set_colour(struct jw_server *server,
+		const uint8_t rgb[3]) {
+	memcpy(server->background_rgb, rgb, 3);
+	if (server->background_rect != NULL) {
+		float colour[4] = {
+			rgb[0] / 255.0f,
+			rgb[1] / 255.0f,
+			rgb[2] / 255.0f,
+			1.0f,
+		};
+		wlr_scene_rect_set_color(server->background_rect, colour);
+	}
+}
+
+static bool ipc_background_colour_cb(void *data, const char *colour,
+		char *err, size_t errlen) {
+	struct jw_server *server = data;
+	uint8_t rgb[3];
+	if (!jw_parse_colour(colour, rgb)) {
+		snprintf(err, errlen, "invalid colour (expected #RRGGBB)");
+		return false;
+	}
+	background_clear_image(server);
+	background_set_colour(server, rgb);
+	background_update_layout(server);
+	schedule_frames(server);
+	wlr_log(WLR_INFO, "background colour #%02x%02x%02x",
+		rgb[0], rgb[1], rgb[2]);
+	return true;
+}
+
+static bool ipc_background_image_cb(void *data, const char *path,
+		const char *colour, int *width, int *height,
+		char *err, size_t errlen) {
+	struct jw_server *server = data;
+	uint8_t rgb[3];
+	if (colour != NULL && *colour != '\0') {
+		if (!jw_parse_colour(colour, rgb)) {
+			snprintf(err, errlen, "invalid colour (expected #RRGGBB)");
+			return false;
+		}
+	} else {
+		memcpy(rgb, server->background_rgb, 3);
+	}
+	int w = 0, h = 0;
+	unsigned char *pixels = NULL;
+	char load_err[256] = {0};
+	if (!jw_load_ppm(path, &w, &h, &pixels, load_err,
+			sizeof(load_err))) {
+		snprintf(err, errlen, "%s", load_err);
+		return false;
+	}
+	struct jw_bg_buffer *bg = calloc(1, sizeof(*bg));
+	if (bg == NULL) {
+		free(pixels);
+		snprintf(err, errlen, "out of memory for the background image");
+		return false;
+	}
+	bg->pixels = pixels;
+	wlr_buffer_init(&bg->base, &jw_bg_buffer_impl, w, h);
+	struct wlr_scene_buffer *image = wlr_scene_buffer_create(
+		server->background_tree, &bg->base);
+	wlr_buffer_drop(&bg->base);
+	if (image == NULL) {
+		snprintf(err, errlen, "could not add the background image to the scene");
+		return false;
+	}
+	struct wlr_scene_buffer *old = server->background_image;
+	server->background_image = image;
+	server->background_image_width = w;
+	server->background_image_height = h;
+	if (old != NULL) {
+		wlr_scene_node_destroy(&old->node);
+	}
+	if (colour != NULL && *colour != '\0') {
+		background_set_colour(server, rgb);
+	}
+	background_update_layout(server);
+	schedule_frames(server);
+	wlr_log(WLR_INFO, "background image %s (%dx%d)", path, w, h);
+	*width = w;
+	*height = h;
 	return true;
 }
 
@@ -1298,6 +1522,8 @@ static void ipc_start(struct jw_server *server) {
 		.snapshot = ipc_snapshot_cb,
 		.screenshot = ipc_screenshot_cb,
 		.dpms = ipc_dpms_cb,
+		.background_colour = ipc_background_colour_cb,
+		.background_image = ipc_background_image_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
 		NULL);
@@ -1753,6 +1979,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&output->link);
 	free(output);
 	lock_update_backdrop(server);
+	background_update_layout(server);
 }
 
 static void server_new_output(struct wl_listener *listener, void *data) {
@@ -1818,6 +2045,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wlr_log(WLR_INFO, "output %s ready", wlr_output->name);
 	arrange_layers(server);
 	lock_update_backdrop(server);
+	background_update_layout(server);
 	if (server->locked) {
 		output->lock_frame_done = false;
 		schedule_frames(server);
@@ -1974,7 +2202,7 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->server = server;
 	toplevel->xdg_toplevel = xdg_toplevel;
 	toplevel->scene_tree = wlr_scene_xdg_surface_create(
-		server->content_tree, xdg_toplevel->base);
+		server->windows_tree, xdg_toplevel->base);
 	toplevel->scene_tree->node.data = toplevel;
 	xdg_toplevel->base->data = toplevel->scene_tree;
 	struct jw_window *win = jw_wm_add(&server->wm, 0,
@@ -2122,7 +2350,7 @@ static void server_new_layer_surface(struct wl_listener *listener,
 	layer->layer_surface = layer_surface;
 	layer_surface->data = layer;
 	layer->scene_layer = wlr_scene_layer_surface_v1_create(
-		server->content_tree, layer_surface);
+		server->chrome_tree, layer_surface);
 	layer->commit.notify = layer_surface_commit;
 	wl_signal_add(&layer_surface->surface->events.commit,
 		&layer->commit);
@@ -2326,11 +2554,25 @@ int main(int argc, char *argv[]) {
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene,
 		server.output_layout);
-	server.content_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.lock_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.lock_blank = wlr_scene_rect_create(server.lock_tree, 1024, 768,
+	server.windows_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.chrome_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.overlay_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.background_tree = wlr_scene_tree_create(&server.scene->tree);
+	/* Creation order is the stack: background, windows, chrome, overlays. */
+	wlr_scene_node_lower_to_bottom(&server.background_tree->node);
+	server.background_rgb[0] = 0x2e;
+	server.background_rgb[1] = 0x34;
+	server.background_rgb[2] = 0x40;
+	server.background_rect = wlr_scene_rect_create(server.background_tree,
+		1024, 768, (float[4]){
+			server.background_rgb[0] / 255.0f,
+			server.background_rgb[1] / 255.0f,
+			server.background_rgb[2] / 255.0f,
+			1.0f,
+		});
+	server.lock_blank = wlr_scene_rect_create(server.overlay_tree, 1024, 768,
 		(float[4]){0.0f, 0.0f, 0.0f, 1.0f});
-	wlr_scene_node_set_enabled(&server.lock_tree->node, false);
+	wlr_scene_node_set_enabled(&server.overlay_tree->node, false);
 
 	server.new_output.notify = server_new_output;
 	wl_signal_add(&server.backend->events.new_output, &server.new_output);

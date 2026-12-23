@@ -1026,8 +1026,13 @@ like($qt, qr/if video_native\.available\(\) and native_local:/,
 	'the native flag is injected only for a local Manager');
 like($qt, qr/native_local=bool\(manager\) and local_manager_url\(manager_override, host\)/,
 	'a Manager window derives locality from its override and the main host');
-like($qt, qr/native_local=bool\(manager\)\)/,
+like($qt, qr/native_local=bool\(manager\), host_backdrop=host_backdrop\)/,
 	'the main view is the primary Manager only');
+like($qt, qr/def black_page/, 'the empty engine is painted before the page loads');
+like($qt, qr/def transparent_page/, 'and the main view can be transparent over a host backdrop');
+like($qt, qr/bridge\.HOST_BACKDROP_JS/, 'host_backdrop marks the page for the compositor backdrop');
+like($qt, qr/host_backdrop = \(not args\.probe\) and bool\(compositor_ipc\.available\(\)\)/,
+	'the JawnOS compositor takes the main backdrop');
 like($qt, qr/page_obj\.destroyed\.connect\(_drop_video_native\)/,
 	'a dead page drops its own native teardown closure');
 like($qt, qr/video_native_hosts\["teardowns"\]\.remove\(_forget_video_native\)/,
@@ -2257,6 +2262,20 @@ SKIP: {
 		if $black =~ /No module named .PySide6|ModuleNotFoundError/;
 	like($black, qr/^#000000 True background-color: #000000; color: #ffffff; #000000$/m,
 		'the page, view palette and stylesheet are all black, with white text');
+}
+my $trans = `cd "$root" && QT_QPA_PLATFORM=offscreen PYTHONPATH=desktop python3 -c 'from jawnos_desktop.qt_shell import transparent_page
+class P:
+  def setBackgroundColor(self, c): self.rgba = (c.red(), c.green(), c.blue(), c.alpha())
+class V:
+  def setAttribute(self, a, on): self.translucent = on
+  def setAutoFillBackground(self, on): self.fill = on
+  def setStyleSheet(self, css): self.css = css
+p, v = P(), V(); transparent_page(p, v); print(p.rgba, v.translucent, v.fill, v.css)' 2>&1`;
+SKIP: {
+	skip 'PySide6 is not installed here', 1
+		if $trans =~ /No module named .PySide6|ModuleNotFoundError/;
+	like($trans, qr/^\(0, 0, 0, 0\) True False background: transparent; color: #ffffff;$/m,
+		'the host-backdrop page and view are transparent');
 }
 my $dialog = `cd "$root" && QT_QPA_PLATFORM=offscreen PYTHONPATH=desktop python3 -c 'from PySide6.QtGui import QPalette; from PySide6.QtWidgets import QApplication, QWidget, QMessageBox; from jawnos_desktop.qt_shell import black_page
 class P:

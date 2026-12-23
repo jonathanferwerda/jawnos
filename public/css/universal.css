@@ -59,6 +59,14 @@ body {
 	background-image: linear-gradient(180deg, rgba(255,255,255,.30), rgba(0,0,0,.035));
 	background-attachment: fixed;
 }
+/* The JawnOS compositor paints the desktop background behind the page; the
+   host_backdrop marker on the document takes the opaque body paint away so the
+   compositor's background layer shows through, while panels and windows keep
+   their own fills. */
+html.host_backdrop, body.host_backdrop {
+	background-color: transparent !important;
+	background-image: none !important;
+}
 /* ---- soft corners ---------------------------------------------------------
    The program draws a great many little boxes - a folder toolbar, a receipt,
    a detail row, a table, a chip around a name - and each one ended on a hard
