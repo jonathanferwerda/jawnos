@@ -17,6 +17,8 @@ mod events;
 mod forms;
 mod html;
 mod layout;
+mod route_bridge;
+mod routes;
 mod runtime;
 #[cfg(feature = "spidermonkey")]
 mod spidermonkey;
@@ -34,6 +36,14 @@ pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
 pub use forms::{ElementState, FormSubmission};
 pub use html::{Document, Element, Node};
 pub use layout::{document_height, render_frame, render_scene};
+pub use route_bridge::{
+    build_call, LineRouteTransport, RouteBridge, RouteCall, RouteTransport,
+    ROUTE_HOST_FUNCTION,
+};
+pub use routes::{
+    find as find_route, find_by_path as find_route_by_path, len as route_count, RouteKind,
+    RouteSpec, ROUTES,
+};
 pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime};
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;

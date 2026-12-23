@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6948 - engine: wire the typed route bridge over Manager app routes
 - v0.1.6947 - compositor: clean exit via XWayland seat setter and shutdown guard
 - v0.1.6946 - engine: jawn-web origin storage, cookies and Web Storage
 - v0.1.6945 - engines: restage SCO, sherpa binaries and compositor on change
