@@ -463,7 +463,8 @@ function calculator() {
 		return;
 	}
 
-	if (!jawn_resting() && clothesLineAtRest()) {
+	var painting_resting = (typeof jawn_painting_resting == 'function') ? jawn_painting_resting() : jawn_resting();
+	if (!painting_resting && clothesLineAtRest()) {
 		var data = deloreanBringer();
 		windowBackgroundAdjuster({ caller: 'calculator' });
 		// While the view is fresh, echo the markers of what we are showing so an

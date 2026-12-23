@@ -43,19 +43,40 @@ var errorInfo = [];
 function jawn_resting() {
 	return document.hidden || !!document.fullscreenElement || !!document.webkitFullscreenElement;
 }
-var jawn_was_resting = jawn_resting();
+// The canvas printers are the heavy part: the timeline repaints its full
+// surface on every appointment poll while it follows now, and the backdrop's
+// watchdog reads pixels back. A window that is visible but unfocused (the
+// person working in another app) has document.hidden false, yet nobody is
+// looking at the canvas - pause the poll and resync on focus instead of
+// burning a core behind the front window. Keep jawn_resting itself as the
+// visibility test the socket retry rules expect.
+function jawn_painting_resting() {
+	if (jawn_resting()) { return true; }
+	return typeof document !== 'undefined' && typeof document.hasFocus === 'function' && !document.hasFocus();
+}
+var jawn_was_painting_resting = jawn_painting_resting();
+function jawn_paint_resume() {
+	// back on screen or focused: paint the chrons at once, let the calculator
+	// resync the view it stopped polling, and let the backdrop watchdog check
+	// the pixels it skipped while nobody was looking
+	appointment_chron();
+	if (typeof calculator == 'function') { calculator(); }
+	if (typeof backgroundWatchdog == 'function') { backgroundWatchdog(); }
+}
 function jawn_rest_change() {
-	var resting = jawn_resting();
-	if (jawn_was_resting && !resting) {
-		// back on screen: paint the chrons at once, and let the calculator resync
-		// the view it stopped polling while it was covered
-		appointment_chron();
-		if (typeof calculator == 'function') { calculator(); }
+	var resting = jawn_painting_resting();
+	if (jawn_was_painting_resting && !resting) {
+		jawn_paint_resume();
 	}
-	jawn_was_resting = resting;
+	jawn_was_painting_resting = resting;
 }
 document.addEventListener('fullscreenchange', jawn_rest_change);
 document.addEventListener('webkitfullscreenchange', jawn_rest_change);
+document.addEventListener('visibilitychange', jawn_rest_change);
+if (typeof window !== 'undefined' && window.addEventListener) {
+	window.addEventListener('focus', jawn_rest_change);
+	window.addEventListener('blur', jawn_rest_change);
+}
 
 $(document).ready(function() {
 	appointment_chron();

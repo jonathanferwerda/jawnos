@@ -51,6 +51,10 @@ cmp_ok($result->{'watchdog_redraws'}, '>', 0,
 	'a lost backing store is repainted by the watchdog without waiting for a poll or a reload');
 cmp_ok($result->{'pixel_watchdog_redraws'}, '>', 0,
 	'blank pixels at full size are sampled and repainted by the watchdog');
+is($result->{'hidden_watchdog_redraws'}, 0,
+	'a hidden page skips the watchdog pixel readback');
+cmp_ok($result->{'shown_watchdog_redraws'}, '>', 0,
+	'showing it lets the watchdog repaint a lost store again');
 is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
 is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
 

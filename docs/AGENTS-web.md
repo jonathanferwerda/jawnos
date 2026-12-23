@@ -9,6 +9,12 @@ Read this when a change is visible in the WebUI.
   WebUI-visible, exercise it in the real JawnOS WebUI. A feature that depends on an engine detail
   (CSS `filter: url(#…)`, `canvas.toBlob`, `createImageBitmap`, WebCodecs, WebRTC) is not proven
   by headless Chromium alone — say so and check the real engine.
+- **Idle repaint pause.** The appointment poll and canvas printers pause while the
+  JawnOS window is unfocused (`universal.js` `jawn_painting_resting`) and resume on
+  focus or visibility (`jawn_rest_change`, which also runs the backdrop watchdog).
+  `backgroundprinter.js`'s watchdog now samples pixels every 30 s and skips a hidden
+  page. When measuring client CPU, focus the window before judging renderer cost: an
+  unfocused Manager is meant to be near-idle now.
 - Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
   `.shots/ticket.txt` (gitignored, a real credential).
 - It mints the `president` session cookie and redirects to

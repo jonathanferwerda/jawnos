@@ -106,12 +106,16 @@ function backgroundCanvasTopLevel(canvas) {
 
 /* Self-healing: a poll can hide #background or clear its backing store
    after the last repaint, and nothing would bring the picture back until
-   reload. While a picture is remembered, check every few seconds that the
-   canvas is shown, top-level and sized, and repaint it if not. */
+   reload. While a picture is remembered, check every 30 s that the canvas is
+   shown, top-level and sized, and repaint it if not. The pixel sample below
+   forces a full-canvas readback on a GPU-backed canvas, so it is not a 5 s
+   check; a hidden page skips it, and focus/visibility resumes with one from
+   universal.js jawn_rest_change. */
 var backgroundWatchdogTimer = null;
 function backgroundWatchdog() {
 	try {
 		if (!backgroundLastPictureAppts) { return; }
+		if (typeof document !== 'undefined' && document.hidden) { return; }
 		var canvas = document.getElementById('background');
 		if (!canvas) { return; }
 		var lost = !canvas.width || !canvas.height;
@@ -142,7 +146,7 @@ function backgroundWatchdog() {
 }
 function backgroundWatchdogStart() {
 	if (backgroundWatchdogTimer || typeof setInterval !== 'function') { return; }
-	backgroundWatchdogTimer = setInterval(backgroundWatchdog, 5000);
+	backgroundWatchdogTimer = setInterval(backgroundWatchdog, 30000);
 }
 
 // A compact key for the fallback paint (header clock and rail over no picture):

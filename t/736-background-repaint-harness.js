@@ -110,6 +110,16 @@ const d_before_pixel_watchdog = draws;
 if (watchdogFn) { watchdogFn(); }
 const pixel_watchdog_redraws = draws - d_before_pixel_watchdog;
 blankPixels = false;
+// A hidden page skips the watchdog readback; showing it lets the check run again.
+canvas.width = 0; canvas.height = 0;
+document.hidden = true;
+const d_hidden = draws;
+if (watchdogFn) { watchdogFn(); }
+const hidden_watchdog_redraws = draws - d_hidden;
+document.hidden = false;
+const d_shown = draws;
+if (watchdogFn) { watchdogFn(); }
+const shown_watchdog_redraws = draws - d_shown;
 console.log(JSON.stringify({
 	c1, d1, c2, d2, c3: clears, d3: draws, held_src,
 	held_value: held_payload.__specs.wallpaper.value,
@@ -118,6 +128,7 @@ console.log(JSON.stringify({
 	cleared_redraws, refreshed, refresh_redraws,
 	refreshed_after_poll, refresh_after_poll_redraws, last_src,
 	moved_top: movedTop, watchdog_redraws, pixel_watchdog_redraws,
+	hidden_watchdog_redraws, shown_watchdog_redraws,
 	toggle_after_refresh: storedToggle,
 	tone: tone_before_poll,
 	window_tone: window_tone_before_poll
