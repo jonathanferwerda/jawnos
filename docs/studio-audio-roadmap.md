@@ -41,11 +41,14 @@ the engine on the server.
 (`desktop/jawnos-voice-daemon`) can name its microphone `engine`, in the Sound
 app's Voice pill or `voice.json`; it reads the engine's status, takes the first
 bound `input` node from `plan.inputs` (preferring a source named mic/voice/talk),
-and reopens its own `parec` stream when the plan changes. The engine stays the
-owner of the card and the plan; the gate is a second PipeWire client on the same
-source, and a machine whose plan is not armed falls back to the system default.
-The reading is one line on the engine socket, cached by the daemon for five
-seconds, so a busy engine is simply "keep the last input", not a restart.
+and reopens its own `parec` stream when the plan changes. When the engine
+publishes its echo-cancelled voice node (`jawn_voice_aec.monitor`), an empty
+setting (system default) follows that node too, because an ALSA duplex plan
+hides the card's PipeWire capture node. The engine stays the owner of the card
+and the plan; the gate is a second PipeWire client on the same source, and a
+machine whose plan is not armed falls back to the system default. The reading
+is one line on the engine socket, cached by the daemon for five seconds, so a
+busy engine is simply "keep the last input", not a restart.
 
 **The engine's AEC stage.** A plan's local `voice` source is the microphone with
 pure-Rust acoustic echo cancellation in front of it (`engine/src/aec.rs`: a

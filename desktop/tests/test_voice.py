@@ -1275,6 +1275,32 @@ class EngineTests(unittest.TestCase):
             voice.resolve_input({"input": "engine", "filter_machine": 0}, summary),
             "alsa_input.usb-Mic")
 
+    def test_the_system_default_follows_the_engine_voice_source(self):
+        """With the engine owning the card its AEC node is the microphone.
+
+        An ALSA duplex plan writes a WirePlumber rule that hides the card's
+        PipeWire capture node, so the empty (system default) setting has no
+        source to open; the engine's published node is the one that exists.
+        A named source is still the person's choice, and with machine audio
+        filtering off the setting stays the system default.
+        """
+        self._serve({"ok": True, "plan": {
+            "inputs": [{"id": "laptop-voice", "node": "@DEFAULT_SOURCE@"}],
+            "voice": "capturing",
+            "voice_source": {"id": "laptop-voice",
+                            "node": "jawn_voice_aec.monitor"},
+        }})
+        summary = voice.engine_summary(voice.audio_engine_status())
+        self.assertEqual(voice.resolve_input({"input": ""}, summary),
+                         "jawn_voice_aec.monitor")
+        self.assertEqual(
+            voice.resolve_input({"input": "", "filter_machine": 0}, summary),
+            "")
+        self.assertEqual(
+            voice.resolve_input({"input": "alsa_input.usb-Mic"}, summary),
+            "alsa_input.usb-Mic")
+        self.assertEqual(voice.resolve_input({"input": ""}, {"ok": True}), "")
+
     def test_an_engine_voice_source_needs_capturing_and_a_node(self):
         self._serve({"ok": True, "plan": {
             "voice": "pending",

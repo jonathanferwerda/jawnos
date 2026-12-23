@@ -66,9 +66,10 @@ the listener captures the engine's published `jawn_voice_aec.monitor` instead an
 not load the PipeWire module at all. The engine subtracts its own output block from the
 microphone with a pure-Rust echo canceller, plays the cleaned voice into a private null
 sink, and reports the source as `voice_source` in its status; `input: engine` follows it
-until the engine or plan goes away, then falls back to the module path. While it
-runs the listener holds the engine's microphone source at 30% and restores it on
-stop, the same protection against clipping the captured echo.
+until the engine or plan goes away, then falls back to the module path, and an empty
+(system default) setting follows it too because an ALSA duplex plan hides the card's
+PipeWire capture node. While it runs the listener holds the engine's microphone source
+at 30% and restores it on stop, the same protection against clipping the captured echo.
 
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
 the privacy default this file asked for. A wake claims the room through the house arbiter

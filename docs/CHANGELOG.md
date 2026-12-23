@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6898 - voice: system default follows the engine's published microphone
 - v0.1.6897 - docs: add update-docs skill, doc pointer and native Clock verification
 - v0.1.6896 - webp: decode the request path when resolving a 304 sidecar
 - v0.1.6895 - downloads: the app release names 0.118.546 (jawnos-app-1544-0.118.546.apk)

@@ -328,14 +328,19 @@ def resolve_input(settings, engine=None):
 
     `input` may name a system source/ALSA device, be empty for the system
     default, or be `engine`, which follows the patchbay's bound input until it
-    changes.
+    changes. When the engine publishes its echo-cancelled microphone it owns
+    the machine's card and the ordinary default source may be hidden (an ALSA
+    card rule), so an empty setting follows that node too rather than a source
+    the sound server no longer has.
     """
     choice = str(settings.get("input") or "")
-    if choice != "engine":
+    if choice not in ("", "engine"):
         return choice
     summary = engine if isinstance(engine, dict) else engine_summary()
     aec = (str(summary.get("aec_node") or "")
            if settings.get("filter_machine", True) else "")
+    if choice == "":
+        return aec
     return str(aec or summary.get("input") or "")
 
 
@@ -2123,7 +2128,7 @@ class Daemon:
                     self.log.info("the echo-cancel route changed; reopening audio")
                     self._close_audio()
                     return
-            if (str(self.settings.get("input") or "") == "engine"
+            if (str(self.settings.get("input") or "") in ("", "engine")
                     and now - self.engine_at >= 5.0):
                 self.engine_at = now
                 status = audio_engine_status()

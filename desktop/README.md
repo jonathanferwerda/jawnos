@@ -227,8 +227,10 @@ When the audio engine owns the machine and its plan has a local `voice` source,
 the listener follows the engine's published `jawn_voice_aec.monitor` instead and
 loads no module: the engine subtracts its own output block from the microphone
 with its pure-Rust echo canceller and publishes the cleaned voice on a private
-null sink (`engine/src/aec.rs`, `engine/src/voice.rs`). It holds the engine's
-microphone source at 30% while it listens and restores the source on stop.
+null sink (`engine/src/aec.rs`, `engine/src/voice.rs`). An empty setting
+(system default) follows that node too, since an ALSA duplex plan hides the
+card's PipeWire capture node. It holds the engine's microphone source at 30%
+while it listens and restores the source on stop.
 
 The spoken turn goes to the same `voice_brain` the watch and Pen page use, so it
 can act — play/pause, appointments, notes — and ask its own confirmation, not
