@@ -51,7 +51,9 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_tablet_pad.h>
 #include <wlr/types/wlr_tablet_tool.h>
+#include <wlr/types/wlr_tablet_v2.h>
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
@@ -153,6 +155,41 @@ struct jw_touch_device {
 	struct wl_listener destroy;
 };
 
+struct jw_tablet {
+	struct wl_list link;
+	struct jw_server *server;
+	struct wlr_tablet *wlr_tablet;
+	struct wlr_tablet_v2_tablet *v2;
+	struct wl_listener destroy;
+};
+
+struct jw_tablet_tool {
+	struct wl_list link;
+	struct jw_server *server;
+	struct jw_tablet *tablet;
+	struct wlr_tablet_tool *wlr_tool;
+	struct wlr_tablet_v2_tablet_tool *v2;
+	double tilt_x, tilt_y;
+	bool down;
+	struct wl_listener destroy;
+	struct wl_listener set_cursor;
+};
+
+struct jw_tablet_pad {
+	struct wl_list link;
+	struct jw_server *server;
+	struct jw_tablet *tablet;
+	struct wlr_tablet_pad *wlr_pad;
+	struct wlr_tablet_v2_tablet_pad *v2;
+	struct wlr_surface *current_surface;
+	struct wl_listener destroy;
+	struct wl_listener attach_tablet;
+	struct wl_listener button;
+	struct wl_listener ring;
+	struct wl_listener strip;
+	struct wl_listener surface_destroy;
+};
+
 struct jw_server {
 	struct wl_display *wl_display;
 	struct wlr_backend *backend;
@@ -221,6 +258,10 @@ struct jw_server {
 	struct wl_listener request_set_selection;
 	struct wl_list keyboards;
 	struct wl_list touches;
+	struct wlr_tablet_manager_v2 *tablet_v2;
+	struct wl_list tablets;
+	struct wl_list tablet_pads;
+	struct wl_list tablet_tools;
 
 	struct wl_list outputs;
 	struct wl_listener new_output;
@@ -388,6 +429,15 @@ static void reset_cursor_mode(struct jw_server *server);
 static void refresh_frames(struct jw_server *server);
 static void begin_interactive(struct jw_toplevel *toplevel,
 	enum jw_cursor_mode mode, uint32_t edges);
+static void tablet_pads_set_focus(struct jw_server *server,
+	struct wlr_surface *surface);
+static struct jw_toplevel *toplevel_at(struct jw_server *server,
+	double lx, double ly, struct wlr_surface **surface,
+	double *sx, double *sy);
+static void server_new_tablet(struct jw_server *server,
+	struct wlr_input_device *device);
+static void server_new_tablet_pad(struct jw_server *server,
+	struct wlr_input_device *device);
 
 static int64_t jw_now_ms(void) {
 	struct timespec ts;
@@ -1044,6 +1094,7 @@ static void focus_toplevel(struct jw_server *server,
 	if (surface == NULL) {
 		return;
 	}
+	tablet_pads_set_focus(server, surface);
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	if (prev_surface == surface) {
 		if (toplevel->is_page_surface) {
@@ -1124,6 +1175,7 @@ static void focus_layer(struct jw_server *server, struct jw_layer *layer) {
 		return;
 	}
 	struct wlr_surface *surface = layer->layer_surface->surface;
+	tablet_pads_set_focus(server, surface);
 	struct wlr_surface *prev = server->seat->keyboard_state.focused_surface;
 	if (prev == surface) {
 		return;
@@ -3067,8 +3119,10 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 		break;
 	case WLR_INPUT_DEVICE_TABLET:
 		wlr_cursor_attach_input_device(server->cursor, device);
+		server_new_tablet(server, device);
 		break;
 	case WLR_INPUT_DEVICE_TABLET_PAD:
+		server_new_tablet_pad(server, device);
 		break;
 	default:
 		break;
@@ -3093,6 +3147,7 @@ static void seat_pointer_focus_change(struct wl_listener *listener,
 	struct jw_server *server =
 		wl_container_of(listener, server, pointer_focus_change);
 	struct wlr_seat_pointer_focus_change_event *event = data;
+	tablet_pads_set_focus(server, event->new_surface);
 	if (event->new_surface == NULL) {
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
 			"default");
@@ -3596,6 +3651,376 @@ static void server_cursor_touch_frame(struct wl_listener *listener,
 	wlr_seat_touch_notify_frame(server->seat);
 }
 
+static void tablet_pad_surface_destroy(struct wl_listener *listener,
+		void *data);
+
+static void tablet_pad_set_focus(struct jw_tablet_pad *pad,
+		struct wlr_surface *surface) {
+	if (pad == NULL || surface == pad->current_surface) {
+		return;
+	}
+	if (pad->current_surface != NULL) {
+		if (pad->v2 != NULL) {
+			wlr_tablet_v2_tablet_pad_notify_leave(pad->v2,
+				pad->current_surface);
+		}
+		wl_list_remove(&pad->surface_destroy.link);
+		wl_list_init(&pad->surface_destroy.link);
+		pad->current_surface = NULL;
+	}
+	if (surface == NULL || pad->tablet == NULL
+			|| pad->tablet->v2 == NULL) {
+		return;
+	}
+	if (!wlr_surface_accepts_tablet_v2(surface, pad->tablet->v2)) {
+		return;
+	}
+	if (pad->v2 != NULL) {
+		wlr_tablet_v2_tablet_pad_notify_enter(pad->v2,
+			pad->tablet->v2, surface);
+	}
+	pad->current_surface = surface;
+	pad->surface_destroy.notify = tablet_pad_surface_destroy;
+	wl_signal_add(&surface->events.destroy, &pad->surface_destroy);
+}
+
+static void tablet_pad_surface_destroy(struct wl_listener *listener,
+		void *data) {
+	struct jw_tablet_pad *pad =
+		wl_container_of(listener, pad, surface_destroy);
+	(void)data;
+	wl_list_remove(&pad->surface_destroy.link);
+	wl_list_init(&pad->surface_destroy.link);
+	pad->current_surface = NULL;
+}
+
+static void tablet_pads_set_focus(struct jw_server *server,
+		struct wlr_surface *surface) {
+	struct jw_tablet_pad *pad;
+	wl_list_for_each(pad, &server->tablet_pads, link) {
+		tablet_pad_set_focus(pad, surface);
+	}
+}
+
+static void tablet_pad_set_tablet(struct jw_tablet_pad *pad,
+		struct jw_tablet *tablet) {
+	if (pad == NULL || pad->tablet == tablet) {
+		return;
+	}
+	tablet_pad_set_focus(pad, NULL);
+	pad->tablet = tablet;
+	if (tablet != NULL && pad->wlr_pad != NULL
+			&& tablet->wlr_tablet != NULL) {
+		wlr_log(WLR_DEBUG, "tablet pad %s attached to %s",
+			pad->wlr_pad->base.name != NULL
+				? pad->wlr_pad->base.name : "?",
+			tablet->wlr_tablet->base.name != NULL
+				? tablet->wlr_tablet->base.name : "?");
+	}
+}
+
+static void tablet_pad_button(struct wl_listener *listener, void *data) {
+	struct jw_tablet_pad *pad =
+		wl_container_of(listener, pad, button);
+	struct wlr_tablet_pad_button_event *event = data;
+	notify_activity(pad->server);
+	if (pad->v2 == NULL || pad->current_surface == NULL) {
+		return;
+	}
+	wlr_tablet_v2_tablet_pad_notify_mode(pad->v2, event->group,
+		event->mode, event->time_msec);
+	wlr_tablet_v2_tablet_pad_notify_button(pad->v2, event->button,
+		event->time_msec,
+		(enum zwp_tablet_pad_v2_button_state)event->state);
+}
+
+static void tablet_pad_ring(struct wl_listener *listener, void *data) {
+	struct jw_tablet_pad *pad = wl_container_of(listener, pad, ring);
+	struct wlr_tablet_pad_ring_event *event = data;
+	notify_activity(pad->server);
+	if (pad->v2 == NULL || pad->current_surface == NULL) {
+		return;
+	}
+	wlr_tablet_v2_tablet_pad_notify_ring(pad->v2, event->ring,
+		event->position,
+		event->source == WLR_TABLET_PAD_RING_SOURCE_FINGER,
+		event->time_msec);
+}
+
+static void tablet_pad_strip(struct wl_listener *listener, void *data) {
+	struct jw_tablet_pad *pad = wl_container_of(listener, pad, strip);
+	struct wlr_tablet_pad_strip_event *event = data;
+	notify_activity(pad->server);
+	if (pad->v2 == NULL || pad->current_surface == NULL) {
+		return;
+	}
+	wlr_tablet_v2_tablet_pad_notify_strip(pad->v2, event->strip,
+		event->position,
+		event->source == WLR_TABLET_PAD_STRIP_SOURCE_FINGER,
+		event->time_msec);
+}
+
+static void tablet_pad_attach_tablet(struct wl_listener *listener,
+		void *data) {
+	struct jw_tablet_pad *pad =
+		wl_container_of(listener, pad, attach_tablet);
+	struct wlr_tablet_tool *wlr_tool = data;
+	struct jw_tablet_tool *tool = wlr_tool != NULL
+		? wlr_tool->data : NULL;
+	if (tool != NULL && tool->tablet != NULL) {
+		tablet_pad_set_tablet(pad, tool->tablet);
+	}
+}
+
+static void server_tablet_pad_destroy(struct wl_listener *listener,
+		void *data) {
+	struct jw_tablet_pad *pad =
+		wl_container_of(listener, pad, destroy);
+	(void)data;
+	tablet_pad_set_focus(pad, NULL);
+	wl_list_remove(&pad->destroy.link);
+	wl_list_remove(&pad->attach_tablet.link);
+	wl_list_remove(&pad->button.link);
+	wl_list_remove(&pad->ring.link);
+	wl_list_remove(&pad->strip.link);
+	wl_list_remove(&pad->link);
+	if (pad->wlr_pad != NULL) {
+		pad->wlr_pad->data = NULL;
+	}
+	free(pad);
+}
+
+static struct libinput_device_group *input_device_group(
+		struct wlr_input_device *device) {
+	if (device == NULL || !wlr_input_device_is_libinput(device)) {
+		return NULL;
+	}
+	struct libinput_device *handle = wlr_libinput_get_device_handle(device);
+	return handle != NULL ? libinput_device_get_device_group(handle) : NULL;
+}
+
+static void tablet_pair_devices(struct jw_server *server) {
+	struct jw_tablet *tablet;
+	wl_list_for_each(tablet, &server->tablets, link) {
+		if (tablet->wlr_tablet == NULL) {
+			continue;
+		}
+		struct libinput_device_group *group =
+			input_device_group(&tablet->wlr_tablet->base);
+		if (group == NULL) {
+			continue;
+		}
+		struct jw_tablet_pad *pad;
+		wl_list_for_each(pad, &server->tablet_pads, link) {
+			if (pad->tablet != NULL || pad->wlr_pad == NULL) {
+				continue;
+			}
+			struct libinput_device_group *pad_group =
+				input_device_group(&pad->wlr_pad->base);
+			if (pad_group != NULL && pad_group == group) {
+				tablet_pad_set_tablet(pad, tablet);
+			}
+		}
+	}
+}
+
+static void server_new_tablet_pad(struct jw_server *server,
+		struct wlr_input_device *device) {
+	if (server->tablet_v2 == NULL) {
+		return;
+	}
+	struct wlr_tablet_pad *wlr_pad =
+		wlr_tablet_pad_from_input_device(device);
+	if (wlr_pad == NULL) {
+		return;
+	}
+	struct jw_tablet_pad *pad = calloc(1, sizeof(*pad));
+	if (pad == NULL) {
+		return;
+	}
+	pad->server = server;
+	pad->wlr_pad = wlr_pad;
+	wl_list_init(&pad->surface_destroy.link);
+	/* Add our destroy listener before the v2 pad so it runs first. */
+	pad->destroy.notify = server_tablet_pad_destroy;
+	wl_signal_add(&device->events.destroy, &pad->destroy);
+	pad->attach_tablet.notify = tablet_pad_attach_tablet;
+	wl_signal_add(&wlr_pad->events.attach_tablet, &pad->attach_tablet);
+	pad->button.notify = tablet_pad_button;
+	wl_signal_add(&wlr_pad->events.button, &pad->button);
+	pad->ring.notify = tablet_pad_ring;
+	wl_signal_add(&wlr_pad->events.ring, &pad->ring);
+	pad->strip.notify = tablet_pad_strip;
+	wl_signal_add(&wlr_pad->events.strip, &pad->strip);
+	pad->v2 = wlr_tablet_pad_create(server->tablet_v2, server->seat,
+		device);
+	wl_list_insert(&server->tablet_pads, &pad->link);
+	wlr_pad->data = pad;
+	tablet_pair_devices(server);
+	wlr_log(WLR_INFO, "tablet pad %s ready",
+		device->name != NULL ? device->name : "?");
+}
+
+static void server_tablet_destroy(struct wl_listener *listener,
+		void *data) {
+	struct jw_tablet *tablet =
+		wl_container_of(listener, tablet, destroy);
+	(void)data;
+	struct jw_tablet_pad *pad;
+	wl_list_for_each(pad, &tablet->server->tablet_pads, link) {
+		if (pad->tablet == tablet) {
+			tablet_pad_set_tablet(pad, NULL);
+		}
+	}
+	struct jw_tablet_tool *tool;
+	wl_list_for_each(tool, &tablet->server->tablet_tools, link) {
+		if (tool->tablet == tablet) {
+			tool->tablet = NULL;
+		}
+	}
+	wl_list_remove(&tablet->destroy.link);
+	wl_list_remove(&tablet->link);
+	if (tablet->wlr_tablet != NULL) {
+		tablet->wlr_tablet->data = NULL;
+	}
+	free(tablet);
+}
+
+static void server_new_tablet(struct jw_server *server,
+		struct wlr_input_device *device) {
+	if (server->tablet_v2 == NULL) {
+		return;
+	}
+	struct wlr_tablet *wlr_tablet = wlr_tablet_from_input_device(device);
+	if (wlr_tablet == NULL) {
+		return;
+	}
+	struct jw_tablet *tablet = calloc(1, sizeof(*tablet));
+	if (tablet == NULL) {
+		return;
+	}
+	tablet->server = server;
+	tablet->wlr_tablet = wlr_tablet;
+	/* Add our destroy listener before the v2 tablet so it runs first. */
+	tablet->destroy.notify = server_tablet_destroy;
+	wl_signal_add(&device->events.destroy, &tablet->destroy);
+	tablet->v2 = wlr_tablet_create(server->tablet_v2, server->seat,
+		device);
+	wl_list_insert(&server->tablets, &tablet->link);
+	wlr_tablet->data = tablet;
+	tablet_pair_devices(server);
+	wlr_log(WLR_INFO, "tablet %s ready",
+		device->name != NULL ? device->name : "?");
+}
+
+static void tablet_tool_destroy(struct wl_listener *listener, void *data) {
+	struct jw_tablet_tool *tool =
+		wl_container_of(listener, tool, destroy);
+	(void)data;
+	wl_list_remove(&tool->destroy.link);
+	wl_list_remove(&tool->set_cursor.link);
+	wl_list_remove(&tool->link);
+	if (tool->wlr_tool != NULL && tool->wlr_tool->data == tool) {
+		tool->wlr_tool->data = NULL;
+	}
+	free(tool);
+}
+
+static void tablet_tool_set_cursor(struct wl_listener *listener,
+		void *data) {
+	struct jw_tablet_tool *tool =
+		wl_container_of(listener, tool, set_cursor);
+	struct wlr_tablet_v2_event_cursor *event = data;
+	if (tool->v2 == NULL || event == NULL || event->seat_client == NULL) {
+		return;
+	}
+	struct wlr_surface *focused = tool->v2->focused_surface;
+	if (focused == NULL || focused->resource == NULL) {
+		return;
+	}
+	struct wl_client *client = wl_resource_get_client(focused->resource);
+	if (client != event->seat_client->client) {
+		return;
+	}
+	if (event->surface == NULL) {
+		wlr_cursor_set_xcursor(tool->server->cursor,
+			tool->server->cursor_mgr, "default");
+		return;
+	}
+	wlr_cursor_set_surface(tool->server->cursor, event->surface,
+		event->hotspot_x, event->hotspot_y);
+}
+
+static struct jw_tablet_tool *tablet_tool_get(struct jw_server *server,
+		struct wlr_tablet *wlr_tablet, struct wlr_tablet_tool *wlr_tool) {
+	if (server == NULL || wlr_tool == NULL) {
+		return NULL;
+	}
+	if (wlr_tool->data != NULL) {
+		return wlr_tool->data;
+	}
+	if (server->tablet_v2 == NULL || wlr_tablet == NULL || wlr_tablet->data == NULL) {
+		return NULL;
+	}
+	struct jw_tablet *tablet = wlr_tablet->data;
+	struct jw_tablet_tool *tool = calloc(1, sizeof(*tool));
+	if (tool == NULL) {
+		return NULL;
+	}
+	tool->server = server;
+	tool->tablet = tablet;
+	tool->wlr_tool = wlr_tool;
+	/* Add our destroy listener before the v2 tool so it runs first. */
+	tool->destroy.notify = tablet_tool_destroy;
+	wl_signal_add(&wlr_tool->events.destroy, &tool->destroy);
+	wl_list_insert(&server->tablet_tools, &tool->link);
+	tool->v2 = wlr_tablet_tool_create(server->tablet_v2, server->seat,
+		wlr_tool);
+	if (tool->v2 == NULL) {
+		wl_list_remove(&tool->destroy.link);
+		wl_list_remove(&tool->link);
+		free(tool);
+		return NULL;
+	}
+	wlr_tool->data = tool;
+	tool->set_cursor.notify = tablet_tool_set_cursor;
+	wl_signal_add(&tool->v2->events.set_cursor, &tool->set_cursor);
+	return tool;
+}
+
+static bool tablet_surface_accepts(struct jw_tablet_tool *tool,
+		struct wlr_surface *surface) {
+	if (tool == NULL || tool->tablet == NULL || tool->tablet->v2 == NULL
+			|| surface == NULL) {
+		return false;
+	}
+	return wlr_surface_accepts_tablet_v2(surface, tool->tablet->v2);
+}
+
+static void tablet_tool_send_motion(struct jw_server *server,
+		struct jw_tablet_tool *tool, uint32_t time_msec) {
+	if (tool == NULL || tool->v2 == NULL || tool->tablet == NULL
+			|| tool->tablet->v2 == NULL || server->locked) {
+		process_cursor_motion(server, time_msec);
+		return;
+	}
+	struct wlr_surface *surface = NULL;
+	double sx = 0.0, sy = 0.0;
+	toplevel_at(server, server->cursor->x, server->cursor->y, &surface,
+		&sx, &sy);
+	if (surface != NULL
+			&& (wlr_surface_accepts_tablet_v2(surface, tool->tablet->v2)
+				|| wlr_tablet_tool_v2_has_implicit_grab(tool->v2))) {
+		wlr_tablet_v2_tablet_tool_notify_proximity_in(tool->v2,
+			tool->tablet->v2, surface);
+		wlr_tablet_v2_tablet_tool_notify_motion(tool->v2, sx, sy);
+		tablet_pads_set_focus(server, surface);
+		return;
+	}
+	wlr_tablet_v2_tablet_tool_notify_proximity_out(tool->v2);
+	process_cursor_motion(server, time_msec);
+}
+
 static void server_cursor_tablet_axis(struct wl_listener *listener,
 		void *data) {
 	struct jw_server *server =
@@ -3607,7 +4032,43 @@ static void server_cursor_tablet_axis(struct wl_listener *listener,
 		wlr_cursor_warp_absolute(server->cursor,
 			&event->tablet->base, event->x, event->y);
 	}
-	process_cursor_motion(server, event->time_msec);
+	struct jw_tablet_tool *tool = tablet_tool_get(server, event->tablet,
+		event->tool);
+	tablet_tool_send_motion(server, tool, event->time_msec);
+	if (tool == NULL || tool->v2 == NULL) {
+		return;
+	}
+	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_PRESSURE) {
+		wlr_tablet_v2_tablet_tool_notify_pressure(tool->v2,
+			event->pressure);
+	}
+	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_DISTANCE) {
+		wlr_tablet_v2_tablet_tool_notify_distance(tool->v2,
+			event->distance);
+	}
+	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_TILT_X) {
+		tool->tilt_x = event->tilt_x;
+	}
+	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_TILT_Y) {
+		tool->tilt_y = event->tilt_y;
+	}
+	if (event->updated_axes & (WLR_TABLET_TOOL_AXIS_TILT_X
+			| WLR_TABLET_TOOL_AXIS_TILT_Y)) {
+		wlr_tablet_v2_tablet_tool_notify_tilt(tool->v2,
+			tool->tilt_x, tool->tilt_y);
+	}
+	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_ROTATION) {
+		wlr_tablet_v2_tablet_tool_notify_rotation(tool->v2,
+			event->rotation);
+	}
+	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_SLIDER) {
+		wlr_tablet_v2_tablet_tool_notify_slider(tool->v2,
+			event->slider);
+	}
+	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_WHEEL) {
+		wlr_tablet_v2_tablet_tool_notify_wheel(tool->v2,
+			event->wheel_delta, 0);
+	}
 }
 
 static void server_cursor_tablet_proximity(struct wl_listener *listener,
@@ -3616,9 +4077,15 @@ static void server_cursor_tablet_proximity(struct wl_listener *listener,
 		wl_container_of(listener, server, cursor_tablet_proximity);
 	struct wlr_tablet_tool_proximity_event *event = data;
 	notify_activity(server);
+	struct jw_tablet_tool *tool = tablet_tool_get(server, event->tablet,
+		event->tool);
 	wlr_cursor_warp_absolute(server->cursor, &event->tablet->base,
 		event->x, event->y);
 	if (event->state == WLR_TABLET_TOOL_PROXIMITY_OUT) {
+		if (tool != NULL && tool->v2 != NULL) {
+			wlr_tablet_v2_tablet_tool_notify_proximity_out(tool->v2);
+			tool->down = false;
+		}
 		server->tablet_pointer_down = false;
 		reset_cursor_mode(server);
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
@@ -3628,7 +4095,7 @@ static void server_cursor_tablet_proximity(struct wl_listener *listener,
 		}
 		return;
 	}
-	process_cursor_motion(server, event->time_msec);
+	tablet_tool_send_motion(server, tool, event->time_msec);
 }
 
 static void server_cursor_tablet_tip(struct wl_listener *listener,
@@ -3639,6 +4106,8 @@ static void server_cursor_tablet_tip(struct wl_listener *listener,
 	notify_activity(server);
 	wlr_cursor_warp_absolute(server->cursor, &event->tablet->base,
 		event->x, event->y);
+	struct jw_tablet_tool *tool = tablet_tool_get(server, event->tablet,
+		event->tool);
 	uint32_t state = event->state == WLR_TABLET_TOOL_TIP_DOWN
 		? WL_POINTER_BUTTON_STATE_PRESSED
 		: WL_POINTER_BUTTON_STATE_RELEASED;
@@ -3661,11 +4130,25 @@ static void server_cursor_tablet_tip(struct wl_listener *listener,
 		if (titlebar_press(server, BTN_LEFT, true)) {
 			return;
 		}
-		process_cursor_motion(server, event->time_msec);
 		double sx = 0.0, sy = 0.0;
 		struct wlr_surface *surface = NULL;
 		struct jw_toplevel *toplevel = toplevel_at(server,
 			server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+		if (tablet_surface_accepts(tool, surface)) {
+			if (toplevel != NULL) {
+				focus_toplevel(server, toplevel);
+			}
+			wlr_tablet_v2_tablet_tool_notify_proximity_in(tool->v2,
+				tool->tablet->v2, surface);
+			wlr_tablet_v2_tablet_tool_notify_motion(tool->v2,
+				sx, sy);
+			wlr_tablet_v2_tablet_tool_notify_down(tool->v2);
+			wlr_tablet_tool_v2_start_implicit_grab(tool->v2);
+			tool->down = true;
+			tablet_pads_set_focus(server, surface);
+			return;
+		}
+		process_cursor_motion(server, event->time_msec);
 		if (toplevel != NULL) {
 			focus_toplevel(server, toplevel);
 		}
@@ -3674,6 +4157,12 @@ static void server_cursor_tablet_tip(struct wl_listener *listener,
 				event->time_msec, BTN_LEFT, state);
 			server->tablet_pointer_down = true;
 		}
+		return;
+	}
+	if (tool != NULL && tool->down) {
+		wlr_tablet_v2_tablet_tool_notify_up(tool->v2);
+		tool->down = false;
+		reset_cursor_mode(server);
 		return;
 	}
 	if (server->tablet_pointer_down) {
@@ -3690,6 +4179,21 @@ static void server_cursor_tablet_button(struct wl_listener *listener,
 		wl_container_of(listener, server, cursor_tablet_button);
 	struct wlr_tablet_tool_button_event *event = data;
 	notify_activity(server);
+	struct jw_tablet_tool *tool = tablet_tool_get(server, event->tablet,
+		event->tool);
+	if (tool != NULL && tool->v2 != NULL) {
+		double sx = 0.0, sy = 0.0;
+		struct wlr_surface *surface = NULL;
+		toplevel_at(server, server->cursor->x, server->cursor->y,
+			&surface, &sx, &sy);
+		if (tablet_surface_accepts(tool, surface)
+				|| wlr_tablet_tool_v2_has_implicit_grab(tool->v2)) {
+			wlr_tablet_v2_tablet_tool_notify_button(tool->v2,
+				event->button,
+				(enum zwp_tablet_pad_v2_button_state)event->state);
+			return;
+		}
+	}
 	wlr_seat_pointer_notify_button(server->seat, event->time_msec,
 		event->button,
 		event->state == WLR_BUTTON_PRESSED
@@ -4875,6 +5379,9 @@ int main(int argc, char *argv[]) {
 	wl_list_init(&server.layers);
 	wl_list_init(&server.keyboards);
 	wl_list_init(&server.touches);
+	wl_list_init(&server.tablets);
+	wl_list_init(&server.tablet_pads);
+	wl_list_init(&server.tablet_tools);
 	wl_list_init(&server.outputs);
 	wl_list_init(&server.ghosts);
 	jw_wm_init(&server.wm, headless_w > 0 ? headless_w : 1024,
@@ -5031,6 +5538,7 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.backend->events.new_input,
 		&server.new_input);
 	server.seat = wlr_seat_create(server.wl_display, "seat0");
+	server.tablet_v2 = wlr_tablet_v2_create(server.wl_display);
 	server.request_cursor.notify = seat_request_cursor;
 	wl_signal_add(&server.seat->events.request_set_cursor,
 		&server.request_cursor);

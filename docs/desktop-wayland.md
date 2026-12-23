@@ -523,7 +523,7 @@ render/effect layer; it is not a Sway fork.
   desktop conventions (portal/screencopy; per-output enable rules and hotplug
   are in; xdg-decoration server-side decoration, keyboard layouts and
   pointer/touchpad settings come from the Sway config, touch, touch title-bar
-  drag, tablet-as-pointer and XWayland are in; tablet-v2 pen and pads are next). See
+  drag, tablet-as-pointer, tablet-v2 pen and pads and XWayland are in). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
   test procedure.
   The compositor-backed engine design and its slices are in

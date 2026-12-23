@@ -245,6 +245,60 @@ like($main_c, qr/server_cursor_tablet_tip/,
 	'and emulating the pen tip as a left pointer press');
 like($main_c, qr/server_cursor_tablet_proximity/,
 	'with proximity enter/leave around the tool');
+like($main_c, qr/#include <wlr\/types\/wlr_tablet_v2\.h>/,
+	'the compositor exposes the tablet-v2 protocol');
+like($main_c, qr/server\.tablet_v2 = wlr_tablet_v2_create\(server\.wl_display\);/,
+	'creating the tablet-v2 manager global');
+like($main_c, qr/wlr_tablet_create\(server->tablet_v2, server->seat,/,
+	'each tablet registers a v2 tablet');
+like($main_c, qr/wlr_tablet_tool_create\(server->tablet_v2, server->seat,/,
+	'and a v2 tool is created lazily per tool');
+like($main_c, qr/static void server_new_tablet_pad\(struct jw_server \*server,/,
+	'tablet pads get a v2 pad beside their buttons and rings');
+like($main_c, qr/wlr_tablet_pad_create\(server->tablet_v2, server->seat,/,
+	'registering the pad with the tablet-v2 manager');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_proximity_in\(tool->v2,/,
+	'tool proximity forwards to tablet-v2');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_motion\(tool->v2, sx, sy\)/,
+	'with surface-local motion');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_pressure\(tool->v2,/,
+	'and pressure');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_distance\(tool->v2,/,
+	'distance');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_tilt\(tool->v2,/,
+	'tilt');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_rotation\(tool->v2,/,
+	'rotation');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_slider\(tool->v2,/,
+	'slider');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_wheel\(tool->v2,/,
+	'and wheel');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_down\(tool->v2\);/,
+	'the pen tip sends tablet-v2 down');
+like($main_c, qr/wlr_tablet_tool_v2_start_implicit_grab\(tool->v2\);/,
+	'holding an implicit grab while drawing');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_up\(tool->v2\);/,
+	'and up releases it');
+like($main_c, qr/wlr_tablet_v2_tablet_tool_notify_button\(tool->v2,/,
+	'tool buttons forward to tablet-v2');
+like($main_c, qr/wlr_surface_accepts_tablet_v2\(surface, tool->tablet->v2\)/,
+	'only surfaces that bind tablet-v2 get tablet events');
+like($main_c, qr/wlr_tablet_v2_tablet_pad_notify_enter\(pad->v2,/,
+	'pads enter the focused tablet surface');
+like($main_c, qr/wlr_tablet_v2_tablet_pad_notify_leave\(pad->v2,/,
+	'and leave it on focus change');
+like($main_c, qr/wlr_tablet_v2_tablet_pad_notify_button\(pad->v2,/,
+	'pad buttons forward to tablet-v2');
+like($main_c, qr/wlr_tablet_v2_tablet_pad_notify_ring\(pad->v2,/,
+	'with pad rings');
+like($main_c, qr/wlr_tablet_v2_tablet_pad_notify_strip\(pad->v2,/,
+	'strips');
+like($main_c, qr/wlr_tablet_v2_tablet_pad_notify_mode\(pad->v2,/,
+	'and mode switches');
+like($main_c, qr/libinput_device_get_device_group\(handle\)/,
+	'the pad pairs with its sibling tablet through the libinput device group');
+like($main_c, qr/static void tablet_tool_set_cursor\(struct wl_listener \*listener,/,
+	'a tablet tool can supply its cursor surface');
 like($main_c, qr/wlr_xwayland_create\(server\.wl_display,/,
 	'XWayland is created beside the Wayland display');
 like($main_c, qr/wlr_xwayland_set_seat\(server\.xwayland, server\.seat\)/,

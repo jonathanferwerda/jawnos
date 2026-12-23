@@ -55,8 +55,11 @@ This slice covers:
   is attached, title-bar buttons tap like a click, touch title-bar drag moves
   the window by the tracked touch id, lock surface target while locked); tablet
   tools attach to the cursor and are emulated as a left pointer
-  (proximity/axis warp, tip = `BTN_LEFT`, side buttons forward).
-  Tablet-v2 pressure/tilt and pads remain.
+  (proximity/axis warp, tip = `BTN_LEFT`, side buttons forward) and also speak
+  `tablet-v2`: surface-local proximity/motion, down/up with an implicit grab,
+  pressure, distance, tilt, rotation, slider, wheel, tool buttons and the tool
+  cursor surface, with pads paired by libinput device group for enter/leave,
+  buttons, rings, strips and modes.
 - XWayland: the compositor creates a lazy `wlr_xwayland`, exports `DISPLAY`
   and manages X11 windows beside Wayland toplevels in the same `wm.c` model
   (frame/title bar, focus, IPC actions, Guide capture); override-redirect
@@ -167,5 +170,5 @@ and input resets idle.
   next is the coordinator retirement and input/desktop conventions.
 - Input/desktop conventions: portal/screencopy; keyboard layout and
   pointer/touchpad settings come from the Sway config; touch, touch title-bar
-  drag, tablet-as-pointer, XWayland, xdg-decoration and per-output
-  enable/hotplug rules are in; tablet-v2 pen and pads are next.
+  drag, tablet-as-pointer and tablet-v2 pen and pads, XWayland, xdg-decoration
+  and per-output enable/hotplug rules are in.
