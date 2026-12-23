@@ -1,0 +1,28 @@
+[Unit]
+Description=JawnOS automatic mobile build (engine runtime part + signed APK)
+Documentation=file:/home/jawn/jawnos/docs/AGENTS-app-releases.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=jawn
+WorkingDirectory=/home/jawn/jawnos
+Environment=HOME=/home/jawn
+Environment=JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+Environment=ANDROID_SDK_ROOT=/home/jawn/android-sdk
+Environment=PATH=/home/jawn/.local/bin:/home/jawn/.cargo/bin:/usr/lib/jvm/java-21-openjdk-amd64/bin:/usr/local/bin:/usr/bin:/bin
+# Pull the builder script from the working branch on each pass so the unit
+# runs the newest build logic even when the primary checkout is still on
+# testing. The script builds from origin/working in its own worktree.
+ExecStart=/bin/sh -c 'cd /home/jawn/jawnos && git fetch -q origin working && git show origin/working:scripts/mobile_build.pl | /usr/bin/perl - --root /home/jawn/jawnos --quiet'
+# A cold Rust Android build plus Gradle release can take a few minutes.
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -32,7 +32,10 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   only for developing against the app and says so. `--no-build` stops after the bump; `--no-engine`
   skips the Android engine rebuild for app-only iteration. `perl scripts/app_publish.pl
   --runtime-only` publishes the updated runtime manifest and engine part with no new APK, so an
-  engine-only change reaches phones through the runtime part path. After staging it
+  engine-only change reaches phones through the runtime part path. The `jawnos-mobile-build.timer`
+  (`scripts/mobile_build.pl`) runs this on the builder box every five minutes: an engine change
+  publishes the runtime part, and an app repo change builds, commits, pushes and publishes the
+  APK — no build command is needed when landing. After staging it
   starts the app's semantic index refresh (`~/jawnos-app/termux-app/scripts/code_index.pl --build
   --if-due`) **in the background**, best effort: landing the app is a plain `git push fork jawnos`
   with no coordinator, so this is the step that keeps `~/jawnos-app/run/code_index.db` on the tip the

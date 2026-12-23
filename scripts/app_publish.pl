@@ -171,7 +171,9 @@ die "app_publish.pl: no staged APKs to publish\n" unless @jobs || $runtime_only;
 # release is missing (or everything with --runtime).
 my @runtime;
 if ($runtime_mode ne 'off') {
-	my $pin_path = "$app_repo/app/src/main/assets/jawnrt.json";
+	my $pin_path = ($runtime_only && -f "$dir/jawnrt.json")
+		? "$dir/jawnrt.json"
+		: "$app_repo/app/src/main/assets/jawnrt.json";
 	if (-f $pin_path) {
 		my $pin_text = read_file($pin_path);
 		my $pin = eval { decode_json($pin_text) };

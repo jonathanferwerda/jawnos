@@ -45,6 +45,27 @@ a decimal (a cross-version note, not damage). The check uses the app's engine,
 which is the authority. Run it by hand with `perl scripts/db_integrity.pl` (or
 `--db PATH --json` for a scratch copy).
 
+## jawnos-mobile-build
+
+The automatic mobile builder runs every five minutes on the builder box and
+builds only when `origin/working` changed the Android engine inputs or the app
+repo (`~/jawnos-app/termux-app`) moved its `jawnos` branch:
+
+- engine changes build `libjawn_audio.so`/`libjawn_ui.so` and publish the
+  `engine` runtime part + `jawnrt.json` with `app_publish.pl --runtime-only`;
+- app repo changes build the signed APK, commit/push the app version bump, and
+  publish the APK + manifests + runtime archives.
+
+State and logs are in `~/.local/state/jawnos/mobile-build/`. Install it on the
+box with the Android SDK/NDK, Rust, `gh` and the app keystore:
+
+```
+sudo cp scripts/systemd/jawnos-mobile-build.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now jawnos-mobile-build.timer
+systemctl list-timers jawnos-mobile-build.timer --no-pager
+```
+
 ## jawnos-land-*
 
 The landing coordinator, testing candidate, release and warden units. Their

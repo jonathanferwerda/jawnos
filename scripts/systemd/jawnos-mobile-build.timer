@@ -1,0 +1,14 @@
+[Unit]
+Description=JawnOS automatic mobile build every five minutes
+
+[Timer]
+# A landing changes origin/working; the script hashes the engine inputs and the
+# app repo HEAD and is a no-op when neither moved. Persistent catches a missed
+# run after a boot.
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+Unit=jawnos-mobile-build.service
+
+[Install]
+WantedBy=timers.target

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6985 - mobile: automatically publish engine part and APK on landing
 - v0.1.6984 - downloads: the app release names 0.118.548 (jawnos-app-1546-0.118.548.apk)
 - v0.1.6983 - runtime: engine part and manifest refresh so phone engines update without an APK
 - v0.1.6982 - engine: jawn-web percentage margin and padding

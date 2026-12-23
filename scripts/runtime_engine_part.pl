@@ -68,6 +68,9 @@ if ($do_build) {
 	my $rc = system( $^X, $builder, '--android', '--out-dir', $so_dir );
 	die "runtime_engine_part.pl: Android engine build failed (exit " . ( $rc >> 8 ) . ")\n"
 		if $rc != 0;
+	if ( !-f "$so_dir/libjawn_audio.so" && -f "$so_dir/arm64-v8a/libjawn_audio.so" ) {
+		$so_dir = "$so_dir/arm64-v8a";
+	}
 }
 die "runtime_engine_part.pl: no such lib directory: $so_dir\n" unless -d $so_dir;
 my @libs = qw(libjawn_audio.so libjawn_ui.so);
