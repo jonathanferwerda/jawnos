@@ -127,7 +127,10 @@ is green; their builds are comparisons, not the base.
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
    elements through it (runtime/script tests in `t/2105-jawn-web-engine.t`).
-2. **Next own slices.** House UI protocol screens for the Manager's own apps;
+2. **Next own slices.** House UI protocol screens for the Manager's own apps
+   (**started 2026-12-23:** the generic Manager `UiState` stream route and line
+   transport landed with Clock as the first protocol screen; see
+   `docs/compositor-backed-engine.md` slice 4);
    DOM mutation/events; an embedded V8 or SpiderMonkey backend behind the
    landed `JsRuntime` seam (`jawnjs` long-term, locked 2026-12-23); CSS
    breadth (box model, borders, anonymous boxes, flex/grid

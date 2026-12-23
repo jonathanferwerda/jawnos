@@ -510,7 +510,17 @@ channel) remain.
   jobs. Backends (V8, SpiderMonkey, later `jawnjs`) plug in behind this trait
   with no API change. Tests: the crate's runtime/script tests and
   `t/2105-jawn-web-engine.t`.
-- Next slices: house UI protocol screens for the Manager's own apps, DOM
+- **A1 protocol screen platform started 2026-12-23:** the generic Manager
+  `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
+  /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
+  `lib/JawnOS/Routes/manager_ui.pm`) and the line transport
+  `scripts/engine_ui_bridge.pl` share one screen registry in
+  `lib/JawnOS/Domain/UiProtocol.pm` (`ui_protocol_item`/`panel`/`text`/`button`,
+  `ui_protocol_state`, `ui_protocol_action`). The Clock screen is the first
+  protocol screen (`clock.refresh`). The widget/role set (input/IME, list/scroll,
+  image, focus), the per-window solo/coordinator switch and the next app ports
+  remain. Tests: `t/2108-engine-ui-protocol.t`.
+- Next slices: DOM
   mutation/events, an embedded V8 or SpiderMonkey backend behind the `JsRuntime`
   seam (`jawnjs` is the long-term own runtime), CSS
   breadth (width/height/box model, borders, anonymous inline

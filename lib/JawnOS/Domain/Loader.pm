@@ -377,4 +377,8 @@ sub AUTOLOAD {
 # guide_timing row. Private helpers are mapped because AUTOLOAD is the only
 # path to a domain name (t/91 pins both directions).
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideTiming' for qw(guide_timing_start guide_timing_source_normalize guide_timing_label guide_timing_clock guide_timing_mark guide_timing_span guide_timing_add guide_timing_elapsed_ms guide_timing_total_ms guide_timing_merge guide_timing_finish guide_timing_record guide_timing_prune guide_timing_report guide_timing_print guide_timing_ms guide_timing_clock_label _guide_timing_now _guide_timing_stage_name _guide_timing_num _guide_timing_stage_ms _guide_timing_stages _guide_timing_pct _guide_timing_avg _guide_timing_stats _guide_timing_source_order _guide_timing_print_compact);
+
+# UiProtocol: the Manager half of the house UI state/action protocol: item and
+# state builders, the screen registry, and the first protocol screen (Clock).
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiProtocol' for qw(ui_protocol_color ui_protocol_item ui_protocol_panel ui_protocol_text ui_protocol_button ui_protocol_text_size ui_protocol_register ui_protocol_apps ui_protocol_known ui_protocol_state ui_protocol_action ui_protocol_signature _ui_protocol_truthy _ui_protocol_ui _ui_protocol_lang _ui_protocol_clock_parts _ui_protocol_clock_countdown_ms _ui_protocol_clock_format_countdown _ui_protocol_clock_next_line _ui_protocol_clock_timer_lines _ui_protocol_clock_screen _ui_protocol_clock_action);
 1;

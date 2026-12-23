@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6931 - engine: start A1 protocol screen platform with UiState stream route and bridge
 - v0.1.6930 - compositor: title-bar controls for native windows
 - v0.1.6929 - engine: add neutral JsRuntime seam and page script evaluation
 - v0.1.6928 - engine: embed V8/SpiderMonkey for now, track jawnjs long-term

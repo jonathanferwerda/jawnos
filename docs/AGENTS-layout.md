@@ -18,7 +18,7 @@ controller class — routes use `$r->namespaces(['main'])`, because a top-level 
 `main::Manager` and `->to(controller => 'Manager')` then resolves without renaming the package every
 template and script calls.
 
-- `lib/JawnOS/Controller/*.pm` — the 816 route actions, one `sub action_<line>` per route, package
+- `lib/JawnOS/Controller/*.pm` — the 1476 route actions, one `sub action_<line>` per route, package
   `Manager`, ~600 lines per file, each action headed by `# GET /path`. Chunked by the first two path
   segments (`manager_configure2`, `manager_misc7`, …).
 - `lib/JawnOS/Routes.pm` + `lib/JawnOS/Routes/*.pm` — the route table. Registration order is the
