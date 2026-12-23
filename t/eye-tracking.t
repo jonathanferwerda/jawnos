@@ -384,6 +384,8 @@ like($face_js, qr#/manager/vision/start#, 'the face gate can start the engine vi
 like($face_js, qr#/manager/vision/status#, 'and poll its status');
 like($face_js, qr#/manager/vision/frame#, 'and read its packed frame for the browser face check');
 like($face_js, qr#/manager/vision/stop#, 'and stop the worker when nothing needs it');
+like($face_js, qr#/manager/vision/hold#, 'and lease the engine hand pass awake for gesture training');
+like($face_js, qr/engineHold: visionHold,/, 'exposing the hand-pass hold on the gate');
 like($face_js, qr/engineActive: function \(\) \{ return visionState\.active; \}/, 'the gate exports whether the engine owns the camera');
 like($face_js, qr/engineStatus: visionStatus,/, 'and its shared status reader');
 like($face_js, qr/function faceEngineCanvas\(\)/, 'the browser face check runs on the engine frame while the engine owns the device');

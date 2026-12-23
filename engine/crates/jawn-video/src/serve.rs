@@ -36,7 +36,7 @@ use serde_json::{json, Map, Value};
 use crate::camera::CameraHub;
 use crate::camera_watch::{active_camera_mode, CameraWatch, CameraWatchConfig, CameraWatchFormat, CameraWatchStatus};
 use crate::hwaccel::{self, HwEncoder};
-use crate::vision::{VisionConfig, VisionStatus, VisionWorker};
+use crate::vision::{VisionConfig, VisionStatus, VisionWorker, VISION_HAND_HOLD_MAX_MS};
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::publish::{PublishCatalog, PublishConfig, PublishHub};
@@ -678,7 +678,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, camera_watch_start, camera_watch_stop, camera_watch_status, vision_start, vision_stop, vision_status, vision_frame or status",
+                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, camera_watch_start, camera_watch_stop, camera_watch_status, vision_start, vision_stop, vision_status, vision_frame, vision_hold or status",
             )
         }
     };
@@ -705,9 +705,10 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "vision_stop" => vision_stop_command(engine),
         "vision_status" => vision_status_command(engine),
         "vision_frame" => vision_frame_command(engine),
+        "vision_hold" => vision_hold_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, camera_watch_start, camera_watch_stop, camera_watch_status, vision_start, vision_stop, vision_status, vision_frame or status"
+            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, camera_watch_start, camera_watch_stop, camera_watch_status, vision_start, vision_stop, vision_status, vision_frame, vision_hold or status"
         )),
     }
 }
@@ -2078,6 +2079,7 @@ fn vision_status_json(status: Option<&VisionStatus>) -> Value {
             "frames": status.frames,
             "motion_frames": status.motion_frames,
             "motion": status.motion,
+            "hand_hold": status.hand_hold,
             "error": status.error,
             "model_dir": status.model_dir.as_ref().map(|path| path.to_string_lossy().into_owned()),
             "tflite": status.tflite,
@@ -2165,6 +2167,31 @@ fn vision_status_command(engine: &Engine) -> String {
 
 /// One packed RGBA frame for the page's browser face check while the engine
 /// owns the camera.
+fn vision_hold_command(engine: &Engine, object: &Map<String, Value>) -> String {
+    let Some(worker) = engine.vision.as_ref() else {
+        return error_line("the vision camera is not running");
+    };
+    let ms = match object.get("ms") {
+        None | Some(Value::Null) => 0u64,
+        Some(Value::Number(number)) => match number.as_u64() {
+            Some(ms) if ms <= VISION_HAND_HOLD_MAX_MS => ms,
+            _ => {
+                return error_line(format_args!(
+                    "vision hold \"ms\" must be 0 to {VISION_HAND_HOLD_MAX_MS} milliseconds"
+                ))
+            }
+        },
+        Some(_) => return error_line("vision hold \"ms\" must be a whole number of milliseconds"),
+    };
+    worker.hold_hands(ms);
+    let status = worker.status();
+    json!({
+        "ok": 1,
+        "vision": vision_status_json(Some(&status)),
+    })
+    .to_string()
+}
+
 fn vision_frame_command(engine: &Engine) -> String {
     let Some(worker) = engine.vision.as_ref() else {
         return error_line("the vision camera is not running");
@@ -8561,6 +8588,7 @@ mod tests {
             frames: 0,
             motion_frames: 0,
             motion: false,
+            hand_hold: false,
             error: None,
             model_dir: None,
             tflite: true,
@@ -8581,6 +8609,17 @@ mod tests {
         }));
         assert_eq!(marked["hand_sample"], 4);
         assert_eq!(marked["face_sample"], 9);
+        assert_eq!(marked["hand_hold"], false);
+
+        let held = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_hold","ms":1000}"#,
+        ));
+        assert_eq!(held["ok"], 0, "a stopped worker has no hand pass to hold: {held}");
+        assert!(
+            held["error"].as_str().unwrap_or("").contains("vision camera"),
+            "the refusal names the vision camera: {held}"
+        );
 
         let stopped = reply(&handle_line(
             &mut engine,

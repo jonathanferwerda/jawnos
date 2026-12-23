@@ -6245,4 +6245,22 @@ sub action_99982 {
 	$c->render(json => $reply);
 }
 
+# POST /manager/vision/hold
+# Keep the engine's motion-gated hand pass awake while a page trains a held
+# gesture. `ms` is a bounded lease; 0 releases it at once.
+sub action_99983 {
+	my $c = shift;
+	require JawnOS::Video::Engine;
+	my $ms = $c->param('ms');
+	$ms = 0 unless defined $ms && !ref $ms && $ms =~ /\A\d+\z/;
+	if ($ms > 30_000) {
+		$c->render(json => { ok => 0, error => 'the vision hold must be 0 to 30000 milliseconds' }, status => 400);
+		return;
+	}
+	my $reply = eval { &JawnOS::Video::Engine::video_engine_vision_hold($ms) };
+	$reply = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+		unless ref $reply eq 'HASH';
+	$c->render(json => $reply);
+}
+
 1;

@@ -378,6 +378,19 @@
 		if (!was || !owned) { return; }
 		try { visionPost('/manager/vision/stop').fail(function () {}); } catch (e) {}
 	}
+	// A bounded lease on the engine's motion-gated hand pass: gesture training
+	// holds a pose still, so the motion tail alone would stop fresh hand samples
+	// mid-window. 0 releases the lease immediately.
+	function visionHold(ms) {
+		var n = Number(ms);
+		if (!isFinite(n) || n < 0) { n = 0; }
+		n = Math.round(n);
+		if (n > 30000) { n = 30000; }
+		if (n > 0 && !visionState.active) { return Promise.resolve(false); }
+		return visionPost('/manager/vision/hold', { ms: n }).then(function (r) {
+			return !!(r && r.ok);
+		}, function () { return false; });
+	}
 	function faceEnsureEngine() {
 		if (visionState.active) { return Promise.resolve(true); }
 		if (!faceCameraAllowed()) { return Promise.resolve(false); }
@@ -811,6 +824,7 @@
 		engineStatus: visionStatus,
 		engineStart: visionStart,
 		engineStop: visionStop,
+		engineHold: visionHold,
 		state: function () { return faceState.gate; },
 		profilesRender: faceProfilesRender
 	};

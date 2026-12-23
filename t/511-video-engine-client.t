@@ -212,11 +212,13 @@ SKIP: {
 	ok($vision_status->{'ok'}, 'vision status returns the decoded reply');
 	my $vision_frame = JawnOS::Video::Engine::video_engine_vision_frame();
 	ok($vision_frame->{'ok'}, 'vision frame returns the decoded reply');
+	my $vision_held = JawnOS::Video::Engine::video_engine_vision_hold(8000);
+	ok($vision_held->{'ok'}, 'vision hold returns the decoded reply');
 
 	my @seen = logged_requests($log);
-	is(scalar @seen, 22, 'one request per wrapper call, over separate connections');
+	is(scalar @seen, 23, 'one request per wrapper call, over separate connections');
 	is_deeply([ map { $_->{'cmd'} } @seen ],
-		[qw(video video video video video video video param video video video video video video video video video video video video video video)], 'each wrapper sends its own cmd');
+		[qw(video video video video video video video param video video video video video video video video video video video video video video video)], 'each wrapper sends its own cmd');
 
 	is($seen[0]{'action'}, 'status', 'available probes with a status command');
 	is($seen[1]{'action'}, 'plan', 'plan sends the plan action');
@@ -263,6 +265,8 @@ SKIP: {
 	is($seen[19]{'action'}, 'vision_stop', 'vision stop sends its action');
 	is($seen[20]{'action'}, 'vision_status', 'vision status sends its action');
 	is($seen[21]{'action'}, 'vision_frame', 'vision frame sends its action');
+	is($seen[22]{'action'}, 'vision_hold', 'vision hold sends its action');
+	is($seen[22]{'ms'}, 8000, 'and the bounded hand-pass lease');
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);

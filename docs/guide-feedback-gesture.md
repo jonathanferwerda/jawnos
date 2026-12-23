@@ -51,7 +51,10 @@ assignment table:
   open for Smile/Gasp, pointing radius multiplier for Point_*; Face_Hold
   training only verifies the hold is seen. Stored by
   `guide_gesture_train_floor` / `guide_gesture_train_calib`, bounded
-  server-side. Saving posts
+  server-side. While the video engine owns the camera, a training window also
+  calls `window.jawnosFaceGate.engineHold(ms)` (`POST /manager/vision/hold`),
+  keeping the engine's motion-gated hand pass awake so a held-still gesture
+  keeps producing fresh samples; finishing training releases the lease. Saving posts
   `POST /manager/intelligence/gesture` with `{ gesture, action, text }`; the
   reply `{ ok: 1, gesture, action, text, compiled, rows }` updates the row's
   data attributes (and the row list when `rows` is present). For `guide` the

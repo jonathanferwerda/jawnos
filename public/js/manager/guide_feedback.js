@@ -882,6 +882,16 @@
 			try { gate.holdStop('gesture'); } catch (e) { /* already released */ }
 		}
 	}
+	// Keep the engine's motion-gated hand pass awake while a training window
+	// holds a pose still; 0 releases the lease at once.
+	function holdEngineHands(ms) {
+		var gate = window.jawnosFaceGate;
+		if (!gate || typeof gate.engineHold !== 'function') { return; }
+		try {
+			var p = gate.engineHold(ms);
+			if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+		} catch (e) {}
+	}
 
 	function setBarStatus(bar, text) {
 		if (!bar || !bar.parentNode) { return; }
@@ -942,6 +952,7 @@
 		var t = training;
 		training = null;
 		if (!t) { return; }
+		holdEngineHands(0);
 		var label = gfT(GESTURE_LABELS[t.gesture] || t.gesture);
 		var kind = TRAIN_KIND[t.gesture] || 'floor';
 		if (kind === 'count') {
@@ -1119,6 +1130,7 @@
 			activeVideo = video;
 			refreshStatus();
 			if (activeEngine) {
+				if (training) { holdEngineHands(TRAIN_WINDOW_MS + 3000); }
 				runHandLoop(token, video);
 				if (needFaceGestures() || training) { runFaceLoop(token, video); }
 				return;
@@ -1748,6 +1760,7 @@
 			if (!gesture) { return; }
 			if (shutterClosed()) { setStatus(gfT('Privacy shutter is closed.')); return; }
 			training = { gesture: gesture, values: [], count: 0 };
+			if (activeEngine) { holdEngineHands(TRAIN_WINDOW_MS + 3000); }
 			var label = gfT(GESTURE_LABELS[gesture] || gesture);
 			setNote(label + gfT(' — hold it up to the camera until the window closes…'));
 			setTrainStatus(gesture, gfT('Training… hold it up to the camera'));

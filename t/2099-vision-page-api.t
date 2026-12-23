@@ -26,22 +26,31 @@ is($route{'get /manager/vision/status'},  'action_99979', 'GET /manager/vision/s
 is($route{'post /manager/vision/start'},  'action_99980', 'POST /manager/vision/start is registered');
 is($route{'post /manager/vision/stop'},   'action_99981', 'POST /manager/vision/stop is registered');
 is($route{'get /manager/vision/frame'},   'action_99982', 'GET /manager/vision/frame is registered');
+is($route{'post /manager/vision/hold'},   'action_99983', 'POST /manager/vision/hold is registered');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 like($controller, qr/^sub action_99979\b/m, 'the controller defines the status action');
 like($controller, qr/^sub action_99980\b/m, 'the controller defines the start action');
 like($controller, qr/^sub action_99981\b/m, 'the controller defines the stop action');
 like($controller, qr/^sub action_99982\b/m, 'the controller defines the frame action');
+like($controller, qr/^sub action_99983\b/m, 'the controller defines the hold action');
 like($controller, qr/^sub _vision_models_dir\b/m, 'and the server-side model directory helper');
 
 {
 	package FakeVisionClient;
-	sub new { return bless { json => undef }, shift; }
+	sub new {
+		my ($class, %args) = @_;
+		return bless { json => undef, status => undef, params => $args{params} || {} }, $class;
+	}
 	sub render {
 		my ($self, %args) = @_;
 		$self->{'json'} = $args{'json'};
+		$self->{'status'} = $args{'status'};
 	}
-	sub param { return undef; }
+	sub param {
+		my ($self, $name) = @_;
+		return $self->{'params'}{$name};
+	}
 }
 
 sub model_dir {
@@ -73,6 +82,22 @@ sub model_dir {
 	Manager::action_99982($c);
 	is($c->{'json'}{'ok'}, 1, 'frame relays the engine ok');
 	is($c->{'json'}{'b64'}, 'AAAA', 'and the packed frame');
+
+	my $held_ms;
+	local *JawnOS::Video::Engine::video_engine_vision_hold = sub {
+		my ($ms) = @_;
+		$held_ms = $ms;
+		return { ok => 1, vision => { running => 1, hand_hold => $ms ? 1 : 0 } };
+	};
+	$c = FakeVisionClient->new(params => { ms => 8000 });
+	Manager::action_99983($c);
+	is($c->{'json'}{'ok'}, 1, 'hold relays the engine ok');
+	is($held_ms, 8000, 'and sends the bounded lease');
+	is($c->{'json'}{'vision'}{'hand_hold'}, 1, 'reporting the hand pass as held');
+	$c = FakeVisionClient->new(params => { ms => 30001 });
+	Manager::action_99983($c);
+	is($c->{'json'}{'ok'}, 0, 'an over-long hold is refused');
+	like($c->{'json'}{'error'}, qr/30000/, 'and names the bound');
 }
 
 # --- start chooses the camera and the server-side model directory ------------

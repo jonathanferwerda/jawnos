@@ -265,6 +265,15 @@ sub video_engine_vision_frame {
 	return video_engine_command({ cmd => 'video', action => 'vision_frame' });
 }
 
+# Keep the vision worker's motion-gated hand pass awake for a bounded lease
+# (0 releases it). Gesture training holds a pose still, so the motion tail
+# alone would stop producing fresh hand samples mid-window.
+sub video_engine_vision_hold {
+	my ($ms) = @_;
+	$ms = (defined $ms && !ref $ms && $ms =~ /\A\d+\z/) ? 0 + $ms : 0;
+	return video_engine_command({ cmd => 'video', action => 'vision_hold', ms => $ms });
+}
+
 # A browser-facing camera watch on the shared camera hub. The engine opens the
 # device (or joins the active capture's mode), streams JVID frames on a
 # loopback port, and forks the one capture with the vision worker. The id is

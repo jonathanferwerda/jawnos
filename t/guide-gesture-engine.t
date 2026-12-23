@@ -206,6 +206,11 @@ unlike($js, qr/eval\(|new Function\(/, 'the script never evaluates saved text as
 like($js, qr/function setStatus\(text\)/, 'setStatus updates the gesture status line');
 like($js, qr/function webglAvailable\(\)/, 'the engine checks for a WebGL context before opening a window');
 like($js, qr/gate\.engineStatus\(\)/, 'the hand loop reads the engine status when the engine owns the camera');
+like($js, qr/function holdEngineHands\(ms\)/, 'gesture training can hold the engine hand pass awake');
+like($js, qr/holdEngineHands\(TRAIN_WINDOW_MS \+ 3000\)/, 'the training window arms the hand-pass lease');
+like($js, qr/holdEngineHands\(0\)/, 'finishing training releases the hand-pass lease');
+like(slurp('public/js/manager/face_tracking.js'), qr#/manager/vision/hold#, 'the gate posts the bounded hold lease');
+like(slurp('public/js/manager/face_tracking.js'), qr/engineHold: visionHold,/, 'and exposes it on the gate');
 like($js, qr/engineHandResult/, 'building the recognizer result from engine hand landmarks');
 like($js, qr/vision\.hand_sample/, 'the hand loop dedupes on the engine hand sample counter');
 like($js, qr/sample === engineHandSample/, 'a cached hand status is not confirmed twice');

@@ -31,6 +31,13 @@ const MOTION_THRESHOLD: f32 = 1.5;
 /// little for the luma gate, so gaze and head gestures need a steady sample.
 const FACE_INTERVAL: Duration = Duration::from_millis(250);
 
+/// How long after motion the hand pipeline keeps sampling before going quiet.
+const HAND_MOTION_TAIL: Duration = Duration::from_millis(1500);
+
+/// The longest a page may hold the hand pass awake for training. Bounded so a
+/// forgotten lease cannot keep the always-on hand model running indefinitely.
+pub const VISION_HAND_HOLD_MAX_MS: u64 = 30_000;
+
 /// The hand pass while a hand is tracked: at most ~10 Hz (the page polls at
 /// 8 Hz). With a tracked hand the pipeline runs only the landmark model, so
 /// this is the steady cost of a gesture.
@@ -75,6 +82,8 @@ pub struct VisionStatus {
     pub motion_frames: u64,
     /// Whether the most recent frame differed from the one before it.
     pub motion: bool,
+    /// Whether a page's training hold is keeping the hand pass awake now.
+    pub hand_hold: bool,
     /// The last capture error, if the source ended or failed.
     pub error: Option<String>,
     /// The configured model directory, when one was named.
@@ -116,6 +125,7 @@ struct VisionInner {
     frames: u64,
     motion_frames: u64,
     motion: bool,
+    hand_hold_until: Option<Instant>,
     running: bool,
     error: Option<String>,
     hands: u32,
@@ -159,6 +169,7 @@ impl VisionState {
                 frames: 0,
                 motion_frames: 0,
                 motion: false,
+                hand_hold_until: None,
                 running: true,
                 error: None,
                 hands: 0,
@@ -273,6 +284,10 @@ impl VisionWorker {
             frames: inner.frames,
             motion_frames: inner.motion_frames,
             motion: inner.motion,
+            hand_hold: inner
+                .hand_hold_until
+                .map(|until| Instant::now() < until)
+                .unwrap_or(false),
             error: inner.error.clone(),
             model_dir: self.config.model_dir.clone(),
             tflite: cfg!(feature = "vision"),
@@ -297,6 +312,19 @@ impl VisionWorker {
     /// boundary, which also stops the shared capture when no one else holds it.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Keep the hand pipeline awake for `ms` milliseconds (0 releases it).
+    /// Training a held gesture needs fresh samples after the motion tail has
+    /// gone quiet; the lease is clamped to [`VISION_HAND_HOLD_MAX_MS`].
+    pub fn hold_hands(&self, ms: u64) {
+        let mut inner = lock(&self.state.inner);
+        if ms == 0 {
+            inner.hand_hold_until = None;
+        } else {
+            let bounded = ms.min(VISION_HAND_HOLD_MAX_MS);
+            inner.hand_hold_until = Some(Instant::now() + Duration::from_millis(bounded));
+        }
     }
 
     /// Ask the worker for the next camera frame as packed RGBA, waiting up to
@@ -339,6 +367,14 @@ impl Drop for VisionWorker {
     }
 }
 
+/// Whether the hand pipeline runs on this frame: during the motion tail, or
+/// while a page's bounded training hold is awake.
+fn hand_pass_active(held: bool, last_motion: Option<Instant>, now: Instant) -> bool {
+    held || last_motion
+        .map(|at| now.saturating_duration_since(at) <= HAND_MOTION_TAIL)
+        .unwrap_or(false)
+}
+
 fn watch_frames(
     source: &mut crate::camera::CameraSubscriber,
     state: &Arc<VisionState>,
@@ -363,24 +399,33 @@ fn watch_frames(
                     None => true,
                 };
                 previous = Some(grid);
-                {
+                let held = {
                     let mut inner = lock(&state.inner);
                     inner.frames = inner.frames.saturating_add(1);
                     inner.motion = moving;
                     if moving {
                         inner.motion_frames = inner.motion_frames.saturating_add(1);
                     }
-                }
+                    match inner.hand_hold_until {
+                        Some(until) if Instant::now() < until => true,
+                        Some(_) => {
+                            inner.hand_hold_until = None;
+                            false
+                        }
+                        None => false,
+                    }
+                };
+                let now = Instant::now();
                 if moving {
-                    last_motion = Some(Instant::now());
+                    last_motion = Some(now);
                 }
                 // The landmark models run at most ~10 Hz, and only during the
-                // 1.5 s tail after motion (or the first frame); a still scene
-                // costs the luma diff alone. A tracked hand skips the palm
-                // detector; with no hand in view the palm pass is paced slower.
-                let active = last_motion
-                    .map(|at| at.elapsed() <= Duration::from_millis(1500))
-                    .unwrap_or(false);
+                // 1.5 s tail after motion (or the first frame) unless a page's
+                // bounded hold keeps the hand pass awake for gesture training;
+                // a still scene costs the luma diff alone. A tracked hand
+                // skips the palm detector; with no hand in view the palm pass
+                // is paced slower.
+                let active = hand_pass_active(held, last_motion, now);
                 let hand_interval = if hand_present {
                     HAND_INTERVAL
                 } else {
@@ -797,5 +842,40 @@ mod tests {
             }
         }
         assert!(mean_abs_diff(&grid, &luma_grid(&moved)) >= MOTION_THRESHOLD);
+    }
+
+    #[test]
+    fn a_hand_hold_keeps_the_hand_pass_awake_and_is_visible_in_status() {
+        let now = Instant::now();
+        assert!(hand_pass_active(true, None, now), "a hold wakes a still scene");
+        assert!(!hand_pass_active(false, None, now), "no motion and no hold stays quiet");
+        assert!(hand_pass_active(
+            false,
+            Some(now - Duration::from_millis(200)),
+            now
+        ));
+        assert!(!hand_pass_active(
+            false,
+            Some(now - Duration::from_millis(2000)),
+            now
+        ));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let hub = hub_with_counter(Arc::clone(&opens));
+        let config = VisionConfig {
+            device: PathBuf::from("/dev/fake0"),
+            width: 4,
+            height: 4,
+            fps: FrameRate::hz(100),
+            model_dir: None,
+        };
+        let worker = VisionWorker::start(hub, config).expect("vision starts");
+        let _ = wait_for_frames(&worker, 1);
+        assert!(!worker.status().hand_hold, "no hold is armed by default");
+        worker.hold_hands(5_000);
+        assert!(worker.status().hand_hold, "a training hold is reported in status");
+        worker.hold_hands(0);
+        assert!(!worker.status().hand_hold, "releasing the hold clears it");
+        worker.stop();
+        wait_until_stopped(&worker);
     }
 }

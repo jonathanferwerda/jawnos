@@ -56,6 +56,7 @@ sub routes {
 	[99980, 'post', '/manager/vision/start', 'action_99980'],
 	[99981, 'post', '/manager/vision/stop', 'action_99981'],
 	[99982, 'get', '/manager/vision/frame', 'action_99982'],
+	[99983, 'post', '/manager/vision/hold', 'action_99983'],
 	[44033, 'post', '/manager/studio/transport', 'action_44033'],
 	[44034, 'post', '/manager/studio/clip', 'action_44034'],
 	[44035, 'post', '/manager/studio/synth', 'action_44035'],

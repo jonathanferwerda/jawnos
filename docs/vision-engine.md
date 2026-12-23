@@ -129,7 +129,9 @@ eye-contour polygon and the nose-tip head pose). The face pass is paced at
 4 Hz continuously because eyes and blinks do not trip the luma motion gate;
 the hand pipeline stays motion-gated, tracking a seen hand at ~10 Hz (the
 page’s gesture loop polls at 8 Hz) and otherwise running the palm detector at
-~5 Hz during the 1.5 s tail after motion.
+~5 Hz during the 1.5 s tail after motion. A page’s training hold
+(`vision_hold`, clamped to 30 s) keeps the hand pass awake across that tail,
+so a held-still gesture keeps producing fresh `hand_sample` counts.
 
 ## CPU budget
 
@@ -174,7 +176,7 @@ The browser wiring and the native face-profile path are the next slice.
 - `vision_stop` — stop the worker; the capture stops when the last subscriber
   (Studio or vision) leaves.
 - `vision_status` — `running`, capture shape, `frames`, `motion_frames`,
-  `motion`, last `error`, `model_dir`, `tflite`, the hand pipeline’s `models`,
+  `motion`, `hand_hold`, last `error`, `model_dir`, `tflite`, the hand pipeline’s `models`,
   `model_error`, `hands`, `gesture`, `gesture_score` and `hand_landmarks`
   (up to two hands’ 21 normalized points each), and the face pipeline’s
   `face`, `face_presence`, `face_features` (`rect`, `eyes`, `iris`, `nose`,
@@ -186,6 +188,9 @@ The browser wiring and the native face-profile path are the next slice.
 - `vision_frame` — one packed RGBA camera frame (`width`, `height`, `format`,
   `b64`) from the running worker, for the page’s browser face check while the
   engine owns the camera (one device cannot be opened twice).
+- `vision_hold` — a bounded lease (`ms`, 0..30000; 0 releases) that keeps the
+  motion-gated hand pass awake while gesture training holds a pose still; the
+  page posts it through `POST /manager/vision/hold`.
 
 ## Page wiring (engine first, browser fallback)
 
