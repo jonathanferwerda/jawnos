@@ -124,6 +124,7 @@ sub mail_checker($c) {
 	my $email = $c->param('email');
 	my $thread = $c->param('mail_thread');
 	my $main_title;
+	my $chat_unassigned = '';
 	if ($privilege eq 'guest') {
 		# a guest's dial is honoured only when the house advertises it; any
 		# other dial puts them back on the ticket thread the house opened
@@ -381,7 +382,15 @@ sub mail_checker($c) {
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and phone = ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 30', $timestamp, $phone);
 		my @papps = &subs::contact_apps('phone', $phone);
 		my ($pnamed) = grep { $_ !~ /^\d+$/ } @papps;
-		$main_title = &subs::format_name($pnamed || $papps[0] || $phone) . ' ' . $phone;
+		if (length $pnamed) {
+			$main_title = &subs::format_name($pnamed) . ' ' . $phone;
+		}
+		else {
+			# a stranger's number is its own app: name it once, not the digits
+			# twice over (the title and the subtitle used to repeat it)
+			$main_title = &subs::format_name($papps[0] || $phone);
+			$chat_unassigned = $phone;
+		}
 	}
 	elsif ($email) {
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and email = ? order by timestamp desc LIMIT 30', $timestamp, $email);
@@ -521,6 +530,7 @@ sub mail_checker($c) {
 		me => $me,
 		incoming_data => $incoming_data,
 		main_title => $main_title,
+		chat_unassigned => $chat_unassigned,
 		lorawan => $lorawan
 	};
 

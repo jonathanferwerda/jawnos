@@ -585,41 +585,93 @@ sub telephone_contacts_check {
 	my $contacts = ($bridge_contacts && ref $bridge_contacts->{'contacts'} eq 'ARRAY')
 		? $bridge_contacts->{'contacts'}
 		: [];
+	# Does this number already have a conversation or appointments? A stray
+	# address-book entry with no history still never mints an app.
+	my $has_history = sub {
+		my ($digits) = @_;
+		return 1 if &subs::db_query('select 1 from settings where app = ? and setting = ? limit 1', $digits, 'phone')->hashes->[0];
+		return 1 if &subs::db_query('select 1 from mailbox where phone = ? limit 1', $digits)->hashes->[0];
+		return 1 if &subs::db_query('select 1 from appointments where app = ? limit 1', $digits)->hashes->[0];
+		return 0;
+	};
 	foreach my $contact ( @{$contacts} ) {
 		my $name = &subs::unformat_name($contact->{'name'});
 		my $number = $contact->{'number'};
 		$number =~ s/\D+//gi;
 
-		next unless $number;
+		next unless $number && length $name && $name !~ /^\d+$/;
 
-		my $phones = &subs::settings_grabber({ app => $name, settings => ['phone', 'phones', 'uuid' ] });
+		my $known = &subs::db_query('select 1 from settings where app = ? limit 1', $name)->hashes->[0];
+		my $phones = &subs::settings_grabber({ app => $name, settings => ['phone', 'phones', 'uuid' ], benign => 1 });
 
-		# only a person the house already knows: a contact never mints an app
-		next unless $phones->{'uuid'};
-		next if &subs::contact_matches('phone', $phones->{'phone'}, $number);
+		# A contact that names a number the house already holds as its own
+		# stranger app becomes a person, so adding the contact in the phone's
+		# address book enters them here too. Other address-book entries keep the
+		# old rule and never mint an app.
+		unless ($phones->{'uuid'}) {
+			my $digits = $number;
+			$digits =~ s/^1//;
+			next unless &$has_history($digits) && !$known;
+			my $now = &subs::rightNow();
+			my $init = &subs::setting_initializer($name, $now);
+			my $app = (ref $init eq 'HASH' && length($init->{'app'} || '')) ? $init->{'app'} : $name;
+			&subs::setting_setter({ app => $app, setting => 'pos', value => 'person', timestamp => $now });
+			eval { &Manager::people_link_sync() };
+			$name = $app;
+			$phones = &subs::settings_grabber({ app => $name, settings => ['phone', 'phones', 'uuid' ], benign => 1 });
+			next unless $phones->{'uuid'};
+		}
 
 		# another number for somebody whose line is already set is another line on
 		# them, not a replacement: the phone row keeps what call and text route on,
 		# and the typed list holds the rest (mobile, home, work, a custom label).
-		if (!$phones->{'phone'}) {
-			&subs::setting_setter({ app => $name, setting => 'phone', value => $number });
-			$n++;
-			next;
+		my $changed = &contact_phone_add($name, $number);
+		my $digits = $number;
+		$digits =~ s/^1//;
+		# Only a bare-number app still standing, or its sms appointments, or an
+		# incoming row still wearing the digits as its sender, asks for a move;
+		# the next sync after a reassignment is quiet.
+		my $needs_assign = &subs::db_query('select 1 from settings where app = ? and setting = ? limit 1', $digits, 'phone')->hashes->[0]
+			|| &subs::db_query('select 1 from appointments where app = ? limit 1', $digits)->hashes->[0]
+			|| &subs::db_query("select 1 from mailbox where phone = ? and coalesce(manager_file, '') = ? limit 1", $digits, $digits)->hashes->[0];
+		my $assigned = 0;
+		if ($changed || $needs_assign) {
+			my $res = &phone_number_assign($number, $name);
+			$assigned = 1 if ref $res eq 'HASH' && $res->{'ok'} && ($res->{'mail'} || $res->{'appointments'} || $res->{'removed'});
 		}
-		my $list = eval { return decode_json $phones->{'phones'} } || [];
-		$list = [ $list ] if ref $list eq 'HASH';
-		$list = [] unless ref $list eq 'ARRAY';
-		next if grep { ref $_ eq 'HASH' && &subs::contact_matches('phone', $_->{'value'}, $number) } @{$list};
-		push @{$list}, {
-			uuid => &subs::random_string_creator(20),
-			type => 'mobile',
-			label => '',
-			value => $number
-		};
-		&subs::setting_setter({ app => $name, setting => 'phones', value => encode_json $list });
-		$n++;
+		$n++ if $changed || $assigned;
 	}
 	return $n;
+}
+
+# Add a number to a person's lines: the plain phone row when it is empty,
+# otherwise the typed list (a mobile line) unless the same number is there
+# already. Returns 1 when the person gained a line.
+sub contact_phone_add {
+	my ($app, $number) = @_;
+	$app = &subs::unformat_name($app);
+	$number = defined $number ? "$number" : '';
+	$number =~ s/\D+//g;
+	return 0 unless length $app && length $number;
+	my $phones = &subs::settings_grabber({ app => $app, settings => [ 'phone', 'phones', 'uuid' ], benign => 1 });
+	return 0 unless $phones->{'uuid'};
+	return 0 if &subs::contact_matches('phone', $phones->{'phone'}, $number);
+	my $list = eval { return decode_json $phones->{'phones'} } || [];
+	$list = [ $list ] if ref $list eq 'HASH';
+	$list = [] unless ref $list eq 'ARRAY';
+	return 0 if grep { ref $_ eq 'HASH' && &subs::contact_matches('phone', $_->{'value'}, $number) } @{$list};
+	if (!$phones->{'phone'}) {
+		&subs::setting_setter({ app => $app, setting => 'phone', value => $number });
+		return 1;
+	}
+	push @{$list}, {
+		uuid => &subs::random_string_creator(20),
+		type => 'mobile',
+		label => '',
+		value => $number
+	};
+	&subs::setting_setter({ app => $app, setting => 'phones', value => encode_json $list });
+	return 1;
 }
 
 # The contacts of one kind a person keeps: the plain setting (phone/email) and
@@ -769,6 +821,71 @@ sub phone_number_app {
 	# unknown: the number becomes the app, and the row makes it known
 	&subs::setting_setter({ app => $number, setting => 'phone', value => $number });
 	return $number;
+}
+
+# Give a phone number - and everything filed under its bare-number app - to a
+# person the house keeps. Adding the number to their lines alone leaves the old
+# sms history under the digits app; this moves the messages, the sms
+# appointments and the phone row across, so the chat shows the person and their
+# thread instead of the number. Refuses a private person, a missing person, and a
+# number another named person already holds.
+sub phone_number_assign {
+	my ($number, $person_app, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $digits = defined $number ? "$number" : '';
+	$digits =~ s/\D+//g;
+	$digits =~ s/^1//;
+	$person_app = &subs::unformat_name($person_app);
+	return { ok => 0, error => 'no number' } unless length $digits;
+	return { ok => 0, error => 'no person' } unless length $person_app;
+	return { ok => 0, error => 'not a person' } if $person_app =~ /^\d+$/;
+	my $pset = &subs::settings_grabber({ app => $person_app, settings => [ 'uuid', 'phone', 'phones' ], benign => 1 });
+	return { ok => 0, error => 'no such person' } unless $pset->{'uuid'};
+	return { ok => 0, error => 'private' } if &subs::app_private_now($person_app);
+	my @owners = grep { defined $_ && length $_ && $_ !~ /^\d+$/ } &subs::contact_apps('phone', $digits);
+	my ($other) = grep { lc($_) ne lc($person_app) } @owners;
+	return { ok => 0, error => 'already assigned', app => $other, name => &subs::format_name($other) } if $other;
+	my $added = &contact_phone_add($person_app, $digits);
+	my $now = $opts->{'now'} || &subs::rightNow();
+	my $name = &subs::format_name($person_app);
+	# the person's ticket, when one is open in their name
+	my $ticket_uuid = '';
+	my $tickets = &subs::db_query('select uuid, name, app from tickets order by server_time desc')->hashes || [];
+	foreach my $t ( @{$tickets} ) {
+		next unless ref $t eq 'HASH';
+		my $app_key = lc($t->{'app'} || &subs::unformat_name($t->{'name'} || ''));
+		next unless length $app_key;
+		if ($app_key eq lc $person_app) { $ticket_uuid = $t->{'uuid'} || ''; last; }
+	}
+	my ($mail_labeled, $mail_contacted, $moved_appts, $removed) = (0, 0, 0, 0);
+	my @phone_keys = ($digits, '1' . $digits);
+	my $phone_where = 'phone = ? or phone = ?';
+	# incoming rows are labelled with the sender; sent rows keep the house's name
+	my $digits_name = &subs::format_name($digits);
+	$mail_labeled = eval { &subs::db_query(
+		"update mailbox set manager_file = ?, server_time = ? where ($phone_where) and coalesce(status,'') not in ('sent','draft') and (manager_file is null or manager_file = '' or manager_file = ? or manager_file = ?)",
+		$name, $now, @phone_keys, $digits, $digits_name)->rows; } || 0;
+	if (length $ticket_uuid) {
+		$mail_contacted = eval { &subs::db_query(
+			"update mailbox set contact = ?, server_time = ? where ($phone_where) and (contact is null or contact = '')",
+			$ticket_uuid, $now, @phone_keys)->rows; } || 0;
+	}
+	# the sms appointments filed under the stranger's own number app
+	$moved_appts = eval { &subs::db_query('update appointments set app = ?, server_time = ? where app = ?', $person_app, $now, $digits)->rows; } || 0;
+	foreach my $col (qw/account project manufacturer/) {
+		eval { &subs::db_query("update appointments set $col = ?, server_time = ? where $col = ?", $person_app, $now, $digits); };
+	}
+	# the bare-number app is gone once its number names a person
+	if ($digits ne $person_app) {
+		$removed = eval { &subs::db_query('delete from settings where app = ?', $digits)->rows; } || 0;
+		eval { &subs::db_query('delete from cache where app = ?', $digits); };
+	}
+	if ($added || $mail_labeled || $mail_contacted || $moved_appts || $removed) {
+		eval { &Websocket::send('server', { console => &Websocket::console_command('chatReload') }) };
+	}
+	return { ok => 1, app => $person_app, name => $name, phone => $digits,
+		ticket_uuid => $ticket_uuid, added => $added ? 1 : 0,
+		mail => ($mail_labeled + $mail_contacted), appointments => $moved_appts, removed => $removed };
 }
 
 sub telephone_call_log_check {

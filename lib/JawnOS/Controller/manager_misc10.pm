@@ -569,6 +569,58 @@ sub action_31046 {
 	});
 }
 
+# GET /manager/chat/people
+# The people a stranger's number may be assigned to: the house's person
+# constructs, named and sorted, leaving out private appointments. The chat's
+# assign box calls this on each keystroke.
+sub action_31047 {
+	my $c = shift;
+	my $privilege = $c->session('privilege') // '';
+	unless ($privilege eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied', people => [] });
+	}
+	my $q = $c->param('q') // '';
+	$q =~ s/^\s+|\s+$//g;
+	my $needle = lc $q;
+	my $index = eval { &subs::people_index() } || { person_apps => [] };
+	my $aka = eval { &subs::guide_aka_read() } || {};
+	my @people;
+	foreach my $app ( @{ $index->{'person_apps'} || [] } ) {
+		next unless defined $app && length $app;
+		next if &subs::app_private_now($app);
+		my $name = &subs::format_name($app);
+		if (length $needle) {
+			my @hay = ($app, $name);
+			push @hay, @{$aka->{$app}} if ref $aka->{$app} eq 'ARRAY';
+			next unless grep { index(lc($_), $needle) >= 0 } grep { defined } @hay;
+		}
+		push @people, {
+			app => $app,
+			name => $name,
+			picture => (eval { &subs::crest_contact_picture_src($app) } || ''),
+		};
+	}
+	@people = sort { lc($a->{'name'}) cmp lc($b->{'name'}) } @people;
+	splice(@people, 20) if scalar @people > 20;
+	$c->render(json => { ok => 1, q => $q, people => \@people });
+}
+
+# POST /manager/chat/assign
+# Give an unassigned number to a person: adds the line to them, moves the sms
+# history and its appointments off the bare-number app, and leaves the chat
+# showing their conversation.
+sub action_31048 {
+	my $c = shift;
+	my $privilege = $c->session('privilege') // '';
+	unless ($privilege eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	my $phone = $c->param('phone') || '';
+	my $app = $c->param('app') || '';
+	my $res = eval { &subs::phone_number_assign($phone, $app) };
+	return $c->render(json => (ref $res eq 'HASH' ? $res : { ok => 0, error => 'failed' }));
+}
+
 # GET /manager/junderground/config
 sub action_31062 {
 	my $c = shift;

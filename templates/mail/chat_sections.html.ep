@@ -70,8 +70,10 @@
 						<tbody>
 							<% foreach my $phone ( @unknown ) { %>
 								<tr type="phone" phone="<%= $phone->{'value'} %>" class="mail_phone hover <% if ($mail_phone eq $phone->{'value'}) { %>active <% } %>">
-									<td class="" colspan="3"><%= &subs::format_name($phone->{'app'}) %></td>
-									<td class="" colspan="3"><%= &subs::format_name($phone->{'value'}) %></td>
+									<td colspan="6" class="chat_phone_unknown_row">
+										<span class="chat_phone_number"><%= &subs::format_name($phone->{'value'}) %></span>
+										<% if ($privilege eq 'citizen') { %><button type="button" class="chat_assign_toggle" data-phone="<%= $phone->{'value'} %>" hint="<%= &subs::ui('Assign this number to a person') %>" aria-label="<%= &subs::ui('Assign this number to a person') %>">+</button><% } %>
+									</td>
 								</tr>
 							<% } %>
 						</tbody>

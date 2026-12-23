@@ -405,6 +405,9 @@ var jawnosConsoleCommands = {
 	removeMailbox: function (a) {
 		jawnosConsoleByAttr('.mailbox_message', 'uuid', a[0]).remove();
 	},
+	chatReload: function () {
+		if (typeof chatReloadWindows === 'function') { chatReloadWindows(); }
+	},
 	removeAppointmentDetail: function (a) {
 		jawnosConsoleByAttr('.appointment_detail', 'app', a[0])
 			.filter(function () { return String($(this).attr('uuid')) === String(a[1]); }).remove();

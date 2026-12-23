@@ -215,7 +215,11 @@ Still to do:
 Done: typed **Phones**/**Emails** abilities (Mobile/Home/Work/Custom) beside the
 plain row; lookups (calls, tickets, mail, in-call naming) match the list too;
 contact sync fills the list instead of overwriting; the rename-merge panel drops
-window state and always shows contacts either side holds.
+window state and always shows contacts either side holds; an unknown number can
+be assigned to a person from Chat (header + on the conversation or the Unknown
+number row, searching non-private people) and contact sync reassigns its
+messages when a stranger's number is named in the phone's address book
+(`phone_number_assign`).
 
 Still to do:
 - Unknown→known flow polish: the number-app → person rename/merge is in place;

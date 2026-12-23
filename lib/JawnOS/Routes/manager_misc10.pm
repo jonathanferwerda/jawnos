@@ -15,6 +15,8 @@ sub routes {
 	[31030, 'get', '/manager/email', 'action_31030'],
 	[31042, 'get', '/manager/chat', 'action_31042'],
 	[31046, 'get', '/manager/chat/search', 'action_31046'],
+	[31047, 'get', '/manager/chat/people', 'action_31047'],
+	[31048, 'post', '/manager/chat/assign', 'action_31048'],
 	[31062, 'get', '/manager/junderground/config', 'action_31062'],
 	[31076, 'post', '/manager/junderground/config', 'action_31076'],
 	[31088, 'post', '/manager/junderground/register', 'action_31088'],

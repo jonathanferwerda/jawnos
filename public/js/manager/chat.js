@@ -3,6 +3,7 @@
      01_lorawan.js - LoRaWAN settings, message dressing, auto-scroll pinning, the rail menu
      02_search.js - the header search field: people/phones and message matches
      03_photos.js - the conversation photo viewer: full window, swipe, L/R and keys
+     04_assign.js - assign an unassigned number to a person from the chat
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The Chat app. It is the mailbox's conversation sections as an app of its own -
@@ -171,6 +172,12 @@ function chatMethodLabel(sel, onPerson, el) {
 	var label = mailQuery(el, '#chat_method_label');
 	if (!label.length) { return; }
 	var fallback = label.attr('data-label') || label.text();
+	var shell = mailRoot(el);
+	if (shell.attr('data-chat-unassigned') == '1') {
+		// the title names the number once; the subtitle stays the road's own word
+		label.text(fallback);
+		return;
+	}
 	var text = fallback;
 	if (onPerson && chatMethodKey(el) && sel && sel.length && sel.is(':visible')) {
 		var value = sel.val() || '';
