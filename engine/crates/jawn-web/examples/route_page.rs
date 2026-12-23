@@ -5,11 +5,12 @@
 //!   cargo run --offline -p jawn-web --features spidermonkey --example route_page -- --page page.html
 //!   cargo run --offline -p jawn-web --features spidermonkey --example route_page -- --resolve
 //!
-//! The page script calls `jawnos.route('clock.timers')` and exposes the JSON
-//! answer on `globalThis.routeJson`; the host prints the `--print` expression
-//! after the scripts run. `--resolve` uses `scripts/engine_route_bridge.pl
-//! --resolve`, so the example can be smoke-tested without a live Manager DB;
-//! the default path uses `SpiderMonkeyRuntime::with_default_route_bridge()`.
+//! The page script calls `jawnos.route('clock.timers')` and renders the answer
+//! into the page with the DOM/window bindings (`document.getElementById` and
+//! `textContent`); the host prints the rendered `--print` expression after the
+//! scripts run. `--resolve` uses `scripts/engine_route_bridge.pl --resolve`, so
+//! the example can be smoke-tested without a live Manager DB; the default path
+//! uses `SpiderMonkeyRuntime::with_default_route_bridge()`.
 
 use std::env;
 
@@ -25,10 +26,16 @@ const DEMO_PAGE: &str = r#"
 <body>
   <div class="card">
     <div class="title">Typed route bridge</div>
-    <div class="muted">clock.timers via jawnos.route in the page script</div>
+    <div id="answer" class="muted">pending</div>
   </div>
   <script>
     var answer = jawnos.route('clock.timers');
+    var el = document.getElementById('answer');
+    el.textContent = 'clock.timers ' + (answer.path || '/manager/clock/state')
+      + ' alarms=' + (answer.alarms || []).length
+      + ' timers=' + (answer.timers || []).length
+      + ' now=' + (answer.now !== undefined);
+    globalThis.rendered = el.textContent;
     globalThis.routeJson = JSON.stringify({
       route: 'clock.timers',
       path: answer.path || '',
@@ -52,7 +59,7 @@ fn parse_args() -> Result<Options, String> {
     let mut options = Options {
         url: "https://jawnos.local/manager".to_string(),
         page: None,
-        print: "globalThis.routeJson".to_string(),
+        print: "globalThis.rendered".to_string(),
         resolve: false,
         help: false,
     };
@@ -101,9 +108,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => std::fs::read_to_string(path)?,
         None => DEMO_PAGE.to_string(),
     };
-    let page = Page::parse(&html);
+    let mut page = Page::parse(&html);
     let mut runtime = build_runtime(options.resolve)?;
-    page.run_scripts_for_url(&options.url, &mut runtime)?;
+    page.run_scripts_for_url_with_dom(&options.url, &mut runtime)?;
     let value = runtime.eval(&options.print)?;
     match value {
         JsValue::String(text) => println!("{text}"),

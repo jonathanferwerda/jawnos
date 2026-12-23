@@ -688,7 +688,7 @@ channel) remain.
   checkbox/radio/submit/reset. `Page` now holds the live `Dom` (`dom`,
   `document()`, `refresh_styles`, `take_invalidation`, `is_dirty`). Tests:
   the crate's dom/events/forms tests and `t/2105-jawn-web-engine.t`. Full
-  form-control layout, focus/IME and the JS DOM bindings remain.
+  form-control layout and focus/IME remain; the JS DOM bindings landed below.
 - **A2 DOM follow-up started 2026-12-23:** `src/dom.rs` adds
   `inner_html`/`outer_html`/`set_inner_html`, `clone_node`, sibling and
   `contains`/document-element helpers, class/name queries and a
@@ -702,7 +702,7 @@ channel) remain.
   `src/lib.rs` re-lays out only when the DOM revision or viewport changes and
   refreshes styles when style work is queued. Tests: the crate's
   dom/events/forms/SceneCache tests and `t/2105-jawn-web-engine.t`. Full
-  form-control layout and IME, and the JS DOM bindings, remain.
+  form-control layout and IME remain; the JS DOM bindings landed below.
 - **A2 selectors and observers started 2026-12-23:** `src/css.rs` adds
   attribute selectors (`[attr]`, `=`, `~=`, `^=`, `$=`, `*=`) and `>`, `+`,
   `~` combinators beside the descendant combinator (both the stylesheet
@@ -846,6 +846,19 @@ channel) remain.
   (`jawnos-coordinator`, `JawnOS Coordinator`), then clicked App and returned
   to `JawnOS widgets`; the log recorded both mode actions and 5 frames total.
   Tests: the crate's `screen_mode` tests and `t/2110-engine-window-mode.t`.
+- **JS DOM bindings landed 2026-12-23:** `src/dom_bindings.rs` exposes the live
+  `Dom` through `__jawn_dom_*` host functions and `DOM_SHIM_JS` builds
+  `document` (query/id/create/body/head/documentElement/title), node/element
+  wrappers (`textContent`, `innerHTML`, attributes, children, mutation,
+  `querySelector`, `matches`, `cloneNode`), `window.location`,
+  `Event`/`CustomEvent` and capture/target/bubble listeners. Host functions are
+  linked to the borrowed DOM for one script turn by a guard that unlinks on
+  drop; `Page::run_scripts_for_url_with_dom` / `run_scripts_with_dom` install
+  the bindings and run page scripts, and `examples/route_page.rs` renders
+  `jawnos.route` data into `#answer`. Tests: the crate's DOM-binding tests
+  (including SpiderMonkey rendering and event dispatch),
+  `t/2109-engine-route-bridge.t` and `t/2105-jawn-web-engine.t`. Full form
+  state/focus/IME bindings remain.
 - Next slices: finishing the protocol screen platform (app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (floats, flex wrap, grid, percentage padding/margins),

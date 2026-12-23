@@ -17,6 +17,7 @@
 mod cache;
 mod css;
 mod dom;
+mod dom_bindings;
 mod events;
 mod forms;
 mod html;
@@ -36,6 +37,7 @@ mod xhr;
 use jawn_ui::{FrameBuffer, Scene};
 
 pub use cache::{CacheLookup, HttpCache};
+pub use dom_bindings::DOM_SHIM_JS;
 pub use css::{
     AttributeOperator, AttributeSelector, Combinator, Declaration, PseudoClass, Rule, Selector,
     SelectorTarget, StyleSheet,
@@ -273,6 +275,51 @@ impl Page {
         self.install_websocket_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
+    }
+
+    /// Install storage/cookies/fetch/XHR/WebSocket for `url` and the DOM/window
+    /// bindings, then evaluate the page's scripts against a route bridge already
+    /// installed on `runtime`.
+    pub fn run_scripts_for_url_with_dom(
+        &mut self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.install_storage_host_functions(url, runtime)?;
+        self.install_network_host_functions(url, runtime)?;
+        self.install_xhr_host_functions(url, runtime)?;
+        self.install_websocket_host_functions(url, runtime)?;
+        self.run_scripts_in_dom(url, runtime)
+    }
+
+    /// Install storage/cookies/fetch/XHR/WebSocket, the route bridge and the
+    /// DOM/window bindings, then evaluate the page's scripts.
+    pub fn run_scripts_with_dom<T: RouteTransport + Send + 'static>(
+        &mut self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+        transport: T,
+    ) -> Result<(), JsError> {
+        self.install_storage_host_functions(url, runtime)?;
+        self.install_network_host_functions(url, runtime)?;
+        self.install_xhr_host_functions(url, runtime)?;
+        self.install_websocket_host_functions(url, runtime)?;
+        self.install_route_bridge(runtime, transport)?;
+        self.run_scripts_in_dom(url, runtime)
+    }
+
+    fn run_scripts_in_dom(
+        &mut self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let scripts = self.scripts();
+        let _dom = dom_bindings::install_dom_host_functions(&mut self.dom, url, runtime)?;
+        for script in scripts {
+            runtime.eval(&script)?;
+            runtime.drain_jobs()?;
+        }
+        Ok(())
     }
 }
 
