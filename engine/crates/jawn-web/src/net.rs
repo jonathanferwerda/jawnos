@@ -1,0 +1,1268 @@
+//! Networking and fetch for `jawn-web` (A5).
+//!
+//! The engine owns the request policy — URL resolution, headers, cookie
+//! attachment/storage, redirects, credentials and a CORS response check — and
+//! hands the wire exchange to a `Transport`. The default build carries a
+//! plain-HTTP `TcpTransport`; TLS and platform sockets plug in behind the same
+//! trait. `HttpRequest::to_http1` and `HttpResponse::parse_http1` implement the
+//! HTTP/1.1 wire format (Content-Length and chunked bodies). Host functions
+//! `__jawn_fetch*` plus `FETCH_SHIM_JS` expose a basic `fetch` to page script
+//! through the `JsRuntime` seam; WebSocket and XHR are later slices.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::runtime::{JsError, JsRuntime, JsValue};
+use crate::storage::{parse_origin, CookieJar, Origin};
+
+/// Maximum number of redirects a `fetch` follows.
+pub const MAX_REDIRECTS: usize = 20;
+
+/// JavaScript that installs a basic `fetch` returning an immediately resolved
+/// response object over the `__jawn_fetch*` host functions.
+pub const FETCH_SHIM_JS: &str = r#"
+(function () {
+  function responseObject(status, text, url) {
+    var headers = {
+      get: function (name) {
+        var value = __jawn_fetch_header(String(name));
+        return value === null ? null : String(value);
+      }
+    };
+    return {
+      ok: status >= 200 && status < 300,
+      status: status,
+      url: url,
+      headers: headers,
+      text: function () { return Promise.resolve(text); },
+      json: function () { return Promise.resolve(JSON.parse(text)); }
+    };
+  }
+  globalThis.fetch = function (input, options) {
+    options = options || {};
+    var target = (input !== null && typeof input === "object" && input.url !== undefined)
+      ? String(input.url)
+      : String(input);
+    var method = String(options.method || "GET").toUpperCase();
+    var body = (options.body === undefined || options.body === null)
+      ? ""
+      : String(options.body);
+    try {
+      var status = __jawn_fetch(method, target, body);
+      return Promise.resolve(responseObject(status, String(__jawn_fetch_body()), String(__jawn_fetch_url())));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  };
+})();
+"#;
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+/// Case-insensitive HTTP headers, preserving original order and duplicate
+/// values (`Set-Cookie`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeaderMap {
+    entries: Vec<(String, String)>,
+}
+
+impl HeaderMap {
+    pub fn new() -> HeaderMap {
+        HeaderMap::default()
+    }
+
+    pub fn insert(&mut self, name: &str, value: &str) {
+        self.entries
+            .retain(|(key, _)| !key.eq_ignore_ascii_case(name));
+        self.entries
+            .push((name.to_string(), value.to_string()));
+    }
+
+    pub fn append(&mut self, name: &str, value: &str) {
+        self.entries
+            .push((name.to_string(), value.to_string()));
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn get_all(&self, name: &str) -> Vec<&str> {
+        self.entries
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    pub fn remove(&mut self, name: &str) {
+        self.entries
+            .retain(|(key, _)| !key.eq_ignore_ascii_case(name));
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Credentials {
+    Omit,
+    SameOrigin,
+    Include,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestMode {
+    Cors,
+    NoCors,
+    SameOrigin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedirectMode {
+    Follow,
+    Error,
+    Manual,
+}
+
+/// Options for one `fetch` call.
+#[derive(Clone, Debug)]
+pub struct RequestInit {
+    pub method: String,
+    pub headers: HeaderMap,
+    pub body: Option<Vec<u8>>,
+    pub credentials: Credentials,
+    pub mode: RequestMode,
+    pub redirect: RedirectMode,
+}
+
+impl Default for RequestInit {
+    fn default() -> RequestInit {
+        RequestInit {
+            method: "GET".to_string(),
+            headers: HeaderMap::new(),
+            body: None,
+            credentials: Credentials::SameOrigin,
+            mode: RequestMode::Cors,
+            redirect: RedirectMode::Follow,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl HttpRequest {
+    /// Serialize an HTTP/1.1 request (`Connection: close`), adding `Host` and
+    /// `Content-Length` when absent.
+    pub fn to_http1(&self) -> Result<Vec<u8>, NetError> {
+        let origin =
+            parse_origin(&self.url).ok_or_else(|| NetError::InvalidUrl(self.url.clone()))?;
+        let mut headers = self.headers.clone();
+        if !headers.contains("host") {
+            let host = match origin.port {
+                Some(port) => format!("{}:{port}", origin.host),
+                None => origin.host.clone(),
+            };
+            headers.insert("Host", &host);
+        }
+        if !headers.contains("connection") {
+            headers.insert("Connection", "close");
+        }
+        let body_allowed = !matches!(
+            self.method.to_ascii_uppercase().as_str(),
+            "GET" | "HEAD" | "DELETE" | "OPTIONS" | "TRACE"
+        );
+        if (!self.body.is_empty() || body_allowed) && !headers.contains("content-length") {
+            headers.insert("Content-Length", &self.body.len().to_string());
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(
+            format!(
+                "{} {} HTTP/1.1\r\n",
+                self.method.to_ascii_uppercase(),
+                request_target(&self.url)
+            )
+            .as_bytes(),
+        );
+        for (name, value) in headers.iter() {
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(b": ");
+            out.extend_from_slice(value.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"\r\n");
+        out.extend_from_slice(&self.body);
+        Ok(out)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+    /// The final URL after any redirects.
+    pub url: String,
+}
+
+impl HttpResponse {
+    /// Parse an HTTP/1.1 response (or the status/headers of a raw response);
+    /// supports `Content-Length` and `Transfer-Encoding: chunked`.
+    pub fn parse_http1(bytes: &[u8], url: &str) -> Result<HttpResponse, NetError> {
+        let header_end = find_bytes(bytes, b"\r\n\r\n")
+            .ok_or_else(|| NetError::Http("response headers lack a terminator".to_string()))?;
+        let head = std::str::from_utf8(&bytes[..header_end])
+            .map_err(|_| NetError::Http("response headers are not UTF-8".to_string()))?;
+        let mut lines = head.split("\r\n");
+        let status_line = lines
+            .next()
+            .ok_or_else(|| NetError::Http("missing status line".to_string()))?;
+        let mut parts = status_line.splitn(3, ' ');
+        let version = parts.next().unwrap_or("");
+        if !version.starts_with("HTTP/") {
+            return Err(NetError::Http(format!("bad status line: {status_line:?}")));
+        }
+        let status: u16 = parts
+            .next()
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| NetError::Http(format!("bad status code: {status_line:?}")))?;
+        let status_text = parts.next().unwrap_or("").to_string();
+        let mut headers = HeaderMap::new();
+        for line in lines {
+            if line.is_empty() {
+                continue;
+            }
+            let (name, value) = line
+                .split_once(':')
+                .ok_or_else(|| NetError::Http(format!("malformed header: {line:?}")))?;
+            headers.append(name.trim(), value.trim());
+        }
+        let raw_body = &bytes[header_end + 4..];
+        let body = if headers
+            .get("transfer-encoding")
+            .map(|value| value.to_ascii_lowercase().contains("chunked"))
+            .unwrap_or(false)
+        {
+            decode_chunked(raw_body)?
+        } else if let Some(length) = headers.get("content-length") {
+            let length: usize = length
+                .trim()
+                .parse()
+                .map_err(|_| NetError::Http(format!("bad Content-Length: {length:?}")))?;
+            if raw_body.len() < length {
+                return Err(NetError::Http("response body is truncated".to_string()));
+            }
+            raw_body[..length].to_vec()
+        } else {
+            raw_body.to_vec()
+        };
+        Ok(HttpResponse {
+            status,
+            status_text,
+            headers,
+            body,
+            url: url.to_string(),
+        })
+    }
+
+    pub fn is_ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    pub fn is_redirect(&self) -> bool {
+        matches!(self.status, 301 | 302 | 303 | 307 | 308)
+    }
+
+    pub fn redirect_location(&self) -> Option<&str> {
+        self.headers.get("location")
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name)
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetError {
+    InvalidUrl(String),
+    UnsupportedScheme(String),
+    SameOriginViolation { from: String, to: String },
+    CorsBlocked { origin: String, url: String },
+    Redirect(String),
+    TooManyRedirects(String),
+    Transport(String),
+    Http(String),
+}
+
+impl fmt::Display for NetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NetError::InvalidUrl(url) => write!(f, "invalid URL: {url}"),
+            NetError::UnsupportedScheme(scheme) => {
+                write!(f, "unsupported URL scheme: {scheme}")
+            }
+            NetError::SameOriginViolation { from, to } => {
+                write!(f, "same-origin request from {from} to {to} was blocked")
+            }
+            NetError::CorsBlocked { origin, url } => {
+                write!(f, "CORS blocked {url} for origin {origin}")
+            }
+            NetError::Redirect(url) => write!(f, "redirect refused for {url}"),
+            NetError::TooManyRedirects(url) => {
+                write!(f, "more than {MAX_REDIRECTS} redirects fetching {url}")
+            }
+            NetError::Transport(message) => write!(f, "transport error: {message}"),
+            NetError::Http(message) => write!(f, "HTTP error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for NetError {}
+
+/// The wire exchange seam: a host supplies TCP, TLS or platform sockets here.
+pub trait Transport: Send {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError>;
+}
+
+/// The default transport when no host socket layer is installed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OfflineTransport;
+
+impl Transport for OfflineTransport {
+    fn send(&mut self, _request: &HttpRequest) -> Result<HttpResponse, NetError> {
+        Err(NetError::Transport(
+            "no network transport installed".to_string(),
+        ))
+    }
+}
+
+/// A plain-HTTP/1.1 transport over `std::net::TcpStream`. HTTPS needs a
+/// TLS-capable host transport behind the same trait.
+#[derive(Clone, Copy, Debug)]
+pub struct TcpTransport {
+    pub timeout: Duration,
+}
+
+impl Default for TcpTransport {
+    fn default() -> TcpTransport {
+        TcpTransport {
+            timeout: Duration::from_secs(15),
+        }
+    }
+}
+
+impl Transport for TcpTransport {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+        let origin =
+            parse_origin(&request.url).ok_or_else(|| NetError::InvalidUrl(request.url.clone()))?;
+        if origin.scheme != "http" {
+            return Err(NetError::Transport(format!(
+                "{}:// needs a TLS-capable host transport",
+                origin.scheme
+            )));
+        }
+        let wire = request.to_http1()?;
+        let address = format!(
+            "{}:{}",
+            origin.host,
+            origin.port.unwrap_or(80)
+        );
+        let mut stream = TcpStream::connect(&address)
+            .map_err(|error| NetError::Transport(format!("connect {address}: {error}")))?;
+        stream.set_read_timeout(Some(self.timeout)).ok();
+        stream.set_write_timeout(Some(self.timeout)).ok();
+        stream
+            .write_all(&wire)
+            .map_err(|error| NetError::Transport(format!("write {address}: {error}")))?;
+        stream
+            .flush()
+            .map_err(|error| NetError::Transport(format!("flush {address}: {error}")))?;
+        let mut bytes = Vec::new();
+        stream
+            .read_to_end(&mut bytes)
+            .map_err(|error| NetError::Transport(format!("read {address}: {error}")))?;
+        HttpResponse::parse_http1(&bytes, &request.url)
+    }
+}
+
+/// The fetch engine: shared transport and last-response slot for host calls.
+#[derive(Clone)]
+pub struct Network {
+    transport: Arc<Mutex<Box<dyn Transport>>>,
+    last: Arc<Mutex<Option<HttpResponse>>>,
+}
+
+impl Default for Network {
+    fn default() -> Network {
+        Network::offline()
+    }
+}
+
+impl Network {
+    pub fn offline() -> Network {
+        Network::with_transport(OfflineTransport)
+    }
+
+    pub fn with_transport(transport: impl Transport + 'static) -> Network {
+        Network {
+            transport: Arc::new(Mutex::new(Box::new(transport))),
+            last: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_transport(&self, transport: Box<dyn Transport>) {
+        *self
+            .transport
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = transport;
+    }
+
+    fn lock_transport(&self) -> MutexGuard<'_, Box<dyn Transport>> {
+        self.transport
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn remember(&self, response: &HttpResponse) {
+        *self.last.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(response.clone());
+    }
+
+    pub fn last_response(&self) -> Option<HttpResponse> {
+        self.last
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// Fetch `target` (absolute or relative to `page_url`) with cookies from
+    /// `jar`, following redirects per `init`, and storing `Set-Cookie` headers
+    /// for origins/credentials that allow them.
+    pub fn fetch(
+        &self,
+        page_url: &str,
+        target: &str,
+        init: &RequestInit,
+        cookies: &CookieJar,
+        now: u64,
+    ) -> Result<HttpResponse, NetError> {
+        let page_origin = parse_origin(page_url)
+            .ok_or_else(|| NetError::InvalidUrl(page_url.to_string()))?;
+        let resolved = resolve_url(page_url, target)
+            .ok_or_else(|| NetError::InvalidUrl(target.to_string()))?;
+        self.fetch_resolved(&page_origin, &resolved, init, cookies, now)
+    }
+
+    fn fetch_resolved(
+        &self,
+        page_origin: &Origin,
+        start_url: &str,
+        init: &RequestInit,
+        cookies: &CookieJar,
+        now: u64,
+    ) -> Result<HttpResponse, NetError> {
+        let mut url = start_url.to_string();
+        let trimmed_method = init.method.trim();
+        let mut method = if trimmed_method.is_empty() {
+            "GET".to_string()
+        } else {
+            trimmed_method.to_ascii_uppercase()
+        };
+        let mut body = init.body.clone();
+        let mut base_headers = init.headers.clone();
+        if !base_headers.contains("accept") {
+            base_headers.insert("accept", "*/*");
+        }
+        if !base_headers.contains("user-agent") {
+            base_headers.insert("user-agent", "jawn-web/0.1");
+        }
+        if body.is_some() && !base_headers.contains("content-type") {
+            base_headers.insert("content-type", "text/plain;charset=UTF-8");
+        }
+        let mut redirects = 0usize;
+        loop {
+            let target_origin = parse_origin(&url)
+                .ok_or_else(|| NetError::InvalidUrl(url.clone()))?;
+            if target_origin.scheme != "http" && target_origin.scheme != "https" {
+                return Err(NetError::UnsupportedScheme(target_origin.scheme.clone()));
+            }
+            let same_origin = target_origin == *page_origin;
+            if init.mode == RequestMode::SameOrigin && !same_origin {
+                return Err(NetError::SameOriginViolation {
+                    from: page_origin.as_string(),
+                    to: target_origin.as_string(),
+                });
+            }
+            let may_cookies = match init.credentials {
+                Credentials::Omit => false,
+                Credentials::SameOrigin => same_origin,
+                Credentials::Include => true,
+            };
+            let mut headers = base_headers.clone();
+            if may_cookies {
+                let cookie_header = cookies.header_for(&url, now);
+                if !cookie_header.is_empty() {
+                    headers.insert("cookie", &cookie_header);
+                }
+            } else {
+                headers.remove("cookie");
+            }
+            if !same_origin && !matches!(method.as_str(), "GET" | "HEAD") {
+                headers.insert("origin", &page_origin.as_string());
+            }
+            let request = HttpRequest {
+                method: method.clone(),
+                url: url.clone(),
+                headers,
+                body: body.clone().unwrap_or_default(),
+            };
+            let mut response = {
+                let mut transport = self.lock_transport();
+                transport.send(&request)?
+            };
+            if may_cookies {
+                for value in response.headers.get_all("set-cookie") {
+                    let _ = cookies.store_set_cookie(&url, value, now);
+                }
+            }
+            response.url = url.clone();
+            if response.is_redirect() {
+                match init.redirect {
+                    RedirectMode::Error => return Err(NetError::Redirect(url)),
+                    RedirectMode::Manual => {
+                        self.remember(&response);
+                        return Ok(response);
+                    }
+                    RedirectMode::Follow => {
+                        let location = response.redirect_location().ok_or_else(|| {
+                            NetError::Http(format!(
+                                "redirect {} has no Location header",
+                                response.status
+                            ))
+                        })?;
+                        let next = resolve_url(&url, location)
+                            .ok_or_else(|| NetError::InvalidUrl(location.to_string()))?;
+                        redirects += 1;
+                        if redirects > MAX_REDIRECTS {
+                            return Err(NetError::TooManyRedirects(url));
+                        }
+                        if response.status == 303
+                            || ((response.status == 301 || response.status == 302)
+                                && method == "POST")
+                        {
+                            if method != "HEAD" {
+                                method = "GET".to_string();
+                            }
+                            body = None;
+                            base_headers.remove("content-type");
+                            base_headers.remove("content-length");
+                        }
+                        url = next;
+                        continue;
+                    }
+                }
+            }
+            if init.mode == RequestMode::Cors && !same_origin {
+                let origin = page_origin.as_string();
+                let allowed_origin = response
+                    .headers
+                    .get("access-control-allow-origin")
+                    .unwrap_or("");
+                let origin_allowed = if allowed_origin == "*" {
+                    init.credentials != Credentials::Include
+                } else {
+                    allowed_origin == origin
+                };
+                let credentials_allowed = if init.credentials == Credentials::Include {
+                    response
+                        .headers
+                        .get("access-control-allow-credentials")
+                        .map(|value| value.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false)
+                } else {
+                    true
+                };
+                if !origin_allowed || !credentials_allowed {
+                    return Err(NetError::CorsBlocked {
+                        origin,
+                        url: target_origin.as_string(),
+                    });
+                }
+            }
+            self.remember(&response);
+            return Ok(response);
+        }
+    }
+
+    /// Register the `__jawn_fetch*` host functions for `page_url` and evaluate
+    /// `FETCH_SHIM_JS`.
+    pub fn install_host_functions(
+        &self,
+        page_url: &str,
+        cookies: &CookieJar,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let network = self.clone();
+        let page_url = page_url.to_string();
+        let jar = cookies.clone();
+        runtime.define_host_function(
+            "__jawn_fetch",
+            Box::new(move |args| {
+                let method = args.first().and_then(JsValue::as_str).unwrap_or("GET");
+                let target = args
+                    .get(1)
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("fetch URL must be a string"))?;
+                let body = args.get(2).and_then(JsValue::as_str).unwrap_or("");
+                let mut init = RequestInit::default();
+                init.method = method.to_string();
+                if !body.is_empty() {
+                    init.body = Some(body.as_bytes().to_vec());
+                }
+                let response = network
+                    .fetch(&page_url, target, &init, &jar, now_seconds())
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(response.status as f64))
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_body",
+            Box::new(move |_args| {
+                Ok(JsValue::String(
+                    network
+                        .last_response()
+                        .map(|response| String::from_utf8_lossy(&response.body).into_owned())
+                        .unwrap_or_default(),
+                ))
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_url",
+            Box::new(move |_args| {
+                Ok(JsValue::String(
+                    network
+                        .last_response()
+                        .map(|response| response.url)
+                        .unwrap_or_default(),
+                ))
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_status",
+            Box::new(move |_args| {
+                Ok(JsValue::Number(
+                    network
+                        .last_response()
+                        .map(|response| response.status as f64)
+                        .unwrap_or(0.0),
+                ))
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_header",
+            Box::new(move |args| {
+                let name = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("header name must be a string"))?;
+                Ok(match network
+                    .last_response()
+                    .and_then(|response| response.headers.get(name).map(str::to_string))
+                {
+                    Some(value) => JsValue::String(value),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        runtime.eval(FETCH_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+/// Resolve `reference` against the absolute `base` URL (RFC 3986 path merge
+/// with dot-segment removal) for http/https URLs.
+pub fn resolve_url(base: &str, reference: &str) -> Option<String> {
+    let reference = reference.trim();
+    if reference.is_empty() {
+        return Some(strip_fragment(base));
+    }
+    if reference.starts_with('#') {
+        return Some(format!("{}{}", strip_fragment(base), reference));
+    }
+    if let Some(rest) = reference.strip_prefix("//") {
+        let scheme = base.split_once("://")?.0;
+        return Some(format!("{scheme}://{rest}"));
+    }
+    if reference.contains("://") {
+        return Some(reference.to_string());
+    }
+    let origin = parse_origin(base)?.as_string();
+    let base_rest = after_authority(base);
+    let base_path = base_rest
+        .split(['?', '#'])
+        .next()
+        .filter(|path| !path.is_empty())
+        .unwrap_or("/");
+    if reference.starts_with('?') {
+        return Some(format!("{origin}{base_path}{reference}"));
+    }
+    if reference.starts_with('/') {
+        return Some(format!("{origin}{}", normalize_reference(reference)));
+    }
+    let directory = match base_path.rfind('/') {
+        Some(index) => &base_path[..=index],
+        None => "/",
+    };
+    let combined = format!("{directory}{reference}");
+    Some(format!("{origin}{}", normalize_reference(&combined)))
+}
+
+fn normalize_reference(reference: &str) -> String {
+    let split = reference.find(['?', '#']).unwrap_or(reference.len());
+    let (path, suffix) = reference.split_at(split);
+    format!("{}{}", normalize_path(path), suffix)
+}
+
+fn normalize_path(path: &str) -> String {
+    let trailing = path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..");
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    let mut result = format!("/{}", segments.join("/"));
+    if trailing && !result.ends_with('/') {
+        result.push('/');
+    }
+    result
+}
+
+fn strip_fragment(url: &str) -> String {
+    url.split('#').next().unwrap_or(url).to_string()
+}
+
+fn after_authority(url: &str) -> &str {
+    let Some((_, rest)) = url.split_once("://") else {
+        return "";
+    };
+    match rest.find(['/', '?', '#']) {
+        Some(index) => &rest[index..],
+        None => "",
+    }
+}
+
+fn request_target(url: &str) -> String {
+    let rest = after_authority(url);
+    let target = rest.split('#').next().unwrap_or("");
+    if target.is_empty() {
+        "/".to_string()
+    } else if target.starts_with('?') {
+        format!("/{target}")
+    } else {
+        target.to_string()
+    }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, NetError> {
+    let mut out = Vec::new();
+    loop {
+        let line_end = find_bytes(data, b"\r\n")
+            .ok_or_else(|| NetError::Http("chunk size line is missing".to_string()))?;
+        let line = std::str::from_utf8(&data[..line_end])
+            .map_err(|_| NetError::Http("chunk size line is not UTF-8".to_string()))?;
+        let size_text = line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size_text, 16)
+            .map_err(|_| NetError::Http(format!("bad chunk size: {size_text:?}")))?;
+        data = &data[line_end + 2..];
+        if size == 0 {
+            break;
+        }
+        if data.len() < size {
+            return Err(NetError::Http("chunk body is truncated".to_string()));
+        }
+        out.extend_from_slice(&data[..size]);
+        data = &data[size..];
+        if data.starts_with(b"\r\n") {
+            data = &data[2..];
+        } else if data.is_empty() {
+            break;
+        } else {
+            return Err(NetError::Http("chunk lacks its CRLF terminator".to_string()));
+        }
+    }
+    Ok(out)
+}
+
+/// A scripted transport for tests and host harnesses.
+#[derive(Clone, Debug)]
+pub struct ScriptedTransport {
+    responses: Arc<Mutex<VecDeque<Result<HttpResponse, NetError>>>>,
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl ScriptedTransport {
+    pub fn new(responses: Vec<Result<HttpResponse, NetError>>) -> ScriptedTransport {
+        ScriptedTransport {
+            responses: Arc::new(Mutex::new(VecDeque::from(responses))),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub fn requests(&self) -> Arc<Mutex<Vec<HttpRequest>>> {
+        self.requests.clone()
+    }
+}
+
+impl Transport for ScriptedTransport {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+        self.requests
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(request.clone());
+        self.responses
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .pop_front()
+            .unwrap_or_else(|| {
+                Err(NetError::Transport(
+                    "scripted transport ran out of responses".to_string(),
+                ))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::test_support::RecordingRuntime;
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn response(status: u16, headers: &[(&str, &str)], body: &str) -> HttpResponse {
+        let mut map = HeaderMap::new();
+        for (name, value) in headers {
+            map.append(name, value);
+        }
+        HttpResponse {
+            status,
+            status_text: String::new(),
+            headers: map,
+            body: body.as_bytes().to_vec(),
+            url: String::new(),
+        }
+    }
+
+    #[test]
+    fn headers_are_case_insensitive_and_keep_duplicates() {
+        let mut headers = HeaderMap::new();
+        headers.append("Set-Cookie", "a=1");
+        headers.append("set-cookie", "b=2");
+        headers.insert("Content-Type", "text/plain");
+        assert_eq!(headers.get("content-type"), Some("text/plain"));
+        assert_eq!(headers.get_all("SET-COOKIE"), vec!["a=1", "b=2"]);
+        headers.insert("set-cookie", "c=3");
+        assert_eq!(headers.get_all("set-cookie"), vec!["c=3"]);
+        headers.remove("Content-Type");
+        assert!(!headers.contains("content-type"));
+    }
+
+    #[test]
+    fn resolves_relative_absolute_and_dot_segment_urls() {
+        assert_eq!(
+            resolve_url("https://example.com/a/b", "c").as_deref(),
+            Some("https://example.com/a/c")
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b", "../c").as_deref(),
+            Some("https://example.com/c")
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b", "/root?x=1").as_deref(),
+            Some("https://example.com/root?x=1")
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b", "//cdn.example.net/x").as_deref(),
+            Some("https://cdn.example.net/x")
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b?x=1", "?y=2").as_deref(),
+            Some("https://example.com/a/b?y=2")
+        );
+        assert_eq!(
+            resolve_url("https://example.com/a/b", "https://other.test/z").as_deref(),
+            Some("https://other.test/z")
+        );
+    }
+
+    #[test]
+    fn parses_http1_response_with_content_length_and_chunks() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 5\r\n\r\nhello";
+        let response = HttpResponse::parse_http1(raw, "https://example.com/x").unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.status_text, "OK");
+        assert!(response.is_ok());
+        assert_eq!(response.text(), "hello");
+        assert_eq!(response.headers.get_all("set-cookie"), vec!["a=1", "b=2"]);
+
+        let chunked = b"HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
+        let response = HttpResponse::parse_http1(chunked, "https://example.com/x").unwrap();
+        assert_eq!(response.status, 201);
+        assert_eq!(response.text(), "Wikipedia");
+    }
+
+    #[test]
+    fn serializes_http1_requests_with_host_and_length() {
+        let mut headers = HeaderMap::new();
+        headers.insert("Content-Type", "text/plain");
+        let request = HttpRequest {
+            method: "POST".to_string(),
+            url: "http://example.com:8080/a/b?x=1#frag".to_string(),
+            headers,
+            body: b"hi".to_vec(),
+        };
+        let wire = String::from_utf8(request.to_http1().unwrap()).unwrap();
+        assert!(wire.starts_with("POST /a/b?x=1 HTTP/1.1\r\n"), "{wire}");
+        assert!(wire.contains("Host: example.com:8080\r\n"), "{wire}");
+        assert!(wire.contains("Content-Length: 2\r\n"), "{wire}");
+        assert!(wire.ends_with("\r\n\r\nhi"), "{wire}");
+    }
+
+    #[test]
+    fn fetch_attaches_headers_and_cookies_and_stores_set_cookie() {
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("content-type", "text/plain"), ("set-cookie", "sid=1; Path=/")],
+            "hello",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let mut init = RequestInit::default();
+        init.headers.insert("x-custom", "yes");
+        let response = network
+            .fetch("https://example.com/app/page", "/api/data", &init, &cookies, 100)
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.url, "https://example.com/api/data");
+        assert_eq!(response.text(), "hello");
+        let sent = requests.lock().unwrap()[0].clone();
+        assert_eq!(sent.url, "https://example.com/api/data");
+        assert_eq!(sent.method, "GET");
+        assert_eq!(sent.headers.get("accept"), Some("*/*"));
+        assert_eq!(sent.headers.get("user-agent"), Some("jawn-web/0.1"));
+        assert_eq!(sent.headers.get("x-custom"), Some("yes"));
+        assert_eq!(
+            cookies.header_for("https://example.com/api/data", 100),
+            "sid=1"
+        );
+        assert_eq!(network.last_response().unwrap().text(), "hello");
+    }
+
+    #[test]
+    fn fetch_follows_redirects_and_rewrites_post_to_get() {
+        let transport = ScriptedTransport::new(vec![
+            Ok(response(302, &[("location", "/next")], "")),
+            Ok(response(200, &[], "done")),
+        ]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let mut init = RequestInit::default();
+        init.method = "POST".to_string();
+        init.body = Some(b"payload".to_vec());
+        let response = network
+            .fetch("https://example.com/start", "/form", &init, &cookies, 100)
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.url, "https://example.com/next");
+        assert_eq!(response.text(), "done");
+        let sent = requests.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].method, "POST");
+        assert_eq!(sent[0].body, b"payload");
+        assert_eq!(sent[1].method, "GET");
+        assert!(sent[1].body.is_empty());
+        assert!(!sent[1].headers.contains("content-type"));
+    }
+
+    #[test]
+    fn fetch_redirect_modes_error_and_manual_and_loop_limit() {
+        let network = Network::with_transport(ScriptedTransport::new(vec![Ok(response(
+            302,
+            &[("location", "/next")],
+            "",
+        ))]));
+        let cookies = CookieJar::new();
+        let mut init = RequestInit::default();
+        init.redirect = RedirectMode::Error;
+        assert!(matches!(
+            network.fetch("https://example.com/", "/a", &init, &cookies, 0),
+            Err(NetError::Redirect(_))
+        ));
+
+        let network = Network::with_transport(ScriptedTransport::new(vec![Ok(response(
+            302,
+            &[("location", "/next")],
+            "",
+        ))]));
+        let mut init = RequestInit::default();
+        init.redirect = RedirectMode::Manual;
+        let manual = network
+            .fetch("https://example.com/", "/a", &init, &cookies, 0)
+            .unwrap();
+        assert_eq!(manual.status, 302);
+
+        let loops = vec![Ok(response(302, &[("location", "/loop")], "")); MAX_REDIRECTS + 5];
+        let network = Network::with_transport(ScriptedTransport::new(loops));
+        let init = RequestInit::default();
+        assert!(matches!(
+            network.fetch("https://example.com/", "/loop", &init, &cookies, 0),
+            Err(NetError::TooManyRedirects(_))
+        ));
+    }
+
+    #[test]
+    fn credentials_and_cors_rules_gate_cookies_and_cross_origin() {
+        let cookies = CookieJar::new();
+        cookies
+            .store_set_cookie("https://app.test/", "sid=9; Path=/", 100)
+            .unwrap();
+        cookies
+            .store_set_cookie("https://api.test/", "api=1; Path=/", 100)
+            .unwrap();
+        let page = "https://app.test/app";
+
+        // Same-origin default sends the cookie and needs no CORS header.
+        let transport = ScriptedTransport::new(vec![Ok(response(200, &[], "ok"))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        network
+            .fetch(page, "/api", &RequestInit::default(), &cookies, 100)
+            .unwrap();
+        assert_eq!(
+            requests.lock().unwrap()[0].headers.get("cookie"),
+            Some("sid=9")
+        );
+
+        // Cross-origin default omits the cookie and requires ACAO.
+        let transport = ScriptedTransport::new(vec![Ok(response(200, &[], "ok"))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        assert!(matches!(
+            network.fetch(
+                page,
+                "https://api.test/data",
+                &RequestInit::default(),
+                &cookies,
+                100
+            ),
+            Err(NetError::CorsBlocked { .. })
+        ));
+        assert_eq!(requests.lock().unwrap()[0].headers.get("cookie"), None);
+
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("access-control-allow-origin", "*")],
+            "ok",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        network
+            .fetch(
+                page,
+                "https://api.test/data",
+                &RequestInit::default(),
+                &cookies,
+                100,
+            )
+            .unwrap();
+        assert_eq!(requests.lock().unwrap()[0].headers.get("cookie"), None);
+
+        // Credentials Include sends cookies but needs an exact ACAO and
+        // Access-Control-Allow-Credentials: true.
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("access-control-allow-origin", "*")],
+            "ok",
+        ))]);
+        let network = Network::with_transport(transport);
+        let mut init = RequestInit::default();
+        init.credentials = Credentials::Include;
+        assert!(matches!(
+            network.fetch(page, "https://api.test/data", &init, &cookies, 100),
+            Err(NetError::CorsBlocked { .. })
+        ));
+
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[
+                ("access-control-allow-origin", "https://app.test"),
+                ("access-control-allow-credentials", "true"),
+            ],
+            "ok",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        network
+            .fetch(page, "https://api.test/data", &init, &cookies, 100)
+            .unwrap();
+        assert_eq!(
+            requests.lock().unwrap()[0].headers.get("cookie"),
+            Some("api=1")
+        );
+
+        // SameOrigin mode refuses the cross-origin hop outright.
+        let network = Network::with_transport(ScriptedTransport::new(vec![Ok(response(
+            200, &[], "ok",
+        ))]));
+        let mut init = RequestInit::default();
+        init.mode = RequestMode::SameOrigin;
+        assert!(matches!(
+            network.fetch(page, "https://api.test/data", &init, &cookies, 100),
+            Err(NetError::SameOriginViolation { .. })
+        ));
+
+        // Credentials Omit neither sends nor stores cookies even same-origin.
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("set-cookie", "new=1; Path=/")],
+            "ok",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let mut init = RequestInit::default();
+        init.credentials = Credentials::Omit;
+        network.fetch(page, "/api", &init, &cookies, 100).unwrap();
+        assert_eq!(requests.lock().unwrap()[0].headers.get("cookie"), None);
+        assert!(!cookies
+            .header_for("https://app.test/", 100)
+            .contains("new=1"));
+    }
+
+    #[test]
+    fn fetch_host_functions_expose_status_body_header_and_url() {
+        let network = Network::with_transport(ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("content-type", "text/plain")],
+            "hi there",
+        ))]));
+        let cookies = CookieJar::new();
+        let mut runtime = RecordingRuntime::new();
+        network
+            .install_host_functions("https://example.com/app", &cookies, &mut runtime)
+            .unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("globalThis.fetch")));
+        let status = runtime
+            .call_global(
+                "__jawn_fetch",
+                &["GET".into(), "/hello".into(), "".into()],
+            )
+            .unwrap();
+        assert_eq!(status, JsValue::Number(200.0));
+        assert_eq!(
+            runtime.call_global("__jawn_fetch_body", &[]).unwrap(),
+            JsValue::String("hi there".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_fetch_header", &["content-type".into()])
+                .unwrap(),
+            JsValue::String("text/plain".into())
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_fetch_url", &[]).unwrap(),
+            JsValue::String("https://example.com/hello".into())
+        );
+    }
+
+    #[test]
+    fn tcp_transport_fetches_a_plain_http_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 512];
+            loop {
+                let read = stream.read(&mut buffer).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let body = "hello tcp";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nSet-Cookie: tcp=1; Path=/\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let network = Network::with_transport(TcpTransport::default());
+        let cookies = CookieJar::new();
+        let page_url = format!("http://{address}/ping");
+        let response = network
+            .fetch(&page_url, "/", &RequestInit::default(), &cookies, 5)
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.text(), "hello tcp");
+        assert_eq!(
+            cookies.header_for(&format!("http://{address}/x"), 5),
+            "tcp=1"
+        );
+        server.join().unwrap();
+    }
+}

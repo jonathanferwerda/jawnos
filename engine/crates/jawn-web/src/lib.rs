@@ -8,8 +8,9 @@
 //! `SceneCache`; page `<script>` elements run through the neutral `JsRuntime`
 //! seam; the default build compiles in no JavaScript backend yet. A page owns
 //! its origin-scoped storage (`storage.rs`: cookies, localStorage and
-//! sessionStorage). Networking, images, media and full form-control layout are
-//! later slices while the legacy engines stay the fallback.
+//! sessionStorage) and fetch policy/transport (`net.rs`).
+//! Images, media and full form-control layout are later slices while the
+//! legacy engines stay the fallback.
 
 mod css;
 mod dom;
@@ -17,6 +18,7 @@ mod events;
 mod forms;
 mod html;
 mod layout;
+mod net;
 mod route_bridge;
 mod routes;
 mod runtime;
@@ -36,6 +38,11 @@ pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
 pub use forms::{ElementState, FormSubmission};
 pub use html::{Document, Element, Node};
 pub use layout::{document_height, render_frame, render_scene};
+pub use net::{
+    resolve_url, Credentials, HeaderMap, HttpRequest, HttpResponse, NetError, Network,
+    OfflineTransport, RedirectMode, RequestInit, RequestMode, ScriptedTransport, TcpTransport,
+    Transport, FETCH_SHIM_JS, MAX_REDIRECTS,
+};
 pub use route_bridge::{
     build_call, LineRouteTransport, RouteBridge, RouteCall, RouteTransport,
     ROUTE_HOST_FUNCTION,
@@ -61,6 +68,7 @@ pub struct Page {
     pub stylesheet: StyleSheet,
     pub storage: Storage,
     pub cookies: CookieJar,
+    pub network: Network,
 }
 
 impl Default for Page {
@@ -70,6 +78,7 @@ impl Default for Page {
             stylesheet: StyleSheet::default(),
             storage: Storage::new(),
             cookies: CookieJar::new(),
+            network: Network::offline(),
         }
     }
 }
@@ -84,6 +93,7 @@ impl Page {
             stylesheet,
             storage: Storage::new(),
             cookies: CookieJar::new(),
+            network: Network::offline(),
         }
     }
 
@@ -155,7 +165,17 @@ impl Page {
         self.cookies.install_host_functions(url, runtime)
     }
 
-    /// Install storage/cookie host functions for `url`, then evaluate the
+    /// Register the page's fetch host functions for `url`.
+    pub fn install_network_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.network
+            .install_host_functions(url, &self.cookies, runtime)
+    }
+
+    /// Install storage/cookie/fetch host functions for `url`, then evaluate the
     /// page's scripts against them.
     pub fn run_scripts_for_url(
         &self,
@@ -163,6 +183,7 @@ impl Page {
         runtime: &mut dyn JsRuntime,
     ) -> Result<(), JsError> {
         self.install_storage_host_functions(url, runtime)?;
+        self.install_network_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 }
@@ -321,7 +342,8 @@ mod tests {
         page.run_scripts_for_url("https://example.com/app", &mut runtime)
             .unwrap();
         assert!(runtime.evals[0].contains("globalThis.localStorage"));
-        assert_eq!(runtime.evals[1], "first()");
+        assert!(runtime.evals[1].contains("globalThis.fetch"));
+        assert_eq!(runtime.evals[2], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -343,6 +365,9 @@ mod tests {
             ),
             Some("dark".to_string())
         );
+        assert!(runtime
+            .call_global("__jawn_fetch", &["GET".into(), "/x".into(), "".into()])
+            .is_err(), "the default network is offline");
     }
 
     #[test]

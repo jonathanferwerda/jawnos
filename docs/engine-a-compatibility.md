@@ -158,6 +158,12 @@ is green; their builds are comparisons, not the base.
    localStorage/sessionStorage with a 5 MiB default quota; `Page` owns both and
    `run_scripts_for_url` installs the `__jawn_storage_*`/`__jawn_cookie_*` host
    functions plus the `localStorage`/`sessionStorage` shim before page script.
+   **A5 fetch core landed 2026-12-23:** `src/net.rs` resolves URLs, speaks
+   HTTP/1.1 (`HttpRequest::to_http1`, `HttpResponse::parse_http1`,
+   Content-Length/chunked), runs `Network::fetch` over a `Transport` seam
+   (cookies, credentials, CORS, redirects, 20-hop cap) with a plain-HTTP
+   `TcpTransport`, and exposes `__jawn_fetch*`/`FETCH_SHIM_JS`; `Page` owns
+   `network`.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls
@@ -176,7 +182,7 @@ is green; their builds are comparisons, not the base.
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (floats, flex wrap, grid, percentage padding/margins, text stack);
-   images/replaced elements; form control layout/focus/IME; networking/fetch/WebSocket;
+   images/replaced elements; form control layout/focus/IME; WebSocket/XHR/TLS transport;
    profiles/HTTP cache/IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/

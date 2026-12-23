@@ -572,8 +572,32 @@ channel) remain.
   `storage_isolates_origins_and_respects_quota`,
   `storage_and_cookie_host_functions_cross_the_runtime_seam`,
   `run_scripts_for_url_installs_storage_and_cookies`) and
-  `t/2105-jawn-web-engine.t`. Networking/fetch, IndexedDB, profiles and the
+  `t/2105-jawn-web-engine.t`. WebSocket/XHR, IndexedDB, profiles and the
   HTTP cache remain.
+- **A5 fetch core landed 2026-12-23:** `src/net.rs` resolves relative URLs
+  (`resolve_url`), models HTTP/1.1 requests and responses (`HeaderMap`,
+  `HttpRequest::to_http1`, `HttpResponse::parse_http1` with Content-Length and
+  chunked bodies) and hands the exchange to a `Transport` seam (`TcpTransport`
+  for plain HTTP, `OfflineTransport` default, `ScriptedTransport` for tests).
+  `Network::fetch` applies `RequestInit` (method/headers/body, credentials
+  omit/same-origin/include, Cors/NoCors/SameOrigin, follow/error/manual
+  redirects with a 20-hop cap and POST->GET rewriting), attaches/stores cookies
+  through the `CookieJar`, sends `Origin` on cross-origin non-GET/HEAD and
+  enforces the CORS ACAO/allow-credentials check. `Page` owns `network` and
+  `run_scripts_for_url` installs `__jawn_fetch*` host functions plus
+  `FETCH_SHIM_JS` (`globalThis.fetch` over synchronous host calls). Tests: the
+  crate's net tests (`headers_are_case_insensitive_and_keep_duplicates`,
+  `resolves_relative_absolute_and_dot_segment_urls`,
+  `parses_http1_response_with_content_length_and_chunks`,
+  `serializes_http1_requests_with_host_and_length`,
+  `fetch_attaches_headers_and_cookies_and_stores_set_cookie`,
+  `fetch_follows_redirects_and_rewrites_post_to_get`,
+  `fetch_redirect_modes_error_and_manual_and_loop_limit`,
+  `credentials_and_cors_rules_gate_cookies_and_cross_origin`,
+  `fetch_host_functions_expose_status_body_header_and_url`,
+  `tcp_transport_fetches_a_plain_http_response`) and
+  `t/2105-jawn-web-engine.t`. WebSocket, XHR, TLS transports and the HTTP
+  cache remain.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -655,7 +679,7 @@ channel) remain.
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (floats, flex wrap, grid, percentage padding/margins, text stack),
   images/replaced elements, form control layout/focus/IME,
-  networking/fetch/WebSocket, profiles/HTTP cache/IndexedDB, media/canvas/WebAudio,
+  WebSocket/XHR and TLS transports, profiles/HTTP cache/IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
