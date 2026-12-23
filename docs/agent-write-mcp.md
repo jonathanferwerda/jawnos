@@ -395,6 +395,26 @@ The server's own payload is the same deterministic JSON on every call; the
 result is appended as new text, so it never invalidates the cached prefix
 itself.
 
+### Check a device's profile
+
+`enable_all_context_servers: false` hides any MCP tool the profile's
+`context_servers.jawnos-write.tools` map does not enable, and a declared
+`agent.tool_permissions.tools` block leaves an unlisted `mcp:jawnos-write:*`
+tool on the confirm policy. After the server advertises a new tool, run on each
+Zed device (or against its settings file):
+
+```sh
+perl scripts/mcp_profile_check.pl
+perl scripts/mcp_profile_check.pl --settings /path/to/settings.json
+perl scripts/mcp_profile_check.pl --fix
+```
+
+It asks a fresh `scripts/agent_write_mcp.pl` for `tools/list` and reports
+missing, disabled, stale and permission-less tools (exit 1 on drift, 2 on an
+unreadable settings file or server). `--fix` inserts the missing map and
+permission entries in place, keeping comments, after a
+`settings.json.bak-mcp-profile-check-*` backup.
+
 ## Caveats
 
 - **Where the server runs matters.** The script resolves its repo root from
