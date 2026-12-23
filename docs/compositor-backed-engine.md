@@ -15,7 +15,8 @@ be Rust, C++ or a mix without rewriting B.
 Related: `docs/jawnos-compositor-handoff.md` (the compositor and its contracts),
 `docs/desktop-wayland.md` (the session), `docs/webengine-interface.md` (the
 engine capability record), `docs/workspace-per-window-apps.md` (window identity
-and per-window state), `docs/roadmap.md`.
+and per-window state), `docs/engine-a-compatibility.md` (A matrix and Servo
+spike plan), `docs/roadmap.md`.
 
 ## 1. The measured problem
 
@@ -187,18 +188,23 @@ baseline evidence.
 - Run the WebKitGTK Wayland probe on the table; its X11 Skylake fallback is
   explicit in `gtk_shell.py`, so do not assume the Wayland result.
 
-**Exit:** baseline table in this note (desktop and phone), the compatibility
+The inventory and matrix live in `docs/engine-a-compatibility.md`
+(`scripts/webui_api_inventory.pl` is the static scanner).
+
+**Exit:** baseline table in that note (desktop and phone), the compatibility
 matrix, and a measured WebKitGTK/GPU verdict.
 
 ### Slice 1 — Engine spine (B, started)
 
 - `engine/crates/jawn-ui` (workspace member): pure retained scene, geometry,
   damage union, idle detection and a CPU fallback target; no wlroots, Qt,
-  WebKit or JNI dependency. This slice landed its scene/damage/idle tests.
-- Next on the same spine: wgpu renderer with the damage contract, text/shape
-  rasterization, input events, the Manager state/action protocol, a Wayland
-  adapter (client surface or buffer provider) and an Android
-  `ANativeWindow`/JNI adapter.
+  WebKit or JNI dependency. Landed: the renderer-target seam, an optional
+  `gpu` feature with an offscreen wgpu renderer + readback test, an optional
+  `wayland` feature with a `wl_shm`/xdg toplevel client adapter, and the
+  dependency-free ARGB8888/damage mapping; the default build stays zero-dependency.
+- Next on the same spine: text/shape rasterization, input events, the Manager
+  state/action protocol, an Android `ANativeWindow`/JNI adapter, and wiring the
+  wgpu/Wayland presenters into a runnable host.
 - Keep the C compositor as the window/scene compositor; the engine produces
   surfaces/buffers. A compositor-owned background/backdrop handoff remains a
   cheap win and may land before the engine host is ready.

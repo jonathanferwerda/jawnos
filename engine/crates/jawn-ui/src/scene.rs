@@ -7,7 +7,8 @@
 //! changing the damage contract.
 
 use crate::geometry::Rect;
-use crate::pixel::{Color, FrameBuffer};
+use crate::pixel::Color;
+use crate::renderer::RenderTarget;
 
 /// A stable identity for one node in a scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -139,12 +140,13 @@ impl Scene {
         self.damage.take()
     }
 
-    /// Render one frame if anything changed; returns false when idle.
+    /// Render one frame through any backend target if anything changed;
+    /// returns false when idle.
     ///
     /// The CPU fallback repaints the whole target after a dirty event. The
     /// damage rectangle is the contract the GPU renderer will use to repaint
     /// only changed regions.
-    pub fn render(&mut self, target: &mut FrameBuffer) -> bool {
+    pub fn render<R: RenderTarget + ?Sized>(&mut self, target: &mut R) -> bool {
         if self.damage.is_none() {
             return false;
         }
@@ -172,6 +174,7 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pixel::FrameBuffer;
 
     fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
         Rect::new(x, y, width, height)

@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/Cargo.toml engine/crates/jawn-ui/src/lib.rs engine/crates/jawn-ui/src/geometry.rs engine/crates/jawn-ui/src/pixel.rs engine/crates/jawn-ui/src/scene.rs docs/compositor-backed-engine.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ docs/compositor-backed-engine.md
 # covers:    the B engine spine: jawn-ui is a workspace member, its retained
 #            scene/damage/idle model and CPU fallback build and pass their
 #            tests, and the design note names B as the active checkpoint with A
@@ -24,6 +24,24 @@ like(read_file("$crate/Cargo.toml"), qr/^name = "jawn-ui"$/m,
 	'the crate manifest names jawn-ui');
 like(read_file("$crate/src/lib.rs"), qr/pub use scene::\{Node, NodeId, Scene\}/,
 	'the public spine exposes the scene types');
+like(read_file("$crate/src/lib.rs"), qr/pub use renderer::RenderTarget/,
+	'the scene paints through the render-target seam');
+like(read_file("$crate/src/lib.rs"), qr/pub use wayland_buffer::\{argb_word, clip_damage, ShmBuffer\}/,
+	'and exposes the Wayland buffer mapping');
+like(read_file("$crate/src/renderer.rs"), qr/pub trait RenderTarget/,
+	'the renderer seam is a small target trait');
+like(read_file("$crate/src/gpu.rs"), qr/pub struct GpuRenderer/,
+	'the optional wgpu renderer is present');
+like(read_file("$crate/src/gpu.rs"), qr/fn gpu_renders_a_scene_when_an_adapter_is_available/,
+	'and carries its own headless test');
+like(read_file("$crate/src/wayland.rs"), qr/pub struct WaylandWindow/,
+	'the optional Wayland surface adapter is present');
+like(read_file("$crate/src/wayland_buffer.rs"), qr/pub struct ShmBuffer/,
+	'and the wl_shm mapping is dependency-free');
+my $toml = read_file("$crate/Cargo.toml");
+like($toml, qr/^gpu = \["dep:wgpu"\]$/m, 'the gpu feature is opt-in');
+like($toml, qr/^wayland = \["dep:wayland-client", "dep:wayland-protocols", "dep:libc"\]$/m,
+	'and the wayland feature carries its own dependencies');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 like($doc, qr/\*\*A \(destination\):\*\*/, 'the design note names A as the destination');
