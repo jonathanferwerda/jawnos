@@ -13,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use Mojo::JSON qw(encode_json);
 use RepoSource;
 use JawnOSTest;
 
@@ -48,6 +49,7 @@ sub _run {
 		push @decrypts, [ $secret, $value, $ost ];
 		return '' unless defined $value && length $value;
 		return "first note\nsecond line" if $value eq 'cipher-note';
+		return "Happy \xF0\x9F\x8E\x82\xF0\x9F\x8E\x88" if $value eq 'cipher-emoji';
 		return 'safe <img src="/images/x.png" onerror="alert(1)"><script>alert(2)</script>' if $value eq 'cipher-bad';
 		return "plain $value";
 	};
@@ -96,6 +98,17 @@ like($clean, qr/safe/, 'the note text survives');
 unlike($clean, qr/onerror/i, 'an onerror attribute is stripped');
 unlike($clean, qr/<script/i, 'a script tag is dropped');
 unlike($clean, qr/alert\(2\)/, 'a script element content is dropped too');
+
+# (e) A decrypted note is UTF-8 bytes; the route hands the text to
+# Mojo::JSON, which assumes characters. Without decoding, every emoji is sent
+# as double-encoded mojibake and appointment_details draws garbage.
+$rows = [ { notes => 'cipher-emoji', ost => undef } ];
+my $emoji = _run('emoji-uuid', 'SUDS');
+ok(utf8::is_utf8($emoji), 'a note with an emoji is decoded to characters');
+is($emoji, "Happy \x{1F382}\x{1F388}", 'the emoji survives the note reader');
+my $wire = encode_json({ notes => $emoji });
+is($wire, '{"notes":"Happy ' . "\xF0\x9F\x8E\x82\xF0\x9F\x8E\x88" . '"}',
+	'the JSON route sends the emoji as UTF-8 instead of Latin-1 mojibake');
 
 # Empty and undefined sessions are handled without a query.
 @selects = ();

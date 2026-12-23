@@ -645,6 +645,10 @@ sub note_retriever {
 			next unless defined $value && length $value;
 			my $plain = eval { &subs::note_decrypter($suds, $value, $note->{'ost'}) };
 			next unless defined $plain && length $plain;
+			# A decrypted note is UTF-8 bytes, while the route hands this to
+			# Mojo::JSON, which assumes characters and encodes them as UTF-8.
+			# Leaving raw high bytes made every emoji go out double-encoded.
+			utf8::decode($plain) if !utf8::is_utf8($plain);
 			next if $seen{$plain}++;
 			$plain =~ s/\n/<br>/gi;
 			push @notekeeper, $plain;
