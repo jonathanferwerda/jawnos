@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::camera::CameraHub;
-use crate::camera_watch::{active_camera_mode, CameraWatch, CameraWatchConfig, CameraWatchStatus};
+use crate::camera_watch::{active_camera_mode, CameraWatch, CameraWatchConfig, CameraWatchFormat, CameraWatchStatus};
 use crate::hwaccel::{self, HwEncoder};
 use crate::vision::{VisionConfig, VisionStatus, VisionWorker};
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
@@ -2217,6 +2217,13 @@ fn camera_watch_config_from(object: &Map<String, Value>) -> Result<CameraWatchCo
             return Err(format!("the camera watch source must be a camera, not {kind:?}"));
         }
     }
+    let format = match source.get("format") {
+        None | Some(Value::Null) => CameraWatchFormat::Jvid,
+        Some(Value::String(name)) => CameraWatchFormat::from_wire(name).ok_or_else(|| {
+            format!("camera watch \"format\" must be \"jvid\" or \"mjpeg\", not {name:?}")
+        })?,
+        Some(_) => return Err("camera watch \"format\" must be a string".to_string()),
+    };
     match resolve_camera(source)? {
         SourceSpec::Camera {
             device,
@@ -2228,6 +2235,7 @@ fn camera_watch_config_from(object: &Map<String, Value>) -> Result<CameraWatchCo
             width,
             height,
             fps,
+            format,
         }),
         other => Err(format!(
             "the camera watch source is not a camera: {}",
@@ -2249,6 +2257,7 @@ fn camera_watch_json(id: &str, status: &CameraWatchStatus) -> Value {
             "value": status.fps.as_f64(),
         },
         "port": status.port,
+        "format": status.format.as_str(),
         "frames": status.frames,
         "error": status.error,
     })
@@ -8682,6 +8691,30 @@ mod tests {
             r#"{"cmd":"video","action":"camera_watch_stop"}"#,
         ));
         assert_eq!(no_id["ok"], 0, "{no_id}");
+
+        let mjpeg_ok = camera_watch_config_from(
+            &serde_json::json!({
+                "source": {
+                    "kind": "camera", "device": "/dev/video0", "format": "mjpeg"
+                }
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        )
+        .expect("an mjpeg watch config resolves");
+        assert_eq!(mjpeg_ok.format, CameraWatchFormat::Mjpeg);
+        let bad_format = camera_watch_config_from(
+            &serde_json::json!({
+                "source": {
+                    "kind": "camera", "device": "/dev/video0", "format": "mpeg"
+                }
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        assert!(bad_format.is_err(), "an unknown watch format is refused");
     }
 
     #[test]

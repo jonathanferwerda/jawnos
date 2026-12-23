@@ -3707,6 +3707,12 @@ sub studio_camera_watch_request {
 			unless !ref $value && $value =~ /\A\d+\z/ && $value >= $min && $value <= $max;
 		$spec{$key} = $value + 0;
 	}
+	if (exists $d->{'format'}) {
+		my $format = $d->{'format'};
+		return ('the camera watch format must be jvid or mjpeg', undef, undef)
+			unless defined $format && !ref $format && ($format eq 'jvid' || $format eq 'mjpeg');
+		$spec{'format'} = $format;
+	}
 	return (undef, $id, \%spec);
 }
 
@@ -3790,6 +3796,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 			width => $c->param('width'),
 			height => $c->param('height'),
 			fps => $c->param('fps'),
+			format => $c->param('format'),
 		});
 		my $st = { id => '', stream => undef, buffer => '', closed => 0, started => 0, rm => $rm, spec => $spec, error => $error };
 		my $reply = sub {
@@ -3844,6 +3851,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 					width => $watch->{'width'} // $st->{'spec'}{'width'},
 					height => $watch->{'height'} // $st->{'spec'}{'height'},
 					fps => $fps // $st->{'spec'}{'fps'},
+					format => $watch->{'format'} // $st->{'spec'}{'format'} // 'jvid',
 				},
 			});
 			Mojo::IOLoop->client({ host => '127.0.0.1', port => $port }, sub {
@@ -4044,7 +4052,8 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 				. '&device=' . uri_encode($spec->{'device'})
 				. '&width=' . ($spec->{'width'} + 0)
 				. '&height=' . ($spec->{'height'} + 0)
-				. '&fps=' . ($spec->{'fps'} + 0);
+				. '&fps=' . ($spec->{'fps'} + 0)
+				. '&format=mjpeg';
 			# A camera frame is raw RGBA and far larger than Mojo's 256 KiB
 			# websocket default: the upgraded transaction's incoming cap is raised
 			# to the manager's publish frame bound, or the first frame arrives

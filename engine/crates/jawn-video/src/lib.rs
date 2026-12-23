@@ -73,7 +73,7 @@ mod vision_face_model;
 mod vision_hands_model;
 
 pub use camera::{CameraCapture, CameraHub, CameraSubscriber};
-pub use camera_watch::{CameraWatch, CameraWatchConfig, CameraWatchStatus};
+pub use camera_watch::{CameraWatch, CameraWatchConfig, CameraWatchFormat, CameraWatchStatus};
 pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
 pub use effects::*;
 pub use ffmpeg::FfmpegSource;

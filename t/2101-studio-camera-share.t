@@ -1,4 +1,4 @@
-# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/AuthPolicy.pm public/js/manager/studio/22_video_switcher.js public/js/manager/studio/05_inputs.js perl/help/topics_apps.pl docs/video-engine.md
+# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/AuthPolicy.pm public/js/manager/studio/22_video_switcher.js public/js/manager/studio/05_inputs.js perl/help/topics_apps.pl docs/video-engine.md engine/crates/jawn-video/src/camera_watch.rs engine/crates/jawn-video/src/serve.rs
 # covers:    cameras shared between machines: the peer camera websocket role on
 #            the provider's engine watch, the consumer proxy over the signed
 #            peer rail, the relayed camera list, the channel picker rows and
@@ -125,6 +125,11 @@ like($ws, qr#'the remote camera stream stopped'#, 'a dropped peer stream sends a
 like($ws, qr#'that machine is not reachable'#, 'an unknown peer is named as unreachable');
 like($ws, qr#peer_started#, 'a remote start is latched like a local watch id');
 like($ws, qr#close_peer->\(\)#, 'closing the page socket closes the peer socket');
+like($ws, qr#&format=mjpeg#, 'the peer share asks for the compressed MJPEG framing');
+like($ws, qr#format => \$c->param\('format'\)#, 'the provider passes the chosen format to its engine watch');
+like($ws, qr#the camera watch format must be jvid or mjpeg#, 'the watch request refuses an unknown format');
+like($ws, qr#format => \$watch->\{'format'\} // \$st->\{'spec'\}\{'format'\} // 'jvid'#,
+	'the provider reports the watch format back to the consumer');
 
 # --- the controller relays the peer camera list ------------------------------
 require "./lib/JawnOS/Controller/manager_misc9.pm";
@@ -220,6 +225,11 @@ like($switcher, qr#plug\['machine'\]#, 'the camera open reads the plug machine')
 like($switcher, qr#start\.target = target#, 'the start message carries the target');
 like($switcher, qr#if \(state\.remote\) \{ return null; \}#,
 	'a remote camera is not a direct local engine camera source');
+like($switcher, qr#function studioCameraEngineMvid\(buffer\)#, 'the page decodes the MVID camera frame');
+like($switcher, qr#bytes\[0\] !== 0x44 \|\| bytes\[1\] !== 0x49 \|\| bytes\[2\] !== 0x56 \|\| bytes\[3\] !== 0x4d#,
+	'and recognises the DIVM magic');
+like($switcher, qr#createImageBitmap\(new Blob\(\[ mvid\.jpeg \]#, 'and draws each JPEG through createImageBitmap');
+like($switcher, qr#ctx\.drawImage\(source, 0, 0, w, h\)#, 'painting the decoded picture on the channel canvas');
 like($switcher, qr#if \(reply\.camera\.machine\)#, 'the reply machine is remembered');
 like($inputs, qr#studioRemoteCamerasLoad\(\)#, 'opening the input picker loads peer cameras');
 like($inputs, qr#studioRemoteCamerasFill\(sis\)#, 'and appends their rows before highlighting');
@@ -237,5 +247,7 @@ like($help, qr#Cameras on another linked machine that has the video engine are o
 	'the Studio help topic explains cameras on other machines');
 like($help, qr#this machine\\'s own camera is not opened instead#,
 	'and that a failed remote camera does not open a local one');
+like($help, qr#compressed Motion JPEG#,
+	'and that the remote picture is sent compressed');
 
 done_testing();

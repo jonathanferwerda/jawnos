@@ -19,14 +19,49 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::camera::CameraHub;
-use crate::sink::{PreviewSink, Sink};
+use crate::sink::{BroadcastFormat, BroadcastProfile, BroadcastSink, PreviewSink, Sink, SinkError};
 use crate::source::{FrameRate, Source};
+use crate::Frame;
 
 /// How long a watch waits for its first loopback client before giving up.
 const FIRST_CLIENT_WAIT: Duration = Duration::from_secs(15);
 
 /// How long a watch stays alive after its one client disconnects.
 const CLIENT_IDLE: Duration = Duration::from_secs(10);
+
+/// The wire framing a camera watch sends to its loopback client.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraWatchFormat {
+    /// Raw RGBA behind a 32-byte JVID header (lowest latency on loopback).
+    #[default]
+    Jvid,
+    /// A 16-byte MVID header and one JPEG per frame, for a share over a link.
+    Mjpeg,
+}
+
+impl CameraWatchFormat {
+    /// The wire name, for a command, status line or saved plan.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jvid => "jvid",
+            Self::Mjpeg => "mjpeg",
+        }
+    }
+
+    /// Parse the wire name. Only `"jvid"` and `"mjpeg"` are accepted.
+    pub fn from_wire(name: &str) -> Option<Self> {
+        match name {
+            "jvid" => Some(Self::Jvid),
+            "mjpeg" => Some(Self::Mjpeg),
+            _ => None,
+        }
+    }
+}
+
+/// The camera watch's MJPEG quality: ffmpeg's `-q:v` (lower is better) and a
+/// height cap. The same `medium` shape the broadcast ladder uses: good enough
+/// for a camera share while keeping a 640x480 frame to a few tens of KB.
+const WATCH_MJPEG_PROFILE: BroadcastProfile = BroadcastProfile { q: 10, height: 720 };
 
 /// One camera stream's capture configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +74,8 @@ pub struct CameraWatchConfig {
     pub height: u32,
     /// Capture rate.
     pub fps: FrameRate,
+    /// The framing its loopback client receives.
+    pub format: CameraWatchFormat,
 }
 
 /// What one camera watch is doing right now.
@@ -54,8 +91,10 @@ pub struct CameraWatchStatus {
     pub height: u32,
     /// Capture rate.
     pub fps: FrameRate,
-    /// The loopback port carrying JVID frames.
+    /// The loopback port carrying frames.
     pub port: u16,
+    /// The wire framing the loopback stream carries.
+    pub format: CameraWatchFormat,
     /// Frames written to the loopback stream.
     pub frames: u64,
     /// Why the watch stopped, when it stopped on an error.
@@ -79,6 +118,51 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
+/// One watched camera's loopback sink: raw JVID, or an MJPEG broadcast sink
+/// whose encoder is spawned only while a client is attached.
+enum WatchSink {
+    Jvid(PreviewSink),
+    Mjpeg(BroadcastSink),
+}
+
+impl WatchSink {
+    fn bind(format: CameraWatchFormat) -> Result<Self, String> {
+        match format {
+            CameraWatchFormat::Jvid => PreviewSink::bind_loopback()
+                .map(Self::Jvid)
+                .map_err(|error| error.to_string()),
+            CameraWatchFormat::Mjpeg => BroadcastSink::bind_with_profile(
+                0,
+                BroadcastFormat::Mjpeg,
+                WATCH_MJPEG_PROFILE,
+            )
+            .map(Self::Mjpeg)
+            .map_err(|error| error.to_string()),
+        }
+    }
+
+    fn local_addr(&self) -> Result<std::net::SocketAddr, String> {
+        match self {
+            Self::Jvid(sink) => sink.local_addr().map_err(|error| error.to_string()),
+            Self::Mjpeg(sink) => sink.local_addr().map_err(|error| error.to_string()),
+        }
+    }
+
+    fn has_client(&self) -> bool {
+        match self {
+            Self::Jvid(sink) => sink.has_client(),
+            Self::Mjpeg(sink) => sink.has_clients(),
+        }
+    }
+
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        match self {
+            Self::Jvid(sink) => sink.write(frame),
+            Self::Mjpeg(sink) => sink.write(frame),
+        }
+    }
+}
+
 /// One watched camera on the shared hub.
 pub struct CameraWatch {
     config: CameraWatchConfig,
@@ -88,15 +172,12 @@ pub struct CameraWatch {
 }
 
 impl CameraWatch {
-    /// Subscribe to `hub` at the config's mode and stream JVID frames on a
-    /// free loopback port.
+    /// Subscribe to `hub` at the config's mode and stream its frames on a
+    /// free loopback port in the configured framing.
     pub fn start(hub: CameraHub, config: CameraWatchConfig) -> Result<Self, String> {
         let mut source = hub.subscribe(&config.device, config.width, config.height, config.fps)?;
-        let mut sink = PreviewSink::bind_loopback().map_err(|error| error.to_string())?;
-        let port = sink
-            .local_addr()
-            .map_err(|error| error.to_string())?
-            .port();
+        let mut sink = WatchSink::bind(config.format)?;
+        let port = sink.local_addr()?.port();
         let state = Arc::new(WatchState {
             inner: Mutex::new(WatchInner {
                 running: true,
@@ -136,6 +217,7 @@ impl CameraWatch {
             height: self.config.height,
             fps: self.config.fps,
             port: self.port,
+            format: self.config.format,
             frames: inner.frames,
             error: inner.error.clone(),
         }
@@ -155,7 +237,7 @@ impl Drop for CameraWatch {
 
 fn watch_frames(
     source: &mut crate::camera::CameraSubscriber,
-    sink: &mut PreviewSink,
+    sink: &mut WatchSink,
     state: &Arc<WatchState>,
     stop: &Arc<AtomicBool>,
 ) -> Option<String> {
@@ -266,6 +348,17 @@ mod tests {
             width: 4,
             height: 3,
             fps: FrameRate::hz(100),
+            format: CameraWatchFormat::Jvid,
+        }
+    }
+
+    fn mjpeg_config() -> CameraWatchConfig {
+        CameraWatchConfig {
+            device: PathBuf::from("/dev/fake-watch0"),
+            width: 16,
+            height: 16,
+            fps: FrameRate::hz(100),
+            format: CameraWatchFormat::Mjpeg,
         }
     }
 
@@ -312,6 +405,67 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
         assert!(hub.active().is_empty(), "the capture stops with the watch");
+    }
+
+    #[test]
+    fn the_watch_format_parses_and_is_reported() {
+        assert_eq!(CameraWatchFormat::from_wire("jvid"), Some(CameraWatchFormat::Jvid));
+        assert_eq!(CameraWatchFormat::from_wire("mjpeg"), Some(CameraWatchFormat::Mjpeg));
+        assert_eq!(CameraWatchFormat::from_wire("mpeg"), None);
+        assert_eq!(CameraWatchFormat::default(), CameraWatchFormat::Jvid);
+        assert_eq!(CameraWatchFormat::Jvid.as_str(), "jvid");
+        assert_eq!(CameraWatchFormat::Mjpeg.as_str(), "mjpeg");
+        let opens = Arc::new(AtomicUsize::new(0));
+        let hub = hub_for(None, opens);
+        let watch = CameraWatch::start(hub, mjpeg_config()).expect("an MJPEG watch starts");
+        assert_eq!(watch.status().format, CameraWatchFormat::Mjpeg);
+        watch.stop();
+    }
+
+    #[test]
+    fn an_mjpeg_watch_streams_divm_framed_jpegs_to_its_client() {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let hub = hub_for(None, opens);
+        let watch = CameraWatch::start(hub, mjpeg_config()).expect("an MJPEG watch starts");
+        let status = watch.status();
+        let mut client = TcpStream::connect(("127.0.0.1", status.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .expect("timeout");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut received: Vec<u8> = Vec::new();
+        let mut framed = false;
+        while Instant::now() < deadline && !framed {
+            let watched = watch.status();
+            if !watched.running {
+                let error = watched.error.unwrap_or_default();
+                if error.contains("ffmpeg") {
+                    eprintln!("skipping the MJPEG camera watch test: {error}");
+                    watch.stop();
+                    return;
+                }
+                panic!("the MJPEG watch stopped early: {error}");
+            }
+            let mut chunk = [0u8; 64 * 1024];
+            match client.read(&mut chunk) {
+                Ok(0) => panic!("the watch client closed"),
+                Ok(read) => received.extend_from_slice(&chunk[..read]),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        || error.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(error) => panic!("read an MJPEG frame: {error}"),
+            }
+            framed = received.len() >= 18
+                && &received[0..4] == b"DIVM"
+                && &received[16..18] == &[0xFF, 0xD8]
+                && received
+                    .windows(2)
+                    .enumerate()
+                    .skip(16)
+                    .any(|(_, pair)| pair == [0xFF, 0xD9]);
+        }
+        assert!(framed, "an MVID JPEG frame arrived within five seconds");
+        watch.stop();
     }
 
     #[test]

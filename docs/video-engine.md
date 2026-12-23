@@ -978,7 +978,11 @@ absent on the house box. The remaining unmeasured items are listed there.
   provider's `/manager/studio/camera` also accepts a peer request
   (`peer=1&signatorial=…`, verified against `remote_machines.pubkey`) and
   starts one engine camera watch on the shared hub, so a local Studio or vision
-  subscriber shares the same physical capture. The consumer's
+  subscriber shares the same physical capture. `camera_watch_start` also takes
+  a `format` (`jvid` default, or `mjpeg`): an MJPEG watch uses the broadcast
+  sink's ffmpeg encoder (q 10, 720 height cap) and sends a 16-byte MVID header
+  and one JPEG per frame, which the peer share asks for so a 640×480 camera is
+  a few tens of KB per frame instead of 1.2 MB. The consumer's
   `/manager/studio/camera` accepts `target` (a peer uuid) beside the device and
   mode, dials the provider's signed websocket and relays the same JVID frames
   and refusal sentences (including the busy sentence) to the page. `GET

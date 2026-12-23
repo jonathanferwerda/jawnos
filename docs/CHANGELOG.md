@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6881 - studio: use compressed MJPEG frames for cameras shared between machines
 - v0.1.6880 - engine: first native Clock screen from Manager state
 - v0.1.6879 - compositor: pass scripts to every locked_screen render
 - v0.1.6878 - voice-speaker: diarize a busy room and gate on the owner cluster

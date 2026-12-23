@@ -407,6 +407,18 @@ function studioCameraEngineJvid(buffer) {
 	return { width: width, height: height, stride: stride, bytes: bytes };
 }
 
+// Decode one MVID loopback frame (16-byte header + JPEG). The peer share uses
+// this compressed framing so a raw 640x480 picture is a few tens of KB rather
+// than 1.2 MB per frame.
+function studioCameraEngineMvid(buffer) {
+	if (!buffer || buffer.byteLength < 18) { return null; }
+	var bytes = new Uint8Array(buffer);
+	if (bytes[0] !== 0x44 || bytes[1] !== 0x49 || bytes[2] !== 0x56 || bytes[3] !== 0x4d) { return null; }
+	var view = new DataView(buffer);
+	var seq = view.getUint32(12, true);
+	return { seq: seq, jpeg: new Uint8Array(buffer, 16) };
+}
+
 function studioCameraEngineStatus(text) {
 	if (typeof studioVideoSwitcherStatus === 'function') { studioVideoSwitcherStatus(text || ''); }
 }
@@ -490,7 +502,7 @@ function studioCameraEngineOpen(ch, plug) {
 			try { socket = new WebSocket(proto + window.location.host + '/manager/studio/camera'); }
 			catch (e) { reject(null); return; }
 			socket.binaryType = 'arraybuffer';
-			var state = { socket: socket, ch: ch, device: device, mode: mode, remote: target, canvas: null, ctx: null, stream: null, track: null };
+			var state = { socket: socket, ch: ch, device: device, mode: mode, remote: target, canvas: null, ctx: null, stream: null, track: null, mjpegSeq: -1 };
 			studioCameraEngineStreams[ch] = state;
 			var done = function (value) {
 				if (state.timer) { clearTimeout(state.timer); state.timer = null; }
@@ -542,28 +554,18 @@ function studioCameraEngineOpen(ch, plug) {
 					fail(why);
 					return;
 				}
-				var paint = function (buffer) {
+				var paintFrame = function (width, height, draw) {
 					if (state.failed || state.stopped) { return; }
-					var frame = studioCameraEngineJvid(buffer);
-					if (!frame) { return; }
 					if (!state.canvas) {
 						state.canvas = document.createElement('canvas');
-						state.canvas.width = frame.width;
-						state.canvas.height = frame.height;
+						state.canvas.width = width;
+						state.canvas.height = height;
 						state.ctx = state.canvas.getContext('2d');
 						if (!state.ctx) { fail('this browser cannot draw the engine camera'); return; }
 					}
-					var image = state.ctx.createImageData(frame.width, frame.height);
-					if (frame.stride === frame.width * 4) {
-						image.data.set(frame.bytes.subarray(32, 32 + frame.width * frame.height * 4));
-					}
-					else {
-						for (var y = 0; y < frame.height; y++) {
-							var from = 32 + y * frame.stride;
-							image.data.set(frame.bytes.subarray(from, from + frame.width * 4), y * frame.width * 4);
-						}
-					}
-					state.ctx.putImageData(image, 0, 0);
+					if (state.canvas.width !== width) { state.canvas.width = width; }
+					if (state.canvas.height !== height) { state.canvas.height = height; }
+					draw(state.ctx, width, height);
 					if (!state.stream) {
 						try {
 							state.stream = state.canvas.captureStream(mode.fps);
@@ -573,6 +575,52 @@ function studioCameraEngineOpen(ch, plug) {
 						var out = new MediaStream();
 						out.addTrack(state.track);
 						done(out);
+					}
+				};
+				var paint = function (buffer) {
+					if (state.failed || state.stopped) { return; }
+					var frame = studioCameraEngineJvid(buffer);
+					if (frame) {
+						paintFrame(frame.width, frame.height, function (ctx, w, h) {
+							var image = ctx.createImageData(w, h);
+							if (frame.stride === w * 4) {
+								image.data.set(frame.bytes.subarray(32, 32 + w * h * 4));
+							}
+							else {
+								for (var y = 0; y < h; y++) {
+									var from = 32 + y * frame.stride;
+									image.data.set(frame.bytes.subarray(from, from + w * 4), y * w * 4);
+								}
+							}
+							ctx.putImageData(image, 0, 0);
+						});
+						return;
+					}
+					var mvid = studioCameraEngineMvid(buffer);
+					if (!mvid) { return; }
+					if (mvid.seq <= state.mjpegSeq) { return; }
+					state.mjpegSeq = mvid.seq;
+					var seq = mvid.seq;
+					var drawJpeg = function (source, width, height) {
+						if (state.failed || state.stopped || state.mjpegSeq !== seq) {
+							if (source && typeof source.close === 'function') { try { source.close(); } catch (e) {} }
+							return;
+						}
+						paintFrame(width, height, function (ctx, w, h) { ctx.drawImage(source, 0, 0, w, h); });
+						if (source && typeof source.close === 'function') { try { source.close(); } catch (e) {} }
+					};
+					if (typeof createImageBitmap === 'function' && typeof Blob !== 'undefined') {
+						createImageBitmap(new Blob([ mvid.jpeg ], { type: 'image/jpeg' })).then(function (bitmap) {
+							drawJpeg(bitmap, bitmap.width, bitmap.height);
+						}, function () {});
+						return;
+					}
+					if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+						var url = URL.createObjectURL(new Blob([ mvid.jpeg ], { type: 'image/jpeg' }));
+						var img = new Image();
+						img.onload = function () { drawJpeg(img, img.naturalWidth || img.width, img.naturalHeight || img.height); URL.revokeObjectURL(url); };
+						img.onerror = function () { URL.revokeObjectURL(url); };
+						img.src = url;
 					}
 				};
 				if (data instanceof ArrayBuffer) { paint(data); return; }
