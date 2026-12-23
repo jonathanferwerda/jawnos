@@ -34,6 +34,31 @@ bool jw_page_surface_id(const char *app_id, char *out, size_t outlen) {
 	return true;
 }
 
+bool jw_page_surface_title_id(const char *title, char *out, size_t outlen) {
+	if (title == NULL || out == NULL || outlen == 0) {
+		return false;
+	}
+	size_t plen = strlen(JW_PAGE_SURFACE_PREFIX);
+	if (strncmp(title, JW_PAGE_SURFACE_PREFIX, plen) != 0) {
+		return false;
+	}
+	const char *id = title + plen;
+	size_t n = 0;
+	while (id[n] != '\0' && id[n] != ' ' && id[n] != '\t'
+			&& id[n] != '\n' && id[n] != '\r') {
+		n++;
+	}
+	if (n == 0) {
+		return false;
+	}
+	if (n >= outlen) {
+		n = outlen - 1;
+	}
+	memcpy(out, id, n);
+	out[n] = '\0';
+	return true;
+}
+
 void jw_wm_init(jw_wm *wm, int width, int height) {
 	memset(wm, 0, sizeof(*wm));
 	if (width < 1) {
@@ -512,6 +537,7 @@ size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max) {
 			.window = &wm->windows[i],
 			.page_window = NULL,
 			.stack = wm->windows[i].stack,
+			.occluded = false,
 		};
 		size_t pos = count;
 		while (pos > 0 && out[pos - 1].stack > row.stack) {
@@ -527,6 +553,7 @@ size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max) {
 			.window = NULL,
 			.page_window = &wm->page_windows[i],
 			.stack = wm->page_windows[i].stack,
+			.occluded = false,
 		};
 		size_t pos = count;
 		while (pos > 0 && out[pos - 1].stack > row.stack) {
@@ -535,6 +562,42 @@ size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max) {
 		}
 		out[pos] = row;
 		count++;
+	}
+	/* Mark a row occluded when one higher visible row covers it whole. */
+	for (size_t i = 0; i < count; i++) {
+		out[i].occluded = false;
+		const jw_stack_row *lower = &out[i];
+		bool lower_visible = lower->page
+			? jw_wm_page_is_visible(wm, lower->page_window)
+			: visible_on(lower->window, wm->active_desk);
+		if (!lower_visible) {
+			continue;
+		}
+		struct jw_rect lr = lower->page
+			? lower->page_window->geometry : lower->window->geometry;
+		if (lr.width <= 0 || lr.height <= 0) {
+			continue;
+		}
+		for (size_t j = i + 1; j < count; j++) {
+			const jw_stack_row *higher = &out[j];
+			bool higher_visible = higher->page
+				? jw_wm_page_is_visible(wm, higher->page_window)
+				: visible_on(higher->window, wm->active_desk);
+			if (!higher_visible) {
+				continue;
+			}
+			struct jw_rect hr = higher->page
+				? higher->page_window->geometry : higher->window->geometry;
+			if (hr.width <= 0 || hr.height <= 0) {
+				continue;
+			}
+			if (hr.x <= lr.x && hr.y <= lr.y
+					&& hr.x + hr.width >= lr.x + lr.width
+					&& hr.y + hr.height >= lr.y + lr.height) {
+				out[i].occluded = true;
+				break;
+			}
+		}
 	}
 	return count;
 }

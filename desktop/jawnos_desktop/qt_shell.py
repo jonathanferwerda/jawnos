@@ -49,7 +49,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, compositor_ipc, core, engine, errorpage, gps, gpu, native_apps, native_windows, single_instance, theme, trust, video_native, webauthn
+from . import bridge, companion, compositor_ipc, content_views, core, engine, errorpage, gps, gpu, native_apps, native_windows, single_instance, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -2956,6 +2956,12 @@ def main(argv=None):
                 elif action == "page_windows":
                     reply = native_windows.report_page_windows(
                         args.get("windows"), args.get("active_desk"))
+                    if view_obj is view:
+                        try:
+                            content_views_sync(args.get("windows"),
+                                               args.get("active_desk"))
+                        except Exception:
+                            pass
                 else:
                     reply = native_windows.action(args.get("id"),
                                                   args.get("action"))
@@ -3149,6 +3155,182 @@ def main(argv=None):
                    desktop_js,
                    native_origin=url_origin(manager) if manager else "",
                    native_local=bool(manager), host_backdrop=host_backdrop)
+
+    # ---- per-window content views -----------------------------------------
+    # On the compositor session the coordinator page reports its .wind rows;
+    # each row gets its own top-level Manager view in solo mode. The compositor
+    # binds that view's surface to the row by the jawnos-window: title prefix,
+    # places/stacks it, and the coordinator stops painting the DOM window.
+    content_view_state = {"views": {}, "enabled": None, "timer": None}
+
+    def content_views_enabled():
+        cached = content_view_state.get("enabled")
+        if cached is not None:
+            return cached
+        ok = (bool(host_backdrop) and bool(manager) and not args.probe
+              and compositor_ipc.available()
+              and compositor_ipc.supports_page_surfaces())
+        content_view_state["enabled"] = ok
+        return ok
+
+    def _coordinator_surface_js(ident, bound):
+        try:
+            page.runJavaScript(
+                "window.jawnosHostSurfaceSet && window.jawnosHostSurfaceSet(%s, %s);"
+                % (json.dumps(ident), "true" if bound else "false"))
+        except Exception:
+            pass
+
+    def _content_view_show(entry, show):
+        show = bool(show)
+        if bool(entry.get("shown")) == show:
+            return
+        view_obj = entry.get("view")
+        if view_obj is None:
+            return
+        entry["shown"] = show
+        try:
+            if show:
+                view_obj.show()
+                view_obj.raise_()
+            else:
+                view_obj.hide()
+        except Exception:
+            pass
+
+    def _content_view_close(ident):
+        entry = content_view_state["views"].pop(ident, None)
+        if entry is None:
+            return
+        _coordinator_surface_js(ident, False)
+        view_obj = entry.get("view")
+        page_obj = entry.get("page")
+        if view_obj is not None:
+            try:
+                view_obj.hide()
+            except Exception:
+                pass
+        if page_obj is not None:
+            try:
+                page_obj.deleteLater()
+            except Exception:
+                pass
+        if view_obj is not None:
+            try:
+                view_obj.deleteLater()
+            except Exception:
+                pass
+
+    def _content_view_open(row):
+        ident = str(row.get("id") or "").strip()
+        url = content_views.solo_url(manager or manager_base, row)
+        if not ident or not url:
+            return None
+        try:
+            solo = JawnView(settings, save_state=False)
+            solo_page = JawnPage(profile, solo,
+                                 on_new_window=dispatch_new_window)
+            solo.setPage(solo_page)
+            black_page(solo_page, solo)
+            _allow_fullscreen(solo_page, solo, qt)
+            try:
+                solo_page.settings().setAttribute(
+                    QWebEngineSettings.WebAttribute.ErrorPageEnabled, False)
+                solo_page.settings().setAttribute(
+                    QWebEngineSettings.WebAttribute
+                    .PlaybackRequiresUserGesture, False)
+            except Exception:
+                pass
+            errorpage.watch(solo_page)
+            solo_page.certificateError.connect(trust.accept_certificate)
+            _feature_permission(solo_page, qt, allowed_hosts, gps_on)
+            _allow_screen_capture(solo_page, qt, allowed_hosts)
+            _allow_clipboard(solo_page, qt)
+            try:
+                webauthn.install_webauthn(solo_page, solo)
+            except Exception:
+                pass
+            install_bridge(solo_page, solo, host or "", manager_base,
+                           desktop_js,
+                           native_origin=url_origin(manager) if manager else "",
+                           native_local=bool(manager), host_backdrop=False)
+            solo.setWindowTitle(content_views.surface_title(row))
+            script = QWebEngineScript()
+            script.setName("jawnos-solo")
+            script.setSourceCode("window.jawnos_solo_view = 1;")
+            try:
+                script.setInjectionPoint(
+                    QWebEngineScript.InjectionPoint.DocumentCreation)
+                script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+            except Exception:
+                pass
+            solo_page.scripts().insert(script)
+            try:
+                width = int(row.get("w", row.get("width", 0)) or 0)
+                height = int(row.get("h", row.get("height", 0)) or 0)
+            except (TypeError, ValueError):
+                width = height = 0
+            solo.resize(max(240, width or 480), max(160, height or 320))
+            solo.setUrl(QUrl(url))
+            content_view_state["views"][ident] = {
+                "view": solo, "page": solo_page, "row": dict(row),
+                "shown": None,
+            }
+            _coordinator_surface_js(ident, True)
+            _content_view_show(content_view_state["views"][ident],
+                               content_views.should_show(row))
+            if os.environ.get("JAWNOS_QT_DEBUG"):
+                sys.stderr.write("qt-content-view open %s url=%s\n"
+                                 % (ident, url))
+            return solo
+        except Exception as exc:
+            if os.environ.get("JAWNOS_QT_DEBUG"):
+                sys.stderr.write("qt-content-view open %s failed: %s\n"
+                                 % (ident, exc))
+            return None
+
+    def content_views_refresh():
+        if not content_view_state["views"]:
+            return
+        if not content_views_enabled():
+            return
+        try:
+            comp_rows = compositor_ipc.page_rows()
+        except Exception:
+            return
+        by_id = {str(r.get("id") or ""): r for r in comp_rows}
+        for ident, entry in list(content_view_state["views"].items()):
+            comp = by_id.get(ident)
+            if comp is None:
+                _content_view_show(entry, False)
+                continue
+            entry["comp"] = comp
+            _content_view_show(entry, content_views.should_show(comp))
+
+    def content_views_sync(rows, active_desk=None):
+        if not content_views_enabled():
+            return
+        plan = content_views.plan(rows,
+                                  list(content_view_state["views"].keys()))
+        for ident in plan["close"]:
+            _content_view_close(ident)
+        for row in plan["open"]:
+            _content_view_open(row)
+        for row in plan["update"]:
+            ident = str(row.get("id") or "").strip()
+            entry = content_view_state["views"].get(ident)
+            if entry is None:
+                _content_view_open(row)
+                continue
+            entry["row"] = dict(row)
+            _content_view_show(entry, content_views.should_show(row))
+        content_views_refresh()
+
+    if host_backdrop and manager and not args.probe:
+        content_timer = QTimer()
+        content_timer.timeout.connect(content_views_refresh)
+        content_timer.start(500)
+        content_view_state["timer"] = content_timer
 
     if args.probe:
         def _timeout():

@@ -14,9 +14,21 @@ var jawnosPageWindowsInFlight = false;
 var jawnosPageWindowsTimer = 0;
 
 function jawnosPageWindowsSupported() {
-	return !!(window.JawnDesktop && window.JawnDesktop.hostWindows
+	return !window.jawnos_solo_view
+		&& !!(window.JawnDesktop && window.JawnDesktop.hostWindows
 		&& typeof jawnosDesktopCall === 'function');
 }
+
+// The coordinator keeps a surface-bound window's .wind as its model row but
+// stops painting it: the compositor's content surface owns the rect.
+function jawnosHostSurfaceSet(id, bound) {
+	var el = id ? document.getElementById(String(id)) : null;
+	if (!el) { return false; }
+	if (bound) { el.classList.add('host_surface_window'); }
+	else { el.classList.remove('host_surface_window'); }
+	return true;
+}
+window.jawnosHostSurfaceSet = jawnosHostSurfaceSet;
 
 // The compositor's desk is a positive integer. The page's desks are workspace
 // ids, so their order in the shell layout is the number the compositor sees;
@@ -85,7 +97,9 @@ function jawnosPageWindowsSnapshot() {
 			w: rect.w,
 			h: rect.h,
 			z: z,
-			visible: visible
+			visible: visible,
+			terminal_id: String(el.attr('data-terminal-id') || ''),
+			window_id: String(el.attr('data-window-id') || '')
 		});
 	});
 	return { active_desk: active_desk, windows: rows };

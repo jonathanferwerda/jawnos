@@ -501,7 +501,17 @@ sub action_13070 {
 		pseudonyms => $pseudonyms,
 		device => $device
 	);
-	my ($website,$header) = &website_preloader($c);
+	my $solo_view = ($c->param('solo') && $c->param('solo') ne '0') ? 1 : 0;
+	my $solo_app = $solo_view ? ($c->param('app') || '') : '';
+	my $solo_timestamp = $solo_view ? ($c->param('timestamp') || '') : '';
+	my %solo_state;
+	if ($solo_view) {
+		for my $k (qw(terminal_id window_id workspace)) {
+			my $v = $c->param($k);
+			$solo_state{$k} = $v if defined $v && length $v;
+		}
+	}
+	my ($website,$header) = $solo_view ? ('', '') : &website_preloader($c);
 
 	my $my_name = &subs::setting_grabber({ app => 'me', setting => 'my_name' });
 	my $ws_url = &ws_url_for($c, '/manager/ws');
@@ -537,7 +547,11 @@ sub action_13070 {
 		padlock => $padlock,
 		header => $header,
 		menu => 'running',
-		dos_games => &subs::game_menu_entries()
+		dos_games => &subs::game_menu_entries(),
+		solo_view => $solo_view,
+		solo_app => $solo_app,
+		solo_timestamp => $solo_timestamp,
+		solo_state => \%solo_state
 	);
 }
 

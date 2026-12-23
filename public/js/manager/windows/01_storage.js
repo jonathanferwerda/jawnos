@@ -185,7 +185,7 @@ function windowSaver(skip_act) {
 	sessionStorage.setItem('window_storage',json_storage);
 	// The desk's roster travels to the other machines: the host is the only one
 	// that writes it. Debounced, because a restore opens a whole desk at once.
-	if (typeof jawnosWorkspaceRosterSync == 'function') { jawnosWorkspaceRosterSync(); }
+	if (!window.jawnos_solo_view && typeof jawnosWorkspaceRosterSync == 'function') { jawnosWorkspaceRosterSync(); }
 	return json_storage;
 }
 
@@ -234,6 +234,7 @@ function ticketWindowRetriever() {
 // A room recalled from the console hands its own window set here; a reload
 // hands none and the page's saved storage is read.
 function windowRetriever(saved) {
+	if (window.jawnos_solo_view) { return; }
 	var json_storage = saved || sessionStorage.getItem('window_storage');
 	var storage = {};
 	try {

@@ -258,6 +258,11 @@
 			// that preloads a window of its own names it in the stash; /manager's
 			// ?app= keeps its old meaning.
 			var jawnos_preload_app = <%== encode_json($c->stash('preload_app') || $c->param('app') || '') %>;
+			// A per-window content view boots one app window and no desk chrome.
+			var jawnos_solo_view = <%== $c->stash('solo_view') ? 1 : 0 %>;
+			var jawnos_solo_app = <%== encode_json($c->stash('solo_app') || '') %>;
+			var jawnos_solo_timestamp = <%== encode_json($c->stash('solo_timestamp') || '') %>;
+			var jawnos_solo_state = <%== encode_json($c->stash('solo_state') || {}) %>;
 			// each scheme's window surface, keyed by its manager colour: jawnosApplyInk
 			// reads this so a live scheme change picks the same curated window shade
 			// the server rendered
@@ -319,7 +324,7 @@
       place and the grant so the store can refuse every write while either is on %>
   <% my $private_place = &subs::private_reachable_now() ? 1 : 0; %>
   <% my $private_mode = &subs::private_revealed() ? 1 : 0; %>
-  <% my $body_class = join ' ', grep { length } (($theme_dark ? 'dark_theme' : ''), ((&Manager::fingerprint_available() && &Manager::padlock_request_is_local($c)) ? '' : 'no_local_fingerprint')); %>
+  <% my $body_class = join ' ', grep { length } (($theme_dark ? 'dark_theme' : ''), ((&Manager::fingerprint_available() && &Manager::padlock_request_is_local($c)) ? '' : 'no_local_fingerprint'), ($c->stash('solo_view') ? 'solo_view' : '')); %>
   <% my $theme_sig = $desk->{'theme_sig'}; %>
   <% my $assist_layout = $desk->{'assist'}; %>
   <body<% if (length $body_class) { %> class="<%= $body_class %>"<% } %> style="background-color:<%= $manager_bg %>;<%= $desk->{'theme_panel_css'} %>" data-texture="<%= $desk->{'texture'} %>" data-icon-set="<%= $desk->{'icon_set'} %>" data-cursor-set="<%= $desk->{'cursor_set'} %>" data-assist-text="<%= &subs::html_text($assist_layout->{'text_size'}) %>" data-assist-contrast="<%= &subs::html_text($assist_layout->{'contrast'}) %>" data-assist-motion="<%= &subs::html_text($assist_layout->{'reduced_motion'}) %>" data-theme-sig="<%= $theme_sig %>" data-theme-base-sig="<%= $desk->{'theme_base_sig'} %>" data-window-effects="<%= $window_effects_level %>"<% if ($manager_appt_theme) { %> data-appt-theme="yes"<% } %><% if ($private_place) { %> data-private-place="yes"<% } %><% if ($private_mode) { %> data-private-mode="yes"<% } %>>
@@ -382,7 +387,17 @@
 
 		</div>
 		<div style="display:none;" id="preload"><%= $website %></div>
-		<script nonce="<%= &subs::csp_nonce() %>">var preload = $('#preload').text(); var timestamp = Date.now(); $(document).ready(function() {
+		<script nonce="<%= &subs::csp_nonce() %>">var preload = $('#preload').text(); var timestamp = (jawnos_solo_view && jawnos_solo_timestamp) ? jawnos_solo_timestamp : Date.now(); $(document).ready(function() {
+			if (jawnos_solo_view) {
+				if (jawnos_solo_app && typeof appWindowOpener === 'function') {
+					var solo_v = $.extend({ visible: 'yes' }, jawnos_solo_state || {});
+					if (typeof jawnosLoadApp === 'function') {
+						jawnosLoadApp(jawnos_solo_app, function () { appWindowOpener(jawnos_solo_app, timestamp, solo_v); });
+					}
+					else { appWindowOpener(jawnos_solo_app, timestamp, solo_v); }
+				}
+				return;
+			}
 			if (jawnos_preload_app && typeof jawnosLoadApp === 'function') {
 				jawnosLoadApp(jawnos_preload_app, function () { windowMaker(preload,timestamp); });
 			}

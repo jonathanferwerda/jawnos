@@ -69,6 +69,7 @@ def list_response():
     return {
         "ok": True,
         "backend": "jawnos-compositor",
+        "page_surfaces": True,
         "active_desk": 1,
         "usable": [0, 30, 1280, 690],
         "windows": [
@@ -202,6 +203,22 @@ class WindowsTests(unittest.TestCase):
         finally:
             fake.close()
         self.assertFalse(compositor_ipc.page_focus("")["ok"])
+
+    def test_page_surface_capability_comes_from_status(self):
+        fake = FakeCompositor([{"ok": True, "backend": "jawnos-compositor",
+                                "page_surfaces": True}])
+        try:
+            self.assertTrue(compositor_ipc.supports_page_surfaces(
+                path=fake.path))
+            self.assertEqual(fake.requests, ["status"])
+        finally:
+            fake.close()
+        fake = FakeCompositor([{"ok": True, "backend": "jawnos-compositor"}])
+        try:
+            self.assertFalse(compositor_ipc.supports_page_surfaces(
+                path=fake.path))
+        finally:
+            fake.close()
 
     def test_page_snapshot_sends_the_window_and_path(self):
         payload = {"ok": True, "page_window": "window_10",

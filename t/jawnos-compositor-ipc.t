@@ -87,6 +87,9 @@ like($client, qr/PAGE_SURFACE_PREFIX = "jawnos-window:"/, 'the Python client kno
 like($client, qr/def page_surface_app_id\(/, 'and builds one from a window id');
 like($client, qr/def page_focus\(/, 'and wraps page-focus');
 like($client, qr/def page_snapshot\(/, 'and page-snapshot');
+like($client, qr/def supports_page_surfaces\(/, 'and the page-surface capability from status');
+like($ipc_c, qr/\\"occluded\\":%s/, 'list reports occluded rows');
+like($ipc_c, qr/\\"page_surfaces\\":true/, 'and the page-surfaces capability');
 like($ipc_c, qr/strcmp\(cmd, "page-windows"\) == 0/, 'page-windows is a command');
 like($ipc_c, qr/strcmp\(cmd, "page-window"\) == 0/, 'page-window is a command');
 like($ipc_c, qr/page-window <id> <app> <desk> <x> <y> <w> <h> <z> <visible> \[title\]/, 'the page-window grammar is documented');
@@ -159,7 +162,8 @@ like($client, qr/^def page_windows_clear\(/m, 'and clears the page-window regist
 like($client, qr/^def page_window_set\(/m, 'and sets one page window');
 like($native, qr/^def page_window_rows\(windows\):/m, 'native_windows shapes the page snapshot');
 like($native, qr/^def report_page_windows\(/m, 'and reports it to the compositor');
-like($desktop, qr/next if \(\$w->\{'kind'\} \/\/ ''\) eq 'page';/, 'the Guide backend skips page rows for native actions');
+unlike($desktop, qr/next if \(\$w->\{'kind'\} \/\/ ''\) eq 'page';/,
+	'the Guide backend no longer skips page rows');
 like($client, qr/snapshot %d %s/, 'sending the snapshot verb');
 like($native, qr/from \. import compositor_ipc, usage/,
 	'native_windows imports the compositor client');
@@ -173,9 +177,15 @@ like($desktop, qr/^use IO::Socket::UNIX \(\);/m, 'the Guide reader can use the U
 like($desktop, qr/^sub resolve_compositor_socket \{/m, 'it resolves the compositor socket');
 like($desktop, qr/^sub compositor_request \{/m, 'and sends one command');
 like($desktop, qr/^sub parse_compositor_windows \{/m, 'and maps the IPC list to window rows');
+like($desktop, qr/my \$kind = .*'page'.*'native'/,
+	'including page-window content surfaces');
+like($desktop, qr/\$is_page \? "page-snapshot \$wid \$ppm" : "snapshot \$wid \$ppm"/,
+	'and captures a page surface with page-snapshot');
+like($desktop, qr/return "page-focus \$id"/,
+	'and focuses it with page-focus');
 like($desktop, qr/^sub live_compositor_windows \{/m, 'with a windows backend');
 like($desktop, qr/^sub live_compositor_window_info \{/m, 'and a focused-window backend');
-like($desktop, qr/compositor_request\("snapshot \$wid \$ppm", \$run_timeout\)/,
+like($desktop, qr/my \$snap = compositor_request\(/,
 	'--read snapshots the focused window over the IPC socket');
 like($desktop, qr/tesseract, \$ppm, 'stdout', '--psm', '11', 'tsv'/,
 	'and OCRs the snapshot');

@@ -120,7 +120,7 @@ $(document).on('click', '.time_jump', function() {
 
 $(document).ready(function() {
 	pseudonymFreeSpaceFinder();
-	windowRetriever();
+	if (!window.jawnos_solo_view) { windowRetriever(); }
 	nfcListener();
 	if ($('#search_engines')) {
 

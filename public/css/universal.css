@@ -67,6 +67,34 @@ html.host_backdrop, body.host_backdrop {
 	background-color: transparent !important;
 	background-image: none !important;
 }
+/* A per-window content view boots one app window for its compositor surface:
+   hide the desk chrome and let that window fill the view. */
+body.solo_view { overflow: hidden !important; }
+body.solo_view > *:not(#everything) { display: none !important; }
+body.solo_view #everything > *:not(#browser) { display: none !important; }
+body.solo_view #everything {
+	position: fixed !important; inset: 0 !important;
+	width: 100vw !important; height: 100vh !important;
+	overflow: hidden !important; background: transparent !important;
+}
+body.solo_view #browser {
+	position: fixed !important; inset: 0 !important;
+	width: 100vw !important; height: 100vh !important; z-index: 1 !important;
+}
+body.solo_view #browser > *:not(.wind) { display: none !important; }
+body.solo_view #browser > .wind {
+	position: fixed !important; left: 0 !important; top: 0 !important;
+	width: 100vw !important; height: 100vh !important;
+	margin: 0 !important; z-index: 1 !important; border-radius: 0 !important;
+}
+body.solo_view .top_navbar, body.solo_view .window_drawer,
+body.solo_view .window_fullview_exit { display: none !important; }
+body.solo_view .window_contents {
+	padding-top: 0 !important; height: 100% !important;
+}
+/* The coordinator keeps its .wind as the model row for an app window but stops
+   painting it while a compositor content surface owns the rect. */
+.wind.host_surface_window { visibility: hidden !important; }
 /* ---- soft corners ---------------------------------------------------------
    The program draws a great many little boxes - a folder toolbar, a receipt,
    a detail row, a table, a chip around a name - and each one ended on a hard

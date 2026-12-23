@@ -130,6 +130,11 @@ like($main_c, qr/static void restack_windows\(struct jw_server \*server\)/,
 	'page and native scene nodes are restacked by the merged rows');
 like($main_c, qr/row->surface = page->xdg_toplevel->base->surface->mapped/, 
 	'and the row reports its bound surface');
+like($wm_c, qr/^bool jw_page_surface_title_id\(/m,
+	'the model also parses a title binding prefix');
+like($main_c, qr/jw_page_surface_title_id\(toplevel->xdg_toplevel->title,/,
+	'and legacy content views bind by title');
+like($wm_c, qr/out\[i\]\.occluded = true;/, 'higher yes covering rows mark occlusion');
 like($main_c, qr/static void frame_create\(struct jw_toplevel \*toplevel\)/,
 	'native toplevels get a JawnOS frame');
 like($main_c, qr/static void refresh_frames\(struct jw_server \*server\)/,

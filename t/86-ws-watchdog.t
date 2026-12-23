@@ -214,7 +214,7 @@ like($world, qr/if \(!\$retried && !\$rcv && \$had_cached && \$bytes_written == 
 
 like($ws, qr/var seen_headers = \{\};\s*\$\('\.wind'\)\.each\(function \(\) \{.*?seen_headers\[ha\] = hh\.length \? \(hh\.attr\('last_updated'\) \|\| hh\.attr\('last_update'\) \|\| ''\) : '';/s,
 	'the tab beat names every open window, and a strip-less one with no stamp');
-like($ws, qr/if \(typeof jawnosWindowsRosterNames == 'function'\) \{\s*var roster = jawnosWindowsRosterNames\(Math\.max\(0, 30 - Object\.keys\(seen_headers\)\.length\), seen_headers\);/s,
+like($ws, qr/if \(!window\.jawnos_solo_view && typeof jawnosWindowsRosterNames == 'function'\) \{\s*var roster = jawnosWindowsRosterNames\(Math\.max\(0, 30 - Object\.keys\(seen_headers\)\.length\), seen_headers\);/s,
 	'the tab beat also names the stored windows, so a closed one catches up');
 like($ws, qr/data\['headers_at'\] = seen_headers;/, 'and ships the map on the beat');
 like(read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js"),

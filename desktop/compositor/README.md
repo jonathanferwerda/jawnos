@@ -21,13 +21,15 @@ This slice covers:
 - page-window registry: the Manager page reports its `.wind` windows over the
   `page_windows` bridge action; `ipc.c` stores them in `wm.c` beside native
   windows and `list` returns `kind:page`/`kind:native` rows ordered by stack.
-- page content surfaces: a toplevel whose xdg app_id is
+- page content surfaces: a toplevel whose xdg app_id or title starts with
   `jawnos-window:<page window id>` binds to that page-window row instead of
   entering the native window table; the compositor places and sizes it at the
   row rect, follows the row's desk/visibility, interleaves it with native
-  windows by the merged stack, focuses it (`page-focus`) and captures it
-  (`page-snapshot`). `list` rows carry `surface`, `focused` and effective
-  `visible`; `compositor_ipc.page_surface_app_id` names the app id.
+  windows by the merged stack (focus restacks by row order), focuses it
+  (`page-focus`), captures it (`page-snapshot`) and marks `occluded` rows.
+  `list`/`status` carry `page_surfaces:true`; rows carry `surface`, `focused`,
+  effective `visible` and `occluded`. `compositor_ipc.supports_page_surfaces`
+  gates the Qt shell's solo content views.
 - `wm_test.c` — unit tests for the policy and background helpers, compiled
   without wlroots.
 - `build.sh` — compiles `main.c` + `wm.c` + `background.c` into
@@ -106,9 +108,9 @@ and input resets idle.
 
 ## Next slices
 
-- The page/legacy content views producing per-window surfaces (the compositor
-  binding is in); close/pile animations and JawnOS title bars/decoration beyond
-  the compositor frame.
+- Close/pile animations and JawnOS title bars/decoration beyond the
+  compositor frame; retiring the coordinator desktop WebEngine page (the
+  engine spine).
 - Input/desktop conventions: touch/tablet, pointer/touchpad settings,
   XWayland, multi-output layout, xdg-decoration, portal/screencopy,
   `jawnos-display` support.

@@ -176,6 +176,7 @@ static void json_ok_id(struct sbuf *sb, uint32_t id) {
 static void json_list(const jw_wm *wm, struct sbuf *sb) {
 	sbuf_appendf(sb,
 		"{\"ok\":true,\"backend\":\"jawnos-compositor\","
+		"\"page_surfaces\":true,"
 		"\"active_desk\":%u,\"usable\":[%d,%d,%d,%d],\"windows\":[",
 		(unsigned int)wm->active_desk,
 		wm->usable.x, wm->usable.y, wm->usable.width, wm->usable.height);
@@ -198,18 +199,19 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 				? page->title : page->app_id);
 			sbuf_append(sb, ",\"title\":");
 			sbuf_json_string(sb, page->title);
-			sbuf_appendf(sb,
+				sbuf_appendf(sb,
 				",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
 				"\"floating\":false,\"minimized\":false,"
 				"\"fullscreen\":false,\"focused\":%s,"
 				"\"mapped\":%s,\"visible\":%s,\"surface\":%s,"
-				"\"desk\":%u,\"stack\":%llu}",
+				"\"occluded\":%s,\"desk\":%u,\"stack\":%llu}",
 				page->geometry.x, page->geometry.y,
 				page->geometry.width, page->geometry.height,
 				page->focused ? "true" : "false",
 				page->visible ? "true" : "false",
 				visible ? "true" : "false",
 				page->surface ? "true" : "false",
+				rows[i].occluded ? "true" : "false",
 				(unsigned int)page->desk,
 				(unsigned long long)page->stack);
 			continue;
@@ -225,7 +227,7 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 		sbuf_appendf(sb,
 			",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
 			"\"floating\":%s,\"minimized\":%s,\"fullscreen\":%s,"
-			"\"focused\":%s,\"mapped\":%s,\"desk\":%u,\"stack\":%llu}",
+			"\"focused\":%s,\"mapped\":%s,\"occluded\":%s,\"desk\":%u,\"stack\":%llu}",
 			win->geometry.x, win->geometry.y,
 			win->geometry.width, win->geometry.height,
 			win->floating ? "true" : "false",
@@ -233,6 +235,7 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 			win->fullscreen ? "true" : "false",
 			win->focused ? "true" : "false",
 			win->mapped ? "true" : "false",
+			rows[i].occluded ? "true" : "false",
 			(unsigned int)win->desk,
 			(unsigned long long)win->stack);
 	}

@@ -649,7 +649,7 @@ function heartbeatSend(app, collect) {
 
 		if (app == 'tab' || apper == 'tab') {
 			var mm = mouse_position();
-			if ((mm['x'] != windowWsMouseMove['x'] && mm['y'] != windowWsMouseMove['y']) || ( mm['lastTs'] < now - windowResendInterval)) {
+			if (!window.jawnos_solo_view && ((mm['x'] != windowWsMouseMove['x'] && mm['y'] != windowWsMouseMove['y']) || ( mm['lastTs'] < now - windowResendInterval))) {
 				// the geometry only: an act opening or closing is appActSync()'s
 				// message, so a panel toggle does not dirty the layout blob
 				var windows_json = windowSaver(1);
@@ -676,7 +676,7 @@ function heartbeatSend(app, collect) {
 			// the roster for the least-recently-checked stored apps, so a stale
 			// strip heals even when it is not on screen. The beat carries a
 			// bounded set, so only fill what the open windows left room for.
-			if (typeof jawnosWindowsRosterNames == 'function') {
+			if (!window.jawnos_solo_view && typeof jawnosWindowsRosterNames == 'function') {
 				var roster = jawnosWindowsRosterNames(Math.max(0, 30 - Object.keys(seen_headers).length), seen_headers);
 				for (var ri = 0; ri < roster.length; ri++) {
 					var rapp = roster[ri];

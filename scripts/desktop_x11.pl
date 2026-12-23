@@ -303,18 +303,22 @@ sub parse_compositor_windows {
 	my $wins = ref $payload->{'windows'} eq 'ARRAY' ? $payload->{'windows'} : [];
 	for my $w ( @{$wins} ) {
 		next unless ref $w eq 'HASH';
-		next if ($w->{'kind'} // '') eq 'page';
-		my $id = int($w->{'id'} // 0);
+		my $kind = (($w->{'kind'} // '') eq 'page') ? 'page' : 'native';
+		my $id = $kind eq 'page' ? trim($w->{'id'} // '') : int($w->{'id'} // 0);
 		my $app = trim($w->{'app'} // '');
-		next unless $id && length $app && !$COMPOSITOR_SKIP_APPS{$app};
+		next unless length($id) && $id ne '0' && length $app && !$COMPOSITOR_SKIP_APPS{$app};
 		my ($l, $t, $ww, $hh) = map { int($w->{$_} // 0) } qw(x y w h);
 		next unless $ww > 0 && $hh > 0;
 		my $focused = $w->{'focused'} ? 1 : 0;
 		my $desk = int($w->{'desk'} // $active_desk);
-		my $minimized = (!$w->{'mapped'} || $w->{'minimized'}
-			|| ($active_desk && $desk && $desk != $active_desk)) ? 1 : 0;
+		my $minimized = $kind eq 'page'
+			? (!$w->{'visible'} ? 1 : 0)
+			: ((!$w->{'mapped'} || $w->{'minimized'}
+				|| ($active_desk && $desk && $desk != $active_desk)) ? 1 : 0);
 		push @rows, {
 			id => $id,
+			kind => $kind,
+			($kind eq 'page' ? (page_id => $id) : ()),
 			app => $app,
 			class => $app,
 			title => trim($w->{'name'} // $w->{'title'} // ''),
@@ -334,7 +338,15 @@ sub parse_compositor_windows {
 }
 
 sub compositor_action_command {
-	my ($act, $wid, $minimized) = @_;
+	my ($act, $wid, $minimized, $kind) = @_;
+	$kind ||= 'native';
+	if ($kind eq 'page') {
+		my $id = trim($wid // '');
+		return undef unless length $id;
+		return "page-focus $id"
+			if $act eq 'activate' || $act eq 'focus' || $act eq 'restore';
+		return undef;
+	}
 	my $id = int($wid // 0);
 	return undef unless $id > 0;
 	return "focus $id" if $act eq 'activate';
@@ -635,6 +647,8 @@ sub match_window {
 		my ($win) = grep { ref $_ eq 'HASH' && int($_->{'id'} || 0) == $want_id } @list;
 		return $win ? { window => $win } : { error => 'window_not_found' };
 	}
+	{ my ($by_id) = grep { ref $_ eq 'HASH' && ('' . ($_->{'id'} // '')) eq $t } @list;
+		return { window => $by_id } if $by_id; }
 	my @tokens = grep { length $_ >= 2 } ($t =~ /[a-z0-9]+/g);
 	my @scored;
 	for my $i ( 0 .. $#list ) {
@@ -911,12 +925,12 @@ sub live_compositor_window_info {
 			error => $res->{'error'} || 'The JawnOS compositor did not answer.' };
 	}
 	my ($rows, $active, $screen) = parse_compositor_windows($res->{'data'});
-	my ($win) = grep { int($_->{'id'} // 0) == int($active || 0) } @{$rows};
+	my ($win) = grep { ('' . ($_->{'id'} // '')) eq ('' . ($active // '')) } @{$rows};
 	return { ok => 0, backend => 'jawnos', supported => 1, display => $display,
 		error => 'no_active_window' } unless $win;
 	return {
 		ok => 1, backend => 'jawnos', supported => 1, service_connected => 1,
-		display => $display, window_id => $win->{'id'},
+		display => $display, window_id => $win->{'id'}, kind => $win->{'kind'} || 'native',
 		package => $win->{'class'}, class => $win->{'class'},
 		app => $win->{'app'}, window_title => $win->{'title'}, pid => $win->{'pid'},
 		window => $win->{'window'}, window_bounds => $win->{'window_bounds'},
@@ -928,12 +942,15 @@ sub live_compositor_ocr_tsv {
 	my ($info, $timeout) = @_;
 	my $tesseract = which('tesseract');
 	return (undef, 'tesseract is not installed.', '') unless length $tesseract;
-	my $wid = int($info->{'window_id'} // 0);
-	return (undef, 'No active window to capture.', '') unless $wid > 0;
+	my $wid = defined $info->{'window_id'} ? trim($info->{'window_id'}) : '';
+	return (undef, 'No active window to capture.', '') unless length $wid && $wid ne '0';
 	my $run_timeout = defined $timeout && $timeout > 0 ? $timeout : $DEFAULT_TIMEOUT;
 	my $tmp = File::Temp->newdir(CLEANUP => 1);
 	my $ppm = "$tmp/window.ppm";
-	my $snap = compositor_request("snapshot $wid $ppm", $run_timeout);
+	my $is_page = (($info->{'kind'} // '') eq 'page');
+	my $snap = compositor_request(
+		$is_page ? "page-snapshot $wid $ppm" : "snapshot $wid $ppm",
+		$run_timeout);
 	if (!$snap->{'ok'} || !($snap->{'data'}->{'ok'} // 0)) {
 		my $why = $snap->{'error'} || $snap->{'data'}->{'error'}
 			|| 'the compositor did not capture the window';
@@ -975,7 +992,9 @@ sub do_act_compositor {
 		return { ok => 0, backend => 'jawnos', error => $msg, action => $act, target => $target };
 	}
 	my $win = $picked->{'window'};
-	my $command = compositor_action_command($act, int($win->{'id'}), $win->{'minimized'});
+	my $command = compositor_action_command($act,
+		$win->{'kind'} eq 'page' ? $win->{'id'} : int($win->{'id'}),
+		$win->{'minimized'}, $win->{'kind'});
 	unless (defined $command) {
 		return { ok => 0, backend => 'jawnos', action => $act, target => $target,
 			window => $win, error => 'I do not know that window action.' };

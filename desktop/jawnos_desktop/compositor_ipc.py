@@ -131,6 +131,7 @@ def windows(active_only=True, path=None):
             "minimized": _bool(row.get("minimized")),
             "fullscreen": _bool(row.get("fullscreen")),
             "mapped": _bool(row.get("mapped", True)),
+            "occluded": _bool(row.get("occluded")),
             "desk": desk,
         })
     return out
@@ -166,6 +167,7 @@ def page_rows(active_only=True, path=None):
             "mapped": _bool(row.get("mapped")),
             "focused": _bool(row.get("focused")),
             "surface": _bool(row.get("surface")),
+            "occluded": _bool(row.get("occluded")),
         })
     return out
 
@@ -357,3 +359,9 @@ def cycle(direction=1, path=None):
 
 def status(path=None):
     return request("status", path=path)
+
+
+def supports_page_surfaces(path=None):
+    """True when the compositor binds per-window content surfaces."""
+    res = request("status", path=path)
+    return bool(res.get("ok") and res.get("page_surfaces"))

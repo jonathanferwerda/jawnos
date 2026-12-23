@@ -402,6 +402,84 @@ static void test_page_surface_binding_and_focus(void) {
 	(void)page;
 }
 
+static size_t find_page_row(const jw_stack_row *rows, size_t count,
+		const char *id) {
+	for (size_t i = 0; i < count; i++) {
+		if (rows[i].page && strcmp(rows[i].page_window->id, id) == 0) {
+			return i;
+		}
+	}
+	return count;
+}
+
+static void test_page_surface_title_and_occlusion(void) {
+	char id[JW_PAGE_ID_MAX];
+	CHECK(jw_page_surface_title_id("jawnos-window:window_10 Inbox",
+		id, sizeof(id)));
+	CHECK(strcmp(id, "window_10") == 0);
+	CHECK(jw_page_surface_title_id("jawnos-window:window_10",
+		id, sizeof(id)));
+	CHECK(strcmp(id, "window_10") == 0);
+	CHECK(!jw_page_surface_title_id("foot - jawnos", id, sizeof(id)));
+	CHECK(!jw_page_surface_title_id("jawnos-window:", id, sizeof(id)));
+	CHECK(!jw_page_surface_title_id(NULL, id, sizeof(id)));
+
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 0, "jawnos", "JawnOS");
+	jw_window *native = jw_wm_add(&wm, 0, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, page->id, true));
+	CHECK(jw_wm_set_mapped(&wm, native->id, true));
+	CHECK(jw_wm_set_geometry(&wm, native->id,
+		(struct jw_rect){90, 90, 320, 220}));
+	jw_page_window lower = {0};
+	snprintf(lower.id, sizeof(lower.id), "window_lower");
+	snprintf(lower.app_id, sizeof(lower.app_id), "mail");
+	lower.geometry = (struct jw_rect){100, 100, 300, 200};
+	lower.desk = 1;
+	lower.stack = 5;
+	lower.visible = true;
+	CHECK(jw_wm_page_set(&wm, &lower));
+	jw_page_window higher = {0};
+	snprintf(higher.id, sizeof(higher.id), "window_higher");
+	snprintf(higher.app_id, sizeof(higher.app_id), "notes");
+	higher.geometry = (struct jw_rect){120, 120, 80, 80};
+	higher.desk = 1;
+	higher.stack = 6;
+	higher.visible = true;
+	CHECK(jw_wm_page_set(&wm, &higher));
+
+	jw_stack_row rows[JW_MAX_WINDOWS + JW_MAX_PAGE_WINDOWS];
+	size_t count = jw_wm_stack_rows(&wm, rows,
+		 sizeof(rows) / sizeof(rows[0]));
+	size_t li = find_page_row(rows, count, "window_lower");
+	CHECK(li < count);
+	/* A partial higher window does not occlude the lower row. */
+	CHECK(!rows[li].occluded);
+	/* A higher native window covering it whole does. */
+	native->stack = 7;
+	count = jw_wm_stack_rows(&wm, rows, sizeof(rows) / sizeof(rows[0]));
+	li = find_page_row(rows, count, "window_lower");
+	CHECK(li < count && rows[li].occluded);
+	/* A minimized native window is not covering anything. */
+	native->minimized = true;
+	count = jw_wm_stack_rows(&wm, rows, sizeof(rows) / sizeof(rows[0]));
+	li = find_page_row(rows, count, "window_lower");
+	CHECK(li < count && !rows[li].occluded);
+	/* A higher page row covering it whole also occludes it. */
+	higher.geometry = (struct jw_rect){100, 100, 300, 200};
+	CHECK(jw_wm_page_set(&wm, &higher));
+	count = jw_wm_stack_rows(&wm, rows, sizeof(rows) / sizeof(rows[0]));
+	li = find_page_row(rows, count, "window_lower");
+	CHECK(li < count && rows[li].occluded);
+	/* A hidden higher row occludes nothing. */
+	higher.visible = false;
+	CHECK(jw_wm_page_set(&wm, &higher));
+	count = jw_wm_stack_rows(&wm, rows, sizeof(rows) / sizeof(rows[0]));
+	li = find_page_row(rows, count, "window_lower");
+	CHECK(li < count && !rows[li].occluded);
+}
+
 int main(void) {
 	test_page_fills_usable_and_native_floats();
 	test_app_id_update_makes_page();
@@ -416,6 +494,7 @@ int main(void) {
 	test_page_window_registry_and_stack_rows();
 	test_page_surface_app_id();
 	test_page_surface_binding_and_focus();
+	test_page_surface_title_and_occlusion();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
 		return 1;

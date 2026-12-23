@@ -372,12 +372,32 @@ machines and beats the current idle cost. After this, effort moves to A.
   `WaylandWindow::open_with_app_id` with `page_surface_app_id`. Remaining for
   this slice: the page/legacy views actually producing these surfaces and the
   single-window Manager route/coordinator page.
+- **Content-view half landed 2026-12-23:** on the compositor session the Qt
+  shell treats the main Manager page as the coordinator and opens one
+  top-level Manager view per reported page window in solo mode
+  (`/manager?solo=1&app=...&timestamp=...`). The solo layout hides the desk
+  chrome, opens one window through `appWindowOpener`, skips restore/roster/
+  heartbeat layout writes and does not report rows back. The view binds its
+  surface by the `jawnos-window:<id>` xdg title prefix (legacy Qt views cannot
+  set a per-window app id), the coordinator marks that `.wind`
+  `host_surface_window` so it stops painting, and `content_views.py` plans
+  open/update/close plus the solo URL. The compositor now reports `occluded`
+  when a higher visible row covers a row whole; hidden or occluded views are
+  hidden (unmapped) so they produce no frames, and removed rows close their
+  views. Tests: `t/2102-compositor-content-views.t`,
+  `desktop/tests/test_content_views.py`, `t/jawnos-compositor.t`. Guide
+  `--windows`/`--act`/`--read` (`scripts/desktop_x11.pl`) now include page
+  rows, focus them with `page-focus` and read them with `page-snapshot`.
 - A single-window Manager route/mode and a small coordinator page keep sockets
   alive while hidden app views throttle/freeze instead of the mains no-throttle
   rule.
 
 **Exit:** two app windows and one native window interleave; hidden or occluded
-views produce no frames; closing all apps leaves no web-engine process.
+views produce no frames; closing all apps leaves no web-engine process. The
+first two are met by the landed compositor binding + solo views; the third
+still leaves the coordinator desktop page as a WebEngine process until the
+engine spine (B) or A replaces that shell. Title bars/decoration beyond the
+compositor frame and close/pile animations remain.
 
 ### Slice 4 — Web engine A spike (Servo candidate)
 

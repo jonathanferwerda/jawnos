@@ -477,7 +477,9 @@ static void toplevel_sync_role(struct jw_toplevel *toplevel) {
 	bool mapped = toplevel->xdg_toplevel->base->surface->mapped;
 	char page_id[JW_PAGE_ID_MAX];
 	bool page = jw_page_surface_id(toplevel->xdg_toplevel->app_id,
-		page_id, sizeof(page_id));
+		page_id, sizeof(page_id))
+		|| jw_page_surface_title_id(toplevel->xdg_toplevel->title,
+			page_id, sizeof(page_id));
 	if (page) {
 		if (!toplevel->is_page_surface) {
 			if (toplevel->wm_id != 0) {
@@ -702,7 +704,7 @@ static void focus_toplevel(struct jw_server *server,
 	} else {
 		jw_wm_focus(&server->wm, toplevel->wm_id);
 	}
-	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
+	restack_windows(server);
 	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
 	if (keyboard != NULL) {
@@ -2749,6 +2751,9 @@ static void xdg_toplevel_set_title(struct wl_listener *listener,
 		void *data) {
 	struct jw_toplevel *toplevel =
 		wl_container_of(listener, toplevel, set_title);
+	if (!toplevel->is_page_surface) {
+		toplevel_sync_role(toplevel);
+	}
 	if (toplevel->is_page_surface) {
 		return;
 	}

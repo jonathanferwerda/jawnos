@@ -472,14 +472,20 @@ render/effect layer; it is not a Sway fork.
   `.wind`/`.assistant_view` rows via the `page_windows` bridge action; the
   compositor stores them in `wm.c` and `list` returns interleaved
   `kind:page`/`kind:native` rows by stack. A per-window content surface (xdg
-  app_id `jawnos-window:<page id>`) binds to its page row: the compositor
-  places/sizes it at the row rect, stacks it with native windows, focuses it
-  (`page-focus`) and captures it (`page-snapshot`). Tests:
+  app_id or title prefix `jawnos-window:<page id>`) binds to its page row: the
+  compositor places/sizes it at the row rect, stacks it with native windows,
+  focuses it (`page-focus`), captures it (`page-snapshot`) and marks it
+  `occluded` when a higher visible row covers it. The Qt shell opens one solo
+  Manager view per page window (`/manager?solo=1&app=...&timestamp=...`), binds
+  it by that title, hides the coordinator `.wind`, and hides (unmaps) a view
+  when the compositor says the row is hidden or occluded. Tests:
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
-  `desktop/tests/test_compositor_ipc.py`.
-- **Next slices:** the page/legacy views producing per-window content
-  surfaces (the compositor binding is in), close/pile animations, and JawnOS
-  title bars/decoration; input and desktop conventions (touch/tablet, XWayland,
+  `t/2102-compositor-content-views.t`, `desktop/tests/test_compositor_ipc.py`,
+  `desktop/tests/test_content_views.py`. Guide `--windows`/`--act`/`--read`
+  include page rows (`page-focus`, `page-snapshot`).
+- **Next slices:** close/pile animations and JawnOS title bars/decoration
+  beyond the compositor frame, retiring the coordinator WebEngine page (the
+  engine spine), and input/desktop conventions (touch/tablet, XWayland,
   multi-output, portal/screencopy, `jawnos-display`). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
   test procedure.

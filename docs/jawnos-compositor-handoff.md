@@ -19,7 +19,8 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Window policy | `desktop/compositor/wm.c` / `wm.h` | pure C, no wlroots: page fills usable area, native windows float 70% centred, desks (page moves, native stays), stack order, focus/raise/cycle, hit test, floating/fullscreen/minimized restore, page-window registry and merged native/page stack rows |
 | Window chrome and animation | `desktop/compositor/main.c` (`frame_create`, `refresh_frames`, `anim_tick`) | native toplevels wear a JawnOS accent frame (2px focused, 1px unfocused) and a 200ms open slide; geometry changes animate over 160ms; `JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion. Close is still immediate because the client owns unmap |
 | Page-window reporting | `public/js/manager/taskbar/03_page_windows.js` + `desktop/jawnos_desktop/native_windows.py` (`report_page_windows`) + `desktop/compositor/ipc.c` | the compositor session marks `JawnDesktop.hostWindows`; the page reports its `.wind`/`.assistant_view` rows (id, app, title, desk number, rect, z, visible) over the `page_windows` bridge action, which sends `page-windows clear` and `page-window ...` to the compositor |
-| Page content surfaces | `desktop/compositor/main.c` (`toplevel_sync_role`, `restack_windows`) + `desktop/compositor/ipc.c` + `desktop/jawnos_desktop/compositor_ipc.py` | a toplevel with xdg app_id `jawnos-window:<page id>` binds to that page-window row instead of entering the native window table; the compositor places and sizes it at the row's rect, shows it only on the row's active desk and reported visibility, orders it with native toplevels by the merged stack, gives it keyboard focus and a per-window capture (`page-focus`, `page-snapshot`), and the `list` row reports `surface`/`focused`/effective `visible` |
+| Page content surfaces | `desktop/compositor/main.c` (`toplevel_sync_role`, `restack_windows`) + `desktop/compositor/ipc.c` + `desktop/jawnos_desktop/compositor_ipc.py` | a toplevel with xdg app_id `jawnos-window:<page id>` (or a title starting with that prefix) binds to that page-window row instead of entering the native window table; the compositor places and sizes it at the row's rect, shows it only on the row's active desk and reported visibility, orders it with native toplevels by the merged stack (focus restacks by row order), marks rows `occluded` when a higher visible row covers them, gives it keyboard focus and a per-window capture (`page-focus`, `page-snapshot`), and the `list` row reports `surface`/`focused`/effective `visible`/`occluded`; `list`/`status` advertise `page_surfaces:true` |
+| Per-window content views | `desktop/jawnos_desktop/content_views.py` + `desktop/jawnos_desktop/qt_shell.py` + `lib/JawnOS/Controller/manager_misc4.pm` + `templates/layouts/manager.html.ep` | on the compositor session the Qt shell opens one top-level Manager view per reported page window in solo mode (`/manager?solo=1&app=...&timestamp=...`); the view binds its surface by the `jawnos-window:` title prefix, the coordinator stops painting that `.wind` (`host_surface_window`), and hidden/occluded rows hide (unmap) the view, so they produce no frames |
 | Output mode config | `desktop/compositor/config.c` / `config.h` | reads `output NAME mode WxH` from the per-machine config dir; fixed mode when offered, custom mode otherwise |
 | Window IPC | `desktop/compositor/ipc.c` / `ipc.h` | user-only Unix socket, one text command per connection, one JSON line per response |
 | Per-window capture | `desktop/compositor/main.c` (`capture_region_ppm`, `ipc_snapshot_cb`, `ipc_screenshot_cb`) | `snapshot <id> <path> [scale]` composites the toplevel's scene subtree (subsurfaces/popups, transform, source box, destination size, opacity) into a binary PPM P6 with returned `x`/`y` origin; `screenshot <path> [output]` captures the visible output; both refuse while locked |
@@ -31,7 +32,7 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | LightDM entry | `desktop/wayland/jawnos-compositor.desktop.in` | `Name=JawnOS Compositor`, `Exec=@SESSION@`, `DesktopNames=jawnos`; installed on the table as `/usr/share/wayland-sessions/jawnos-compositor.desktop` |
 | Python IPC client | `desktop/jawnos_desktop/compositor_ipc.py` | `socket_path`, `available`, `request`, `windows` (native rows), `page_rows`, `page_window_set`, `page_windows_clear`, `action`, `snapshot(scale)`, `screenshot`, `dpms`, `background_colour`, `background_image`, `switch_desk`, `cycle`, `status` |
 | Page/shell window list | `desktop/jawnos_desktop/native_windows.py` | prefers the compositor IPC when its socket exists; keeps explicit `runner=` and the Sway fallback intact |
-| Guide desktop reader | `scripts/desktop_x11.pl` | `jawnos` backend for `--status`, `--windows`, `--window`, `--act`, and `--read` (window snapshot with returned origin + tesseract OCR, same JSON shape as Sway/X11) |
+| Guide desktop reader | `scripts/desktop_x11.pl` | `jawnos` backend for `--status`, `--windows`, `--window`, `--act`, and `--read` (window snapshot with returned origin + tesseract OCR, same JSON shape as Sway/X11); page-window content surfaces are included (`kind => page`), activated with `page-focus` and captured with `page-snapshot` |
 | Compositor wallpaper/backdrop | `desktop/jawnos_desktop/wallpaper.py` + `desktop/jawnos_desktop/qt_shell.py` + `public/js/chunks/backgroundprinter.js` | on the compositor `jawnos-wallpaper` sends the pick over IPC (PPM image or colour); the main page gets `JawnDesktop.hostBackdrop`, a transparent Qt surface and empty `#background` canvas while keeping the tone/ink helpers; Sway keeps `swaybg` |
 | App-time watcher | `desktop/jawnos_desktop/usage.py` | `--source compositor` (auto picks it when the socket exists): polls the compositor's focused window; Sway and X11 sources stay |
 | Idle/lock Power integration | `desktop/jawnos_desktop/idle.py`, `scripts/jawnos_power.pl`, `lib/JawnOS/Domain/Power.pm` | `jawnos-idle --source` auto picks compositor: swayidle + `jawnos-lock` + `jawnos-compositor-ctl`; Power reports the `compositor` screen/lock method |
@@ -96,7 +97,7 @@ the compositor.
 
 Commands (text lines):
 
-- `list` / `status` — `{"ok":true,"backend":"jawnos-compositor","active_desk":N,"usable":[x,y,w,h],"windows":[{...}]}`. Rows are ordered bottom to top by `stack`; native rows have `"kind":"native"` and numeric `id`, page rows have `"kind":"page"`, string `id`, and `app`, `name`, `title`, `x`, `y`, `w`, `h`, `mapped`, `visible`, `focused`, `surface`, `desk`, `stack`. `visible` is effective visibility (reported visible on the active desk), `mapped` is the page-reported visibility, `surface` says a content surface is bound to the row, and `focused` mirrors page focus. Both carry the same geometry/state fields native consumers expect; `compositor_ipc.windows()` returns only native rows and `page_rows()` only page rows.
+- `list` / `status` — `{"ok":true,"backend":"jawnos-compositor","page_surfaces":true,"active_desk":N,"usable":[x,y,w,h],"windows":[{...}]}`. Rows are ordered bottom to top by `stack`; native rows have `"kind":"native"` and numeric `id`, page rows have `"kind":"page"`, string `id`, and `app`, `name`, `title`, `x`, `y`, `w`, `h`, `mapped`, `visible`, `focused`, `surface`, `occluded`, `desk`, `stack`. `visible` is effective visibility (reported visible on the active desk), `mapped` is the page-reported visibility, `surface` says a content surface is bound to the row, `occluded` says a higher visible row covers its rect whole, and `focused` mirrors page focus. Both carry the same geometry/state fields native consumers expect; `compositor_ipc.windows()` returns only native rows and `page_rows()` only page rows. `compositor_ipc.supports_page_surfaces()` reads the capability.
 - `focus <id>`, `close <id>`, `fullscreen <id>`, `floating <id>` — act on one window; `{"ok":true,"id":N}`.
 - `minimize <id> [0|1]` — minimize (default 1) or restore (`0`).
 - `move <id> <x> <y> <w> <h>` — set floating geometry (non-page).
@@ -129,7 +130,8 @@ Commands (text lines):
   snapshot as `desk <active>`, `page-windows clear`, then one `page-window` per
   row. The compositor still renders the page as one toplevel; this registry is
   the model seam, and a per-window content surface binds to a row by setting
-  its xdg app_id to `jawnos-window:<page id>`.
+  its xdg app_id to `jawnos-window:<page id>`, or (for a legacy view that
+  cannot set a per-window app id) by starting its xdg title with that prefix.
 - `page-focus <id>` — focus the page content surface bound to that row and
   mark it focused in `list` (clears native focus); `{"ok":true,"page_window":"<id>"}`.
   Refused while locked or when no surface is bound.
@@ -169,6 +171,25 @@ TV needs `1366x768` (create
 `~/.config/jawnos-compositor/config.d/10-output.conf`); the old Sway rule in
 `~/.config/sway/config.d/10-output.conf` remains for the Sway fallback.
 
+### Per-window content views
+
+On the compositor session the Qt shell keeps the main Manager page as the
+**coordinator** (sockets, taskbar, app key) and opens one top-level Manager
+view per reported page-window row. Each view loads `/manager?solo=1&app=<app>
+&timestamp=<stamp>` (plus `terminal_id`/`window_id` when the row carries them):
+the solo layout hides the desk chrome, opens that one window through the
+normal `appWindowOpener` path, skips window restore/roster/heartbeat layout
+writes, and does not advertise `hostWindows`. `desktop/jawnos_desktop/
+content_views.py` plans open/update/close from each `page_windows` snapshot and
+builds the solo URL and title; `qt_shell.py` opens the view on the shared
+profile, installs the bridge, sets its title to `jawnos-window:<id>` and hides
+the coordinator's `.wind` (`host_surface_window`) while the surface is bound.
+View visibility follows the compositor's `list` rows: hidden or `occluded`
+rows hide the top-level view (unmapping its surface, so it produces no frames)
+and show it again when visible. A removed row closes its view. The coordinator
+page itself remains the desktop WebEngine page until the engine spine replaces
+it; closing every app window closes every content view.
+
 ### Session lifecycle
 
 `jawnos-compositor-session` -> `jawnos-compositor --startup <services>`. The
@@ -185,11 +206,13 @@ handling without re-testing teardown.
 `scripts/desktop_x11.pl` detects the compositor socket (`JAWNOS_COMPOSITOR_SOCKET`
 or `$XDG_RUNTIME_DIR/jawnos-compositor.sock`) and selects the `jawnos` backend
 unless `JAWNOS_DESKTOP_BACKEND` forces another. `--windows` maps IPC rows to
-the same window row shape; `--act` maps `minimize` -> `minimize id`,
+the same window row shape, including page-window content surfaces (`kind =>
+'page'`, string id); `--act` maps `minimize` -> `minimize id`,
 `restore` -> `minimize id 0` when minimized else `focus id`, `activate` ->
-`focus id`, `close_window` -> `close id`, `maximize`/`unmaximize` ->
-`fullscreen id`. `--read` snapshots the focused window over IPC to a temporary
-PPM and runs `tesseract ... --psm 11 tsv`, returning nodes with screen offsets
+`focus id` for native rows or `page-focus id` for a page surface,
+`close_window` -> `close id`, `maximize`/`unmaximize` -> `fullscreen id`. `--read` snapshots the focused window over IPC to a temporary
+PPM (or `page-snapshot id` for a page surface) and runs
+`tesseract ... --psm 11 tsv`, returning nodes with screen offsets
 (the same shape as the Sway backend). PPM/PNM is accepted by the table's
 tesseract/Leptonica; if a distribution's tesseract rejects it, convert to PNG
 there and document the ImageMagick dependency.
@@ -340,13 +363,14 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
 ## Known gaps / next slices
 
 1. **Per-window surfaces and remaining chrome:** the frame/open/move chrome,
-   the page-window registry/stack rows and the compositor's page content-surface
-   binding are in (app_id prefix, placement/sizing/stacking, focus and
-   `page-snapshot`). Still to build: the page/legacy content views actually
-   producing their own surfaces (plus the single-window Manager route and
-   coordinator page), close/pile animations that can outlive a client's
-   immediate unmap, and JawnOS title bars/decoration beyond the compositor
-   frame. Design and slices: `docs/compositor-backed-engine.md`.
+   the page-window registry/stack rows, the compositor's page content-surface
+   binding and the legacy solo content views are in (app_id/title prefix,
+   placement/sizing/stacking, focus, `page-snapshot`, occluded-view unmapping).
+   Still to build: close/pile animations that can outlive a client's immediate
+   unmap, and JawnOS title bars/decoration beyond the compositor frame; the
+   coordinator is still the desktop WebEngine page, so retiring it for the
+   “no web-engine process” exit waits on the engine work. Design and slices:
+   `docs/compositor-backed-engine.md`.
 2. **Input/desktop conventions:** touch/tablet, pointer/touchpad settings from
    the Sway config, XWayland; multi-output layout and config;
    xdg-decoration/CSD; portal/screencopy/screenshot; `jawnos-display` support

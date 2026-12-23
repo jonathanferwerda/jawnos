@@ -62,6 +62,7 @@ typedef struct jw_stack_row {
 	const jw_window *window;
 	const jw_page_window *page_window;
 	uint64_t stack;
+	bool occluded; /* a higher visible row covers this rect completely */
 } jw_stack_row;
 
 typedef struct jw_wm {
@@ -81,6 +82,10 @@ bool jw_is_page_app(const char *app_id);
 
 /* Parse a page-surface app_id (JW_PAGE_SURFACE_PREFIX + page window id). */
 bool jw_page_surface_id(const char *app_id, char *out, size_t outlen);
+
+/* Legacy content views cannot set a per-window app_id; they may name the row
+ * in their xdg title instead: "jawnos-window:<id> [title]". */
+bool jw_page_surface_title_id(const char *title, char *out, size_t outlen);
 
 void jw_wm_set_usable(jw_wm *wm, struct jw_rect usable);
 struct jw_rect jw_wm_usable_area(const jw_wm *wm);

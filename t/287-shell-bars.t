@@ -376,8 +376,8 @@ unlike($space, qr/function jawnosWorkspaceRosterForget\(sig, desk, name\) \{(?:(
 
 
 # --- the saved windows refresh the roster; the house save pushes each desk --
-like($storage, qr/if \(typeof jawnosWorkspaceRosterSync == 'function'\) \{ jawnosWorkspaceRosterSync\(\); \}/,
-	'a window change refreshes the desk roster');
+like($storage, qr/if \(!window\.jawnos_solo_view && typeof jawnosWorkspaceRosterSync == 'function'\) \{ jawnosWorkspaceRosterSync\(\); \}/,
+	'a window change refreshes the desk roster (not from a solo view)');
 like($shell, qr/function jawnosShellHouseSave\(\) \{[\s\S]*?delete desk\.windows;[\s\S]*?delete desk\.rosters;[\s\S]*?jawnosWorkspaceDeskPush\(desk, false\);/,
 	'the house save writes each desk without either roster');
 like($shell, qr/jawnosWorkspaceDeskEnter\(found\);/,
