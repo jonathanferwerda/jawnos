@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6977 - compositor: screen capture protocols for portal and screenshot clients
 - v0.1.6976 - spawn_agent: keep known names out of paths; fall back to coding model
 - v0.1.6975 - engine: add JS DOM and window bindings for SpiderMonkey page scripts
 - v0.1.6974 - agents: shared claim board across worktrees

@@ -42,6 +42,12 @@ This slice covers:
   window leaves a short fading ghost so the close is animated
   even though the client unmapped immediately, and page surfaces animate
   geometry/pile moves like native windows.
+- screen capture protocols: `main.c` exposes `wlr-screencopy-unstable-v1`
+  (for grim and older portals), `ext-image-copy-capture-v1` with
+  `ext-output-image-capture-source-v1` (modern portal capture) and
+  `zxdg_output_v1` (output names/geometry), so a portal backend can serve
+  screenshot and screencast requests; the compositor's own IPC `snapshot`,
+  `page-snapshot` and `screenshot` paths stay.
 - xdg-decoration: `main.c` (`server_new_xdg_decoration`) advertises
   `zxdg_decoration_manager_v1` and forces `SERVER_SIDE` decoration (re-applied
   on `request_mode` and after the initial commit), so Wayland clients leave
@@ -168,7 +174,8 @@ and input resets idle.
 - Close/pile animations, JawnOS title bars and their window controls
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
-- Input/desktop conventions: portal/screencopy; keyboard layout and
+- Input/desktop conventions: screen capture protocols and xdg-output are in
+  (a portal backend can serve screenshots/screencasts); keyboard layout and
   pointer/touchpad settings come from the Sway config; touch, touch title-bar
   drag, tablet-as-pointer and tablet-v2 pen and pads, XWayland, xdg-decoration
   and per-output enable/hotplug rules are in.

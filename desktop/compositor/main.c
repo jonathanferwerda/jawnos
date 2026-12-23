@@ -36,6 +36,8 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
@@ -48,6 +50,7 @@
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -57,6 +60,7 @@
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/xwayland/xwayland.h>
 #include <wlr/util/box.h>
@@ -217,6 +221,11 @@ struct jw_server {
 	struct wlr_xdg_decoration_manager_v1 *xdg_decoration;
 	struct wl_listener new_xdg_decoration;
 	struct wlr_compositor *compositor;
+	struct wlr_screencopy_manager_v1 *screencopy;
+	struct wlr_ext_image_copy_capture_manager_v1 *image_copy_capture;
+	struct wlr_ext_output_image_capture_source_manager_v1
+		*image_capture_sources;
+	struct wlr_xdg_output_manager_v1 *xdg_output;
 	struct wlr_xwayland *xwayland;
 	struct wl_listener new_xwayland_surface;
 	struct wl_listener xwayland_ready;
@@ -5423,6 +5432,17 @@ int main(int argc, char *argv[]) {
 
 	server.compositor = wlr_compositor_create(server.wl_display, 5,
 		server.renderer);
+	server.screencopy = wlr_screencopy_manager_v1_create(
+		server.wl_display);
+	server.image_copy_capture = wlr_ext_image_copy_capture_manager_v1_create(
+		server.wl_display, 1);
+	server.image_capture_sources =
+		wlr_ext_output_image_capture_source_manager_v1_create(
+			server.wl_display, 1);
+	if (server.screencopy == NULL || server.image_copy_capture == NULL
+			|| server.image_capture_sources == NULL) {
+		wlr_log(WLR_ERROR, "could not create the screen capture protocols");
+	}
 	wlr_subcompositor_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
 	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
@@ -5433,6 +5453,8 @@ int main(int argc, char *argv[]) {
 			&server.new_idle_inhibitor);
 	}
 	server.output_layout = wlr_output_layout_create(server.wl_display);
+	server.xdg_output = wlr_xdg_output_manager_v1_create(
+		server.wl_display, server.output_layout);
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene,
 		server.output_layout);

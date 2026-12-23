@@ -133,6 +133,14 @@ like($main_c, qr/WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE/,
 	'with the server-side mode');
 like($main_c, qr/static void xdg_decoration_commit\(/,
 	'waiting for the initial commit when the surface is not initialized yet');
+like($main_c, qr/wlr_screencopy_manager_v1_create\(/,
+	'wlr-screencopy is exposed for capture clients');
+like($main_c, qr/wlr_ext_image_copy_capture_manager_v1_create\(/,
+	'with ext-image-copy-capture for modern portal captures');
+like($main_c, qr/wlr_ext_output_image_capture_source_manager_v1_create\(/,
+	'and output capture sources');
+like($main_c, qr/wlr_xdg_output_manager_v1_create\(/,
+	'plus xdg-output so clients know output names and geometry');
 like($main_c, qr/static void stop_startup_child\(pid_t pid\)/,
 	'and the compositor stops its startup child on exit');
 like($main_c, qr/server\.startup_pid = pid/, 'tracking the --startup child pid');
