@@ -124,10 +124,11 @@ is green; their builds are comparisons, not the base.
    retained scene), `examples/render.rs` (PPM). `Page::parse`, `Page::scene`,
    `Page::frame`, `render_html`. No VM backend, networking, images or forms yet.
    **CSS/layout breadth started 2026-12-23:** `width` (pixels or percent),
-   `min-width`/`max-width` and `border` (shorthand, sides, width and colour with
-   currentcolor default) resolve in `src/style.rs`; `src/layout.rs` resolves
-   percentages against the containing block, clamps by the min/max widths and
-   sizes/paints the border box.
+   `min-width`/`max-width`, horizontal `margin: auto` centring and `border`
+   (shorthand, sides, width and colour with currentcolor default) resolve in
+   `src/style.rs`; `src/layout.rs` resolves percentages against the containing
+   block, clamps by the min/max widths, centres a declared width between auto
+   margins and sizes/paints the border box.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

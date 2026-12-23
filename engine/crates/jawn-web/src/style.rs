@@ -49,6 +49,10 @@ pub struct ComputedStyle {
     pub border: Edges,
     /// Border colour; `None` paints the text `color` (CSS currentcolor).
     pub border_color: Option<Color>,
+    /// `margin-left: auto`: centre a block with a declared width.
+    pub margin_left_auto: bool,
+    /// `margin-right: auto`: centre a block with a declared width.
+    pub margin_right_auto: bool,
     /// Optional explicit content width (pixels or a percentage).
     pub width: Option<Length>,
     /// Optional minimum content width (pixels or a percentage).
@@ -77,6 +81,8 @@ impl ComputedStyle {
             padding: Edges::default(),
             border: Edges::default(),
             border_color: None,
+            margin_left_auto: false,
+            margin_right_auto: false,
             width: None,
             min_width: None,
             max_width: None,
@@ -96,6 +102,8 @@ impl ComputedStyle {
             padding: Edges::default(),
             border: Edges::default(),
             border_color: None,
+            margin_left_auto: false,
+            margin_right_auto: false,
             width: None,
             min_width: None,
             max_width: None,
@@ -172,8 +180,10 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             _ => {}
         },
         "margin" => {
-            if let Some(edges) = parse_edges(value) {
+            if let Some((edges, left_auto, right_auto)) = parse_margin(value) {
                 style.margin = edges;
+                style.margin_left_auto = left_auto;
+                style.margin_right_auto = right_auto;
             }
         }
         "padding" => {
@@ -187,8 +197,12 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             }
         }
         "margin-right" => {
-            if let Some(px) = parse_length(value) {
+            if value.eq_ignore_ascii_case("auto") {
+                style.margin.right = 0;
+                style.margin_right_auto = true;
+            } else if let Some(px) = parse_length(value) {
                 style.margin.right = px;
+                style.margin_right_auto = false;
             }
         }
         "margin-bottom" => {
@@ -197,8 +211,12 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             }
         }
         "margin-left" => {
-            if let Some(px) = parse_length(value) {
+            if value.eq_ignore_ascii_case("auto") {
+                style.margin.left = 0;
+                style.margin_left_auto = true;
+            } else if let Some(px) = parse_length(value) {
                 style.margin.left = px;
+                style.margin_left_auto = false;
             }
         }
         "padding-top" => {
@@ -454,6 +472,34 @@ pub fn parse_length(value: &str) -> Option<i32> {
     digits.parse::<i32>().ok()
 }
 
+/// Parse a `margin` shorthand; `auto` sides become 0 and the horizontal
+/// centring flags are set for `left`/`right`.
+fn parse_margin(value: &str) -> Option<(Edges, bool, bool)> {
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    let is_auto = |token: &str| token.eq_ignore_ascii_case("auto");
+    let edge = |token: &str| -> Option<i32> {
+        if is_auto(token) {
+            Some(0)
+        } else {
+            parse_length(token)
+        }
+    };
+    let (top, right, bottom, left) = match tokens.as_slice() {
+        [all] => (*all, *all, *all, *all),
+        [vertical, horizontal] => (*vertical, *horizontal, *vertical, *horizontal),
+        [top, horizontal, bottom] => (*top, *horizontal, *bottom, *horizontal),
+        [top, right, bottom, left] => (*top, *right, *bottom, *left),
+        _ => return None,
+    };
+    let edges = Edges {
+        top: edge(top)?,
+        right: edge(right)?,
+        bottom: edge(bottom)?,
+        left: edge(left)?,
+    };
+    Some((edges, is_auto(left), is_auto(right)))
+}
+
 fn parse_edges(value: &str) -> Option<Edges> {
     let values: Vec<i32> = value
         .split_whitespace()
@@ -560,6 +606,24 @@ mod tests {
         assert_eq!(style.width, Some(Length::Percent(50)));
         assert_eq!(style.min_width, Some(Length::Px(20)));
         assert_eq!(style.max_width, Some(Length::Percent(80)));
+    }
+
+    #[test]
+    fn parses_auto_horizontal_margins() {
+        let sheet = StyleSheet::parse("div { margin: 0 auto }");
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.margin, Edges::default());
+        assert!(style.margin_left_auto && style.margin_right_auto);
+
+        let sheet = StyleSheet::parse("div { margin-left: auto; margin-right: 4px }");
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert!(style.margin_left_auto);
+        assert!(!style.margin_right_auto);
+        assert_eq!(style.margin.right, 4);
+
+        let sheet = StyleSheet::parse("div { margin: 0 auto; margin: 2px }");
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert!(!style.margin_left_auto && !style.margin_right_auto);
     }
 
     #[test]

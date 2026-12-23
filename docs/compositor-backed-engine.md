@@ -512,15 +512,17 @@ channel) remain.
   `t/2105-jawn-web-engine.t`.
 - **A3 CSS/layout breadth started 2026-12-23:** `src/style.rs` resolves an
   explicit `width` (pixels or a percentage of the containing block),
-  `min-width`/`max-width`, `border` (`border`/`border-<side>`/`border-width`/
-  `border-color` shorthands and sides; the colour defaults to the element's
-  `text` colour) and `height`; `src/layout.rs` resolves percentages against the
-  containing block's content width, clamps with the min/max widths, sizes the
-  border box from the content width and paints the four border strips inside
-  the margin and outside the padding. Tests: the crate's border/width tests
-  (`parses_percent_and_min_max_widths`,
+  `min-width`/`max-width`, horizontal `margin: auto` centring, `border`
+  (`border`/`border-<side>`/`border-width`/`border-color` shorthands and sides;
+  the colour defaults to the element's `text` colour) and `height`;
+  `src/layout.rs` resolves percentages against the containing block's content
+  width, clamps with the min/max widths, centres a declared width between auto
+  margins, sizes the border box from the content width and paints the four
+  border strips inside the margin and outside the padding. Tests: the crate's
+  border/width/margin tests (`parses_percent_and_min_max_widths`,
   `percentage_width_resolves_against_the_containing_block`,
-  `min_and_max_width_clamp_the_resolved_width`) and `t/2105-jawn-web-engine.t`.
+  `min_and_max_width_clamp_the_resolved_width`, `parses_auto_horizontal_margins`,
+  `auto_horizontal_margins_center_a_declared_width`) and `t/2105-jawn-web-engine.t`.
   Anonymous inline boxes, floats and flex/grid remain.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET

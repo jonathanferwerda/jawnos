@@ -162,7 +162,6 @@ impl<'a> Layout<'a> {
         let margin = style.margin;
         let padding = style.padding;
         let border = style.border;
-        let box_x = x + margin.left;
         let box_y = y + margin.top;
         let outer_width = (available_width - margin.left - margin.right).max(0);
         let mut content_width = match style.width {
@@ -179,6 +178,17 @@ impl<'a> Layout<'a> {
         }
         let border_width =
             content_width + padding.left + padding.right + border.left + border.right;
+        // Auto horizontal margins centre a block that declares a width.
+        let margin_left = if style.width.is_some() && style.margin_left_auto {
+            if style.margin_right_auto {
+                ((available_width - border_width) / 2).max(0)
+            } else {
+                (available_width - border_width - margin.right).max(0)
+            }
+        } else {
+            margin.left
+        };
+        let box_x = x + margin_left;
         let content_x = box_x + border.left + padding.left;
         let content_y = box_y + border.top + padding.top;
         let mut children = Vec::new();
@@ -598,5 +608,22 @@ mod tests {
         // b sits below a: max-width 12 beats 100% of 40.
         assert_eq!(frame.pixel(11, 5), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(12, 5), Color::WHITE);
+    }
+
+    #[test]
+    fn auto_horizontal_margins_center_a_declared_width() {
+        let document = parse("<div class=\"c\"></div><div class=\"f\"></div>");
+        let sheet = StyleSheet::parse(
+            ".c { width: 20px; height: 4px; margin: 0 auto; background: #ff0000; } \
+             .f { margin: 0 auto; height: 4px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(9, 0), Color::WHITE);
+        assert_eq!(frame.pixel(10, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(29, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(30, 0), Color::WHITE);
+        // A block with no declared width still fills the line.
+        assert_eq!(frame.pixel(0, 4), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(39, 4), Color::rgba(0, 255, 0, 255));
     }
 }
