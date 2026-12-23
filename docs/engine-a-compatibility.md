@@ -1,8 +1,8 @@
 # Engine A compatibility — slice 0
 
-**Status:** slice 0 inventory, 2026-12-23. **A destination:** the JawnOS-owned
-web engine that must render the current HTML/CSS/JS WebUI on table, laptop and
-phone. **B checkpoint:** the native engine spine in
+**Status:** slice 0 inventory and first own-engine slice, 2026-12-23. **A
+destination:** the JawnOS-owned `jawn-web` engine that must render arbitrary
+HTML/CSS/JS on table, laptop and phone. **B checkpoint:** the native engine spine in
 `docs/compositor-backed-engine.md`; this file is the A compatibility matrix and
 acceptance plan and does not change B's slices.
 
@@ -108,53 +108,55 @@ WebAssembly and Workers are the gap-prone rows; each needs a measured Servo
 answer and a fallback decision. DOS/Office vendor code is the clearest candidate
 to keep on a legacy content view until the A engine covers it.
 
-## 3. Servo spike plan (time-boxed)
+## 3. A engine build and acceptance plan
 
-Servo is the leading candidate foundation for A: a Rust web engine with Linux
-and Android support, WebGL/WebGPU, WebView API work in progress, and
-`servo-gtk`/`tauri-runtime-verso` embeddings; 0.9.0 shipped December 2026. Its
-JS runtime is SpiderMonkey (C++), so the spike must treat Rust as the engine/host
-language, not a pure-Rust promise.
+A is JawnOS's own `jawn-web` engine (`engine/crates/jawn-web`), built in Rust on
+the B spine. The reference engines — Servo, WPE WebKit, WebKitGTK, Qt WebEngine
+and Android WebView — remain measured oracles and the fallback until the matrix
+is green; their builds are comparisons, not the base.
 
-1. **Build (table and laptop).** Pin a Servo commit and build `servoshell` and
-   the embedding path (`servo-gtk` or `tauri-runtime-verso`) against the existing
-   Rust toolchain; record commit, build time, OS packages and binary size.
-2. **Load the real Manager.** Open the ticket URL
-   (`https://<manager>/box_office/<uuid>?s=<token>`) or an equivalent test
-   profile, confirm the session cookie, the `/manager` redirect, the live
-   WebSocket, and the page's console errors. Record startup time, CPU/PSS idle
-   and active, and frame pacing with `scripts/webui_audit.pl` if the probe can
-   reach the A view.
-3. **Bridge.** Inject the desktop marker and bridge (`window.JawnDesktop`,
-   `window.webkit.messageHandlers` shim, `JawnBrowse`, app key signing path,
-   permissions/screen capture, downloads/notifications) and exercise one real
-   action (app login, peer window, media keep-awake or video embed).
-4. **Compatibility harness.** Run one test page per matrix row: canvas 2D and
-   WebGL, RTCPeerConnection/data channel, getUserMedia/getDisplayMedia, MSE and
-   WebAudio, WebSocket/fetch, service worker/IndexedDB/localStorage, WebAuthn,
+1. **First slice (landed 2026-12-23).** `engine/crates/jawn-web` is a workspace
+   member depending only on `jawn-ui`: `src/html.rs` (tokenizer/tree builder),
+   `src/css.rs` (rules/selectors/specificity/declarations), `src/style.rs`
+   (UA defaults, cascade, inline style, inheritance, colours/lengths),
+   `src/layout.rs` (block/inline layout, wrapping, alignment, painting into the
+   retained scene), `examples/render.rs` (PPM). `Page::parse`, `Page::scene`,
+   `Page::frame`, `render_html`. No script execution, networking, images or
+   forms yet.
+2. **Next own slices.** DOM mutation/events; the JS runtime decision and
+   execution; CSS breadth (box model, borders, anonymous boxes, flex/grid
+   later); images/replaced elements; forms/focus; networking/fetch/WebSocket;
+   storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
+   accessibility; Android host and bridges.
+3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
+   WebView build to compare matrix rows and as fallback; record commit, build
+   time, OS packages and binary size.
+4. **Load the real Manager.** Open the ticket URL, confirm cookie/redirect/live
+   WebSocket and console errors; measure startup, idle/active CPU/PSS and frame
+   pacing with `scripts/webui_audit.pl` when the probe can reach an A view.
+5. **Compatibility harness.** One test page per matrix row: canvas 2D/WebGL,
+   RTCPeerConnection/data channel, getUserMedia/getDisplayMedia, MSE/WebAudio,
+   WebSocket/fetch, service worker/IndexedDB/localStorage, WebAuthn,
    file picker/download, clipboard/fullscreen, contenteditable/IME, Workers and
-   WebAssembly. Mark each PASS / FAIL / SHIM-NEEDED with the exact build.
-5. **Android.** Cross-compile Servo for the app's ABI and NDK (the app currently
-   uses NDK r30; Servo's README names NDK 28.2/29, so verify the toolchain first),
-   render into a `SurfaceView`/`ANativeWindow` or the Android servoshell, wire
-   the existing Java JNI bridges from `~/jawnos-app/termux-app`, and repeat the
-   harness on the phone including touch, soft keyboard/IME and lifecycle.
-6. **Measure and decide.** Compare CPU/PSS/startup idle and active against the
-   Qt WebEngine, WebKitGTK and Android WebView baselines. Record a written
-   Go/No-Go at the 3-month gate.
+   WebAssembly. Mark PASS / FAIL / SHIM-NEEDED per engine and build.
+6. **Android.** Cross-compile for the app's ABI/NDK (app uses NDK r30), render
+   into `SurfaceView`/`ANativeWindow`, wire the existing Java JNI bridges, run
+   touch/IME/lifecycle.
+7. **Measure and decide.** Compare `jawn-web` against Qt WebEngine, WebKitGTK,
+   WebView and the reference engines at the 3-month gate; keep the legacy
+   fallback until the matrix is green.
 
-**Go/No-Go criteria:** the real Manager loads and logs in; the house bridge
-works; the non-negotiable matrix rows pass (or have a concrete house-shim plan
-using `jawn-video`/`jawn-audio`); Android is viable on the table's and phone's
-toolchains; idle CPU/PSS are at or below today's figures or have a credible
-path; the maintenance/fork cost is acceptable. A No-Go re-plans the A
-foundation before more time is spent.
+**Gate criteria:** the real Manager loads and logs in through `jawn-web` or a
+documented reference fallback; the house bridge works; the non-negotiable matrix
+rows pass (or have a concrete shim plan using `jawn-video`/`jawn-audio`);
+Android is viable; idle CPU/PSS are at or below today's figures or have a
+credible path; the security/process model is designed before untrusted content.
 
-**License and contribution policy:** Servo is MPL-2.0. Servo's documented
-no-AI contribution policy forbids AI-generated code, prose, issues and pull
-requests; our changes stay in JawnOS crates or a JawnOS fork, and any upstream
-patch must be human-authored and human-verified. Do not post AI-generated
-issues or pull-request text to Servo.
+**License and contribution policy:** `jawn-web` is JawnOS's own code. When a
+reference engine (Servo, WPE WebKit, etc.) is used as a library, oracle or fork,
+its licence and policy still apply: Servo is MPL-2.0 with a no-AI upstream
+policy that forbids AI-generated code, prose, issues and PRs; keep any upstream
+patch human-authored and human-verified.
 
 ## 4. Open questions and next measurements
 
@@ -163,9 +165,12 @@ issues or pull-request text to Servo.
 - Which matrix rows are actually required in v1: DOS/WebAssembly/WebGL and
   Office vendor code may stay on a legacy content view; confirm with usage.
 - Can `jawn-video`/`jawn-audio` replace RTC/MSE/WebAudio in the page, or does A
-  need a real WebRTC/MSE implementation? The spike's harness answers this.
-- Servo Android build against the app's NDK and existing JNI bridge classes —
-  probe first; do not assume the documented NDK version matches the app.
+  need a real WebRTC/MSE implementation? The compatibility harness answers this.
+- Which JS runtime does `jawn-web` use: write one, or embed a maintained engine
+  (QuickJS/Boa/SpiderMonkey/etc.) behind a neutral seam? Decide before the DOM
+  script slice grows.
+- Reference engine Android builds against the app's NDK and existing JNI bridge
+  classes — probe first; do not assume a documented NDK version matches the app.
 - The runtime matrix harness (one page per row) and the phone measurement
   runbook belong in the same slice; `scripts/webui_api_inventory.pl` is the
   static half.

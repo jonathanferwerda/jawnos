@@ -1,0 +1,78 @@
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
+#            CSS, resolves a small cascade, lays out blocks and inline text and
+#            paints through the jawn-ui scene; the docs no longer reject building
+#            our own browser engine.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use File::Temp qw(tempdir);
+use FindBin;
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = abs_path("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $crate = "$root/engine/crates/jawn-web";
+
+like(read_file($manifest), qr/"crates\/jawn-web"/,
+	'jawn-web is a Cargo workspace member');
+like(read_file("$crate/Cargo.toml"), qr/^name = "jawn-web"$/m,
+	'the crate manifest names jawn-web');
+like(read_file("$crate/src/lib.rs"), qr/pub struct Page/,
+	'the public API exposes a parsed page');
+like(read_file("$crate/src/lib.rs"), qr/pub fn render_html/,
+	'and a parse-render convenience');
+like(read_file("$crate/src/html.rs"), qr/pub fn parse/,
+	'the HTML tokenizer/tree builder is present');
+like(read_file("$crate/src/css.rs"), qr/pub struct StyleSheet/,
+	'the CSS parser and stylesheet are present');
+like(read_file("$crate/src/style.rs"), qr/pub struct ComputedStyle/,
+	'style computation is present');
+like(read_file("$crate/src/layout.rs"), qr/pub fn render_scene/,
+	'layout paints into the retained scene');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn inline_text_wraps_within_the_block_width/,
+	'and carries a wrapping test');
+like(read_file("$crate/examples/render.rs"), qr/render_html/,
+	'a render example writes a frame');
+
+my $doc = read_file("$root/docs/compositor-backed-engine.md");
+unlike($doc, qr/Write a full browser engine from scratch/,
+	'the design note no longer rejects our own engine');
+unlike($doc, qr/Reject for v1/, 'no reject verdict remains');
+like($doc, qr/JawnOS is building its own `jawn-web` engine/,
+	'and names jawn-web as the A engine');
+like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
+	'the capability record names the own engine');
+unlike(read_file("$root/docs/webengine-interface.md"),
+	qr/Not writing a browser engine from scratch/,
+	'and drops the from-scratch non-goal');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/## 3\. A engine build and acceptance plan/,
+	'the acceptance plan is the own-engine build plan');
+unlike(read_file("$root/docs/engine-a-compatibility.md"), qr/Servo spike plan/,
+	'and no longer calls it a Servo spike');
+
+my $cargo = $ENV{'CARGO'} || '';
+if (!length $cargo) {
+	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
+	$cargo = $on_path ? 'cargo'
+		: (-x "$ENV{'HOME'}/.cargo/bin/cargo" ? "$ENV{'HOME'}/.cargo/bin/cargo" : '');
+}
+
+SKIP: {
+	skip 'no cargo toolchain on this machine', 3 unless length $cargo;
+
+	my $target = tempdir(CLEANUP => 1);
+	local $ENV{'CARGO_TARGET_DIR'} = $target;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web passes') or diag($out);
+	like($out, qr/test result: ok\./, 'the jawn-web unit tests ran');
+	like($out, qr/inline_text_wraps_within_the_block_width/,
+		'the layout wrapping test ran');
+}
+
+done_testing();

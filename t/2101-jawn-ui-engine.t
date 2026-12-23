@@ -161,9 +161,12 @@ like($toml, qr/name = "clock"[\s\S]*required-features = \["wayland"\]/,
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 like($doc, qr/\*\*A \(destination\):\*\*/, 'the design note names A as the destination');
 like($doc, qr/\*\*B \(checkpoint\):\*\*/, 'and B as the active checkpoint');
-like($doc, qr/Servo is the leading\s+candidate|Servo is the leading candidate/s,
-	'and Servo as the leading candidate foundation for A');
 like($doc, qr/Runnable host landed/, 'and records the runnable host landing');
+unlike($doc, qr/Write a full browser engine from scratch/,
+	'the design note no longer rejects our own engine');
+like($doc, qr/JawnOS is building its own `jawn-web` engine/,
+	'and names jawn-web as the A engine');
+like($doc, qr/own engine, chosen/, 'with the own engine chosen in the options table');
 like($doc, qr/Text, shapes, input, the Manager state\/action protocol and the Android adapter/,
 	'and the text/input/protocol/Android landing');
 like($doc, qr/Damage-clipped CPU painting landed/,

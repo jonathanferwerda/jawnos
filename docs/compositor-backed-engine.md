@@ -15,8 +15,8 @@ be Rust, C++ or a mix without rewriting B.
 Related: `docs/jawnos-compositor-handoff.md` (the compositor and its contracts),
 `docs/desktop-wayland.md` (the session), `docs/webengine-interface.md` (the
 engine capability record), `docs/workspace-per-window-apps.md` (window identity
-and per-window state), `docs/engine-a-compatibility.md` (A matrix and Servo
-spike plan), `docs/roadmap.md`.
+and per-window state), `docs/engine-a-compatibility.md` (A matrix and
+acceptance plan), `docs/roadmap.md`.
 
 ## 1. The measured problem
 
@@ -88,19 +88,16 @@ adapters. It gives an immediate CPU win and proves the same code on table,
 laptop and phone. B is not the final product: after its checkpoint, effort goes
 to A, not to moving more screens away from the WebUI.
 
-**A is the web engine.** Rendering the current HTML/CSS/JS means a browser
-class engine. Writing one from zero in the v1 window is not credible; the
-realistic foundation is a real Rust web engine — Servo is the leading
-candidate, active (0.9.0, December 2026), cross-platform including Android, with
-a WebView API in progress and `servo-gtk`/`tauri-runtime-verso` embeddings. Its
-JS runtime is SpiderMonkey (C++ via Rust bindings), so "Rust engine" means the
-engine/host/renderer are Rust, not every dependency. Its gaps against the
-house matrix (RTC, display capture, MSE/codecs, service workers, WebAuthn,
-downloads/profiles, Android bridges) must be probed before committing.
+**A is the web engine.** Rendering arbitrary HTML/CSS/JS means a browser-class
+engine. JawnOS is building its own `jawn-web` engine (`engine/crates/jawn-web`)
+in Rust on the B spine: the first slice parses HTML and CSS, resolves a small
+cascade, lays out blocks and inline text and paints into the retained scene.
+Script execution, networking, forms, media, security and the rest of the house
+compatibility matrix are later slices.
 
-Existing engines — Qt WebEngine, WebKitGTK and Android WebView — remain the
-**reference, baseline and fallback** content views. A window can be hosted by a
-legacy engine while `jawn-web` climbs the compatibility matrix.
+Existing engines — Qt WebEngine, WebKitGTK, WPE WebKit and Android WebView —
+remain the **reference, baseline and fallback** content views. A window can be
+hosted by a legacy engine while `jawn-web` climbs the compatibility matrix.
 
 ### The seam
 
@@ -135,7 +132,8 @@ is solid on the table (`docs/desktop-wayland.md`).
 - **Rust** is the default for the engine spine: it fits the existing `engine/`
   workspace, builds native and Android `.so` with the NDK
   (`scripts/build_engine.pl --android`), and gives safe ownership of scene,
-  damage and input state. `jawn-ui` is the first crate.
+  damage and input state. `jawn-ui` is the first crate; `jawn-web` is A's own
+  web engine crate (HTML/CSS/layout/paint first).
 - **C** stays for the compositor and wlroots glue. The engine talks to it over
   Wayland surfaces/dmabuf and the existing IPC; it does not link wlroots.
 - **C++** is allowed where its ecosystem is the best tool (text shaping, Skia/
@@ -151,23 +149,22 @@ is solid on the table (`docs/desktop-wayland.md`).
 
 | Candidate | CPU / memory | Fit and gaps | Verdict |
 | --- | --- | --- | --- |
-| **Servo** | Rust engine designed for embedding (lightweight/high-performance); Linux/Android; WebGL/WebGPU; 0.9.0 Dec 2026 | WebView API still in progress; RTC, capture, MSE, storage, downloads and Android bridges must be probed; JS is SpiderMonkey (C++); upstream has a strict no-AI policy | **Candidate foundation for A**; time-boxed spike on desktop and phone before committing |
+| **Servo** | Rust engine designed for embedding (lightweight/high-performance); Linux/Android; WebGL/WebGPU; 0.9.0 Dec 2026 | WebView API still in progress; RTC, capture, MSE, storage, downloads and Android bridges to probe; JS is SpiderMonkey (C++); no-AI upstream policy | Reference engine and prior candidate; kept as a measured oracle, not A's base |
 | **Qt WebEngine** (current desktop) | Heavy multi-process; full-surface software compositing on the table; acceptable on the laptop GPU | Complete house matrix (RTC, capture, bridge); the Qt shell already owns it | Reference/fallback and baseline; not the v1 engine |
 | **WebKitGTK 4.1/2.54** | Smaller GTK host/web process; Skylake-X11 software fallback (`gtk_shell.py:57-79`, `:89-117`) | Installed on table; RTC build-dependent, probed; GTK widget surface | Reference/fallback; A/B on both machines |
 | **Android WebView** (current phone) | Chromium inside the app; current phone baseline to measure | Complete platform bridges via JNI; same Chromium family as Qt | Reference/fallback and bridge oracle |
-| **WPE WebKit** | WebKit without GTK, EGL/dmabuf-friendly | Same WebKit platform/RTC caveat; packaging probe | Fallback content backend if needed, not the A engine |
+| **WPE WebKit** | WebKit without GTK, EGL/dmabuf-friendly | Same WebKit platform/RTC caveat; packaging probe | Reference/fallback candidate if `jawn-web` needs an engine oracle or backend |
 | **Ladybird** | Unmeasured on the house page | Not embeddable, incomplete media/RTC, no distro package | Deferred, as `engine.py` records |
 | **Verso** | Servo-based browser | Archived; contributions integrated into Servo | Use Servo directly (`servo-gtk`/`tauri-runtime-verso`) |
 | **CEF / Electron** | Same Chromium cost, larger bundle | No CPU advantage over Qt WebEngine | Not worth hosting |
 | **Ultralight** | Lightweight HTML renderer | Commercial; partial web platform, no WebRTC/media stack | Only for simple panels, not the Manager |
-| **Write a full browser engine from scratch** | Years and an unbounded security/compatibility tail | The house contract is the whole WebUI (canvas, video, RTC, bridge) | Reject for v1; build on a real Rust web engine |
+| **JawnOS `jawn-web`** (own engine, chosen) | Rust; starts on the B retained scene with dependency-free HTML/CSS/layout/paint; browser breadth is a multi-slice build | DOM, CSS, a JS runtime, networking, media, security and platform APIs still to grow; legacy engines stay reference/fallback | **A's engine**; first slice landed (`engine/crates/jawn-web`) |
 | **Native scene renderer (B)** | Cheapest for static chrome and simple screens | Hand-written UI, not web content | The engine spine and checkpoint; not a web engine |
 
-**Decision:** A is the destination, B is the active checkpoint. Start the B
-spine now in Rust by default, keep the seam language-neutral, and run a
-time-boxed Servo desktop/Android spike plus the WebUI browser-API inventory to
-choose A's foundation. The table/laptop engine probes are still cheap wins and
-baseline evidence.
+**Decision (2026-12-23):** A is the destination and is JawnOS's own `jawn-web`
+engine, built on the B spine; B remains the active checkpoint. Qt WebEngine,
+WebKitGTK, WPE WebKit and Android WebView stay the measured reference, baseline
+and fallback; Servo/WPE probes remain useful comparisons, not the choice.
 
 ## 4. Slices
 
@@ -352,8 +349,8 @@ with no GPU.
   relaunching it re-attached the 1080x2340 surface and re-read the state. The
   Clock screen has no text field, so no IME path was exercised.
 - Remaining: measure the Clock screen on the laptop, finish the slice 0
-  baselines (phone background/active/battery, table probes), and run the
-  time-boxed Servo spike.
+  baselines (phone background/active/battery, table probes), and grow the
+  first `jawn-web` slices against the compatibility matrix.
 
 **Exit:** B checkpoint signed off: a native screen reaches parity on all three
 machines and beats the current idle cost. After this, effort moves to A.
@@ -413,29 +410,37 @@ still leaves the coordinator desktop page as a WebEngine process until the
 engine spine (B) or A replaces that shell. Title bars/decoration beyond the
 compositor frame and close/pile animations remain.
 
-### Slice 4 — Web engine A spike (Servo candidate)
+### Slice 4 — Web engine A (`jawn-web`, own engine)
 
-- Time-box a Servo build and embedding on the table/laptop (Linux) and phone
-  (Android): load the real Manager page with its ticket login and test the
-  compatibility matrix; measure CPU/PSS, startup, canvas, WebSockets, storage,
-  media and bridge.
-- Probe Servo APIs/House needs: custom protocol/scheme for the Manager, profile/
-  cookie store, bridge injection (`JawnDesktop`/`JawnBrowse`/`webkit.messageHandlers`),
-  permissions, downloads, notifications, service workers/IndexedDB, WebAuthn,
-  WebRTC/getUserMedia/getDisplayMedia/MSE and the Android JNI bridges.
-- Record the gap list and the upstream/fork decision. Servo's no-AI
-  contribution policy means AI-authored patches cannot be sent upstream; local
-  changes stay in our own crates or a JawnOS fork (MPL-2.0 obligations apply).
-- Keep Qt WebEngine, WebKitGTK and Android WebView as the measured fallback.
+- **First slice landed 2026-12-23:** `engine/crates/jawn-web` is a workspace
+  member depending only on `jawn-ui`. `src/html.rs` tokenizes and builds a
+  tolerant tree (tags, attributes, void/self-closing tags, comments, entities,
+  raw `<style>`/`<script>` text); `src/css.rs` parses rules, descendant/tag/
+  class/id selectors, specificity and declarations; `src/style.rs` resolves UA
+  defaults, the cascade, inline styles and inherited color/font scale/align;
+  `src/layout.rs` lays out blocks, margins/padding, inline wrapping and
+  alignment and paints fills/text into the retained scene. `Page::parse`,
+  `Page::scene`, `Page::frame`, `render_html` and `examples/render.rs` (PPM)
+  are the first API. Tests: the crate's 24 unit tests and
+  `t/2105-jawn-web-engine.t`. No script execution, networking, images or forms
+  yet.
+- Next slices: DOM mutation/events, the JS runtime decision and execution,
+  CSS breadth (width/height/box model, borders, anonymous inline boxes,
+  floats/flex/grid), images/replaced elements, forms/focus, networking/fetch/
+  WebSocket, storage/cookies, media/canvas/WebAudio, RTC/capture, WebAuthn,
+  downloads, accessibility and the Android host/bridges.
+- Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
+  Android WebView) as measured oracles and fallbacks for matrix rows; their
+  probes are comparisons, not a choice of foundation.
 
-**Exit:** a written Go/No-Go on Servo as A's foundation, with a measured spike
-on desktop and phone. If No-Go, re-plan the A foundation (another Rust/C++
-engine or a smaller subset) before spending the rest of v1.
+**Exit:** the current WebUI's compatibility matrix is green on table, laptop and
+phone through `jawn-web`; idle CPU/PSS at or below today; no unhandled crash,
+security or accessibility gap.
 
 ### Slice 5 — A engine integration
 
-- `jawn-web`: Servo embedding host, profiles/cookies, bridge/login/apps,
-  permissions, downloads, notifications, storage/service workers as required.
+- `jawn-web`: profiles/cookies, bridge/login/apps, permissions, downloads,
+  notifications, storage/service workers as required.
 - Fill media/RTC gaps with the existing Rust `jawn-video`/`jawn-audio` engines
   and JS shims; a feature that cannot clear parity stays on a legacy content
   view behind the seam.
@@ -480,26 +485,30 @@ judging the focus-gated path.
 
 ## 6. Risks and open questions
 
-- **Scope and schedule.** A is a browser-engine-class project. The 3-month gate
-  (engine spine + first native screen + Servo desktop/phone spike + compatibility
-  matrix) decides whether v1 keeps A on Servo or re-plans. Do not commit the
-  remaining time before that verdict.
-- **Servo gaps.** RTC, display capture, MSE/codecs, service workers, WebAuthn,
-  downloads/profiles, IME/accessibility and Android bridges must be probed
-  against the real page; the house matrix in `docs/webengine-interface.md` is
-  the yardstick.
-- **JS runtime and “Rust”.** Servo's JS is SpiderMonkey (C++/bindings); no
-  production-grade pure-Rust JS engine covers the current 223k JS. Rust stays
-  the engine/host language unless a component's ecosystem says C/C++.
-- **Servo upstream policy and license.** Servo forbids AI-generated
-  contributions; use it as a dependency/vendored engine under MPL-2.0, keep our
-  patches in our crates or fork, and use a human for any upstream patch.
+- **Scope and schedule.** A is a browser-engine-class project and `jawn-web` is
+  a multi-slice build; the 3-month gate now measures the own-engine slices and
+  keeps the reference engines as the production fallback until the matrix is
+  green. Do not claim parity from one slice.
+- **Own-engine breadth.** DOM, CSS, a JS runtime, networking, media, security,
+  accessibility and platform bridges are all still to grow. Use the
+  compatibility matrix and the existing engines as measured oracles.
+- **JS runtime.** `jawn-web` has no script execution yet. Arbitrary JS needs a
+  runtime; decide between writing one (a project of its own) and embedding a
+  maintained JS engine behind a neutral seam. Rust stays the engine/host
+  language unless a component's ecosystem says C/C++.
+- **Security and process model.** Arbitrary web content needs sandboxing,
+  process isolation and a security-update cadence before it is exposed to
+  untrusted pages; design that with the engine, not after it.
+- **Reference engines.** Servo, WPE WebKit, WebKitGTK and Qt WebEngine stay
+  available as oracles and fallbacks; their licences and policies still apply
+  when one is used as a library or fork (Servo is MPL-2.0 with a no-AI upstream
+  policy; keep any upstream patch human-authored).
 - **Per-window memory.** Loading the full Manager bundle in every app view could
   trade CPU for PSS. Mitigate with a single-window route that loads only the
   needed app bundle, a shared host process/profile, and PSS measurement.
-- **Engine process model.** Qt WebEngine, WebKitGTK, WebView and Servo differ
-  in process lifetime, surface creation and suspension; decide from measured
-  behaviour, not assumptions.
+- **Engine process model.** Qt WebEngine, WebKitGTK, WebView, reference engines
+  and `jawn-web` differ in process lifetime, surface creation and suspension;
+  decide from measured behaviour, not assumptions.
 - **Table graphics.** The Skylake HD 530 software decision in `gpu.py` was made
   for older Qt and a GL_OUT_OF_MEMORY failure; verify Qt 6.14 under the compositor
   before flipping it. wlroots generally renders the compositor through Mesa GL,
@@ -525,7 +534,10 @@ text/shape rasterization, input, the one-line Manager state/action protocol, the
 runnable host, the Android adapter and the first native Clock screen
 (`src/clock.rs` and `examples/clock.rs`). The Clock screen is verified on the
 table and on the phone (SM-S721W, build 1544 / 0.118.546); the laptop stays on
-XFCE/X11 with only the headless compositor run measured. Next is measuring the
-Clock screen's CPU/PSS on the laptop, the remaining slice 0 baselines (phone
-background/active/battery, table probes), and the time-boxed Servo spike so
-A's foundation is decided by measurement.
+XFCE/X11 with only the headless compositor run measured. The first slice of A
+is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
+Next is measuring the Clock screen's CPU/PSS on the laptop, the remaining
+slice 0 baselines (phone background/active/battery, table probes), and the next
+`jawn-web` slices (DOM events, the JS runtime decision, CSS breadth, network)
+so A grows against the compatibility matrix while the legacy engines stay the
+fallback.

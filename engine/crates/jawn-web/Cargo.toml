@@ -1,0 +1,14 @@
+[package]
+name = "jawn-web"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "JawnOS's own web engine: HTML/CSS parsing, style, layout and painting into the jawn-ui scene."
+publish = false
+
+[lib]
+name = "jawn_web"
+path = "src/lib.rs"
+
+[dependencies]
+jawn-ui = { path = "../jawn-ui" }

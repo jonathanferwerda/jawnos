@@ -132,7 +132,11 @@ second line of defence.
 
 ## 5. Non-goals
 
-- **Not writing a browser engine from scratch.** JawnOS intends to own its engine (A) on a real Rust web-engine foundation — Servo is the candidate under evaluation, see `docs/compositor-backed-engine.md` — and does not grow HTML/CSS/JS from zero. Until that engine clears the house matrix, Qt WebEngine and WebKitGTK remain the reliability floor and fallback; the compositor scene spine (B) is a separate native layer.
+- **Engine A is JawnOS's own `jawn-web`.** It is a real, long-term engine built in
+  `engine/crates/jawn-web` (HTML/CSS/layout first, then JS and the rest of the
+  matrix). Until it clears the matrix, Qt WebEngine and WebKitGTK remain the
+  reliability floor and fallback; the compositor scene spine (B) is a separate
+  native layer.
 - **Not forking Chromium.** A fork is an engine with an unbounded maintenance tail, and it would not
   make the seam smaller.
 - **Not changing D7 today.** Qt WebEngine remains the default and only supported engine
@@ -162,7 +166,7 @@ measured engine that clears the house matrix below.
 | **WebKitGTK 4.1** | A smaller GTK-native host, packaged by most distros | `RTCPeerConnection` absent in the measured (Debian) build; screening rides the Qt sidecar there, remote desktop now terminates in the video engine (`jawn-video` `remote` feature, no Chromium needed) | **Taken**, opt-in and capability-gated (`gtk_shell.py`, probed `rtc`). On builds that ship WebRTC it is a full engine. |
 | **Ladybird** | An independent engine with a real RTC stack | VP8-only send, no `getDisplayMedia`, no host bridge; not embeddable (LibWebView is a C++ application framework) and not distro-packaged | **Deferred.** Revisit only with an embedding story; the seam reserves the name and the launcher refuses it. |
 | **WebView2** | Already the Windows lane (`webview/JawnOSShell.exe`) | The Linux seam does not cover it yet | The next engine to put behind the seam, because it already ships. |
-| **Servo** | Rust web engine, Linux/Android, WebGL/WebGPU, WebView API in progress | Needs a spike against the house matrix (RTC, capture, media, storage, Android bridges); JS runtime is SpiderMonkey (C++); upstream no-AI policy limits contributed patches | **Candidate foundation for the A engine** (`docs/compositor-backed-engine.md`), not a drop-in host today. |
+| **Servo** | Rust web engine, Linux/Android, WebGL/WebGPU, WebView API in progress | Needs a spike against the house matrix (RTC, capture, media, storage, Android bridges); JS runtime is SpiderMonkey (C++); upstream no-AI policy limits contributed patches | **Reference engine and prior candidate**; A is JawnOS's own `jawn-web` (`docs/compositor-backed-engine.md`) |
 | **CEF / Electron** | Same Chromium cost, larger bundle | No CPU advantage over Qt WebEngine | Not worth hosting. |
 
 A candidate is a full engine only when it clears the rows the house needs — `rtc`, `get_user_media`,

@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-23 on the tree at v0.1.6909 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-23 on the tree at v0.1.6915 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -14,7 +14,8 @@ measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files)
    is not blocked by anything here.
 3. **Engine path: B checkpoint now, A long-term.** The web UI stays the fallback while the
    compositor-backed engine is built: B is the native engine spine and one native screen on table,
-   laptop and phone; A is the long-term engine that renders the current WebUI (`docs/compositor-backed-engine.md`).
+   laptop and phone; A is JawnOS's own `jawn-web` engine that renders arbitrary HTML/CSS/JS
+   (`docs/compositor-backed-engine.md`).
 4. **This season is installation and idle cost**, because those are felt daily.
 
 ## This season — three finishable steps
@@ -62,7 +63,7 @@ navigation applied at most every five seconds.
 | Perl server | **kept** — no rewrite this season |
 | Full rewrite (Go or Rust) | **deferred**; revisit only on the triggers below |
 | Windows/macOS roadmap | **active** (`docs/platform-roadmap.md`) |
-| Native UI / engine | **B checkpoint now; A long-term** — Rust engine spine in `engine/crates/jawn-ui`; language-neutral seam, see `docs/compositor-backed-engine.md` |
+| Native UI / engine | **B checkpoint now; A long-term** — Rust engine spine in `engine/crates/jawn-ui`; A is JawnOS's own `jawn-web` engine in `engine/crates/jawn-web`; language-neutral seam, see `docs/compositor-backed-engine.md` |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
 | Prolog/Datalog reasoning layer | **first slice built** — a bounded, stratified Datalog evaluator plus the read-only Health derivation and its shared projection; the Health window renders it, the voice, Guide, associate, peer rail and wrist read it behind their own gates, the Handbook Today ghost line carries the unprompted rest hint, the clothesline rail leads with a per-request Rest? pill, and a greeting-only voice turn carries the hint. See `docs/affect-roadmap.md` |
 
@@ -118,4 +119,4 @@ is part of the change it describes: update the owning doc in the same commit (sk
 ## Not this season
 
 No server rewrite · no template or web-UI deletion · no full engine cutover this season (B checkpoint
-starts; A is the long-term engine) · no new OS-image work beyond keeping `mkosi` building.
+starts; A's own `jawn-web` engine builds in slices) · no new OS-image work beyond keeping `mkosi` building.
