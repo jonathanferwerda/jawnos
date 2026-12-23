@@ -293,6 +293,13 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `examples/host` opened a toplevel at the compositor's 956x516 configure size,
   presented one frame and stayed idle for 2 s; `wayland_demo` presented its two
   frames and exited cleanly.
+- **Host binaries staged 2026-12-23:** `scripts/build_web.pl` builds
+  `engine/crates/jawn-ui/src/bin/jawn_ui_host.rs` as `jawn-ui-host` and
+  `engine/crates/jawn-web/src/bin/jawn_web.rs` as `jawn-web` (`render` writes a
+  PPM, `host` presents a page in a Wayland toplevel), both behind the `wayland`
+  feature, and stages them as `perl/ui/jawn-ui-host` and `perl/web/jawn-web`.
+  The git watcher restages a staged host with `--if-stale` after a pull;
+  `t/2109-web-engine-build.t` covers the build and staleness rules.
 - Damage-clipped CPU painting landed 2026-12-23: `RenderTarget::clear_rect`
   replaces only the damage rectangle and `Scene::paint_damage` clips every node
   (fill, rounded rect, circle and bitmap text) to it, so `Host::render` repaints

@@ -122,6 +122,10 @@ sub parse_quiet {
 	is( $err, '', '--model is accepted' );
 	is( $opt->{model}, '/models/ggml-small.en-q5_1.bin', 'and takes the path' );
 
+	( $opt, $err ) = parse_quiet('--if-stale');
+	is( $err, '', '--if-stale is accepted' );
+	ok( $opt->{if_stale}, 'and sets the stale check' );
+
 	( $opt, $err ) = parse_quiet( '--help' );
 	is( $err, '', '--help is accepted' );
 	ok( $opt->{help}, 'and is recognised' );
@@ -528,6 +532,34 @@ OUT
 	my $cpu_text = do { local $/; <$cpu> };
 	close $cpu;
 	is( $cpu_text, "#!/bin/sh\necho cpu-sentinel\n", 'the CPU build is untouched' );
+}
+
+# --- --if-stale accepts a fresh binary and rebuilds after a source change ----
+{
+	my $dir = fixture();
+	local $ENV{'HOME'}               = "$dir/home";
+	local $ENV{'JAWNOS_WHISPER_SRC'} = "$dir/src";
+	local $ENV{'VULKAN_SDK'}         = "$dir/sdk";
+	local $ENV{'PATH'}               = "$dir/bin";
+	my $build_script = "$dir/scripts/whisper_build.pl";
+	my $bin          = "$dir/src/build-vulkan/bin/whisper-cli";
+
+	my ( $status, $out, $err ) = capture( $perl, $build_script, '--if-stale' );
+	is( $status, 0, '--if-stale builds when no Vulkan binary exists' ) or diag( $out . $err );
+	ok( -x $bin, 'and stages the Vulkan binary' );
+
+	( $status, $out, $err ) = capture( $perl, $build_script, '--if-stale' );
+	is( $status, 0, '--if-stale accepts the build it just made' ) or diag( $out . $err );
+	like( $out, qr/whisper-vulkan: fresh: /, 'and says fresh: with the binary' );
+	unlike( $out, qr/building /, 'without rebuilding' );
+
+	my $future = time + 30;
+	utime( $future, $future, "$dir/src/ggml/CMakeLists.txt" ) or die "utime: $!";
+	( $status, $out, $err ) = capture( $perl, $build_script, '--if-stale' );
+	is( $status, 0, '--if-stale rebuilds after a whisper.cpp source changes' )
+		or diag( $out . $err );
+	like( $out, qr/whisper-vulkan: rebuilding: source is newer/, 'and names the source staleness' );
+	like( $out, qr/whisper-vulkan: built: /, 'then builds the Vulkan binary' );
 }
 
 # --- a bench run records threads, model and measured times in the marker ----

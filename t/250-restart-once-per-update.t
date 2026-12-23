@@ -136,6 +136,24 @@ ok($grep_at < $ask_at, 'and before it asks for the restart');
 like($git, qr/grep_cargo \|\| -x '\.\/perl\/grep\/jawnos-grep'.*?build_grep\.pl/s,
 	'and builds when cargo is present or a helper is already staged');
 
+# The web/UI engine hosts are staged the same way, only where one is already
+# present so a server never pays for a Wayland host it does not run.
+my $web_at = index($git, "build_web.pl', '--if-stale'");
+ok($web_at >= 0, 'the watcher restages the web/UI engine hosts');
+ok($web_at > $installs_at && $web_at < $ask_at,
+	'after the installs and before the restart');
+like($git, qr/-x '\.\/perl\/web\/jawn-web' \|\| -x '\.\/perl\/ui\/jawn-ui-host'.*?build_web\.pl/s,
+	'and only when a web or UI host is already staged');
+
+# whisper.cpp's Vulkan build is external but still restaged when this machine
+# has built one (the marker exists) and the checkout is present.
+my $whisper_at = index($git, "whisper_build.pl', '--if-stale'");
+ok($whisper_at >= 0, 'the watcher restages a stale whisper Vulkan build');
+ok($whisper_at > $installs_at && $whisper_at < $ask_at,
+	'after the installs and before the restart');
+like($git, qr/whisper-vulkan\.json.*?whisper_build\.pl/s,
+	'and only when this machine has a whisper Vulkan marker');
+
 # The SCO helper and the desktop compositor are per-machine builds too: a pull
 # restages each when a binary is already staged and a C source moved.
 my $sco_at = index($git, "build_sco.pl', '--if-stale'");

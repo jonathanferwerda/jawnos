@@ -376,7 +376,9 @@ sub git_watcher_check {
 			$log_restage->("build failed ($why): $tail");
 			return;
 		}
-		my ($engine_line) = reverse grep { /^(?:built|fresh):/ } @out;
+		my ($engine_line) = reverse grep {
+			/^(?:built|fresh):/ || /^[A-Za-z0-9_-]+: (?:built|fresh):/
+		} @out;
 		$log_restage->($engine_line) if defined $engine_line;
 	};
 	# The audio engine is a build artifact like the desktop install: a pull that
@@ -418,6 +420,25 @@ sub git_watcher_check {
 	if ( ( $grep_cargo || -x './perl/grep/jawnos-grep' )
 		&& -f './scripts/build_grep.pl' && -f './scripts/jawnos_grep/Cargo.toml' ) {
 		$restage_engine->('grep helper', $^X, './scripts/build_grep.pl', '--if-stale');
+	}
+	# The web and UI engine hosts are per-machine Rust builds too: only a
+	# machine that already has one restages them, so a server never pays for a
+	# Wayland host it does not run.
+	if ( ( -x './perl/web/jawn-web' || -x './perl/ui/jawn-ui-host' )
+		&& -f './scripts/build_web.pl' && -f './engine/Cargo.toml' ) {
+		$restage_engine->('web/UI engine hosts', $^X, './scripts/build_web.pl', '--if-stale');
+	}
+	# whisper.cpp's Vulkan build lives outside the tree but is still a per-machine
+	# artifact: a machine that has built one restages it when the checkout or the
+	# build script moved.
+	my $whisper_src = $ENV{'JAWNOS_WHISPER_SRC'};
+	$whisper_src = &subs::home('~/whisper.cpp')
+		unless defined $whisper_src && length $whisper_src;
+	my $whisper_marker = &subs::home('~/.local/share/jawnos/whisper/whisper-vulkan.json');
+	if ( -f $whisper_marker && -d $whisper_src
+		&& -f "$whisper_src/CMakeLists.txt"
+		&& -f './scripts/whisper_build.pl' ) {
+		$restage_engine->('whisper vulkan', $^X, './scripts/whisper_build.pl', '--if-stale');
 	}
 	# The SCO gateway helper is a per-machine C build like the Rust engines: a
 	# machine that already has one restages it after a pull, so a change to the

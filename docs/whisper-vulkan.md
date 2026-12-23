@@ -62,10 +62,17 @@ Options:
 --source DIR      another whisper.cpp checkout
 --build-dir DIR   another build directory (build/ is refused)
 --jobs N          parallelism, default 4, capped at 4
+--if-stale        rebuild only when the source, marker or build script moved
 --bench FILE      build, then measure CPU and Vulkan on 60 s of the file
 --threads N       benchmark threads, default 4, capped at 4
 --model PATH      benchmark model, default a discovered ggml-base.bin
 ```
+
+`--if-stale` answers `fresh: BIN` (exit 0) when the marker's commit still
+matches the source, the binary exists and neither the source tree nor
+`scripts/whisper_build.pl` is newer than it. The git watcher runs it after a
+pull on a machine that already has the marker, so a moved whisper.cpp checkout
+or a changed build script rebuilds the Vulkan binary.
 
 The CPU and Vulkan benchmarks each run with `--threads`, not `--jobs`; the
 two are separate knobs. `--model` takes any `ggml-*.bin`, so a larger model

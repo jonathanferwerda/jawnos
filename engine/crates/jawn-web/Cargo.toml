@@ -15,6 +15,13 @@ jawn-ui = { path = "../jawn-ui" }
 
 [features]
 default = []
+# Present the page in a Wayland toplevel through the jawn-ui host adapter.
+wayland = ["jawn-ui/wayland"]
 # Link the system SpiderMonkey 128 through c/spidermonkey_shim.cpp; build.rs
 # needs MOZJS_INCLUDE_DIR and MOZJS_LIB_DIR (docs/compositor-backed-engine.md).
 spidermonkey = []
+
+[[bin]]
+name = "jawn-web"
+path = "src/bin/jawn_web.rs"
+required-features = ["wayland"]

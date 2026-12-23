@@ -161,6 +161,12 @@ like($toml, qr/name = "host"[\s\S]*required-features = \["wayland"\]/,
 	'the runnable host example is gated on the wayland feature');
 like($toml, qr/name = "clock"[\s\S]*required-features = \["wayland"\]/,
 	'the Clock screen example is gated on the wayland feature');
+like($toml, qr/name = "jawn-ui-host"[\s\S]*path = "src\/bin\/jawn_ui_host\.rs"[\s\S]*required-features = \["wayland"\]/,
+	'the staged UI host bin is gated on the wayland feature');
+like(read_file("$crate/src/bin/jawn_ui_host.rs"), qr/WaylandHost::open/,
+	'the UI host bin opens the Wayland host');
+like(read_file("$root/scripts/build_web.pl"), qr/jawn-ui-host/,
+	'and scripts/build_web.pl stages it');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 like($doc, qr/\*\*A \(destination\):\*\*/, 'the design note names A as the destination');

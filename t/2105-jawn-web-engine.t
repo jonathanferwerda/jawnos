@@ -38,6 +38,16 @@ like(read_file("$crate/src/layout.rs"),
 	'and carries a wrapping test');
 like(read_file("$crate/examples/render.rs"), qr/render_html/,
 	'a render example writes a frame');
+like(read_file("$crate/src/bin/jawn_web.rs"), qr/Page::parse/,
+	'a staged host binary parses a page');
+like(read_file("$crate/src/bin/jawn_web.rs"), qr/WaylandWindow::open/,
+	'and can present it in a Wayland toplevel');
+like(read_file("$crate/Cargo.toml"), qr/^wayland = \["jawn-ui\/wayland"\]$/m,
+	'the wayland feature opts into the jawn-ui adapter');
+like(read_file("$crate/Cargo.toml"), qr/name = "jawn-web"[\s\S]*required-features = \["wayland"\]/,
+	'the host bin is gated on wayland');
+like(read_file("$root/scripts/build_web.pl"), qr/jawn-web/,
+	'and scripts/build_web.pl stages it');
 like(read_file("$crate/src/runtime.rs"), qr/pub trait JsRuntime/,
 	'the neutral JavaScript runtime seam is present');
 like(read_file("$crate/src/runtime.rs"), qr/pub struct NullRuntime/,

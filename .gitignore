@@ -96,6 +96,9 @@ perl/sco/sco_helper
 # --- The grep prefilter helper: built per machine by scripts/build_grep.pl ---
 /perl/grep/
 /scripts/jawnos_grep/target/
+# --- The web/UI engine hosts: built per machine by scripts/build_web.pl. ---
+/perl/web/
+/perl/ui/
 
 # Agent worktrees: one per task, never tracked (docs/AGENTS-concurrency.md).
 /.worktrees/

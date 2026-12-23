@@ -47,8 +47,9 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   installers: `docs/AGENTS-restart.md`, `docs/docker.md`, `docs/install-updates.md`. Engine builds:
   `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl --if-stale`, the optional grep
   helper `scripts/build_grep.pl --if-stale` (`scripts/jawnos_grep/` → `perl/grep/jawnos-grep`),
-  the SCO helper `scripts/build_sco.pl --if-stale` and the compositor's `build.sh --if-stale` /
-  `build-lock.sh --if-stale`.
+  the web/UI hosts `scripts/build_web.pl --if-stale`, the SCO helper `scripts/build_sco.pl
+  --if-stale`, the compositor's `build.sh --if-stale` / `build-lock.sh --if-stale`, and the
+  external `scripts/whisper_build.pl --if-stale`.
 
 
 ## Many agents at once

@@ -121,7 +121,9 @@ is green; their builds are comparisons, not the base.
    `src/css.rs` (rules/selectors/specificity/declarations), `src/style.rs`
    (UA defaults, cascade, inline style, inheritance, colours/lengths),
    `src/layout.rs` (block/inline layout, wrapping, alignment, painting into the
-   retained scene), `examples/render.rs` (PPM). `Page::parse`, `Page::scene`,
+   retained scene), `examples/render.rs` (PPM), and the staged `jawn-web` host
+   (`src/bin/jawn_web.rs`: `render` to PPM or `host` in a Wayland toplevel,
+   built and staged by `scripts/build_web.pl`). `Page::parse`, `Page::scene`,
    `Page::frame`, `render_html`. No networking, images or form-control layout yet.
    **CSS/layout breadth started 2026-12-23:** `width` (pixels or percent),
    `min-width`/`max-width`, horizontal `margin: auto` centring and `border`

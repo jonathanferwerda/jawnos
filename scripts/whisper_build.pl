@@ -3,6 +3,7 @@
 # Intel/AMD iGPU on Linux, beside (never over) the CPU build.
 #
 #   perl scripts/whisper_build.pl [--jobs N] [--source DIR] [--build-dir DIR]
+#   perl scripts/whisper_build.pl --if-stale
 #   perl scripts/whisper_build.pl --bench /path/to/episode.mkv [--threads N] [--model PATH]
 #
 # The source is $ENV{JAWNOS_WHISPER_SRC} when set, else ~/whisper.cpp. The build
@@ -23,6 +24,11 @@
 #   gpu       lowercase vendorID:deviceID, e.g. 8086:46a8
 #   built_at  UTC ISO-8601 timestamp
 #   commit    source short commit, or the CMake version when it is not a git tree
+#
+# --if-stale answers `fresh: BIN` (exit 0) when the marker's commit still
+# matches the source, the built binary exists and the build script and source
+# files are not newer than it. A pull and the git watcher call it so a moved
+# whisper.cpp checkout or a changed build script rebuilds the Vulkan binary.
 #
 # After a successful --bench the marker records the result twice: `bench` is the
 # latest run, and `benches` maps the model's file name to its own run
@@ -66,6 +72,7 @@ my @ARCH_PACKAGES = qw(
 sub usage_text {
 	return <<"USAGE";
 usage: perl scripts/whisper_build.pl [--jobs N] [--source DIR] [--build-dir DIR]
+       perl scripts/whisper_build.pl --if-stale
        perl scripts/whisper_build.pl --bench FILE [--threads N] [--model PATH]
 
 Build whisper.cpp with the Vulkan (iGPU) backend into a separate directory.
@@ -73,6 +80,7 @@ Build whisper.cpp with the Vulkan (iGPU) backend into a separate directory.
   --jobs N        compile parallelism; default $DEFAULT_JOBS, capped at $MAX_JOBS
   --source DIR    whisper.cpp checkout; default \$JAWNOS_WHISPER_SRC or ~/whisper.cpp
   --build-dir DIR build directory; default <source>/build-vulkan, never build/
+  --if-stale      build only when the source, marker or build script moved
   --bench FILE    build, then time the CPU and Vulkan binaries on 60 s of audio
   --threads N     benchmark threads; default $DEFAULT_THREADS, capped at $MAX_THREADS
   --model PATH    benchmark model; default a discovered ggml-base.bin
@@ -96,6 +104,7 @@ sub parse_args {
 		build_dir      => undef,
 		bench          => undef,
 		model          => undef,
+		if_stale       => 0,
 		help           => 0,
 	);
 
@@ -109,6 +118,7 @@ sub parse_args {
 			'build-dir|b=s' => \$opt{build_dir},
 			'bench=s'      => \$opt{bench},
 			'model|m=s'    => \$opt{model},
+			'if-stale'     => \$opt{if_stale},
 			'help|h'       => \$opt{help},
 		);
 	};
@@ -305,6 +315,38 @@ sub source_label {
 	my ($src) = @_;
 	my @parts = grep { length } (source_commit($src), source_version($src));
 	return @parts ? join(' ', @parts) : 'unknown version';
+}
+
+# The newest file that can change the Vulkan binary. The CPU build, the Vulkan
+# build directory, models and git metadata are not sources.
+sub source_newest_mtime {
+	my ($src, $build) = @_;
+	my $newest = 0;
+	my $build_norm = defined $build && length $build ? normalize_path($build) : '';
+	File::Find::find(
+		{
+			no_chdir => 1,
+			preprocess => sub {
+				my @keep;
+				for my $name (@_) {
+					next if $name eq '.' || $name eq '..';
+					next if $name eq '.git' || $name eq 'models' || $name =~ /\Abuild(?:-|\z)/;
+					my $path = normalize_path(
+						File::Spec->catfile($File::Find::dir, $name));
+					next if $build_norm ne '' && path_within($path, $build_norm);
+					push @keep, $name;
+				}
+				return @keep;
+			},
+			wanted => sub {
+				return unless -f $_;
+				my $mtime = (stat($_))[9];
+				$newest = $mtime if defined $mtime && $mtime > $newest;
+			},
+		},
+		$src
+	);
+	return $newest;
 }
 
 # --- dependencies and the device --------------------------------------------
@@ -719,6 +761,33 @@ sub record_bench {
 	return 1;
 }
 
+# Why a --if-stale run must rebuild, or '' when the built binary is current.
+sub stale_reason {
+	my (%args) = @_;
+	my $src    = $args{src};
+	my $build  = $args{build};
+	my $marker = $args{marker};
+	my $bin    = whisper_binary($build);
+	return 'no built Vulkan binary at '
+		. File::Spec->catfile($build, 'bin', 'whisper-cli')
+		unless defined $bin;
+	my $info = read_marker($marker);
+	return "no marker at $marker" unless ref $info eq 'HASH';
+	my $recorded_path = normalize_path($info->{path} // '');
+	return "marker points at $recorded_path, not $bin"
+		if $recorded_path ne normalize_path($bin);
+	my $revision = source_revision($src);
+	my $recorded = defined $info->{commit} ? $info->{commit} : '';
+	return "source changed ($recorded -> $revision)" if $recorded ne $revision;
+	my $bin_mtime = (stat($bin))[9] || 0;
+	my $newest = source_newest_mtime($src, $build);
+	return "source is newer than $bin" if $newest > $bin_mtime;
+	my $script = abs_path(__FILE__) || __FILE__;
+	my $script_mtime = (stat($script))[9] || 0;
+	return "build script is newer than $bin" if $script_mtime > $bin_mtime;
+	return '';
+}
+
 # A rebuild of the same source keeps what was measured; a different commit
 # starts clean, because the binary changed. A marker from before the map
 # existed carries one `bench`, which is folded into the map.
@@ -968,6 +1037,17 @@ sub main {
 		return 2;
 	}
 
+	my $marker = marker_path();
+	if ($opt->{if_stale} && !defined $opt->{bench}) {
+		my $why = stale_reason(src => $src, build => $build, marker => $marker);
+		unless (length $why) {
+			my $current = whisper_binary($build);
+			print "$PROG: fresh: $current\n";
+			return 0;
+		}
+		print "$PROG: rebuilding: $why\n";
+	}
+
 	my $deps = inspect_dependencies();
 	if (@{ $deps->{missing} }) {
 		print STDERR "$PROG: " . missing_dependency_report($deps->{missing}) . "\n";
@@ -994,7 +1074,6 @@ sub main {
 		return 4;
 	}
 
-	my $marker  = marker_path();
 	my $old     = read_marker($marker);
 	my $payload = marker_payload(
 		path     => $bin,

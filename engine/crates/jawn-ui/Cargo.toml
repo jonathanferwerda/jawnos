@@ -26,6 +26,11 @@ wayland-client = { version = "0.31", optional = true, features = ["system"] }
 wayland-protocols = { version = "0.32", optional = true, features = ["client", "unstable"] }
 libc = { version = "0.2", optional = true }
 
+[[bin]]
+name = "jawn-ui-host"
+path = "src/bin/jawn_ui_host.rs"
+required-features = ["wayland"]
+
 [[example]]
 name = "bridge"
 path = "examples/bridge.rs"
