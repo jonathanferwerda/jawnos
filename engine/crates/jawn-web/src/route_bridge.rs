@@ -12,6 +12,18 @@
 //! `ok<TAB>json` or `error<TAB>message` out). A future HTTP or Rust transport
 //! implements the same trait, and a route moved into Rust keeps the same JS
 //! call.
+//!
+//! # Trust boundary
+//!
+//! `jawnos_route` is a privileged house surface: the catalogue validates a
+//! call's *shape* (known route, declared parameters, required values) but not
+//! whether the caller is trusted. It must only be installed on runtimes that
+//! drive the Manager's own first-party house-UI / protocol screens. Arbitrary
+//! remote web content goes through `Page::run_scripts_for_url`, which installs
+//! storage, cookie, fetch and XHR host functions but intentionally does **not**
+//! install this bridge. Installing `jawnos_route` for untrusted page script
+//! would let that script invoke any of the 196 Manager routes, including
+//! writes, with the engine process's privileges.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -152,6 +164,13 @@ impl<T: RouteTransport> RouteBridge<T> {
 impl<T: RouteTransport + Send + 'static> RouteBridge<T> {
     /// Register `jawnos_route` on the runtime seam and evaluate `ROUTE_SHIM_JS`
     /// so page script sees `jawnos.route(name, params)`.
+    ///
+    /// Security: this is a privileged house surface. Only install it for
+    /// trusted first-party house-UI / native route-page hosts
+    /// (`Page::install_route_bridge` / `Page::run_scripts_with_routes`). Do not
+    /// install it on a runtime that evaluates arbitrary remote web content;
+    /// `Page::run_scripts_for_url` deliberately omits it. See the module-level
+    /// trust boundary.
     pub fn install(mut self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
         runtime.define_host_function(
             ROUTE_HOST_FUNCTION,

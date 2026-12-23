@@ -25,6 +25,9 @@ use crate::storage::{parse_origin, CookieJar, Origin};
 /// Maximum number of redirects a `fetch` follows.
 pub const MAX_REDIRECTS: usize = 20;
 
+/// Maximum response size the plain-HTTP transport buffers (headers + body).
+pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
 /// JavaScript that installs a basic `fetch` returning an immediately resolved
 /// response object over the `__jawn_fetch*` host functions.
 pub const FETCH_SHIM_JS: &str = r#"
@@ -185,6 +188,19 @@ impl HttpRequest {
     pub fn to_http1(&self) -> Result<Vec<u8>, NetError> {
         let origin =
             parse_origin(&self.url).ok_or_else(|| NetError::InvalidUrl(self.url.clone()))?;
+        let method = self.method.to_ascii_uppercase();
+        if !is_http_token(&method) {
+            return Err(NetError::Http(format!(
+                "invalid HTTP method: {:?}",
+                self.method
+            )));
+        }
+        let target = request_target(&self.url);
+        if target.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
+            return Err(NetError::Http(
+                "request target contains control characters".to_string(),
+            ));
+        }
         let mut headers = self.headers.clone();
         if !headers.contains("host") {
             let host = match origin.port {
@@ -197,21 +213,26 @@ impl HttpRequest {
             headers.insert("Connection", "close");
         }
         let body_allowed = !matches!(
-            self.method.to_ascii_uppercase().as_str(),
+            method.as_str(),
             "GET" | "HEAD" | "DELETE" | "OPTIONS" | "TRACE"
         );
         if (!self.body.is_empty() || body_allowed) && !headers.contains("content-length") {
             headers.insert("Content-Length", &self.body.len().to_string());
         }
+        for (name, value) in headers.iter() {
+            if !is_http_token(name) {
+                return Err(NetError::Http(format!(
+                    "invalid HTTP header name: {name:?}"
+                )));
+            }
+            if value.bytes().any(|byte| byte == b'\r' || byte == b'\n') {
+                return Err(NetError::Http(format!(
+                    "header {name:?} value contains CR/LF"
+                )));
+            }
+        }
         let mut out = Vec::new();
-        out.extend_from_slice(
-            format!(
-                "{} {} HTTP/1.1\r\n",
-                self.method.to_ascii_uppercase(),
-                request_target(&self.url)
-            )
-            .as_bytes(),
-        );
+        out.extend_from_slice(format!("{method} {target} HTTP/1.1\r\n").as_bytes());
         for (name, value) in headers.iter() {
             out.extend_from_slice(name.as_bytes());
             out.extend_from_slice(b": ");
@@ -414,9 +435,15 @@ impl Transport for TcpTransport {
             .flush()
             .map_err(|error| NetError::Transport(format!("flush {address}: {error}")))?;
         let mut bytes = Vec::new();
-        stream
+        let mut limited = stream.take(MAX_RESPONSE_BYTES as u64 + 1);
+        limited
             .read_to_end(&mut bytes)
             .map_err(|error| NetError::Transport(format!("read {address}: {error}")))?;
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(NetError::Http(format!(
+                "response from {address} exceeds the {MAX_RESPONSE_BYTES} byte limit"
+            )));
+        }
         HttpResponse::parse_http1(&bytes, &request.url)
     }
 }
@@ -954,6 +981,18 @@ fn request_target(url: &str) -> String {
     }
 }
 
+fn is_http_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-'
+                        | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+                )
+        })
+}
+
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
@@ -1126,6 +1165,44 @@ mod tests {
         assert!(wire.contains("Host: example.com:8080\r\n"), "{wire}");
         assert!(wire.contains("Content-Length: 2\r\n"), "{wire}");
         assert!(wire.ends_with("\r\n\r\nhi"), "{wire}");
+    }
+
+    #[test]
+    fn rejects_crlf_injection_in_method_target_and_headers() {
+        let attack = HttpRequest {
+            method: "GET / HTTP/1.1\r\nX-Injected: yes\r\nZ".to_string(),
+            url: "http://example.com/a".to_string(),
+            headers: HeaderMap::new(),
+            body: Vec::new(),
+        };
+        assert!(attack.to_http1().is_err(), "injected method is rejected");
+
+        let attack = HttpRequest {
+            method: "GET".to_string(),
+            url: "http://example.com/a\r\nX-Injected: yes".to_string(),
+            headers: HeaderMap::new(),
+            body: Vec::new(),
+        };
+        assert!(attack.to_http1().is_err(), "injected target is rejected");
+
+        let mut headers = HeaderMap::new();
+        headers.insert("X-Evil", "v\r\nX-Injected: yes");
+        let attack = HttpRequest {
+            method: "GET".to_string(),
+            url: "http://example.com/a".to_string(),
+            headers,
+            body: Vec::new(),
+        };
+        assert!(attack.to_http1().is_err(), "injected header value is rejected");
+
+        let valid = HttpRequest {
+            method: "POST".to_string(),
+            url: "http://example.com/a?x=1".to_string(),
+            headers: HeaderMap::new(),
+            body: b"ok".to_vec(),
+        };
+        let wire = valid.to_http1().unwrap();
+        assert!(wire.starts_with(b"POST /a?x=1 HTTP/1.1\r\n"), "{wire:?}");
     }
 
     #[test]

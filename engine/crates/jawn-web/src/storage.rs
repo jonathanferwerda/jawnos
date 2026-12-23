@@ -253,6 +253,28 @@ impl CookieJar {
         header: &str,
         now: u64,
     ) -> Result<Option<Cookie>, CookieError> {
+        self.store_cookie(url, header, now, true)
+    }
+
+    /// Store a cookie set by page script (`document.cookie` /
+    /// `__jawn_cookie_set`). The non-HTTP API cannot create an HttpOnly cookie
+    /// and cannot overwrite or delete an existing HttpOnly cookie (RFC 6265).
+    pub fn store_cookie_from_script(
+        &self,
+        url: &str,
+        header: &str,
+        now: u64,
+    ) -> Result<Option<Cookie>, CookieError> {
+        self.store_cookie(url, header, now, false)
+    }
+
+    fn store_cookie(
+        &self,
+        url: &str,
+        header: &str,
+        now: u64,
+        from_http: bool,
+    ) -> Result<Option<Cookie>, CookieError> {
         let origin = parse_origin(url).ok_or_else(|| CookieError::InvalidUrl(url.to_string()))?;
         let mut parts = header.split(';');
         let pair = parts.next().unwrap_or("").trim();
@@ -302,8 +324,21 @@ impl CookieJar {
                 _ => {}
             }
         }
+        // HttpOnly is only honoured from a real HTTP Set-Cookie response;
+        // document.cookie cannot set the attribute.
+        let http_only = from_http && http_only;
         let (host_only, domain) = match domain_attr {
             Some(domain) => {
+                // Minimal public-suffix backstop: a single-label Domain is a
+                // TLD (e.g. "com"); accepting it would hand the cookie to every
+                // host in that TLD. Browsers use the Public Suffix List; until
+                // the engine ships one, refuse single-label domains. Multi-label
+                // public suffixes (co.uk, ...) still await the PSL.
+                if !domain.contains('.') {
+                    return Err(CookieError::InvalidCookie(format!(
+                        "refusing cookie for top-level domain {domain:?}"
+                    )));
+                }
                 if !domain_matches(&origin.host, &domain) {
                     return Err(CookieError::InvalidCookie(format!(
                         "domain {domain} does not match host {}",
@@ -321,6 +356,19 @@ impl CookieJar {
             None => None,
         };
         let mut cookies = self.lock();
+        if !from_http {
+            // RFC 6265: the non-HTTP (document.cookie) API must not evict or
+            // replace an existing HttpOnly cookie.
+            let protected = cookies.iter().any(|existing| {
+                existing.http_only
+                    && existing.name == name
+                    && existing.domain == domain
+                    && existing.path == path
+            });
+            if protected {
+                return Ok(None);
+            }
+        }
         cookies.retain(|cookie| {
             !(cookie.name == name && cookie.domain == domain && cookie.path == path)
         });
@@ -386,6 +434,19 @@ impl CookieJar {
             .join("; ")
     }
 
+    /// The `Cookie` header visible to page JavaScript (`document.cookie` /
+    /// `__jawn_cookie_header`): HttpOnly cookies are never exposed to script,
+    /// even though they are still attached to network requests by
+    /// [`CookieJar::header_for`].
+    pub fn header_for_script(&self, url: &str, now: u64) -> String {
+        self.cookies_for(url, now)
+            .into_iter()
+            .filter(|cookie| !cookie.http_only)
+            .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     /// Drop expired cookies and return how many were removed.
     pub fn prune_expired(&self, now: u64) -> usize {
         let mut cookies = self.lock();
@@ -405,7 +466,7 @@ impl CookieJar {
         runtime.define_host_function(
             "__jawn_cookie_header",
             Box::new(move |_args| {
-                Ok(JsValue::String(jar.header_for(&page_url, now_seconds())))
+                Ok(JsValue::String(jar.header_for_script(&page_url, now_seconds())))
             }),
         )?;
         let jar = self.clone();
@@ -417,7 +478,7 @@ impl CookieJar {
                     .first()
                     .and_then(JsValue::as_str)
                     .ok_or_else(|| JsError::new("cookie header must be a string"))?;
-                jar.store_set_cookie(&page_url, header, now_seconds())
+                jar.store_cookie_from_script(&page_url, header, now_seconds())
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
             }),
@@ -947,5 +1008,87 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_cookie_set", &["broken".into()])
             .is_err());
+    }
+
+    #[test]
+    fn httponly_cookies_hide_from_script_but_go_on_the_wire() {
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            "https://example.com/",
+            "sid=secret; Path=/; HttpOnly",
+            100,
+        )
+        .unwrap();
+        jar.store_set_cookie("https://example.com/", "theme=dark; Path=/", 100)
+            .unwrap();
+
+        // Network requests still attach the HttpOnly cookie.
+        let wire = jar.header_for("https://example.com/app", 101);
+        assert!(wire.contains("sid=secret"), "{wire}");
+        assert!(wire.contains("theme=dark"), "{wire}");
+
+        // Page JavaScript never sees the HttpOnly cookie.
+        let script = jar.header_for_script("https://example.com/app", 101);
+        assert!(!script.contains("sid=secret"), "{script}");
+        assert!(script.contains("theme=dark"), "{script}");
+
+        let mut runtime = RecordingRuntime::new();
+        jar.install_host_functions("https://example.com/", &mut runtime)
+            .unwrap();
+        let header = runtime
+            .call_global("__jawn_cookie_header", &[])
+            .unwrap();
+        let value = header.as_str().expect("a string cookie header");
+        assert!(!value.contains("sid=secret"), "{value}");
+        assert!(value.contains("theme=dark"), "{value}");
+    }
+
+    #[test]
+    fn script_cannot_overwrite_or_delete_an_httponly_cookie() {
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            "https://example.com/",
+            "sid=original; Path=/; HttpOnly",
+            100,
+        )
+        .unwrap();
+
+        // A document.cookie write with the same name/domain/path is ignored.
+        jar.store_cookie_from_script("https://example.com/", "sid=hijacked; Path=/", 101)
+            .unwrap();
+        let wire = jar.header_for("https://example.com/", 102);
+        assert!(wire.contains("sid=original"), "{wire}");
+        assert!(!wire.contains("hijacked"), "{wire}");
+
+        // JS cannot expire it either.
+        jar.store_cookie_from_script("https://example.com/", "sid=; Max-Age=0", 102)
+            .unwrap();
+        assert!(jar
+            .header_for("https://example.com/", 103)
+            .contains("sid=original"));
+
+        // A real HTTP Set-Cookie response can rotate it.
+        jar.store_set_cookie(
+            "https://example.com/",
+            "sid=rotated; Path=/; HttpOnly",
+            103,
+        )
+        .unwrap();
+        assert!(jar
+            .header_for("https://example.com/", 104)
+            .contains("sid=rotated"));
+    }
+
+    #[test]
+    fn refuses_a_single_label_domain_attribute() {
+        let jar = CookieJar::new();
+        // A TLD Domain would make the cookie a supercookie for every .com host.
+        assert!(matches!(
+            jar.store_set_cookie("https://evil.com/", "x=1; Domain=com", 0),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        // The parent domain itself is still allowed.
+        jar.store_set_cookie("https://example.com/", "x=1; Domain=example.com", 0)
+            .unwrap();
     }
 }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6969 - engine: jawn-web review hardening - HttpOnly, CRLF injection, supercookie, response cap
 - v0.1.6968 - engine: add A2 validity pseudo-classes and tab focus navigation
 - v0.1.6967 - engine: jawn-web text-stack seam (TextEngine) for measurement and line breaks
 - v0.1.6966 - compositor: xdg-decoration server-side policy
