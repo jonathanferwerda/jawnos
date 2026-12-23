@@ -4062,7 +4062,13 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 				. '&width=' . ($spec->{'width'} + 0)
 				. '&height=' . ($spec->{'height'} + 0)
 				. '&fps=' . ($spec->{'fps'} + 0);
-			$ua->websocket($full => sub {
+			# A camera frame is raw RGBA and far larger than Mojo's 256 KiB
+			# websocket default: build the transaction so the incoming cap matches
+			# the manager's own publish frame bound, or the first frame arrives
+			# as 1009 and the share closes.
+			my $wtx = $ua->build_websocket_tx($full);
+			$wtx->max_websocket_size($studio_video_frame_cap + 4096);
+			$ua->start($wtx => sub {
 				my ($ua, $tx) = @_;
 				unless ($tx && $tx->is_websocket) {
 					$st->{'closed'} = 1;

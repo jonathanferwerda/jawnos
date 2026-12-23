@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6871 - studio: raise the peer camera websocket frame cap on the consumer
 - v0.1.6870 - studio: keep the camera share peer user agent alive until the socket closes
 - v0.1.6869 - MCP: prewarm workers, reuse bridges, async ledger, isolate fetch
 - v0.1.6868 - engine: runnable host drives damage frames through Wayland
