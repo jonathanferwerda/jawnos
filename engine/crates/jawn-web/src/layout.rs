@@ -11,10 +11,11 @@
 //! borders become scene fills and text becomes scene text nodes, so the same
 //! damage/idle/host machinery in `jawn-ui` presents `jawn-web` output.
 
-use jawn_ui::{text_size, Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
+use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
+use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent, Length,
 };
@@ -179,12 +180,14 @@ fn outer_vertical(style: &ComputedStyle) -> i32 {
         + style.padding.bottom
 }
 
+/// The width of a text node with its whitespace collapsed, measured through
+/// the `TextEngine` seam.
 fn collapsed_text_width(text: &str, scale: i32) -> i32 {
-    let normalized: Vec<&str> = text.split_whitespace().collect();
-    if normalized.is_empty() {
+    let collapsed = text::engine().collapse(text);
+    if collapsed.is_empty() {
         return 0;
     }
-    text_size(&normalized.join(" "), scale).0
+    text::engine().width(&collapsed, scale)
 }
 
 /// Offset before the first item and extra space between items for
@@ -356,7 +359,7 @@ impl<'a> Layout<'a> {
             let mut height = 0;
             if !label.is_empty() {
                 let scale = style.font_scale;
-                let width = text_size(&label, scale).0.min(content_width).max(1);
+                let width = text::engine().width(&label, scale).min(content_width).max(1);
                 children.push(Node::text(
                     Rect::new(content_x, content_y, width, scale * GLYPH_HEIGHT),
                     &label,
@@ -1064,7 +1067,7 @@ impl LineState {
 
     fn push_word(&mut self, word: String, color: Color, scale: i32, span: Option<usize>) {
         if self.pending_space && !self.pieces.is_empty() {
-            let space_width = text_size(" ", scale).0;
+            let space_width = text::engine().space_width(scale);
             self.pieces.push(Piece {
                 text: " ".into(),
                 color,
@@ -1078,7 +1081,7 @@ impl LineState {
         }
         self.pending_space = false;
         self.pending_span = None;
-        let width = text_size(&word, scale).0;
+        let width = text::engine().width(&word, scale);
         self.pieces.push(Piece {
             text: word,
             color,
@@ -1281,7 +1284,7 @@ fn emit_atomic(
     lines: &mut Vec<LineState>,
 ) {
     let space_width = if current.pending_space && !current.pieces.is_empty() {
-        text_size(" ", 1).0
+        text::engine().space_width(1)
     } else {
         0
     };
@@ -1289,7 +1292,7 @@ fn emit_atomic(
         lines.push(std::mem::replace(current, LineState::new()));
     }
     if current.pending_space && !current.pieces.is_empty() {
-        let space_width = text_size(" ", 1).0;
+        let space_width = text::engine().space_width(1);
         current.pieces.push(Piece {
             text: " ".into(),
             color: Color::BLACK,
@@ -1324,21 +1327,17 @@ fn feed_text(
     current: &mut LineState,
     lines: &mut Vec<LineState>,
 ) {
-    let mut word = String::new();
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            if !word.is_empty() {
-                emit_word(&word, color, scale, span, width, current, lines);
-                word.clear();
+    let engine = text::engine();
+    for piece in engine.pieces(text) {
+        match piece {
+            TextPiece::Space => {
+                current.pending_space = true;
+                current.pending_span = span;
             }
-            current.pending_space = true;
-            current.pending_span = span;
-        } else {
-            word.push(ch);
+            TextPiece::Word(word) => {
+                emit_word(&word, color, scale, span, width, current, lines)
+            }
         }
-    }
-    if !word.is_empty() {
-        emit_word(&word, color, scale, span, width, current, lines);
     }
 }
 
@@ -1351,14 +1350,23 @@ fn emit_word(
     current: &mut LineState,
     lines: &mut Vec<LineState>,
 ) {
-    let word_width = text_size(word, scale).0;
+    let engine = text::engine();
+    let word_width = engine.width(word, scale);
     let space_width = if current.pending_space && !current.pieces.is_empty() {
-        text_size(" ", scale).0
+        engine.space_width(scale)
     } else {
         0
     };
     if !current.pieces.is_empty() && current.width + space_width + word_width > width {
         lines.push(std::mem::replace(current, LineState::new()));
+    }
+    if current.pieces.is_empty() && word_width > width {
+        if let Some((head, tail)) = engine.split_to_fit(word, scale, width) {
+            current.push_word(head, color, scale, span);
+            lines.push(std::mem::replace(current, LineState::new()));
+            emit_word(&tail, color, scale, span, width, current, lines);
+            return;
+        }
     }
     current.push_word(word.to_string(), color, scale, span);
 }
@@ -1480,6 +1488,17 @@ mod tests {
         let mut out = String::new();
         collect(&document.children, &mut out);
         out
+    }
+
+    #[test]
+    fn long_cjk_words_break_between_ideographs() {
+        let document = parse("<p>中中中中中中</p>");
+        let sheet = StyleSheet::parse("p { margin: 0; padding: 0; }");
+        let scene = render_scene(&document, &sheet, 20, 60);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.len() >= 2, "expected a break, got {texts:?}");
+        let ys: Vec<i32> = texts.iter().map(|(rect, ..)| rect.y).collect();
+        assert!(ys.iter().max() > ys.iter().min(), "expected a second line");
     }
 
     #[test]

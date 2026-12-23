@@ -29,6 +29,7 @@ mod runtime;
 mod spidermonkey;
 mod storage;
 mod style;
+mod text;
 mod websocket;
 mod xhr;
 

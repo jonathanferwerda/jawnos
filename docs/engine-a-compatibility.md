@@ -133,6 +133,10 @@ is green; their builds are comparisons, not the base.
    margins, sizes/paints the border box, paints inline element
    background/border/padding boxes around each line run and lays out a
    `display: inline-block` element as an atomic box on the line.
+   **Text-stack seam started 2026-12-23:** `src/text.rs` (`TextEngine` trait,
+   `UiTextEngine` default) measures and splits text for layout, with breaks at
+   whitespace, after `-` and between CJK ideographs; fonts/shaping/bidi plug in
+   behind the trait.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, justify-content, align-items, gap, grow/shrink/basis and the
    `flex` shorthand resolve in `src/style.rs` and lay out in `src/layout.rs`'s
@@ -212,7 +216,7 @@ is green; their builds are comparisons, not the base.
    (ScreenMode/WindowProfile, page-window app_id binding, unified runner; see `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
-   breadth (floats, flex wrap, grid, percentage padding/margins, text stack);
+   breadth (floats, flex wrap, grid, percentage padding/margins);
    images/replaced elements; form control layout/focus/IME; WebSocket event-loop/host transports;
    profiles/IndexedDB/persistent cache; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.

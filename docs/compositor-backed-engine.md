@@ -538,8 +538,18 @@ channel) remain.
   `nested_inline_spans_paint_outer_first_and_padding_extends_the_box`,
   `inline_block_sits_on_the_line_as_an_atomic_box`,
   `inline_block_uses_declared_width_and_clamps_to_the_line`) and
-  `t/2105-jawn-web-engine.t`. Floats, percentage padding/margins and the text
-  stack remain.
+  `t/2105-jawn-web-engine.t`. Floats, percentage padding/margins and flex wrap remain.
+- **Text-stack seam started 2026-12-23:** `src/text.rs` adds the dependency-free
+  `TextEngine` trait and `UiTextEngine` default: layout measures widths and
+  splits text into runs through `width`/`space_width`/`collapse`/`pieces`, and
+  breaks long runs at whitespace, after `-` and between CJK ideographs
+  (`break_before`/`split_to_fit`). Fonts, shaping, line-break and bidi plug in
+  as another impl with no layout change. Tests: the crate's text tests
+  (`ui_engine_collapses_runs_of_whitespace`,
+  `ui_engine_measures_through_the_ui_metrics`,
+  `ui_engine_offers_space_hyphen_and_cjk_break_opportunities`,
+  `ui_engine_splits_text_into_words_and_collapsed_spaces`,
+  `long_cjk_words_break_between_ideographs`) and `t/2105-jawn-web-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),
@@ -795,7 +805,7 @@ channel) remain.
   Tests: the crate's `screen_mode` tests and `t/2110-engine-window-mode.t`.
 - Next slices: finishing the protocol screen platform (app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth (floats, flex wrap, grid, percentage padding/margins, text stack),
+  breadth (floats, flex wrap, grid, percentage padding/margins),
   images/replaced elements, form control layout/focus/IME,
   WebSocket event-loop/host transports, profiles/IndexedDB/persistent cache, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
@@ -844,7 +854,7 @@ engineering ranges, not commitments.
 | --- | --- | --- | --- |
 | A1 Protocol screen platform | generic Manager `UiState` stream route + transport, widget/role set (input/IME, list/scroll, image, focus), per-window solo/coordinator switch, port 2–3 real apps | 1–2 | 4–5 weeks |
 | A2 DOM + events | DOM tree/mutation/query, event dispatch, style/layout invalidation, forms basics | 1–2 | 5–6 weeks |
-| A3 CSS/layout + Rust text stack | box model, borders/backgrounds, inline boxes, floats, flex/grid, replaced elements; shaping/fonts/line-break/bidi, IME | 1 | 5–6 weeks |
+| A3 CSS/layout + Rust text stack | box model, borders/backgrounds, inline boxes, floats, flex/grid, replaced elements; shaping/fonts/line-break/bidi, IME (text seam landed, UI bitmap metrics) | 1 | 5–6 weeks |
 | A4 JS runtime integration | neutral `JsRuntime` seam, embed V8 or SpiderMonkey, DOM/event-loop/host-callback/network bindings, promises/async, modules; `jawnjs` stays a parallel long-term track | 1–2 | 4–6 weeks |
 | A5 Networking + storage | fetch/XHR, WebSocket, cookies/cache/TLS/trust, origin/profile, localStorage/IndexedDB, service-worker guard, downloads | 1 | 5–6 weeks |
 | A6 Process + security | multiprocess host/renderer split, sandbox, IPC, site isolation, crash recovery, permission broker, update cadence | 1–2 | 5–7 weeks |
