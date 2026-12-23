@@ -86,6 +86,12 @@ ring inset from the element edge, inspect the image, not CSS:
 - Refresh path: `perl scripts/optimize_images.pl --webp-cache ~/.president/asset_webp
   --webp-cache-only --min-bytes 0`; the pull hook (`JAWNOS_WEBP_REFRESH`) runs the
   same pass after a landing.
+- The WebP response must carry the sidecar's own `ETag` and `Last-Modified`, not the
+  static source's (`lib/JawnOS.pm` `negotiate_public_webp`). Otherwise a browser
+  revalidates a rebuilt mirror against the unchanged SVG and keeps the old
+  white-corner WebP. Check with `curl -sk -H 'Accept: image/webp' -D - -o /dev/null URL`
+  and the page's `fetch(url,{cache:'force-cache'})`; a reload alone won't repair a
+  cache entry keyed to the source's validators.
 
 ## 3. Pixel sanity checks
 

@@ -96,11 +96,17 @@ is($t->tx->res->headers->content_type, 'image/webp',
 	'the WebP representation is chosen');
 like($t->tx->res->headers->vary // '', qr/Accept/i, 'Vary names Accept');
 is($t->tx->res->body, $webp, 'the sidecar bytes are served, not the PNG');
+my $webp_etag = $t->tx->res->headers->etag;
+my $webp_lm   = $t->tx->res->headers->last_modified;
 
 $t->get_ok('/images/logo.png')->status_is(200);
 is($t->tx->res->headers->content_type, 'image/png',
 	'a browser without WebP gets the PNG');
 is($t->tx->res->body, $png, 'the PNG is untouched');
+isnt($webp_etag, $t->tx->res->headers->etag,
+	'the WebP representation has its own ETag');
+isnt($webp_lm, $t->tx->res->headers->last_modified,
+	'and its own Last-Modified');
 
 $t->get_ok('/images/logo.png', { Accept => 'image/webp;q=0' })->status_is(200);
 is($t->tx->res->headers->content_type, 'image/png', 'q=0 is a refusal');
@@ -124,9 +130,26 @@ $t->get_ok('/images/icon.svg', { Accept => 'image/webp' })->status_is(200);
 is($t->tx->res->headers->content_type, 'image/webp',
 	'the SVG reference serves its WebP sidecar');
 is($t->tx->res->body, $webp, 'the raster bytes are served, not the SVG');
+my $svg_webp_etag = $t->tx->res->headers->etag;
+my $svg_webp_lm   = $t->tx->res->headers->last_modified;
 $t->get_ok('/images/icon.svg')->status_is(200);
 is($t->tx->res->headers->content_type, 'image/svg+xml',
 	'a browser without WebP gets the SVG');
 is($t->tx->res->body, $svg_bytes, 'the SVG is untouched');
+isnt($svg_webp_etag, $t->tx->res->headers->etag,
+	'the SVG sidecar ETag differs from the SVG ETag');
+isnt($svg_webp_lm, $t->tx->res->headers->last_modified,
+	'and its Last-Modified differs from the SVG');
+
+# A rebuilt sidecar changes the representation at the same URL; a browser
+# revalidating with the old validators must see a fresh response, not 304.
+my $webp2 = "RIFF\x10\x00\x00\x00WEBP" . ('W' x 100);
+write_raw($svg_sidecar, $webp2);
+utime($svg_mtime + 20, $svg_mtime + 20, $svg_sidecar) or die "utime rebuilt sidecar: $!";
+$t->get_ok('/images/icon.svg', { Accept => 'image/webp' })->status_is(200);
+is($t->tx->res->body, $webp2, 'the rebuilt sidecar is served');
+isnt($t->tx->res->headers->etag, $svg_webp_etag, 'the rebuilt sidecar changes the ETag');
+isnt($t->tx->res->headers->last_modified, $svg_webp_lm,
+	'and its Last-Modified');
 
 done_testing();

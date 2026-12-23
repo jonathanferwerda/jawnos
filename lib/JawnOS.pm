@@ -7,6 +7,8 @@ package JawnOS;
 
 use Mojo::Base 'Mojolicious';
 
+use Mojo::Date;
+use Mojo::Util ();
 use Time::HiRes ();
 
 # Response compression. A rendered app window is ~42 KB of HTML and gzips to
@@ -423,6 +425,11 @@ sub negotiate_public_webp {
 	$headers->vary('Accept');
 	$headers->remove('Content-Length');
 	$headers->cache_control('private, max-age=300, must-revalidate');
+	# The validators must name the representation being sent. The static lookup
+	# set them from the source file; leaving them there lets a browser revalidate
+	# a rebuilt mirror against the unchanged source and keep the old sidecar.
+	$headers->etag('"' . Mojo::Util::md5_sum($bytes) . '"');
+	$headers->last_modified(Mojo::Date->new($side_mtime)->to_string);
 	$res->body($bytes);
 	return 1;
 }
