@@ -27,6 +27,48 @@ every landing touches:
   150-second wait for a verdict; ten agents asking at once queue, time out and report failures for
   work that was fine. Only the lander restarts.
 
+## The claim board (before the edit)
+
+A worktree isolates files, not intent. Two agents can make a worktree each and still pick the same
+feature, the same doc, or the same file. The shared claim board answers "who is working on what"
+before the first edit, where the land queue only sees work after it is committed and
+`.shots/AGENT-CHECKPOINT.md` stays inside one worktree.
+
+Claims live in `<git-common-dir>/agent-claims/` — untracked, never committed, shared by the primary
+checkout and every linked worktree on the box, beside `land-queue/`. One JSON file per claim. The
+tool is `scripts/agent_claim.pl`:
+
+- **Claim before you edit.** After `git worktree add`, run
+  `perl scripts/agent_claim.pl claim --goal "camera shutter" --paths public/js/manager/camera.js,lib/Foo.pm`
+  (add `--next "the step you are on"` and `--note` when they help another agent; `--paths` takes
+  files, directories or `*` globs). The claim records the goal, paths, worktree, branch and `--agent`
+  (default `JAWNOS_AGENT`, else `user@host`), and prints its id. Re-running `claim` in the same
+  worktree refreshes that claim and updates the fields passed.
+- **A conflict refuses.** `claim` refuses (exit 1, nothing written) when a live claim of another
+  agent overlaps a non-hot path or claims the same task name. It names the other claim, its agent,
+  goal and worktree. Coordinate through the board, narrow `--paths`, or use `--force` — which claims
+  anyway and records `override` with the ids it overrode. One claim per worktree: another agent
+  naming your worktree is refused.
+- **Hot files are shared.** An overlap on only the hot files (the list under "Hot files" below:
+  the Manager maps, `lib/JawnOS/Domain/Loader.pm`, `lib/JawnOS/Routes/`, `perl/language.pl`,
+  `perl/help/topics_*` and the `t/54`, `t/58`, `t/91`, `t/11`, `t/99` pins) is reported as
+  `shares hot path` and allowed: nearly every task touches them, and the wave rule already
+  serializes them.
+- **See the board.** `perl scripts/agent_claim.pl list` prints live claims, stale ones, every
+  worktree with its claim or `(no active claim)`, and the overlaps between live claims. `--json`
+  gives the same as one object. `check --paths a,b` (or `--task slug`) is the read-only question
+  before touching a file; it exits 1 when a live claim overlaps a non-hot path, and reports a hot
+  share without refusing.
+- **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
+  default 12h) or its worktree no longer exists (a landed worktree removed by the lander makes it
+  stale at once). Stale claims never block a claim or a `check`, are listed apart, and `prune`
+  removes them. `release` (no selector) removes this worktree's claim; by `--id` or `--task` another
+  agent's claim needs `--force`. Release when the task is done.
+
+The board is advisory state for agents, not a gate: the pre-commit hook, the landing queue and the
+`VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes
+stale on the TTL; nothing depends on a clean release.
+
 ## The changelog is written by the lander
 
 Every landing records its commits in `docs/CHANGELOG.md`: the coordinator's

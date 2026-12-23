@@ -1,0 +1,725 @@
+#!/usr/bin/perl
+# agent_claim.pl - the shared claim board: who is working on what, before they edit.
+#
+#   perl scripts/agent_claim.pl claim --goal "camera shutter" \
+#        --paths public/js/manager/camera.js,lib/JawnOS/Controller/manager_camera.pm
+#   perl scripts/agent_claim.pl claim --goal "..." --next "wire the route"
+#   perl scripts/agent_claim.pl list
+#   perl scripts/agent_claim.pl list --json
+#   perl scripts/agent_claim.pl check --paths public/js/manager/camera.js
+#   perl scripts/agent_claim.pl release
+#   perl scripts/agent_claim.pl release --id 7
+#   perl scripts/agent_claim.pl prune
+#
+# Claims live in <git-common-dir>/agent-claims/: untracked, never committed,
+# and shared by the primary checkout and every linked worktree on this box (the
+# same place the land queue keeps its tickets). One JSON file per claim; ids
+# come from a lock-serialised counter. A claim names a goal, the paths the agent
+# means to edit and the worktree it is working in, so the next agent can see the
+# overlap before it writes - the land queue only knows work after it is
+# committed, and .shots/AGENT-CHECKPOINT.md stays inside one worktree.
+#
+# A claim is live while its updated time is inside the TTL (JAWNOS_CLAIM_TTL,
+# default 12h) and its worktree, when one is recorded, still exists. Re-running
+# claim from the same worktree refreshes that worktree's claim and updates the
+# fields passed. A claim is refused when its paths overlap a live claim of
+# another agent on a path that is not one of the hot files named in
+# docs/AGENTS-concurrency.md ("Hot files"); an overlap on only hot paths is
+# reported as shared and allowed. --force claims over a conflict and records
+# the claim ids it overrode.
+#
+# Exit: 0 ok / claimed / no conflicting claim - 1 refused or a conflict was
+# found by check - 2 usage or not inside a git worktree.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use Fcntl qw(:flock);
+use File::Basename qw(basename);
+use File::Path qw(make_path);
+use Getopt::Long qw(GetOptions);
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Symbol qw(gensym);
+use Sys::Hostname qw(hostname);
+
+my $DIR_NAME    = 'agent-claims';
+my $LOCK_NAME   = '.lock';
+my $DEFAULT_TTL = 12 * 3600;
+
+my $JSON     = JSON::PP->new->utf8->canonical->pretty;
+my $JSON_ONE = JSON::PP->new->utf8->canonical;
+
+# The paths docs/AGENTS-concurrency.md calls hot: nearly every task touches
+# them, so sharing one is expected and reported, not refused.
+my @HOT_EXACT = (
+	'lib/JawnOS/Manager/Index.pm',
+	'lib/JawnOS/Manager/Declarations.pm',
+	'lib/JawnOS/Domain/Loader.pm',
+	'perl/language.pl',
+);
+my @HOT_PREFIX = (
+	'lib/JawnOS/Routes/',
+	'perl/help/topics_',
+);
+my @HOT_TEST = (
+	qr{^t/54(?:[-.]|$)},
+	qr{^t/58(?:[-.]|$)},
+	qr{^t/91(?:[-.]|$)},
+	qr{^t/11(?:[-.]|$)},
+	qr{^t/99(?:[-.]|$)},
+);
+
+my $cmd = 'list';
+if (@ARGV && $ARGV[0] !~ /^-/) {
+	$cmd = shift @ARGV;
+}
+
+my %opt = (
+	'agent' => undef,
+	'goal'  => undef,
+	'paths' => undef,
+	'task'  => undef,
+	'note'  => undef,
+	'next'  => undef,
+	'id'    => undef,
+	'ttl'   => undef,
+	'force' => 0,
+	'json'  => 0,
+	'help'  => 0,
+);
+GetOptions(
+	'agent=s'       => \$opt{'agent'},
+	'goal=s'        => \$opt{'goal'},
+	'paths|path=s@' => \$opt{'paths'},
+	'task=s'        => \$opt{'task'},
+	'note=s'        => \$opt{'note'},
+	'next=s'        => \$opt{'next'},
+	'id=s'          => \$opt{'id'},
+	'ttl=s'         => \$opt{'ttl'},
+	'force'         => \$opt{'force'},
+	'json'          => \$opt{'json'},
+	'help|h'        => \$opt{'help'},
+) or usage(2);
+
+usage(0) if $opt{'help'};
+
+my ($root, $common) = repo();
+if    ($cmd eq 'claim')   { cmd_claim($root, $common) }
+elsif ($cmd eq 'list')    { cmd_list($root, $common) }
+elsif ($cmd eq 'check')   { cmd_check($root, $common) }
+elsif ($cmd eq 'release') { cmd_release($root, $common) }
+elsif ($cmd eq 'prune')   { cmd_prune($root, $common) }
+else { fail(2, "unknown command '$cmd' (want claim, list, check, release or prune)") }
+
+sub usage {
+	my ($code) = @_;
+	my $fh = $code ? \*STDERR : \*STDOUT;
+	print {$fh} <<'USAGE';
+agent_claim.pl - the shared claim board for agents working this repo at once
+
+  perl scripts/agent_claim.pl claim --goal "TEXT" [--paths a,b,c] [--task slug]
+                                    [--next TEXT] [--note TEXT] [--agent ID]
+                                    [--id N] [--force] [--ttl SECONDS]
+  perl scripts/agent_claim.pl list [--json] [--ttl SECONDS]
+  perl scripts/agent_claim.pl check --paths a,b,c | --task slug [--json]
+  perl scripts/agent_claim.pl release [--id N | --task slug] [--agent ID] [--force]
+  perl scripts/agent_claim.pl prune [--json] [--ttl SECONDS]
+
+Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
+A claim is live for --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL) and while
+its worktree exists. claim refreshes the claim of the worktree it runs in.
+--paths takes repo-relative files, directories or * globs; overlapping paths
+conflict unless they are only the hot files listed in
+docs/AGENTS-concurrency.md. release with no selector removes this worktree's
+claim; prune removes stale ones.
+USAGE
+	exit $code;
+}
+
+sub fail {
+	my ($code, $msg) = @_;
+	$msg =~ s/\n$//;
+	print STDERR "agent_claim: $msg\n";
+	exit $code;
+}
+
+sub git_run {
+	my @args = @_;
+	my $err = gensym;
+	my ($in, $out);
+	my $pid = eval { open3($in, $out, $err, 'git', @args) };
+	return (127, '') unless $pid;
+	close $in;
+	local $/;
+	my $text = <$out> // '';
+	my $e = <$err> // '';
+	waitpid($pid, 0);
+	my $code = $? >> 8;
+	$text =~ s/\s+$//;
+	return ($code, $text);
+}
+
+sub repo {
+	my ($rc, $root) = git_run('rev-parse', '--show-toplevel');
+	fail(2, 'not inside a git worktree') if $rc != 0 || !length $root;
+	my ($crc, $common) = git_run('rev-parse', '--path-format=absolute', '--git-common-dir');
+	if ($crc != 0 || $common !~ m{^/}) {
+		($crc, $common) = git_run('rev-parse', '--git-common-dir');
+		$common = abs_path($common) if $crc == 0 && defined $common && length $common && $common !~ m{^/};
+	}
+	fail(2, 'cannot find the git common dir') if $crc != 0 || !defined $common || !length $common;
+	return (abs_path($root), abs_path($common));
+}
+
+sub claims_dir {
+	my ($common) = @_;
+	my $dir = "$common/$DIR_NAME";
+	make_path($dir) unless -d $dir;
+	return $dir;
+}
+
+sub with_lock {
+	my ($dir, $code) = @_;
+	open(my $fh, '>>', "$dir/$LOCK_NAME")
+		or fail(2, "cannot open $dir/$LOCK_NAME: $!");
+	flock($fh, LOCK_EX) or fail(2, "cannot lock $dir/$LOCK_NAME: $!");
+	my @result = $code->();
+	close $fh;
+	return @result;
+}
+
+sub read_claims {
+	my ($dir) = @_;
+	opendir(my $dh, $dir) or return ();
+	my @claims;
+	for my $name (sort readdir($dh)) {
+		next unless $name =~ /^(\d+)\.json$/;
+		my $id = $1;
+		open(my $fh, '<', "$dir/$name") or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $c = eval { $JSON_ONE->decode($text // '') };
+		next unless ref $c eq 'HASH';
+		$c->{'id'} = $id unless defined $c->{'id'} && length $c->{'id'};
+		$c->{'paths'} = [] unless ref $c->{'paths'} eq 'ARRAY';
+		push @claims, $c;
+	}
+	closedir $dh;
+	return @claims;
+}
+
+sub write_claim {
+	my ($dir, $c) = @_;
+	my $path = "$dir/$c->{'id'}.json";
+	my $tmp  = "$path.$$.tmp";
+	open(my $fh, '>', $tmp) or fail(2, "cannot write $tmp: $!");
+	print $fh $JSON->encode($c);
+	close($fh) or do { unlink $tmp; fail(2, "cannot close $tmp: $!") };
+	unless (rename($tmp, $path)) {
+		unlink $tmp;
+		fail(2, "cannot rename $tmp: $!");
+	}
+	return $path;
+}
+
+sub ttl {
+	my ($given) = @_;
+	return int($given) if defined $given && $given =~ /^\d+$/;
+	my $env = $ENV{'JAWNOS_CLAIM_TTL'};
+	return int($env) if defined $env && $env =~ /^\d+$/;
+	return $DEFAULT_TTL;
+}
+
+sub age_text {
+	my ($s) = @_;
+	$s = int($s || 0);
+	return "${s}s" if $s < 60;
+	my $m = int($s / 60);
+	return "${m}m" if $m < 60;
+	my $h = int($m / 60);
+	return "${h}h" if $h < 48;
+	return int($h / 24) . 'd';
+}
+
+sub stale_reason {
+	my ($c, $ttl) = @_;
+	my $updated = $c->{'updated'} // $c->{'started'} // 0;
+	my $age = time - $updated;
+	if ($age >= $ttl) {
+		return 'age ' . age_text($age) . ' over ttl ' . age_text($ttl);
+	}
+	my $wt = $c->{'worktree'};
+	if (defined $wt && length $wt && !-d $wt) {
+		return 'worktree gone';
+	}
+	return '';
+}
+
+sub default_agent {
+	my $env = $ENV{'JAWNOS_AGENT'};
+	return $env if defined $env && length $env;
+	my $user = $ENV{'USER'} || $ENV{'LOGNAME'} || 'agent';
+	my $host = eval { hostname() } || 'host';
+	return "$user\@$host";
+}
+
+sub current_branch {
+	my ($rc, $branch) = git_run('rev-parse', '--abbrev-ref', 'HEAD');
+	return '' if $rc != 0 || !defined $branch || $branch eq 'HEAD';
+	return $branch;
+}
+
+sub default_task {
+	my ($root, $branch) = @_;
+	my $t = defined $branch ? $branch : '';
+	$t =~ s{^agent/}{};
+	$t =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	$t =~ s{^-+|-+$}{}g;
+	return $t if length $t && $t ne 'working' && $t ne 'main' && $t ne 'testing';
+	my $b = basename($root);
+	$b =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	return length $b ? $b : 'task';
+}
+
+sub norm_path {
+	my ($p) = @_;
+	$p = '' unless defined $p;
+	$p =~ s/^\s+|\s+$//g;
+	$p =~ s{^\./}{};
+	$p =~ s{/+$}{};
+	$p =~ s{/+}{/}g;
+	return $p;
+}
+
+sub split_paths {
+	my (@raw) = @_;
+	my @out;
+	for my $r (@raw) {
+		next unless defined $r;
+		for my $p (split /,/, $r) {
+			$p = norm_path($p);
+			push @out, $p if length $p;
+		}
+	}
+	my %seen;
+	return grep { !$seen{$_}++ } @out;
+}
+
+sub is_hot {
+	my ($p) = @_;
+	$p = norm_path($p);
+	for my $e (@HOT_EXACT) { return 1 if $p eq $e }
+	for my $pre (@HOT_PREFIX) { return 1 if index($p, $pre) == 0 }
+	for my $re (@HOT_TEST) { return 1 if $p =~ $re }
+	return 0;
+}
+
+sub glob_to_re {
+	my ($g) = @_;
+	my $re = join '', map {
+		$_ eq '*' ? '.*' : $_ eq '?' ? '.' : quotemeta($_)
+	} split //, $g;
+	return qr/^$re$/;
+}
+
+sub path_hit {
+	my ($a, $b) = @_;
+	$a = norm_path($a);
+	$b = norm_path($b);
+	return 0 unless length $a && length $b;
+	return 1 if $a eq $b;
+	my $re_a = $a =~ /[*?]/ ? glob_to_re($a) : undef;
+	my $re_b = $b =~ /[*?]/ ? glob_to_re($b) : undef;
+	return 1 if $re_a && $b =~ $re_a;
+	return 1 if $re_b && $a =~ $re_b;
+	if (!defined $re_a && !defined $re_b) {
+		return 1 if index($b, "$a/") == 0;
+		return 1 if index($a, "$b/") == 0;
+	}
+	return 0;
+}
+
+sub claim_overlaps {
+	my ($a, $b) = @_;
+	my (@hard, @hot);
+	my @ap = @{ $a->{'paths'} || [] };
+	my @bp = @{ $b->{'paths'} || [] };
+	my %seen;
+	for my $p (@ap) {
+		for my $q (@bp) {
+			next unless path_hit($p, $q);
+			my $label = $p eq $q ? $p : "$p ~ $q";
+			next if $seen{$label}++;
+			if (is_hot($p) && is_hot($q)) {
+				push @hot, $label;
+			} else {
+				push @hard, $label;
+			}
+		}
+	}
+	my @task;
+	my $at = $a->{'task'} // '';
+	my $bt = $b->{'task'} // '';
+	if (length $at && $at eq $bt) {
+		my $aw = norm_path($a->{'worktree'} // '');
+		my $bw = norm_path($b->{'worktree'} // '');
+		push @task, "task $at" if $aw ne $bw;
+	}
+	return (\@hard, \@hot, \@task);
+}
+
+sub pad_id {
+	my ($id) = @_;
+	$id = '' unless defined $id;
+	return sprintf('%08d', $id) if $id =~ /^\d+$/;
+	return $id;
+}
+
+sub next_id {
+	my ($claims) = @_;
+	my $max = 0;
+	for my $c (@$claims) {
+		my $n = $c->{'id'};
+		$max = $n if defined $n && $n =~ /^\d+$/ && $n > $max;
+	}
+	return sprintf('%08d', $max + 1);
+}
+
+sub print_conflict {
+	my ($h, $label) = @_;
+	my $o = $h->{'claim'};
+	my @why = (@{ $h->{'paths'} || [] }, @{ $h->{'tasks'} || [] });
+	printf "  %-16s %s  %s  %s\n", $label . ':', $o->{'id'} // '?', $o->{'agent'} // '?', $o->{'task'} // '?';
+	print "    goal: $o->{'goal'}\n" if defined $o->{'goal'} && length $o->{'goal'};
+	print "    why:  " . join(', ', @why) . "\n" if @why;
+	print "    worktree: $o->{'worktree'}\n" if defined $o->{'worktree'} && length $o->{'worktree'};
+}
+
+sub cmd_claim {
+	my ($root, $common) = @_;
+	my $dir    = claims_dir($common);
+	my $ttl    = ttl($opt{'ttl'});
+	my $agent  = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $branch = current_branch();
+	my $task   = defined $opt{'task'} && length $opt{'task'} ? $opt{'task'} : default_task($root, $branch);
+	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	my $paths_given = (defined $opt{'paths'} && @{ $opt{'paths'} }) ? 1 : 0;
+	my @paths = split_paths(@{ $opt{'paths'} || [] });
+
+	my ($status, $claim, $hard, $hot);
+	with_lock($dir, sub {
+		my @claims = read_claims($dir);
+		my $mine;
+		if (defined $opt{'id'} && length $opt{'id'}) {
+			my $id = pad_id($opt{'id'});
+			($mine) = grep { ($_->{'id'} // '') eq $id } @claims;
+			fail(1, "no claim $id") unless $mine;
+			if (($mine->{'agent'} // '') ne $agent && !$opt{'force'}) {
+				fail(1, "claim $id belongs to " . ($mine->{'agent'} // '?') . '; pass --force to take it');
+			}
+		} else {
+			($mine) = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) } @claims;
+			if ($mine && ($mine->{'agent'} // '') ne $agent && !$opt{'force'}) {
+				fail(1, 'this worktree is already claimed by ' . ($mine->{'agent'} // '?')
+					. " ($mine->{'id'}); use another worktree or --force");
+			}
+		}
+		my $any_field = defined $opt{'goal'} || $paths_given
+			|| defined $opt{'next'} || defined $opt{'note'} || defined $opt{'task'};
+		fail(2, 'claim wants --goal "what you are doing" (and usually --paths)') if !$mine && !$any_field && !length($opt{'goal'} // '');
+
+		my $by_id = defined $opt{'id'} && length $opt{'id'};
+		my $id = $mine ? $mine->{'id'} : next_id(\@claims);
+		my %c = $mine ? %$mine : ();
+		$c{'id'}       = $id;
+		$c{'agent'}    = $agent;
+		$c{'task'}     = ($by_id && $mine && !defined $opt{'task'}) ? ($mine->{'task'} // $task) : $task;
+		$c{'goal'}     = defined $opt{'goal'} ? $opt{'goal'} : ($mine ? ($mine->{'goal'} // '') : '');
+		$c{'paths'}    = $paths_given ? \@paths : ($mine && ref $mine->{'paths'} eq 'ARRAY' ? $mine->{'paths'} : []);
+		$c{'note'}     = defined $opt{'note'} ? $opt{'note'} : ($mine ? ($mine->{'note'} // '') : '');
+		$c{'next'}     = defined $opt{'next'} ? $opt{'next'} : ($mine ? ($mine->{'next'} // '') : '');
+		$c{'branch'}   = $branch if length $branch && !$by_id;
+		$c{'worktree'} = $root unless $by_id && $mine;
+		$c{'pid'}      = $$;
+		$c{'started'}  = $mine ? ($mine->{'started'} // time) : time;
+		$c{'updated'}  = time;
+
+		fail(2, 'claim needs a non-empty --goal') if !length($c{'goal'} // '');
+
+		my (@hard, @hot);
+		for my $other (@claims) {
+			next if ($other->{'id'} // '') eq $id;
+			next if stale_reason($other, $ttl);
+			my ($h, $w, $t) = claim_overlaps(\%c, $other);
+			push @hard, { claim => $other, paths => $h, tasks => $t } if @$h || @$t;
+			push @hot,  { claim => $other, paths => $w } if @$w;
+		}
+		if (@hard && !$opt{'force'}) {
+			($status, $claim, $hard, $hot) = ('refused', \%c, \@hard, \@hot);
+			return;
+		}
+		delete $c{'override'};
+		$c{'override'} = [ map { $_->{'claim'}{'id'} } @hard ] if @hard;
+		write_claim($dir, \%c);
+		($status, $claim, $hard, $hot) = ('ok', \%c, \@hard, \@hot);
+	});
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({
+			ok    => $status eq 'ok' ? JSON::PP::true : JSON::PP::false,
+			claim => $claim,
+			hot   => $hot,
+			hard  => $hard,
+		}), "\n";
+		exit($status eq 'ok' ? 0 : 1);
+	}
+
+	if ($status eq 'refused') {
+		print "refused: this claim overlaps an active claim\n";
+		print_conflict($_, 'overlaps') for @$hard;
+		print_conflict($_, 'shares hot path') for @$hot;
+		print "  Coordinate with that claim's agent, narrow --paths, or pass --force to claim anyway.\n";
+		exit 1;
+	}
+	print 'claimed ', $claim->{'id'}, '  ', $claim->{'task'}, '  ', $claim->{'agent'}, "\n";
+	print "  goal: $claim->{'goal'}\n" if length($claim->{'goal'} // '');
+	print "  next: $claim->{'next'}\n" if length($claim->{'next'} // '');
+	print '  paths: ', join(', ', @{ $claim->{'paths'} || [] }), "\n" if @{ $claim->{'paths'} || [] };
+	print_conflict($_, 'shares hot path') for @$hot;
+	print '  override: claimed over ', join(', ', map { $_->{'claim'}{'id'} } @$hard), "\n" if @$hard;
+	exit 0;
+}
+
+sub worktree_rows {
+	my ($active) = @_;
+	my ($rc, $out) = git_run('worktree', 'list', '--porcelain');
+	my @rows;
+	my $cur;
+	for my $line (split /\n/, $out) {
+		if ($line =~ /^worktree\s+(.+)$/) {
+			$cur = { path => norm_path($1), branch => '', primary => (@rows ? 0 : 1) };
+			push @rows, $cur;
+		} elsif ($line =~ /^branch\s+refs\/heads\/(.+)$/ && $cur) {
+			$cur->{'branch'} = $1;
+		}
+	}
+	for my $row (@rows) {
+		my ($claim) = grep { norm_path($_->{'worktree'} // '') eq $row->{'path'} } @$active;
+		$row->{'claim'} = $claim ? $claim->{'id'}    : undef;
+		$row->{'agent'} = $claim ? $claim->{'agent'} : undef;
+		$row->{'goal'}  = $claim ? $claim->{'goal'}  : undef;
+		$row->{'task'}  = $claim ? $claim->{'task'}  : undef;
+	}
+	return sort { (basename($a->{'path'}) cmp basename($b->{'path'})) || ($a->{'path'} cmp $b->{'path'}) } @rows;
+}
+
+sub compute_overlaps {
+	my ($claims) = @_;
+	my @out;
+	for my $i (0 .. $#$claims) {
+		for my $j ($i + 1 .. $#$claims) {
+			my ($h, $w, $t) = claim_overlaps($claims->[$i], $claims->[$j]);
+			if (@$h || @$t) {
+				push @out, { kind => 'hard', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $h, tasks => $t };
+			}
+			if (@$w) {
+				push @out, { kind => 'hot', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $w };
+			}
+		}
+	}
+	return @out;
+}
+
+sub cmd_list {
+	my ($root, $common) = @_;
+	my $dir = claims_dir($common);
+	my $ttl = ttl($opt{'ttl'});
+	my @claims = sort {
+		($b->{'updated'} // 0) <=> ($a->{'updated'} // 0) || ($a->{'id'} // '') cmp ($b->{'id'} // '')
+	} read_claims($dir);
+	my (@active, @stale);
+	for my $c (@claims) {
+		my $r = stale_reason($c, $ttl);
+		$c->{'stale_reason'} = $r;
+		$c->{'age'} = time - ($c->{'updated'} // 0);
+		if ($r) { push @stale, $c } else { push @active, $c }
+	}
+	my @overlaps = compute_overlaps(\@active);
+	my @worktrees = worktree_rows(\@active);
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({
+			dir       => $dir,
+			ttl       => $ttl,
+			now       => time,
+			claims    => \@active,
+			stale     => \@stale,
+			worktrees => \@worktrees,
+			overlaps  => \@overlaps,
+		}), "\n";
+		return;
+	}
+
+	print "claim board  $dir  (ttl " . age_text($ttl) . ")\n";
+	print "\nactive (" . scalar(@active) . "):\n";
+	if (!@active) { print "  none\n" }
+	for my $c (@active) {
+		print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ',
+			age_text($c->{'age'}), ' ago  ', ($c->{'agent'} // '?'), "\n";
+		print "    goal: $c->{'goal'}\n" if length($c->{'goal'} // '');
+		print "    next: $c->{'next'}\n" if length($c->{'next'} // '');
+		print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
+		print '    paths: ', join(', ', @{ $c->{'paths'} || [] }), "\n" if @{ $c->{'paths'} || [] };
+		if (defined $c->{'worktree'} && length $c->{'worktree'}) {
+			my $br = length($c->{'branch'} // '') ? " [$c->{'branch'}]" : '';
+			print "    worktree: $c->{'worktree'}$br\n";
+		}
+	}
+	if (@stale) {
+		print "\nstale (" . scalar(@stale) . ', prune removes these):' . "\n";
+		for my $c (@stale) {
+			print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
+				'  - ', $c->{'stale_reason'}, "\n";
+		}
+	}
+	print "\nworktrees (" . scalar(@worktrees) . "):\n";
+	for my $w (@worktrees) {
+		my $tag = $w->{'primary'} ? '*' : ' ';
+		my $br  = length($w->{'branch'} // '') ? " [$w->{'branch'}]" : '';
+		my $who = defined $w->{'claim'}
+			? "  claim $w->{'claim'}  $w->{'agent'}  \"$w->{'goal'}\""
+			: '  (no active claim)';
+		print "  $tag ", basename($w->{'path'}), "$br$who\n";
+	}
+	if (@overlaps) {
+		my %by = map { ($_->{'id'} // '') => $_ } @active;
+		print "\noverlaps (" . scalar(@overlaps) . "):\n";
+		for my $o (@overlaps) {
+			my $a = $by{ $o->{'a'} } || {};
+			my $b = $by{ $o->{'b'} } || {};
+			my @why = (@{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] });
+			my $label = $o->{'kind'} eq 'hard' ? 'HARD' : 'hot ';
+			print "  $label  $o->{'a'} (" . ($a->{'agent'} // '?') . ' ' . ($a->{'task'} // '?') . ")"
+				. " ~ $o->{'b'} (" . ($b->{'agent'} // '?') . ' ' . ($b->{'task'} // '?') . "): "
+				. join(', ', @why) . "\n";
+		}
+	}
+}
+
+sub cmd_check {
+	my ($root, $common) = @_;
+	my $dir = claims_dir($common);
+	my $ttl = ttl($opt{'ttl'});
+	my @paths = split_paths(@{ $opt{'paths'} || [] });
+	my $task = defined $opt{'task'} && length $opt{'task'} ? $opt{'task'} : undef;
+	fail(2, 'check wants --paths a,b or --task slug') unless @paths || defined $task;
+
+	my %probe = ( id => '', task => $task // '', paths => \@paths, worktree => $root );
+	my (@hard, @hot);
+	for my $other (read_claims($dir)) {
+		next if stale_reason($other, $ttl);
+		my ($h, $w, $t) = claim_overlaps(\%probe, $other);
+		push @hard, { claim => $other, paths => $h, tasks => $t } if @$h || @$t;
+		push @hot,  { claim => $other, paths => $w } if @$w;
+	}
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({
+			ok        => @hard ? JSON::PP::false : JSON::PP::true,
+			conflicts => \@hard,
+			hot       => \@hot,
+		}), "\n";
+		exit(@hard ? 1 : 0);
+	}
+	if (@hard) {
+		print 'check: ' . scalar(@hard) . " active claim(s) overlap these paths\n";
+		print_conflict($_, 'overlaps') for @hard;
+		print_conflict($_, 'shares hot path') for @hot;
+		exit 1;
+	}
+	print_conflict($_, 'shares hot path') for @hot;
+	print 'clear: no active claim on ' . join(', ', @paths) . "\n";
+	exit 0;
+}
+
+sub cmd_release {
+	my ($root, $common) = @_;
+	my $dir   = claims_dir($common);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : undef;
+	my @removed;
+	with_lock($dir, sub {
+		my @claims = read_claims($dir);
+		my @sel;
+		if (defined $opt{'id'} && length $opt{'id'}) {
+			my $id = pad_id($opt{'id'});
+			@sel = grep { ($_->{'id'} // '') eq $id } @claims;
+			fail(1, "no claim $id") unless @sel;
+		} elsif (defined $opt{'task'} && length $opt{'task'}) {
+			my $t = $opt{'task'};
+			@sel = grep { ($_->{'task'} // '') eq $t && (!$agent || ($_->{'agent'} // '') eq $agent) } @claims;
+		} else {
+			@sel = grep {
+				norm_path($_->{'worktree'} // '') eq norm_path($root)
+					&& (!$agent || ($_->{'agent'} // '') eq $agent)
+			} @claims;
+		}
+		my @foreign = grep {
+			norm_path($_->{'worktree'} // '') ne norm_path($root)
+				&& !($agent && ($_->{'agent'} // '') eq $agent)
+		} @sel;
+		if (@foreign && !$opt{'force'}) {
+			fail(1, 'claim ' . join(', ', map { $_->{'id'} } @foreign)
+				. ' belongs to another agent or worktree; pass --force to remove');
+		}
+		for my $c (@sel) {
+			unlink "$dir/$c->{'id'}.json";
+			push @removed, $c;
+		}
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ released => [ map { $_->{'id'} } @removed ] }), "\n";
+		return;
+	}
+	if (!@removed) {
+		print "no claim for $root\n";
+		return;
+	}
+	for my $c (@removed) {
+		print 'released ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'), "\n";
+	}
+}
+
+sub cmd_prune {
+	my ($root, $common) = @_;
+	my $dir = claims_dir($common);
+	my $ttl = ttl($opt{'ttl'});
+	my @removed;
+	with_lock($dir, sub {
+		for my $c (read_claims($dir)) {
+			my $r = stale_reason($c, $ttl);
+			next unless $r;
+			unlink "$dir/$c->{'id'}.json";
+			$c->{'stale_reason'} = $r;
+			push @removed, $c;
+		}
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({
+			pruned => [ map { { id => $_->{'id'}, reason => $_->{'stale_reason'} } } @removed ],
+		}), "\n";
+		return;
+	}
+	if (!@removed) {
+		print "nothing stale\n";
+		return;
+	}
+	for my $c (@removed) {
+		print 'pruned ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
+			'  - ', $c->{'stale_reason'}, "\n";
+	}
+	print 'pruned ' . scalar(@removed) . " stale claim(s)\n";
+}
