@@ -64,6 +64,7 @@ paste the failing lines rather than re-running the suite. **Ask the locator, not
 cannot name it; `--tech <app>` prints the technical brief; `--tools` lists the shareable probes.
 A bare-identifier grep (CamelCase or snake_case) bounces once until the locator answers that name,
 in every access mode, and the Coding agent's first grep waits for locate or semantic; the Zed/MCP
-`jawnos_grep` applies the same name bounce. Prefer the MCP/harness tools over shelling out; when an agent runs a script directly, set
+`jawnos_grep` and a shell `rg`/`grep` of a bare name inside `jawnos_run` apply the same bounce.
+Search files with `jawnos_grep` rather than shell grep. Prefer the MCP/harness tools over shelling out; when an agent runs a script directly, set
 `JAWNOS_AGENT=<agent-name>` so the lookup ledger records agent rather than human. The four local agents
 (Guide, Coding, Evaluation, Pen), the creative apps and how a new app is added: `docs/AGENTS-agents.md`.

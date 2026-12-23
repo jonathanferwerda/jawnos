@@ -56,6 +56,7 @@ my $CLIENT_NAME :shared = '';
 # has answered it - the same rule the Coding agent's grep applies.
 my %WHERE_LOOKED :shared;
 my %GREP_BOUNCED :shared;
+my %RUN_GREP_BOUNCED :shared;
 my $LOOKUP_LOCK :shared;
 # Tool rows are built on the worker thread and handed to one writer thread, so
 # a busy live database never lengthens a tool response and one SQLite
@@ -706,11 +707,15 @@ sub tool_list {
 			name => 'jawnos_grep',
 			description => 'Search text files in the repo or a named worktree, returning matched lines '
 				. 'through the JawnOS privacy filter. pattern is a Perl regular expression; path '
-				. 'narrows the search to a file, folder or checkout root; include is a filename or path '
-				. 'glob such as *.pm or lib/**/*.pm; '
+				. 'or paths narrow the search to one or more files, folders or checkout roots '
+				. '(without either, the calling checkout is searched); include is a filename or path '
+				. 'glob such as *.pm or lib/**/*.pm, and exclude or excludes drop matching paths; '
+				. 'context adds that many lines before and after each match (matched lines are '
+				. '"path:line: text", context lines are "path-line- text"); '
 				. 'max_matches caps output (default 50, max 200). Use jawnos_where first for a '
 				. 'name, route, help topic or file; use jawnos_grep only for a literal, string or comment '
-				. 'the indexes do not know. A bare identifier pattern (an uppercase or underscore name) '
+				. 'the indexes do not know. Prefer this tool over rg or grep inside jawnos_run. A bare '
+				. 'identifier pattern (an uppercase or underscore name) '
 				. 'is refused once until jawnos_where has answered it; send it again '
 				. 'after that if you need a literal. For a task described in plain words, call '
 				. 'jawnos_semantic first.',
@@ -719,9 +724,13 @@ sub tool_list {
 				properties => {
 					pattern => { type => 'string' },
 					path => { type => 'string' },
+					paths => { type => 'array', items => { type => 'string' } },
 					include => { type => 'string' },
+					exclude => { type => 'string' },
+					excludes => { type => 'array', items => { type => 'string' } },
 					max_matches => { type => 'integer' },
 					case_sensitive => { type => 'boolean' },
+					context => { type => 'integer' },
 					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['pattern'],
@@ -840,7 +849,9 @@ sub tool_list {
 				. 'folder; timeout is seconds (default 60, max 300). Commands that read code '
 				. 'produce filtered placeholders, not raw private or censor-triggering terms. Do not '
 				. 'shell out to scripts/where.pl or scripts/code_index.pl; use jawnos_where and '
-				. 'jawnos_semantic so the lookup is recorded and attributed to the agent. A long '
+				. 'jawnos_semantic so the lookup is recorded and attributed to the agent. Search '
+				. 'files with jawnos_grep instead of rg or grep here; a shell grep of a bare '
+				. 'identifier name is refused once until jawnos_where answers it. A long '
 				. 'tool call (this or spawn_agent or a tested write) yields after about two minutes '
 				. 'with a job id so the agent can take a model turn and keep its prompt cache warm: '
 				. 'call jawnos_run with only {"job":"..."} to keep waiting, and repeat until the '
@@ -934,6 +945,198 @@ sub grep_name_pattern {
 	return '' unless $pattern =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
 	return '' unless $pattern =~ /[A-Z_]/;
 	return $pattern;
+}
+
+# Split a shell command line on unquoted control operators so a segment like
+# `cd x && rg Foo lib` is judged on the rg part alone.
+sub shell_segments {
+	my ($cmd) = @_;
+	$cmd = defined $cmd ? "$cmd" : '';
+	my @segs;
+	my $cur = '';
+	my ($sq, $dq, $esc) = (0, 0, 0);
+	my @ch = split //, $cmd;
+	for (my $i = 0; $i < @ch; $i++) {
+		my $c = $ch[$i];
+		if ($esc) { $cur .= $c; $esc = 0; next; }
+		if ($c eq '\\' && !$sq) { $cur .= $c; $esc = 1; next; }
+		if ($c eq "'" && !$dq) { $sq = !$sq; $cur .= $c; next; }
+		if ($c eq '"' && !$sq) { $dq = !$dq; $cur .= $c; next; }
+		if (!$sq && !$dq) {
+			my $two = ($i + 1 < @ch) ? ($c . $ch[$i + 1]) : '';
+			if ($two eq '&&' || $two eq '||') {
+				push @segs, $cur if $cur =~ /\S/;
+				$cur = '';
+				$i++;
+				next;
+			}
+			if ($c eq ';' || $c eq '|' || $c eq '&' || $c eq "\n") {
+				push @segs, $cur if $cur =~ /\S/;
+				$cur = '';
+				next;
+			}
+		}
+		$cur .= $c;
+	}
+	push @segs, $cur if $cur =~ /\S/;
+	return @segs;
+}
+
+# The bare code names a grep-like shell command searches for, so jawnos_run
+# applies the same name-lookup rule as jawnos_grep and an agent cannot route
+# around the bounce with rg or grep.
+sub run_grep_names {
+	my ($cmd) = @_;
+	require Text::ParseWords;
+	my @names;
+	my %seen;
+	my $takes = {
+		g => 1, glob => 1, iglob => 1, t => 1, type => 1, T => 1, 'type-not' => 1,
+		m => 1, 'max-count' => 1, A => 1, 'after-context' => 1, B => 1,
+		'before-context' => 1, C => 1, context => 1, j => 1, threads => 1, M => 1,
+		'max-columns' => 1, 'max-depth' => 1, 'max-filesize' => 1, color => 1,
+		colour => 1, include => 1, exclude => 1, 'exclude-dir' => 1, label => 1,
+		D => 1, devices => 1, 'binary-files' => 1, encoding => 1, d => 1,
+		directories => 1,
+	};
+	for my $seg (shell_segments($cmd)) {
+		my @w = eval { Text::ParseWords::shellwords($seg) };
+		@w = grep { defined && length } @w;
+		next unless @w;
+		while (@w && $w[0] =~ /^[A-Za-z_][A-Za-z0-9_]*=/) { shift @w; }
+		while (@w) {
+			my $p = $w[0];
+			$p =~ s{.*/}{};
+			if ($p eq 'env') {
+				shift @w;
+				while (@w && $w[0] =~ /^-/) { shift @w; }
+				while (@w && $w[0] =~ /^[A-Za-z_][A-Za-z0-9_]*=/) { shift @w; }
+				next;
+			}
+			if ($p =~ /^(?:time|command|builtin|exec|nohup|nice|stdbuf|sudo|doas)$/) {
+				shift @w;
+				while (@w && $w[0] =~ /^-/) { shift @w; }
+				next;
+			}
+			last;
+		}
+		next unless @w;
+		my $prog = $w[0];
+		$prog =~ s{.*/}{};
+		my @args = @w[1 .. $#w];
+		my $is_grep = 0;
+		if ($prog =~ /^(?:rg|ripgrep|grep|egrep|fgrep|ag|ack)$/) {
+			$is_grep = 1;
+		}
+		elsif ($prog eq 'git') {
+			my @ga = @args;
+			while (@ga) {
+				my $x = shift @ga;
+				if ($x =~ /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/) {
+					shift @ga if @ga;
+					next;
+				}
+				next if $x =~ /^-/;
+				if ($x eq 'grep') {
+					$is_grep = 1;
+					@args = @ga;
+				}
+				last;
+			}
+		}
+		next unless $is_grep;
+		my @pats;
+		my ($seen_e, $file_pat) = (0, 0);
+		my $i = 0;
+		while ($i < @args) {
+			my $a = $args[$i];
+			if ($a eq '--') {
+				$i++;
+				push @pats, $args[$i] if !$seen_e && $i < @args;
+				last;
+			}
+			if ($a =~ /^--regexp=(.*)$/s) {
+				push @pats, $1;
+				$seen_e = 1;
+				$i++;
+				next;
+			}
+			if ($a eq '--regexp') {
+				if ($i + 1 < @args) { push @pats, $args[$i + 1]; $seen_e = 1; $i += 2; }
+				else { $i++; }
+				next;
+			}
+			if ($a eq '--file' || $a =~ /^--file=/) { $file_pat = 1; last; }
+			if ($a =~ /^--[A-Za-z0-9][A-Za-z0-9-]*=/) { $i++; next; }
+			if ($a =~ /^--([A-Za-z0-9][A-Za-z0-9-]*)$/s) {
+				my $o = $1;
+				$i += ($takes->{$o} && $i + 1 < @args) ? 2 : 1;
+				next;
+			}
+			if ($a =~ /^-([^-].*)$/s) {
+				my $cluster = $1;
+				my $j = 0;
+				my $consumed_next = 0;
+				while ($j < length $cluster) {
+					my $ch = substr($cluster, $j, 1);
+					$j++;
+					if ($ch eq 'e') {
+						my $v = substr($cluster, $j);
+						if (length $v) { push @pats, $v; $j = length $cluster; }
+						elsif ($i + 1 < @args) { $consumed_next = 1; push @pats, $args[$i + 1]; }
+						$seen_e = 1;
+					}
+					elsif ($ch eq 'f') {
+						$file_pat = 1;
+						last;
+					}
+					elsif ($takes->{$ch}) {
+						my $v = substr($cluster, $j);
+						if (length $v) { $j = length $cluster; }
+						elsif ($i + 1 < @args) { $consumed_next = 1; }
+					}
+				}
+				$i += $consumed_next ? 2 : 1;
+				next;
+			}
+			if (!$seen_e && !@pats) {
+				push @pats, $a;
+				$seen_e = 1;
+			}
+			$i++;
+		}
+		next if $file_pat && !@pats;
+		for my $pat (@pats) {
+			my $n = grep_name_pattern($pat);
+			next unless length $n;
+			next if $seen{$n}++;
+			push @names, $n;
+		}
+	}
+	return @names;
+}
+
+# Refuse a shell grep of a bare name once per name until jawnos_where answers
+# it, mirroring the jawnos_grep bounce but keeping its own once-flag so a
+# bounced jawnos_grep does not automatically unlock the shell route.
+sub run_grep_bounce {
+	my ($cmd) = @_;
+	my @names = run_grep_names($cmd);
+	return '' unless @names;
+	my $name;
+	{
+		lock($LOOKUP_LOCK);
+		for my $n (@names) {
+			next if $WHERE_LOOKED{$n} || $RUN_GREP_BOUNCED{$n};
+			$RUN_GREP_BOUNCED{$n} = 1;
+			$name = $n;
+			last;
+		}
+	}
+	return '' unless defined $name;
+	return 'refused: that command greps the name "' . $name . '", not a literal. '
+		. 'Call jawnos_where first: {"name":"' . $name . '","body":true} - it gives the declaration and its body in one step. '
+		. 'Search with jawnos_grep instead of rg or grep in the shell; after jawnos_where answers, this command runs too if you still need the shell.';
 }
 
 sub is_bool {
@@ -1254,7 +1457,7 @@ sub call_read_tool {
 sub call_grep_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(pattern path include max_matches case_sensitive scope));
+	my $e = check_keys($args, qw(pattern path paths include exclude excludes max_matches case_sensitive context scope));
 	return _bad_arg($e) if defined $e;
 	my $pattern = $args->{pattern};
 	return _bad_arg('pattern must be a non-empty string')
@@ -1265,9 +1468,29 @@ sub call_grep_tool {
 		return _bad_arg('include is too long') if length($include) > 500;
 		return _bad_arg('include must not contain control characters') if $include =~ /[\x00-\x1f]/;
 	}
+	my @exclude_globs;
+	if (defined $args->{exclude}) {
+		return _bad_arg('exclude must be a string') unless is_str($args->{exclude});
+		my $x = $args->{exclude};
+		return _bad_arg('exclude is too long') if length($x) > 500;
+		return _bad_arg('exclude must not contain control characters') if $x =~ /[\x00-\x1f]/;
+		push @exclude_globs, $x if length $x;
+	}
+	if (defined $args->{excludes}) {
+		return _bad_arg('excludes must be an array of globs') unless ref $args->{excludes} eq 'ARRAY';
+		for my $x (@{ $args->{excludes} }) {
+			return _bad_arg('excludes entries must be strings') unless is_str($x);
+			return _bad_arg('excludes entry is too long') if length($x) > 500;
+			return _bad_arg('excludes entry must not contain control characters') if $x =~ /[\x00-\x1f]/;
+			push @exclude_globs, $x if length $x;
+		}
+	}
 	my ($max, $me) = _int_arg($args->{max_matches}, 'max_matches', 1, 200);
 	return _bad_arg($me) if defined $me;
 	$max //= 50;
+	my ($context, $ce) = _int_arg($args->{context}, 'context', 0, 20);
+	return _bad_arg($ce) if defined $ce;
+	$context //= 0;
 	my $case = exists $args->{case_sensitive} ? (is_bool($args->{case_sensitive}) ? ($args->{case_sensitive} ? 1 : 0) : undef) : 0;
 	return _bad_arg('case_sensitive must be a boolean') unless defined $case;
 	my $re = eval { $case ? qr/$pattern/ : qr/$pattern/i };
@@ -1287,24 +1510,48 @@ sub call_grep_tool {
 			return (tool_result(privacy_filter_text($refusal, $scope), 1), undef);
 		}
 	}
-	my ($abs, $root, $rel);
-	if (defined $args->{path} && is_str($args->{path}) && length $args->{path}) {
-		($abs, $root, $rel) = resolve_read_path($args->{path});
-		return (tool_result(privacy_filter_text($abs || $root || 'cannot search that path', $scope), 1), undef) unless defined $abs && length $abs;
+	my @raw_paths;
+	if (defined $args->{path}) {
+		return _bad_arg('path must be a non-empty string') unless is_str($args->{path}) && length $args->{path};
+		push @raw_paths, $args->{path};
+	}
+	if (defined $args->{paths}) {
+		return _bad_arg('paths must be an array of repo paths') unless ref $args->{paths} eq 'ARRAY';
+		for my $p (@{ $args->{paths} }) {
+			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
+			push @raw_paths, $p;
+		}
+	}
+	my @targets;
+	my %seen_target;
+	if (!@raw_paths) {
+		my ($abs, $root, $rel) = resolve_read_path('');
+		if (!defined $abs || !length $abs) {
+			$abs = $PRIMARY_REAL;
+			$root = $PRIMARY_REAL;
+			$rel = '';
+		}
+		push @targets, [$abs, $root, $rel];
 	}
 	else {
-		$abs = $PRIMARY_REAL;
-		$root = $PRIMARY_REAL;
-		$rel = '';
+		for my $rp (@raw_paths) {
+			my ($abs, $root, $rel) = resolve_read_path($rp);
+			return (tool_result(privacy_filter_text($abs || $root || 'cannot search that path', $scope), 1), undef)
+				unless defined $abs && length $abs;
+			next if $seen_target{$abs}++;
+			push @targets, [$abs, $root, $rel];
+		}
 	}
-	my @matches;
-	my $bytes = 0;
+	my @hits;
+	my $hit_bytes = 0;
 	my $truncated = 0;
+	my %hit_seen;
 	my $pat_high = $pattern =~ /[^\x00-\x7f]/ ? 1 : 0;
 	my %path_ok;
 	my $path_allowed = sub {
-		my ($f) = @_;
-		return $path_ok{$f} if exists $path_ok{$f};
+		my ($root, $f) = @_;
+		my $k = "$root\0$f";
+		return $path_ok{$k} if exists $path_ok{$k};
 		my $ok = 1;
 		if ($f =~ /[\x00-\x1f]/) { $ok = 0 }
 		elsif ($f =~ m{^(?:\.pio|build|node_modules)(?:/|$)}) { $ok = 0 }
@@ -1313,135 +1560,162 @@ sub call_grep_tool {
 				if ($f =~ $re_forbid) { $ok = 0; last; }
 			}
 			$ok = 0 unless glob_match_path($f, $include);
-		}
-		return $path_ok{$f} = $ok ? 1 : 0;
-	};
-	my $record_match = sub {
-		my ($f, $lineno, $line) = @_;
-		return 0 unless $line =~ $re;
-		if (@matches >= $max || $bytes >= $MAX_GREP) { $truncated = 1; return 1; }
-		my $row = privacy_filter_text($f . ':' . $lineno . ': ' . $line, $scope);
-		$row = substr($row, 0, 1000) . '...' if length($row) > 1000;
-		push @matches, $row;
-		$bytes += length($row) + 1;
-		return 0;
-	};
-	my $add_match = sub {
-		my ($f, $lineno, $raw) = @_;
-		return $record_match->($f, $lineno, decode_text($raw));
-	};
-	my $scan_file = sub {
-		my ($f) = @_;
-		my $file = "$root/$f";
-		return 0 unless -f $file && !-l $file;
-		open(my $chk, '<:raw', $file) or return 0;
-		my $chunk = '';
-		my $binary = 0;
-		while (1) {
-			my $n = read($chk, $chunk, 65536);
-			last unless defined $n && $n > 0;
-			if (index($chunk, "\0") >= 0) { $binary = 1; last; }
-		}
-		close $chk;
-		return 0 if $binary;
-		open(my $fh, '<:raw', $file) or return 0;
-		my $lineno = 0;
-		while (my $line = <$fh>) {
-			$lineno++;
-			$line =~ s/\n\z//;
-			my $dec = ($pat_high || $line =~ /[^\x00-\x7f]/) ? decode_text($line) : $line;
-			my $stop = $record_match->($f, $lineno, $dec);
-			if ($stop) { close $fh; return 1; }
-		}
-		close $fh;
-		return 0;
-	};
-	if (-f $abs) {
-		$scan_file->($rel) if $path_allowed->($rel);
-	}
-	elsif (-d $abs) {
-		my $target = length $rel ? $rel : '.';
-		my $buf = '';
-		my $on_records = sub {
-			my ($chunk) = @_;
-			$buf .= $chunk;
-			my $pos = 0;
-			while (1) {
-				my $nul = index($buf, "\0", $pos);
-				last if $nul < 0;
-				my $nul2 = index($buf, "\0", $nul + 1);
-				last if $nul2 < 0;
-				my $nl = index($buf, "\n", $nul2 + 1);
-				last if $nl < 0;
-				my $f = substr($buf, $pos, $nul - $pos);
-				my $lineno = substr($buf, $nul + 1, $nul2 - $nul - 1);
-				my $text = substr($buf, $nul2 + 1, $nl - $nul2 - 1);
-				$pos = $nl + 1;
-				if (length $f && $lineno =~ /^\d+$/ && $path_allowed->($f)) {
-					return 1 if $add_match->($f, 0 + $lineno, $text);
+			if ($ok) {
+				for my $ex (@exclude_globs) {
+					if (glob_match_path($f, $ex)) { $ok = 0; last; }
 				}
 			}
-			substr($buf, 0, $pos, '') if $pos;
+		}
+		return $path_ok{$k} = $ok ? 1 : 0;
+	};
+	my $helper = grep_helper_path();
+	for my $t (@targets) {
+		last if $truncated || @hits >= $max;
+		my ($abs, $root, $rel) = @$t;
+		my @th;
+		my $tbytes = 0;
+		my $ttrunc = 0;
+		my %tseen;
+		my $record_match = sub {
+			my ($f, $lineno, $line) = @_;
+			return 0 unless $line =~ $re;
+			my $key = "$root\0$f\0$lineno";
+			return 0 if $hit_seen{$key} || $tseen{$key};
+			if (@hits + scalar(@th) >= $max || $hit_bytes + $tbytes >= $MAX_GREP) {
+				$ttrunc = 1;
+				return 1;
+			}
+			$tseen{$key} = 1;
+			push @th, [$root, $f, 0 + $lineno, $line];
+			$tbytes += length($line) + length($f) + 24;
 			return 0;
 		};
-		# The native helper derives only a conservative superset condition from
-		# the Perl pattern; Perl still makes the final regex decision on every
-		# candidate line. An unsupported pattern (or a machine without the
-		# helper) falls back to streaming ls-files and scanning with Perl's own
-		# regex, so another engine's semantics can never drop a match.
-		my $helper = grep_helper_path();
-		my $used_helper = 0;
-		if (length $helper) {
-			my $helper_pattern = $pat_high ? Encode::encode('UTF-8', $pattern) : $pattern;
-			my @hcmd = ($helper, '--root', $root, '--target', $target, '--pattern', $helper_pattern);
-			push @hcmd, '--ignore-case' unless $case;
-			push @hcmd, '--include', $include
-				if defined $include && length $include && $include !~ /[^\x00-\x7f]/;
-			my ($hcode, $herr, $htimed, $hstopped) = run_cmd_stream(undef, 30, $on_records, @hcmd);
-			if ($htimed) {
-				return (tool_result(privacy_filter_text('search failed: jawnos-grep timed out after 30s', $scope), 1), undef);
+		my $add_match = sub {
+			my ($f, $lineno, $raw) = @_;
+			return $record_match->($f, $lineno, decode_text($raw));
+		};
+		my $scan_file = sub {
+			my ($f) = @_;
+			my $file = "$root/$f";
+			return 0 unless -f $file && !-l $file;
+			open(my $chk, '<:raw', $file) or return 0;
+			my $chunk = '';
+			my $binary = 0;
+			while (1) {
+				my $n = read($chk, $chunk, 65536);
+				last unless defined $n && $n > 0;
+				if (index($chunk, "\0") >= 0) { $binary = 1; last; }
 			}
-			if ($hstopped || $hcode == 0) {
-				$used_helper = 1;
+			close $chk;
+			return 0 if $binary;
+			open(my $fh, '<:raw', $file) or return 0;
+			my $lineno = 0;
+			while (my $line = <$fh>) {
+				$lineno++;
+				$line =~ s/\n\z//;
+				my $dec = ($pat_high || $line =~ /[^\x00-\x7f]/) ? decode_text($line) : $line;
+				my $stop = $record_match->($f, $lineno, $dec);
+				if ($stop) { close $fh; return 1; }
 			}
-			else {
-				@matches = ();
-				$bytes = 0;
-				$truncated = 0;
-			}
+			close $fh;
+			return 0;
+		};
+		if (-f $abs) {
+			$scan_file->($rel) if $path_allowed->($root, $rel);
 		}
-		if (!$used_helper) {
-			my $lbuf = '';
-			my $on_list = sub {
+		elsif (-d $abs) {
+			my $target = length $rel ? $rel : '.';
+			my $buf = '';
+			my $on_records = sub {
 				my ($chunk) = @_;
-				$lbuf .= $chunk;
+				$buf .= $chunk;
 				my $pos = 0;
 				while (1) {
-					my $nul = index($lbuf, "\0", $pos);
+					my $nul = index($buf, "\0", $pos);
 					last if $nul < 0;
-					my $f = substr($lbuf, $pos, $nul - $pos);
-					$pos = $nul + 1;
-					next unless length $f;
-					next unless $path_allowed->($f);
-					return 1 if $scan_file->($f);
+					my $nul2 = index($buf, "\0", $nul + 1);
+					last if $nul2 < 0;
+					my $nl = index($buf, "\n", $nul2 + 1);
+					last if $nl < 0;
+					my $f = substr($buf, $pos, $nul - $pos);
+					my $lineno = substr($buf, $nul + 1, $nul2 - $nul - 1);
+					my $text = substr($buf, $nul2 + 1, $nl - $nul2 - 1);
+					$pos = $nl + 1;
+					if (length $f && $lineno =~ /^\d+$/ && $path_allowed->($root, $f)) {
+						return 1 if $add_match->($f, 0 + $lineno, $text);
+					}
 				}
-				substr($lbuf, 0, $pos, '') if $pos;
+				substr($buf, 0, $pos, '') if $pos;
 				return 0;
 			};
-			my ($lcode, $lerr, $ltimed, $lstopped) = run_cmd_stream(undef, 30, $on_list,
-				'git', '-C', $root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
-			if ($ltimed) {
-				return (tool_result(privacy_filter_text('search failed: git ls-files timed out after 30s', $scope), 1), undef);
+			# The native helper derives only a conservative superset condition from
+			# the Perl pattern; Perl still makes the final regex decision on every
+			# candidate line. An unsupported pattern (or a machine without the
+			# helper) falls back to streaming ls-files and scanning with Perl's own
+			# regex, so another engine's semantics can never drop a match.
+			my $used_helper = 0;
+			if (length $helper) {
+				my $helper_pattern = $pat_high ? Encode::encode('UTF-8', $pattern) : $pattern;
+				my @hcmd = ($helper, '--root', $root, '--target', $target, '--pattern', $helper_pattern);
+				push @hcmd, '--ignore-case' unless $case;
+				push @hcmd, '--include', $include
+					if defined $include && length $include && $include !~ /[^\x00-\x7f]/;
+				my ($hcode, $herr, $htimed, $hstopped) = run_cmd_stream(undef, 30, $on_records, @hcmd);
+				if ($htimed) {
+					return (tool_result(privacy_filter_text('search failed: jawnos-grep timed out after 30s', $scope), 1), undef);
+				}
+				if ($hstopped || $hcode == 0) {
+					$used_helper = 1;
+				}
+				else {
+					@th = ();
+					$tbytes = 0;
+					$ttrunc = 0;
+					%tseen = ();
+				}
 			}
-			if (!$lstopped && $lcode != 0) {
-				return (tool_result(privacy_filter_text('search failed: ' . ($lerr || 'git ls-files failed'), $scope), 1), undef);
+			if (!$used_helper) {
+				my $lbuf = '';
+				my $on_list = sub {
+					my ($chunk) = @_;
+					$lbuf .= $chunk;
+					my $pos = 0;
+					while (1) {
+						my $nul = index($lbuf, "\0", $pos);
+						last if $nul < 0;
+						my $f = substr($lbuf, $pos, $nul - $pos);
+						$pos = $nul + 1;
+						next unless length $f;
+						next unless $path_allowed->($root, $f);
+						return 1 if $scan_file->($f);
+					}
+					substr($lbuf, 0, $pos, '') if $pos;
+					return 0;
+				};
+				my ($lcode, $lerr, $ltimed, $lstopped) = run_cmd_stream(undef, 30, $on_list,
+					'git', '-C', $root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
+				if ($ltimed) {
+					return (tool_result(privacy_filter_text('search failed: git ls-files timed out after 30s', $scope), 1), undef);
+				}
+				if (!$lstopped && $lcode != 0) {
+					return (tool_result(privacy_filter_text('search failed: ' . ($lerr || 'git ls-files failed'), $scope), 1), undef);
+				}
 			}
 		}
+		else {
+			return (tool_result('no such file or folder', 1), undef) if @targets == 1;
+			next;
+		}
+		for my $h (@th) {
+			my $key = "$h->[0]\0$h->[1]\0$h->[2]";
+			next if $hit_seen{$key};
+			$hit_seen{$key} = 1;
+			push @hits, $h;
+		}
+		$hit_bytes += $tbytes;
+		$truncated = 1 if $ttrunc;
 	}
-	else {
-		return (tool_result('no such file or folder', 1), undef);
-	}
-	if (!@matches) {
+	if (!@hits) {
 		my $hint = '(no matches)';
 		if (length $name) {
 			$hint .= ' ' . $name . ' is a name, not a literal: call jawnos_where with {"name":"' . $name . '"} for its declaration, or jawnos_semantic for the words it comes from.';
@@ -1451,8 +1725,66 @@ sub call_grep_tool {
 		}
 		return (tool_result(privacy_filter_text($hint, $scope), 0), undef);
 	}
-	my $out = join("\n", @matches);
-	$out .= "\n... [more matches omitted: max_matches=$max or byte cap; narrow the pattern or path]" if $truncated;
+	my @rows;
+	my $out_bytes = 0;
+	my $more = $truncated;
+	if ($context > 0) {
+		my (@order, %file);
+		for my $h (@hits) {
+			my ($r, $f, $ln) = @$h;
+			my $k = "$r\0$f";
+			unless (exists $file{$k}) {
+				$file{$k} = { root => $r, f => $f, hits => {} };
+				push @order, $k;
+			}
+			$file{$k}{hits}{$ln} = 1;
+		}
+		my $stop = 0;
+		for my $k (@order) {
+			last if $stop;
+			my $g = $file{$k};
+			my @linenos = sort { $a <=> $b } keys %{ $g->{hits} };
+			my @windows;
+			for my $ln (@linenos) {
+				my $s = $ln - $context; $s = 1 if $s < 1;
+				my $e = $ln + $context;
+				if (@windows && $s <= $windows[-1][1] + 1) {
+					$windows[-1][1] = $e if $e > $windows[-1][1];
+				}
+				else { push @windows, [$s, $e]; }
+			}
+			open(my $fh, '<:raw', "$g->{root}/$g->{f}") or next;
+			my $ln = 0;
+			my $wi = 0;
+			while (my $line = <$fh>) {
+				$ln++;
+				while ($wi < @windows && $ln > $windows[$wi][1]) { $wi++; }
+				last if $wi >= @windows;
+				next if $ln < $windows[$wi][0];
+				$line =~ s/\n\z//;
+				my $dec = decode_text($line);
+				my $row = privacy_filter_text(($g->{hits}{$ln}
+					? ($g->{f} . ':' . $ln . ': ')
+					: ($g->{f} . '-' . $ln . '- ')) . $dec, $scope);
+				$row = substr($row, 0, 1000) . '...' if length($row) > 1000;
+				if ($out_bytes + length($row) + 1 > $MAX_GREP && @rows) { $more = 1; $stop = 1; last; }
+				push @rows, $row;
+				$out_bytes += length($row) + 1;
+			}
+			close $fh;
+		}
+	}
+	else {
+		for my $h (@hits) {
+			my $row = privacy_filter_text($h->[1] . ':' . $h->[2] . ': ' . $h->[3], $scope);
+			$row = substr($row, 0, 1000) . '...' if length($row) > 1000;
+			if ($out_bytes + length($row) + 1 > $MAX_GREP && @rows) { $more = 1; last; }
+			push @rows, $row;
+			$out_bytes += length($row) + 1;
+		}
+	}
+	my $out = join("\n", @rows);
+	$out .= "\n... [more matches omitted: max_matches=$max or byte cap; narrow the pattern or path]" if $more;
 	return (tool_result($out, 0), undef);
 }
 
@@ -1524,6 +1856,10 @@ sub call_run_tool {
 		return (tool_result(privacy_filter_text($abs || 'cannot resolve cwd', $scope), 1), undef) unless defined $abs && length $abs;
 		return (tool_result(privacy_filter_text("not a folder: $rel", $scope), 1), undef) unless -d $abs;
 		$cwd = $abs;
+	}
+	my $run_refuse = run_grep_bounce($cmd);
+	if (length $run_refuse) {
+		return (tool_result(privacy_filter_text($run_refuse, $scope), 1), undef);
 	}
 	my ($code, $out, $err, $timed_out) = run_cmd_capture($cwd, $timeout, '/bin/sh', '-c', $cmd);
 	my $text = decode_text($out);
@@ -4055,7 +4391,9 @@ sub handle_line {
 					. 'jawnos_semantic for a change described in plain words before grepping or '
 					. 'shelling out; semantic is the first move for a plain-words task. A jawnos_grep '
 					. 'pattern that is a bare identifier is refused once until jawnos_where answers it - '
-					. 'grep only for a literal, string or comment. Use jawnos_read for '
+					. 'grep only for a literal, string or comment. Use jawnos_grep rather than rg or grep '
+					. 'inside jawnos_run; a shell grep of a bare identifier is refused once there too. '
+					. 'Use jawnos_read for '
 					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
 					. 'commands. Use jawnos_focus to read only the sections of one file related to a query. '
 					. 'Use jawnos_help for an app\'s generated technical brief and jawnos_tests to list or '

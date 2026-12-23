@@ -120,8 +120,9 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   `semantic`, the semantic `granite-embedding:278m` index) when you cannot name the symbol or the
   task is described in plain words. **Never grep a bare identifier** — a name grep is refused once
   until locate answers it (in Sandbox, Guard and Off alike), and the first grep of a Coding run
-  waits for locate or semantic; do not route around it with terminal `rg`. Prefer the MCP/harness
-  tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so the lookup
+  waits for locate or semantic; do not route around it with terminal `rg` or a shell grep in
+  `jawnos_run` (a bare-name shell grep there bounces once too, and `jawnos_grep` is the search
+  tool). Prefer the MCP/harness tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so the lookup
   ledger records agent rather than human. `grep` is only for free text, literals and comments.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the

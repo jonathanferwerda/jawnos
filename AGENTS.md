@@ -7,9 +7,11 @@ A low-token index of where things live. Read this before searching, then search 
 > A change described in plain words: `jawnos_semantic` (else `perl scripts/code_index.pl --query "<words>"`; Coding agent: `semantic`).
 > An app's facts: `perl scripts/agent_help.pl <app>` (Coding agent: `help`). `grep` is only for literals and comments.
 > **Never grep a bare identifier** (CamelCase or snake_case): ask the locator first. A
-> bare-name grep is refused once until the locator answers it, and the Coding agent's first grep
+> bare-name grep is refused once until the locator answers it (and a shell `rg`/`grep` of a
+> bare name inside `jawnos_run` bounces the same way), and the Coding agent's first grep
 > waits for locate or semantic in every access mode (Sandbox, Guard, Off). Prefer the dedicated
-> tools over shelling out: they run the same indexes, filter output and record the caller.
+> tools over shelling out: they run the same indexes, filter output and record the caller;
+> search files with `jawnos_grep`, not shell grep.
 > Before your first edit, make a worktree (next section).
 
 > Deep reference (data model, store/mail flows, firmware, history): `docs/AGENTS-notes.md`.
@@ -33,9 +35,11 @@ The locators read the tree's test-checked indexes; a third ranks code by meaning
 before `grep`** — a grep answers "this string appears here", not "this is where that lives".
 Agents with the MCP server should use `jawnos_where` and `jawnos_semantic` rather than shelling out to
 the scripts; the Coding agent uses `locate` and `semantic`. A bare identifier is never a grep: both
-surfaces refuse a name grep once until the locator has answered that name, in every access mode, and
-the Coding agent's first grep of a run waits for locate or semantic. An agent that must run a script
-through a plain shell sets `JAWNOS_AGENT=<agent-name>` so the ledger can tell an agent from a person.
+surfaces refuse a name grep once until the locator has answered that name, in every access mode,
+`jawnos_run` refuses a shell grep/rg of a bare name once too, and the Coding agent's first grep of
+a run waits for locate or semantic. Search files with `jawnos_grep`, not shell grep. An agent that
+must run a script through a plain shell sets `JAWNOS_AGENT=<agent-name>` so the ledger can tell an
+agent from a person.
 
 - `perl scripts/where.pl <name>` — one `file:line` for a Manager helper, domain sub, route action
   (`action_7408`), route path (`/manager/pen`, service-registered too), help topic,
@@ -194,8 +198,9 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   `semantic`, the semantic `granite-embedding:278m` index) when you cannot name the symbol or the
   task is described in plain words. **Never grep a bare identifier** — a name grep is refused once
   until locate answers it (in Sandbox, Guard and Off alike), and the first grep of a Coding run
-  waits for locate or semantic; do not route around it with terminal `rg`. Prefer the MCP/harness
-  tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so the lookup
+  waits for locate or semantic; do not route around it with terminal `rg` or a shell grep in
+  `jawnos_run` (a bare-name shell grep there bounces once too, and `jawnos_grep` is the search
+  tool). Prefer the MCP/harness tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so the lookup
   ledger records agent rather than human. `grep` is only for free text, literals and comments.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the

@@ -890,6 +890,7 @@ is($mres->[0]{result}{serverInfo}{name}, 'jawnos-write', 'MCP initialize server 
 is($mres->[0]{result}{serverInfo}{version}, '1.0.0', 'MCP initialize server version');
 like($mres->[0]{result}{instructions} // '', qr/jawnos_where.*jawnos_semantic/s, 'MCP initialize tells agents to use the locator and semantic tools first');
 like($mres->[0]{result}{instructions} // '', qr/Do not invoke scripts\/where\.pl or scripts\/code_index\.pl/, 'and not to shell out to the raw scripts');
+like($mres->[0]{result}{instructions} // '', qr/Use jawnos_grep rather than rg or grep inside jawnos_run/, 'and to prefer jawnos_grep over shell grep');
 like($mres->[0]{result}{instructions} // '', qr/jawnos_privacy_scope.*agent\s+thread/s, 'and to give each agent thread its own privacy scope');
 
 ($code, $mres, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 2, method => 'initialize', params => {} }));
@@ -934,6 +935,12 @@ ok(!exists $tool_by_name{jawnos_run}{inputSchema}{required}, 'jawnos_run require
 is_deeply($tool_by_name{jawnos_read}{inputSchema}{anyOf}, [{ required => ['path'] }, { required => ['symbol'] }], 'jawnos_read schema accepts path or symbol');
 ok($tool_by_name{jawnos_read}{inputSchema}{properties}{symbol}, 'jawnos_read schema has symbol');
 is_deeply($tool_by_name{jawnos_grep}{inputSchema}{required}, ['pattern'], 'jawnos_grep schema requires pattern');
+ok($tool_by_name{jawnos_grep}{inputSchema}{properties}{paths}, 'jawnos_grep schema has paths');
+ok($tool_by_name{jawnos_grep}{inputSchema}{properties}{exclude}, 'jawnos_grep schema has exclude');
+ok($tool_by_name{jawnos_grep}{inputSchema}{properties}{excludes}, 'jawnos_grep schema has excludes');
+ok($tool_by_name{jawnos_grep}{inputSchema}{properties}{context}, 'jawnos_grep schema has context');
+like($tool_by_name{jawnos_grep}{description}, qr/Prefer this tool over rg or grep inside jawnos_run/, 'jawnos_grep says to prefer it over shell grep');
+like($tool_by_name{jawnos_run}{description}, qr/Search files with jawnos_grep instead of rg or grep/, 'jawnos_run says to use jawnos_grep for searches');
 is_deeply($tool_by_name{jawnos_semantic}{inputSchema}{required}, ['query'], 'jawnos_semantic schema requires query');
 ok($tool_by_name{jawnos_semantic}{inputSchema}{properties}{path}, 'jawnos_semantic schema has path');
 ok($tool_by_name{jawnos_semantic}{inputSchema}{properties}{paths}, 'jawnos_semantic schema has paths');
@@ -1293,6 +1300,79 @@ like($mattr->[1]{result}{content}[0]{text} // '', qr/agent=mcp:zed/, 'MCP sets J
 	is($c, 0, 'grep fallback session exits 0') or diag("stderr: $e");
 	like($m->[0]{result}{content}[0]{text} // '', qr/lib\/ZzzLate\.pm:2:.*late-grep-marker/,
 		'the ls-files fallback finds a match past a long file list');
+}
+
+# --- context lines, multiple paths, excludes and the calling checkout ----
+{
+	put_file("$wt/lib/Ctx.pm", "package Ctx;\nsub alpha {\n\tmy \$one = 1;\n\tmy \$marker = 'ctx-marker';\n\treturn \$one;\n}\n1;\n");
+	put_file("$wt/lib/MultiA.pm", "package MultiA;\nour \$m = 'multi-only-marker';\n1;\n");
+	put_file("$wt/lib/MultiB.pm", "package MultiB;\nour \$m = 'multi-only-marker';\n1;\n");
+	put_file("$wt/lib/SkipMe.pm", "package SkipMe;\nour \$m = 'multi-only-marker';\n1;\n");
+	put_file("$repo/lib/PrimaryOnly.pm", "package PrimaryOnly;\nour \$m = 'primary-only-marker';\n1;\n");
+	put_file("$wt/lib/WorktreeOnly.pm", "package WorktreeOnly;\nour \$m = 'worktree-only-marker';\n1;\n");
+	my ($c, $m, $e) = run_mcp_steps($wt,
+		{ jsonrpc => '2.0', id => 80, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'ctx-marker', path => 'lib/Ctx.pm', context => 1 } } },
+		{ jsonrpc => '2.0', id => 81, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'multi-only-marker', paths => ['lib/MultiA.pm', 'lib/MultiB.pm'] } } },
+		{ jsonrpc => '2.0', id => 82, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'multi-only-marker', path => 'lib', excludes => ['MultiA.pm', 'SkipMe.pm'] } } },
+		{ jsonrpc => '2.0', id => 83, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'worktree-only-marker' } } },
+		{ jsonrpc => '2.0', id => 84, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'primary-only-marker' } } },
+	);
+	is($c, 0, 'grep options session from a worktree exits 0') or diag("stderr: $e");
+	my $ctx = $m->[0]{result}{content}[0]{text} // '';
+	like($ctx, qr/^lib\/Ctx\.pm:4: .*ctx-marker/m, 'context grep marks the matched line with path:line:');
+	like($ctx, qr/^lib\/Ctx\.pm-3- /m, 'and shows the line before as path-line- context');
+	like($ctx, qr/^lib\/Ctx\.pm-5- /m, 'and the line after');
+	unlike($ctx, qr/^lib\/Ctx\.pm[-:]2[-:]/m, 'context stops at the requested window');
+	my $multi = $m->[1]{result}{content}[0]{text} // '';
+	like($multi, qr/MultiA\.pm:2: .*multi-only-marker/, 'paths searches the first named file');
+	like($multi, qr/MultiB\.pm:2: .*multi-only-marker/, 'and the second named file');
+	my $excl = $m->[2]{result}{content}[0]{text} // '';
+	unlike($excl, qr/MultiA\.pm/, 'excludes drops the first excluded path');
+	unlike($excl, qr/SkipMe\.pm/, 'and the second excluded path');
+	like($excl, qr/MultiB\.pm:2: .*multi-only-marker/, 'while keeping a non-excluded match');
+	my $wt_def = $m->[3]{result}{content}[0]{text} // '';
+	like($wt_def, qr/WorktreeOnly\.pm:2: .*worktree-only-marker/, 'a grep with no path searches the calling worktree');
+	my $pri_def = $m->[4]{result}{content}[0]{text} // '';
+	unlike($pri_def, qr/PrimaryOnly\.pm/, 'and not the primary checkout');
+}
+
+# --- a shell grep of a bare name bounces like jawnos_grep --------------------
+{
+	my ($c, $m, $e) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 90, method => 'initialize', params => { clientInfo => { name => 'zed' } } },
+		{ jsonrpc => '2.0', id => 91, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'Thing' } } },
+		{ jsonrpc => '2.0', id => 92, method => 'tools/call', params => { name => 'jawnos_run',
+			arguments => { command => 'grep -rn Thing lib' } } },
+		{ jsonrpc => '2.0', id => 93, method => 'tools/call', params => { name => 'jawnos_run',
+			arguments => { command => 'grep -rn Thing lib' } } },
+		{ jsonrpc => '2.0', id => 94, method => 'tools/call', params => { name => 'jawnos_run',
+			arguments => { command => 'grep -rn "sub thing" lib' } } },
+	);
+	is($c, 0, 'shell-grep bounce session exits 0') or diag("stderr: $e");
+	ok($m->[1]{result}{isError}, 'jawnos_grep bounces the bare name first');
+	ok($m->[2]{result}{isError}, 'the run grep bounces it once too, not unlocked by the grep bounce');
+	my $rb = $m->[2]{result}{content}[0]{text} // '';
+	like($rb, qr/refused: that command greps the name "Thing"/, 'the run bounce names the name');
+	like($rb, qr/jawnos_where.*"name":"Thing"/s, 'and gives the jawnos_where call');
+	like($rb, qr/jawnos_grep instead of rg or grep/, 'and points at jawnos_grep');
+	ok(!$m->[3]{result}{isError}, 'the resend of the shell grep runs');
+	like($m->[3]{result}{content}[0]{text} // '', qr/Thing\.pm:1:.*package Thing/, 'with the matches');
+	ok(!$m->[4]{result}{isError}, 'a shell grep for a phrase literal is not bounced');
+	like($m->[4]{result}{content}[0]{text} // '', qr/Thing\.pm:2:.*sub thing/, 'and returns its matches');
+
+	($c, $m, $e) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 95, method => 'tools/call', params => { name => 'jawnos_where', arguments => { name => 'Thing' } } },
+		{ jsonrpc => '2.0', id => 96, method => 'tools/call', params => { name => 'jawnos_run', arguments => { command => 'grep -rn Thing lib' } } },
+	);
+	is($c, 0, 'where-then-shell-grep session exits 0') or diag("stderr: $e");
+	ok(!$m->[1]{result}{isError}, 'after jawnos_where the shell grep of the name runs immediately');
+	like($m->[1]{result}{content}[0]{text} // '', qr/Thing\.pm:1:.*package Thing/, 'with its matches');
 }
 
 ($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',

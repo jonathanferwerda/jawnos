@@ -38,12 +38,15 @@ their boot.
 Use the dedicated lookup tools rather than shelling out: `jawnos_where` before grepping for a
 name, route, help topic or file, and `jawnos_semantic` first for a change described in plain
 words. They run the same `scripts/where.pl` and `scripts/code_index.pl` indexes, filter the
-output and record the agent caller in the lookup ledgers. Use `jawnos_grep` only for literals and
-comments, and do not call `scripts/where.pl` or `scripts/code_index.pl` through `jawnos_run`.
+output and record the agent caller in the lookup ledgers. Use `jawnos_grep` for file searches
+(including literals and comments) instead of rg or grep inside `jawnos_run`, and do not call
+`scripts/where.pl` or `scripts/code_index.pl` through `jawnos_run`.
 A `jawnos_grep` pattern that is a bare identifier (an uppercase or underscore name, CamelCase
 or snake_case) is refused once, unexecuted, until `jawnos_where` has answered that name; a resend
-then runs, so a true literal costs one bounce and is never blocked for long. A zero-match grep
-names the next tool in its answer (the locator for a name, `jawnos_semantic` for a phrase). The
+then runs, so a true literal costs one bounce and is never blocked for long. A shell grep or rg
+of a bare identifier inside `jawnos_run` bounces the same way, with its own once-flag so a bounced
+`jawnos_grep` does not unlock the shell route. A zero-match grep names the next tool in its
+answer (the locator for a name, `jawnos_semantic` for a phrase). The
 server keeps the answered names per process, so the rule holds across calls without changing the
 cached `tools/list` schema.
 The server's `initialize` response carries the same instruction, and it sets
@@ -71,10 +74,16 @@ Tools:
   line before the next declaration (or the end of the file) ends it; `symbol`
   without `path` resolves a single `where.pl <symbol> --terse` file:line and
   errors if several files match.
-- `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`
-  (a file, folder, checkout root or the checkout's repo name), `include`
-  (filename or path glob such as `*.pm` or `lib/**/*.pm`), `max_matches`
-  (default 50, max 200), `case_sensitive`. Uses the optional native helper
+- `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path` or `paths`
+  (one or more files, folders, checkout roots or the checkout's repo name; without either,
+  the calling checkout is searched — `git_top(getcwd())`, so a server started in a worktree
+  greps that worktree instead of the primary checkout), `include`
+  (filename or path glob such as `*.pm` or `lib/**/*.pm`), `exclude` (one glob) or `excludes`
+  (an array of globs) to drop matching paths, `context` (0..20 lines before and after each
+  match; matched lines are `path:line: text`, context lines are `path-line- text`),
+  `max_matches`
+  (default 50, max 200), `case_sensitive`. Multiple paths are scanned in order
+  and duplicate `path:line` hits are kept once. Uses the optional native helper
   `perl/grep/jawnos-grep` (in the checkout or the primary checkout for a
   worktree; source `scripts/jawnos_grep/`, built with `perl scripts/build_grep.pl`),
   which scans git's file list in parallel and
@@ -91,7 +100,9 @@ Tools:
   match. The cap stops the scan early instead of truncating its list.
   Its refusal, hint and invalid-pattern messages are filtered too. A bare
   identifier pattern is refused once until `jawnos_where` answers that name; a
-  literal is never blocked beyond that one bounce.
+  literal is never blocked beyond that one bounce. The tool's description and the
+  server's `initialize` instructions say to prefer `jawnos_grep` over rg or grep
+  inside `jawnos_run`.
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
   `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer; prefer
   this over grepping or shelling out.
@@ -140,6 +151,12 @@ Tools:
   by default; it starts at the audit marker) or `perl scripts/tests_for.pl ...`
   work without exposing raw private or
   censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
+  A grep-like command (`rg`, `ripgrep`, `grep`, `egrep`, `fgrep`, `ag`, `ack` or `git grep`,
+  including chained segments and `-e`/`--regexp` or first-positional patterns) whose pattern is
+  a bare identifier is refused once per name until `jawnos_where` answers it, with its own
+  once-flag separate from `jawnos_grep`; phrase and regex literals are never bounced, and the
+  refusal points at `jawnos_grep` as the search tool. The description and `initialize`
+  instructions tell agents to use `jawnos_grep` rather than shell grep for file searches.
   A long `jawnos_run`, `jawnos_tests` run, `spawn_agent` or tested
   `jawnos_write`/`jawnos_patch` yields after about two minutes with a job id
   (`still running ... job <id>`);
