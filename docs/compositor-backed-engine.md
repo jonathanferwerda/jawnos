@@ -524,6 +524,21 @@ channel) remain.
   `min_and_max_width_clamp_the_resolved_width`, `parses_auto_horizontal_margins`,
   `auto_horizontal_margins_center_a_declared_width`) and `t/2105-jawn-web-engine.t`.
   Anonymous inline boxes, floats and flex/grid remain.
+- **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
+  into a live arena DOM (`NodeId` handles, parent/child links,
+  `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
+  and text mutation, `get_element_by_id`/`elements_by_tag_name`/
+  `query_selector`, style/layout `Invalidation` flags and
+  `to_document`/`style_text`); `src/events.rs` dispatches
+  capture/target/bubble listeners with `prevent_default`,
+  `stop_propagation` and once listeners, taking the listener store out during
+  dispatch so callbacks can mutate the DOM; `src/forms.rs` keeps control
+  value/checked state, collects `form_data`, validates `required`/`email`,
+  dispatches cancelable `submit`/`reset` and applies click defaults for
+  checkbox/radio/submit/reset. `Page` now holds the live `Dom` (`dom`,
+  `document()`, `refresh_styles`, `take_invalidation`, `is_dirty`). Tests:
+  the crate's dom/events/forms tests and `t/2105-jawn-web-engine.t`. Full
+  form-control layout, focus/IME and the JS DOM bindings remain.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
@@ -543,11 +558,10 @@ channel) remain.
   `Page::run_scripts` runs real page script. Tests: the crate's SpiderMonkey
   tests (feature build) and `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (widget/role set,
-  per-window solo/coordinator switch, app ports), DOM mutation/events,
-  hardening the SpiderMonkey backend (V8 optional; `jawnjs` is the long-term
-  own runtime), CSS
+  per-window solo/coordinator switch, app ports), hardening the SpiderMonkey
+  backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (anonymous inline boxes, floats/flex/grid),
-  images/replaced elements, forms/focus,
+  images/replaced elements, form control layout/focus/IME,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
@@ -709,7 +723,7 @@ is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
 Next is switching the Qt shell coordinator onto the native coordinator screen,
 measuring the Clock screen's CPU/PSS on the laptop, the remaining slice 0
 baselines (phone background/active/battery, table probes), and the next
-`jawn-web` slices (house UI protocol screens, DOM events, an embedded
+`jawn-web` slices (house UI protocol screens, an embedded
 V8/SpiderMonkey backend behind the landed `JsRuntime` seam, CSS breadth,
 network) so A grows against the
 compatibility matrix while the legacy engines stay the fallback. `jawnjs` (own

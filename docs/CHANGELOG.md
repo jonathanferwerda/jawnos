@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6938 - engine: start A2 DOM tree, event dispatch, forms basics and invalidation
 - v0.1.6937 - engine: jawn-web margin auto centring for declared widths
 - v0.1.6936 - engine: add opt-in SpiderMonkey JsRuntime backend
 - v0.1.6935 - engine: jawn-web percentage width and min/max width clamping

@@ -52,6 +52,24 @@ like(read_file("$crate/src/spidermonkey.rs"), qr/pub struct SpiderMonkeyRuntime/
 	'the SpiderMonkey runtime implements the seam');
 like(read_file("$crate/c/spidermonkey_shim.cpp"), qr/jw_js_eval/,
 	'and the C ABI shim bridges evaluation');
+like(read_file("$crate/src/dom.rs"), qr/pub struct Dom/,
+	'the live DOM module is present');
+like(read_file("$crate/src/dom.rs"), qr/pub fn query_selector/,
+	'with selector queries');
+like(read_file("$crate/src/dom.rs"), qr/pub fn append_child/,
+	'and tree mutation');
+like(read_file("$crate/src/dom.rs"), qr/pub struct Invalidation/,
+	'and style/layout invalidation flags');
+like(read_file("$crate/src/events.rs"), qr/pub fn dispatch_event/,
+	'event dispatch walks the DOM');
+like(read_file("$crate/src/events.rs"), qr/pub fn add_event_listener/,
+	'with capture and bubble listeners');
+like(read_file("$crate/src/forms.rs"), qr/pub fn form_data/,
+	'forms collect successful control data');
+like(read_file("$crate/src/forms.rs"), qr/pub fn submit_form/,
+	'and validate, dispatch and submit');
+like(read_file("$crate/src/lib.rs"), qr/pub dom: Dom/,
+	'the page owns the live DOM');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -59,6 +77,8 @@ unlike($doc, qr/Write a full browser engine from scratch/,
 unlike($doc, qr/Reject for v1/, 'no reject verdict remains');
 like($doc, qr/JawnOS is building its own `jawn-web` engine/,
 	'and names jawn-web as the A engine');
+like($doc, qr/A2 DOM \+ events started 2026-12-23/,
+	'the design note records the A2 DOM/events slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -69,6 +89,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	'the acceptance plan is the own-engine build plan');
 unlike(read_file("$root/docs/engine-a-compatibility.md"), qr/Servo spike plan/,
 	'and no longer calls it a Servo spike');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/DOM\/events\/forms basics started 2026-12-23/,
+	'and the acceptance plan records the A2 slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -78,7 +101,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 4 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 7 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -89,6 +112,12 @@ SKIP: {
 		'the layout wrapping test ran');
 	like($out, qr/run_scripts_evaluates_in_order_and_drains_jobs/,
 		'the script seam test ran');
+	like($out, qr/dispatch_runs_capture_target_and_bubble_in_order/,
+		'the event dispatch test ran');
+	like($out, qr/form_data_collects_named_successful_controls/,
+		'the form data test ran');
+	like($out, qr/mutating_the_dom_rejects_the_page_and_marks_it_dirty/,
+		'the DOM mutation/invalidation test ran');
 }
 
 SKIP: {

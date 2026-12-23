@@ -2,12 +2,17 @@
 //!
 //! `jawn-web` parses HTML and CSS, resolves a small cascade, lays out blocks
 //! and inline text, and paints into the `jawn-ui` retained scene so the B
-//! hosts (Wayland, Android, CPU/wgpu targets) can present it. Page `<script>`
-//! elements run through the neutral `JsRuntime` seam; the default build
-//! compiles in no JavaScript backend yet. Networking, images, forms and media
-//! are later slices while the legacy engines stay the fallback.
+//! hosts (Wayland, Android, CPU/wgpu targets) can present it. The parsed page
+//! is a live DOM (`dom.rs`) with event dispatch (`events.rs`) and forms basics
+//! (`forms.rs`); page `<script>` elements run through the neutral `JsRuntime`
+//! seam; the default build compiles in no JavaScript backend yet. Networking,
+//! images, media and full form-control layout are later slices while the
+//! legacy engines stay the fallback.
 
 mod css;
+mod dom;
+mod events;
+mod forms;
 mod html;
 mod layout;
 mod runtime;
@@ -17,7 +22,10 @@ mod style;
 
 use jawn_ui::{FrameBuffer, Scene};
 
-pub use css::{Declaration, Rule, Selector, StyleSheet};
+pub use css::{Declaration, Rule, Selector, SelectorTarget, StyleSheet};
+pub use dom::{Dom, DomElement, DomError, Invalidation, NodeKind, NodeId, DOCUMENT};
+pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
+pub use forms::{ElementState, FormSubmission};
 pub use html::{Document, Element, Node};
 pub use layout::{document_height, render_frame, render_scene};
 pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime};
@@ -25,44 +33,72 @@ pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRunti
 pub use spidermonkey::SpiderMonkeyRuntime;
 pub use style::{ComputedStyle, Display, Edges};
 
-/// A parsed page: its DOM and the CSS collected from `<style>` elements.
-#[derive(Clone, Debug, Default)]
+/// A parsed page: its live DOM and the CSS collected from `<style>` elements.
 pub struct Page {
-    pub document: Document,
+    pub dom: Dom,
     pub stylesheet: StyleSheet,
 }
 
-impl Page {
-    /// Parse an HTML document and its embedded `<style>` rules.
-    pub fn parse(html_text: &str) -> Page {
-        let document = html::parse(html_text);
-        let css_text = collect_style_text(&document);
-        let stylesheet = StyleSheet::parse(&css_text);
+impl Default for Page {
+    fn default() -> Page {
         Page {
-            document,
-            stylesheet,
+            dom: Dom::default(),
+            stylesheet: StyleSheet::default(),
         }
+    }
+}
+
+impl Page {
+    /// Parse an HTML document into a live DOM and its embedded `<style>` rules.
+    pub fn parse(html_text: &str) -> Page {
+        let dom = Dom::parse(html_text);
+        let stylesheet = StyleSheet::parse(&dom.style_text());
+        Page { dom, stylesheet }
+    }
+
+    /// A snapshot of the live DOM in the parser tree shape layout consumes.
+    pub fn document(&self) -> Document {
+        self.dom.to_document()
     }
 
     /// Lay the page out into a retained scene for the given viewport size.
     pub fn scene(&self, width: i32, height: i32) -> Scene {
-        render_scene(&self.document, &self.stylesheet, width, height)
+        render_scene(&self.document(), &self.stylesheet, width, height)
     }
 
     /// Render the page into a CPU frame buffer.
     pub fn frame(&self, width: i32, height: i32) -> FrameBuffer {
-        render_frame(&self.document, &self.stylesheet, width, height)
+        render_frame(&self.document(), &self.stylesheet, width, height)
     }
 
     /// The laid-out document height at a given viewport width.
     pub fn height(&self, width: i32) -> i32 {
-        document_height(&self.document, &self.stylesheet, width)
+        document_height(&self.document(), &self.stylesheet, width)
+    }
+
+    /// Re-read `<style>` elements after DOM mutation (drops the old sheet).
+    pub fn refresh_styles(&mut self) {
+        self.stylesheet = StyleSheet::parse(&self.dom.style_text());
+    }
+
+    /// Consume the DOM's style/layout invalidation flags.
+    pub fn take_invalidation(&mut self) -> Invalidation {
+        self.dom.take_invalidation()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dom.is_dirty()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.dom.revision()
     }
 
     /// The contents of executable `<script>` elements in document order.
     pub fn scripts(&self) -> Vec<String> {
+        let document = self.document();
         let mut scripts = Vec::new();
-        collect_scripts(&self.document.children, &mut scripts);
+        collect_scripts(&document.children, &mut scripts);
         scripts
     }
 
@@ -117,24 +153,6 @@ pub fn render_html(html_text: &str, width: i32, height: i32) -> FrameBuffer {
     Page::parse(html_text).frame(width, height)
 }
 
-fn collect_style_text(document: &Document) -> String {
-    fn collect(nodes: &[Node], out: &mut String) {
-        for node in nodes {
-            if let Node::Element(element) = node {
-                if element.tag == "style" {
-                    out.push_str(&element.text_content());
-                    out.push('\n');
-                } else {
-                    collect(&element.children, out);
-                }
-            }
-        }
-    }
-    let mut out = String::new();
-    collect(&document.children, &mut out);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +201,42 @@ mod tests {
         let mut runtime = NullRuntime;
         let error = page.run_scripts(&mut runtime).unwrap_err();
         assert!(error.message.contains("unavailable"));
+    }
+
+    #[test]
+    fn mutating_the_dom_rejects_the_page_and_marks_it_dirty() {
+        let mut page = Page::parse(
+            "<style>#box { background: #ff0000; height: 10px; }</style>\
+             <div id=\"box\"></div>",
+        );
+        assert!(!page.is_dirty());
+        let before = page.frame(20, 20);
+        assert_eq!(before.pixel(2, 2), jawn_ui::Color::rgba(255, 0, 0, 255));
+        let box_id = page.dom.get_element_by_id("box").unwrap();
+        page.dom
+            .set_attribute(box_id, "style", "background: #00ff00; height: 10px")
+            .unwrap();
+        let invalidation = page.take_invalidation();
+        assert!(invalidation.style && invalidation.layout);
+        assert!(!page.is_dirty(), "flags were consumed");
+        assert_eq!(page.revision(), 1);
+
+        page.refresh_styles();
+        let after = page.frame(20, 20);
+        assert_eq!(after.pixel(2, 2), jawn_ui::Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn dom_appends_a_node_and_the_next_frame_shows_it() {
+        let mut page = Page::parse("<div id=\"host\"></div>");
+        let host = page.dom.get_element_by_id("host").unwrap();
+        let span = page.dom.create_element("span");
+        page.dom.set_text_content(span, "Hi").unwrap();
+        page.dom.append_child(host, span).unwrap();
+        let frame = page.frame(40, 20);
+        let has_ink = (0..40).any(|x| {
+            (0..20).any(|y| frame.pixel(x, y) != jawn_ui::Color::WHITE)
+        });
+        assert!(has_ink, "the appended text painted");
     }
 }

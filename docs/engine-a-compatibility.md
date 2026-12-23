@@ -129,6 +129,12 @@ is green; their builds are comparisons, not the base.
    `src/style.rs`; `src/layout.rs` resolves percentages against the containing
    block, clamps by the min/max widths, centres a declared width between auto
    margins and sizes/paints the border box.
+   **DOM/events/forms basics started 2026-12-23:** `src/dom.rs` is a live
+   arena DOM (mutation, id/tag/selector queries, style/layout invalidation,
+   snapshot back to the layout tree), `src/events.rs` dispatches
+   capture/target/bubble listeners, and `src/forms.rs` stores value/checked
+   state, collects `form_data`, validates required/email and dispatches
+   cancelable submit/reset. `Page` holds the live `Dom`.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
@@ -141,10 +147,10 @@ is green; their builds are comparisons, not the base.
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen; see
    `docs/compositor-backed-engine.md` slice 4);
-   DOM mutation/events; hardening the SpiderMonkey backend (V8 optional;
+   hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (anonymous inline boxes, floats/flex/grid);
-   images/replaced elements; forms/focus; networking/fetch/WebSocket;
+   images/replaced elements; form control layout/focus/IME; networking/fetch/WebSocket;
    storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/

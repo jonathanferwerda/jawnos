@@ -14,6 +14,28 @@ pub struct Declaration {
     pub value: String,
 }
 
+/// What a selector needs from an element: tag, id and class names.
+/// Implemented by the parsed HTML `Element` and the live DOM element.
+pub trait SelectorTarget {
+    fn tag_name(&self) -> &str;
+    fn element_id(&self) -> Option<&str>;
+    fn has_name_class(&self, class: &str) -> bool;
+}
+
+impl SelectorTarget for Element {
+    fn tag_name(&self) -> &str {
+        &self.tag
+    }
+
+    fn element_id(&self) -> Option<&str> {
+        self.id()
+    }
+
+    fn has_name_class(&self, class: &str) -> bool {
+        self.has_class(class)
+    }
+}
+
 /// One compound selector: `tag#id.class1.class2` (each part optional).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompoundSelector {
@@ -31,19 +53,19 @@ impl CompoundSelector {
         (ids << 20) | (classes << 10) | tags
     }
 
-    pub fn matches(&self, element: &Element) -> bool {
+    pub fn matches<T: SelectorTarget + ?Sized>(&self, element: &T) -> bool {
         if let Some(tag) = &self.tag {
-            if element.tag != *tag {
+            if element.tag_name() != tag {
                 return false;
             }
         }
         if let Some(id) = &self.id {
-            if element.id() != Some(id.as_str()) {
+            if element.element_id() != Some(id.as_str()) {
                 return false;
             }
         }
         for class in &self.classes {
-            if !element.has_class(class) {
+            if !element.has_name_class(class) {
                 return false;
             }
         }
@@ -76,7 +98,7 @@ impl Selector {
 
     /// True when the rightmost compound matches `element` and the preceding
     /// compounds match ancestors in order.
-    pub fn matches(&self, element: &Element, ancestors: &[&Element]) -> bool {
+    pub fn matches<T: SelectorTarget + ?Sized>(&self, element: &T, ancestors: &[&T]) -> bool {
         let Some((last, rest)) = self.parts.split_last() else {
             return false;
         };
@@ -88,7 +110,7 @@ impl Selector {
         }
         let mut remaining = rest.len();
         for ancestor in ancestors.iter().rev() {
-            if rest[remaining - 1].matches(ancestor) {
+            if rest[remaining - 1].matches(*ancestor) {
                 remaining -= 1;
                 if remaining == 0 {
                     return true;
