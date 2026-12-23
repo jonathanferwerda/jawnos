@@ -341,6 +341,10 @@
 				<input type="checkbox" id="health_eye_tracking"<% if ($eye_tracking) { %> checked<% } %>>
 				<%= &subs::ui('Eye tracking') %>
 			</label>
+			<label class="health_source_toggle" for="health_camera_shutter">
+				<input type="checkbox" id="health_camera_shutter" class="camera_shutter_toggle"<% if ($camera_shutter) { %> checked<% } %>>
+				<%= &subs::ui('Privacy shutter') %>
+			</label>
 			<label class="health_source_toggle" for="health_eye_pointer">
 				<input type="checkbox" id="health_eye_pointer"<% if ($eye_pointer) { %> checked<% } %>>
 				<%= &subs::ui('Move the pointer with your eyes') %>
@@ -362,6 +366,7 @@
 				<%= &subs::ui('Scroll at the screen edge') %>
 			</label>
 		</div>
+		<div class="health_note"><%= &subs::ui('When Privacy shutter is on, the camera stays off and both eye tracking and camera gestures pause, even while their switches are on. Turn it off to let them use the camera again.') %></div>
 		<div class="health_actions">
 			<button type="button" class="health_action" id="health_eye_calibrate"><%= &subs::ui('Calibrate eyes') %></button>
 			<button type="button" class="health_action" id="health_eye_cal_clear"><%= &subs::ui('Forget calibration') %></button>

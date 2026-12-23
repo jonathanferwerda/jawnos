@@ -27,6 +27,13 @@ assignment table:
   `POST /manager/intelligence/guide` with
   `{ op: 'guide_gestures_watch', value: 'on'|'off' }` and the reply
   `{ ok, value }` keeps the global and the watch loop in step.
+- **Privacy shutter** (`health / camera_shutter`, machine setting, off by
+  default) — a software shutter shown as **Privacy shutter** in the Guide
+  camera-gestures panel and Display → Accessibility. While on it closes the
+  camera and pauses eye tracking and camera gestures even while their switches
+  stay on; opening it resumes whichever features are on. Toggling posts
+  `{ op: 'camera_shutter', value: 'on'|'off' }` to the guide route and
+  broadcasts `cameraShutter` to live pages.
 - **The nineteen rows** live in `#health_gesture_rows`, each with a small
   icon graphic (`#health_gesture_icon` span, `aria-hidden`) beside its name.
   Each
@@ -184,10 +191,10 @@ feature stays dormant when the API is absent:
   action done, model error, toggle off, hidden page), so no path leaves the
   camera open;
 - `window.jawnosFaceGate.holdStart('gesture')` / `holdStop('gesture')` — while
-  "Watch for camera gestures" is on and the page is visible (or hidden with
-  the desktop/adaptive Jawn on the glass), a named hold keeps the one shared
-  stream open continuously, so the webcam light no longer cuts out between
-  checks.
+  "Watch for camera gestures" is on, the privacy shutter is open, and the page
+  is visible (or hidden with the desktop/adaptive Jawn on the glass), a named
+  hold keeps the one shared stream open continuously, so the webcam light no
+  longer cuts out between checks.
 
 Never does this script call the browser's camera API itself.
 
@@ -202,7 +209,8 @@ runs while the page is visible, or while hidden when the desktop/adaptive Jawn
 is on the glass (`window.jawnosCompanionCameraAllowed()`): the shared camera
 hold keeps the device open and the gesture loops ride the same `<video>`
 stream (on Linux the same `/dev/video*` device eye tracking uses). On a hidden
-page with no native Jawn, or when the switch goes off, the window ends
+page with no native Jawn, when the privacy shutter is closed, or when the
+switch goes off, the window ends
 (`sessionEnd()` / `holdStop('gesture')`) and timers are cancelled. A verdict bar arriving during a watch window reuses it
 and remembers the bar; extra pending bars are capped at 4. Hand landmarks are
 sampled about 8 Hz (`120 ms`), face landmarks about 4 Hz (`250 ms`).
@@ -267,5 +275,6 @@ Qt WebEngine needed the CPU delegate and then recognised from the shared camera.
 
 
 The status line reads "Watching for a gesture…" while the continuous watch is
-open, "Watching is paused." only when the page is hidden, and "Camera gestures
-are off." when the watch switch is off.
+open, "Watching is paused." only when the page is hidden, "Privacy shutter is
+closed." while the shutter is closed, and "Camera gestures are off." when the
+watch switch is off.

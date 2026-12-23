@@ -57,8 +57,11 @@
 	}
 	// The camera normally stops while the page is hidden. It keeps running when
 	// the desktop/adaptive Jawn is on the glass, so a minimized WebUI keeps the
-	// pointer alive; the companion script owns that fact.
+	// pointer alive; the companion script owns that fact. A closed privacy
+	// shutter always blocks the camera, even with the switches on.
+	function faceShutterOn() { return !!window.jawnos_camera_shutter; }
 	function faceCameraAllowed() {
+		if (faceShutterOn()) { return false; }
 		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
 			return window.jawnosCompanionCameraAllowed();
 		}
@@ -160,6 +163,7 @@
 	}
 
 	function faceOpenCamera() {
+		if (faceShutterOn()) { return Promise.reject(new Error(faceT('The privacy shutter is closed.'))); }
 		if (faceState.stream && faceState.video) { return Promise.resolve(faceState.video); }
 		if (faceState.opening) { return faceState.opening; }
 		if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -201,6 +205,7 @@
 	}
 
 	function faceEnsureCamera() {
+		if (faceShutterOn()) { return Promise.reject(new Error(faceT('The privacy shutter is closed.'))); }
 		if (faceState.stream && faceState.video) { return Promise.resolve(faceState.video); }
 		return faceEnsureEngine().then(function (engine) {
 			if (engine) { return faceEngineVideo(); }
@@ -559,6 +564,7 @@
 		return video;
 	}
 	function faceSession(ms) {
+		if (faceShutterOn()) { return Promise.reject(new Error(faceT('The privacy shutter is closed.'))); }
 		var n = Number(ms);
 		if (!isFinite(n) || n <= 0) { n = SESSION_DEFAULT_MS; }
 		n = Math.max(SESSION_MIN_MS, Math.min(SESSION_MAX_MS, Math.round(n)));
@@ -619,6 +625,7 @@
 		if (typeof window.jawnosGazeSync === 'function') { try { window.jawnosGazeSync(); } catch (e) {} }
 	}
 	function faceSessionActive() {
+		if (faceShutterOn()) { return false; }
 		if (faceHoldActive()) { return true; }
 		if (faceState.sessions > 0 && faceState.sessionUntil > Date.now()) { return true; }
 		if (faceState.sessions > 0) {
@@ -635,6 +642,7 @@
 	// over it without ever closing the stream or stopping the gaze loop.
 	function faceHoldStart(name) {
 		name = name || 'gaze';
+		if (faceShutterOn()) { return Promise.reject(new Error(faceT('The privacy shutter is closed.'))); }
 		if (faceState.holds[name]) { faceVerifyArm(); return Promise.resolve(faceState.video); }
 		faceState.holds[name] = true;
 		return faceEnsureCamera().then(function (video) {
@@ -673,6 +681,38 @@
 		faceGateSet('idle', '');
 		faceCloseIfIdle();
 	}
+
+	// The software privacy shutter: close the camera and stop the engine at
+	// once, then let the eye-tracking and gesture scripts re-apply themselves
+	// (pausing while closed, resuming their holds when it opens).
+	function faceShutterApply() {
+		if (faceShutterOn()) {
+			faceSessionEndTimer();
+			faceVerifyStopTimer();
+			faceState.sessions = 0;
+			faceState.sessionUntil = 0;
+			faceCloseCamera();
+			visionStop();
+		}
+		if (typeof window.jawnosEyeTrackingApply === 'function') {
+			try { window.jawnosEyeTrackingApply(); } catch (e) {}
+		}
+		if (typeof window.jawnosGestureWatchSync === 'function') {
+			try { window.jawnosGestureWatchSync(); } catch (e) {}
+		}
+		if (typeof window.jawnosGazeSync === 'function') {
+			try { window.jawnosGazeSync(); } catch (e) {}
+		}
+	}
+	window.jawnosCameraShutterSet = function (value) {
+		var on = (value === true || value === 1 || value === '1' || value === 'on');
+		window.jawnos_camera_shutter = on ? 1 : 0;
+		if (typeof document !== 'undefined' && document && document.querySelectorAll) {
+			var boxes = document.querySelectorAll('.camera_shutter_toggle');
+			for (var i = 0; i < boxes.length; i++) { boxes[i].checked = on; }
+		}
+		faceShutterApply();
+	};
 
 	function faceEnrollFinish(message) {
 		faceState.enrolling = false;
@@ -776,6 +816,17 @@
 	};
 
 	if (typeof $ === 'function') {
+		$(document).on('change', '.camera_shutter_toggle', function () {
+			var box = this;
+			var value = $(box).is(':checked') ? 'on' : 'off';
+			window.jawnosCameraShutterSet(value);
+			$.post('/manager/intelligence/guide', { op: 'camera_shutter', value: value }, function (r) {
+				var on = !!(r && r.ok && (r.value === 'on' || r.value === 1 || r.value === true));
+				window.jawnosCameraShutterSet(on ? 'on' : 'off');
+			}, 'json').fail(function () {
+				window.jawnosCameraShutterSet(value === 'on' ? 'off' : 'on');
+			});
+		});
 		$(document).on('click', '#health_face_enroll', function () { faceEnroll(); });
 		$(document).on('click', '#health_face_stop', function () { faceEnrollStop(); });
 		$(document).on('click', '.health_face_forget', function () {

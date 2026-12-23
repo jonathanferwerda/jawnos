@@ -119,9 +119,11 @@
 	}
 	function feedbackOn() { return !!window.jawnos_guide_camera_feedback; }
 	function watchWanted() { return !!window.jawnos_guide_gestures_watch; }
+	function shutterClosed() { return !!window.jawnos_camera_shutter; }
 	// The gesture windows pause on a hidden page, except while the desktop or
 	// adaptive Jawn is on the glass: the shared camera stays open for it and the
-	// gestures ride the same stream, so a minimized WebUI keeps watching.
+	// gestures ride the same stream, so a minimized WebUI keeps watching. A
+	// closed privacy shutter pauses them anywhere.
 	function documentHidden() {
 		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
 			return !window.jawnosCompanionCameraAllowed();
@@ -129,6 +131,7 @@
 		return !!(typeof document !== 'undefined' && document
 			&& (document.hidden || document.visibilityState === 'hidden'));
 	}
+	function cameraBlocked() { return shutterClosed() || documentHidden(); }
 
 	// --- pure seams (exported on window for the tests) -----------------------
 
@@ -900,7 +903,7 @@
 			windowTimer(function () { openNextPending(); }, 250);
 			return;
 		}
-		if (watchRunning && watchWanted() && !documentHidden()) {
+		if (watchRunning && watchWanted() && !cameraBlocked()) {
 			if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
 				watchRunning = false;
 				watchHoldOff();
@@ -923,7 +926,7 @@
 		windowToken++;
 		clearWindowTimers();
 		closeSession();
-		if (!watchRunning || !watchWanted() || documentHidden()) { watchHoldOff(); }
+		if (!watchRunning || !watchWanted() || cameraBlocked()) { watchHoldOff(); }
 		refreshStatus();
 		if (bar && msg) { setBarStatus(bar, msg); }
 		if (msg) { setStatus(msg); }
@@ -1046,7 +1049,7 @@
 	function closeActiveBar(msg) {
 		var bar = activeBar;
 		if (!bar) { return; }
-		if (watchRunning && watchWanted() && !documentHidden()) {
+		if (watchRunning && watchWanted() && !cameraBlocked()) {
 			activeBar = null;
 			activeKind = 'watch';
 			ratingUntil = 0;
@@ -1067,6 +1070,7 @@
 	// and a verdict bar arrives, remember the bar on the open window instead of
 	// asking the gate for a second session.
 	function startWindow(ms, bar, kind, persistent) {
+		if (shutterClosed()) { return false; }
 		if (windowActive) {
 			if (bar && !activeBar) { latestBar = bar; attachRatingBar(bar); }
 			return true;
@@ -1634,7 +1638,7 @@
 	}
 
 	function dispatchGesture(name) {
-		if (!windowActive || documentHidden()) { return; }
+		if (!windowActive || cameraBlocked()) { return; }
 		if (training && name === training.gesture) { return; }
 		var t = nowMs();
 		if (lastFired[name] && (t - lastFired[name]) < COOLDOWN_MS) { return; }
@@ -1649,7 +1653,7 @@
 
 	// --- watching for fresh verdict bars --------------------------------------
 	function consider(node) {
-		if (!feedbackOn() || !node || node.nodeType !== 1) { return; }
+		if (!feedbackOn() || shutterClosed() || !node || node.nodeType !== 1) { return; }
 		var bar = null;
 		if (node.matches && node.matches('.assistant_thumbs')) { bar = node; }
 		else if (node.matches && node.matches('.help_chat_vote')) { bar = node.parentNode; }
@@ -1742,6 +1746,7 @@
 			if (!row) { return; }
 			var gesture = row.getAttribute('data-gesture') || '';
 			if (!gesture) { return; }
+			if (shutterClosed()) { setStatus(gfT('Privacy shutter is closed.')); return; }
 			training = { gesture: gesture, values: [], count: 0 };
 			var label = gfT(GESTURE_LABELS[gesture] || gesture);
 			setNote(label + gfT(' — hold it up to the camera until the window closes…'));
@@ -1847,9 +1852,9 @@
 	function startWatch() {
 		if (!watchWanted()) { stopWatch(); return; }
 		watchRunning = true;
-		if (documentHidden()) {
+		if (cameraBlocked()) {
 			watchHoldOff();
-			setStatus(gfT('Watching is paused.'));
+			setStatus(shutterClosed() ? gfT('Privacy shutter is closed.') : gfT('Watching is paused.'));
 			return;
 		}
 		if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
@@ -1875,6 +1880,7 @@
 		if (windowActive) { return; }
 		if (watchWanted()) {
 			if (documentHidden()) { setStatus(gfT('Watching is paused.')); }
+			else if (shutterClosed()) { setStatus(gfT('Privacy shutter is closed.')); }
 			else if (watchRunning) { setStatus(gfT('Watching for a gesture…')); }
 			return;
 		}
@@ -1883,6 +1889,12 @@
 	}
 
 	function gestureVisibilitySync() {
+		if (shutterClosed()) {
+			if (windowActive) { endWindow(null); }
+			else { watchHoldOff(); }
+			if (watchRunning) { setStatus(gfT('Privacy shutter is closed.')); }
+			return;
+		}
 		if (documentHidden()) {
 			if (windowActive) { endWindow(null); }
 			else { watchHoldOff(); }

@@ -40,6 +40,8 @@ like($guide, qr/<input type="checkbox" id="health_guide_gestures_watch"<% if \(\
 	'the watch switch is bound to the Guide pill data');
 like($guide, qr/&subs::ui\('Watch for camera gestures'\)/,
 	'the watch switch label is translatable');
+like($guide, qr/id="health_guide_camera_shutter" class="camera_shutter_toggle"/,
+	'the panel draws the privacy shutter switch');
 like($guide, qr/stays open continuously/, 'the note explains the continuous camera watch');
 like($guide, qr/uses battery/, 'the note explains battery use');
 like($guide, qr/never opens for gestures/, 'the note says the camera is off while the switch is off');
@@ -155,6 +157,8 @@ like($js, qr/startWindow\(WATCH_SESSION_MS, null, 'watch', true\)/, 'the watch o
 like($js, qr/if \(!persistent\) \{/, 'the persistent watch window has no expiry backstop');
 like($js, qr/function attachRatingBar/, 'a rating prompt rides the open watch window');
 like($js, qr/function closeActiveBar/, 'and clears itself without closing the watch');
+like($js, qr/if \(shutterClosed\(\)\) \{ return false; \}/, 'no camera window opens while the shutter is closed');
+like($js, qr/Privacy shutter is closed\./, 'the gesture status says the shutter is closed');
 like($js, qr/gfT\('The camera gesture is unavailable\.'\)/, 'the camera-unavailable status exists');
 like($js, qr/gfT\('The gesture model is unavailable\.'\)/, 'the model-unavailable status exists');
 like($js, qr/gfT\('Show 👍 or 👎 to the camera'\)/, 'a rating window prompts for a thumb');

@@ -172,17 +172,27 @@ like($controller, qr/Facial recognition is off; the pointer stays locked/, 'faci
 like($controller, qr/Only the owner may change a face profile/, 'the face write checks the principal');
 like($controller, qr/if \(\$op eq 'enroll' \|\| \$op eq 'forget' \|\| \$op eq 'verify'\)/, 'enrol, forget and verify are owner-only');
 like($controller, qr/if \(\$op eq 'eye_tracking' \|\| \$op eq 'face_tracking' \|\| \$op eq 'eye_click' \|\| \$op eq 'eye_pointer' \|\| \$op eq 'eye_edge' \|\| \$op eq 'eye_drag' \|\| \$op eq 'eye_right_click'\)/, 'the guide route switches the eye controls');
+like($controller, qr/if \(\$op eq 'camera_shutter'\)/, 'the guide route knows the privacy shutter op');
+like($controller, qr/setting_setter\(\{ app => 'health', setting => 'camera_shutter', value => \$value \}\)/, 'the privacy shutter writes this machine row');
+like($controller, qr/console_command\('cameraShutter'/, 'and broadcasts the shutter change');
+like($controller, qr/camera_shutter\s*=>\s*_health_camera_shutter_on\(\)/, 'the Guide pill data passes the camera shutter');
 like($controller, qr/only_person_uuid\s*=>\s*\$owner->\{'uuid'\}/, 'verify compares against the owner only');
 like($health_ctl, qr/^sub _health_face_profiles\b/m, 'the profiles view helper is defined');
 like($health_ctl, qr/^sub _health_eye_tracking_on\b/m, 'the eye-tracking reader is defined');
 like($health_ctl, qr/^sub _health_face_tracking_on\b/m, 'the facial-recognition reader is defined');
+like($health_ctl, qr/^sub _health_camera_shutter_on\b/m, 'the camera-shutter reader is defined');
 like($desk, qr/eye_tracking/, 'the desk bootstrap carries the eye-tracking switch');
 like($desk, qr/face_tracking/, 'the desk bootstrap carries the facial-recognition switch');
+like($desk, qr/camera_shutter/, 'the desk bootstrap carries the camera shutter');
 like($gb, qr/\[\s*'health',\s*'eye_tracking'\s*\]/, 'eye_tracking is a machine setting');
 like($gb, qr/\[\s*'health',\s*'face_tracking'\s*\]/, 'face_tracking is a machine setting');
+like($gb, qr/\[\s*'health',\s*'camera_shutter'\s*\]/, 'camera_shutter is a machine setting');
 
 like($template, qr/id="health_eye_tracking"/, 'the Accessibility card draws the Eye tracking switch');
 like($template, qr/id="health_face_tracking"/, 'the Accessibility card draws the Facial recognition switch');
+like($template, qr/id="health_camera_shutter" class="camera_shutter_toggle"/, 'the Accessibility card draws the privacy shutter switch');
+like($template, qr/Privacy shutter/, 'the privacy shutter switch says what it is');
+like($display_ctl, qr/camera_shutter\s*=>\s*_health_camera_shutter_on\(\)/, 'the Display page passes the camera shutter');
 like($template, qr/id="health_face_enroll"/, 'the Accessibility card draws Capture and enrol');
 like($template, qr/id="health_face_stop"/, 'the Accessibility card draws Stop');
 like($template, qr/id="health_face_profiles"/, 'the Accessibility card draws the face profile list');
@@ -194,6 +204,19 @@ like($template, qr/Capture and enrol/, 'the button says what it will do');
 like($template, qr/never unlocks anything else/, 'the note says a face profile is not a password');
 like($layout, qr/var jawnos_eye_tracking = <%= \$desk->\{'eye_tracking'\}/, 'the page carries the eye-tracking switch');
 like($layout, qr/var jawnos_face_tracking = <%= \$desk->\{'face_tracking'\}/, 'the page carries the facial-recognition switch');
+like($layout, qr/var jawnos_camera_shutter = <%= \$desk->\{'camera_shutter'\}/, 'the page carries the camera shutter global');
+like($face_js, qr/function faceShutterOn/, 'the camera gate reads the privacy shutter');
+like($face_js, qr/if \(faceShutterOn\(\)\) \{ return Promise\.reject/, 'a closed shutter refuses to open a camera or session');
+like($face_js, qr/function faceShutterApply/, 'the gate closes the camera when the shutter closes');
+like($face_js, qr/window\.jawnosCameraShutterSet = function/, 'the page can set the shutter live');
+like($face_js, qr/\.camera_shutter_toggle/, 'the shutter checkbox posts its op');
+like($eye_js, qr/function eyeShutterOn/, 'eye tracking knows the privacy shutter');
+like($eye_js, qr/Privacy shutter is closed\./, 'the eye status says the shutter is closed');
+like($gaze_js, qr/if \(state\.calibrating && \(window\.jawnos_camera_shutter \|\| !gazeOn\(\) \|\| !gazeFaceOn\(\)\)\) \{ gazeCalClose\(\); \}/, 'closing the shutter cancels a running calibration');
+like($gaze_js, qr/window\.jawnos_camera_shutter/, 'the gaze script reads the privacy shutter global');
+like($gaze_js, qr/Open the privacy shutter first\./, 'calibration says to open the shutter first');
+like($console_js, qr/cameraShutter: function/, 'the console router routes the shutter command');
+like($help, qr/Privacy shutter closes the camera/, 'the help topic explains the privacy shutter');
 
 like($core, qr{/js/manager/eye_tracking\.js}, 'eye_tracking.js is in the manager bundle');
 like($core, qr{/js/manager/gaze_tracking\.js}, 'gaze_tracking.js is in the manager bundle');
@@ -956,6 +979,7 @@ my $display_html = eval {
 			state => { me => {} }, landscapes => [], house => [],
 			eye_tracking => 1,
 			face_tracking => 1,
+			camera_shutter => 1,
 			eye_click => 1,
 			eye_pointer => 1,
 			eye_edge => 1,
@@ -968,6 +992,7 @@ my $display_html = eval {
 is($@, '', 'the Display template renders without dying') or diag($@);
 like($display_html // '', qr/id="health_eye_tracking"[^>]*checked/, 'the eye-tracking switch starts checked');
 like($display_html // '', qr/id="health_face_tracking"[^>]*checked/, 'the facial-recognition switch starts checked');
+like($display_html // '', qr/id="health_camera_shutter"[^>]*checked/, 'the privacy shutter switch starts checked');
 like($display_html // '', qr/id="health_eye_click"[^>]*checked/, 'the dwell-click switch starts checked');
 like($display_html // '', qr/id="health_eye_pointer"[^>]*checked/, 'the pointer switch starts checked');
 like($display_html // '', qr/id="health_eye_edge"[^>]*checked/, 'the edge switch starts checked');

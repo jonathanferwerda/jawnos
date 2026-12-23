@@ -77,6 +77,7 @@ sub action_99900 {
 		house => &subs::wallpaper_house(),
 		eye_tracking => _health_eye_tracking_on(),
 		face_tracking => _health_face_tracking_on(),
+		camera_shutter => _health_camera_shutter_on(),
 		eye_click => _health_eye_click_on(),
 		eye_pointer => _health_eye_pointer_on(),
 		eye_edge => _health_eye_edge_on(),

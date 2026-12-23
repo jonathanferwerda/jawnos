@@ -143,6 +143,14 @@ sub desk_bootstrap_stable {
 	};
 	$b{'guide_gestures_watch'} = (defined $guide_gestures_watch && !ref $guide_gestures_watch && $guide_gestures_watch eq 'on') ? 1 : 0;
 
+	# The software privacy shutter: this machine's own switch, off (camera
+	# available) until the person closes it. The camera gate reads it so eye
+	# tracking and camera gestures pause while the shutter is closed.
+	my $camera_shutter = eval {
+		&subs::setting_grabber({ app => 'health', setting => 'camera_shutter' })
+	};
+	$b{'camera_shutter'} = (defined $camera_shutter && !ref $camera_shutter && $camera_shutter eq 'on') ? 1 : 0;
+
 	$b{'ai_model_favourites_json'} = encode_json(eval { &subs::ai_model_favourites() } || []);
 
 	my $revision = &subs::code_revision();

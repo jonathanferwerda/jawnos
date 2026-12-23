@@ -42,7 +42,8 @@ pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
   while edge push is on. The phone ignores the wheel.
 - **Gaze hold**: while Eye tracking and Facial recognition are on, `eyeApply()`
   claims `window.jawnosFaceGate.holdStart('gaze')` and releases it with
-  `holdStop('gaze')` when either switch goes off, or when the page hides and no
+  `holdStop('gaze')` when either switch goes off, when the privacy shutter is
+  closed, or when the page hides and no
   native desktop/adaptive Jawn is active. `thejawn_companion.js` exposes
   `window.jawnosCompanionCameraAllowed()`: it is true when the page is visible,
   or when hidden and the native Jawn is on the glass (`data-voice-native` for
@@ -58,6 +59,16 @@ pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
   open and close their own bounded sessions over that stream: ending their
   session only drops their own count and never closes the stream or stops the
   gaze loop.
+- **Privacy shutter**: `health/camera_shutter` (a machine setting, off by
+  default) is a software shutter shown as **Privacy shutter** in Display →
+  Accessibility and in the Guide camera-gestures panel. When on it rejects
+  `session()` / `holdStart()` and closes any live stream in
+  `face_tracking.js`, so eye tracking and camera gestures pause while their
+  switches stay on; the gaze ring hides and both status lines say the shutter
+  is closed. Toggling posts `{ op: 'camera_shutter', value }` to
+  `/manager/intelligence/guide`, broadcasts `cameraShutter`, and opening it
+  re-applies both holds. The laptop's ASUS webcam exposes only a read-only UVC
+  `privacy` control, so this is a software gate, not a hardware shutter.
 - **Facial recognition**: the gate, and it is required for pointer movement.
   `public/js/manager/face_tracking.js` loads the vendored face-api.js
   (`public/js/vendor/face-api/`, see `docs/THIRD-PARTY.md`) only when a face is
@@ -194,7 +205,10 @@ toggles no longer drain the battery:
   do not expire with a session. Eye tracking owns `'gaze'` while both switches
   are on and the page is visible or the native desktop/adaptive Jawn is active;
   camera gestures own `'gesture'` while "Watch for camera gestures" is on;
-  calibration owns `'calibration'` while the dots run. A periodic recursive
+  calibration owns `'calibration'` while the dots run. A closed privacy shutter
+  rejects `session()` and `holdStart()` and closes the stream at once, whatever
+  holds are claimed; opening it lets eye tracking and gesture watch re-apply
+  their holds. A periodic recursive
   timeout re-verifies the owner face every 4.5 s so the pointer stays unlocked
   between checks.
 - Facial recognition alone still opens nothing: toggling it calls `start()` /

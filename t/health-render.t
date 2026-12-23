@@ -195,7 +195,7 @@ my $display_html = eval {
 		->render($display_src, {
 			devices => [ 'me', 'computer' ], signatorial => 'me', current_device => 'me', machine_class => 'computer',
 			state => { me => {} }, landscapes => [], house => [],
-			eye_tracking => 1, face_tracking => 1, eye_click => 0, eye_pointer => 1, eye_edge => 0, eye_drag => 0, eye_right_click => 0,
+			eye_tracking => 1, face_tracking => 1, camera_shutter => 0, eye_click => 0, eye_pointer => 1, eye_edge => 0, eye_drag => 0, eye_right_click => 0,
 			face_profiles => [], voice_ready => 1, voice_why => '', voice_look => 1,
 			voice_profiles => [ { uuid => 'vp1', name => 'Jonathan', mic => 'desk', when => 'today' } ],
 			subjects => [ { app => 'me', name => 'Me' } ],

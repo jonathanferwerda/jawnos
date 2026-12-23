@@ -55,6 +55,7 @@
 	function gazeOn() { return !!window.jawnos_eye_tracking; }
 	function gazeFaceOn() { return !!window.jawnos_face_tracking; }
 	function gazeBackgroundAllowed() {
+		if (window.jawnos_camera_shutter) { return false; }
 		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
 			return window.jawnosCompanionCameraAllowed();
 		}
@@ -782,6 +783,7 @@
 	}
 	function gazeCalStart() {
 		if (state.calibrating) { return; }
+		if (window.jawnos_camera_shutter) { gazeNote(gazeT('Open the privacy shutter first.')); return; }
 		if (!gazeOn()) { gazeNote(gazeT('Turn on Eye tracking first.')); return; }
 		if (!gazeFaceOn()) { gazeNote(gazeT('Turn on Facial recognition first.')); return; }
 		var box = gazeCalOverlay();
@@ -852,7 +854,7 @@
 			+ gazeT('Look around to move the pointer while your face is unlocked.'));
 	}
 	function gazeSync() {
-		if (state.calibrating && (!gazeOn() || !gazeFaceOn())) { gazeCalClose(); }
+		if (state.calibrating && (window.jawnos_camera_shutter || !gazeOn() || !gazeFaceOn())) { gazeCalClose(); }
 		gazeStateNote();
 		if (!gazeOn() || !gazeFaceOn() || !gazeBackgroundAllowed()) { gazeStop(); return; }
 		if (state.calibrating || (state.cal && gazeSessionActive())) { gazeStart(); } else { gazeStop(); }

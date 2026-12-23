@@ -49,6 +49,9 @@
 			// the bindings it watches stay house-wide): when on, the page watches
 			// for the gestures bound in the Guide panel and runs their actions.
 			var jawnos_guide_gestures_watch = <%= $desk->{'guide_gestures_watch'} ? 1 : 0 %>;
+			// Software privacy shutter: when on, the camera stays closed even while
+			// eye tracking or camera gestures are switched on.
+			var jawnos_camera_shutter = <%= $desk->{'camera_shutter'} ? 1 : 0 %>;
 			// LLMs the person has starred; every model picker draws a Favourites
 			// list first and toggles stars onto this house-wide setting.
 			var jawnos_model_favourites = <%== $desk->{'ai_model_favourites_json'} %>;

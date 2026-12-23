@@ -78,6 +78,7 @@
    );
    my @gg_action_order = qw(none rate_good rate_bad wake close_all yes no guide);
    my $ggwatch = $g->{guide_gestures_watch} ? 1 : 0;
+   my $camshutter = $g->{camera_shutter} ? 1 : 0;
 %>
 <div id="intelligence_guide">
 	<div class="intelligence_guide_stage">
@@ -170,6 +171,11 @@
 		<%= &subs::ui('Watch for camera gestures') %>
 	</label>
 	<div class="health_note"><%= &subs::ui('While watching, the camera stays open continuously and watches until you turn this switch off or hide the page; it uses battery while it watches. When this switch is off the camera never opens for gestures. No picture is uploaded or kept.') %></div>
+	<label class="health_source_toggle" for="health_guide_camera_shutter">
+		<input type="checkbox" id="health_guide_camera_shutter" class="camera_shutter_toggle"<% if ($camshutter) { %> checked<% } %>>
+		<%= &subs::ui('Privacy shutter') %>
+	</label>
+	<div class="health_note"><%= &subs::ui('When Privacy shutter is on, the camera stays off and both eye tracking and camera gestures pause, even while their switches are on. Turn it off to let them use the camera again.') %></div>
 	<div class="health_note"><%= &subs::ui('Assign each camera gesture an action. A gesture is read in this browser only while a window is open; nothing is uploaded or stored. Typing what the Guide should do saves it as Ask the Guide; Ask the Guide compiles your typed sentence through the Guide\'s model into a saved action. Changing the picker to a built-in action keeps that action even with text in the box.') %></div>
 	<div id="health_gesture_rows">
 <% foreach my $gr ( @{$ggestures} ) {

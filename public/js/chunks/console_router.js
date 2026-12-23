@@ -59,6 +59,12 @@ var jawnosConsoleCommands = {
 		else if (face === 'off') { window.jawnos_face_tracking = 0; }
 		if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
 	},
+	// The software privacy shutter from another live page or the Guide route.
+	cameraShutter: function (a) {
+		if (typeof window.jawnosCameraShutterSet === 'function') {
+			window.jawnosCameraShutterSet(String(a[0] || ''));
+		}
+	},
 	// A Guide/settings change to the gaze pointer: detach or attach the eyes to
 	// the mouse without turning eye tracking off.
 	eyePointer: function (a) {

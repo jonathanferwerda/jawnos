@@ -59,6 +59,8 @@ like($guide, qr/&subs::ui\('Rate answers with a camera gesture'\)/,
 like($guide, qr/the camera opens only for those few seconds/,
 	'the panel note says the camera opens only briefly');
 like($guide, qr/id="health_guide_gestures_watch"/, 'the panel carries the gesture watch switch');
+like($guide, qr/id="health_guide_camera_shutter" class="camera_shutter_toggle"/, 'the panel carries the privacy shutter switch');
+like($guide, qr/Privacy shutter/, 'the privacy shutter switch says what it is');
 like($guide, qr/id="health_gesture_status"/, 'the panel carries the gesture status line');
 like($guide, qr/id="health_gesture_note"/, 'the panel carries the gesture save note');
 
@@ -69,6 +71,7 @@ like($topics, qr/'Eye tracking', 'Facial recognition', 'Move the pointer with yo
 	'and the Display topic names the gaze controls in panel order');
 like($topics, qr/Rate answers with a camera gesture lets you answer the thumbs under a Guide reply/,
 	'the topic describes the gesture in the on-screen words');
+like($topics, qr/Privacy shutter closes the camera/, 'the help topic explains the privacy shutter');
 
 # --- the bundle ----------------------------------------------------------------
 like($hooks, qr{^\t/js/manager/guide_feedback\.js$}m,
@@ -88,8 +91,8 @@ like($js, qr/function startWindow\(ms, bar, kind, persistent\)/,
 	'one unified window function opens bounded and persistent sessions');
 like($js, qr/if \(windowActive \|\| !feedbackOn\(\)\) \{/, 
 	'pending work and rating windows respect the feedback switch');
-like($js, qr/if \(!feedbackOn\(\) \|\| !node \|\| node\.nodeType !== 1\) \{ return; \}/,
-	'a mutation is ignored while the toggle is off');
+like($js, qr/if \(!feedbackOn\(\) \|\| shutterClosed\(\) \|\| !node \|\| node\.nodeType !== 1\) \{ return; \}/,
+	'a mutation is ignored while the toggle is off or the shutter is closed');
 # The camera session: borrowed, bounded, always ended, never opened directly.
 like($js, qr/typeof window\.jawnosFaceGate\.session !== 'function'/,
 	'the script stays dormant when the gate publishes no session API');
@@ -141,6 +144,9 @@ like($js, qr/var WATCH_SESSION_MS = 30000;/, 'the watch requests one long sessio
 like($js, qr/var TRAIN_WINDOW_MS = 8000;/, 'a training window is eight seconds');
 like($js, qr/holdStart\('gesture'\)/, 'the watch takes a named hold on the shared camera');
 like($js, qr/holdStop\('gesture'\)/, 'and releases it on stop or hide');
+like($js, qr/function shutterClosed\(\)/, 'the script knows the privacy shutter');
+like($js, qr/function cameraBlocked\(\)/, 'the watch pauses on the shutter or a hidden page');
+like($js, qr/Privacy shutter is closed\./, 'the gesture status says the shutter is closed');
 like($js, qr/function attachRatingBar/, 'a rating prompt rides the continuous watch window');
 like($js, qr/visibilityState === 'hidden'/, 'a hidden page stops the watch cycle');
 like($js, qr/function cameraStatusSuffix/, 'the gesture status adds the chosen camera mode');

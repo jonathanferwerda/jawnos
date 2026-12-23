@@ -33,6 +33,7 @@
 	function eyeT(s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; }
 	function eyeOn() { return !!window.jawnos_eye_tracking; }
 	function faceOn() { return !!window.jawnos_face_tracking; }
+	function eyeShutterOn() { return !!window.jawnos_camera_shutter; }
 	function eyeClickOn() { return !!window.jawnos_eye_click; }
 	function eyePointerOn() { return window.jawnos_eye_pointer === undefined ? true : !!window.jawnos_eye_pointer; }
 	function eyeEdgeOn() { return !!window.jawnos_eye_edge; }
@@ -63,6 +64,7 @@
 	// when the desktop/adaptive Jawn is on the glass (the companion script
 	// owns that fact), so minimizing the WebUI does not kill the pointer.
 	function eyeBackgroundActive() {
+		if (eyeShutterOn()) { return false; }
 		if (typeof window.jawnosCompanionCameraAllowed === 'function') {
 			return window.jawnosCompanionCameraAllowed();
 		}
@@ -247,6 +249,15 @@
 			} else {
 				eyeStatus('');
 			}
+			return;
+		}
+		if (eyeShutterOn()) {
+			if (ring) { ring.style.display = 'none'; }
+			if (badge) { badge.style.display = 'none'; }
+			eyeOverlayHide();
+			gaze.locked = true;
+			gaze.why = '';
+			eyeStatus(eyeT('Privacy shutter is closed.'));
 			return;
 		}
 		var gate = faceGateInfo();

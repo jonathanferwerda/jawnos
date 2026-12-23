@@ -58,6 +58,7 @@ sub _intelligence_guide_data {
 		voice_profiles       => $voice_state->{'profiles'},
 		eye_tracking         => _health_eye_tracking_on(),
 		face_tracking        => _health_face_tracking_on(),
+		camera_shutter       => _health_camera_shutter_on(),
 		eye_click            => _health_eye_click_on(),
 		eye_pointer          => _health_eye_pointer_on(),
 		eye_edge             => _health_eye_edge_on(),
@@ -676,6 +677,16 @@ sub action_92407 {
 		&subs::setting_setter({ app => 'health', setting => 'guide_character_shuffle_minutes', value => $minutes, device => 'all' });
 		my $value = _health_guide_character();
 		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
+		return;
+	}
+	if ($op eq 'camera_shutter') {
+		# Software privacy shutter: this machine's own switch. Closing it
+		# releases the camera and pauses eye tracking and camera gestures;
+		# opening it lets the page resume whichever features are on.
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'camera_shutter', value => $value });
+		eval { &Websocket::send('tab', { console => &Websocket::console_command('cameraShutter', $value) }); };
+		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
 	if ($op eq 'eye_tracking' || $op eq 'face_tracking' || $op eq 'eye_click' || $op eq 'eye_pointer' || $op eq 'eye_edge' || $op eq 'eye_drag' || $op eq 'eye_right_click') {

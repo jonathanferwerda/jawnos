@@ -200,6 +200,14 @@ sub _health_face_tracking_on {
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
+# The software privacy shutter: this machine's own row, off (camera available)
+# until the person closes it. When on, the camera gate refuses to open and
+# releases any live stream, pausing eye tracking and camera gestures.
+sub _health_camera_shutter_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'camera_shutter' }) };
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
 # How big the desktop companion is drawn: a closed set of sizes, medium the
 # default every older screen already has. Per machine like the switch itself;
 # a house-wide row is the fallback for a machine that has not chosen yet.
