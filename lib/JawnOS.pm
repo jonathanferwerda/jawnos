@@ -7,7 +7,6 @@ package JawnOS;
 
 use Mojo::Base 'Mojolicious';
 
-use Mojo::Date;
 use Mojo::Util ();
 use Time::HiRes ();
 
@@ -409,7 +408,8 @@ sub negotiate_public_webp {
 	return 0 unless $source eq $public || index($source, "$public/") == 0;
 	my $req = $c->req;
 	return 0 unless uc($req->method // '') eq 'GET';
-	return 0 unless ($res->code // 0) == 200;
+	my $code = $res->code // 0;
+	return 0 unless $code == 200 || $code == 304;
 	return 0 if defined $req->headers->range && length $req->headers->range;
 	return 0 unless webp_accepted($req->headers->accept);
 	my $sidecar = static_webp_sidecar_path($source);
@@ -425,11 +425,21 @@ sub negotiate_public_webp {
 	$headers->vary('Accept');
 	$headers->remove('Content-Length');
 	$headers->cache_control('private, max-age=300, must-revalidate');
-	# The validators must name the representation being sent. The static lookup
-	# set them from the source file; leaving them there lets a browser revalidate
-	# a rebuilt mirror against the unchanged source and keep the old sidecar.
-	$headers->etag('"' . Mojo::Util::md5_sum($bytes) . '"');
-	$headers->last_modified(Mojo::Date->new($side_mtime)->to_string);
+	# The validators name the representation being sent, and the client's
+	# conditionals must be checked against them. The static handler checked (and
+	# may have answered 304) against the source file, whose mtime does not move
+	# when the mirror is rebuilt; a browser would keep the old sidecar under the
+	# source's ETag. Re-evaluate the conditional on the sidecar.
+	my $fresh = $c->app->static->is_fresh($c, {
+		etag          => Mojo::Util::md5_sum($bytes),
+		last_modified => $side_mtime,
+	});
+	if ($fresh) {
+		$res->code(304);
+		$res->body('');
+		return 1;
+	}
+	$res->code(200);
 	$res->body($bytes);
 	return 1;
 }
@@ -451,7 +461,15 @@ sub install_webp_negotiation {
 		return unless defined $type && lc($type) =~ m{^image/(?:png|svg\+xml)\b};
 		my $content = $res->content;
 		my $asset = $content->isa('Mojo::Content::Single') ? $content->asset : undef;
-		return unless $asset && $asset->isa('Mojo::Asset::File');
+		if (!$asset || !$asset->isa('Mojo::Asset::File')) {
+			# The static handler answers a stale conditional with 304 before this
+			# hook sees a file asset; resolve the source so the condition can be
+			# re-evaluated against the WebP sidecar.
+			return unless ($res->code // 0) == 304;
+			my $rel = $c->req->url->path->to_string;
+			$asset = eval { $c->app->static->file($rel) };
+			return unless $asset && $asset->isa('Mojo::Asset::File');
+		}
 		negotiate_public_webp($c, $res, $asset);
 	});
 }

@@ -90,8 +90,11 @@ ring inset from the element edge, inspect the image, not CSS:
   static source's (`lib/JawnOS.pm` `negotiate_public_webp`). Otherwise a browser
   revalidates a rebuilt mirror against the unchanged SVG and keeps the old
   white-corner WebP. Check with `curl -sk -H 'Accept: image/webp' -D - -o /dev/null URL`
-  and the page's `fetch(url,{cache:'force-cache'})`; a reload alone won't repair a
-  cache entry keyed to the source's validators.
+  and the page's `fetch(url,{cache:'force-cache'})`. A conditional request with
+  the old source validator must return 200 WebP, not a 304 from the static
+  handler; `negotiate_public_webp` re-evaluates the conditional on the sidecar
+  (including the 304 path). A reload alone won't repair a cache entry keyed to
+  the source's validators.
 
 ## 3. Pixel sanity checks
 

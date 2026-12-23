@@ -12,6 +12,7 @@ use Test::More;
 use Mojolicious;
 use Mojo::Home;
 use Test::Mojo;
+use Mojo::Date;
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 
@@ -136,7 +137,8 @@ $t->get_ok('/images/icon.svg')->status_is(200);
 is($t->tx->res->headers->content_type, 'image/svg+xml',
 	'a browser without WebP gets the SVG');
 is($t->tx->res->body, $svg_bytes, 'the SVG is untouched');
-isnt($svg_webp_etag, $t->tx->res->headers->etag,
+my $svg_etag = $t->tx->res->headers->etag;
+isnt($svg_webp_etag, $svg_etag,
 	'the SVG sidecar ETag differs from the SVG ETag');
 isnt($svg_webp_lm, $t->tx->res->headers->last_modified,
 	'and its Last-Modified differs from the SVG');
@@ -148,8 +150,33 @@ write_raw($svg_sidecar, $webp2);
 utime($svg_mtime + 20, $svg_mtime + 20, $svg_sidecar) or die "utime rebuilt sidecar: $!";
 $t->get_ok('/images/icon.svg', { Accept => 'image/webp' })->status_is(200);
 is($t->tx->res->body, $webp2, 'the rebuilt sidecar is served');
-isnt($t->tx->res->headers->etag, $svg_webp_etag, 'the rebuilt sidecar changes the ETag');
+my $rebuilt_etag = $t->tx->res->headers->etag;
+isnt($rebuilt_etag, $svg_webp_etag, 'the rebuilt sidecar changes the ETag');
 isnt($t->tx->res->headers->last_modified, $svg_webp_lm,
 	'and its Last-Modified');
+
+# The browser revalidates with the validator stored with its cached WebP, which
+# before the rebuild was the source SVG's ETag. The static handler would answer
+# 304 for the SVG; the WebP hook must instead see the sidecar's validators and
+# send the rebuilt raster.
+$t->get_ok('/images/icon.svg', { Accept => 'image/webp', 'If-None-Match' => $svg_etag })
+	->status_is(200);
+is($t->tx->res->headers->content_type, 'image/webp',
+	'an old source ETag still gets the WebP sidecar');
+is($t->tx->res->body, $webp2, 'the rebuilt raster is served, not 304');
+$t->get_ok('/images/icon.svg', { Accept => 'image/webp',
+	'If-Modified-Since' => Mojo::Date->new($svg_mtime)->to_string })->status_is(200);
+is($t->tx->res->body, $webp2, 'an old source date still gets the rebuilt raster');
+
+# A client holding the new sidecar validator gets a real 304 with the WebP type.
+$t->get_ok('/images/icon.svg', { Accept => 'image/webp', 'If-None-Match' => $rebuilt_etag })
+	->status_is(304);
+is($t->tx->res->headers->content_type, 'image/webp',
+	'304 names the WebP representation');
+
+# A client without WebP still gets the normal 304 from the source validators.
+$t->get_ok('/images/icon.svg', { 'If-None-Match' => $svg_etag })->status_is(304);
+is($t->tx->res->headers->content_type, 'image/svg+xml',
+	'and the SVG keeps its own 304');
 
 done_testing();
