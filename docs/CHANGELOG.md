@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6896 - webp: decode the request path when resolving a 304 sidecar
 - v0.1.6895 - downloads: the app release names 0.118.546 (jawnos-app-1544-0.118.546.apk)
 - v0.1.6894 - webp: re-evaluate conditionals against the sidecar, including 304
 - v0.1.6893 - engine: scale the native Clock layout for phone surfaces

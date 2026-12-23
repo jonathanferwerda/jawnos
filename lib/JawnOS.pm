@@ -466,7 +466,9 @@ sub install_webp_negotiation {
 			# hook sees a file asset; resolve the source so the condition can be
 			# re-evaluated against the WebP sidecar.
 			return unless ($res->code // 0) == 304;
-			my $rel = $c->req->url->path->to_string;
+			# Decode the path: a name like "Mr. President.svg" arrives as %20,
+			# which static->file does not resolve.
+			my $rel = '/' . join('/', @{$c->req->url->path->parts});
 			$asset = eval { $c->app->static->file($rel) };
 			return unless $asset && $asset->isa('Mojo::Asset::File');
 		}

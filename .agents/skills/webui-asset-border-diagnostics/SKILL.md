@@ -93,8 +93,10 @@ ring inset from the element edge, inspect the image, not CSS:
   and the page's `fetch(url,{cache:'force-cache'})`. A conditional request with
   the old source validator must return 200 WebP, not a 304 from the static
   handler; `negotiate_public_webp` re-evaluates the conditional on the sidecar
-  (including the 304 path). A reload alone won't repair a cache entry keyed to
-  the source's validators.
+  (including the 304 path), resolving the source from the decoded URL path — a
+  name like `Mr. President.svg` arrives percent-encoded; such an icon alone can
+  keep the white frame after the rest refresh. A reload alone won't repair a
+  cache entry keyed to the source's validators.
 
 ## 3. Pixel sanity checks
 

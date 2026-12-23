@@ -90,6 +90,15 @@ my $svg_mtime = (stat "$public/images/icon.svg")[9];
 utime($svg_mtime + 10, $svg_mtime + 10, $svg_sidecar) or die "utime svg sidecar: $!";
 $app->routes->get('/images/icon.svg' => sub { shift->reply->static('images/icon.svg') });
 
+# A percent-encoded name (the built-in Mr. President icon) must resolve too.
+my $space_svg = "$public/images/icon space.svg";
+my $space_sidecar = "$subs::HOME_DIR/.president/asset_webp/public/images/icon space.svg.webp";
+write_raw($space_svg, $svg_bytes);
+write_raw($space_sidecar, $webp);
+my $space_mtime = (stat $space_svg)[9];
+utime($space_mtime + 10, $space_mtime + 10, $space_sidecar) or die "utime space sidecar: $!";
+$app->routes->get('/images/icon space.svg' => sub { shift->reply->static('images/icon space.svg') });
+
 my $t = Test::Mojo->new($app);
 
 $t->get_ok('/images/logo.png', { Accept => 'image/webp' })->status_is(200);
@@ -178,5 +187,15 @@ is($t->tx->res->headers->content_type, 'image/webp',
 $t->get_ok('/images/icon.svg', { 'If-None-Match' => $svg_etag })->status_is(304);
 is($t->tx->res->headers->content_type, 'image/svg+xml',
 	'and the SVG keeps its own 304');
+
+# A percent-encoded filename (Mr. President.svg) must resolve the source on the
+# 304 path and serve the sidecar, not the SVG's 304.
+$t->get_ok('/images/icon%20space.svg')->status_is(200);
+my $space_etag = $t->tx->res->headers->etag;
+$t->get_ok('/images/icon%20space.svg', { Accept => 'image/webp', 'If-None-Match' => $space_etag })
+	->status_is(200);
+is($t->tx->res->headers->content_type, 'image/webp',
+	'a percent-encoded name resolves its WebP sidecar');
+is($t->tx->res->body, $webp, 'and serves the raster');
 
 done_testing();
