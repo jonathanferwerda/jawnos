@@ -111,6 +111,8 @@ like($ws, qr/\{ binary => \$frame \}/, 'it relays each frame as one binary messa
 like($ws, qr/my \$watch_error = sub/, 'it reads the stopped watch sentence');
 like($ws, qr/\$reply->\(\{ ok => 0, error => length \$error \? \$error : 'the camera stream stopped' \}\)/, 'a stopped watch sends its sentence to the page');
 like($ws, qr/video_engine_camera_watch_stop\(\$id\)/, 'closing the socket stops the watch');
+like($ws, qr/max_websocket_size\(\$studio_video_frame_cap \+ 4096\)/,
+	'the video socket raises the incoming cap for browser-published camera frames');
 
 # --- the page is engine-first with a browser fallback ------------------------
 my $inputs = slurp('public/js/manager/studio/05_inputs.js');

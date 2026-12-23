@@ -3851,6 +3851,12 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
 	require JawnOS::Video::Engine;
+	# A browser-published camera sends one binary frame per picture; a 720p
+	# RGBA frame is 3.7 MB, well over Mojo's 256 KiB default incoming message
+	# cap, so the socket would close with 1009 on the first frame. Raise it to
+	# the same bound the manager's publish frame check already enforces.
+	eval { $c->tx->max_websocket_size($studio_video_frame_cap + 4096) }
+		if $c->tx && $c->tx->can('max_websocket_size');
 
 	my $st = {
 		preview => undef, buffer => '', port => 0, closed => 0,

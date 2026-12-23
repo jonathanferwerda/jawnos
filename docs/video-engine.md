@@ -926,7 +926,10 @@ absent on the house box. The remaining unmeasured items are listed there.
 - `/manager/studio/video` in `perl/Music/04_music_websockets.pl` — the browser
   WebSocket: control JSON in, the engine's reply out as text, and each preview
   frame (the 32-byte `JVID` header plus RGBA) as one binary message. The
-  manager relays the raw loopback preview; it never decodes or re-encodes.
+  manager relays the raw loopback preview; it never decodes or re-encodes. The
+  route raises Mojo's incoming WebSocket message cap to the manager's publish
+  frame cap, because a browser-published 720p camera frame is several megabytes
+  and the default 256 KiB cap would close the socket with 1009.
 - `/manager/studio/video/program` — the broadcast WebSocket, also authenticated:
   each viewer opens its own loopback connection to the engine's broadcast sink
   and the route relays the sink's frames (raw `JVID`, or `MVID` Motion JPEG when

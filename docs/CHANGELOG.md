@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6853 - studio: raise the video websocket incoming message cap for published cameras
 - v0.1.6852 - engine: start B spine with jawn-ui scene core and revise A/B direction
 - v0.1.6851 - grep: add exact Rust prefilter and drop PCRE2 reliance
 - v0.1.6850 - accessibility: show ledger-only rows behind a balance delta
