@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6862 - engine: verify wayland adapter on table and measure phone baseline
 - v0.1.6861 - compositor: page-window registry and window chrome
 - v0.1.6860 - memory/help indexes: IDF+RRF, incremental builds, caches, resumable models
 - v0.1.6859 - spawn_agent: default to the calling agent's model via model argument

@@ -205,6 +205,10 @@ matrix, and a measured WebKitGTK/GPU verdict.
 - Next on the same spine: text/shape rasterization, input events, the Manager
   state/action protocol, an Android `ANativeWindow`/JNI adapter, and wiring the
   wgpu/Wayland presenters into a runnable host.
+- Verified live on the table (Sway 1.12, `wayland-1`, 2026-12-23):
+  `wayland_demo` opened a 320x200 toplevel, Sway's tree listed
+  `floating_con 'jawn-ui wayland demo'` focused, two frames presented and it
+  exited cleanly.
 - Keep the C compositor as the window/scene compositor; the engine produces
   surfaces/buffers. A compositor-owned background/backdrop handoff remains a
   cheap win and may land before the engine host is ready.

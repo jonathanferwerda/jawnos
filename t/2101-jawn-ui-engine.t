@@ -38,10 +38,14 @@ like(read_file("$crate/src/wayland.rs"), qr/pub struct WaylandWindow/,
 	'the optional Wayland surface adapter is present');
 like(read_file("$crate/src/wayland_buffer.rs"), qr/pub struct ShmBuffer/,
 	'and the wl_shm mapping is dependency-free');
+like(read_file("$crate/examples/wayland_demo.rs"), qr/WaylandWindow::open/,
+	'a bounded live-session demo exists for the adapter');
 my $toml = read_file("$crate/Cargo.toml");
 like($toml, qr/^gpu = \["dep:wgpu"\]$/m, 'the gpu feature is opt-in');
 like($toml, qr/^wayland = \["dep:wayland-client", "dep:wayland-protocols", "dep:libc"\]$/m,
 	'and the wayland feature carries its own dependencies');
+like($toml, qr/name = "wayland_demo"[\s\S]*required-features = \["wayland"\]/,
+	'the Wayland demo is gated on the wayland feature');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 like($doc, qr/\*\*A \(destination\):\*\*/, 'the design note names A as the destination');

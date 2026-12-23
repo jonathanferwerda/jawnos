@@ -18,11 +18,11 @@ uses this and here is where", not as a size budget.
 
 ## 1. Baselines
 
-| Machine | Session / engine | 2026-12-22 measurement | State |
+| Machine | Session / engine | Measurement | State |
 | --- | --- | --- | --- |
 | table | Sway/Wayland, i5-6500T, Skylake HD 530 (`0x1912`), Qt WebEngine 6.14 | renderer ~49% + app ~34% of one core while idle; Skylake is sent to the software path (`--disable-gpu --disable-gpu-compositing --use-angle=swiftshader`) | measured in `docs/compositor-backed-engine.md` §1 |
 | laptop | XFCE/X11, i5-1235U, Iris Xe (`0x46a8`), Qt WebEngine 6.14 | renderer 23–50% CPU, ~920 MB RSS; 3 s trace = 2.1 s idle main thread, ~40 ms JS, ~9 commits/s | measured in `docs/compositor-backed-engine.md` §1 |
-| phone | Android WebView (`JawnWebViewActivity`/`JawnAppActivity` in `~/jawnos-app/termux-app`) | **TO MEASURE** — do not infer from the desktop numbers | pending slice 0 device run |
+| phone | Android 17, SM-S721W, WebView 159.0.8154.107, JawnOS app 0.118.543 foreground | **measured 2026-12-23, foreground idle 30 s:** app process ~14.0% avg CPU (max 29%), WebView sandboxed process ~10.8% avg (max 41%) of one core; TOTAL PSS 323–327 MB app + 187 MB WebView sandbox; screen awake, USB powered | measured below; background/active/battery **TO MEASURE** |
 
 Phone baseline commands (run on the phone/adb host; replace `<pkg>` with the
 applicationId from `~/jawnos-app/termux-app/app/build.gradle`):
@@ -32,6 +32,31 @@ adb shell dumpsys meminfo <pkg>
 adb shell top -b -n 30 -d 1 | grep <pkg>
 adb shell dumpsys gfxinfo <pkg> framestats
 ```
+
+### Phone baseline — measured 2026-12-23
+
+Device/app facts: SM-S721W, Android 17, WebView `com.google.android.webview`
+159.0.8154.107, JawnOS app version 0.118.543 (versionCode 1541), USB powered,
+screen awake; the foreground activity was the JawnOS launcher/WebView.
+
+Method: resolved the app package from `adb shell dumpsys window` (current
+focus) and its pid; ran `adb shell top -b -n 31 -d 1` (30 one-second samples)
+and averaged the `%CPU` column for the app pid and its WebView sandboxed
+process; read `adb shell dumpsys meminfo <pkg>` twice. `top` values are on the
+per-core scale (100% = one core; Android's total line uses 1000% across the
+phone's cores).
+
+| Reading | Result |
+| --- | --- |
+| App process CPU | **14.03% avg** of one core (min 0, max 29) over 30 samples |
+| WebView sandboxed process CPU | **10.84% avg** of one core (min 0, max 41) over 30 samples |
+| Combined WebView cost | ~**25% of one core** average while the app is foreground and idle |
+| App `TOTAL PSS` | **323,035–326,986 KB** (~315–319 MiB) across two reads; `TOTAL RSS` 378,325–398,085 KB |
+| WebView sandbox `TOTAL PSS` | **186,839 KB** (~182 MiB), `TOTAL RSS` 250,184 KB |
+| App `WebViews` | 2; graphics `EGL mtrack` 83,873 KB + `GL mtrack` 35,360 KB |
+
+Still **TO MEASURE**: active interaction, home/background, and screen-off
+battery cost. The app was left foreground after the sample.
 
 Desktop baseline commands remain the house audit tools:
 `scripts/webui_audit.pl --seconds 30` (with `--json` and the client-tree
@@ -133,8 +158,8 @@ issues or pull-request text to Servo.
 
 ## 4. Open questions and next measurements
 
-- Phone WebView baseline and app-package id (TO MEASURE) — needed before any A
-  CPU claim on the phone.
+- Phone background/active and battery cost (TO MEASURE) — foreground idle is
+  measured above; the next sample should cover background/home and active use.
 - Which matrix rows are actually required in v1: DOS/WebAssembly/WebGL and
   Office vendor code may stay on a legacy content view; confirm with usage.
 - Can `jawn-video`/`jawn-audio` replace RTC/MSE/WebAudio in the page, or does A

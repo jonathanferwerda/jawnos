@@ -23,3 +23,8 @@ wgpu = { version = "0.20.1", optional = true }
 wayland-client = { version = "0.31", optional = true, features = ["system"] }
 wayland-protocols = { version = "0.32", optional = true, features = ["client"] }
 libc = { version = "0.2", optional = true }
+
+[[example]]
+name = "wayland_demo"
+path = "examples/wayland_demo.rs"
+required-features = ["wayland"]
