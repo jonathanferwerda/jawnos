@@ -1,0 +1,22 @@
+[package]
+name = "jawnos-grep"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Fast conservative line prefilter for JawnOS jawnos_grep"
+publish = false
+
+[[bin]]
+name = "jawnos-grep"
+path = "src/main.rs"
+
+[dependencies]
+memchr = "2.8"
+rayon = "1.12"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+panic = "abort"

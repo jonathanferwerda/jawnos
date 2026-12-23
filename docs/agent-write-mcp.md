@@ -61,15 +61,19 @@ Tools:
 - `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`
   (a file, folder, checkout root or the checkout's repo name), `include`
   (filename or path glob such as `*.pm` or `lib/**/*.pm`), `max_matches`
-  (default 50, max 200), `case_sensitive`. Streams `git grep -n -z` matching
-  lines and rechecks each with the Perl regex and privacy filter, returning
-  path:line: text; when git's PCRE engine cannot run the pattern it streams
-  `git ls-files` and scans each file with Perl's own regex. The cap stops the
-  grep early instead of truncating its candidate list, so paths and files past
-  a subprocess output cap are still found. Its refusal, hint and
-  invalid-pattern messages are filtered too. A bare identifier pattern is
-  refused once until `jawnos_where` answers that name; a literal is never
-  blocked beyond that one bounce.
+  (default 50, max 200), `case_sensitive`. Uses the optional native helper
+  `perl/grep/jawnos-grep` (source `scripts/jawnos_grep/`, built with
+  `perl scripts/build_grep.pl`), which scans git's file list in parallel and
+  streams lines matching a conservative superset condition derived from the
+  Perl pattern (a required literal/alternation or ASCII byte class). Perl then
+  makes the final regex decision and applies the privacy filter. Non-ASCII
+  lines always stay candidates for case-insensitive/class conditions (Perl's
+  `/k/i` matches the Kelvin sign, for example), and a pattern the helper cannot
+  safely prefilter uses the exact Perl scanner, so no other regex engine can
+  drop a match. The cap stops the scan early instead of truncating its list.
+  Its refusal, hint and invalid-pattern messages are filtered too. A bare
+  identifier pattern is refused once until `jawnos_where` answers that name; a
+  literal is never blocked beyond that one bounce.
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
   `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer; prefer
   this over grepping or shelling out.

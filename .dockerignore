@@ -32,6 +32,7 @@ voices/
 **/node_modules
 **/__pycache__
 perl/sco/sco_helper
+perl/grep/
 
 # Agent field notes are gitignored because they carry fixtures and a login
 # token; they must never be baked into an image either.

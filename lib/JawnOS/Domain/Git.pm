@@ -396,6 +396,14 @@ sub git_watcher_check {
 		&& -f './scripts/build_video.pl' && -f './engine/Cargo.toml' ) {
 		$restage_engine->('video engine', $^X, './scripts/build_video.pl', '--if-stale');
 	}
+	# The grep prefilter is an optional native helper like the engines: restage
+	# it after a pull when a staged binary already exists, so a changed crate
+	# does not keep running the previous helper. A machine without one keeps
+	# the exact Perl fallback.
+	if ( -x './perl/grep/jawnos-grep'
+		&& -f './scripts/build_grep.pl' && -f './scripts/jawnos_grep/Cargo.toml' ) {
+		$restage_engine->('grep helper', $^X, './scripts/build_grep.pl', '--if-stale');
+	}
 	# The first page load after a pull used to pay for three things a browser does
 	# not need to wait on: the stylesheet/script gzip sidecars, the `?string=`
 	# content token (so an update that changes no asset keeps the browser's copy),

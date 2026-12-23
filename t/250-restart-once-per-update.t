@@ -127,6 +127,14 @@ ok($video_at < $ask_at, 'and before it asks for the restart');
 like($git, qr/-x '\.\/perl\/video\/jawn-video'.*?build_video\.pl/s,
 	'and only when a video binary is already staged');
 
+# The grep prefilter is optional too, restaged only when a binary exists.
+my $grep_at = index($git, "build_grep.pl', '--if-stale'");
+ok($grep_at >= 0, 'the watcher restages a stale grep helper');
+ok($grep_at > $installs_at, 'after the installs, like the other artifacts');
+ok($grep_at < $ask_at, 'and before it asks for the restart');
+like($git, qr/-x '\.\/perl\/grep\/jawnos-grep'.*?build_grep\.pl/s,
+	'and only when a grep helper binary is already staged');
+
 unlike($git, qr/, restarting\\n/, 'the move no longer promises a restart it may not ask for');
 
 # --- the watcher cannot run two passes at once ------------------------------

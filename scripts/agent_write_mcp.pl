@@ -514,6 +514,12 @@ sub glob_match {
 # A filename glob matches the basename, as before; a glob containing a slash
 # matches the path relative to the checkout, like ripgrep's -g (with ** across
 # directories and * within one component).
+sub grep_helper_path {
+	my $bin = (defined $ENV{'JAWNOS_GREP_BIN'} && length $ENV{'JAWNOS_GREP_BIN'})
+		? $ENV{'JAWNOS_GREP_BIN'} : "$REPO/perl/grep/jawnos-grep";
+	return -x $bin ? $bin : '';
+}
+
 sub glob_match_path {
 	my ($path, $pattern) = @_;
 	return 1 unless defined $pattern && length $pattern;
@@ -1227,6 +1233,7 @@ sub call_grep_tool {
 	my @matches;
 	my $bytes = 0;
 	my $truncated = 0;
+	my $pat_high = $pattern =~ /[^\x00-\x7f]/ ? 1 : 0;
 	my %path_ok;
 	my $path_allowed = sub {
 		my ($f) = @_;
@@ -1266,8 +1273,8 @@ sub call_grep_tool {
 			$lineno++;
 			$line =~ s/\n\z//;
 			if (index($line, "\0") >= 0) { last; }
-			next unless $line =~ $re;
-			my $stop = $record_match->($f, $lineno, decode_text($line));
+			my $dec = ($pat_high || $line =~ /[^\x00-\x7f]/) ? decode_text($line) : $line;
+			my $stop = $record_match->($f, $lineno, $dec);
 			if ($stop) { close $fh; return 1; }
 		}
 		close $fh;
@@ -1278,16 +1285,8 @@ sub call_grep_tool {
 	}
 	elsif (-d $abs) {
 		my $target = length $rel ? $rel : '.';
-		# Let git find matching lines and stream them back (path\0line\0text\n
-		# with -z), so a broad pattern stops at the match cap instead of
-		# scanning every candidate file in Perl. An unsupported PCRE engine
-		# falls back to streaming ls-files and scanning each file with Perl's
-		# own regex, which is exact but slower.
-		my @gcmd = ('git', '-C', $root, 'grep', '-n', '-z', '-I', '--no-color', '--untracked', '--full-name');
-		push @gcmd, '-i' unless $case;
-		push @gcmd, '--perl-regexp', '-e', $pattern, '--', $target;
 		my $buf = '';
-		my $on_grep = sub {
+		my $on_records = sub {
 			my ($chunk) = @_;
 			$buf .= $chunk;
 			my $pos = 0;
@@ -1309,17 +1308,31 @@ sub call_grep_tool {
 			substr($buf, 0, $pos, '') if $pos;
 			return 0;
 		};
-		my ($gcode, $gerr, $gtimed, $gstopped) = run_cmd_stream(undef, 30, $on_grep, @gcmd);
-		$gerr = '' unless defined $gerr;
-		my $gusable = $gstopped || (($gcode == 0 || ($gcode == 1 && !length $gerr))
-			&& $gerr !~ /unsupported|not supported|perl-regexp|-P\b|invalid|malformed|cannot use/i);
-		if ($gtimed) {
-			return (tool_result(privacy_filter_text('search failed: git grep timed out after 30s', $scope), 1), undef);
+		# The native helper derives only a conservative superset condition from
+		# the Perl pattern; Perl still makes the final regex decision on every
+		# candidate line. An unsupported pattern (or a machine without the
+		# helper) falls back to streaming ls-files and scanning with Perl's own
+		# regex, so another engine's semantics can never drop a match.
+		my $helper = $pat_high ? '' : grep_helper_path();
+		my $used_helper = 0;
+		if (length $helper) {
+			my @hcmd = ($helper, '--root', $root, '--target', $target, '--pattern', $pattern);
+			push @hcmd, '--ignore-case' unless $case;
+			push @hcmd, '--include', $include if defined $include && length $include;
+			my ($hcode, $herr, $htimed, $hstopped) = run_cmd_stream(undef, 30, $on_records, @hcmd);
+			if ($htimed) {
+				return (tool_result(privacy_filter_text('search failed: jawnos-grep timed out after 30s', $scope), 1), undef);
+			}
+			if ($hstopped || $hcode == 0) {
+				$used_helper = 1;
+			}
+			else {
+				@matches = ();
+				$bytes = 0;
+				$truncated = 0;
+			}
 		}
-		if (!$gusable) {
-			@matches = ();
-			$bytes = 0;
-			$truncated = 0;
+		if (!$used_helper) {
 			my $lbuf = '';
 			my $on_list = sub {
 				my ($chunk) = @_;

@@ -93,6 +93,9 @@ perl/sco/sco_helper
 # --- The video engine: same rule, built per machine by scripts/build_video.pl. ---
 /perl/video/
 /engine/target/
+# --- The grep prefilter helper: built per machine by scripts/build_grep.pl ---
+/perl/grep/
+/scripts/jawnos_grep/target/
 
 # Agent worktrees: one per task, never tracked (docs/AGENTS-concurrency.md).
 /.worktrees/

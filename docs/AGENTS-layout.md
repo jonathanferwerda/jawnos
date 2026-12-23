@@ -62,7 +62,7 @@ Plus `config.json(.example)`, `Makefile.PL`, `README.md`, `LICENSE`, `.gitignore
 | `jt/` | T-Deck firmware: `jt.ino` (index) + `jt_NN_*.ino` parts, `platformio.ini`, `lv_conf.h`, `utilities.h`, font headers, `boards/`, `data/` (`.pio/`, `build/` generated) |
 | `jw/` | watch firmware: `jw.ino` (index) + `jw_NN_*.ino` parts, `platformio.ini`, `lv_conf.h`, `fonts/`, `tools/`, `boards/` (`.pio/`, `build/` generated) |
 | `public/` | served assets: `css/`, `js/` (manager scripts are `foo.js` indexes + `foo/` parts), `images/`, `icons/`, `sounds/`, `service_worker.js` |
-| `scripts/` | CLI/admin: `*.pl`, `jawn-bt`, `termux_runner.sh` |
+| `scripts/` | CLI/admin: `*.pl`, `jawn-bt`, `termux_runner.sh`; `jawnos_grep/` is the optional Rust grep helper staged to `perl/grep/` by `scripts/build_grep.pl` |
 | `server/` | only `inventory.jawn` |
 | `signatorials/` | empty |
 | `templates/` | Mojo `.ep` templates: pages at the top level + feature subfolders (`apps/`, `configure/`, `store/`, `mail/`, `pos/`, `market/`, `handbook/`, `layouts/`, `terminal/`, `warehouse/`, `web/`, `websockets/`, …). A page over ~300 lines is a short page that includes partials from a folder of its own name (`apps/video/{style,markup,script}.html.ep`); a partial inherits the stash, so only a parent `<% my %>` local is passed on the include line |
