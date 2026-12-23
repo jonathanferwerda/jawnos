@@ -50,10 +50,18 @@ answer (the locator for a name, `jawnos_semantic` for a phrase). The
 server keeps the answered names per process, so the rule holds across calls without changing the
 cached `tools/list` schema.
 The server's `initialize` response carries the same instruction, and it sets
-`JAWNOS_AGENT=mcp:<client>` on every child process so `where_calls` and `code_index_calls` record
-the agent rather than a person. The server also returns `origin` (`agent`, `human`, `system`,
-`other`) in each ledger row's context; a tool call or a direct script run from a shell inherits
-`JAWNOS_AGENT` when the wrapper sets it.
+`JAWNOS_AGENT=mcp:<env>` on every child process so `where_calls` and `code_index_calls` record
+the agent rather than a person. `<env>` is the canonical environment hosting the MCP session:
+`zed`, `opencode`, `command-code`, `coding-agent`, or a lowercased client name (for example
+`mcp:zed`, `mcp:opencode`, `mcp:command-code`, `mcp:coding-agent`, `mcp:zed-test`). The
+`initialize` `clientInfo.name` wins, folding known aliases (`Zed`/`zed`, `OpenCode`,
+`CommandCode`/`command-code`, `coding-agent`) to one spelling; when the client sends none, the
+server reads its process ancestry and host markers (`OPENCODE_*`, `COMMANDCODE_*`/`COMMAND_CODE_*`,
+a `coding-agent` `JAWNOS_AGENT`, `ZED_*`), then falls back to `mcp`. An inherited `JAWNOS_AGENT`
+from the launching shell never overrides the session's own label, so a nested tool or test cannot
+look like the outer agent. The server also returns `origin` (`agent`, `human`, `system`, `other`)
+in each ledger row's context; a direct script run from a shell still inherits `JAWNOS_AGENT` when
+the wrapper sets it.
 
 Tools:
 

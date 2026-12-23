@@ -51,6 +51,13 @@ $URL_GUARD_MODULE = $ENV{'JAWNOS_URL_GUARD_MODULE'} if defined $ENV{'JAWNOS_URL_
 my $MAX_READ = 60_000;
 my $MAX_GREP = 40_000;
 my $CLIENT_NAME :shared = '';
+# The launcher's JAWNOS_AGENT names the outer environment that spawned this
+# MCP server (a shell inside Zed, OpenCode, Command Code or the JawnOS Coding
+# agent, or an outer MCP server). It is an environment hint at most, never this
+# session's own label, so clear it and let mcp_agent_label() name the client
+# environment for every child this server starts.
+my $AGENT_ENV_HINT :shared = defined $ENV{'JAWNOS_AGENT'} ? "$ENV{'JAWNOS_AGENT'}" : '';
+delete $ENV{'JAWNOS_AGENT'};
 # Per-server record of the names jawnos_where answered and the name greps
 # already bounced, so a bare-identifier grep is refused once until the locator
 # has answered it - the same rule the Coding agent's grep applies.
@@ -241,19 +248,105 @@ sub cwd_cmd {
 	return ('/bin/sh', '-c', 'cd "$1" || exit 127; shift; exec "$@"', 'sh', $cwd, @cmd);
 }
 
-sub mcp_agent_label {
-	my $name = defined $CLIENT_NAME ? "$CLIENT_NAME" : '';
+sub mcp_env_canonical {
+	my ($raw) = @_;
+	return '' unless defined $raw;
+	my $name = "$raw";
+	$name =~ s/^\s+|\s+$//g;
 	$name =~ s/[^A-Za-z0-9._-]+//g;
-	$name = substr($name, 0, 40);
-	return length $name ? "mcp:$name" : 'mcp';
+	return '' unless length $name;
+	my $lc = lc $name;
+	return '' if $lc =~ /^(?:mcp|mcp-client|unknown|agent|client)$/;
+	return 'zed' if $lc =~ /^(?:zed|zed\.dev|zed-editor|zed-remote|zed-server)$/;
+	return 'opencode' if $lc =~ /^opencode(?:-acp|-cli|-pty)?$/;
+	return 'command-code' if $lc =~ /^command[-_.]?code$/;
+	return 'coding-agent' if $lc =~ /^(?:coding[-_]?agent|jawnos[-_]?coding(?:[-_]?agent)?|coding)$/;
+	return substr($lc, 0, 40);
+}
+
+sub mcp_proc_cmdline {
+	my ($pid) = @_;
+	return '' unless $pid && $pid > 1;
+	open my $fh, '<', "/proc/$pid/cmdline" or return '';
+	local $/;
+	my $cmd = <$fh> // '';
+	close $fh;
+	$cmd =~ s/\0/ /g;
+	$cmd =~ s/\s+/ /g;
+	$cmd =~ s/^\s+|\s+$//g;
+	return $cmd;
+}
+
+sub mcp_proc_ppid {
+	my ($pid) = @_;
+	return 0 unless $pid && $pid > 1 && open(my $fh, '<', "/proc/$pid/stat");
+	local $/;
+	my $stat = <$fh> // '';
+	close $fh;
+	return ($stat =~ /^\d+\s+\(.*\)\s+\S+\s+(\d+)/) ? $1 : 0;
+}
+
+sub mcp_proc_chain {
+	my $pid = getppid();
+	my @chain;
+	for (1 .. 5) {
+		last unless $pid && $pid > 1;
+		my $cmd = mcp_proc_cmdline($pid);
+		push @chain, $cmd if length $cmd;
+		$pid = mcp_proc_ppid($pid);
+	}
+	return @chain;
+}
+
+# Which agent environment hosts this MCP session when the client sent no
+# useful clientInfo.name. A directly spawned server names its parent process;
+# a server launched over ssh has only host markers to read.
+sub mcp_env_from_ancestry {
+	for my $cmd (mcp_proc_chain()) {
+		return 'opencode' if $cmd =~ /opencode/i;
+		return 'command-code' if $cmd =~ /command[-_ ]?code/i;
+		return 'zed' if $cmd =~ m{(?:^|[/\s])(?:zed|zed-remote-server|zed-server)(?:$|[\s/])}i;
+	}
+	return '';
+}
+
+# Canonical environment label for this MCP session: the client's
+# clientInfo.name first (Zed, OpenCode, CommandCode, a generic client name),
+# then strong host markers (OpenCode, Command Code), the Coding agent's own
+# JAWNOS_AGENT hint, process ancestry, and editor markers (ZED_*), so the
+# ledger records the real environment (mcp:zed, mcp:opencode,
+# mcp:command-code, mcp:coding-agent, or mcp:<client>) instead of an inherited
+# outer label.
+sub mcp_detect_environment {
+	for my $k (sort keys %ENV) {
+		return 'opencode' if $k =~ /^OPENCODE(?:$|_)/;
+		return 'command-code' if $k =~ /^COMMAND_?CODE(?:$|_)/i;
+	}
+	my $hint = lc($AGENT_ENV_HINT // '');
+	$hint =~ s/^\s+|\s+$//g;
+	if (length $hint && $hint !~ /^mcp(?::|$)/) {
+		my $c = mcp_env_canonical($hint);
+		return $c if length $c;
+	}
+	my $anc = mcp_env_from_ancestry();
+	return $anc if length $anc;
+	for my $k (sort keys %ENV) {
+		return 'zed' if $k =~ /^ZED_/;
+	}
+	return '';
+}
+
+sub mcp_agent_label {
+	my $env = mcp_env_canonical($CLIENT_NAME);
+	$env = mcp_detect_environment() unless length $env;
+	return length $env ? "mcp:$env" : 'mcp';
 }
 
 sub run_cmd_capture {
 	my ($cwd, $timeout, @cmd) = @_;
 	# A worker thread's localized %ENV is not inherited by the forked child, so
 	# set the agent label in the child's shell before it execs the command.
-	my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
-		? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
+	my $agent = mcp_agent_label();
 	my ($in, $out, $err) = (undef, gensym(), gensym());
 	my $pid;
 	{
@@ -322,8 +415,7 @@ sub run_cmd_capture {
 # truncate a file list or match stream at that cap.
 sub run_cmd_stream {
 	my ($cwd, $timeout, $on_chunk, @cmd) = @_;
-	my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
-		? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
+	my $agent = mcp_agent_label();
 	my ($in, $out, $err) = (undef, gensym(), gensym());
 	my $pid;
 	{
@@ -1407,7 +1499,10 @@ sub tool_result {
 
 sub run_child {
 	my ($args, $stdin_bytes, $scope) = @_;
-	my @cmd = cwd_cmd($REPO, $^X, $WRITE, @$args);
+	my @argv = ($^X, $WRITE, @$args);
+	my @cmd = cwd_cmd($REPO, '/bin/sh', '-c',
+		'JAWNOS_AGENT="$1"; export JAWNOS_AGENT; shift; exec "$@"',
+		'sh', mcp_agent_label(), @argv);
 	my ($in, $out, $err);
 	my $pid;
 	{
@@ -2655,9 +2750,7 @@ sub ci_worker_ensure_locked {
 		open(STDOUT, '>', '/dev/null');
 		open(STDERR, '>', '/dev/null');
 		chdir($REPO);
-		my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
-			? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
-		$ENV{'JAWNOS_AGENT'} = $agent;
+		$ENV{'JAWNOS_AGENT'} = mcp_agent_label();
 		exec($^X, "$REPO/scripts/code_index.pl", '--serve', '--socket', $path)
 			or do { require POSIX; POSIX::_exit(127) };
 	}
@@ -2808,9 +2901,7 @@ sub worker_ensure_locked {
 		open(STDOUT, '>', '/dev/null');
 		open(STDERR, '>', '/dev/null');
 		chdir($REPO);
-		my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
-			? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
-		$ENV{'JAWNOS_AGENT'} = $agent;
+		$ENV{'JAWNOS_AGENT'} = mcp_agent_label();
 		exec($^X, $script, '--serve', '--socket', $path)
 			or do { require POSIX; POSIX::_exit(127) };
 	}
@@ -3430,9 +3521,7 @@ sub spawn_bridge_open {
 		open(STDOUT, '>', '/dev/null');
 		open(STDERR, '>>', "$slot_dir/bridge.err") or open(STDERR, '>', '/dev/null');
 		chdir($REPO);
-		my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
-			? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
-		$ENV{'JAWNOS_AGENT'} = $agent;
+		$ENV{'JAWNOS_AGENT'} = mcp_agent_label();
 		exec($^X, $model_cmd, '--serve') or POSIX::_exit(127);
 	}
 	close $wr;
@@ -4569,6 +4658,7 @@ sub handle_line {
 			$client =~ s/[^A-Za-z0-9._-]+//g;
 			$CLIENT_NAME = substr($client, 0, 40);
 		}
+		$ENV{'JAWNOS_AGENT'} = mcp_agent_label();
 		respond({
 			jsonrpc => '2.0',
 			id => $id,
