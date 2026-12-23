@@ -204,6 +204,21 @@ my $before_size = length $before;
 		is(substr($svg_webp, 0, 4), 'RIFF', 'the SVG sidecar is a RIFF file');
 		is(substr($svg_webp, 8, 4), 'WEBP', 'and names WebP');
 		like($out, qr/^webp cache: 1\b/m, 'the summary counts the SVG raster');
+		my $corner = `$generator \Q$svg_sidecar\E -crop 1x1+1+1 +repage txt:- 2>/dev/null`;
+		like($corner, qr/#00000000|\bnone\b/i,
+			'the SVG raster keeps a transparent corner (-background none precedes the input)');
+
+		# A sidecar built by an older raster recipe (its stored signature lacks the
+		# recipe marker) must be rebuilt rather than kept, because the vector bytes
+		# did not change. This is how the white-corner mirror is retired after deploy.
+		write_file("$svg_sidecar.sig", "497:old\n");
+		($rc, $out, $err) = run_script(
+			'--root', $proj, '--paths', 'public/icons', '--min-bytes', '0',
+			'--webp-cache', $cache, '--webp-cache-only',
+		);
+		is($rc, 0, 'the old-recipe SVG cache run exits 0') or diag($err);
+		like($out, qr/^webp cache: 1\b/m, 'a sidecar with an old raster recipe is re-encoded');
+		unlike($out, qr/1 kept/, 'and not kept');
 	}
 }
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6890 - icons: transparent SVG WebP corners; theme line on appointment borders
 - v0.1.6889 - engine: add Android JNI C ABI and stage libjawn_ui.so
 - v0.1.6888 - docs: record the v0.1.6885 whole-house lock check
 - v0.1.6887 - companion: one shared history, voice in the shared thread, 250 ms fling

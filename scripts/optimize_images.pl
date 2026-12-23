@@ -177,7 +177,7 @@ for my $file (@files) {
 		$considered++;
 		$raw_bytes += $size;
 
-		my $candidate = encode($file, '.png', undef, @png_flags);
+		my $candidate = encode($file, '.png', undef, [], @png_flags);
 		if ($candidate->{'error'}) {
 			warn "skip $file: $candidate->{'error'}\n";
 			$failed++;
@@ -227,7 +227,7 @@ for my $file (@files) {
 	# .webp would add on top of the lossless pass. An SVG has no beside-the-source
 	# .webp: its raster belongs only in the content-negotiation cache below.
 	if ($webp && !$is_svg) {
-		my $w = encode($file, '.webp', undef, @meta_flags, '-quality', '82');
+		my $w = encode($file, '.webp', undef, [], @meta_flags, '-quality', '82');
 		if ($w->{'error'}) {
 			warn "webp skip $file: $w->{'error'}\n";
 		} elsif (!webp_magic($w->{'path'})) {
@@ -289,10 +289,12 @@ for my $file (@files) {
 			my @cache_flags = ('-define', 'webp:lossless=true');
 			# An icon-set SVG is rendered at its display/2x size; the 512-square
 			# intrinsic is four times more pixels than the desk ever draws. The
-			# transparent background keeps the plate's rounded corners.
-			push @cache_flags, ('-background', 'none', '-resize', '128x128')
-				if $is_svg;
-			my $w = encode($file, '.webp', $temp_dir, @cache_flags);
+			# transparent background keeps the plate's rounded corners, and
+			# ImageMagick reads it when the source is decoded, so -background none
+			# must come before the input or the corners rasterize opaque white.
+			push @cache_flags, ('-resize', '128x128') if $is_svg;
+			my @cache_pre = $is_svg ? ('-background', 'none') : ();
+			my $w = encode($file, '.webp', $temp_dir, \@cache_pre, @cache_flags);
 			if ($w->{'error'}) {
 				warn "webp-cache skip $file: $w->{'error'}\n";
 			}
@@ -352,7 +354,8 @@ unless ($quiet) {
 # one filesystem and is atomic. The temp is removed on every path, including a
 # warning; UNLINK covers an abnormal exit while it still exists.
 sub encode {
-	my ($file, $suffix, $temp_dir, @flags) = @_;
+	my ($file, $suffix, $temp_dir, $pre, @flags) = @_;
+	$pre = [] unless ref $pre eq 'ARRAY';
 	my ($dir) = $file =~ m{^(.*)/[^/]+$};
 	$dir = '.' unless defined $dir && length $dir;
 	$dir = $temp_dir if defined $temp_dir && length $temp_dir;
@@ -363,7 +366,7 @@ sub encode {
 		return { error => 'cannot create a temp file: ' . ($@ || $!) };
 	}
 	close $fh;
-	my ($ok, $why) = run_cmd($timeout, $tool, $file, @flags, $tmp);
+	my ($ok, $why) = run_cmd($timeout, $tool, @{$pre}, $file, @flags, $tmp);
 	unless ($ok) {
 		unlink $tmp;
 		return { error => "ImageMagick failed ($why)" };
@@ -455,7 +458,12 @@ sub source_fingerprint {
 	my $bytes = <$fh>;
 	close $fh;
 	return '' unless defined $bytes;
-	return length($bytes) . ':' . md5_hex($bytes);
+	my $fingerprint = length($bytes) . ':' . md5_hex($bytes);
+	# The SVG raster recipe is part of the freshness key: a recipe change (such
+	# as fixing the transparent background) must retire sidecars built by the
+	# old one even though the vector's bytes did not move.
+	$fingerprint .= ':svg-raster-1' if $path =~ /\.svg\z/i;
+	return $fingerprint;
 }
 
 # Move the candidate into place, keeping the mode of the file it replaces (for

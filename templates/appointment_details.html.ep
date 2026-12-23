@@ -22,7 +22,7 @@
 	<% } %>
 	<% my ($db,$database,$sql) = &subs::database_grabber(); %>
 	<% foreach my $l ( reverse @{$details} ) { %>
-		<div style="border:solid;" last_update="<%= $l->{'server_time'} %>" class="appointment_detail" uuid="<%= $l->{'uuid'} %>" app="<%= $l->{'app'} %>" id="app_<%= $l->{'app'} %>_<%= $l->{'timestamp'} %>">
+		<div style="border:solid;border-color:var(--line);" last_update="<%= $l->{'server_time'} %>" class="appointment_detail" uuid="<%= $l->{'uuid'} %>" app="<%= $l->{'app'} %>" id="app_<%= $l->{'app'} %>_<%= $l->{'timestamp'} %>">
 			<table style="width:100%;">
 				<thead>
 					<th>Type</th>

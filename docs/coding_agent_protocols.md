@@ -78,6 +78,8 @@ agent reads the file. The map stays lean; the skill carries the steps and the de
 - `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
 - `desktop-webui-diagnostics` — structured diagnostics of the running jawnos-desktop page: live snapshot, Qt DevTools port, Qt probe; no screenshots (`docs/AGENTS-web.md`, `scripts/desktop_webui_probe.js`).
+- `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh (display from the desktop process, probe `--screenshot` or X `import`), copy it back, show it without opening views.
+- `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI: computed styles, color-less `border: solid`, and the WebP icon-mirror cache.
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
 - `agent-write` — writing or patching a worktree file through `scripts/agent_write.pl` when the editor's edit_file/write_file cannot find the path, with tests/help follow-ups.
 - `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.

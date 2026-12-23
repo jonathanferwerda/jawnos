@@ -132,4 +132,16 @@ is_deeply([sort @asset_stale], [],
 	'no style or script uses the undefined --text token')
 	or diag("stale token in:\n" . join("\n", sort @asset_stale));
 
+# --- a color-less border:solid takes currentColor, which in dark_theme is --ink
+# (near white), so these surfaces' frames flipped white. They name the theme line.
+for my $rel (qw(
+	templates/appointment_details.html.ep
+	templates/apps/transaction/options.html.ep
+	templates/apps/evaluation.html.ep
+)) {
+	my $src = read_file("$root/$rel");
+	like($src, qr/style="[^"]*border:solid;border-color:var\(--line\);/,
+		"$rel names the theme line for its border");
+}
+
 done_testing();
