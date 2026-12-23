@@ -58,14 +58,18 @@ Tools:
   line before the next declaration (or the end of the file) ends it; `symbol`
   without `path` resolves a single `where.pl <symbol> --terse` file:line and
   errors if several files match.
-- `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`,
-  `include` (filename glob), `max_matches` (default 50, max 200),
-  `case_sensitive`. Uses `git grep -l` to find candidate files, then filters
-  every matched line in Perl through the same regex and privacy filter, and
-  returns path:line: text. Its refusal, hint and invalid-pattern messages are
-  filtered too. A bare identifier pattern is refused once until
-  `jawnos_where` answers that name; a literal is never blocked beyond that one
-  bounce.
+- `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`
+  (a file, folder, checkout root or the checkout's repo name), `include`
+  (filename or path glob such as `*.pm` or `lib/**/*.pm`), `max_matches`
+  (default 50, max 200), `case_sensitive`. Streams `git grep -n -z` matching
+  lines and rechecks each with the Perl regex and privacy filter, returning
+  path:line: text; when git's PCRE engine cannot run the pattern it streams
+  `git ls-files` and scans each file with Perl's own regex. The cap stops the
+  grep early instead of truncating its candidate list, so paths and files past
+  a subprocess output cap are still found. Its refusal, hint and
+  invalid-pattern messages are filtered too. A bare identifier pattern is
+  refused once until `jawnos_where` answers that name; a literal is never
+  blocked beyond that one bounce.
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
   `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer; prefer
   this over grepping or shelling out.

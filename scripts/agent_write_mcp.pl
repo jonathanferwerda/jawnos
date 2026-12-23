@@ -266,6 +266,77 @@ sub run_cmd_capture {
 	return ($status >> 8, $so, $se, 0);
 }
 
+# Run a command and hand each stdout chunk to $on_chunk without buffering the
+# whole stdout. $on_chunk returns true to stop early (the child is terminated);
+# stderr is collected up to $MAX_OUT, so a large grep result cannot silently
+# truncate a file list or match stream at that cap.
+sub run_cmd_stream {
+	my ($cwd, $timeout, $on_chunk, @cmd) = @_;
+	my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
+		? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
+	my ($in, $out, $err) = (undef, gensym(), gensym());
+	my $pid;
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		return (1, "cannot chdir to $cwd", 0, 0) if defined $cwd && length $cwd && !-d $cwd;
+		my @run = cwd_cmd($cwd, @cmd);
+		@run = ('/bin/sh', '-c',
+			'JAWNOS_AGENT="$1"; export JAWNOS_AGENT; shift; exec "$@"',
+			'sh', $agent, @run);
+		$pid = eval { IPC::Open3::open3($in, $out, $err, @run) };
+		my $oe = $@;
+		return (1, "cannot start command: $oe", 0, 0) unless $pid;
+	}
+	eval { close $in };
+	my $sel = IO::Select->new($out, $err);
+	my $out_fd = fileno($out);
+	my $se = '';
+	my $deadline = defined $timeout && $timeout > 0 ? time() + $timeout : 0;
+	my ($timed_out, $stopped, $failed) = (0, 0, '');
+	while ($sel->count) {
+		my $wait = 5;
+		if ($deadline) {
+			my $left = $deadline - time();
+			if ($left <= 0) { $timed_out = 1; last; }
+			$wait = $left < 5 ? $left : 5;
+		}
+		for my $fh ($sel->can_read($wait)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			if (fileno($fh) == $out_fd) {
+				my $stop = eval { $on_chunk->($chunk) };
+				if ($@) { $failed = "$@"; last; }
+				if ($stop) { $stopped = 1; last; }
+			}
+			else {
+				my $room = $MAX_OUT - length($se);
+				$se .= substr($chunk, 0, $room) if $room > 0;
+			}
+		}
+		last if $stopped || length $failed || $timed_out;
+	}
+	if ($timed_out || $stopped || length $failed) {
+		kill 'TERM', $pid;
+		for (1 .. 20) {
+			my $r = waitpid($pid, 1);
+			last if $r == $pid || $r == -1;
+			select(undef, undef, undef, 0.05);
+		}
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+		eval { close $out; close $err };
+		if (length $failed) {
+			$failed =~ s/\s+$//;
+			return (1, $se . 'callback failed: ' . $failed, 0, 0);
+		}
+		return (0, $se, $timed_out, $stopped);
+	}
+	waitpid($pid, 0);
+	my $status = $?;
+	eval { close $out; close $err };
+	return ($status >> 8, $se, 0, 0);
+}
+
 sub git_top {
 	my ($dir) = @_;
 	return '' unless defined $dir && length $dir && -d $dir;
@@ -362,7 +433,7 @@ sub resolve_read_path {
 	my $abs;
 	if ($p =~ m{^/}) {
 		my $norm = clean_rel($p);
-		return (undef, "path may not contain .. or control characters") unless defined $norm && length $norm;
+		return (undef, "path may not contain .. or control characters") unless defined $norm;
 		$abs = '/' . $norm;
 	}
 	else {
@@ -371,15 +442,19 @@ sub resolve_read_path {
 		$base = $cwd_top if length $cwd_top && $cwd_top ne $PRIMARY;
 		my $q = $p;
 		my $pname = basename($PRIMARY);
-		if (length $pname && $q =~ s{^\Q$pname\E/+}{}) {
+		if (length $pname && $q eq $pname) {
+			$q = '';
+			$base = $PRIMARY;
+		}
+		elsif (length $pname && $q =~ s{^\Q$pname\E/+}{}) {
 			$base = $PRIMARY;
 		}
 		elsif ($q =~ m{^\.worktrees/}) {
 			$base = $PRIMARY;
 		}
 		my $norm = clean_rel($q);
-		return (undef, "path may not contain .. or control characters") unless defined $norm && length $norm;
-		$abs = "$base/$norm";
+		return (undef, "path may not contain .. or control characters") unless defined $norm;
+		$abs = length $norm ? "$base/$norm" : $base;
 	}
 	my @parts = grep { length && $_ ne '.' } split m{/+}, $abs;
 	$abs = '/' . join('/', @parts);
@@ -434,6 +509,44 @@ sub glob_match {
 	$re =~ s/\\\*/.*/g;
 	$re =~ s/\\\?/./g;
 	return $name =~ /^$re$/ ? 1 : 0;
+}
+
+# A filename glob matches the basename, as before; a glob containing a slash
+# matches the path relative to the checkout, like ripgrep's -g (with ** across
+# directories and * within one component).
+sub glob_match_path {
+	my ($path, $pattern) = @_;
+	return 1 unless defined $pattern && length $pattern;
+	return glob_match(basename($path), $pattern) unless $pattern =~ m{/};
+	my $p = $pattern;
+	$p =~ s{^\./+}{};
+	my $re = '';
+	my $len = length $p;
+	my $i = 0;
+	while ($i < $len) {
+		my $ch = substr($p, $i, 1);
+		if ($ch eq '*') {
+			if ($i + 1 < $len && substr($p, $i + 1, 1) eq '*') {
+				$re .= '.*';
+				$i++;
+				if ($i + 1 < $len && substr($p, $i + 1, 1) eq '/') {
+					$re .= '/?';
+					$i++;
+				}
+			}
+			else {
+				$re .= '[^/]*';
+			}
+		}
+		elsif ($ch eq '?') {
+			$re .= '[^/]';
+		}
+		else {
+			$re .= quotemeta($ch);
+		}
+		$i++;
+	}
+	return $path =~ m{^$re$} ? 1 : 0;
 }
 
 binmode(STDIN, ':raw');
@@ -524,7 +637,8 @@ sub tool_list {
 			name => 'jawnos_grep',
 			description => 'Search text files in the repo or a named worktree, returning matched lines '
 				. 'through the JawnOS privacy filter. pattern is a Perl regular expression; path '
-				. 'narrows the search to a file or folder; include is a filename glob such as *.pm; '
+				. 'narrows the search to a file, folder or checkout root; include is a filename or path '
+				. 'glob such as *.pm or lib/**/*.pm; '
 				. 'max_matches caps output (default 50, max 200). Use jawnos_where first for a '
 				. 'name, route, help topic or file; use jawnos_grep only for a literal, string or comment '
 				. 'the indexes do not know. A bare identifier pattern (an uppercase or underscore name) '
@@ -1103,80 +1217,135 @@ sub call_grep_tool {
 	my ($abs, $root, $rel);
 	if (defined $args->{path} && is_str($args->{path}) && length $args->{path}) {
 		($abs, $root, $rel) = resolve_read_path($args->{path});
-		return (tool_result(privacy_filter_text($abs || 'cannot search that path', $scope), 1), undef) unless defined $abs && length $abs;
+		return (tool_result(privacy_filter_text($abs || $root || 'cannot search that path', $scope), 1), undef) unless defined $abs && length $abs;
 	}
 	else {
 		$abs = $PRIMARY_REAL;
 		$root = $PRIMARY_REAL;
 		$rel = '';
 	}
-	my @files;
+	my @matches;
+	my $bytes = 0;
+	my $truncated = 0;
+	my %path_ok;
+	my $path_allowed = sub {
+		my ($f) = @_;
+		return $path_ok{$f} if exists $path_ok{$f};
+		my $ok = 1;
+		if ($f =~ /[\x00-\x1f]/) { $ok = 0 }
+		elsif ($f =~ m{^(?:\.pio|build|node_modules)(?:/|$)}) { $ok = 0 }
+		else {
+			for my $re_forbid (@READ_FORBIDDEN) {
+				if ($f =~ $re_forbid) { $ok = 0; last; }
+			}
+			$ok = 0 unless glob_match_path($f, $include);
+		}
+		return $path_ok{$f} = $ok ? 1 : 0;
+	};
+	my $record_match = sub {
+		my ($f, $lineno, $line) = @_;
+		return 0 unless $line =~ $re;
+		if (@matches >= $max || $bytes >= $MAX_GREP) { $truncated = 1; return 1; }
+		my $row = privacy_filter_text($f . ':' . $lineno . ': ' . $line, $scope);
+		$row = substr($row, 0, 1000) . '...' if length($row) > 1000;
+		push @matches, $row;
+		$bytes += length($row) + 1;
+		return 0;
+	};
+	my $add_match = sub {
+		my ($f, $lineno, $raw) = @_;
+		return $record_match->($f, $lineno, decode_text($raw));
+	};
+	my $scan_file = sub {
+		my ($f) = @_;
+		my $file = "$root/$f";
+		return 0 unless -f $file;
+		open(my $fh, '<:raw', $file) or return 0;
+		my $lineno = 0;
+		while (my $line = <$fh>) {
+			$lineno++;
+			$line =~ s/\n\z//;
+			if (index($line, "\0") >= 0) { last; }
+			next unless $line =~ $re;
+			my $stop = $record_match->($f, $lineno, decode_text($line));
+			if ($stop) { close $fh; return 1; }
+		}
+		close $fh;
+		return 0;
+	};
 	if (-f $abs) {
-		push @files, $rel;
+		$scan_file->($rel) if $path_allowed->($rel);
 	}
 	elsif (-d $abs) {
 		my $target = length $rel ? $rel : '.';
-		# Fast path: let git find the files whose lines match before Perl reads
-		# them. Any hiccup falls back to listing every candidate with ls-files.
-		my @gcmd = ('git', '-C', $root, 'grep', '-l', '-I', '--no-color', '--untracked', '--full-name');
+		# Let git find matching lines and stream them back (path\0line\0text\n
+		# with -z), so a broad pattern stops at the match cap instead of
+		# scanning every candidate file in Perl. An unsupported PCRE engine
+		# falls back to streaming ls-files and scanning each file with Perl's
+		# own regex, which is exact but slower.
+		my @gcmd = ('git', '-C', $root, 'grep', '-n', '-z', '-I', '--no-color', '--untracked', '--full-name');
 		push @gcmd, '-i' unless $case;
 		push @gcmd, '--perl-regexp', '-e', $pattern, '--', $target;
-		my ($gcode, $gout, $gerr) = run_cmd_capture(undef, 30, @gcmd);
-		$gout = '' unless defined $gout;
-		$gerr = '' unless defined $gerr;
-		# A zero-match grep (exit 1, quiet) is a usable answer; a git error or
-		# an unsupported -P engine falls back to ls-files below.
-		my $gusable = ($gcode == 0 || ($gcode == 1 && !length $gerr))
-			&& $gerr !~ /unsupported|not supported|perl-regexp|-P\b|invalid|malformed|cannot use/i;
-		if ($gusable) {
-			for my $f (split /\n/, $gout) {
-				next unless length $f;
-				# git grep prints each path relative to its -C directory (the
-				# worktree root), which is also the root Perl joins to $f.
-				push @files, $f;
+		my $buf = '';
+		my $on_grep = sub {
+			my ($chunk) = @_;
+			$buf .= $chunk;
+			my $pos = 0;
+			while (1) {
+				my $nul = index($buf, "\0", $pos);
+				last if $nul < 0;
+				my $nul2 = index($buf, "\0", $nul + 1);
+				last if $nul2 < 0;
+				my $nl = index($buf, "\n", $nul2 + 1);
+				last if $nl < 0;
+				my $f = substr($buf, $pos, $nul - $pos);
+				my $lineno = substr($buf, $nul + 1, $nul2 - $nul - 1);
+				my $text = substr($buf, $nul2 + 1, $nl - $nul2 - 1);
+				$pos = $nl + 1;
+				if (length $f && $lineno =~ /^\d+$/ && $path_allowed->($f)) {
+					return 1 if $add_match->($f, 0 + $lineno, $text);
+				}
 			}
+			substr($buf, 0, $pos, '') if $pos;
+			return 0;
+		};
+		my ($gcode, $gerr, $gtimed, $gstopped) = run_cmd_stream(undef, 30, $on_grep, @gcmd);
+		$gerr = '' unless defined $gerr;
+		my $gusable = $gstopped || (($gcode == 0 || ($gcode == 1 && !length $gerr))
+			&& $gerr !~ /unsupported|not supported|perl-regexp|-P\b|invalid|malformed|cannot use/i);
+		if ($gtimed) {
+			return (tool_result(privacy_filter_text('search failed: git grep timed out after 30s', $scope), 1), undef);
 		}
-		else {
-			my ($code, $out, $err) = run_cmd_capture(undef, 30, 'git', '-C', $root,
-				'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
-			return (tool_result(privacy_filter_text('search failed: ' . ($err || 'git ls-files failed'), $scope), 1), undef) if $code != 0 && !length $out;
-			for my $f (split /\0/, ($out // '')) {
-				next unless length $f;
-				push @files, $f;
+		if (!$gusable) {
+			@matches = ();
+			$bytes = 0;
+			$truncated = 0;
+			my $lbuf = '';
+			my $on_list = sub {
+				my ($chunk) = @_;
+				$lbuf .= $chunk;
+				my $pos = 0;
+				while (1) {
+					my $nul = index($lbuf, "\0", $pos);
+					last if $nul < 0;
+					my $f = substr($lbuf, $pos, $nul - $pos);
+					$pos = $nul + 1;
+					next unless length $f;
+					next unless $path_allowed->($f);
+					return 1 if $scan_file->($f);
+				}
+				substr($lbuf, 0, $pos, '') if $pos;
+				return 0;
+			};
+			my ($lcode, $lerr, $ltimed, $lstopped) = run_cmd_stream(undef, 30, $on_list,
+				'git', '-C', $root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
+			if (!$lstopped && $lcode != 0 && !@matches) {
+				return (tool_result(privacy_filter_text('search failed: ' . ($lerr || 'git ls-files failed'), $scope), 1), undef);
 			}
 		}
 	}
 	else {
 		return (tool_result('no such file or folder', 1), undef);
-	}
-	my (@matches, @notes);
-	my $bytes = 0;
-	my $truncated = 0;
-	FILE: for my $f (sort @files) {
-		next if $f =~ /[\x00-\x1f]/;
-		for my $re_forbid (@READ_FORBIDDEN) { next FILE if $f =~ $re_forbid }
-		next if $f =~ m{^(?:\.pio|build|node_modules)(?:/|$)};
-		next unless glob_match(basename($f), $include);
-		my $file = "$root/$f";
-		next unless -f $file;
-		next if -s $file > 2_000_000;
-		open(my $fh, '<:raw', $file) or next;
-		local $/;
-		my $raw = <$fh>;
-		close $fh;
-		$raw = '' unless defined $raw;
-		next if index($raw, "\0") >= 0;
-		my $text = decode_text($raw);
-		my @lines = split /\n/, $text, -1;
-		for my $i (0 .. $#lines) {
-			next unless $lines[$i] =~ $re;
-			if (@matches >= $max || $bytes >= $MAX_GREP) { $truncated = 1; last FILE; }
-			my $shown = privacy_filter_text($lines[$i], $scope);
-			$shown = substr($shown, 0, 500) . '...' if length($shown) > 500;
-			my $row = privacy_filter_text($f . ':' . ($i + 1) . ': ' . $shown, $scope);
-			push @matches, $row;
-			$bytes += length($row) + 1;
-		}
 	}
 	if (!@matches) {
 		my $hint = '(no matches)';

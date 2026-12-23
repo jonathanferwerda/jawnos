@@ -1253,6 +1253,48 @@ like($mattr->[1]{result}{content}[0]{text} // '', qr/agent=mcp:zed/, 'MCP sets J
 		'and a case-sensitive grep with max_matches returns the match');
 }
 
+# --- grep root-name path, a path glob and a candidate list past 50 KB --------
+{
+	my $early = "$repo/aaa-early";
+	make_path($early);
+	for my $i (1 .. 1000) {
+		put_file(sprintf("$early/match-%04d-%s.txt", $i, 'x' x 36), "late-grep-marker\n");
+	}
+	put_file("$repo/lib/ZzzLate.pm", "package ZzzLate;\nsub late_marker { 'late-grep-marker' }\n1;\n");
+	my ($c, $m, $e) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 48, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'sub thing', path => 'jawnos', max_matches => 5 } } },
+		{ jsonrpc => '2.0', id => 49, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'sub thing', path => 'jawnos', include => 'lib/T*.pm', max_matches => 5 } } },
+		{ jsonrpc => '2.0', id => 50, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'late-grep-marker', path => 'jawnos', include => '*.pm', max_matches => 5 } } },
+	);
+	is($c, 0, 'grep root-name/path-glob session exits 0') or diag("stderr: $e");
+	like($m->[0]{result}{content}[0]{text} // '', qr/lib\/Thing\.pm:2:.*sub thing/,
+		'path naming the repo root searches the checkout');
+	like($m->[1]{result}{content}[0]{text} // '', qr/lib\/Thing\.pm:2:.*sub thing/,
+		'a path glob with a slash matches the relative path');
+	like($m->[2]{result}{content}[0]{text} // '', qr/lib\/ZzzLate\.pm:2:.*late-grep-marker/,
+		'a match after more than 50 KB of candidate names is still found');
+}
+
+# --- the ls-files fallback streams the whole file list too ------------------
+{
+	my $fakebin = "$tmp/fake-git-bin";
+	make_path($fakebin);
+	put_file("$fakebin/git", "#!/bin/sh\nfor a in \"\$@\"; do\n  if [ \"\$a\" = --perl-regexp ]; then\n    echo 'fatal: unsupported perl-regexp' >&2\n    exit 128\n  fi\ndone\nexec \"\$AW_REAL_GIT\" \"\$@\"\n");
+	chmod(0755, "$fakebin/git");
+	local $ENV{PATH} = "$fakebin:$ENV{'PATH'}";
+	local $ENV{AW_REAL_GIT} = $git;
+	my ($c, $m, $e) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 51, method => 'tools/call', params => { name => 'jawnos_grep',
+			arguments => { pattern => 'late-grep-marker', path => 'jawnos', include => '*.pm', max_matches => 5 } } },
+	);
+	is($c, 0, 'grep fallback session exits 0') or diag("stderr: $e");
+	like($m->[0]{result}{content}[0]{text} // '', qr/lib\/ZzzLate\.pm:2:.*late-grep-marker/,
+		'the ls-files fallback finds a match past a long file list');
+}
+
 ($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',
 	params => { name => 'jawnos_run', arguments => { command => q{printf "mail jane@example.com about vagina\n"} } } }));
 is($code, 0, 'MCP run call exits 0');

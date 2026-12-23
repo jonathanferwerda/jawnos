@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6843 - grep: stream git matches and accept repo-root path
 - v0.1.6842 - vision: count hand and face samples so the page skips cached status
 - v0.1.6841 - vision: track hands between palm passes, pace the camera to the requested fps
 - v0.1.6840 - vision: wire the page's gesture and gaze loops to the engine status
