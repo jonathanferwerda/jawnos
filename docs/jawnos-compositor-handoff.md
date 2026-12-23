@@ -53,7 +53,8 @@ integration, then the scene layers and compositor background with the
 registry/stack interleaving, the first window chrome/animations slice, and the
 page content-surface binding (app_id prefix, placement/stacking/focus and
 per-window page capture), then output layout config (mode/position/scale), the
-`outputs`/`output` IPC and `jawnos-display` on the compositor session.
+`outputs`/`output` IPC and `jawnos-display` on the compositor session, and the
+clean-exit fixes (XWayland seat setter and the shutdown guard).
 
 ## Build and run
 
@@ -227,7 +228,12 @@ the pid, and on normal exit (`SIGTERM`/`SIGINT` via `wl_event_loop_add_signal`)
 sends TERM to the child and its process group, escalating to KILL. The services
 script waits on the desktop session pid (`SESSION_PID`) and its TERM/INT/HUP
 trap kills the rest and exits, so no orphaned wallpaper/shell/idle helpers are
-left behind when the compositor ends. Do not remove the process-group/signal
+left behind when the compositor ends. `wl_display_run` returning sets
+`shutting_down` so `output_destroy` skips the layout/backdrop refresh after the
+scene is freed, and the seat is attached with `wlr_xwayland_set_seat` (not a
+direct `xwayland->seat` write) so `wlr_xwayland_destroy` unlinks its listener
+cleanly; both keep a `SIGTERM` exit at code 0 with the IPC socket path
+unlinked. Do not remove the process-group/signal
 handling without re-testing teardown.
 
 ### Guide read / capture
@@ -346,6 +352,20 @@ Headless verification of this slice (on the table): `snapshot` with scale and
 `screenshot` return PPMs; `dpms off`/`on` commit; `jawnos-lock-ui` takes the
 lock (`locked` event), capture is refused while locked, `status` redraws, and
 `unlock` restores capture.
+
+Headless verification 2026-12-23 (table, v0.1.6941 + the clean-exit fix):
+`sh desktop/compositor/build.sh` compiles with `-Werror`. A config
+`output HEADLESS-1 mode 800x600` + `position 100 50` produced `outputs`
+`{"name":"HEADLESS-1","x":100,"y":50,"w":800,"h":600,"mode":"800x600"}`
+and `usable [100,50,800,600]`; `scale 2` with mode `1024x768` gave the box
+`0,0 512x384` and the same `usable`. `output HEADLESS-1 mode 1024x768` moved
+the box and `usable` to 1024x768; a bad mode and an unknown output returned
+rc 2 and rc 1. `jawnos-compositor-ctl outputs --json` and `status` printed the
+rows; `jawnos-display --list`/`--once`/`--cycle` used the IPC pair (cycle
+1024x768 -> 1360x768). `SIGTERM` exited 0 and removed /tmp/jw-verify2.sock.
+Found and fixed here: clean exit segfaulted in `wlr_xwayland_destroy` (from a
+direct `xwayland->seat` write) and in `output_destroy` after the scene was
+freed; `jawnos-compositor-ctl status` printed nothing.
 
 Test run 2026-12-22 (live compositor session under LightDM): after rebuilding
 the stale compositor binary (`jawnos-compositor-session` builds only when the

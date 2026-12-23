@@ -235,6 +235,7 @@ struct jw_server {
 	struct jw_ipc *ipc;
 	struct wl_event_source *anim_timer;
 	bool animate;
+	bool shutting_down;
 	pid_t startup_pid;
 	int headless_width;
 	int headless_height;
@@ -3570,8 +3571,10 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
 	free(output);
-	lock_update_backdrop(server);
-	background_update_layout(server);
+	if (!server->shutting_down) {
+		lock_update_backdrop(server);
+		background_update_layout(server);
+	}
 }
 
 static void server_new_output(struct wl_listener *listener, void *data) {
@@ -4751,7 +4754,7 @@ int main(int argc, char *argv[]) {
 	server.xwayland = wlr_xwayland_create(server.wl_display,
 		server.compositor, true);
 	if (server.xwayland != NULL) {
-		server.xwayland->seat = server.seat;
+		wlr_xwayland_set_seat(server.xwayland, server.seat);
 		server.new_xwayland_surface.notify =
 			server_new_xwayland_surface;
 		wl_signal_add(&server.xwayland->events.new_surface,
@@ -4811,6 +4814,7 @@ int main(int argc, char *argv[]) {
 	wlr_log(WLR_INFO, "jawnos-compositor running on WAYLAND_DISPLAY=%s",
 		socket);
 	wl_display_run(server.wl_display);
+	server.shutting_down = true;
 
 	stop_startup_child(server.startup_pid);
 	ghosts_clear(&server);

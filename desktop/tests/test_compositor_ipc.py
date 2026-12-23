@@ -618,6 +618,22 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(compositor_ctl.parse_mode("1366x768"), (1366, 768))
         self.assertIsNone(compositor_ctl.parse_mode("1366"))
 
+    def test_compositor_ctl_status_prints_the_window_list(self):
+        fake = FakeCompositor([{
+            "ok": True, "backend": "jawnos-compositor",
+            "active_desk": 1, "usable": [0, 0, 800, 600], "windows": [],
+        }])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "status", "--socket", fake.path]), 0)
+            row = json.loads(out.getvalue())
+            self.assertEqual(row["usable"], [0, 0, 800, 600])
+            self.assertEqual(fake.requests, ["status"])
+        finally:
+            fake.close()
+
 
 if __name__ == "__main__":
     unittest.main()

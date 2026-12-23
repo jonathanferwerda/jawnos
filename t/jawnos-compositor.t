@@ -70,6 +70,10 @@ like($main_c, qr/apply_wm\(server\);/, 'the model layout is pushed to the scene'
 like($main_c, qr/ls->initial_commit/, 'layer surfaces configure on their initial commit');
 like($main_c, qr/--headless/, 'the CLI documents headless mode');
 like($main_c, qr/SIGTERM/, 'SIGTERM exits the event loop cleanly');
+like($main_c, qr/wl_display_run\(server\.wl_display\);\n\tserver\.shutting_down = true;/,
+	'and marks shutdown when the event loop returns');
+like($main_c, qr/if \(!server->shutting_down\) \{/,
+	'output teardown skips layout work once the scene is freed');
 like($config_h, qr/^bool jw_config_mode_for_output\(/m,
 	'per-machine output-mode config is declared');
 like($config_c, qr/"output %63s mode %dx%d"/,
@@ -204,6 +208,8 @@ like($main_c, qr/server_cursor_tablet_proximity/,
 	'with proximity enter/leave around the tool');
 like($main_c, qr/wlr_xwayland_create\(server\.wl_display,/,
 	'XWayland is created beside the Wayland display');
+like($main_c, qr/wlr_xwayland_set_seat\(server\.xwayland, server\.seat\)/,
+	'with the seat attached through the wlroots setter so teardown is clean');
 like($main_c, qr/setenv\("DISPLAY", server\.xwayland->display_name/,
 	'and DISPLAY is exported for clients');
 like($main_c, qr/server_new_xwayland_surface/,

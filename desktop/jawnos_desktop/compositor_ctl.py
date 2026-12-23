@@ -124,4 +124,6 @@ def main(argv=None):
     if args.command == "output":
         sys.stdout.write("%s %s\n" % (answer.get("name", args.name),
                                        answer.get("mode", args.value)))
+    elif args.command == "status":
+        sys.stdout.write(json.dumps(answer) + "\n")
     return 0
