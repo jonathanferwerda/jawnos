@@ -168,6 +168,11 @@ is green; their builds are comparisons, not the base.
    (cookies, credentials, CORS, redirects, 20-hop cap) with a plain-HTTP
    `TcpTransport`, and exposes `__jawn_fetch*`/`FETCH_SHIM_JS`; `Page` owns
    `network`.
+   **A5 WebSocket and XHR landed 2026-12-23:** `src/websocket.rs` carries the
+   RFC 6455 handshake keys, frame codec, fragmentation, ping/pong/close and a
+   `WebSocket` client over a `WebSocketStream` seam (plain `ws://`
+   `connect_tcp`); `src/xhr.rs` is the `XmlHttpRequest` state machine and
+   `XhrHub` with `__jawn_xhr_*`/`XHR_SHIM_JS`; `Page` owns `xhr`.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls
@@ -189,7 +194,7 @@ is green; their builds are comparisons, not the base.
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (floats, flex wrap, grid, percentage padding/margins, text stack);
-   images/replaced elements; form control layout/focus/IME; WebSocket/XHR/TLS transport;
+   images/replaced elements; form control layout/focus/IME; WebSocket event-loop/TLS transport;
    profiles/HTTP cache/IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/

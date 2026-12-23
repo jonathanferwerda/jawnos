@@ -8,7 +8,8 @@
 //! `SceneCache`; page `<script>` elements run through the neutral `JsRuntime`
 //! seam; the default build compiles in no JavaScript backend yet. A page owns
 //! its origin-scoped storage (`storage.rs`: cookies, localStorage and
-//! sessionStorage) and fetch policy/transport (`net.rs`).
+//! sessionStorage), fetch policy/transport (`net.rs`), `XMLHttpRequest`
+//! (`xhr.rs`) and the WebSocket client (`websocket.rs`).
 //! Images, media and full form-control layout are later slices while the
 //! legacy engines stay the fallback.
 
@@ -26,6 +27,8 @@ mod runtime;
 mod spidermonkey;
 mod storage;
 mod style;
+mod websocket;
+mod xhr;
 
 use jawn_ui::{FrameBuffer, Scene};
 
@@ -64,6 +67,13 @@ pub use storage::{
 pub use style::{
     AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
 };
+pub use websocket::{
+    accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
+    handshake_request, parse_close_code, validate_handshake, Frame, MemoryStream,
+    MessageAssembler, OpCode, WebSocket, WebSocketError, WebSocketMessage, WebSocketState,
+    WebSocketStream, WEBSOCKET_GUID,
+};
+pub use xhr::{XhrHub, XhrReadyState, XmlHttpRequest, XHR_SHIM_JS};
 
 /// A parsed page: its live DOM and the CSS collected from `<style>` elements.
 pub struct Page {
@@ -72,6 +82,7 @@ pub struct Page {
     pub storage: Storage,
     pub cookies: CookieJar,
     pub network: Network,
+    pub xhr: XhrHub,
 }
 
 impl Default for Page {
@@ -82,6 +93,7 @@ impl Default for Page {
             storage: Storage::new(),
             cookies: CookieJar::new(),
             network: Network::offline(),
+            xhr: XhrHub::new(),
         }
     }
 }
@@ -97,6 +109,7 @@ impl Page {
             storage: Storage::new(),
             cookies: CookieJar::new(),
             network: Network::offline(),
+            xhr: XhrHub::new(),
         }
     }
 
@@ -178,8 +191,18 @@ impl Page {
             .install_host_functions(url, &self.cookies, runtime)
     }
 
-    /// Install storage/cookie/fetch host functions for `url`, then evaluate the
-    /// page's scripts against them.
+    /// Register the page's `XMLHttpRequest` host functions for `url`.
+    pub fn install_xhr_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.xhr.configure(&self.network, &self.cookies, url);
+        self.xhr.install_host_functions(runtime)
+    }
+
+    /// Install storage/cookie/fetch/XHR host functions for `url`, then evaluate
+    /// the page's scripts against them.
     pub fn run_scripts_for_url(
         &self,
         url: &str,
@@ -187,6 +210,7 @@ impl Page {
     ) -> Result<(), JsError> {
         self.install_storage_host_functions(url, runtime)?;
         self.install_network_host_functions(url, runtime)?;
+        self.install_xhr_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -369,7 +393,8 @@ mod tests {
             .unwrap();
         assert!(runtime.evals[0].contains("globalThis.localStorage"));
         assert!(runtime.evals[1].contains("globalThis.fetch"));
-        assert_eq!(runtime.evals[2], "first()");
+        assert!(runtime.evals[2].contains("globalThis.XMLHttpRequest"));
+        assert_eq!(runtime.evals[3], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -394,6 +419,8 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_fetch", &["GET".into(), "/x".into(), "".into()])
             .is_err(), "the default network is offline");
+        let xhr_id = runtime.call_global("__jawn_xhr_create", &[]).unwrap();
+        assert!(xhr_id.as_f64().unwrap() >= 1.0, "XHR ids start at 1");
     }
 
     #[test]

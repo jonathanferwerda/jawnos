@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -108,6 +108,14 @@ like(read_file("$crate/src/dom.rs"), qr/pub fn add_mutation_observer/,
 	'the DOM has a mutation observer registry');
 like(read_file("$crate/src/dom.rs"), qr/pub fn flush_mutation_observers/,
 	'with batched delivery');
+like(read_file("$crate/src/websocket.rs"), qr/pub struct WebSocket\b/,
+	'the WebSocket client is present');
+like(read_file("$crate/src/websocket.rs"), qr/pub fn accept_key/,
+	'with RFC 6455 handshake support');
+like(read_file("$crate/src/xhr.rs"), qr/pub struct XhrHub/,
+	'XHR instances are managed per page');
+like(read_file("$crate/src/lib.rs"), qr/pub xhr: XhrHub/,
+	'and the page owns the XHR hub');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -127,6 +135,8 @@ like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
 	'and records the fetch core slice');
+like($doc, qr/A5 WebSocket and XHR landed 2026-12-23/,
+	'and records the WebSocket/XHR slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -155,6 +165,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 fetch core landed 2026-12-23/,
 	'and records the fetch core slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 WebSocket and XHR landed 2026-12-23/,
+	'and records the WebSocket/XHR slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -164,7 +177,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 17 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 19 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -201,6 +214,10 @@ SKIP: {
 		'the DOM selector combinator test ran');
 	like($out, qr/parses_and_matches_combinators_and_attribute_selectors/,
 		'the CSS selector parser test ran');
+	like($out, qr/computes_the_rfc6455_accept_key/,
+		'the WebSocket codec tests ran');
+	like($out, qr/xhr_sends_request_and_exposes_response_state/,
+		'the XHR tests ran');
 }
 
 SKIP: {

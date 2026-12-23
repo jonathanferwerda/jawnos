@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6955 - engine: jawn-web WebSocket RFC 6455 client and XMLHttpRequest
 - v0.1.6954 - voice: reopen a capture stream PipeWire moved to the default source
 - v0.1.6953 - engine: hand the route bridge to SpiderMonkey page globals
 - v0.1.6952 - engine: add A2 mutation observers and selector combinators

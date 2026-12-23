@@ -572,8 +572,7 @@ channel) remain.
   `storage_isolates_origins_and_respects_quota`,
   `storage_and_cookie_host_functions_cross_the_runtime_seam`,
   `run_scripts_for_url_installs_storage_and_cookies`) and
-  `t/2105-jawn-web-engine.t`. WebSocket/XHR, IndexedDB, profiles and the
-  HTTP cache remain.
+  `t/2105-jawn-web-engine.t`. IndexedDB, profiles and the HTTP cache remain.
 - **A5 fetch core landed 2026-12-23:** `src/net.rs` resolves relative URLs
   (`resolve_url`), models HTTP/1.1 requests and responses (`HeaderMap`,
   `HttpRequest::to_http1`, `HttpResponse::parse_http1` with Content-Length and
@@ -596,8 +595,27 @@ channel) remain.
   `credentials_and_cors_rules_gate_cookies_and_cross_origin`,
   `fetch_host_functions_expose_status_body_header_and_url`,
   `tcp_transport_fetches_a_plain_http_response`) and
-  `t/2105-jawn-web-engine.t`. WebSocket, XHR, TLS transports and the HTTP
-  cache remain.
+  `t/2105-jawn-web-engine.t`. TLS transports and the HTTP cache remain.
+- **A5 WebSocket and XHR landed 2026-12-23:** `src/websocket.rs` implements
+  RFC 6455 (SHA-1/base64 handshake keys and accept validation,
+  `handshake_request`/`validate_handshake`, masked/unmasked `Frame` encode and
+  `decode_frame`, `MessageAssembler` fragmentation, ping/pong and close
+  frames, `WebSocket` over a `WebSocketStream` seam, `MemoryStream`, and plain
+  `ws://` `connect_tcp`). `src/xhr.rs` is the `XmlHttpRequest` ready-state
+  machine over `Network::fetch` plus an `XhrHub` backing `__jawn_xhr_*` host
+  functions and `XHR_SHIM_JS` (`globalThis.XMLHttpRequest`); `Page` owns `xhr`
+  and `run_scripts_for_url` installs it with storage/fetch. Tests: the crate's
+  websocket tests (`computes_the_rfc6455_accept_key`,
+  `builds_and_validates_the_handshake`,
+  `frames_roundtrip_masked_unmasked_and_extended_lengths`,
+  `rejects_bad_frames_and_assembles_fragments`,
+  `client_handshake_sends_masked_frames_and_handles_ping_and_close`,
+  `tcp_client_connects_and_echoes_a_text_frame`) and xhr tests
+  (`xhr_sends_request_and_exposes_response_state`,
+  `xhr_records_errors_and_requires_open_before_headers_or_send`,
+  `xhr_host_functions_cross_the_runtime_seam`) plus `t/2105-jawn-web-engine.t`.
+  The JS `WebSocket` event-loop binding, `wss://` TLS transports, async XHR
+  streaming and the HTTP cache remain.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
