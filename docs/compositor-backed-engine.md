@@ -166,6 +166,25 @@ engine, built on the B spine; B remains the active checkpoint. Qt WebEngine,
 WebKitGTK, WPE WebKit and Android WebView stay the measured reference, baseline
 and fallback; Servo/WPE probes remain useful comparisons, not the choice.
 
+### Locked decisions — `jawn-web` (2026-12-23)
+
+These are settled before the DOM/script slice grows; the remaining questions
+stay in §6.
+
+- **JS runtime: write one.** `jawn-web` grows its own JavaScript runtime in Rust
+  behind the neutral seam. Embedding a maintained engine (QuickJS, Boa,
+  SpiderMonkey) is not the plan; a reference runtime stays an oracle only.
+- **House UI protocol replaces DOM/jQuery for the Manager's own UI.** House
+  screens move to the declarative state/action protocol already in
+  `engine/crates/jawn-ui/src/protocol.rs` (`UiState`/`UiItem` state lines and
+  `UiAction` replies, as the Clock and coordinator screens use), so `jawn-web`
+  does not need a browser DOM plus jQuery to run the bundled WebUI for JawnOS's
+  own apps. HTML/CSS and the JS runtime still serve arbitrary web content and
+  pages; the DOM grows only to the level page scripts require. Legacy Qt WebEngine
+  and WebKitGTK keep running the current WebUI unchanged as the fallback until
+  cutover. The generic Manager-side `UiState` streaming route is the next piece
+  of this path.
+
 ## 4. Slices
 
 ### Slice 0 — Inventory and baselines
@@ -440,11 +459,12 @@ compositor frame and close/pile animations remain.
   are the first API. Tests: the crate's 24 unit tests and
   `t/2105-jawn-web-engine.t`. No script execution, networking, images or forms
   yet.
-- Next slices: DOM mutation/events, the JS runtime decision and execution,
-  CSS breadth (width/height/box model, borders, anonymous inline boxes,
-  floats/flex/grid), images/replaced elements, forms/focus, networking/fetch/
-  WebSocket, storage/cookies, media/canvas/WebAudio, RTC/capture, WebAuthn,
-  downloads, accessibility and the Android host/bridges.
+- Next slices: house UI protocol screens for the Manager's own apps, DOM
+  mutation/events, the JS runtime (own Rust runtime, locked 2026-12-23) and
+  execution, CSS breadth (width/height/box model, borders, anonymous inline
+  boxes, floats/flex/grid), images/replaced elements, forms/focus,
+  networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
+  RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.
@@ -508,10 +528,10 @@ judging the focus-gated path.
 - **Own-engine breadth.** DOM, CSS, a JS runtime, networking, media, security,
   accessibility and platform bridges are all still to grow. Use the
   compatibility matrix and the existing engines as measured oracles.
-- **JS runtime.** `jawn-web` has no script execution yet. Arbitrary JS needs a
-  runtime; decide between writing one (a project of its own) and embedding a
-  maintained JS engine behind a neutral seam. Rust stays the engine/host
-  language unless a component's ecosystem says C/C++.
+- **JS runtime.** `jawn-web` has no script execution yet. **Locked 2026-12-23:**
+  write our own runtime in Rust behind the neutral seam; embedding a maintained
+  JS engine is not the plan (§3). Rust stays the engine/host language unless a
+  component's ecosystem says C/C++.
 - **Security and process model.** Arbitrary web content needs sandboxing,
   process isolation and a security-update cadence before it is exposed to
   untrusted pages; design that with the engine, not after it.
@@ -557,6 +577,6 @@ is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
 Next is switching the Qt shell coordinator onto the native coordinator screen,
 measuring the Clock screen's CPU/PSS on the laptop, the remaining slice 0
 baselines (phone background/active/battery, table probes), and the next
-`jawn-web` slices (DOM events, the JS runtime decision, CSS breadth, network)
-so A grows against the compatibility matrix while the legacy engines stay the
-fallback.
+`jawn-web` slices (house UI protocol screens, DOM events, the own JS runtime, CSS
+breadth, network) so A grows against the compatibility matrix while the legacy
+engines stay the fallback.

@@ -72,7 +72,7 @@ skipped; counts are regex matches / files containing at least one match):
 
 | Feature | Key | Matches / files | Evidence samples | House impact / A requirement |
 | --- | --- | --- | --- | --- |
-| DOM / jQuery | `dom_jquery` | 14997 / 317 | `public/js/chunks/backgroundprinter.js`, `public/js/manager/windows.js` | The whole page DOM, events, jQuery selectors. A must run the current bundled JS/DOM or the house UI protocol replaces it. |
+| DOM / jQuery | `dom_jquery` | 14997 / 317 | `public/js/chunks/backgroundprinter.js`, `public/js/manager/windows.js` | The whole page DOM, events, jQuery selectors. **Locked 2026-12-23:** the house UI protocol replaces this path for the Manager's own screens (`jawn-ui/src/protocol.rs`); the DOM grows only for arbitrary page scripts in web content. |
 | Canvas 2D | `canvas_2d` | 145 / 65 | `backgroundprinter.js`, `timelineprinter.js`, `public/js/chunks/clockfac*.js` | Backdrop, timeline, clock, calendar, games, charts. Must be hardware/CPU-tested in the A engine. |
 | WebGL / WebGL2 | `webgl` | 8 / 4 | `public/js/dos/js-dos.js`, `public/js/manager/guide_feedback.js`, `public/js/manager/travel/03_near3d.js` | DOS emulator and 3D previews; check if legacy/optional or required. |
 | RTCPeerConnection | `rtc_peer_connection` | 14 / 5 | `public/js/manager/jp/01_watcher_webrtc.js`, `junderground/01_junderground_iife.js`, `remote/02_webrtc.js` | Screening, calls, remote screen. A web engine with no RTC needs the `jawn-video`/sidecar shim or a legacy view. |
@@ -123,7 +123,8 @@ is green; their builds are comparisons, not the base.
    retained scene), `examples/render.rs` (PPM). `Page::parse`, `Page::scene`,
    `Page::frame`, `render_html`. No script execution, networking, images or
    forms yet.
-2. **Next own slices.** DOM mutation/events; the JS runtime decision and
+2. **Next own slices.** House UI protocol screens for the Manager's own apps;
+   DOM mutation/events; the JS runtime (own Rust runtime, locked 2026-12-23) and
    execution; CSS breadth (box model, borders, anonymous boxes, flex/grid
    later); images/replaced elements; forms/focus; networking/fetch/WebSocket;
    storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
@@ -166,9 +167,10 @@ patch human-authored and human-verified.
   Office vendor code may stay on a legacy content view; confirm with usage.
 - Can `jawn-video`/`jawn-audio` replace RTC/MSE/WebAudio in the page, or does A
   need a real WebRTC/MSE implementation? The compatibility harness answers this.
-- Which JS runtime does `jawn-web` use: write one, or embed a maintained engine
-  (QuickJS/Boa/SpiderMonkey/etc.) behind a neutral seam? Decide before the DOM
-  script slice grows.
+- JS runtime (**locked 2026-12-23**): `jawn-web` writes its own runtime in Rust;
+  embedding QuickJS/Boa/SpiderMonkey is not the plan. The DOM/jQuery path for the
+  Manager's own screens is replaced by the house UI protocol; the remaining
+  matrix rows still decide what arbitrary web content needs.
 - Reference engine Android builds against the app's NDK and existing JNI bridge
   classes — probe first; do not assume a documented NDK version matches the app.
 - The runtime matrix harness (one page per row) and the phone measurement
