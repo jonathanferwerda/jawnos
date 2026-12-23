@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Loader.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm scripts/voice_speaker.pl scripts/build_engine.pl engine/src/bin/jawn_speaker.rs engine/src/speaker.rs engine/src/speaker_math.rs engine/src/lib.rs engine/Cargo.toml
+# tests-for: lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Loader.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm scripts/voice_speaker.pl scripts/build_engine.pl engine/src/bin/jawn_speaker.rs engine/src/speaker.rs engine/src/speaker_math.rs engine/src/lib.rs engine/Cargo.toml
 # covers:    Speaker identity: the embedder is a separate process, the profile
 #            is a sealed vector per person/microphone, and a match names a
 #            person only at or above the threshold. The conversation is keyed
@@ -31,8 +31,9 @@ subs::preload($_) for qw(
 	voice_print_probability voice_print_list voice_print_enroll
 	voice_print_delete voice_print_match voice_speaker_measure
 	voice_print_gate_from_clusters voice_print_gate
+	voice_print_only_me_on voice_print_owner_gate voice_print_reinforce
 	voice_speaker_enabled voice_speaker_prompt voice_conversation_for
-	cache_get cache_set
+	session_person_name cache_get cache_set
 );
 
 # ---------------------------------------------------------------- the maths
@@ -104,6 +105,7 @@ is($embed->{'dim'}, 3, 'the width is carried');
 for my $person (
 	{ uuid => 'p-alice', name => 'Alice Test', app => 'alice_test', privilege => 'resident' },
 	{ uuid => 'p-bob',   name => 'Bob Test',   app => 'bob_test',   privilege => 'resident' },
+	{ uuid => 'p-carol', name => 'Carol Test', app => 'carol_test', privilege => 'resident' },
 ) {
 	&subs::db_insert('people', {
 		%{$person}, status => 'active', created => &subs::rightNow(), ost => &subs::rightNow(),
@@ -220,6 +222,56 @@ $gate_run = &subs::voice_print_gate($short_clip, { person_uuid => 'p-alice' });
 is($gate_run->{'gate'}, 0, 'a short clip refuses the whole path');
 is($gate_run->{'reason'}, 'too_short', 'and names the duration rule');
 
+# ------------------------------------------------- the only-me owner gate
+my $owner_off = &subs::voice_print_owner_gate($two_speakers, { only_me => 0 });
+is($owner_off->{'allowed'}, 1, 'with the switch off the owner gate allows everything');
+my $owner_on = &subs::voice_print_owner_gate($two_speakers, { only_me => 1, person_uuid => 'p-alice' });
+is($owner_on->{'allowed'}, 1, 'with the switch on the owner cluster is allowed');
+is($owner_on->{'gate'}, 1, 'the gate bit is set');
+is($owner_on->{'name'}, 'Alice Test', 'and the owner is named');
+my $owner_no = &subs::voice_print_owner_gate($short_clip, { only_me => 1, person_uuid => 'p-alice' });
+is($owner_no->{'allowed'}, 0, 'a short or unclear clip is refused');
+is($owner_no->{'reason'}, 'too_short', 'and says why');
+
+# --------------------------------------------------- bounded reinforcement
+is(&subs::session_person_name('p-alice'), 'Alice Test', 'the session person name helper names a person');
+my $reinforced = &subs::voice_print_reinforce({
+	person_uuid => 'p-alice', embedding => [1, 0, 0], mic => 'reinforce-mic', model => 'fake',
+});
+ok($reinforced->{'ok'}, 'a clear matching sample is kept as reinforcement');
+is($reinforced->{'reinforced'}, 1, 'the reply marks it as reinforcement');
+is($reinforced->{'samples'}, 1, 'the per-microphone sample count is reported');
+my @reinforced_rows = grep { ($_->{'source'} // '') eq 'reinforce' } @{ &subs::voice_print_list() };
+is(scalar @reinforced_rows, 1, 'the new row records the reinforce source');
+my $too_far = &subs::voice_print_reinforce({
+	person_uuid => 'p-alice', embedding => [0, 1, 0], mic => 'reinforce-mic', model => 'fake',
+});
+ok(!$too_far->{'ok'}, 'a clip that does not match the enrolled voice is refused');
+is($too_far->{'reason'}, 'below_threshold', 'with the threshold reason');
+my $not_enrolled = &subs::voice_print_reinforce({
+	person_uuid => 'p-carol', embedding => [1, 0, 0], mic => 'reinforce-mic', model => 'fake',
+});
+ok(!$not_enrolled->{'ok'}, 'a person with no profile cannot be reinforced');
+is($not_enrolled->{'reason'}, 'not_enrolled', 'and is told to enrol first');
+my $ambiguous = &subs::voice_print_reinforce({
+	person_uuid => 'p-alice', embedding => [1, 0, 0], mic => 'amb-mic', model => 'fake',
+	profiles => [
+		{ uuid => 'a', person_uuid => 'p-alice', name => 'Alice Test', embedding => [1, 0, 0], mic => 'amb-mic' },
+		{ uuid => 'b', person_uuid => 'p-bob', name => 'Bob Test', embedding => [1, 0, 0], mic => 'amb-mic' },
+	],
+});
+ok(!$ambiguous->{'ok'}, 'a sample too close to another enrolled person is refused');
+is($ambiguous->{'reason'}, 'ambiguous_identity', 'with the identity margin reason');
+my @cap_results;
+for my $n (1 .. 6) {
+	push @cap_results, &subs::voice_print_reinforce({
+		person_uuid => 'p-alice', embedding => [1, 0, 0], mic => 'cap-mic', model => 'fake',
+	});
+}
+is(scalar(grep { $_->{'ok'} } @cap_results), 5, 'five samples fit under the per-microphone cap');
+ok(!$cap_results[5]{'ok'}, 'the sixth sample is refused');
+is($cap_results[5]{'reason'}, 'full', 'and the cap reason is reported');
+
 # ------------------------------------------------------------- the switches
 ok(&subs::voice_speaker_enabled(), 'an enrolled person with a staged embedder enables the look');
 &subs::voice_print_delete({ person_uuid => 'p-alice' });
@@ -236,5 +288,8 @@ my $help = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
 like($help, qr/person\s*=>\s*\$person_row/, 'the browser Guide passes the session person');
 like($help, qr/You are speaking with ' \. \$person_row->\{'name'\}/,
 	'and names them in the prompt');
+like($ai, qr/voice_print_owner_gate/, 'a watch/deck command asks the owner gate');
+like($help, qr/gate_only/, 'the listen route answers the desktop gate check');
+like($help, qr/voice_print_owner_gate/, 'and gates the final Guide clip');
 
 done_testing();

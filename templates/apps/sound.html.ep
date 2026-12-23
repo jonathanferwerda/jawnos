@@ -255,6 +255,7 @@
 % }
 					</select>
 				</label>
+				<label hint="<%= &subs::ui('Ignore a voice that is not the house owner\'s: the diarized speaker clusters must match the owner\'s enrolled voice before the Guide answers or runs a command') %>"><input type="checkbox" id="sound_wake_only_me"<% if ($wake->{'only_me'}) { %> checked<% } %>> <%= &subs::ui('Only answer when it\'s me') %></label>
 				<label><%= &subs::ui('Microphone') %>
 					<select id="sound_wake_input" hint="<%= &subs::ui('The source the wake gate listens to; the engine\'s input follows the patchbay') %>">
 % foreach my $entry (@{$wake_inputs}) {

@@ -33,7 +33,7 @@ GetOptions(\%opt,
 	'name=s', 'person-uuid=s', 'mic=s', 'threshold=f',
 	'num-speakers=i', 'cluster-threshold=f',
 	'min-seconds=f', 'margin=f',
-	'enroll', 'diarize', 'gate', 'list', 'delete', 'uuid=s',
+	'enroll', 'diarize', 'gate', 'reinforce', 'list', 'delete', 'uuid=s',
 	'json', 'help|h',
 ) or usage(1);
 usage(0) if $opt{'help'};
@@ -46,6 +46,7 @@ voice_speaker.pl - enrol or measure a speaker (docs/voice-speaker.md)
   perl scripts/voice_speaker.pl --wav FILE [--profiles FILE] [--threshold N]
   perl scripts/voice_speaker.pl --enroll --name NAME --wav FILE
   perl scripts/voice_speaker.pl --enroll --person-uuid UUID --wav FILE
+  perl scripts/voice_speaker.pl --reinforce --name NAME --wav FILE
   perl scripts/voice_speaker.pl --diarize --wav FILE
   perl scripts/voice_speaker.pl --gate --person-uuid UUID --wav FILE
   perl scripts/voice_speaker.pl --list
@@ -65,6 +66,7 @@ voice_speaker.pl - enrol or measure a speaker (docs/voice-speaker.md)
   --min-seconds N     shortest cluster the gate will accept (default 1.5)
   --margin N          margin over the runner-up the gate needs (default 0.08)
   --enroll            add the WAV's embedding for --name/--person-uuid
+  --reinforce         add a sample only when it clearly matches the profile
   --list              list the enrolled house profiles (no embeddings)
   --delete            remove a profile (or every profile a person owns)
   --json              print the JSON result (it is always printed)
@@ -193,6 +195,19 @@ if ($opt{'enroll'}) {
 	$enroll{'name'} = $opt{'name'} if defined $opt{'name'} && length $opt{'name'};
 	$enroll{'person_uuid'} = $opt{'person-uuid'} if defined $opt{'person-uuid'} && length $opt{'person-uuid'};
 	my $result = &subs::voice_print_enroll(\%enroll);
+	say_json($result);
+	exit($result->{'ok'} ? 0 : 2);
+}
+
+if ($opt{'reinforce'}) {
+	my %args = (
+		model => $model,
+		mic   => ($opt{'mic'} // ''),
+		wav   => $opt{'wav'},
+	);
+	$args{'name'} = $opt{'name'} if defined $opt{'name'} && length $opt{'name'};
+	$args{'person_uuid'} = $opt{'person-uuid'} if defined $opt{'person-uuid'} && length $opt{'person-uuid'};
+	my $result = &subs::voice_print_reinforce(\%args);
 	say_json($result);
 	exit($result->{'ok'} ? 0 : 2);
 }

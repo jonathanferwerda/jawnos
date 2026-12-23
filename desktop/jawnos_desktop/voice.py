@@ -72,6 +72,7 @@ DEFAULTS = {
     "input": "",              # a source/ALSA device, or "engine" for the patchbay input
     "speak": True,
     "filter_machine": True,    # ignore audio playing out of this machine's own speakers
+    "only_me": False,         # the house may answer only the owner's enrolled voice
     "voice": "",              # a piper voice name or an .onnx path
     "follow_up": True,
     "follow_up_seconds": 8,
@@ -2619,6 +2620,15 @@ class Daemon:
             return live
         return ""
 
+    def _gate_clip(self, pcm):
+        """Ask the house whether this clip's speaker is the owner (only-me)."""
+        wav = wav_bytes(pcm)
+        answer = self.client.post_bytes("/manager/help/listen?gate_only=1", wav, timeout=60)
+        if answer is None:
+            self.client.reset_session()
+            answer = self.client.post_bytes("/manager/help/listen?gate_only=1", wav, timeout=60)
+        return bool(isinstance(answer, dict) and answer.get("allowed"))
+
     def _prosody_only(self, pcm):
         """The clip's acoustic half, off the turn's critical path."""
         try:
@@ -2748,6 +2758,9 @@ class Daemon:
                 return
             if transcript_fragment(text):
                 self.log.info("ignored a fragment: %s", text)
+                return
+            if self.settings.get("only_me") and not self._gate_clip(pcm):
+                self.log.info("only-me gate refused this voice")
                 return
             self.log.info("heard: %s", text)
             self._notice("heard", "Heard: " + text, persistent=False)

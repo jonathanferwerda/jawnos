@@ -404,6 +404,7 @@ class SettingsTests(unittest.TestCase):
         settings = voice.load_settings()
         self.assertFalse(settings["enabled"])
         self.assertEqual(settings["mode"], "hey_jawn")
+        self.assertFalse(settings["only_me"])
         settings["enabled"] = True
         settings["mode"] = "vad"
         voice.save_settings(settings)
@@ -793,6 +794,51 @@ class EndpointTests(unittest.TestCase):
             self.daemon._turn(b"\x00\x00" * (voice.RATE * 2))
             ask.assert_called_once_with("play the music")
             prosody.assert_called_once()
+
+    def test_the_only_me_gate_refuses_another_voice(self):
+        class Client:
+            def __init__(self):
+                self.paths = []
+
+            def post_bytes(self, path, body, timeout=None):
+                self.paths.append(path)
+                if "gate_only=1" in path:
+                    return {"allowed": False, "reason": "below_threshold"}
+                raise AssertionError("a refused voice must not start the turn")
+
+            def reset_session(self):
+                pass
+
+        client = Client()
+        self.daemon.client = client
+        self.daemon.settings["only_me"] = True
+        self.daemon.settings["notify"] = 0
+        self.daemon.capture_silence = 1.0
+        self.daemon.partial_text = "play the music"
+        self.daemon.partial_done_at = time.monotonic()
+        self.daemon.partial_audio_s = 2.0
+        with mock.patch.object(self.daemon, "_ask") as ask, \
+                mock.patch.object(self.daemon, "_prosody_only"):
+            self.daemon._turn(b"\x00\x00" * (voice.RATE * 2))
+            ask.assert_not_called()
+        self.assertIn("/manager/help/listen?gate_only=1", client.paths[0])
+
+    def test_the_only_me_gate_lets_the_owner_turn_through(self):
+        class Client:
+            def post_bytes(self, path, body, timeout=None):
+                return {"allowed": True}
+
+        self.daemon.client = Client()
+        self.daemon.settings["only_me"] = True
+        self.daemon.settings["notify"] = 0
+        self.daemon.capture_silence = 1.0
+        self.daemon.partial_text = "play the music"
+        self.daemon.partial_done_at = time.monotonic()
+        self.daemon.partial_audio_s = 2.0
+        with mock.patch.object(self.daemon, "_ask", return_value="") as ask, \
+                mock.patch.object(self.daemon, "_prosody_only"):
+            self.daemon._turn(b"\x00\x00" * (voice.RATE * 2))
+            ask.assert_called_once_with("play the music")
 
     def test_a_read_that_stops_before_the_last_word_is_not_the_turn(self):
         self.daemon.partial_text = "play the"

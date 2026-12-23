@@ -10,6 +10,7 @@
 
 var personaVoiceRecording = false;
 var personaVoiceTimer = null;
+var personaVoiceOp = 'enroll';
 
 function personaVoiceT(text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; }
 function personaVoiceEsc(text) {
@@ -67,7 +68,7 @@ function personaVoiceStop() {
 	if (typeof jawnClipStop === 'function') { jawnClipStop(); }
 	personaVoiceRecording = false;
 	$('#health_voice_stop').attr('hidden', 'hidden');
-	$('#health_voice_record').removeAttr('hidden');
+	$('#health_voice_record, #health_voice_reinforce').removeAttr('hidden');
 }
 
 // The clip goes up as the body with the op and the person in the query, the way
@@ -79,8 +80,9 @@ function personaVoiceEnrol(blob) {
 		return;
 	}
 	personaVoiceNote(personaVoiceT('Measuring the voice…'));
+	var op = (personaVoiceOp === 'reinforce') ? 'reinforce' : 'enroll';
 	var query = $.param({
-		op: 'enroll',
+		op: op,
 		person: $('#health_voice_person').val() || '',
 		mic: $.trim($('#health_voice_mic').val() || ''),
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
@@ -96,31 +98,36 @@ function personaVoiceEnrol(blob) {
 		timeout: 120000,
 		success: function(r) {
 			if (!r || !r.ok) {
-				personaVoiceNote((r && r.error) || personaVoiceT('The voice could not be enrolled.'));
+				personaVoiceNote((r && r.error) || personaVoiceT(op === 'reinforce'
+					? 'The voice could not be reinforced.'
+					: 'The voice could not be enrolled.'));
 				return;
 			}
 			var who = r.name || personaVoiceT('the chosen person');
-			personaVoiceNote(personaVoiceT('Enrolled') + ': ' + who + '.');
+			personaVoiceNote((op === 'reinforce' ? personaVoiceT('Reinforced') : personaVoiceT('Enrolled')) + ': ' + who + '.');
 			personaVoiceProfiles(r.profiles || []);
 		},
 		error: function() {
-			personaVoiceNote(personaVoiceT('The voice could not be enrolled.'));
+			personaVoiceNote(personaVoiceT(op === 'reinforce'
+				? 'The voice could not be reinforced.'
+				: 'The voice could not be enrolled.'));
 		}
 	});
 }
 
-$(document).on('click', '#health_voice_record', function () {
+function personaVoiceStart(op) {
 	if (personaVoiceRecording) { personaVoiceStop(); return; }
 	if (typeof jawnClipListen !== 'function') {
 		personaVoiceNote(personaVoiceT('This window cannot reach a microphone.'));
 		return;
 	}
+	personaVoiceOp = (op === 'reinforce') ? 'reinforce' : 'enroll';
 	var started = jawnClipListen({
 		owner: '#display',
 		status: function (msg) { personaVoiceNote(msg); },
 		onstart: function () {
 			personaVoiceRecording = true;
-			$('#health_voice_record').attr('hidden', 'hidden');
+			$('#health_voice_record, #health_voice_reinforce').attr('hidden', 'hidden');
 			$('#health_voice_stop').removeAttr('hidden');
 			// A profile wants a few seconds, not a whole thought: it stops itself
 			// when the person forgets to.
@@ -130,11 +137,19 @@ $(document).on('click', '#health_voice_record', function () {
 			if (personaVoiceTimer) { clearTimeout(personaVoiceTimer); personaVoiceTimer = null; }
 			personaVoiceRecording = false;
 			$('#health_voice_stop').attr('hidden', 'hidden');
-			$('#health_voice_record').removeAttr('hidden');
+			$('#health_voice_record, #health_voice_reinforce').removeAttr('hidden');
 		},
 		onBlob: function (blob) { personaVoiceEnrol(blob); }
 	});
 	if (!started) { personaVoiceNote(personaVoiceT('This window cannot reach a microphone.')); }
+}
+
+$(document).on('click', '#health_voice_record', function () {
+	personaVoiceStart('enroll');
+});
+
+$(document).on('click', '#health_voice_reinforce', function () {
+	personaVoiceStart('reinforce');
 });
 
 $(document).on('click', '#health_voice_stop', function () {

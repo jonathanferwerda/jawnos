@@ -18,7 +18,10 @@ to `/manager/help/listen`, runs the turn through the spoken brain
 (`/manager/sound/wake/ask`, which can act), falls back to the Guide's plain question
 route (`/manager/help/ask`) for a question the brain does not claim, and speaks the
 answer with the house Piper voice. The wake phrase is stripped before the Guide sees it;
-a follow-up window mirrors the Help window's Converse mode.
+a follow-up window mirrors the Help window's Converse mode. With **Only answer when it's me**
+on in Sound's Voice row, the listener asks `/manager/help/listen?gate_only=1` before the
+spoken brain runs: a clip whose diarized clusters do not match the owner's enrolled voice
+is ignored, without a reply or a turn.
 
 While the question is still being recorded the daemon sends rolling provisional reads to
 the same listen route (marked provisional, so they file no prosody), and the floating

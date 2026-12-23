@@ -691,6 +691,7 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 .taskbar_widget_sound[state=muted] .taskbar_sound_glyph::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 2px; border-radius: 1px; background: var(--ink, currentColor); transform: rotate(-38deg); }
 .taskbar_widget_sound[wake="on"] .taskbar_sound_glyph::before { content: ''; position: absolute; left: -2px; bottom: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--runway-good, #2f7d4f); box-shadow: 0 0 0 1px var(--bar, #0d0d0d); }
 .taskbar_sound_wake_select { flex: 1 1 auto; min-width: 0; max-width: 150px; }
+.taskbar_sound_wake_only_me { display: flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
 #taskbar_identity {
 	flex: 0 0 auto;
 	white-space: nowrap;

@@ -729,6 +729,11 @@ function jawnosSoundTaskbarWakeSection(status) {
 	});
 	select.val(wake.enabled ? wake.mode : 'off');
 	row.append(select);
+	var only = $('<label class="taskbar_sound_wake_only_me"></label>');
+	var only_box = $('<input type="checkbox">').attr('data-sound-wake-only-me', '1')
+		.prop('checked', !!wake.only_me);
+	only.append(only_box).append($('<span></span>').text(jawnosT("Only answer when it's me")));
+	row.append(only);
 	var toggle = $('<button type="button"></button>')
 		.attr('data-sound-wake-toggle', '1')
 		.text(wake.listening ? jawnosT('Stop') : jawnosT('Listen'));
@@ -950,6 +955,9 @@ $(document).on('change', '#taskbar_sound_panel [data-sound-wake-mode]', function
 	var wake = status.wake || {};
 	var mode = $(this).val() || 'off';
 	jawnosSoundTaskbarWakePost({ action: 'save', mode: mode, input: wake.input_setting || '' });
+});
+$(document).on('change', '#taskbar_sound_panel [data-sound-wake-only-me]', function() {
+	jawnosSoundTaskbarWakePost({ action: 'save', only_me: $(this).is(':checked') ? 1 : 0 });
 });
 
 $(document).on('click', '#taskbar_sound_panel [data-sound-wake-toggle]', function() {

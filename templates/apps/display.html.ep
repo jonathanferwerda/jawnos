@@ -418,6 +418,7 @@
 		</div>
 		<div class="health_actions">
 			<button type="button" class="health_action" id="health_voice_record"<%= $vready ? '' : ' disabled' %>><%= &subs::ui('Record and enrol') %></button>
+			<button type="button" class="health_action" id="health_voice_reinforce"<%= $vready ? '' : ' disabled' %> hint="<%= &subs::ui('Add another sample of this voice; it is kept only when it clearly matches the existing profile and there is room under the per-microphone limit') %>"><%= &subs::ui('Reinforce voice') %></button>
 			<button type="button" class="health_action" id="health_voice_stop" hidden><%= &subs::ui('Stop and enrol') %></button>
 		</div>
 		<div class="health_note" id="health_voice_note" role="status" aria-live="polite"></div>

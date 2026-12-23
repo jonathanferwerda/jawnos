@@ -131,6 +131,26 @@ like( $tmpl, qr/id="help_ask"[^>]*class="[^"]*\bhelp_ask\b/,
 like( $tmpl, qr/id="help_question".*?data-transcribe-service=/s,
 	'the composer still renders its transcription service' );
 
+# ------------------------------------------------ names on the conversation
+like( $tmpl, qr/data-character-name="<%= \$help_character_name %>"/,
+	'the Help window carries the character name' );
+like( $tmpl, qr/data-speaker-name="<%= \$help_speaker_name %>"/,
+	'and the speaker name' );
+like( $base, qr/help_chat_name/,
+	'each Help bubble labels who spoke' );
+like( $base, qr/data-speaker-name/,
+	'the user label reads the speaker name' );
+like( $base, qr/data-character-name/,
+	'the guide label reads the character name' );
+like( $mgr, qr/function assistantChatWho\(panel, role\)/,
+	'the associate resolves the character and speaker names' );
+like( $mgr, qr/assistant_person_name/,
+	'and reads the speaker name from the panel' );
+like( $mgr, qr/thejawn_persona_name/,
+	'and the character name from the persona' );
+like( $mgr, qr/chat_name/,
+	'each associate bubble carries a name label' );
+
 # --------------------------------------- the associates keep their own names
 like( $assoc, qr/\Qconversation = 'assistant_' + jawnos_assistant_extra;\E/,
 	'each spawned associate still gets assistant_N' );

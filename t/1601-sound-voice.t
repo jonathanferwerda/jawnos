@@ -23,12 +23,14 @@ local $ENV{JAWNOS_WAKEWORD} = "$tmp/jawnos-wakeword";
 require JawnOS::Domain::Voice;
 require './perl/help.pl';
 
+is(JawnOS::Domain::Voice::voice_settings()->{only_me}, 0, 'the only-me gate starts off');
 my $saved = JawnOS::Domain::Voice::voice_save({
 	mode => 'vad',
 	input => 'engine',
 	cutoff => 0.4,
 	duck => 0,
 	filter_machine => 0,
+	only_me => 1,
 });
 ok($saved->{ok}, 'the settings save');
 is($saved->{settings}{mode}, 'vad', 'the mode is stored');
@@ -36,6 +38,7 @@ is($saved->{settings}{input}, 'engine', 'the engine input is stored');
 is($saved->{settings}{cutoff}, 0.4, 'the cutoff is stored');
 is($saved->{settings}{duck}, 0, 'the ducking choice is stored');
 is($saved->{settings}{filter_machine}, 0, 'the machine-audio filter choice is stored');
+is($saved->{settings}{only_me}, 1, 'the only-me gate choice is stored');
 my $mode = (stat(JawnOS::Domain::Voice::voice_settings_path()))[2] & 07777;
 is(sprintf('%o', $mode), '600', 'the settings file is private');
 
@@ -63,6 +66,7 @@ ok($status->{ok}, 'the reading answers');
 ok($status->{enabled}, 'the mode turns the listener on');
 is($status->{mode_label}, 'Any speech', 'the dropdown label is the house label');
 is($status->{filter_machine}, 0, 'the reading carries the machine-audio filter choice');
+is($status->{only_me}, 1, 'the reading carries the only-me gate choice');
 is(scalar(@{ $status->{modes} }), 4, 'four wake choices');
 my @values = map { $_->{value} } @{ $status->{modes} };
 is_deeply(\@values, [qw(off hey_jawn jawn_do vad)], 'off, Hey Jawn, Jawn Do, any speech');
@@ -237,6 +241,8 @@ like($template, qr{id="sound_wake_input"}, 'the microphone dropdown');
 like($template, qr{id="sound_wake_duck"}, 'the ducking switch');
 like($template, qr{id="sound_wake_filter_machine"}, 'the machine-audio filter switch');
 like($template, qr{id="sound_wake_preference"}, 'the per-device preference dropdown');
+like($template, qr{id="sound_wake_only_me"}, 'the only-me gate switch beside the wake word');
+like($template, qr{Only answer when it\\'s me}, 'the only-me switch says what it does');
 like($template, qr{Prefer this device}, 'the preference offers Prefer this device');
 like($template, qr{Automatic}, 'and Automatic');
 
@@ -247,12 +253,21 @@ like($sound, qr{#sound_wake_preference}, 'the window renders the preference');
 like($sound, qr{preference: soundPick\(w, '#sound_wake_preference'\)\.val\(\)}, 'Apply posts the preference');
 like($sound, qr{#sound_wake_filter_machine}, 'the window renders the machine-audio filter');
 like($sound, qr{filter_machine: soundPick\(w, '#sound_wake_filter_machine'\)}, 'Apply posts the machine-audio filter');
+like($sound, qr{#sound_wake_only_me}, 'the window renders the only-me gate');
+like($sound, qr{only_me: soundPick\(w, '#sound_wake_only_me'\)}, 'Apply posts the only-me gate');
 my $taskbar = do { open my $fh, '<', "$root/public/js/manager/taskbar_sound.js" or die $!; local $/; <$fh> };
 like($taskbar, qr{function jawnosSoundTaskbarWakeSection}, 'the taskbar has a wake row');
 like($taskbar, qr{data-sound-wake-mode}, 'the taskbar has the dropdown');
+like($taskbar, qr{data-sound-wake-only-me}, 'the taskbar has the only-me gate beside it');
+like($taskbar, qr{Only answer when it's me}, 'and names what it does');
+like($taskbar, qr{data-sound-wake-only-me.*only_me}ms, 'and posts the choice');
 
 my $shell = do { open my $fh, '<', "$root/templates/manager.html.ep" or die $!; local $/; <$fh> };
 like($shell, qr{thejawn_companion_listening}, 'the companion has a listening state');
+like($shell, qr{assistant_person_name}, 'the Guide header names the person as well as the character');
+like($shell, qr{data-speaker-name="<%= \$speaker_name %>"}, 'the Guide shell carries the speaker name');
+like($shell, qr{thejawn_bubble_text" data-name="<%= \$companion_name %>"}, 'the bubble names the character');
+like($shell, qr{thejawn_bubble_you" data-name="<%= \$speaker_name %>"}, 'and the exchange names the speaker');
 unlike($shell, qr{thejawn_voice_close}, 'the companion has no X button');
 like($shell, qr{thejawn_companion_listening::before}, 'a small listening dot sits on him');
 unlike($shell, qr{content: "● Listening"}, 'no text label hangs above his face');

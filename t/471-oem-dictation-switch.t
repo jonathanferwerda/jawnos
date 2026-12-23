@@ -84,6 +84,7 @@ sub render_guide {
 	local *subs::ui               = sub { $_[0] };
 	return Mojo::Template->new(vars => 1, auto_escape => 1)->render($help_src, {
 		topic => '', search => '', selected_model => '', models => undef,
+		character_name => 'Jawn', speaker_name => 'Jon Ferwerda',
 	});
 }
 

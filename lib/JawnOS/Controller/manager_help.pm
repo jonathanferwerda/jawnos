@@ -87,12 +87,16 @@ sub action_34641 {
 	# mailbox's Pen offers, so the choice is made in one place
 	my $models = &subs::help_model_list();
 	my $selected_model = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
+	my $speaker_name = eval { &subs::session_person_name($c->session('person_uuid')) } || '';
+	my $character_name = eval { &subs::the_jawn_speaking_persona({ app => 'help' })->{'name'} } || 'Jawn';
 	my $contents = $c->render_to_string(
 		template => 'apps/help',
 		topic => $c->param('topic'),
 		search => $c->param('search'),
 		models => $models,
-		selected_model => $selected_model
+		selected_model => $selected_model,
+		character_name => $character_name,
+		speaker_name => $speaker_name
 	);
 	my $website = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'help', contents => $contents }, $timestamp);
 	$c->render(text => $website);
@@ -106,7 +110,9 @@ sub action_34659 {
 		topic => $c->param('topic'),
 		search => $c->param('search'),
 		models => undef,
-		selected_model => ''
+		selected_model => '',
+		character_name => (eval { &subs::the_jawn_speaking_persona({ app => 'help' })->{'name'} } || 'Jawn'),
+		speaker_name => (eval { &subs::session_person_name($c->session('person_uuid')) } || '')
 	);
 	$c->render(text => $html);
 }
@@ -316,6 +322,7 @@ sub action_34775 {
 	# recording (variable endpointing): same transcript work, but it must
 	# never file a prosody row — the final clip files the turn's one reading.
 	my $provisional = ($c->param('provisional') || '') eq '1' ? 1 : 0;
+	my $gate_only = ($c->param('gate_only') || '') eq '1' ? 1 : 0;
 	# The desktop listener's pause read is the turn itself (it holds every word),
 	# so the clip comes back for the acoustic half alone: no second transcript.
 	my $prosody_only = ($c->param('prosody') || '') eq '1' ? 1 : 0;
@@ -332,6 +339,18 @@ sub action_34775 {
 	&subs::guide_timing_mark($guide_timing, 'request.read');
 	unless (defined $raw && length $raw) {
 		$c->render(json => { error => 'I did not catch any audio.' });
+		return;
+	}
+	if ($gate_only) {
+		my $gate = eval { &subs::voice_print_owner_gate($raw) };
+		$gate = { ok => 0, gate => 0, allowed => 0, reason => 'gate_failed' } unless ref $gate eq 'HASH';
+		$c->render(json => {
+			ok      => ($gate->{'ok'} ? 1 : 0),
+			gate    => ($gate->{'gate'} ? 1 : 0),
+			allowed => ($gate->{'allowed'} ? 1 : 0),
+			reason  => ($gate->{'reason'} // ''),
+			owner   => ($gate->{'owner'} // ''),
+		});
 		return;
 	}
 	# The Guide's own recorder is a real clip, so this turn can carry the
@@ -393,6 +412,24 @@ sub action_34775 {
 				prosody_source => ($src eq 'keyboard' ? 'keyboard' : 'guide'),
 			}) };
 			&subs::guide_timing_span($guide_timing, 'prosody.log', $log_start);
+		}
+		if (!$provisional && !$prosody_only && eval { &subs::voice_print_only_me_on() }) {
+			my $gate = eval { &subs::voice_print_owner_gate($raw) };
+			$gate = { ok => 0, allowed => 0, reason => 'gate_failed' } unless ref $gate eq 'HASH';
+			unless ($gate->{'allowed'}) {
+				my $owner = eval { &subs::self_name() } || ($gate->{'owner'} // '');
+				my $why = length $owner
+					? "Only $owner's voice answers here."
+					: 'That did not sound like the house owner, so I did not answer.';
+				$c->render(json => {
+					ok      => 0,
+					gate    => 0,
+					refused => 'only_me',
+					reason  => ($gate->{'reason'} // ''),
+					error   => $why,
+				});
+				return;
+			}
 		}
 		if ($prosody_only) {
 			$c->render(json => { ok => 1 });

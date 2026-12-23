@@ -43,6 +43,11 @@ function jawnClipSend(blob, opts) {
 		contentType: 'application/octet-stream',
 		success: function (r) {
 			if (!r || r.error || !r.text) {
+				if (r && (r.refused === 'only_me' || r.gate === 0)) {
+					if (opts.status) { opts.status(r.error || 'That voice did not pass the only-me check.'); }
+					if (opts.onFail) { opts.onFail('only_me'); }
+					return;
+				}
 				// A final request that failed after real rolling words were already
 				// read: keep those words rather than lose the turn. A provisional
 				// send has no fallback of its own.

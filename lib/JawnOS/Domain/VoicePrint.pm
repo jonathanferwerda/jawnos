@@ -635,6 +635,182 @@ sub voice_print_gate {
 	return $gate;
 }
 
+# Whether the Sound app's "Only answer when it's me" gate is on. The listener
+# settings live in voice.json (Domain/Voice); a missing module or file leaves it
+# off so the old behaviour stands.
+sub voice_print_only_me_on {
+	my $on = eval {
+		require JawnOS::Domain::Voice;
+		JawnOS::Domain::Voice::voice_only_me();
+	};
+	return $on ? 1 : 0;
+}
+
+# Run the busy-room gate for one recorded clip against the house owner. The
+# switch is "Only answer when it's me" (Sound app's wake row). It accepts the
+# raw clip bytes or a WAV path, converts it through the same helper the
+# diarizer uses, and allows only when the owner's cluster passes. With the
+# switch off everything is allowed; with it on and no diarizer or owner profile
+# it refuses (fail closed), because the point is that another voice does not
+# answer. Never authentication, always a hint for the policy gate.
+sub voice_print_owner_gate {
+	my ($audio, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $on = exists $opts->{'only_me'}
+		? ($opts->{'only_me'} ? 1 : 0) : &voice_print_only_me_on();
+	return { ok => 1, allowed => 1, gate => 1, reason => 'off' } unless $on;
+	my $owner = $opts->{'person_uuid'} // '';
+	$owner = '' if ref $owner;
+	my $owner_row;
+	if (length $owner) {
+		$owner_row = eval { &db_select('people', undef, { uuid => $owner, status => 'active' })->hash };
+	}
+	else {
+		$owner_row = eval { &self_person() };
+	}
+	$owner_row = {} unless ref $owner_row eq 'HASH';
+	my $owner_uuid = $owner_row->{'uuid'} // $owner;
+	$owner_uuid = '' if ref $owner_uuid;
+	return { ok => 0, allowed => 0, gate => 0, reason => 'no_owner' }
+		unless length $owner_uuid;
+	unless (defined $audio && !ref $audio && length $audio) {
+		return { ok => 0, allowed => 0, gate => 0, reason => 'no_audio' };
+	}
+	my $wav = $audio;
+	my $is_path = (length($wav) <= 4096 && $wav !~ /\0/ && -f $wav) ? 1 : 0;
+	my $temp;
+	unless ($is_path) {
+		my $converted = &voice_clip_wav_file($audio);
+		unless (ref $converted eq 'HASH' && $converted->{'ok'}) {
+			return { ok => 0, allowed => 0, gate => 0, reason => 'audio_unreadable',
+				error => (ref $converted eq 'HASH' ? ($converted->{'error'} // '') : '') };
+		}
+		$wav = $converted->{'path'};
+		$temp = $wav;
+	}
+	my $gate = &voice_print_gate($wav, { %{$opts}, person_uuid => $owner_uuid });
+	unlink $temp if defined $temp && length $temp;
+	$gate = { ok => 0, gate => 0, reason => 'gate_failed' } unless ref $gate eq 'HASH';
+	my $allowed = ($gate->{'ok'} && $gate->{'gate'}) ? 1 : 0;
+	return {
+		%{$gate},
+		ok          => $gate->{'ok'} ? 1 : 0,
+		gate        => $allowed,
+		allowed     => $allowed,
+		person_uuid => $owner_uuid,
+		name        => ($gate->{'speaker'} // $owner_row->{'name'} // ''),
+		owner       => ($owner_row->{'name'} // ''),
+	};
+}
+
+# Bounded, explicit reinforcement: add one more sample only when it clearly
+# matches the person's existing profiles, does not confuse them with another
+# enrolled person, and stays under the per-microphone cap. It is opt-in (a
+# button or --reinforce); turns never call it on their own.
+our $VOICE_REINFORCE_THRESHOLD = 0.70;
+our $VOICE_REINFORCE_MARGIN = 0.10;
+our $VOICE_REINFORCE_MAX_PER_MIC = 5;
+
+sub voice_print_reinforce {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	&_voice_print_ensure_schema();
+	my $person;
+	my $uuid = $args->{'person_uuid'} // '';
+	$uuid = '' if ref $uuid;
+	if (length $uuid) {
+		$person = eval { &db_select('people', undef, { uuid => $uuid, status => 'active' })->hash };
+	}
+	elsif (defined $args->{'name'} && !ref $args->{'name'} && length $args->{'name'}) {
+		my $name = $args->{'name'};
+		$person = eval {
+			&db_query('select * from people where status = ? and lower(name) = lower(?) limit 1', 'active', $name)->hash
+		};
+		unless ($person) {
+			my $app = eval { &unformat_name($name) } || '';
+			$person = eval {
+				&db_query('select * from people where status = ? and app = ? limit 1', 'active', $app)->hash
+			} if length $app;
+		}
+	}
+	return { ok => 0, reason => 'no_person', error => 'no such active person' }
+		unless ref $person eq 'HASH';
+	my $settled = eval { &self_person_for_session($person) };
+	$person = $settled if ref $settled eq 'HASH';
+	my $embedding = $args->{'embedding'};
+	if (ref $embedding ne 'ARRAY' && defined $args->{'wav'} && length $args->{'wav'}) {
+		my $measured = &voice_speaker_embed($args->{'wav'}, $args);
+		return $measured unless $measured->{'ok'};
+		$embedding = $measured->{'embedding'};
+	}
+	return { ok => 0, reason => 'no_measurement', error => 'a reinforcement needs an embedding or a WAV' }
+		unless ref $embedding eq 'ARRAY' && @{$embedding};
+	my $mic = (defined $args->{'mic'} && !ref $args->{'mic'}) ? "$args->{'mic'}" : '';
+	my $threshold = (defined $args->{'threshold'} && !ref $args->{'threshold'})
+		? 0 + $args->{'threshold'} : $VOICE_REINFORCE_THRESHOLD;
+	my $margin = (defined $args->{'margin'} && !ref $args->{'margin'})
+		? 0 + $args->{'margin'} : $VOICE_REINFORCE_MARGIN;
+	my $cap = $VOICE_REINFORCE_MAX_PER_MIC;
+	my $rows = ref $args->{'profiles'} eq 'ARRAY'
+		? $args->{'profiles'} : &_voice_print_rows_with_embedding();
+	my @profiles = grep {
+		ref $_ eq 'HASH' && ref $_->{'embedding'} eq 'ARRAY' && @{ $_->{'embedding'} }
+	} @{ ref $rows eq 'ARRAY' ? $rows : [] };
+	my @owner = grep { ($_->{'person_uuid'} // '') eq ($person->{'uuid'} // '') } @profiles;
+	unless (@owner) {
+		return { ok => 0, reason => 'not_enrolled', error => 'enrol this voice before reinforcing it' };
+	}
+	my @same_mic = grep { (($_->{'mic'} // '') eq $mic) } @owner;
+	if (scalar(@same_mic) >= $cap) {
+		return { ok => 0, reason => 'full', cap => $cap,
+			error => "this voice already has $cap samples for this microphone" };
+	}
+	my ($owner_best, $other_best);
+	for my $profile ( @profiles ) {
+		my $score = &voice_print_cosine($embedding, $profile->{'embedding'});
+		next unless defined $score;
+		if (($profile->{'person_uuid'} // '') eq ($person->{'uuid'} // '')) {
+			$owner_best = $score if !defined $owner_best || $score > $owner_best;
+		}
+		elsif (!defined $other_best || $score > $other_best) {
+			$other_best = $score;
+		}
+	}
+	unless (defined $owner_best) {
+		return { ok => 0, reason => 'no_measurement', error => 'the voice could not be compared with the profiles' };
+	}
+	my $probability = &voice_print_probability($owner_best);
+	if ($owner_best < $threshold) {
+		return { ok => 0, reason => 'below_threshold', threshold => $threshold,
+			similarity => $owner_best, percent => int(0.5 + 100 * $probability),
+			error => 'the new clip did not match this voice closely enough' };
+	}
+	if (defined $other_best && $owner_best - $other_best < $margin) {
+		return { ok => 0, reason => 'ambiguous_identity', threshold => $threshold,
+			similarity => $owner_best, margin => ($owner_best - $other_best),
+			error => 'the new clip is too close to another enrolled voice' };
+	}
+	my $stored = &voice_print_enroll({
+		person_uuid => $person->{'uuid'},
+		embedding   => $embedding,
+		model       => (($args->{'model'} // '') . ''),
+		mic         => $mic,
+		source      => 'reinforce',
+	});
+	return $stored unless ref $stored eq 'HASH' && $stored->{'ok'};
+	return {
+		%{$stored},
+		reinforced  => 1,
+		similarity  => $owner_best,
+		probability => $probability,
+		percent     => int(0.5 + 100 * $probability),
+		threshold   => $threshold,
+		margin      => $margin,
+		cap         => $cap,
+		samples     => scalar(@same_mic) + 1,
+	};
+}
+
 # Whether a voice turn should look: a profile exists, the embedder is staged,
 # and nobody has switched it off. The house lock is checked by the caller.
 sub voice_speaker_enabled {

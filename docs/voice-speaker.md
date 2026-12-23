@@ -83,6 +83,25 @@ diarization path and a cluster-level gate:
   `too_short`, `ambiguous_identity`, `ambiguous_cluster`, `no_owner_profile`,
   `no_speaker_clusters`; `off` when the switch is off). It is a hint for a
   non-authentication policy gate, never proof, and never raises privilege.
+- **The gate is wired and off by default.** Sound -> Voice (and the taskbar Sound
+  widget's wake row) carries **Only answer when it's me** beside the wake word:
+  `voice/only_me` in `voice.json`, default off. When it is on, watch/deck
+  commands (`voice_ingest`, not memos) and the Guide's microphone/listener turns
+  (`/manager/help/listen`, with `gate_only=1` for the desktop listener's pre-ask
+  check) ask `voice_print_owner_gate`: the diarized owner cluster must pass the
+  same rule. A refused turn is dropped (watch/deck acknowledge the clip so the
+  device deletes it; the desktop stays silent; the browser returns `refused =>
+  'only_me'` and does not fall back to the rolling transcript). A missing
+  diarizer, segmentation model or owner profile refuses rather than guessing.
+- **Reinforcement is bounded and explicit.** `voice_print_reinforce` adds one
+  more sample only when the clip matches the person's existing profiles at
+  `$VOICE_REINFORCE_THRESHOLD` (0.70) with `$VOICE_REINFORCE_MARGIN` (0.10) clear
+  of other enrolled people, and only up to `$VOICE_REINFORCE_MAX_PER_MIC` (5)
+  rows per person and microphone; otherwise it refuses with `below_threshold`,
+  `ambiguous_identity`, `full` or `not_enrolled`. Display -> Accessibility
+  **Reinforce voice**, `perl scripts/voice_speaker.pl --reinforce`, and
+  `POST /manager/intelligence/voice` with `op=reinforce` are the opt-in doors.
+  Turns still never reinforce on their own.
 - Command line:
 
 ```sh
@@ -105,9 +124,9 @@ microphone, and `voice_print_match` takes the best score over all rows.
 
 Online adaptation is deliberately not built: absorbing every turn would let a
 mis-named turn, another voice or a recording poison the template, and a confident
-match would then feed itself. If a bounded, opt-in reinforce is added later, it
-should require a high-confidence match with margin plus explicit consent, cap
-the sample count per person/microphone, and stay easy to reset.
+match would then feed itself. The explicit **Reinforce voice** door above is the
+bounded opt-in: a high-confidence match with an identity margin, five samples
+per person and microphone, and Forget or `--delete` as the reset.
 
 ## The embedder
 

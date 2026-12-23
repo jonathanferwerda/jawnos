@@ -278,6 +278,29 @@ function assistantTitleShow(panel) {
 	if (t) { panel.find('.assistant_title').text(t); }
 }
 
+function assistantChatWho(panel, role) {
+	if (role !== 'user' && role !== 'guide') { return ''; }
+	var p = (panel && panel.jquery && panel.length) ? panel : $('.assistant_view').first();
+	var raw = '';
+	if (role === 'user') {
+		raw = p.find('.assistant_person_name').first().text()
+			|| p.attr('data-speaker-name') || '';
+	}
+	else {
+		raw = p.find('.thejawn_persona_name').first().text()
+			|| p.find('.assistant_speaker_name').first().text()
+			|| p.attr('data-character-name') || 'Jawn';
+	}
+	return $.trim(String(raw || ''));
+}
+
+function assistantChatNameHtml(who) {
+	who = $.trim(String(who || ''));
+	if (!who) { return ''; }
+	return '<span class="chat_name" style="display:block;font-size:11px;font-weight:600;opacity:.65;margin-bottom:2px;">'
+		+ $('<div>').text(who).html() + '</span>';
+}
+
 function assistantChatAdd(panel, role, text) {
 	var log = assistantLog(panel);
 	if (!log.length) { return $(); }
@@ -287,8 +310,9 @@ function assistantChatAdd(panel, role, text) {
 	}
 	else {
 		var mine = (role === 'user');
+		var label = assistantChatNameHtml(assistantChatWho(panel, role));
 		var bubble = '<span class="chat_bubble" style="display:inline-block;max-width:84%;overflow-wrap:break-word;border-radius:10px;padding:6px 10px;'
-			+ (mine ? 'background:var(--chat-bubble-me);' : 'background:var(--chat-bubble-them);') + '">' + safe + '</span>';
+			+ (mine ? 'background:var(--chat-bubble-me);' : 'background:var(--chat-bubble-them);') + '">' + label + safe + '</span>';
 		log.append($('<div style="display:flex;margin:4px 0;' + (mine ? 'justify-content:flex-end;' : 'justify-content:flex-start;') + '">' + bubble + '</div>'));
 	}
 	log.scrollTop(log[0].scrollHeight);
@@ -321,9 +345,10 @@ function assistantGuideAnswer(panel, text, turn, question) {
 function assistantAnswerBubble(panel) {
 	var log = assistantLog(panel);
 	if (!log.length) { return $(); }
+	var label = assistantChatNameHtml(assistantChatWho(panel, 'guide'));
 	var el = $('<div style="display:flex;margin:4px 0;justify-content:flex-start;">'
 		+ '<span class="chat_bubble" style="display:inline-block;max-width:84%;overflow-wrap:break-word;border-radius:10px;padding:6px 10px;background:var(--chat-bubble-them);">'
-		+ '<span class="assistant_content" style="opacity:.7;">…</span></span></div>');
+		+ label + '<span class="assistant_content" style="opacity:.7;">…</span></span></div>');
 	log.append(el);
 	log.scrollTop(log[0].scrollHeight);
 	return el.find('.assistant_content');

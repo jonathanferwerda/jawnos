@@ -48,6 +48,7 @@ my %DEFAULTS = (
 	duck                 => 1,
 	duck_percent         => 10,
 	filter_machine       => 1,
+	only_me              => 0,
 	chime                => 1,
 	preference           => 'auto',
 	silence_ms           => 1000,
@@ -428,6 +429,7 @@ sub voice_settings {
 	$settings{'follow_up'} = $settings{'follow_up'} ? 1 : 0;
 	$settings{'notify'} = $settings{'notify'} ? 1 : 0;
 	$settings{'duck'} = $settings{'duck'} ? 1 : 0;
+	$settings{'only_me'} = $settings{'only_me'} ? 1 : 0;
 	$settings{'mode'} = 'hey_jawn' unless defined $settings{'mode'}
 		&& length $settings{'mode'} && exists $MODE_LABEL{$settings{'mode'}} && $settings{'mode'} ne 'off';
 	$settings{'preference'} = 'auto' unless defined $settings{'preference'}
@@ -439,6 +441,14 @@ sub voice_state {
 	my $state = _read_json(voice_state_path());
 	$state->{'engine'} = {} unless ref $state->{'engine'} eq 'HASH';
 	return $state;
+}
+
+# Whether the Sound app's "Only answer when it's me" gate is on. The voice
+# profiles live in VoicePrint.pm; the listener setting lives here, so the gate
+# reads it from one place.
+sub voice_only_me {
+	my $settings = voice_settings();
+	return $settings->{'only_me'} ? 1 : 0;
 }
 
 sub voice_save {
@@ -482,7 +492,7 @@ sub voice_save {
 	if (exists $changes->{'enabled'}) {
 		$settings->{'enabled'} = $changes->{'enabled'} ? 1 : 0;
 	}
-	foreach my $flag (qw(speak follow_up notify duck chime filter_machine)) {
+	foreach my $flag (qw(speak follow_up notify duck chime filter_machine only_me)) {
 		next unless exists $changes->{$flag};
 		$settings->{$flag} = $changes->{$flag} ? 1 : 0;
 	}
@@ -746,6 +756,7 @@ sub voice_status {
 		duck => $settings->{'duck'} ? 1 : 0,
 		duck_percent => $settings->{'duck_percent'},
 		filter_machine => $settings->{'filter_machine'} ? 1 : 0,
+		only_me => $settings->{'only_me'} ? 1 : 0,
 		chime => $settings->{'chime'} ? 1 : 0,
 		preference => $settings->{'preference'},
 		gate_ready => $state->{'gate_ready'} ? 1 : 0,

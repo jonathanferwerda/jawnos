@@ -183,8 +183,16 @@ function helpChatAdd(role, text, ephemeral) {
 	}
 	else {
 		var mine = (role === 'user');
+		var label = '';
+		if (role === 'user' || role === 'guide') {
+			var who = $.trim(String(log.closest('.help_window').attr(role === 'user' ? 'data-speaker-name' : 'data-character-name') || ''));
+			if (who) {
+				label = '<span class="help_chat_name" style="display:block;font-size:11px;font-weight:600;opacity:.65;margin-bottom:2px;">'
+					+ $('<div>').text(who).html() + '</span>';
+			}
+		}
 		var bubble = '<span style="display:inline-block;max-width:82%;overflow-wrap:break-word;border-radius:10px;padding:7px 11px;'
-			+ (mine ? 'background:var(--chat-bubble-me);' : 'background:var(--chat-bubble-them);') + '">' + safe + '</span>';
+			+ (mine ? 'background:var(--chat-bubble-me);' : 'background:var(--chat-bubble-them);') + '">' + label + safe + '</span>';
 		wrap = $('<div style="display:flex;margin:5px 0;' + (mine ? 'justify-content:flex-end;' : 'justify-content:flex-start;') + '">' + bubble + '</div>');
 	}
 	// An unlocked-private exchange is marked so the lock returning can

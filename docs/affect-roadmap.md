@@ -268,8 +268,12 @@ forgets a profile from its own microphone and carries the naming switch;
 slice adds `jawn-speaker --diarize` (pyannote segmentation + embeddings + fast
 clustering) and `voice_print_gate_from_clusters`, which matches each speaker
 cluster with a minimum duration and identity/cluster margins; it is a hint for
-a non-authentication policy gate, not a credential. A calibrated posterior and
-bounded profile adaptation are still open; profiles never learn from a turn.
+a non-authentication policy gate, not a credential. The gate is wired behind
+the off-by-default **Only answer when it's me** switch in Sound's wake row
+(listener, Guide microphone and watch/deck commands), and a profile can be grown
+only through the bounded, explicit **Reinforce voice** door (0.70 similarity,
+0.10 margin, five samples per person and microphone). A calibrated posterior and
+automatic profile adaptation are still open; profiles never learn from a turn.
 
 ## Reading the person from the work — the IDE and coding agent (first slice built)
 

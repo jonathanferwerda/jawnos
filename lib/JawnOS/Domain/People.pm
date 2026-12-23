@@ -1280,6 +1280,31 @@ sub self_person_for_session {
 	return $row;
 }
 
+# The person a session speaks for: the canonical self when the row is a device
+# or login alias, else the person's own row; an empty uuid falls back to self.
+sub session_person_row {
+	my ($uuid) = @_;
+	my $row;
+	if (defined $uuid && !ref $uuid && length $uuid) {
+		$row = eval { &subs::db_select('people', undef, { uuid => "$uuid", status => 'active' })->hash };
+	}
+	if (ref $row eq 'HASH') {
+		my $settled = eval { self_person_for_session($row) };
+		$row = $settled if ref $settled eq 'HASH';
+	}
+	else {
+		$row = eval { self_person() };
+	}
+	return ref $row eq 'HASH' ? $row : {};
+}
+
+sub session_person_name {
+	my ($uuid) = @_;
+	my $row = session_person_row($uuid);
+	my $name = $row->{'name'} // '';
+	return defined $name && !ref $name ? "$name" : '';
+}
+
 sub self_identity_prompt {
 	my $id = self_identity();
 	return '' unless length($id->{'app'} // '');

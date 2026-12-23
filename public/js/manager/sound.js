@@ -334,6 +334,7 @@ function soundWakeRender(wake, win) {
 	}
 	soundPick(w, '#sound_wake_duck').prop('checked', !!wake.duck);
 	soundPick(w, '#sound_wake_filter_machine').prop('checked', wake.filter_machine === undefined ? true : !!wake.filter_machine);
+	soundPick(w, '#sound_wake_only_me').prop('checked', !!wake.only_me);
 	var toggle = soundPick(w, '#sound_wake_toggle');
 	toggle.text(wake.listening ? jawnosT('Stop listening') : jawnosT('Start listening'));
 	toggle.prop('disabled', !wake.built && !wake.listening);
@@ -390,7 +391,8 @@ function soundWakeApply(win) {
 		input: soundPick(w, '#sound_wake_input').val() || '',
 		preference: soundPick(w, '#sound_wake_preference').val() || 'auto',
 		duck: soundPick(w, '#sound_wake_duck').is(':checked') ? 1 : 0,
-		filter_machine: soundPick(w, '#sound_wake_filter_machine').is(':checked') ? 1 : 0
+		filter_machine: soundPick(w, '#sound_wake_filter_machine').is(':checked') ? 1 : 0,
+		only_me: soundPick(w, '#sound_wake_only_me').is(':checked') ? 1 : 0
 	}, w);
 }
 
@@ -645,6 +647,9 @@ function soundBind(win) {
 	});
 	window_box.on('click', '#sound_wake_apply', function() {
 		soundWakeApply(window_box);
+	});
+	window_box.on('change', '#sound_wake_only_me', function() {
+		soundWakePost({ action: 'save', only_me: $(this).is(':checked') ? 1 : 0 }, window_box);
 	});
 	window_box.on('click', '#sound_wake_toggle', function() {
 		soundWakeToggle(window_box);

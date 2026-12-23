@@ -496,7 +496,8 @@ sub action_92406 {
 		$c->render(json => { %{$gone}, profiles => _health_voice_profiles() });
 		return;
 	}
-	if ($op ne 'enroll') {
+	my $reinforce = ($op eq 'reinforce') ? 1 : 0;
+	if ($op ne 'enroll' && !$reinforce) {
 		$c->render(json => { ok => 0, error => 'bad op' });
 		return;
 	}
@@ -542,14 +543,17 @@ sub action_92406 {
 			});
 			return;
 		}
+		my %save_args = (
+			embedding   => $r->{'embedding'},
+			person_uuid => $person_row->{'uuid'},
+			model       => $model,
+			mic         => $mic,
+			source      => 'intelligence',
+		);
 		my $saved = eval {
-			&subs::voice_print_enroll({
-				embedding   => $r->{'embedding'},
-				person_uuid => $person_row->{'uuid'},
-				model       => $model,
-				mic         => $mic,
-				source      => 'intelligence',
-			});
+			$reinforce
+				? &subs::voice_print_reinforce(\%save_args)
+				: &subs::voice_print_enroll(\%save_args);
 		};
 		$saved = { ok => 0, error => 'the profile could not be saved' } unless ref $saved eq 'HASH';
 		$c->render(json => {

@@ -4515,6 +4515,21 @@ sub voice_ingest {
 		$timing->('note_empty');
 		return { status => 'note_empty', said => $text };
 	}
+	# "Only answer when it's me" (Sound app's wake row): on a command or request,
+	# the diarized speaker clusters must match the house owner's enrolled voice.
+	# A refused turn is acknowledged so the device drops its clip; a memo above
+	# was already filed. Non-authentication policy gate.
+	if (eval { &subs::voice_print_only_me_on() }) {
+		my $gate = eval { &subs::voice_print_owner_gate($raw) };
+		$gate = { ok => 0, allowed => 0, reason => 'gate_failed' } unless ref $gate eq 'HASH';
+		unless ($gate->{'allowed'}) {
+			$log->info('voice: only-me gate refused (chip=' . ($meta->{'chip_id'} // '-')
+				. ' reason=' . ($gate->{'reason'} // '?') . ')') if $log;
+			&subs::voice_clip_ack($meta);
+			$timing->('gate_refused', 'reason=' . ($gate->{'reason'} // '?'));
+			return { status => 'gate_refused', reason => ($gate->{'reason'} // ''), said => '' };
+		}
+	}
 	# A wake-word capture already consumed the phrase on the watch, so its
 	# transcript is the command itself; a VAD capture must still open with the
 	# phrase, so a stray "start" in the room does nothing. Command first: a

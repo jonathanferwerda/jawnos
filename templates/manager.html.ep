@@ -69,10 +69,11 @@
     greeting speaks in is read once here, before the header, so the header can
     name the speaker the way Pen's room bar does. %>
 	<% my $assistant_persona = eval { &subs::the_jawn_speaking_persona({}) } || {}; %>
+	<% my $speaker_name = eval { &subs::session_person_name($c->session('person_uuid')) } || ''; %>
 	<% my $assistant_persona_name = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'name'} && length $assistant_persona->{'name'}) ? $assistant_persona->{'name'} : 'Jawn'; %>
 	<% my $assistant_persona_self = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'self_description'} && !ref $assistant_persona->{'self_description'}) ? $assistant_persona->{'self_description'} : ''; %>
 	<% my $assistant_persona_agenda = (ref $assistant_persona eq 'HASH' && ref $assistant_persona->{'agenda'} eq 'ARRAY') ? encode_json($assistant_persona->{'agenda'}) : '[]'; $assistant_persona_agenda =~ s{<}{\\u003c}g; %>
-	<div id="assistant_view" class="assistant_view" data-tile-kind="assistant" conversation="thejawn_bubble" style="position:fixed;display:none;background-color:var(--panel);border:solid;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.35);overflow:hidden;">
+	<div id="assistant_view" class="assistant_view" data-tile-kind="assistant" conversation="thejawn_bubble" data-character-name="<%= $assistant_persona_name %>" data-speaker-name="<%= $speaker_name %>" style="position:fixed;display:none;background-color:var(--panel);border:solid;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.35);overflow:hidden;">
 		<div class="assistant_header top_navbar" data-appt-tint="yes" hint="Drag here to move this associate" style="position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:6px;padding:0 6px;box-sizing:border-box;border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;background-color:var(--window, var(--panel));color:var(--ink);--appt-dark:var(--window);--appt-dark-ink:var(--ink);">
 			<%# Minimize and close wear the window's own controls: the same icon set
 			    and the same .window_action tile, so an associate's bar reads with the
@@ -81,7 +82,7 @@
 			<% my $assistant_close_icon = &subs::icon_path('close', ''); %>
 			<img src="<%= &subs::icon_for('/images/make believe/assistant.png') %>" jawnos_icon="/images/make believe/assistant.png" class="little_thumb assistant_anchor" hint="Drag me onto a picture and the guide will look at it, or onto an icon or control and it will explain it">
 			<span class="assistant_title" style="flex:1;font-weight:bold;line-height:normal;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Guide's associate</span>
-			<span class="assistant_speaker" hint="Who this Guide chat is with" style="flex:0 1 auto;max-width:42%;font-size:11px;line-height:normal;opacity:.8;border:1px solid var(--line);border-radius:10px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">with <b class="assistant_speaker_name"><%= $assistant_persona_name %></b></span>
+			<span class="assistant_speaker" hint="<%= &subs::ui('The Guide character and the person speaking') %>" style="flex:0 1 auto;max-width:42%;font-size:11px;line-height:normal;opacity:.8;border:1px solid var(--line);border-radius:10px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><%= &subs::ui('Guide') %> <b class="assistant_speaker_name"><%= $assistant_persona_name %></b> · <%= &subs::ui('Speaker') %> <b class="assistant_person_name"><%= $speaker_name %></b></span>
 			<span class="assistant_panels hover" hint="All Guide chats" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:15px;line-height:1;opacity:.6;padding:0 3px;">☰</span>
 			<span class="assistant_page_badge" style="display:none;font-size:11px;opacity:.75;border:1px solid var(--line);border-radius:10px;padding:1px 6px;white-space:nowrap;" hint="<%= &subs::ui('This associate can read and fill the window in front of you') %>"><%= &subs::lang('page_agent') %></span>
 			<% my $guide_confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }); %>
@@ -375,6 +376,17 @@
 		width: auto; padding: 0 6px; font-size: 11px;
 	}
 	#thejawn_companion .thejawn_bubble_text { font-size: 13px; line-height: 1.4; overflow-wrap: break-word; }
+	#thejawn_companion .thejawn_bubble_text:not(:empty)::before,
+	#thejawn_companion .thejawn_bubble_you:not(:empty)::before,
+	#thejawn_companion .thejawn_bubble_reply:not(:empty)::before {
+		content: attr(data-name);
+		display: block;
+		font-size: 11px;
+		font-weight: 600;
+		opacity: .65;
+		margin-bottom: 2px;
+		line-height: 1.2;
+	}
 	/* The in-place chat: one question and one answer at a time. */
 	#thejawn_companion .thejawn_bubble_chat {
 		display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px;
@@ -581,7 +593,7 @@
 				<button type="button" class="thejawn_bubble_mute" aria-label="<%= &subs::ui('Mute the reply that is speaking') %>" hint="<%= &subs::ui('Mute the reply that is speaking') %>"><%= &subs::ui('Mute') %></button>
 				<button type="button" class="thejawn_bubble_close" aria-label="<%= &subs::ui('Dismiss') %>">×</button>
 			</div>
-			<div class="thejawn_bubble_text"></div>
+			<div class="thejawn_bubble_text" data-name="<%= $companion_name %>"></div>
 			<div class="thejawn_bubble_context" hidden>
 				<div class="thejawn_bubble_context_label"></div>
 				<div class="thejawn_bubble_context_detail"></div>
@@ -604,10 +616,10 @@
 			</div>
 			<div class="thejawn_bubble_status" role="status" aria-live="polite"></div>
 			<div class="thejawn_bubble_chat" hidden>
-				<div class="thejawn_bubble_you thejawn_bubble_prev"></div>
-				<div class="thejawn_bubble_reply thejawn_bubble_prev"></div>
-				<div class="thejawn_bubble_you"></div>
-				<div class="thejawn_bubble_reply"></div>
+				<div class="thejawn_bubble_you thejawn_bubble_prev" data-name="<%= $speaker_name %>"></div>
+				<div class="thejawn_bubble_reply thejawn_bubble_prev" data-name="<%= $companion_name %>"></div>
+				<div class="thejawn_bubble_you" data-name="<%= $speaker_name %>"></div>
+				<div class="thejawn_bubble_reply" data-name="<%= $companion_name %>"></div>
 			</div>
 			<div class="thejawn_bubble_row">
 				<textarea class="thejawn_bubble_input" rows="1" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask') %> <%= $companion_name %>"></textarea>

@@ -19,8 +19,10 @@
 	);
 	my @category_order = qw/apps features functions devices/;
 	my $default_question = $shown ? ('Show me ' . lc($shown->{'title'})) : '';
+	my $help_character_name = (defined $character_name && length $character_name) ? $character_name : 'Jawn';
+	my $help_speaker_name = (defined $speaker_name && !ref $speaker_name) ? $speaker_name : '';
 %>
-<div class="help_window" style="display:flex;flex-direction:column;width:100%;height:100%;color:var(--ink);">
+<div class="help_window" data-character-name="<%= $help_character_name %>" data-speaker-name="<%= $help_speaker_name %>" style="display:flex;flex-direction:column;width:100%;height:100%;color:var(--ink);">
 	<div class="help_main" style="flex:1;min-height:0;display:flex;width:100%;">
 		<div class="help_shell" style="display:flex;flex:1;min-height:0;width:100%;">
 			<div class="help_rail" style="width:38%;min-width:150px;max-width:330px;display:flex;flex-direction:column;height:100%;border-right:2px solid var(--line);box-sizing:border-box;">

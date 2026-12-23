@@ -29,7 +29,7 @@ subs::preload($_) for qw(
 	voice_speaker_bin voice_speaker_model voice_speaker_available
 	voice_speaker_look_on voice_clip_wav_file voice_speaker_embed
 	voice_print_list voice_print_enroll voice_print_delete voice_print_match
-	voice_speaker_enabled
+	voice_print_reinforce voice_speaker_enabled
 );
 require "$root/lib/JawnOS/Controller/manager_health_app.pm";
 require "$root/lib/JawnOS/Controller/manager_intelligence.pm";
@@ -45,10 +45,14 @@ like($ctl, qr/Only the owner may change a voice profile/, 'and it checks the pri
 like($ctl, qr/source\s*=>\s*'intelligence'/, 'the profile records that the window wrote it');
 like($ctl, qr/if \(\$op eq 'look'\)/, 'the switch has its own op');
 like($ctl, qr/if \(\$op eq 'forget'\)/, 'and forgetting has one');
+like($ctl, qr/voice_print_reinforce/, 'reinforcement is bounded in the domain');
+like($ctl, qr/\$op eq 'reinforce'/, 'and has its own op');
 like($ctl, qr/voice_ready\s*=>\s*\$voice_state->\{'ready'\}/, 'the window renders whether the recorder is here');
 
 my $tpl = read_file("$root/templates/apps/display.html.ep");
 like($tpl, qr/id="health_voice_record"/, 'the Accessibility card draws the enrol button');
+like($tpl, qr/id="health_voice_reinforce"/, 'and the reinforce button');
+like($tpl, qr/Reinforce voice/, 'which says what it does');
 like($tpl, qr/id="health_voice_stop"/, 'and the stop button');
 like($tpl, qr/id="health_voice_person"/, 'the person picker');
 like($tpl, qr/id="health_voice_mic"/, 'the microphone label');
@@ -64,6 +68,8 @@ like($js, qr/jawnClipListen/, 'it records with the shared clip recorder');
 like($js, qr/onBlob/, 'and takes the clip instead of a transcript');
 like($js, qr/op: 'forget'/, 'Forget posts the forget op');
 like($js, qr/op: 'look'/, 'the switch posts the look op');
+like($js, qr/#health_voice_reinforce/, 'the reinforce button is wired');
+like($js, qr/personaVoiceOp/, 'the recorder carries the chosen op');
 my $recorder = read_file("$root/public/js/manager/help/02_converse_coding_wiring.js");
 like($recorder, qr/opts\.onBlob\(blob\)/, 'the shared recorder hands a caller the clip when asked');
 
@@ -227,6 +233,13 @@ sub run_voice {
 	my $nobody = run_voice(op => 'enroll', person => 'nobody_here', _body => 'clip');
 	ok(!$nobody->{'ok'}, 'an unknown person is refused');
 	is($nobody->{'error'}, 'no such person', 'and named as such');
+
+	my $again = run_voice(op => 'enroll', person => 'alice_test', mic => 'desk', _body => 'clip');
+	ok($again->{'ok'}, 'a fresh enrolment stores one profile');
+	my $reinforced = run_voice(op => 'reinforce', person => 'alice_test', mic => 'desk', _body => 'clip');
+	ok($reinforced->{'ok'}, 'the route reinforces an existing voice');
+	is($reinforced->{'reinforced'}, 1, 'the reply marks it as a reinforcement');
+	is(scalar @{ $reinforced->{'profiles'} || [] }, 2, 'and the profile list grows');
 
 	my $bad = run_voice(op => 'steal', person => 'alice_test');
 	ok(!$bad->{'ok'}, 'an unknown op is refused');

@@ -3531,6 +3531,7 @@ function thejawnCompanionApplyPersona(data) {
 	if (panels.length) {
 		panels.find('.thejawn_persona_name').text(name);
 		panels.find('.assistant_speaker_name').text(name);
+		panels.attr('data-character-name', name);
 		if (typeof data.selfDescription === 'string') {
 			panels.find('.thejawn_persona_self').text(data.selfDescription);
 		}
@@ -3544,6 +3545,11 @@ function thejawnCompanionApplyPersona(data) {
 		}
 		if (typeof jawnosGuidePanelsRefresh === 'function') { jawnosGuidePanelsRefresh(); }
 	}
+	var companion = $('#thejawn_companion');
+	if (companion.length) {
+		companion.find('.thejawn_bubble_text, .thejawn_bubble_reply').attr('data-name', name);
+	}
+	$('.help_window').attr('data-character-name', name);
 	var el = thejawnCompanionEl();
 	if (el.length) {
 		var ask = (typeof jawnosT === 'function') ? jawnosT('Ask') : 'Ask';
