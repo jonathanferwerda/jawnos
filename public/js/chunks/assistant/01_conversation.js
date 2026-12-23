@@ -517,16 +517,18 @@ function assistantThreadReplay(panel, name, question) {
 	if (panel.attr('thread_loading') === String(name)) { return; }
 	panel.attr('thread_loading', String(name));
 	panel.data('thread', []);
-	assistantLog(panel).empty();
-	$.get('/manager/agents/thread', { kind: 'guide', name: name }, function (r) {
+	var request = { kind: 'guide', name: name };
+	var character = (typeof assistantGuideCharacter === 'function') ? assistantGuideCharacter(panel) : '';
+	if (character) { request.character = String(character); }
+	$.get('/manager/agents/thread', request, function (r) {
 		panel.removeAttr('thread_loading');
 		panel.data('thread_loaded', 1);
 		var transcript = (r && r.transcript) || [];
 		panel.data('thread', transcript);
 		if (r && r.title) { panel.data('title', r.title); assistantTitleShow(panel); }
 		var log = assistantLog(panel);
-		if (!transcript.length) { assistantChatAdd(panel, 'step', 'Nothing was said here yet.'); }
-		else {
+		if (transcript.length) {
+			log.empty();
 			var shown = 0;
 			transcript.forEach(function (m) {
 				var role = m.role || 'user';
@@ -536,6 +538,7 @@ function assistantThreadReplay(panel, name, question) {
 			});
 			if (!shown) { assistantChatAdd(panel, 'step', 'Nothing was said here yet.'); }
 		}
+		else if (!log.children().length) { assistantChatAdd(panel, 'step', 'Nothing was said here yet.'); }
 		log.scrollTop(log[0] ? log[0].scrollHeight : 0);
 		if (question) {
 			panel.find('.assistant_question').val(question);

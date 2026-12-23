@@ -191,7 +191,7 @@ function thejawnCompanionMoved(from, to, threshold) {
 }
 
 /* True when a drag is a throw: it travelled past the real-travel floor and
-   finished inside the 500 ms fling window. The clock alone decides, so a
+   finished inside the 250 ms fling window. The clock alone decides, so a
    long, fast drag is a drag and not a fling. */
 function thejawnCompanionIsFling(movedPx, duration) {
 	var travel = thejawnCompanionNum(movedPx, 0);
@@ -500,7 +500,7 @@ var thejawnCompanionGazeIdleMs = 2500;
 var THEJAWN_DRAG_RAGE_MS = 10000;
 var THEJAWN_DRAG_MEDIUM = 0.25;
 var THEJAWN_DRAG_FAST = 0.80;
-var THEJAWN_FLING_QUICK_MS = 500;
+var THEJAWN_FLING_QUICK_MS = 250;
 var THEJAWN_FLING_QUICK_PX = 80;
 
 /* Rapid pointer movement over him is a chase. A meter fills while the pointer

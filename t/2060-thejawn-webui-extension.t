@@ -87,6 +87,11 @@ like($companion, qr/thejawnSuggestionsApply\(r\.suggestions\)/, 'reconcile sugge
 like($companion, qr/function thejawnBubbleThreadMerge\s*\(/, 'the shared thread merge helper exists');
 like($companion, qr/function thejawnBubbleThreadLoad\s*\(/, 'the bubble loads the shared thread');
 like($companion, qr{url: '/manager/thejawn/thread'}, 'the thread route is called');
+like($assistant, qr/function assistantGuideCharacter\s*\(/, 'the associate resolves the shared character');
+like($assistant, qr/ctx\.character = String\(guide_character\)/, 'the associate sends the character with its turns');
+like($assistant, qr/assistantThreadReplay\(panel, assistantConversation\(panel\)\)/, 'opening an unloaded associate reads the shared history');
+like($converse, qr/request\.character = String\(character\)/, 'the shared thread fetch names the character');
+like($converse, qr/'\/manager\/agents\/thread', request,/, 'the thread replay sends the character with the request');
 like($companion, qr/limit: 6/, 'the bubble loads the last six turns');
 like($companion, qr/thejawnBubbleThreadApply\(turns\)/, 'the loaded turns are applied to the bubble');
 like($companion, qr/function thejawnBubbleFromPanel\s*\(/, 'the panel can return to the bubble');

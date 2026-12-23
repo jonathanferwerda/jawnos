@@ -160,10 +160,6 @@ sub action_34687 {
 	my $window_app = defined $context->{'app'} ? $context->{'app'} : ($t ? ($t->{'app'} // '') : '');
 	my $device = &subs::device_setter();
 	my $started = &subs::rightNow();
-	&subs::guide_timing_label($guide_timing,
-		conversation => $c->param('conversation'), device => $device,
-		model => $model, topic => $topic);
-	&subs::guide_timing_mark($guide_timing, 'request.parse');
 	# The speaker: the session's person, else the person the paired device
 	# belongs to. Only the uuid is carried - never a name or a credential.
 	my $person = eval { $c->session('person_uuid') };
@@ -176,6 +172,27 @@ sub action_34687 {
 				if ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'};
 		}
 	}
+	# The ambient Guide thread belongs to the character and the person; a named
+	# conversation keeps its name. Resolve it the same way the acting turn does
+	# so a spoken or typed answer written here lands in the shared history.
+	my $context_character = (ref $context eq 'HASH' ? $context->{'character'} : undef);
+	if ((!defined $context_character || ref $context_character || !length "$context_character")
+			&& ($c->param('conversation') // '') eq 'thejawn_bubble') {
+		$context_character = eval {
+			require JawnOS::Domain::Voice unless defined &JawnOS::Domain::Voice::voice_widget_layout_read;
+			my $layout = JawnOS::Domain::Voice::voice_widget_layout_read();
+			(ref $layout eq 'HASH' ? ($layout->{'character'} // '') : '');
+		} || '';
+	}
+	my $conversation = &subs::guide_conversation_key({
+		base => $c->param('conversation') // '',
+		person => $person, device => $device, app => $window_app,
+		character => $context_character,
+	});
+	&subs::guide_timing_label($guide_timing,
+		conversation => $conversation, device => $device,
+		model => $model, topic => $topic);
+	&subs::guide_timing_mark($guide_timing, 'request.parse');
 	my $system = "You are the built-in guide inside JawnOS, a self-hosted personal desktop environment. "
 		. "You are helping the person who uses it. Be warm, concrete and brief. Answer the question directly. "
 		. "Do not list the app's capabilities unless they ask what it can do; if the material below does not cover it, say so in one sentence. "
@@ -257,7 +274,7 @@ sub action_34687 {
 			path => 'model',
 			device => $device,
 			person => $person,
-			conversation => $c->param('conversation'),
+			conversation => $conversation,
 			topic => $topic,
 			window_app => $window_app,
 			question => $question,

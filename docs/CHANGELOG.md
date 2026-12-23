@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6887 - companion: one shared history, voice in the shared thread, 250 ms fling
 - v0.1.6886 - downloads: the app release names 0.118.545 (jawnos-app-1543-0.118.545.apk)
 - v0.1.6885 - compositor: read lock replies up to 2 MB
 - v0.1.6884 - vision: keep the engine hand pass awake during gesture training

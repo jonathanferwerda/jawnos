@@ -459,23 +459,49 @@ sub action_37211 {
 		}
 	}
 	my $turns = $kind eq 'coding' ? coding_conversation_load($name) : guide_conversation_load($name);
-	# A Guide thread also lives in the synced guide_turn archive. When this
-	# machine's own copy is empty (a fresh device, or a thread picked up on
-	# another machine), replay the conversation from the archive instead of
-	# showing nothing. A named conversation resolves to its own name; an ambient
-	# thread resolves to its per-character key, and the archive read carries the
-	# one fallback to the old thejawn_bubble turns (guide_legacy_conversation_key)
-	# when that key has none of its own, so a bubble re-opened after the upgrade
-	# still shows its history.
-	if ($kind eq 'guide' && (!ref $turns || !@{ $turns })) {
+	# The ambient Guide thread (the bubble and the default associate) is one
+	# synced conversation shared by the browser, the desktop and the phone. Its
+	# archive is the history every panel reads, so the local saved turns cannot
+	# shadow the voice and bubble turns the other surfaces added. A named
+	# conversation keeps its own local thread and only falls back to the archive
+	# when this machine has never saved it.
+	if ($kind eq 'guide') {
 		my $person = eval { $c->session('person_uuid') };
+		$person = undef if !defined $person || ref $person || !length $person;
+		unless (defined $person) {
+			my $paired = eval { $c->session('app_device') || $c->session('device_uuid') };
+			if (defined $paired && !ref $paired && length $paired) {
+				my $row = eval { &subs::person_for_device($paired) };
+				$person = $row->{'uuid'}
+					if ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'};
+			}
+		}
+		my $device = &subs::device_setter();
+		my $character = $c->param('character');
+		$character = (defined $character && !ref $character) ? $character . '' : '';
+		$character =~ s/^\s+|\s+$//g;
 		my $key = &subs::guide_conversation_key({
-			base => $name, person => $person, device => &subs::device_setter(),
+			base => $name, person => $person, device => $device,
+			(length $character ? (character => $character) : ()),
 		});
-		my $archived = &subs::guide_transcript_from_archive($key, {
-			limit => 20, device => &subs::device_setter(),
-		});
-		$turns = $archived if ref $archived eq 'ARRAY' && @{$archived};
+		if ($key =~ /^character:/) {
+			my $archived = &subs::guide_transcript_from_archive($key, {
+				limit => 20, device => $device,
+			});
+			if (ref $archived eq 'ARRAY' && @{$archived}) {
+				$turns = $archived;
+			}
+			elsif (!ref $turns || !@{ $turns }) {
+				my $legacy = guide_conversation_load('thejawn_bubble');
+				$turns = $legacy if ref $legacy eq 'ARRAY' && @{$legacy};
+			}
+		}
+		elsif (!ref $turns || !@{ $turns }) {
+			my $archived = &subs::guide_transcript_from_archive($key, {
+				limit => 20, device => $device,
+			});
+			$turns = $archived if ref $archived eq 'ARRAY' && @{$archived};
+		}
 	}
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
 	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;

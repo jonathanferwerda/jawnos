@@ -184,6 +184,16 @@ function assistantPanel(el) {
 	return $('.assistant_view').first();
 }
 function assistantConversation(panel) { return panel.attr('conversation') || 'thejawn_bubble'; }
+// The character a shared ambient thread belongs to: the one the bubble handed
+// this panel, else the companion on the glass. The server falls back to the
+// house choice only when neither is known.
+function assistantGuideCharacter(panel) {
+	var character = (panel && panel.data) ? String(panel.data('guide_character') || '') : '';
+	if (!character && typeof thejawnCompanionCharacterId === 'function') {
+		character = String(thejawnCompanionCharacterId() || '');
+	}
+	return character;
+}
 // The Back to bubble control belongs to the shared bubble conversation only:
 // other associates open their own threads and have nowhere to bubble back to.
 function assistantToBubbleSync(panel) {
@@ -458,6 +468,12 @@ function assistantOpenPanel(panel) {
 
 function assistantOpen() {
 	var panel = assistantOpenPanel(assistantPanel());
+	if (panel && panel.length && !panel.data('thread_loaded')
+			&& panel.attr('thread_loading') === undefined
+			&& !assistantThread(panel).length
+			&& typeof assistantThreadReplay === 'function') {
+		assistantThreadReplay(panel, assistantConversation(panel));
+	}
 	// The associate is opened to say something to it: put the caret in its
 	// composer, so the first thing typed is the question.
 	if (panel && panel.length) { panel.find('.assistant_question').first().focus(); }
@@ -506,7 +522,8 @@ function assistantContext(panel) {
 	/* The thread follows the character the person was talking to, even when the
 	   panel's app host wears another one (the bubble handed this panel its
 	   character). */
-	var guide_character = panel.data('guide_character');
+	var guide_character = (typeof assistantGuideCharacter === 'function')
+		? assistantGuideCharacter(panel) : panel.data('guide_character');
 	if (guide_character) { ctx = $.extend({}, ctx); ctx.character = String(guide_character); }
 	// The window in front is the screen the person is on. A scoped panel keeps
 	// its own topic, but the Guide is told when another window is in front, so a

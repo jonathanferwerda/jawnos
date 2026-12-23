@@ -1136,6 +1136,7 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(form.get("question"), "what time is it")
         self.assertNotIn("transcript", form)
         self.assertEqual(form.get("model"), "guide-model")
+        self.assertEqual(form.get("conversation"), "thejawn_bubble")
         self.assertEqual(timeout, 120)
 
     def test_the_guide_fallback_reports_an_error_and_empty_answer(self):

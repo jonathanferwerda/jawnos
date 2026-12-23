@@ -2648,6 +2648,10 @@ sub guide_conversation_key {
 		&& length $opts->{'character'}) ? "$opts->{'character'}"
 		: &guide_active_character({ app => $opts->{'app'} });
 	$character = lc $character;
+	if ($character eq 'shuffle') {
+		my $resolved = &guide_active_character({ app => $opts->{'app'} });
+		$character = lc(defined $resolved && !ref $resolved ? "$resolved" : 'jawn');
+	}
 	$character =~ s/[^a-z0-9_]//g;
 	$character = 'jawn' unless length $character;
 	my $who = '';

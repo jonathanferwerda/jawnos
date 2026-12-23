@@ -2895,7 +2895,7 @@ class Daemon:
             "question": text,
             "context": "{}",
             "topic": "",
-            "conversation": self.conversation,
+            "conversation": "thejawn_bubble",
             "model": model,
         }
         answer = self.client.post_form("/manager/help/ask", form, timeout=120)

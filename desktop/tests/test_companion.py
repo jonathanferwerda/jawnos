@@ -220,6 +220,10 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
                       self.function_source("_guide_followup"))
         self.assertIn('"conversation": "thejawn_bubble"',
                       self.function_source("_ask_guide"))
+        self.assertIn('"character": character',
+                      self.function_source("_ask_guide"))
+        self.assertIn('"character": character',
+                      self.function_source("_guide_followup"))
         load = self.function_source("_load_bubble_thread")
         self.assertIn("/manager/thejawn/thread?limit=6", load)
         apply = self.function_source("_apply_bubble_thread")

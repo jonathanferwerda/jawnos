@@ -111,6 +111,11 @@ subtest 'the active character is read from the house setting' => sub {
 	subs::setting_setter({ app => 'health', setting => 'guide_character', device => 'all', value => 'nonsense' });
 	is(subs::guide_active_character(), 'jawn', 'an unknown avatar falls back to Jawn');
 	subs::setting_setter({ app => 'health', setting => 'guide_character', device => 'all', value => 'jawn' });
+	is(
+		subs::guide_conversation_key({ base => 'thejawn_bubble', character => 'Shuffle', person => 'p-1111' }),
+		'character:jawn:person:p-1111',
+		'a shuffle placeholder resolves to the active character the bubble wears',
+	);
 };
 
 # ------------------------------------------------------- the synced archive
@@ -166,6 +171,13 @@ subtest 'a fresh machine folds the archive into its working memory' => sub {
 subtest 'the thread route falls back to the archive' => sub {
 	my $misc = read_file(root() . '/lib/JawnOS/Controller/manager_misc11.pm');
 	like($misc, qr/guide_transcript_from_archive/, 'GET /manager/agents/thread rebuilds an unsaved thread from the archive');
+	like($misc, qr/action_37211.*?my \$character = \$c->param\('character'\)/s,
+		'the agent thread route resolves the character on the glass');
+	like($misc, qr/if \(\$key =~ \/\^character:\/\) \{\s+my \$archived = &subs::guide_transcript_from_archive/s,
+		'an ambient thread reads the shared archive before this device\'s local turns');
+	my $help = read_file(root() . '/lib/JawnOS/Controller/manager_help.pm');
+	like($help, qr/sub action_34687 \{.*?my \$conversation = &subs::guide_conversation_key/s,
+		'the plain guide ask route keys its conversation like the acting turn');
 };
 
 # ------------------------------------- carrying the pre-character thread over

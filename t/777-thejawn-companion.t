@@ -469,8 +469,8 @@ check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 6, y: 6 }) === true, 'a
 check(sandbox.thejawnCompanionMoved({ x: 5, y: 5 }, { x: 5, y: 5 }) === false, 'no travel is a tap');
 check(sandbox.thejawnCompanionMoved(null, null) === false, 'missing points do not throw');
 /* a throw is judged by its duration, not one fast sample */
-check(sandbox.thejawnCompanionIsFling(100, 499) === true, 'a real throw inside 500 ms flings');
-check(sandbox.thejawnCompanionIsFling(100, 500) === false, 'a 500 ms drag is a drag');
+check(sandbox.thejawnCompanionIsFling(100, 249) === true, 'a real throw inside 250 ms flings');
+check(sandbox.thejawnCompanionIsFling(100, 250) === false, 'a 250 ms drag is a drag');
 check(sandbox.thejawnCompanionIsFling(100, 5000) === false, 'a long, fast drag is still a drag');
 check(sandbox.thejawnCompanionIsFling(80, 100) === false, 'a short nudge never flings');
 

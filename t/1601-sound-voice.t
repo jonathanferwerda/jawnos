@@ -7,6 +7,7 @@ use warnings;
 
 use FindBin;
 use File::Path qw(make_path);
+use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
 use Test::More;
 
@@ -511,7 +512,7 @@ like($widget, qr{device_uuid}, 'the native chat names its device');
 like($widget, qr{def _desktop_windows}, 'the app search ignores a terminal with jawnos in its title');
 like($widget, qr{def _open_chat\(self, toggle=False}, 'the native chat can toggle');
 like($widget, qr{_glide_to\(wx, wy\)}, 'a native fling boomerangs back to the face spot');
-like($widget, qr{self.drag_distance > 80 and duration < 0\.5}, 'a native fling is a throw under 500 ms');
+like($widget, qr{self.drag_distance > 80 and duration < 0\.25}, 'a native fling is a throw under 250 ms');
 like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the cached window position');
 like($widget, qr{if self\.manual_spot:}, 'the manual drop is kept in the ranked spots');
 like($widget, qr{if \(self\.manual_spot\n\s+and abs\(self\.manual_spot\[0\] - current\["left"\]\) <= 2\n\s+and abs\(self\.manual_spot\[1\] - current\["top"\]\) <= 2\):[\s\S]{0,400}?return True},
@@ -622,7 +623,7 @@ like($companion, qr{e\.button !== undefined && e\.button !== 0}, 'only the prima
 like($widget, qr{getattr\(_event, "button", 1\) == 3}, 'the right press that opened the widget menu never taps');
 unlike($widget, qr{show_bubble\("Status: "}, 'choosing a status in the widget menu opens no bubble');
 unlike($widget, qr{show_bubble\("Size: "}, 'choosing a size in the widget menu opens no bubble');
-like($companion, qr{THEJAWN_FLING_QUICK_MS = 500}, 'a fling is a throw under 500 ms');
+like($companion, qr{THEJAWN_FLING_QUICK_MS = 250}, 'a fling is a throw under 250 ms');
 like($companion, qr{thejawnCompanionIsFling\(movedPx, duration\)}, 'a fling uses the drag duration');
 like($companion, qr{travel > THEJAWN_FLING_QUICK_PX}, 'a fling needs real travel');
 like($companion, qr{function thejawnCompanionToggle}, 'a fling toggles the chat');
@@ -648,6 +649,10 @@ like($session, qr{desktop-app\.pid}, 'the marker has one path');
 my $voice_py = do { open my $fh, '<', "$root/desktop/jawnos_desktop/voice.py" or die $!; local $/; <$fh> };
 like($voice_py, qr{def _watch_desktop\(}, 'the listener watches the desktop app');
 like($voice_py, qr{"preference": str\(self\.settings\.get\("preference"\) or "auto"\)}, 'the desktop listener sends its preference');
+like($voice_py, qr{"conversation": "thejawn_bubble"}, 'the desktop voice fallback writes to the shared bubble thread');
+like(read_file("$root/lib/JawnOS/Controller/manager_sound.pm"),
+	qr/sub action_53053 \{.*?guide_conversation_key/s,
+	'the desktop voice brain shares the ambient bubble conversation');
 like($voice_py, qr{"preference": "auto"}, 'the desktop listener keeps the preference setting');
 like($voice_py, qr{session\.app_left\(\)}, 'and stops when its app is gone');
 like($voice_py, qr{str\(self\.settings\.get\("mode"\) or ""\) == "vad" and self\.speaking},

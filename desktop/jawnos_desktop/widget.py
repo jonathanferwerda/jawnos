@@ -2525,10 +2525,10 @@ class FloatingJawn:
         if self.drag and self.drag_moved:
             _sx, _sy, ox, oy = self.drag
             duration = max(0.001, time.time() - self.drag_started_at)
-            # A throw is a quick gesture, not a slow placement: 500 ms is the
+            # A throw is a quick gesture, not a slow placement: 250 ms is the
             # line. Real travel still separates a throw from a small nudge;
             # the clock alone decides, so a long, fast drag stays a drag.
-            flung = self.drag_distance > 80 and duration < 0.5
+            flung = self.drag_distance > 80 and duration < 0.25
             if flung:
                 # A fling is a gesture, not a placement: put him back where
                 # the throw began. Otherwise the chat can leave him at the
@@ -4793,6 +4793,8 @@ class FloatingJawn:
 
     def _guide_followup(self, since, said, tries=4):
         """Ask the turn ledger for a turn the request outlived."""
+        character = self._panel_character()
+        context = {"character": character} if character else {}
         for attempt in range(tries):
             if attempt:
                 time.sleep(2.5)
@@ -4800,7 +4802,8 @@ class FloatingJawn:
                 data = self.client.post_form(
                     "/manager/help/act",
                     {"followup": 1, "since": str(since), "question": said,
-                     "conversation": "thejawn_bubble", "context": "{}"},
+                     "conversation": "thejawn_bubble",
+                     "context": json.dumps(context)},
                     timeout=10)
             except Exception:
                 continue
@@ -4829,6 +4832,8 @@ class FloatingJawn:
             messages.append({"role": "assistant", "content": prev_reply})
         messages.append({"role": "user", "content": said})
         since = int(time.time() * 1000)
+        character = self._panel_character()
+        context = {"character": character} if character else {}
 
         def work():
             try:
@@ -4837,7 +4842,7 @@ class FloatingJawn:
                     {"question": said,
                      "transcript": json.dumps(messages),
                      "conversation": "thejawn_bubble",
-                     "context": "{}",
+                     "context": json.dumps(context),
                      "since": str(since)},
                     timeout=20)
             except Exception as exc:

@@ -463,10 +463,35 @@ sub action_53053 {
 		});
 		return;
 	}
+	my $person = eval { $c->session('person_uuid') };
+	$person = undef if !defined $person || ref $person || !length $person;
+	unless (defined $person) {
+		my $paired = eval { $c->session('app_device') || $c->session('device_uuid') };
+		if (defined $paired && !ref $paired && length $paired) {
+			my $row = eval { &subs::person_for_device($paired) };
+			$person = $row->{'uuid'}
+				if ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'};
+		}
+	}
+	my $character = eval {
+		require JawnOS::Domain::Voice unless defined &JawnOS::Domain::Voice::voice_widget_layout_read;
+		my $layout = JawnOS::Domain::Voice::voice_widget_layout_read();
+		(ref $layout eq 'HASH' ? ($layout->{'character'} // '') : '');
+	} || '';
+	$character =~ s/^\s+|\s+$//g;
+	# The desktop listener's spoken turn shows in Jawn's speech bubble, so it
+	# belongs to the one shared ambient thread every panel reads.
+	my $conversation = &subs::guide_conversation_key({
+		base => 'thejawn_bubble',
+		person => $person,
+		device => &subs::device_setter(),
+		(length $character ? (character => $character) : ()),
+	});
 	my $reply = '';
 	my $meta = {
 		edt => 'desktop',
 		chip_id => $device,
+		conversation => $conversation,
 		ts => time(),
 		source => 'voice',
 		reply_sink => sub { $reply = $_[0] if defined $_[0] },
