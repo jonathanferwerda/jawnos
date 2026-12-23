@@ -125,9 +125,9 @@ sub run_turn {
 	my $messages = check_messages($req->{messages});
 	return $fail->($messages) unless ref $messages eq 'ARRAY';
 	return $fail->($boot_err) if defined $boot_err && length $boot_err;my $max_tokens = $req->{max_tokens};
-	$max_tokens = 8192 unless defined $max_tokens && "$max_tokens" =~ /^\d+$/;
+	$max_tokens = 24576 unless defined $max_tokens && "$max_tokens" =~ /^\d+$/;
 	$max_tokens = 256 if $max_tokens < 256;
-	$max_tokens = 16384 if $max_tokens > 16384;
+	$max_tokens = 32768 if $max_tokens > 32768;
 
 	my $model = defined $req->{model} && length "$req->{model}" ? "$req->{model}" : ($cfg->{'model'} // '');
 	if (!length $model) {
@@ -150,15 +150,39 @@ sub run_turn {
 			? ($cfg->{'thinking_level'} // '') : '';
 	}
 
-	my ($parts, $err) = eval {
-		subs::ai_chat_parts_with_fallback(
-			$model, $fallback, $messages,
-			"$thinking", 'coding_assistant',
-			{ json => 1, num_predict => $max_tokens }
-		);
-	};
-	if ($@) {
-		my $why = "$@";
+	# A rate limit clears in seconds, not with a new request. Retry the same call
+	# briefly before failing the turn, so a burst of parallel subagents does not
+	# lose the work it already did. JAWNOS_SUBAGENT_RETRY_SECONDS overrides the
+	# wait for tests (0 retries at once).
+	my @retry_waits = (5, 15, 30);
+	my $env_wait = $ENV{'JAWNOS_SUBAGENT_RETRY_SECONDS'};
+	if (defined $env_wait && $env_wait =~ /^\d+(?:\.\d+)?$/) {
+		@retry_waits = ($env_wait) x 3;
+	}
+	my ($parts, $err, $fatal);
+	my $tries = 0;
+	while (1) {
+		($parts, $err) = (undef, undef);
+		$fatal = '';
+		($parts, $err) = eval {
+			subs::ai_chat_parts_with_fallback(
+				$model, $fallback, $messages,
+				"$thinking", 'coding_assistant',
+				{ json => 1, num_predict => $max_tokens }
+			);
+		};
+		$fatal = $@ if $@;
+		my $why = length $fatal ? "$fatal" : (defined $err ? "$err" : '');
+		if (length $why && $why =~ /\b(?:too many requests|rate.?limit)\b|\b429\b/i
+			&& $tries < scalar(@retry_waits)) {
+			my $wait = $retry_waits[$tries++];
+			select(undef, undef, undef, $wait) if $wait > 0;
+			next;
+		}
+		last;
+	}
+	if (length $fatal) {
+		my $why = "$fatal";
 		$why =~ s/\s+$//;
 		return $fail->(length $why ? $why : 'the model call failed');
 	}

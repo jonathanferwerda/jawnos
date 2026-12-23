@@ -172,6 +172,27 @@ elsif ($mode eq 'cwd') {
 elsif ($mode eq 'pii') {
 	$text = $plain->encode({ action => 'done', text => 'mail jane@example.com' });
 }
+elsif ($mode eq 'never') {
+	$text = $plain->encode({ action => 'read', path => 'lib/Thing.pm' });
+}
+elsif ($mode eq 'batch') {
+	$text = $turns == 0
+		? $plain->encode({ actions => [
+			{ action => 'read', path => 'lib/Thing.pm' },
+			{ action => 'read', path => 'lib/Other.pm' },
+		] })
+		: $plain->encode({ action => 'done', text => 'BATCH:' . (($last =~ /\[1\/2\]/ && $last =~ /\[2\/2\]/ && $last =~ /package Thing/ && $last =~ /package Other/) ? 'OK' : 'BAD') });
+}
+elsif ($mode eq 'batch_write' || $mode eq 'batch_seven') {
+	my @items = $mode eq 'batch_write'
+		? ({ action => 'write', path => '.worktrees/task/lib/Out.pm', content => "package Out;\n1;\n" })
+		: (map { { action => 'read', path => 'lib/Thing.pm' } } 1 .. 7);
+	$text = $turns == 0
+		? $plain->encode({ actions => \@items })
+		: $plain->encode({ action => 'done', text => ($mode eq 'batch_seven'
+			? ($last =~ /1 to 6/ ? 'LIMIT' : 'BAD')
+			: ($last =~ /may carry only/ ? 'REFUSED' : 'BAD')) });
+}
 else {
 	$text = $plain->encode({ action => 'done', text => 'MODE ' . $mode });
 }
@@ -511,6 +532,77 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	my $out = eval { JSON::PP->new->utf8->decode(read_raw($res)) } || {};
 	is($out->{ok}, 0, 'the bridge result says ok is false');
 	like($out->{error} // '', qr/cannot read request/, 'the bridge names the read failure');
+}
+
+# --- the subagent caps are three times the old ceilings ----------------------
+{
+	my ($c, $r) = spawn_call(40, { task => 'Never finish.' }, 'never');
+	is($r->{result}{isError}, 1, 'a subagent that never finishes is an error result');
+	like($r->{result}{content}[0]{text} // '', qr/used all 36 turns/, 'the default turn cap is 36');
+}
+{
+	my ($c, $r) = spawn_call(41, { task => 'Never finish.', max_turns => 500 }, 'never');
+	like($r->{result}{content}[0]{text} // '', qr/used all 72 turns/, 'the turn cap clamps to 72');
+}
+
+# --- a batch of read-only actions runs in one turn ---------------------------
+{
+	my ($c, $r) = spawn_call(42, { task => 'Read two files.' }, 'batch');
+	is($r->{result}{isError}, 0, 'a batched read spawn succeeds') or diag('got: ' . ($r->{result}{content}[0]{text} // ''));
+	is($r->{result}{content}[0]{text} // '', 'BATCH:OK', 'a batch runs both reads and returns both observations');
+}
+{
+	unlink "$wt/lib/Out.pm";
+	my ($c, $r) = spawn_call(43, { task => 'Write in a batch.', scope => 'write', paths => ['.worktrees/task/lib'] }, 'batch_write');
+	is($r->{result}{content}[0]{text} // '', 'REFUSED', 'a batch refuses a write item') or diag('got: ' . ($r->{result}{content}[0]{text} // ''));
+	ok(!-e "$wt/lib/Out.pm", 'and writes nothing');
+}
+{
+	my ($c, $r) = spawn_call(44, { task => 'Too many.' }, 'batch_seven');
+	like($r->{result}{content}[0]{text} // '', qr/LIMIT/, 'a batch over the cap is refused');
+}
+
+# --- the model bridge retries a rate-limited call ----------------------------
+{
+	my $house = "$tmp/house";
+	make_path("$house/perl");
+	put_file("$house/perl/Manager.pl", <<'STUB');
+package subs;
+use strict;
+use warnings;
+our $calls = 0;
+sub coding_conversation_config { return { model => 'fake-model', fallback => '', thinking => '' }; }
+sub setting_grabber { return 'fake-model'; }
+sub ai_chat_parts_with_fallback {
+	$calls++;
+	if (open(my $fh, '>', $ENV{'SPAWN_CALLS'})) { print $fh $calls; close $fh; }
+	return (undef, 'could not reach the model: Too Many Requests') if $calls < 3;
+	return ([ { type => 'text', text => '{"action":"done","text":"RETRIED"}' } ], undef);
+}
+sub ai_parts_text {
+	my ($parts, $type) = @_;
+	join '', map { $_->{text} } grep { ($_->{type} // '') eq $type } @{ $parts || [] };
+}
+sub privacy_filter_index_state { return {}; }
+sub privacy_filter_apply { return $_[1]; }
+1;
+STUB
+	my $req = "$tmp/rate-req.json";
+	put_file($req, '{"messages":[{"role":"user","content":"hi"}]}');
+	my $res = "$tmp/rate-res.json";
+	my $calls_file = "$tmp/rate-calls.txt";
+	unlink $res, $calls_file;
+	{
+		local $ENV{'JAWNOS_SUBAGENT_HOME'} = $house;
+		local $ENV{'JAWNOS_SUBAGENT_RETRY_SECONDS'} = '0';
+		local $ENV{'SPAWN_CALLS'} = $calls_file;
+		my $code = system($^X, "$repo/scripts/agent_subagent.pl", '--request', $req, '--result', $res);
+		is($code >> 8, 0, 'the bridge succeeds after a rate limit clears');
+	}
+	my $out = eval { JSON::PP->new->utf8->decode(read_raw($res)) } || {};
+	is($out->{ok}, 1, 'the retried call returns ok');
+	like($out->{text} // '', qr/RETRIED/, 'and the answer from the retry is used');
+	is(read_raw($calls_file), '3', 'the model was called three times');
 }
 
 done_testing();

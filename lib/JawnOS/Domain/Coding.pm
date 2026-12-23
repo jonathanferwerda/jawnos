@@ -1387,7 +1387,8 @@ sub coding_terminal_redact {
 # How many turns a child one parent hands a task to may take, and how many
 # children one run may use. A subagent is bounded on purpose: it is an
 # investigation, not a second run that can go on spending tokens by itself.
-our $coding_child_turns = 6;
+our $coding_child_turns = 18;
+our $coding_child_turns_max = 54;
 
 # How much of the live answer the panel keeps while the model is thinking. The
 # newest text is the useful part, so the tail is kept and the cut is marked.
@@ -1396,7 +1397,7 @@ our $coding_live_bytes = 4000;
 # How many subagents one run may start (the fallback when no setting is
 # readable), and how deep one may go. A child is depth 1, so the depth check
 # refuses a child that asks for another child.
-our $coding_child_max = 10;
+our $coding_child_max = 30;
 
 # A child's live stream is bounded on purpose: one event keeps at most this much
 # of a reasoning or answer, the parent shows at most this many one-line steps,
@@ -1424,13 +1425,25 @@ our $coding_batch_item_chars = 6000;
 our $coding_batch_total_chars = 14000;
 
 # The configured cap: Configure -> Plat -> Coding -> Subagents. A missing,
-# empty or non-numeric setting falls back to the same ten, zero turns
-# subagents off, and anything above ten is capped at ten.
+# empty or non-numeric setting falls back to the same thirty, zero turns
+# subagents off, and anything above thirty is capped at thirty.
 sub coding_child_max_setting {
 	my $n = &subs::setting_grabber({ app => 'mail', setting => 'coding_subagents' });
 	return $coding_child_max unless defined $n && "$n" =~ /^[0-9]+$/;
 	$n = $n + 0;
 	return $coding_child_max if $n > $coding_child_max;
+	return $n;
+}
+
+# The configured turn budget for one child: Configure -> Plat -> Coding ->
+# Subagent turns. A missing, empty or non-numeric setting falls back to the
+# same eighteen; the loop always gets at least one turn and at most fifty-four.
+sub coding_child_turns_setting {
+	my $n = &subs::setting_grabber({ app => 'mail', setting => 'coding_child_turns' });
+	return $coding_child_turns unless defined $n && "$n" =~ /^[0-9]+$/;
+	$n = $n + 0;
+	return $coding_child_turns_max if $n > $coding_child_turns_max;
+	return 1 if $n < 1;
 	return $n;
 }
 
@@ -4083,6 +4096,7 @@ sub coding_run_subagent {
 	# child cannot write the parent's snapshot).
 	my $model_ms = 0;
 	my $child_last_warm = Time::HiRes::time();
+	my $child_turns = &coding_child_turns_setting();
 	eval {
 		my $timed_model = sub {
 			my $t0 = Time::HiRes::time();
@@ -4140,14 +4154,14 @@ sub coding_run_subagent {
 		my $last_act;
 		my %child_think_state;
 		# A child's window is sized the same way: the role's context, less its
-		# own system prompt and the output budget. Its stream is short (six
-		# turns), so this mostly matters on a small local window.
+		# own system prompt and the output budget. Its stream is short (the
+		# child turn budget above), so this mostly matters on a small local window.
 		my $window_cap = &coding_window_cap_for($opt->{'model'}, length $system_full, $opt->{'thinking'});
 		my $window_keep_from = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		my $parent = $opt->{'parent_pid'} || 0;
 		my $child_last_thinking;
-		while ($turns++ < $coding_child_turns) {
+		while ($turns++ < $child_turns) {
 			# A child outlives nothing: if the process that started it is gone,
 			# it must not keep writing to the tree for a run nobody is watching.
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
@@ -4179,7 +4193,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $child_call_win->{'text'} },
-				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
 				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1, cache_note => $child_cache_note, privacy_scope => $opt->{'privacy_scope'} }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -4196,7 +4210,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -4227,7 +4241,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -4245,7 +4259,7 @@ sub coding_run_subagent {
 					push @lines, 'OBSERVATION: Your reply was not valid JSON, so no action ran (' . ($err || 'the reply was not one complete action object') . '). Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
 					$child_parse_fail_streak++;
 					$child_force_no_thinking = 1 if $child_parse_fail_streak >= 2;
-					if ($turns < $coding_child_turns) {
+					if ($turns < $child_turns) {
 						eval { $opt->{'on_delta'}->('text', '') } if ref $opt->{'on_delta'} eq 'CODE';
 						next;
 					}
@@ -4274,7 +4288,7 @@ sub coding_run_subagent {
 			}
 			elsif (defined $act->{'actions'}) {
 				# A child's batch is the list/read pair it may already use: its
-				# six turns go further when three files arrive in one answer.
+				# its turns go further when three files arrive in one answer.
 				my ($batch_list, $batch_err) = &coding_batch_validate($act, 1);
 				if (defined $batch_err) {
 					$obs = 'refused: ' . $batch_err;

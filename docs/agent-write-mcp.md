@@ -196,8 +196,8 @@ Tools:
   public-page shape as the Coding agent's `web_fetch` verb.
 - `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
   default, or `write`), `paths` (repo paths it may write within; required for
-  `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
-  240), `model` (optional model id `provider:model` or catalogue display name;
+  `write`), `max_turns` (1..72, default 36), `timeout` seconds (5..1800, default
+  720), `model` (optional model id `provider:model` or catalogue display name;
   pass the calling agent's own model unless the user asked for another, and the
   house catalogue resolves the name — omitted uses the Coding agent's configured
   model), `privacy_scope` (the thread's privacy scope id; defaults to the active
@@ -217,7 +217,14 @@ Tools:
   result file, so a turn does not pay the boot again, and a finished bridge is
   released to the idle pool for the next subagent). A
   subagent cannot see this thread, start another subagent, commit, push or
-  restart; up to 8 run at once per server process. `JAWNOS_SUBAGENT_HOME` names
+  restart; up to 3 run at once per server process. A turn may batch up to 6
+  independent read-only actions as `{"actions":[...]}` (`read`, `grep`, `where`,
+  `semantic`, `focus`, `help`, `fetch`, and `tests` without `run`), whose
+  observations come back together; write, patch, run, tests with run and done
+  stay one per turn. One observation is capped at 36,000 characters, a batch at
+  36,000, and the history at 420,000. A model call that answers "Too Many
+  Requests" (HTTP 429) is retried up to three times after 5, 15 and 30 seconds
+  (`JAWNOS_SUBAGENT_RETRY_SECONDS` overrides the wait for tests). `JAWNOS_SUBAGENT_HOME` names
   the house checkout the bridge boots when it is not the script's parent (the
   worktree case); `JAWNOS_SUBAGENT_MODEL` points at a substitute model script
   (tests use a fake one). `jawnos_run` in read scope is still a shell: shipping,

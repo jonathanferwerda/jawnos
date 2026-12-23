@@ -69,7 +69,7 @@ like($coding, qr/action\s+=> \{ action => 'compact' \}/,
 	'and the compaction is a step the person can see');
 like($coding, qr/coding_turn_note\(\$tries, \$turn_max\)/,
 	'every run call carries the turn note');
-like($coding, qr/coding_turn_note\(\$turns, \$coding_child_turns\)/,
+like($coding, qr/coding_turn_note\(\$turns, \$child_turns\)/,
 	'and a subagent call carries its own');
 like($coding, qr/Objective; Requirements; Decisions; Work state; Next move; Files; Context/,
 	'the handoff prompt asks for a checkpoint, not a paragraph');

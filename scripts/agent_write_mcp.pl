@@ -78,7 +78,18 @@ my $LEDGER_THREAD;
 # batch of spawn_agent calls from multiplying model spend without bound.
 my $SPAWN_ACTIVE :shared = 0;
 my $SPAWN_LOCK :shared;
-my $SPAWN_LIMIT = 8;
+# Up to this many subagents run at once per server process. Kept low: a wider
+# fan-out against one model provider returned "Too Many Requests" in practice.
+my $SPAWN_LIMIT = 3;
+# The subagent loop's output caps. One action's observation may use this much,
+# an older exchange is dropped only above the history cap, and a batch of
+# read-only actions trims each item and the whole answer so one turn stays
+# bounded.
+my $SPAWN_OBS_CHARS = 36_000;
+my $SPAWN_HISTORY_CHARS = 420_000;
+my $SPAWN_BATCH_MAX = 6;
+my $SPAWN_BATCH_ITEM_CHARS = 12_000;
+my $SPAWN_BATCH_TOTAL_CHARS = 36_000;
 my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
 # Idle model bridges reused across spawn_agent calls: a bridge process boots
 # the house once (~1.3s), so keeping up to $BRIDGE_MAX_IDLE idle bridges for
@@ -3278,6 +3289,7 @@ sub spawn_system_prompt {
 	}
 	my $allowed = @$paths ? privacy_filter_text(join(', ', @$paths), $privacy_scope) : '';
 	push @lines,
+		'To batch several independent read-only actions into one turn, send {"actions":[{"action":"read",...},{"action":"grep",...}]} - up to 6 items of read, grep, where, semantic, focus, help, fetch, or tests without "run"; their observations come back together. Send write, patch, run, tests with "run" and done one per turn.',
 		'{"action":"done","text":"short summary of what you found or changed"} - finish the task.',
 		'Rules: hidden values appear as placeholders like jane@example.com or [[EMAIL_3FA9C1D2]]; copy them exactly in any edit. '
 		. (defined $privacy_scope && length $privacy_scope
@@ -3394,6 +3406,101 @@ sub spawn_action_call {
 		return ($verb eq 'write' ? 'jawnos_write' : 'jawnos_patch', \%a, undef);
 	}
 	return (undef, undef, 'refused: a subagent may not "' . $verb . '"');
+}
+
+# A batch item may only read: the write, the shell and a test run act on the
+# tree, the purse or the process, so they stay one-per-turn where the turn's
+# single observation names them.
+sub spawn_batch_tool_ok {
+	my ($tool, $item) = @_;
+	return 0 unless defined $tool;
+	return 1 if $tool eq 'jawnos_read' || $tool eq 'jawnos_grep' || $tool eq 'jawnos_where'
+		|| $tool eq 'jawnos_semantic' || $tool eq 'jawnos_focus'
+		|| $tool eq 'jawnos_help' || $tool eq 'jawnos_fetch';
+	if ($tool eq 'jawnos_tests') {
+		return 0 if ref $item eq 'HASH' && $item->{'run'}
+			&& !(defined $item->{'run'} && "$item->{'run'}" eq '0');
+		return 1;
+	}
+	return 0;
+}
+
+sub spawn_batch_label {
+	my ($item, $verb) = @_;
+	my $what = '';
+	if (ref $item eq 'HASH') {
+		for my $k (qw(path name query url pattern app)) {
+			next unless defined $item->{$k} && !ref $item->{$k} && length "$item->{$k}";
+			$what = "$item->{$k}";
+			last;
+		}
+	}
+	$what =~ s/\s+/ /g;
+	$what = substr($what, 0, 120);
+	return length $what ? "$verb $what" : $verb;
+}
+
+# Run the read-only actions of one {"actions":[...]} reply in that turn and
+# answer with their labelled observations together, the way the Coding child's
+# batch does. A single read is still better sent alone; this is for the
+# independent reads a task needs before it can decide anything.
+sub spawn_batch_observe {
+	my ($opt, $items, $scope, $paths) = @_;
+	my @list = ref $items eq 'ARRAY' ? @{$items} : ();
+	my $n = scalar @list;
+	return 'refused: a batch carries 1 to ' . $SPAWN_BATCH_MAX . ' actions'
+		unless $n >= 1 && $n <= $SPAWN_BATCH_MAX;
+	my @parts;
+	my $total = 0;
+	for my $i ( 0 .. $#list ) {
+		my $item = $list[$i];
+		my $verb = (ref $item eq 'HASH' && defined $item->{'action'}) ? "$item->{'action'}" : '';
+		my $label = '[' . ($i + 1) . '/' . $n . '] ' . spawn_batch_label($item, length $verb ? $verb : 'action');
+		my $obs;
+		if (ref $item ne 'HASH') {
+			$obs = 'refused: each batch item must be one JSON action object';
+		}
+		else {
+			my ($tool, $targs, $refusal) = spawn_action_call(lc($verb), $item, $scope, $paths);
+			if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
+				$targs->{scope} = $opt->{privacy_scope};
+			}
+			if (defined $refusal) {
+				$obs = $refusal;
+			}
+			elsif (!defined $tool) {
+				$obs = 'refused: that action did not map to a tool';
+			}
+			elsif (!spawn_batch_tool_ok($tool, $item)) {
+				$obs = 'refused: a batch may carry only read, grep, where, semantic, focus, help, fetch and tests without run';
+			}
+			else {
+				my ($res, $terr) = call_tool($tool, $targs);
+				if ($terr) {
+					$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
+				}
+				else {
+					$obs = $res->{content}[0]{text};
+					$obs = '' unless defined $obs;
+					$obs = '(no output)' unless length $obs;
+				}
+			}
+		}
+		$obs = privacy_filter_text($obs, $opt->{privacy_scope});
+		$obs = substr($obs, 0, $SPAWN_BATCH_ITEM_CHARS) . "\n... [observation truncated]"
+			if length($obs) > $SPAWN_BATCH_ITEM_CHARS;
+		my $piece = $label . "\n" . $obs;
+		if ($total + length $piece > $SPAWN_BATCH_TOTAL_CHARS) {
+			my $room = $SPAWN_BATCH_TOTAL_CHARS - $total;
+			push @parts, $room > 0
+				? substr($piece, 0, $room) . "\n... [batch truncated]"
+				: '... [batch truncated]';
+			last;
+		}
+		push @parts, $piece;
+		$total += length $piece;
+	}
+	return join("\n\n", @parts);
 }
 
 sub spawn_bridge_diag {
@@ -3643,7 +3750,7 @@ sub spawn_bridge_call {
 	unlink $res_file if -e $res_file;
 	my $left = $deadline - time();
 	return (undef, 'the subagent ran out of time') if $left <= 0;
-	my $call_timeout = $left > 150 ? 150 : $left;
+	my $call_timeout = $left > 450 ? 450 : $left;
 	my $job = $JSON->encode({ request => $req_file, result => $res_file }) . "\n";
 	return (undef, 'the model bridge stopped before taking the turn')
 		unless bridge_write_job($bridge->{'fifo'}, $job);
@@ -3747,35 +3854,40 @@ sub spawn_loop {
 			$done = 1;
 			last;
 		}
-		my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths);
-		if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
-			$targs->{scope} = $opt->{privacy_scope};
-		}
 		my $obs;
-		if (defined $refusal) {
-			$obs = $refusal;
-		}
-		elsif (!defined $tool) {
-			$obs = 'refused: that action did not map to a tool';
+		if (ref $act->{'actions'} eq 'ARRAY') {
+			$obs = spawn_batch_observe($opt, $act->{'actions'}, $scope, \@paths);
 		}
 		else {
-			my ($res, $terr) = call_tool($tool, $targs);
-			if ($terr) {
-				$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
+			my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths);
+			if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
+				$targs->{scope} = $opt->{privacy_scope};
+			}
+			if (defined $refusal) {
+				$obs = $refusal;
+			}
+			elsif (!defined $tool) {
+				$obs = 'refused: that action did not map to a tool';
 			}
 			else {
-				$obs = $res->{content}[0]{text};
-				$obs = '' unless defined $obs;
-				$obs = '(no output)' unless length $obs;
+				my ($res, $terr) = call_tool($tool, $targs);
+				if ($terr) {
+					$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
+				}
+				else {
+					$obs = $res->{content}[0]{text};
+					$obs = '' unless defined $obs;
+					$obs = '(no output)' unless length $obs;
+				}
 			}
 		}
 		$obs = privacy_filter_text($obs, $opt->{privacy_scope});
-		$obs = substr($obs, 0, 12_000) . "\n... [observation truncated]" if length($obs) > 12_000;
+		$obs = substr($obs, 0, $SPAWN_OBS_CHARS) . "\n... [observation truncated]" if length($obs) > $SPAWN_OBS_CHARS;
 		$last_obs = $obs;
 		push @$messages, { role => 'user', content => "OBSERVATION:\n" . $obs };
 		my $total = 0;
 		$total += length($_->{content}) for @$messages;
-		while ($total > 140_000 && scalar(@$messages) > 5) {
+		while ($total > $SPAWN_HISTORY_CHARS && scalar(@$messages) > 5) {
 			my @old = splice(@$messages, 2, 2);
 			$total -= length($_->{content}) for @old;
 		}
@@ -3854,12 +3966,12 @@ sub call_spawn_agent_tool {
 		return _bad_arg('model must be a non-empty string') unless length $model;
 		return _bad_arg('model must not contain control characters') if $model =~ /[\x00-\x1f\x7f]/;
 	}
-	my ($max_turns, $me) = _int_arg($args->{max_turns}, 'max_turns', 1, 24);
+	my ($max_turns, $me) = _int_arg($args->{max_turns}, 'max_turns', 1, 72);
 	return _bad_arg($me) if defined $me;
-	$max_turns //= 12;
-	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 5, 600);
+	$max_turns //= 36;
+	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 5, 1800);
 	return _bad_arg($te) if defined $te;
-	$timeout //= 240;
+	$timeout //= 720;
 	{
 		lock($SPAWN_LOCK);
 		if ($SPAWN_ACTIVE >= $SPAWN_LIMIT) {
@@ -3877,7 +3989,7 @@ sub call_spawn_agent_tool {
 		timeout => $timeout,
 		model => $model,
 		cwd => $cwd,
-		max_tokens => 8192,
+		max_tokens => 24576,
 	};
 	my @res = eval { spawn_run($opt) };
 	my $err = $@;

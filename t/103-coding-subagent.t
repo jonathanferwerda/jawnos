@@ -322,15 +322,34 @@ ok(!&subs::coding_child_limit_ok(1, 0, 10), 'a child at depth 1 may not start on
 	no warnings 'redefine';
 	local *subs::setting_grabber = sub { $value };
 	$value = undef;
-	is(&subs::coding_child_max_setting(), 10, 'a missing setting falls back to ten');
-	$value = '10';
-	is(&subs::coding_child_max_setting(), 10, 'a setting of ten is ten');
+	is(&subs::coding_child_max_setting(), 30, 'a missing setting falls back to thirty');
+	$value = '30';
+	is(&subs::coding_child_max_setting(), 30, 'a setting of thirty is thirty');
 	$value = '0';
 	is(&subs::coding_child_max_setting(), 0, 'a setting of zero turns subagents off');
 	$value = '99';
-	is(&subs::coding_child_max_setting(), 10, 'anything above ten is capped at ten');
+	is(&subs::coding_child_max_setting(), 30, 'anything above thirty is capped at thirty');
 	$value = 'x';
-	is(&subs::coding_child_max_setting(), 10, 'a non-numeric setting falls back to ten');
+	is(&subs::coding_child_max_setting(), 30, 'a non-numeric setting falls back to thirty');
+}
+
+# --- the configured child turn budget ---------------------------------------
+{
+	my $value;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { $value };
+	$value = undef;
+	is(&subs::coding_child_turns_setting(), 18, 'a missing turn setting falls back to eighteen');
+	$value = '18';
+	is(&subs::coding_child_turns_setting(), 18, 'a setting of eighteen is eighteen');
+	$value = '54';
+	is(&subs::coding_child_turns_setting(), 54, 'a setting of fifty-four is fifty-four');
+	$value = '99';
+	is(&subs::coding_child_turns_setting(), 54, 'anything above fifty-four is capped at fifty-four');
+	$value = '0';
+	is(&subs::coding_child_turns_setting(), 1, 'zero turns still gives the child one turn');
+	$value = 'x';
+	is(&subs::coding_child_turns_setting(), 18, 'a non-numeric setting falls back to eighteen');
 }
 
 # --- the run loop, with the model and the tools stubbed ----------------------
@@ -822,6 +841,8 @@ sub run_fake_job {
 my $coding_src = source('lib/JawnOS/Domain/Coding.pm');
 like(sub_body($coding_src, 'coding_run_subagent'), qr/\$record->\{'model_ms'\} = \$model_ms/,
 	'a subagent returns the time its own model calls took');
+like(sub_body($coding_src, 'coding_run_subagent'), qr/coding_child_turns_setting/,
+	'a subagent reads its turn budget from the configured setting');
 like(sub_body($coding_src, 'coding_run_job'), qr/\$r->\{'model_ms'\} \/\/ 0/,
 	'and the parent adds every child\'s time to the run');
 
