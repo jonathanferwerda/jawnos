@@ -510,6 +510,15 @@ channel) remain.
   jobs. Backends (V8, SpiderMonkey, later `jawnjs`) plug in behind this trait
   with no API change. Tests: the crate's runtime/script tests and
   `t/2105-jawn-web-engine.t`.
+- **A3 CSS/layout breadth started 2026-12-23:** `src/style.rs` resolves an
+  explicit `width` and `border` (`border`/`border-<side>`/`border-width`/
+  `border-color` shorthands and sides; the colour defaults to the element's
+  `text` colour) beside the earlier `height`; `src/layout.rs` sizes the border
+  box from the declared content width and paints the four border strips inside
+  the margin and outside the padding. Tests: the crate's
+  `parses_border_shorthand_sides_and_color`, `width_and_border_size_and_paint_the_box`
+  and `border_without_color_paints_current_color`, plus `t/2105-jawn-web-engine.t`.
+  Anonymous inline boxes, min/max sizes, floats and flex/grid remain.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
@@ -523,8 +532,8 @@ channel) remain.
 - Next slices: DOM
   mutation/events, an embedded V8 or SpiderMonkey backend behind the `JsRuntime`
   seam (`jawnjs` is the long-term own runtime), CSS
-  breadth (width/height/box model, borders, anonymous inline
-  boxes, floats/flex/grid), images/replaced elements, forms/focus,
+  breadth (anonymous inline boxes, min/max sizes, floats/flex/grid),
+  images/replaced elements, forms/focus,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,

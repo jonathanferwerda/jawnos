@@ -1,10 +1,11 @@
 //! Block/inline layout and painting into the B retained scene.
 //!
 //! This first slice lays out normal-flow blocks (width from the containing
-//! block, margins/padding, optional `height`) and inline text runs with simple
-//! whitespace collapsing and word wrapping. Backgrounds become scene fills and
-//! text becomes scene text nodes, so the same damage/idle/host machinery in
-//! `jawn-ui` presents `jawn-web` output.
+//! block or an explicit `width`, margins/padding/borders, optional `height`)
+//! and inline text runs with simple whitespace collapsing and word wrapping.
+//! Backgrounds and borders become scene fills and text becomes scene text
+//! nodes, so the same damage/idle/host machinery in `jawn-ui` presents
+//! `jawn-web` output.
 
 use jawn_ui::{text_size, Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
@@ -152,12 +153,20 @@ impl<'a> Layout<'a> {
     ) -> i32 {
         let margin = style.margin;
         let padding = style.padding;
-        let border_x = x + margin.left;
-        let border_y = y + margin.top;
-        let border_width = (available_width - margin.left - margin.right).max(0);
-        let content_x = border_x + padding.left;
-        let content_y = border_y + padding.top;
-        let content_width = (border_width - padding.left - padding.right).max(0);
+        let border = style.border;
+        let box_x = x + margin.left;
+        let box_y = y + margin.top;
+        let outer_width = (available_width - margin.left - margin.right).max(0);
+        let content_width = match style.width {
+            Some(width) => width,
+            None => {
+                (outer_width - border.left - border.right - padding.left - padding.right).max(0)
+            }
+        };
+        let border_width =
+            content_width + padding.left + padding.right + border.left + border.right;
+        let content_x = box_x + border.left + padding.left;
+        let content_y = box_y + border.top + padding.top;
         let mut children = Vec::new();
         let content_height = self.layout_children(
             &element.children,
@@ -169,17 +178,47 @@ impl<'a> Layout<'a> {
             &mut children,
         );
         let content_height = content_height.max(style.height.unwrap_or(0));
-        let border_height = padding.top + content_height + padding.bottom;
+        let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
         if let Some(background) = style.background {
-            if border_width > 0 && border_height > 0 {
+            if border_width > 0 && box_height > 0 {
                 out.push(Node::fill(
-                    Rect::new(border_x, border_y, border_width, border_height),
+                    Rect::new(box_x, box_y, border_width, box_height),
                     background,
                 ));
             }
         }
+        let border_color = style.border_color.unwrap_or(style.color);
+        if border.top > 0 && border_width > 0 {
+            out.push(Node::fill(
+                Rect::new(box_x, box_y, border_width, border.top),
+                border_color,
+            ));
+        }
+        if border.bottom > 0 && border_width > 0 {
+            out.push(Node::fill(
+                Rect::new(box_x, box_y + box_height - border.bottom, border_width, border.bottom),
+                border_color,
+            ));
+        }
+        if border.left > 0 && box_height > 0 {
+            out.push(Node::fill(
+                Rect::new(box_x, box_y, border.left, box_height),
+                border_color,
+            ));
+        }
+        if border.right > 0 && box_height > 0 {
+            out.push(Node::fill(
+                Rect::new(
+                    box_x + border_width - border.right,
+                    box_y,
+                    border.right,
+                    box_height,
+                ),
+                border_color,
+            ));
+        }
         out.extend(children);
-        margin.top + border_height + margin.bottom
+        margin.top + box_height + margin.bottom
     }
 
     fn collect_inline(
@@ -491,5 +530,30 @@ mod tests {
         let frame = render_frame(&document, &sheet, 30, 30);
         assert_eq!(frame.pixel(5, 5), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(5, 25), Color::WHITE);
+    }
+
+    #[test]
+    fn width_and_border_size_and_paint_the_box() {
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".b { width: 10px; height: 8px; border: 2px solid #000000; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        // Border box: 10 content + 2*2 border = 14 wide, 8 + 2*2 = 12 tall.
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 0, 0, 255), "top border");
+        assert_eq!(frame.pixel(13, 0), Color::rgba(0, 0, 0, 255), "right border end");
+        assert_eq!(frame.pixel(14, 0), Color::WHITE, "explicit width stops the box");
+        assert_eq!(frame.pixel(4, 4), Color::rgba(255, 0, 0, 255), "background inside");
+        assert_eq!(frame.pixel(20, 20), Color::WHITE, "below the box");
+    }
+
+    #[test]
+    fn border_without_color_paints_current_color() {
+        let document = parse("<div class=\"b\">Hi</div>");
+        let sheet = StyleSheet::parse(
+            ".b { border: 3px solid; color: #00ff00; } body { color: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 255, 0, 255));
     }
 }

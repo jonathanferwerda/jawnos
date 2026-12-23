@@ -2,8 +2,8 @@
 //!
 //! The style model covers the properties layout needs first: `display`,
 //! `color`, `background`/`background-color`, `font-size`, `text-align`,
-//! `margin`/`padding` (shorthand and sides) and `height`. Inheritance covers
-//! `color`, `font-size` (as a text scale) and `text-align`.
+//! `margin`/`padding`/`border` (shorthand and sides), `width` and `height`.
+//! Inheritance covers `color`, `font-size` (as a text scale) and `text-align`.
 
 use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
 
@@ -36,6 +36,12 @@ pub struct ComputedStyle {
     pub text_align: TextAlign,
     pub margin: Edges,
     pub padding: Edges,
+    /// Border widths on the four sides, inside margin, outside padding.
+    pub border: Edges,
+    /// Border colour; `None` paints the text `color` (CSS currentcolor).
+    pub border_color: Option<Color>,
+    /// Optional explicit content width in pixels.
+    pub width: Option<i32>,
     /// Optional explicit content height in pixels.
     pub height: Option<i32>,
 }
@@ -56,6 +62,9 @@ impl ComputedStyle {
             text_align: TextAlign::Left,
             margin: Edges::default(),
             padding: Edges::default(),
+            border: Edges::default(),
+            border_color: None,
+            width: None,
             height: None,
         }
     }
@@ -70,6 +79,9 @@ impl ComputedStyle {
             text_align: inherited.text_align,
             margin: Edges::default(),
             padding: Edges::default(),
+            border: Edges::default(),
+            border_color: None,
+            width: None,
             height: None,
         }
     }
@@ -192,9 +204,47 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
                 style.padding.left = px;
             }
         }
+        "width" => {
+            if let Some(px) = parse_length(value) {
+                style.width = Some(px.max(0));
+            }
+        }
         "height" => {
             if let Some(px) = parse_length(value) {
                 style.height = Some(px.max(0));
+            }
+        }
+        "border" => {
+            if let Some((width, color)) = parse_border(value) {
+                style.border = Edges {
+                    top: width,
+                    right: width,
+                    bottom: width,
+                    left: width,
+                };
+                if color.is_some() {
+                    style.border_color = color;
+                }
+            }
+        }
+        "border-top" => apply_border_side(&mut style.border.top, &mut style.border_color, value),
+        "border-right" => {
+            apply_border_side(&mut style.border.right, &mut style.border_color, value)
+        }
+        "border-bottom" => {
+            apply_border_side(&mut style.border.bottom, &mut style.border_color, value)
+        }
+        "border-left" => {
+            apply_border_side(&mut style.border.left, &mut style.border_color, value)
+        }
+        "border-width" => {
+            if let Some(edges) = parse_edges(value) {
+                style.border = edges;
+            }
+        }
+        "border-color" => {
+            if let Some(color) = parse_color(value) {
+                style.border_color = Some(color);
             }
         }
         _ => {}
@@ -318,6 +368,34 @@ pub fn parse_color(value: &str) -> Option<Color> {
     None
 }
 
+/// Parse a `border`/`border-<side>` value: a width (`0`, `4px`, or `none`),
+/// optional style keywords and an optional colour. Returns the width and the
+/// colour when the value names a width or `none`.
+fn parse_border(value: &str) -> Option<(i32, Option<Color>)> {
+    let mut width: Option<i32> = None;
+    let mut color: Option<Color> = None;
+    for token in value.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        if lower == "none" || lower == "hidden" {
+            width = Some(0);
+        } else if let Some(px) = parse_length(token) {
+            width = Some(px.max(0));
+        } else if let Some(parsed) = parse_color(token) {
+            color = Some(parsed);
+        }
+    }
+    Some((width?, color))
+}
+
+fn apply_border_side(side: &mut i32, border_color: &mut Option<Color>, value: &str) {
+    if let Some((width, color)) = parse_border(value) {
+        *side = width;
+        if color.is_some() {
+            *border_color = color;
+        }
+    }
+}
+
 /// Parse a CSS length in pixels (`0`, `12px`, `-2px`); other units are ignored.
 pub fn parse_length(value: &str) -> Option<i32> {
     let value = value.trim();
@@ -424,11 +502,26 @@ mod tests {
 
     #[test]
     fn parses_edges_and_lengths() {
-        let sheet = StyleSheet::parse("div { margin: 2px 4px 6px 8px; padding: 3px; height: 20px }");
+        let sheet = StyleSheet::parse("div { margin: 2px 4px 6px 8px; padding: 3px; width: 12px; height: 20px }");
         let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.margin, Edges { top: 2, right: 4, bottom: 6, left: 8 });
         assert_eq!(style.padding, Edges { top: 3, right: 3, bottom: 3, left: 3 });
+        assert_eq!(style.width, Some(12));
         assert_eq!(style.height, Some(20));
+    }
+
+    #[test]
+    fn parses_border_shorthand_sides_and_color() {
+        let sheet = StyleSheet::parse(
+            "div { border: 2px solid #ff0000; border-left: 0; border-color: #0000ff }",
+        );
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.border, Edges { top: 2, right: 2, bottom: 2, left: 0 });
+        assert_eq!(style.border_color, Some(Color::rgba(0, 0, 255, 255)));
+
+        let none = StyleSheet::parse("div { border: 4px solid red; border: none }");
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &none);
+        assert_eq!(style.border, Edges::default());
     }
 
     #[test]
