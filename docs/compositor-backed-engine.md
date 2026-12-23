@@ -525,7 +525,8 @@ channel) remain.
   `src/layout.rs` resolves percentages against the containing block's content
   width, clamps with the min/max widths, centres a declared width between auto
   margins, sizes the border box from the content width, paints the four border
-  strips inside the margin and outside the padding, paints each inline
+  strips inside the margin and outside the padding (percentage margin and
+  padding resolve against the containing block's content width), paints each inline
   element's background/border/padding box around its run on each line (nested
   spans extend their ancestors and paint outer first), and lays out a
   `display: inline-block` element as an atomic box on the line (shrink-to-fit
@@ -537,8 +538,11 @@ channel) remain.
   `inline_span_paints_background_border_and_padding`,
   `nested_inline_spans_paint_outer_first_and_padding_extends_the_box`,
   `inline_block_sits_on_the_line_as_an_atomic_box`,
-  `inline_block_uses_declared_width_and_clamps_to_the_line`) and
-  `t/2105-jawn-web-engine.t`. Floats, percentage padding/margins and flex wrap remain.
+  `inline_block_uses_declared_width_and_clamps_to_the_line`,
+  `parses_percentage_margin_and_padding`, `auto_margins_clear_percentage_sides`,
+  `percentage_padding_insets_the_content`, `percentage_margin_shifts_the_box`)
+  and `t/2105-jawn-web-engine.t`. Percentage margin and padding resolve against
+  the containing block's content width. Floats and flex wrap remain.
 - **Text-stack seam started 2026-12-23:** `src/text.rs` adds the dependency-free
   `TextEngine` trait and `UiTextEngine` default: layout measures widths and
   splits text into runs through `width`/`space_width`/`collapse`/`pieces`, and
@@ -878,7 +882,7 @@ channel) remain.
   `t/2111-engine-ui-apps.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth (floats, flex wrap, grid, percentage padding/margins),
+  breadth (floats, flex wrap, grid),
   images/replaced elements, form control layout/focus/IME,
   WebSocket host transports/cookies, profiles/IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.

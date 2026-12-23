@@ -164,24 +164,40 @@ fn resolve_length(length: Length, basis: i32) -> i32 {
     }
 }
 
+/// Resolve margin/padding sides declared in pixels or as a percentage of
+/// `basis` (the containing block's content width).
+fn resolve_edges(px: Edges, percent: Edges, basis: i32) -> Edges {
+    let side = |px: i32, percent: i32| px + (((basis as i64) * (percent as i64)) / 100) as i32;
+    Edges {
+        top: side(px.top, percent.top),
+        right: side(px.right, percent.right),
+        bottom: side(px.bottom, percent.bottom),
+        left: side(px.left, percent.left),
+    }
+}
+
 /// Margins + borders + padding on the horizontal axis.
-fn outer_horizontal(style: &ComputedStyle) -> i32 {
-    style.margin.left
-        + style.margin.right
+fn outer_horizontal(style: &ComputedStyle, basis: i32) -> i32 {
+    let margin = resolve_edges(style.margin, style.margin_percent, basis);
+    let padding = resolve_edges(style.padding, style.padding_percent, basis);
+    margin.left
+        + margin.right
         + style.border.left
         + style.border.right
-        + style.padding.left
-        + style.padding.right
+        + padding.left
+        + padding.right
 }
 
 /// Margins + borders + padding on the vertical axis.
-fn outer_vertical(style: &ComputedStyle) -> i32 {
-    style.margin.top
-        + style.margin.bottom
+fn outer_vertical(style: &ComputedStyle, basis: i32) -> i32 {
+    let margin = resolve_edges(style.margin, style.margin_percent, basis);
+    let padding = resolve_edges(style.padding, style.padding_percent, basis);
+    margin.top
+        + margin.bottom
         + style.border.top
         + style.border.bottom
-        + style.padding.top
-        + style.padding.bottom
+        + padding.top
+        + padding.bottom
 }
 
 /// The width of a text node with its whitespace collapsed, measured through
@@ -326,8 +342,8 @@ impl<'a> Layout<'a> {
         available_width: i32,
         out: &mut Vec<Node>,
     ) -> i32 {
-        let margin = style.margin;
-        let padding = style.padding;
+        let margin = resolve_edges(style.margin, style.margin_percent, available_width);
+        let padding = resolve_edges(style.padding, style.padding_percent, available_width);
         let border = style.border;
         let box_y = y + margin.top;
         let outer_width = (available_width - margin.left - margin.right).max(0);
@@ -454,7 +470,7 @@ impl<'a> Layout<'a> {
         if let Some(max_width) = style.max_width {
             content_width = content_width.min(resolve_length(max_width, basis));
         }
-        let fit = (basis - outer_horizontal(style)).max(0);
+        let fit = (basis - outer_horizontal(style, basis)).max(0);
         let content_width = content_width.min(fit);
         let mut sized = *style;
         sized.width = Some(Length::Px(content_width));
@@ -463,7 +479,7 @@ impl<'a> Layout<'a> {
         let mut nodes = Vec::new();
         let outer_height = self.layout_block(element, &sized, &next, 0, 0, basis, &mut nodes);
         InlineAtomic {
-            width: content_width + outer_horizontal(style),
+            width: content_width + outer_horizontal(style, basis),
             height: outer_height,
             nodes,
         }
@@ -561,7 +577,7 @@ impl<'a> Layout<'a> {
                         &next,
                         basis,
                     );
-                    let outer = inner + outer_horizontal(&child_style);
+                    let outer = inner + outer_horizontal(&child_style, basis);
                     if child_style.display == Display::Inline {
                         line += outer;
                     } else {
@@ -611,7 +627,7 @@ impl<'a> Layout<'a> {
         // 2. Grow/shrink on the main axis.
         let gap_total = gap.saturating_mul((count as i32 - 1).max(0));
         let outer_width = |index: usize, content: &[i32]| {
-            content[index] + outer_horizontal(&items[index].style)
+            content[index] + outer_horizontal(&items[index].style, width)
         };
         let mut sum_outer: i32 = (0..count).map(|i| outer_width(i, &content)).sum();
         let free = width - gap_total - sum_outer;
@@ -655,7 +671,7 @@ impl<'a> Layout<'a> {
         let mut positions: Vec<i32> = Vec::with_capacity(count);
         let mut cursor = x + start_offset;
         for (i, item) in items.iter().enumerate() {
-            let outer = content[i] + outer_horizontal(&item.style);
+            let outer = content[i] + outer_horizontal(&item.style, width);
             positions.push(cursor);
             cursor += outer + gap + extra_gap;
             let mut sized = item.style;
@@ -700,7 +716,7 @@ impl<'a> Layout<'a> {
 
         if reverse {
             for i in 0..count {
-                let outer = content[i] + outer_horizontal(&items[i].style);
+                let outer = content[i] + outer_horizontal(&items[i].style, width);
                 let offset = positions[i] - x;
                 positions[i] = x + width - offset - outer;
             }
@@ -714,7 +730,7 @@ impl<'a> Layout<'a> {
                 && matches!(&children[item.index], HtmlNode::Element(_))
                 && item.style.height.is_none();
             if stretched {
-                let target = (cross - outer_vertical(&item.style)).max(0);
+                let target = (cross - outer_vertical(&item.style, width)).max(0);
                 sized.height = Some(target);
             }
             let height = if stretched { cross } else { heights[i] };
@@ -782,7 +798,7 @@ impl<'a> Layout<'a> {
                     if let Some(explicit) = style.width {
                         resolve_length(explicit, width)
                     } else if stretch {
-                        (width - outer_horizontal(style)).max(0)
+                        (width - outer_horizontal(style, width)).max(0)
                     } else {
                         self.intrinsic_content_width(element, style, ancestors, width)
                     }
@@ -853,7 +869,7 @@ impl<'a> Layout<'a> {
                             let base = item
                                 .style
                                 .height
-                                .unwrap_or_else(|| (heights[i] - outer_vertical(&item.style)).max(0));
+                                .unwrap_or_else(|| (heights[i] - outer_vertical(&item.style, width)).max(0));
                             sized[i].height = Some(base + share);
                             heights[i] += share;
                         }
@@ -876,7 +892,7 @@ impl<'a> Layout<'a> {
                         if shrink > 0 {
                             let weight = shrink * heights[i] as i64;
                             let cut = ((overflow as i64) * weight / total_weight) as i32;
-                            let minimum = outer_vertical(&item.style);
+                            let minimum = outer_vertical(&item.style, width);
                             let new_outer = (heights[i] - cut).max(minimum);
                             let new_content = (new_outer - minimum).max(0);
                             sized[i].height = Some(new_content);
@@ -917,7 +933,7 @@ impl<'a> Layout<'a> {
 
         // 4. Cross-axis placement and painting.
         for (i, item) in items.iter().enumerate() {
-            let outer_w = content_w[i] + outer_horizontal(&item.style);
+            let outer_w = content_w[i] + outer_horizontal(&item.style, width);
             let x_pos = match container.align_items {
                 AlignItems::Stretch | AlignItems::FlexStart => x,
                 AlignItems::Center => x + (width - outer_w) / 2,
@@ -971,7 +987,7 @@ impl<'a> Layout<'a> {
             background: style.background,
             border: style.border,
             border_color: style.border_color,
-            padding: style.padding,
+            padding: resolve_edges(style.padding, style.padding_percent, basis),
             color: style.color,
             parent,
         });
@@ -1503,6 +1519,31 @@ mod tests {
         assert!(texts.len() >= 2, "expected a break, got {texts:?}");
         let ys: Vec<i32> = texts.iter().map(|(rect, ..)| rect.y).collect();
         assert!(ys.iter().max() > ys.iter().min(), "expected a second line");
+    }
+
+    #[test]
+    fn percentage_padding_insets_the_content() {
+        let document = parse("<div class=\"box\"><div class=\"inner\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".box { padding: 10%; background: #ff0000; } \
+             .inner { height: 4px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        // 10% of 40 = 4px padding on every side; the inner block starts there.
+        assert_eq!(frame.pixel(3, 4), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(4, 4), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(36, 4), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn percentage_margin_shifts_the_box() {
+        let document = parse("<div class=\"m\"></div>");
+        let sheet = StyleSheet::parse(
+            ".m { margin-left: 25%; height: 4px; background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(9, 0), Color::WHITE);
+        assert_eq!(frame.pixel(10, 0), Color::rgba(0, 0, 255, 255));
     }
 
     #[test]

@@ -132,7 +132,8 @@ is green; their builds are comparisons, not the base.
    block, clamps by the min/max widths, centres a declared width between auto
    margins, sizes/paints the border box, paints inline element
    background/border/padding boxes around each line run and lays out a
-   `display: inline-block` element as an atomic box on the line.
+   `display: inline-block` element as an atomic box on the line. Percentage
+   margin and padding resolve against the containing block's content width.
    **Text-stack seam started 2026-12-23:** `src/text.rs` (`TextEngine` trait,
    `UiTextEngine` default) measures and splits text for layout, with breaks at
    whitespace, after `-` and between CJK ideographs; fonts/shaping/bidi plug in
@@ -241,7 +242,7 @@ is green; their builds are comparisons, not the base.
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
-   breadth (floats, flex wrap, grid, percentage padding/margins, text stack);
+   breadth (floats, flex wrap, grid);
    images/replaced elements; form control layout/focus/IME; WebSocket host transports/cookies;
    profiles/IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.

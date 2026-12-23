@@ -77,7 +77,12 @@ pub struct ComputedStyle {
     pub font_scale: i32,
     pub text_align: TextAlign,
     pub margin: Edges,
+    /// Percentage halves of the `margin` sides, resolved against the containing
+    /// block's content width; `0` means the side names no percentage.
+    pub margin_percent: Edges,
     pub padding: Edges,
+    /// Percentage halves of the `padding` sides, like `margin_percent`.
+    pub padding_percent: Edges,
     /// Border widths on the four sides, inside margin, outside padding.
     pub border: Edges,
     /// Border colour; `None` paints the text `color` (CSS currentcolor).
@@ -123,7 +128,9 @@ impl ComputedStyle {
             font_scale: 1,
             text_align: TextAlign::Left,
             margin: Edges::default(),
+            margin_percent: Edges::default(),
             padding: Edges::default(),
+            padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
             margin_left_auto: false,
@@ -152,7 +159,9 @@ impl ComputedStyle {
             font_scale: inherited.font_scale,
             text_align: inherited.text_align,
             margin: Edges::default(),
+            margin_percent: Edges::default(),
             padding: Edges::default(),
+            padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
             margin_left_auto: false,
@@ -388,64 +397,54 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             _ => {}
         },
         "margin" => {
-            if let Some((edges, left_auto, right_auto)) = parse_margin(value) {
+            if let Some((edges, percent, left_auto, right_auto)) = parse_margin(value) {
                 style.margin = edges;
+                style.margin_percent = percent;
                 style.margin_left_auto = left_auto;
                 style.margin_right_auto = right_auto;
             }
         }
         "padding" => {
-            if let Some(edges) = parse_edges(value) {
+            if let Some((edges, percent)) = parse_edges_units(value) {
                 style.padding = edges;
+                style.padding_percent = percent;
             }
         }
         "margin-top" => {
-            if let Some(px) = parse_length(value) {
-                style.margin.top = px;
-            }
+            set_edge_unit(&mut style.margin.top, &mut style.margin_percent.top, value);
         }
         "margin-right" => {
             if value.eq_ignore_ascii_case("auto") {
                 style.margin.right = 0;
+                style.margin_percent.right = 0;
                 style.margin_right_auto = true;
-            } else if let Some(px) = parse_length(value) {
-                style.margin.right = px;
+            } else if set_edge_unit(&mut style.margin.right, &mut style.margin_percent.right, value) {
                 style.margin_right_auto = false;
             }
         }
         "margin-bottom" => {
-            if let Some(px) = parse_length(value) {
-                style.margin.bottom = px;
-            }
+            set_edge_unit(&mut style.margin.bottom, &mut style.margin_percent.bottom, value);
         }
         "margin-left" => {
             if value.eq_ignore_ascii_case("auto") {
                 style.margin.left = 0;
+                style.margin_percent.left = 0;
                 style.margin_left_auto = true;
-            } else if let Some(px) = parse_length(value) {
-                style.margin.left = px;
+            } else if set_edge_unit(&mut style.margin.left, &mut style.margin_percent.left, value) {
                 style.margin_left_auto = false;
             }
         }
         "padding-top" => {
-            if let Some(px) = parse_length(value) {
-                style.padding.top = px;
-            }
+            set_edge_unit(&mut style.padding.top, &mut style.padding_percent.top, value);
         }
         "padding-right" => {
-            if let Some(px) = parse_length(value) {
-                style.padding.right = px;
-            }
+            set_edge_unit(&mut style.padding.right, &mut style.padding_percent.right, value);
         }
         "padding-bottom" => {
-            if let Some(px) = parse_length(value) {
-                style.padding.bottom = px;
-            }
+            set_edge_unit(&mut style.padding.bottom, &mut style.padding_percent.bottom, value);
         }
         "padding-left" => {
-            if let Some(px) = parse_length(value) {
-                style.padding.left = px;
-            }
+            set_edge_unit(&mut style.padding.left, &mut style.padding_percent.left, value);
         }
         "width" => {
             if let Some(length) = parse_length_unit(value) {
@@ -765,30 +764,91 @@ pub fn parse_length(value: &str) -> Option<i32> {
 
 /// Parse a `margin` shorthand; `auto` sides become 0 and the horizontal
 /// centring flags are set for `left`/`right`.
-fn parse_margin(value: &str) -> Option<(Edges, bool, bool)> {
+fn parse_margin(value: &str) -> Option<(Edges, Edges, bool, bool)> {
     let tokens: Vec<&str> = value.split_whitespace().collect();
     let is_auto = |token: &str| token.eq_ignore_ascii_case("auto");
-    let edge = |token: &str| -> Option<i32> {
-        if is_auto(token) {
-            Some(0)
-        } else {
-            parse_length(token)
-        }
+    let units: Vec<Length> = tokens
+        .iter()
+        .map(|token| {
+            if is_auto(token) {
+                Some(Length::Px(0))
+            } else {
+                parse_length_unit(token)
+            }
+        })
+        .collect::<Option<Vec<Length>>>()?;
+    let (px, percent) = expand_edges(&units)?;
+    let left_auto = match tokens.as_slice() {
+        [all] => is_auto(all),
+        [_, horizontal] => is_auto(horizontal),
+        [_, horizontal, _] => is_auto(horizontal),
+        [_, _, _, left] => is_auto(left),
+        _ => return None,
     };
-    let (top, right, bottom, left) = match tokens.as_slice() {
+    let right_auto = match tokens.as_slice() {
+        [all] => is_auto(all),
+        [_, horizontal] => is_auto(horizontal),
+        [_, horizontal, _] => is_auto(horizontal),
+        [_, right, _, _] => is_auto(right),
+        _ => return None,
+    };
+    Some((px, percent, left_auto, right_auto))
+}
+
+fn expand_edges(units: &[Length]) -> Option<(Edges, Edges)> {
+    let (top, right, bottom, left) = match units {
         [all] => (*all, *all, *all, *all),
         [vertical, horizontal] => (*vertical, *horizontal, *vertical, *horizontal),
         [top, horizontal, bottom] => (*top, *horizontal, *bottom, *horizontal),
         [top, right, bottom, left] => (*top, *right, *bottom, *left),
         _ => return None,
     };
-    let edges = Edges {
-        top: edge(top)?,
-        right: edge(right)?,
-        bottom: edge(bottom)?,
-        left: edge(left)?,
-    };
-    Some((edges, is_auto(left), is_auto(right)))
+    let mut px = [0i32; 4];
+    let mut percent = [0i32; 4];
+    for (index, unit) in [top, right, bottom, left].iter().enumerate() {
+        match unit {
+            Length::Px(value) => px[index] = *value,
+            Length::Percent(value) => percent[index] = *value,
+        }
+    }
+    Some((
+        Edges {
+            top: px[0],
+            right: px[1],
+            bottom: px[2],
+            left: px[3],
+        },
+        Edges {
+            top: percent[0],
+            right: percent[1],
+            bottom: percent[2],
+            left: percent[3],
+        },
+    ))
+}
+
+fn parse_edges_units(value: &str) -> Option<(Edges, Edges)> {
+    let units: Vec<Length> = value
+        .split_whitespace()
+        .map(parse_length_unit)
+        .collect::<Option<Vec<Length>>>()?;
+    expand_edges(&units)
+}
+
+fn set_edge_unit(px: &mut i32, percent: &mut i32, value: &str) -> bool {
+    match parse_length_unit(value) {
+        Some(Length::Px(value)) => {
+            *px = value;
+            *percent = 0;
+            true
+        }
+        Some(Length::Percent(value)) => {
+            *px = 0;
+            *percent = value;
+            true
+        }
+        None => false,
+    }
 }
 
 fn parse_edges(value: &str) -> Option<Edges> {
@@ -915,6 +975,41 @@ mod tests {
         let sheet = StyleSheet::parse("div { margin: 0 auto; margin: 2px }");
         let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert!(!style.margin_left_auto && !style.margin_right_auto);
+    }
+
+    #[test]
+    fn parses_percentage_margin_and_padding() {
+        let sheet = StyleSheet::parse("div { margin: 10% 2px; padding: 5% } .a { padding-left: 25% }");
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.margin, Edges { top: 0, right: 2, bottom: 0, left: 2 });
+        assert_eq!(
+            style.margin_percent,
+            Edges { top: 10, right: 0, bottom: 10, left: 0 }
+        );
+        assert_eq!(style.padding, Edges::default());
+        assert_eq!(
+            style.padding_percent,
+            Edges { top: 5, right: 5, bottom: 5, left: 5 }
+        );
+        let sided = compute_style(
+            &el("div", &[("class", "a")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(sided.padding_percent.left, 25);
+        assert_eq!(sided.padding.left, 0);
+    }
+
+    #[test]
+    fn auto_margins_clear_percentage_sides() {
+        let sheet = StyleSheet::parse("div { margin: 10% auto }");
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(
+            style.margin_percent,
+            Edges { top: 10, right: 0, bottom: 10, left: 0 }
+        );
+        assert!(style.margin_left_auto && style.margin_right_auto);
     }
 
     #[test]
