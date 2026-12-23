@@ -3773,6 +3773,12 @@ sub studio_camera_watch_error($id) {
 	return '';
 }
 
+sub studio_camera_trace($msg) {
+	open(my $fh, '>>', '/tmp/jawn-camera-share.log') or return;
+	print $fh time(), ' ', $$, ' ', $msg, "\n";
+	close $fh;
+}
+
 Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 	require JawnOS::Video::Engine;
 
@@ -3784,12 +3790,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 		my $caller = $c->param('signatorial') || '';
 		my $rm = $caller ? &subs::db_select('remote_machines', undef, { signatorial => $caller })->hashes->[0] : undef;
 		unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) { $c->rendered(403); return; }
-		my $reply = sub {
-			my ($answer) = @_;
-			$answer = { ok => 0, error => 'the camera stream did not answer' }
-				unless ref $answer eq 'HASH';
-			eval { $c->tx->send({ text => encode_json($answer) }); };
-		};
+		studio_camera_trace('provider peer open caller=' . $caller);
 		my ($error, $want_id, $spec) = studio_camera_watch_request({
 			action => 'start', id => 'peer',
 			device => $c->param('device'),
@@ -3797,15 +3798,13 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 			height => $c->param('height'),
 			fps => $c->param('fps'),
 		});
-		if (defined $error) {
-			$reply->({ ok => 0, error => $error });
-			eval { $c->finish };
-			return;
-		}
-		my $id = 'peer-' . substr(($rm->{'uuid'} || 'x'), 0, 8) . '-' . int(rand(1_000_000_000));
-		$id =~ s/[^A-Za-z0-9_.:-]//g;
-		$id = substr($id, 0, 64);
-		my $st = { id => $id, stream => undef, buffer => '', closed => 0 };
+		my $st = { id => '', stream => undef, buffer => '', closed => 0, started => 0, rm => $rm, spec => $spec, error => $error };
+		my $reply = sub {
+			my ($answer) = @_;
+			$answer = { ok => 0, error => 'the camera stream did not answer' }
+				unless ref $answer eq 'HASH';
+			eval { $c->tx->send({ text => encode_json($answer) }); };
+		};
 		my $close_stream = sub {
 			if (my $stream = delete $st->{'stream'}) { eval { $stream->close; }; }
 		};
@@ -3814,89 +3813,108 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 			return unless defined $wid && length $wid;
 			eval { &JawnOS::Video::Engine::video_engine_camera_watch_stop($wid) };
 		};
-		my $answer = eval { &JawnOS::Video::Engine::video_engine_camera_watch_start($id, $spec) };
-		$answer = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
-			unless ref $answer eq 'HASH';
-		unless ($answer->{'ok'}) {
-			$reply->({ ok => 0, error => $answer->{'error'} // 'the video engine refused the camera' });
-			eval { $c->finish };
-			return;
-		}
-		my $watch = ref $answer->{'watch'} eq 'HASH' ? $answer->{'watch'} : {};
-		my $port = $watch->{'port'} // 0;
-		unless ($port =~ /\A\d+\z/ && $port > 0 && $port < 65536) {
-			$stop_watch->();
-			$reply->({ ok => 0, error => 'the camera stream has no port' });
-			eval { $c->finish };
-			return;
-		}
-		my $fps = ref $watch->{'fps'} eq 'HASH' ? $watch->{'fps'}{'value'} : $watch->{'fps'};
-		eval { $c->app->log->warn("studio camera peer $id: watch started on port $port") };
-		$reply->({
-			ok => 1,
-			camera => {
-				id => $id,
-				device => $watch->{'device'} // $spec->{'device'},
-				width => $watch->{'width'} // $spec->{'width'},
-				height => $watch->{'height'} // $spec->{'height'},
-				fps => $fps // $spec->{'fps'},
-				machine => ($rm->{'uuid'} || ''),
-			},
-		});
-		Mojo::IOLoop->client({ host => '127.0.0.1', port => $port }, sub {
-			my ($loop, $err, $stream) = @_;
-			if ($err || !$stream) {
-				$st->{'closed'} = 1;
-				$stop_watch->();
-				eval { $c->app->log->warn("studio camera peer $id: loopback open failed: " . ($err || 'no stream')) };
-				$reply->({ ok => 0, error => 'the camera stream could not be opened' });
+		my $start = sub {
+			return if $st->{'started'};
+			$st->{'started'} = 1;
+			if (defined $error) {
+				$reply->({ ok => 0, error => $error });
 				eval { $c->finish };
 				return;
 			}
-			if ($st->{'closed'}) { eval { $stream->close; }; return; }
-			eval { $c->app->log->warn("studio camera peer $id: loopback connected") };
-			$st->{'stream'} = $stream;
-			$stream->on(read => sub {
-				my ($stream, $bytes) = @_;
-				$st->{'buffer'} .= $bytes;
-				my ($frames, $rest, $parse_error) = studio_video_frames($st->{'buffer'});
-				$st->{'buffer'} = $rest;
-				for my $frame (@$frames) {
-					next if length($c->tx->{write} // '') > 8 * 1024 * 1024;
-					eval { $c->tx->send({ binary => $frame }); };
-				}
-				if (defined $parse_error) {
-					$st->{'closed'} = 1;
-					eval { $c->app->log->warn("studio camera peer $id: $parse_error") };
-					$reply->({ ok => 0, error => $parse_error });
-					$close_stream->();
-					$stop_watch->();
-					eval { $c->finish };
-				}
-			});
-			$stream->on(close => sub {
-				return unless defined $st->{'stream'} && $st->{'stream'} == $stream;
-				$st->{'stream'} = undef;
-				return if $st->{'closed'};
-				$st->{'closed'} = 1;
-				my $watch_error = studio_camera_watch_error($st->{'id'});
-				eval { $c->app->log->warn("studio camera peer $id: " . ($watch_error || 'loopback stream ended')) };
-				$stop_watch->();
-				$reply->({ ok => 0, error => length $watch_error ? $watch_error : 'the camera stream stopped' });
+			my $id = 'peer-' . substr(($st->{'rm'}{'uuid'} || 'x'), 0, 8) . '-' . int(rand(1_000_000_000));
+			$id =~ s/[^A-Za-z0-9_.:-]//g;
+			$id = substr($id, 0, 64);
+			$st->{'id'} = $id;
+			my $answer = eval { &JawnOS::Video::Engine::video_engine_camera_watch_start($id, $st->{'spec'}) };
+			$answer = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+				unless ref $answer eq 'HASH';
+			unless ($answer->{'ok'}) {
+				$st->{'id'} = '';
+				$reply->({ ok => 0, error => $answer->{'error'} // 'the video engine refused the camera' });
+				studio_camera_trace('provider start refused: ' . ($answer->{'error'} // '?'));
 				eval { $c->finish };
+				return;
+			}
+			my $watch = ref $answer->{'watch'} eq 'HASH' ? $answer->{'watch'} : {};
+			my $port = $watch->{'port'} // 0;
+			unless ($port =~ /\A\d+\z/ && $port > 0 && $port < 65536) {
+				$stop_watch->();
+				$reply->({ ok => 0, error => 'the camera stream has no port' });
+				eval { $c->finish };
+				return;
+			}
+			my $fps = ref $watch->{'fps'} eq 'HASH' ? $watch->{'fps'}{'value'} : $watch->{'fps'};
+			studio_camera_trace("provider watch $id started port $port");
+			$reply->({
+				ok => 1,
+				camera => {
+					id => $id,
+					device => $watch->{'device'} // $st->{'spec'}{'device'},
+					width => $watch->{'width'} // $st->{'spec'}{'width'},
+					height => $watch->{'height'} // $st->{'spec'}{'height'},
+					fps => $fps // $st->{'spec'}{'fps'},
+					machine => ($st->{'rm'}{'uuid'} || ''),
+				},
 			});
-		});
+			Mojo::IOLoop->client({ host => '127.0.0.1', port => $port }, sub {
+				my ($loop, $err, $stream) = @_;
+				if ($err || !$stream) {
+					$st->{'closed'} = 1;
+					$stop_watch->();
+					studio_camera_trace("provider $id loopback open failed: " . ($err || 'no stream'));
+					$reply->({ ok => 0, error => 'the camera stream could not be opened' });
+					eval { $c->finish };
+					return;
+				}
+				if ($st->{'closed'}) { eval { $stream->close; }; return; }
+				studio_camera_trace("provider $id loopback connected");
+				$st->{'stream'} = $stream;
+				$stream->on(read => sub {
+					my ($stream, $bytes) = @_;
+					$st->{'buffer'} .= $bytes;
+					my ($frames, $rest, $parse_error) = studio_video_frames($st->{'buffer'});
+					$st->{'buffer'} = $rest;
+					for my $frame (@$frames) {
+						next if length($c->tx->{write} // '') > 8 * 1024 * 1024;
+						eval { $c->tx->send({ binary => $frame }); };
+					}
+					if (defined $parse_error) {
+						$st->{'closed'} = 1;
+						studio_camera_trace("provider $id parse error: $parse_error");
+						$reply->({ ok => 0, error => $parse_error });
+						$close_stream->();
+						$stop_watch->();
+						eval { $c->finish };
+					}
+				});
+				$stream->on(close => sub {
+					return unless defined $st->{'stream'} && $st->{'stream'} == $stream;
+					$st->{'stream'} = undef;
+					return if $st->{'closed'};
+					$st->{'closed'} = 1;
+					my $watch_error = studio_camera_watch_error($st->{'id'});
+					studio_camera_trace("provider $id loopback ended: " . ($watch_error || 'eof'));
+					$stop_watch->();
+					$reply->({ ok => 0, error => length $watch_error ? $watch_error : 'the camera stream stopped' });
+					eval { $c->finish };
+				});
+			});
+		};
 		$c->on(text => sub {
 			my ($c, $msg) = @_;
-			my $d = eval { decode_json $msg };
-			if (ref $d eq 'HASH' && ($d->{'action'} || '') eq 'stop') {
+			my $d = eval { decode_json $msg } || {};
+			my $action = $d->{'action'} || '';
+			studio_camera_trace('provider action=' . $action);
+			if ($action eq 'stop') {
 				$st->{'closed'} = 1;
 				$close_stream->();
 				$stop_watch->();
+				return;
 			}
+			$start->() if $action eq 'start';
 		});
 		$c->on(finish => sub {
-			eval { $c->app->log->warn("studio camera peer $id: socket finished") };
+			studio_camera_trace('provider socket finished id=' . ($st->{'id'} || ''));
 			$st->{'closed'} = 1;
 			$close_stream->();
 			$stop_watch->();
@@ -4023,9 +4041,9 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 				return;
 			}
 			my ($uri, $verified, $listener) = &studio_camera_peer_uri($peer);
+			studio_camera_trace('consumer target=' . $target . ' uri=' . ($uri // 'undef') . ' verified=' . ($verified // 'undef') . ' listener=' . (defined $listener ? $listener : 'undef'));
 			if (!defined $uri || (defined $listener && !$listener)) {
 				$st->{'peer_started'} = 0;
-				eval { $c->app->log->warn('studio camera target ' . $target . ': uri=' . ($uri // 'undef') . ' verified=' . ($verified // 'undef') . ' listener=' . (defined $listener ? $listener : 'undef')) };
 				$reply->({ ok => 0, error => defined $uri ? 'that machine did not answer' : 'that machine is not reachable' });
 				return;
 			}
@@ -4044,14 +4062,16 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 				unless ($tx && $tx->is_websocket) {
 					$st->{'closed'} = 1;
 					$st->{'peer_started'} = 0;
-					eval { $c->app->log->warn('studio camera target ' . $target . ': dial failed (HTTP ' . (($tx && $tx->res) ? ($tx->res->code // '?') : '?') . ')') };
+					studio_camera_trace('consumer dial failed HTTP ' . (($tx && $tx->res) ? ($tx->res->code // '?') : '?'));
 					$reply->({ ok => 0, error => 'that machine did not answer' });
 					eval { $c->finish };
 					return;
 				}
+				studio_camera_trace('consumer peer websocket open');
 				$st->{'peer'} = $tx;
 				$tx->on(text => sub {
 					my ($tx, $msg) = @_;
+					studio_camera_trace('consumer peer text ' . substr($msg, 0, 160));
 					my $ans = eval { decode_json $msg };
 					$ans = { ok => 0, error => 'that machine did not answer' } unless ref $ans eq 'HASH';
 					unless ($ans->{'ok'}) {
@@ -4070,11 +4090,13 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 					eval { $c->tx->send({ binary => $msg }); };
 				});
 				$tx->on(finish => sub {
+					studio_camera_trace('consumer peer finished closed=' . ($st->{'closed'} ? 1 : 0));
 					return if $st->{'closed'};
 					$st->{'closed'} = 1;
 					$reply->({ ok => 0, error => 'the remote camera stream stopped' });
 					eval { $c->finish };
 				});
+				eval { $tx->send({ text => encode_json({ action => 'start' }) }); };
 			});
 			return;
 		}
