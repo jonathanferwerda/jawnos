@@ -497,12 +497,19 @@ compositor frame and close/pile animations remain.
   `src/layout.rs` lays out blocks, margins/padding, inline wrapping and
   alignment and paints fills/text into the retained scene. `Page::parse`,
   `Page::scene`, `Page::frame`, `render_html` and `examples/render.rs` (PPM)
-  are the first API. Tests: the crate's 24 unit tests and
-  `t/2105-jawn-web-engine.t`. No script execution, networking, images or forms
-  yet.
+  are the first API. Tests: `t/2105-jawn-web-engine.t` and the crate's unit
+  tests. No VM backend, networking, images or forms yet.
+- **Runtime seam landed 2026-12-23:** `engine/crates/jawn-web/src/runtime.rs`
+  defines the object-safe `JsRuntime` trait (`eval`, `define_host_function`,
+  `call_global`, `drain_jobs`), `JsValue`/`JsError`/`HostFunction` and the
+  dependency-free `NullRuntime` default; `Page::scripts`/`Page::run_scripts`
+  evaluate executable `<script>` elements in document order and drain promise
+  jobs. Backends (V8, SpiderMonkey, later `jawnjs`) plug in behind this trait
+  with no API change. Tests: the crate's runtime/script tests and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: house UI protocol screens for the Manager's own apps, DOM
-  mutation/events, the JS runtime (embedded V8 or SpiderMonkey behind a neutral
-  `JsRuntime` seam; `jawnjs` is the long-term own runtime) and execution, CSS
+  mutation/events, an embedded V8 or SpiderMonkey backend behind the `JsRuntime`
+  seam (`jawnjs` is the long-term own runtime), CSS
   breadth (width/height/box model, borders, anonymous inline
   boxes, floats/flex/grid), images/replaced elements, forms/focus,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
@@ -666,7 +673,8 @@ is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
 Next is switching the Qt shell coordinator onto the native coordinator screen,
 measuring the Clock screen's CPU/PSS on the laptop, the remaining slice 0
 baselines (phone background/active/battery, table probes), and the next
-`jawn-web` slices (house UI protocol screens, DOM events, the runtime seam with
-embedded V8/SpiderMonkey, CSS breadth, network) so A grows against the
+`jawn-web` slices (house UI protocol screens, DOM events, an embedded
+V8/SpiderMonkey backend behind the landed `JsRuntime` seam, CSS breadth,
+network) so A grows against the
 compatibility matrix while the legacy engines stay the fallback. `jawnjs` (own
 Rust runtime) runs as a parallel long-term track behind the same seam.

@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -38,6 +38,12 @@ like(read_file("$crate/src/layout.rs"),
 	'and carries a wrapping test');
 like(read_file("$crate/examples/render.rs"), qr/render_html/,
 	'a render example writes a frame');
+like(read_file("$crate/src/runtime.rs"), qr/pub trait JsRuntime/,
+	'the neutral JavaScript runtime seam is present');
+like(read_file("$crate/src/runtime.rs"), qr/pub struct NullRuntime/,
+	'and a dependency-free default backend');
+like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts/,
+	'pages evaluate scripts through the seam');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -64,7 +70,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 3 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 4 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -73,6 +79,8 @@ SKIP: {
 	like($out, qr/test result: ok\./, 'the jawn-web unit tests ran');
 	like($out, qr/inline_text_wraps_within_the_block_width/,
 		'the layout wrapping test ran');
+	like($out, qr/run_scripts_evaluates_in_order_and_drains_jobs/,
+		'the script seam test ran');
 }
 
 done_testing();

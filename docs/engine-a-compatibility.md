@@ -122,11 +122,14 @@ is green; their builds are comparisons, not the base.
    (UA defaults, cascade, inline style, inheritance, colours/lengths),
    `src/layout.rs` (block/inline layout, wrapping, alignment, painting into the
    retained scene), `examples/render.rs` (PPM). `Page::parse`, `Page::scene`,
-   `Page::frame`, `render_html`. No script execution, networking, images or
-   forms yet.
+   `Page::frame`, `render_html`. No VM backend, networking, images or forms yet.
+   **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
+   object-safe `JsRuntime` trait, values/errors/host callbacks and the
+   dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
+   elements through it (runtime/script tests in `t/2105-jawn-web-engine.t`).
 2. **Next own slices.** House UI protocol screens for the Manager's own apps;
-   DOM mutation/events; the JS runtime (embedded V8 or SpiderMonkey behind a
-   neutral seam; `jawnjs` long-term, locked 2026-12-23) and execution; CSS
+   DOM mutation/events; an embedded V8 or SpiderMonkey backend behind the
+   landed `JsRuntime` seam (`jawnjs` long-term, locked 2026-12-23); CSS
    breadth (box model, borders, anonymous boxes, flex/grid
    later); images/replaced elements; forms/focus; networking/fetch/WebSocket;
    storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
