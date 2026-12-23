@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6920 - contacts: checkpoint the phone address-book sync with a local digest
 - v0.1.6919 - agent-write-mcp: label JAWNOS_AGENT with the canonical client environment
 - v0.1.6918 - engine: start jawn-web own engine first slice and remove the rejection
 - v0.1.6917 - contacts: write person numbers into the phone's address book and fold bare-number ghosts

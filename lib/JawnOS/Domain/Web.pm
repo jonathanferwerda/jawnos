@@ -584,6 +584,46 @@ sub telephone_contacts_check {
 	my $bridge_contacts = &subs::device_call('contact.list');
 	return 0 unless $bridge_contacts && ref $bridge_contacts->{'contacts'} eq 'ARRAY';
 	my $contacts = $bridge_contacts->{'contacts'};
+	my $norm_phone = sub {
+		my $d = &subs::contact_normalizer('phone', $_[0]);
+		$d = substr $d, -10 if length $d >= 10;
+		return $d;
+	};
+	my %android_numbers;
+	my @android_sig;
+	foreach my $c ( @{$contacts} ) {
+		next unless ref $c eq 'HASH';
+		my $d = $norm_phone->($c->{'number'});
+		next unless length $d;
+		$android_numbers{$d} = 1;
+		push @android_sig, &subs::unformat_name($c->{'name'} // '') . "\x1f" . $d;
+	}
+	# A cheap checkpoint: the phone contacts and the house's person lines are
+	# digested first, so an unchanged tick is only two tiny settings reads and
+	# one digest compare - no per-person or per-contact work.
+	my $settings_sig = sub {
+		my @parts;
+		my $phones = &subs::db_query("select app, setting, value, device from settings where setting in ('phone','phones') and value != '' order by app, setting, device, value")->hashes || [];
+		foreach my $r ( @{$phones} ) {
+			push @parts, join("\x1f", map { defined $_ ? $_ : '' } @{$r}{qw(app setting device value)});
+		}
+		my $people = &subs::db_query("select app, setting, value from settings where setting in ('pos','mab') and value = 'person' order by app, setting")->hashes || [];
+		foreach my $r ( @{$people} ) {
+			push @parts, 'p' . "\x1f" . join("\x1f", map { defined $_ ? $_ : '' } @{$r}{qw(app setting value)});
+		}
+		my $ghosts = &subs::db_query("select count(*) as n from settings where setting = 'phone' and app = value")->hash;
+		push @parts, 'g' . "\x1f" . (($ghosts && $ghosts->{'n'}) || 0);
+		return sha256_hex(join("\x1e", @parts));
+	};
+	my $digest_of = sub {
+		my ($setup, $asig) = @_;
+		return sha256_hex($setup . "\x1d" . sha256_hex(join("\x1e", sort @$asig)));
+	};
+	my $checkpoint_dev = &subs::device_setter();
+	my $ck_row = &subs::db_query("select data from cache where app = ? and context = ? and device = ? order by cast(server_time as integer) desc limit 1", 'phone', 'contact_sync_checkpoint', $checkpoint_dev)->hash;
+	my $checkpoint = $ck_row ? ($ck_row->{'data'} // '') : '';
+	my $before = $digest_of->($settings_sig->(), \@android_sig);
+	return 0 if length $checkpoint && $checkpoint eq $before;
 	# Does this number already have a conversation or appointments? A stray
 	# address-book entry with no history still never mints an app.
 	my $has_history = sub {
@@ -647,17 +687,7 @@ sub telephone_contacts_check {
 	# standing for a line the person owns is folded into them (its messages and
 	# sms appointments move, and its settings retire with a tombstone so peers
 	# drop the ghost as well).
-	my $norm_phone = sub {
-		my $d = &subs::contact_normalizer('phone', $_[0]);
-		$d = substr $d, -10 if length $d >= 10;
-		return $d;
-	};
-	my %android_numbers;
-	foreach my $c ( @{$contacts} ) {
-		next unless ref $c eq 'HASH';
-		my $d = $norm_phone->($c->{'number'});
-		$android_numbers{$d} = 1 if length $d;
-	}
+	my $failed = 0;
 	my %person_app;
 	my $person_rows = &subs::db_query("select app from settings where setting in ('pos','mab') and value = 'person'")->hashes || [];
 	foreach my $r ( @{$person_rows} ) {
@@ -682,13 +712,30 @@ sub telephone_contacts_check {
 				|| &subs::db_query('select 1 from appointments where app = ? limit 1', $d)->hashes->[0];
 			if ($bare) {
 				my $res = &phone_number_assign($number, $app, { skip_contact => 1 });
-				$n++ if ref $res eq 'HASH' && $res->{'ok'} && ($res->{'mail'} || $res->{'appointments'} || $res->{'removed'});
+				if (ref $res eq 'HASH' && $res->{'ok'}) {
+					$n++ if ($res->{'mail'} || $res->{'appointments'} || $res->{'removed'});
+				}
+				else { $failed = 1; }
 			}
 			next if $android_numbers{$d};
 			my $saved = eval { &subs::device_call('contact.save', { name => $name, number => $number }, 5) };
-			next unless ref $saved eq 'HASH' && $saved->{'ok'};
-			$android_numbers{$d} = 1;
-			$n++ if ($saved->{'action'} || '') ne 'exists';
+			if (ref $saved eq 'HASH' && $saved->{'ok'}) {
+				$android_numbers{$d} = 1;
+				my $action = $saved->{'action'} || '';
+				push @android_sig, &subs::unformat_name($name) . "\x1f" . $d if $action eq 'created' || $action eq 'updated';
+				$n++ if $action ne 'exists';
+			}
+			else { $failed = 1; }
+		}
+	}
+	unless ($failed) {
+		my $after = $digest_of->($settings_sig->(), \@android_sig);
+		if ($after ne $checkpoint) {
+			&subs::db_query('delete from cache where app = ? and context = ? and device = ?', 'phone', 'contact_sync_checkpoint', $checkpoint_dev);
+			&subs::db_insert('cache', {
+				uuid => &subs::random_string_creator(20), app => 'phone', context => 'contact_sync_checkpoint',
+				device => $checkpoint_dev, timestamp => &subs::rightNow(), server_time => &subs::rightNow(), data => $after,
+			});
 		}
 	}
 	return $n;

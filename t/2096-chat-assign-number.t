@@ -39,7 +39,7 @@ $db->query('create table appointments (app text, type text, timestamp text, uuid
 $db->query('create table mailbox (uuid text, phone text, contact text, manager_file text, '
 	. 'status text, server_time text, app text, ost text)');
 $db->query('create table tickets (uuid text, name text, app text, server_time text, ost text)');
-$db->query('create table cache (app text, context text, device text, server_time text, data text)');
+$db->query('create table cache (uuid text, app text, context text, device text, timestamp text, server_time text, data text, ost text)');
 $db->query('create table sync_log (id integer primary key autoincrement, server_time text, signatorial text, tbl text, app text, uuid text, scope text, additional text, ost text)');
 $db->query('create table remote_machines (uuid text, signatorial text, deletions text)');
 my @st = stat($dbfile);
@@ -167,16 +167,21 @@ is(subs::phone_number_assign('5551234', 'nobody_here')->{'error'}, 'no such pers
 
 # --- address-book sync makes the same assignment ------------------------------
 my @contact_saves;
+my %extra_contacts;
 local *subs::device_call = sub {
 	my ($method, $args) = @_;
 	if (($method // '') eq 'contact.save') {
 		push @contact_saves, { %{ $args || {} } };
+		my $number = $args->{'number'} // '';
+		$extra_contacts{$number} = $args->{'name'} // '' if length $number;
 		return { ok => 1, action => 'created' };
 	}
-	return { contacts => [
+	my @rows = (
 		{ name => 'Carol', number => '888' },
 		{ name => 'Alice', number => '5559999' },
-	] };
+	);
+	push @rows, map { { name => $extra_contacts{$_}, number => $_ } } sort keys %extra_contacts;
+	return { contacts => \@rows };
 };
 local *subs::setting_initializer = sub {
 	my ($name, $ts) = @_;
@@ -216,6 +221,23 @@ my $dana_ghost = &subs::db_query("select 1 from settings where app = ?", '333444
 is(scalar @{$dana_ghost}, 0, 'and its settings are gone');
 my $tombstones = &subs::db_query("select count(*) as n from sync_log where tbl = ? and app = ?", 'settings', '3334445555')->hash;
 cmp_ok($tombstones->{'n'} || 0, '>', 0, 'with a deletion tombstone so peers drop the ghost too');
+
+# --- the next tick is a cheap checkpoint compare -----------------------------
+my $ck_row = &subs::db_query('select data from cache where app = ? and context = ? order by cast(server_time as integer) desc limit 1', 'phone', 'contact_sync_checkpoint')->hash;
+ok($ck_row && length($ck_row->{'data'} // ''), 'the contact checkpoint digest is stored locally');
+@contact_saves = ();
+is(subs::telephone_contacts_check(), 0, 'a second check with unchanged state is a no-op');
+is(scalar @contact_saves, 0, 'and writes no phone contacts');
+setting_row('erin', 'uuid', 'u-erin');
+setting_row('erin', 'pos', 'person');
+setting_row('erin', 'phone', '3334445557');
+@contact_saves = ();
+my $changed_n = subs::telephone_contacts_check();
+cmp_ok($changed_n, '>=', 1, 'a changed person line runs the sync again');
+ok((grep { ($_->{'name'} // '') eq 'Erin' && ($_->{'number'} // '') eq '3334445557' } @contact_saves), 'and writes the new person into the phone');
+@contact_saves = ();
+is(subs::telephone_contacts_check(), 0, 'then the new checkpoint is quiet again');
+is(scalar @contact_saves, 0, 'with no second write');
 
 # --- the chat surface ---------------------------------------------------------
 my $chat_tpl = source('templates/apps/chat.html.ep');

@@ -222,7 +222,9 @@ messages when a stranger's number is named in the phone's address book
 (`phone_number_assign`); assigning a number also writes that person into the
 phone's own address book through the native `contact.save` bridge, and the
 phone's telephone check writes person lines added on another machine into the
-address book and folds any bare-number ghost into the person.
+address book and folds any bare-number ghost into the person; an unchanged tick
+is only a local cache digest compare, so the sync costs nothing between real
+changes.
 
 Still to do:
 - Unknown→known flow polish: the number-app → person rename/merge is in place;
