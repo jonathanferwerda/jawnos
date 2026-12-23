@@ -10,10 +10,13 @@
 use std::collections::VecDeque;
 
 use crate::geometry::{Rect, Size};
-use crate::input::{InputEvent, InputOutcome, InputState};
-use crate::pixel::FrameBuffer;
-use crate::protocol::{ActionKind, Message, UiAction, UiState};
-use crate::scene::Scene;
+use crate::input::{InputEvent, InputOutcome, InputState, Key};
+use crate::pixel::{Color, FrameBuffer};
+use crate::protocol::{
+    ActionKind, Message, Role, UiAction, UiItem, UiState, INPUT_PADDING,
+};
+use crate::scene::{Node, Scene};
+use crate::text::text_size;
 
 #[cfg(feature = "gpu")]
 use crate::gpu::GpuRenderer;
@@ -28,6 +31,10 @@ pub struct Host {
     input: InputState,
     revision: u64,
     pending_actions: VecDeque<UiAction>,
+    state: Option<UiState>,
+    focused_id: Option<String>,
+    focusables: Vec<String>,
+    preedit: String,
     #[cfg(feature = "gpu")]
     gpu: Option<GpuRenderer>,
     #[cfg(feature = "gpu")]
@@ -45,6 +52,10 @@ impl Host {
             input: InputState::default(),
             revision: 0,
             pending_actions: VecDeque::new(),
+            state: None,
+            focused_id: None,
+            focusables: Vec::new(),
+            preedit: String::new(),
             #[cfg(feature = "gpu")]
             gpu: None,
             #[cfg(feature = "gpu")]
@@ -97,14 +108,157 @@ impl Host {
         self.revision
     }
 
+    /// The stable item id the keyboard focus is on, if any.
+    pub fn focused_id(&self) -> Option<&str> {
+        self.focused_id.as_deref()
+    }
+
+    /// The local IME composition text shown in the focused input.
+    pub fn preedit(&self) -> &str {
+        &self.preedit
+    }
+
+    /// True when the focused item is an input field (enable the platform IME).
+    pub fn ime_active(&self) -> bool {
+        self.focused_item()
+            .map(|item| item.role == Role::Input)
+            .unwrap_or(false)
+    }
+
+    fn focused_item(&self) -> Option<&UiItem> {
+        let id = self.focused_id.as_deref()?;
+        self.state
+            .as_ref()?
+            .items
+            .iter()
+            .find(|item| item.id == id)
+    }
+
+    fn item_role(&self, id: Option<&str>) -> Option<Role> {
+        let id = id?;
+        self.state
+            .as_ref()?
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.role)
+    }
+
+    fn sync_focused_node(&mut self) {
+        let target = self.focused_id.clone();
+        let found = match target.as_deref() {
+            Some(item_id) => self
+                .scene
+                .nodes()
+                .filter(|(_, node)| node.item_id.as_deref() == Some(item_id))
+                .map(|(id, _)| id)
+                .last(),
+            None => None,
+        };
+        self.input.focused = found;
+    }
+
+    fn rebuild_scene(&mut self) {
+        if self.state.is_none() {
+            return;
+        }
+        let extras = {
+            let state = self.state.as_ref().unwrap();
+            state.apply_to(&mut self.scene);
+            let mut extras: Vec<Node> = Vec::new();
+            if let Some(id) = self.focused_id.as_deref() {
+                if let Some(item) = state.items.iter().find(|item| item.id == id) {
+                    if item.role.focusable() {
+                        add_focus_ring(&mut extras, item);
+                    }
+                    if item.role == Role::Input {
+                        add_input_decorations(&mut extras, item, &self.preedit);
+                    }
+                }
+            }
+            extras
+        };
+        for node in extras {
+            self.scene.insert(node);
+        }
+        self.sync_focused_node();
+    }
+
+    fn focused_target(&self, outcome: &InputOutcome) -> String {
+        if let Some(id) = self.focused_id.as_deref() {
+            return id.to_string();
+        }
+        outcome
+            .focused
+            .and_then(|id| self.scene.node(id))
+            .and_then(|node| node.item_id.clone())
+            .unwrap_or_default()
+    }
+
+    fn list_under_pointer(&self) -> Option<String> {
+        let state = self.state.as_ref()?;
+        let point = self.input.pointer;
+        state
+            .items
+            .iter()
+            .rev()
+            .find(|item| item.role == Role::List && item.rect.contains(point.x, point.y))
+            .map(|item| item.id.clone())
+    }
+
+    fn cycle_focus(&mut self, backward: bool) {
+        if self.focusables.is_empty() {
+            return;
+        }
+        let current = self
+            .focused_id
+            .as_deref()
+            .and_then(|id| self.focusables.iter().position(|other| other == id));
+        let len = self.focusables.len();
+        let next = match (current, backward) {
+            (Some(index), false) => (index + 1) % len,
+            (Some(index), true) => (index + len - 1) % len,
+            (None, false) => 0,
+            (None, true) => len - 1,
+        };
+        self.focused_id = Some(self.focusables[next].clone());
+        self.preedit.clear();
+        self.rebuild_scene();
+    }
+
     /// Replace the scene with one Manager state snapshot.
     pub fn set_state(&mut self, state: &UiState) {
         self.revision = state.revision;
-        state.apply_to(&mut self.scene);
+        self.state = Some(state.clone());
+        self.focusables = state
+            .items
+            .iter()
+            .filter(|item| item.role.focusable())
+            .map(|item| item.id.clone())
+            .collect();
+        if let Some(requested) = state
+            .items
+            .iter()
+            .find(|item| item.focused)
+            .map(|item| item.id.clone())
+        {
+            self.focused_id = Some(requested);
+        } else if let Some(current) = self.focused_id.as_deref() {
+            if !state.items.iter().any(|item| item.id == current) {
+                self.focused_id = None;
+            }
+        }
+        let focused_is_input = self
+            .focused_item()
+            .map(|item| item.role == Role::Input)
+            .unwrap_or(false);
+        if !focused_is_input {
+            self.preedit.clear();
+        }
         self.input.hover = None;
         self.input.pressed = None;
-        self.input.focused = None;
         self.pending_actions.clear();
+        self.rebuild_scene();
     }
 
     /// Apply a parsed protocol message; only `State` is valid from the Manager.
@@ -118,48 +272,136 @@ impl Host {
         }
     }
 
-    /// Route one input event through hit-testing and turn a click/key/text on a
-    /// state item into a pending Manager action.
+    /// Route one input event through hit-testing and turn a click/key/text/
+    /// scroll on a state item into a pending Manager action.
     pub fn input(&mut self, event: InputEvent) -> InputOutcome {
+        let (axis, preedit_event, tab, shift) = match &event {
+            InputEvent::PointerAxis { dx, dy, .. } => (Some((*dx, *dy)), None, false, false),
+            InputEvent::Preedit { text } => (None, Some(text.clone()), false, false),
+            InputEvent::Key {
+                key: Key::Tab,
+                pressed: true,
+                modifiers,
+            } => (None, None, true, modifiers.shift),
+            _ => (None, None, false, false),
+        };
         let outcome = self.input.handle(&self.scene, event);
-        if let Some(clicked) = outcome.clicked {
-            if let Some(node) = self.scene.node(clicked) {
-                if let Some(action) = node.action.clone() {
-                    let target = node
-                        .item_id
-                        .clone()
-                        .unwrap_or_else(|| action.clone());
+        if let Some(text) = preedit_event {
+            if self
+                .focused_item()
+                .map(|item| item.role == Role::Input)
+                .unwrap_or(false)
+            {
+                self.preedit = text;
+                self.rebuild_scene();
+            }
+            let mut out = outcome;
+            out.text = None;
+            return out;
+        }
+        if tab {
+            if self.state.is_some() && !self.focusables.is_empty() {
+                self.cycle_focus(shift);
+            }
+            let mut out = outcome;
+            out.key = None;
+            out.focused = self.input.focused;
+            return out;
+        }
+        let mut outcome = outcome;
+        let clicked_info = outcome.clicked.and_then(|node_id| {
+            self.scene
+                .node(node_id)
+                .map(|node| (node.item_id.clone(), node.action.clone()))
+        });
+        if let Some((item_id, action)) = clicked_info {
+            let role = item_id.as_deref().and_then(|id| self.item_role(Some(id)));
+            if let Some(id) = item_id.clone() {
+                if self.focused_id.as_deref() != Some(id.as_str()) {
+                    self.focused_id = Some(id);
+                    if role != Some(Role::Input) {
+                        self.preedit.clear();
+                    }
+                    if self.state.is_some() {
+                        self.rebuild_scene();
+                    }
+                }
+            } else if self.focused_id.is_some() {
+                self.focused_id = None;
+                self.preedit.clear();
+                if self.state.is_some() {
+                    self.rebuild_scene();
+                }
+            }
+            if let Some(action) = action {
+                if role != Some(Role::Input) && role != Some(Role::List) {
+                    let target = item_id.unwrap_or_else(|| action.clone());
                     self.pending_actions
                         .push_back(UiAction::press(self.revision, &target, &action));
                 }
             }
         }
-        if let Some(key) = &outcome.key {
-            let target = outcome
-                .focused
-                .and_then(|id| self.scene.node(id))
-                .and_then(|node| node.item_id.clone())
-                .unwrap_or_default();
-            self.pending_actions.push_back(UiAction {
-                revision: self.revision,
-                kind: ActionKind::Key,
-                target,
-                value: Some(key.name()),
-            });
+        let target = self.focused_target(&outcome);
+        let role = self.item_role(self.focused_id.as_deref());
+        if let Some(key) = outcome.key.clone() {
+            if role == Some(Role::Input) {
+                match key {
+                    Key::Character(ch) => self.pending_actions.push_back(UiAction {
+                        revision: self.revision,
+                        kind: ActionKind::Text,
+                        target: target.clone(),
+                        value: Some(ch.to_string()),
+                    }),
+                    Key::Space => self.pending_actions.push_back(UiAction {
+                        revision: self.revision,
+                        kind: ActionKind::Text,
+                        target: target.clone(),
+                        value: Some(" ".into()),
+                    }),
+                    other => self.pending_actions.push_back(UiAction {
+                        revision: self.revision,
+                        kind: ActionKind::Key,
+                        target: target.clone(),
+                        value: Some(other.name()),
+                    }),
+                }
+            } else {
+                self.pending_actions.push_back(UiAction {
+                    revision: self.revision,
+                    kind: ActionKind::Key,
+                    target: target.clone(),
+                    value: Some(key.name()),
+                });
+            }
         }
-        if let Some(text) = &outcome.text {
-            let target = outcome
-                .focused
-                .and_then(|id| self.scene.node(id))
-                .and_then(|node| node.item_id.clone())
-                .unwrap_or_default();
+        if let Some(text) = outcome.text.clone() {
             self.pending_actions.push_back(UiAction {
                 revision: self.revision,
                 kind: ActionKind::Text,
-                target,
-                value: Some(text.clone()),
+                target: target.clone(),
+                value: Some(text),
             });
+            if role == Some(Role::Input) && !self.preedit.is_empty() {
+                self.preedit.clear();
+                if self.state.is_some() {
+                    self.rebuild_scene();
+                }
+            }
         }
+        if let Some((dx, dy)) = axis {
+            if dy != 0 {
+                if let Some(list_id) = self.list_under_pointer() {
+                    self.pending_actions.push_back(UiAction {
+                        revision: self.revision,
+                        kind: ActionKind::Scroll,
+                        target: list_id,
+                        value: Some(dy.to_string()),
+                    });
+                }
+            }
+            let _ = dx;
+        }
+        outcome.focused = self.input.focused;
         outcome
     }
 
@@ -219,6 +461,71 @@ impl Host {
         }
         self.scene.paint_damage(&mut self.frame, damage);
     }
+}
+
+fn add_focus_ring(extras: &mut Vec<Node>, item: &UiItem) {
+    let r = item.rect;
+    let pad = 2;
+    let thick = 2;
+    let color = Color::rgba(77, 163, 255, 255);
+    let ring = [
+        Rect::new(r.x - pad, r.y - pad, r.width + pad * 2, thick),
+        Rect::new(
+            r.x - pad,
+            r.bottom() + pad - thick,
+            r.width + pad * 2,
+            thick,
+        ),
+        Rect::new(r.x - pad, r.y - pad, thick, r.height + pad * 2),
+        Rect::new(
+            r.right() + pad - thick,
+            r.y - pad,
+            thick,
+            r.height + pad * 2,
+        ),
+    ];
+    for rect in ring {
+        extras.push(Node::fill(rect, color).with_item_id(&item.id));
+    }
+}
+
+fn add_input_decorations(extras: &mut Vec<Node>, item: &UiItem, preedit: &str) {
+    let scale = item.scale.max(1);
+    let bounds = item.input_text_bounds();
+    let clip = item.input_clip();
+    let (value_w, _) = text_size(&item.text, scale);
+    let (preedit_w, _) = text_size(preedit, scale);
+    let x = bounds.x + value_w;
+    if !preedit.is_empty() {
+        let width = (item.rect.right() - x).max(1);
+        let mut node = Node::text(
+            Rect::new(x, bounds.y, width, bounds.height),
+            preedit,
+            item.text_color,
+            scale,
+        )
+        .with_item_id(&item.id);
+        node.clip = Some(clip);
+        extras.push(node);
+        let underline_w = preedit_w.min(width).max(1);
+        let mut line = Node::fill(
+            Rect::new(x, bounds.y + bounds.height, underline_w, 1),
+            item.text_color,
+        )
+        .with_item_id(&item.id);
+        line.clip = Some(clip);
+        extras.push(line);
+    }
+    let caret_x = (x + preedit_w)
+        .min(item.rect.right() - INPUT_PADDING - 1)
+        .max(bounds.x);
+    let mut caret = Node::fill(
+        Rect::new(caret_x, bounds.y, 2, bounds.height),
+        item.text_color,
+    )
+    .with_item_id(&item.id);
+    caret.clip = Some(clip);
+    extras.push(caret);
 }
 
 #[cfg(test)]
@@ -396,5 +703,191 @@ mod tests {
         assert_eq!(text.kind, ActionKind::Text);
         assert_eq!(text.target, "field");
         assert_eq!(text.value.as_deref(), Some("hello"));
+    }
+
+    fn widget_state(text: &str) -> UiState {
+        use crate::protocol::UiItem;
+        let mut input = UiItem::input(
+            "name",
+            Rect::new(4, 4, 80, 20),
+            text,
+            Color::BLACK,
+            Color::WHITE,
+            1,
+        );
+        input.placeholder = "Type a name".into();
+        UiState {
+            app: "widgets".into(),
+            title: "Widgets".into(),
+            revision: 1,
+            items: vec![
+                UiItem::panel("bg", Rect::new(0, 0, 120, 90), Color::BLACK),
+                input,
+                UiItem::list("rows", Rect::new(4, 28, 110, 40), Color::BLACK, 0, 80),
+                UiItem::button(
+                    "go",
+                    Rect::new(4, 70, 40, 16),
+                    "Go",
+                    Color::WHITE,
+                    Color::BLACK,
+                    "widgets.go",
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn host_focus_survives_state_updates_and_drives_input_actions() {
+        use crate::input::{Key, Modifiers};
+
+        let mut host = Host::new(120, 90);
+        host.set_state(&widget_state(""));
+        assert!(!host.ime_active(), "nothing is focused at first");
+        host.input(InputEvent::pointer_button(
+            10,
+            10,
+            crate::input::PointerButton::Left,
+            true,
+        ));
+        host.input(InputEvent::pointer_button(
+            10,
+            10,
+            crate::input::PointerButton::Left,
+            false,
+        ));
+        assert_eq!(host.focused_id(), Some("name"));
+        assert!(host.ime_active());
+        assert!(
+            host.take_actions().is_empty(),
+            "pressing an input focuses it without submitting"
+        );
+
+        host.input(InputEvent::Text {
+            text: "hi".into(),
+        });
+        let text = host.take_action().expect("text action");
+        assert_eq!((text.kind, text.target.as_str()), (ActionKind::Text, "name"));
+        assert_eq!(text.value.as_deref(), Some("hi"));
+
+        host.set_state(&widget_state("hi"));
+        assert_eq!(host.focused_id(), Some("name"), "focus survives a state update");
+        host.input(InputEvent::Key {
+            key: Key::Character('a'),
+            pressed: true,
+            modifiers: Modifiers::default(),
+        });
+        let key = host.take_action().expect("character becomes text");
+        assert_eq!(key.kind, ActionKind::Text);
+        assert_eq!(key.value.as_deref(), Some("a"));
+        host.input(InputEvent::Key {
+            key: Key::Space,
+            pressed: true,
+            modifiers: Modifiers::default(),
+        });
+        let space = host.take_action().expect("space becomes text");
+        assert_eq!((space.kind, space.value.as_deref()), (ActionKind::Text, Some(" ")));
+        host.input(InputEvent::Key {
+            key: Key::Backspace,
+            pressed: true,
+            modifiers: Modifiers::default(),
+        });
+        let backspace = host.take_action().expect("control keys stay key actions");
+        assert_eq!(backspace.kind, ActionKind::Key);
+        assert_eq!(backspace.value.as_deref(), Some("Backspace"));
+
+        host.input(InputEvent::Key {
+            key: Key::Tab,
+            pressed: true,
+            modifiers: Modifiers::default(),
+        });
+        assert_eq!(host.focused_id(), Some("rows"));
+        assert!(host.take_actions().is_empty(), "tab is local focus navigation");
+        host.input(InputEvent::Key {
+            key: Key::Tab,
+            pressed: true,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        });
+        assert_eq!(host.focused_id(), Some("name"));
+    }
+
+    #[test]
+    fn host_preedit_is_local_and_commit_clears_it() {
+        let mut host = Host::new(120, 90);
+        host.set_state(&widget_state(""));
+        host.input(InputEvent::pointer_button(
+            10,
+            10,
+            crate::input::PointerButton::Left,
+            true,
+        ));
+        host.input(InputEvent::pointer_button(
+            10,
+            10,
+            crate::input::PointerButton::Left,
+            false,
+        ));
+        host.input(InputEvent::Preedit {
+            text: "ka".into(),
+        });
+        assert_eq!(host.preedit(), "ka");
+        assert!(host.take_actions().is_empty(), "preedit is not committed");
+        assert!(host.render().is_some(), "preedit repainted the field");
+        host.input(InputEvent::Text {
+            text: "か".into(),
+        });
+        let commit = host.take_action().expect("commit action");
+        assert_eq!(commit.kind, ActionKind::Text);
+        assert_eq!(commit.value.as_deref(), Some("か"));
+        assert_eq!(host.preedit(), "", "a commit clears the composition");
+    }
+
+    #[test]
+    fn host_wheel_over_a_list_emits_a_scroll_action() {
+        let mut host = Host::new(120, 90);
+        host.set_state(&widget_state(""));
+        host.input(InputEvent::PointerAxis {
+            x: 20,
+            y: 40,
+            dx: 0,
+            dy: 24,
+        });
+        let action = host.take_action().expect("scroll action");
+        assert_eq!(action.kind, ActionKind::Scroll);
+        assert_eq!(action.target, "rows");
+        assert_eq!(action.value.as_deref(), Some("24"));
+    }
+
+    #[test]
+    fn host_accepts_a_manager_focus_hint() {
+        let mut state = widget_state("");
+        state.items[1].focused = true;
+        let mut host = Host::new(120, 90);
+        host.set_state(&state);
+        assert_eq!(host.focused_id(), Some("name"));
+        assert!(host.ime_active());
+    }
+
+    #[test]
+    fn host_draws_a_focus_ring_on_a_focused_control() {
+        let mut host = Host::new(120, 90);
+        host.set_state(&widget_state(""));
+        host.input(InputEvent::pointer_button(
+            10,
+            74,
+            crate::input::PointerButton::Left,
+            true,
+        ));
+        host.input(InputEvent::pointer_button(
+            10,
+            74,
+            crate::input::PointerButton::Left,
+            false,
+        ));
+        assert_eq!(host.focused_id(), Some("go"));
+        assert!(host.render().is_some());
+        assert_eq!(host.frame().pixel(4, 68), Color::rgba(77, 163, 255, 255));
     }
 }

@@ -16,6 +16,7 @@ mod clock;
 mod coordinator;
 mod geometry;
 mod host;
+mod image;
 mod input;
 mod json;
 mod pixel;
@@ -43,6 +44,7 @@ pub use clock::{
 pub use coordinator::{CoordinatorRow, CoordinatorScreen};
 pub use geometry::{Point, Rect, Size};
 pub use host::Host;
+pub use image::{decode_base64, decode_rgba_base64, ImageData};
 pub use input::{
     key_from_evdev, InputEvent, InputOutcome, InputState, Key, Modifiers, PointerButton,
     TouchPhase,

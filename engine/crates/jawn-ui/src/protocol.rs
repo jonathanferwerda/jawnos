@@ -18,6 +18,9 @@ pub enum Role {
     Panel,
     Text,
     Button,
+    Input,
+    List,
+    Image,
 }
 
 impl Role {
@@ -26,6 +29,9 @@ impl Role {
             Role::Panel => "panel",
             Role::Text => "text",
             Role::Button => "button",
+            Role::Input => "input",
+            Role::List => "list",
+            Role::Image => "image",
         }
     }
 
@@ -34,10 +40,21 @@ impl Role {
             "panel" => Some(Role::Panel),
             "text" => Some(Role::Text),
             "button" => Some(Role::Button),
+            "input" => Some(Role::Input),
+            "list" => Some(Role::List),
+            "image" => Some(Role::Image),
             _ => None,
         }
     }
+
+    /// Roles that take keyboard focus and tab navigation.
+    pub fn focusable(self) -> bool {
+        matches!(self, Role::Button | Role::Input | Role::List)
+    }
 }
+
+/// Padding inside an input field, in pixels at scale 1.
+pub const INPUT_PADDING: i32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiItem {
@@ -50,34 +67,26 @@ pub struct UiItem {
     pub scale: i32,
     pub radius: i32,
     pub action: Option<String>,
+    pub placeholder: String,
+    pub focused: bool,
+    pub clip: Option<Rect>,
+    pub scroll: i32,
+    pub scroll_max: i32,
+    pub image: Option<String>,
+    pub image_width: i32,
+    pub image_height: i32,
 }
 
 impl UiItem {
     pub fn panel(id: &str, rect: Rect, color: Color) -> UiItem {
-        UiItem {
-            id: id.into(),
-            role: Role::Panel,
-            rect,
-            text: String::new(),
-            color,
-            text_color: Color::BLACK,
-            scale: 1,
-            radius: 0,
-            action: None,
-        }
+        UiItem::base(Role::Panel, id, rect, color)
     }
 
     pub fn text(id: &str, rect: Rect, text: &str, color: Color, scale: i32) -> UiItem {
         UiItem {
-            id: id.into(),
-            role: Role::Text,
-            rect,
             text: text.into(),
-            color,
-            text_color: Color::BLACK,
             scale: scale.max(1),
-            radius: 0,
-            action: None,
+            ..UiItem::base(Role::Text, id, rect, color)
         }
     }
 
@@ -90,15 +99,89 @@ impl UiItem {
         action: &str,
     ) -> UiItem {
         UiItem {
-            id: id.into(),
-            role: Role::Button,
-            rect,
             text: text.into(),
-            color,
             text_color,
+            action: Some(action.into()),
+            ..UiItem::base(Role::Button, id, rect, color)
+        }
+    }
+
+    pub fn input(
+        id: &str,
+        rect: Rect,
+        text: &str,
+        color: Color,
+        text_color: Color,
+        scale: i32,
+    ) -> UiItem {
+        UiItem {
+            text: text.into(),
+            text_color,
+            scale: scale.max(1),
+            ..UiItem::base(Role::Input, id, rect, color)
+        }
+    }
+
+    pub fn list(id: &str, rect: Rect, color: Color, scroll: i32, scroll_max: i32) -> UiItem {
+        UiItem {
+            scroll,
+            scroll_max: scroll_max.max(0),
+            ..UiItem::base(Role::List, id, rect, color)
+        }
+    }
+
+    pub fn image(
+        id: &str,
+        rect: Rect,
+        data_base64: &str,
+        width: i32,
+        height: i32,
+    ) -> UiItem {
+        UiItem {
+            image: Some(data_base64.into()),
+            image_width: width,
+            image_height: height,
+            ..UiItem::base(Role::Image, id, rect, Color::TRANSPARENT)
+        }
+    }
+
+    fn base(role: Role, id: &str, rect: Rect, color: Color) -> UiItem {
+        UiItem {
+            id: id.into(),
+            role,
+            rect,
+            text: String::new(),
+            color,
+            text_color: Color::BLACK,
             scale: 1,
             radius: 0,
-            action: Some(action.into()),
+            action: None,
+            placeholder: String::new(),
+            focused: false,
+            clip: None,
+            scroll: 0,
+            scroll_max: 0,
+            image: None,
+            image_width: 0,
+            image_height: 0,
+        }
+    }
+
+    /// The text area inside an input field, with the field's internal padding.
+    pub fn input_text_bounds(&self) -> Rect {
+        let scale = self.scale.max(1);
+        let line_h = crate::text::GLYPH_HEIGHT * scale;
+        let x = self.rect.x + INPUT_PADDING;
+        let y = self.rect.y + (self.rect.height - line_h).max(0) / 2;
+        let width = (self.rect.width - INPUT_PADDING * 2).max(1);
+        Rect::new(x, y, width, line_h.max(1))
+    }
+
+    /// The clip a field's text and decorations use inside this item.
+    pub fn input_clip(&self) -> Rect {
+        match self.clip {
+            Some(clip) => clip.intersect(self.rect),
+            None => self.rect,
         }
     }
 }
@@ -118,40 +201,24 @@ impl UiState {
         for item in &self.items {
             match item.role {
                 Role::Panel => {
-                    let mut node = Node::fill(item.rect, item.color).with_item_id(&item.id);
-                    if item.radius > 0 {
-                        node = Node::rounded(item.rect, item.radius, item.color)
-                            .with_item_id(&item.id);
-                    }
-                    if let Some(action) = &item.action {
-                        node = node.with_action(action);
-                    }
-                    scene.insert(node);
-                }
-                Role::Text => {
-                    let mut node = Node::text(
-                        item.rect,
-                        &item.text,
-                        item.color,
-                        item.scale,
-                    )
-                    .with_item_id(&item.id);
-                    if let Some(action) = &item.action {
-                        node = node.with_action(action);
-                    }
-                    scene.insert(node);
-                }
-                Role::Button => {
-                    let mut background = if item.radius > 0 {
+                    let node = if item.radius > 0 {
                         Node::rounded(item.rect, item.radius, item.color)
                     } else {
                         Node::fill(item.rect, item.color)
-                    }
-                    .with_item_id(&item.id);
-                    if let Some(action) = &item.action {
-                        background = background.with_action(action);
-                    }
-                    scene.insert(background);
+                    };
+                    scene.insert(decorate_with_action(node, item));
+                }
+                Role::Text => {
+                    let node = Node::text(item.rect, &item.text, item.color, item.scale);
+                    scene.insert(decorate_with_action(node, item));
+                }
+                Role::Button => {
+                    let background = if item.radius > 0 {
+                        Node::rounded(item.rect, item.radius, item.color)
+                    } else {
+                        Node::fill(item.rect, item.color)
+                    };
+                    scene.insert(decorate_with_action(background, item));
 
                     if !item.text.is_empty() {
                         let (width, height) = text_size(&item.text, item.scale);
@@ -159,19 +226,79 @@ impl UiState {
                         let y = item.rect.y + (item.rect.height - height).max(0) / 2;
                         let bounds = Rect::new(x, y, width.max(1), height.max(1))
                             .intersect(item.rect);
-                        let mut label = Node::text(
-                            bounds,
+                        let label =
+                            Node::text(bounds, &item.text, item.text_color, item.scale);
+                        scene.insert(decorate_with_action(label, item));
+                    }
+                }
+                Role::Input => {
+                    let background = if item.radius > 0 {
+                        Node::rounded(item.rect, item.radius, item.color)
+                    } else {
+                        Node::fill(item.rect, item.color)
+                    };
+                    // An input focuses on press; its action field is not a press
+                    // action, so the click does not submit the field.
+                    scene.insert(decorate(background, item));
+                    let text_bounds = item.input_text_bounds();
+                    let clip = item.input_clip();
+                    if !item.text.is_empty() {
+                        let mut node = Node::text(
+                            text_bounds,
                             &item.text,
                             item.text_color,
                             item.scale,
                         )
                         .with_item_id(&item.id);
-                        if let Some(action) = &item.action {
-                            label = label.with_action(action);
-                        }
-                        scene.insert(label);
+                        node.clip = Some(clip);
+                        scene.insert(node);
+                    } else if !item.placeholder.is_empty() {
+                        let muted = Color::rgba(
+                            item.text_color.r,
+                            item.text_color.g,
+                            item.text_color.b,
+                            128,
+                        );
+                        let mut node = Node::text(
+                            text_bounds,
+                            &item.placeholder,
+                            muted,
+                            item.scale,
+                        )
+                        .with_item_id(&item.id);
+                        node.clip = Some(clip);
+                        scene.insert(node);
                     }
                 }
+                Role::List => {
+                    let background = if item.radius > 0 {
+                        Node::rounded(item.rect, item.radius, item.color)
+                    } else {
+                        Node::fill(item.rect, item.color)
+                    };
+                    scene.insert(decorate(background, item));
+                }
+                Role::Image => {
+                    let node = match &item.image {
+                        Some(data) => match crate::image::decode_rgba_base64(
+                            data,
+                            item.image_width,
+                            item.image_height,
+                        ) {
+                            Ok(image) => Node::image(item.rect, image),
+                            Err(_) => Node::fill(item.rect, item.color),
+                        },
+                        None => Node::fill(item.rect, item.color),
+                    };
+                    scene.insert(decorate_with_action(node, item));
+                }
+            }
+        }
+        // List scrollbars paint above the rows that follow the list in the
+        // item order.
+        for item in &self.items {
+            if item.role == Role::List {
+                insert_list_scrollbar(scene, item);
             }
         }
     }
@@ -209,6 +336,69 @@ impl UiState {
     }
 }
 
+fn decorate(mut node: Node, item: &UiItem) -> Node {
+    node = node.with_item_id(&item.id);
+    if let Some(clip) = item.clip {
+        node.clip = Some(clip);
+    }
+    node
+}
+
+fn decorate_with_action(mut node: Node, item: &UiItem) -> Node {
+    node = decorate(node, item);
+    if let Some(action) = &item.action {
+        node = node.with_action(action);
+    }
+    node
+}
+
+fn insert_list_scrollbar(scene: &mut Scene, item: &UiItem) {
+    if item.scroll_max <= 0 || item.rect.height <= 8 || item.rect.width <= 8 {
+        return;
+    }
+    let track = Rect::new(
+        item.rect.right() - 6,
+        item.rect.y + 2,
+        4,
+        item.rect.height - 4,
+    );
+    if track.is_empty() {
+        return;
+    }
+    let mut track_node = Node::fill(
+        track,
+        Color::rgba(
+            item.text_color.r,
+            item.text_color.g,
+            item.text_color.b,
+            60,
+        ),
+    )
+    .with_item_id(&item.id);
+    track_node.clip = Some(item.rect);
+    scene.insert(track_node);
+
+    let content = item.rect.height as i64 + item.scroll_max as i64;
+    let thumb_h = ((track.height as i64 * item.rect.height as i64) / content.max(1))
+        .clamp(6, track.height as i64) as i32;
+    let scroll = item.scroll.clamp(0, item.scroll_max);
+    let travel = (track.height - thumb_h).max(0);
+    let thumb_y = track.y
+        + ((travel as i64 * scroll as i64) / item.scroll_max.max(1) as i64) as i32;
+    let mut thumb_node = Node::fill(
+        Rect::new(track.x, thumb_y, track.width, thumb_h),
+        Color::rgba(
+            item.text_color.r,
+            item.text_color.g,
+            item.text_color.b,
+            170,
+        ),
+    )
+    .with_item_id(&item.id);
+    thumb_node.clip = Some(item.rect);
+    scene.insert(thumb_node);
+}
+
 fn item_to_json(item: &UiItem) -> Json {
     Json::Obj(vec![
         ("id".into(), Json::Str(item.id.clone())),
@@ -237,6 +427,32 @@ fn item_to_json(item: &UiItem) -> Json {
                 .map(|value| Json::Str(value.clone()))
                 .unwrap_or(Json::Null),
         ),
+        ("placeholder".into(), Json::Str(item.placeholder.clone())),
+        ("focused".into(), Json::Bool(item.focused)),
+        (
+            "clip".into(),
+            item.clip
+                .map(|rect| {
+                    Json::Arr(vec![
+                        Json::Int(rect.x as i64),
+                        Json::Int(rect.y as i64),
+                        Json::Int(rect.width as i64),
+                        Json::Int(rect.height as i64),
+                    ])
+                })
+                .unwrap_or(Json::Null),
+        ),
+        ("scroll".into(), Json::Int(item.scroll as i64)),
+        ("scroll_max".into(), Json::Int(item.scroll_max as i64)),
+        (
+            "image".into(),
+            item.image
+                .as_ref()
+                .map(|value| Json::Str(value.clone()))
+                .unwrap_or(Json::Null),
+        ),
+        ("image_width".into(), Json::Int(item.image_width as i64)),
+        ("image_height".into(), Json::Int(item.image_height as i64)),
     ])
 }
 
@@ -289,6 +505,34 @@ fn item_from_json(value: &Json) -> Result<UiItem, String> {
         Some(Json::Null) | None => None,
         Some(_) => return Err("action must be a string or null".into()),
     };
+    let placeholder = value
+        .get("placeholder")
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string();
+    let focused = json_bool(value.get("focused")).unwrap_or(false);
+    let clip = match value.get("clip") {
+        Some(Json::Null) | None => None,
+        Some(item_value) => Some(rect_from_json(item_value, "clip")?),
+    };
+    let scroll = value.get("scroll").and_then(Json::as_i64).unwrap_or(0) as i32;
+    let scroll_max = value
+        .get("scroll_max")
+        .and_then(Json::as_i64)
+        .unwrap_or(0) as i32;
+    let image = match value.get("image") {
+        Some(Json::Str(image)) => Some(image.clone()),
+        Some(Json::Null) | None => None,
+        Some(_) => return Err("image must be a base64 string or null".into()),
+    };
+    let image_width = value
+        .get("image_width")
+        .and_then(Json::as_i64)
+        .unwrap_or(0) as i32;
+    let image_height = value
+        .get("image_height")
+        .and_then(Json::as_i64)
+        .unwrap_or(0) as i32;
     Ok(UiItem {
         id,
         role,
@@ -299,7 +543,43 @@ fn item_from_json(value: &Json) -> Result<UiItem, String> {
         scale: scale.max(1),
         radius,
         action,
+        placeholder,
+        focused,
+        clip,
+        scroll,
+        scroll_max: scroll_max.max(0),
+        image,
+        image_width,
+        image_height,
     })
+}
+
+fn rect_from_json(value: &Json, name: &str) -> Result<Rect, String> {
+    let values = value
+        .as_arr()
+        .ok_or_else(|| format!("{name} needs [x,y,width,height]"))?;
+    if values.len() != 4 {
+        return Err(format!("{name} needs [x,y,width,height]"));
+    }
+    let mut coords = [0i32; 4];
+    for (index, entry) in values.iter().enumerate() {
+        coords[index] = entry
+            .as_i64()
+            .ok_or_else(|| format!("{name} entries must be integers"))?
+            as i32;
+    }
+    Ok(Rect::new(coords[0], coords[1], coords[2], coords[3]))
+}
+
+fn json_bool(value: Option<&Json>) -> Option<bool> {
+    match value {
+        Some(Json::Bool(flag)) => Some(*flag),
+        Some(Json::Int(number)) => Some(*number != 0),
+        Some(Json::Str(text)) => {
+            Some(!matches!(text.as_str(), "" | "0" | "off" | "false"))
+        }
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,6 +588,7 @@ pub enum ActionKind {
     Release,
     Key,
     Text,
+    Scroll,
 }
 
 impl ActionKind {
@@ -317,6 +598,7 @@ impl ActionKind {
             ActionKind::Release => "release",
             ActionKind::Key => "key",
             ActionKind::Text => "text",
+            ActionKind::Scroll => "scroll",
         }
     }
 
@@ -326,6 +608,7 @@ impl ActionKind {
             "release" => Some(ActionKind::Release),
             "key" => Some(ActionKind::Key),
             "text" => Some(ActionKind::Text),
+            "scroll" => Some(ActionKind::Scroll),
             _ => None,
         }
     }
@@ -557,6 +840,100 @@ mod tests {
         scene.paint(&mut frame);
         assert_eq!(frame.pixel(0, 0), Color::BLACK);
         assert_eq!(frame.pixel(12, 12), Color::WHITE);
+    }
+
+    #[test]
+    fn widget_items_roundtrip_all_fields() {
+        let mut input = UiItem::input(
+            "name",
+            Rect::new(10, 10, 80, 20),
+            "Ada",
+            Color::rgba(0x16, 0x1e, 0x2b, 255),
+            Color::WHITE,
+            1,
+        );
+        input.placeholder = "Type a name".into();
+        input.focused = true;
+        input.clip = Some(Rect::new(10, 10, 60, 20));
+        let mut list = UiItem::list(
+            "rows",
+            Rect::new(10, 40, 80, 40),
+            Color::BLACK,
+            24,
+            200,
+        );
+        list.text_color = Color::WHITE;
+        let image = UiItem::image(
+            "dot",
+            Rect::new(10, 90, 16, 16),
+            "/////w==",
+            1,
+            1,
+        );
+        let state = UiState {
+            app: "widgets".into(),
+            title: "Widgets".into(),
+            revision: 3,
+            items: vec![input.clone(), list.clone(), image.clone()],
+        };
+        let line = Message::State(state.clone()).to_line();
+        let parsed = Message::parse_line(&line).unwrap();
+        assert_eq!(parsed, Message::State(state));
+        assert_eq!(Role::parse("input"), Some(Role::Input));
+        assert_eq!(Role::parse("list"), Some(Role::List));
+        assert_eq!(Role::parse("image"), Some(Role::Image));
+        assert_eq!(ActionKind::parse("scroll"), Some(ActionKind::Scroll));
+        assert!(Role::Input.focusable());
+        assert!(!Role::Panel.focusable());
+    }
+
+    #[test]
+    fn input_list_and_image_paint_and_clip_in_the_scene() {
+        let mut input = UiItem::input(
+            "name",
+            Rect::new(0, 0, 60, 20),
+            "ab",
+            Color::BLACK,
+            Color::WHITE,
+            1,
+        );
+        input.placeholder = "name".into();
+        let mut list = UiItem::list(
+            "rows",
+            Rect::new(0, 24, 60, 40),
+            Color::BLACK,
+            10,
+            100,
+        );
+        list.text_color = Color::WHITE;
+        let mut row = UiItem::text(
+            "row_0",
+            Rect::new(0, 26, 60, 10),
+            "row",
+            Color::RED,
+            1,
+        );
+        row.clip = Some(Rect::new(0, 24, 30, 40));
+        let image = UiItem::image("dot", Rect::new(40, 0, 8, 8), "/////w==", 1, 1);
+        let state = UiState {
+            app: "widgets".into(),
+            title: "Widgets".into(),
+            revision: 1,
+            items: vec![input, list, row, image],
+        };
+        let mut scene = Scene::new();
+        state.apply_to(&mut scene);
+        let mut frame = crate::pixel::FrameBuffer::new(60, 64);
+        scene.paint(&mut frame);
+        assert_eq!(frame.pixel(44, 4), Color::WHITE, "the image painted");
+        assert_eq!(frame.pixel(0, 30), Color::RED, "the list row painted");
+        assert_eq!(frame.pixel(45, 30), Color::BLACK, "and was clipped at the list edge");
+        let row_hit = scene.hit_test(5, 30).unwrap();
+        assert_eq!(scene.node(row_hit).unwrap().item_id.as_deref(), Some("row_0"));
+        let list_hit = scene.hit_test(45, 30).unwrap();
+        assert_eq!(scene.node(list_hit).unwrap().item_id.as_deref(), Some("rows"));
+        let input_hit = scene.hit_test(5, 5).unwrap();
+        assert_eq!(scene.node(input_hit).unwrap().item_id.as_deref(), Some("name"));
     }
 
     #[test]

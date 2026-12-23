@@ -141,6 +141,10 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// IME composition text that is shown locally but not committed yet.
+    Preedit {
+        text: String,
+    },
     Touch {
         id: i32,
         x: i32,
@@ -217,6 +221,9 @@ impl InputState {
             }
             InputEvent::Text { text } => {
                 outcome.text = Some(text);
+                outcome.focused = self.focused;
+            }
+            InputEvent::Preedit { .. } => {
                 outcome.focused = self.focused;
             }
             InputEvent::Touch { x, y, phase, .. } => {

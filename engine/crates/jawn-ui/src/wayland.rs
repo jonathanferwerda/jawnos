@@ -24,6 +24,9 @@ use wayland_client::{
     },
     Connection, Dispatch, EventQueue, QueueHandle, WEnum,
 };
+use wayland_protocols::wp::text_input::zv3::client::{
+    zwp_text_input_manager_v3, zwp_text_input_v3,
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::geometry::Rect;
@@ -77,6 +80,11 @@ struct State {
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     touch: Option<wl_touch::WlTouch>,
+    text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
+    ime_active: bool,
+    ime_preedit: String,
+    ime_commit: String,
     modifiers: Modifiers,
     pointer_pos: (i32, i32),
     input_events: VecDeque<InputEvent>,
@@ -105,6 +113,11 @@ impl State {
             pointer: None,
             keyboard: None,
             touch: None,
+            text_input_manager: None,
+            text_input: None,
+            ime_active: false,
+            ime_preedit: String::new(),
+            ime_commit: String::new(),
             modifiers: Modifiers::default(),
             pointer_pos: (0, 0),
             input_events: VecDeque::new(),
@@ -141,6 +154,50 @@ impl State {
         }
         self.file = None;
         self.in_flight = false;
+    }
+
+    fn ensure_text_input(&mut self, qh: &QueueHandle<State>) {
+        if self.text_input.is_some() {
+            return;
+        }
+        let (Some(manager), Some(seat)) = (
+            self.text_input_manager.clone(),
+            self.seat.clone(),
+        ) else {
+            return;
+        };
+        let text_input = manager.get_text_input(&seat, qh, ());
+        if self.ime_active {
+            text_input.enable();
+            text_input.set_content_type(
+                zwp_text_input_v3::ContentHint::None,
+                zwp_text_input_v3::ContentPurpose::Normal,
+            );
+            text_input.commit();
+        }
+        self.text_input = Some(text_input);
+    }
+
+    fn set_ime_active(&mut self, active: bool) -> bool {
+        if active == self.ime_active {
+            return false;
+        }
+        self.ime_active = active;
+        if let Some(text_input) = self.text_input.as_ref() {
+            if active {
+                text_input.enable();
+                text_input.set_content_type(
+                    zwp_text_input_v3::ContentHint::None,
+                    zwp_text_input_v3::ContentPurpose::Normal,
+                );
+            } else {
+                text_input.disable();
+                self.ime_preedit.clear();
+                self.ime_commit.clear();
+            }
+            text_input.commit();
+        }
+        true
     }
 
     fn init_xdg(&mut self, qh: &QueueHandle<State>) {
@@ -401,6 +458,14 @@ impl WaylandWindow {
     pub fn take_input(&mut self) -> Vec<InputEvent> {
         self.state.input_events.drain(..).collect()
     }
+
+    /// Enable or disable the compositor's text-input/IME object with focus.
+    pub fn set_ime_active(&mut self, active: bool) -> Result<(), String> {
+        if !self.state.set_ime_active(active) {
+            return Ok(());
+        }
+        self.event_queue.flush().map_err(|e| e.to_string())
+    }
 }
 
 impl State {
@@ -453,6 +518,7 @@ impl WaylandHost {
         for event in events {
             self.host.input(event);
         }
+        let _ = self.window.set_ime_active(self.host.ime_active());
         count
     }
 
@@ -616,6 +682,18 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                         qh,
                         (),
                     ));
+                    state.ensure_text_input(qh);
+                }
+                "zwp_text_input_manager_v3" => {
+                    state.text_input_manager = Some(
+                        registry.bind::<zwp_text_input_manager_v3::ZwpTextInputManagerV3, _, _>(
+                            name,
+                            version.min(1),
+                            qh,
+                            (),
+                        ),
+                    );
+                    state.ensure_text_input(qh);
                 }
                 _ => {}
             }
@@ -870,6 +948,40 @@ impl Dispatch<wl_touch::WlTouch, ()> for State {
     }
 }
 
+impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
+    fn event(
+        state: &mut Self,
+        _text_input: &zwp_text_input_v3::ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_text_input_v3::Event::PreeditString { text, .. } => {
+                state.ime_preedit = text.unwrap_or_default();
+            }
+            zwp_text_input_v3::Event::CommitString { text } => {
+                state.ime_commit = text.unwrap_or_default();
+            }
+            zwp_text_input_v3::Event::Done { .. } => {
+                let preedit = std::mem::take(&mut state.ime_preedit);
+                let commit = std::mem::take(&mut state.ime_commit);
+                state
+                    .input_events
+                    .push_back(InputEvent::Preedit { text: preedit });
+                if !commit.is_empty() {
+                    state
+                        .input_events
+                        .push_back(InputEvent::Text { text: commit });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(State: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);

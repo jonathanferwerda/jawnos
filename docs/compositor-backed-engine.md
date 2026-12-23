@@ -610,9 +610,27 @@ channel) remain.
   `scripts/engine_ui_bridge.pl` share one screen registry in
   `lib/JawnOS/Domain/UiProtocol.pm` (`ui_protocol_item`/`panel`/`text`/`button`,
   `ui_protocol_state`, `ui_protocol_action`). The Clock screen is the first
-  protocol screen (`clock.refresh`). The widget/role set (input/IME, list/scroll,
-  image, focus), the per-window solo/coordinator switch and the next app ports
-  remain. Tests: `t/2108-engine-ui-protocol.t`.
+  protocol screen (`clock.refresh`). The per-window solo/coordinator switch and
+  the next app ports remain. Tests: `t/2108-engine-ui-protocol.t`.
+- **A1 widget/role set landed 2026-12-23:** the protocol adds `input` (value,
+  placeholder, caret, focus), `list` (scroll offset/extent, wheel `scroll`
+  actions, keyboard Up/Down/PageUp/PageDown/Home/End, a painted scrollbar) and
+  `image` (base64 raw RGBA decoded by `src/image.rs` into `Paint::Image`), plus
+  node clip rectangles and engine-owned focus (`Tab`/`Shift+Tab`, a focus ring,
+  focus surviving state snapshots, the Manager `focused` hint). Inputs emit
+  `text` actions for characters/IME commits (a local `Preedit` event shows the
+  composition and clears on commit), and Wayland binds
+  `zwp_text_input_manager_v3`/`zwp_text_input_v3` to enable the IME with input
+  focus and carry preedit/commit strings. The Perl builders
+  (`ui_protocol_input`/`list`/`image`/`image_rgba`) and a self-contained
+  `widgets` demo screen drive `examples/screen.rs` through the live bridge.
+  Verified on the table (Sway 1.12, `wayland-1`, 2026-12-23): the 480x320 screen
+  presented one frame over five idle seconds; clicking the input and typing `ada`,
+  selecting row 0, pressing Down twice, a wheel notch over the list and the Add
+  button emitted the expected `text`/`press`/`key`/`scroll` actions (13 frames);
+  the screenshot showed the focus ring `#4da3ff`, the 16x16 RGBA logo colours
+  and the typed text. Tests: the crate's widget tests and
+  `t/2109-engine-ui-widgets.t`.
 - **SpiderMonkey backend landed 2026-12-23:** feature `spidermonkey` in
   `engine/crates/jawn-web/Cargo.toml` links the system SpiderMonkey 128 through
   `c/spidermonkey_shim.cpp` (compiled by `build.rs` with `MOZJS_INCLUDE_DIR` and

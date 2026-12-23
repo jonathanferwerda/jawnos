@@ -6,7 +6,10 @@
 //! Later slices add trees/clips, textures, text and a wgpu backend without
 //! changing the damage contract.
 
+use std::sync::Arc;
+
 use crate::geometry::Rect;
+use crate::image::ImageData;
 use crate::pixel::Color;
 use crate::renderer::RenderTarget;
 use crate::shape;
@@ -34,6 +37,9 @@ pub struct Node {
     pub action: Option<String>,
     /// Stable state-item identity the action names as its target.
     pub item_id: Option<String>,
+    /// Optional clip rectangle (list rows, inline fields); hit-testing and
+    /// painting both honour it.
+    pub clip: Option<Rect>,
 }
 
 /// The kinds of mark one node can paint.
@@ -43,6 +49,7 @@ pub enum Paint {
     RoundedRect { radius: i32 },
     Circle,
     Text { text: String, scale: i32 },
+    Image { data: Arc<ImageData> },
 }
 
 impl Node {
@@ -54,6 +61,7 @@ impl Node {
             paint: Paint::Fill,
             action: None,
             item_id: None,
+            clip: None,
         }
     }
 
@@ -79,6 +87,20 @@ impl Node {
             },
             ..Node::fill(bounds, color)
         }
+    }
+
+    pub fn image(bounds: Rect, data: ImageData) -> Node {
+        Node {
+            paint: Paint::Image {
+                data: Arc::new(data),
+            },
+            ..Node::fill(bounds, Color::TRANSPARENT)
+        }
+    }
+
+    pub fn with_clip(mut self, clip: Rect) -> Node {
+        self.clip = Some(clip);
+        self
     }
 
     pub fn with_action(mut self, action: &str) -> Node {
@@ -185,7 +207,11 @@ impl Scene {
             .enumerate()
             .rev()
             .find_map(|(index, entry)| match entry {
-                Some(node) if node.visible && node.bounds.contains(x, y) => {
+                Some(node)
+                    if node.visible
+                        && node.bounds.contains(x, y)
+                        && node.clip.map_or(true, |clip| clip.contains(x, y)) =>
+                {
                     Some(NodeId(index as u32))
                 }
                 _ => None,
@@ -262,15 +288,12 @@ impl Scene {
             if !node.visible {
                 continue;
             }
-            match &node.paint {
-                Paint::Fill => target.fill_rect(node.bounds, node.color),
-                Paint::RoundedRect { radius } => {
-                    shape::rounded_rect(target, node.bounds, *radius, node.color)
+            match node.clip {
+                Some(clip) => {
+                    let mut clipped = ClippedTarget { inner: target, clip };
+                    paint_node(&mut clipped, node);
                 }
-                Paint::Circle => shape::circle(target, node.bounds, node.color),
-                Paint::Text { text, scale } => {
-                    text::draw_text(target, node.bounds, text, *scale, node.color)
-                }
+                None => paint_node(target, node),
             }
         }
     }
@@ -298,6 +321,52 @@ impl Scene {
             Some(current) => current.union(rect),
             None => rect,
         });
+    }
+}
+
+fn paint_node<R: RenderTarget + ?Sized>(target: &mut R, node: &Node) {
+    match &node.paint {
+        Paint::Fill => target.fill_rect(node.bounds, node.color),
+        Paint::RoundedRect { radius } => {
+            shape::rounded_rect(target, node.bounds, *radius, node.color)
+        }
+        Paint::Circle => shape::circle(target, node.bounds, node.color),
+        Paint::Text { text, scale } => {
+            text::draw_text(target, node.bounds, text, *scale, node.color)
+        }
+        Paint::Image { data } => paint_image(target, node.bounds, data),
+    }
+}
+
+fn paint_image<R: RenderTarget + ?Sized>(target: &mut R, bounds: Rect, data: &ImageData) {
+    if data.width == 0 || data.height == 0 || bounds.is_empty() {
+        return;
+    }
+    let img_w = data.width as i64;
+    let img_h = data.height as i64;
+    let bw = bounds.width as i64;
+    let bh = bounds.height as i64;
+    for sy in 0..data.height {
+        let y0 = bounds.y as i64 + (sy as i64 * bh) / img_h;
+        let y1 = bounds.y as i64 + ((sy as i64 + 1) * bh) / img_h;
+        if y1 <= y0 {
+            continue;
+        }
+        for sx in 0..data.width {
+            let color = data.pixels[(sy * data.width + sx) as usize];
+            if color.a == 0 {
+                continue;
+            }
+            let x0 = bounds.x as i64 + (sx as i64 * bw) / img_w;
+            let x1 = bounds.x as i64 + ((sx as i64 + 1) * bw) / img_w;
+            if x1 <= x0 {
+                continue;
+            }
+            target.fill_rect(
+                Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32),
+                color,
+            );
+        }
     }
 }
 
@@ -518,5 +587,40 @@ mod tests {
             .with_action("clock.snooze");
         assert_eq!(node.item_id.as_deref(), Some("snooze"));
         assert_eq!(node.action.as_deref(), Some("clock.snooze"));
+    }
+
+    #[test]
+    fn node_clip_limits_painting_and_hit_testing() {
+        let mut scene = Scene::new();
+        let back = scene.insert(Node::fill(rect(0, 0, 10, 10), Color::BLACK));
+        let row = scene.insert(
+            Node::fill(rect(2, 2, 8, 8), Color::WHITE)
+                .with_item_id("row")
+                .with_clip(rect(2, 2, 4, 4)),
+        );
+        let mut target = FrameBuffer::new(10, 10);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(3, 3), Color::WHITE, "inside the clip");
+        assert_eq!(target.pixel(8, 8), Color::BLACK, "clipped outside");
+        assert_eq!(scene.hit_test(3, 3), Some(row));
+        assert_eq!(scene.hit_test(8, 8), Some(back));
+    }
+
+    #[test]
+    fn image_paint_scales_pixels_into_bounds() {
+        use crate::image::ImageData;
+        let data = ImageData {
+            width: 2,
+            height: 1,
+            pixels: vec![Color::RED, Color::rgba(0, 0, 255, 255)],
+        };
+        let mut scene = Scene::new();
+        scene.insert(Node::image(rect(0, 0, 4, 2), data));
+        let mut target = FrameBuffer::new(4, 2);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(0, 0), Color::RED);
+        assert_eq!(target.pixel(1, 1), Color::RED);
+        assert_eq!(target.pixel(2, 0), Color::rgba(0, 0, 255, 255));
+        assert_eq!(target.pixel(3, 1), Color::rgba(0, 0, 255, 255));
     }
 }

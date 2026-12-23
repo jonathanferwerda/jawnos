@@ -70,16 +70,16 @@ my $root = $ENV{'JAWNOS_ROOT'} || abs_path("$FindBin::Bin/..");
 unshift @INC, "$root/lib" if -d "$root/lib";
 require JawnOS::Domain::Loader;
 
-if (!defined $opt{'state_command'}) {
+if (!subs::ui_protocol_known($opt{'app'})) {
+	print STDERR "engine_ui_bridge: unknown app '$opt{'app'}'\n";
+	exit 2;
+}
+
+if (!defined $opt{'state_command'} && !subs::ui_protocol_local($opt{'app'})) {
 	chdir $root or die "engine_ui_bridge: no jawnos tree at $root: $!\n";
 	# A bare script is not a Manager worker; Manager.pl returns the app object.
 	$ENV{PURPOSE} = '';
 	require './perl/Manager.pl';
-}
-
-if (!subs::ui_protocol_known($opt{'app'})) {
-	print STDERR "engine_ui_bridge: unknown app '$opt{'app'}'\n";
-	exit 2;
 }
 
 my $json = JSON::PP->new->canonical;

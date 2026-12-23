@@ -16,6 +16,7 @@ use warnings;
 use utf8;
 
 use JSON::PP ();
+use MIME::Base64 ();
 use POSIX ();
 
 our %UI_PROTOCOL_APP;
@@ -44,6 +45,14 @@ sub ui_protocol_item {
 	my $radius = defined $opt{'radius'} ? int($opt{'radius'}) : 0;
 	$radius = 0 if $radius < 0;
 	my $action = defined $opt{'action'} && length "$opt{'action'}" ? "$opt{'action'}" : undef;
+	my $clip;
+	if (ref $opt{'clip'} eq 'ARRAY' && @{ $opt{'clip'} } >= 4) {
+		$clip = [ map { int($_ || 0) } @{ $opt{'clip'} }[0 .. 3] ];
+	}
+	my $scroll = defined $opt{'scroll'} ? int($opt{'scroll'}) : 0;
+	my $scroll_max = defined $opt{'scroll_max'} ? int($opt{'scroll_max'}) : 0;
+	$scroll_max = 0 if $scroll_max < 0;
+	my $image = defined $opt{'image'} && length "$opt{'image'}" ? "$opt{'image'}" : undef;
 	return {
 		id => defined $id ? "$id" : '',
 		role => "$role",
@@ -54,6 +63,14 @@ sub ui_protocol_item {
 		scale => $scale,
 		radius => $radius,
 		action => $action,
+		placeholder => defined $opt{'placeholder'} ? "$opt{'placeholder'}" : '',
+		focused => $opt{'focused'} ? 1 : 0,
+		clip => $clip,
+		scroll => $scroll,
+		scroll_max => $scroll_max,
+		image => $image,
+		image_width => defined $opt{'image_width'} ? int($opt{'image_width'}) : 0,
+		image_height => defined $opt{'image_height'} ? int($opt{'image_height'}) : 0,
 	};
 }
 
@@ -71,6 +88,31 @@ sub ui_protocol_button {
 	my ($id, $rect, $text, $color, $text_color, $action, %opt) = @_;
 	return ui_protocol_item('button', $id, $rect, %opt,
 		text => $text, color => $color, text_color => $text_color, action => $action);
+}
+
+sub ui_protocol_input {
+	my ($id, $rect, $text, $color, $text_color, $scale, %opt) = @_;
+	return ui_protocol_item('input', $id, $rect, %opt,
+		text => $text, color => $color, text_color => $text_color, scale => $scale);
+}
+
+sub ui_protocol_list {
+	my ($id, $rect, $color, $scroll, $scroll_max, %opt) = @_;
+	return ui_protocol_item('list', $id, $rect, %opt,
+		color => $color, scroll => $scroll, scroll_max => $scroll_max);
+}
+
+sub ui_protocol_image {
+	my ($id, $rect, $base64, $image_width, $image_height, %opt) = @_;
+	return ui_protocol_item('image', $id, $rect, %opt,
+		image => $base64, image_width => $image_width, image_height => $image_height);
+}
+
+sub ui_protocol_image_rgba {
+	my ($id, $rect, $image_width, $image_height, $bytes, %opt) = @_;
+	$bytes = '' unless defined $bytes;
+	return ui_protocol_image($id, $rect, MIME::Base64::encode_base64($bytes, ''),
+		$image_width, $image_height, %opt);
 }
 
 # Translated UI sentence when the house language catalog is loaded (the app
@@ -123,6 +165,7 @@ sub ui_protocol_register {
 		source => $def{'source'},
 		screen => $def{'screen'},
 		action => $def{'action'},
+		local => $def{'local'} ? 1 : 0,
 	};
 	return 1;
 }
@@ -134,6 +177,13 @@ sub ui_protocol_apps {
 sub ui_protocol_known {
 	my ($app) = @_;
 	return defined $app && ref $UI_PROTOCOL_APP{$app} eq 'HASH' ? 1 : 0;
+}
+
+# True when the screen's source is self-contained and needs no Manager.pl.
+sub ui_protocol_local {
+	my ($app) = @_;
+	my $def = $UI_PROTOCOL_APP{$app};
+	return ref $def eq 'HASH' && $def->{'local'} ? 1 : 0;
 }
 
 # Build one `state` line for an app. A supplied `$raw_state` replaces the app's
@@ -421,6 +471,185 @@ sub _ui_protocol_clock_action {
 	}
 	return { handled => 0 };
 }
+
+# --- Widgets: the protocol widget/role demo screen -------------------------
+
+our %UI_PROTOCOL_WIDGETS;
+our $UI_PROTOCOL_WIDGETS_IMAGE;
+
+sub _ui_protocol_widgets_state {
+	$UI_PROTOCOL_WIDGETS{'text'} = '' unless defined $UI_PROTOCOL_WIDGETS{'text'};
+	$UI_PROTOCOL_WIDGETS{'scroll'} = 0 unless defined $UI_PROTOCOL_WIDGETS{'scroll'};
+	$UI_PROTOCOL_WIDGETS{'selected'} = -1 unless defined $UI_PROTOCOL_WIDGETS{'selected'};
+	$UI_PROTOCOL_WIDGETS{'count'} = 0 unless defined $UI_PROTOCOL_WIDGETS{'count'};
+	return \%UI_PROTOCOL_WIDGETS;
+}
+
+sub _ui_protocol_widgets_image {
+	return $UI_PROTOCOL_WIDGETS_IMAGE if defined $UI_PROTOCOL_WIDGETS_IMAGE;
+	my @colours = ([ 240, 96, 96 ], [ 240, 192, 96 ], [ 96, 192, 128 ], [ 96, 160, 224 ]);
+	my $bytes = '';
+	for my $y (0 .. 15) {
+		for my $x (0 .. 15) {
+			my $c = $colours[(int($x / 8) + int($y / 8)) % 4];
+			$bytes .= pack('C4', $c->[0], $c->[1], $c->[2], 255);
+		}
+	}
+	$UI_PROTOCOL_WIDGETS_IMAGE = MIME::Base64::encode_base64($bytes, '');
+	return $UI_PROTOCOL_WIDGETS_IMAGE;
+}
+
+sub _ui_protocol_widgets_screen {
+	my ($raw, $width, $height) = @_;
+	my $state = ref $raw eq 'HASH' ? $raw : _ui_protocol_widgets_state();
+	my $w = int($width || 0) || 480;
+	$w = 240 if $w < 240;
+	my $h = int($height || 0) || 320;
+	$h = 180 if $h < 180;
+	my $pad = 16;
+
+	my @items = (
+		ui_protocol_panel('bg', [ 0, 0, $w, $h ], '#0d1117'),
+		ui_protocol_text('title', [ $pad, $pad, $w - $pad * 2, 14 ],
+			_ui_protocol_ui('Widgets'), '#ffffff', 2),
+	);
+	my $img_y = $pad + 24;
+	push @items, ui_protocol_image('logo', [ $pad, $img_y, 48, 48 ],
+		_ui_protocol_widgets_image(), 16, 16);
+	push @items, ui_protocol_text('value', [ $pad + 60, $img_y + 8, $w - $pad * 2 - 60, 16 ],
+		sprintf('%s: %s', _ui_protocol_ui('Count'), $state->{'count'} // 0), '#a0afc3', 1);
+
+	my $input_y = $img_y + 64;
+	my $input_h = 30;
+	push @items, ui_protocol_input('name', [ $pad, $input_y, $w - $pad * 2, $input_h ],
+		defined $state->{'text'} ? $state->{'text'} : '', '#161e2b', '#ffffff', 2,
+		placeholder => _ui_protocol_ui('Type a name'), radius => 6);
+
+	my $button_h = 28;
+	my $list_y = $input_y + $input_h + $pad;
+	my $list_h = $h - $list_y - $pad - $button_h - $pad;
+	$list_h = 40 if $list_h < 40;
+	my $row_h = 24;
+	my $rows = 12;
+	my $viewport = $list_h - 8;
+	$viewport = 1 if $viewport < 1;
+	my $scroll_max = $rows * $row_h - $viewport;
+	$scroll_max = 0 if $scroll_max < 0;
+	$state->{'scroll_max'} = $scroll_max;
+	my $scroll = int($state->{'scroll'} || 0);
+	$scroll = 0 if $scroll < 0;
+	$scroll = $scroll_max if $scroll > $scroll_max;
+	$state->{'scroll'} = $scroll;
+
+	push @items, ui_protocol_list('rows', [ $pad, $list_y, $w - $pad * 2, $list_h ],
+		'#111927', $scroll, $scroll_max, text_color => '#ffffff', radius => 6);
+	my $clip = [ $pad + 2, $list_y + 2, $w - $pad * 2 - 10, $list_h - 4 ];
+	for my $i (0 .. $rows - 1) {
+		my $y = $list_y + 4 + $i * $row_h - $scroll;
+		my $selected = int($state->{'selected'} // -1) == $i;
+		push @items, ui_protocol_button("row_$i",
+			[ $pad + 4, $y, $w - $pad * 2 - 16, $row_h - 2 ],
+			sprintf('%s %d', _ui_protocol_ui('Row'), $i + 1),
+			$selected ? '#264a6e' : '#182636', '#ffffff', "widgets.select:$i",
+			radius => 4, clip => $clip, scale => 1);
+	}
+
+	my $button_y = $h - $pad - $button_h;
+	push @items, ui_protocol_button('add', [ $pad, $button_y, 110, $button_h ],
+		_ui_protocol_ui('Add'), '#233044', '#ffffff', 'widgets.add', radius => 6);
+	push @items, ui_protocol_button('clear', [ $pad + 122, $button_y, 110, $button_h ],
+		_ui_protocol_ui('Clear'), '#233044', '#ffffff', 'widgets.clear', radius => 6);
+	return \@items;
+}
+
+sub _ui_protocol_widgets_scroll {
+	my ($delta) = @_;
+	my $state = _ui_protocol_widgets_state();
+	my $max = int($state->{'scroll_max'} || 0);
+	my $next = int($state->{'scroll'} || 0) + int($delta || 0);
+	$next = 0 if $next < 0;
+	$next = $max if $next > $max;
+	$state->{'scroll'} = $next;
+	return { handled => 1, changed => 1 };
+}
+
+sub _ui_protocol_widgets_action {
+	my ($message) = @_;
+	return { handled => 0 } unless ref $message eq 'HASH';
+	my $state = _ui_protocol_widgets_state();
+	my $kind = defined $message->{'kind'} ? $message->{'kind'} : '';
+	my $target = defined $message->{'target'} ? $message->{'target'} : '';
+	my $value = defined $message->{'value'} ? $message->{'value'} : '';
+	if ($kind eq 'text' && $target eq 'name') {
+		$state->{'text'} .= $value;
+		return { handled => 1, changed => 1 };
+	}
+	if ($kind eq 'key' && $target eq 'name') {
+		if ($value eq 'Backspace') {
+			$state->{'text'} =~ s/.$//s;
+			return { handled => 1, changed => 1 };
+		}
+		if ($value eq 'Escape') {
+			$state->{'text'} = '';
+			return { handled => 1, changed => 1 };
+		}
+		if ($value eq 'Enter') {
+			$state->{'count'}++;
+			return { handled => 1, changed => 1 };
+		}
+		return { handled => 1 };
+	}
+	if ($kind eq 'scroll' && $target eq 'rows') {
+		my $delta = int($value);
+		my $notches = abs($delta) >= 120 ? int(abs($delta) / 120) : 1;
+		$notches = 1 if $notches < 1;
+		my $step = ($delta >= 0 ? 24 : -24) * $notches;
+		return _ui_protocol_widgets_scroll($step);
+	}
+	if ($kind eq 'key' && $target eq 'rows') {
+		my %step_for = (
+			Down => 24, Up => -24, PageDown => 96, PageUp => -96,
+			Home => -999999, End => 999999,
+		);
+		if (exists $step_for{$value}) {
+			return _ui_protocol_widgets_scroll($step_for{$value});
+		}
+		return { handled => 1 };
+	}
+	if ($kind eq 'press' || !length $kind) {
+		if ($value eq 'widgets.add') {
+			$state->{'count'}++;
+			return { handled => 1, changed => 1 };
+		}
+		if ($value eq 'widgets.clear') {
+			$state->{'text'} = '';
+			$state->{'count'} = 0;
+			$state->{'scroll'} = 0;
+			$state->{'selected'} = -1;
+			return { handled => 1, changed => 1 };
+		}
+		if ($value =~ /^widgets\.select:(\d+)$/) {
+			$state->{'selected'} = int($1);
+			return { handled => 1, changed => 1 };
+		}
+	}
+	return { handled => 0 };
+}
+
+ui_protocol_register(
+	app => 'widgets',
+	title => 'Widgets',
+	local => 1,
+	source => sub { return _ui_protocol_widgets_state(); },
+	screen => sub {
+		my ($state, $width, $height) = @_;
+		return _ui_protocol_widgets_screen($state, $width, $height);
+	},
+	action => sub {
+		my ($message) = @_;
+		return _ui_protocol_widgets_action($message);
+	},
+);
 
 ui_protocol_register(
 	app => 'clock',
