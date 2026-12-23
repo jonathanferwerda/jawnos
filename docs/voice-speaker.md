@@ -1,8 +1,10 @@
 # Speaker identity — the voice profile
 
-**Status:** built 2026-12-10. The first slice is a measurement plus the wiring
-that lets a voice turn name its speaker and say so to the Guide. It is not
-authentication, and it does not identify several voices in one clip yet.
+**Status:** first slice built 2026-12-10; busy-room diarization and gate
+slice built 2026-12-22. The first slice is a measurement plus the wiring that
+lets a voice turn name its speaker and say so to the Guide. The busy-room
+slice adds offline diarization and a cluster-level duration/margin gate.
+Neither is authentication, and a match is still a hint.
 **Home:** this document owns the speaker embedder, the profile rows and the
 threshold; `docs/affect-roadmap.md` ("Who is speaking — findings") owns the
 product question. The model is a biometric template: the privacy rule below is
@@ -42,6 +44,70 @@ part of the design, not a later review.
 - `voice_profile` (schema + migration) holds one sealed embedding per person
   and microphone. Nothing else is stored; the clip is still dropped after
   transcription.
+
+## Busy-room slice: diarize, then match the cluster (built 2026-12-22)
+
+A room clip can hold several voices, so the whole-clip embedding is not
+equipped to decide whether the speaker is the owner. This slice adds an offline
+diarization path and a cluster-level gate:
+
+- `jawn-speaker --diarize --model EMBED.onnx --seg-model SEG.onnx -f clip.wav`
+  (`engine/src/bin/jawn_speaker.rs`, `engine/src/speaker.rs`) runs
+  `SherpaOnnxOfflineSpeakerDiarization` from the same sherpa-onnx v2.0.3 C API:
+  pyannote segmentation, the speaker embedding model and fast clustering. It
+  returns timed segments and, per local speaker cluster, the embedding of that
+  cluster's concatenated segment audio (`speaker_math::cluster_samples`).
+  Options: `--num-speakers N` (recommended when known; overrides the clustering
+  threshold), `--cluster-threshold F` (default 0.5), `--min-duration-on` and
+  `--min-duration-off`. Diarization needs 16 kHz audio; another rate is refused
+  by name, and the Perl path converts clips to 16 kHz first.
+- The segmentation model is a download beside the embedding model, at
+  `~/.local/share/jawnos/speaker/sherpa-onnx-pyannote-segmentation-3-0/model.onnx`.
+  `JAWNOS_SPEAKER_SEG_MODEL` or the `voice/speaker_seg_model` setting overrides
+  the path. Review its licence in `docs/THIRD-PARTY.md` before shipping it in an
+  image. `voice_speaker_diarize_available()` requires the binary and both
+  models.
+- The diarizer knows no names. `voice_speaker_diarize()` runs the binary and
+  returns `{rate, seconds, num_speakers, segments, speakers}`;
+  `voice_print_gate_from_clusters()` compares each cluster's embedding to the
+  profiles and returns `{gate, reason, speaker, similarity, cluster_margin,
+  identity_margin, ...}`. `voice_print_gate()` chains the two and carries the
+  diarized shape; it honours `voice/speaker_id = off`.
+- **The gate rule is fail-closed.** Only the given `person_uuid`'s profiles can
+  open it. The candidate cluster must last at least 1.5 s
+  (`$VOICE_GATE_MIN_SECONDS`), its similarity must be at or above the threshold,
+  its identity margin over the best other-person profile must be at least 0.08
+  (`$VOICE_GATE_MARGIN`), and its cluster margin over the next-best cluster's
+  owner score must be at least 0.08. A below-threshold, short, ambiguous or
+  profile-less clip returns `gate => 0` with a `reason` (`below_threshold`,
+  `too_short`, `ambiguous_identity`, `ambiguous_cluster`, `no_owner_profile`,
+  `no_speaker_clusters`; `off` when the switch is off). It is a hint for a
+  non-authentication policy gate, never proof, and never raises privilege.
+- Command line:
+
+```sh
+perl scripts/voice_speaker.pl --diarize --wav clip.wav
+perl scripts/voice_speaker.pl --gate --person-uuid UUID --wav clip.wav
+```
+
+The limits are the honest ones: diarization is offline (whole clip), overlapping
+segments are kept in both clusters (that audio is duplicated), and overlapping
+talk with several voices is still the hard case. A single clean speaker is still
+the reliable input; the gate refuses rather than guessing.
+
+## Does the profile learn from every turn?
+
+No. A voice turn measures a match; it never rewrites `voice_profile`. Profiles
+change only on the explicit enrolment (`perl scripts/voice_speaker.pl --enroll`
+or the Guide pill's **Record and enrol**) and `--delete`. Enrolling another clip
+is the supported way to strengthen a profile: rows are kept per enrolment and
+microphone, and `voice_print_match` takes the best score over all rows.
+
+Online adaptation is deliberately not built: absorbing every turn would let a
+mis-named turn, another voice or a recording poison the template, and a confident
+match would then feed itself. If a bounded, opt-in reinforce is added later, it
+should require a high-confidence match with margin plus explicit consent, cap
+the sample count per person/microphone, and stay easy to reset.
 
 ## The embedder
 
@@ -129,8 +195,12 @@ other speaker 0.34 and 0.39. That is the separation the 0.55 default sits in.
   channels. Enrol and measure on the same channel; the profile's `mic` column
   exists so a later slice can filter by it. Measure on the house's own clips
   before trusting a different threshold.
-- **One speaker per clip.** Diarization (several voices in one recording) is
-  not in this slice. `sherpa-onnx-offline-speaker-diarization` is the next step.
+- **One speaker per clip for the whole-clip paths.** The original measurement
+  still embeds the whole clip as one vector. The busy-room path uses
+  `jawn-speaker --diarize` to label local clusters and match each separately;
+  overlapping talk is duplicated into both clusters and is still the hard
+  limit. Diarization (`sherpa-onnx-offline-speaker-diarization`) is now wired
+  for that path; a calibrated posterior is still open.
 - **A near miss is silent.** Below the threshold the measurement reports
   `nearest` and the score but leaves `speaker` empty, so a stranger is not
   turned into somebody.
@@ -158,7 +228,10 @@ the same microphone that will hear them later.
 `t/voice-speaker.t` covers the cosine/probability maths, a stand-in embedder,
 enrol/list/measure/delete against a sandbox database, the threshold's refusal to
 name a stranger, the person-keyed conversation, the prompt line and the two
-wiring points. `t/voice-speaker-desk.t` covers the dictation path: the client's
+wiring points. The busy-room slice adds a stand-in diarizer and cases for the
+duration rule, below-threshold refusal, identity and cluster margins, the
+diarize-then-gate path and the `off` switch; the Rust cluster slicing is tested
+by the default `cargo test` (`speaker_math`). `t/voice-speaker-desk.t` covers the dictation path: the client's
 narrowed parameter, the prompt merge, the act action's clamp and the client
 forwarding. `t/health-voice.t` covers the Guide pill: the clip conversion, the
 route's enrol/forget/switch, its refusals and the two states it renders. The Rust

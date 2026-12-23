@@ -29,9 +29,11 @@ use File::Slurp qw(read_file write_file);
 
 my %opt = (threshold => 0.55);
 GetOptions(\%opt,
-	'wav=s', 'model=s', 'profiles=s',
+	'wav=s', 'model=s', 'profiles=s', 'seg-model=s',
 	'name=s', 'person-uuid=s', 'mic=s', 'threshold=f',
-	'enroll', 'list', 'delete', 'uuid=s',
+	'num-speakers=i', 'cluster-threshold=f',
+	'min-seconds=f', 'margin=f',
+	'enroll', 'diarize', 'gate', 'list', 'delete', 'uuid=s',
 	'json', 'help|h',
 ) or usage(1);
 usage(0) if $opt{'help'};
@@ -44,6 +46,8 @@ voice_speaker.pl - enrol or measure a speaker (docs/voice-speaker.md)
   perl scripts/voice_speaker.pl --wav FILE [--profiles FILE] [--threshold N]
   perl scripts/voice_speaker.pl --enroll --name NAME --wav FILE
   perl scripts/voice_speaker.pl --enroll --person-uuid UUID --wav FILE
+  perl scripts/voice_speaker.pl --diarize --wav FILE
+  perl scripts/voice_speaker.pl --gate --person-uuid UUID --wav FILE
   perl scripts/voice_speaker.pl --list
   perl scripts/voice_speaker.pl --delete --uuid UUID | --person-uuid UUID
 
@@ -52,7 +56,14 @@ voice_speaker.pl - enrol or measure a speaker (docs/voice-speaker.md)
                       enroll appends to it and measure compares against it
   --threshold N       0..1 cosine floor for naming a speaker (default 0.55)
   --model FILE        the sherpa-onnx speaker model (default: the house's)
+  --seg-model FILE    the pyannote segmentation model (with --diarize/--gate)
   --mic NAME          the microphone/channel the profile was enrolled on
+  --diarize           segment speakers, cluster them, embed each cluster
+  --gate              diarize and say whether --person-uuid spoke (not proof)
+  --num-speakers N    known speaker count for clustering (0 lets it decide)
+  --cluster-threshold N  clustering distance when --num-speakers is 0
+  --min-seconds N     shortest cluster the gate will accept (default 1.5)
+  --margin N          margin over the runner-up the gate needs (default 0.08)
   --enroll            add the WAV's embedding for --name/--person-uuid
   --list              list the enrolled house profiles (no embeddings)
   --delete            remove a profile (or every profile a person owns)
@@ -120,6 +131,35 @@ my %measure_opts = (threshold => 0 + ($opt{'threshold'} // 0.55));
 $measure_opts{'model'} = $opt{'model'} if defined $opt{'model'} && length $opt{'model'};
 my $model = defined $opt{'model'} && length $opt{'model'}
 	? $opt{'model'} : &subs::voice_speaker_model();
+
+if ($opt{'diarize'} || $opt{'gate'}) {
+	my %diarize = (
+		threshold => 0 + ($opt{'threshold'} // 0.55),
+		model     => $model,
+	);
+	$diarize{'seg_model'} = $opt{'seg-model'}
+		if defined $opt{'seg-model'} && length $opt{'seg-model'};
+	$diarize{'num_speakers'} = 0 + $opt{'num-speakers'}
+		if defined $opt{'num-speakers'};
+	$diarize{'cluster_threshold'} = 0 + $opt{'cluster-threshold'}
+		if defined $opt{'cluster-threshold'};
+	$diarize{'min_seconds'} = 0 + $opt{'min-seconds'}
+		if defined $opt{'min-seconds'};
+	$diarize{'margin'} = 0 + $opt{'margin'} if defined $opt{'margin'};
+	if ($opt{'gate'}) {
+		unless (defined $opt{'person-uuid'} && length $opt{'person-uuid'}) {
+			say_json({ ok => 0, error => '--gate needs --person-uuid' });
+			exit 2;
+		}
+		$diarize{'person_uuid'} = $opt{'person-uuid'};
+		my $result = &subs::voice_print_gate($opt{'wav'}, \%diarize);
+		say_json($result);
+		exit($result->{'ok'} ? 0 : 2);
+	}
+	my $result = &subs::voice_speaker_diarize($opt{'wav'}, \%diarize);
+	say_json($result);
+	exit($result->{'ok'} ? 0 : 2);
+}
 
 if ($opt{'enroll'}) {
 	my $embedded = &subs::voice_speaker_embed($opt{'wav'}, { %measure_opts, model => $model });

@@ -12,6 +12,12 @@ package subs;
 # Everything here is a hint. The Guide may address the person by the matched
 # name and a low-confidence match must not be named at all, or a recording of
 # someone becomes that someone.
+#
+# A busy-room clip can hold several voices. `voice_speaker_diarize` runs
+# sherpa-onnx's offline diarizer in the same binary and returns one embedding
+# per local speaker cluster, and `voice_print_gate_from_clusters` matches those
+# clusters to the owner's profile with a duration and margin rule. It is still
+# a hint for a non-authentication preference gate, never proof.
 
 use strict;
 use warnings;
@@ -52,6 +58,29 @@ sub voice_speaker_available {
 	my $model = &voice_speaker_model();
 	return 0 unless defined $bin && length $bin && -x $bin;
 	return 0 unless defined $model && length $model && -s $model;
+	return 1;
+}
+
+# The pyannote segmentation model the diarizer needs beside the speaker
+# embedding model. Same lookup order as voice_speaker_model.
+sub voice_speaker_seg_model {
+	my $given = $ENV{'JAWNOS_SPEAKER_SEG_MODEL'};
+	return $given if defined $given && length $given;
+	my $setting = eval { &setting_grabber({ app => 'voice', setting => 'speaker_seg_model' }) };
+	return $setting if defined $setting && !ref $setting && length $setting;
+	my $dir = eval { &home('~/.local/share/jawnos/speaker') };
+	$dir = (($ENV{'HOME'} // '') . '/.local/share/jawnos/speaker')
+		unless defined $dir && length $dir;
+	return $dir . '/sherpa-onnx-pyannote-segmentation-3-0/model.onnx';
+}
+
+sub voice_speaker_diarize_available {
+	my $bin = &voice_speaker_bin();
+	my $model = &voice_speaker_model();
+	my $seg = &voice_speaker_seg_model();
+	return 0 unless defined $bin && length $bin && -x $bin;
+	return 0 unless defined $model && length $model && -s $model;
+	return 0 unless defined $seg && length $seg && -s $seg;
 	return 1;
 }
 
@@ -139,6 +168,69 @@ sub voice_speaker_embed {
 		rate      => 0 + ($data->{'rate'} // 0),
 		seconds   => 0 + ($data->{'seconds'} // 0),
 	};
+}
+
+# One diarized multi-speaker clip: the sherpa-onnx offline diarizer segments
+# it, embeds each local speaker cluster, and returns the segments and clusters.
+# The diarizer knows no names; `voice_print_gate_from_clusters` supplies them.
+# `JAWNOS_SPEAKER_BIN`, `JAWNOS_SPEAKER_MODEL` and `JAWNOS_SPEAKER_SEG_MODEL`
+# let a test use stand-ins without models or libraries.
+sub voice_speaker_diarize {
+	my ($wav, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 0, error => 'no audio to diarize' }
+		unless defined $wav && !ref $wav && length $wav && -f $wav;
+	my $bin = (defined $opts->{'bin'} && length !ref $opts->{'bin'})
+		? $opts->{'bin'} : &voice_speaker_bin();
+	my $model = (defined $opts->{'model'} && length !ref $opts->{'model'})
+		? $opts->{'model'} : &voice_speaker_model();
+	my $seg = (defined $opts->{'seg_model'} && length !ref $opts->{'seg_model'})
+		? $opts->{'seg_model'} : &voice_speaker_seg_model();
+	return { ok => 0, missing => 1, error => 'the diarizer is not staged' }
+		unless defined $bin && length $bin && -x $bin;
+	return { ok => 0, missing => 1, error => 'no speaker embedding model is installed' }
+		unless defined $model && length $model && -s $model;
+	return { ok => 0, missing => 1, error => 'no speaker segmentation model is installed' }
+		unless defined $seg && length $seg && -s $seg;
+	my @args = ($bin, '--model', $model, '--seg-model', $seg, '--diarize', '-f', $wav);
+	if (defined $opts->{'num_speakers'} && !ref $opts->{'num_speakers'}
+		&& $opts->{'num_speakers'} =~ /^\d+$/ && $opts->{'num_speakers'} > 0) {
+		push @args, '--num-speakers', int($opts->{'num_speakers'});
+	}
+	for my $pair (
+		['cluster_threshold', '--cluster-threshold'],
+		['min_duration_on', '--min-duration-on'],
+		['min_duration_off', '--min-duration-off'],
+	) {
+		my ($key, $flag) = @{$pair};
+		next unless defined $opts->{$key} && !ref $opts->{$key};
+		next unless $opts->{$key} =~ /^\d+(?:\.\d+)?$/;
+		push @args, $flag, "$opts->{$key}";
+	}
+	my ($in, $out, $pid);
+	my $err = gensym;
+	my $spawned = eval {
+		$pid = open3($in, $out, $err, @args);
+		1;
+	};
+	return { ok => 0, error => 'could not run the diarizer' }
+		unless $spawned && $pid;
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	waitpid($pid, 0);
+	my $status = $? >> 8;
+	if ($status) {
+		$stderr =~ s/^\s+|\s+$//g;
+		return { ok => 0, status => $status,
+			error => (length $stderr ? $stderr : 'the diarizer failed') };
+	}
+	my $data = eval { decode_json($stdout) };
+	unless (ref $data eq 'HASH' && ref $data->{'speakers'} eq 'ARRAY') {
+		return { ok => 0, error => 'the diarizer returned no speaker clusters' };
+	}
+	return { %{$data}, ok => 1 };
 }
 
 sub voice_print_cosine {
@@ -400,6 +492,147 @@ sub voice_speaker_measure {
 		seconds => $embedded->{'seconds'},
 		rate    => $embedded->{'rate'},
 	};
+}
+
+# The busy-room gate: decide whether one speaker cluster in a diarized clip is
+# the given person. The diarizer labels local clusters and each cluster is
+# embedded; this compares those embeddings to the profiles. It is a hint for a
+# non-authentication policy gate, never proof: a short, below-threshold or
+# ambiguous cluster refuses the gate, and nothing here raises privilege.
+our $VOICE_GATE_MIN_SECONDS = 1.5;
+our $VOICE_GATE_MARGIN = 0.08;
+
+sub voice_print_gate_from_clusters {
+	my ($clusters, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $owner = $opts->{'person_uuid'} // '';
+	$owner = '' if ref $owner;
+	return { ok => 0, error => 'the gate needs a person uuid' } unless length $owner;
+	my $threshold = (defined $opts->{'threshold'} && !ref $opts->{'threshold'})
+		? 0 + $opts->{'threshold'} : &voice_speaker_threshold();
+	my $min_seconds = (defined $opts->{'min_seconds'} && !ref $opts->{'min_seconds'})
+		? 0 + $opts->{'min_seconds'} : $VOICE_GATE_MIN_SECONDS;
+	my $margin = (defined $opts->{'margin'} && !ref $opts->{'margin'})
+		? 0 + $opts->{'margin'} : $VOICE_GATE_MARGIN;
+	my $rows = ref $opts->{'profiles'} eq 'ARRAY'
+		? $opts->{'profiles'} : &_voice_print_rows_with_embedding();
+	my @profiles = grep {
+		ref $_ eq 'HASH' && ref $_->{'embedding'} eq 'ARRAY' && @{ $_->{'embedding'} }
+	} @{ ref $rows eq 'ARRAY' ? $rows : [] };
+	my @owner_profiles = grep { ($_->{'person_uuid'} // '') eq $owner } @profiles;
+	unless (@owner_profiles) {
+		return { ok => 1, gate => 0, reason => 'no_owner_profile',
+			profiles => scalar @profiles, threshold => $threshold };
+	}
+	my $list = ref $clusters eq 'ARRAY' ? $clusters : [];
+	my @scored;
+	my $index = 0;
+	for my $cluster ( @{$list} ) {
+		$index++;
+		next unless ref $cluster eq 'HASH' && ref $cluster->{'embedding'} eq 'ARRAY'
+			&& @{ $cluster->{'embedding'} };
+		my ($owner_best, $owner_row, $other_best, $other_row);
+		for my $profile ( @profiles ) {
+			my $score = &voice_print_cosine($cluster->{'embedding'}, $profile->{'embedding'});
+			next unless defined $score;
+			if (($profile->{'person_uuid'} // '') eq $owner) {
+				if (!defined $owner_best || $score > $owner_best) {
+					$owner_best = $score;
+					$owner_row = $profile;
+				}
+			}
+			elsif (!defined $other_best || $score > $other_best) {
+				$other_best = $score;
+				$other_row = $profile;
+			}
+		}
+		next unless defined $owner_best;
+		my $seconds = (defined $cluster->{'seconds'} && !ref $cluster->{'seconds'})
+			? 0 + $cluster->{'seconds'} : 0;
+		push @scored, {
+			index        => $index,
+			speaker      => $cluster->{'speaker'},
+			seconds      => $seconds,
+			owner_score  => $owner_best,
+			owner_row    => $owner_row,
+			other_score  => $other_best,
+			other_row    => $other_row,
+		};
+	}
+	unless (@scored) {
+		return { ok => 1, gate => 0, reason => 'no_speaker_clusters',
+			profiles => scalar @profiles, threshold => $threshold };
+	}
+	my @eligible = grep { $_->{'seconds'} >= $min_seconds } @scored;
+	unless (@eligible) {
+		return { ok => 1, gate => 0, reason => 'too_short',
+			clusters => scalar @scored, min_seconds => $min_seconds,
+			threshold => $threshold };
+	}
+	my ($best) = sort { $b->{'owner_score'} <=> $a->{'owner_score'} } @eligible;
+	my @others = grep { $_->{'index'} != $best->{'index'} } @scored;
+	my ($runner) = sort { $b->{'owner_score'} <=> $a->{'owner_score'} } @others;
+	my $cluster_margin = defined $runner
+		? $best->{'owner_score'} - $runner->{'owner_score'} : undef;
+	my $identity_margin = defined $best->{'other_score'}
+		? $best->{'owner_score'} - $best->{'other_score'} : undef;
+	my $gate = 1;
+	my $reason = 'ok';
+	if ($best->{'owner_score'} < $threshold) {
+		$gate = 0;
+		$reason = 'below_threshold';
+	}
+	elsif (defined $identity_margin && $identity_margin < $margin) {
+		$gate = 0;
+		$reason = 'ambiguous_identity';
+	}
+	elsif (defined $cluster_margin && $cluster_margin < $margin) {
+		$gate = 0;
+		$reason = 'ambiguous_cluster';
+	}
+	my $probability = &voice_print_probability($best->{'owner_score'});
+	return {
+		ok              => 1,
+		gate            => $gate,
+		reason          => $reason,
+		speaker         => ($gate ? ($best->{'owner_row'}{'name'} // '') : undef),
+		nearest         => ($best->{'owner_row'}{'name'} // ''),
+		person_uuid     => $owner,
+		cluster         => $best->{'speaker'},
+		clusters        => scalar @scored,
+		seconds         => $best->{'seconds'},
+		similarity      => $best->{'owner_score'},
+		probability     => $probability,
+		percent         => int(0.5 + 100 * $probability),
+		threshold       => $threshold,
+		margin          => $margin,
+		cluster_margin  => $cluster_margin,
+		identity_margin => $identity_margin,
+		min_seconds     => $min_seconds,
+	};
+}
+
+# Run the diarizer on one WAV and decide whether the person spoke. The switch
+# is the same one that stops naming; a missing model or switch returns gate 0
+# with a reason the caller can show, never a refusal that depends on privilege.
+sub voice_print_gate {
+	my ($wav, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 1, gate => 0, reason => 'off' } unless &voice_speaker_look_on();
+	my $diarized = &voice_speaker_diarize($wav, $opts);
+	unless (ref $diarized eq 'HASH' && $diarized->{'ok'}) {
+		$diarized = { ok => 0, error => 'the audio could not be diarized' }
+			unless ref $diarized eq 'HASH';
+		return { %{$diarized}, gate => 0,
+			reason => ($diarized->{'missing'} ? 'unavailable' : 'diarize_failed') };
+	}
+	my $gate = &voice_print_gate_from_clusters($diarized->{'speakers'}, $opts);
+	$gate->{'diarized'} = {
+		rate         => 0 + ($diarized->{'rate'} // 0),
+		seconds      => 0 + ($diarized->{'seconds'} // 0),
+		num_speakers => 0 + ($diarized->{'num_speakers'} // 0),
+	};
+	return $gate;
 }
 
 # Whether a voice turn should look: a profile exists, the embedder is staged,

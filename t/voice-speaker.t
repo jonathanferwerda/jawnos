@@ -25,10 +25,12 @@ my $sandbox = sandbox();
 subs::preload($_) for qw(
 	db_query db_insert db_delete db_select setting_grabber rightNow
 	random_string_creator home secret_seal secret_open
-	voice_speaker_bin voice_speaker_model voice_speaker_threshold
-	voice_speaker_available voice_speaker_embed voice_print_cosine
+	voice_speaker_bin voice_speaker_model voice_speaker_seg_model voice_speaker_threshold
+	voice_speaker_available voice_speaker_diarize_available voice_speaker_embed
+	voice_speaker_diarize voice_print_cosine
 	voice_print_probability voice_print_list voice_print_enroll
 	voice_print_delete voice_print_match voice_speaker_measure
+	voice_print_gate_from_clusters voice_print_gate
 	voice_speaker_enabled voice_speaker_prompt voice_conversation_for
 	cache_get cache_set
 );
@@ -47,15 +49,39 @@ write_file($model, "not a real model\n");
 my $fake = "$sandbox/fake-speaker";
 write_file($fake, <<'FAKE');
 #!/bin/sh
-# $4 is the WAV after: --model MODEL --file WAV
-case "$4" in
-  *bob*) printf '%s\n' '{"dim":3,"rate":16000,"seconds":1.0,"embedding":[0,1,0]}' ;;
-  *)     printf '%s\n' '{"dim":3,"rate":16000,"seconds":1.0,"embedding":[1,0,0]}' ;;
-esac
+diarize=0
+wav=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --diarize) diarize=1 ;;
+    -f|--file) shift; wav="$1" ;;
+  esac
+  shift
+done
+if [ "$diarize" = "1" ]; then
+  case "$wav" in
+    *two-speaker*)
+      printf '%s\n' '{"rate":16000,"seconds":5.0,"num_speakers":2,"segments":[{"start":0.0,"end":2.0,"speaker":0,"confidence":0.9},{"start":2.0,"end":5.0,"speaker":1,"confidence":0.9}],"speakers":[{"speaker":0,"seconds":2.0,"segments":1,"confidence":0.9,"embedded":true,"embedding":[1,0,0]},{"speaker":1,"seconds":3.0,"segments":1,"confidence":0.9,"embedded":true,"embedding":[0,1,0]}]}' ;;
+    *one-speaker*)
+      printf '%s\n' '{"rate":16000,"seconds":4.0,"num_speakers":1,"segments":[{"start":0.0,"end":4.0,"speaker":0,"confidence":0.9}],"speakers":[{"speaker":0,"seconds":4.0,"segments":1,"confidence":0.9,"embedded":true,"embedding":[1,0,0]}]}' ;;
+    *short*)
+      printf '%s\n' '{"rate":16000,"seconds":1.0,"num_speakers":1,"segments":[{"start":0.0,"end":1.0,"speaker":0,"confidence":0.9}],"speakers":[{"speaker":0,"seconds":1.0,"segments":1,"confidence":0.9,"embedded":true,"embedding":[1,0,0]}]}' ;;
+    *)
+      printf '%s\n' '{"rate":16000,"seconds":4.0,"num_speakers":2,"segments":[],"speakers":[{"speaker":0,"seconds":2.0,"segments":1,"confidence":0.9,"embedded":true,"embedding":[1,0,0]},{"speaker":1,"seconds":2.0,"segments":1,"confidence":0.9,"embedded":true,"embedding":[0.9,0.1,0]}]}' ;;
+  esac
+else
+  case "$wav" in
+    *bob*) printf '%s\n' '{"dim":3,"rate":16000,"seconds":1.0,"embedding":[0,1,0]}' ;;
+    *)     printf '%s\n' '{"dim":3,"rate":16000,"seconds":1.0,"embedding":[1,0,0]}' ;;
+  esac
+fi
 FAKE
 chmod 0755, $fake;
+my $seg_model = "$sandbox/fake-seg.onnx";
+write_file($seg_model, "not a real segmentation model\n");
 local $ENV{'JAWNOS_SPEAKER_BIN'} = $fake;
 local $ENV{'JAWNOS_SPEAKER_MODEL'} = $model;
+local $ENV{'JAWNOS_SPEAKER_SEG_MODEL'} = $seg_model;
 
 sub wav_file {
 	my ($name) = @_;
@@ -66,6 +92,9 @@ sub wav_file {
 my $alice = wav_file('alice-1.wav');
 my $alice2 = wav_file('alice-2.wav');
 my $bob = wav_file('bob-1.wav');
+my $two_speakers = wav_file('two-speaker-clip.wav');
+my $one_speaker = wav_file('one-speaker-clip.wav');
+my $short_clip = wav_file('short-clip.wav');
 
 my $embed = &subs::voice_speaker_embed($alice);
 ok($embed->{'ok'}, 'the stand-in embedder returns a vector');
@@ -128,6 +157,68 @@ is(
 	$person_conversation,
 	'the same person keeps one thread across a device',
 );
+
+# --------------------------------------------------- diarization and the gate
+ok(&subs::voice_speaker_diarize_available(), 'a staged diarizer is available');
+my $diar = &subs::voice_speaker_diarize($two_speakers);
+ok($diar->{'ok'}, 'a multi-speaker clip is diarized');
+is($diar->{'num_speakers'}, 2, 'two local speakers are reported');
+is(scalar @{ $diar->{'speakers'} }, 2, 'one cluster embedding per speaker');
+is(&subs::voice_speaker_diarize($one_speaker)->{'num_speakers'}, 1,
+	'a one-speaker clip has one cluster');
+
+my $gate = &subs::voice_print_gate_from_clusters($diar->{'speakers'}, { person_uuid => 'p-alice' });
+is($gate->{'gate'}, 1, 'the owner cluster opens the gate');
+is($gate->{'reason'}, 'ok', 'and the reason is ok');
+is($gate->{'speaker'}, 'Alice Test', 'the matched person is named');
+is($gate->{'cluster'}, 0, 'the owner cluster is named');
+cmp_ok($gate->{'similarity'}, '>', 0.99, 'the cluster similarity is reported');
+
+$gate = &subs::voice_print_gate_from_clusters($diar->{'speakers'}, { person_uuid => 'p-bob' });
+is($gate->{'gate'}, 1, 'the second person opens the gate on their own cluster');
+is($gate->{'speaker'}, 'Bob Test', 'the second person is named');
+is($gate->{'cluster'}, 1, 'the right cluster is named');
+
+$gate = &subs::voice_print_gate_from_clusters($diar->{'speakers'}, { person_uuid => 'p-nobody' });
+is($gate->{'gate'}, 0, 'a person with no profile does not open the gate');
+is($gate->{'reason'}, 'no_owner_profile', 'and says why');
+
+$gate = &subs::voice_print_gate_from_clusters(
+	[ { speaker => 0, seconds => 4.0, embedding => [0, 1, 0] } ],
+	{ person_uuid => 'p-alice' });
+is($gate->{'gate'}, 0, 'another voice does not open the owner gate');
+is($gate->{'reason'}, 'below_threshold', 'a stranger is below the threshold');
+
+$gate = &subs::voice_print_gate_from_clusters(
+	[ { speaker => 0, seconds => 1.0, embedding => [1, 0, 0] } ],
+	{ person_uuid => 'p-alice' });
+is($gate->{'gate'}, 0, 'a short cluster does not open the gate');
+is($gate->{'reason'}, 'too_short', 'the duration rule refuses it');
+
+$gate = &subs::voice_print_gate_from_clusters(
+	[ { speaker => 0, seconds => 2.0, embedding => [1, 0, 0] } ],
+	{ person_uuid => 'p-alice', profiles => [
+		{ uuid => 'a', person_uuid => 'p-alice', name => 'Alice Test', embedding => [1, 0, 0] },
+		{ uuid => 'b', person_uuid => 'p-bob', name => 'Bob Test', embedding => [1, 0, 0] },
+	] });
+is($gate->{'gate'}, 0, 'two people with the same profile do not open the gate');
+is($gate->{'reason'}, 'ambiguous_identity', 'the identity margin refuses it');
+
+$gate = &subs::voice_print_gate_from_clusters(
+	[ { speaker => 0, seconds => 2.0, embedding => [1, 0, 0] },
+	  { speaker => 1, seconds => 2.0, embedding => [1, 0.05, 0] } ],
+	{ person_uuid => 'p-alice', profiles => [
+		{ uuid => 'a', person_uuid => 'p-alice', name => 'Alice Test', embedding => [1, 0, 0] },
+	] });
+is($gate->{'gate'}, 0, 'two clusters that both look like the owner refuse the gate');
+is($gate->{'reason'}, 'ambiguous_cluster', 'the cluster margin refuses it');
+
+my $gate_run = &subs::voice_print_gate($two_speakers, { person_uuid => 'p-alice' });
+is($gate_run->{'gate'}, 1, 'the whole diarize-then-match path opens for the owner');
+is($gate_run->{'diarized'}{'num_speakers'}, 2, 'the diarized shape rides along');
+$gate_run = &subs::voice_print_gate($short_clip, { person_uuid => 'p-alice' });
+is($gate_run->{'gate'}, 0, 'a short clip refuses the whole path');
+is($gate_run->{'reason'}, 'too_short', 'and names the duration rule');
 
 # ------------------------------------------------------------- the switches
 ok(&subs::voice_speaker_enabled(), 'an enrolled person with a staged embedder enables the look');

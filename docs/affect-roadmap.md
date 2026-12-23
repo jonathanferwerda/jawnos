@@ -254,16 +254,22 @@ labels local speakers, which then match the same profiles.
   cross-channel equal-error rate is the real risk. Enrol and match on the same channel, and
   measure on the house's own clips before trusting a threshold.
 
-**Built (2026-12-10).** The first slice is in the tree: `jawn-speaker` embeds a WAV through the
-vendored sherpa-onnx API, `voice_profile` keeps a sealed vector per person and microphone, and a
-voice turn measures itself when a profile exists — from the watch, the deck, or the browser and
-soft-keyboard dictation, whose match the Guide/associate turn then consumes as a prompt hint. The
-conversation is keyed to the matched person, and the Guide's prompt carries the name and score.
-The browser Guide now receives the session's person as well as the privilege. Enrolment and
-measurement are `scripts/voice_speaker.pl`, and the Intelligence Guide pill enrols, lists and
-forgets a profile from its own microphone and carries the naming switch; `docs/voice-speaker.md`
-is the operational and design record. Diarization and a calibrated posterior are still open, and a
-match remains a hint, never a credential.
+**Built (2026-12-10, diarization slice 2026-12-22).** The first slice is in
+the tree: `jawn-speaker` embeds a WAV through the vendored sherpa-onnx API,
+`voice_profile` keeps a sealed vector per person and microphone, and a voice
+turn measures itself when a profile exists — from the watch, the deck, or the
+browser and soft-keyboard dictation, whose match the Guide/associate turn then
+consumes as a prompt hint. The conversation is keyed to the matched person, and
+the Guide's prompt carries the name and score. The browser Guide now receives
+the session's person as well as the privilege. Enrolment and measurement are
+`scripts/voice_speaker.pl`, and the Intelligence Guide pill enrols, lists and
+forgets a profile from its own microphone and carries the naming switch;
+`docs/voice-speaker.md` is the operational and design record. The busy-room
+slice adds `jawn-speaker --diarize` (pyannote segmentation + embeddings + fast
+clustering) and `voice_print_gate_from_clusters`, which matches each speaker
+cluster with a minimum duration and identity/cluster margins; it is a hint for
+a non-authentication policy gate, not a credential. A calibrated posterior and
+bounded profile adaptation are still open; profiles never learn from a turn.
 
 ## Reading the person from the work — the IDE and coding agent (first slice built)
 
