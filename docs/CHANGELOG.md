@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6944 - engine: extend A2 DOM with mutation records, focus, forms and scene cache
 - v0.1.6943 - engine: jawn-web inline-block atomic boxes on a line
 - v0.1.6942 - engine: jawn-web inline element background, border and padding boxes
 - v0.1.6941 - compositor: output layout config, outputs/mode IPC and jawnos-display

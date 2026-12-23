@@ -141,6 +141,13 @@ is green; their builds are comparisons, not the base.
    capture/target/bubble listeners, and `src/forms.rs` stores value/checked
    state, collects `form_data`, validates required/email and dispatches
    cancelable submit/reset. `Page` holds the live `Dom`.
+   **A2 DOM follow-up started 2026-12-23:** `src/dom.rs` adds HTML
+   serialization/fragment insertion, cloning, queries and a mutation-record
+   log; `src/events.rs` adds `stop_immediate_propagation`, the dispatch path
+   and removal/re-entrant-safe listener storage; `src/forms.rs` adds
+   focus/blur with `active_element`, labels, disabled fieldsets,
+   `novalidate`/submitter overrides and length/number validation; `SceneCache`
+   re-renders only on a revision or viewport change.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

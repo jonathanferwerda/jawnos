@@ -161,12 +161,33 @@ impl DomNode {
     }
 }
 
+/// The kind of DOM change recorded for a mutation log or observer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MutationKind {
+    ChildList,
+    Attributes,
+    CharacterData,
+}
+
+/// One recorded DOM mutation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MutationRecord {
+    pub kind: MutationKind,
+    pub target: NodeId,
+    pub added: Vec<NodeId>,
+    pub removed: Vec<NodeId>,
+    pub attribute_name: Option<String>,
+    pub old_value: Option<String>,
+}
+
 /// The live document tree plus listeners, form state and dirty flags.
 pub struct Dom {
     pub(crate) nodes: Vec<DomNode>,
     pub(crate) listeners: HashMap<ListenerId, Listener>,
     pub(crate) next_listener_id: u64,
     pub(crate) form_state: HashMap<NodeId, ElementState>,
+    pub(crate) active_element: Option<NodeId>,
+    pub(crate) mutations: Vec<MutationRecord>,
     pub(crate) revision: u64,
     pub(crate) invalidation: Invalidation,
 }
@@ -189,6 +210,8 @@ impl Dom {
             listeners: HashMap::new(),
             next_listener_id: 1,
             form_state: HashMap::new(),
+            active_element: None,
+            mutations: Vec::new(),
             revision: 0,
             invalidation: Invalidation::NONE,
         }
@@ -240,6 +263,20 @@ impl Dom {
         self.revision
     }
 
+    /// Take the mutation records queued since the last call.
+    pub fn take_mutations(&mut self) -> Vec<MutationRecord> {
+        std::mem::take(&mut self.mutations)
+    }
+
+    /// The mutation records queued so far, without draining them.
+    pub fn pending_mutations(&self) -> &[MutationRecord] {
+        &self.mutations
+    }
+
+    pub(crate) fn record(&mut self, record: MutationRecord) {
+        self.mutations.push(record);
+    }
+
     pub(crate) fn invalidate(&mut self, invalidation: Invalidation) {
         self.invalidation.merge(invalidation);
         self.revision += 1;
@@ -289,6 +326,76 @@ impl Dom {
             .iter()
             .copied()
             .filter(|&child| self.is_element(child))
+            .collect()
+    }
+
+    pub fn first_child(&self, id: NodeId) -> Option<NodeId> {
+        self.children(id).first().copied()
+    }
+
+    pub fn last_child(&self, id: NodeId) -> Option<NodeId> {
+        self.children(id).last().copied()
+    }
+
+    pub fn next_sibling(&self, id: NodeId) -> Option<NodeId> {
+        let parent = self.parent(id)?;
+        let siblings = self.children(parent);
+        let index = siblings.iter().position(|&sibling| sibling == id)?;
+        siblings.get(index + 1).copied()
+    }
+
+    pub fn previous_sibling(&self, id: NodeId) -> Option<NodeId> {
+        let parent = self.parent(id)?;
+        let siblings = self.children(parent);
+        let index = siblings.iter().position(|&sibling| sibling == id)?;
+        if index == 0 {
+            None
+        } else {
+            Some(siblings[index - 1])
+        }
+    }
+
+    /// True when `node` is `ancestor` or one of its descendants.
+    pub fn contains(&self, ancestor: NodeId, node: NodeId) -> bool {
+        self.is_ancestor_of(ancestor, node)
+    }
+
+    /// The document's root `<html>` element (or the first element child).
+    pub fn document_element(&self) -> Option<NodeId> {
+        self.elements_by_tag_name("html").into_iter().next().or_else(|| {
+            self.element_children(DOCUMENT).into_iter().next()
+        })
+    }
+
+    pub fn head(&self) -> Option<NodeId> {
+        self.elements_by_tag_name("head").into_iter().next()
+    }
+
+    pub fn body(&self) -> Option<NodeId> {
+        self.elements_by_tag_name("body").into_iter().next()
+    }
+
+    /// Elements carrying every class name in `classes` (space-separated).
+    pub fn get_elements_by_class_name(&self, classes: &str) -> Vec<NodeId> {
+        let wanted: Vec<&str> = classes.split_whitespace().collect();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        self.elements_by_tag_name("*")
+            .into_iter()
+            .filter(|&node| {
+                self.nodes[node]
+                    .element()
+                    .map_or(false, |element| wanted.iter().all(|&name| element.has_class(name)))
+            })
+            .collect()
+    }
+
+    /// Elements whose `name` attribute equals `name`.
+    pub fn get_elements_by_name(&self, name: &str) -> Vec<NodeId> {
+        self.elements_by_tag_name("*")
+            .into_iter()
+            .filter(|&node| self.attr(node, "name") == Some(name))
             .collect()
     }
 
@@ -476,6 +583,112 @@ impl Dom {
         }
     }
 
+    // ---- serialization, cloning and fragment insertion -------------------
+
+    /// Serialize the children of `node` as HTML.
+    pub fn inner_html(&self, node: NodeId) -> String {
+        let mut out = String::new();
+        for &child in self.children(node) {
+            self.write_html(child, &mut out);
+        }
+        out
+    }
+
+    /// Serialize `node` itself as HTML.
+    pub fn outer_html(&self, node: NodeId) -> String {
+        let mut out = String::new();
+        self.write_html(node, &mut out);
+        out
+    }
+
+    fn write_html(&self, node: NodeId, out: &mut String) {
+        let Some(dom_node) = self.nodes.get(node) else {
+            return;
+        };
+        match &dom_node.kind {
+            NodeKind::Document => {
+                for &child in &dom_node.children {
+                    self.write_html(child, out);
+                }
+            }
+            NodeKind::Text(text) => escape_text(text, out),
+            NodeKind::Comment(text) => {
+                out.push_str("<!--");
+                out.push_str(text);
+                out.push_str("-->");
+            }
+            NodeKind::Element(element) => {
+                out.push('<');
+                out.push_str(&element.tag);
+                for (name, value) in &element.attrs {
+                    out.push(' ');
+                    out.push_str(name);
+                    out.push_str("=\"");
+                    escape_attr(value, out);
+                    out.push('"');
+                }
+                out.push('>');
+                if html::is_void_tag(&element.tag) {
+                    return;
+                }
+                for &child in &dom_node.children {
+                    self.write_html(child, out);
+                }
+                out.push_str("</");
+                out.push_str(&element.tag);
+                out.push('>');
+            }
+        }
+    }
+
+    /// Replace `node`'s children with an HTML fragment.
+    pub fn set_inner_html(&mut self, node: NodeId, html_text: &str) -> Result<(), DomError> {
+        self.check_parent(node)?;
+        let document = html::parse(html_text);
+        let removed: Vec<NodeId> = self.nodes[node].children.drain(..).collect();
+        for &child in &removed {
+            self.nodes[child].parent = None;
+        }
+        self.add_html_children(node, &document.children);
+        let added: Vec<NodeId> = self.nodes[node].children.clone();
+        self.record(MutationRecord {
+            kind: MutationKind::ChildList,
+            target: node,
+            added,
+            removed,
+            attribute_name: None,
+            old_value: None,
+        });
+        self.invalidate_all();
+        Ok(())
+    }
+
+    /// Copy a node (deep when `deep` is true) as a detached node.
+    pub fn clone_node(&mut self, node: NodeId, deep: bool) -> Result<NodeId, DomError> {
+        let Some(dom_node) = self.nodes.get(node) else {
+            return Err(DomError::new("unknown node"));
+        };
+        let kind = dom_node.kind.clone();
+        let children = if deep { dom_node.children.clone() } else { Vec::new() };
+        let clone = match kind {
+            NodeKind::Document => return Err(DomError::new("the document root cannot be cloned")),
+            NodeKind::Text(text) => self.create_text(&text),
+            NodeKind::Comment(text) => self.create_comment(&text),
+            NodeKind::Element(element) => {
+                let id = self.create_element(&element.tag);
+                if let NodeKind::Element(new_element) = &mut self.nodes[id].kind {
+                    new_element.attrs = element.attrs;
+                }
+                id
+            }
+        };
+        for child in children {
+            let cloned_child = self.clone_node(child, true)?;
+            self.attach_raw(clone, cloned_child, None);
+        }
+        Ok(clone)
+    }
+
     // ---- construction and mutation --------------------------------------
 
     pub fn create_element(&mut self, tag: &str) -> NodeId {
@@ -540,8 +753,18 @@ impl Dom {
             }
         }
         let existing_parent = self.nodes[child].parent;
-        if existing_parent.is_some() {
+        if let Some(old_parent) = existing_parent {
             self.detach_raw(child);
+            if old_parent != parent {
+                self.record(MutationRecord {
+                    kind: MutationKind::ChildList,
+                    target: old_parent,
+                    added: Vec::new(),
+                    removed: vec![child],
+                    attribute_name: None,
+                    old_value: None,
+                });
+            }
         }
         let index = match reference {
             Some(reference) => self.nodes[parent]
@@ -551,6 +774,14 @@ impl Dom {
             None => None,
         };
         self.attach_raw(parent, child, index);
+        self.record(MutationRecord {
+            kind: MutationKind::ChildList,
+            target: parent,
+            added: vec![child],
+            removed: Vec::new(),
+            attribute_name: None,
+            old_value: None,
+        });
         self.invalidate_all();
         Ok(child)
     }
@@ -578,8 +809,21 @@ impl Dom {
         if self.parent(old_child) != Some(parent) {
             return Err(DomError::new("old child is not a child of the parent"));
         }
-        if self.nodes[new_child].parent.is_some() {
+        let previous_parent = self.nodes[new_child].parent;
+        if previous_parent.is_some() {
             self.detach_raw(new_child);
+            if let Some(previous_parent) = previous_parent {
+                if previous_parent != parent {
+                    self.record(MutationRecord {
+                        kind: MutationKind::ChildList,
+                        target: previous_parent,
+                        added: Vec::new(),
+                        removed: vec![new_child],
+                        attribute_name: None,
+                        old_value: None,
+                    });
+                }
+            }
         }
         let index = self.nodes[parent]
             .children
@@ -590,6 +834,14 @@ impl Dom {
         self.nodes[old_child].parent = None;
         let index = index.min(self.nodes[parent].children.len());
         self.attach_raw(parent, new_child, Some(index));
+        self.record(MutationRecord {
+            kind: MutationKind::ChildList,
+            target: parent,
+            added: vec![new_child],
+            removed: vec![old_child],
+            attribute_name: None,
+            old_value: None,
+        });
         self.invalidate_all();
         Ok(new_child)
     }
@@ -604,6 +856,14 @@ impl Dom {
         };
         self.nodes[parent].children.remove(index);
         self.nodes[child].parent = None;
+        self.record(MutationRecord {
+            kind: MutationKind::ChildList,
+            target: parent,
+            added: Vec::new(),
+            removed: vec![child],
+            attribute_name: None,
+            old_value: None,
+        });
         self.invalidate_all();
         Ok(child)
     }
@@ -623,30 +883,52 @@ impl Dom {
         value: &str,
     ) -> Result<(), DomError> {
         let name = name.to_ascii_lowercase();
-        let Some(dom_node) = self.nodes.get_mut(node) else {
-            return Err(DomError::new("unknown node"));
-        };
-        let NodeKind::Element(element) = &mut dom_node.kind else {
-            return Err(DomError::new("attributes require an element"));
-        };
-        if let Some(slot) = element.attrs.iter_mut().find(|(key, _)| *key == name) {
-            slot.1 = value.to_string();
-        } else {
-            element.attrs.push((name, value.to_string()));
+        let old_value = self.attr(node, &name).map(|value| value.to_string());
+        {
+            let Some(dom_node) = self.nodes.get_mut(node) else {
+                return Err(DomError::new("unknown node"));
+            };
+            let NodeKind::Element(element) = &mut dom_node.kind else {
+                return Err(DomError::new("attributes require an element"));
+            };
+            if let Some(slot) = element.attrs.iter_mut().find(|(key, _)| *key == name) {
+                slot.1 = value.to_string();
+            } else {
+                element.attrs.push((name.clone(), value.to_string()));
+            }
         }
+        self.record(MutationRecord {
+            kind: MutationKind::Attributes,
+            target: node,
+            added: Vec::new(),
+            removed: Vec::new(),
+            attribute_name: Some(name),
+            old_value,
+        });
         self.invalidate_all();
         Ok(())
     }
 
     pub fn remove_attribute(&mut self, node: NodeId, name: &str) -> Result<(), DomError> {
         let name = name.to_ascii_lowercase();
-        let Some(dom_node) = self.nodes.get_mut(node) else {
-            return Err(DomError::new("unknown node"));
-        };
-        let NodeKind::Element(element) = &mut dom_node.kind else {
-            return Err(DomError::new("attributes require an element"));
-        };
-        element.attrs.retain(|(key, _)| *key != name);
+        let old_value = self.attr(node, &name).map(|value| value.to_string());
+        {
+            let Some(dom_node) = self.nodes.get_mut(node) else {
+                return Err(DomError::new("unknown node"));
+            };
+            let NodeKind::Element(element) = &mut dom_node.kind else {
+                return Err(DomError::new("attributes require an element"));
+            };
+            element.attrs.retain(|(key, _)| *key != name);
+        }
+        self.record(MutationRecord {
+            kind: MutationKind::Attributes,
+            target: node,
+            added: Vec::new(),
+            removed: Vec::new(),
+            attribute_name: Some(name),
+            old_value,
+        });
         self.invalidate_all();
         Ok(())
     }
@@ -656,19 +938,44 @@ impl Dom {
         if node >= self.nodes.len() {
             return Err(DomError::new("unknown node"));
         }
-        if let NodeKind::Text(existing) = &mut self.nodes[node].kind {
-            *existing = text.to_string();
+        let old_text = match &mut self.nodes[node].kind {
+            NodeKind::Text(existing) => {
+                let old = existing.clone();
+                *existing = text.to_string();
+                Some(old)
+            }
+            _ => None,
+        };
+        if let Some(old_value) = old_text {
+            self.record(MutationRecord {
+                kind: MutationKind::CharacterData,
+                target: node,
+                added: Vec::new(),
+                removed: Vec::new(),
+                attribute_name: None,
+                old_value: Some(old_value),
+            });
             self.invalidate_all();
             return Ok(());
         }
         let old: Vec<NodeId> = self.nodes[node].children.drain(..).collect();
-        for child in old {
+        for &child in &old {
             self.nodes[child].parent = None;
         }
+        let mut added = Vec::new();
         if !text.is_empty() {
             let text_node = self.create_text(text);
             self.attach_raw(node, text_node, None);
+            added.push(text_node);
         }
+        self.record(MutationRecord {
+            kind: MutationKind::ChildList,
+            target: node,
+            added,
+            removed: old,
+            attribute_name: None,
+            old_value: None,
+        });
         self.invalidate_all();
         Ok(())
     }
@@ -740,6 +1047,27 @@ impl Dom {
             }
         }
         self.nodes[child].parent = None;
+    }
+}
+
+fn escape_text(text: &str, out: &mut String) {
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
+fn escape_attr(value: &str, out: &mut String) {
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
     }
 }
 
@@ -838,5 +1166,89 @@ mod tests {
         assert_eq!(dom.children(x).to_vec(), vec![replacement, children[1]]);
         assert_eq!(dom.parent(children[0]), None);
         assert_eq!(dom.text_content(x), "Bb");
+    }
+
+    #[test]
+    fn mutation_records_cover_child_attributes_and_character_data() {
+        let mut dom = Dom::parse("<div id=\"x\" class=\"a\">one</div>");
+        let x = dom.get_element_by_id("x").unwrap();
+        let child = dom.create_element("span");
+        dom.append_child(x, child).unwrap();
+        dom.set_attribute(child, "title", "t").unwrap();
+        dom.set_attribute(child, "title", "u").unwrap();
+        dom.remove_attribute(child, "title").unwrap();
+        dom.set_text_content(x, "two").unwrap();
+        let text_node = dom.create_text("a");
+        dom.set_text_content(text_node, "b").unwrap();
+
+        let records = dom.take_mutations();
+        assert_eq!(records.len(), 6);
+        assert_eq!(records[0].kind, MutationKind::ChildList);
+        assert_eq!(records[0].target, x);
+        assert_eq!(records[0].added, vec![child]);
+        assert_eq!(records[1].kind, MutationKind::Attributes);
+        assert_eq!(records[1].attribute_name.as_deref(), Some("title"));
+        assert_eq!(records[1].old_value, None);
+        assert_eq!(records[2].old_value.as_deref(), Some("t"));
+        assert_eq!(records[3].kind, MutationKind::Attributes);
+        assert_eq!(records[3].old_value.as_deref(), Some("u"));
+        assert_eq!(records[4].kind, MutationKind::ChildList);
+        assert_eq!(records[4].target, x);
+        assert!(records[4].removed.contains(&child));
+        assert_eq!(records[5].kind, MutationKind::CharacterData);
+        assert_eq!(records[5].target, text_node);
+        assert_eq!(records[5].old_value.as_deref(), Some("a"));
+        assert!(dom.take_mutations().is_empty(), "records drain on take");
+    }
+
+    #[test]
+    fn serialization_and_fragment_insertion_round_trip() {
+        let mut dom = Dom::parse(
+            "<div id=\"x\" class=\"a b\"><img src=\"a&amp;b\"><p>Hi <b>there</b></p></div>",
+        );
+        let x = dom.get_element_by_id("x").unwrap();
+        assert_eq!(
+            dom.outer_html(x),
+            "<div id=\"x\" class=\"a b\"><img src=\"a&amp;b\"><p>Hi <b>there</b></p></div>"
+        );
+        dom.set_inner_html(x, "<span>New</span><br>").unwrap();
+        assert_eq!(dom.inner_html(x), "<span>New</span><br>");
+        assert_eq!(
+            dom.outer_html(x),
+            "<div id=\"x\" class=\"a b\"><span>New</span><br></div>"
+        );
+        let records = dom.take_mutations();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].kind, MutationKind::ChildList);
+        assert_eq!(records[0].added.len(), 2);
+        assert_eq!(records[0].removed.len(), 2);
+    }
+
+    #[test]
+    fn clone_node_and_query_helpers() {
+        let mut dom = Dom::parse(
+            "<html><head><title>T</title></head><body><div id=\"x\" class=\"a b\"><p class=\"a\">P</p><span name=\"n\">S</span></div></body></html>",
+        );
+        assert_eq!(dom.document_element().map(|id| dom.tag(id)), Some(Some("html")));
+        assert!(dom.head().is_some() && dom.body().is_some());
+        let x = dom.get_element_by_id("x").unwrap();
+        let p = dom.query_selector("p").unwrap();
+        let span = dom.query_selector("span").unwrap();
+        assert_eq!(dom.get_elements_by_class_name("a").len(), 2);
+        assert_eq!(dom.get_elements_by_class_name("a b"), vec![x]);
+        assert_eq!(dom.get_elements_by_name("n"), vec![span]);
+        assert_eq!(dom.first_child(x), Some(p));
+        assert_eq!(dom.last_child(x), Some(span));
+        assert_eq!(dom.next_sibling(p), Some(span));
+        assert_eq!(dom.previous_sibling(span), Some(p));
+        assert!(dom.contains(x, p) && dom.contains(DOCUMENT, span));
+        assert!(!dom.contains(p, x));
+        let clone = dom.clone_node(x, true).unwrap();
+        assert_ne!(clone, x);
+        assert_eq!(dom.parent(clone), None);
+        assert_eq!(dom.text_content(clone), "PS");
+        assert_eq!(dom.inner_html(clone), dom.inner_html(x));
+        let shallow = dom.clone_node(x, false).unwrap();
+        assert_eq!(dom.children(shallow).to_vec(), Vec::<NodeId>::new());
     }
 }

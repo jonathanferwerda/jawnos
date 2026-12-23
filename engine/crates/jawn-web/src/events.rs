@@ -3,11 +3,14 @@
 //! Listeners attach to a [`NodeId`] for an event kind and a capture flag.
 //! Dispatch walks the ancestor chain: capture from the root down to the target,
 //! the target itself, then bubbling back up while the event bubbles. Listeners
-//! can call [`Event::prevent_default`] and [`Event::stop_propagation`] and may
-//! mutate the DOM while running. The listener store is taken out of the `Dom`
-//! for the duration of dispatch so callbacks receive `&mut Dom` safely.
+//! can call [`Event::prevent_default`], [`Event::stop_propagation`] and
+//! [`Event::stop_immediate_propagation`], inspect the event path and mutate the
+//! DOM while running. Callbacks share a cell with the listener store so a
+//! listener can be removed mid-dispatch and a listener can dispatch another
+//! event re-entrantly.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::dom::{Dom, NodeId};
 
@@ -35,6 +38,9 @@ pub struct Event {
     pub cancelable: bool,
     pub default_prevented: bool,
     pub propagation_stopped: bool,
+    pub immediate_stopped: bool,
+    /// The dispatch path: target, parent, ..., document root.
+    pub path: Vec<NodeId>,
     /// Free-form payload for host events (`input` value, key name, ...).
     pub detail: Option<String>,
 }
@@ -50,6 +56,8 @@ impl Event {
             cancelable: true,
             default_prevented: false,
             propagation_stopped: false,
+            immediate_stopped: false,
+            path: Vec::new(),
             detail: None,
         }
     }
@@ -75,8 +83,21 @@ impl Event {
         }
     }
 
+    /// Stop propagation to the next node; remaining listeners on the current
+    /// target still run.
     pub fn stop_propagation(&mut self) {
         self.propagation_stopped = true;
+    }
+
+    /// Stop dispatch immediately, including other listeners on the same target.
+    pub fn stop_immediate_propagation(&mut self) {
+        self.propagation_stopped = true;
+        self.immediate_stopped = true;
+    }
+
+    /// The dispatch path (target to root) captured when dispatch started.
+    pub fn composed_path(&self) -> &[NodeId] {
+        &self.path
     }
 }
 
@@ -86,8 +107,10 @@ pub struct Listener {
     pub(crate) kind: String,
     pub(crate) capture: bool,
     pub(crate) once: bool,
-    pub(crate) callback: ListenerCallback,
+    pub(crate) callback: Rc<RefCell<ListenerCallback>>,
 }
+
+type SnapshotEntry = (ListenerId, NodeId, bool, bool, Rc<RefCell<ListenerCallback>>);
 
 impl Dom {
     /// Register a listener on `node` for `kind` (case-insensitive).
@@ -101,16 +124,32 @@ impl Dom {
     where
         F: FnMut(&mut Event, &mut Dom) + 'static,
     {
+        self.add_listener_with_options(node, kind, capture, false, callback)
+    }
+
+    /// Register a listener with explicit `capture` and `once` options.
+    pub fn add_listener_with_options<F>(
+        &mut self,
+        node: NodeId,
+        kind: &str,
+        capture: bool,
+        once: bool,
+        callback: F,
+    ) -> ListenerId
+    where
+        F: FnMut(&mut Event, &mut Dom) + 'static,
+    {
         let id = self.next_listener_id;
         self.next_listener_id += 1;
+        let callback: ListenerCallback = Box::new(callback);
         self.listeners.insert(
             id,
             Listener {
                 node,
                 kind: kind.to_ascii_lowercase(),
                 capture,
-                once: false,
-                callback: Box::new(callback),
+                once,
+                callback: Rc::new(RefCell::new(callback)),
             },
         );
         id
@@ -127,11 +166,7 @@ impl Dom {
     where
         F: FnMut(&mut Event, &mut Dom) + 'static,
     {
-        let id = self.add_event_listener(node, kind, capture, callback);
-        if let Some(listener) = self.listeners.get_mut(&id) {
-            listener.once = true;
-        }
-        id
+        self.add_listener_with_options(node, kind, capture, true, callback)
     }
 
     pub fn remove_event_listener(&mut self, id: ListenerId) {
@@ -143,7 +178,7 @@ impl Dom {
     }
 
     /// Dispatch an event at `target`, returning it with `default_prevented`
-    /// and `propagation_stopped` set by the listeners that ran.
+    /// and propagation flags set by the listeners that ran.
     pub fn dispatch_event(&mut self, target: NodeId, mut event: Event) -> Event {
         if target >= self.nodes.len() {
             return event;
@@ -152,6 +187,7 @@ impl Dom {
         event.target = Some(target);
         event.default_prevented = false;
         event.propagation_stopped = false;
+        event.immediate_stopped = false;
 
         // The path is target, parent, ..., document root.
         let mut path = vec![target];
@@ -160,78 +196,84 @@ impl Dom {
             path.push(parent);
             current = self.parent(parent);
         }
+        event.path = path.clone();
 
-        let mut store = std::mem::take(&mut self.listeners);
+        // Snapshot the matching listeners; the store stays live on the Dom so
+        // callbacks can add/remove listeners and dispatch re-entrantly.
+        let snapshot: Vec<SnapshotEntry> = {
+            let mut entries: Vec<SnapshotEntry> = self
+                .listeners
+                .iter()
+                .filter(|(_, listener)| listener.kind.eq_ignore_ascii_case(&event.kind))
+                .map(|(id, listener)| {
+                    (
+                        *id,
+                        listener.node,
+                        listener.capture,
+                        listener.once,
+                        Rc::clone(&listener.callback),
+                    )
+                })
+                .collect();
+            entries.sort_by_key(|entry| entry.0);
+            entries
+        };
 
         // Capture: root down to (but not including) the target.
+        let mut reached_target = true;
         for &node in path.iter().skip(1).rev() {
             if event.propagation_stopped {
+                reached_target = false;
                 break;
             }
-            self.invoke_listeners(&mut store, &mut event, node, EventPhase::Capture, true);
+            self.invoke_listeners(&snapshot, &mut event, node, EventPhase::Capture, true);
         }
         // Target: capture listeners first, then bubble listeners.
-        if !event.propagation_stopped {
-            self.invoke_listeners(&mut store, &mut event, target, EventPhase::Target, true);
+        if reached_target && !event.immediate_stopped {
+            self.invoke_listeners(&snapshot, &mut event, target, EventPhase::Target, true);
         }
-        if !event.propagation_stopped {
-            self.invoke_listeners(&mut store, &mut event, target, EventPhase::Target, false);
+        if reached_target && !event.immediate_stopped {
+            self.invoke_listeners(&snapshot, &mut event, target, EventPhase::Target, false);
         }
         // Bubble: parent up to root.
-        if event.bubbles {
+        if event.bubbles && !event.propagation_stopped {
             for &node in path.iter().skip(1) {
                 if event.propagation_stopped {
                     break;
                 }
-                self.invoke_listeners(&mut store, &mut event, node, EventPhase::Bubbling, false);
+                self.invoke_listeners(&snapshot, &mut event, node, EventPhase::Bubbling, false);
             }
         }
 
         event.current_target = None;
-
-        // Keep listeners registered during dispatch, then merge the snapshot.
-        for (id, listener) in store {
-            self.listeners.entry(id).or_insert(listener);
-        }
         event
     }
 
     fn invoke_listeners(
         &mut self,
-        store: &mut HashMap<ListenerId, Listener>,
+        snapshot: &[SnapshotEntry],
         event: &mut Event,
         node: NodeId,
         phase: EventPhase,
         capture: bool,
     ) {
-        let mut ids: Vec<ListenerId> = store
-            .iter()
-            .filter(|(_, listener)| {
-                listener.node == node
-                    && listener.capture == capture
-                    && listener.kind.eq_ignore_ascii_case(&event.kind)
-            })
-            .map(|(id, _)| *id)
-            .collect();
-        ids.sort_unstable();
-        for id in ids {
-            if event.propagation_stopped {
+        for (id, listener_node, listener_capture, once, callback) in snapshot {
+            if event.immediate_stopped {
                 break;
+            }
+            if *listener_node != node || *listener_capture != capture {
+                continue;
+            }
+            if !self.listeners.contains_key(id) {
+                continue;
+            }
+            if *once {
+                self.listeners.remove(id);
             }
             event.current_target = Some(node);
             event.phase = phase;
-            let once = match store.get(&id) {
-                Some(listener) => listener.once,
-                None => continue,
-            };
-            if once {
-                let mut listener = match store.remove(&id) {
-                    Some(listener) => listener,
-                    None => continue,
-                };
-                (listener.callback)(event, self);
-            } else if let Some(listener) = store.get_mut(&id) {
-                (listener.callback)(event, self);
+            if let Ok(mut callback) = callback.try_borrow_mut() {
+                (callback)(event, self);
             }
         }
     }
@@ -239,7 +281,7 @@ impl Dom {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use super::*;
@@ -304,6 +346,92 @@ mod tests {
         assert!(!second.default_prevented, "the once listener is gone");
         assert_eq!(*hits.borrow(), 101, "the outer listener now sees the bubble");
         assert_eq!(dom.listener_count(), 1);
+    }
+
+    #[test]
+    fn stop_propagation_keeps_same_target_listeners_but_stop_immediate_does_not() {
+        let mut dom = Dom::parse("<div id=\"outer\"><button id=\"go\">Go</button></div>");
+        let outer = dom.get_element_by_id("outer").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let hits = Rc::new(RefCell::new(Vec::<String>::new()));
+        let first_hits = hits.clone();
+        dom.add_event_listener(go, "click", false, move |event, _| {
+            first_hits.borrow_mut().push("first".into());
+            event.stop_propagation();
+        });
+        let second_hits = hits.clone();
+        dom.add_event_listener(go, "click", false, move |_, _| {
+            second_hits.borrow_mut().push("second".into());
+        });
+        let outer_hits = hits.clone();
+        dom.add_event_listener(outer, "click", false, move |_, _| {
+            outer_hits.borrow_mut().push("outer".into());
+        });
+        dom.dispatch_event(go, Event::new("click"));
+        assert_eq!(*hits.borrow(), vec!["first", "second"]);
+
+        *hits.borrow_mut() = Vec::new();
+        let immediate_hits = hits.clone();
+        dom.add_event_listener(go, "click", true, move |event, _| {
+            immediate_hits.borrow_mut().push("immediate".into());
+            event.stop_immediate_propagation();
+        });
+        dom.dispatch_event(go, Event::new("click"));
+        assert_eq!(*hits.borrow(), vec!["immediate"]);
+    }
+
+    #[test]
+    fn removing_a_listener_during_dispatch_skips_it() {
+        let mut dom = Dom::parse("<button id=\"go\">Go</button>");
+        let go = dom.get_element_by_id("go").unwrap();
+        let hits = Rc::new(RefCell::new(Vec::<String>::new()));
+        let second_id = Rc::new(Cell::new(0u64));
+        let second_flag = second_id.clone();
+        let first_hits = hits.clone();
+        dom.add_event_listener(go, "click", false, move |_, dom| {
+            dom.remove_event_listener(second_flag.get());
+            first_hits.borrow_mut().push("first".into());
+        });
+        let second_hits = hits.clone();
+        let id = dom.add_event_listener(go, "click", false, move |_, _| {
+            second_hits.borrow_mut().push("second".into());
+        });
+        second_id.set(id);
+        dom.dispatch_event(go, Event::new("click"));
+        assert_eq!(*hits.borrow(), vec!["first"]);
+    }
+
+    #[test]
+    fn reentrant_dispatch_uses_the_live_listener_store() {
+        let mut dom = Dom::parse("<div id=\"a\"></div><div id=\"b\"></div>");
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let hits = Rc::new(RefCell::new(Vec::<String>::new()));
+        let a_hits = hits.clone();
+        dom.add_event_listener(a, "click", false, move |_, dom| {
+            a_hits.borrow_mut().push("outer".into());
+            dom.dispatch_event(b, Event::new("click").with_bubbles(false));
+        });
+        let b_hits = hits.clone();
+        dom.add_event_listener(b, "click", false, move |_, _| {
+            b_hits.borrow_mut().push("inner".into());
+        });
+        dom.dispatch_event(a, Event::new("click").with_bubbles(false));
+        assert_eq!(*hits.borrow(), vec!["outer", "inner"]);
+    }
+
+    #[test]
+    fn event_path_lists_target_to_root() {
+        let mut dom = Dom::parse("<div id=\"outer\"><button id=\"go\">Go</button></div>");
+        let outer = dom.get_element_by_id("outer").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<Vec<usize>>::new()));
+        let sink = seen.clone();
+        dom.add_event_listener(go, "click", false, move |event, _| {
+            sink.borrow_mut().push(event.composed_path().to_vec());
+        });
+        dom.dispatch_event(go, Event::new("click"));
+        assert_eq!(*seen.borrow(), vec![vec![go, outer, crate::dom::DOCUMENT]]);
     }
 
     #[test]

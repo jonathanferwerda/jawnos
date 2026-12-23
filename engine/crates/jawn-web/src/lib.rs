@@ -3,8 +3,9 @@
 //! `jawn-web` parses HTML and CSS, resolves a small cascade, lays out blocks
 //! and inline text, and paints into the `jawn-ui` retained scene so the B
 //! hosts (Wayland, Android, CPU/wgpu targets) can present it. The parsed page
-//! is a live DOM (`dom.rs`) with event dispatch (`events.rs`) and forms basics
-//! (`forms.rs`); page `<script>` elements run through the neutral `JsRuntime`
+//! is a live DOM (`dom.rs`) with mutation records, event dispatch
+//! (`events.rs`), focus and forms basics (`forms.rs`), and a revision-keyed
+//! `SceneCache`; page `<script>` elements run through the neutral `JsRuntime`
 //! seam; the default build compiles in no JavaScript backend yet. Networking,
 //! images, media and full form-control layout are later slices while the
 //! legacy engines stay the fallback.
@@ -23,7 +24,10 @@ mod style;
 use jawn_ui::{FrameBuffer, Scene};
 
 pub use css::{Declaration, Rule, Selector, SelectorTarget, StyleSheet};
-pub use dom::{Dom, DomElement, DomError, Invalidation, NodeKind, NodeId, DOCUMENT};
+pub use dom::{
+    Dom, DomElement, DomError, Invalidation, MutationKind, MutationRecord, NodeKind, NodeId,
+    DOCUMENT,
+};
 pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
 pub use forms::{ElementState, FormSubmission};
 pub use html::{Document, Element, Node};
@@ -112,6 +116,62 @@ impl Page {
             runtime.drain_jobs()?;
         }
         Ok(())
+    }
+}
+
+/// Caches the laid-out scene for one viewport size.
+///
+/// A clean page at the same size reuses the cached scene; a DOM mutation
+/// advances the revision and rebuilds it. The cache consumes the DOM's
+/// invalidation flags and refreshes the stylesheet when style work is queued.
+#[derive(Default)]
+pub struct SceneCache {
+    cached: Option<(i32, i32, u64, Scene)>,
+    rebuilds: usize,
+}
+
+impl SceneCache {
+    pub fn new() -> SceneCache {
+        SceneCache::default()
+    }
+
+    pub fn invalidate(&mut self) {
+        self.cached = None;
+    }
+
+    pub fn is_cached(&self) -> bool {
+        self.cached.is_some()
+    }
+
+    pub fn cached_revision(&self) -> Option<u64> {
+        self.cached.as_ref().map(|(_, _, revision, _)| *revision)
+    }
+
+    /// How many times the scene has been laid out since construction.
+    pub fn rebuild_count(&self) -> usize {
+        self.rebuilds
+    }
+
+    /// The scene for `page` at this size, rebuilt only when the revision or
+    /// viewport changed.
+    pub fn scene(&mut self, page: &mut Page, width: i32, height: i32) -> &Scene {
+        let invalidation = page.dom.invalidation();
+        if invalidation.style {
+            page.refresh_styles();
+        }
+        let revision = page.dom.revision();
+        let rebuild = self.cached.as_ref().map_or(true, |(cached_width, cached_height, cached_revision, _)| {
+            *cached_width != width || *cached_height != height || *cached_revision != revision
+        });
+        if rebuild {
+            let scene = page.scene(width, height);
+            page.take_invalidation();
+            self.cached = Some((width, height, revision, scene));
+            self.rebuilds += 1;
+        } else {
+            page.take_invalidation();
+        }
+        &self.cached.as_ref().unwrap().3
     }
 }
 
@@ -240,5 +300,58 @@ mod tests {
             (0..20).any(|y| frame.pixel(x, y) != jawn_ui::Color::WHITE)
         });
         assert!(has_ink, "the appended text painted");
+    }
+
+    #[test]
+    fn scene_cache_rebuilds_only_on_a_mutation() {
+        let mut page = Page::parse(
+            "<style>#box { background: #ff0000; height: 10px; }</style><div id=\"box\"></div>",
+        );
+        let mut cache = SceneCache::new();
+        assert!(!cache.is_cached());
+        cache.scene(&mut page, 20, 20);
+        assert!(cache.is_cached());
+        assert_eq!(cache.rebuild_count(), 1);
+        assert_eq!(cache.cached_revision(), Some(0));
+        let mut frame = jawn_ui::FrameBuffer::new(20, 20);
+        cache.scene(&mut page, 20, 20).paint(&mut frame);
+        assert_eq!(frame.pixel(2, 2), jawn_ui::Color::rgba(255, 0, 0, 255));
+        cache.scene(&mut page, 20, 20);
+        assert_eq!(cache.rebuild_count(), 1, "a clean page reuses the cached scene");
+
+        let box_id = page.dom.get_element_by_id("box").unwrap();
+        page.dom
+            .set_attribute(box_id, "style", "background: #00ff00; height: 10px")
+            .unwrap();
+        cache.scene(&mut page, 20, 20);
+        assert_eq!(cache.rebuild_count(), 2);
+        assert_eq!(cache.cached_revision(), Some(1));
+        let mut after = jawn_ui::FrameBuffer::new(20, 20);
+        cache.scene(&mut page, 20, 20).paint(&mut after);
+        assert_eq!(after.pixel(2, 2), jawn_ui::Color::rgba(0, 255, 0, 255));
+        assert!(!page.is_dirty(), "the cache consumed the invalidation flags");
+
+        let style = page.dom.elements_by_tag_name("style")[0];
+        page.dom.remove_attribute(box_id, "style").unwrap();
+        page.dom
+            .set_text_content(style, "#box { background: #0000ff; height: 10px; }")
+            .unwrap();
+        let mut styled = jawn_ui::FrameBuffer::new(20, 20);
+        cache.scene(&mut page, 20, 20).paint(&mut styled);
+        assert_eq!(styled.pixel(2, 2), jawn_ui::Color::rgba(0, 0, 255, 255));
+        assert_eq!(cache.rebuild_count(), 3);
+
+        let mut narrow = jawn_ui::FrameBuffer::new(40, 20);
+        cache.scene(&mut page, 20, 20).paint(&mut narrow);
+        assert_eq!(narrow.pixel(19, 5), jawn_ui::Color::rgba(0, 0, 255, 255));
+        assert_ne!(
+            narrow.pixel(30, 5),
+            jawn_ui::Color::rgba(0, 0, 255, 255),
+            "the narrow scene does not cover the extra width"
+        );
+        let mut wide = jawn_ui::FrameBuffer::new(40, 20);
+        cache.scene(&mut page, 40, 20).paint(&mut wide);
+        assert_eq!(wide.pixel(30, 5), jawn_ui::Color::rgba(0, 0, 255, 255));
+        assert_eq!(cache.rebuild_count(), 4);
     }
 }

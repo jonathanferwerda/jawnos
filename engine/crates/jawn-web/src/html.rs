@@ -77,6 +77,11 @@ const VOID_TAGS: &[&str] = &[
     "source", "track", "wbr",
 ];
 
+/// True for the HTML void elements that never take a closing tag.
+pub fn is_void_tag(tag: &str) -> bool {
+    VOID_TAGS.contains(&tag)
+}
+
 /// Parse one HTML fragment/document into a tolerant tree.
 pub fn parse(html: &str) -> Document {
     let mut stack = vec![Element::new("#document")];

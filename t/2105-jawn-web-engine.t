@@ -74,6 +74,18 @@ like(read_file("$crate/src/style.rs"), qr/pub enum FlexDirection/,
 	'flexbox style properties are modelled');
 like(read_file("$crate/src/layout.rs"), qr/fn layout_flex_row/,
 	'and row/column flex containers lay out');
+like(read_file("$crate/src/dom.rs"), qr/pub fn inner_html/,
+	'the DOM serializes inner HTML');
+like(read_file("$crate/src/dom.rs"), qr/pub fn take_mutations/,
+	'and records mutations');
+like(read_file("$crate/src/events.rs"), qr/pub fn stop_immediate_propagation/,
+	'event dispatch supports immediate stop');
+like(read_file("$crate/src/forms.rs"), qr/pub fn focus/,
+	'focus dispatches focus and blur');
+like(read_file("$crate/src/forms.rs"), qr/pub fn is_disabled/,
+	'forms handle disabled fieldsets');
+like(read_file("$crate/src/lib.rs"), qr/pub struct SceneCache/,
+	'the page scene cache consumes invalidation');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -85,6 +97,8 @@ like($doc, qr/A2 DOM \+ events started 2026-12-23/,
 	'the design note records the A2 DOM/events slice');
 like($doc, qr/A3 flexbox landed 2026-12-23/,
 	'and records the single-line flexbox slice');
+like($doc, qr/A2 DOM follow-up started 2026-12-23/,
+	'and its follow-up slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -101,6 +115,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Single-line flexbox landed 2026-12-23/,
 	'and records the flexbox slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 DOM follow-up started 2026-12-23/,
+	'and its follow-up');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -110,7 +127,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 8 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 12 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -129,6 +146,14 @@ SKIP: {
 		'the DOM mutation/invalidation test ran');
 	like($out, qr/flex_row_places_items_with_gap/,
 		'the flex layout tests ran');
+	like($out, qr/mutation_records_cover_child_attributes_and_character_data/,
+		'the mutation record test ran');
+	like($out, qr/focus_and_blur_track_the_active_element/,
+		'the focus test ran');
+	like($out, qr/removing_a_listener_during_dispatch_skips_it/,
+		'the listener removal test ran');
+	like($out, qr/scene_cache_rebuilds_only_on_a_mutation/,
+		'the scene cache test ran');
 }
 
 SKIP: {

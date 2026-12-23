@@ -569,6 +569,20 @@ channel) remain.
   `document()`, `refresh_styles`, `take_invalidation`, `is_dirty`). Tests:
   the crate's dom/events/forms tests and `t/2105-jawn-web-engine.t`. Full
   form-control layout, focus/IME and the JS DOM bindings remain.
+- **A2 DOM follow-up started 2026-12-23:** `src/dom.rs` adds
+  `inner_html`/`outer_html`/`set_inner_html`, `clone_node`, sibling and
+  `contains`/document-element helpers, class/name queries and a
+  `MutationRecord` log (`take_mutations`); `src/events.rs` keeps callbacks
+  behind a shared cell so listener removal and re-entrant dispatch work, and
+  adds `stop_immediate_propagation`, the dispatch `path`/`composed_path` and
+  `add_listener_with_options`; `src/forms.rs` adds focus/blur with
+  `active_element`, disabled-fieldset handling, label activation,
+  `novalidate`/`formnovalidate`, `formaction`/`formmethod` and
+  `minlength`/`maxlength`/number `min`/`max` validation; `SceneCache` in
+  `src/lib.rs` re-lays out only when the DOM revision or viewport changes and
+  refreshes styles when style work is queued. Tests: the crate's
+  dom/events/forms/SceneCache tests and `t/2105-jawn-web-engine.t`. Full
+  form-control layout and IME, and the JS DOM bindings, remain.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

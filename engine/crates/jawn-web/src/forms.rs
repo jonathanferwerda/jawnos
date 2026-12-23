@@ -39,6 +39,16 @@ impl Dom {
         self.tag(node).map_or(false, is_form_control_tag)
     }
 
+    /// True when the control is disabled directly or inside a disabled `<fieldset>`.
+    pub fn is_disabled(&self, node: NodeId) -> bool {
+        if self.has_attr(node, "disabled") {
+            return true;
+        }
+        self.ancestors(node).into_iter().any(|ancestor| {
+            self.tag(ancestor) == Some("fieldset") && self.has_attr(ancestor, "disabled")
+        })
+    }
+
     /// The `type` of an input (default `text`), lower-cased.
     pub fn input_type(&self, node: NodeId) -> String {
         if self.tag(node) != Some("input") {
@@ -199,7 +209,7 @@ impl Dom {
     pub fn form_data(&self, form: NodeId) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for control in self.form_elements(form) {
-            if self.has_attr(control, "disabled") {
+            if self.is_disabled(control) {
                 continue;
             }
             let Some(name) = self.attr(control, "name") else {
@@ -227,10 +237,15 @@ impl Dom {
         out
     }
 
-    /// Controls that fail the basic constraints (`required`, `email`).
+    /// Controls that fail the basic constraints (`required`, `email`,
+    /// `minlength`/`maxlength`, number `min`/`max`). Disabled controls are
+    /// barred from constraint validation.
     pub fn validate_form(&self, form: NodeId) -> Vec<NodeId> {
         let mut invalid = Vec::new();
         for control in self.form_elements(form) {
+            if self.is_disabled(control) {
+                continue;
+            }
             if !self.control_is_valid(control) {
                 invalid.push(control);
             }
@@ -259,16 +274,64 @@ impl Dom {
         if tag == "input" && kind == "email" && !value.trim().is_empty() {
             return value.contains('@');
         }
+        if tag == "input" || tag == "textarea" {
+            if !value.is_empty() {
+                let length = value.chars().count() as i64;
+                if let Some(min) = self
+                    .attr(control, "minlength")
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+                {
+                    if length < min {
+                        return false;
+                    }
+                }
+                if let Some(max) = self
+                    .attr(control, "maxlength")
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+                {
+                    if length > max {
+                        return false;
+                    }
+                }
+            }
+        }
+        if tag == "input" && kind == "number" && !value.trim().is_empty() {
+            let Ok(number) = value.trim().parse::<f64>() else {
+                return false;
+            };
+            if let Some(min) = self
+                .attr(control, "min")
+                .and_then(|text| text.trim().parse::<f64>().ok())
+            {
+                if number < min {
+                    return false;
+                }
+            }
+            if let Some(max) = self
+                .attr(control, "max")
+                .and_then(|text| text.trim().parse::<f64>().ok())
+            {
+                if number > max {
+                    return false;
+                }
+            }
+        }
         true
     }
 
     /// Submit a form: validate, dispatch a cancelable `submit`, then return
     /// the submission data unless a listener prevented the default.
     pub fn submit_form(&mut self, form: NodeId) -> Option<FormSubmission> {
+        self.submit_form_with(form, None)
+    }
+
+    fn submit_form_with(&mut self, form: NodeId, submitter: Option<NodeId>) -> Option<FormSubmission> {
         if self.tag(form) != Some("form") {
             return None;
         }
-        if !self.validate_form(form).is_empty() {
+        let novalidate = self.has_attr(form, "novalidate")
+            || submitter.map_or(false, |button| self.has_attr(button, "formnovalidate"));
+        if !novalidate && !self.validate_form(form).is_empty() {
             return None;
         }
         let event = self.dispatch_event(
@@ -278,12 +341,19 @@ impl Dom {
         if event.default_prevented {
             return None;
         }
+        let action = submitter
+            .and_then(|button| self.attr(button, "formaction"))
+            .or_else(|| self.attr(form, "action"))
+            .unwrap_or("")
+            .to_string();
+        let method = submitter
+            .and_then(|button| self.attr(button, "formmethod"))
+            .or_else(|| self.attr(form, "method"))
+            .unwrap_or("get")
+            .to_ascii_lowercase();
         Some(FormSubmission {
-            action: self.attr(form, "action").unwrap_or("").to_string(),
-            method: self
-                .attr(form, "method")
-                .unwrap_or("get")
-                .to_ascii_lowercase(),
+            action,
+            method,
             data: self.form_data(form),
         })
     }
@@ -315,14 +385,22 @@ impl Dom {
     }
 
     /// Dispatch `click` on `node` and apply the default action when not
-    /// prevented: toggle a checkbox/radio, submit or reset its form.
+    /// prevented: toggle a checkbox/radio, activate a label, submit or reset
+    /// its form.
     pub fn click(&mut self, node: NodeId) -> Event {
         let event = self.dispatch_event(node, Event::new("click"));
-        if event.default_prevented {
+        if event.default_prevented || self.is_disabled(node) {
             return event;
         }
         let tag = self.tag(node).unwrap_or("");
         match tag {
+            "label" => {
+                if let Some(control) = self.label_control(node) {
+                    if !self.is_disabled(control) {
+                        self.click(control);
+                    }
+                }
+            }
             "input" => {
                 let kind = self.input_type(node);
                 match kind.as_str() {
@@ -335,7 +413,7 @@ impl Dom {
                     }
                     "submit" | "image" => {
                         if let Some(form) = self.form_owner(node) {
-                            self.submit_form(form);
+                            self.submit_form_with(form, Some(node));
                         }
                     }
                     "reset" => {
@@ -355,13 +433,77 @@ impl Dom {
                     if kind == "reset" {
                         self.reset_form(form);
                     } else if kind.is_empty() || kind == "submit" {
-                        self.submit_form(form);
+                        self.submit_form_with(form, Some(node));
                     }
                 }
             }
             _ => {}
         }
         event
+    }
+
+    fn label_control(&self, label: NodeId) -> Option<NodeId> {
+        if let Some(for_id) = self.attr(label, "for") {
+            let target = self.get_element_by_id(for_id)?;
+            return if self.is_form_control(target) {
+                Some(target)
+            } else {
+                None
+            };
+        }
+        self.descendants(label)
+            .into_iter()
+            .find(|&node| self.is_form_control(node))
+    }
+
+    /// True for controls, links with `href`, and elements with `tabindex`.
+    pub fn is_focusable(&self, node: NodeId) -> bool {
+        if self.is_disabled(node) {
+            return false;
+        }
+        match self.tag(node) {
+            Some("input") | Some("textarea") | Some("select") | Some("button") => true,
+            Some("a") => self.has_attr(node, "href"),
+            _ => self.has_attr(node, "tabindex"),
+        }
+    }
+
+    pub fn active_element(&self) -> Option<NodeId> {
+        self.active_element
+    }
+
+    /// Focus a focusable element: blur the previous active element, then
+    /// dispatch a non-bubbling `focus` event.
+    pub fn focus(&mut self, node: NodeId) -> bool {
+        if node >= self.len() || !self.is_focusable(node) {
+            return false;
+        }
+        if self.active_element == Some(node) {
+            return true;
+        }
+        self.blur();
+        self.active_element = Some(node);
+        self.dispatch_event(
+            node,
+            Event::new("focus")
+                .with_bubbles(false)
+                .with_cancelable(false),
+        );
+        true
+    }
+
+    /// Clear the active element and dispatch a non-bubbling `blur` event.
+    pub fn blur(&mut self) -> bool {
+        let Some(previous) = self.active_element.take() else {
+            return false;
+        };
+        self.dispatch_event(
+            previous,
+            Event::new("blur")
+                .with_bubbles(false)
+                .with_cancelable(false),
+        );
+        true
     }
 }
 
@@ -515,5 +657,104 @@ mod tests {
                 ("out".to_string(), "2".to_string())
             ]
         );
+    }
+
+    #[test]
+    fn focus_and_blur_track_the_active_element() {
+        let mut dom = Dom::parse(
+            "<form><input id=\"a\" name=\"a\"><input id=\"c\" name=\"c\"><button id=\"b\" disabled>B</button><div id=\"plain\"></div></form>",
+        );
+        let a = dom.get_element_by_id("a").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let plain = dom.get_element_by_id("plain").unwrap();
+        assert!(dom.focus(a));
+        assert_eq!(dom.active_element(), Some(a));
+
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let blur_seen = seen.clone();
+        dom.add_event_listener(a, "blur", false, move |_, _| {
+            blur_seen.borrow_mut().push("blur".into());
+        });
+        let focus_seen = seen.clone();
+        dom.add_event_listener(c, "focus", false, move |_, _| {
+            focus_seen.borrow_mut().push("focus".into());
+        });
+
+        assert!(!dom.focus(b), "a disabled button is not focusable");
+        assert!(!dom.focus(plain), "a plain div needs tabindex");
+        assert!(dom.focus(a), "already focused is a no-op success");
+        assert!(dom.focus(c));
+        assert_eq!(dom.active_element(), Some(c));
+        assert_eq!(*seen.borrow(), vec!["blur", "focus"]);
+        assert!(dom.blur());
+        assert_eq!(dom.active_element(), None);
+    }
+
+    #[test]
+    fn labels_and_disabled_fieldsets_drive_controls() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><label id=\"l1\" for=\"c1\">One</label><input id=\"c1\" type=\"checkbox\" name=\"c1\">\
+             <label id=\"l2\"><input id=\"c2\" type=\"checkbox\" name=\"c2\">Two</label>\
+             <fieldset disabled><input id=\"inside\" name=\"inside\" value=\"x\"></fieldset></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let l1 = dom.get_element_by_id("l1").unwrap();
+        let l2 = dom.get_element_by_id("l2").unwrap();
+        let c1 = dom.get_element_by_id("c1").unwrap();
+        let c2 = dom.get_element_by_id("c2").unwrap();
+        let inside = dom.get_element_by_id("inside").unwrap();
+        dom.click(l1);
+        assert!(dom.checked(c1));
+        dom.click(l2);
+        assert!(dom.checked(c2));
+        assert!(dom.is_disabled(inside));
+        assert!(!dom.is_focusable(inside));
+        assert!(!dom
+            .form_data(form)
+            .iter()
+            .any(|(name, _)| name == "inside"));
+        assert!(dom.submit_form(form).is_some(), "disabled controls do not block");
+    }
+
+    #[test]
+    fn submitter_overrides_and_novalidate_affect_submission() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/default\" method=\"get\"><input id=\"req\" name=\"req\" required>\
+             <button id=\"go\" type=\"submit\" formaction=\"/override\" formmethod=\"post\" formnovalidate>Go</button>\
+             <button id=\"plain\" type=\"submit\">Plain</button></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let plain = dom.get_element_by_id("plain").unwrap();
+        assert!(dom.submit_form(form).is_none(), "required blocks the default");
+        assert!(dom.submit_form_with(form, Some(plain)).is_none());
+        let submission = dom.submit_form_with(form, Some(go)).unwrap();
+        assert_eq!(submission.action, "/override");
+        assert_eq!(submission.method, "post");
+        assert_eq!(submission.data, vec![("req".to_string(), String::new())]);
+        dom.set_attribute(form, "novalidate", "").unwrap();
+        let submission = dom.submit_form(form).unwrap();
+        assert_eq!(submission.action, "/default");
+    }
+
+    #[test]
+    fn length_and_number_constraints_validate() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"code\" name=\"code\" minlength=\"3\" maxlength=\"5\"><input id=\"n\" name=\"n\" type=\"number\" min=\"1\" max=\"10\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let code = dom.get_element_by_id("code").unwrap();
+        let n = dom.get_element_by_id("n").unwrap();
+        dom.set_value(code, "ab");
+        assert_eq!(dom.validate_form(form), vec![code]);
+        dom.set_value(code, "abcd");
+        assert!(dom.validate_form(form).is_empty());
+        dom.set_value(n, "11");
+        assert_eq!(dom.validate_form(form), vec![n]);
+        dom.set_value(n, "10");
+        assert!(dom.validate_form(form).is_empty());
+        dom.set_value(n, "abc");
+        assert_eq!(dom.validate_form(form), vec![n]);
     }
 }
