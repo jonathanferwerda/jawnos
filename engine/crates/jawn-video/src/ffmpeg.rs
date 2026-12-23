@@ -601,6 +601,11 @@ fn camera_arguments(device: &Path, width: u32, height: u32, fps: FrameRate) -> V
     args.push(format!("{width}x{height}"));
     args.push("-i".to_string());
     args.push(device.to_string_lossy().into_owned());
+    // A v4l2 driver only picks the nearest discrete mode, so a requested rate
+    // the sensor does not list (e.g. 10 fps on a 15/30 camera) would run fast
+    // and burn CPU. Drop to the requested rate with the fps filter.
+    args.push("-vf".to_string());
+    args.push(format!("fps={}/{}", fps.numerator, fps.denominator));
     args.extend(
         ["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
             .iter()
@@ -1055,6 +1060,10 @@ mod tests {
         );
         let input = args.iter().position(|a| a == "-i").expect("an input flag");
         assert_eq!(args[input + 1], "/dev/video2");
+        assert!(
+            args.windows(2).any(|w| w == ["-vf", "fps=10/1"]),
+            "the requested rate is enforced after the input: {joined}"
+        );
         assert!(args.contains(&"-an".to_string()), "the camera is video-only: {joined}");
         assert_eq!(args.last().map(String::as_str), Some("-"));
         assert!(joined.ends_with("-f rawvideo -pix_fmt rgba -"), "{joined}");

@@ -469,54 +469,135 @@ pub fn sample_roi(
     let padding = pad_roi(out_w, out_h, true, &mut roi);
     let matrix = transform_matrix(&roi, fw, fh);
     let mut data = vec![0.0f32; (out_w * out_h * 3) as usize];
-    let mut index = 0usize;
+    // The output-to-image mapping is affine, so the source coordinate advances
+    // by a constant step per output column and row. Hoisting the matrix terms
+    // keeps the inner loop to two adds per pixel and reads the frame's rows
+    // directly instead of a checked `pixel` lookup per tap.
     let out_wf = out_w as f32;
     let out_hf = out_h as f32;
+    let step_x = matrix[0] * fw / out_wf;
+    let step_y = matrix[4] * fh / out_wf;
+    let row_step_x = matrix[1] * fw / out_hf;
+    let row_step_y = matrix[5] * fh / out_hf;
+    let base_x = (0.5 / out_wf) * matrix[0] * fw
+        + (0.5 / out_hf) * matrix[1] * fw
+        + matrix[3] * fw
+        - 0.5;
+    let base_y = (0.5 / out_wf) * matrix[4] * fh
+        + (0.5 / out_hf) * matrix[5] * fh
+        + matrix[7] * fh
+        - 0.5;
+    let source = frame.data();
+    let stride = frame.stride();
+    let width = frame.width() as i32;
+    let height = frame.height() as i32;
+    let mut index = 0usize;
     for ty in 0..out_h {
-        let v = (ty as f32 + 0.5) / out_hf;
-        for tx in 0..out_w {
-            let u = (tx as f32 + 0.5) / out_wf;
-            let img_x = u * matrix[0] + v * matrix[1] + matrix[3];
-            let img_y = u * matrix[4] + v * matrix[5] + matrix[7];
-            let sx = img_x * fw - 0.5;
-            let sy = img_y * fh - 0.5;
-            let [r, g, b] = sample_bilinear(frame, sx, sy);
+        let mut sx = base_x + ty as f32 * row_step_x;
+        let mut sy = base_y + ty as f32 * row_step_y;
+        for _ in 0..out_w {
+            let [r, g, b] = sample_bilinear(source, stride, width, height, sx, sy);
             data[index] = r / 255.0;
             data[index + 1] = g / 255.0;
             data[index + 2] = b / 255.0;
             index += 3;
+            sx += step_x;
+            sy += step_y;
         }
     }
     (data, padding)
 }
 
-fn sample_bilinear(frame: &Frame, sx: f32, sy: f32) -> [f32; 3] {
+/// Bilinear sample of the RGBA frame at `sx, sy`, with taps outside the picture
+/// contributing zero (the same zero border as the letterbox).
+#[inline(always)]
+fn sample_bilinear(
+    source: &[u8],
+    stride: usize,
+    width: i32,
+    height: i32,
+    sx: f32,
+    sy: f32,
+) -> [f32; 3] {
     let x0 = sx.floor() as i32;
     let y0 = sy.floor() as i32;
     let fx = sx - x0 as f32;
     let fy = sy - y0 as f32;
-    let width = frame.width() as i32;
-    let height = frame.height() as i32;
+    let wx0 = 1.0 - fx;
+    let wy0 = 1.0 - fy;
     let mut out = [0.0f32; 3];
-    let taps = [
-        (0, 0, (1.0 - fx) * (1.0 - fy)),
-        (1, 0, fx * (1.0 - fy)),
-        (0, 1, (1.0 - fx) * fy),
-        (1, 1, fx * fy),
-    ];
-    for (dx, dy, weight) in taps {
-        let px = x0 + dx;
-        let py = y0 + dy;
-        if px < 0 || py < 0 || px >= width || py >= height || weight <= 0.0 {
+    let x1 = x0 + 1;
+    let y1 = y0 + 1;
+    for (py, wy) in [(y0, wy0), (y1, fy)] {
+        if py < 0 || py >= height || wy <= 0.0 {
             continue;
         }
-        if let Some(pixel) = frame.pixel(px as u32, py as u32) {
-            out[0] += pixel[0] as f32 * weight;
-            out[1] += pixel[1] as f32 * weight;
-            out[2] += pixel[2] as f32 * weight;
+        let base = py as usize * stride;
+        for (px, wx) in [(x0, wx0), (x1, fx)] {
+            if px < 0 || px >= width || wx <= 0.0 {
+                continue;
+            }
+            let weight = wx * wy;
+            let offset = base + px as usize * crate::BYTES_PER_PIXEL;
+            out[0] += source[offset] as f32 * weight;
+            out[1] += source[offset + 1] as f32 * weight;
+            out[2] += source[offset + 2] as f32 * weight;
         }
     }
     out
+}
+
+/// Turn one hand's decoded landmarks back into the next frame's hand ROI.
+///
+/// Between palm detections the landmark model tracks the hand through the
+/// previous landmarks' bounding box: expanded 2×, squared on the long side and
+/// rotated from the wrist to the middle MCP like [`palm_roi`]. Nothing here
+/// links the models, so the geometry stays testable without a model.
+pub fn hand_landmark_roi(
+    hand: &HandResult,
+    image_w: u32,
+    image_h: u32,
+) -> Option<NormalizedRect> {
+    if hand.landmarks.len() < HAND_LANDMARKS {
+        return None;
+    }
+    let w = image_w.max(1) as f32;
+    let h = image_h.max(1) as f32;
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    let mut min_y = f32::MAX;
+    let mut max_y = f32::MIN;
+    for point in hand.landmarks.iter().take(HAND_LANDMARKS) {
+        min_x = min_x.min(point[0] * w);
+        max_x = max_x.max(point[0] * w);
+        min_y = min_y.min(point[1] * h);
+        max_y = max_y.max(point[1] * h);
+    }
+    let width = (max_x - min_x).max(1.0);
+    let height = (max_y - min_y).max(1.0);
+    let x0 = hand.landmarks[0][0] * w;
+    let y0 = hand.landmarks[0][1] * h;
+    let x1 = hand.landmarks[9][0] * w;
+    let y1 = hand.landmarks[9][1] * h;
+    let rotation = normalize_radians(
+        std::f32::consts::FRAC_PI_2 - (-(y1 - y0)).atan2(x1 - x0),
+    );
+    Some(transform_normalized_rect(
+        NormalizedRect {
+            x_center: (min_x + max_x) / 2.0 / w,
+            y_center: (min_y + max_y) / 2.0 / h,
+            width: width / w,
+            height: height / h,
+            rotation,
+        },
+        image_w,
+        image_h,
+        2.0,
+        2.0,
+        0.0,
+        0.0,
+        true,
+    ))
 }
 
 /// Normalize and project one hand landmark model's output to full-image
@@ -750,6 +831,31 @@ mod tests {
         assert!(tensor[row1_left] > 0.7, "left pixel is red: {}", tensor[row1_left]);
         assert!(tensor[row1_left + 2] < 0.1);
         assert!(tensor[row1_right + 2] > 0.7, "right pixel is blue: {}", tensor[row1_right + 2]);
+    }
+
+    #[test]
+    fn hand_tracking_roi_expands_the_landmark_box() {
+        let mut landmarks = Vec::new();
+        for i in 0..HAND_LANDMARKS {
+            let t = i as f32 / (HAND_LANDMARKS - 1) as f32;
+            landmarks.push([0.4 + 0.2 * t, 0.4 + 0.2 * (1.0 - t).abs(), 0.0]);
+        }
+        // Wrist at the bottom centre, middle MCP above it: upright hand.
+        landmarks[0] = [0.5, 0.6, 0.0];
+        landmarks[1] = [0.4, 0.5, 0.0];
+        landmarks[9] = [0.5, 0.45, 0.0];
+        let hand = HandResult {
+            landmarks,
+            world_landmarks: vec![[0.0, 0.0, 0.0]; HAND_LANDMARKS],
+            presence: 0.9,
+            right_hand: 0.5,
+        };
+        let roi = hand_landmark_roi(&hand, 100, 100).expect("landmarks form a ROI");
+        assert!(roi.rotation.abs() < 1e-5, "upright hand: {}", roi.rotation);
+        assert!((roi.x_center - 0.5).abs() < 1e-5, "{:?}", roi);
+        assert!((roi.y_center - 0.5).abs() < 1e-5);
+        assert!((roi.width - 0.4).abs() < 1e-5, "2x the 0.2 box: {}", roi.width);
+        assert!((roi.height - 0.4).abs() < 1e-5, "square on the long side: {}", roi.height);
     }
 
     #[test]

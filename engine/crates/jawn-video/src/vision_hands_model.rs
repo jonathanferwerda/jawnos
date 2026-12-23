@@ -14,12 +14,13 @@
 //! `--features vision` so the default build never links TensorFlow Lite.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::tflite::TfliteInterpreter;
 use crate::vision_hands::{
     decode_gesture, decode_hand_landmarks, decode_palm_detections, gesture_tensor_inputs,
-    palm_anchors, palm_roi, remove_palm_letterbox, sample_roi, Gesture, HandResult, HAND_INPUT,
-    PALM_ANCHORS, PALM_INPUT,
+    hand_landmark_roi, palm_anchors, palm_roi, remove_palm_letterbox, sample_roi, Gesture,
+    HandResult, NormalizedRect, HAND_INPUT, PALM_ANCHORS, PALM_INPUT,
 };
 use crate::Frame;
 
@@ -31,12 +32,19 @@ pub const HAND_MODEL_FILES: [&str; 4] = [
     "canned_gesture_classifier.tflite",
 ];
 
+/// How often the palm detector re-checks a tracked hand (and looks for a
+/// second hand). Between refreshes the landmark model follows the previous
+/// hand box, so the 192×192 palm pass is skipped.
+const PALM_REFRESH: Duration = Duration::from_millis(700);
+
 /// The loaded hand landmarker and gesture recognizer.
 pub struct HandPipeline {
     palm: TfliteInterpreter,
     landmarks: TfliteInterpreter,
     embedder: TfliteInterpreter,
     classifier: TfliteInterpreter,
+    tracked: Vec<NormalizedRect>,
+    last_palm: Option<Instant>,
 }
 
 impl HandPipeline {
@@ -69,6 +77,8 @@ impl HandPipeline {
             landmarks,
             embedder,
             classifier,
+            tracked: Vec::new(),
+            last_palm: None,
         };
         pipeline.check_shapes()?;
         Ok(pipeline)
@@ -97,7 +107,34 @@ impl HandPipeline {
 
     /// Run palm detection, hand landmarks and gesture classification on one
     /// frame. Returns up to two hands, each with its gesture label.
+    ///
+    /// A hand found on the previous pass is tracked through its landmark box
+    /// (the landmark model alone, no palm detector) and the palm detector runs
+    /// again only when tracking is lost or [`PALM_REFRESH`] has elapsed.
     pub fn detect(&mut self, frame: &Frame) -> Result<Vec<(HandResult, Gesture)>, String> {
+        let now = Instant::now();
+        let refresh = self.tracked.is_empty()
+            || self
+                .last_palm
+                .map(|at| now.duration_since(at) >= PALM_REFRESH)
+                .unwrap_or(true);
+        let mut hands = Vec::new();
+        if !refresh {
+            let tracked = self.tracked.clone();
+            let mut next = Vec::with_capacity(tracked.len());
+            for roi in &tracked {
+                if let Some((hand, gesture, next_roi)) = self.detect_in_roi(frame, roi)? {
+                    hands.push((hand, gesture));
+                    next.push(next_roi);
+                }
+            }
+            if !next.is_empty() {
+                self.tracked = next;
+                return Ok(hands);
+            }
+            // Tracking lost: fall through to a palm pass immediately.
+        }
+        self.last_palm = Some(now);
         let (palm_input, padding) = sample_roi(frame, PALM_INPUT, PALM_INPUT, None);
         self.palm.set_input_f32(0, &palm_input)?;
         self.palm.invoke()?;
@@ -118,61 +155,74 @@ impl HandPipeline {
         remove_palm_letterbox(&mut detections, padding);
         detections.truncate(2);
 
-        let mut hands = Vec::with_capacity(detections.len());
+        let mut next = Vec::with_capacity(detections.len());
         for detection in detections {
             let roi = palm_roi(&detection, frame.width(), frame.height());
-            let (hand_input, crop_padding) =
-                sample_roi(frame, HAND_INPUT, HAND_INPUT, Some(&roi));
-            self.landmarks.set_input_f32(0, &hand_input)?;
-            self.landmarks.invoke()?;
-
-            let landmark_shape = self
-                .landmarks
-                .output(0)
-                .map(|tensor| tensor.dims())
-                .unwrap_or_default();
-            if landmark_shape != vec![1, 63] {
-                return Err(format!(
-                    "the hand landmark model returned {landmark_shape:?} for its landmarks, expected [1, 63]"
-                ));
+            if let Some((hand, gesture, next_roi)) = self.detect_in_roi(frame, &roi)? {
+                hands.push((hand, gesture));
+                next.push(next_roi);
             }
-            let raw_landmarks = self.landmarks.output_f32(0)?;
-            let presence = self.landmarks.output_f32(1)?.first().copied().unwrap_or(0.0);
-            let handedness = self.landmarks.output_f32(2)?.first().copied().unwrap_or(0.5);
-            let raw_world = self.landmarks.output_f32(3)?;
-            let Some(hand) = decode_hand_landmarks(
-                &raw_landmarks,
-                &raw_world,
-                presence,
-                handedness,
-                crop_padding,
-                &roi,
-                frame.width(),
-                frame.height(),
-            ) else {
-                continue;
-            };
-
-            let (hand_points, world_points, right_hand) =
-                gesture_tensor_inputs(&hand, frame.width(), frame.height(), 0.0);
-            self.embedder.set_input_f32(0, &hand_points)?;
-            self.embedder.set_input_f32(1, &[right_hand])?;
-            self.embedder.set_input_f32(2, &world_points)?;
-            self.embedder.invoke()?;
-            let embedding = self.embedder.output_f32(0)?;
-            if embedding.len() != 128 {
-                return Err(format!(
-                    "the gesture embedder returned {} values, expected 128",
-                    embedding.len()
-                ));
-            }
-            self.classifier.set_input_f32(0, &embedding)?;
-            self.classifier.invoke()?;
-            let probabilities = self.classifier.output_f32(0)?;
-            let gesture = decode_gesture(&probabilities);
-            hands.push((hand, gesture));
         }
+        self.tracked = next;
         Ok(hands)
+    }
+
+    /// Run the hand landmark and gesture models on one ROI of the frame.
+    fn detect_in_roi(
+        &mut self,
+        frame: &Frame,
+        roi: &NormalizedRect,
+    ) -> Result<Option<(HandResult, Gesture, NormalizedRect)>, String> {
+        let (hand_input, crop_padding) = sample_roi(frame, HAND_INPUT, HAND_INPUT, Some(roi));
+        self.landmarks.set_input_f32(0, &hand_input)?;
+        self.landmarks.invoke()?;
+
+        let landmark_shape = self
+            .landmarks
+            .output(0)
+            .map(|tensor| tensor.dims())
+            .unwrap_or_default();
+        if landmark_shape != vec![1, 63] {
+            return Err(format!(
+                "the hand landmark model returned {landmark_shape:?} for its landmarks, expected [1, 63]"
+            ));
+        }
+        let raw_landmarks = self.landmarks.output_f32(0)?;
+        let presence = self.landmarks.output_f32(1)?.first().copied().unwrap_or(0.0);
+        let handedness = self.landmarks.output_f32(2)?.first().copied().unwrap_or(0.5);
+        let raw_world = self.landmarks.output_f32(3)?;
+        let Some(hand) = decode_hand_landmarks(
+            &raw_landmarks,
+            &raw_world,
+            presence,
+            handedness,
+            crop_padding,
+            roi,
+            frame.width(),
+            frame.height(),
+        ) else {
+            return Ok(None);
+        };
+
+        let (hand_points, world_points, right_hand) =
+            gesture_tensor_inputs(&hand, frame.width(), frame.height(), 0.0);
+        self.embedder.set_input_f32(0, &hand_points)?;
+        self.embedder.set_input_f32(1, &[right_hand])?;
+        self.embedder.set_input_f32(2, &world_points)?;
+        self.embedder.invoke()?;
+        let embedding = self.embedder.output_f32(0)?;
+        if embedding.len() != 128 {
+            return Err(format!(
+                "the gesture embedder returned {} values, expected 128",
+                embedding.len()
+            ));
+        }
+        self.classifier.set_input_f32(0, &embedding)?;
+        self.classifier.invoke()?;
+        let probabilities = self.classifier.output_f32(0)?;
+        let gesture = decode_gesture(&probabilities);
+        let next_roi = hand_landmark_roi(&hand, frame.width(), frame.height()).unwrap_or(*roi);
+        Ok(Some((hand, gesture, next_roi)))
     }
 }
 

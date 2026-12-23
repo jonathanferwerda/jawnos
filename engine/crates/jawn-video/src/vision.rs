@@ -31,6 +31,16 @@ const MOTION_THRESHOLD: f32 = 1.5;
 /// little for the luma gate, so gaze and head gestures need a steady sample.
 const FACE_INTERVAL: Duration = Duration::from_millis(250);
 
+/// The hand pass while a hand is tracked: at most ~10 Hz (the page polls at
+/// 8 Hz). With a tracked hand the pipeline runs only the landmark model, so
+/// this is the steady cost of a gesture.
+const HAND_INTERVAL: Duration = Duration::from_millis(90);
+
+/// With no hand in view only the palm detector runs; pacing it at ~5 Hz keeps
+/// a moving scene cheap while a hand entering still shows up within a frame or
+/// two.
+const PALM_INTERVAL: Duration = Duration::from_millis(180);
+
 /// What one vision worker is watching.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisionConfig {
@@ -329,6 +339,7 @@ fn watch_frames(
     let mut last_hands: Option<Instant> = None;
     let mut last_face: Option<Instant> = None;
     let mut last_motion: Option<Instant> = None;
+    let mut hand_present = false;
     while !stop.load(Ordering::SeqCst) {
         match source.next_frame() {
             Ok(Some(frame)) => {
@@ -354,17 +365,24 @@ fn watch_frames(
                 }
                 // The landmark models run at most ~10 Hz, and only during the
                 // 1.5 s tail after motion (or the first frame); a still scene
-                // costs the luma diff alone.
+                // costs the luma diff alone. A tracked hand skips the palm
+                // detector; with no hand in view the palm pass is paced slower.
                 let active = last_motion
                     .map(|at| at.elapsed() <= Duration::from_millis(1500))
                     .unwrap_or(false);
+                let hand_interval = if hand_present {
+                    HAND_INTERVAL
+                } else {
+                    PALM_INTERVAL
+                };
                 let due = last_hands
-                    .map(|at| at.elapsed() >= Duration::from_millis(100))
+                    .map(|at| at.elapsed() >= hand_interval)
                     .unwrap_or(true);
                 if active && due && runtime.ready {
                     last_hands = Some(Instant::now());
                     match runtime.detect(&frame) {
                         Ok(Some(hand)) => {
+                            hand_present = hand.hands > 0;
                             let mut inner = lock(&state.inner);
                             inner.hands = hand.hands;
                             inner.gesture = hand.gesture;

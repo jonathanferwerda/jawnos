@@ -97,8 +97,11 @@ world landmarks, handedness and presence), then runs the gesture embedder and
 canned classifier. It keeps the same 21-point hand indices the browser helpers
 already use and the classifier’s metadata label order (`None`, `Closed_Fist`,
 `Open_Palm`, `Pointing_Up`, `Thumb_Down`, `Thumb_Up`, `Victory`, `ILoveYou`).
-On the current slice it runs at most ~10 Hz during the 1.5 s tail after
-motion (and on the first frame).
+While a hand is tracked the palm detector is skipped: the landmark model
+follows the previous landmarks’ expanded box (`hand_landmark_roi`) and the
+palm pass runs again only when tracking is lost or every 700 ms (to pick up a
+second hand or re-centre). With no hand in view, the palm detector alone runs
+at ~5 Hz during the 1.5 s tail after motion (and on the first frame).
 
 The face pipeline expects two more files in the same `model_dir`:
 
@@ -124,8 +127,29 @@ iris centres, nose tip, mouth centre and the mouth openness/raise metrics, plus
 the eye-reading gaze features (the dark-pupil centroid inside the inset
 eye-contour polygon and the nose-tip head pose). The face pass is paced at
 4 Hz continuously because eyes and blinks do not trip the luma motion gate;
-the hand pipeline stays motion-gated at 10 Hz during the 1.5 s tail after
-motion.
+the hand pipeline stays motion-gated, tracking a seen hand at ~10 Hz (the
+page’s gesture loop polls at 8 Hz) and otherwise running the palm detector at
+~5 Hz during the 1.5 s tail after motion.
+
+## CPU budget
+
+One thread per model (`LiteRtSetCpuOptionsNumThread`) and one shared capture:
+
+- the palm detector is the dearest model (~14 ms/invoke on a laptop-class CPU),
+  so it runs only to acquire or refresh a hand; tracking runs the 9.5 ms
+  landmark model alone;
+- the face landmarker (~7 ms at 4 Hz) is the always-on floor beside capture;
+  with no face only the ~1.4 ms detector runs;
+- `sample_roi` walks the frame rows directly with an affine step per output
+  pixel (about 2× faster than the checked per-tap lookup);
+- the camera’s v4l2 driver only picks the nearest discrete mode, so the
+  capture filters to the requested fps (`-vf fps=…`); a 10 fps request on a
+  15/30 camera no longer runs at 15 fps.
+
+Measured on the laptop with the page’s gesture loop running (640×480 @ 10 fps,
+face present, a held gesture): 13.5 % of one core (engine 9.5 %, ffmpeg capture
+4 %), down from 27 % before tracking and pacing (engine 22 %). A still scene
+with no motion is the face pass plus capture alone.
 
 The browser wiring and the native face-profile path are the next slice.
 

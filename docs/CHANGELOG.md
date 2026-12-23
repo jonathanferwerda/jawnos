@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6841 - vision: track hands between palm passes, pace the camera to the requested fps
 - v0.1.6840 - vision: wire the page's gesture and gaze loops to the engine status
 - v0.1.6839 - vision: hand landmarks, packed frame action and manager vision routes
 - v0.1.6838 - vision: keep a staged LiteRT runtime on across plain engine rebuilds
