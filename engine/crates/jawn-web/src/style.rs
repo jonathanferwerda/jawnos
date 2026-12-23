@@ -251,7 +251,7 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
                     bottom: 2,
                     left: 2,
                 };
-                style.width = Some(Length::Px(100));
+                style.width = Some(Length::Px(if kind == "file" { 180 } else { 100 }));
             }
         }
         "textarea" => {

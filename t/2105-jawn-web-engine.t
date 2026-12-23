@@ -174,6 +174,14 @@ like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
 	'the cache persists to disk');
 like(read_file("$crate/src/cache.rs"), qr/pub fn load_from_path/,
 	'and loads back');
+like(read_file("$crate/src/forms.rs"), qr/pub fn edit_value/,
+	'user edits dispatch input events');
+like(read_file("$crate/src/forms.rs"), qr/pub fn commit_value/,
+	'and commit change events');
+like(read_file("$crate/src/forms.rs"), qr/pub fn set_files/,
+	'file inputs store host-chosen names');
+like(read_file("$crate/src/layout.rs"), qr/Choose File/,
+	'and paint a file placeholder');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -195,6 +203,8 @@ like($doc, qr/A2 cascade and form extras started 2026-12-23/,
 	'and the cascade/form extras slice');
 like($doc, qr/A2 validity and focus navigation started 2026-12-23/,
 	'and the validity/focus navigation slice');
+like($doc, qr/A2 input events and file inputs started 2026-12-23/,
+	'and the input-events/file-input slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -237,6 +247,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 validity and focus navigation started 2026-12-23/,
 	'and its validity/focus navigation slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 input events and file inputs started 2026-12-23/,
+	'and its input-events/file-input slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -260,7 +273,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 35 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 39 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -313,6 +326,12 @@ SKIP: {
 		'the tree validity pseudo-class test ran');
 	like($out, qr/cascade_matches_validity_pseudo_classes/,
 		'the cascade validity test ran');
+	like($out, qr/user_edits_dispatch_input_commit_and_blur_change/,
+		'the input/change event test ran');
+	like($out, qr/checkbox_click_and_file_inputs_dispatch_and_validate/,
+		'the checkbox/file-input event test ran');
+	like($out, qr/file_input_paints_names_or_choose_file/,
+		'the file-input painting test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/tcp_transport_fetches_a_plain_http_response/,

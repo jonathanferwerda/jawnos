@@ -760,6 +760,18 @@ channel) remain.
   `matches_tree_checks_validity_pseudo_classes`,
   `cascade_matches_validity_pseudo_classes`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 input events and file inputs started 2026-12-23:** `Dom::edit_value`
+  updates a control and dispatches bubbling `input`, marking it dirty;
+  `commit_value` and `blur` dispatch bubbling `change`; select edits and
+  checkbox/radio clicks dispatch `input` and `change` immediately, while
+  programmatic `set_value` stays silent; `<input type="file">` gains
+  `files`/`set_files` (bubbling `input`/`change`, multi-file `form_data`,
+  required validation, no programmatic value) and layout paints the chosen
+  names or `Choose File`. Tests: the crate's forms/layout tests
+  (`user_edits_dispatch_input_commit_and_blur_change`,
+  `checkbox_click_and_file_inputs_dispatch_and_validate`,
+  `file_input_paints_names_or_choose_file`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

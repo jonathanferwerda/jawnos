@@ -635,5 +635,14 @@ mod tests {
         let scene = page.scene(200, 30);
         assert!(scene_text_contains(&scene, "Alpha, Gamma"));
         assert!(!scene_text_contains(&scene, "Beta"));
+
+        let mut page = Page::parse("<input id=\"f\" type=\"file\">");
+        let file = page.dom.get_element_by_id("f").unwrap();
+        let scene = page.scene(240, 30);
+        assert!(scene_text_contains(&scene, "Choose File"));
+        page.dom.set_files(file, &["a.txt"]);
+        let scene = page.scene(240, 30);
+        assert!(scene_text_contains(&scene, "a.txt"));
+        assert!(!scene_text_contains(&scene, "Choose File"));
     }
 }

@@ -21,6 +21,10 @@ pub struct ElementState {
     pub checked: Option<bool>,
     /// Selected option values for a `<select multiple>`.
     pub values: Option<Vec<String>>,
+    /// Selected names for an `<input type="file">` (host-provided, no real path).
+    pub files: Option<Vec<String>>,
+    /// True after a user edit until the pending `change` event commits.
+    pub dirty: bool,
 }
 
 /// The data a successful submit would send.
@@ -76,7 +80,9 @@ impl Dom {
         match self.tag(node)? {
             "input" => {
                 let kind = self.input_type(node);
-                if kind == "checkbox" || kind == "radio" {
+                if kind == "file" {
+                    Some(self.files(node).join(", "))
+                } else if kind == "checkbox" || kind == "radio" {
                     Some(self.attr(node, "value").unwrap_or("on").to_string())
                 } else {
                     Some(self.attr(node, "value").unwrap_or("").to_string())
@@ -144,8 +150,43 @@ impl Dom {
             state.value = wanted.into_iter().next();
             state.values = None;
         }
+        state.dirty = false;
         if changed {
             self.invalidate_layout();
+        }
+        changed
+    }
+
+    /// The selected file names of an `<input type="file">`.
+    pub fn files(&self, node: NodeId) -> Vec<String> {
+        if self.tag(node) != Some("input") || self.input_type(node) != "file" {
+            return Vec::new();
+        }
+        self.form_state
+            .get(&node)
+            .and_then(|state| state.files.clone())
+            .unwrap_or_default()
+    }
+
+    /// Host file-picker result: store the chosen names and dispatch bubbling
+    /// `input` and `change` events when the selection changed.
+    pub fn set_files(&mut self, node: NodeId, names: &[&str]) -> bool {
+        if self.tag(node) != Some("input") || self.input_type(node) != "file" {
+            return false;
+        }
+        let before = self.files(node);
+        let wanted: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        let changed = before != wanted;
+        {
+            let state = self.form_state.entry(node).or_default();
+            state.files = Some(wanted);
+            state.dirty = false;
+        }
+        if changed {
+            self.invalidate_layout();
+            let detail = self.files(node).join(", ");
+            self.dispatch_value_event(node, "input", &detail);
+            self.dispatch_value_event(node, "change", &detail);
         }
         changed
     }
@@ -168,6 +209,9 @@ impl Dom {
         if !self.is_form_control(node) && self.tag(node) != Some("option") {
             return false;
         }
+        if self.tag(node) == Some("input") && self.input_type(node) == "file" {
+            return false;
+        }
         let value = value.into();
         if self.tag(node) == Some("select") {
             if self.is_multiple_select(node) {
@@ -177,17 +221,86 @@ impl Dom {
             let state = self.form_state.entry(node).or_default();
             state.value = Some(value);
             state.values = None;
+            state.dirty = false;
             if changed {
                 self.invalidate_layout();
             }
             return changed;
         }
         let changed = self.value(node).as_deref() != Some(value.as_str());
-        self.form_state.entry(node).or_default().value = Some(value);
+        let state = self.form_state.entry(node).or_default();
+        state.value = Some(value);
+        state.dirty = false;
         if changed {
             self.invalidate_layout();
         }
         changed
+    }
+
+    /// Apply a user edit: update the value, dispatch a bubbling `input` event
+    /// and mark the control for a `change` on blur or `commit_value`. Selects
+    /// dispatch `input` and `change` immediately.
+    pub fn edit_value(&mut self, node: NodeId, value: impl Into<String>) -> bool {
+        let value = value.into();
+        if self.tag(node) == Some("select") {
+            if self.is_multiple_select(node) {
+                return self.edit_selected_values(node, &[value.as_str()]);
+            }
+            let changed = self.set_value(node, value.clone());
+            if changed {
+                self.dispatch_value_event(node, "input", &value);
+                self.dispatch_value_event(node, "change", &value);
+            }
+            return changed;
+        }
+        if self.tag(node) == Some("input") && self.input_type(node) == "file" {
+            return false;
+        }
+        let changed = self.set_value(node, value.clone());
+        if changed {
+            if let Some(state) = self.form_state.get_mut(&node) {
+                state.dirty = true;
+            }
+            self.dispatch_value_event(node, "input", &value);
+        }
+        changed
+    }
+
+    /// Apply a user selection change to a `<select>`: dispatch `input` and
+    /// `change` immediately.
+    pub fn edit_selected_values(&mut self, select: NodeId, values: &[&str]) -> bool {
+        let changed = self.set_selected_values(select, values);
+        if changed {
+            let detail = self.selected_values(select).join(", ");
+            self.dispatch_value_event(select, "input", &detail);
+            self.dispatch_value_event(select, "change", &detail);
+        }
+        changed
+    }
+
+    /// Commit a pending user edit: dispatch a bubbling `change` event when
+    /// the control is dirty. Blur and form-driven commits call this.
+    pub fn commit_value(&mut self, node: NodeId) -> bool {
+        let Some(state) = self.form_state.get(&node) else {
+            return false;
+        };
+        if !state.dirty {
+            return false;
+        }
+        let detail = self.value(node).unwrap_or_default();
+        if let Some(state) = self.form_state.get_mut(&node) {
+            state.dirty = false;
+        }
+        self.dispatch_value_event(node, "change", &detail);
+        true
+    }
+
+    fn dispatch_value_event(&mut self, node: NodeId, kind: &str, detail: &str) {
+        let event = Event::new(kind)
+            .with_bubbles(true)
+            .with_cancelable(false)
+            .with_detail(detail.to_string());
+        self.dispatch_event(node, event);
     }
 
     /// Whether a checkbox or radio is checked (edited state, else `checked`).
@@ -219,6 +332,9 @@ impl Dom {
             }
         }
         self.form_state.entry(node).or_default().checked = Some(checked);
+        if let Some(state) = self.form_state.get_mut(&node) {
+            state.dirty = false;
+        }
         if before != checked {
             self.invalidate_layout();
         }
@@ -296,6 +412,17 @@ impl Dom {
             }
             if tag == "input" && (kind == "checkbox" || kind == "radio") && !self.checked(control)
             {
+                continue;
+            }
+            if tag == "input" && kind == "file" {
+                let files = self.files(control);
+                if self.has_attr(control, "multiple") {
+                    for file in files {
+                        out.push((name.to_string(), file));
+                    }
+                } else if let Some(file) = files.into_iter().next() {
+                    out.push((name.to_string(), file));
+                }
                 continue;
             }
             if tag == "select" && self.is_multiple_select(control) {
@@ -450,10 +577,17 @@ impl Dom {
                 match kind.as_str() {
                     "checkbox" => {
                         let next = !self.checked(node);
-                        self.set_checked(node, next);
+                        if self.set_checked(node, next) {
+                            let detail = if next { "true" } else { "false" };
+                            self.dispatch_value_event(node, "input", detail);
+                            self.dispatch_value_event(node, "change", detail);
+                        }
                     }
                     "radio" => {
-                        self.set_checked(node, true);
+                        if self.set_checked(node, true) {
+                            self.dispatch_value_event(node, "input", "true");
+                            self.dispatch_value_event(node, "change", "true");
+                        }
                     }
                     "submit" | "image" => {
                         if let Some(form) = self.form_owner(node) {
@@ -613,6 +747,7 @@ impl Dom {
         let Some(previous) = self.active_element.take() else {
             return false;
         };
+        self.commit_value(previous);
         self.dispatch_event(
             previous,
             Event::new("blur")
@@ -1252,5 +1387,115 @@ mod tests {
             Some(first),
             "off-sequence active restarts at the first"
         );
+    }
+
+    #[test]
+    fn user_edits_dispatch_input_commit_and_blur_change() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"t\" name=\"t\" value=\"old\"><textarea id=\"a\" name=\"a\">old</textarea><select id=\"s\" name=\"s\"><option value=\"x\">X</option><option value=\"y\">Y</option></select></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let input = dom.get_element_by_id("t").unwrap();
+        let textarea = dom.get_element_by_id("a").unwrap();
+        let select = dom.get_element_by_id("s").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let input_sink = events.clone();
+        dom.add_event_listener(form, "input", false, move |event, _| {
+            input_sink.borrow_mut().push(format!(
+                "input:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+        let change_sink = events.clone();
+        dom.add_event_listener(form, "change", false, move |event, _| {
+            change_sink.borrow_mut().push(format!(
+                "change:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+
+        dom.set_value(input, "prog");
+        assert!(events.borrow().is_empty(), "programmatic set is silent");
+        assert!(dom.edit_value(input, "new"));
+        assert_eq!(*events.borrow(), vec!["input:new"]);
+        assert!(dom.commit_value(input));
+        assert_eq!(*events.borrow(), vec!["input:new", "change:new"]);
+        assert!(!dom.commit_value(input), "nothing pending a second time");
+
+        dom.focus(input);
+        dom.edit_value(input, "typed");
+        dom.blur();
+        assert_eq!(
+            events.borrow().last().map(String::as_str),
+            Some("change:typed")
+        );
+        dom.focus(textarea);
+        dom.edit_value(textarea, "line2");
+        dom.blur();
+        assert_eq!(
+            events.borrow().last().map(String::as_str),
+            Some("change:line2")
+        );
+
+        assert!(dom.edit_value(select, "y"));
+        let seen = events.borrow().clone();
+        assert!(seen.ends_with(&["input:y".to_string(), "change:y".to_string()]));
+    }
+
+    #[test]
+    fn checkbox_click_and_file_inputs_dispatch_and_validate() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"c\" type=\"checkbox\" name=\"c\"><input id=\"file\" name=\"doc\" type=\"file\" required multiple><input id=\"single\" name=\"single\" type=\"file\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let checkbox = dom.get_element_by_id("c").unwrap();
+        let file = dom.get_element_by_id("file").unwrap();
+        let single = dom.get_element_by_id("single").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let input_sink = events.clone();
+        dom.add_event_listener(form, "input", false, move |event, _| {
+            input_sink.borrow_mut().push(format!(
+                "input:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+        let change_sink = events.clone();
+        dom.add_event_listener(form, "change", false, move |event, _| {
+            change_sink.borrow_mut().push(format!(
+                "change:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+
+        dom.click(checkbox);
+        assert_eq!(*events.borrow(), vec!["input:true", "change:true"]);
+        events.borrow_mut().clear();
+
+        assert!(!dom.set_value(file, "x"), "file value is host-provided");
+        assert_eq!(dom.control_validity(file), Some(false));
+        assert_eq!(dom.form_validity(form), Some(false));
+        assert!(dom.set_files(file, &["a.txt", "b.txt"]));
+        assert_eq!(*events.borrow(), vec!["input:a.txt, b.txt", "change:a.txt, b.txt"]);
+        assert_eq!(dom.files(file), vec!["a.txt", "b.txt"]);
+        assert_eq!(dom.value(file), Some("a.txt, b.txt".to_string()));
+        assert_eq!(dom.control_validity(file), Some(true));
+        assert_eq!(dom.form_validity(form), Some(true));
+        let data = dom.form_data(form);
+        assert!(data.contains(&("c".to_string(), "on".to_string())));
+        assert!(data.contains(&("doc".to_string(), "a.txt".to_string())));
+        assert!(data.contains(&("doc".to_string(), "b.txt".to_string())));
+        assert!(!data.iter().any(|(name, _)| name == "single"));
+
+        assert!(dom.set_files(single, &["one.pdf", "two.pdf"]));
+        let data = dom.form_data(form);
+        assert!(data.contains(&("single".to_string(), "one.pdf".to_string())));
+        assert!(!data
+            .iter()
+            .any(|(name, value)| name == "single" && value == "two.pdf"));
+
+        assert!(dom.reset_form(form));
+        assert!(dom.files(file).is_empty());
+        assert_eq!(dom.value(file), Some(String::new()));
+        assert_eq!(dom.control_validity(file), Some(false));
     }
 }

@@ -173,6 +173,12 @@ is green; their builds are comparisons, not the base.
    evaluate constraint validation in the parsed tree and the live DOM;
    `tab_order`/`focus_next`/`focus_previous` follow positive `tabindex` and
    natural order while skipping disabled and hidden inputs.
+   **A2 input events and file inputs started 2026-12-23:** user edits dispatch
+   bubbling `input` with `change` on commit/blur (selects and checkbox/radio
+   clicks fire both immediately; programmatic `set_value` stays silent);
+   `<input type="file">` stores host-chosen `files`/`set_files`, validates
+   `required`, contributes multi-file `form_data` and paints `Choose File` or
+   the chosen names.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

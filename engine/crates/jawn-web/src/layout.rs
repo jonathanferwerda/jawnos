@@ -140,6 +140,10 @@ fn control_label(element: &Element) -> Option<String> {
                 "reset" => value.unwrap_or("Reset").to_string(),
                 "button" | "image" => value.unwrap_or("").to_string(),
                 "password" => "*".repeat(value.unwrap_or("").chars().count()),
+                "file" => value
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Choose File")
+                    .to_string(),
                 _ => value.unwrap_or("").to_string(),
             })
         }
@@ -1910,5 +1914,21 @@ mod tests {
             Color::rgba(0, 255, 0, 255),
             "filled required input is valid"
         );
+    }
+
+    #[test]
+    fn file_input_paints_names_or_choose_file() {
+        let sheet = StyleSheet::parse("");
+        let doc = parse("<input type=\"file\">");
+        let scene = render_scene(&doc, &sheet, 220, 24);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Choose File");
+
+        let doc = parse("<input type=\"file\" value=\"report.pdf\">");
+        let scene = render_scene(&doc, &sheet, 220, 24);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "report.pdf");
     }
 }

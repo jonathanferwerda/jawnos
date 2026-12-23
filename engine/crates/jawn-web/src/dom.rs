@@ -1275,6 +1275,12 @@ impl Dom {
                 if let Some(value) = &state.value {
                     set_snapshot_attr(element, "value", Some(value));
                 }
+                if kind == "file" {
+                    if let Some(files) = &state.files {
+                        let value = files.join(", ");
+                        set_snapshot_attr(element, "value", Some(&value));
+                    }
+                }
             }
             "textarea" => {
                 if let Some(state) = self.form_state.get(&node) {
