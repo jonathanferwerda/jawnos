@@ -103,6 +103,8 @@ my $relay = index($lock_route, 'remote_relay_request($c)');
 my $render = index($lock_route, 'render(json => { ok => 1');
 ok($relay >= 0 && $render >= 0 && $relay < $render,
 	'and the route renders the lock overlay without waiting on the relay');
+like($lock_route, qr/render_to_string\(\s*template => 'locked_screen'[^;]*scripts => 1/s,
+	'the lock reply renders the locked screen with its scripts');
 
 like($ctl_py, qr/^def dpms\(/m, 'the compositor control exposes dpms');
 like($ctl_py, qr/compositor_ipc\.dpms/, 'through the shared compositor client');

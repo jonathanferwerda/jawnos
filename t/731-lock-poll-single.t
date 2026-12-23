@@ -1,5 +1,5 @@
 # tests-for: public/js/chunks/padlock.js templates/locked_screen/script.html.ep
-# tests-for: public/js/universal.js templates/layouts/locked.html.ep
+# tests-for: public/js/universal.js templates/layouts/locked.html.ep templates/locked.html.ep
 # tests-for: templates/locked_screen.html.ep lib/JawnOS/Manager/Part11.pm
 # covers:    The locked page used to poll /manager/security/padlock_state twice
 #            in parallel: its interval called jawnPadlockKeyCheck (which fetched
@@ -27,6 +27,7 @@ my $universal = read_file("$root/public/js/chunks/padlock.js");
 my $locked    = read_file("$root/templates/locked_screen/script.html.ep");
 my $screen_tpl = read_file("$root/templates/locked_screen.html.ep");
 my $part11 = read_file("$root/lib/JawnOS/Manager/Part11.pm");
+my $locked_page = read_file("$root/templates/locked.html.ep");
 
 # --- the manager helper is no longer a universal part ------------------------
 my $universal_index = read_file("$root/public/js/universal.js");
@@ -53,6 +54,8 @@ ok($guard >= 0 && $state >= 0 && $guard < $state,
 # reloads to the standalone locked page whose own nonce runs its script.
 like($screen_tpl, qr/\$with_scripts = defined \$scripts \? \$scripts : 1/,
 	'the locked screen template can omit its inline scripts');
+like($locked_page, qr/include 'locked_screen'[^%]*scripts => 1/,
+	'the locked page passes scripts => 1 to the template');
 like($part11, qr/render_to_string\(template => 'locked_screen'[^;]*scripts => 0/s,
 	'the websocket padlock HTML omits inline scripts from another session');
 

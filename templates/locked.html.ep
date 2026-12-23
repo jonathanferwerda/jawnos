@@ -1,2 +1,2 @@
 % title 'Locked';
-<%= include 'locked_screen', target => $target, fingerprint => $fingerprint, biometric => ($c->stash('biometric') || 0) %>
+<%= include 'locked_screen', target => $target, fingerprint => $fingerprint, biometric => ($c->stash('biometric') || 0), scripts => 1 %>

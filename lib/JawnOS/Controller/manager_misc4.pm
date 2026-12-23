@@ -457,7 +457,8 @@ sub action_12848 {
 		template => 'locked_screen',
 		target => $target,
 		fingerprint => (&fingerprint_available() && &padlock_request_is_local($c)) ? 1 : 0,
-		biometric => &biometric_enrolled_for($c->session('device_uuid') || $target)
+		biometric => &biometric_enrolled_for($c->session('device_uuid') || $target),
+		scripts => 1
 	);
 	$c->render(json => { ok => 1, target => $target, html => $html });
 }
