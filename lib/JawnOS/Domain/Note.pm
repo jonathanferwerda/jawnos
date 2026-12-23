@@ -1364,7 +1364,7 @@ sub step_source_state_write {
 	my ($source, $state) = @_;
 	$source = 'watch' unless defined $source && !ref $source && length $source;
 	return {} unless ref $state eq 'HASH';
-	eval { &subs::cache_set({ app => '__president', context => 'step_source', subcontext => $source }, $state) };
+	eval { &subs::cache_set({ app => '__president', context => 'step_source', subcontext => $source, warranty => '-1y' }, $state) };
 	return $state;
 }
 

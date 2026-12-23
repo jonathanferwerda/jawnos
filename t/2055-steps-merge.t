@@ -100,6 +100,7 @@ is($again->{'measures'}, $fields->{'measures'}, 'and names the same measures');
 
 # ---- step_ingest turns cumulative samples into hourly spans -----------------
 my %CACHE;
+my @CACHE_PUT;
 my @ROWS;
 my $NOW = $hour + 50 * $min;
 {
@@ -111,6 +112,7 @@ my $NOW = $hour + 50 * $min;
 	};
 	local *subs::cache_set = sub {
 		my ($p, $data) = @_;
+		push @CACHE_PUT, { %{$p} };
 		my $key = join('|', map { $p->{$_} // '' } qw(context subcontext));
 		$CACHE{$key} = ref $data eq 'HASH' ? { %{$data} } : $data;
 		return 1;
@@ -142,6 +144,7 @@ my $NOW = $hour + 50 * $min;
 	is(sum_steps(decode_json($row->{'measures'})), 20, 'and its measure total');
 	is($CACHE{'step_source|watch'}{'counter'}, 120, 'the source state remembers the counter');
 	is($CACHE{'step_source|watch'}{'ts'}, $t0, 'and its sample time');
+	is($CACHE_PUT[0]{'warranty'}, '-1y', 'the step source state is given a warranty ahead so the hourly haircut keeps it');
 
 	@ROWS = ();
 	my $t1 = $t0 + 2 * $min;

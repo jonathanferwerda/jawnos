@@ -119,4 +119,37 @@ is_deeply([ $printed->() ], [ 'select' ], 'an unreadable row is left alone, not 
 	is($seen[0]->{'device'}, 'computer', 'and the read stays scoped to this device');
 }
 
+# --- a cache write with no explicit warranty keeps a future warranty --------
+# alarm_haircut deletes rows whose warranty is behind now. A missing app
+# warranty setting used to resolve ago_calc('') to now, wiping the step source
+# state at every hourly haircut; the house warranty (then '-10d') is used instead.
+{
+	my @specs;
+	local $subs::device = 'computer';
+	local *subs::rightNow = sub { $NOW };
+	local *subs::unformat_name = sub { $_[0] };
+	local *subs::ago_calc = sub { my ($spec, $when) = @_; push @specs, $spec; return $when + 10 * 24 * 3600 * 1000 };
+	my $written;
+	local *subs::setting_grabber = sub { my ($p) = @_; return $p->{'app'} eq 'me' ? '-10y' : undef };
+	local *subs::db_select_simple = sub { FakeRows->new(0, []) };
+	local *subs::db_insert = sub { my ($t, $d) = @_; $written = $d; return FakeRows->new(1) };
+	local *subs::db_update = sub { FakeRows->new(1) };
+	&subs::cache_set({ app => 'stepapp', context => 'state' }, { counter => 1 });
+	is($specs[0], '-10y', 'a missing app warranty falls through to the house warranty, not now');
+	is($written->{'warranty'}, $NOW + 10 * 24 * 3600 * 1000, 'and the stored warranty is ahead of the write');
+}
+{
+	my @specs;
+	local $subs::device = 'computer';
+	local *subs::rightNow = sub { $NOW };
+	local *subs::unformat_name = sub { $_[0] };
+	local *subs::ago_calc = sub { my ($spec, $when) = @_; push @specs, $spec; return $when + 10 * 24 * 3600 * 1000 };
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::db_select_simple = sub { FakeRows->new(0, []) };
+	local *subs::db_insert = sub { FakeRows->new(1) };
+	local *subs::db_update = sub { FakeRows->new(1) };
+	&subs::cache_set({ app => 'stepapp', context => 'state' }, { counter => 1 });
+	is($specs[0], '-10d', 'with no warranty setting the ten-day default is used');
+}
+
 done_testing();

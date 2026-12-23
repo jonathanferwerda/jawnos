@@ -882,7 +882,15 @@ sub cache_set {
 		$warranty = &subs::ago_calc($params->{'warranty'}, &subs::rightNow());
 	}
 	else {
-		$warranty = &subs::ago_calc(&subs::setting_grabber({ app => $app, setting => 'warranty' }), &subs::rightNow()) || &subs::ago_calc(&subs::setting_grabber({ app => 'me', setting => 'warranty' }) || '-10d', &subs::rightNow());
+		# An unset app warranty must fall through to the house default, not
+		# resolve to "now" and expire the row on the next alarm haircut.
+		my $warranty_setting = &subs::setting_grabber({ app => $app, setting => 'warranty' });
+		if (!defined $warranty_setting || ref $warranty_setting || !length "$warranty_setting") {
+			$warranty_setting = &subs::setting_grabber({ app => 'me', setting => 'warranty' });
+		}
+		$warranty_setting = '-10d'
+			unless defined $warranty_setting && !ref $warranty_setting && length "$warranty_setting";
+		$warranty = &subs::ago_calc($warranty_setting, &subs::rightNow());
 	}
 	my $shared = &cache_context_shared($context);
 	my $key = { app => $app, context => $context, subcontext => $subcontext };
