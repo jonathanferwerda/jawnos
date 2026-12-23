@@ -475,4 +475,62 @@ is($rmsgs->[5]{error}{code}, -32602, 'missing path/symbol is -32602');
 	like($ntext, qr/\[\[SENSITIVE_\d+\]\]/, 'and a sensitive placeholder');
 }
 
+# --- a serve-capable agent_help worker answers both calls without a new boot --
+{
+	put_file("$repo/scripts/agent_help.pl", <<'FAKE');
+#!/usr/bin/perl
+use strict;
+use warnings;
+use JSON::PP ();
+my @a = @ARGV;
+my ($serve, $sock) = (0, '');
+for my $i (0 .. $#a) {
+	$serve = 1 if $a[$i] eq '--serve';
+	$sock = $a[$i + 1] if $a[$i] eq '--socket' && $i < $#a;
+}
+if ($serve && length $sock) {
+	if (my $log = $ENV{AW_HELP_BOOTS}) {
+		open my $fh, '>>', $log or die $!;
+		print $fh "$$\n";
+		close $fh;
+	}
+	require IO::Socket::UNIX;
+	require Socket;
+	unlink $sock if -e $sock;
+	my $server = IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Local => $sock, Listen => 8) or exit 1;
+	my $J = JSON::PP->new->utf8->canonical;
+	while (my $c = $server->accept()) {
+		binmode($c, ':raw');
+		my $line = <$c>;
+		last unless defined $line;
+		my $req = eval { $J->decode($line) } || {};
+		my $out = 'fake serve brief: ' . join(' ', @{ $req->{argv} || [] }) . "\n";
+		print $c $J->encode({ ok => 1, code => 0, out => $out, err => '' }), "\n";
+		close $c;
+	}
+	exit 0;
+}
+print "one-shot\n";
+exit 0;
+FAKE
+	chmod(0755, "$repo/scripts/agent_help.pl");
+	my $boots = "$tmp/help-boots.log";
+	unlink $boots;
+	local $ENV{AW_HELP_BOOTS} = $boots;
+	my ($hc, $hm, $herr) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 90, method => 'initialize', params => { protocolVersion => '2025-03-26', clientInfo => { name => 'zed' } } },
+		{ jsonrpc => '2.0', id => 91, method => 'tools/call', params => { name => 'jawnos_help', arguments => { app => 'budget' } } },
+		{ jsonrpc => '2.0', id => 92, method => 'tools/call', params => { name => 'jawnos_help', arguments => { schema => 'devices' } } },
+	);
+	is($hc, 0, 'the help-worker session exits 0') or diag("stderr: $herr");
+	like($hm->[1]{result}{content}[0]{text} // '', qr/fake serve brief: budget/, 'the worker answers the first help call');
+	like($hm->[2]{result}{content}[0]{text} // '', qr/fake serve brief: --schema=devices/, 'and the second help call');
+	my @boots;
+	if (open my $bfh, '<', $boots) {
+		@boots = grep { /\S/ } <$bfh>;
+		close $bfh;
+	}
+	is(scalar(@boots), 1, 'one persistent help worker serves both calls');
+}
+
 done_testing();

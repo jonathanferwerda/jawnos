@@ -13,6 +13,7 @@ use Cwd qw(abs_path getcwd);
 use Encode ();
 use File::Temp ();
 use File::Basename qw(basename dirname);
+use Fcntl ();
 use FindBin qw($Bin);
 use IO::Select;
 use IPC::Open3 ();
@@ -44,9 +45,9 @@ $PRIVACY_MODULE = $ENV{'JAWNOS_PRIVACY_MODULE'} if defined $ENV{'JAWNOS_PRIVACY_
 # redirect - without booting the house. Fails closed when it cannot load.
 my $URL_GUARD_MODULE = "$REPO/lib/JawnOS/Domain/UrlPublic.pm";
 $URL_GUARD_MODULE = $ENV{'JAWNOS_URL_GUARD_MODULE'} if defined $ENV{'JAWNOS_URL_GUARD_MODULE'} && length $ENV{'JAWNOS_URL_GUARD_MODULE'};
-# Mojo::UserAgent drives the process-global IOLoop, so fetches serialize here
-# instead of racing it from concurrent tool threads.
-my $FETCH_LOCK :shared;
+# jawnos_fetch runs in a child process (this script's --fetch-json mode), so
+# Mojo::UserAgent and its process-global IOLoop never live in the server and
+# concurrent fetches do not serialize on a lock.
 my $MAX_READ = 60_000;
 my $MAX_GREP = 40_000;
 my $CLIENT_NAME :shared = '';
@@ -56,7 +57,14 @@ my $CLIENT_NAME :shared = '';
 my %WHERE_LOOKED :shared;
 my %GREP_BOUNCED :shared;
 my $LOOKUP_LOCK :shared;
-my $LEDGER_LOCK :shared;
+# Tool rows are built on the worker thread and handed to one writer thread, so
+# a busy live database never lengthens a tool response and one SQLite
+# connection serves every row. The queue holds encoded row strings.
+my @LEDGER_QUEUE :shared;
+my $LEDGER_PENDING :shared = 0;
+my $LEDGER_SHUTDOWN :shared = 0;
+my $LEDGER_Q_LOCK :shared;
+my $LEDGER_THREAD;
 # Subagents run inside a worker thread and call the tools in process, so they
 # share this server's privacy state and placeholder numbering. A cap keeps a
 # batch of spawn_agent calls from multiplying model spend without bound.
@@ -64,6 +72,16 @@ my $SPAWN_ACTIVE :shared = 0;
 my $SPAWN_LOCK :shared;
 my $SPAWN_LIMIT = 8;
 my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
+# Idle model bridges reused across spawn_agent calls: a bridge process boots
+# the house once (~1.3s), so keeping up to $BRIDGE_MAX_IDLE idle bridges for
+# $BRIDGE_TTL seconds saves that boot on the next subagent. Slots are shared
+# strings (pid, FIFO path, scratch dir, state, release time); a worker thread
+# claims one under $BRIDGE_LOCK for its subagent and releases it when done.
+my %BRIDGE_SLOTS :shared;
+my $BRIDGE_SEQ :shared = 0;
+my $BRIDGE_LOCK :shared;
+my $BRIDGE_MAX_IDLE = 2;
+my $BRIDGE_TTL = 120;
 # One persistent code-index query worker (scripts/code_index.pl --serve on a
 # unix socket) shared by every tool-call thread: it boots JawnOS once instead
 # of once per semantic/focus call. The handle state is shared; the socket keeps
@@ -71,6 +89,17 @@ my $SUBAGENT_SCRIPT = "$Bin/agent_subagent.pl";
 my %CI_STATE :shared;
 my $CI_LOCK :shared;
 my $CI_TIMEOUT = 60;
+# Persistent workers for where.pl and agent_help.pl (one per script), on the
+# same unix-socket protocol as the code_index worker. A script that cannot
+# serve (a fixture stub, or a missing file) is marked unsupported for the
+# session and every call falls back to the one-shot subprocess.
+my %WHERE_STATE :shared;
+my $WHERE_LOCK :shared;
+my %HELP_STATE :shared;
+my $HELP_LOCK :shared;
+my %WORKER_UNSUPPORTED :shared;
+my $WORKER_STOP :shared = 0;
+my $WORKER_TIMEOUT = 60;
 # Perl's threads module deadlocks when one thread calls threads->create while
 # another thread joins one: the two take the module's locks in opposite order,
 # which froze the server with every tool call stuck behind it. Every create,
@@ -102,6 +131,21 @@ my %PRIVACY_STATES :shared;
 my $PRIVACY_SCOPE :shared = '';
 my $PRIVACY_LOAD :shared = 0;
 my $PRIVACY_LOCK :shared;
+# Striped per-scope mutexes: two agent threads filtering different scopes do not
+# wait on each other, while one scope's state stays serialized.
+my @PRIVACY_STRIPES;
+for my $i (0 .. 15) {
+	my $slot :shared = 0;
+	$PRIVACY_STRIPES[$i] = \$slot;
+}
+sub privacy_stripe_lock {
+	my ($scope) = @_;
+	my $use = privacy_scope_valid($scope);
+	$use = (defined $PRIVACY_SCOPE ? "$PRIVACY_SCOPE" : '') unless defined $use;
+	my $h = 0;
+	$h = ($h * 33 + ord($_)) % 16 for split //, $use;
+	return $PRIVACY_STRIPES[$h];
+}
 my $OUTPUT_LOCK :shared;
 my @WORKERS;
 
@@ -174,7 +218,7 @@ sub privacy_filter_text {
 	return $text unless defined $text && !ref $text && length $text;
 	my $state = privacy_state($scope);
 	return '[privacy filter unavailable: output withheld]' unless $state;
-	lock($PRIVACY_LOCK);
+	lock(${ privacy_stripe_lock($scope) });
 	my $out = eval { subs::privacy_filter_apply($state, $text) };
 	privacy_flush_state($state);
 	return defined $out ? $out : '[privacy filter failed: output withheld]';
@@ -184,7 +228,7 @@ sub privacy_restore_text {
 	return $text unless defined $text && !ref $text && length $text;
 	my $state = privacy_state($scope);
 	return $text unless $state;
-	lock($PRIVACY_LOCK);
+	lock(${ privacy_stripe_lock($scope) });
 	my $out = eval { subs::privacy_filter_restore($text, $state) };
 	privacy_flush_state($state);
 	return defined $out ? $out : $text;
@@ -1056,8 +1100,7 @@ sub symbol_valid {
 sub read_symbol_body {
 	my ($abs, $rel, $sym, $scope, $limit, $cap, $fallback_start) = @_;
 	return (tool_result(privacy_filter_text("$rel is not readable: too large", $scope), 1), undef) if -s $abs > 5_000_000;
-	my ($code, $out, $err) = run_cmd_capture($REPO, 30,
-		$^X, "$REPO/scripts/where.pl", '--outline', $abs);
+	my ($code, $out, $err) = where_exec('--outline', $abs);
 	my $otext = decode_text(defined $out ? $out : '');
 	my @rows;
 	my @names;
@@ -1154,8 +1197,7 @@ sub call_read_tool {
 			return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
 			return read_symbol_body($abs, $rel, $symbol, $scope, $limit, $cap, undef);
 		}
-		my ($code, $out, $err) = run_cmd_capture($REPO, 30,
-			$^X, "$REPO/scripts/where.pl", $symbol, '--terse');
+		my ($code, $out, $err) = where_exec($symbol, '--terse');
 		my $otext = decode_text(defined $out ? $out : '');
 		my (@hits, %seen);
 		for my $row (split /\n/, $otext) {
@@ -1426,12 +1468,12 @@ sub call_where_tool {
 	return _bad_arg('outline must be a string') if defined $outline && !is_str($outline);
 	my ($context, $ce) = _int_arg($args->{context}, 'context', 0, 50);
 	return _bad_arg($ce) if defined $ce;
-	my @cmd = ($^X, "$REPO/scripts/where.pl");
+	my (@wargs);
 	if (defined $outline && length $outline) {
 		my ($abs, $root, $rel) = resolve_read_path($outline);
 		return (tool_result(privacy_filter_text($abs || 'cannot outline that path', $scope), 1), undef) unless defined $abs && length $abs;
 		return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
-		push @cmd, '--outline', $abs;
+		push @wargs, '--outline', $abs;
 	}
 	else {
 		$name = "$name";
@@ -1441,14 +1483,14 @@ sub call_where_tool {
 			lock($LOOKUP_LOCK);
 			$WHERE_LOOKED{$name} = 1;
 		}
-		push @cmd, $name;
+		push @wargs, $name;
 	}
-	push @cmd, '--body' if is_bool($args->{body}) && $args->{body} && (!$args->{body} || "$args->{body}" ne '0');
+	push @wargs, '--body' if is_bool($args->{body}) && $args->{body} && (!$args->{body} || "$args->{body}" ne '0');
 	if (defined $context && $context > 0 && !(defined $outline && length $outline)) {
-		push @cmd, '--context', $context;
+		push @wargs, '--context', $context;
 	}
-	push @cmd, '--terse' if exists $args->{terse} && is_bool($args->{terse}) && ($args->{terse} && "$args->{terse}" ne '0');
-	my ($code, $out, $err) = run_cmd_capture($REPO, 30, @cmd);
+	push @wargs, '--terse' if exists $args->{terse} && is_bool($args->{terse}) && ($args->{terse} && "$args->{terse}" ne '0');
+	my ($code, $out, $err) = where_exec(@wargs);
 	my $text = length($out) ? $out : $err;
 	$text = decode_text($text);
 	$text = privacy_filter_text($text, $scope);
@@ -1523,21 +1565,21 @@ sub call_help_tool {
 		return _bad_arg('app must stay inside the repo')
 			if $app =~ m{(^|/)\.\.(/|$)} || $app =~ m{^/};
 	}
-	my @cmd = ($^X, "$REPO/scripts/agent_help.pl");
+	my (@hargs);
 	if (defined $schema) {
 		my $s = "$schema";
 		$s =~ s/^\s+|\s+$//g;
 		if (!length $s || lc($s) eq 'all') {
-			push @cmd, '--schema';
+			push @hargs, '--schema';
 		}
 		else {
 			return _bad_arg('schema must be a table name or "all"') unless $s =~ /^[A-Za-z0-9_]+$/;
-			push @cmd, "--schema=$s";
+			push @hargs, "--schema=$s";
 		}
 	}
-	push @cmd, '--routes' if $want_routes;
-	push @cmd, $app if defined $app && length $app;
-	my ($code, $out, $err) = run_cmd_capture($REPO, 30, @cmd);
+	push @hargs, '--routes' if $want_routes;
+	push @hargs, $app if defined $app && length $app;
+	my ($code, $out, $err) = help_exec(@hargs);
 	my $text = decode_text(length $out ? $out : $err);
 	$text = privacy_filter_text($text, $scope);
 	$text = clip_text($text, $MAX_OUT, 'brief truncated; use schema=TABLE or routes for detail');
@@ -1761,6 +1803,82 @@ sub fetch_page_text {
 	return { ok => 1, text => join("\n", @out) };
 }
 
+sub fetch_page_isolated {
+	my ($url, $max_chars) = @_;
+	my @cmd = ($^X, "$Bin/agent_write_mcp.pl", '--fetch-json');
+	my ($in, $out, $err) = (undef, gensym(), gensym());
+	my $pid;
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		$pid = eval { IPC::Open3::open3($in, $out, $err, @cmd) };
+		return { ok => 0, error => 'cannot start the fetch helper' } unless $pid;
+	}
+	my $req = $JSON->encode({ url => $url, max_chars => $max_chars });
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		eval { binmode($in, ':raw'); print $in $req; close $in; };
+	}
+	my $sel = IO::Select->new($out, $err);
+	my $out_fd = fileno($out);
+	my ($so, $se) = ('', '');
+	my $deadline = time() + 90;
+	my $timed_out = 0;
+	while ($sel->count) {
+		my $left = $deadline - time();
+		if ($left <= 0) { $timed_out = 1; last; }
+		my $wait = $left > 5 ? 5 : $left;
+		for my $fh ($sel->can_read($wait)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			if (fileno($fh) == $out_fd) {
+				my $room = 400_000 - length($so);
+				$so .= substr($chunk, 0, $room) if $room > 0;
+			}
+			else {
+				my $room = $MAX_OUT - length($se);
+				$se .= substr($chunk, 0, $room) if $room > 0;
+			}
+		}
+	}
+	if ($timed_out) {
+		kill 'TERM', $pid;
+		for (1 .. 20) {
+			my $r = waitpid($pid, 1);
+			last if $r == $pid || $r == -1;
+			select(undef, undef, undef, 0.05);
+		}
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+		eval { close $out; close $err };
+		return { ok => 0, error => 'the fetch timed out after 90s' };
+	}
+	waitpid($pid, 0);
+	eval { close $out; close $err };
+	my ($line) = $so =~ /^([^\n]*)/;
+	my $decoded = eval { $JSON->decode($line // '') };
+	return $decoded if ref $decoded eq 'HASH';
+	my $why = decode_text($se);
+	$why =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => length($why) ? $why : 'fetch failed' };
+}
+
+# The child side of jawnos_fetch: read one request on stdin, fetch the page and
+# write its JSON answer to stdout. Running here (a fresh process, not the MCP
+# server) means Mojo::UserAgent and its process-global IOLoop never live in the
+# server, so concurrent fetches no longer serialize on one lock.
+sub fetch_cli {
+	local $/;
+	my $raw = '';
+	eval { $raw = <STDIN>; };
+	my $req = eval { $JSON->decode($raw // '') };
+	my $url = (ref $req eq 'HASH' && is_str($req->{'url'})) ? "$req->{'url'}" : '';
+	my $max = (ref $req eq 'HASH' && defined $req->{'max_chars'}) ? int($req->{'max_chars'}) : 8000;
+	my $page = eval { fetch_page_text($url, $max) };
+	$page = { ok => 0, error => ($@ || 'fetch failed') } unless ref $page eq 'HASH';
+	print STDOUT $JSON->encode($page), "\n";
+	return 0;
+}
+
 sub call_fetch_tool {
 	my ($args) = @_;
 	my $e = check_keys($args, qw(url max_chars scope));
@@ -1778,11 +1896,7 @@ sub call_fetch_tool {
 	return _bad_arg('url must be an http(s) address') unless $url =~ m{^https?://[^\s/]+}i;
 	my $pf = fetch_outbound_refusal($url);
 	return (tool_result(privacy_filter_text('refused: ' . $pf, $scope), 1), undef) if length $pf;
-	my $page;
-	{
-		lock($FETCH_LOCK);
-		$page = fetch_page_text($url, $max_chars);
-	}
+	my $page = fetch_page_isolated($url, $max_chars);
 	unless (ref $page eq 'HASH' && $page->{'ok'}) {
 		my $why = (ref $page eq 'HASH' && defined $page->{'error'}) ? "$page->{'error'}" : 'fetch failed';
 		return (tool_result(privacy_filter_text($why, $scope), 1), undef);
@@ -1974,16 +2088,19 @@ sub ci_worker_drop_locked {
 	my $sock = defined $CI_STATE{'socket'} ? "$CI_STATE{'socket'}" : '';
 	my $dir = defined $CI_STATE{'dir'} ? "$CI_STATE{'dir'}" : '';
 	if ($pid) {
-		kill 'TERM', $pid;
-		my $done = 0;
-		for (1 .. 20) {
-			my $w = waitpid($pid, 1);
-			if ($w == $pid || $w == -1) { $done = 1; last; }
-			select(undef, undef, undef, 0.02);
-		}
-		if (!$done) {
-			kill 'KILL', $pid;
-			waitpid($pid, 0);
+		my $w = waitpid($pid, 1);
+		if ($w == 0) {
+			kill 'TERM', $pid;
+			my $done = 0;
+			for (1 .. 20) {
+				my $r = waitpid($pid, 1);
+				if ($r == $pid || $r == -1) { $done = 1; last; }
+				select(undef, undef, undef, 0.02);
+			}
+			if (!$done) {
+				kill 'KILL', $pid;
+				waitpid($pid, 0);
+			}
 		}
 	}
 	unlink $sock if length $sock && -e $sock;
@@ -1998,6 +2115,7 @@ sub ci_worker_ensure_locked {
 	my $sock = defined $CI_STATE{'socket'} ? "$CI_STATE{'socket'}" : '';
 	my $pid = $CI_STATE{'pid'} || 0;
 	return $sock if length $sock && -S $sock && $pid;
+	return undef if $WORKER_STOP;
 	ci_worker_drop_locked() if $pid || length $sock;
 	my $dir = File::Temp::tempdir('jawnos-ci-XXXXXX', TMPDIR => 1, CLEANUP => 0);
 	return undef unless defined $dir && length $dir;
@@ -2021,6 +2139,12 @@ sub ci_worker_ensure_locked {
 	my $deadline = time() + 25;
 	while (time() < $deadline) {
 		last if -S $path;
+		if ($WORKER_STOP) {
+			kill 'TERM', $child;
+			waitpid($child, 0);
+			rmdir $dir;
+			return undef;
+		}
 		my $w = waitpid($child, 1);
 		if ($w == $child || $w == -1) {
 			rmdir $dir;
@@ -2029,8 +2153,8 @@ sub ci_worker_ensure_locked {
 		select(undef, undef, undef, 0.05);
 	}
 	unless (-S $path) {
-		kill 'TERM', $child;
-		waitpid($child, 1);
+		my $w = waitpid($child, 1);
+		if ($w == 0) { kill 'TERM', $child; waitpid($child, 1); }
 		rmdir $dir;
 		return undef;
 	}
@@ -2105,6 +2229,207 @@ sub ci_worker_query {
 sub ci_worker_stop {
 	lock($CI_LOCK);
 	ci_worker_drop_locked();
+	return;
+}
+
+sub worker_drop_state {
+	my ($state) = @_;
+	my $pid = $state->{'pid'} || 0;
+	my $sock = defined $state->{'socket'} ? "$state->{'socket'}" : '';
+	my $dir = defined $state->{'dir'} ? "$state->{'dir'}" : '';
+	if ($pid) {
+		my $w = waitpid($pid, 1);
+		if ($w == 0) {
+			kill 'TERM', $pid;
+			my $done = 0;
+			for (1 .. 20) {
+				my $r = waitpid($pid, 1);
+				if ($r == $pid || $r == -1) { $done = 1; last; }
+				select(undef, undef, undef, 0.02);
+			}
+			if (!$done) {
+				kill 'KILL', $pid;
+				waitpid($pid, 0);
+			}
+		}
+	}
+	unlink $sock if length $sock && -e $sock;
+	rmdir $dir if length $dir && -d $dir;
+	$state->{'pid'} = 0;
+	$state->{'socket'} = '';
+	$state->{'dir'} = '';
+	return;
+}
+
+sub worker_ensure_locked {
+	my ($state, $key, $script) = @_;
+	return undef if $WORKER_STOP;
+	return undef if $WORKER_UNSUPPORTED{$key};
+	my $sock = defined $state->{'socket'} ? "$state->{'socket'}" : '';
+	my $pid = $state->{'pid'} || 0;
+	return $sock if length $sock && -S $sock && $pid;
+	worker_drop_state($state) if $pid || length $sock;
+	return undef unless -f $script;
+	my $dir = File::Temp::tempdir('jawnos-wrk-XXXXXX', TMPDIR => 1, CLEANUP => 0);
+	return undef unless defined $dir && length $dir;
+	my $path = "$dir/worker.sock";
+	my $child = fork();
+	if (!defined $child) {
+		rmdir $dir;
+		return undef;
+	}
+	if (!$child) {
+		open(STDIN, '<', '/dev/null');
+		open(STDOUT, '>', '/dev/null');
+		open(STDERR, '>', '/dev/null');
+		chdir($REPO);
+		my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
+			? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
+		$ENV{'JAWNOS_AGENT'} = $agent;
+		exec($^X, $script, '--serve', '--socket', $path)
+			or do { require POSIX; POSIX::_exit(127) };
+	}
+	my $deadline = time() + 25;
+	while (time() < $deadline) {
+		last if -S $path;
+		if ($WORKER_STOP) {
+			kill 'TERM', $child;
+			waitpid($child, 0);
+			rmdir $dir;
+			return undef;
+		}
+		my $w = waitpid($child, 1);
+		if ($w == $child || $w == -1) {
+			$WORKER_UNSUPPORTED{$key} = 1;
+			rmdir $dir;
+			return undef;
+		}
+		select(undef, undef, undef, 0.05);
+	}
+	unless (-S $path) {
+		my $w = waitpid($child, 1);
+		if ($w == 0) { kill 'TERM', $child; waitpid($child, 1); }
+		rmdir $dir;
+		return undef;
+	}
+	$state->{'pid'} = $child;
+	$state->{'socket'} = $path;
+	$state->{'dir'} = $dir;
+	return $path;
+}
+
+sub worker_call_locked {
+	my ($state, $key, $script, $argv) = @_;
+	return undef if $WORKER_UNSUPPORTED{$key};
+	my $sock = worker_ensure_locked($state, $key, $script);
+	return undef unless defined $sock && length $sock;
+	require IO::Socket::UNIX;
+	require Socket;
+	my $fh = eval { IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Peer => $sock) };
+	unless ($fh) {
+		worker_drop_state($state);
+		return undef;
+	}
+	binmode($fh, ':raw');
+	my $line = $JSON->encode({ argv => [ @{ $argv || [] } ] }) . "\n";
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($fh, $line, length($line) - $off, $off);
+			last unless defined $n && $n > 0;
+			$off += $n;
+		}
+		if ($off < length $line) {
+			eval { close $fh };
+			worker_drop_state($state);
+			return undef;
+		}
+	}
+	my $buf = '';
+	my $sel = IO::Select->new($fh);
+	my $deadline = time() + $WORKER_TIMEOUT;
+	while (index($buf, "\n") < 0) {
+		my $left = $deadline - time();
+		if ($left <= 0) {
+			eval { close $fh };
+			worker_drop_state($state);
+			return undef;
+		}
+		my @ready = $sel->can_read($left > 1 ? 1 : $left);
+		next unless @ready;
+		my $n = sysread($fh, my $chunk, 65536);
+		if (!defined $n || $n == 0) {
+			eval { close $fh };
+			worker_drop_state($state);
+			return undef;
+		}
+		$buf .= $chunk;
+	}
+	eval { close $fh };
+	my ($rline) = $buf =~ /^([^\n]*)/;
+	my $decoded = eval { $JSON->decode($rline // '') };
+	return undef unless ref $decoded eq 'HASH' && $decoded->{'ok'};
+	return $decoded;
+}
+
+sub worker_stop_all {
+	lock($WHERE_LOCK);
+	worker_drop_state(\%WHERE_STATE);
+	lock($HELP_LOCK);
+	worker_drop_state(\%HELP_STATE);
+	return;
+}
+
+sub where_exec {
+	my (@argv) = @_;
+	my $r;
+	{
+		lock($WHERE_LOCK);
+		$r = worker_call_locked(\%WHERE_STATE, 'where', "$REPO/scripts/where.pl", \@argv);
+	}
+	if (ref $r eq 'HASH' && defined $r->{'code'}) {
+		return (int($r->{'code'}), defined $r->{'out'} ? "$r->{'out'}" : '', defined $r->{'err'} ? "$r->{'err'}" : '');
+	}
+	return run_cmd_capture($REPO, 30, $^X, "$REPO/scripts/where.pl", @argv);
+}
+
+sub help_exec {
+	my (@argv) = @_;
+	my $r;
+	{
+		lock($HELP_LOCK);
+		$r = worker_call_locked(\%HELP_STATE, 'help', "$REPO/scripts/agent_help.pl", \@argv);
+	}
+	if (ref $r eq 'HASH' && defined $r->{'code'}) {
+		return (int($r->{'code'}), defined $r->{'out'} ? "$r->{'out'}" : '', defined $r->{'err'} ? "$r->{'err'}" : '');
+	}
+	return run_cmd_capture($REPO, 30, $^X, "$REPO/scripts/agent_help.pl", @argv);
+}
+
+# Start the three persistent workers in the background after initialize so the
+# first where/help/semantic call does not pay their boot. Each runs in its own
+# detached thread, so a slow code-index boot does not delay the locator worker.
+sub prewarm_where {
+	lock($WHERE_LOCK);
+	eval { worker_ensure_locked(\%WHERE_STATE, 'where', "$REPO/scripts/where.pl") };
+	return;
+}
+sub prewarm_help {
+	lock($HELP_LOCK);
+	eval { worker_ensure_locked(\%HELP_STATE, 'help', "$REPO/scripts/agent_help.pl") };
+	return;
+}
+sub prewarm_ci {
+	lock($CI_LOCK);
+	eval { ci_worker_ensure_locked() };
+	return;
+}
+sub prewarm_workers_async {
+	for my $sub (\&prewarm_where, \&prewarm_help, \&prewarm_ci) {
+		my $thr = eval { thread_create($sub) };
+		thread_detach($thr) if $thr;
+	}
 	return;
 }
 
@@ -2457,8 +2782,8 @@ sub spawn_action_call {
 
 sub spawn_bridge_diag {
 	my ($bridge) = @_;
-	return '' unless ref $bridge eq 'HASH' && defined $bridge->{'dir'};
-	my $log = "$bridge->{'dir'}/bridge.err";
+	return '' unless ref $bridge eq 'HASH' && defined $bridge->{'slot_dir'};
+	my $log = "$bridge->{'slot_dir'}/bridge.err";
 	return '' unless -f $log && -s $log < 200_000;
 	open(my $fh, '<:raw', $log) or return '';
 	local $/;
@@ -2471,80 +2796,224 @@ sub spawn_bridge_diag {
 	return $text;
 }
 
-# One persistent model bridge per subagent: the bridge boots perl/Manager.pl
-# once and answers a job line per turn, so a turn does not pay the house boot
-# again (it was most of an ~2.2s turn). stdout is discarded and stderr goes to
-# the scratch log; the answer arrives through the result file.
+sub bridge_slot_parse {
+	my ($s) = @_;
+	return undef unless defined $s && length $s;
+	my @f = split /\x1f/, "$s", 5;
+	return undef unless @f == 5;
+	return { pid => $f[0], fifo => $f[1], dir => $f[2], state => $f[3], last => $f[4] };
+}
+sub bridge_slot_format {
+	my ($s) = @_;
+	return join("\x1f", map { defined $s->{$_} ? $s->{$_} : '' } qw(pid fifo dir state last));
+}
+sub bridge_slot_kill {
+	my ($s) = @_;
+	return unless ref $s eq 'HASH';
+	my $pid = $s->{'pid'} || 0;
+	if ($pid) {
+		my $w = waitpid($pid, 1);
+		if ($w == 0) {
+			kill 'TERM', $pid;
+			my $done = 0;
+			for (1 .. 20) {
+				my $r = waitpid($pid, 1);
+				if ($r == $pid || $r == -1) { $done = 1; last; }
+				select(undef, undef, undef, 0.02);
+			}
+			if (!$done) { kill 'KILL', $pid; waitpid($pid, 0); }
+		}
+	}
+	my $fifo = defined $s->{'fifo'} ? "$s->{'fifo'}" : '';
+	unlink $fifo if length $fifo && -e $fifo;
+	my $dir = defined $s->{'dir'} ? "$s->{'dir'}" : '';
+	if (length $dir && -d $dir) {
+		unlink "$dir/bridge.err";
+		rmdir $dir;
+	}
+	return;
+}
+
+# Open (or reuse an idle) persistent model bridge for one subagent. The bridge
+# boots perl/Manager.pl once and answers a job line per turn, so a turn does
+# not pay the house boot again (it was most of an ~2.2s turn). Its job pipe is
+# a FIFO because a worker thread cannot use another thread's Perl filehandle;
+# the bridge opens the FIFO read/write itself, so reads block for the next job
+# and never see EOF while the process lives.
 sub spawn_bridge_open {
 	my ($dir) = @_;
 	my $model_cmd = (defined $ENV{'JAWNOS_SUBAGENT_MODEL'} && length $ENV{'JAWNOS_SUBAGENT_MODEL'})
 		? $ENV{'JAWNOS_SUBAGENT_MODEL'} : $SUBAGENT_SCRIPT;
-	my ($r, $w);
-	if (!pipe($r, $w)) {
-		return (undef, 'cannot open the model bridge pipe: ' . $!);
+	my $bridge;
+	lock($BRIDGE_LOCK);
+	my $now = time();
+	for my $id (sort keys %BRIDGE_SLOTS) {
+		my $s = bridge_slot_parse($BRIDGE_SLOTS{$id});
+		unless ($s) { delete $BRIDGE_SLOTS{$id}; next; }
+		my $alive = 0;
+		if ($s->{'pid'}) {
+			my $w = waitpid($s->{'pid'}, 1);
+			$alive = ($w == 0) ? 1 : 0;
+		}
+		my $expired = ($s->{'state'} eq 'idle'
+			&& $now - ($s->{'last'} || 0) > $BRIDGE_TTL);
+		if (!$alive || $expired) {
+			bridge_slot_kill($s);
+			delete $BRIDGE_SLOTS{$id};
+			next;
+		}
+		if (!$bridge && $s->{'state'} eq 'idle') {
+			$s->{'state'} = 'busy';
+			$BRIDGE_SLOTS{$id} = bridge_slot_format($s);
+			$bridge = { pid => $s->{'pid'}, fifo => $s->{'fifo'}, slot_dir => $s->{'dir'},
+				dir => $dir, slot => $id, dead => 0 };
+		}
+	}
+	return ($bridge, undef) if $bridge;
+	require POSIX;
+	my $slot_dir = File::Temp::tempdir('jawnos-bridge-XXXXXX', TMPDIR => 1, CLEANUP => 0);
+	return (undef, 'cannot create a bridge scratch folder') unless defined $slot_dir && length $slot_dir;
+	my $fifo = "$slot_dir/bridge.fifo";
+	unless (POSIX::mkfifo($fifo, 0600)) {
+		rmdir $slot_dir;
+		return (undef, 'cannot create the model bridge pipe: ' . $!);
+	}
+	my ($rd, $wr);
+	unless (pipe($rd, $wr)) {
+		unlink $fifo;
+		rmdir $slot_dir;
+		return (undef, 'cannot open the model bridge handshake: ' . $!);
 	}
 	my $pid = fork();
 	if (!defined $pid) {
-		close $r;
-		close $w;
+		close $rd;
+		close $wr;
+		unlink $fifo;
+		rmdir $slot_dir;
 		return (undef, 'cannot start the model bridge: ' . $!);
 	}
 	if (!$pid) {
-		close $w;
-		open(STDIN, '<&', $r) or do { require POSIX; POSIX::_exit(127) };
-		close $r;
+		close $rd;
+		my $in;
+		unless (sysopen($in, $fifo, Fcntl::O_RDWR())) {
+			close $wr;
+			POSIX::_exit(127);
+		}
+		open(STDIN, '<&', $in) or do { close $wr; POSIX::_exit(127) };
+		close $in;
+		close $wr;    # tell the parent the FIFO is open and ready for writers
 		open(STDOUT, '>', '/dev/null');
-		open(STDERR, '>>', "$dir/bridge.err") or open(STDERR, '>', '/dev/null');
+		open(STDERR, '>>', "$slot_dir/bridge.err") or open(STDERR, '>', '/dev/null');
 		chdir($REPO);
 		my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
 			? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
 		$ENV{'JAWNOS_AGENT'} = $agent;
-		exec($^X, $model_cmd, '--serve') or do { require POSIX; POSIX::_exit(127) };
+		exec($^X, $model_cmd, '--serve') or POSIX::_exit(127);
 	}
-	close $r;
-	binmode($w, ':raw');
-	return ({ pid => $pid, in => $w, dir => $dir, dead => 0 }, undef);
+	close $wr;
+	my $ready = <$rd>;    # EOF once the child has opened the FIFO (or died)
+	close $rd;
+	my $w = waitpid($pid, 1);
+	if ($w == $pid || $w == -1) {
+		unlink $fifo;
+		rmdir $slot_dir;
+		return (undef, 'the model bridge exited before starting');
+	}
+	$BRIDGE_SEQ++;
+	my $id = "b$BRIDGE_SEQ";
+	$BRIDGE_SLOTS{$id} = bridge_slot_format({
+		pid => $pid, fifo => $fifo, dir => $slot_dir, state => 'busy', last => $now,
+	});
+	return ({ pid => $pid, fifo => $fifo, slot_dir => $slot_dir, dir => $dir,
+		slot => $id, dead => 0 }, undef);
 }
 
+# Return a finished subagent's bridge to the idle pool (or close it when the
+# pool is full or the process is gone).
+sub spawn_bridge_release {
+	my ($bridge) = @_;
+	return unless ref $bridge eq 'HASH';
+	my $id = $bridge->{'slot'};
+	return unless defined $id;
+	lock($BRIDGE_LOCK);
+	my $s = bridge_slot_parse($BRIDGE_SLOTS{$id} || '');
+	unless ($s) { $bridge->{'dead'} = 1; return; }
+	my $w = waitpid($s->{'pid'}, 1);
+	if ($w == $s->{'pid'} || $w == -1) {
+		bridge_slot_kill($s);
+		delete $BRIDGE_SLOTS{$id};
+		$bridge->{'dead'} = 1;
+		return;
+	}
+	my $idle = 0;
+	for my $k (keys %BRIDGE_SLOTS) {
+		my $o = bridge_slot_parse($BRIDGE_SLOTS{$k});
+		$idle++ if $o && $o->{'state'} eq 'idle';
+	}
+	if ($idle >= $BRIDGE_MAX_IDLE) {
+		bridge_slot_kill($s);
+		delete $BRIDGE_SLOTS{$id};
+		$bridge->{'dead'} = 1;
+		return;
+	}
+	$s->{'state'} = 'idle';
+	$s->{'last'} = time();
+	$BRIDGE_SLOTS{$id} = bridge_slot_format($s);
+	return;
+}
+
+# Kill a bridge (a timeout or protocol failure leaves it out of sync).
 sub spawn_bridge_close {
 	my ($bridge) = @_;
 	return unless ref $bridge eq 'HASH';
-	if ($bridge->{'in'}) {
-		eval { close($bridge->{'in'}) };
-		$bridge->{'in'} = undef;
+	$bridge->{'dead'} = 1;
+	my $id = $bridge->{'slot'};
+	$bridge->{'slot'} = undef;
+	return unless defined $id;
+	lock($BRIDGE_LOCK);
+	my $s = bridge_slot_parse($BRIDGE_SLOTS{$id} || '');
+	if ($s) {
+		bridge_slot_kill($s);
+		delete $BRIDGE_SLOTS{$id};
 	}
-	my $pid = $bridge->{'pid'} || 0;
-	return unless $pid;
-	if (!$bridge->{'dead'}) {
-		for (1 .. 25) {
-			my $w = waitpid($pid, 1);
-			if ($w == $pid || $w == -1) {
-				$bridge->{'dead'} = 1;
-				$bridge->{'status'} = $?;
-				last;
-			}
-			select(undef, undef, undef, 0.02);
-		}
-	}
-	if (!$bridge->{'dead'}) {
-		kill 'TERM', $pid;
-		for (1 .. 20) {
-			my $w = waitpid($pid, 1);
-			if ($w == $pid || $w == -1) {
-				$bridge->{'dead'} = 1;
-				$bridge->{'status'} = $?;
-				last;
-			}
-			select(undef, undef, undef, 0.05);
-		}
-	}
-	if (!$bridge->{'dead'}) {
-		kill 'KILL', $pid;
-		waitpid($pid, 0);
-		$bridge->{'dead'} = 1;
-		$bridge->{'status'} = $?;
+	else {
+		bridge_slot_kill({ pid => $bridge->{'pid'}, fifo => $bridge->{'fifo'},
+			dir => $bridge->{'slot_dir'} });
 	}
 	return;
+}
+
+sub bridge_stop_all {
+	lock($BRIDGE_LOCK);
+	for my $id (keys %BRIDGE_SLOTS) {
+		my $s = bridge_slot_parse($BRIDGE_SLOTS{$id});
+		bridge_slot_kill($s) if $s;
+		delete $BRIDGE_SLOTS{$id};
+	}
+	return;
+}
+
+# Write one job line to the bridge FIFO. Returns false when the bridge is gone
+# (ENXIO from a non-blocking open means no reader holds the pipe).
+sub bridge_write_job {
+	my ($fifo, $line) = @_;
+	return 0 unless defined $fifo && length $fifo;
+	my $fh;
+	unless (eval { sysopen($fh, $fifo, Fcntl::O_WRONLY() | Fcntl::O_NONBLOCK()) }) {
+		return 0;
+	}
+	binmode($fh, ':raw');
+	my $off = 0;
+	{
+		local $SIG{PIPE} = 'IGNORE';
+		while ($off < length $line) {
+			my $n = syswrite($fh, $line, length($line) - $off, $off);
+			last unless defined $n && $n > 0;
+			$off += $n;
+		}
+	}
+	close $fh;
+	return $off == length $line ? 1 : 0;
 }
 
 sub spawn_bridge_call {
@@ -2562,17 +3031,8 @@ sub spawn_bridge_call {
 	return (undef, 'the subagent ran out of time') if $left <= 0;
 	my $call_timeout = $left > 150 ? 150 : $left;
 	my $job = $JSON->encode({ request => $req_file, result => $res_file }) . "\n";
-	{
-		local $SIG{PIPE} = 'IGNORE';
-		my $off = 0;
-		while ($off < length $job) {
-			my $n = syswrite($bridge->{'in'}, $job, length($job) - $off, $off);
-			last unless defined $n && $n > 0;
-			$off += $n;
-		}
-		return (undef, 'the model bridge stopped before taking the turn')
-			if $off < length $job;
-	}
+	return (undef, 'the model bridge stopped before taking the turn')
+		unless bridge_write_job($bridge->{'fifo'}, $job);
 	my $until = time() + $call_timeout;
 	my $raw = '';
 	while (1) {
@@ -2706,7 +3166,7 @@ sub spawn_loop {
 			$total -= length($_->{content}) for @old;
 		}
 	}
-	spawn_bridge_close($bridge);
+	spawn_bridge_release($bridge);
 	unless ($done) {
 		my $tail = length($last_obs) ? substr($last_obs, 0, 600) : '';
 		return (0, "the subagent used all $opt->{max_turns} turns without finishing"
@@ -3132,6 +3592,115 @@ sub mcp_call_summary {
 	return \%sum;
 }
 
+sub ledger_writer_start {
+	return if defined $LEDGER_THREAD;
+	return unless length mcp_ledger_db();
+	$LEDGER_THREAD = eval { thread_create(\&ledger_writer_loop) };
+	$LEDGER_THREAD = undef unless $LEDGER_THREAD;
+	return;
+}
+
+sub ledger_writer_loop {
+	my ($dbh, $db_path);
+	my $have_dbi = eval { require DBI; require POSIX; require Sys::Hostname; 1 };
+	my $bytes_json = JSON::PP->new->utf8;
+	my $ctx_json = JSON::PP->new->utf8->canonical;
+	while (1) {
+		my @batch;
+		my $shut = 0;
+		{
+			lock($LEDGER_Q_LOCK);
+			if (@LEDGER_QUEUE) {
+				@batch = @LEDGER_QUEUE;
+				@LEDGER_QUEUE = ();
+			}
+			$shut = $LEDGER_SHUTDOWN ? 1 : 0;
+		}
+		if (!@batch) {
+			last if $shut;
+			select(undef, undef, undef, 0.02);
+			next;
+		}
+		my $db = mcp_ledger_db();
+		if (length $db && $have_dbi) {
+			if (!$dbh || $db_path ne $db) {
+				eval { $dbh->disconnect } if $dbh;
+				$dbh = undef;
+				$db_path = '';
+				$dbh = eval {
+					DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+						RaiseError => 0, PrintError => 0, AutoCommit => 1,
+						sqlite_busy_timeout => 2000,
+					})
+				};
+				$db_path = $db if $dbh;
+			}
+			if ($dbh) {
+				my $host = Sys::Hostname::hostname();
+				for my $line (@batch) {
+					my $row = eval { $bytes_json->decode($line) };
+					next unless ref $row eq 'ARRAY' && @$row >= 6;
+					my ($tool, $ok, $out_bytes, $ms, $ost, $context) = @$row;
+					$ost = int($ost || 0);
+					my $minute = POSIX::strftime('%Y-%m-%d %H:%M', localtime(int($ost / 1000)));
+					my $uuid = sprintf('%d-%d-%d', time, $$, int(rand(1_000_000)));
+					my $ctx = eval { $ctx_json->encode($context) };
+					next unless defined $ctx;
+					my $done = eval {
+						$dbh->do(
+							'insert into mcp_calls (uuid, machine, minute, tool, ok, out_bytes, ms, context, ost, server_time) values (?,?,?,?,?,?,?,?,?,?)',
+							undef, $uuid, $host, $minute, $tool, ($ok ? 1 : 0),
+							int($out_bytes || 0), int($ms || 0), $ctx, $ost, $ost,
+						);
+						1;
+					};
+					if (!$done) {
+						eval { $dbh->disconnect };
+						$dbh = undef;
+						$db_path = '';
+						last;
+					}
+				}
+			}
+		}
+		{
+			lock($LEDGER_Q_LOCK);
+			$LEDGER_PENDING -= scalar(@batch);
+			$LEDGER_PENDING = 0 if $LEDGER_PENDING < 0;
+		}
+	}
+	eval { $dbh->disconnect } if $dbh;
+	return;
+}
+
+# Stop accepting rows and wait for the writer to drain them; called after the
+# stdin loop so a session's rows are in the table before the process exits.
+sub ledger_drain {
+	return unless defined $LEDGER_THREAD;
+	{
+		lock($LEDGER_Q_LOCK);
+		$LEDGER_SHUTDOWN = 1;
+	}
+	my $deadline = Time::HiRes::time() + 10;
+	while (Time::HiRes::time() < $deadline) {
+		my ($p, $q);
+		{
+			lock($LEDGER_Q_LOCK);
+			$p = $LEDGER_PENDING;
+			$q = scalar @LEDGER_QUEUE;
+		}
+		last if $p <= 0 && $q <= 0;
+		select(undef, undef, undef, 0.01);
+	}
+	my $joined = 0;
+	for (1 .. 500) {
+		if (thread_try_join($LEDGER_THREAD)) { $joined = 1; last; }
+		select(undef, undef, undef, 0.01);
+	}
+	undef $LEDGER_THREAD if $joined || !eval { $LEDGER_THREAD->is_running };
+	return;
+}
+
 sub mcp_log_call {
 	my ($tool, $args, $ok, $out_bytes, $ms, $extra) = @_;
 	my $db = mcp_ledger_db();
@@ -3154,28 +3723,17 @@ sub mcp_log_call {
 		client => mcp_ledger_chars($CLIENT_NAME, 40),
 		args => $summary,
 	};
-	my $done = eval {
-		require DBI;
-		require POSIX;
-		require Sys::Hostname;
-		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 0, PrintError => 0, AutoCommit => 1,
-			sqlite_busy_timeout => 2000,
-		}) or die "connect\n";
-		my $now = int(Time::HiRes::time() * 1000);
-		my $minute = POSIX::strftime('%Y-%m-%d %H:%M', localtime);
-		my $uuid = sprintf('%d-%d-%d', time, $$, int(rand(1_000_000)));
-		my $ctx = JSON::PP->new->utf8->canonical->encode($context);
-		lock($LEDGER_LOCK);
-		$dbh->do(
-			'insert into mcp_calls (uuid, machine, minute, tool, ok, out_bytes, ms, context, ost, server_time) values (?,?,?,?,?,?,?,?,?,?)',
-			undef, $uuid, Sys::Hostname::hostname(), $minute, $name, ($ok ? 1 : 0),
-			int($out_bytes || 0), int($ms || 0), $ctx, $now, $now,
-		);
-		$dbh->disconnect;
-		1;
+	my $ost = int(Time::HiRes::time() * 1000);
+	my $row = eval {
+		$JSON->encode([ $name, ($ok ? 1 : 0), int($out_bytes || 0), int($ms || 0), $ost, $context ])
 	};
-	return $done ? 1 : 0;
+	return 0 unless defined $row;
+	{
+		lock($LEDGER_Q_LOCK);
+		push @LEDGER_QUEUE, $row;
+		$LEDGER_PENDING++;
+	}
+	return 1;
 }
 
 sub keep_warm_seconds {
@@ -3513,6 +4071,7 @@ sub handle_line {
 					. 'the agent caller.',
 			},
 		});
+		prewarm_workers_async();
 		return;
 	}
 	if ($method eq 'ping') {
@@ -3549,7 +4108,11 @@ sub handle_line {
 	respond(jerr($id, -32601, 'method not found'));
 }
 
+if (@ARGV && $ARGV[0] eq '--fetch-json') {
+	exit(fetch_cli());
+}
 privacy_state();
+ledger_writer_start();
 my $buf = '';
 my $too_long = 0;
 while (1) {
@@ -3591,4 +4154,8 @@ while (@WORKERS) {
 	@WORKERS = grep { !thread_try_join($_) } @WORKERS;
 	select(undef, undef, undef, 0.02) if @WORKERS;
 }
+$WORKER_STOP = 1;
 ci_worker_stop();
+worker_stop_all();
+bridge_stop_all();
+ledger_drain();

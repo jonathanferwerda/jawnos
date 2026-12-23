@@ -45,7 +45,7 @@ use warnings;
 use Cwd qw(abs_path getcwd);
 use File::Find qw(find);
 use FindBin ();
-use Getopt::Long qw(GetOptions);
+use Getopt::Long qw(GetOptionsFromArray);
 use JSON::PP ();
 use POSIX qw(strftime);
 use Sys::Hostname qw(hostname);
@@ -73,75 +73,100 @@ my $list_topics = 0;
 my @near_offered;    # the leads the current miss printed, for the ledger
 my $list_tools = 0;
 my $help       = 0;
+my $serve      = 0;
+my $socket     = '';
+my $log_enabled = 0;
 
-GetOptions(
-	'context=i'    => \$context,
-	'limit=i'      => \$limit,
-	'terse'        => \$terse,
-	'body!'        => \$body_flag,
-	'body-lines=i' => \$body_lines,
-	'body-chars=i' => \$body_chars,
-	'outline'      => \$outline,
-	'log!'         => \$log_flag,
-	'report=s'     => \$report_name,
-	'at=s'         => \$report_at,
-	'found=s'      => \$report_found,
-	'note=s'       => \$report_note,
-	'tech=s'       => \$tech_name,
-	'topics'       => \$list_topics,
-	'tools'        => \$list_tools,
-	'root=s'       => \$root,
-	'help'         => \$help,
-) or usage(2);
+# Static tree data, filled on each lookup run (once per CLI call, once per
+# request in the serve worker so files created since the last call are seen).
+my (@manager_files, @domain_files, @controller_files, @route_files, @service_files);
+my (@tool_files, @js_files, @template_files, @embedded_files);
+my (@perl_extra_files, @perl_extra_mention, @mention_files);
+my (%tool_path, %tool_catalog, %mapped, %basename, %FILE_EXT, %helper_part, %domain_file, %agent_entry, %grep_cand);
+my $package_map;
+my $in_agent = 0;
+my $topics_cache;
+my $where_pf_state;
+my (%slurp_cache, %slurp_meta);
+my $slurp_epoch = 1;
 
-$body_flag = 1 if defined $body_lines && !defined $body_flag;
-$body_lines = 16 unless defined $body_lines;
-$body_lines = 0 if $body_lines < 0;
-$body_chars = 2000 unless defined $body_chars;
-$body_chars = 0 if $body_chars < 0;
+sub reset_options {
+	$root = $real_root;
+	$context = 0;
+	$limit = 12;
+	$terse = 0;
+	$body_flag = undef;
+	$body_lines = undef;
+	$body_chars = undef;
+	$outline = 0;
+	$log_flag = undef;
+	$report_name = undef;
+	$report_at = undef;
+	$report_found = undef;
+	$report_note = undef;
+	$tech_name = undef;
+	$list_topics = 0;
+	@near_offered = ();
+	$list_tools = 0;
+	$help = 0;
+	$serve = 0;
+	$socket = '';
+	$in_agent = 0;
+	return;
+}
 
-# Every lookup is evidence: a hit says the locator answered without a read, a
-# miss says the agent is about to grep. The row rides the same sync as the cost
-# ledger, so Configure -> System can show both. A fixture tree (--root) never
-# writes to the real database, and --no-log turns it off for a curious call.
-my $log_enabled = (!defined $log_flag || $log_flag)
-	&& $root eq $real_root
-	&& !$ENV{'JAWNOS_WHERE_LOG_OFF'};
+sub update_log_enabled {
+	# Every lookup is evidence: a hit says the locator answered without a read, a
+	# miss says the agent is about to grep. The row rides the same sync as the cost
+	# ledger, so Configure -> System can show both. A fixture tree (--root) never
+	# writes to the real database, and --no-log turns it off for a curious call.
+	$log_enabled = (!defined $log_flag || $log_flag)
+		&& $root eq $real_root
+		&& !$ENV{'JAWNOS_WHERE_LOG_OFF'};
+	return;
+}
 
-usage(0) if $help;
-usage(2) unless defined $root && length $root && -d $root;
+sub parse_options {
+	my ($argv) = @_;
+	reset_options();
+	my @args = ref $argv eq 'ARRAY' ? @$argv : ();
+	GetOptionsFromArray(\@args,
+		'context=i'    => \$context,
+		'limit=i'      => \$limit,
+		'terse'        => \$terse,
+		'body!'        => \$body_flag,
+		'body-lines=i' => \$body_lines,
+		'body-chars=i' => \$body_chars,
+		'outline'      => \$outline,
+		'log!'         => \$log_flag,
+		'report=s'     => \$report_name,
+		'at=s'         => \$report_at,
+		'found=s'      => \$report_found,
+		'note=s'       => \$report_note,
+		'tech=s'       => \$tech_name,
+		'topics'       => \$list_topics,
+		'tools'        => \$list_tools,
+		'root=s'       => \$root,
+		'serve'        => \$serve,
+		'socket=s'     => \$socket,
+		'help'         => \$help,
+	) or return 0;
+	@ARGV = @args;
+	$body_flag = 1 if defined $body_lines && !defined $body_flag;
+	$body_lines = 16 unless defined $body_lines;
+	$body_lines = 0 if $body_lines < 0;
+	$body_chars = 2000 unless defined $body_chars;
+	$body_chars = 0 if $body_chars < 0;
+	update_log_enabled();
+	return 1;
+}
 
-# Everything this locator prints is buffered and run through the privacy filter
-# on exit (including early exits): agents read source through where.pl, so
-# bodies, context lines, mentions and help prose carry no private or
-# censor-triggering terms. Fixed labels keep the output deterministic across
+# Everything this locator prints is buffered by where_request and run through
+# the privacy filter (including early returns): agents read source through
+# where.pl, so bodies, context lines, mentions and help prose carry no private
+# or censor-triggering terms. Fixed labels keep the output deterministic across
 # processes. The script's own repo supplies the filter even when --root reads a
 # fixture tree.
-my $where_pf_buf = '';
-my $where_pf_stdout;
-my $where_pf_state;
-{
-	package WherePrivacyOut;
-	sub TIEHANDLE { my ($class, $bufref) = @_; return bless $bufref, $class; }
-	sub PRINT {
-		my $self = shift;
-		$$self .= join('', map { defined $_ ? "$_" : '' } @_);
-		return 1;
-	}
-	sub PRINTF {
-		my ($self, $fmt, @args) = @_;
-		$$self .= sprintf($fmt, @args);
-		return 1;
-	}
-	sub WRITE {
-		my ($self, $buf, $len, $off) = @_;
-		$len = length($buf) unless defined $len;
-		$off ||= 0;
-		$$self .= substr($buf, $off, $len);
-		return $len;
-	}
-	sub CLOSE { return 1; }
-}
 sub where_privacy_filter {
 	my ($text) = @_;
 	return $text unless defined $text && length $text;
@@ -158,37 +183,24 @@ sub where_privacy_filter {
 	my $out = eval { subs::privacy_filter_apply($where_pf_state, $text) };
 	return defined $out ? $out : "[privacy filter failed: output withheld]\n";
 }
-{
-	my $saved;
-	if (open($saved, '>&', \*STDOUT)) {
-		$where_pf_stdout = $saved;
-		tie(*WHERE_PRIVACY_OUT, 'WherePrivacyOut', \$where_pf_buf);
-		select(WHERE_PRIVACY_OUT);
-		END {
-			my $out = eval { where_privacy_filter($where_pf_buf) };
-			$out = "[privacy filter failed: output withheld]\n" if $@ || !defined $out;
-			print {$where_pf_stdout} $out
-				if defined $where_pf_stdout && length $out;
-			close $where_pf_stdout if defined $where_pf_stdout;
-		}
-	}
-}
-
+# The lookup flow: every branch prints to the selected handle and returns an
+# exit code, so the CLI wrapper and the serve worker share one implementation.
+sub where_main {
 # An agent that acted on a hit can tell us whether it was the right one. This is
 # a write, not a lookup: it records the verdict against the latest call for the
 # same name and exits, so a report never grows the lookup counts.
 if (defined $report_name) {
-	usage(2) unless length $report_name;
+	return usage(2) unless length $report_name;
 	my $verdict = shift @ARGV // '';
 	$verdict = lc $verdict;
-	usage(2) unless $verdict eq 'right' || $verdict eq 'wrong' || $verdict eq 'miss';
+	return usage(2) unless $verdict eq 'right' || $verdict eq 'wrong' || $verdict eq 'miss';
 	# A miss is only useful with the place that did work: it is the coverage gap
 	# the audit exists to see, and without it the row says nothing new.
 	if ($verdict eq 'miss' && !(defined $report_found && length $report_found)) {
 		warn "where: a miss report needs --found, the place that did work\n";
-		exit 2;
+		return 2;
 	}
-	exit(report_feedback($report_name, $verdict, $report_at, $report_found, $report_note) ? 0 : 2);
+	return(report_feedback($report_name, $verdict, $report_at, $report_found, $report_note) ? 0 : 2);
 }
 
 # The second tier of help is a whole brief, not a location: hand it to the script
@@ -196,7 +208,7 @@ if (defined $report_name) {
 # child's stdout is captured so the ledger can price the bytes, then printed and
 # its exit status passed on unchanged.
 if (defined $tech_name) {
-	usage(2) unless length $tech_name;
+	return usage(2) unless length $tech_name;
 	open my $tech_fh, '-|', $^X, "$root/scripts/agent_help.pl", $tech_name
 		or die "where: cannot run scripts/agent_help.pl: $!\n";
 	local $/;
@@ -205,16 +217,17 @@ if (defined $tech_name) {
 	my $status = $? >> 8;
 	print $out;
 	where_log("--tech $tech_name", ($status ? 0 : 1), 'tech', length $out);
-	exit $status;
+	return $status;
 }
 
-usage(2) unless $list_topics || $list_tools || @ARGV;
+return usage(2) unless $list_topics || $list_tools || @ARGV;
 
-my @manager_files = grep { -f $_ } map { glob "$root/lib/JawnOS/Manager/$_" }
+@manager_files = grep { -f $_ } map { glob "$root/lib/JawnOS/Manager/$_" }
 	qw(Manager.pm Core1_tables_hooks.pm Core2_worker_boot.pm Part*.pm);
-my @domain_files     = grep { -f $_ } glob "$root/lib/JawnOS/Domain/*.pm";
-my @controller_files = grep { -f $_ } glob "$root/lib/JawnOS/Controller/*.pm";
-my @route_files      = grep { -f $_ } glob "$root/lib/JawnOS/Routes/*.pm";
+@domain_files     = grep { -f $_ } glob "$root/lib/JawnOS/Domain/*.pm";
+@controller_files = grep { -f $_ } glob "$root/lib/JawnOS/Controller/*.pm";
+@route_files      = grep { -f $_ } glob "$root/lib/JawnOS/Routes/*.pm";
+%grep_cand = ();
 
 # A service registers its own routes: the watch server owns /watch/* in
 # perl/watch.pl, the teletype socket in perl/teletype.pl, the alarm's catch-all
@@ -222,7 +235,7 @@ my @route_files      = grep { -f $_ } glob "$root/lib/JawnOS/Routes/*.pm";
 # routes are in perl/Music/, not perl/Music.pl - so this walks perl/ instead of
 # listing its top level. They are searched only when the route table has no
 # exact match, so the common lookup still reads one table.
-my @service_files = source_files(dirs => ['perl'], ext => [qw(pl)]);
+@service_files = source_files(dirs => ['perl'], ext => [qw(pl)]);
 
 # --- the shareable tool shelf ------------------------------------------------
 #
@@ -231,10 +244,10 @@ my @service_files = source_files(dirs => ['perl'], ext => [qw(pl)]);
 # signatorial or person's path. The catalog is the README's table, so a bare name
 # answers with its purpose and example, and --tools lists the shelf. A file with
 # no row still resolves and says so - the catalog is checked, not trusted.
-my @tool_files = sort grep { m{/scripts/tools/[^/]+\.(?:sh|py|pl)\z} }
+@tool_files = sort grep { m{/scripts/tools/[^/]+\.(?:sh|py|pl)\z} }
 	grep { -f $_ } glob "$root/scripts/tools/*";
-my %tool_path;    # basename or stem (lower-case) -> path
-my %tool_catalog; # the same keys -> { name, file, answers, example, mode }
+%tool_path = ();    # basename or stem (lower-case) -> path
+%tool_catalog = (); # the same keys -> { name, file, answers, example, mode }
 {
 	for my $path (@tool_files) {
 		my ($base) = $path =~ m{([^/]+)\z} or next;
@@ -280,16 +293,16 @@ sub catalog_cell {
 # pruned, never read: .pio/build and __pycache__ are build output, and the
 # firmware's generated model/font headers are bigger than any hand-written
 # source, so a size cap keeps them out without a name blacklist to maintain.
-my @js_files = source_files(
+@js_files = source_files(
 	dirs       => ['public/js', 'js', 'src', 'app'],
 	ext        => [qw(js)],
 	skip_names => qr/^(?:jquery|jquery-ui|moment)\.js$/,
 );
-my @template_files = source_files(
+@template_files = source_files(
 	dirs => ['templates'],
 	ext  => [qw(ep)],
 );
-my @embedded_files = source_files(
+@embedded_files = source_files(
 	dirs      => [qw(jp jw jt firmware)],
 	ext       => [qw(ino cpp cc c h hpp py)],
 	max_bytes => 131072,
@@ -301,18 +314,18 @@ my @embedded_files = source_files(
 # Sco, Ble, PDF and Database hold subs too, and a hand-kept list of globs is how
 # a module went missing (music_root in lib/JawnOS/Sco/Hold.pm). Tests belong here
 # as well: a helper that only exists in t/ is still a real location.
-my %mapped = map { $_ => 1 } (@manager_files, @domain_files, @controller_files, @route_files);
-my @perl_extra_files = sort grep { !$mapped{$_} }
+%mapped = map { $_ => 1 } (@manager_files, @domain_files, @controller_files, @route_files);
+@perl_extra_files = sort grep { !$mapped{$_} }
 	source_files(dirs => [qw(lib perl scripts t src app)], ext => [qw(pl pm t)]);
 # A test file is a place a sub can be declared, but its fixture strings are not
 # evidence a name exists: mention-search would find the test's own 'no such name'
 # probe and call it a hit. Definitions in t/ stay in scope.
-my @perl_extra_mention = grep { $_ !~ m{/t/[^/]+\.t\z} } @perl_extra_files;
+@perl_extra_mention = grep { $_ !~ m{/t/[^/]+\.t\z} } @perl_extra_files;
 
 # The files a name may be mentioned in, in one place: the literal pass and the
 # phrase pass below must read the same tree, or a guessed name and its spelling
 # disagree about where to look.
-my @mention_files = (
+@mention_files = (
 	@manager_files, @domain_files, @controller_files, @route_files,
 	@perl_extra_mention, @js_files, @template_files, @embedded_files,
 );
@@ -320,7 +333,7 @@ my @mention_files = (
 # A bare filename is a real query: `watch.pl` should answer with the file, not
 # the comments that mention it. Every source group above is already in memory,
 # so this map costs one pass and no extra walk.
-my %basename;
+%basename = ();
 {
 	my %seen;
 	for my $file (@manager_files, @domain_files, @controller_files, @route_files,
@@ -334,13 +347,13 @@ my %basename;
 }
 # The extensions a bare filename may carry. A version string or a number is
 # not a file, so an unknown extension falls through to the symbol lookup.
-my %FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py);
+%FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py);
 
 # A Perl package name (`JawnOS::Audio::SystemMix`, or `Audio::Engine` for a
 # suffix) names a file, not a sub. Build the map lazily: most lookups never ask
 # for a package, and the walk reads only the Perl sources the locator lists.
 # Tests are left out, so a fixture's `package Thing;` cannot answer a query.
-my $package_map;
+$package_map = undef;
 sub package_files {
 	return $package_map if defined $package_map;
 	my %map;
@@ -455,7 +468,7 @@ sub source_files {
 	return sort @out;
 }
 
-my $topics_cache;
+$topics_cache = undef;
 
 if ($list_topics) {
 	# --topics is a flag, so a pattern to filter by arrives in @ARGV. No pattern
@@ -476,11 +489,11 @@ if ($list_topics) {
 	if (@wanted && !$matched) {
 		warn 'where: no help topic matches ', join(' ', @ARGV), "\n";
 		where_log($label, 0, 'topics', 0);
-		exit 1;
+		return 1;
 	}
 	print $out;
 	where_log($label, ($matched ? 1 : 0), 'topics', length $out);
-	exit 0;
+	return 0;
 }
 
 if ($list_tools) {
@@ -505,16 +518,16 @@ if ($list_tools) {
 	if (@wanted && !$matched) {
 		warn 'where: no tool matches ', join(' ', @ARGV), "\n";
 		where_log($label, 0, 'tools', 0);
-		exit 1;
+		return 1;
 	}
 	print $out;
 	where_log($label, ($matched ? 1 : 0), 'tools', length $out);
-	exit 0;
+	return 0;
 }
 
 # --- the two name maps ------------------------------------------------------
 
-my %helper_part;
+%helper_part = ();
 {
 	my $text = slurp("$root/lib/JawnOS/Manager/Index.pm") // '';
 	while ($text =~ /'([A-Za-z_][A-Za-z0-9_]*)'\s*=>\s*'(JawnOS\/Manager\/[^']+)'/g) {
@@ -522,7 +535,7 @@ my %helper_part;
 	}
 }
 
-my %domain_file;
+%domain_file = ();
 {
 	my $text = slurp("$root/lib/JawnOS/Domain/Loader.pm") // '';
 	while ($text =~ /'(JawnOS::Domain::[A-Za-z0-9_]+)'\s*for\s+qw\(([^)]*)\)/g) {
@@ -542,7 +555,7 @@ my %domain_file;
 # written here; the locations are resolved by the ordinary lookup, so a moved
 # sub still prints its real line. `pen` and `evaluation` are help topics, so
 # topic_lookup answers those before this table is reached.
-my %agent_entry = (
+%agent_entry = (
 	guide => {
 		app   => 'help',
 		route => '/manager/help/ask',
@@ -556,7 +569,7 @@ my %agent_entry = (
 		note  => 'the Coding agent: coding.js, coding_chat.html.ep, coding_execute',
 	},
 );
-my $in_agent = 0;
+$in_agent = 0;
 
 # --- the lookup -------------------------------------------------------------
 
@@ -577,7 +590,7 @@ if ($outline) {
 	}
 	print $out;
 	where_log('--outline' . (@ARGV ? ' ' . join(' ', @ARGV) : ''), $ok, 'outline', length $out);
-	exit($ok ? 0 : 1);
+	return($ok ? 0 : 1);
 }
 
 my $found = 0;
@@ -594,9 +607,43 @@ for my $raw (@ARGV) {
 	where_log($name, $hits, 'name', length $text);
 	$found += $hits;
 }
-exit($found ? 0 : 1);
+return($found ? 0 : 1);
+}
 
 # --- subs -------------------------------------------------------------------
+
+# Files that contain a literal name, from git grep (native, parallel, tracked
+# plus every untracked file including ignored ones). The lookup passes still
+# apply their own regex; this only skips files the literal cannot occur in.
+# undef means git could not answer (not a checkout, or a git error), so the
+# caller scans its whole list instead of trusting a partial candidate set.
+sub candidate_set {
+	my ($literal, $icase) = @_;
+	$literal = '' unless defined $literal;
+	return undef unless length $literal;
+	my $key = ($icase ? 'i' : 's') . "\0" . $literal;
+	return $grep_cand{$key} if exists $grep_cand{$key};
+	my @cmd = ('git', '-C', $root, 'grep', '--untracked', '--no-exclude-standard',
+		'-l', '-z', '-F');
+	push @cmd, '-i' if $icase;
+	push @cmd, '-e', $literal, '--', '.';
+	my $pid = open(my $fh, '-|', @cmd);
+	return $grep_cand{$key} = undef unless $pid;
+	my %set;
+	{
+		local $/ = "\0";
+		while (my $p = <$fh>) {
+			$p =~ s/\0\z//;
+			next unless length $p;
+			$set{"$root/$p"} = 1;
+		}
+	}
+	close $fh;
+	my $st = $? >> 8;
+	# 0 = matches, 1 = no matches; anything else is a git error: do not trust it.
+	return $grep_cand{$key} = undef unless $st == 0 || $st == 1;
+	return $grep_cand{$key} = \%set;
+}
 
 sub lookup {
 	my ($raw, $name, $hint) = @_;
@@ -666,7 +713,9 @@ sub lookup {
 	# most likely home. A help topic keeps its priority over a same-named JS
 	# function, the way help() resolves it. Then the declaration in a controller,
 	# the app's JavaScript or a firmware sketch.
+	my $cand = candidate_set($name);
 	for my $file (@manager_files, @domain_files) {
+		next if $cand && !$cand->{$file};
 		my $line = find_sub($file, $name);
 		return emit($name, undef, $file, $line) if $line;
 	}
@@ -682,6 +731,7 @@ sub lookup {
 
 	my @decl;
 	for my $file (@controller_files, @perl_extra_files, @js_files, @embedded_files) {
+		next if $cand && !$cand->{$file};
 		my $line = find_definition($file, $name) or next;
 		push @decl, [ $file, $line ];
 		last if @decl >= $limit;
@@ -692,6 +742,7 @@ sub lookup {
 	# until nothing stronger matched.
 	if (!@decl) {
 		for my $file (@js_files) {
+			next if $cand && !$cand->{$file};
 			my $line = find_definition($file, $name, 'weak') or next;
 			push @decl, [ $file, $line ];
 			last if @decl >= $limit;
@@ -724,6 +775,7 @@ sub lookup {
 	# lines, so the agent's next call lands.
 	my $hits = 0;
 	for my $file (@mention_files) {
+		next if $cand && !$cand->{$file};
 		my $text = slurp($file) // next;
 		# Most files do not contain the name; skip the line split for them.
 		next if index($text, $name) < 0;
@@ -784,7 +836,9 @@ sub phrase_mentions {
 
 	my $hits = 0;
 	my @deferred;
+	my $cand = ($word[0] =~ /^[A-Za-z0-9_]{2,}$/) ? candidate_set($word[0], 1) : undef;
 	for my $file (@mention_files) {
+		next if $cand && !$cand->{$file};
 		my $text = slurp($file) // next;
 		next unless $text =~ $re;
 		my $n = 0;
@@ -1917,16 +1971,31 @@ sub print_context {
 	}
 }
 
-my %slurp_cache;
-
+# A file's text, cached across lookups in this process. The serve worker bumps
+# $slurp_epoch per request, so a file is stat'ed at most once per request and
+# an edited file is re-read instead of a stale copy being scanned.
 sub slurp {
 	my ($path) = @_;
-	return $slurp_cache{$path} if exists $slurp_cache{$path};
-	open my $fh, '<', $path or return $slurp_cache{$path} = undef;
+	my $meta = $slurp_meta{$path};
+	if (exists $slurp_cache{$path}) {
+		return $slurp_cache{$path} if $meta && $meta->{'epoch'} == $slurp_epoch;
+		my @st = stat($path);
+		if (@st && $meta && $meta->{'mtime'} == $st[9] && $meta->{'size'} == $st[7]) {
+			$meta->{'epoch'} = $slurp_epoch;
+			return $slurp_cache{$path};
+		}
+		delete $slurp_cache{$path};
+		delete $slurp_meta{$path};
+	}
+	my @st = stat($path);
+	return undef unless @st && -f _;
+	open my $fh, '<', $path or return undef;
 	local $/;
 	my $text = <$fh>;
 	close $fh;
-	return $slurp_cache{$path} = $text;
+	$slurp_cache{$path} = $text;
+	$slurp_meta{$path} = { mtime => $st[9], size => $st[7], epoch => $slurp_epoch };
+	return $text;
 }
 
 sub rel {
@@ -1939,8 +2008,7 @@ sub rel {
 
 sub usage {
 	my ($code) = @_;
-	my $fh = $code ? \*STDERR : \*STDOUT;
-	print $fh <<'TXT';
+	my $text = <<'TXT';
 usage: perl scripts/where.pl [options] NAME... | --outline FILE...
 
   NAME   a Manager helper (app_release_sync), a domain sub (subs::path_name or
@@ -1987,5 +2055,128 @@ nothing says so and exits 1). Exits 0 if anything was found.
   --tech NAME  the tier-2 technical brief for an app or topic (routes, tables,
                settings, tests, source notes) - same as scripts/agent_help.pl
 TXT
-	exit $code;
+	if ($code) { print STDERR $text } else { print $text }
+	return $code;
 }
+
+# --- entry ------------------------------------------------------------------
+#
+# Every printed answer is buffered and run through the privacy filter before it
+# reaches stdout; stderr warnings stay on stderr, as before. The serve worker
+# captures stderr too and returns it with the answer.
+
+sub where_run_buffered {
+	my ($capture_err, $run) = @_;
+	my ($out, $err) = ('', '');
+	open my $ocap, '>', \$out or die "where: cannot capture output: $!\n";
+	my $old = select($ocap);
+	my $code;
+	if ($capture_err) {
+		local *STDERR;
+		open(STDERR, '>', \$err) or do {
+			select($old);
+			close $ocap;
+			return (2, '', "where: cannot capture errors: $!\n");
+		};
+		$code = eval { $run->() };
+		my $e = $@;
+		$err .= "$e" if defined $e && length $e;
+	}
+	else {
+		$code = eval { $run->() };
+		my $e = $@;
+		$err .= "$e" if defined $e && length $e;
+	}
+	select($old);
+	close $ocap;
+	return (defined $code ? $code : 2, $out, $err);
+}
+
+sub where_serve_request {
+	my ($serve_root, $argv) = @_;
+	my ($code, $out, $err) = where_run_buffered(1, sub {
+		parse_options($argv) or return usage(2);
+		$root = $serve_root;
+		update_log_enabled();
+		$slurp_epoch++;
+		return where_main();
+	});
+	my $filtered = where_privacy_filter($out);
+	return ($code, $filtered, $err);
+}
+
+# A persistent locator worker: bind a unix socket and answer one JSON line per
+# connection with the same argv a one-shot call takes, so the MCP server pays
+# where.pl's module loads, privacy state and per-request file-list walk without
+# starting a fresh perl process each time. It exits when its parent server is
+# gone (checked between accepts) or on SIGTERM.
+sub where_serve {
+	my $sock_path = defined $socket ? "$socket" : '';
+	if (!length $sock_path) {
+		print STDERR "where: --serve needs --socket PATH\n";
+		return 2;
+	}
+	require IO::Socket::UNIX;
+	require Socket;
+	require IO::Select;
+	require JSON::PP;
+	unlink $sock_path if -e $sock_path;
+	my $server = IO::Socket::UNIX->new(
+		Type => Socket::SOCK_STREAM(), Local => $sock_path, Listen => 8,
+	) or do {
+		print STDERR "where: cannot listen on $sock_path: $!\n";
+		return 1;
+	};
+	my $parent = getppid();
+	my $serve_root = $root;
+	my $json = JSON::PP->new->utf8->canonical;
+	eval { where_privacy_filter('x') };    # build the filter state once
+	$| = 1;
+	while (1) {
+		last if getppid() != $parent;
+		my $sel = IO::Select->new($server);
+		my @ready = $sel->can_read(2);
+		next unless @ready;
+		my $client = $server->accept();
+		next unless $client;
+		binmode($client, ':raw');
+		my ($csel, $buf, $deadline) = (IO::Select->new($client), '', time() + 30);
+		while (index($buf, "\n") < 0 && time() < $deadline) {
+			my @r = $csel->can_read(0.5);
+			next unless @r;
+			my $n = sysread($client, my $chunk, 65536);
+			last unless defined $n && $n > 0;
+			$buf .= $chunk;
+		}
+		my ($line) = $buf =~ /^([^\n]*)/;
+		my $req = eval { $json->decode($line // '') };
+		my $r;
+		if (ref $req eq 'HASH' && ref $req->{'argv'} eq 'ARRAY') {
+			my @argv = grep { defined $_ && !ref $_ } @{ $req->{'argv'} };
+			my ($code, $out, $err) = where_serve_request($serve_root, \@argv);
+			$r = { ok => 1, code => $code, out => $out, err => $err };
+		}
+		else {
+			$r = { ok => 0, code => 2, out => '', err => 'bad request' };
+		}
+		print $client $json->encode($r), "\n";
+		close $client;
+	}
+	unlink $sock_path if -e $sock_path;
+	return 0;
+}
+
+sub cli_main {
+	my (@argv) = @_;
+	return usage(2) unless parse_options(\@argv);
+	return usage(0) if $help;
+	return usage(2) unless defined $root && length $root && -d $root;
+	return where_serve() if $serve;
+	my ($code, $out, $err) = where_run_buffered(0, sub { return where_main(); });
+	my $filtered = where_privacy_filter($out);
+	print $filtered if length $filtered;
+	print STDERR $err if length $err;
+	return $code;
+}
+
+exit(cli_main(@ARGV));

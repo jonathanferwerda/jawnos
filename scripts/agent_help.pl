@@ -50,8 +50,12 @@ my %APP_PAGE;      # app page basename => 1 (templates/apps/<name>.html.ep)
 
 sub root { $ROOT ||= abs_path("$FindBin::Bin/..") }
 
+my $PF_STATE;
+
 # Filter script output through the same fixed-label state the locator uses.
-# Fail closed when the module cannot load or apply.
+# Fail closed when the module cannot load or apply. The index state is built
+# once per process: a serve worker answers many help calls with the same
+# deterministic term list.
 sub privacy_out {
 	my ($text) = @_;
 	return $text unless defined $text && length $text;
@@ -61,9 +65,9 @@ sub privacy_out {
 		return "[privacy filter unavailable: output withheld]\n" unless -f $mod;
 		eval { require $mod; 1 } or return "[privacy filter unavailable: output withheld]\n";
 	}
-	my $state = eval { subs::privacy_filter_index_state() };
-	return "[privacy filter unavailable: output withheld]\n" unless ref $state eq 'HASH';
-	my $out = eval { subs::privacy_filter_apply($state, $text) };
+	$PF_STATE ||= eval { subs::privacy_filter_index_state() };
+	return "[privacy filter unavailable: output withheld]\n" unless ref $PF_STATE eq 'HASH';
+	my $out = eval { subs::privacy_filter_apply($PF_STATE, $text) };
 	return defined $out ? $out : "[privacy filter failed: output withheld]\n";
 }
 
@@ -262,7 +266,8 @@ sub _test_claims {
 		close $fh;
 		my ($globs) = map { /^#\s*tests-for:\s*(.+)$/ ? $1 : () } @head;
 		my @globs = defined $globs ? split ' ', $globs : ();
-		push @out, { 'file' => $file, 'globs' => \@globs, 'body' => $body // '' };
+		push @out, { 'file' => $file, 'globs' => \@globs,
+			'res' => [ map { _glob_regex($_) } @globs ], 'body' => $body // '' };
 	}
 	return @out;
 }
@@ -358,8 +363,8 @@ sub tests_for {
 	for my $test (@TESTS) {
 		my $claim = 0;
 		for my $file (@files) {
-			for my $glob (@{ $test->{'globs'} }) {
-				next unless _glob_match($glob, $file);
+			for my $re (@{ $test->{'res'} || [] }) {
+				next unless defined $re && $file =~ $re;
 				$claim = 1;
 				last;
 			}
@@ -372,9 +377,9 @@ sub tests_for {
 }
 
 # `*` within one segment, `**` across segments, a trailing / for a subtree.
-sub _glob_match {
-	my ($glob, $path) = @_;
-	return 0 unless defined $glob && length $glob;
+sub _glob_regex {
+	my ($glob) = @_;
+	return undef unless defined $glob && length $glob;
 	$glob =~ s{/$}{/**};
 	my @rx;
 	for my $part (split m{/}, $glob) {
@@ -384,7 +389,13 @@ sub _glob_match {
 		push @rx, $p;
 	}
 	my $re = join '/', @rx;
-	return $path =~ m{^$re$} ? 1 : 0;
+	return qr/^$re$/;
+}
+
+sub _glob_match {
+	my ($glob, $path) = @_;
+	my $re = _glob_regex($glob);
+	return $re && defined $path ? ($path =~ $re ? 1 : 0) : 0;
 }
 
 sub _slurp {
@@ -796,6 +807,83 @@ sub _count {
 
 # ---- the command -----------------------------------------------------------
 
+# A persistent help worker: bind a unix socket, load the tree's facts once
+# (schema, routes, tests, topics) and answer one JSON line per connection with
+# the argv a one-shot call would pass to main(). The MCP server pays the
+# agent_help boot once instead of once per jawnos_help call. It exits when its
+# parent server is gone (checked between accepts) or on SIGTERM.
+sub capture_main {
+	my (@argv) = @_;
+	my ($out, $err) = ('', '');
+	open my $ocap, '>', \$out or die "agent_help: cannot capture output: $!\n";
+	my $old = select($ocap);
+	local *STDERR;
+	open(STDERR, '>', \$err) or do {
+		select($old);
+		close $ocap;
+		return (2, '', "agent_help: cannot capture errors: $!\n");
+	};
+	$ALL_ROUTES = 0;
+	my $code = eval { main(@argv) };
+	my $e = $@;
+	select($old);
+	close $ocap;
+	$err .= "$e" if defined $e && length $e;
+	return (defined $code ? $code : 2, $out, $err);
+}
+
+sub serve_loop {
+	my ($sock_path) = @_;
+	return 2 unless defined $sock_path && length $sock_path;
+	require IO::Socket::UNIX;
+	require Socket;
+	require IO::Select;
+	require JSON::PP;
+	unlink $sock_path if -e $sock_path;
+	my $server = IO::Socket::UNIX->new(
+		Type => Socket::SOCK_STREAM(), Local => $sock_path, Listen => 8,
+	) or do {
+		warn "agent_help: cannot listen on $sock_path: $!\n";
+		return 1;
+	};
+	my $parent = getppid();
+	my $json = JSON::PP->new->utf8->canonical;
+	load();
+	$| = 1;
+	while (1) {
+		last if getppid() != $parent;
+		my $sel = IO::Select->new($server);
+		my @ready = $sel->can_read(2);
+		next unless @ready;
+		my $client = $server->accept();
+		next unless $client;
+		binmode($client, ':raw');
+		my ($csel, $buf, $deadline) = (IO::Select->new($client), '', time() + 30);
+		while (index($buf, "\n") < 0 && time() < $deadline) {
+			my @r = $csel->can_read(0.5);
+			next unless @r;
+			my $n = sysread($client, my $chunk, 65536);
+			last unless defined $n && $n > 0;
+			$buf .= $chunk;
+		}
+		my ($line) = $buf =~ /^([^\n]*)/;
+		my $req = eval { $json->decode($line // '') };
+		my $r;
+		if (ref $req eq 'HASH' && ref $req->{'argv'} eq 'ARRAY') {
+			my @argv = grep { defined $_ && !ref $_ } @{ $req->{'argv'} };
+			my ($code, $out, $err) = capture_main(@argv);
+			$r = { ok => 1, code => $code, out => $out, err => $err };
+		}
+		else {
+			$r = { ok => 0, code => 2, out => '', err => 'bad request' };
+		}
+		print $client $json->encode($r), "\n";
+		close $client;
+	}
+	unlink $sock_path if -e $sock_path;
+	return 0;
+}
+
 sub main {
 	my (@argv) = @_;
 	load();
@@ -864,6 +952,16 @@ TXT
 	return $failed ? 1 : 0;
 }
 
-exit( main(@ARGV) ) unless caller;
+if (!caller) {
+	if (@ARGV && $ARGV[0] eq '--serve') {
+		my $sock = '';
+		for my $i (1 .. $#ARGV) {
+			if ($ARGV[$i] eq '--socket' && $i < $#ARGV) { $sock = $ARGV[$i + 1]; last; }
+			if ($ARGV[$i] =~ /^--socket=(.+)$/) { $sock = $1; last; }
+		}
+		exit( serve_loop($sock) );
+	}
+	exit( main(@ARGV) );
+}
 
 1;

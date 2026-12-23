@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6869 - MCP: prewarm workers, reuse bridges, async ledger, isolate fetch
 - v0.1.6868 - engine: runnable host drives damage frames through Wayland
 - v0.1.6867 - studio: start peer camera watch on the peer start message and trace dial
 - v0.1.6866 - studio: log camera share dial and loopback state to the manager log

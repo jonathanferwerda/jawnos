@@ -133,5 +133,51 @@ for my $name (qw(subs::path_name path_name)) {
 	my ($miss) = where('/music/nothing_here');
 	is($miss, 1, 'a path no part registers is still a miss');
 }
+# --- the persistent serve worker answers argv lists over a socket -----------
+{
+	require IO::Socket::UNIX;
+	require JSON::PP;
+	require POSIX;
+	my $dir = tempdir(CLEANUP => 1);
+	my $sock = "$dir/where.sock";
+	my $pid = fork();
+	if (!defined $pid) {
+		fail('fork for the where serve worker');
+	}
+	elsif (!$pid) {
+		exec($^X, $script, '--serve', '--socket', $sock) or POSIX::_exit(127);
+	}
+	if (defined $pid && $pid) {
+		my $deadline = time() + 20;
+		while (time() < $deadline) {
+			last if -S $sock;
+			select(undef, undef, undef, 0.05);
+		}
+		ok(-S $sock, 'where --serve binds its socket');
+		my $json = JSON::PP->new->utf8->canonical;
+		my $ask = sub {
+			my ($argv) = @_;
+			my $fh = IO::Socket::UNIX->new(Peer => $sock) or return {};
+			binmode($fh, ':raw');
+			print $fh $json->encode({ argv => $argv }), "\n";
+			my $line = <$fh>;
+			close $fh;
+			return eval { $json->decode($line // '') } || {};
+		};
+		my $r1 = $ask->(['--terse', 'path_name']);
+		is($r1->{code}, 0, 'the serve worker resolves a domain sub');
+		like($r1->{out} // '', qr{^lib/JawnOS/Domain/Format\.pm:\d+\n\z},
+			'and returns the terse line the CLI would print');
+		my $r2 = $ask->(['guide_find_target']);
+		is($r2->{code}, 0, 'a second request on the same worker resolves');
+		like($r2->{out} // '', qr{^Manager::guide_find_target\tlib/JawnOS/Manager/Part29\.pm:\d+$}m,
+			'with the named helper answer');
+		my $r3 = $ask->(['--no-log', 'no_such_symbol_xyz_9147']);
+		is($r3->{code}, 1, 'a miss returns 1');
+		like($r3->{err} // '', qr/no no_such_symbol_xyz_9147 in the tree/, 'and carries the miss warning');
+		kill 'TERM', $pid;
+		waitpid($pid, 0);
+	}
+}
 
 done_testing();

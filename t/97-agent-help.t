@@ -8,6 +8,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
 use Test::More;
 
 # JawnOS has two tiers of help. Tier 1 is the hand-written prose in
@@ -172,6 +173,50 @@ is(agent_help::brief('definitely-not-an-app'), undef, 'an unknown name has no br
 	local $ENV{'JAWNOS_PRIVACY_MODULE'} = '/nonexistent/PrivacyFilter.pm';
 	my $out = qx($^X $root/scripts/agent_help.pl --list 2>&1);
 	like($out, qr/output withheld/, 'agent_help withholds output when the privacy filter is unavailable');
+}
+# --- the persistent serve worker answers argv lists over a socket -----------
+{
+	require IO::Socket::UNIX;
+	require JSON::PP;
+	require POSIX;
+	my $dir = tempdir(CLEANUP => 1);
+	my $sock = "$dir/help.sock";
+	my $pid = fork();
+	if (!defined $pid) {
+		fail('fork for the agent_help serve worker');
+	}
+	elsif (!$pid) {
+		exec($^X, "$root/scripts/agent_help.pl", '--serve', '--socket', $sock) or POSIX::_exit(127);
+	}
+	if (defined $pid && $pid) {
+		my $deadline = time() + 30;
+		while (time() < $deadline) {
+			last if -S $sock;
+			select(undef, undef, undef, 0.05);
+		}
+		ok(-S $sock, 'agent_help --serve binds its socket');
+		my $json = JSON::PP->new->utf8->canonical;
+		my $ask = sub {
+			my ($argv) = @_;
+			my $fh = IO::Socket::UNIX->new(Peer => $sock) or return {};
+			binmode($fh, ':raw');
+			print $fh $json->encode({ argv => $argv }), "\n";
+			my $line = <$fh>;
+			close $fh;
+			return eval { $json->decode($line // '') } || {};
+		};
+		my $r1 = $ask->(['budget']);
+		is($r1->{code}, 0, 'the serve worker answers a brief');
+		like($r1->{out} // '', qr/^budget - /m, 'with the same brief shape as the CLI');
+		my $r2 = $ask->(['--schema=devices']);
+		is($r2->{code}, 0, 'a second request on the same worker answers the schema');
+		like($r2->{out} // '', qr/^devices - /m, 'and names the table');
+		my $r3 = $ask->(['definitely-not-an-app']);
+		is($r3->{code}, 1, 'an unknown name returns 1');
+		like($r3->{err} // '', qr/no app, topic or page named/, 'and carries the error');
+		kill 'TERM', $pid;
+		waitpid($pid, 0);
+	}
 }
 
 done_testing();

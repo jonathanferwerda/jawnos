@@ -477,6 +477,30 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	is(scalar(@boots), 1, 'the model bridge boots once across the subagent turns');
 }
 
+# --- an idle bridge is reused by the next subagent ---------------------------
+{
+	my $boots = "$tmp/bridge-reuse-boots.txt";
+	unlink $boots;
+	local $ENV{'SPAWN_FAKE_MODE'} = 'read';
+	local $ENV{'JAWNOS_SUBAGENT_MODEL'} = $fake_model;
+	local $ENV{'SPAWN_FAKE_BOOTS'} = $boots;
+	my ($code, $msgs, $err) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 30, method => 'tools/call',
+		  params => { name => 'spawn_agent', arguments => { task => 'Read the thing.' } } },
+		{ jsonrpc => '2.0', id => 31, method => 'tools/call',
+		  params => { name => 'spawn_agent', arguments => { task => 'Read the thing again.' } } },
+	);
+	is($code, 0, 'a two-spawn session exits 0') or diag("stderr: $err");
+	is($msgs->[0]{result}{content}[0]{text} // '', 'SAW:thing', 'the first subagent finishes');
+	is($msgs->[1]{result}{content}[0]{text} // '', 'SAW:thing', 'the second subagent finishes');
+	my @boots;
+	if (open my $bfh, '<', $boots) {
+		@boots = grep { /\S/ } <$bfh>;
+		close $bfh;
+	}
+	is(scalar(@boots), 1, 'an idle model bridge is reused by the next subagent');
+}
+
 # --- the bridge script fails cleanly on a missing request --------------------
 {
 	my $res = "$tmp/bridge-result.json";

@@ -78,6 +78,12 @@ if ($serve) {
 	};
 	my $parent = getppid();
 	my $serve_json = JSON::PP->new->utf8->canonical;
+	# A repeated query (same text, limit and paths) is answered from a short
+	# TTL cache instead of re-embedding it on every call; a fresh index build
+	# or edit is reflected once the entry ages out.
+	my %query_cache;
+	my $CACHE_TTL = 30;
+	my $CACHE_MAX = 64;
 	$| = 1;
 	while (1) {
 		last if getppid() != $parent;
@@ -105,8 +111,23 @@ if ($serve) {
 				my @filter = grep { defined $_ && !ref $_ && length $_ } @{ $req->{'paths'} };
 				$opt{'paths'} = \@filter if @filter;
 			}
-			$r = eval { subs::code_index_query("$req->{'query'}", \%opt) };
-			$r = { ok => 0, error => ($@ || 'the code index query failed') } unless ref $r eq 'HASH';
+			my $key = join("\0", "$req->{'query'}", ($opt{'limit'} // ''),
+				(ref $opt{'paths'} eq 'ARRAY' ? join(",", @{ $opt{'paths'} }) : ''));
+			my $now = time();
+			my $hit = $query_cache{$key};
+			if ($hit && !$hit->{'bad'} && $now - $hit->{'at'} <= $CACHE_TTL) {
+				$r = $hit->{'r'};
+			}
+			else {
+				$r = eval { subs::code_index_query("$req->{'query'}", \%opt) };
+				$r = { ok => 0, error => ($@ || 'the code index query failed') } unless ref $r eq 'HASH';
+				$query_cache{$key} = { at => $now, r => $r, bad => ($r->{'ok'} ? 0 : 1) };
+				if (keys %query_cache > $CACHE_MAX) {
+					my @old = sort { $query_cache{$a}{at} <=> $query_cache{$b}{at} } keys %query_cache;
+					splice(@old, $CACHE_MAX / 2);
+					delete $query_cache{$_} for @old;
+				}
+			}
 		}
 		else {
 			$r = { ok => 0, error => 'bad request' };

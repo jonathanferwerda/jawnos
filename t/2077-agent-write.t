@@ -1428,4 +1428,61 @@ is($lock_code, 0, 'the waiting edit succeeds after the lock is released')
 	or diag("stderr: $lock_se");
 like(read_raw($locked), qr/^my \$n = 1;$/m, 'the waiting edit applied after the lock was released');
 
+# --- a serve-capable where.pl worker serves both calls without a new process ---
+{
+	put_file("$repo/scripts/where.pl", <<'FAKE');
+#!/usr/bin/perl
+use strict;
+use warnings;
+use JSON::PP ();
+my @a = @ARGV;
+my ($serve, $sock) = (0, '');
+for my $i (0 .. $#a) {
+	$serve = 1 if $a[$i] eq '--serve';
+	$sock = $a[$i + 1] if $a[$i] eq '--socket' && $i < $#a;
+}
+if ($serve && length $sock) {
+	if (my $log = $ENV{AW_WHERE_BOOTS}) {
+		open my $fh, '>>', $log or die $!;
+		print $fh "$$\n";
+		close $fh;
+	}
+	require IO::Socket::UNIX;
+	require Socket;
+	unlink $sock if -e $sock;
+	my $server = IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Local => $sock, Listen => 8) or exit 1;
+	my $J = JSON::PP->new->utf8->canonical;
+	while (my $c = $server->accept()) {
+		binmode($c, ':raw');
+		my $line = <$c>;
+		last unless defined $line;
+		my $req = eval { $J->decode($line) } || {};
+		print $c $J->encode({ ok => 1, code => 0, out => "named by help::things perl/help/topics_things.pl:12\n", err => '' }), "\n";
+		close $c;
+	}
+	exit 0;
+}
+print "one-shot\n";
+exit 0;
+FAKE
+	chmod(0755, "$repo/scripts/where.pl");
+	my $boots = "$tmp/where-boots.log";
+	unlink $boots;
+	local $ENV{AW_WHERE_BOOTS} = $boots;
+	my ($wc, $wm, $werr) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 80, method => 'initialize', params => { protocolVersion => '2025-03-26', clientInfo => { name => 'zed' } } },
+		{ jsonrpc => '2.0', id => 81, method => 'tools/call', params => { name => 'jawnos_where', arguments => { name => 'thing' } } },
+		{ jsonrpc => '2.0', id => 82, method => 'tools/call', params => { name => 'jawnos_where', arguments => { name => 'thing' } } },
+	);
+	is($wc, 0, 'the where-worker session exits 0') or diag("stderr: $werr");
+	like($wm->[1]{result}{content}[0]{text} // '', qr/help::things/, 'the worker answers the first lookup');
+	like($wm->[2]{result}{content}[0]{text} // '', qr/help::things/, 'and the second lookup');
+	my @boots;
+	if (open my $bfh, '<', $boots) {
+		@boots = grep { /\S/ } <$bfh>;
+		close $bfh;
+	}
+	is(scalar(@boots), 1, 'one persistent where worker serves both lookups');
+}
+
 done_testing();

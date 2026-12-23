@@ -15,12 +15,25 @@ server over stdin/stdout (UTF-8). It needs only core Perl modules —
 `jawnos_fetch` additionally requires `Mojo::UserAgent`/`Mojo::DOM` lazily
 and fails with a plain message where they are absent — and runs
 `scripts/agent_write.pl` next to itself with `IPC::Open3` (list form, no
-shell), always passing `--json` and cwd = the repo root above `scripts/`. The
-`spawn_agent` tool also runs `scripts/agent_subagent.pl --serve` as one
-persistent model bridge per subagent, so the house boots once for the whole
-subagent rather than once per turn. `jawnos_semantic` and `jawnos_focus` share
-one lazily started `scripts/code_index.pl --serve` worker on a unix socket, so
-a query does not pay the JawnOS boot either.
+shell), always passing `--json` and cwd = the repo root above `scripts/`. `spawn_agent` tool runs `scripts/agent_subagent.pl --serve` as a persistent
+model bridge per subagent, so the house boots once for the whole subagent
+rather than once per turn; finished bridges stay in a small idle pool and are
+reused by the next subagent (idle ones age out after two minutes).
+`jawnos_semantic` and `jawnos_focus` share one lazily started
+`scripts/code_index.pl --serve` worker on a unix socket, so a query does not
+pay the JawnOS boot either, and the worker answers a repeated query from a
+short (30 s) TTL cache. `jawnos_where`, symbolic `jawnos_read` and
+`jawnos_help` use persistent `scripts/where.pl --serve` and
+`scripts/agent_help.pl --serve` workers on the same socket protocol; the help
+worker loads the tree's schema, routes, tests and topics once and compiles its
+`tests-for:` globs once, and the locator worker rebuilds its file lists per
+request and caches slurped files by mtime. A locator miss prefilters candidate
+files with `git grep --untracked --no-exclude-standard -l -z -F` when the tree
+is a checkout, falling back to the full scan when git cannot answer. A script
+that does not bind a socket (a fixture stub or a missing file) falls back to
+the one-shot subprocess for the rest of the session. After `initialize` the
+server starts these workers in the background so the first call does not pay
+their boot.
 
 Use the dedicated lookup tools rather than shelling out: `jawnos_where` before grepping for a
 name, route, help topic or file, and `jawnos_semantic` first for a change described in plain
@@ -145,9 +158,11 @@ Tools:
   a resolver that fails is refused, and a URL carrying private data is
   refused by the privacy filter before anything is sent. Non-HTML/plain
   content types and pages over 2 MB are refused; output goes through the
-  privacy filter like every read-side tool. Fetches serialize under one
-  lock because `Mojo::UserAgent` drives the process-global IOLoop. This is
-  the same public-page shape as the Coding agent's `web_fetch` verb.
+  privacy filter like every read-side tool. The fetch runs in a child process
+  (the hidden `--fetch-json` mode: one request JSON on stdin, one answer JSON
+  on stdout), so `Mojo::UserAgent` and its process-global IOLoop never live in
+  the server and concurrent fetches do not serialize; output is the same
+  public-page shape as the Coding agent's `web_fetch` verb.
 - `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
@@ -166,9 +181,10 @@ Tools:
   resolve across parent and child. The
   model comes from `model` when given (`ai_model_resolve_name` maps a display
   name or bare name to its provider id), else the Coding agent's configured
-  model, via `scripts/agent_subagent.pl --serve` (one bridge process boots
-  `perl/Manager.pl` once for the whole subagent; each turn is a job line and a
-  result file, so a turn does not pay the boot again). A
+  model, via `scripts/agent_subagent.pl --serve` (each bridge boots
+  `perl/Manager.pl` once; each turn is a job line on a FIFO and a
+  result file, so a turn does not pay the boot again, and a finished bridge is
+  released to the idle pool for the next subagent). A
   subagent cannot see this thread, start another subagent, commit, push or
   restart; up to 8 run at once per server process. `JAWNOS_SUBAGENT_HOME` names
   the house checkout the bridge boots when it is not the script's parent (the
@@ -197,7 +213,10 @@ concurrently: each `tools/call` runs in a worker thread while the main loop keep
 reading stdin, so a long `jawnos_run` or test run does not block another agent's read or
 write. Responses are serialized under a mutex and matched by JSON-RPC `id` (they
 may arrive out of order), and the shared `PrivacyFilter` state and its apply /
-restore calls are mutex-protected so placeholders stay consistent. Subprocesses
+restore calls are mutex-protected so placeholders stay consistent. Those locks
+are striped by scope (sixteen stripes), so two agent threads filtering
+different scopes do not wait on each other; one scope stays serialized.
+Subprocesses
 are launched with a `cd` wrapper instead of process-global `chdir`, so concurrent
 calls with different `cwd` values do not race. Writes and patches to the same
 canonical file serialize across MCP processes and direct CLI calls with a
@@ -224,7 +243,10 @@ model-supplied command, and treats path and content as data.
 Each tool call also writes one row to the `mcp_calls` table in the house
 database (`<primary checkout>/database/jawnos.db`, or `JAWNOS_WHERE_DB` when
 set): `uuid`, `machine`, `minute`, `tool`, `ok`, `out_bytes`, `ms`,
-`context`, `ost`, `server_time`. The `context` JSON carries `cwd`, `origin`,
+`context`, `ost`, `server_time`. The row is built on the tool worker thread and
+queued to one writer thread, which keeps one SQLite connection and drains the
+queue at shutdown (after the stdin loop), so a busy database never lengthens a
+tool response. The `context` JSON carries `cwd`, `origin`,
 `agent`, `client` and a sanitized argument summary - paths, ranges, counts and
 byte sizes for each tool; for `jawnos_run` it records `command_bytes`, `cwd`
 and `timeout`, never the command text, and for `jawnos_fetch` it records
