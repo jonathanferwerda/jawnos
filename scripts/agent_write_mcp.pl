@@ -947,50 +947,216 @@ sub grep_name_pattern {
 	return $pattern;
 }
 
-# Split a shell command line on unquoted control operators so a segment like
-# `cd x && rg Foo lib` is judged on the rg part alone.
-sub shell_segments {
+# Lex one shell command into simple-command word lists and the bodies of any
+# command substitutions (`$(...)` and backticks), so a grep buried in a
+# wrapper, subshell, pipeline or quoted command string is still found.
+my %GREP_SHELL_PROGS = map { $_ => 1 } qw(rg ripgrep grep egrep fgrep ag ack);
+my %SHELL_COMMAND_PROGS = map { $_ => 1 } qw(sh bash zsh dash ash ksh mksh);
+my %PRINT_ONLY_PROGS = map { $_ => 1 }
+	qw(echo printf man which type hash apropos whatis help alias cat head tail less more sed awk tr cut sort uniq wc tee);
+
+sub shell_lex {
 	my ($cmd) = @_;
 	$cmd = defined $cmd ? "$cmd" : '';
-	my @segs;
-	my $cur = '';
-	my ($sq, $dq, $esc) = (0, 0, 0);
-	my @ch = split //, $cmd;
-	for (my $i = 0; $i < @ch; $i++) {
-		my $c = $ch[$i];
-		if ($esc) { $cur .= $c; $esc = 0; next; }
-		if ($c eq '\\' && !$sq) { $cur .= $c; $esc = 1; next; }
-		if ($c eq "'" && !$dq) { $sq = !$sq; $cur .= $c; next; }
-		if ($c eq '"' && !$sq) { $dq = !$dq; $cur .= $c; next; }
-		if (!$sq && !$dq) {
-			my $two = ($i + 1 < @ch) ? ($c . $ch[$i + 1]) : '';
-			if ($two eq '&&' || $two eq '||') {
-				push @segs, $cur if $cur =~ /\S/;
-				$cur = '';
+	my (@segments, @subs, @words);
+	my ($cur, $started) = ('', 0);
+	my $flush_word = sub {
+		if ($started) { push @words, $cur; $cur = ''; $started = 0; }
+	};
+	my $flush_seg = sub {
+		$flush_word->();
+		if (@words) { push @segments, [@words]; @words = (); }
+	};
+	my $len = length $cmd;
+	my $i = 0;
+	while ($i < $len) {
+		my $c = substr($cmd, $i, 1);
+		if ($c eq '\\') {
+			$i++;
+			if ($i < $len) {
+				my $n = substr($cmd, $i, 1);
+				if ($n ne "\n") { $cur .= $n; $started = 1; }
 				$i++;
-				next;
 			}
-			if ($c eq ';' || $c eq '|' || $c eq '&' || $c eq "\n") {
-				push @segs, $cur if $cur =~ /\S/;
-				$cur = '';
-				next;
+			next;
+		}
+		if ($c eq "'") {
+			$i++;
+			$started = 1;
+			while ($i < $len) {
+				my $n = substr($cmd, $i, 1);
+				last if $n eq "'";
+				$cur .= $n;
+				$i++;
 			}
+			$i++ if $i < $len;
+			next;
+		}
+		if ($c eq '"') {
+			$i++;
+			$started = 1;
+			while ($i < $len) {
+				my $n = substr($cmd, $i, 1);
+				if ($n eq '\\') {
+					$i++;
+					if ($i < $len) {
+						my $esc = substr($cmd, $i, 1);
+						$cur .= $esc unless $esc eq "\n";
+						$i++;
+					}
+					next;
+				}
+				if ($n eq '"') { $i++; last; }
+				if ($n eq '$' && $i + 1 < $len && substr($cmd, $i + 1, 1) eq '(') {
+					my ($inner, $end) = _shell_dollar_paren($cmd, $i + 1);
+					push @subs, $inner if $inner =~ /\S/;
+					$cur .= '$()';
+					$i = $end + 1;
+					next;
+				}
+				if ($n eq '`') {
+					my ($inner, $end) = _shell_backtick($cmd, $i);
+					push @subs, $inner if $inner =~ /\S/;
+					$cur .= '$()';
+					$i = $end + 1;
+					next;
+				}
+				$cur .= $n;
+				$i++;
+			}
+			next;
+		}
+		if ($c eq '$' && $i + 1 < $len && substr($cmd, $i + 1, 1) eq '(') {
+			my ($inner, $end) = _shell_dollar_paren($cmd, $i + 1);
+			push @subs, $inner if $inner =~ /\S/;
+			$cur .= '$()';
+			$started = 1;
+			$i = $end + 1;
+			next;
+		}
+		if ($c eq '`') {
+			my ($inner, $end) = _shell_backtick($cmd, $i);
+			push @subs, $inner if $inner =~ /\S/;
+			$cur .= '$()';
+			$started = 1;
+			$i = $end + 1;
+			next;
+		}
+		if ($c eq '#' && !$started) {
+			while ($i < $len && substr($cmd, $i, 1) ne "\n") { $i++; }
+			next;
+		}
+		if ($c eq ' ' || $c eq "\t" || $c eq "\r") {
+			$flush_word->();
+			$i++;
+			next;
+		}
+		if ($c eq "\n") {
+			$flush_seg->();
+			$i++;
+			next;
+		}
+		if ($c eq ';' || $c eq '|' || $c eq '&' || $c eq '(' || $c eq ')') {
+			$flush_seg->();
+			my $two = ($i + 1 < $len) ? ($c . substr($cmd, $i + 1, 1)) : '';
+			if ($two eq '&&' || $two eq '||' || $two eq '|&' || $two eq ';;') { $i += 2; }
+			else { $i++; }
+			next;
+		}
+		if ($c eq '<' || $c eq '>') {
+			if ($started && $cur =~ /^\d+$/) { $cur = ''; $started = 0; }
+			$flush_word->();
+			my $three = substr($cmd, $i, 3);
+			my $two = substr($cmd, $i, 2);
+			if ($three eq '<<<' || $three eq '<<-') { $i += 3; }
+			elsif ($two eq '>>' || $two eq '<<' || $two eq '<>' || $two eq '>&' || $two eq '<&' || $two eq '&>') { $i += 2; }
+			else { $i++; }
+			next;
 		}
 		$cur .= $c;
+		$started = 1;
+		$i++;
 	}
-	push @segs, $cur if $cur =~ /\S/;
-	return @segs;
+	$flush_seg->();
+	return (\@segments, \@subs);
 }
 
-# The bare code names a grep-like shell command searches for, so jawnos_run
-# applies the same name-lookup rule as jawnos_grep and an agent cannot route
-# around the bounce with rg or grep.
-sub run_grep_names {
-	my ($cmd) = @_;
-	require Text::ParseWords;
-	my @names;
-	my %seen;
-	my $takes = {
+sub _shell_dollar_paren {
+	my ($cmd, $open) = @_;
+	my $len = length $cmd;
+	my $i = $open + 1;
+	my $level = 1;
+	my $q = '';
+	my $esc = 0;
+	while ($i < $len) {
+		my $c = substr($cmd, $i, 1);
+		if ($esc) { $esc = 0; $i++; next; }
+		if ($c eq '\\' && $q ne "'") { $esc = 1; $i++; next; }
+		if ($q eq "'") { $q = '' if $c eq "'"; $i++; next; }
+		if ($q eq '"') {
+			if ($c eq '"') { $q = ''; $i++; next; }
+			if ($c eq '$' && $i + 1 < $len && substr($cmd, $i + 1, 1) eq '(') {
+				$level++;
+				$i += 2;
+				next;
+			}
+			if ($c eq ')' && $level > 1) { $level--; $i++; next; }
+			$i++;
+			next;
+		}
+		if ($c eq "'") { $q = "'"; $i++; next; }
+		if ($c eq '"') { $q = '"'; $i++; next; }
+		if ($c eq '(') { $level++; $i++; next; }
+		if ($c eq ')') {
+			$level--;
+			last if $level == 0;
+			$i++;
+			next;
+		}
+		$i++;
+	}
+	my $inner = substr($cmd, $open + 1, $i - $open - 1);
+	return ($inner, $i);
+}
+
+sub _shell_backtick {
+	my ($cmd, $open) = @_;
+	my $len = length $cmd;
+	my $i = $open + 1;
+	my $esc = 0;
+	while ($i < $len) {
+		my $c = substr($cmd, $i, 1);
+		if ($esc) { $esc = 0; $i++; next; }
+		if ($c eq '\\') { $esc = 1; $i++; next; }
+		last if $c eq '`';
+		$i++;
+	}
+	my $inner = substr($cmd, $open + 1, $i - $open - 1);
+	return ($inner, $i);
+}
+
+sub shell_command_arg {
+	my ($args) = @_;
+	$args = [] unless ref $args eq 'ARRAY';
+	for (my $j = 0; $j < @$args; $j++) {
+		my $a = $args->[$j];
+		next unless defined $a;
+		if ($a =~ /^-([A-Za-z]*)c(.+)$/s) {
+			my $rest = $2;
+			return $rest if length($rest) > 1 || $rest =~ /[\s$`'"(){};|&<>]/;
+		}
+		if ($a =~ /^-([A-Za-z]+)$/s && index($1, 'c') >= 0) {
+			return $args->[$j + 1] if $j + 1 < @$args;
+			return undef;
+		}
+	}
+	return undef;
+}
+
+sub grep_args_patterns {
+	my ($args) = @_;
+	$args = [] unless ref $args eq 'ARRAY';
+	my %takes = (
 		g => 1, glob => 1, iglob => 1, t => 1, type => 1, T => 1, 'type-not' => 1,
 		m => 1, 'max-count' => 1, A => 1, 'after-context' => 1, B => 1,
 		'before-context' => 1, C => 1, context => 1, j => 1, threads => 1, M => 1,
@@ -998,121 +1164,144 @@ sub run_grep_names {
 		colour => 1, include => 1, exclude => 1, 'exclude-dir' => 1, label => 1,
 		D => 1, devices => 1, 'binary-files' => 1, encoding => 1, d => 1,
 		directories => 1,
-	};
-	for my $seg (shell_segments($cmd)) {
-		my @w = eval { Text::ParseWords::shellwords($seg) };
-		@w = grep { defined && length } @w;
-		next unless @w;
-		while (@w && $w[0] =~ /^[A-Za-z_][A-Za-z0-9_]*=/) { shift @w; }
-		while (@w) {
-			my $p = $w[0];
-			$p =~ s{.*/}{};
-			if ($p eq 'env') {
-				shift @w;
-				while (@w && $w[0] =~ /^-/) { shift @w; }
-				while (@w && $w[0] =~ /^[A-Za-z_][A-Za-z0-9_]*=/) { shift @w; }
-				next;
-			}
-			if ($p =~ /^(?:time|command|builtin|exec|nohup|nice|stdbuf|sudo|doas)$/) {
-				shift @w;
-				while (@w && $w[0] =~ /^-/) { shift @w; }
-				next;
-			}
+	);
+	my (@pats, $seen_e, $file_pat);
+	$seen_e = $file_pat = 0;
+	my $i = 0;
+	while ($i < @$args) {
+		my $a = $args->[$i];
+		next unless defined $a;
+		if ($a eq '--') {
+			$i++;
+			push @pats, $args->[$i] if !$seen_e && $i < @$args;
 			last;
 		}
-		next unless @w;
-		my $prog = $w[0];
-		$prog =~ s{.*/}{};
-		my @args = @w[1 .. $#w];
-		my $is_grep = 0;
-		if ($prog =~ /^(?:rg|ripgrep|grep|egrep|fgrep|ag|ack)$/) {
-			$is_grep = 1;
-		}
-		elsif ($prog eq 'git') {
-			my @ga = @args;
-			while (@ga) {
-				my $x = shift @ga;
-				if ($x =~ /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/) {
-					shift @ga if @ga;
-					next;
-				}
-				next if $x =~ /^-/;
-				if ($x eq 'grep') {
-					$is_grep = 1;
-					@args = @ga;
-				}
-				last;
-			}
-		}
-		next unless $is_grep;
-		my @pats;
-		my ($seen_e, $file_pat) = (0, 0);
-		my $i = 0;
-		while ($i < @args) {
-			my $a = $args[$i];
-			if ($a eq '--') {
-				$i++;
-				push @pats, $args[$i] if !$seen_e && $i < @args;
-				last;
-			}
-			if ($a =~ /^--regexp=(.*)$/s) {
-				push @pats, $1;
-				$seen_e = 1;
-				$i++;
-				next;
-			}
-			if ($a eq '--regexp') {
-				if ($i + 1 < @args) { push @pats, $args[$i + 1]; $seen_e = 1; $i += 2; }
-				else { $i++; }
-				next;
-			}
-			if ($a eq '--file' || $a =~ /^--file=/) { $file_pat = 1; last; }
-			if ($a =~ /^--[A-Za-z0-9][A-Za-z0-9-]*=/) { $i++; next; }
-			if ($a =~ /^--([A-Za-z0-9][A-Za-z0-9-]*)$/s) {
-				my $o = $1;
-				$i += ($takes->{$o} && $i + 1 < @args) ? 2 : 1;
-				next;
-			}
-			if ($a =~ /^-([^-].*)$/s) {
-				my $cluster = $1;
-				my $j = 0;
-				my $consumed_next = 0;
-				while ($j < length $cluster) {
-					my $ch = substr($cluster, $j, 1);
-					$j++;
-					if ($ch eq 'e') {
-						my $v = substr($cluster, $j);
-						if (length $v) { push @pats, $v; $j = length $cluster; }
-						elsif ($i + 1 < @args) { $consumed_next = 1; push @pats, $args[$i + 1]; }
-						$seen_e = 1;
-					}
-					elsif ($ch eq 'f') {
-						$file_pat = 1;
-						last;
-					}
-					elsif ($takes->{$ch}) {
-						my $v = substr($cluster, $j);
-						if (length $v) { $j = length $cluster; }
-						elsif ($i + 1 < @args) { $consumed_next = 1; }
-					}
-				}
-				$i += $consumed_next ? 2 : 1;
-				next;
-			}
-			if (!$seen_e && !@pats) {
-				push @pats, $a;
-				$seen_e = 1;
-			}
+		if ($a =~ /^--regexp=(.*)$/s) {
+			push @pats, $1;
+			$seen_e = 1;
 			$i++;
+			next;
 		}
-		next if $file_pat && !@pats;
-		for my $pat (@pats) {
-			my $n = grep_name_pattern($pat);
-			next unless length $n;
-			next if $seen{$n}++;
-			push @names, $n;
+		if ($a eq '--regexp') {
+			if ($i + 1 < @$args) { push @pats, $args->[$i + 1]; $seen_e = 1; $i += 2; }
+			else { $i++; }
+			next;
+		}
+		if ($a eq '--file' || $a =~ /^--file=/) { $file_pat = 1; last; }
+		if ($a =~ /^--[A-Za-z0-9][A-Za-z0-9-]*=/) { $i++; next; }
+		if ($a =~ /^--([A-Za-z0-9][A-Za-z0-9-]*)$/s) {
+			my $o = $1;
+			$i += ($takes{$o} && $i + 1 < @$args) ? 2 : 1;
+			next;
+		}
+		if ($a =~ /^-([^-].*)$/s) {
+			my $cluster = $1;
+			my $j = 0;
+			my $consumed_next = 0;
+			while ($j < length $cluster) {
+				my $ch = substr($cluster, $j, 1);
+				$j++;
+				if ($ch eq 'e') {
+					my $v = substr($cluster, $j);
+					if (length $v) { push @pats, $v; $j = length $cluster; }
+					elsif ($i + 1 < @$args) { $consumed_next = 1; push @pats, $args->[$i + 1]; }
+					$seen_e = 1;
+				}
+				elsif ($ch eq 'f') {
+					$file_pat = 1;
+					last;
+				}
+				elsif ($takes{$ch}) {
+					my $v = substr($cluster, $j);
+					if (length $v) { $j = length $cluster; }
+					elsif ($i + 1 < @$args) { $consumed_next = 1; }
+				}
+			}
+			$i += $consumed_next ? 2 : 1;
+			next;
+		}
+		if (!$seen_e && !@pats) {
+			push @pats, $a;
+			$seen_e = 1;
+		}
+		$i++;
+	}
+	return () if $file_pat && !@pats;
+	return @pats;
+}
+
+sub grep_names_in_words {
+	my ($words, $out, $seen, $depth) = @_;
+	return if !defined $depth || $depth > 5 || ref $words ne 'ARRAY';
+	my $base = sub {
+		my $w = defined $_[0] ? "$_[0]" : '';
+		$w =~ s{.*/}{};
+		return $w;
+	};
+	my $first = @$words ? $base->($words->[0]) : '';
+	my $first_print = $PRINT_ONLY_PROGS{$first} ? 1 : 0;
+	for (my $i = 0; $i < @$words; $i++) {
+		my $w = $words->[$i];
+		next unless defined $w;
+		my $name = $base->($w);
+		my $prev = $i > 0 ? $base->($words->[$i - 1]) : '';
+		if ($GREP_SHELL_PROGS{$name}) {
+			next if $PRINT_ONLY_PROGS{$prev} || $first_print;
+			my @rest = $i + 1 <= $#$words ? @$words[$i + 1 .. $#$words] : ();
+			for my $pat (grep_args_patterns(\@rest)) {
+				my $n = grep_name_pattern($pat);
+				next unless length $n;
+				next if $seen->{$n}++;
+				push @$out, $n;
+			}
+			next;
+		}
+		if ($SHELL_COMMAND_PROGS{$name} || $name eq 'busybox' || $name eq 'eval') {
+			next if $PRINT_ONLY_PROGS{$prev} || $first_print;
+			my @rest = $i + 1 <= $#$words ? @$words[$i + 1 .. $#$words] : ();
+			if ($name eq 'busybox') {
+				grep_names_in_words(\@rest, $out, $seen, $depth + 1) if @rest;
+				next;
+			}
+			if ($name eq 'eval') {
+				my $txt = join(' ', map { defined $_ ? "$_" : '' } @rest);
+				grep_names_in_text($txt, $out, $seen, $depth + 1) if length $txt;
+				next;
+			}
+			my $arg = shell_command_arg(\@rest);
+			grep_names_in_text($arg, $out, $seen, $depth + 1) if defined $arg && length $arg;
+			next;
+		}
+		if (!$first_print && !$PRINT_ONLY_PROGS{$prev} && $w =~ /\s/
+			&& $w =~ m{(?:^|\s)(?:[^\s]*/)?(?:rg|ripgrep|grep|egrep|fgrep|ag|ack)(?:\s|$)}) {
+			grep_names_in_text($w, $out, $seen, $depth + 1);
 		}
 	}
+	return;
+}
+
+sub grep_names_in_text {
+	my ($text, $out, $seen, $depth) = @_;
+	return if !defined $depth || $depth > 5;
+	$text = defined $text ? "$text" : '';
+	return unless $text =~ /\S/;
+	my ($segments, $subs) = shell_lex($text);
+	for my $sub (@$subs) {
+		grep_names_in_text($sub, $out, $seen, $depth + 1);
+	}
+	for my $words (@$segments) {
+		grep_names_in_words($words, $out, $seen, $depth);
+	}
+	return;
+}
+
+# The bare code names a grep-like shell command searches for, so jawnos_run
+# applies the same name-lookup rule as jawnos_grep and an agent cannot route
+# around the bounce with rg or grep.
+sub run_grep_names {
+	my ($cmd) = @_;
+	my (@names, %seen);
+	grep_names_in_text($cmd, \@names, \%seen, 0);
 	return @names;
 }
 

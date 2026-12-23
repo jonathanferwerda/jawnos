@@ -152,10 +152,16 @@ Tools:
   work without exposing raw private or
   censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
   A grep-like command (`rg`, `ripgrep`, `grep`, `egrep`, `fgrep`, `ag`, `ack` or `git grep`,
-  including chained segments and `-e`/`--regexp` or first-positional patterns) whose pattern is
+  including `-e`/`--regexp` or first-positional patterns) whose pattern is
   a bare identifier is refused once per name until `jawnos_where` answers it, with its own
   once-flag separate from `jawnos_grep`; phrase and regex literals are never bounced, and the
-  refusal points at `jawnos_grep` as the search tool. The description and `initialize`
+  refusal points at `jawnos_grep` as the search tool. Detection lexes the shell command into
+  simple-command word lists (respecting quotes, backslash escapes, redirections, comments and
+  operators) and recurses through `sh -c`/`bash -c`-style shells, `eval`, `busybox`,
+  `$(...)` and backticks, subshell parentheses, `xargs`/`find -exec`/`timeout`/`env`/`sudo`
+  wrappers and quoted command strings, so a routed-around name grep still bounces once; a
+  printing command such as `echo`/`printf` that merely mentions grep is not treated as an
+  invocation. The description and `initialize`
   instructions tell agents to use `jawnos_grep` rather than shell grep for file searches.
   A long `jawnos_run`, `jawnos_tests` run, `spawn_agent` or tested
   `jawnos_write`/`jawnos_patch` yields after about two minutes with a job id

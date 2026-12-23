@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6910 - agent-write-mcp: lex shell commands for the run grep bounce
 - v0.1.6909 - steps: rebuild inflated phone spans and keep the span start on timeouts
 - v0.1.6908 - chat: update the view live, mark unread conversations and notify
 - v0.1.6907 - docs: record the table Clock idle CPU/PSS measurement

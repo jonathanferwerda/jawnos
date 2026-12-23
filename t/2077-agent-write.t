@@ -1375,6 +1375,57 @@ like($mattr->[1]{result}{content}[0]{text} // '', qr/agent=mcp:zed/, 'MCP sets J
 	like($m->[1]{result}{content}[0]{text} // '', qr/Thing\.pm:1:.*package Thing/, 'with its matches');
 }
 
+# --- shell grep wrappers, subshells and substitutions all bounce -------------
+{
+	put_file("$repo/lib/WrapTargets.pm", "package WrapTargets;\n# WrapSh\n# WrapSub\n# WrapXargs\n# WrapFind\n# WrapEval\n# WrapTimeout\n# WrapEnv\n# WrapSubst\n# WrapBacktick\n1;\n");
+	my @cases = (
+		[ q{sh -c 'grep -rn WrapSh lib'}, qr/WrapSh/ ],
+		[ q{(grep -rn WrapSub lib)}, qr/WrapSub/ ],
+		[ q{echo lib/WrapTargets.pm | xargs grep -n WrapXargs}, qr/WrapXargs/ ],
+		[ q{find lib -name WrapTargets.pm -exec grep -n WrapFind {} +}, qr/WrapFind/ ],
+		[ q{eval 'grep -rn WrapEval lib'}, qr/WrapEval/ ],
+		[ q{timeout 5 grep -rn WrapTimeout lib}, qr/WrapTimeout/ ],
+		[ q{env LC_ALL=C grep -rn WrapEnv lib}, qr/WrapEnv/ ],
+		[ q{echo $(grep -n WrapSubst lib/WrapTargets.pm)}, qr/WrapSubst/ ],
+		[ q{echo `grep -n WrapBacktick lib/WrapTargets.pm`}, qr/WrapBacktick/ ],
+		[ q{git grep -n Thing -- lib}, qr/Thing\.pm:1:.*package Thing/ ],
+	);
+	my @reqs;
+	my $id = 100;
+	for my $c (@cases) {
+		push @reqs, { jsonrpc => '2.0', id => $id++, method => 'tools/call',
+			params => { name => 'jawnos_run', arguments => { command => $c->[0] } } };
+	}
+	my $first_count = scalar @cases;
+	for my $c (@cases) {
+		push @reqs, { jsonrpc => '2.0', id => $id++, method => 'tools/call',
+			params => { name => 'jawnos_run', arguments => { command => $c->[0] } } };
+	}
+	push @reqs,
+		{ jsonrpc => '2.0', id => $id++, method => 'tools/call', params => { name => 'jawnos_run', arguments => { command => 'echo grep Thing' } } },
+		{ jsonrpc => '2.0', id => $id++, method => 'tools/call', params => { name => 'jawnos_run', arguments => { command => q{printf '%s\n' 'grep Thing'} } } },
+		{ jsonrpc => '2.0', id => $id++, method => 'tools/call', params => { name => 'jawnos_run', arguments => { command => 'git log --oneline --grep=Thing' } } };
+	my ($c, $m, $e) = run_mcp_steps($repo, @reqs);
+	is($c, 0, 'wrapper shell-grep session exits 0') or diag("stderr: $e");
+	for my $i (0 .. $#cases) {
+		my $cmd = $cases[$i][0];
+		ok($m->[$i]{result}{isError}, "wrapper shape bounces: $cmd");
+		like($m->[$i]{result}{content}[0]{text} // '', qr/refused: that command greps the name/,
+			"with the run-bounce refusal: $cmd");
+	}
+	for my $i (0 .. $#cases) {
+		my $j = $first_count + $i;
+		my $cmd = $cases[$i][0];
+		ok(!$m->[$j]{result}{isError}, "wrapper resend runs: $cmd");
+		like($m->[$j]{result}{content}[0]{text} // '', $cases[$i][1], "and returns its match: $cmd");
+	}
+	my $base = 2 * scalar @cases;
+	ok(!$m->[$base]{result}{isError}, 'echo grep Thing is not bounced');
+	like($m->[$base]{result}{content}[0]{text} // '', qr/grep Thing/, 'and prints the text');
+	ok(!$m->[$base + 1]{result}{isError}, 'printf of a grep string is not bounced');
+	ok(!$m->[$base + 2]{result}{isError}, 'git log --grep=Thing is not bounced');
+}
+
 ($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',
 	params => { name => 'jawnos_run', arguments => { command => q{printf "mail jane@example.com about vagina\n"} } } }));
 is($code, 0, 'MCP run call exits 0');
