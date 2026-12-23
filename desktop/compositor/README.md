@@ -40,6 +40,12 @@ This slice covers:
   keyboards take the configured xkb layout/options and pointer/touchpad
   devices apply the libinput settings (tap, natural scroll, left-handed, DWT,
   middle emulation, accel profile and speed).
+- touch and tablet: `main.c` attaches touch devices to the cursor and forwards
+  them to `wl_touch` through the seat (touch capability advertised while one
+  is attached, title-bar buttons tap like a click, lock surface target while
+  locked); tablet tools attach to the cursor and are emulated as a left
+  pointer (proximity/axis warp, tip = `BTN_LEFT`, side buttons forward).
+  Tablet-v2 pressure/tilt, pads and touch title-bar drag remain.
 - page-window registry: the Manager page reports its `.wind` windows over the
   `page_windows` bridge action; `ipc.c` stores them in `wm.c` beside native
   windows and `list` returns `kind:page`/`kind:native` rows ordered by stack.
@@ -133,6 +139,7 @@ and input resets idle.
 - Close/pile animations, JawnOS title bars and their window controls
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
-- Input/desktop conventions: touch/tablet, XWayland, multi-output layout,
+- Input/desktop conventions: XWayland, multi-output layout,
   xdg-decoration, portal/screencopy, `jawnos-display` support (keyboard layout
-  and pointer/touchpad settings now come from the Sway config).
+  and pointer/touchpad settings come from the Sway config; touch and
+  tablet-as-pointer are in; tablet-v2 pen and pads are next).

@@ -51,6 +51,8 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_tablet_tool.h>
+#include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
@@ -140,6 +142,15 @@ struct jw_ghost {
 	int ms;
 };
 
+struct jw_server;
+
+struct jw_touch_device {
+	struct wl_list link;
+	struct jw_server *server;
+	struct wlr_input_device *device;
+	struct wl_listener destroy;
+};
+
 struct jw_server {
 	struct wl_display *wl_display;
 	struct wlr_backend *backend;
@@ -181,6 +192,15 @@ struct jw_server {
 	struct wl_listener cursor_button;
 	struct wl_listener cursor_axis;
 	struct wl_listener cursor_frame;
+	struct wl_listener cursor_touch_down;
+	struct wl_listener cursor_touch_up;
+	struct wl_listener cursor_touch_motion;
+	struct wl_listener cursor_touch_cancel;
+	struct wl_listener cursor_touch_frame;
+	struct wl_listener cursor_tablet_axis;
+	struct wl_listener cursor_tablet_proximity;
+	struct wl_listener cursor_tablet_tip;
+	struct wl_listener cursor_tablet_button;
 
 	struct wlr_seat *seat;
 	struct wlr_idle_notifier_v1 *idle_notifier;
@@ -192,6 +212,7 @@ struct jw_server {
 	struct wl_listener pointer_focus_change;
 	struct wl_listener request_set_selection;
 	struct wl_list keyboards;
+	struct wl_list touches;
 
 	struct wl_list outputs;
 	struct wl_listener new_output;
@@ -200,6 +221,7 @@ struct jw_server {
 
 	enum jw_cursor_mode cursor_mode;
 	struct jw_toplevel *grabbed_toplevel;
+	bool tablet_pointer_down;
 	double grab_x, grab_y;
 	struct wlr_box grab_geobox;
 	uint32_t resize_edges;
@@ -2579,6 +2601,43 @@ static void server_configure_pointer(struct jw_server *server,
 	}
 }
 
+static void update_seat_capabilities(struct jw_server *server) {
+	if (server == NULL || server->seat == NULL) {
+		return;
+	}
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	if (!wl_list_empty(&server->keyboards)) {
+		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+	}
+	if (!wl_list_empty(&server->touches)) {
+		caps |= WL_SEAT_CAPABILITY_TOUCH;
+	}
+	wlr_seat_set_capabilities(server->seat, caps);
+}
+
+static void server_touch_destroy(struct wl_listener *listener, void *data) {
+	struct jw_touch_device *td =
+		wl_container_of(listener, td, destroy);
+	struct jw_server *server = td->server;
+	wl_list_remove(&td->destroy.link);
+	wl_list_remove(&td->link);
+	free(td);
+	update_seat_capabilities(server);
+}
+
+static void server_new_touch(struct jw_server *server,
+		struct wlr_input_device *device) {
+	struct jw_touch_device *td = calloc(1, sizeof(*td));
+	if (td == NULL) {
+		return;
+	}
+	td->server = server;
+	td->device = device;
+	td->destroy.notify = server_touch_destroy;
+	wl_signal_add(&device->events.destroy, &td->destroy);
+	wl_list_insert(&server->touches, &td->link);
+}
+
 static void server_new_input(struct wl_listener *listener, void *data) {
 	struct jw_server *server =
 		wl_container_of(listener, server, new_input);
@@ -2591,14 +2650,19 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 		wlr_cursor_attach_input_device(server->cursor, device);
 		server_configure_pointer(server, device);
 		break;
+	case WLR_INPUT_DEVICE_TOUCH:
+		wlr_cursor_attach_input_device(server->cursor, device);
+		server_new_touch(server, device);
+		break;
+	case WLR_INPUT_DEVICE_TABLET:
+		wlr_cursor_attach_input_device(server->cursor, device);
+		break;
+	case WLR_INPUT_DEVICE_TABLET_PAD:
+		break;
 	default:
 		break;
 	}
-	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-	if (!wl_list_empty(&server->keyboards)) {
-		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-	}
-	wlr_seat_set_capabilities(server->seat, caps);
+	update_seat_capabilities(server);
 }
 
 static void seat_request_cursor(struct wl_listener *listener, void *data) {
@@ -2732,6 +2796,48 @@ static void titlebar_click(struct jw_server *server,
 		break;
 	}
 	begin_interactive(toplevel, JW_CURSOR_MOVE, 0);
+}
+
+/* A press on a compositor title bar: focus its window and hit a control
+ * button, or start a drag when allow_drag is set. */
+static bool titlebar_press(struct jw_server *server, uint32_t button,
+		bool allow_drag) {
+	if (button != BTN_LEFT) {
+		return false;
+	}
+	int bx = 0, by = 0;
+	struct jw_toplevel *bar = titlebar_toplevel_at(server,
+		server->cursor->x, server->cursor->y, &bx, &by);
+	if (bar == NULL) {
+		return false;
+	}
+	focus_toplevel(server, bar);
+	bool on_button = !bar->is_page_surface
+		&& jw_titlebar_button_at(bar->titlebar_width, bx, by)
+			!= JW_TITLEBAR_BUTTON_NONE;
+	if (on_button || allow_drag) {
+		titlebar_click(server, bar, bx, by);
+	}
+	return true;
+}
+
+/* Touch taps on a title bar only press a control button; dragging needs a
+ * tracked touch id, which is not wired yet. */
+static bool titlebar_touch_press(struct jw_server *server, double lx,
+		double ly) {
+	int bx = 0, by = 0;
+	struct jw_toplevel *bar = titlebar_toplevel_at(server, lx, ly,
+		&bx, &by);
+	if (bar == NULL) {
+		return false;
+	}
+	focus_toplevel(server, bar);
+	if (!bar->is_page_surface
+			&& jw_titlebar_button_at(bar->titlebar_width, bx, by)
+				!= JW_TITLEBAR_BUTTON_NONE) {
+		titlebar_click(server, bar, bx, by);
+	}
+	return true;
 }
 
 static void reset_cursor_mode(struct jw_server *server) {
@@ -2911,15 +3017,8 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		reset_cursor_mode(server);
 		return;
 	}
-	if (event->button == BTN_LEFT) {
-		int bx = 0, by = 0;
-		struct jw_toplevel *bar = titlebar_toplevel_at(server,
-			server->cursor->x, server->cursor->y, &bx, &by);
-		if (bar != NULL) {
-			focus_toplevel(server, bar);
-			titlebar_click(server, bar, bx, by);
-			return;
-		}
+	if (titlebar_press(server, event->button, true)) {
+		return;
 	}
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
@@ -2937,6 +3036,198 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 			focus_layer(server, layer->data);
 		}
 	}
+}
+
+static void server_cursor_touch_down(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_touch_down);
+	struct wlr_touch_down_event *event = data;
+	notify_activity(server);
+	double lx = 0.0, ly = 0.0;
+	wlr_cursor_absolute_to_layout_coords(server->cursor,
+		&event->touch->base, event->x, event->y, &lx, &ly);
+	if (server->locked) {
+		double sx = 0.0, sy = 0.0;
+		struct wlr_surface *surface = lock_surface_at(server, lx, ly,
+			&sx, &sy);
+		if (surface != NULL) {
+			focus_lock_surface(server, surface);
+			wlr_seat_touch_notify_down(server->seat, surface,
+				event->time_msec, event->touch_id, sx, sy);
+		}
+		return;
+	}
+	if (titlebar_touch_press(server, lx, ly)) {
+		return;
+	}
+	double sx = 0.0, sy = 0.0;
+	struct wlr_surface *surface = NULL;
+	struct jw_toplevel *toplevel = toplevel_at(server, lx, ly, &surface,
+		&sx, &sy);
+	if (toplevel == NULL || surface == NULL) {
+		return;
+	}
+	focus_toplevel(server, toplevel);
+	wlr_seat_touch_notify_down(server->seat, surface, event->time_msec,
+		event->touch_id, sx, sy);
+}
+
+static void server_cursor_touch_motion(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_touch_motion);
+	struct wlr_touch_motion_event *event = data;
+	notify_activity(server);
+	struct wlr_seat *seat = server->seat;
+	struct wlr_touch_point *point = wlr_seat_touch_get_point(seat,
+		event->touch_id);
+	if (point == NULL) {
+		return;
+	}
+	double lx = 0.0, ly = 0.0;
+	wlr_cursor_absolute_to_layout_coords(server->cursor,
+		&event->touch->base, event->x, event->y, &lx, &ly);
+	double sx = 0.0, sy = 0.0;
+	struct wlr_surface *surface = NULL;
+	if (server->locked) {
+		surface = lock_surface_at(server, lx, ly, &sx, &sy);
+	} else {
+		toplevel_at(server, lx, ly, &surface, &sx, &sy);
+	}
+	if (surface != NULL && surface == point->surface) {
+		wlr_seat_touch_notify_motion(seat, event->time_msec,
+			event->touch_id, sx, sy);
+	}
+}
+
+static void server_cursor_touch_up(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_touch_up);
+	struct wlr_touch_up_event *event = data;
+	notify_activity(server);
+	wlr_seat_touch_notify_up(server->seat, event->time_msec,
+		event->touch_id);
+}
+
+static void server_cursor_touch_cancel(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_touch_cancel);
+	struct wlr_touch_cancel_event *event = data;
+	notify_activity(server);
+	wlr_seat_touch_notify_up(server->seat, event->time_msec,
+		event->touch_id);
+}
+
+static void server_cursor_touch_frame(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_touch_frame);
+	(void)data;
+	wlr_seat_touch_notify_frame(server->seat);
+}
+
+static void server_cursor_tablet_axis(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_tablet_axis);
+	struct wlr_tablet_tool_axis_event *event = data;
+	notify_activity(server);
+	if (event->updated_axes & (WLR_TABLET_TOOL_AXIS_X
+			| WLR_TABLET_TOOL_AXIS_Y)) {
+		wlr_cursor_warp_absolute(server->cursor,
+			&event->tablet->base, event->x, event->y);
+	}
+	process_cursor_motion(server, event->time_msec);
+}
+
+static void server_cursor_tablet_proximity(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_tablet_proximity);
+	struct wlr_tablet_tool_proximity_event *event = data;
+	notify_activity(server);
+	wlr_cursor_warp_absolute(server->cursor, &event->tablet->base,
+		event->x, event->y);
+	if (event->state == WLR_TABLET_TOOL_PROXIMITY_OUT) {
+		server->tablet_pointer_down = false;
+		reset_cursor_mode(server);
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
+			"default");
+		if (server->seat != NULL) {
+			wlr_seat_pointer_clear_focus(server->seat);
+		}
+		return;
+	}
+	process_cursor_motion(server, event->time_msec);
+}
+
+static void server_cursor_tablet_tip(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_tablet_tip);
+	struct wlr_tablet_tool_tip_event *event = data;
+	notify_activity(server);
+	wlr_cursor_warp_absolute(server->cursor, &event->tablet->base,
+		event->x, event->y);
+	uint32_t state = event->state == WLR_TABLET_TOOL_TIP_DOWN
+		? WL_POINTER_BUTTON_STATE_PRESSED
+		: WL_POINTER_BUTTON_STATE_RELEASED;
+	if (server->locked) {
+		double sx = 0.0, sy = 0.0;
+		struct wlr_surface *surface = lock_surface_at(server,
+			server->cursor->x, server->cursor->y, &sx, &sy);
+		if (surface != NULL) {
+			focus_lock_surface(server, surface);
+			wlr_seat_pointer_notify_enter(server->seat, surface,
+				sx, sy);
+			wlr_seat_pointer_notify_motion(server->seat,
+				event->time_msec, sx, sy);
+			wlr_seat_pointer_notify_button(server->seat,
+				event->time_msec, BTN_LEFT, state);
+		}
+		return;
+	}
+	if (event->state == WLR_TABLET_TOOL_TIP_DOWN) {
+		if (titlebar_press(server, BTN_LEFT, true)) {
+			return;
+		}
+		process_cursor_motion(server, event->time_msec);
+		double sx = 0.0, sy = 0.0;
+		struct wlr_surface *surface = NULL;
+		struct jw_toplevel *toplevel = toplevel_at(server,
+			server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+		if (toplevel != NULL) {
+			focus_toplevel(server, toplevel);
+		}
+		if (surface != NULL) {
+			wlr_seat_pointer_notify_button(server->seat,
+				event->time_msec, BTN_LEFT, state);
+			server->tablet_pointer_down = true;
+		}
+		return;
+	}
+	if (server->tablet_pointer_down) {
+		wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+			BTN_LEFT, state);
+		server->tablet_pointer_down = false;
+	}
+	reset_cursor_mode(server);
+}
+
+static void server_cursor_tablet_button(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, cursor_tablet_button);
+	struct wlr_tablet_tool_button_event *event = data;
+	notify_activity(server);
+	wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+		event->button,
+		event->state == WLR_BUTTON_PRESSED
+			? WL_POINTER_BUTTON_STATE_PRESSED
+			: WL_POINTER_BUTTON_STATE_RELEASED);
 }
 
 static void server_cursor_axis(struct wl_listener *listener, void *data) {
@@ -3573,6 +3864,7 @@ int main(int argc, char *argv[]) {
 	wl_list_init(&server.toplevels);
 	wl_list_init(&server.layers);
 	wl_list_init(&server.keyboards);
+	wl_list_init(&server.touches);
 	wl_list_init(&server.outputs);
 	wl_list_init(&server.ghosts);
 	jw_wm_init(&server.wm, headless_w > 0 ? headless_w : 1024,
@@ -3688,6 +3980,34 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.cursor->events.axis, &server.cursor_axis);
 	server.cursor_frame.notify = server_cursor_frame;
 	wl_signal_add(&server.cursor->events.frame, &server.cursor_frame);
+	server.cursor_touch_down.notify = server_cursor_touch_down;
+	wl_signal_add(&server.cursor->events.touch_down,
+		&server.cursor_touch_down);
+	server.cursor_touch_up.notify = server_cursor_touch_up;
+	wl_signal_add(&server.cursor->events.touch_up,
+		&server.cursor_touch_up);
+	server.cursor_touch_motion.notify = server_cursor_touch_motion;
+	wl_signal_add(&server.cursor->events.touch_motion,
+		&server.cursor_touch_motion);
+	server.cursor_touch_cancel.notify = server_cursor_touch_cancel;
+	wl_signal_add(&server.cursor->events.touch_cancel,
+		&server.cursor_touch_cancel);
+	server.cursor_touch_frame.notify = server_cursor_touch_frame;
+	wl_signal_add(&server.cursor->events.touch_frame,
+		&server.cursor_touch_frame);
+	server.cursor_tablet_axis.notify = server_cursor_tablet_axis;
+	wl_signal_add(&server.cursor->events.tablet_tool_axis,
+		&server.cursor_tablet_axis);
+	server.cursor_tablet_proximity.notify =
+		server_cursor_tablet_proximity;
+	wl_signal_add(&server.cursor->events.tablet_tool_proximity,
+		&server.cursor_tablet_proximity);
+	server.cursor_tablet_tip.notify = server_cursor_tablet_tip;
+	wl_signal_add(&server.cursor->events.tablet_tool_tip,
+		&server.cursor_tablet_tip);
+	server.cursor_tablet_button.notify = server_cursor_tablet_button;
+	wl_signal_add(&server.cursor->events.tablet_tool_button,
+		&server.cursor_tablet_button);
 
 	server.new_input.notify = server_new_input;
 	wl_signal_add(&server.backend->events.new_input,
@@ -3765,6 +4085,15 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.cursor_button.link);
 	wl_list_remove(&server.cursor_axis.link);
 	wl_list_remove(&server.cursor_frame.link);
+	wl_list_remove(&server.cursor_touch_down.link);
+	wl_list_remove(&server.cursor_touch_up.link);
+	wl_list_remove(&server.cursor_touch_motion.link);
+	wl_list_remove(&server.cursor_touch_cancel.link);
+	wl_list_remove(&server.cursor_touch_frame.link);
+	wl_list_remove(&server.cursor_tablet_axis.link);
+	wl_list_remove(&server.cursor_tablet_proximity.link);
+	wl_list_remove(&server.cursor_tablet_tip.link);
+	wl_list_remove(&server.cursor_tablet_button.link);
 	wl_list_remove(&server.new_input.link);
 	wl_list_remove(&server.request_cursor.link);
 	wl_list_remove(&server.pointer_focus_change.link);

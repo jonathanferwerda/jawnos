@@ -492,9 +492,10 @@ render/effect layer; it is not a Sway fork.
 - **Next slices:** retiring the coordinator WebEngine page (the engine
   spine), decoration/CSD beyond the compositor bar (page-surface window
   controls need a page channel), and input/
-  desktop conventions (touch/tablet, XWayland, multi-output, portal/screencopy,
-  `jawnos-display`; keyboard layouts and pointer/touchpad settings now come
-  from the Sway config). See
+  desktop conventions (XWayland, multi-output, portal/screencopy,
+  `jawnos-display`; keyboard layouts and pointer/touchpad settings come from
+  the Sway config, and touch plus tablet-as-pointer are in; tablet-v2 pen and
+  pads are next). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
   test procedure.
   The compositor-backed engine design and its slices are in

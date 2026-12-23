@@ -165,6 +165,21 @@ like($main_c, qr/server_configure_pointer\(server, device\)/,
 	'and pointer/touchpad devices apply the libinput settings');
 like($main_c, qr/xkb_keymap_new_from_names\(context,\s*&names/,
 	'while keyboards take the configured xkb layout');
+like($main_c, qr/case WLR_INPUT_DEVICE_TOUCH:/,
+	'touch devices attach to the cursor and join the seat');
+like($main_c, qr/WL_SEAT_CAPABILITY_TOUCH/,
+	'and the seat advertises touch while one is present');
+like($main_c, qr/wlr_seat_touch_notify_down\(server->seat, surface,/,
+	'touch presses forward to wl_touch');
+like($main_c, qr/wlr_seat_touch_notify_motion\(seat,/,
+	'with drag motion in surface coordinates');
+like($main_c, qr/server_cursor_touch_cancel/, 'and cancel/up end the point');
+like($main_c, qr/case WLR_INPUT_DEVICE_TABLET:/,
+	'tablet tools attach to the cursor too');
+like($main_c, qr/server_cursor_tablet_tip/,
+	'and emulating the pen tip as a left pointer press');
+like($main_c, qr/server_cursor_tablet_proximity/,
+	'with proximity enter/leave around the tool');
 like($build, qr/"\$HERE\/input_config\.c"/,
 	'and the build compiles input_config.c');
 like($main_c, qr/wlr_scene_buffer_set_opacity\(ghost->buffer,/, 'closing ghosts fade out');

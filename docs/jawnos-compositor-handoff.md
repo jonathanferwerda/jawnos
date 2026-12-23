@@ -23,6 +23,7 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Per-window content views | `desktop/jawnos_desktop/content_views.py` + `desktop/jawnos_desktop/qt_shell.py` + `lib/JawnOS/Controller/manager_misc4.pm` + `templates/layouts/manager.html.ep` | on the compositor session the Qt shell opens one top-level Manager view per reported page window in solo mode (`/manager?solo=1&app=...&timestamp=...`); the view binds its surface by the `jawnos-window:` title prefix, the coordinator stops painting that `.wind` (`host_surface_window`), and hidden/occluded rows hide (unmap) the view, so they produce no frames |
 | Output mode config | `desktop/compositor/config.c` / `config.h` | reads `output NAME mode WxH` from the per-machine config dir; fixed mode when offered, custom mode otherwise |
 | Input settings | `desktop/compositor/input_config.c` / `input_config.h` + `main.c` (`server_new_keyboard`, `server_configure_pointer`) | reads the Sway `input "<selector>" { ... }` blocks from `$JAWNOS_SWAY_CONFIG` else `~/.config/sway/config` + `config.d/`: keyboard xkb layout/variant/options and pointer/touchpad tap, natural scroll, left-handed, DWT, middle emulation, accel profile and pointer speed via libinput. Rule order and selectors (`type:keyboard`, `type:pointer`, `type:touchpad`, `*`, device name) follow Sway |
+| Touch and tablet | `desktop/compositor/main.c` (`server_new_input`, `server_new_touch`, `server_cursor_touch_*`, `server_cursor_tablet_*`, `titlebar_touch_press`, `titlebar_press`) | touch devices attach to the cursor and forward to `wl_touch` through `wlr_seat_touch_notify_down/motion/up/frame` (surface-local coords, lock surface target while locked, title-bar control buttons tap like a click); the seat advertises `TOUCH` while a touch device is attached. Tablet tools attach to the cursor and are emulated as a left pointer: proximity/axis warp the cursor, tip maps to `BTN_LEFT`, side buttons forward as pointer buttons, and title-bar buttons/drag work. Tablet pads, tablet-v2 (pressure/tilt) and touch title-bar dragging are still open |
 | Window IPC | `desktop/compositor/ipc.c` / `ipc.h` | user-only Unix socket, one text command per connection, one JSON line per response |
 | Per-window capture | `desktop/compositor/main.c` (`capture_region_ppm`, `ipc_snapshot_cb`, `ipc_screenshot_cb`) | `snapshot <id> <path> [scale]` composites the toplevel's scene subtree (subsurfaces/popups, transform, source box, destination size, opacity) into a binary PPM P6 with returned `x`/`y` origin; `screenshot <path> [output]` captures the visible output; both refuse while locked |
 | Build | `desktop/compositor/build.sh` + `build-lock.sh` | `build.sh`: `pkg-config wlroots-0.20` + `wayland-server` + `xkbcommon`, generates the layer-shell header; `build-lock.sh`: `wayland-client` + `cairo` + `wayland-scanner`, generates the vendored `ext-session-lock-v1` client header/code and builds `jawnos-lock-ui` |
@@ -373,10 +374,11 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
    controls for page-surface rows, which need a page channel), and retiring the
    coordinator WebEngine page for the “no web-engine process” exit (engine
    work). Design and slices: `docs/compositor-backed-engine.md`.
-2. **Input/desktop conventions:** touch/tablet, XWayland; multi-output layout and config;
+2. **Input/desktop conventions:** XWayland; multi-output layout and config;
    xdg-decoration/CSD; portal/screencopy/screenshot; `jawnos-display` support
    for the compositor (keyboard layout and pointer/touchpad settings now come
-   from the Sway config; see the input-settings row above). (`ext-session-lock-v1`, idle/inhibit, the padlock lock
+   from the Sway config; touch and tablet-as-pointer are in — tablet-v2
+   pressure/tilt, tablet pads and touch title-bar drag remain). (`ext-session-lock-v1`, idle/inhibit, the padlock lock
    client and DPMS are in now; the live LightDM lock/unlock by another device's
    fingerprint is verified on the table.)
 3. **Session hardening:** verify portal/Qt app id (`jawnos-session` app info
