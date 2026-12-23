@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/src/text.rs engine/crates/jawn-ui/src/shape.rs engine/crates/jawn-ui/src/input.rs engine/crates/jawn-ui/src/json.rs engine/crates/jawn-ui/src/protocol.rs engine/crates/jawn-ui/src/android.rs engine/crates/jawn-ui/examples/host.rs docs/compositor-backed-engine.md docs/THIRD-PARTY.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/src/text.rs engine/crates/jawn-ui/src/shape.rs engine/crates/jawn-ui/src/input.rs engine/crates/jawn-ui/src/json.rs engine/crates/jawn-ui/src/protocol.rs engine/crates/jawn-ui/src/android.rs engine/crates/jawn-ui/src/clock.rs engine/crates/jawn-ui/examples/host.rs engine/crates/jawn-ui/examples/clock.rs scripts/engine_clock_state.pl docs/compositor-backed-engine.md docs/THIRD-PARTY.md
 # covers:    the B engine spine: jawn-ui is a workspace member, its retained
 #            scene/damage/idle model and CPU fallback build and pass their
 #            tests, and the design note names B as the active checkpoint with A
@@ -29,6 +29,7 @@ like(read_file("$crate/src/lib.rs"), qr/pub use text::\{text_size, GLYPH_HEIGHT,
 like(read_file("$crate/src/lib.rs"), qr/pub use input::/, 'and input events');
 like(read_file("$crate/src/lib.rs"), qr/pub use protocol::/, 'and the state/action protocol');
 like(read_file("$crate/src/lib.rs"), qr/pub use android::/, 'and the Android conversion seam');
+like(read_file("$crate/src/lib.rs"), qr/pub use clock::/, 'and the native Clock screen');
 like(read_file("$crate/src/lib.rs"), qr/pub use renderer::RenderTarget/,
 	'the scene paints through the render-target seam');
 like(read_file("$crate/src/lib.rs"), qr/pub use host::Host/,
@@ -81,6 +82,18 @@ like(read_file("$crate/src/android.rs"), qr/pub struct AndroidHost/,
 	'and the runnable Android host');
 like(read_file("$crate/src/android.rs"), qr/fn rgba_format_premultiplies_and_honours_stride/,
 	'with a conversion test');
+like(read_file("$crate/src/clock.rs"), qr/pub struct ClockScreen/,
+	'the Clock screen builds Manager state into UiState');
+like(read_file("$crate/src/clock.rs"), qr/fn eastern_time_handles_dst_boundaries/,
+	'with an Eastern DST boundary test');
+like(read_file("$crate/src/clock.rs"), qr/fn parses_the_manager_clock_state_shape/,
+	'and parses the Manager clock state shape');
+like(read_file("$crate/examples/clock.rs"), qr/WaylandHost::open/,
+	'a runnable Clock screen example exists');
+like(read_file("$root/scripts/engine_clock_state.pl"), qr/subs::clock_state/,
+	'the state helper reads the existing clock route function');
+my $clock_script_check = `'$^X' -c '$root/scripts/engine_clock_state.pl' 2>&1`;
+is($? >> 8, 0, 'engine_clock_state.pl compiles') or diag($clock_script_check);
 like(read_file("$crate/src/lib.rs"), qr/pub use wayland_buffer::\{argb_word, clip_damage, ShmBuffer\}/,
 	'and exposes the Wayland buffer mapping');
 like(read_file("$crate/src/renderer.rs"), qr/pub trait RenderTarget/,
@@ -108,6 +121,8 @@ like($toml, qr/name = "wayland_demo"[\s\S]*required-features = \["wayland"\]/,
 	'the Wayland demo is gated on the wayland feature');
 like($toml, qr/name = "host"[\s\S]*required-features = \["wayland"\]/,
 	'the runnable host example is gated on the wayland feature');
+like($toml, qr/name = "clock"[\s\S]*required-features = \["wayland"\]/,
+	'the Clock screen example is gated on the wayland feature');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 like($doc, qr/\*\*A \(destination\):\*\*/, 'the design note names A as the destination');
@@ -117,6 +132,8 @@ like($doc, qr/Servo is the leading\s+candidate|Servo is the leading candidate/s,
 like($doc, qr/Runnable host landed/, 'and records the runnable host landing');
 like($doc, qr/Text, shapes, input, the Manager state\/action protocol and the Android adapter/,
 	'and the text/input/protocol/Android landing');
+like($doc, qr/First native Clock screen landed/,
+	'and the first native Clock screen landing');
 like(read_file("$root/docs/THIRD-PARTY.md"), qr/5x7 bitmap font glyph data/,
 	'the bundled public-domain font data is noticed');
 

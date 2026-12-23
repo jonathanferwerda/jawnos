@@ -415,6 +415,17 @@ impl WaylandHost {
         Ok(true)
     }
 
+    /// Poll events (up to `timeout`), feed input, apply resize and present if
+    /// needed. Returns the number of Wayland events dispatched.
+    pub fn pump(&mut self, timeout: Option<Duration>) -> Result<usize, String> {
+        let events = self.poll_and_input(timeout)?;
+        if let Some((width, height)) = self.window.take_resize() {
+            self.host.resize(width, height);
+        }
+        self.present_if_needed()?;
+        Ok(events)
+    }
+
     /// Run the event loop until the toplevel closes, or for `seconds` when set.
     ///
     /// Idle waits block on the Wayland socket, so an unchanged scene produces

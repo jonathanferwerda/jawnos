@@ -202,9 +202,9 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `gpu` feature with an offscreen wgpu renderer + readback test, an optional
   `wayland` feature with a `wl_shm`/xdg toplevel client adapter, and the
   dependency-free ARGB8888/damage mapping; the default build stays zero-dependency.
-- Next on the same spine: damage-clipped CPU painting, text shaping/font selection,
-  a live Manager IPC bridge for the state/action lines, and slice 2's first
-  native screen.
+- Next on the same spine: the laptop and Android host checks for the Clock
+  screen, damage-clipped CPU painting, text shaping/font selection and a live
+  Manager IPC bridge for the state/action lines.
 - Text, shapes, input, the Manager state/action protocol and the Android adapter
   landed 2026-12-23: `src/text.rs` paints a dependency-free 5x7 bitmap font as
   clipped runs through `RenderTarget`, `src/shape.rs` adds rounded rectangles
@@ -276,6 +276,19 @@ with no GPU.
 - Pick one real, simple Manager screen (Clock/Status) and render it through the
   engine spine on table, laptop and phone from the existing Manager state/routes;
   the WebUI stays the fallback on every machine.
+- **First native Clock screen landed 2026-12-23:** `src/clock.rs` parses the
+  existing `/manager/clock/state` JSON shape (now/alarms/timers), computes
+  Eastern wall time (house rule; US DST rules), and builds a `UiState` with a
+  large time card, date, next/ringing alarm status, running timer countdowns
+  and a Refresh button (`clock.refresh`). `examples/clock.rs` runs it on
+  Wayland, polls the existing Manager state through
+  `scripts/engine_clock_state.pl` (`subs::clock_state`), ticks on the minute (or
+  per second while a timer runs), and only calls `set_state` when the rendered
+  `UiState` changes, so idle produces zero frames. Verified on the table
+  (`wayland-0` compositor session, 2026-12-23): the screen opened, read the live
+  Manager state and presented one frame over 2 s (state polling did not
+  redraw); an 8 s idle sample after startup used 0 CPU ticks and ~5.7 MB RSS
+  (debug build). Laptop/Android device measurements remain.
 - Measure CPU/PSS on all three, touch/keyboard/IME and lifecycle on the phone,
   and confirm zero idle frames and no web-engine process when only the native
   screen is open.
@@ -415,7 +428,9 @@ judging the focus-gated path.
 
 B is under way: `engine/crates/jawn-ui` holds the pure scene/damage/idle core,
 text/shape rasterization, input, the one-line Manager state/action protocol, the
-runnable host and the Android adapter. Next is slice 2's first native
-Clock/Status screen (and a device check of the Android adapter), the remaining
-slice 0 baselines (phone background/active/battery, table probes), and the
-time-boxed Servo spike so A's foundation is decided by measurement.
+runnable host, the Android adapter and the first native Clock screen
+(`src/clock.rs` and `examples/clock.rs`). Next is verifying and measuring the
+Clock screen on the laptop and Android (plus a device check of the Android
+adapter), the remaining slice 0 baselines (phone background/active/battery,
+table probes), and the time-boxed Servo spike so A's foundation is decided by
+measurement.
