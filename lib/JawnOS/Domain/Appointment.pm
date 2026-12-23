@@ -1241,11 +1241,17 @@ sub navigation_automation {
 				# box, path or polygon, and one rule serves every reader.
 				my $ground = &subs::plate_ground_for($hp, $home_plate);
 				next unless &subs::plate_has_ground($ground);
-				my $inside = &subs::plate_contains($ground, $returner->{'latitude'}, $returner->{'longitude'});
 				my $distance = &subs::plate_distance_km($ground, $returner->{'latitude'}, $returner->{'longitude'});
 				my $reach = &subs::plate_reach_km($ground);
 				# an empty pattern (no branches) has no ground to cross yet
 				next unless $reach > 0;
+				# A reading whose own accuracy still reaches the plate could be
+				# inside: keep the plate in the mode it already has rather than
+				# flipping it on a loose fix (which used to stop a session that
+				# never left the house).
+				my $relation = &subs::plate_fix_relation($ground, $returner->{'latitude'}, $returner->{'longitude'}, $returner->{'accuracy'});
+				next if $relation eq 'uncertain';
+				my $inside = $relation eq 'inside' ? 1 : 0;
 					my $duty_key = $hp->{'uuid'};
 					$duty_key = join('|', $hpder->{'app'} || '', $app || '', $hp->{'placement'} || '', $reach, $hp->{'action'} || '') unless $duty_key;
 					# A stop-side fix farther than three reaches is a certain leave. The

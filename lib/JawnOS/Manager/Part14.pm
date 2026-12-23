@@ -1265,7 +1265,6 @@ elsif ($type eq 'delay') {
 					$resume_data = eval { encode_json($merged) } || $old->[0]->{'data'};
 				}
 			}
-			&subs::intelligent_automation_toggle({ appt_uuid => $uuid, app => $old->[0]->{'app'}, 'state' => 'on', timestamp => $old->[0]->{'timestamp'} });
 			&subs::db_update('appointments', {
 					type => 'start',
 					status => 'start',
@@ -1289,6 +1288,12 @@ elsif ($type eq 'delay') {
 					uuid => $old->[0]->{'uuid'}
 				}
 			);
+			# A resume re-enables the toggle at the press's own moment, not the
+			# session's original start: the stop that closed it is newer than that
+			# start, so a start-stamped on would be refused as an older toggle event
+			# and the app would read stopped after a resume.
+			&subs::setting_setter({ app => $old->[0]->{'app'}, setting => 'toggle', value => 'on', timestamp => $timestamp }) if $seen eq 'yes';
+			&subs::intelligent_automation_toggle({ appt_uuid => $uuid, app => $old->[0]->{'app'}, 'state' => 'on', timestamp => $timestamp });
 			($appt_header, $header_appts) = &subs::appt_header_printer({ app => $app, timestamp => $timestamp }); 
 			my $sources = &subs::db_select('appointments', undef, { source_uuid => $uuid })->hashes;
 
@@ -1304,7 +1309,7 @@ elsif ($type eq 'delay') {
 					&subs::db_update('appointments', { type => 'start', stop_seen => undef, stop_timestamp => undef, server_time => $server_time }, { source_uuid => $so->{'source_uuid'}, uuid => $so->{'uuid'}, app => $so->{'app'} });
 					$child_apps{ $so->{'app'} } = 1;
 					&budget_runner($so->{'app'});
-					&subs::intelligent_automation_toggle({ appt_uuid => $so->{'uuid'}, app => $so->{'app'}, 'state' => 'on', timestamp => $so->{'timestamp'} });
+					&subs::intelligent_automation_toggle({ appt_uuid => $so->{'uuid'}, app => $so->{'app'}, 'state' => 'on', timestamp => $timestamp });
 					&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $so->{'app'}, $so->{'uuid'})});
 				}
 			}

@@ -103,6 +103,19 @@ ok(!$travel_hold->{'inside'}, 'gps_hold marks the far fix outside');
 is($travel_hold->{'reason'}, 'travel', 'gps_hold reason is travel');
 is($travel_hold->{'nearest_m'}, $travel->{'nearest_m'}, 'gps_hold writes the reported distance');
 
+# A reading just outside whose own accuracy still reaches the plate counts as
+# inside for the hold hint: a loose fix must not wake the GPS as if the machine
+# had left.
+my $loose_dir = tempdir(CLEANUP => 1);
+my $loose = &subs::navigation_hold_export({
+	signatorial => $sign,
+	dir => $loose_dir,
+	loc => { latitude => 43.0024, longitude => -81.0, time => $old, accuracy => 50 },
+});
+is($loose->{'inside'}, 1, 'a loose reading just outside the duty is treated as inside');
+is($loose->{'until'}, $NOW + 900_000, 'and holds for fifteen minutes like an inside fix');
+is($loose->{'nearest_m'}, 0, 'and reports zero metres inside');
+
 # No plate has ground: the hint says travel and the whole world is the distance.
 &subs::db_delete('settings', { app => $app, setting => 'home_plate_duties' });
 my $none_dir = tempdir(CLEANUP => 1);

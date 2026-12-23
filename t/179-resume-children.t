@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part14.pm
+# tests-for: lib/JawnOS/Manager/Part14.pm lib/JawnOS/Domain/Web.pm
 # covers:    a resumed session's children are reopened completely, not left as type=start with stop_seen set; a resume only considers sessions that had started by the press; a session resumed after its parent ended detaches, so the parent's stop cannot close it again
 
 use strict;
@@ -9,6 +9,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use RepoSource;
+use JawnOSTest;
 
 # A resume reopens the session a stop closed. The parent is reopened with
 # stop_seen and stop_timestamp cleared; its model/option children must be too.
@@ -60,5 +61,41 @@ like($resolve_block, qr/source_parent_ended/, 'the pre-relay resolution asks whe
 like($resolve_block, qr/detach_source/, 'and relays that answer to every peer');
 like($resume_branch, qr/source_parent_ended/, 'the resume branch can answer for itself');
 like($resume_branch, qr/source_uuid => undef/, 'an ended parent is detached from the resumed row');
+
+# --- a resume enables the toggle at the press's own moment ------------------
+# The stop that closed the session is newer than the session's original start,
+# so a toggle-on stamped with that start is refused as an older event and the
+# app reads stopped after a resume. The toggle is written and the automation is
+# driven at the press timestamp instead.
+like($resume_branch, qr/&subs::setting_setter\(\{ app => \$old->\[0\]->\{'app'\}, setting => 'toggle', value => 'on', timestamp => \$timestamp \}\) if \$seen eq 'yes';/,
+	'a resume enables the toggle at the press timestamp');
+like($resume_branch, qr/&subs::intelligent_automation_toggle\(\{ appt_uuid => \$uuid, app => \$old->\[0\]->\{'app'\}, 'state' => 'on', timestamp => \$timestamp \}\);/,
+	'the resumed session drives its automation on at the press timestamp');
+unlike($resume_branch, qr/&subs::intelligent_automation_toggle\([^;]*timestamp => \$old->\[0\]->\{'timestamp'\}/,
+	'not at the original start timestamp older than the stop');
+like($resume_branch, qr/&subs::intelligent_automation_toggle\(\{ appt_uuid => \$so->\{'uuid'\}, app => \$so->\{'app'\}, 'state' => 'on', timestamp => \$timestamp \}\);/,
+	'resumed children drive their automation on at the press timestamp');
+
+# The derived toggle follows the open row's own write moment, so a late header
+# render after a resume (whose server_time is the reopen) enables it.
+my $web = read_file("$root/lib/JawnOS/Domain/Web.pm");
+like($web, qr/\$tog_write\{'timestamp'\} = \$open->\{'server_time'\} \|\| \$open->\{'timestamp'\} if \$open;/,
+	'the derived toggle is stamped with the open row\'s write moment');
+
+# Behaviour: a row reopened at a write moment newer than the stored off timestamp
+# flips the toggle on; the original start would have been refused.
+{
+	my $dir = JawnOSTest::isolate();
+	my $now = &subs::rightNow();
+	&subs::setting_setter({ app => 'rsmtest', setting => 'toggle', value => 'off', timestamp => $now - 60_000 });
+	&subs::db_insert('appointments', {
+		app => 'rsmtest', uuid => 'rsm-row', type => 'start', status => 'start',
+		timestamp => $now - 600_000, server_time => $now - 1000, stop_seen => undef,
+		warranty => '-1h',
+	});
+	my $got = &subs::appt_toggle_checker('rsmtest');
+	is($got, 'on', 'a reopened row derives the toggle on');
+	is(&subs::setting_grabber({ app => 'rsmtest', setting => 'toggle' }), 'on', 'and the toggle setting is enabled');
+}
 
 done_testing();

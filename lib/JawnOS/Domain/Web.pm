@@ -940,16 +940,19 @@ sub appt_toggle_checker {
 	# time must never turn an appointment off by itself. Doing that made a place
 	# whose session outlived its estimate look stopped: navigation then started a
 	# fresh session on every tick while the old one was still open.
-	my $open = &subs::db_query('select timestamp from appointments where app=? and (type=? or type=?) and stop_seen is null and timestamp <= ? order by timestamp desc limit 1', $app, 'start', 'record', $server_time)->hashes->[0];
+	my $open = &subs::db_query('select timestamp, server_time from appointments where app=? and (type=? or type=?) and stop_seen is null and timestamp <= ? order by timestamp desc limit 1', $app, 'start', 'record', $server_time)->hashes->[0];
 	$toggle = 'on' if $open;
 	# rewriting an unchanged toggle cost two writes and a websocket message on
 	# every header render
 	my $current = &subs::setting_grabber({ app => $app, setting => 'toggle' });
 	if (!(defined $current && $current eq $toggle)) {
 		my %tog_write = (app => $app, setting => 'toggle', value => $toggle);
-		# the open session names the moment this derived state belongs to, so a
-		# late check cannot repaint a toggle a newer switch event already set
-		$tog_write{'timestamp'} = $open->{'timestamp'} if $open;
+		# The open row's own write moment is when this derived state belongs to:
+		# a resumed session carries its new server_time, so a late check after a
+		# resume can enable the toggle instead of naming the original start (which
+		# is older than the stop that closed it and refused by the newest-event
+		# guard), while a late check cannot repaint a newer switch event.
+		$tog_write{'timestamp'} = $open->{'server_time'} || $open->{'timestamp'} if $open;
 		&subs::setting_setter(\%tog_write);
 	}
 	return $toggle;

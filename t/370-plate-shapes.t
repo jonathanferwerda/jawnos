@@ -107,6 +107,24 @@ is( &subs::plate_contains($union, 43.0005, -75), 1, 'the first area counts' );
 is( &subs::plate_contains($union, 43.0105, -75), 1, 'and so does the second' );
 is( &subs::plate_contains($union, 43.005, -75), 0, 'the gap between them does not' );
 
+# ------------------------------------------------- accuracy and plate relation
+# A fix just outside whose own accuracy still reaches the plate is uncertain:
+# the caller keeps the plate's mode instead of flipping it on a loose reading.
+is( &subs::plate_fix_relation($circle, 43.001, -75, 5), 'inside', '111 m inside a 200 m circle is inside with 5 m accuracy' );
+is( &subs::plate_fix_relation($circle, 43.001, -75, 90), 'uncertain', '111 m inside with 90 m accuracy straddles the edge' );
+is( &subs::plate_fix_relation($circle, 43.003, -75, 5), 'outside', '333 m outside a 200 m circle is outside with 5 m accuracy' );
+is( &subs::plate_fix_relation($circle, 43.003, -75, 200), 'uncertain', '333 m outside with 200 m accuracy could still be inside' );
+is( &subs::plate_fix_relation($circle, 43.000, -75, 0), 'inside', 'no accuracy uses the point itself' );
+ok( &subs::plate_area_signed_metres($circle->{'areas'}[0], 43.001, -75) > 0, 'signed distance is positive inside' );
+ok( &subs::plate_area_signed_metres($circle->{'areas'}[0], 43.003, -75) < 0, 'and negative outside' );
+is( &subs::plate_fix_relation($box, 43.0021, -75.001, 20), 'uncertain', '11 m north of a box with 20 m accuracy is uncertain' );
+is( &subs::plate_fix_relation($box, 43.0021, -75.001, 5), 'outside', 'and 5 m accuracy is outside' );
+is( &subs::plate_fix_relation($path, 43.0004, -75.0, 10), 'uncertain', 'a corridor reading 44 m off with 10 m accuracy is uncertain' );
+is( &subs::plate_fix_relation($path, 43.0004, -75.0, 3), 'inside', 'and 3 m accuracy is inside' );
+is( &subs::plate_fix_relation($polygon, 43.0, -75.0, 5), 'inside', 'the polygon middle is inside' );
+is( &subs::plate_fix_relation($polygon, 43.0, -75.0, 170), 'uncertain', 'with accuracy reaching the edge it is uncertain' );
+is( &subs::plate_fix_relation($polygon, 43.0021, -75.0, 20), 'uncertain', '11 m north of the polygon with 20 m accuracy is uncertain' );
+
 # A flag may carry a lot of shapes; the union and its normalization must keep
 # every one of them and still answer a fix near either end.
 my @many;

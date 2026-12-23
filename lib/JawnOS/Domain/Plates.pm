@@ -350,6 +350,96 @@ sub plate_distance_km {
 	return defined $best ? $best : 1_000_000;
 }
 
+# How far a fix is inside one area, in metres: positive when the point is inside
+# (distance to the nearest edge), negative when outside (distance past the edge).
+# It is the signed form of plate_area_distance_km, so a circle reports its own
+# radius minus the geodesic distance and a path half its width minus the
+# centreline distance.
+sub plate_area_signed_metres {
+	my ($area, $lat, $lon) = @_;
+	return -1_000_000_000 unless ref $area eq 'HASH';
+	return -1_000_000_000 unless defined $lat && defined $lon;
+	my $shape = plate_area_shape($area);
+	if ($shape eq 'circle') {
+		my $a = plate_area_anchor($area);
+		return -1_000_000_000 unless $a;
+		my $r = plate_area_reach_km($area) * 1000;
+		my $d = &subs::geodesic_offset($a->{'lat'}, $a->{'lon'}, $lat, $lon)->{'metres'};
+		return $r - $d;
+	}
+	if ($shape eq 'box') {
+		my $nw = ref $area->{'nw'} eq 'HASH' ? $area->{'nw'} : {};
+		my $se = ref $area->{'se'} eq 'HASH' ? $area->{'se'} : {};
+		my $nlat = _plate_number( $nw->{'lat'} // $nw->{'latitude'}, undef );
+		my $nlon = _plate_number( $nw->{'lon'} // $nw->{'longitude'}, undef );
+		my $slat = _plate_number( $se->{'lat'} // $se->{'latitude'}, undef );
+		my $slon = _plate_number( $se->{'lon'} // $se->{'longitude'}, undef );
+		return -1_000_000_000 unless defined $nlat && defined $nlon && defined $slat && defined $slon;
+		my ($cx, $cy) = (($nlat + $slat) / 2, ($nlon + $slon) / 2);
+		my ($x, $y) = _plate_xy($cx, $cy, $lat, $lon);
+		my ($hx, $hy) = _plate_xy($cx, $cy, $nlat, $nlon);
+		my $dx = abs($hx) - abs($x);
+		my $dy = abs($hy) - abs($y);
+		return ($dx < $dy ? $dx : $dy) if $dx >= 0 && $dy >= 0;
+		my $ox = $dx < 0 ? -$dx : 0;
+		my $oy = $dy < 0 ? -$dy : 0;
+		return -sqrt(($ox * $ox) + ($oy * $oy));
+	}
+	my $points = plate_area_points($area);
+	if ($shape eq 'path' || $shape eq 'polygon') {
+		my $best;
+		if (scalar @{$points}) {
+			my $lat0 = $points->[0]->{'lat'};
+			my $lon0 = $points->[0]->{'lon'};
+			my ($x, $y) = _plate_xy($lat0, $lon0, $lat, $lon);
+			my @xy = map { my ($px, $py) = _plate_xy($lat0, $lon0, $_->{'lat'}, $_->{'lon'}); [$px, $py] } @{$points};
+			if (scalar @xy == 1) {
+				$best = sqrt(($x * $x) + ($y * $y));
+			}
+			else {
+				for (my $i = 1; $i < scalar @xy; $i++) {
+					my $d = _plate_segment_metres($x, $y, $xy[$i - 1][0], $xy[$i - 1][1], $xy[$i][0], $xy[$i][1]);
+					$best = $d if !defined $best || $d < $best;
+				}
+			}
+		}
+		return -1_000_000_000 unless defined $best;
+		return (plate_area_reach_km($area) * 1000) - $best if $shape eq 'path';
+		return &plate_area_contains($area, $lat, $lon) ? $best : -$best;
+	}
+	my $a = plate_area_anchor($area);
+	return -1_000_000_000 unless $a;
+	my $d = &subs::geodesic_offset($a->{'lat'}, $a->{'lon'}, $lat, $lon)->{'metres'};
+	return plate_default_radius_m() - $d;
+}
+
+# Decide a fix for a plate using the fix's own accuracy: 'inside', 'outside' or
+# 'uncertain'. The signed distance is positive inside and negative outside; when
+# the reported accuracy is known the whole uncertainty circle must sit clearly
+# on one side of the edge. A reading 5 m past a 100 m plate with 42 m accuracy
+# could still be standing inside - the caller keeps the plate in the mode it
+# already had instead of flipping it on a loose fix. With no accuracy the point
+# itself decides, exactly as plate_contains did.
+sub plate_fix_relation {
+	my ($plate, $lat, $lon, $accuracy) = @_;
+	return 'outside' unless ref $plate eq 'HASH';
+	return 'outside' unless defined $lat && defined $lon;
+	my $best;
+	foreach my $a ( @{ plate_areas($plate) } ) {
+		my $signed = &plate_area_signed_metres($a, $lat, $lon);
+		$best = $signed if !defined $best || $signed > $best;
+	}
+	return 'outside' unless defined $best;
+	my $acc = 0;
+	if (defined $accuracy && $accuracy =~ /^\s*\d+(?:\.\d+)?\s*$/) {
+		$acc = $accuracy + 0;
+	}
+	$acc = 0 if $acc < 0;
+	return 'inside' if $best >= $acc;
+	return 'outside' if $best < -$acc;
+	return 'uncertain';
+}
+
 sub plate_reach_km {
 	my ($plate) = @_;
 	return 0 unless ref $plate eq 'HASH';

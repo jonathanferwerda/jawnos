@@ -310,7 +310,10 @@ sub navigation_hold_export {
 			my $reach = &subs::plate_reach_km($ground);
 			next unless $reach > 0;
 			if ($has_fix) {
-				$inside = 1 if &subs::plate_contains($ground, $lat, $lon);
+				# A reading whose own accuracy still reaches the plate counts as
+				# inside for the hold hint, so a loose fix does not wake the GPS as
+				# if the machine had left.
+				$inside = 1 if &subs::plate_fix_relation($ground, $lat, $lon, $loc->{'accuracy'}) ne 'outside';
 				my $m = &subs::plate_distance_km($ground, $lat, $lon) * 1000;
 				$nearest_m = $m if !defined $nearest_m || $m < $nearest_m;
 			}
@@ -439,7 +442,7 @@ sub navigation_information {
 						$pset->{$returner->{'signatorial'}} = &subs::settings_grabber({ app => '__president', settings => [ $returner->{'signatorial'} . '_site_type', $returner->{'signatorial'} . '_site_rating' ] })
 							unless $pset->{$returner->{'signatorial'}};
 
-						my $inside = &subs::plate_contains($ground, $returner->{'latitude'}, $returner->{'longitude'});
+						my $inside = &subs::plate_fix_relation($ground, $returner->{'latitude'}, $returner->{'longitude'}, $returner->{'accuracy'}) ne 'outside' ? 1 : 0;
 						my $distance = sprintf('%.3f', &subs::plate_distance_km(
 							$ground, $returner->{'latitude'}, $returner->{'longitude'}
 						));

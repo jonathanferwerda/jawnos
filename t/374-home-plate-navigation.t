@@ -127,4 +127,77 @@ my $headless_ok = eval {
 ok( $headless_ok, 'the headless information pass survives a malformed row' )
 	or diag("died: $@");
 
+# --- a loose reading keeps the plate's mode ---------------------------------
+# A fix 105 m out with 42 m accuracy could still be standing inside the 100 m
+# plate (105.2 - 41.84 = 63.4 m). The plate must keep the mode it already has
+# rather than stop a running session (or start a stopped one) on that reading.
+{
+	my $acc_app = 'hpnavacc';
+	my $acc_appt = 'hpnav-acc-appt';
+	# Isolate the single plate: remove the earlier duties so only this one acts.
+	my $all = &subs::db_query("select uuid from settings where setting='home_plate_duties'")->hashes;
+	foreach my $row ( @{$all} ) {
+		&subs::db_delete('settings', { uuid => $row->{'uuid'} }) if defined $row->{'uuid'};
+	}
+	my $acc_duty = { uuid => 'hpnav-duty-acc', placement => 'within', action => 'start',
+		areas => [ { shape => 'circle', lat => 43.0, lon => -81.0, radius_m => 100 } ] };
+	&subs::setting_setter({ app => $acc_app, setting => 'home_plate_duties', value => encode_json([ $acc_duty ]) });
+	&subs::setting_setter({ app => $acc_app, setting => 'toggle', value => 'off' });
+	&subs::setting_setter({ app => $acc_app, setting => 'site_type', value => 'public' });
+	my $nav = sub {
+		my ($sig, $lat, $acc) = @_;
+		local *subs::navigation_information = sub { return {} };
+		&subs::navigation_automation({
+			signatorial => $sig,
+			latitude => $lat, longitude => -81.0, accuracy => $acc, timestamp => $now,
+		}, 'gps');
+	};
+
+	# Running session, uncertain fix just outside: keep running (no stop).
+	&subs::db_insert('appointments', {
+		app => $acc_app, uuid => $acc_appt, type => 'start', subtype => 'navigation',
+		timestamp => $now - 60000, server_time => $now - 60000,
+		stop_seen => undef, autostop => undef, warranty => '-1h',
+	});
+	@writes = ();
+	{
+		no warnings 'redefine';
+		local *Manager::appointment_writer = sub { push @writes, [ @_ ]; return 1 };
+		$nav->('hpnav-acc-1', 43.00095, '41.84');
+	}
+	is( scalar @writes, 0, 'a fix 5 m outside with 42 m accuracy does not stop a running session' );
+
+	# Same running session, clearly outside (118 m out, 7.65 m accuracy): stop.
+	@writes = ();
+	{
+		no warnings 'redefine';
+		local *Manager::appointment_writer = sub { push @writes, [ @_ ]; return 1 };
+		$nav->('hpnav-acc-2', 43.001065, '7.65');
+	}
+	is( scalar @writes, 1, 'a fix 18 m outside with 8 m accuracy does stop it' );
+	is( $writes[0]->[1]->{'type'}, 'stop', 'and the stop closes the session' );
+	is( $writes[0]->[1]->{'uuid'}, $acc_appt, 'closing exactly the named row' );
+
+	# Stopped session, uncertain fix: keep stopped (no start).
+	&subs::db_update('appointments', { type => 'stop', stop_seen => 'yes', stop_timestamp => $now - 3_600_000 }, { app => $acc_app, uuid => $acc_appt });
+	&subs::setting_setter({ app => $acc_app, setting => 'toggle', value => 'off', timestamp => $now - 500 });
+	@writes = ();
+	{
+		no warnings 'redefine';
+		local *Manager::appointment_writer = sub { push @writes, [ @_ ]; return 1 };
+		$nav->('hpnav-acc-3', 43.00095, '41.84');
+	}
+	is( scalar @writes, 0, 'an uncertain fix does not start a stopped session' );
+
+	# Stopped session, clearly inside fix (15 m in, 55.6 m accuracy): start.
+	@writes = ();
+	{
+		no warnings 'redefine';
+		local *Manager::appointment_writer = sub { push @writes, [ @_ ]; return 1 };
+		$nav->('hpnav-acc-4', 43.0001385, '55.61');
+	}
+	is( scalar @writes, 1, 'a fix 15 m inside with 55.6 m accuracy starts the session' );
+	is( $writes[0]->[1]->{'type'}, 'start', 'as a start' );
+}
+
 done_testing();
