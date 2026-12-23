@@ -72,7 +72,9 @@ bundled, or one worker is a measured bottleneck. Not because the code is Perl.
 ## Where the roadmaps meet
 
 There is one current plan per area. Where two documents touch the same subject, the **single home**
-below owns the decision; the other document links to it instead of restating or revising it.
+below owns the decision; the other document links to it instead of restating or revising it. A doc
+is part of the change it describes: update the owning doc in the same commit (skill `update-docs`,
+`perl scripts/docs_for_change.pl --staged`).
 
 | Subject | Single home | Other documents |
 |---|---|---|

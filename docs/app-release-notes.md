@@ -5,6 +5,23 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-23 — the native Clock screen pilot
+
+- **The first native Manager screen runs on the phone and the table.**
+  `JawnNativeClockActivity` (with `JawnNativeUi` and `JawnNativeUiJni.cpp`)
+  presents the Rust engine's Clock screen in a SurfaceView through
+  `libjawn_ui.so`; the engine reads the existing `/manager/clock/state` route,
+  draws Eastern time, date, the next/ringing alarm and running timers, and
+  hides the system bars. A stale session remints from the ticket on 401; the
+  Refresh button refetches the state. Build 1544 / 0.118.546.
+- **The engine ships a second Android library.** `engine/crates/jawn-ui` builds
+  `libjawn_ui.so` (C ABI `jawn_ui_android_*`) and
+  `scripts/build_engine.pl --android` stages it beside `libjawn_audio.so`.
+- **Verified on the table and the phone.** The table's Sway session rendered the
+  live Clock state as a floating 480x320 window (one frame, zero idle CPU ticks
+  over 4 s, ~4.3 MB RSS); the SM-S721W rendered the same state, accepted the
+  Refresh touch and answered the session remint (2026-12-23).
+
 ## 2026-12-09 — the keyboard can hear even when its WebView cannot record
 
 - **A native AudioRecord bridge.** When the soft keyboard's WebView cannot start

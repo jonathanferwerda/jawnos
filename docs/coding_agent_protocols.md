@@ -81,6 +81,7 @@ agent reads the file. The map stays lean; the skill carries the steps and the de
 - `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh (display from the desktop process, probe `--screenshot` or X `import`), copy it back, show it without opening views.
 - `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI: computed styles, color-less `border: solid`, and the WebP icon-mirror cache.
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
+- `update-docs` — keep every doc the change touches current in the same commit (`scripts/docs_for_change.pl`, `docs/roadmap.md` single-home table, release notes).
 - `agent-write` — writing or patching a worktree file through `scripts/agent_write.pl` when the editor's edit_file/write_file cannot find the path, with tests/help follow-ups.
 - `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.
 - `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output format).
@@ -102,8 +103,10 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 
 ## Rules
 
-- **Docs stay current.** Change the roadmap/audit/handoff/design doc (or ship behaviour it describes)
-  in the same commit; fix drift beyond your change or name it in the commit.
+- **Docs stay current (skill `update-docs`).** Change the roadmap/audit/handoff/design doc (or ship behaviour it describes)
+  in the same commit; fix drift beyond your change or name it in the commit. Before a commit run
+  `perl scripts/docs_for_change.pl --staged` and update every doc it names plus any doc whose
+  behaviour you changed; a behaviour change with its owning doc left behind is not done.
 - **Reply budget.** Let a reviewer understand the change without opening every file: what/why by
   area with `file:line`; verification (command → result); any behaviour, migration or follow-up; one
   risk; next step as a question. Quote only failing lines or a small decision hunk — never a whole
