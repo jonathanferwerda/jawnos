@@ -6110,4 +6110,109 @@ sub action_99842 {
 	$c->render(json => { ok => 1, result => $result });
 }
 
+# --- vision worker routes ----------------------------------------------------
+# The page's gesture and gaze loops ask the video engine's always-on vision
+# worker for its status and frames; the browser camera path remains the
+# fallback when the engine or its models are absent.
+
+sub _vision_models_dir {
+	my $env = $ENV{'JAWNOS_VISION_MODEL_DIR'};
+	return $env if defined $env && length $env && -d $env;
+	my $local = Cwd::abs_path('perl/video/vision-models');
+	return $local if defined $local && length $local && -d $local;
+	return '';
+}
+
+# GET /manager/vision/status
+sub action_99979 {
+	my $c = shift;
+	require JawnOS::Video::Engine;
+	my $reply = eval { &JawnOS::Video::Engine::video_engine_vision_status() };
+	$reply = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+		unless ref $reply eq 'HASH';
+	$c->render(json => $reply);
+}
+
+# POST /manager/vision/start
+sub action_99980 {
+	my $c = shift;
+	require JawnOS::Video::Engine;
+	my $status = eval { &JawnOS::Video::Engine::video_engine_vision_status() };
+	if (ref $status eq 'HASH' && $status->{'ok'}
+			&& ref $status->{'vision'} eq 'HASH' && $status->{'vision'}{'running'}) {
+		$c->render(json => { %{$status}, owned => 0 });
+		return;
+	}
+	my $models = _vision_models_dir();
+	my @needed = qw(face_detector.tflite face_landmarks_detector.tflite
+		hand_detector.tflite hand_landmarks_detector.tflite
+		gesture_embedder.tflite canned_gesture_classifier.tflite);
+	my @missing = grep { !-f File::Spec->catfile($models, $_) } @needed;
+	if (!length $models || @missing) {
+		$c->render(json => { ok => 0, error => 'the vision models are not installed on this machine' });
+		return;
+	}
+	my $cameras = eval { &JawnOS::Video::Engine::video_engine_cameras() };
+	my ($device, $width, $height, $fps) = ('', 640, 480, 10);
+	if (ref $cameras eq 'HASH' && $cameras->{'ok'}) {
+		my $active = ref $cameras->{'active'} eq 'ARRAY' ? $cameras->{'active'} : [];
+		for my $capture (@$active) {
+			next unless ref $capture eq 'HASH';
+			my $path = $capture->{'device'} // '';
+			next unless !ref $path && $path =~ m{^/dev/video\d+$};
+			$device = $path;
+			my $w = $capture->{'width'};
+			$width = int($w) if defined $w && !ref $w && $w =~ /^\d+$/ && $w >= 64 && $w <= 7680;
+			my $h = $capture->{'height'};
+			$height = int($h) if defined $h && !ref $h && $h =~ /^\d+$/ && $h >= 64 && $h <= 4320;
+			my $f = ref $capture->{'fps'} eq 'HASH' ? $capture->{'fps'}{'value'} : '';
+			$fps = int($f) if defined $f && !ref $f && $f =~ /^\d+$/ && $f >= 1 && $f <= 60;
+			last;
+		}
+		if (!length $device) {
+			my $list = ref $cameras->{'cameras'} eq 'ARRAY' ? $cameras->{'cameras'} : [];
+			for my $camera (@$list) {
+				next unless ref $camera eq 'HASH';
+				my $path = $camera->{'path'} // '';
+				next unless !ref $path && $path =~ m{^/dev/video\d+$};
+				$device = $path;
+				last;
+			}
+		}
+	}
+	if (!length $device) {
+		$c->render(json => { ok => 0, error => 'no camera is available for the vision worker' });
+		return;
+	}
+	my $reply = eval {
+		&JawnOS::Video::Engine::video_engine_vision_start({
+			device => $device, width => $width, height => $height, fps => $fps,
+		}, $models);
+	};
+	$reply = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+		unless ref $reply eq 'HASH';
+	$reply->{'owned'} = $reply->{'ok'} ? 1 : 0;
+	$c->render(json => $reply);
+}
+
+# POST /manager/vision/stop
+sub action_99981 {
+	my $c = shift;
+	require JawnOS::Video::Engine;
+	my $reply = eval { &JawnOS::Video::Engine::video_engine_vision_stop() };
+	$reply = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+		unless ref $reply eq 'HASH';
+	$c->render(json => $reply);
+}
+
+# GET /manager/vision/frame
+sub action_99982 {
+	my $c = shift;
+	require JawnOS::Video::Engine;
+	my $reply = eval { &JawnOS::Video::Engine::video_engine_vision_frame() };
+	$reply = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+		unless ref $reply eq 'HASH';
+	$c->render(json => $reply);
+}
+
 1;

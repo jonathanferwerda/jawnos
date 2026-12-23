@@ -77,6 +77,8 @@ pub struct VisionStatus {
     pub gesture: Option<String>,
     /// The first hand's gesture score.
     pub gesture_score: f32,
+    /// Up to two hands' 21 normalized landmark points each, in model order.
+    pub hand_landmarks: Vec<Vec<[f32; 2]>>,
     /// Whether the hand models loaded and are running.
     pub models: bool,
     /// Why the hand models could not load or run, when one failed.
@@ -104,6 +106,7 @@ struct VisionInner {
     hands: u32,
     gesture: Option<String>,
     gesture_score: f32,
+    hand_landmarks: Vec<Vec<[f32; 2]>>,
     models: bool,
     model_error: Option<String>,
     face: bool,
@@ -116,6 +119,20 @@ struct VisionInner {
 
 struct VisionState {
     inner: Mutex<VisionInner>,
+    snapshot: Mutex<SnapshotState>,
+}
+
+/// One packed RGBA frame for the page's browser face check.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VisionSnapshot {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+struct SnapshotState {
+    requested: bool,
+    frame: Option<VisionSnapshot>,
 }
 
 impl VisionState {
@@ -130,6 +147,7 @@ impl VisionState {
                 hands: 0,
                 gesture: None,
                 gesture_score: 0.0,
+                hand_landmarks: Vec::new(),
                 models: false,
                 model_error: None,
                 face: false,
@@ -138,6 +156,10 @@ impl VisionState {
                 face_gaze: None,
                 face_models: false,
                 face_error: None,
+            }),
+            snapshot: Mutex::new(SnapshotState {
+                requested: false,
+                frame: None,
             }),
         }
     }
@@ -238,6 +260,7 @@ impl VisionWorker {
             hands: inner.hands,
             gesture: inner.gesture.clone(),
             gesture_score: inner.gesture_score,
+            hand_landmarks: inner.hand_landmarks.clone(),
             models: inner.models,
             model_error: inner.model_error.clone(),
             face: inner.face,
@@ -253,6 +276,39 @@ impl VisionWorker {
     /// boundary, which also stops the shared capture when no one else holds it.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Ask the worker for the next camera frame as packed RGBA, waiting up to
+    /// `timeout` for it. Used by the page's browser face check when the engine
+    /// owns the camera (the device cannot be opened twice).
+    pub fn snapshot(&self, timeout: Duration) -> Result<VisionSnapshot, String> {
+        {
+            let mut snap = lock(&self.state.snapshot);
+            snap.frame = None;
+            snap.requested = true;
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            let frame = {
+                let mut snap = lock(&self.state.snapshot);
+                snap.frame.take()
+            };
+            if let Some(frame) = frame {
+                return Ok(frame);
+            }
+            let (running, error) = {
+                let inner = lock(&self.state.inner);
+                (inner.running, inner.error.clone())
+            };
+            if !running {
+                return Err(error
+                    .unwrap_or_else(|| "the vision camera is not running".to_string()));
+            }
+            if Instant::now() >= deadline {
+                return Err("the vision camera did not supply a frame in time".to_string());
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 
@@ -276,6 +332,7 @@ fn watch_frames(
     while !stop.load(Ordering::SeqCst) {
         match source.next_frame() {
             Ok(Some(frame)) => {
+                capture_snapshot_if_wanted(state, &frame);
                 let grid = luma_grid(&frame);
                 let moving = match &previous {
                     Some(prev) => mean_abs_diff(prev, &grid) >= MOTION_THRESHOLD,
@@ -307,11 +364,12 @@ fn watch_frames(
                 if active && due && runtime.ready {
                     last_hands = Some(Instant::now());
                     match runtime.detect(&frame) {
-                        Ok(Some((hands, gesture, score))) => {
+                        Ok(Some(hand)) => {
                             let mut inner = lock(&state.inner);
-                            inner.hands = hands;
-                            inner.gesture = gesture;
-                            inner.gesture_score = score;
+                            inner.hands = hand.hands;
+                            inner.gesture = hand.gesture;
+                            inner.gesture_score = hand.gesture_score;
+                            inner.hand_landmarks = hand.landmarks;
                             inner.model_error = None;
                         }
                         Ok(None) => {}
@@ -399,8 +457,9 @@ impl HandRuntime {
         }
     }
 
-    /// Run the hand pipeline; returns (hands, first gesture label, score).
-    fn detect(&mut self, frame: &Frame) -> Result<Option<(u32, Option<String>, f32)>, String> {
+    /// Run the hand pipeline; returns the hand count, first gesture and the
+    /// hands' normalized 21-point landmarks.
+    fn detect(&mut self, frame: &Frame) -> Result<Option<HandFrame>, String> {
         #[cfg(feature = "vision")]
         {
             let Some(pipeline) = self.pipeline.as_mut() else {
@@ -412,7 +471,16 @@ impl HandRuntime {
                 .first()
                 .map(|(_, gesture)| (Some(gesture.label.to_string()), gesture.score))
                 .unwrap_or((None, 0.0));
-            Ok(Some((count, gesture, score)))
+            let landmarks = hands
+                .iter()
+                .map(|(hand, _)| hand.landmarks.iter().map(|p| [p[0], p[1]]).collect())
+                .collect();
+            Ok(Some(HandFrame {
+                hands: count,
+                gesture,
+                gesture_score: score,
+                landmarks,
+            }))
         }
         #[cfg(not(feature = "vision"))]
         {
@@ -420,6 +488,13 @@ impl HandRuntime {
             Ok(None)
         }
     }
+}
+
+struct HandFrame {
+    hands: u32,
+    gesture: Option<String>,
+    gesture_score: f32,
+    landmarks: Vec<Vec<[f32; 2]>>,
 }
 
 /// The face landmarker runtime, or a ready=false shell when no model
@@ -479,6 +554,31 @@ impl FaceRuntime {
             Ok(None)
         }
     }
+}
+
+fn capture_snapshot_if_wanted(state: &Arc<VisionState>, frame: &Frame) {
+    let mut snap = lock(&state.snapshot);
+    if !snap.requested {
+        return;
+    }
+    let width = frame.width();
+    let height = frame.height();
+    let row_bytes = width as usize * 4;
+    let mut data = Vec::with_capacity(row_bytes * height as usize);
+    for y in 0..height {
+        let row = frame.row(y);
+        let take = row_bytes.min(row.len());
+        data.extend_from_slice(&row[..take]);
+        if take < row_bytes {
+            data.resize(data.len() + (row_bytes - take), 0);
+        }
+    }
+    snap.frame = Some(VisionSnapshot {
+        width,
+        height,
+        data,
+    });
+    snap.requested = false;
 }
 
 fn luma_grid(frame: &Frame) -> Vec<u8> {
@@ -619,6 +719,34 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
         assert!(hub.active().is_empty(), "the capture stops with the last subscriber");
+    }
+
+    #[test]
+    fn snapshot_returns_the_next_packed_frame() {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let hub = hub_with_counter(Arc::clone(&opens));
+        let config = VisionConfig {
+            device: PathBuf::from("/dev/fake0"),
+            width: 4,
+            height: 4,
+            fps: FrameRate::hz(100),
+            model_dir: None,
+        };
+        let worker = VisionWorker::start(hub, config).expect("vision starts");
+        let frame = worker
+            .snapshot(Duration::from_secs(1))
+            .expect("a frame arrives");
+        assert_eq!(frame.width, 4);
+        assert_eq!(frame.height, 4);
+        assert_eq!(frame.data.len(), 4 * 4 * 4);
+        assert!(
+            frame.data[0] == 20 || frame.data[0] == 220,
+            "pixel value {}",
+            frame.data[0]
+        );
+        assert_eq!(frame.data[3], 255, "alpha is packed");
+        worker.stop();
+        wait_until_stopped(&worker);
     }
 
     #[test]

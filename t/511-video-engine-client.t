@@ -210,11 +210,13 @@ SKIP: {
 	ok($vision_stopped->{'ok'}, 'vision stop returns the decoded reply');
 	my $vision_status = JawnOS::Video::Engine::video_engine_vision_status();
 	ok($vision_status->{'ok'}, 'vision status returns the decoded reply');
+	my $vision_frame = JawnOS::Video::Engine::video_engine_vision_frame();
+	ok($vision_frame->{'ok'}, 'vision frame returns the decoded reply');
 
 	my @seen = logged_requests($log);
-	is(scalar @seen, 21, 'one request per wrapper call, over separate connections');
+	is(scalar @seen, 22, 'one request per wrapper call, over separate connections');
 	is_deeply([ map { $_->{'cmd'} } @seen ],
-		[qw(video video video video video video video param video video video video video video video video video video video video video)], 'each wrapper sends its own cmd');
+		[qw(video video video video video video video param video video video video video video video video video video video video video video)], 'each wrapper sends its own cmd');
 
 	is($seen[0]{'action'}, 'status', 'available probes with a status command');
 	is($seen[1]{'action'}, 'plan', 'plan sends the plan action');
@@ -260,6 +262,7 @@ SKIP: {
 	is($seen[18]{'model_dir'}, '/tmp/vision-models', 'and the model directory');
 	is($seen[19]{'action'}, 'vision_stop', 'vision stop sends its action');
 	is($seen[20]{'action'}, 'vision_status', 'vision status sends its action');
+	is($seen[21]{'action'}, 'vision_frame', 'vision frame sends its action');
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);

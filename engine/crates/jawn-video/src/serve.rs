@@ -673,7 +673,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status or status",
+                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status, vision_frame or status",
             )
         }
     };
@@ -696,9 +696,10 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "vision_start" => vision_start_command(engine, object),
         "vision_stop" => vision_stop_command(engine),
         "vision_status" => vision_status_command(engine),
+        "vision_frame" => vision_frame_command(engine),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status or status"
+            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status, vision_frame or status"
         )),
     }
 }
@@ -2075,6 +2076,7 @@ fn vision_status_json(status: Option<&VisionStatus>) -> Value {
             "hands": status.hands,
             "gesture": status.gesture,
             "gesture_score": status.gesture_score,
+            "hand_landmarks": status.hand_landmarks,
             "models": status.models,
             "model_error": status.model_error,
             "face": status.face,
@@ -2144,6 +2146,49 @@ fn vision_status_command(engine: &Engine) -> String {
         "vision": vision_status_json(status.as_ref()),
     })
     .to_string()
+}
+
+/// One packed RGBA frame for the page's browser face check while the engine
+/// owns the camera.
+fn vision_frame_command(engine: &Engine) -> String {
+    let Some(worker) = engine.vision.as_ref() else {
+        return error_line("the vision camera is not running");
+    };
+    match worker.snapshot(Duration::from_millis(2500)) {
+        Ok(frame) => json!({
+            "ok": 1,
+            "width": frame.width,
+            "height": frame.height,
+            "format": "rgba",
+            "b64": base64_encode(&frame.data),
+        })
+        .to_string(),
+        Err(message) => error_line(message),
+    }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let packed = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((packed >> 18) & 63) as usize] as char);
+        out.push(TABLE[((packed >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((packed >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(packed & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 /// Resolve a GStreamer source, or explain the missing feature.
@@ -8328,6 +8373,15 @@ mod tests {
     }
 
     #[test]
+    fn base64_encodes_rfc4648_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
     fn vision_commands_answer_and_refuse_a_non_camera_source() {
         let mut engine = Engine::new();
         let idle = reply(&handle_line(
@@ -8343,6 +8397,16 @@ mod tests {
         ));
         assert_eq!(stopped["ok"], 1, "{stopped}");
         assert_eq!(stopped["vision"]["running"], false);
+
+        let no_frame = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"vision_frame"}"#,
+        ));
+        assert_eq!(no_frame["ok"], 0, "{no_frame}");
+        assert!(
+            no_frame["error"].as_str().unwrap_or("").contains("vision camera"),
+            "a stopped worker has no frame to lend: {no_frame}"
+        );
 
         let refused = reply(&handle_line(
             &mut engine,

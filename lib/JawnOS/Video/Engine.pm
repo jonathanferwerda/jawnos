@@ -259,6 +259,12 @@ sub video_engine_vision_status {
 	return video_engine_command({ cmd => 'video', action => 'vision_status' });
 }
 
+# One packed RGBA frame from the running vision worker, for a browser face
+# check while the engine owns the camera.
+sub video_engine_vision_frame {
+	return video_engine_command({ cmd => 'video', action => 'vision_frame' });
+}
+
 # Change the live MJPEG broadcast encoder's quality in place. `q` is ffmpeg's
 # `-q:v` and `height` caps the output; the worker drops and respawns only the
 # encoder, keeping the listener, its port and every viewer. With no broadcast

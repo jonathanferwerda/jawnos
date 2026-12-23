@@ -151,7 +151,17 @@ The browser wiring and the native face-profile path are the next slice.
   (Studio or vision) leaves.
 - `vision_status` — `running`, capture shape, `frames`, `motion_frames`,
   `motion`, last `error`, `model_dir`, `tflite`, the hand pipeline’s `models`,
-  `model_error`, `hands`, `gesture` and `gesture_score`, and the face
-  pipeline’s `face`, `face_presence`, `face_features` (`rect`, `eyes`, `iris`,
-  `nose`, `mouth`, `mouth_open`, `mouth_raise`), `face_gaze` (`ex`, `ey`,
-  `yaw`, `pitch`, `scale`), `face_models` and `face_error`.
+  `model_error`, `hands`, `gesture`, `gesture_score` and `hand_landmarks`
+  (up to two hands’ 21 normalized points each), and the face pipeline’s
+  `face`, `face_presence`, `face_features` (`rect`, `eyes`, `iris`, `nose`,
+  `mouth`, `mouth_open`, `mouth_raise`), `face_gaze` (`ex`, `ey`, `yaw`,
+  `pitch`, `scale`), `face_models` and `face_error`.
+- `vision_frame` — one packed RGBA camera frame (`width`, `height`, `format`,
+  `b64`) from the running worker, for the page’s browser face check while the
+  engine owns the camera (one device cannot be opened twice).
+
+The page-facing routes are `GET /manager/vision/status`,
+`POST /manager/vision/start`, `POST /manager/vision/stop` and
+`GET /manager/vision/frame`; start chooses the server-side model directory
+(`JAWNOS_VISION_MODEL_DIR`, else `perl/video/vision-models`) and reuses an
+active capture’s device and mode.
