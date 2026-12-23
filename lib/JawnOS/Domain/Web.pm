@@ -582,9 +582,8 @@ sub telephone_contacts_check {
 
 	my $n = 0;
 	my $bridge_contacts = &subs::device_call('contact.list');
-	my $contacts = ($bridge_contacts && ref $bridge_contacts->{'contacts'} eq 'ARRAY')
-		? $bridge_contacts->{'contacts'}
-		: [];
+	return 0 unless $bridge_contacts && ref $bridge_contacts->{'contacts'} eq 'ARRAY';
+	my $contacts = $bridge_contacts->{'contacts'};
 	# Does this number already have a conversation or appointments? A stray
 	# address-book entry with no history still never mints an app.
 	my $has_history = sub {
@@ -640,6 +639,57 @@ sub telephone_contacts_check {
 			$assigned = 1 if ref $res eq 'HASH' && $res->{'ok'} && ($res->{'mail'} || $res->{'appointments'} || $res->{'removed'});
 		}
 		$n++ if $changed || $assigned;
+	}
+
+	# Reverse: a person's lines are written into the phone's own address book
+	# too, so a number added on another machine shows their name on the phone.
+	# A number the phone already holds is left alone; a bare-number app still
+	# standing for a line the person owns is folded into them (its messages and
+	# sms appointments move, and its settings retire with a tombstone so peers
+	# drop the ghost as well).
+	my $norm_phone = sub {
+		my $d = &subs::contact_normalizer('phone', $_[0]);
+		$d = substr $d, -10 if length $d >= 10;
+		return $d;
+	};
+	my %android_numbers;
+	foreach my $c ( @{$contacts} ) {
+		next unless ref $c eq 'HASH';
+		my $d = $norm_phone->($c->{'number'});
+		$android_numbers{$d} = 1 if length $d;
+	}
+	my %person_app;
+	my $person_rows = &subs::db_query("select app from settings where setting in ('pos','mab') and value = 'person'")->hashes || [];
+	foreach my $r ( @{$person_rows} ) {
+		my $app = $r->{'app'} // '';
+		next unless length $app && $app !~ /^\d+$/;
+		$person_app{$app} = 1;
+	}
+	my $self = eval { &subs::self_identity() } || {};
+	delete $person_app{ $self->{'app'} // '' } if length($self->{'app'} // '');
+	delete $person_app{'me'};
+	my $lines = &subs::contact_lines('phone');
+	foreach my $app ( sort keys %person_app ) {
+		next if &subs::app_private_now($app);
+		my @lines = @{ $lines->{$app} || [] };
+		next unless scalar @lines;
+		my $name = &subs::format_name($app);
+		foreach my $line ( @lines ) {
+			my $number = $line->{'value'} // '';
+			my $d = $norm_phone->($number);
+			next unless length $d;
+			my $bare = &subs::db_query('select 1 from settings where app = ? and setting = ? limit 1', $d, 'phone')->hashes->[0]
+				|| &subs::db_query('select 1 from appointments where app = ? limit 1', $d)->hashes->[0];
+			if ($bare) {
+				my $res = &phone_number_assign($number, $app, { skip_contact => 1 });
+				$n++ if ref $res eq 'HASH' && $res->{'ok'} && ($res->{'mail'} || $res->{'appointments'} || $res->{'removed'});
+			}
+			next if $android_numbers{$d};
+			my $saved = eval { &subs::device_call('contact.save', { name => $name, number => $number }, 5) };
+			next unless ref $saved eq 'HASH' && $saved->{'ok'};
+			$android_numbers{$d} = 1;
+			$n++ if ($saved->{'action'} || '') ne 'exists';
+		}
 	}
 	return $n;
 }
@@ -875,9 +925,17 @@ sub phone_number_assign {
 	foreach my $col (qw/account project manufacturer/) {
 		eval { &subs::db_query("update appointments set $col = ?, server_time = ? where $col = ?", $person_app, $now, $digits); };
 	}
-	# the bare-number app is gone once its number names a person
+	# the bare-number app is gone once its number names a person; each row is
+	# retired through setting_deleter so the deletion rides the sync tombstones
 	if ($digits ne $person_app) {
-		$removed = eval { &subs::db_query('delete from settings where app = ?', $digits)->rows; } || 0;
+		my $ghost = eval { &subs::db_query('select app, setting, device, subsetting from settings where app = ?', $digits)->hashes } || [];
+		foreach my $row ( @{$ghost} ) {
+			next unless ref $row eq 'HASH' && defined $row->{'setting'} && length $row->{'setting'};
+			my %key = ( app => $digits, setting => $row->{'setting'}, device => $row->{'device'} // '' );
+			$key{'subsetting'} = $row->{'subsetting'} if defined $row->{'subsetting'} && length $row->{'subsetting'};
+			next unless eval { &subs::setting_deleter(\%key); 1 };
+			$removed++;
+		}
 		eval { &subs::db_query('delete from cache where app = ?', $digits); };
 	}
 	# The phone that holds the manager can write the person into its own

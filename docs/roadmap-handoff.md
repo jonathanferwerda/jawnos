@@ -220,7 +220,9 @@ be assigned to a person from Chat (header + on the conversation or the Unknown
 number row, searching non-private people) and contact sync reassigns its
 messages when a stranger's number is named in the phone's address book
 (`phone_number_assign`); assigning a number also writes that person into the
-phone's own address book through the native `contact.save` bridge.
+phone's own address book through the native `contact.save` bridge, and the
+phone's telephone check writes person lines added on another machine into the
+address book and folds any bare-number ghost into the person.
 
 Still to do:
 - Unknown→known flow polish: the number-app → person rename/merge is in place;

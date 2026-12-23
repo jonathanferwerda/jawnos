@@ -40,6 +40,8 @@ $db->query('create table mailbox (uuid text, phone text, contact text, manager_f
 	. 'status text, server_time text, app text, ost text)');
 $db->query('create table tickets (uuid text, name text, app text, server_time text, ost text)');
 $db->query('create table cache (app text, context text, device text, server_time text, data text)');
+$db->query('create table sync_log (id integer primary key autoincrement, server_time text, signatorial text, tbl text, app text, uuid text, scope text, additional text, ost text)');
+$db->query('create table remote_machines (uuid text, signatorial text, deletions text)');
 my @st = stat($dbfile);
 $gb::database_holder = {
 	server_time => &subs::rightNow(), database => $dbfile,
@@ -67,6 +69,10 @@ setting_row('private_person', 'uuid', 'u-private');
 setting_row('private_person', 'pos', 'person');
 setting_row('5551234', 'phone', '5551234');
 setting_row('888', 'phone', '888');
+setting_row('dana', 'uuid', 'u-dana');
+setting_row('dana', 'pos', 'person');
+setting_row('dana', 'phone', '3334445555');
+setting_row('3334445555', 'phone', '3334445555');
 
 &subs::db_insert('tickets', { uuid => 't-alice', name => 'Alice', app => 'alice', server_time => $now });
 
@@ -79,6 +85,7 @@ setting_row('888', 'phone', '888');
 &subs::db_insert('appointments', { app => '5551234', type => 'sms', timestamp => '1', uuid => 'ap1', server_time => $now });
 &subs::db_insert('appointments', { app => 'alice', type => 'sms', timestamp => '2', uuid => 'ap2', server_time => $now });
 &subs::db_insert('appointments', { app => '888', type => 'sms', timestamp => '3', uuid => 'ap3', server_time => $now });
+&subs::db_insert('appointments', { app => '3334445555', type => 'sms', timestamp => '4', uuid => 'ap4', server_time => $now });
 
 my @sent;
 no warnings 'redefine';
@@ -159,7 +166,13 @@ is(subs::phone_number_assign('5551234', 'nobody_here')->{'error'}, 'no such pers
 }
 
 # --- address-book sync makes the same assignment ------------------------------
+my @contact_saves;
 local *subs::device_call = sub {
+	my ($method, $args) = @_;
+	if (($method // '') eq 'contact.save') {
+		push @contact_saves, { %{ $args || {} } };
+		return { ok => 1, action => 'created' };
+	}
 	return { contacts => [
 		{ name => 'Carol', number => '888' },
 		{ name => 'Alice', number => '5559999' },
@@ -190,6 +203,19 @@ is($ap3->{'app'}, 'carol', 'and its appointment names Carol');
 my $alice_phones = &subs::settings_grabber({ app => 'alice', settings => [ 'phone', 'phones' ] });
 is($alice_phones->{'phone'}, '5551234', 'another contact for Alice does not replace her line');
 like($alice_phones->{'phones'} // '', qr/5559999/, 'it joins her typed number list');
+
+# --- the phone's address book gets the house's person numbers -----------------
+my ($alice_save) = grep { ($_->{'name'} // '') eq 'Alice' && ($_->{'number'} // '') eq '5551234' } @contact_saves;
+ok($alice_save, 'a person line missing from the phone is written to its address book');
+my ($dana_save) = grep { ($_->{'name'} // '') eq 'Dana' && ($_->{'number'} // '') eq '3334445555' } @contact_saves;
+ok($dana_save, 'a number added on another machine reaches the phone contact');
+ok(!(grep { ($_->{'number'} // '') eq '888' } @contact_saves), 'a number already in the phone contact list is left alone');
+my $dana_appt = &subs::db_query("select app from appointments where uuid = ?", 'ap4')->hash;
+is($dana_appt->{'app'}, 'dana', 'a bare-number ghost is folded into the person it now belongs to');
+my $dana_ghost = &subs::db_query("select 1 from settings where app = ?", '3334445555')->hashes;
+is(scalar @{$dana_ghost}, 0, 'and its settings are gone');
+my $tombstones = &subs::db_query("select count(*) as n from sync_log where tbl = ? and app = ?", 'settings', '3334445555')->hash;
+cmp_ok($tombstones->{'n'} || 0, '>', 0, 'with a deletion tombstone so peers drop the ghost too');
 
 # --- the chat surface ---------------------------------------------------------
 my $chat_tpl = source('templates/apps/chat.html.ep');

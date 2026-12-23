@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6917 - contacts: write person numbers into the phone's address book and fold bare-number ghosts
 - v0.1.6916 - workspaces: coalesce roster-push panel rebuilds and clarify share transport
 - v0.1.6915 - chat: write an assigned number into the phone's address book
 - v0.1.6914 - agent-write-mcp: check a Zed profile enables every MCP tool
