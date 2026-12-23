@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6960 - compositor: per-output enable rules, runtime enable/disable and hotplug relayout
 - v0.1.6959 - engine: add A2 pseudo-classes and form-control painting
 - v0.1.6958 - engine: wire a route-bridge page host example on SpiderMonkey
 - v0.1.6957 - compositor: keep an X11 window close from segfaulting the session

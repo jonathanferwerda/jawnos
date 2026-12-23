@@ -113,14 +113,17 @@ and input resets idle.
   one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared
   client; `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it
   when the socket exists.
-- Outputs: `output NAME mode WxH`, `output NAME position X Y` and
-  `output NAME scale S` configure each output when it enables (fixed mode when
-  offered, else custom; scale 0.5..4; `position` places the output in the
-  layout, otherwise auto placement). `outputs` lists the layout box, current
-  mode, scale and offered modes; `output <name> mode <WxH>` switches a mode at
-  runtime and re-lays out layers, the usable area and the background.
+- Outputs: `output NAME mode WxH`, `output NAME position X Y`, `output NAME scale S`
+  and `output NAME enable|disable` (with `output * ...` wildcard rules, later
+  lines win) configure each output when it hotplugs (fixed mode when offered,
+  else custom; scale 0.5..4; `position` places the output in the layout, else
+  auto; a disabled output is neither enabled nor placed and gives its usable
+  area back). `outputs` lists the layout box, current mode, scale and offered
+  modes; `output <name> mode <WxH>` / `output <name> enable|disable` change it
+  at runtime and re-lay out layers, the usable area and the background.
   `jawnos-display` uses that pair on the compositor session
-  (`jawnos-compositor-ctl outputs [--json]` / `output <name> mode <WxH>`).
+  (`jawnos-compositor-ctl outputs [--json]` / `output <name> mode <WxH>` /
+  `output <name> enable|disable`).
 - `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets
   the compositor's background layer; `jawnos-wallpaper` feeds it on the
   compositor session (Sway keeps `swaybg`). The main page sees
@@ -157,7 +160,7 @@ and input resets idle.
 - Close/pile animations, JawnOS title bars and their window controls
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
-- Input/desktop conventions: per-output enable rules and hotplug,
-  xdg-decoration, portal/screencopy (keyboard layout and pointer/touchpad
-  settings come from the Sway config; touch, tablet-as-pointer and XWayland
-  are in; tablet-v2 pen and pads are next).
+- Input/desktop conventions: xdg-decoration,
+  portal/screencopy (keyboard layout and pointer/touchpad settings come from
+  the Sway config; touch, tablet-as-pointer, XWayland and per-output
+  enable/hotplug rules are in; tablet-v2 pen and pads are next).

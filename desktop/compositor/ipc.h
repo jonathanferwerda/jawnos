@@ -63,6 +63,8 @@ struct jw_ipc_ops {
 		size_t *count);
 	bool (*output_mode)(void *data, const char *name, int width, int height,
 		int *applied_width, int *applied_height, char *err, size_t errlen);
+	bool (*output_enable)(void *data, const char *name, bool enabled,
+		char *err, size_t errlen);
 };
 
 void jw_ipc_default_socket_path(char *buf, size_t len);

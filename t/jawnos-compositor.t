@@ -96,9 +96,9 @@ like($main_c, qr/jw_config_for_output\(wlr_output->name, &cfg\)/,
 	'the output picks its configured mode, position and scale');
 like($main_c, qr/wlr_output_state_set_scale\(&state, cfg\.scale\)/,
 	'setting the configured scale');
-like($main_c, qr/wlr_output_layout_add\(server->output_layout,/,
+like($main_c, qr/wlr_output_layout_add\(\s*server->output_layout,/,
 	'and placing the output at the configured position');
-like($main_c, qr/wlr_output_layout_add_auto\(server->output_layout,/,
+like($main_c, qr/wlr_output_layout_add_auto\(\s*server->output_layout,/,
 	'falling back to auto placement when unconfigured');
 like($main_c, qr/primary_contains_origin/,
 	'and the primary usable area is the output containing the origin');
@@ -112,6 +112,19 @@ like($main_c, qr/static bool ipc_outputs_cb\(/,
 	'with an IPC outputs listing');
 like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name, int width,/,
 	'and a runtime output-mode change');
+like($main_c, qr/static bool ipc_output_enable_cb\(void \*data, const char \*name,/,
+	'and a runtime output enable/disable');
+like($main_c, qr/output_attach_layout_scene\(server, output, &cfg,/,
+	'with a shared attach helper that honours the configured position');
+like($main_c, qr/output_detach_layout_scene\(server, output\)/,
+	'and a detach helper removing the scene output and layout entry');
+like($config_h, qr/\tbool has_enabled;/,
+	'per-output enable rules live beside mode/position/scale');
+like($config_c, qr/strcmp\(name, "\*"\) == 0/,
+	'with a wildcard selector applying to every output');
+like($main_c, qr/disabled by config/,
+	'an output disabled by config is not enabled on add');
+like($main_c, qr/static void output_request_state/, 'hotplug/mode requests re-arrange' );
 like($main_c, qr/static void stop_startup_child\(pid_t pid\)/,
 	'and the compositor stops its startup child on exit');
 like($main_c, qr/server\.startup_pid = pid/, 'tracking the --startup child pid');

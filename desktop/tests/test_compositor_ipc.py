@@ -586,6 +586,33 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(compositor_ipc.output_mode("HDMI-1", "x", 1)["error"],
                          "bad mode")
 
+    def test_output_enable_sends_state_and_ctl_enable(self):
+        fake = FakeCompositor([
+            {"ok": True, "name": "HDMI-1", "enabled": False},
+            {"ok": True, "name": "HDMI-1", "enabled": True},
+        ])
+        out = io.StringIO()
+        try:
+            res = compositor_ipc.output_enable("HDMI-1", False,
+                                               path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertFalse(res["enabled"])
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "output", "HDMI-1", "enable", "--socket",
+                    fake.path]), 0)
+            self.assertEqual(fake.requests, [
+                "output HDMI-1 disable",
+                "output HDMI-1 enable",
+            ])
+            self.assertIn("HDMI-1 enabled", out.getvalue())
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.output_enable("", True)["error"],
+                         "bad output")
+        self.assertEqual(compositor_ipc.output_enable("HDMI 1", True)["error"],
+                         "bad output")
+
     def test_compositor_ctl_outputs_json_and_output_main(self):
         fake = FakeCompositor([
             {"ok": True, "outputs": [

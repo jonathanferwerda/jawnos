@@ -9,6 +9,8 @@
  *   output DP-3 position 0 0
  *   output HDMI-1 position 1366 0
  *   output HDMI-1 scale 2
+ *   output * enable
+ *   output DP-3 disable
  */
 #ifndef JAWNOS_CONFIG_H
 #define JAWNOS_CONFIG_H
@@ -25,6 +27,8 @@ struct jw_output_config {
 	int y;
 	bool has_scale;
 	double scale;
+	bool has_enabled;
+	bool enabled;
 };
 
 bool jw_parse_output_mode_line(const char *line, char *name, size_t name_len,

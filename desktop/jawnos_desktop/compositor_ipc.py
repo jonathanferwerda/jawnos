@@ -351,6 +351,23 @@ def output_rows(response):
     return out
 
 
+def output_enable(name, enabled, path=None, timeout=2.0):
+    """Enable or disable one output over the compositor IPC."""
+    ident = str(name or "").strip()
+    if not ident or any(ch.isspace() for ch in ident):
+        return {"ok": False, "error": "bad output"}
+    state = bool(enabled)
+    res = request("output %s %s" % (ident,
+                                    "enable" if state else "disable"),
+                  timeout=timeout, path=path)
+    if not res.get("ok"):
+        return {"ok": False,
+                "error": res.get("error")
+                or "could not change the output state"}
+    return {"ok": True, "name": ident,
+            "enabled": bool(res.get("enabled", state))}
+
+
 def outputs(path=None):
     """The compositor's outputs: layout box, current mode and offered modes."""
     return output_rows(request("outputs", path=path))

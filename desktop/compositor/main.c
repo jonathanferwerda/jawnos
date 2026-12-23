@@ -246,6 +246,7 @@ struct jw_output {
 	struct jw_server *server;
 	struct wlr_output *wlr_output;
 	struct wlr_scene_output *scene_output;
+	struct wlr_output_layout_output *layout_output;
 	bool lock_frame_done;
 	struct wl_listener frame;
 	struct wl_listener request_state;
@@ -979,6 +980,9 @@ static void arrange_layers(struct jw_server *server) {
 	bool primary_contains_origin = false;
 	struct jw_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
+		if (!output->wlr_output->enabled) {
+			continue;
+		}
 		struct wlr_box full;
 		wlr_output_layout_get_box(server->output_layout,
 			output->wlr_output, &full);
@@ -1158,6 +1162,9 @@ static bool server_layout_box(struct jw_server *server, struct wlr_box *out) {
 	int min_x = 0, min_y = 0, max_x = 0, max_y = 0;
 	struct jw_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
+		if (!output->wlr_output->enabled) {
+			continue;
+		}
 		struct wlr_box box;
 		wlr_output_layout_get_box(server->output_layout,
 			output->wlr_output, &box);
@@ -2292,15 +2299,17 @@ static bool ipc_outputs_cb(void *data, struct jw_output_row *rows, size_t max,
 		memset(row, 0, sizeof(*row));
 		snprintf(row->name, sizeof(row->name), "%s",
 			wlr_output->name);
-		struct wlr_box box;
-		wlr_output_layout_get_box(server->output_layout, wlr_output,
-			&box);
-		row->x = box.x;
-		row->y = box.y;
-		row->width = box.width;
-		row->height = box.height;
-		row->scale = wlr_output->scale;
 		row->enabled = wlr_output->enabled;
+		if (output->layout_output != NULL && row->enabled) {
+			struct wlr_box box;
+			wlr_output_layout_get_box(server->output_layout, wlr_output,
+				&box);
+			row->x = box.x;
+			row->y = box.y;
+			row->width = box.width;
+			row->height = box.height;
+		}
+		row->scale = wlr_output->scale;
 		if (wlr_output->current_mode != NULL) {
 			row->mode_width = wlr_output->current_mode->width;
 			row->mode_height = wlr_output->current_mode->height;
@@ -2346,6 +2355,59 @@ static struct jw_output *output_by_name(struct jw_server *server,
 	return NULL;
 }
 
+static void output_detach_layout_scene(struct jw_server *server,
+		struct jw_output *output) {
+	if (output->scene_output != NULL) {
+		wlr_scene_output_destroy(output->scene_output);
+		output->scene_output = NULL;
+	}
+	if (output->layout_output != NULL) {
+		wlr_output_layout_remove(server->output_layout,
+			output->wlr_output);
+		output->layout_output = NULL;
+	}
+}
+
+static bool output_attach_layout_scene(struct jw_server *server,
+		struct jw_output *output, const struct jw_output_config *cfg,
+		bool have_cfg) {
+	if (output->layout_output != NULL && output->scene_output != NULL) {
+		return true;
+	}
+	if (have_cfg && cfg != NULL && cfg->has_position) {
+		output->layout_output = wlr_output_layout_add(
+			server->output_layout, output->wlr_output, cfg->x, cfg->y);
+		if (output->layout_output != NULL) {
+			wlr_log(WLR_INFO, "output %s placed at %d,%d",
+				output->wlr_output->name, cfg->x, cfg->y);
+		}
+	} else {
+		output->layout_output = wlr_output_layout_add_auto(
+			server->output_layout, output->wlr_output);
+	}
+	if (output->layout_output == NULL) {
+		return false;
+	}
+	output->scene_output = wlr_scene_output_create(server->scene,
+		output->wlr_output);
+	if (output->scene_output == NULL) {
+		wlr_output_layout_remove(server->output_layout,
+			output->wlr_output);
+		output->layout_output = NULL;
+		return false;
+	}
+	wlr_scene_output_layout_add_output(server->scene_layout,
+		output->layout_output, output->scene_output);
+	return true;
+}
+
+static void output_relayout(struct jw_server *server) {
+	arrange_layers(server);
+	lock_update_backdrop(server);
+	background_update_layout(server);
+	schedule_frames(server);
+}
+
 static bool ipc_output_mode_cb(void *data, const char *name, int width,
 		int height, int *applied_width, int *applied_height, char *err,
 		size_t errlen) {
@@ -2380,6 +2442,16 @@ static bool ipc_output_mode_cb(void *data, const char *name, int width,
 		return false;
 	}
 	wlr_output_state_finish(&state);
+	if (output->layout_output == NULL) {
+		struct jw_output_config cfg;
+		bool have_cfg = jw_config_for_output(wlr_output->name, &cfg);
+		if (!output_attach_layout_scene(server, output, &cfg,
+				have_cfg)) {
+			snprintf(err, errlen, "could not attach output %s",
+				name);
+			return false;
+		}
+	}
 	struct wlr_box box;
 	wlr_output_layout_get_box(server->output_layout, wlr_output, &box);
 	wlr_log(WLR_INFO, "output %s mode %dx%d (%d,%d %dx%d)",
@@ -2394,10 +2466,50 @@ static bool ipc_output_mode_cb(void *data, const char *name, int width,
 			? wlr_output->current_mode->height
 			: wlr_output->height;
 	}
-	arrange_layers(server);
-	lock_update_backdrop(server);
-	background_update_layout(server);
-	schedule_frames(server);
+	output_relayout(server);
+	return true;
+}
+
+static bool ipc_output_enable_cb(void *data, const char *name,
+		bool enabled, char *err, size_t errlen) {
+	struct jw_server *server = data;
+	struct jw_output *output = name != NULL
+		? output_by_name(server, name) : NULL;
+	if (output == NULL) {
+		snprintf(err, errlen, "no such output");
+		return false;
+	}
+	struct wlr_output *wlr_output = output->wlr_output;
+	if (wlr_output->enabled == enabled
+			&& ((enabled && output->layout_output != NULL)
+				|| (!enabled && output->layout_output == NULL))) {
+		return true;
+	}
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, enabled);
+	if (!wlr_output_commit_state(wlr_output, &state)) {
+		wlr_output_state_finish(&state);
+		snprintf(err, errlen, "could not %s output %s",
+			enabled ? "enable" : "disable", name);
+		return false;
+	}
+	wlr_output_state_finish(&state);
+	if (enabled) {
+		struct jw_output_config cfg;
+		bool have_cfg = jw_config_for_output(wlr_output->name, &cfg);
+		if (!output_attach_layout_scene(server, output, &cfg,
+				have_cfg)) {
+			snprintf(err, errlen, "could not attach output %s",
+				name);
+			return false;
+		}
+	} else {
+		output_detach_layout_scene(server, output);
+	}
+	wlr_log(WLR_INFO, "output %s %s", name,
+		enabled ? "enabled" : "disabled");
+	output_relayout(server);
 	return true;
 }
 
@@ -2689,6 +2801,7 @@ static void ipc_start(struct jw_server *server) {
 		.page_snapshot = ipc_page_snapshot_cb,
 		.outputs = ipc_outputs_cb,
 		.output_mode = ipc_output_mode_cb,
+		.output_enable = ipc_output_enable_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
 		NULL);
@@ -3585,8 +3698,26 @@ static void output_frame(struct wl_listener *listener, void *data) {
 static void output_request_state(struct wl_listener *listener, void *data) {
 	struct jw_output *output =
 		wl_container_of(listener, output, request_state);
+	struct jw_server *server = output->server;
 	const struct wlr_output_event_request_state *event = data;
-	wlr_output_commit_state(output->wlr_output, event->state);
+	if (!wlr_output_commit_state(output->wlr_output, event->state)) {
+		return;
+	}
+	if (server->shutting_down) {
+		return;
+	}
+	if (output->wlr_output->enabled) {
+		if (output->layout_output == NULL) {
+			struct jw_output_config cfg;
+			bool have_cfg = jw_config_for_output(
+				output->wlr_output->name, &cfg);
+			output_attach_layout_scene(server, output, &cfg,
+				have_cfg);
+		}
+	} else if (output->layout_output != NULL) {
+		output_detach_layout_scene(server, output);
+	}
+	output_relayout(server);
 }
 
 static void output_destroy(struct wl_listener *listener, void *data) {
@@ -3600,9 +3731,13 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	if (!server->shutting_down) {
 		if (output->scene_output != NULL) {
 			wlr_scene_output_destroy(output->scene_output);
+			output->scene_output = NULL;
 		}
-		wlr_output_layout_remove(server->output_layout,
-			output->wlr_output);
+		if (output->layout_output != NULL) {
+			wlr_output_layout_remove(server->output_layout,
+				output->wlr_output);
+			output->layout_output = NULL;
+		}
 	}
 	free(output);
 	if (!server->shutting_down) {
@@ -3620,9 +3755,10 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
-	wlr_output_state_set_enabled(&state, true);
 	struct jw_output_config cfg;
 	bool have_cfg = jw_config_for_output(wlr_output->name, &cfg);
+	bool enabled = !(have_cfg && cfg.has_enabled && !cfg.enabled);
+	wlr_output_state_set_enabled(&state, enabled);
 	bool custom = false;
 	struct wlr_output_mode *mode = NULL;
 	if (have_cfg && cfg.has_mode) {
@@ -3655,8 +3791,8 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		wlr_output_state_set_scale(&state, cfg.scale);
 	}
 	if (!wlr_output_commit_state(wlr_output, &state)) {
-		wlr_log(WLR_ERROR, "could not enable output %s",
-			wlr_output->name);
+		wlr_log(WLR_ERROR, "could not %s output %s",
+			enabled ? "enable" : "configure", wlr_output->name);
 	}
 	wlr_output_state_finish(&state);
 
@@ -3672,30 +3808,23 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
 	wl_list_insert(&server->outputs, &output->link);
 
-	struct wlr_output_layout_output *l_output = NULL;
-	if (have_cfg && cfg.has_position) {
-		l_output = wlr_output_layout_add(server->output_layout,
-			wlr_output, cfg.x, cfg.y);
-		wlr_log(WLR_INFO, "output %s placed at %d,%d",
-			wlr_output->name, cfg.x, cfg.y);
-	} else {
-		l_output = wlr_output_layout_add_auto(server->output_layout,
-			wlr_output);
-	}
 	if (have_cfg && cfg.has_scale) {
 		wlr_log(WLR_INFO, "output %s scale %.2f", wlr_output->name,
 			cfg.scale);
 	}
-	struct wlr_scene_output *scene_output =
-		wlr_scene_output_create(server->scene, wlr_output);
-	output->scene_output = scene_output;
-	wlr_scene_output_layout_add_output(server->scene_layout, l_output,
-		scene_output);
-	wlr_log(WLR_INFO, "output %s ready", wlr_output->name);
-	arrange_layers(server);
-	lock_update_backdrop(server);
-	background_update_layout(server);
-	if (server->locked) {
+	if (enabled) {
+		if (!output_attach_layout_scene(server, output, &cfg,
+				have_cfg)) {
+			wlr_log(WLR_ERROR, "could not place output %s",
+				wlr_output->name);
+		}
+		wlr_log(WLR_INFO, "output %s ready", wlr_output->name);
+	} else {
+		wlr_log(WLR_INFO, "output %s disabled by config",
+			wlr_output->name);
+	}
+	output_relayout(server);
+	if (server->locked && enabled) {
 		output->lock_frame_done = false;
 		schedule_frames(server);
 	}

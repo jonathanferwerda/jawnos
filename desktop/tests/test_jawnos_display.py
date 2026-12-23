@@ -43,6 +43,14 @@ class FakeCompositor:
             return {"ok": False, "error": "empty command"}
         if tokens[0] == "outputs":
             return {"ok": True, "outputs": self.outputs}
+        if tokens[0] == "output" and len(tokens) == 3 and tokens[2] in ("enable", "disable"):
+            name = tokens[1]
+            state = tokens[2] == "enable"
+            for row in self.outputs:
+                if row["name"] == name:
+                    row["enabled"] = state
+                    return {"ok": True, "name": name, "enabled": state}
+            return {"ok": False, "error": "no such output"}
         if tokens[0] == "output" and len(tokens) == 4 and tokens[2] == "mode":
             name, mode = tokens[1], tokens[3]
             try:
@@ -175,6 +183,18 @@ class DisplayCompositorTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stdout.strip(), "1920x1080")
             self.assertIn("output HDMI-1 mode 1920x1080", fake.requests)
+        finally:
+            fake.close()
+
+    def test_once_enables_a_disabled_output(self):
+        fake = FakeCompositor([output_row(
+            "HDMI-1", "", ["1366x768"], enabled=False)])
+        try:
+            proc = self.run_display(fake, "--once")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("output HDMI-1 enable", fake.requests)
+            self.assertIn("output HDMI-1 mode 1360x768", fake.requests)
+            self.assertTrue(fake.outputs[0]["enabled"])
         finally:
             fake.close()
 

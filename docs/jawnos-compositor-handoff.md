@@ -21,8 +21,8 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Page-window reporting | `public/js/manager/taskbar/03_page_windows.js` + `desktop/jawnos_desktop/native_windows.py` (`report_page_windows`) + `desktop/compositor/ipc.c` | the compositor session marks `JawnDesktop.hostWindows`; the page reports its `.wind`/`.assistant_view` rows (id, app, title, desk number, rect, z, visible) over the `page_windows` bridge action, which sends `page-windows clear` and `page-window ...` to the compositor |
 | Page content surfaces | `desktop/compositor/main.c` (`toplevel_sync_role`, `restack_windows`) + `desktop/compositor/ipc.c` + `desktop/jawnos_desktop/compositor_ipc.py` | a toplevel with xdg app_id `jawnos-window:<page id>` (or a title starting with that prefix) binds to that page-window row instead of entering the native window table; the compositor places and sizes it at the row's rect, shows it only on the row's active desk and reported visibility, orders it with native toplevels by the merged stack (focus restacks by row order), marks rows `occluded` when a higher visible row covers them, gives it keyboard focus and a per-window capture (`page-focus`, `page-snapshot`), and the `list` row reports `surface`/`focused`/effective `visible`/`occluded`; `list`/`status` advertise `page_surfaces:true` |
 | Per-window content views | `desktop/jawnos_desktop/content_views.py` + `desktop/jawnos_desktop/qt_shell.py` + `lib/JawnOS/Controller/manager_misc4.pm` + `templates/layouts/manager.html.ep` | on the compositor session the Qt shell opens one top-level Manager view per reported page window in solo mode (`/manager?solo=1&app=...&timestamp=...`); the view binds its surface by the `jawnos-window:` title prefix, the coordinator stops painting that `.wind` (`host_surface_window`), and hidden/occluded rows hide (unmap) the view, so they produce no frames |
-| Output config | `desktop/compositor/config.c` / `config.h` | reads `output NAME mode WxH`, `output NAME position X Y` and `output NAME scale S` from the per-machine config dir (`config` then `config.d/*.conf` sorted by name; later lines win); fixed mode when offered, custom mode otherwise; scale is applied at output enable and a configured position places the output in the layout instead of auto placement. The output whose layout box contains origin 0,0 is primary and supplies the WM usable area (other outputs still get layers, background, lock surfaces and per-output `screenshot`); removing an output destroys its scene output and layout entry and re-arranges |
-| Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` + `desktop/jawnos_desktop/compositor_ctl.py` | on the compositor session reads outputs over IPC (`outputs`) and sets safe modes with `output <name> mode <WxH>` for `--once`/`--list`/`--cycle`/`--watch`; Sway keeps `swaymsg`, X11 keeps `xrandr` |
+| Output config | `desktop/compositor/config.c` / `config.h` | reads `output NAME mode WxH`, `output NAME position X Y`, `output NAME scale S` and `output NAME enable|disable` (plus `output * ...` wildcard rules) from the per-machine config dir (`config` then `config.d/*.conf` sorted by name; later lines win); fixed mode when offered, custom mode otherwise; scale is applied at output enable and a configured position places the output in the layout instead of auto placement; a disabled output is not enabled or placed. The output whose layout box contains origin 0,0 is primary and supplies the WM usable area (other outputs still get layers, background, lock surfaces and per-output `screenshot`); removing an output destroys its scene output and layout entry and re-arranges. Runtime mode/enable changes and output state requests share `output_attach_layout_scene`/`output_detach_layout_scene` and re-arrange |
+| Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` + `desktop/jawnos_desktop/compositor_ctl.py` | on the compositor session reads outputs over IPC (`outputs`), enables a disabled output and sets safe modes with `output <name> enable` / `output <name> mode <WxH>` for `--once`/`--list`/`--cycle`/`--watch`; Sway keeps `swaymsg`, X11 keeps `xrandr` |
 | Input settings | `desktop/compositor/input_config.c` / `input_config.h` + `main.c` (`server_new_keyboard`, `server_configure_pointer`) | reads the Sway `input "<selector>" { ... }` blocks from `$JAWNOS_SWAY_CONFIG` else `~/.config/sway/config` + `config.d/`: keyboard xkb layout/variant/options and pointer/touchpad tap, natural scroll, left-handed, DWT, middle emulation, accel profile and pointer speed via libinput. Rule order and selectors (`type:keyboard`, `type:pointer`, `type:touchpad`, `*`, device name) follow Sway |
 | Touch and tablet | `desktop/compositor/main.c` (`server_new_input`, `server_new_touch`, `server_cursor_touch_*`, `server_cursor_tablet_*`, `titlebar_touch_press`, `titlebar_press`) | touch devices attach to the cursor and forward to `wl_touch` through `wlr_seat_touch_notify_down/motion/up/frame` (surface-local coords, lock surface target while locked, title-bar control buttons tap like a click); the seat advertises `TOUCH` while a touch device is attached. Tablet tools attach to the cursor and are emulated as a left pointer: proximity/axis warp the cursor, tip maps to `BTN_LEFT`, side buttons forward as pointer buttons, and title-bar buttons/drag work. Tablet pads, tablet-v2 (pressure/tilt) and touch title-bar dragging are still open |
 | XWayland | `desktop/compositor/main.c` (`server_new_xwayland_surface`, `x11_surface_*`, `xwayland_ready`) | `wlr_xwayland_create(..., lazy=true)` starts XWayland on demand and exports `DISPLAY`; X11 windows join the same `toplevels` list and `wm.c` model as native Wayland toplevels (floating, frame/title bar, focus, IPC `list`/`close`/`minimize`/`fullscreen`, Guide capture). Geometry is pushed back with `wlr_xwayland_surface_configure`; title/class, configure/move/resize/minimize/maximize/fullscreen/activate requests are handled; override-redirect windows are placed directly without a frame or model row. XWayland restarts lazily when its last client leaves (`Restarting Xwayland (lazy)`), so a connection/closing check should cover the session |
@@ -30,7 +30,7 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Per-window capture | `desktop/compositor/main.c` (`capture_region_ppm`, `ipc_snapshot_cb`, `ipc_screenshot_cb`) | `snapshot <id> <path> [scale]` composites the toplevel's scene subtree (subsurfaces/popups, transform, source box, destination size, opacity) into a binary PPM P6 with returned `x`/`y` origin; `screenshot <path> [output]` captures the visible output; both refuse while locked |
 | Build | `desktop/compositor/build.sh` + `build-lock.sh` | `build.sh`: `pkg-config wlroots-0.20` + `wayland-server` + `xkbcommon`, generates the layer-shell header; `build-lock.sh`: `wayland-client` + `cairo` + `wayland-scanner`, generates the vendored `ext-session-lock-v1` client header/code and builds `jawnos-lock-ui`. Both take `--if-stale` (answer `fresh:` when the binary is current), stage atomically, and print `built:` for the git watcher |
 | Lock screen | `desktop/compositor/lock_ui.c` + `desktop/jawnos_desktop/lock.py` + `desktop/jawnos-lock` | `jawnos-lock-ui` takes `ext-session-lock-v1` and draws the Cairo padlock frame; `jawnos-lock` drives it: locks this screen by default (`--scope all` locks the whole house) through `/manager/lock_session` using this machine's paired device id, asks paired devices through `padlock_phone_show`, polls `padlock_state`, sends `unlock` when the screen opens |
-| Compositor power control | `desktop/jawnos-compositor-ctl` + `desktop/jawnos_desktop/compositor_ctl.py` | `dpms on|off`, `background`, `status`, `outputs [--json]` and `output <name> mode <WxH>` over the IPC socket for `jawnos-idle`, `jawnos-display` and the Power idle policy |
+| Compositor power control | `desktop/jawnos-compositor-ctl` + `desktop/jawnos_desktop/compositor_ctl.py` | `dpms on|off`, `background`, `status`, `outputs [--json]`, `output <name> mode <WxH>` and `output <name> enable|disable` over the IPC socket for `jawnos-idle`, `jawnos-display` and the Power idle policy |
 | Session wrapper | `desktop/wayland/jawnos-compositor-session` | builds the compositor and lock surface with `--if-stale`, so a missing binary is built and a stale one is rebuilt after a pull; exports cursor/desktop env, supports `--dry-run`, execs compositor with `--startup <services>` |
 | Session services | `desktop/wayland/jawnos-compositor-session-services` | starts polkit agent, `jawnos-display --once`, `jawnos-session` (audio/jawn/desktop), `jawnos-wallpaper`, `jawnos-shell`, `jawnos-usage` (retrying while an old session still holds its lock), `jawnos-idle`; waits for the desktop session and tears the rest down; trap exits on TERM/INT/HUP; exports WAYLAND_DISPLAY/XDG_CURRENT_DESKTOP/XDG_SESSION_TYPE/XDG_RUNTIME_DIR to systemd --user |
 | LightDM entry | `desktop/wayland/jawnos-compositor.desktop.in` | `Name=JawnOS Compositor`, `Exec=@SESSION@`, `DesktopNames=jawnos`; installed on the table as `/usr/share/wayland-sessions/jawnos-compositor.desktop` |
@@ -131,6 +131,12 @@ Commands (text lines):
   fixed mode, else a custom mode), then re-lay out layers, the usable area and
   the background; `{"ok":true,"name":"HDMI-1","mode":"1366x768"}`. A bad
   mode or unknown output is `{"ok":false,"error":"..."}`.
+- `output <name> enable|disable` — enable or disable one output at runtime;
+  enabling commits the output and attaches its scene output/layout entry
+  (at the configured position when present), disabling detaches both and
+  gives its usable area back; `{"ok":true,"name":"HDMI-1","enabled":true}`.
+  Disabled outputs still appear in `outputs` with `enabled:false` and a zero
+  layout box.
 - `background plain <#RRGGBB>` (alias `colour`/`color`) — set the solid
   background colour (clears any picture); `{"ok":true,"background":"plain","colour":"#..."}`.
 - `background image <path> [<#RRGGBB>]` — load an 8-bit binary PPM P6 picture
@@ -192,13 +198,18 @@ The matching fixed mode is selected when the output offers it; otherwise a
 custom mode of that size is set, and the log names the choice. `position X Y`
 places the output in the wlroots layout at that coordinate (outputs without a
 position keep auto placement); `scale S` (0.5..4) is applied when the output is
-enabled. The table's TV needs `1366x768` (create
+enabled. `enable`/`disable` (and the `*` wildcard selector) decide whether a
+hotplugged output is enabled at all; later lines win, so `output * enable` then
+`output DP-2 disable` works. An output state request (hotplug/mode change) is
+re-committed and re-arranges layers, usable area and background. The table's TV
+needs `1366x768` (create
 `~/.config/jawnos-compositor/config.d/10-output.conf`); the old Sway rule in
 `~/.config/sway/config.d/10-output.conf` remains for the Sway fallback.
 
 On the compositor session `jawnos-display` reads the outputs over IPC
-(`jawnos-compositor-ctl outputs --json`) and sets safe modes with
-`output <name> mode <WxH>` for `--once`, `--list`, `--cycle` and `--watch`;
+(`jawnos-compositor-ctl outputs --json`), enables a disabled output and sets
+safe modes with `output <name> enable` / `output <name> mode <WxH>` for
+`--once`, `--list`, `--cycle` and `--watch`;
 the session services run `jawnos-display --once` at startup. Sway keeps
 `swaymsg` and X11 keeps `xrandr`.
 
@@ -443,12 +454,11 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
    coordinator WebEngine page for the “no web-engine process” exit (engine
    work). Design and slices: `docs/compositor-backed-engine.md`.
 2. **Input/desktop conventions:** xdg-decoration/CSD;
-   portal/screencopy/screenshot; per-output enable rules and hotplug
-   reconfiguration beyond the config-time mode/position/scale (keyboard layout
-   and pointer/touchpad settings come from the Sway config; touch,
-   tablet-as-pointer and XWayland are in — tablet-v2 pressure/tilt, tablet
-   pads and touch title-bar drag remain; `jawnos-display` now configures the
-   compositor too). (`ext-session-lock-v1`, idle/inhibit, the padlock lock
+   portal/screencopy/screenshot (keyboard layout and pointer/touchpad settings
+   come from the Sway config; touch, tablet-as-pointer, XWayland and per-output
+   enable/hotplug rules are in — tablet-v2 pressure/tilt, tablet pads and
+   touch title-bar drag remain; `jawnos-display` configures the compositor too).
+   (`ext-session-lock-v1`, idle/inhibit, the padlock lock
    client and DPMS are in now; the live LightDM lock/unlock by another device's
    fingerprint is verified on the table.)
 3. **Session hardening:** verify portal/Qt app id (`jawnos-session` app info

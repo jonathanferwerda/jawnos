@@ -248,6 +248,16 @@ static void test_output_layout_config(void) {
 		sizeof(name), &cfg));
 	CHECK(!jw_parse_output_line("output HDMI-1 mode 1366x768 junk", name,
 		sizeof(name), &cfg));
+	memset(&cfg, 0, sizeof(cfg));
+	CHECK(jw_parse_output_line("output HDMI-1 enable\n", name,
+		sizeof(name), &cfg));
+	CHECK(cfg.has_enabled && cfg.enabled);
+	memset(&cfg, 0, sizeof(cfg));
+	CHECK(jw_parse_output_line("output HDMI-1 disable\n", name,
+		sizeof(name), &cfg));
+	CHECK(cfg.has_enabled && !cfg.enabled);
+	CHECK(!jw_parse_output_line("output HDMI-1 enable junk", name,
+		sizeof(name), &cfg));
 
 	char dir[] = "/tmp/jw-output-cfg-XXXXXX";
 	CHECK(mkdtemp(dir) != NULL);
@@ -283,6 +293,24 @@ static void test_output_layout_config(void) {
 	unlink(second);
 	rmdir(sub);
 	rmdir(dir);
+
+	char wdir[] = "/tmp/jw-output-wild-XXXXXX";
+	CHECK(mkdtemp(wdir) != NULL);
+	char wpath[400];
+	snprintf(wpath, sizeof(wpath), "%s/config", wdir);
+	fh = fopen(wpath, "w");
+	CHECK(fh != NULL);
+	if (fh != NULL) {
+		fputs("output * enable\noutput HDMI-1 disable\n", fh);
+		fclose(fh);
+	}
+	setenv("JAWNOS_COMPOSITOR_CONFIG_DIR", wdir, 1);
+	CHECK(jw_config_for_output("DP-3", &cfg));
+	CHECK(cfg.has_enabled && cfg.enabled);
+	CHECK(jw_config_for_output("HDMI-1", &cfg));
+	CHECK(cfg.has_enabled && !cfg.enabled);
+	unlink(wpath);
+	rmdir(wdir);
 }
 
 static void test_usable_area_change_relayouts(void) {

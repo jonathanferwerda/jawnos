@@ -74,6 +74,15 @@ bool jw_parse_output_line(const char *line, char *name, size_t name_len,
 		out->y = y;
 		return true;
 	}
+	if (strcmp(option, "enable") == 0 || strcmp(option, "disable") == 0) {
+		if (!rest_is_blank(rest)) {
+			return false;
+		}
+		snprintf(name, name_len, "%s", token);
+		out->has_enabled = true;
+		out->enabled = strcmp(option, "enable") == 0;
+		return true;
+	}
 	if (strcmp(option, "scale") == 0) {
 		double scale = 0.0;
 		int used = 0;
@@ -124,7 +133,8 @@ static bool read_config_file(const char *path, const char *output_name,
 	while (fgets(line, sizeof(line), fh) != NULL) {
 		struct jw_output_config cfg = *out;
 		if (jw_parse_output_line(line, name, sizeof(name), &cfg)
-				&& strcmp(name, output_name) == 0) {
+				&& (strcmp(name, output_name) == 0
+					|| strcmp(name, "*") == 0)) {
 			*out = cfg;
 			found = true;
 		}

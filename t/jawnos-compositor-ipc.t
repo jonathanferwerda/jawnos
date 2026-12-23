@@ -164,26 +164,36 @@ like($ipc_h, qr/bool \(\*outputs\)\(void \*data, struct jw_output_row \*rows, si
 	'and lists outputs through a callback');
 like($ipc_h, qr/bool \(\*output_mode\)\(void \*data, const char \*name, int width, int height,/,
 	'and sets an output mode');
+like($ipc_h, qr/bool \(\*output_enable\)\(void \*data, const char \*name, bool enabled,/,
+	'and enables or disables an output');
 like($ipc_c, qr/strcmp\(cmd, "outputs"\) == 0/, 'outputs is a command');
 like($ipc_c, qr/strcmp\(cmd, "output"\) == 0/, 'output is a command');
 like($ipc_c, qr/usage: output <name> mode <WxH>/, 'output documents its grammar');
+like($ipc_c, qr/\| output <name> enable\|disable/, 'and the enable/disable form');
 like($ipc_c, qr/parse_mode_wh\(tokens\[3\], &w, &h\)/, 'and validates the WxH mode');
 like($ipc_c, qr/\\"mode_width\\":%d/, 'outputs reports the current mode');
 like($ipc_c, qr/\\"modes\\":\[/, 'and the offered modes');
 like($main_c, qr/static bool ipc_outputs_cb\(/, 'main lists outputs');
 like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name, int width,/,
 	'and sets one output mode');
+like($main_c, qr/static bool ipc_output_enable_cb\(void \*data, const char \*name,/,
+	'and enables or disables one output');
 like($main_c, qr/wlr_output_state_set_custom_mode\(&state, width, height, 0\)/,
 	'with a custom mode fallback');
 like($main_c, qr/\.outputs = ipc_outputs_cb,/, 'the outputs callback is registered');
 like($main_c, qr/\.output_mode = ipc_output_mode_cb,/, 'and the output-mode callback');
+like($main_c, qr/\.output_enable = ipc_output_enable_cb,/, 'and the output-enable callback');
 like($client, qr/^def outputs\(path=None\):/m, 'the client lists outputs');
 like($client, qr/^def output_mode\(name, width, height, path=None, timeout=2\.0\):/m,
 	'and sets an output mode');
+like($client, qr/^def output_enable\(name, enabled, path=None, timeout=2\.0\):/m,
+	'and enables or disables one');
 like($ctl_py, qr/sub\.add_parser\("outputs"/, 'compositor-ctl prints outputs');
 like($ctl_py, qr/sub\.add_parser\("output"/, 'and sets an output mode');
 like($display, qr/COMPOSITOR_SOCKET=/, 'jawnos-display finds the compositor socket');
 like($display, qr/^compositor_once\(\) \{/m, 'and configures outputs through the compositor');
+like($display, qr/^compositor_enable_output\(\) \{/m,
+	'enabling a disabled output before setting its mode');
 like($display, qr/^compositor_cycle\(\) \{/m, 'including safe-mode cycling');
 like($display, qr/PY_COMPOSITOR_OUTPUTS=/, 'parsing the compositor output rows');
 like($display, qr/jawnos-compositor-ctl/, 'using the compositor control');

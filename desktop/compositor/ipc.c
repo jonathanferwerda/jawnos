@@ -372,8 +372,25 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 	}
 	if (strcmp(cmd, "output") == 0) {
 		int w = 0, h = 0;
+		if (ntok == 3 && (strcmp(tokens[2], "enable") == 0
+				|| strcmp(tokens[2], "disable") == 0)) {
+			bool enabled = strcmp(tokens[2], "enable") == 0;
+			char err[256] = {0};
+			if (ipc->ops.output_enable == NULL
+					|| !ipc->ops.output_enable(ipc->ops.data,
+						tokens[1], enabled, err, sizeof(err))) {
+				json_error(sb, err[0] != '\0' ? err
+					: "could not change the output state");
+				return;
+			}
+			sbuf_append(sb, "{\"ok\":true,\"name\":");
+			sbuf_json_string(sb, tokens[1]);
+			sbuf_appendf(sb, ",\"enabled\":%s}\n",
+				enabled ? "true" : "false");
+			return;
+		}
 		if (ntok != 4 || strcmp(tokens[2], "mode") != 0) {
-			json_error(sb, "usage: output <name> mode <WxH>");
+			json_error(sb, "usage: output <name> mode <WxH> | output <name> enable|disable");
 			return;
 		}
 		if (!parse_mode_wh(tokens[3], &w, &h)) {

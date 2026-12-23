@@ -378,8 +378,15 @@ compositor_try_mode() {
     return 1
 }
 
+compositor_enable_output() {
+    name=$1
+    ctl=$(compositor_ctl_path) || return 1
+    "$ctl" output "$name" enable --socket "$COMPOSITOR_SOCKET" >/dev/null 2>&1 || true
+}
+
 compositor_set_output() {
     name=$1
+    compositor_enable_output "$name" || true
     for mode in $SAFE_MODES; do
         compositor_try_mode "$name" "$mode" && return 0
     done
@@ -454,6 +461,7 @@ EOF
     mode=$(next_mode "$cur")
     printf '%s\n' "$mode"
     log "cycling output $name from $cur to $mode"
+    compositor_enable_output "$name" || true
     compositor_try_mode "$name" "$mode" || return 1
     return 0
 }

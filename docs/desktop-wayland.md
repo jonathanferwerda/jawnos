@@ -494,18 +494,23 @@ render/effect layer; it is not a Sway fork.
   `desktop/tests/test_content_views.py`. Guide `--windows`/`--act`/`--read`
   include page rows (`page-focus`, `page-snapshot`).
 - **Output config and display modes:** the compositor reads `output NAME mode
-  WxH`, `output NAME position X Y` and `output NAME scale S` from
+  WxH`, `output NAME position X Y`, `output NAME scale S` and `output NAME
+  enable|disable` (with `output * ...` wildcard rules) from
   `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor` (`config`
   then sorted `config.d/*.conf`, later lines win), applying the fixed-or-custom
-  mode, the scale and the layout position when the output enables. The output
+  mode, the scale, the layout position and the enable rule when the output
+  hotplugs. The output
   containing origin 0,0 is primary and supplies the WM usable area (others
   still get layers, background, lock surfaces and per-output `screenshot`);
-  removing an output drops its scene output and layout entry and re-arranges.
-  The IPC
+  removing an output drops its scene output and layout entry and re-arranges,
+  and an output state request re-arranges too. A disabled output is not
+  enabled or placed and appears in `outputs` with `enabled:false`. The IPC
   serves `outputs` (layout box, current mode, scale, offered modes) and
-  `output <name> mode <WxH>` (runtime mode switch that re-lays out layers, the
-  usable area and the background); `compositor_ipc.outputs`/`output_mode` and
-  `jawnos-compositor-ctl outputs [--json]`/`output <name> mode <WxH>` wrap them.
+  `output <name> mode <WxH>` / `output <name> enable|disable` (runtime switches
+  that re-lay out layers, the usable area and the background);
+  `compositor_ipc.outputs`/`output_mode`/`output_enable` and
+  `jawnos-compositor-ctl outputs [--json]`/`output <name> mode <WxH>`/`output
+  <name> enable|disable` wrap them.
   `jawnos-display` detects the compositor socket and uses that pair for
   `--once`/`--list`/`--cycle`/`--watch` at session start and from the key
   binding (Sway keeps `swaymsg`, X11 keeps `xrandr`). Tests:
@@ -514,10 +519,10 @@ render/effect layer; it is not a Sway fork.
 - **Next slices:** retiring the coordinator WebEngine page (the engine
   spine), decoration/CSD beyond the compositor bar (page-surface window
   controls need a page channel), and input/
-  desktop conventions (portal/screencopy, per-output enable rules and hotplug;
-  keyboard layouts and pointer/touchpad settings come from the Sway config,
-  touch, tablet-as-pointer and XWayland are in; tablet-v2 pen and pads are
-  next). See
+  desktop conventions (portal/screencopy; per-output enable rules and hotplug
+  are in; keyboard layouts and pointer/touchpad settings come from the Sway
+  config, touch, tablet-as-pointer and XWayland are in; tablet-v2 pen and pads
+  are next). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
   test procedure.
   The compositor-backed engine design and its slices are in

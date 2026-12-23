@@ -29,6 +29,11 @@ def output_mode(name, width, height, path=None):
     return compositor_ipc.output_mode(name, width, height, path=path)
 
 
+def output_enable(name, enabled, path=None):
+    """Enable or disable one output over the compositor socket."""
+    return compositor_ipc.output_enable(name, enabled, path=path)
+
+
 def parse_mode(text):
     """Parse a WxH mode string; returns (width, height) or None."""
     value = str(text or "").strip().lower()
@@ -69,10 +74,10 @@ def main(argv=None):
                       help="print the output rows as a JSON array")
     outs.add_argument("--socket", default=None,
                       help="compositor IPC socket path")
-    out = sub.add_parser("output", help="set one output's mode")
+    out = sub.add_parser("output", help="set one output's mode or enable state")
     out.add_argument("name", help="output name, e.g. HDMI-1")
-    out.add_argument("setting", choices=("mode",))
-    out.add_argument("value", help="mode as WxH, e.g. 1366x768")
+    out.add_argument("setting", choices=("mode", "enable", "disable"))
+    out.add_argument("value", nargs="?", help="mode as WxH, e.g. 1366x768")
     out.add_argument("--socket", default=None,
                      help="compositor IPC socket path")
     args = parser.parse_args(argv)
@@ -107,13 +112,17 @@ def main(argv=None):
             answer = compositor_ipc.background_colour(args.value,
                                                       path=args.socket)
     elif args.command == "output":
-        parsed = parse_mode(args.value)
-        if parsed is None:
-            sys.stderr.write("jawnos-compositor-ctl: bad mode: %s\n"
-                             % args.value)
-            return 2
-        answer = output_mode(args.name, parsed[0], parsed[1],
-                             path=args.socket)
+        if args.setting == "mode":
+            parsed = parse_mode(args.value)
+            if parsed is None:
+                sys.stderr.write("jawnos-compositor-ctl: bad mode: %s\n"
+                                 % args.value)
+                return 2
+            answer = output_mode(args.name, parsed[0], parsed[1],
+                                 path=args.socket)
+        else:
+            answer = output_enable(args.name, args.setting == "enable",
+                                   path=args.socket)
     else:
         answer = compositor_ipc.status(path=args.socket)
 
@@ -122,8 +131,13 @@ def main(argv=None):
             (answer or {}).get("error", "the compositor did not answer")))
         return 1
     if args.command == "output":
-        sys.stdout.write("%s %s\n" % (answer.get("name", args.name),
-                                       answer.get("mode", args.value)))
+        if args.setting == "mode":
+            sys.stdout.write("%s %s\n" % (answer.get("name", args.name),
+                                           answer.get("mode", args.value)))
+        else:
+            sys.stdout.write("%s %s\n" % (
+                answer.get("name", args.name),
+                "enabled" if answer.get("enabled") else "disabled"))
     elif args.command == "status":
         sys.stdout.write(json.dumps(answer) + "\n")
     return 0
