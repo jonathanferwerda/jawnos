@@ -350,6 +350,21 @@ for my $turn_file ([\$wire_js, 'data\\.gaze', 'the Help turn'],
 	like(${$ref}, qr/jawnosFaceTurnSession.*jawnosGazeTurn/s, "$what refreshes it before sending gaze");
 }
 like($face_js, qr/could not unlock the pointer/, 'a verified face that cannot be armed stays locked');
+# The engine vision worker owns the camera when available; the browser stream
+# remains the fallback.
+like($face_js, qr#/manager/vision/start#, 'the face gate can start the engine vision worker');
+like($face_js, qr#/manager/vision/status#, 'and poll its status');
+like($face_js, qr#/manager/vision/frame#, 'and read its packed frame for the browser face check');
+like($face_js, qr#/manager/vision/stop#, 'and stop the worker when nothing needs it');
+like($face_js, qr/engineActive: function \(\) \{ return visionState\.active; \}/, 'the gate exports whether the engine owns the camera');
+like($face_js, qr/engineStatus: visionStatus,/, 'and its shared status reader');
+like($face_js, qr/function faceEngineCanvas\(\)/, 'the browser face check runs on the engine frame while the engine owns the device');
+like($face_js, qr/function faceEnsureEngine\(\)/, 'the gate tries the engine before opening the browser camera');
+like($face_js, qr/function visionWaitReady/, 'and waits for the engine models before claiming the camera');
+like($face_js, qr/getUserMedia/, 'the browser camera fallback remains');
+like($gaze_js, qr/gate\.engineStatus\(\)/, 'the gaze loop reads the engine status when the engine owns the camera');
+like($gaze_js, qr/vision\.face_gaze/, 'and uses its eye-reading features');
+like($gaze_js, qr/faceapi\.detectSingleFace/, 'the browser face-api gaze path remains the fallback');
 like($face_js, qr/op: 'enroll'/, 'enrol posts the enroll op');
 like($help, qr/eye_tracking\.js/, 'the help topic names the eye-tracking script');
 like($help, qr/face_tracking\.js/, 'the help topic names the face script');

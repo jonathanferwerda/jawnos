@@ -375,14 +375,16 @@
 			raise: (Number(top.y) - (Number(lc.y) + Number(rc.y)) / 2) / width
 		};
 	}
-	function jawnosFaceExpression(positions, calib) {
-		var m = jawnosFaceMouthMetrics(positions);
+	function jawnosFaceExpressionFromMetrics(m, calib) {
 		if (!m) { return ''; }
 		var openT = (calib && isFinite(calib.open) && calib.open >= 0.2 && calib.open <= 0.5) ? calib.open : 0.38;
 		var raiseT = (calib && isFinite(calib.raise) && calib.raise >= 0.03 && calib.raise <= 0.15) ? calib.raise : 0.07;
 		if (m.open >= openT) { return 'Gasp'; }
 		if (m.raise >= raiseT && m.open >= 0.08) { return 'Smile'; }
 		return '';
+	}
+	function jawnosFaceExpression(positions, calib) {
+		return jawnosFaceExpressionFromMetrics(jawnosFaceMouthMetrics(positions), calib);
 	}
 	// Pure: the face in normalized frame coordinates, from one 68-landmark
 	// sample drawn on a fw x fh canvas with detection box `box` (same
@@ -780,6 +782,7 @@
 	var activeKind = '';
 	var activeBar = null;
 	var activeVideo = null;
+	var activeEngine = false;
 	var latestBar = null;
 	var windowTimers = [];
 	var pendingBars = [];
@@ -883,6 +886,7 @@
 		activeKind = '';
 		activeBar = null;
 		activeVideo = null;
+		activeEngine = false;
 		windowToken++;
 		clearWindowTimers();
 		closeSession();
@@ -998,18 +1002,13 @@
 		if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
 			return false; // the camera owner publishes no session API: dormant
 		}
-		if (!webglAvailable()) {
-			watchRunning = false;
-			if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
-			setStatus(gfT('Camera gestures need WebGL, which this window does not offer.'));
-			return false;
-		}
 		var dur = Number(ms);
 		if (!isFinite(dur) || dur <= 0) { dur = SESSION_MS; }
 		windowActive = true;
 		activeKind = kind || (bar ? 'rating' : 'watch');
 		activeBar = bar || null;
 		activeVideo = null;
+		activeEngine = false;
 		var token = ++windowToken;
 		activeConfirm = { label: '', streak: 0, confirmed: '' };
 		faceConfirm = { label: '', streak: 0, confirmed: '' };
@@ -1034,8 +1033,21 @@
 		}, dur + 1500));
 		window.jawnosFaceGate.session(dur).then(function (video) {
 			if (!windowActive || token !== windowToken) { return; }
+			activeEngine = !!(window.jawnosFaceGate && typeof window.jawnosFaceGate.engineActive === 'function'
+				&& window.jawnosFaceGate.engineActive());
 			activeVideo = video;
 			refreshStatus();
+			if (activeEngine) {
+				runHandLoop(token, video);
+				if (needFaceGestures() || training) { runFaceLoop(token, video); }
+				return;
+			}
+			if (!webglAvailable()) {
+				watchRunning = false;
+				if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
+				endWindow(gfT('Camera gestures need WebGL, which this window does not offer.'));
+				return;
+			}
 			return gfLoad().then(function () {
 				if (!windowActive || token !== windowToken) { return; }
 				runHandLoop(token, video);
@@ -1061,8 +1073,53 @@
 		return (nowMs() - latestFaceAt <= 3000) ? latestFaceFrame : null;
 	}
 
+	function engineHandResult(vision) {
+		if (!vision || !vision.running || !vision.models) { return null; }
+		var hands = $.isArray(vision.hand_landmarks) ? vision.hand_landmarks : [];
+		var landmarks = [];
+		for (var i = 0; i < hands.length; i++) {
+			var hand = hands[i];
+			if (!hand || typeof hand.length !== 'number' || hand.length < 21) { continue; }
+			var pts = [];
+			var ok = true;
+			for (var j = 0; j < 21; j++) {
+				var p = hand[j];
+				if (!p || typeof p.length !== 'number') { ok = false; break; }
+				pts.push({ x: Number(p[0]), y: Number(p[1]) });
+			}
+			if (ok) { landmarks.push(pts); }
+		}
+		var label = vision.gesture ? String(vision.gesture) : '';
+		var score = Number(vision.gesture_score) || 0;
+		return {
+			gestures: [[{ categoryName: label, score: score }]],
+			landmarks: landmarks
+		};
+	}
+
 	function runHandLoop(token, video) {
 		if (!windowActive || token !== windowToken) { return; }
+		if (activeEngine) {
+			var gate = window.jawnosFaceGate;
+			if (!gate || typeof gate.engineStatus !== 'function') {
+				endWindow(gfT('The camera gesture is unavailable.'));
+				return;
+			}
+			gate.engineStatus().then(function (vision) {
+				if (!windowActive || token !== windowToken) { return; }
+				var result = engineHandResult(vision);
+				if (result) {
+					var aspect = (vision && vision.width && vision.height) ? (vision.width / vision.height) : 1;
+					processHandResult(result, aspect);
+				}
+				if (!windowActive || token !== windowToken) { return; }
+				windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+			}, function () {
+				if (!windowActive || token !== windowToken) { return; }
+				windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+			});
+			return;
+		}
 		if (video && video.readyState >= 2 && gfRecognizer) {
 			var result;
 			try {
@@ -1071,11 +1128,18 @@
 				endWindow(gfT('The gesture model is unavailable.'));
 				return;
 			}
+			var aspect = (video.videoWidth && video.videoHeight) ? (video.videoWidth / video.videoHeight) : 1;
+			processHandResult(result, aspect);
+		}
+		if (!windowActive || token !== windowToken) { return; }
+		windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+	}
+
+	function processHandResult(result, aspect) {
 			var top = (result && result.gestures && result.gestures[0] && result.gestures[0][0]) || null;
 			var label = top ? top.categoryName : '';
 			var score = top ? top.score : 0;
 			var lm = (result && result.landmarks && result.landmarks[0]) || null;
-			var aspect = (video.videoWidth && video.videoHeight) ? (video.videoWidth / video.videoHeight) : 1;
 			var faceFrame = freshFaceFrame();
 			// Both hands holding the face takes the whole sample.
 			var hold = (result && result.landmarks && result.landmarks.length > 1 && faceFrame)
@@ -1141,13 +1205,11 @@
 				}
 			}
 			}
-		}
-		if (!windowActive || token !== windowToken) { return; }
-		windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
 	}
 
 	function runFaceLoop(token, video) {
 		if (!windowActive || token !== windowToken) { return; }
+		if (activeEngine) { sampleFaceEngine(token); return; }
 		var gate = window.jawnosFaceGate;
 		if (!gate || typeof gate.load !== 'function') { return; }
 		var loaded;
@@ -1160,6 +1222,81 @@
 		}).catch(function () {
 			if (!windowActive || token !== windowToken) { return; }
 			setNote(gfT('The face reader is unavailable, so face gestures are off.'));
+		});
+	}
+
+	function faceExprCalib() {
+		return {
+			raise: calibNum(bindingFor('Smile').raise, 0.03, 0.15),
+			open: calibNum(bindingFor('Gasp').open, 0.2, 0.5)
+		};
+	}
+
+	function processEngineFace(vision) {
+		if (!vision || !vision.running || !vision.face_models) {
+			headPrev = null; latestFaceFrame = null;
+			faceConfirm = { label: '', streak: 0, confirmed: '' };
+			return;
+		}
+		var f = vision.face_features;
+		if (!vision.face || !f || !f.rect || !f.nose || !f.eyes || !f.mouth) {
+			headPrev = null; latestFaceFrame = null;
+			faceConfirm = { label: '', streak: 0, confirmed: '' };
+			return;
+		}
+		var rect = {
+			x: Number(f.rect[0]), y: Number(f.rect[1]),
+			width: Number(f.rect[2]), height: Number(f.rect[3])
+		};
+		if (!(rect.width > 0) || !(rect.height > 0)) {
+			headPrev = null; latestFaceFrame = null;
+			faceConfirm = { label: '', streak: 0, confirmed: '' };
+			return;
+		}
+		var nose = { x: Number(f.nose[0]), y: Number(f.nose[1]) };
+		latestFaceFrame = {
+			box: rect, width: rect.width,
+			head: { x: rect.x + rect.width / 2, y: rect.y },
+			eyes: [
+				{ x: Number(f.eyes[0][0]), y: Number(f.eyes[0][1]) },
+				{ x: Number(f.eyes[1][0]), y: Number(f.eyes[1][1]) }
+			],
+			mouth: { x: Number(f.mouth[0]), y: Number(f.mouth[1]) }
+		};
+		latestFaceAt = nowMs();
+		var nx = (nose.x - rect.x) / rect.width;
+		var ny = (nose.y - rect.y) / rect.height;
+		var hs = jawnosHeadGestureState(headPrev, nx, ny, nowMs());
+		headPrev = hs;
+		if (hs.gesture) {
+			headPrev = null;
+			dispatchGesture(hs.gesture);
+		}
+		var metrics = { open: Number(f.mouth_open) || 0, raise: Number(f.mouth_raise) || 0 };
+		var expr = jawnosFaceExpressionFromMetrics(metrics, faceExprCalib());
+		if (training && expr === training.gesture) {
+			if (training.gesture === 'Smile') { training.values.push(metrics.raise); trainSampleNote(); }
+			else if (training.gesture === 'Gasp') { training.values.push(metrics.open); trainSampleNote(); }
+		}
+		var fs = jawnosGestureConfirmState(faceConfirm, expr, expr ? LANDMARK_SCORE : 0, CONFIRM_SAMPLES, CONFIRM_SCORE);
+		faceConfirm = fs;
+		if (fs.confirmed) {
+			faceConfirm = { label: '', streak: 0, confirmed: '' };
+			dispatchGesture(fs.confirmed);
+		}
+	}
+
+	function sampleFaceEngine(token) {
+		if (!windowActive || token !== windowToken) { return; }
+		var gate = window.jawnosFaceGate;
+		if (!gate || typeof gate.engineStatus !== 'function') { return; }
+		gate.engineStatus().then(function (vision) {
+			if (!windowActive || token !== windowToken) { return; }
+			processEngineFace(vision);
+			windowTimers.push(setTimeout(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS));
+		}, function () {
+			if (!windowActive || token !== windowToken) { return; }
+			windowTimers.push(setTimeout(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS));
 		});
 	}
 
@@ -1202,7 +1339,7 @@
 						// Smile/Gasp: a held face shape, confirmed on its own
 						// streak so the hand loop cannot reset it between
 						// face samples.
-						var exprCalib = { raise: calibNum(bindingFor('Smile').raise, 0.03, 0.15), open: calibNum(bindingFor('Gasp').open, 0.2, 0.5) };
+						var exprCalib = faceExprCalib();
 						var expr = jawnosFaceExpression(lm, exprCalib);
 						if (training && expr === training.gesture) {
 							var mm = jawnosFaceMouthMetrics(lm);

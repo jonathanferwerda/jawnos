@@ -160,6 +160,21 @@ The browser wiring and the native face-profile path are the next slice.
   `b64`) from the running worker, for the page’s browser face check while the
   engine owns the camera (one device cannot be opened twice).
 
+## Page wiring (engine first, browser fallback)
+
+`face_tracking.js` owns the one camera session (`jawnosFaceGate.session(ms)`).
+When the engine vision worker can start (models installed, camera free) the
+gate starts it (`POST /manager/vision/start`), waits for `models` and
+`face_models`, and the gesture loop (`guide_feedback.js`) and gaze loop
+(`gaze_tracking.js`) read `GET /manager/vision/status` — hand landmarks and
+gesture, face features and eye-reading gaze — instead of running MediaPipe
+WebGL or face-api on a browser stream. The browser face check still runs for
+the owner profile: `GET /manager/vision/frame` returns a packed RGBA frame
+from the worker’s camera hub, and face-api runs on that canvas. When the engine
+is absent, was built without the runtime, the models are missing or the camera
+is busy, the gate falls back to the browser `getUserMedia` stream and the
+original loops.
+
 The page-facing routes are `GET /manager/vision/status`,
 `POST /manager/vision/start`, `POST /manager/vision/stop` and
 `GET /manager/vision/frame`; start chooses the server-side model directory

@@ -538,6 +538,32 @@
 	function gazeTick() {
 		if (!state.running) { return; }
 		if (state.busy) { gazeSchedule(TICK_MS); return; }
+		var gate = window.jawnosFaceGate;
+		if (gate && typeof gate.engineActive === 'function' && gate.engineActive()
+			&& typeof gate.engineStatus === 'function') {
+			state.busy = true;
+			gate.engineStatus().then(function (vision) {
+				if (!state.running) { return; }
+				var g = (vision && vision.face_gaze) ? vision.face_gaze : null;
+				var f = g ? {
+					ex: gazeUnit(g.ex), ey: gazeUnit(g.ey),
+					yaw: gazeUnit(g.yaw), pitch: gazeUnit(g.pitch),
+					scale: Number(g.scale) || 0
+				} : null;
+				var now = Date.now();
+				if (!f) {
+					if (state.lastSeen && (now - state.lastSeen) > 700) { gazeResetFilter(); }
+					return;
+				}
+				state.lastSeen = now;
+				if (state.calibrating) { gazeCalSample(f); }
+				else if (state.cal) { gazeEmit(f); }
+			}, function () {}).then(function () {
+				state.busy = false;
+				if (state.running) { gazeSchedule(TICK_MS); }
+			});
+			return;
+		}
 		var faceapi = window.faceapi;
 		var video = state.video || ((window.jawnosFaceGate && typeof window.jawnosFaceGate.video === 'function')
 			? window.jawnosFaceGate.video() : null);

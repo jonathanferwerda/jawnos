@@ -31,6 +31,18 @@
 		enrollTries: 0,
 		gate: { state: 'idle', at: 0, distance: null, percent: null, message: '' }
 	};
+	// The engine's vision worker, when it owns the camera: the browser face
+	// check reads its packed frames and face-api never opens the device.
+	var visionState = {
+		active: false,
+		owned: false,
+		wanted: false,
+		starting: null,
+		info: null,
+		status: null,
+		statusAt: 0,
+		statusPending: null
+	};
 
 	function faceT(s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; }
 	function faceEsc(s) {
@@ -189,7 +201,11 @@
 	}
 
 	function faceEnsureCamera() {
-		return faceLoad().then(function () { return faceOpenCamera(); });
+		if (faceState.stream && faceState.video) { return Promise.resolve(faceState.video); }
+		return faceEnsureEngine().then(function (engine) {
+			if (engine) { return faceEngineVideo(); }
+			return faceLoad().then(function () { return faceOpenCamera(); });
+		});
 	}
 
 	function faceCloseCamera() {
@@ -204,10 +220,22 @@
 		}
 	}
 
-	// The chosen mode of the one shared camera: the live video track's real
-	// settings (width, height and frame rate), with the video's own extents as a
-	// fallback when getSettings() is absent. Null while the camera is closed.
+	// The chosen mode of the one shared camera: the engine's capture when it
+	// owns the device, else the live video track's real settings (width, height
+	// and frame rate), with the video's own extents as a fallback when
+	// getSettings() is absent. Null while the camera is closed.
 	function faceCameraReading() {
+		if (visionState.active && visionState.info) {
+			var info = visionState.info;
+			if (info.width > 0 && info.height > 0) {
+				return {
+					width: Math.round(info.width),
+					height: Math.round(info.height),
+					frameRate: (info.fps > 0) ? Math.round(info.fps) : 0,
+					label: String(info.device || '')
+				};
+			}
+		}
 		var video = faceState.video;
 		var track = null;
 		try {
@@ -243,29 +271,178 @@
 		return faceCameraFormat(faceCameraReading());
 	}
 
+	// --- engine vision (engine first, browser fallback) ----------------------
+	function visionGet(url) {
+		return $.ajax({ url: url, type: 'GET', dataType: 'json', timeout: 6000 });
+	}
+	function visionPost(url, data) {
+		return $.ajax({ url: url, type: 'POST', data: data || {}, dataType: 'json', timeout: 6000 });
+	}
+	function visionStatus() {
+		if (visionState.statusPending) { return visionState.statusPending; }
+		var p = visionGet('/manager/vision/status').then(function (r) {
+			visionState.statusPending = null;
+			if (r && r.ok && r.vision) {
+				visionState.status = r.vision;
+				visionState.statusAt = Date.now();
+				if (!r.vision.running) {
+					visionState.active = false;
+					visionState.owned = false;
+					visionState.info = null;
+				}
+				return r.vision;
+			}
+			return null;
+		}, function () {
+			visionState.statusPending = null;
+			return null;
+		});
+		visionState.statusPending = p;
+		return p;
+	}
+	function visionReady(vision) {
+		return !!(vision && vision.running && vision.models && vision.face_models);
+	}
+	function visionWaitReady(initial, deadline) {
+		if (visionReady(initial)) { return Promise.resolve(initial); }
+		return new Promise(function (resolve) {
+			var tries = 0;
+			var step = function () {
+				visionStatus().then(function (vision) {
+					if (visionReady(vision)) { resolve(vision); return; }
+					if (vision && (!vision.running || vision.model_error || vision.face_error)) {
+						resolve(null);
+						return;
+					}
+					if (Date.now() >= deadline || ++tries > 30) { resolve(null); return; }
+					setTimeout(step, 100);
+				});
+			};
+			step();
+		});
+	}
+	function visionStart() {
+		visionState.wanted = true;
+		if (visionState.active) { return Promise.resolve(true); }
+		if (visionState.starting) { return visionState.starting; }
+		visionState.starting = visionPost('/manager/vision/start').then(function (r) {
+			visionState.starting = null;
+			if (!visionState.wanted) {
+				if (r && r.ok && r.owned) { visionPost('/manager/vision/stop').fail(function () {}); }
+				return false;
+			}
+			if (!r || !r.ok || !r.vision || !r.vision.running) { return false; }
+			visionState.active = true;
+			visionState.owned = !!r.owned;
+			visionState.status = r.vision;
+			visionState.statusAt = Date.now();
+			visionState.info = {
+				width: Number(r.vision.width) || 0,
+				height: Number(r.vision.height) || 0,
+				fps: (r.vision.fps && Number(r.vision.fps.value)) || 0,
+				device: String(r.vision.device || '')
+			};
+			return visionWaitReady(r.vision, Date.now() + 4000).then(function (ready) {
+				if (!ready || !visionState.wanted) {
+					visionState.active = false;
+					visionState.info = null;
+					if (visionState.owned) {
+						visionState.owned = false;
+						try { visionPost('/manager/vision/stop').fail(function () {}); } catch (e) {}
+					}
+					return false;
+				}
+				visionState.status = ready;
+				return true;
+			});
+		}, function () {
+			visionState.starting = null;
+			return false;
+		});
+		return visionState.starting;
+	}
+	function visionStop() {
+		visionState.wanted = false;
+		var was = visionState.active;
+		var owned = visionState.owned;
+		visionState.active = false;
+		visionState.owned = false;
+		visionState.info = null;
+		visionState.status = null;
+		visionState.statusAt = 0;
+		if (!was || !owned) { return; }
+		try { visionPost('/manager/vision/stop').fail(function () {}); } catch (e) {}
+	}
+	function faceEnsureEngine() {
+		if (visionState.active) { return Promise.resolve(true); }
+		if (!faceCameraAllowed()) { return Promise.resolve(false); }
+		return visionStart();
+	}
+	function faceEngineVideo() {
+		var info = visionState.info || {};
+		return {
+			__jawnosEngineVision: true,
+			readyState: 2,
+			videoWidth: Number(info.width) || 0,
+			videoHeight: Number(info.height) || 0
+		};
+	}
+	function faceEngineCanvas() {
+		return visionGet('/manager/vision/frame').then(function (r) {
+			if (!r || !r.ok || !r.b64 || !(r.width > 0) || !(r.height > 0)) {
+				throw new Error((r && r.error) || faceT('The camera frame could not be read.'));
+			}
+			var raw = atob(r.b64);
+			var bytes = new Uint8Array(raw.length);
+			for (var i = 0; i < raw.length; i++) { bytes[i] = raw.charCodeAt(i); }
+			if (bytes.length !== r.width * r.height * 4) {
+				throw new Error(faceT('The camera frame could not be read.'));
+			}
+			var canvas = document.createElement('canvas');
+			canvas.width = r.width;
+			canvas.height = r.height;
+			var ctx = canvas.getContext('2d');
+			if (!ctx || typeof ctx.createImageData !== 'function') {
+				throw new Error(faceT('The camera frame could not be read.'));
+			}
+			var img = ctx.createImageData(r.width, r.height);
+			img.data.set(bytes);
+			ctx.putImageData(img, 0, 0);
+			return canvas;
+		});
+	}
+
+	function faceDescriptorFromCanvas(faceapi, canvas) {
+		var opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 });
+		return faceapi.detectSingleFace(canvas, opts)
+			.withFaceLandmarks()
+			.withFaceDescriptor()
+			.then(function (res) {
+				if (!res || !res.descriptor) { return null; }
+				var out = [];
+				for (var i = 0; i < res.descriptor.length; i++) {
+					out.push(Number(res.descriptor[i]));
+				}
+				return { embedding: out, score: (res.detection && res.detection.score) || 0 };
+			});
+	}
+
 	function faceDetect() {
 		var faceapi = null;
 		return faceLoad().then(function (api) {
 			faceapi = api;
-			return faceOpenCamera();
-		}).then(function (video) {
-			if (!video || !video.videoWidth) { return null; }
-			var canvas = document.createElement('canvas');
-			canvas.width = video.videoWidth || 320;
-			canvas.height = video.videoHeight || 240;
-			canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-			var opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 });
-			return faceapi.detectSingleFace(canvas, opts)
-				.withFaceLandmarks()
-				.withFaceDescriptor()
-				.then(function (res) {
-					if (!res || !res.descriptor) { return null; }
-					var out = [];
-					for (var i = 0; i < res.descriptor.length; i++) {
-						out.push(Number(res.descriptor[i]));
-					}
-					return { embedding: out, score: (res.detection && res.detection.score) || 0 };
-				});
+			if (visionState.active) { return faceEngineCanvas(); }
+			return faceOpenCamera().then(function (video) {
+				if (!video || !video.videoWidth) { return null; }
+				var canvas = document.createElement('canvas');
+				canvas.width = video.videoWidth || 320;
+				canvas.height = video.videoHeight || 240;
+				canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+				return canvas;
+			});
+		}).then(function (canvas) {
+			if (!canvas) { return null; }
+			return faceDescriptorFromCanvas(faceapi, canvas);
 		});
 	}
 
@@ -344,7 +521,10 @@
 		return !!(faceState.enrolling || faceState.sessions > 0 || faceCalibrationHold() || faceHoldCount() > 0);
 	}
 	function faceCloseIfIdle() {
-		if (!faceNeedCamera()) { faceCloseCamera(); }
+		if (!faceNeedCamera()) {
+			faceCloseCamera();
+			visionStop();
+		}
 	}
 	function faceArmSessionTimer() {
 		faceSessionEndTimer();
@@ -401,9 +581,17 @@
 		if (want && !fresh && faceState.gate.state !== 'checking') {
 			faceGateSet('checking', faceT('Checking for your face…'));
 		}
-		var opened = want
-			? faceLoad().then(function () { return faceOpenCamera(); })
-			: faceOpenCamera();
+		var opened = (faceState.stream && faceState.video)
+			? faceOpenCamera()
+			: faceEnsureEngine().then(function (engine) {
+				if (engine) {
+					if (!want) { return faceEngineVideo(); }
+					return faceLoad().then(function () { return faceEngineVideo(); });
+				}
+				return want
+					? faceLoad().then(function () { return faceOpenCamera(); })
+					: faceOpenCamera();
+			});
 		return opened.then(function (video) {
 			if (!want || fresh) { return faceOpenForSessions(video); }
 			var p = faceVerifyOnce(true).then(function () { return video; });
@@ -414,6 +602,7 @@
 			faceState.sessions = Math.max(0, faceState.sessions - 1);
 			if (faceState.sessions <= 0) { faceState.sessionUntil = 0; }
 			faceArmSessionTimer();
+			faceCloseIfIdle();
 			throw (err instanceof Error) ? err : new Error((err && err.message) ? err.message : faceT('This window cannot reach a camera.'));
 		});
 	}
@@ -535,7 +724,7 @@
 		if (go) { go.setAttribute('hidden', 'hidden'); }
 		if (stop) { stop.removeAttribute('hidden'); }
 		faceNote(faceT('Looking for your face…'));
-		faceLoad().then(function () { return faceOpenCamera(); }).then(function () {
+		faceEnsureCamera().then(function () {
 			faceEnrollAttempt();
 		}).catch(function (err) {
 			faceEnrollFinish((err && err.message) ? err.message : faceT('This window cannot reach a camera.'));
@@ -577,6 +766,11 @@
 		holdActive: faceHoldActive,
 		camera: faceCameraReading,
 		cameraText: faceCameraText,
+		engineActive: function () { return visionState.active; },
+		engineInfo: function () { return visionState.info; },
+		engineStatus: visionStatus,
+		engineStart: visionStart,
+		engineStop: visionStop,
 		state: function () { return faceState.gate; },
 		profilesRender: faceProfilesRender
 	};
