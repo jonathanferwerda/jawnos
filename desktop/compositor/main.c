@@ -245,6 +245,7 @@ struct jw_output {
 	struct wl_list link;
 	struct jw_server *server;
 	struct wlr_output *wlr_output;
+	struct wlr_scene_output *scene_output;
 	bool lock_frame_done;
 	struct wl_listener frame;
 	struct wl_listener request_state;
@@ -963,6 +964,9 @@ static void apply_wm(struct jw_server *server) {
 }
 
 static void arrange_layers(struct jw_server *server) {
+	struct wlr_box primary = {0};
+	bool have_primary = false;
+	bool primary_contains_origin = false;
 	struct jw_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		struct wlr_box full;
@@ -991,10 +995,19 @@ static void arrange_layers(struct jw_server *server) {
 					layer->scene_layer, &full, &usable);
 			}
 		}
-		struct jw_rect rect = {
-			usable.x, usable.y, usable.width, usable.height,
-		};
-		jw_wm_set_usable(&server->wm, rect);
+		bool contains = full.x <= 0 && full.y <= 0
+			&& full.x + full.width > 0 && full.y + full.height > 0;
+		if (!have_primary
+				|| (contains && !primary_contains_origin)) {
+			primary = usable;
+			have_primary = true;
+			primary_contains_origin = contains;
+		}
+	}
+	if (have_primary) {
+		jw_wm_set_usable(&server->wm, (struct jw_rect){
+			primary.x, primary.y, primary.width, primary.height,
+		});
 	}
 	apply_wm(server);
 }
@@ -2679,7 +2692,11 @@ static bool handle_keybinding(struct jw_server *server,
 		if (win != NULL && !jw_is_page_app(win->app_id)) {
 			struct jw_toplevel *t = toplevel_by_wm(server, win->id);
 			if (t != NULL) {
-				wlr_xdg_toplevel_send_close(t->xdg_toplevel);
+				if (t->xdg_toplevel != NULL) {
+					wlr_xdg_toplevel_send_close(t->xdg_toplevel);
+				} else if (t->x11_surface != NULL) {
+					wlr_xwayland_surface_close(t->x11_surface);
+				}
 			}
 		}
 		break;
@@ -3570,8 +3587,16 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
+	if (!server->shutting_down) {
+		if (output->scene_output != NULL) {
+			wlr_scene_output_destroy(output->scene_output);
+		}
+		wlr_output_layout_remove(server->output_layout,
+			output->wlr_output);
+	}
 	free(output);
 	if (!server->shutting_down) {
+		arrange_layers(server);
 		lock_update_backdrop(server);
 		background_update_layout(server);
 	}
@@ -3653,6 +3678,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	}
 	struct wlr_scene_output *scene_output =
 		wlr_scene_output_create(server->scene, wlr_output);
+	output->scene_output = scene_output;
 	wlr_scene_output_layout_add_output(server->scene_layout, l_output,
 		scene_output);
 	wlr_log(WLR_INFO, "output %s ready", wlr_output->name);

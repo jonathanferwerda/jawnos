@@ -100,6 +100,14 @@ like($main_c, qr/wlr_output_layout_add\(server->output_layout,/,
 	'and placing the output at the configured position');
 like($main_c, qr/wlr_output_layout_add_auto\(server->output_layout,/,
 	'falling back to auto placement when unconfigured');
+like($main_c, qr/primary_contains_origin/,
+	'and the primary usable area is the output containing the origin');
+like($main_c, qr/wlr_scene_output_destroy\(output->scene_output\)/,
+	'output removal destroys its scene output');
+like($main_c, qr/wlr_output_layout_remove\(server->output_layout,/,
+	'and drops its layout entry before re-arranging');
+like($main_c, qr/wlr_xwayland_surface_close\(t->x11_surface\)/,
+	'and Super+Q also closes focused X11 windows');
 like($main_c, qr/static bool ipc_outputs_cb\(/,
 	'with an IPC outputs listing');
 like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name, int width,/,

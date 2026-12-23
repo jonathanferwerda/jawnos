@@ -494,7 +494,11 @@ render/effect layer; it is not a Sway fork.
   WxH`, `output NAME position X Y` and `output NAME scale S` from
   `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor` (`config`
   then sorted `config.d/*.conf`, later lines win), applying the fixed-or-custom
-  mode, the scale and the layout position when the output enables. The IPC
+  mode, the scale and the layout position when the output enables. The output
+  containing origin 0,0 is primary and supplies the WM usable area (others
+  still get layers, background, lock surfaces and per-output `screenshot`);
+  removing an output drops its scene output and layout entry and re-arranges.
+  The IPC
   serves `outputs` (layout box, current mode, scale, offered modes) and
   `output <name> mode <WxH>` (runtime mode switch that re-lays out layers, the
   usable area and the background); `compositor_ipc.outputs`/`output_mode` and

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6950 - compositor: primary usable output, output removal cleanup and X11 Super+Q
 - v0.1.6949 - engine: add A1 widget/role set with input, list scroll, image and focus
 - v0.1.6948 - engine: wire the typed route bridge over Manager app routes
 - v0.1.6947 - compositor: clean exit via XWayland seat setter and shutdown guard

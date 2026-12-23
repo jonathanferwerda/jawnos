@@ -12,7 +12,9 @@ This slice covers:
 - `config.c` / `config.h` — the pure per-machine output config parser:
   `output NAME mode WxH`, `output NAME position X Y` and `output NAME scale S`
   from `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor`
-  (`config` then sorted `config.d/*.conf`, later lines win).
+  (`config` then sorted `config.d/*.conf`, later lines win). The output
+  containing origin 0,0 is primary and supplies the WM usable area; output
+  removal destroys its scene output and layout entry and re-arranges.
 - `background.c` / `background.h` — the pure background helpers: `#RRGGBB`
   parsing and the 8-bit PPM P6 loader.
 - `input_config.c` / `input_config.h` — the pure parser and matcher for the
