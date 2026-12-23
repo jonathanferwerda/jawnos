@@ -2050,6 +2050,27 @@ body.full_app_mode .wind.full_app_window[data-window-zoom] > .window_contents {
 /* the frame ring is the window's, not the picture's */
 .wind.window_music_full::after { display: none; }
 #browser:has(> .wind.window_music_full:not([style*="display: none"])) { z-index: 40000 !important; }
+/* A video the Guide put full screen (an appointment's details and the rest):
+   a class rather than the Fullscreen API, for the same reason Gallery uses
+   one. The window is raised and the browser layer with it so the taskbar and
+   dock do not paint over the picture; Escape or the Guide leaves it. */
+video.jawnos_video_fullscreen {
+	position: fixed !important;
+	inset: 0 !important;
+	width: 100vw !important;
+	height: 100vh !important;
+	max-width: 100vw !important;
+	max-height: 100vh !important;
+	object-fit: contain !important;
+	background: #000 !important;
+	border: 0 !important;
+	border-radius: 0 !important;
+	z-index: 50000 !important;
+}
+.wind.window_video_full { z-index: 40000 !important; }
+.wind.window_video_full > .top_navbar { display: none !important; }
+.wind.window_video_full::after { display: none !important; }
+#browser.jawnos_video_fullscreen_host { z-index: 40000 !important; }
 /* An app a launcher dealt whole-screen (full_app_mode) already fills the
    glass: the full-screen control has nothing to fill, and the corner restore
    would only put a way back over the app. Standalone controller/games pages

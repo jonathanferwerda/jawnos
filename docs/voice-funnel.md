@@ -56,7 +56,7 @@ The Guide window and its associate call the same answers through
 `/task`, `/agenda`, `/measure`, `/recall`, `/travel` and `/media`, so a typed or
 spoken request on a screen gets the same answer as the wrist.
 
-A fast resolver returns `{ handled => 1, speech => '...' }`; `voice_brain` speaks it and never calls the model. Add the next one when a question has a reliable, cheap answer. Read parsers decline a command even when Whisper puts a short noise or vocative prefix before the verb (`HR. Put video in full screen`, `here John put video in full screen`), so the media action owns the turn instead of a gallery or mail list. Every spoken or displayed Guide answer is also clipped by `subs::guide_reply_trim` at a sentence or clause boundary (about 320 characters), so no reply reads the database back at length.
+A fast resolver returns `{ handled => 1, speech => '...' }`; `voice_brain` speaks it and never calls the model. Add the next one when a question has a reliable, cheap answer. Read parsers decline a command even when Whisper puts a short noise or vocative prefix before the verb (`HR. Put video in full screen`, `here John put video in full screen`), so the media or Guide video action owns the turn instead of a gallery or mail list (put video in full screen stays the player's picture; make the video full screen is the visible video). Every spoken or displayed Guide answer is also clipped by `subs::guide_reply_trim` at a sentence or clause boundary (about 320 characters), so no reply reads the database back at length.
 The read path now also answers a person's age from the saved birthday, an average weight over a period, expired tasks and the next task renewal, and the day's sunrise and sunset. The warehouse journal and the store's sales read take a period, so what did I stock in today and how much did the store make this week are app actions over the same tables.
 
 The funnel is on unless `__president/voice_funnel` is set to `off`; that is the escape hatch back to the old unscoped prompt.
@@ -132,7 +132,9 @@ therefore does not fall back to the spoken model or the desktop's panel fallback
 The answer cache is checked after those and before the prompt is built, so a
 repeated read answers without the registry reads, lesson queries, learned-hint
 training or a model call. A deterministic plan runs with no configured model and
-skips the prompt as well. The spoken model call is bounded (20 s request, 12 s
+skips the prompt as well. The Guide's `window` and `video` actions are sent to
+the active screen as console commands (`guideWindowAction`,
+`guideVideoFullscreen`), the same way `close_windows` sends its close press. The spoken model call is bounded (20 s request, 12 s
 inactivity) and the router call shorter (12 s / 8 s), so a stalled provider falls
 back instead of holding the watch.
 

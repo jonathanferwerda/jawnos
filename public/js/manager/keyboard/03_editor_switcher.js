@@ -381,6 +381,9 @@ $(document).on('keydown', function(e) {
 					: (document.webkitExitFullscreen ? document.webkitExitFullscreen() : null);
 				if (out && out.catch) { out.catch(function () {}); }
 			}
+			else if (typeof jawnosVideoFullscreenLeave == 'function' && jawnosVideoFullscreenLeave()) {
+				e.preventDefault();
+			}
 			else if (typeof musicFullscreenLeave == 'function' && musicFullscreenLeave()) {
 				// A reload restores the player's full-screen view without the
 				// browser's top layer; Escape leaves that dress the same way.

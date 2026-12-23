@@ -2249,7 +2249,7 @@ our %VOICE_VERB_GROUP = (
 	alias => 'records', unalias => 'records', schedule => 'records',
 	open_app => 'apps', close_app => 'apps', open_gallery => 'apps', open_url => 'apps',
 	show_place => 'apps', page => 'apps', translate_page => 'apps', browser => 'apps',
-	close_windows => 'apps',
+	close_windows => 'apps', window => 'apps', video => 'media',
 	play_music => 'media',
 	remote => 'remote', generate => 'generate',
 	request_tool => 'system', learn => 'system',
@@ -3171,6 +3171,8 @@ sub _voice_brain_turn {
 			open_app => 'open an app',
 			close_app => 'close a window',
 			close_windows => 'close a window or every window',
+			window => 'move or resize a window',
+			video => 'make the video full screen',
 			remember_rule => 'remember a rule for your words',
 			forget_rule => 'forget a rule',
 			remote => 'tell another machine what to do',
@@ -3195,7 +3197,7 @@ sub _voice_brain_turn {
 			weather agenda task note measure where_when find place person
 			create remind update delete undo play_music open_app
 			show_place open_gallery translate translate_languages lookup
-			remember_rule forget_rule remote generate close_app close_windows
+			remember_rule forget_rule remote generate close_app close_windows window video
 		/;
 		my @say = map { $phrase{$_} } grep { $verbs->{$_} && $phrase{$_} } @order;
 		return 'Ask me about your records, the weather, your calendar, your notes and tasks, or tell me to open an app, play something, show a place on the map, or translate words.' unless @say;
@@ -3568,7 +3570,7 @@ sub _voice_brain_turn {
 	# does not: a remembered rule is a house write, and closing a window is a
 	# screen press. They are named here so the spoken turn can reach them, and
 	# the device's controls still narrow them below.
-	$verbs->{$_} = 1 for qw(remember_rule forget_rule close_windows);
+	$verbs->{$_} = 1 for qw(remember_rule forget_rule close_windows window video);
 	# The general data read is a read of the person's own records, on the same
 	# surface as the typed Guide. The records Voice control is its ceiling.
 	$verbs->{'data'} = 1 if &subs::voice_verb_allowed($controls, 'data');
@@ -4126,6 +4128,63 @@ sub _voice_brain_turn {
 		$reply->($speech);
 		$log->info('voice: brain close_windows "' . $what . '"');
 		return { handled => 1, action => 'close_windows', said => $speech };
+	}
+	# Window layout and video full screen are the browser's own state, sent the
+	# way close_windows is: the active screen runs the same client helper the
+	# typed Guide calls. The browser finds the named app's window (or the window
+	# in front when none is named) and the video the person is looking at.
+	if ($a eq 'window') {
+		my $wapp = &subs::unformat_name($action->{'app'} // '');
+		$wapp = '' unless defined $wapp && !ref $wapp;
+		my $what = lc(($action->{'do'} // $action->{'action'} // $action->{'op'} // '') . '');
+		$what =~ s/^\s+|\s+$//g;
+		$what =~ s/[-\s]+/_/g;
+		my %alias = (
+			maximise => 'maximize', max => 'maximize',
+			minimise => 'minimize',
+			unmaximize => 'restore', unmaximise => 'restore', demaximize => 'restore',
+			unminimize => 'restore',
+			full_screen => 'fullscreen',
+			exit_full_screen => 'exit_fullscreen', leave_fullscreen => 'exit_fullscreen',
+			unfullscreen => 'exit_fullscreen',
+		);
+		$what = $alias{$what} if defined $alias{$what};
+		my %known = map { $_ => 1 } qw(left right maximize restore minimize fullscreen exit_fullscreen activate);
+		unless ($known{$what}) {
+			my $speech = 'Which window move: left, right, maximize, restore, minimize, full screen or bring to the front?';
+			$reply->($speech);
+			return { handled => 1, action => 'ask', said => $speech };
+		}
+		my $js = &Websocket::console_command('guideWindowAction', $wapp, $what);
+		&Websocket::send('server', { console => $js });
+		my $name = length $wapp ? &subs::format_name($wapp) : 'the window';
+		my %said = (
+			left => 'Moving ' . $name . ' to the left half.',
+			right => 'Moving ' . $name . ' to the right half.',
+			maximize => 'Maximizing ' . $name . '.',
+			restore => 'Restoring ' . $name . '.',
+			minimize => 'Minimizing ' . $name . '.',
+			fullscreen => 'Putting ' . $name . ' in full screen.',
+			exit_fullscreen => 'Taking ' . $name . ' out of full screen.',
+			activate => 'Bringing ' . $name . ' to the front.',
+		);
+		my $speech = $said{$what} || ('Moving ' . $name . '.');
+		$reply->($speech);
+		$log->info('voice: brain window ' . $what . ' ' . $wapp);
+		return { handled => 1, action => 'window', said => $speech };
+	}
+	if ($a eq 'video') {
+		my $do = lc(($action->{'do'} // $action->{'action'} // $action->{'media_action'} // 'fullscreen') . '');
+		$do =~ s/^\s+|\s+$//g;
+		$do =~ s/[-\s]+/_/g;
+		my $val = $action->{'value'} // $action->{'on'};
+		my $on = ($do =~ /^(?:exit|leave|off|false|0)/ || (defined $val && "$val" =~ /^(?:0|off|false|no)$/i)) ? 0 : 1;
+		my $js = &Websocket::console_command('guideVideoFullscreen', $on);
+		&Websocket::send('server', { console => $js });
+		my $speech = $on ? 'Putting the video in full screen.' : 'Leaving full screen.';
+		$reply->($speech);
+		$log->info('voice: brain video ' . ($on ? 'fullscreen' : 'exit_fullscreen'));
+		return { handled => 1, action => 'video', said => $speech };
 	}
 	# A feeling is a private record, so the screen keeps its media padlock. The
 	# watch records through the house lock voice_ingest already passed, not a

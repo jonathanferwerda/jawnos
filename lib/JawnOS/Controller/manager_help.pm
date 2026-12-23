@@ -1293,6 +1293,8 @@ sub action_34818 {
 		$allowed->{'remember_rule'} = 1;
 		$allowed->{'forget_rule'} = 1;
 		$allowed->{'close_windows'} = 1;
+		$allowed->{'window'} = 1;
+		$allowed->{'video'} = 1;
 	}
 	# An approved agent-tools binding is a closed spec, not code; offer its
 	# name to the local Guide exactly as a learned verb is offered. The remote

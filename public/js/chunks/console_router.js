@@ -425,6 +425,16 @@ var jawnosConsoleCommands = {
 		if (typeof jawnAppWindowsCloseAll !== 'function') { return; }
 		jawnAppWindowsCloseAll(String(a[0] || ''));
 	},
+	guideWindowAction: function (a) {
+		if (typeof jawnosGuideWindowAction === 'function') {
+			jawnosGuideWindowAction(String(a[0] == null ? '' : a[0]), String(a[1] == null ? '' : a[1]));
+		}
+	},
+	guideVideoFullscreen: function (a) {
+		if (typeof jawnosGuideVideoFullscreen === 'function') {
+			jawnosGuideVideoFullscreen(a[0] === true || a[0] == 1 || a[0] === '1' || a[0] === 'on' || a[0] === 'true');
+		}
+	},
 	voiceCard: function (a) {
 		if (typeof jawnVoiceCardShow === 'function') { jawnVoiceCardShow(a[0] || {}); }
 	},

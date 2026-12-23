@@ -6143,6 +6143,13 @@ sub music_intent_plan {
 	# Full screen and theatre.
 	if ($flat =~ /\bfull\s*-?\s*screen\b|\bfill\s+the\s+screen\b/) {
 		return undef unless $flat =~ /^(?:go|enter|make|put|switch|exit|leave|take|bring)\b/ || $flat =~ /^full\s*-?\s*screen\b/;
+		# A named app or window is the window manager's ("put the
+		# intelligence app in full screen"). "video full screen" without
+		# "fill the screen" is the visible video's own full screen; the
+		# player keeps "fill the screen" and its own music words.
+		return undef if $flat =~ /\b(?:app|application|window)\b/;
+		return undef if $flat =~ /\bvideo\b/ && $flat !~ /\bfill\s+the\s+screen\b/ && $flat !~ /\bmusic\b/
+			&& ($flat =~ /\b(?:the|this|that)\s+video\b/ || $flat =~ /^(?:make|fullscreen|full\s*-?\s*screen|exit|leave|close|take|bring)\b/);
 		my $on = $flat =~ /\b(?:exit|leave|off|out\s+of)\b/ ? 0 : 1;
 		return $plan->('fullscreen', { value => ($on ? '1' : '0') });
 	}
@@ -7897,12 +7904,105 @@ sub open_url_intent_plan {
 	};
 }
 
+# ---- the video the person is looking at -----------------------------------
+# "Make the video full screen" fills the screen with the video in view (the
+# Gallery viewer, a video in an appointment's details, or the Music player's
+# picture), not the app window and not the Music player when another video is
+# in front. "Fill the screen" stays Music's player fullscreen for its video.
+# The client resolves the visible video; this only names the intent.
+sub video_intent_plan {
+	my ($question, %opts) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = lc "$question";
+	$raw =~ s/\x{2018}|\x{2019}/'/g;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/[.!?]+\s*$//;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$raw =~ s/^\s+|\s+$//g;
+	return undef unless length $raw;
+	return undef if $raw =~ /\b(?:app|application|window)\b/;
+	return undef if $raw =~ /\bmusic\b/;
+	return undef if $raw =~ /\bfill\s+the\s+screen\b/;
+	my $on;
+	if ($raw =~ /\b(?:exit|leave|close|stop|off|out\s+of)\b/ && $raw =~ /\bfull\s*-?\s*screen\b/) { $on = 0; }
+	elsif ($raw =~ /\b(?:make|put|set|switch|send|give|take|fullscreen|full\s*-?\s*screen|bring|go|enter)\b/) { $on = 1; }
+	else { return undef; }
+	if ($raw =~ /\bvideo\b/) {
+		return undef unless $raw =~ /\bfull\s*-?\s*screen\b/;
+		# "put video in full screen" without a determiner stays the Music
+		# player's own fullscreen (the habit the voice media lane keeps);
+		# "the video" or make/fullscreen/exit names the video in front.
+		my $named_video = $raw =~ /\b(?:the|this|that)\s+video\b/
+			|| $raw =~ /^(?:make|fullscreen|full\s*-?\s*screen|exit|leave|close|take|bring)\b/;
+		return undef unless $named_video;
+		return { action => 'video', do => ($on ? 'fullscreen' : 'exit_fullscreen'), final => 1 };
+	}
+	# Bare leave in the Gallery leaves its viewer's full screen; the Music
+	# player already handles its own exit, so only the Gallery app is named here.
+	my $app = defined $opts{'app'} ? "$opts{'app'}" : '';
+	if (!$on && $app =~ /^gallery$/i
+		&& $raw =~ /^(?:exit|leave|close|stop|unfullscreen)\s+(?:the\s+)?(?:full\s*-?\s*screen|fullscreen)$/) {
+		return { action => 'video', do => 'exit_fullscreen', final => 1 };
+	}
+	return undef;
+}
+
+sub _window_target_clean {
+	my ($target) = @_;
+	my $t = lc(defined $target ? "$target" : '');
+	$t =~ s/\x{2018}|\x{2019}/'/g;
+	$t =~ s/^\s+|\s+$//g;
+	$t =~ s/[.!?,;:]+$//;
+	$t =~ s/\s+(?:please|now|thanks|thank\s+you)$//i;
+	1 while $t =~ s/^on\s+// || $t =~ s/^(?:the|a|an|my)\s+//;
+	$t =~ s/^\s+|\s+$//g;
+	return $t;
+}
+
+# A window target as ('app', 0) for a JawnOS app the house knows (its help
+# topic, an appointment app or the front app), or ('', 1) for "that/this/it/
+# the window". undef for a name this side cannot place, so the X11 reader keeps
+# its own names (zed, chromium).
+sub _window_app_resolve {
+	my ($target, $front_app) = @_;
+	my $t = _window_target_clean($target);
+	$t =~ s/\s+(?:app|application|window)$//i;
+	$t =~ s/^\s+|\s+$//g;
+	if (!length $t || $t =~ /^(?:that|this|it|window|current|active|front)$/i) {
+		return ('', 1);
+	}
+	my $norm = _data_plan_name_norm($t);
+	$norm = '' unless defined $norm;
+	if (defined $front_app && length $front_app) {
+		my $front = eval { &subs::unformat_name($front_app) };
+		$front = $front_app unless defined $front && length $front;
+		if (length $norm && (_data_plan_name_norm($front) eq $norm || _data_plan_name_norm($front_app) eq $norm)) {
+			return ($front_app, 0);
+		}
+	}
+	if (length $norm) {
+		foreach my $key ( sort keys %topic ) {
+			my $app = $topic{$key}{'app'} // '';
+			next unless length $app;
+			my $title = $topic{$key}{'title'} // '';
+			return ($app, 0)
+				if _data_plan_name_norm($app) eq $norm
+				|| (length $title && _data_plan_name_norm($title) eq $norm);
+		}
+	}
+	my $app = eval { _data_plan_app_resolve($t) };
+	$app = eval { _data_plan_app_resolve_word($t) } unless defined $app && length $app;
+	return (defined $app && length $app ? $app : undef, 0);
+}
+
 # ---- controlling an X11 window -------------------------------------------
 # "Minimize zed" and "minimize that" are clear OS commands, not a capability
 # question. The window target stays in the person's words; the X11 reader
 # resolves app, class or title, and that/this/it means the active window.
+# A JawnOS app's own window (intelligence, music, gallery) is the in-page window
+# manager's: half snap, maximize, restore, full screen and activate.
 sub window_intent_plan {
-	my ($question) = @_;
+	my ($question, %opts) = @_;
 	return undef unless defined $question && length "$question";
 	my $raw = lc "$question";
 	$raw =~ s/\x{2018}|\x{2019}/'/g;
@@ -7913,6 +8013,71 @@ sub window_intent_plan {
 	# stripped before the polite prefix; none of them can start a window verb.
 	1 while $raw =~ s/^(?:please|hey|hi|hello|ok|okay|so|well|now|and|then|um|uh|hmm|jawn|john|jon)\b[\s,;:.!?-]*//;
 	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$raw =~ s/^\s+|\s+$//g;
+	my $front_app = defined $opts{'app'} ? "$opts{'app'}" : '';
+	my $app_word = $raw =~ /\b(?:app|application|window)\b/ ? 1 : 0;
+
+	# Half of the screen: "move the intelligence app to the left side of the
+	# screen", "snap intelligence right", "put the window on the left half".
+	# The X11 reader has no half, so this is the in-page window manager's only.
+	if ($raw =~ /^(?:snap|tile|move|put|send|fit|place|dock)\s+(.+?)\s+(?:(?:to|on|in|into|at)\s+)?(?:the\s+)?(left|right)(?:\s+(?:side|half|edge))?(?:\s+of\s+(?:the\s+)?screen)?$/i
+		|| $raw =~ /^(?:make|put|move|send|set)\s+(.+?)\s+(?:to\s+)?(?:the\s+)?(left|right)\s+half(?:\s+of\s+(?:the\s+)?screen)?$/i) {
+		my ($target, $side) = ($1, $2);
+		my $hint = $app_word || $raw =~ /\b(?:side|half|edge|screen)\b/;
+		my $snap_verb = $raw =~ /^(?:snap|tile|fit|dock)\b/;
+		if ($hint || $snap_verb) {
+			my ($app, $is_front) = _window_app_resolve($target, $front_app);
+			if ($is_front || (defined $app && length $app)) {
+				return {
+					action => 'window',
+					app => (defined $app ? $app : ''),
+					do => $side,
+					final => 1,
+				};
+			}
+		}
+		return undef;
+	}
+
+	# The whole app window: "put the intelligence app in full screen", "full
+	# screen the gallery window". A bare "put music in full screen",
+	# "put video in full screen" or "make the video full screen" belongs to the
+	# player or the video lane, so music/video without app or window is left.
+	if ($raw =~ /^(?:put|send|move|take|bring|give|switch)\s+(.+?)\s+(?:in|to|into|on)\s+(?:the\s+)?full\s*-?\s*screen$/i
+		|| $raw =~ /^(?:make|fullscreen|maximize|maximise)\s+(.+?)\s+(?:full\s*-?\s*screen|the\s+full\s*-?\s*screen)$/i
+		|| $raw =~ /^full\s*-?\s*screen\s+(.+)$/i) {
+		my $target = $1;
+		return undef if !$app_word && $raw =~ /\b(?:music|video)\b/;
+		my ($app, $is_front) = _window_app_resolve($target, $front_app);
+		return undef if defined $app && $app eq 'music' && !$app_word;
+		if ($is_front || (defined $app && length $app)) {
+			return {
+				action => 'window',
+				app => (defined $app ? $app : ''),
+				do => 'fullscreen',
+				final => 1,
+			};
+		}
+		return undef;
+	}
+	if ($raw =~ /^(?:take|bring|get)\s+(.+?)\s+out\s+of\s+(?:the\s+)?full\s*-?\s*screen$/i
+		|| $raw =~ /^(?:exit|leave|close|unfullscreen)\s+(.+?)(?:'s)?\s+(?:full\s*-?\s*screen|fullscreen)$/i
+		|| $raw =~ /^(?:unfullscreen|un-fullscreen|defullscreen)\s+(.+)$/i) {
+		my $target = $1;
+		return undef if !$app_word && $raw =~ /\b(?:music|video)\b/;
+		my ($app, $is_front) = _window_app_resolve($target, $front_app);
+		return undef if defined $app && $app eq 'music' && !$app_word;
+		if ($is_front || (defined $app && length $app)) {
+			return {
+				action => 'window',
+				app => (defined $app ? $app : ''),
+				do => 'exit_fullscreen',
+				final => 1,
+			};
+		}
+		return undef;
+	}
+
 	my ($verb, $target);
 	if ($raw =~ /^(?:minimize|minimise)(?:\s+(.*))?$/) {
 		($verb, $target) = ('minimize', defined $1 ? $1 : '');
@@ -7941,12 +8106,33 @@ sub window_intent_plan {
 	$target =~ s/\s+(?:please|now|thanks|thank\s+you)$//i;
 	1 while $target =~ s/^on\s+// || $target =~ s/^(?:the|a|an|my)\s+//;
 	$target =~ s/^\s+|\s+$//g;
+	my $is_active = (!length $target || $target =~ /^(?:that|this|it|window|current|active|front)$/)
+		? 1 : 0;
+	# A JawnOS app named outright is the in-page window manager's, not X11's.
+	if (!$is_active) {
+		my ($app, $app_front) = _window_app_resolve($target, $front_app);
+		if (!$app_front && defined $app && length $app) {
+			my %in_page = (
+				minimize => 'minimize',
+				maximize => 'maximize',
+				unmaximize => 'restore',
+				restore => 'restore',
+				activate => 'activate',
+			);
+			if (defined $in_page{$verb}) {
+				return {
+					action => 'window',
+					app => $app,
+					do => $in_page{$verb},
+					final => 1,
+				};
+			}
+		}
+	}
 	if ($verb eq 'restore' && length $target && $target !~ /^(?:that|this|it|window|current|active)$/
 		&& $raw !~ /\bwindow\b/) {
 		return undef;
 	}
-	my $is_active = (!length $target || $target =~ /^(?:that|this|it|window|current|active|front)$/)
-		? 1 : 0;
 	if (!$is_active && $target =~ /\s/) {
 		$target =~ s/\s+(?:window|app|application)$//;
 	}
@@ -8539,6 +8725,7 @@ sub _guide_intent_plan_single {
 		|| &office_intent_plan($question)
 		|| &mail_intent_plan($question)
 		|| &media_intent_plan($question, app => $app)
+		|| &video_intent_plan($question, app => $app)
 		|| &music_intent_plan($question)
 		|| &people_intent_plan($question)
 		|| &travel_intent_plan($question)
@@ -8559,7 +8746,7 @@ sub _guide_intent_plan_single {
 		|| &browser_sitemap_intent_plan($question)
 		|| &open_url_intent_plan($question)
 		|| &screen_intent_plan($question)
-		|| &window_intent_plan($question)
+		|| &window_intent_plan($question, app => $app)
 		|| &eye_gesture_intent_plan($question)
 		|| &eye_pointer_intent_plan($question)
 		|| &eye_tracking_intent_plan($question)
@@ -8911,13 +9098,15 @@ sub macro_lines {
 our @VOICE_LEGACY_EXTRA = qw(
 	remote schedule translate translate_page translate_languages
 	show_place open_gallery lookup
-	remember_rule forget_rule close_windows handoff where_when
+	remember_rule forget_rule close_windows window video handoff where_when
 );
 my %VOICE_LEGACY_EXTRA_STATIC = (
 	remember_rule => [ '{"action":"remember_rule","match":["lights"],"rule":"turn them down"}',
 		'remember a rule for the person\'s words' ],
 	forget_rule => [ '{"action":"forget_rule","match":"lights"}', 'forget a remembered rule' ],
 	close_windows => [ '{"action":"close_windows","app":"music"}', 'close the named window, or all windows when no app is named' ],
+	window => [ '{"action":"window","app":"intelligence","do":"left"}', 'move or size one JawnOS app window: do is left, right, maximize, restore, minimize or fullscreen; app is the app the person named, or empty/that for the window in front' ],
+	video => [ '{"action":"video","do":"fullscreen"}', 'fill the screen with the video the person is looking at (Gallery, an appointment\'s details or Music); do exit_fullscreen leaves it' ],
 );
 # The escalation path every contract surface shares: look up a live ability, ask
 # the Coding agent for the value or code location, then file a no-code binding or
@@ -8997,6 +9186,8 @@ sub guide_contract_prompt {
   {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up; amount is wheel clicks (default 3; a percentage such as 200% is accepted)
   {"verb":"act","do":"screen","action":"click","target":"n12"}  act on a screen node from the read, or on the desktop a described element found by Vision; action may also be set_text (with text), back, home or recents
   {"verb":"act","do":"screen","action":"minimize","target":"zed"}  minimize, maximize, unmaximize, restore, activate or close_window an X11 desktop window by app or title; target that/this/it means the active window
+  {"verb":"act","do":"window","app":"intelligence","action":"left"}  move or size one JawnOS app window: action left or right fits that half of the screen, maximize fills the desk with the title bar kept, fullscreen gives it the whole screen with no title bar, restore or minimize puts it back, activate brings it to the front; app is the app the person named, or empty/this for the window in front
+  {"verb":"act","do":"video","action":"fullscreen"}  fill the screen with the video the person is looking at (the Gallery viewer, a video in an appointment's details, or the Music player's picture); action exit_fullscreen leaves it
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
   {"verb":"stop","app":"email test","when":"in 10 minutes"}  stop what the app has running; when is optional, and it acts at once - never staged
   {"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}  make an image, a sound or a video; prompt is self-contained, app is optional
@@ -9108,7 +9299,8 @@ Rules:
 - Use read for a value you know how to read: a known app read action, or a question about one record by kind. Prefer a listed app read action when it plainly serves the words - email/search for a letter, market/list for the shopping list - over the general search. A question about a record - when did I last talk to someone, what did we decide, when is my next appointment - is read with kind, never search. kind is one of appointment, note, person, place, measure or evaluation, and it names what the record is, not a word in the question: a conversation or a decision is a note, an appointment is an appointment even when it names a clinic, and a place is a place. A counted, grouped, averaged or time-ranged question uses the table/metric shape; never invent a table or a column.
 - Use answer to explain what the house, an app or a project is or can do, how something works, or what you already know. When the person asks which app to use, name an app only when it appears in the candidate list or the APP ACTIONS block; if none plainly fits, use ask for what they mean instead of answering or searching.
 - Use ask only when a required value is missing, or when the person's words name a thing you cannot place. A clarifying question is ask, never answer or search.
-- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music, remind, open_url, browser and screen shapes above are always allowed; for open and close the app is the app the person named, never a word copied from an example. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A screen action is a write and is proposed for confirmation; a screen read is read-only. A write is only proposed until the person confirms it; never say it is done before the result says so.
+- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music, remind, open_url, browser, screen, window and video shapes above are always allowed; for open and close the app is the app the person named, never a word copied from an example. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A screen action is a write and is proposed for confirmation; a screen read is read-only. A write is only proposed until the person confirms it; never say it is done before the result says so.
+- Use act with do "window" for a JawnOS app's own window: action left or right fits that half of the screen, maximize fills the desk and keeps its title bar, fullscreen gives the window the whole screen with its title bar put away, restore or minimize puts it back, and activate brings it to the front. "Put the music app in full screen" is the window (do window, app music, action fullscreen); "put music in full screen", "put video in full screen" and "go full screen" are the player's picture and stay the music app's own fullscreen action. Use act with do "video" for the video the person is looking at (Gallery or an appointment's details); action exit_fullscreen leaves it.
 - For the JawnOS browser use act with do "browser" one step at a time, not inside a plan, so each fresh read guides the next action. Read the page first; a BROWSER PAGE block on a later turn lists the page's controls with keys (b1, b2 for links and buttons, f1, f2 for fields) valid for that snapshot, and a label that matches exactly one control may be used as target instead. fill replaces a field's text and type appends to it; select chooses an option from a list by its label or value (target and text); key presses Enter, Escape, Tab, Space, an arrow, Home, End, PageUp or PageDown, with optional shift; hover targets a control without clicking. search takes query; open takes a url and optional new_tab (false reuses the current tab); scroll takes direction and amount; back, forward and reload need no extra field. When the site has a sitemap (for example Tubi for a film), use action sitemap with site (tubitv.com) and query (the title) before searching a site's own image-only cards; an exact unique title or slug match opens directly, and otherwise the closest matches are named so you can open one or say it is not there. When the person names a season or episode, or asks to watch/play, carry season, episode and play with the sitemap action: the browser chooses that episode on the opened page (season list first, then scrolling) and presses play when asked, all in the same step. Every browser action returns a fresh read. Destructive controls are refused: ask the person before anything that buys, pays, sends, deletes or signs out, and never fill a password field; delete/backspace and ctrl/alt/meta keys also need the person's confirmation. Carry expect as an object with url_contains, title_contains or text_contains to check the result. The tab strip lists in the BROWSER PAGE block; switch, open and close tabs by the listed number or a unique title fragment, and only one tab remains closable down to the last one. wait_for (text/url/title/label, timeout) polls until the condition holds instead of answering at once, find counts and jumps to a match on the page, and media play/pause/toggle/mute/unmute/fullscreen works the page's first audio or video; seek takes position (seconds) or percent; download (url or target, optional filename) saves to Downloads without asking.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step. Use plan for several app writes or a batch too - several ledger entries, or a Studio or Marker batch: put the app actions in order in one plan; each step is validated and previewed before the one confirmation. Use screen_context or accounting_query to resolve an unknown account, date, fee or Pay Later amount instead of guessing; never invent an advance or fee amount from memory.
 - Use stop to stop what an app has running: give app, and when only if the person said a time ("in 10 minutes", "at 5pm"). It acts at once and is not staged; say briefly what you stopped, and ask which app when the words do not name one.
@@ -9306,6 +9498,14 @@ sub actions_prompt {
 	if (!$only || ref $only ne 'HASH' || $only->{'close_windows'}) {
 		my $cex = '{"action":"close_windows","app":"mail","all":0}';
 		$lines .= '  ' . $cex . '  ' . "close one app's window (\"app\") or every open window (\"all\":1)\n";
+	}
+	if (!$only || ref $only ne 'HASH' || $only->{'window'}) {
+		my $wex = '{"action":"window","app":"intelligence","do":"left"}';
+		$lines .= '  ' . $wex . '  ' . "move or size one JawnOS app window: do is left, right, maximize, restore, minimize or fullscreen (app is the app, or empty/that for the window in front)\n";
+	}
+	if (!$only || ref $only ne 'HASH' || $only->{'video'}) {
+		my $vex = '{"action":"video","do":"fullscreen"}';
+		$lines .= '  ' . $vex . '  ' . "fill the screen with the video the person is looking at; do exit_fullscreen leaves it\n";
 	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine

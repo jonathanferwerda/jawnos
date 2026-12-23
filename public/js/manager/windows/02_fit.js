@@ -1154,6 +1154,103 @@ $(document).on('resizestop', '.wind', function () {
 	windowFit($(this));
 });
 
+// ---- window layout and video full screen from the Guide --------------------
+// The Guide names an app's window (or the window in front) and the layout it
+// wants; the same half snap, maximize, full viewport box and video/Gallery
+// full screen the buttons use are applied here. A named window is raised and
+// shown first, so "maximize the intelligence app" does something visible even
+// when it was behind or minimized.
+
+function jawnosGuideAppKey(text) {
+	return String(text == null ? '' : text).toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function jawnosGuideWindowFind(app) {
+	var name = String(app == null ? '' : app).replace(/^\s+|\s+$/g, '');
+	var front = !name || /^(?:that|this|it|window|current|active|front)$/i.test(name);
+	var list = $('.wind').filter(function () {
+		return (typeof jawnosWindowOnScreen === 'function') ? jawnosWindowOnScreen(this) : $(this).is(':visible');
+	});
+	if (!list.length) { list = $('.wind'); }
+	var matches;
+	if (front) {
+		var top = (typeof topWindow === 'function') ? topWindow() : '';
+		matches = top ? list.filter(function () { return String($(this).attr('app') || '') === String(top); }) : $();
+		if (!matches.length) { matches = list; }
+	}
+	else {
+		var want = jawnosGuideAppKey(name);
+		matches = list.filter(function () {
+			var a = String($(this).attr('app') || '');
+			if (!a) { return false; }
+			if (a === name || jawnosGuideAppKey(a) === want) { return true; }
+			var title = $(this).find('.name_text').first().text() || '';
+			return jawnosGuideAppKey(title) === want;
+		});
+	}
+	if (!matches.length) { return $(); }
+	var best = null, bestZ = -Infinity;
+	matches.each(function () {
+		var z = parseInt($(this).css('z-index'), 10);
+		if (!isFinite(z)) { z = 0; }
+		if (z >= bestZ) { bestZ = z; best = this; }
+	});
+	return best ? $(best) : $();
+}
+
+function jawnosGuideWindowAction(app, action) {
+	var do_this = String(action == null ? '' : action).toLowerCase().replace(/[-\s]+/g, '_');
+	var aliases = {
+		maximise: 'maximize', max: 'maximize', maximize_window: 'maximize',
+		minimise: 'minimize', minimize_window: 'minimize',
+		unmaximize: 'restore', unmaximise: 'restore', demaximize: 'restore',
+		unminimize: 'restore', restore_window: 'restore',
+		full_screen: 'fullscreen', fullscreen_window: 'fullscreen',
+		exit_full_screen: 'exit_fullscreen', leave_fullscreen: 'exit_fullscreen',
+		leave_full_screen: 'exit_fullscreen', unfullscreen: 'exit_fullscreen',
+		left_half: 'left', right_half: 'right', snap_left: 'left', snap_right: 'right',
+		tile_left: 'left', tile_right: 'right', focus: 'activate', bring_to_front: 'activate'
+	};
+	if (aliases[do_this]) { do_this = aliases[do_this]; }
+	if (!/^(?:left|right|maximize|restore|minimize|fullscreen|exit_fullscreen|activate)$/.test(do_this)) {
+		return { ok: false, error: 'Which window move: left, right, maximize, restore, minimize, full screen or bring to the front?' };
+	}
+	var win = jawnosGuideWindowFind(app);
+	if (!win.length) {
+		var named = String(app == null ? '' : app).replace(/^\s+|\s+$/g, '');
+		return { ok: false, error: named ? ('I do not see the ' + named + ' window open.') : 'I do not see a window to move.' };
+	}
+	// show a minimized window and raise the one this acts on
+	if (!win.is(':visible')) {
+		var ts = win.attr('timestamp');
+		if (typeof windowRestorer === 'function') { windowRestorer(ts, ''); }
+		else { win.show(); }
+	}
+	if (typeof topLevelNow === 'function') { topLevelNow(win); }
+	if (do_this === 'left' || do_this === 'right') {
+		if (typeof windowPhoneChecker === 'function' && windowPhoneChecker()) {
+			return { ok: false, error: 'Half-screen tiling is for the desk.' };
+		}
+		if (typeof windowHalfski === 'function') { windowHalfski(win, do_this); }
+	}
+	else if (do_this === 'maximize') {
+		if (typeof windowMaximizer === 'function') { windowMaximizer(win.attr('timestamp'), win.attr('app')); }
+	}
+	else if (do_this === 'restore') {
+		if (typeof windowRestore === 'function') { windowRestore(win.attr('timestamp'), win.attr('app')); }
+	}
+	else if (do_this === 'minimize') {
+		if (typeof windowMinimizer === 'function') { windowMinimizer(win.attr('timestamp'), ''); }
+	}
+	else if (do_this === 'fullscreen') {
+		if (typeof windowFullViewportEnter === 'function') { windowFullViewportEnter(win); }
+	}
+	else if (do_this === 'exit_fullscreen') {
+		if (typeof windowFullViewportLeave === 'function') { windowFullViewportLeave(win); }
+	}
+	return { ok: true, app: String(win.attr('app') || app || ''), do: do_this };
+}
+
 function windowPhoneChecker() {
 	if (navigator.userAgent.match('Android') || navigator.userAgent.match('Mobile')) {
 		// the short side of the screen decides: a phone is still a phone in

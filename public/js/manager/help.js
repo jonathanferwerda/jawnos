@@ -5,6 +5,7 @@
      03_pending.js - the held-write card: list, confirm and cancel
      04_lessons.js - what I have learned: accept or dismiss a rule candidate
      05_labels.js - name every control on the front window (Alt+Shift+L)
+     06_window_video.js - window layout and the visible video's full screen
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The Help app. A window that explains JawnOS in plain language, and a Guide
@@ -453,6 +454,8 @@ function helpActionLabel(a) {
 	}
 	if (a.action === 'app_host') { return 'Putting ' + (a.character || 'this character') + ' in charge of ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'close_windows') { return 'Closing ' + (a.all ? 'the windows' : (a.app || 'the window')) + '…'; }
+	if (a.action === 'window') { return 'Moving ' + (a.app || 'the window') + '…'; }
+	if (a.action === 'video') { return 'Changing the video screen…'; }
 	if (a.action === 'play_music') { return 'Looking for “' + (a.query || '') + '” to play…'; }
 	if (a.action === 'show_place') { return 'Finding ' + (a.place || 'the place') + ' on the map…'; }
 	if (a.action === 'where_when') { return 'Looking up where you were…'; }
@@ -673,6 +676,35 @@ function helpDoAction(a, cb, turn, panel) {
 			return;
 		}
 		cb('I cannot close windows from here yet.', '', { ok: false });
+		return;
+	}
+	if (a.action === 'window') {
+		if (typeof jawnosGuideWindowAction !== 'function') { cb('I cannot move windows from here yet.', '', { ok: false }); return; }
+		var wr = jawnosGuideWindowAction(a.app || '', a.do || a.action || '');
+		if (!wr || !wr.ok) { cb((wr && wr.error) || 'I could not move that window.', '', { ok: false }); return; }
+		var wapp = wr.app || a.app || '';
+		var wname = wapp ? ((typeof format_name === 'function') ? format_name(wapp) : wapp) : 'the window';
+		var wverb = {
+			left: 'Moved ' + wname + ' to the left half of the screen',
+			right: 'Moved ' + wname + ' to the right half of the screen',
+			maximize: 'Maximized ' + wname,
+			restore: 'Restored ' + wname,
+			minimize: 'Minimized ' + wname,
+			fullscreen: 'Put ' + wname + ' in full screen',
+			exit_fullscreen: 'Took ' + wname + ' out of full screen',
+			activate: 'Brought ' + wname + ' to the front'
+		}[wr.do] || ('Moved ' + wname);
+		cb(wverb + '.', 'Done — ' + wverb + '.', { ok: true });
+		return;
+	}
+	if (a.action === 'video') {
+		if (typeof jawnosGuideVideoFullscreen !== 'function') { cb('I cannot change the video from here yet.', '', { ok: false }); return; }
+		var vdo = String(a.do || a.action || 'fullscreen').toLowerCase();
+		var von = !/^(?:exit|leave|off|out|unfullscreen)/.test(vdo) && !(a.on === 0 || a.on === false || a.value === 0 || a.value === '0' || a.value === 'off');
+		var vr = jawnosGuideVideoFullscreen(von);
+		if (!vr || !vr.ok) { cb((vr && vr.error) || 'I could not change the video full screen.', '', { ok: false }); return; }
+		if (von) { cb('Put the video in full screen.', 'Done — the video fills the screen.', { ok: true }); }
+		else { cb('Left full screen.', 'Done — left full screen.', { ok: true }); }
 		return;
 	}
 	if (a.action === 'mute_toggle') {

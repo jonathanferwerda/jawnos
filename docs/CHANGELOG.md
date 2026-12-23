@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6989 - guide: in-page window layout and visible video full screen
 - v0.1.6988 - agents: claim board MCP tools, auto-release, and rules for all agents
 - v0.1.6987 - engine: jawn-web flex-wrap for row flex containers
 - v0.1.6986 - voice: stack the WebRTC residual stage on the engine AEC source

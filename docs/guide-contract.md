@@ -123,6 +123,22 @@ desktop `action` may also be `minimize`, `restore`, `activate` or
 `that`/`this`/`it` means the active window. A screen action is a write and is
 proposed for confirmation.
 
+A JawnOS app's own window is the in-page window manager, reached through `act`
+with `do: "window"`. `action` is `left`, `right`, `maximize`, `restore`,
+`minimize`, `fullscreen`, `exit_fullscreen` or `activate`; `app` names the app
+the person said, and is omitted or `that`/`this` for the window in front. It
+normalizes to the legacy `{"action":"window","app":...,"do":...}` the client
+runs (`windowHalfski`, `windowMaximizer`, `windowFullViewportEnter`). A name a
+help topic or the front app places is the in-page window; any other name (zed,
+chromium) stays the X11 `screen` path. `act` with `do: "video"` fills the screen
+with the video the person is looking at (Gallery's viewer, an appointment's
+details or Music): `action` is `fullscreen` or `exit_fullscreen`, normalizing to
+`{"action":"video","do":...}`; "make the video full screen",
+"put the video in full screen" and "fullscreen the video" reach it. The word
+app or window picks the whole window ("put the music app in full screen");
+"put music in full screen", "put video in full screen" and "fill the screen"
+keep the Music player's own fullscreen action.
+
 The record verbs are **top-level verbs, not `act` + `do`**, because the `do`
 namespace already belongs to app actions: `notes/delete` is a real app action
 (`perl/gb/app_actions.jawncode`), so `{"verb":"act","do":"delete"}` would
@@ -272,7 +288,9 @@ reason:
 The legacy `screen_context` and `accessibility_action` names are also not
 top-level contract verbs, but the typed Guide reaches the same screen tools
 through `act` with `do: "screen"` (read normalizes to `screen_context`; the
-actions normalize to `accessibility_action`).
+actions normalize to `accessibility_action`). Likewise `window` and `video` are
+reached through `act` with `do: "window"` or `do: "video"`, normalizing to the
+client actions `{"action":"window",...}` and `{"action":"video",...}`.
 
 The escalation path is not one of the sixteen verbs but is always offered in a
 compact `FALLBACK VERBS` block when the live registry and the device's Voice
@@ -306,7 +324,8 @@ prompt also carries a short `VOICE LEGACY VERBS` block for the legacy verbs the
 contract has no shape for but the voice still runs (`remote`, `schedule`,
 `translate`, `translate_page`, `translate_languages`, `show_place`,
 `open_gallery`, `lookup`, `remember_rule`, `forget_rule`, `close_windows`,
-`handoff`, `where_when`); the same allow-list hides any the device turns off.
+`window`, `video`, `handoff`, `where_when`); the same allow-list hides any the
+device turns off.
 The voice also shares the typed Guide's deterministic intent chain
 (`help::guide_intent_plan`), data planner and definition/gesture visibility, so a
 turn the panel settles without a model is claimed by the voice too; only the
@@ -350,8 +369,9 @@ Three names are **not** listed in that table, and all three are final, because t
 typed Guide will not offer them as contract choices: `schedule` (recurring
 machinery, not a turn), `remote` (the peer rail speaks its own vocabulary) and
 `page` (a page-agent turn keeps the old action block). The legacy
-`screen_context` and `accessibility_action` names also stay off that table:
-`act` with `do: "screen"` shapes them to the contract. `capabilities`,
+`screen_context`, `accessibility_action`, `window` and `video` names also stay
+off that table: `act` with `do: "screen"`, `do: "window"` or `do: "video"`
+shapes them to the contract. `capabilities`,
 `consult_coding` and `request_tool` are the shared escalation path and appear in
 the contract's `FALLBACK VERBS` block, not in the legacy retirement table.
 

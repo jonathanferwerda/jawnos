@@ -595,11 +595,17 @@ sub _media_normalize($low, $meta) {
 
 # ---- 168. fullscreen -------------------------------------------------------
 # "Go fullscreen", "full screen", "make the video fill the screen". Asking
-# whether the picture is fullscreen is not a command, so it declines.
+# whether the picture is fullscreen is not a command, so it declines. A named
+# app or window ("put the intelligence app in full screen") belongs to the
+# window manager, and "make the video full screen" without "fill the screen"
+# is the visible video's own full screen; the Guide's intent chain runs those.
 sub _media_fullscreen($low, $meta) {
 	my $full = $low =~ /\bfull\s*-?\s*screen\b/ || $low =~ /\bfill\s+the\s+screen\b/;
 	return undef unless $full;
 	return undef if $low =~ /^(?:is|are|was|were|does|do|did)\b/;
+	return undef if $low =~ /\b(?:app|application|window)\b/;
+	return undef if $low =~ /\bvideo\b/ && $low !~ /\bfill\s+the\s+screen\b/ && $low !~ /\bmusic\b/
+		&& ($low =~ /\b(?:the|this|that)\s+video\b/ || $low =~ /^(?:please\s+)?(?:make|fullscreen|full\s*-?\s*screen|exit|leave|close|take|bring)\b/);
 	return undef unless $low =~ /\b(?:go|switch|make|put|enter|give|take|turn|set|exit|leave|close|stop)\b/ || $low =~ /^full\s*-?\s*screen\b/;
 	my $on = $low =~ /\b(?:exit|leave|stop|off|out\s+of)\b/ ? 0 : 1;
 	my $r = &_media_app_action('music', 'fullscreen', { value => ($on ? '1' : '0') }, $meta);

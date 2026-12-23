@@ -41,7 +41,7 @@ function assistantSpeakWanted() {
 // screen changes, app writes) are silent unless the person ticks Actions in
 // the associate's Response types. The server route checks the same setting.
 var assistantSpeakReadVerbs = /^(?:say|help|find|lookup|weather|history|person|place|note|task|measure|agenda|recall|travel|records|media|brief|capabilities|translate_languages|data|inventory_query|warehouse_query|budget_query|accounting_query|market_query|email_query|gallery_query|news_query|store_query|office_query|music_query|people_query|travel_query|appointments_query|studio_query|synth_query|phone_query|chat_query|embedded_query|folders_query|network_query|health_query|security_query|sound_query|notifications_query|stage_query|ide_query|power_query|clock_query|workspace_query|screen_context|house_environment|where_when|funnel)$/;
-var assistantSpeakActionVerbs = /^(?:done|play_music|open_app|close_app|close_windows|open_gallery|show_place|translate|translate_page|page|remote|volume|generate|create|remind|update|delete|promote|discard|undo|stop|schedule|program|accessibility_action|request_tool|app_host|alias|unalias|remember_rule|forget_rule|feel)$/;
+var assistantSpeakActionVerbs = /^(?:done|play_music|open_app|close_app|close_windows|window|video|open_gallery|show_place|translate|translate_page|page|remote|volume|generate|create|remind|update|delete|promote|discard|undo|stop|schedule|program|accessibility_action|request_tool|app_host|alias|unalias|remember_rule|forget_rule|feel)$/;
 
 function assistantSpeechKindForAction(a, result) {
 	a = a || {};

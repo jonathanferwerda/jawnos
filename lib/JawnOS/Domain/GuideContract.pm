@@ -1072,6 +1072,70 @@ sub guide_contract_normalize {
 			}
 			return \%browse;
 		}
+		if ($do eq 'window') {
+			my $sub = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(action move where position op)) {
+					my $v = $bag->{$k};
+					next if !defined $v || ref $v || !length "$v";
+					$sub = lc "$v"; last;
+				}
+				last if length $sub;
+			}
+			$sub =~ s/^\s+|\s+$//g;
+			$sub =~ s/[-\s]+/_/g;
+			my %alias = (
+				maximise => 'maximize', max => 'maximize', maximize_window => 'maximize',
+				minimise => 'minimize', minimize_window => 'minimize',
+				unmaximize => 'restore', unmaximise => 'restore', demaximize => 'restore',
+				restore_window => 'restore', unminimize => 'restore',
+				full_screen => 'fullscreen', fullscreen_window => 'fullscreen',
+				exit_full_screen => 'exit_fullscreen', leave_fullscreen => 'exit_fullscreen',
+				leave_full_screen => 'exit_fullscreen', unfullscreen => 'exit_fullscreen',
+				left_half => 'left', right_half => 'right',
+				snap_left => 'left', snap_right => 'right', tile_left => 'left', tile_right => 'right',
+			);
+			$sub = $alias{$sub} if defined $alias{$sub};
+			return { action => 'ask', text => 'Which window move: left, right, maximize, restore, minimize, full screen, exit full screen or activate?' }
+				unless $sub =~ /^(?:left|right|maximize|restore|minimize|fullscreen|exit_fullscreen|activate)$/;
+			my %win = (action => 'window', do => $sub);
+			my $wapp = $app;
+			if (!length $wapp) {
+				foreach my $bag ($action, $params) {
+					next unless ref $bag eq 'HASH';
+					foreach my $k (qw(app application window target)) {
+						my $v = $bag->{$k};
+						next if !defined $v || ref $v || !length "$v";
+						$wapp = "$v"; last;
+					}
+					last if length $wapp;
+				}
+			}
+			$wapp =~ s/^\s+|\s+$//g if defined $wapp;
+			$win{'app'} = $wapp if defined $wapp && length $wapp;
+			return \%win;
+		}
+		if ($do eq 'video' || $do eq 'video_fullscreen') {
+			my $sub = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(action media_action move)) {
+					my $v = $bag->{$k};
+					next if !defined $v || ref $v || !length "$v";
+					$sub = lc "$v"; last;
+				}
+				last if length $sub;
+			}
+			$sub =~ s/^\s+|\s+$//g;
+			$sub =~ s/[-\s]+/_/g;
+			$sub = 'fullscreen' unless length $sub;
+			$sub = 'exit_fullscreen' if $sub =~ /^(?:exit|leave|off|out|unfullscreen)$/;
+			$sub = 'fullscreen' if $sub =~ /^(?:on|show|enter|full_screen)$/;
+			return { action => 'ask', text => 'Should I put the video full screen or leave full screen?' }
+				unless $sub =~ /^(?:fullscreen|exit_fullscreen)$/;
+			return { action => 'video', do => $sub };
+		}
 		if (length $app && $do eq 'open') {
 			return { action => 'open_app', app => $app };
 		}
