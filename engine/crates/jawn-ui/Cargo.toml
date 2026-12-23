@@ -44,3 +44,8 @@ required-features = ["wayland"]
 name = "clock"
 path = "examples/clock.rs"
 required-features = ["wayland"]
+
+[[example]]
+name = "coordinator"
+path = "examples/coordinator.rs"
+required-features = ["wayland"]

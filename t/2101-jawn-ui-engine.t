@@ -120,6 +120,10 @@ like(read_file("$crate/src/clock.rs"), qr/fn parses_the_manager_clock_state_shap
 	'and parses the Manager clock state shape');
 like(read_file("$crate/examples/clock.rs"), qr/WaylandHost::open/,
 	'a runnable Clock screen example exists');
+like(read_file("$crate/src/coordinator.rs"), qr/pub struct CoordinatorScreen/,
+	'the native coordinator screen parses the compositor list');
+like(read_file("$crate/examples/coordinator.rs"), qr/WaylandHost::open_with_app_id/,
+	'and has a runnable Wayland example');
 like(read_file("$root/scripts/engine_clock_state.pl"), qr/subs::clock_state/,
 	'the state helper reads the existing clock route function');
 my $clock_script_check = `'$^X' -c '$root/scripts/engine_clock_state.pl' 2>&1`;

@@ -399,6 +399,22 @@ machines and beats the current idle cost. After this, effort moves to A.
   `desktop/tests/test_content_views.py`, `t/jawnos-compositor.t`. Guide
   `--windows`/`--act`/`--read` (`scripts/desktop_x11.pl`) now include page
   rows, focus them with `page-focus` and read them with `page-snapshot`.
+- **Native coordinator screen (engine side) landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/coordinator.rs` parses the compositor `list`
+  line into `CoordinatorScreen`/`CoordinatorRow`, filters visible active-desk
+  rows and builds a coordinator bar `UiState` with `window.focus:page:<id>` /
+  `window.focus:native:<id>`, `coordinator.cycle:<1|-1>` and
+  `coordinator.refresh` actions. `examples/coordinator.rs` runs it on Wayland
+  with `--bridge`/`--state-command`, and `scripts/engine_coordinator_bridge.pl`
+  streams the compositor `list` line over the socket while mapping engine
+  actions to `page-focus`, `focus`, `desk` and `cycle`. This is the engine-spine
+  replacement for the coordinator page; the Qt shell still runs the existing
+  coordinator until it is switched over. Tests:
+  `t/2105-engine-coordinator.t`.
+- **Compositor chrome landed 2026-12-23:** `desktop/compositor/titlebar.c`
+  renders compositor-drawn title bars (5x7 bitmap font, focus-aware, excluded
+  from snapshot capture); `main.c` animates open/move/resize/pile motion for
+  page surfaces and leaves a fading close ghost that outlives client unmap.
 - A single-window Manager route/mode and a small coordinator page keep sockets
   alive while hidden app views throttle/freeze instead of the mains no-throttle
   rule.
@@ -531,13 +547,16 @@ judging the focus-gated path.
 
 B is under way: `engine/crates/jawn-ui` holds the pure scene/damage/idle core,
 text/shape rasterization, input, the one-line Manager state/action protocol, the
-runnable host, the Android adapter and the first native Clock screen
-(`src/clock.rs` and `examples/clock.rs`). The Clock screen is verified on the
+runnable host, the Android adapter, the first native Clock screen
+(`src/clock.rs` and `examples/clock.rs`) and the native coordinator screen
+(`src/coordinator.rs`, `examples/coordinator.rs` and
+`scripts/engine_coordinator_bridge.pl`). The Clock screen is verified on the
 table and on the phone (SM-S721W, build 1544 / 0.118.546); the laptop stays on
 XFCE/X11 with only the headless compositor run measured. The first slice of A
 is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
-Next is measuring the Clock screen's CPU/PSS on the laptop, the remaining
-slice 0 baselines (phone background/active/battery, table probes), and the next
+Next is switching the Qt shell coordinator onto the native coordinator screen,
+measuring the Clock screen's CPU/PSS on the laptop, the remaining slice 0
+baselines (phone background/active/battery, table probes), and the next
 `jawn-web` slices (DOM events, the JS runtime decision, CSS breadth, network)
 so A grows against the compatibility matrix while the legacy engines stay the
 fallback.

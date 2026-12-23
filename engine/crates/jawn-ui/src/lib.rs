@@ -13,6 +13,7 @@
 
 mod bridge;
 mod clock;
+mod coordinator;
 mod geometry;
 mod host;
 mod input;
@@ -39,6 +40,7 @@ pub use clock::{
     eastern_offset_ms, eastern_time, system_now_ms, ClockAlarm, ClockScreen, ClockTimer,
     LocalTime,
 };
+pub use coordinator::{CoordinatorRow, CoordinatorScreen};
 pub use geometry::{Point, Rect, Size};
 pub use host::Host;
 pub use input::{
