@@ -42,6 +42,10 @@ This slice covers:
   window leaves a short fading ghost so the close is animated
   even though the client unmapped immediately, and page surfaces animate
   geometry/pile moves like native windows.
+- xdg-decoration: `main.c` (`server_new_xdg_decoration`) advertises
+  `zxdg_decoration_manager_v1` and forces `SERVER_SIDE` decoration (re-applied
+  on `request_mode` and after the initial commit), so Wayland clients leave
+  decoration to the compositor frame/title bar.
   `jawnos-compositor`, and at startup `main.c` loads the Sway input settings:
   keyboards take the configured xkb layout/options and pointer/touchpad
   devices apply the libinput settings (tap, natural scroll, left-handed, DWT,
@@ -161,7 +165,7 @@ and input resets idle.
 - Close/pile animations, JawnOS title bars and their window controls
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
-- Input/desktop conventions: xdg-decoration,
-  portal/screencopy (keyboard layout and pointer/touchpad settings come from
-  the Sway config; touch, tablet-as-pointer, touch title-bar drag, XWayland and
-  per-output enable/hotplug rules are in; tablet-v2 pen and pads are next).
+- Input/desktop conventions: portal/screencopy; keyboard layout and
+  pointer/touchpad settings come from the Sway config; touch, touch title-bar
+  drag, tablet-as-pointer, XWayland, xdg-decoration and per-output
+  enable/hotplug rules are in; tablet-v2 pen and pads are next.

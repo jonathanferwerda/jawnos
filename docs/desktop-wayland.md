@@ -476,7 +476,9 @@ render/effect layer; it is not a Sway fork.
   client's immediate unmap (`JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion;
   title bars remain). Native title bars draw minimize/fullscreen/close
   buttons: a left press focuses the window, hits a button (close, minimize
-  and fullscreen via the `wm.c` model) or drags the window by the bar. On the
+  and fullscreen via the `wm.c` model) or drags the window by the bar. The
+  compositor advertises `zxdg_decoration_manager_v1` and forces server-side
+  decoration so clients leave decoration to that frame/title bar. On the
   compositor session `JawnDesktop.hostWindows` makes
   the page report its
   `.wind`/`.assistant_view` rows via the `page_windows` bridge action; the
@@ -517,12 +519,11 @@ render/effect layer; it is not a Sway fork.
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
   `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_jawnos_display.py`.
 - **Next slices:** retiring the coordinator WebEngine page (the engine
-  spine), decoration/CSD beyond the compositor bar (page-surface window
-  controls need a page channel), and input/
+  spine), page-surface window controls (which need a page channel), and input/
   desktop conventions (portal/screencopy; per-output enable rules and hotplug
-  are in; keyboard layouts and pointer/touchpad settings come from the Sway
-  config, touch, touch title-bar drag, tablet-as-pointer and XWayland are in;
-  tablet-v2 pen and pads are next). See
+  are in; xdg-decoration server-side decoration, keyboard layouts and
+  pointer/touchpad settings come from the Sway config, touch, touch title-bar
+  drag, tablet-as-pointer and XWayland are in; tablet-v2 pen and pads are next). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
   test procedure.
   The compositor-backed engine design and its slices are in

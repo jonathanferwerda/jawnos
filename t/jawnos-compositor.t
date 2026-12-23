@@ -125,6 +125,14 @@ like($config_c, qr/strcmp\(name, "\*"\) == 0/,
 like($main_c, qr/disabled by config/,
 	'an output disabled by config is not enabled on add');
 like($main_c, qr/static void output_request_state/, 'hotplug/mode requests re-arrange' );
+like($main_c, qr/wlr_xdg_decoration_manager_v1_create\(\s*server\.wl_display\)/,
+	'xdg-decoration is exposed to clients');
+like($main_c, qr/static void server_new_xdg_decoration\(/,
+	'and each toplevel decoration is forced server-side');
+like($main_c, qr/WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE/,
+	'with the server-side mode');
+like($main_c, qr/static void xdg_decoration_commit\(/,
+	'waiting for the initial commit when the surface is not initialized yet');
 like($main_c, qr/static void stop_startup_child\(pid_t pid\)/,
 	'and the compositor stops its startup child on exit');
 like($main_c, qr/server\.startup_pid = pid/, 'tracking the --startup child pid');

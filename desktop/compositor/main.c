@@ -54,6 +54,7 @@
 #include <wlr/types/wlr_tablet_tool.h>
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/xwayland/xwayland.h>
 #include <wlr/util/box.h>
@@ -176,6 +177,8 @@ struct jw_server {
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
 	struct wl_list toplevels;
+	struct wlr_xdg_decoration_manager_v1 *xdg_decoration;
+	struct wl_listener new_xdg_decoration;
 	struct wlr_compositor *compositor;
 	struct wlr_xwayland *xwayland;
 	struct wl_listener new_xwayland_surface;
@@ -4105,6 +4108,83 @@ static void xdg_toplevel_set_app_id(struct wl_listener *listener,
 	}
 }
 
+struct jw_decoration {
+	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	bool commit_linked;
+	struct wl_listener request_mode;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+static void decoration_set_server_side(struct jw_decoration *jd) {
+	if (jd == NULL || jd->decoration == NULL
+			|| jd->decoration->toplevel == NULL
+			|| !jd->decoration->toplevel->base->initialized) {
+		return;
+	}
+	wlr_xdg_toplevel_decoration_v1_set_mode(jd->decoration,
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
+static void xdg_decoration_request_mode(struct wl_listener *listener,
+		void *data) {
+	struct jw_decoration *jd =
+		wl_container_of(listener, jd, request_mode);
+	(void)data;
+	decoration_set_server_side(jd);
+}
+
+static void xdg_decoration_commit(struct wl_listener *listener, void *data) {
+	struct jw_decoration *jd = wl_container_of(listener, jd, commit);
+	(void)data;
+	if (jd->decoration == NULL || jd->decoration->toplevel == NULL
+			|| !jd->decoration->toplevel->base->initialized) {
+		return;
+	}
+	decoration_set_server_side(jd);
+	if (jd->commit_linked) {
+		wl_list_remove(&jd->commit.link);
+		jd->commit_linked = false;
+	}
+}
+
+static void xdg_decoration_destroy(struct wl_listener *listener,
+		void *data) {
+	struct jw_decoration *jd = wl_container_of(listener, jd, destroy);
+	(void)data;
+	wl_list_remove(&jd->request_mode.link);
+	if (jd->commit_linked) {
+		wl_list_remove(&jd->commit.link);
+	}
+	wl_list_remove(&jd->destroy.link);
+	free(jd);
+}
+
+static void server_new_xdg_decoration(struct wl_listener *listener,
+		void *data) {
+	(void)listener;
+	struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
+	struct jw_decoration *jd = calloc(1, sizeof(*jd));
+	if (jd == NULL) {
+		return;
+	}
+	jd->decoration = decoration;
+	jd->request_mode.notify = xdg_decoration_request_mode;
+	wl_signal_add(&decoration->events.request_mode, &jd->request_mode);
+	jd->destroy.notify = xdg_decoration_destroy;
+	wl_signal_add(&decoration->events.destroy, &jd->destroy);
+	if (decoration->toplevel != NULL
+			&& decoration->toplevel->base->initialized) {
+		decoration_set_server_side(jd);
+	} else if (decoration->toplevel != NULL
+			&& decoration->toplevel->base->surface != NULL) {
+		jd->commit.notify = xdg_decoration_commit;
+		wl_signal_add(&decoration->toplevel->base->surface->events.commit,
+			&jd->commit);
+		jd->commit_linked = true;
+	}
+}
+
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	struct jw_server *server =
 		wl_container_of(listener, server, new_xdg_toplevel);
@@ -4879,6 +4959,13 @@ int main(int argc, char *argv[]) {
 	server.new_xdg_popup.notify = server_new_xdg_popup;
 	wl_signal_add(&server.xdg_shell->events.new_popup,
 		&server.new_xdg_popup);
+	server.xdg_decoration = wlr_xdg_decoration_manager_v1_create(
+		server.wl_display);
+	if (server.xdg_decoration != NULL) {
+		server.new_xdg_decoration.notify = server_new_xdg_decoration;
+		wl_signal_add(&server.xdg_decoration->events.new_toplevel_decoration,
+			&server.new_xdg_decoration);
+	}
 
 	server.layer_shell = wlr_layer_shell_v1_create(server.wl_display, 4);
 	server.new_layer_surface.notify = server_new_layer_surface;
@@ -5027,6 +5114,9 @@ int main(int argc, char *argv[]) {
 	wl_display_destroy_clients(server.wl_display);
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);
+	if (server.xdg_decoration != NULL) {
+		wl_list_remove(&server.new_xdg_decoration.link);
+	}
 	wl_list_remove(&server.new_layer_surface.link);
 	wl_list_remove(&server.new_session_lock.link);
 	wl_list_remove(&server.cursor_motion.link);

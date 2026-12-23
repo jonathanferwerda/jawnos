@@ -18,6 +18,7 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Compositor binary | `desktop/compositor/main.c` + `wm.c`/`wm.h` + `background.c`/`background.h` | wlroots 0.20: backend/outputs, renderer/allocator, named scene trees (background, windows, chrome, overlays) with a compositor background rect/PPM image, xdg-shell toplevels/popups, wlr-layer-shell for `jawnos-shell` and interactive layers (keyboard focus for exclusive/on-demand surfaces such as fuzzel), seat/keyboard/pointer/cursor, interactive move/resize, data device/clipboard, keybindings, ext-idle-notify-v1 + idle-inhibit-v1 with activity on input, ext-session-lock-v1 with a hidden content tree and black backdrop, output DPMS |
 | Window policy | `desktop/compositor/wm.c` / `wm.h` | pure C, no wlroots: page fills usable area, native windows float 70% centred, desks (page moves, native stays), stack order, focus/raise/cycle, hit test, floating/fullscreen/minimized restore, page-window registry and merged native/page stack rows |
 | Window chrome and animation | `desktop/compositor/titlebar.c` + `titlebar.h` + `main.c` (`frame_create`, `refresh_frames`, `anim_tick`, `ghost_add`, `titlebar_toplevel_at`, `titlebar_click`) | native and page toplevels wear a JawnOS accent frame (2px focused, 1px unfocused), a compositor-drawn 22px title bar above the content (5x7 bitmap font, focus-aware palette; excluded from `snapshot`/`page-snapshot`), a 200ms open slide and 160ms move/resize/pile animation on the compositor timer; a closing window leaves a 160ms fading ghost that outlives the client's immediate unmap. Native title bars draw minimize/fullscreen/close buttons (`jw_titlebar_button_at`); a left press focuses the window, hits a button (close sends xdg close, minimize/restore and fullscreen toggle use the `wm.c` model) or drags the window by the bar. `JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion |
+| XDG decorations | `desktop/compositor/main.c` (`server_new_xdg_decoration`, `decoration_set_server_side`, `xdg_decoration_*`) | advertises `zxdg_decoration_manager_v1` and forces `SERVER_SIDE` decoration, so Wayland clients leave decoration to the compositor frame/title bar; re-applied on `request_mode` and after the initial commit (wlroots asserts if scheduled before the xdg surface is initialized) |
 | Page-window reporting | `public/js/manager/taskbar/03_page_windows.js` + `desktop/jawnos_desktop/native_windows.py` (`report_page_windows`) + `desktop/compositor/ipc.c` | the compositor session marks `JawnDesktop.hostWindows`; the page reports its `.wind`/`.assistant_view` rows (id, app, title, desk number, rect, z, visible) over the `page_windows` bridge action, which sends `page-windows clear` and `page-window ...` to the compositor |
 | Page content surfaces | `desktop/compositor/main.c` (`toplevel_sync_role`, `restack_windows`) + `desktop/compositor/ipc.c` + `desktop/jawnos_desktop/compositor_ipc.py` | a toplevel with xdg app_id `jawnos-window:<page id>` (or a title starting with that prefix) binds to that page-window row instead of entering the native window table; the compositor places and sizes it at the row's rect, shows it only on the row's active desk and reported visibility, orders it with native toplevels by the merged stack (focus restacks by row order), marks rows `occluded` when a higher visible row covers them, gives it keyboard focus and a per-window capture (`page-focus`, `page-snapshot`), and the `list` row reports `surface`/`focused`/effective `visible`/`occluded`; `list`/`status` advertise `page_surfaces:true` |
 | Per-window content views | `desktop/jawnos_desktop/content_views.py` + `desktop/jawnos_desktop/qt_shell.py` + `lib/JawnOS/Controller/manager_misc4.pm` + `templates/layouts/manager.html.ep` | on the compositor session the Qt shell opens one top-level Manager view per reported page window in solo mode (`/manager?solo=1&app=...&timestamp=...`); the view binds its surface by the `jawnos-window:` title prefix, the coordinator stops painting that `.wind` (`host_surface_window`), and hidden/occluded rows hide (unmap) the view, so they produce no frames |
@@ -456,14 +457,14 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
    page-window registry/stack rows, the page content-surface binding and the
    legacy solo content views are in (app_id/title prefix,
    placement/sizing/stacking, focus, `page-snapshot`, occluded-view unmapping).
-   Still to build: JawnOS decoration/CSD beyond the compositor bar (and window
-   controls for page-surface rows, which need a page channel), and retiring the
-   coordinator WebEngine page for the “no web-engine process” exit (engine
-   work). Design and slices: `docs/compositor-backed-engine.md`.
-2. **Input/desktop conventions:** xdg-decoration/CSD;
-   portal/screencopy/screenshot (keyboard layout and pointer/touchpad settings
-   come from the Sway config; touch, tablet-as-pointer, touch title-bar drag,
-   XWayland and per-output enable/hotplug rules are in — tablet-v2
+   Still to build: window controls for page-surface rows (which need a page
+   channel), and retiring the coordinator WebEngine page for the “no web-engine
+   process” exit (engine work). xdg-decoration is exposed and forced server-side.
+   Design and slices: `docs/compositor-backed-engine.md`.
+2. **Input/desktop conventions:** portal/screencopy/screenshot (keyboard layout
+   and pointer/touchpad settings come from the Sway config; touch, touch
+   title-bar drag, tablet-as-pointer, XWayland, xdg-decoration server-side
+   decoration and per-output enable/hotplug rules are in — tablet-v2
    pressure/tilt and tablet pads remain; `jawnos-display` configures the
    compositor too).
    (`ext-session-lock-v1`, idle/inhibit, the padlock lock

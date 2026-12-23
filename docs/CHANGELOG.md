@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6966 - compositor: xdg-decoration server-side policy
 - v0.1.6965 - engine: add A2 tree selector cascade, pattern validation and multi-select
 - v0.1.6964 - compositor: touch title-bar drag with a tracked touch id
 - v0.1.6963 - release: run Android engine and Windows remote builders on update builds
