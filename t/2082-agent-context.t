@@ -172,7 +172,7 @@ if (my $log = $ENV{TESTS_LOG}) {
 	close $fh;
 }
 print JSON::PP->new->utf8->canonical->encode({
-	tests => ['t/task.t'],
+	tests => ['t/' . ((Cwd::getcwd() =~ m{/([^/]+)$}) ? $1 : 'task') . '.t'],
 	unmapped => [],
 	deferred => [],
 }), "\n";
@@ -199,6 +199,7 @@ sub run_mcp_steps {
 	my $se = '';
 	my @msgs;
 	for my $req (@requests) {
+		if (ref $req eq 'CODE') { $req->(); next; }
 		my $line = mcp_line($req);
 		my $off = 0;
 		while ($off < length $line) {
@@ -337,6 +338,45 @@ like($msgs->[10]{error}{message} // '', qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/
 		'a change selection names the working tree');
 	ok($wmsgs->[5]{error}, 'a path in another checkout is refused');
 	is($wmsgs->[5]{error}{code}, -32602, 'different-checkout path is -32602');
+}
+
+# --- a worktree created after the server started, and a ghost folder -----
+{
+	my $late_log = "$tmp/tests-late.log";
+	local $ENV{TESTS_LOG} = $late_log;
+	my ($lc, $lmsgs, $lerr) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 50, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/task', paths => ['lib/Thing.pm'] } } },
+		sub {
+			# the server is up and has snapshotted its worktree list; the
+			# usual agent flow creates its worktree only now
+			is(git_in($repo, 'worktree', 'add', '-q', '-b', 'late', "$repo/.worktrees/late", 'working'), 0,
+				'late worktree created while the server runs');
+			copy("$repo/.worktrees/task/scripts/tests_for.pl", "$repo/.worktrees/late/scripts/tests_for.pl")
+				or die "copy late tests_for: $!";
+			chmod(0755, "$repo/.worktrees/late/scripts/tests_for.pl");
+			make_path("$repo/.worktrees/ghost");
+		},
+		{ jsonrpc => '2.0', id => 51, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/late', paths => ['lib/Thing.pm'] } } },
+		{ jsonrpc => '2.0', id => 52, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { paths => ['.worktrees/late/lib/Thing.pm'] } } },
+		{ jsonrpc => '2.0', id => 53, method => 'tools/call',
+		  params => { name => 'jawnos_tests', arguments => { cwd => '.worktrees/ghost', paths => ['lib/Thing.pm'] } } },
+	);
+	is($lc, 0, 'late worktree session exits 0') or diag("stderr: $lerr");
+	my $first = $lmsgs->[0]{result}{content}[0]{text} // '';
+	like($first, qr/^root: \.worktrees\/task$/m, 'the first call names the pre-existing worktree');
+	for my $i (1, 2) {
+		my $text = $lmsgs->[$i]{result}{content}[0]{text} // '';
+		like($text, qr/^root: \.worktrees\/late$/m, "late worktree call $i names the late worktree, not the primary");
+		like($text, qr/^t\/late\.t$/m, "late worktree call $i uses the late worktree's own tests_for");
+	}
+	like(read_raw($late_log), qr/\Q$repo\E\/\.worktrees\/late\0--json\0--gate\0--files\0lib\/Thing\.pm\n/,
+		'the late worktree picker ran in the late worktree');
+	ok($lmsgs->[3]{error}, 'an unregistered .worktrees folder as cwd is refused, not the primary');
+	is($lmsgs->[3]{error}{code}, -32602, 'ghost cwd is -32602');
+	like($lmsgs->[3]{error}{message} // '', qr/no such worktree: \.worktrees\/ghost/, 'and names the ghost folder');
 }
 
 # --- run: pass, fail, no tests, and argument checks --------------------------

@@ -100,7 +100,11 @@ Tools:
   any audit deferred to promotion. With `run`, it then runs
   `scripts/run_tests.pl --quiet` through the shared test pool and returns the
   pass/fail summary and failing excerpts. `cwd` or a `.worktrees/<task>/`
-  path picks the worktree; without either it uses the server's checkout. A
+  path picks the worktree; without either it uses the server's checkout. The
+  worktree list is refreshed from git on demand, so a worktree created after
+  the server started is picked up; a `.worktrees/<task>` cwd that is not a
+  registered worktree is refused rather than falling back to the primary
+  checkout. A
   long run yields with a job id; wait with `jawnos_run` and `{"job":"<id>"}`.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.

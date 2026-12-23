@@ -291,17 +291,27 @@ my $PRIMARY = git_top($SCRIPT_ROOT) || $SCRIPT_ROOT;
 }
 my $PRIMARY_REAL = abs_path($PRIMARY) // $PRIMARY;
 my @WT_ROOTS;
-{
+
+# Rebuild @WT_ROOTS from git "worktree list". A worktree created after this
+# server started (the usual agent flow: open the thread, then
+# `git worktree add`) must be visible to later calls, or a cwd inside it
+# resolves to the primary checkout (its ancestor) instead of the worktree.
+sub refresh_wt_roots {
+	my @roots;
 	my (undef, $out) = run_cmd_capture(undef, 5, 'git', '-C', $PRIMARY, 'worktree', 'list', '--porcelain');
 	for my $line (split /\n/, ($out // '')) {
 		next unless $line =~ /^worktree\s+(.+)$/;
 		my $p = $1;
 		my $real = abs_path($p);
-		push @WT_ROOTS, (defined $real && length $real ? $real : $p);
+		push @roots, (defined $real && length $real ? $real : $p);
 	}
+	@roots = grep { length } @roots;
+	push @roots, $PRIMARY_REAL unless grep { $_ eq $PRIMARY_REAL } @roots;
+	@WT_ROOTS = @roots;
+	return @roots;
 }
-@WT_ROOTS = grep { length } @WT_ROOTS;
-push @WT_ROOTS, $PRIMARY_REAL unless grep { $_ eq $PRIMARY_REAL } @WT_ROOTS;
+
+refresh_wt_roots();
 
 sub real_path {
 	my ($abs) = @_;
@@ -378,6 +388,16 @@ sub resolve_read_path {
 	my ($root) = sort { length($b) <=> length($a) } grep {
 		$real eq $_ || index($real, "$_/") == 0
 	} @WT_ROOTS;
+	# A .worktrees/<task> path whose only match is the primary may be a
+	# worktree created since startup; refresh once and take the longest
+	# match again before settling for the primary.
+	if (defined $root && $root eq $PRIMARY_REAL
+		&& $real =~ m{^\Q$PRIMARY_REAL\E/\.worktrees/[^/]+(?:/|$)}) {
+		refresh_wt_roots();
+		($root) = sort { length($b) <=> length($a) } grep {
+			$real eq $_ || index($real, "$_/") == 0
+		} @WT_ROOTS;
+	}
 	return (undef, 'that path is outside the repo and its worktrees') unless defined $root;
 	my $rel = substr($real, length($root));
 	$rel =~ s{^/+}{};
@@ -1333,6 +1353,13 @@ sub tests_resolve_cwd {
 	my ($abs, $root, $rel) = resolve_read_path($probe);
 	return (undef, $abs || 'cannot resolve cwd') unless defined $abs && length $abs;
 	return (undef, "not a folder: $rel") unless -d $abs;
+	# A cwd naming .worktrees/<task> that resolved only to the primary is
+	# not a registered worktree; refuse it here (as a .worktrees/ path
+	# does) instead of silently testing the wrong checkout.
+	if (defined $root && $root eq $PRIMARY_REAL
+		&& $rel =~ m{^\.worktrees/([^/]+)(?:/|$)}) {
+		return (undef, "no such worktree: .worktrees/$1");
+	}
 	return ($root, undef);
 }
 
@@ -1342,6 +1369,7 @@ sub tests_worktree_root {
 		&& $task !~ m{\.\.} && $task !~ /[\\\x00-\x1f"`]/;
 	my $real = real_path("$PRIMARY_REAL/.worktrees/$task");
 	return undef unless length $real && -d $real;
+	refresh_wt_roots();
 	for my $r (@WT_ROOTS) {
 		return $r if $r eq $real;
 	}
