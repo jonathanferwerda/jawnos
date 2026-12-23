@@ -126,6 +126,14 @@ like(read_file("$crate/src/xhr.rs"), qr/pub struct XhrHub/,
 	'XHR instances are managed per page');
 like(read_file("$crate/src/lib.rs"), qr/pub xhr: XhrHub/,
 	'and the page owns the XHR hub');
+like(read_file("$crate/src/css.rs"), qr/pub enum PseudoClass/,
+	'pseudo-class selectors are modelled');
+like(read_file("$crate/src/dom.rs"), qr/fn bake_control_state/,
+	'live form state bakes into the layout snapshot');
+like(read_file("$crate/src/style.rs"), qr/fn apply_form_control_ua/,
+	'form controls get UA box defaults');
+like(read_file("$crate/src/layout.rs"), qr/fn control_label/,
+	'and paint their labels and boxes');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -141,6 +149,8 @@ like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
 like($doc, qr/A2 selectors and observers started 2026-12-23/,
 	'and the selector/observer slice');
+like($doc, qr/A2 pseudo-classes and form-control painting started 2026-12-23/,
+	'and the pseudo-class/control painting slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -170,6 +180,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 selectors and observers started 2026-12-23/,
 	'and its selector/observer slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 pseudo-classes and form-control painting started 2026-12-23/,
+	'and its pseudo-class/control painting slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -187,7 +200,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 19 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 23 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -214,6 +227,14 @@ SKIP: {
 		'the listener removal test ran');
 	like($out, qr/scene_cache_rebuilds_only_on_a_mutation/,
 		'the scene cache test ran');
+	like($out, qr/parses_and_matches_pseudo_classes/,
+		'the pseudo-class parser test ran');
+	like($out, qr/selector_pseudo_classes_follow_live_dom_state/,
+		'the DOM pseudo-class test ran');
+	like($out, qr/form_controls_paint_boxes_labels_and_check_marks/,
+		'the form control painting test ran');
+	like($out, qr/live_form_state_reaches_the_painted_frame/,
+		'the live form painting test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/tcp_transport_fetches_a_plain_http_response/,

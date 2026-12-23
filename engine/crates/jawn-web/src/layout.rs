@@ -80,6 +80,59 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
     )
 }
 
+fn input_kind(element: &Element) -> String {
+    element.attr("type").unwrap_or("text").to_ascii_lowercase()
+}
+
+fn is_checkable_control(element: &Element) -> bool {
+    element.tag == "input" && matches!(input_kind(element).as_str(), "checkbox" | "radio")
+}
+
+fn collect_options<'a>(nodes: &'a [HtmlNode], out: &mut Vec<&'a Element>) {
+    for node in nodes {
+        if let HtmlNode::Element(element) = node {
+            if element.tag == "option" {
+                out.push(element);
+            } else {
+                collect_options(&element.children, out);
+            }
+        }
+    }
+}
+
+fn selected_option_text(select: &Element) -> Option<String> {
+    let mut options = Vec::new();
+    collect_options(&select.children, &mut options);
+    let chosen = options
+        .iter()
+        .find(|option| option.attr("selected").is_some())
+        .or_else(|| options.first())?;
+    Some(chosen.text_content())
+}
+
+/// The text a form control paints inside its box (input value/label, select
+/// option); `None` for controls that paint their own children or a check mark.
+fn control_label(element: &Element) -> Option<String> {
+    match element.tag.as_str() {
+        "input" => {
+            let kind = input_kind(element);
+            if matches!(kind.as_str(), "checkbox" | "radio" | "hidden") {
+                return None;
+            }
+            let value = element.attr("value");
+            Some(match kind.as_str() {
+                "submit" => value.unwrap_or("Submit").to_string(),
+                "reset" => value.unwrap_or("Reset").to_string(),
+                "button" | "image" => value.unwrap_or("").to_string(),
+                "password" => "*".repeat(value.unwrap_or("").chars().count()),
+                _ => value.unwrap_or("").to_string(),
+            })
+        }
+        "select" => selected_option_text(element),
+        _ => None,
+    }
+}
+
 struct Layout<'a> {
     sheet: &'a StyleSheet,
 }
@@ -285,7 +338,21 @@ impl<'a> Layout<'a> {
         let content_x = box_x + border.left + padding.left;
         let content_y = box_y + border.top + padding.top;
         let mut children = Vec::new();
-        let content_height = if style.display == Display::Flex {
+        let content_height = if let Some(label) = control_label(element) {
+            let mut height = 0;
+            if !label.is_empty() {
+                let scale = style.font_scale;
+                let width = text_size(&label, scale).0.min(content_width).max(1);
+                children.push(Node::text(
+                    Rect::new(content_x, content_y, width, scale * GLYPH_HEIGHT),
+                    &label,
+                    style.color,
+                    scale,
+                ));
+                height = scale * (GLYPH_HEIGHT + 1);
+            }
+            height
+        } else if style.display == Display::Flex {
             self.layout_flex_children(
                 &element.children,
                 content_x,
@@ -326,6 +393,22 @@ impl<'a> Layout<'a> {
             border_color,
             out,
         );
+        if is_checkable_control(element) && element.attr("checked").is_some() {
+            let inset = 2;
+            let inner_width = (content_width - inset * 2).max(0);
+            let inner_height = (content_height - inset * 2).max(0);
+            if inner_width > 0 && inner_height > 0 {
+                out.push(Node::fill(
+                    Rect::new(
+                        content_x + inset,
+                        content_y + inset,
+                        inner_width,
+                        inner_height,
+                    ),
+                    style.color,
+                ));
+            }
+        }
         out.extend(children);
         margin.top + box_height + margin.bottom
     }
@@ -430,6 +513,11 @@ impl<'a> Layout<'a> {
     ) -> i32 {
         if let Some(width) = style.width {
             return resolve_length(width, basis);
+        }
+        if element.tag == "input" || element.tag == "select" {
+            return control_label(element)
+                .map(|label| collapsed_text_width(&label, style.font_scale))
+                .unwrap_or(0);
         }
         let mut next = ancestors.to_vec();
         next.push(element);
@@ -1692,5 +1780,52 @@ mod tests {
         let frame = render_frame(&document, &sheet, 40, 20);
         assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(20, 0), Color::WHITE);
+    }
+
+    #[test]
+    fn form_controls_paint_boxes_labels_and_check_marks() {
+        let sheet = StyleSheet::parse("");
+        let checked_doc = parse("<input type=\"checkbox\" checked>");
+        let unchecked_doc = parse("<input type=\"checkbox\">");
+        let checked_frame = render_frame(&checked_doc, &sheet, 20, 20);
+        let unchecked_frame = render_frame(&unchecked_doc, &sheet, 20, 20);
+        assert_eq!(checked_frame.pixel(4, 4), Color::BLACK, "check mark");
+        assert_eq!(unchecked_frame.pixel(4, 4), Color::WHITE, "empty box");
+        assert_eq!(
+            unchecked_frame.pixel(0, 0),
+            Color::rgba(90, 90, 90, 255),
+            "control border"
+        );
+        assert_eq!(unchecked_frame.pixel(15, 15), Color::WHITE, "outside the box");
+
+        let input_doc = parse("<input value=\"Ann\">");
+        let scene = render_scene(&input_doc, &sheet, 120, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Ann");
+        let frame = render_frame(&input_doc, &sheet, 120, 20);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(90, 90, 90, 255));
+        assert_eq!(frame.pixel(2, 2), Color::WHITE);
+
+        let select_doc = parse(
+            "<select><option value=\"a\">Alpha</option><option value=\"b\" selected>Beta</option></select>",
+        );
+        let scene = render_scene(&select_doc, &sheet, 120, 24);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Beta");
+
+        let button_doc = parse("<button>Go</button>");
+        let scene = render_scene(&button_doc, &sheet, 60, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Go");
+        let frame = render_frame(&button_doc, &sheet, 60, 20);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(90, 90, 90, 255));
+        assert_eq!(frame.pixel(2, 2), Color::rgba(220, 220, 220, 255));
+
+        let hidden_doc = parse("<input type=\"hidden\" value=\"secret\">");
+        let scene = render_scene(&hidden_doc, &sheet, 40, 20);
+        assert!(scene_text_nodes(&scene).is_empty());
     }
 }

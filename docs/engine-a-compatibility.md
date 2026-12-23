@@ -154,6 +154,12 @@ is green; their builds are comparisons, not the base.
    attribute selectors and `>`, `+`, `~` combinators; `src/dom.rs` adds the
    `MutationObserver` registry with batched `flush_mutation_observers` and
    element-sibling helpers.
+   **A2 pseudo-classes and form-control painting started 2026-12-23:**
+   `:checked`, `:disabled`, `:first-child`, `:last-child`, `:empty`, `:focus`
+   and `:not(<compound>)` resolve through `SelectorTarget` (live DOM state
+   included); `Dom::to_document` bakes form state for layout, and default
+   control boxes, labels, selected options and check marks paint in
+   `src/style.rs`/`src/layout.rs`.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

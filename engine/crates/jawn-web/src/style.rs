@@ -182,6 +182,7 @@ pub fn compute_style(
     sheet: &StyleSheet,
 ) -> ComputedStyle {
     let mut style = ComputedStyle::for_tag(&element.tag, parent);
+    apply_form_control_ua(element, &mut style);
     let mut matched: Vec<(u32, usize, &Declaration)> = Vec::new();
     for (order, rule) in sheet.rules.iter().enumerate() {
         let mut specificity: Option<u32> = None;
@@ -207,6 +208,95 @@ pub fn compute_style(
         }
     }
     style
+}
+
+fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
+    let border = Edges {
+        top: 1,
+        right: 1,
+        bottom: 1,
+        left: 1,
+    };
+    match element.tag.as_str() {
+        "input" => {
+            let kind = element
+                .attr("type")
+                .unwrap_or("text")
+                .to_ascii_lowercase();
+            if kind == "hidden" {
+                style.display = Display::None;
+                return;
+            }
+            style.display = Display::InlineBlock;
+            style.border = border;
+            style.border_color = Some(Color::rgba(90, 90, 90, 255));
+            style.color = Color::BLACK;
+            if kind == "checkbox" || kind == "radio" {
+                style.background = Some(Color::WHITE);
+                style.width = Some(Length::Px(10));
+                style.height = Some(10);
+            } else if matches!(kind.as_str(), "submit" | "reset" | "button" | "image") {
+                style.background = Some(Color::rgba(220, 220, 220, 255));
+                style.padding = Edges {
+                    top: 2,
+                    right: 2,
+                    bottom: 2,
+                    left: 2,
+                };
+            } else {
+                style.background = Some(Color::WHITE);
+                style.padding = Edges {
+                    top: 2,
+                    right: 2,
+                    bottom: 2,
+                    left: 2,
+                };
+                style.width = Some(Length::Px(100));
+            }
+        }
+        "textarea" => {
+            style.display = Display::InlineBlock;
+            style.background = Some(Color::WHITE);
+            style.border = border;
+            style.border_color = Some(Color::rgba(90, 90, 90, 255));
+            style.color = Color::BLACK;
+            style.padding = Edges {
+                top: 2,
+                right: 2,
+                bottom: 2,
+                left: 2,
+            };
+            style.width = Some(Length::Px(150));
+            style.height = Some(30);
+        }
+        "select" => {
+            style.display = Display::InlineBlock;
+            style.background = Some(Color::WHITE);
+            style.border = border;
+            style.border_color = Some(Color::rgba(90, 90, 90, 255));
+            style.color = Color::BLACK;
+            style.padding = Edges {
+                top: 2,
+                right: 2,
+                bottom: 2,
+                left: 2,
+            };
+        }
+        "button" => {
+            style.display = Display::InlineBlock;
+            style.background = Some(Color::rgba(220, 220, 220, 255));
+            style.border = border;
+            style.border_color = Some(Color::rgba(90, 90, 90, 255));
+            style.color = Color::BLACK;
+            style.padding = Edges {
+                top: 2,
+                right: 2,
+                bottom: 2,
+                left: 2,
+            };
+        }
+        _ => {}
+    }
 }
 
 fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
@@ -849,6 +939,48 @@ mod tests {
         let sheet = StyleSheet::parse("span { display: inline-block }");
         let style = compute_style(&el("span", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.display, Display::InlineBlock);
+    }
+
+    #[test]
+    fn form_controls_get_ua_box_defaults() {
+        let empty = StyleSheet::default();
+        let input = compute_style(
+            &el("input", &[("type", "text")]),
+            &[],
+            &ComputedStyle::initial(),
+            &empty,
+        );
+        assert_eq!(input.display, Display::InlineBlock);
+        assert_eq!(input.border.top, 1);
+        assert_eq!(input.width, Some(Length::Px(100)));
+        assert_eq!(input.background, Some(Color::WHITE));
+
+        let checkbox = compute_style(
+            &el("input", &[("type", "checkbox")]),
+            &[],
+            &ComputedStyle::initial(),
+            &empty,
+        );
+        assert_eq!(checkbox.width, Some(Length::Px(10)));
+        assert_eq!(checkbox.height, Some(10));
+
+        let hidden = compute_style(
+            &el("input", &[("type", "hidden")]),
+            &[],
+            &ComputedStyle::initial(),
+            &empty,
+        );
+        assert_eq!(hidden.display, Display::None);
+
+        let sheet = StyleSheet::parse("input { display: inline; background: #ff0000; }");
+        let overridden = compute_style(
+            &el("input", &[("type", "text")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(overridden.display, Display::Inline);
+        assert_eq!(overridden.background, Some(Color::rgba(255, 0, 0, 255)));
     }
 
     #[test]

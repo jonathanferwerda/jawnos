@@ -33,8 +33,8 @@ mod xhr;
 use jawn_ui::{FrameBuffer, Scene};
 
 pub use css::{
-    AttributeOperator, AttributeSelector, Combinator, Declaration, Rule, Selector, SelectorTarget,
-    StyleSheet,
+    AttributeOperator, AttributeSelector, Combinator, Declaration, PseudoClass, Rule, Selector,
+    SelectorTarget, StyleSheet,
 };
 pub use dom::{
     Dom, DomElement, DomError, Invalidation, MutationKind, MutationObserverId, MutationObserverInit,
@@ -551,5 +551,36 @@ mod tests {
         cache.scene(&mut page, 40, 20).paint(&mut wide);
         assert_eq!(wide.pixel(30, 5), jawn_ui::Color::rgba(0, 0, 255, 255));
         assert_eq!(cache.rebuild_count(), 4);
+    }
+
+    fn scene_text_contains(scene: &Scene, needle: &str) -> bool {
+        scene.nodes().any(|(_, node)| match &node.paint {
+            jawn_ui::Paint::Text { text, .. } => text == needle,
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn live_form_state_reaches_the_painted_frame() {
+        let mut page = Page::parse("<input id=\"c\" type=\"checkbox\">");
+        let checkbox = page.dom.get_element_by_id("c").unwrap();
+        assert_eq!(page.frame(20, 20).pixel(4, 4), jawn_ui::Color::WHITE);
+        page.dom.click(checkbox);
+        assert_eq!(page.frame(20, 20).pixel(4, 4), jawn_ui::Color::BLACK);
+
+        let mut page = Page::parse(
+            "<form><input id=\"n\" name=\"n\" value=\"Old\"><select id=\"s\" name=\"s\"><option value=\"a\">Alpha</option><option value=\"b\">Beta</option></select></form>",
+        );
+        let name = page.dom.get_element_by_id("n").unwrap();
+        let select = page.dom.get_element_by_id("s").unwrap();
+        let scene = page.scene(200, 30);
+        assert!(scene_text_contains(&scene, "Old"));
+        assert!(scene_text_contains(&scene, "Alpha"));
+        page.dom.set_value(name, "New");
+        page.dom.set_value(select, "b");
+        let scene = page.scene(200, 30);
+        assert!(scene_text_contains(&scene, "New"));
+        assert!(scene_text_contains(&scene, "Beta"));
+        assert!(!scene_text_contains(&scene, "Old"));
     }
 }

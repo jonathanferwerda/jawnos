@@ -664,6 +664,22 @@ channel) remain.
   `next_element_sibling`/`previous_element_sibling` backing the sibling
   combinators. Tests: the crate's css/dom tests and
   `t/2105-jawn-web-engine.t`.
+- **A2 pseudo-classes and form-control painting started 2026-12-23:**
+  `src/css.rs` parses `:checked`, `:disabled`, `:first-child`, `:last-child`,
+  `:empty`, `:focus` and `:not(<compound>)` through the `SelectorTarget`
+  trait; the live DOM target resolves them against form state, disabled
+  fieldsets, sibling lists, empty children and focus, and
+  `Dom::to_document` bakes live input/checkbox/textarea/select state into the
+  layout snapshot; `src/style.rs` gives inputs, textareas, selects and
+  buttons default inline-block boxes (borders, padding, colours, input
+  widths, hidden inputs) and `src/layout.rs` paints control boxes, text
+  labels, selected options and check marks. Tests: the crate's css/dom/
+  style/layout tests (`parses_and_matches_pseudo_classes`,
+  `selector_pseudo_classes_follow_live_dom_state`,
+  `form_controls_get_ua_box_defaults`,
+  `form_controls_paint_boxes_labels_and_check_marks`,
+  `live_form_state_reaches_the_painted_frame`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

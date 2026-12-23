@@ -777,10 +777,11 @@ impl Dom {
     }
 
     fn match_selector_part(&self, node: NodeId, selector: &Selector, part_index: usize) -> bool {
-        let Some(element) = self.nodes.get(node).and_then(|dom_node| dom_node.element()) else {
+        if node >= self.nodes.len() || !self.is_element(node) {
             return false;
-        };
-        if !selector.parts[part_index].matches(element) {
+        }
+        let target = DomTarget { dom: self, node };
+        if !selector.parts[part_index].matches(&target) {
             return false;
         }
         if part_index == 0 {
@@ -1246,6 +1247,7 @@ impl Dom {
                     let mut element = Element::new(&dom_element.tag);
                     element.attrs = dom_element.attrs.clone();
                     element.children = self.to_html_children(child);
+                    self.bake_control_state(child, &mut element);
                     out.push(HtmlNode::Element(element));
                 }
                 NodeKind::Text(text) => out.push(HtmlNode::Text(text.clone())),
@@ -1253,6 +1255,43 @@ impl Dom {
             }
         }
         out
+    }
+
+    /// Fold live form state into a layout snapshot: input values/checked,
+    /// textarea text and the selected `<option>` reflect edits made through
+    /// `set_value`/`set_checked`/`click`.
+    fn bake_control_state(&self, node: NodeId, element: &mut Element) {
+        match element.tag.as_str() {
+            "input" => {
+                let kind = self.input_type(node);
+                let Some(state) = self.form_state.get(&node) else {
+                    return;
+                };
+                if matches!(kind.as_str(), "checkbox" | "radio") {
+                    if let Some(checked) = state.checked {
+                        set_snapshot_attr(element, "checked", if checked { Some("") } else { None });
+                    }
+                }
+                if let Some(value) = &state.value {
+                    set_snapshot_attr(element, "value", Some(value));
+                }
+            }
+            "textarea" => {
+                if let Some(state) = self.form_state.get(&node) {
+                    if let Some(value) = &state.value {
+                        element.children = vec![HtmlNode::Text(value.clone())];
+                    }
+                }
+            }
+            "select" => {
+                if let Some(state) = self.form_state.get(&node) {
+                    if let Some(value) = &state.value {
+                        apply_selected_option(element, value);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     // ---- internals -------------------------------------------------------
@@ -1299,6 +1338,71 @@ impl Dom {
     }
 }
 
+/// A live DOM node viewed through the selector matching trait.
+struct DomTarget<'a> {
+    dom: &'a Dom,
+    node: NodeId,
+}
+
+impl SelectorTarget for DomTarget<'_> {
+    fn tag_name(&self) -> &str {
+        self.dom.tag(self.node).unwrap_or("")
+    }
+
+    fn element_id(&self) -> Option<&str> {
+        self.dom.attr(self.node, "id")
+    }
+
+    fn has_name_class(&self, class: &str) -> bool {
+        self.dom
+            .nodes
+            .get(self.node)
+            .and_then(|dom_node| dom_node.element())
+            .map_or(false, |element| element.has_class(class))
+    }
+
+    fn attribute(&self, name: &str) -> Option<&str> {
+        self.dom.attr(self.node, name)
+    }
+
+    fn is_checked(&self) -> bool {
+        match self.dom.tag(self.node) {
+            Some("input") => {
+                let kind = self.dom.input_type(self.node);
+                (kind == "checkbox" || kind == "radio") && self.dom.checked(self.node)
+            }
+            Some("option") => self.dom.has_attr(self.node, "selected"),
+            _ => false,
+        }
+    }
+
+    fn is_disabled(&self) -> bool {
+        self.dom.is_disabled(self.node)
+    }
+
+    fn is_first_child(&self) -> bool {
+        self.dom.parent(self.node).map_or(false, |parent| {
+            self.dom.element_children(parent).first() == Some(&self.node)
+        })
+    }
+
+    fn is_last_child(&self) -> bool {
+        self.dom.parent(self.node).map_or(false, |parent| {
+            self.dom.element_children(parent).last() == Some(&self.node)
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.dom.children(self.node).iter().all(|&child| {
+            matches!(self.dom.kind(child), Some(NodeKind::Comment(_)))
+        })
+    }
+
+    fn is_focused(&self) -> bool {
+        self.dom.active_element() == Some(self.node)
+    }
+}
+
 fn escape_text(text: &str, out: &mut String) {
     for ch in text.chars() {
         match ch {
@@ -1316,6 +1420,45 @@ fn escape_attr(value: &str, out: &mut String) {
             '&' => out.push_str("&amp;"),
             '"' => out.push_str("&quot;"),
             _ => out.push(ch),
+        }
+    }
+}
+
+fn set_snapshot_attr(element: &mut Element, name: &str, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            if let Some(slot) = element.attrs.iter_mut().find(|(key, _)| key == name) {
+                slot.1 = value.to_string();
+            } else {
+                element.attrs.push((name.to_string(), value.to_string()));
+            }
+        }
+        None => element.attrs.retain(|(key, _)| key != name),
+    }
+}
+
+fn apply_selected_option(element: &mut Element, wanted: &str) {
+    let mut matched = false;
+    apply_selected_children(&mut element.children, wanted, &mut matched);
+}
+
+fn apply_selected_children(nodes: &mut [HtmlNode], wanted: &str, matched: &mut bool) {
+    for node in nodes {
+        if let HtmlNode::Element(child) = node {
+            if child.tag == "option" {
+                let value = child
+                    .attr("value")
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| child.text_content());
+                if !*matched && value == wanted {
+                    set_snapshot_attr(child, "selected", Some(""));
+                    *matched = true;
+                } else {
+                    set_snapshot_attr(child, "selected", None);
+                }
+            } else {
+                apply_selected_children(&mut child.children, wanted, matched);
+            }
         }
     }
 }
@@ -1527,7 +1670,8 @@ mod tests {
         assert_eq!(dom.query_selector("input[disabled]"), Some(boxed));
         assert_eq!(dom.query_selector("input[name^=\"user\"]"), Some(user));
         assert_eq!(dom.query_selector("[class~=wrap]"), Some(outer));
-        assert_eq!(dom.query_selector("div > input:not([type])"), None);
+        assert_eq!(dom.query_selector("div > input:not([type])"), Some(user));
+        assert_eq!(dom.query_selector("div > input:bogus"), None);
         assert!(dom.matches(one, "div.wrap > p"));
         assert!(dom.matches(two, "p + p"));
         assert!(!dom.matches(one, "p + p"));
@@ -1626,5 +1770,40 @@ mod tests {
         assert_eq!(dom.flush_mutation_observers(), 1);
         assert_eq!(*calls.borrow(), vec![1, 1]);
         assert_eq!(dom.flush_mutation_observers(), 0);
+    }
+
+    #[test]
+    fn selector_pseudo_classes_follow_live_dom_state() {
+        let mut dom = Dom::parse(
+            "<form><input id=\"c\" type=\"checkbox\"><input id=\"t\" type=\"text\">\
+             <fieldset disabled><input id=\"d\"></fieldset>\
+             <ul><li id=\"a\"></li><li id=\"b\"></li></ul>\
+             <div id=\"empty\"></div><div id=\"full\">x</div></form>",
+        );
+        let checkbox = dom.get_element_by_id("c").unwrap();
+        let text = dom.get_element_by_id("t").unwrap();
+        let disabled = dom.get_element_by_id("d").unwrap();
+        let first = dom.get_element_by_id("a").unwrap();
+        let second = dom.get_element_by_id("b").unwrap();
+        let empty = dom.get_element_by_id("empty").unwrap();
+        let full = dom.get_element_by_id("full").unwrap();
+
+        assert!(!dom.matches(checkbox, "input:checked"));
+        dom.click(checkbox);
+        assert!(dom.matches(checkbox, "input:checked"));
+        assert_eq!(dom.query_selector("input:checked"), Some(checkbox));
+        assert_eq!(dom.query_selector("input:not(:checked)"), Some(text));
+        assert!(dom.matches(disabled, "input:disabled"));
+        assert_eq!(dom.query_selector("input:disabled"), Some(disabled));
+        assert!(dom.matches(text, "input:not(:disabled)"));
+        assert_eq!(dom.query_selector("li:first-child"), Some(first));
+        assert_eq!(dom.query_selector("li:last-child"), Some(second));
+        assert_eq!(dom.query_selector("li:not(:first-child)"), Some(second));
+        assert!(dom.matches(empty, "div:empty"));
+        assert!(!dom.matches(full, "div:empty"));
+        assert!(!dom.matches(text, "input:focus"));
+        assert!(dom.focus(text));
+        assert!(dom.matches(text, "input:focus"));
+        assert_eq!(dom.query_selector("input:focus"), Some(text));
     }
 }

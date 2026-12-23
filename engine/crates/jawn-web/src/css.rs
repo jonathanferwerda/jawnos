@@ -1,12 +1,15 @@
 //! A dependency-free CSS parser for the first jawn-web slices.
 //!
 //! Supported: rule sets with comma-separated selectors, compounds (`tag`,
-//! `*`, `.class`, `#id`, `[attr]` / `[attr=value]` / `~=`, `^=`, `$=`, `*=`),
-//! descendant, child (`>`), adjacent-sibling (`+`) and general-sibling (`~`)
-//! combinators, declarations and comments. At-rules and pseudo-classes are
-//! ignored in this slice. `Selector::matches` handles descendant and child
-//! combinators with the parser tree's ancestor chain; the live DOM
-//! (`Dom::query_selector`, `Dom::matches`) also resolves sibling combinators.
+//! `*`, `.class`, `#id`, `[attr]` / `[attr=value]` / `~=`, `^=`, `$=`, `*=`, and
+//! the pseudo-classes `:checked`, `:disabled`, `:first-child`, `:last-child`,
+//! `:empty`, `:focus` and `:not(<compound>)`), descendant, child (`>`),
+//! adjacent-sibling (`+`) and general-sibling (`~`) combinators, declarations
+//! and comments. At-rules are ignored in this slice. `Selector::matches`
+//! handles descendant, child and attribute/state pseudo-classes with the
+//! parser tree's ancestor chain; the live DOM (`Dom::query_selector`,
+//! `Dom::matches`) resolves sibling combinators, sibling pseudo-classes, live
+//! form state and focus.
 
 use crate::html::Element;
 
@@ -17,13 +20,43 @@ pub struct Declaration {
     pub value: String,
 }
 
-/// What a selector needs from an element: tag, id, classes and attributes.
-/// Implemented by the parsed HTML `Element` and the live DOM element.
+/// What a selector needs from an element: tag, id, classes, attributes and
+/// pseudo-class state. Implemented by the parsed HTML `Element` and the live
+/// DOM target wrapper.
 pub trait SelectorTarget {
     fn tag_name(&self) -> &str;
     fn element_id(&self) -> Option<&str>;
     fn has_name_class(&self, class: &str) -> bool;
     fn attribute(&self, name: &str) -> Option<&str>;
+
+    /// `:checked`: a checked checkbox/radio or a selected option.
+    fn is_checked(&self) -> bool {
+        false
+    }
+
+    /// `:disabled`: a disabled control (or inside a disabled fieldset).
+    fn is_disabled(&self) -> bool {
+        false
+    }
+
+    /// `:first-child` / `:last-child`.
+    fn is_first_child(&self) -> bool {
+        false
+    }
+
+    fn is_last_child(&self) -> bool {
+        false
+    }
+
+    /// `:empty`: no element or text children.
+    fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// `:focus`: the active element.
+    fn is_focused(&self) -> bool {
+        false
+    }
 }
 
 impl SelectorTarget for Element {
@@ -41,6 +74,19 @@ impl SelectorTarget for Element {
 
     fn attribute(&self, name: &str) -> Option<&str> {
         self.attr(name)
+    }
+
+    fn is_checked(&self) -> bool {
+        self.attr("checked").is_some()
+            || (self.tag == "option" && self.attr("selected").is_some())
+    }
+
+    fn is_disabled(&self) -> bool {
+        self.attr("disabled").is_some()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.children.is_empty()
     }
 }
 
@@ -87,21 +133,61 @@ impl AttributeSelector {
     }
 }
 
-/// One compound selector: `tag#id.class1.class2[attr=value]`.
+/// One pseudo-class selector such as `:checked` or `:not(.hidden)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PseudoClass {
+    Checked,
+    Disabled,
+    FirstChild,
+    LastChild,
+    Empty,
+    Focus,
+    Not(Box<CompoundSelector>),
+}
+
+impl PseudoClass {
+    pub fn matches<T: SelectorTarget + ?Sized>(&self, element: &T) -> bool {
+        match self {
+            PseudoClass::Checked => element.is_checked(),
+            PseudoClass::Disabled => element.is_disabled(),
+            PseudoClass::FirstChild => element.is_first_child(),
+            PseudoClass::LastChild => element.is_last_child(),
+            PseudoClass::Empty => element.is_empty(),
+            PseudoClass::Focus => element.is_focused(),
+            PseudoClass::Not(inner) => !inner.matches(element),
+        }
+    }
+
+    fn specificity(&self) -> u32 {
+        match self {
+            PseudoClass::Not(inner) => inner.specificity(),
+            _ => 1 << 10,
+        }
+    }
+}
+
+/// One compound selector: `tag#id.class1.class2[attr=value]:checked`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompoundSelector {
     pub tag: Option<String>,
     pub id: Option<String>,
     pub classes: Vec<String>,
     pub attributes: Vec<AttributeSelector>,
+    pub pseudos: Vec<PseudoClass>,
 }
 
 impl CompoundSelector {
     /// Packed `(id, class, tag)` specificity, comparable as a number.
     pub fn specificity(&self) -> u32 {
-        let ids = u32::from(self.id.is_some());
-        let classes = (self.classes.len() + self.attributes.len()) as u32;
-        let tags = u32::from(self.tag.is_some());
+        let mut ids = u32::from(self.id.is_some());
+        let mut classes = (self.classes.len() + self.attributes.len()) as u32;
+        let mut tags = u32::from(self.tag.is_some());
+        for pseudo in &self.pseudos {
+            let value = pseudo.specificity();
+            ids += value >> 20;
+            classes += (value >> 10) & 0x3ff;
+            tags += value & 0x3ff;
+        }
         (ids << 20) | (classes << 10) | tags
     }
 
@@ -123,6 +209,11 @@ impl CompoundSelector {
         }
         for attribute in &self.attributes {
             if !attribute.matches(element) {
+                return false;
+            }
+        }
+        for pseudo in &self.pseudos {
+            if !pseudo.matches(element) {
                 return false;
             }
         }
@@ -238,6 +329,7 @@ fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
     let mut current = String::new();
     let mut quote: Option<char> = None;
     let mut brackets = 0usize;
+    let mut parens = 0usize;
     for ch in text.chars() {
         if let Some(open) = quote {
             current.push(ch);
@@ -247,7 +339,7 @@ fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
             continue;
         }
         match ch {
-            '"' | '\'' if brackets > 0 => {
+            '"' | '\'' if brackets > 0 || parens > 0 => {
                 quote = Some(ch);
                 current.push(ch);
             }
@@ -262,7 +354,18 @@ fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
                 brackets -= 1;
                 current.push(ch);
             }
-            _ if brackets > 0 => current.push(ch),
+            '(' => {
+                parens += 1;
+                current.push(ch);
+            }
+            ')' => {
+                if parens == 0 {
+                    return None;
+                }
+                parens -= 1;
+                current.push(ch);
+            }
+            _ if brackets > 0 || parens > 0 => current.push(ch),
             c if c.is_whitespace() => {
                 if !current.is_empty() {
                     pieces.push(SelectorPiece::Compound(std::mem::take(&mut current)));
@@ -286,7 +389,7 @@ fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
             c => current.push(c),
         }
     }
-    if brackets != 0 || quote.is_some() {
+    if brackets != 0 || parens != 0 || quote.is_some() {
         return None;
     }
     if !current.is_empty() {
@@ -500,6 +603,39 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
             saw_part = true;
             continue;
         }
+        if marker == b':' {
+            index += 1;
+            let start = index;
+            while index < bytes.len() && is_ident_byte(bytes[index]) {
+                index += 1;
+            }
+            let name = word[start..index].to_ascii_lowercase();
+            if name.is_empty() {
+                return None;
+            }
+            if name == "not" {
+                if index >= bytes.len() || bytes[index] != b'(' {
+                    return None;
+                }
+                let close = find_matching_paren(word, index)?;
+                let inner = parse_compound(word[index + 1..close].trim())?;
+                selector.pseudos.push(PseudoClass::Not(Box::new(inner)));
+                index = close + 1;
+            } else {
+                let pseudo = match name.as_str() {
+                    "checked" => PseudoClass::Checked,
+                    "disabled" => PseudoClass::Disabled,
+                    "first-child" => PseudoClass::FirstChild,
+                    "last-child" => PseudoClass::LastChild,
+                    "empty" => PseudoClass::Empty,
+                    "focus" => PseudoClass::Focus,
+                    _ => return None,
+                };
+                selector.pseudos.push(pseudo);
+            }
+            saw_part = true;
+            continue;
+        }
         if marker != b'.' && marker != b'#' {
             return None;
         }
@@ -524,6 +660,32 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
     } else {
         None
     }
+}
+
+fn find_matching_paren(word: &str, open: usize) -> Option<usize> {
+    let bytes = word.as_bytes();
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut index = open;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(q) = quote {
+            if byte == q {
+                quote = None;
+            }
+        } else if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+        } else if byte == b'(' {
+            depth += 1;
+        } else if byte == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(index);
+            }
+        }
+        index += 1;
+    }
+    None
 }
 
 fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
@@ -667,6 +829,40 @@ mod tests {
         let contains = Selector::parse("[title*=ell]").unwrap();
         assert!(contains.matches(&el("div", &[("title", "hello")]), &[]));
         assert!(contains.specificity() > Selector::parse("div").unwrap().specificity());
+    }
+
+    #[test]
+    fn parses_and_matches_pseudo_classes() {
+        let checked = Selector::parse("input:checked").unwrap();
+        assert!(checked.matches(&el("input", &[("checked", "")]), &[]));
+        assert!(!checked.matches(&el("input", &[]), &[]));
+        let disabled = Selector::parse("input:disabled").unwrap();
+        assert!(disabled.matches(&el("input", &[("disabled", "")]), &[]));
+        assert!(!disabled.matches(&el("input", &[]), &[]));
+
+        let empty = Selector::parse("div:empty").unwrap();
+        assert!(empty.matches(&el("div", &[]), &[]));
+        let mut filled = el("div", &[]);
+        filled.children.push(crate::html::Node::Text("x".into()));
+        assert!(!empty.matches(&filled, &[]));
+
+        let not_hidden = Selector::parse("div:not(.hidden)").unwrap();
+        assert!(not_hidden.matches(&el("div", &[("class", "box")]), &[]));
+        assert!(!not_hidden.matches(&el("div", &[("class", "hidden box")]), &[]));
+        let not_disabled = Selector::parse("input:not(:disabled)").unwrap();
+        assert!(not_disabled.matches(&el("input", &[]), &[]));
+        assert!(!not_disabled.matches(&el("input", &[("disabled", "")]), &[]));
+        assert!(
+            Selector::parse("div:not(.x)").unwrap().specificity()
+                > Selector::parse("div").unwrap().specificity()
+        );
+        // Sibling pseudo-classes need the live DOM's sibling list.
+        assert!(!Selector::parse("li:first-child")
+            .unwrap()
+            .matches(&el("li", &[]), &[]));
+        assert!(Selector::parse(":bogus").is_none());
+        assert!(Selector::parse(":not()").is_none());
+        assert!(Selector::parse(":not(div > p)").is_none());
     }
 
     #[test]
