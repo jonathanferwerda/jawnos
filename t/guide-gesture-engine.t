@@ -195,6 +195,10 @@ like($js, qr/function setStatus\(text\)/, 'setStatus updates the gesture status 
 like($js, qr/function webglAvailable\(\)/, 'the engine checks for a WebGL context before opening a window');
 like($js, qr/gate\.engineStatus\(\)/, 'the hand loop reads the engine status when the engine owns the camera');
 like($js, qr/engineHandResult/, 'building the recognizer result from engine hand landmarks');
+like($js, qr/vision\.hand_sample/, 'the hand loop dedupes on the engine hand sample counter');
+like($js, qr/sample === engineHandSample/, 'a cached hand status is not confirmed twice');
+like($js, qr/vision\.face_sample/, 'the face loop dedupes on the engine face sample counter');
+like($js, qr/sample === engineFaceSample/, 'a cached face status is not confirmed twice');
 like($js, qr/hand_landmarks/, 'from the engine status hand landmarks');
 like($js, qr/processEngineFace/, 'the face loop reads engine face features');
 like($js, qr/mouth_open/, 'including the mouth metrics');

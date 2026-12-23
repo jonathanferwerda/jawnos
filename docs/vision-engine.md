@@ -179,7 +179,10 @@ The browser wiring and the native face-profile path are the next slice.
   (up to two hands’ 21 normalized points each), and the face pipeline’s
   `face`, `face_presence`, `face_features` (`rect`, `eyes`, `iris`, `nose`,
   `mouth`, `mouth_open`, `mouth_raise`), `face_gaze` (`ex`, `ey`, `yaw`,
-  `pitch`, `scale`), `face_models` and `face_error`.
+  `pitch`, `scale`), `face_models`, `face_error`, `hand_sample` and
+  `face_sample`. The sample counters count completed inferences; the page
+  skips a status whose sample it has already processed, so a cached result
+  cannot confirm a gesture twice or re-fire it after its cooldown.
 - `vision_frame` — one packed RGBA camera frame (`width`, `height`, `format`,
   `b64`) from the running worker, for the page’s browser face check while the
   engine owns the camera (one device cannot be opened twice).

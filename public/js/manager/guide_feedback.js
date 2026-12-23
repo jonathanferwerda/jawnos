@@ -783,6 +783,8 @@
 	var activeBar = null;
 	var activeVideo = null;
 	var activeEngine = false;
+	var engineHandSample = -1;
+	var engineFaceSample = -1;
 	var latestBar = null;
 	var windowTimers = [];
 	var pendingBars = [];
@@ -1014,6 +1016,8 @@
 		faceConfirm = { label: '', streak: 0, confirmed: '' };
 		latestFaceFrame = null;
 		latestFaceAt = 0;
+		engineHandSample = -1;
+		engineFaceSample = -1;
 		if (bar && feedbackOn()) { ratingUntil = nowMs() + RATING_OVERRIDE_MS; }
 		wavePrev = null;
 		headPrev = null;
@@ -1107,6 +1111,14 @@
 			}
 			gate.engineStatus().then(function (vision) {
 				if (!windowActive || token !== windowToken) { return; }
+				// One engine inference is one sample: a cached status the loop
+				// has already read must not confirm or re-fire a gesture.
+				var sample = (vision && typeof vision.hand_sample === 'number') ? vision.hand_sample : null;
+				if (sample !== null && sample === engineHandSample) {
+					windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+					return;
+				}
+				if (sample !== null) { engineHandSample = sample; }
 				var result = engineHandResult(vision);
 				if (result) {
 					var aspect = (vision && vision.width && vision.height) ? (vision.width / vision.height) : 1;
@@ -1292,6 +1304,12 @@
 		if (!gate || typeof gate.engineStatus !== 'function') { return; }
 		gate.engineStatus().then(function (vision) {
 			if (!windowActive || token !== windowToken) { return; }
+			var sample = (vision && typeof vision.face_sample === 'number') ? vision.face_sample : null;
+			if (sample !== null && sample === engineFaceSample) {
+				windowTimers.push(setTimeout(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS));
+				return;
+			}
+			if (sample !== null) { engineFaceSample = sample; }
 			processEngineFace(vision);
 			windowTimers.push(setTimeout(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS));
 		}, function () {

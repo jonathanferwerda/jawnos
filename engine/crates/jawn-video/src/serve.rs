@@ -2077,6 +2077,7 @@ fn vision_status_json(status: Option<&VisionStatus>) -> Value {
             "gesture": status.gesture,
             "gesture_score": status.gesture_score,
             "hand_landmarks": status.hand_landmarks,
+            "hand_sample": status.hand_sample,
             "models": status.models,
             "model_error": status.model_error,
             "face": status.face,
@@ -2099,6 +2100,7 @@ fn vision_status_json(status: Option<&VisionStatus>) -> Value {
             })),
             "face_models": status.face_models,
             "face_error": status.face_error,
+            "face_sample": status.face_sample,
         }),
         None => json!({"running": false}),
     }
@@ -8390,6 +8392,35 @@ mod tests {
         ));
         assert_eq!(idle["ok"], 1, "{idle}");
         assert_eq!(idle["vision"]["running"], false);
+        let marked = vision_status_json(Some(&crate::VisionStatus {
+            running: true,
+            device: std::path::PathBuf::from("/dev/video0"),
+            width: 640,
+            height: 480,
+            fps: crate::source::FrameRate::hz(10),
+            frames: 0,
+            motion_frames: 0,
+            motion: false,
+            error: None,
+            model_dir: None,
+            tflite: true,
+            hands: 0,
+            gesture: None,
+            gesture_score: 0.0,
+            hand_landmarks: Vec::new(),
+            hand_sample: 4,
+            models: true,
+            model_error: None,
+            face: false,
+            face_presence: 0.0,
+            face_features: None,
+            face_gaze: None,
+            face_sample: 9,
+            face_models: true,
+            face_error: None,
+        }));
+        assert_eq!(marked["hand_sample"], 4);
+        assert_eq!(marked["face_sample"], 9);
 
         let stopped = reply(&handle_line(
             &mut engine,

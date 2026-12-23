@@ -89,6 +89,9 @@ pub struct VisionStatus {
     pub gesture_score: f32,
     /// Up to two hands' 21 normalized landmark points each, in model order.
     pub hand_landmarks: Vec<Vec<[f32; 2]>>,
+    /// Hand inferences completed since the worker started; a page uses this
+    /// to skip a cached status it has already processed.
+    pub hand_sample: u64,
     /// Whether the hand models loaded and are running.
     pub models: bool,
     /// Why the hand models could not load or run, when one failed.
@@ -101,6 +104,8 @@ pub struct VisionStatus {
     pub face_features: Option<FaceFeatures>,
     /// The latest face's eye-reading gaze features.
     pub face_gaze: Option<GazeFeatures>,
+    /// Face inferences completed since the worker started.
+    pub face_sample: u64,
     /// Whether the face models loaded and are running.
     pub face_models: bool,
     /// Why the face models could not load or run, when one failed.
@@ -117,12 +122,14 @@ struct VisionInner {
     gesture: Option<String>,
     gesture_score: f32,
     hand_landmarks: Vec<Vec<[f32; 2]>>,
+    hand_sample: u64,
     models: bool,
     model_error: Option<String>,
     face: bool,
     face_presence: f32,
     face_features: Option<FaceFeatures>,
     face_gaze: Option<GazeFeatures>,
+    face_sample: u64,
     face_models: bool,
     face_error: Option<String>,
 }
@@ -158,12 +165,14 @@ impl VisionState {
                 gesture: None,
                 gesture_score: 0.0,
                 hand_landmarks: Vec::new(),
+                hand_sample: 0,
                 models: false,
                 model_error: None,
                 face: false,
                 face_presence: 0.0,
                 face_features: None,
                 face_gaze: None,
+                face_sample: 0,
                 face_models: false,
                 face_error: None,
             }),
@@ -271,12 +280,14 @@ impl VisionWorker {
             gesture: inner.gesture.clone(),
             gesture_score: inner.gesture_score,
             hand_landmarks: inner.hand_landmarks.clone(),
+            hand_sample: inner.hand_sample,
             models: inner.models,
             model_error: inner.model_error.clone(),
             face: inner.face,
             face_presence: inner.face_presence,
             face_features: inner.face_features.clone(),
             face_gaze: inner.face_gaze.clone(),
+            face_sample: inner.face_sample,
             face_models: inner.face_models,
             face_error: inner.face_error.clone(),
         }
@@ -388,6 +399,7 @@ fn watch_frames(
                             inner.gesture = hand.gesture;
                             inner.gesture_score = hand.gesture_score;
                             inner.hand_landmarks = hand.landmarks;
+                            inner.hand_sample = inner.hand_sample.saturating_add(1);
                             inner.model_error = None;
                         }
                         Ok(None) => {}
@@ -410,6 +422,7 @@ fn watch_frames(
                             inner.face_presence = face.presence;
                             inner.face_features = Some(face.features);
                             inner.face_gaze = face.gaze;
+                            inner.face_sample = inner.face_sample.saturating_add(1);
                             inner.face_error = None;
                         }
                         Ok(None) => {
@@ -418,6 +431,7 @@ fn watch_frames(
                             inner.face_presence = 0.0;
                             inner.face_features = None;
                             inner.face_gaze = None;
+                            inner.face_sample = inner.face_sample.saturating_add(1);
                         }
                         Err(error) => {
                             lock(&state.inner).face_error = Some(error);
