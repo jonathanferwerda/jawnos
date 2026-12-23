@@ -621,8 +621,8 @@ class ManagerClient:
 
     # ---- requests --------------------------------------------------------
 
-    def _send(self, path, body=None, content_type=None, limit=65536, timeout=None):
-        """One authenticated request. Returns the raw bytes, or None."""
+    def _fetch(self, path, body=None, content_type=None, limit=65536, timeout=None):
+        """One authenticated request -> (raw bytes or None, HTTP status or 0)."""
         with self._lock:
             self._ensure_locked()
             base = self._base or ("https://127.0.0.1:%d"
@@ -637,12 +637,18 @@ class ManagerClient:
             request = urllib.request.Request(url, data=body, headers=headers)
             try:
                 with self._opener.open(request, timeout=timeout or self.timeout) as response:
-                    return response.read(limit)
+                    return response.read(limit), int(getattr(response, "status", 200) or 0)
             except urllib.error.HTTPError as exc:
                 self.log.debug("manager answered %s for %s", exc.code, path)
+                return None, int(exc.code or 0)
             except Exception as exc:
                 self.log.debug("manager request %s failed: %s", path, exc)
-            return None
+            return None, 0
+
+    def _send(self, path, body=None, content_type=None, limit=65536, timeout=None):
+        """One authenticated request. Returns the raw bytes, or None."""
+        raw, _status = self._fetch(path, body, content_type, limit, timeout)
+        return raw
 
     @staticmethod
     def _decode_json(raw):
@@ -653,19 +659,27 @@ class ManagerClient:
         except ValueError:
             return None, False
 
+    @staticmethod
+    def _session_stale(raw, status):
+        """Did the manager answer, but not with this session's JSON?
+
+        A restarted manager answers an old cookie with its denial HTML or an
+        unauthorized status (401/403/423); drop the session and retry once so
+        a poller such as the lock driver recovers. A transport failure (no
+        answer, status 0) is not a stale session and keeps its normal retry.
+        """
+        return raw is not None or status in (401, 403, 423)
+
     def _request(self, path, data=None, timeout=None):
         body = urllib.parse.urlencode(data).encode("utf-8") if data else None
         for attempt in (0, 1):
-            raw = self._send(path, body, "application/x-www-form-urlencoded",
-                             timeout=timeout)
+            raw, status = self._fetch(path, body,
+                                      "application/x-www-form-urlencoded",
+                                      timeout=timeout)
             value, ok = self._decode_json(raw)
             if ok:
                 return value
-            # A restarted manager answers an old cookie with its denial HTML
-            # rather than JSON. Forget that session and mint one once more so
-            # a poller (the lock driver) recovers instead of seeing no answer
-            # forever.
-            if raw is not None and attempt == 0:
+            if self._session_stale(raw, status) and attempt == 0:
                 self.reset_session()
             else:
                 break
@@ -698,15 +712,16 @@ class ManagerClient:
     def get_json(self, path, timeout=None):
         """GET one JSON answer from the manager, or None when it cannot.
 
-        A stale session's HTML answer drops the session and retries once; a
-        dead connection returns None so the caller's next poll can try again.
+        A stale session's HTML answer or unauthorized status drops the session
+        and retries once; a dead connection returns None so the caller's next
+        poll can try again.
         """
         for attempt in (0, 1):
-            raw = self._send(path, None, None, timeout=timeout)
+            raw, status = self._fetch(path, None, None, timeout=timeout)
             value, ok = self._decode_json(raw)
             if ok:
                 return value
-            if raw is not None and attempt == 0:
+            if self._session_stale(raw, status) and attempt == 0:
                 self.reset_session()
             else:
                 break

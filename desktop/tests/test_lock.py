@@ -298,11 +298,14 @@ class ManagerClientRetryTests(unittest.TestCase):
     def stub(self, client, answers):
         calls = []
 
-        def send(path, body=None, content_type=None, limit=65536, timeout=None):
+        def fetch(path, body=None, content_type=None, limit=65536, timeout=None):
             calls.append(path)
-            return answers.pop(0) if answers else None
+            item = answers.pop(0) if answers else None
+            if isinstance(item, tuple):
+                return item
+            return item, (200 if item is not None else 0)
 
-        client._send = send
+        client._fetch = fetch
         return calls
 
     def test_get_json_resets_a_stale_session_and_retries(self):
@@ -333,6 +336,25 @@ class ManagerClientRetryTests(unittest.TestCase):
         self.assertEqual(client.post_form("/manager/lock_session", {"scope": ""}),
                          {"ok": 1})
         self.assertEqual(len(calls), 2)
+
+    def test_get_json_resets_on_unauthorized_status_and_retries(self):
+        client = self.client()
+        resets = []
+        original = client.reset_session
+
+        def reset():
+            resets.append(1)
+            original()
+
+        client.reset_session = reset
+        calls = self.stub(client, [
+            (None, 401),
+            (b'{"ok": true, "locked": 0}', 200),
+        ])
+        self.assertEqual(client.get_json("/manager/security/padlock_state"),
+                         {"ok": True, "locked": 0})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(resets, [1])
 
     def test_no_answer_returns_none_without_resetting(self):
         client = self.client()

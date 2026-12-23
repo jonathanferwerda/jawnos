@@ -225,7 +225,8 @@ prompt with `/manager/security/padlock_phone_show`, polls
 The manager still decides the unlock; the lock screen is only the surface.
 The whole-house (`--scope all`) peer relay runs in a background subprocessor,
 so an unreachable peer's timeout never holds up the lock reply or the driver's
-prompt. `ManagerClient` drops a stale session that answers with HTML and retries once,
+prompt. `ManagerClient` drops a stale session that answers with HTML or an
+unauthorized status (401/403/423) and retries once,
 so a manager restart during a lock does not stall the unlock poll. A local
 `swaylock` also works with the protocol but has no house handshake.
 
