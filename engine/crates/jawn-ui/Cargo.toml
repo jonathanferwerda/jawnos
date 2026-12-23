@@ -28,3 +28,8 @@ libc = { version = "0.2", optional = true }
 name = "wayland_demo"
 path = "examples/wayland_demo.rs"
 required-features = ["wayland"]
+
+[[example]]
+name = "host"
+path = "examples/host.rs"
+required-features = ["wayland"]

@@ -1,17 +1,19 @@
-//! Optional Wayland surface adapter for the retained scene.
+//! Optional Wayland surface adapter and runnable host for the retained scene.
 //!
 //! This is the client-side bridge to `jawnos-compositor` (or any Wayland
 //! compositor): it binds `wl_compositor`, `wl_shm` and `xdg_wm_base`, creates
 //! one toplevel and presents the CPU target as a `wl_shm` buffer. The
 //! compositor stays C/wlroots; this module never links wlroots.
 //!
-//! It is behind the `wayland` feature and is a first adapter, not a full
-//! windowing layer: resize/config events and buffer release handling come with
-//! the compositor seam slice.
+//! `WaylandWindow` is the surface; `WaylandHost` drives it: it sizes the host
+//! from configure events, waits for buffer release, presents only changed
+//! damage and blocks in the event queue when idle (zero idle frames). It is
+//! behind the `wayland` feature.
 
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
-use std::os::fd::{AsFd, FromRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd};
+use std::time::{Duration, Instant};
 
 use wayland_client::{
     delegate_noop,
@@ -20,8 +22,10 @@ use wayland_client::{
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
+use crate::geometry::Rect;
+use crate::host::Host;
 use crate::pixel::FrameBuffer;
-use crate::wayland_buffer::ShmBuffer;
+use crate::wayland_buffer::{clip_damage, ShmBuffer};
 
 /// One `wl_shm` toplevel owned by the engine.
 pub struct WaylandWindow {
@@ -35,13 +39,80 @@ struct State {
     height: u32,
     running: bool,
     configured: bool,
+    size_changed: bool,
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     wm_base: Option<xdg_wm_base::XdgWmBase>,
     surface: Option<wl_surface::WlSurface>,
     xdg: Option<(xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel)>,
     buffer: Option<wl_buffer::WlBuffer>,
-    files: Vec<File>,
+    pool: Option<wl_shm_pool::WlShmPool>,
+    file: Option<File>,
+    in_flight: bool,
+}
+
+impl State {
+    fn new(title: &str, width: u32, height: u32) -> State {
+        State {
+            title: title.to_string(),
+            width,
+            height,
+            running: true,
+            configured: false,
+            size_changed: false,
+            compositor: None,
+            shm: None,
+            wm_base: None,
+            surface: None,
+            xdg: None,
+            buffer: None,
+            pool: None,
+            file: None,
+            in_flight: false,
+        }
+    }
+
+    /// Apply an xdg_toplevel configure size; zero means keep our choice.
+    fn apply_configure(&mut self, width: i32, height: i32) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let width = width as u32;
+        let height = height as u32;
+        if width != self.width || height != self.height {
+            self.width = width;
+            self.height = height;
+            self.size_changed = true;
+        }
+    }
+
+    fn release_buffer(&mut self) {
+        self.buffer = None;
+        if let Some(pool) = self.pool.take() {
+            pool.destroy();
+        }
+        self.file = None;
+        self.in_flight = false;
+    }
+
+    fn init_xdg(&mut self, qh: &QueueHandle<State>) {
+        let Some(wm_base) = self.wm_base.as_ref() else {
+            return;
+        };
+        let Some(compositor) = self.compositor.as_ref() else {
+            return;
+        };
+        if self.surface.is_some() {
+            return;
+        }
+        let surface = compositor.create_surface(qh, ());
+        let xdg_surface = wm_base.get_xdg_surface(&surface, qh, ());
+        let toplevel = xdg_surface.get_toplevel(qh, ());
+        toplevel.set_title(self.title.clone());
+        surface.commit();
+        self.surface = Some(surface);
+        self.xdg = Some((xdg_surface, toplevel));
+    }
 }
 
 impl WaylandWindow {
@@ -56,21 +127,7 @@ impl WaylandWindow {
         let display = conn.display();
         display.get_registry(&qh, ());
 
-        let mut state = State {
-            title: title.to_string(),
-            width,
-            height,
-            running: true,
-            configured: false,
-            compositor: None,
-            shm: None,
-            wm_base: None,
-            surface: None,
-            xdg: None,
-            buffer: None,
-            files: Vec::new(),
-        };
-
+        let mut state = State::new(title, width, height);
         event_queue
             .roundtrip(&mut state)
             .map_err(|e| e.to_string())?;
@@ -90,8 +147,33 @@ impl WaylandWindow {
 
     /// Present a painted CPU frame as one shm buffer.
     pub fn present(&mut self, frame: &FrameBuffer) -> Result<(), String> {
+        let full = Rect::new(0, 0, frame.width() as i32, frame.height() as i32);
+        self.present_damage(frame, full)
+    }
+
+    /// Present a frame, telling the compositor only the changed rectangle.
+    pub fn present_damage(&mut self, frame: &FrameBuffer, damage: Rect) -> Result<(), String> {
         if !self.state.running || !self.state.configured {
             return Err("window is not configured".into());
+        }
+        let damage = clip_damage(damage, self.state.width, self.state.height);
+        if damage.is_empty() {
+            return Ok(());
+        }
+        if frame.width() != self.state.width || frame.height() != self.state.height {
+            return Err(format!(
+                "frame {}x{} does not match window {}x{}",
+                frame.width(),
+                frame.height(),
+                self.state.width,
+                self.state.height
+            ));
+        }
+        self.event_queue
+            .dispatch_pending(&mut self.state)
+            .map_err(|e| e.to_string())?;
+        if self.state.in_flight {
+            return Err("the previous buffer has not been released".into());
         }
         let surface = self
             .state
@@ -123,15 +205,94 @@ impl WaylandWindow {
             (),
         );
         surface.attach(Some(&wl_buffer), 0, 0);
-        surface.damage(0, 0, buffer.width as i32, buffer.height as i32);
+        surface.damage(damage.x, damage.y, damage.width, damage.height);
         surface.commit();
         self.state.buffer = Some(wl_buffer);
-        self.state.files.push(file);
+        self.state.pool = Some(pool);
+        self.state.file = Some(file);
+        self.state.in_flight = true;
         self.event_queue.flush().map_err(|e| e.to_string())
+    }
+
+    /// Dispatch any events already queued without blocking.
+    pub fn dispatch(&mut self) -> Result<usize, String> {
+        self.event_queue
+            .dispatch_pending(&mut self.state)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Wait up to `timeout` for Wayland events and dispatch them.
+    ///
+    /// `None` blocks until an event arrives; `Some(Duration::ZERO)` polls.
+    /// Returns the number of events dispatched (0 when the timeout elapsed).
+    pub fn poll(&mut self, timeout: Option<Duration>) -> Result<usize, String> {
+        let dispatched = self
+            .event_queue
+            .dispatch_pending(&mut self.state)
+            .map_err(|e| e.to_string())?;
+        if dispatched > 0 {
+            return Ok(dispatched);
+        }
+        self.event_queue.flush().map_err(|e| e.to_string())?;
+        let Some(guard) = self.event_queue.prepare_read() else {
+            return self
+                .event_queue
+                .dispatch_pending(&mut self.state)
+                .map_err(|e| e.to_string());
+        };
+        let timeout_ms = match timeout {
+            None => -1,
+            Some(duration) => duration.as_millis().min(i32::MAX as u128) as i32,
+        };
+        let mut pfd = libc::pollfd {
+            fd: guard.connection_fd().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = loop {
+            let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+            if rc < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {
+                continue;
+            }
+            break rc;
+        };
+        if rc < 0 {
+            return Err(format!(
+                "poll failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        if rc == 0 {
+            return Ok(0);
+        }
+        guard.read().map_err(|e| e.to_string())?;
+        self.event_queue
+            .dispatch_pending(&mut self.state)
+            .map_err(|e| e.to_string())
     }
 
     pub fn is_running(&self) -> bool {
         self.state.running
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.state.configured
+    }
+
+    /// True while a committed buffer has not received its release event yet.
+    pub fn is_in_flight(&self) -> bool {
+        self.state.in_flight
+    }
+
+    /// A configure event changed the surface size; returns it once.
+    pub fn take_resize(&mut self) -> Option<(u32, u32)> {
+        if !self.state.size_changed {
+            return None;
+        }
+        self.state.size_changed = false;
+        Some((self.state.width, self.state.height))
     }
 
     pub fn width(&self) -> u32 {
@@ -143,24 +304,90 @@ impl WaylandWindow {
     }
 }
 
-impl State {
-    fn init_xdg(&mut self, qh: &QueueHandle<State>) {
-        let Some(wm_base) = self.wm_base.as_ref() else {
-            return;
-        };
-        let Some(compositor) = self.compositor.as_ref() else {
-            return;
-        };
-        if self.surface.is_some() {
-            return;
+/// The runnable host: a `Host` driven by one Wayland toplevel.
+pub struct WaylandHost {
+    window: WaylandWindow,
+    host: Host,
+}
+
+impl WaylandHost {
+    pub fn open(title: &str, width: u32, height: u32) -> Result<WaylandHost, String> {
+        let window = WaylandWindow::open(title, width, height)?;
+        let host = Host::new(window.width(), window.height());
+        Ok(WaylandHost { window, host })
+    }
+
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    pub fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+
+    pub fn window(&self) -> &WaylandWindow {
+        &self.window
+    }
+
+    /// Render and present one frame if the scene changed; false when idle.
+    pub fn present_if_needed(&mut self) -> Result<bool, String> {
+        if let Some((width, height)) = self.window.take_resize() {
+            self.host.resize(width, height);
         }
-        let surface = compositor.create_surface(qh, ());
-        let xdg_surface = wm_base.get_xdg_surface(&surface, qh, ());
-        let toplevel = xdg_surface.get_toplevel(qh, ());
-        toplevel.set_title(self.title.clone());
-        surface.commit();
-        self.surface = Some(surface);
-        self.xdg = Some((xdg_surface, toplevel));
+        if !self.window.is_running() || !self.host.needs_frame() {
+            return Ok(false);
+        }
+        while self.window.is_in_flight() && self.window.is_running() {
+            self.window.poll(None)?;
+        }
+        if let Some((width, height)) = self.window.take_resize() {
+            self.host.resize(width, height);
+        }
+        if !self.window.is_running() || !self.window.is_configured() {
+            return Ok(false);
+        }
+        let Some(damage) = self.host.render() else {
+            return Ok(false);
+        };
+        self.window.present_damage(self.host.frame(), damage)?;
+        Ok(true)
+    }
+
+    /// Run the event loop until the toplevel closes, or for `seconds` when set.
+    ///
+    /// Idle waits block on the Wayland socket, so an unchanged scene produces
+    /// no frames.
+    pub fn run(&mut self, seconds: Option<f32>) -> Result<(), String> {
+        let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
+        if let Some((width, height)) = self.window.take_resize() {
+            self.host.resize(width, height);
+        }
+        self.present_if_needed()?;
+        while self.window.is_running() {
+            match deadline {
+                Some(deadline) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        break;
+                    }
+                    let events = self.window.poll(Some(deadline - now))?;
+                    if events == 0 && Instant::now() >= deadline {
+                        break;
+                    }
+                }
+                None => {
+                    self.window.poll(None)?;
+                }
+            }
+            if !self.window.is_running() {
+                break;
+            }
+            if let Some((width, height)) = self.window.take_resize() {
+                self.host.resize(width, height);
+            }
+            self.present_if_needed()?;
+        }
+        Ok(())
     }
 }
 
@@ -251,8 +478,30 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Close = event {
-            state.running = false;
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                state.apply_configure(width, height);
+            }
+            xdg_toplevel::Event::Close => {
+                state.running = false;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for State {
+    fn event(
+        state: &mut Self,
+        buffer: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            buffer.destroy();
+            state.release_buffer();
         }
     }
 }
@@ -261,7 +510,6 @@ delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(State: ignore wl_buffer::WlBuffer);
 
 fn create_memfd(len: usize) -> Result<File, String> {
     let name = b"jawn-ui-shm\0";
@@ -275,4 +523,36 @@ fn create_memfd(len: usize) -> Result<File, String> {
     let file = unsafe { File::from_raw_fd(fd) };
     file.set_len(len as u64).map_err(|e| e.to_string())?;
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configure_updates_size_and_ignores_zero() {
+        let mut state = State::new("test", 320, 200);
+        state.apply_configure(0, 0);
+        assert_eq!((state.width, state.height), (320, 200));
+        assert!(!state.size_changed);
+
+        state.apply_configure(640, 480);
+        assert_eq!((state.width, state.height), (640, 480));
+        assert!(state.size_changed);
+
+        state.apply_configure(640, 480);
+        assert_eq!((state.width, state.height), (640, 480));
+    }
+
+    #[test]
+    fn releasing_a_buffer_clears_the_in_flight_flag() {
+        let mut state = State::new("test", 320, 200);
+        // A pool cannot be constructed without a connection; the host state
+        // transition itself only needs the flag and options cleared.
+        state.in_flight = true;
+        state.release_buffer();
+        assert!(!state.in_flight);
+        assert!(state.buffer.is_none());
+        assert!(state.pool.is_none());
+    }
 }

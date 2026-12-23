@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ docs/compositor-backed-engine.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/examples/host.rs docs/compositor-backed-engine.md
 # covers:    the B engine spine: jawn-ui is a workspace member, its retained
 #            scene/damage/idle model and CPU fallback build and pass their
 #            tests, and the design note names B as the active checkpoint with A
@@ -26,6 +26,16 @@ like(read_file("$crate/src/lib.rs"), qr/pub use scene::\{Node, NodeId, Scene\}/,
 	'the public spine exposes the scene types');
 like(read_file("$crate/src/lib.rs"), qr/pub use renderer::RenderTarget/,
 	'the scene paints through the render-target seam');
+like(read_file("$crate/src/lib.rs"), qr/pub use host::Host/,
+	'the runnable host is exported');
+like(read_file("$crate/src/host.rs"), qr/pub struct Host/,
+	'the host owns the scene and frame');
+like(read_file("$crate/src/host.rs"), qr/fn host_renders_only_changed_frames/,
+	'and its test observes idle frames producing nothing');
+like(read_file("$crate/src/wayland.rs"), qr/pub struct WaylandHost/,
+	'the Wayland host drives the event loop');
+like(read_file("$crate/src/wayland.rs"), qr/fn configure_updates_size_and_ignores_zero/,
+	'and its test checks configure size changes');
 like(read_file("$crate/src/lib.rs"), qr/pub use wayland_buffer::\{argb_word, clip_damage, ShmBuffer\}/,
 	'and exposes the Wayland buffer mapping');
 like(read_file("$crate/src/renderer.rs"), qr/pub trait RenderTarget/,
@@ -40,18 +50,25 @@ like(read_file("$crate/src/wayland_buffer.rs"), qr/pub struct ShmBuffer/,
 	'and the wl_shm mapping is dependency-free');
 like(read_file("$crate/examples/wayland_demo.rs"), qr/WaylandWindow::open/,
 	'a bounded live-session demo exists for the adapter');
+like(read_file("$crate/examples/host.rs"), qr/WaylandHost::open/,
+	'a runnable host example exists');
+like(read_file("$crate/examples/host.rs"), qr/app\.run\(seconds\)/,
+	'and runs the bounded event loop');
 my $toml = read_file("$crate/Cargo.toml");
 like($toml, qr/^gpu = \["dep:wgpu"\]$/m, 'the gpu feature is opt-in');
 like($toml, qr/^wayland = \["dep:wayland-client", "dep:wayland-protocols", "dep:libc"\]$/m,
 	'and the wayland feature carries its own dependencies');
 like($toml, qr/name = "wayland_demo"[\s\S]*required-features = \["wayland"\]/,
 	'the Wayland demo is gated on the wayland feature');
+like($toml, qr/name = "host"[\s\S]*required-features = \["wayland"\]/,
+	'the runnable host example is gated on the wayland feature');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 like($doc, qr/\*\*A \(destination\):\*\*/, 'the design note names A as the destination');
 like($doc, qr/\*\*B \(checkpoint\):\*\*/, 'and B as the active checkpoint');
 like($doc, qr/Servo is the leading\s+candidate|Servo is the leading candidate/s,
 	'and Servo as the leading candidate foundation for A');
+like($doc, qr/Runnable host landed/, 'and records the runnable host landing');
 
 # Prefer cargo on PATH, then the usual rustup location; skip when neither exists.
 my $cargo = $ENV{'CARGO'} || '';

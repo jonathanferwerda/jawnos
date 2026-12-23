@@ -6,6 +6,8 @@
 //! It opens one xdg-toplevel, presents two frames (the second moves/changes a
 //! rectangle) and exits; the optional seconds argument bounds the run.
 
+use std::time::{Duration, Instant};
+
 use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, WaylandWindow};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -19,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut window = WaylandWindow::open("jawn-ui wayland demo", width, height)?;
     println!("opened {}x{}", window.width(), window.height());
 
-    let mut target = FrameBuffer::new(width, height);
+    let mut target = FrameBuffer::new(window.width(), window.height());
     let mut scene = Scene::new();
     let red = scene.insert(Node::fill(Rect::new(20, 20, 120, 80), Color::RED));
     scene.insert(Node::fill(Rect::new(180, 100, 100, 60), Color::WHITE));
@@ -27,17 +29,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window.present(&target)?;
     }
     println!("presented frame 1");
-    std::thread::sleep(std::time::Duration::from_secs_f32(seconds / 2.0));
+    let first_deadline = Instant::now() + Duration::from_secs_f32(seconds / 2.0);
+    while window.is_in_flight() && window.is_running() && Instant::now() < first_deadline {
+        window.poll(Some(Duration::from_millis(100)))?;
+    }
+    if !window.is_running() {
+        println!("exiting");
+        return Ok(());
+    }
 
     scene.replace(
         red,
         Node::fill(Rect::new(40, 60, 120, 80), Color::rgba(0, 200, 0, 255)),
     );
-    if scene.render(&mut target) {
-        window.present(&target)?;
+    if scene.render(&mut target) && window.is_running() {
+        while window.is_in_flight() && window.is_running() {
+            window.poll(Some(Duration::from_millis(100)))?;
+        }
+        if window.is_running() {
+            window.present(&target)?;
+        }
     }
     println!("presented frame 2");
-    std::thread::sleep(std::time::Duration::from_secs_f32(seconds / 2.0));
+    let second_deadline = Instant::now() + Duration::from_secs_f32(seconds / 2.0);
+    while window.is_running() && Instant::now() < second_deadline {
+        window.poll(Some(Duration::from_millis(100)))?;
+    }
     println!("exiting");
     Ok(())
 }

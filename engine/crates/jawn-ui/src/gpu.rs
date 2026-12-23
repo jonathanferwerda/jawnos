@@ -6,7 +6,7 @@
 //! so the default crate stays dependency-free.
 
 use crate::geometry::Rect;
-use crate::pixel::Color;
+use crate::pixel::{Color, FrameBuffer};
 use crate::renderer::RenderTarget;
 use crate::scene::Scene;
 
@@ -185,6 +185,25 @@ impl GpuRenderer {
         }
         self.draw(&ops);
         true
+    }
+
+    /// Draw the whole scene into the offscreen texture regardless of damage.
+    pub fn paint_scene(&mut self, scene: &Scene) {
+        let mut ops = GpuOps::default();
+        scene.paint(&mut ops);
+        self.draw(&ops);
+    }
+
+    /// Draw the whole scene and copy the pixels into a CPU target.
+    pub fn paint_into(&mut self, scene: &Scene, frame: &mut FrameBuffer) -> bool {
+        if frame.width() != self.width || frame.height() != self.height {
+            return false;
+        }
+        self.paint_scene(scene);
+        match self.read_pixels() {
+            Some(pixels) => frame.copy_pixels(&pixels),
+            None => false,
+        }
     }
 
     /// Read the rendered texture back as straight RGBA rows.

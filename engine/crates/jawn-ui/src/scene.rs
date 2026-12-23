@@ -140,6 +140,25 @@ impl Scene {
         self.damage.take()
     }
 
+    /// Mark a region dirty without changing nodes (resize or expose).
+    pub fn invalidate(&mut self, rect: Rect) {
+        self.add_damage(rect);
+    }
+
+    /// Paint every visible node into the target, ignoring the damage state.
+    ///
+    /// Callers that already claimed the frame's damage (the host, the GPU
+    /// backend) use this; `render` is the CPU convenience that claims damage
+    /// itself.
+    pub fn paint<R: RenderTarget + ?Sized>(&self, target: &mut R) {
+        target.clear(Color::TRANSPARENT);
+        for (_, node) in self.nodes() {
+            if node.visible {
+                target.fill_rect(node.bounds, node.color);
+            }
+        }
+    }
+
     /// Render one frame through any backend target if anything changed;
     /// returns false when idle.
     ///
@@ -150,12 +169,7 @@ impl Scene {
         if self.damage.is_none() {
             return false;
         }
-        target.clear(Color::TRANSPARENT);
-        for (_, node) in self.nodes() {
-            if node.visible {
-                target.fill_rect(node.bounds, node.color);
-            }
-        }
+        self.paint(target);
         self.damage = None;
         true
     }
@@ -271,5 +285,32 @@ mod tests {
         node.visible = false;
         scene.insert(node);
         assert!(!scene.needs_frame());
+    }
+
+    #[test]
+    fn invalidate_requests_a_frame_without_changing_nodes() {
+        let mut scene = Scene::new();
+        let id = scene.insert(Node::fill(rect(0, 0, 4, 4), Color::RED));
+        assert!(scene.render(&mut FrameBuffer::new(4, 4)));
+        assert!(!scene.needs_frame());
+
+        scene.invalidate(rect(1, 1, 2, 2));
+        assert!(scene.needs_frame());
+        assert_eq!(scene.damage(), Some(rect(1, 1, 2, 2)));
+        assert_eq!(scene.node(id).unwrap().color, Color::RED);
+    }
+
+    #[test]
+    fn paint_leaves_the_damage_state_for_the_caller() {
+        let mut scene = Scene::new();
+        scene.insert(Node::fill(rect(1, 1, 2, 2), Color::WHITE));
+        let damage = scene.take_damage();
+        assert_eq!(damage, Some(rect(1, 1, 2, 2)));
+        assert!(!scene.needs_frame());
+
+        let mut target = FrameBuffer::new(4, 4);
+        scene.paint(&mut target);
+        assert_eq!(target.pixel(1, 1), Color::WHITE);
+        assert!(!scene.needs_frame(), "paint does not request another frame");
     }
 }

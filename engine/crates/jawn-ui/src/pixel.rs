@@ -117,6 +117,15 @@ impl FrameBuffer {
         }
     }
 
+    /// Replace every pixel from an explicitly ordered RGBA slice.
+    pub fn copy_pixels(&mut self, pixels: &[Color]) -> bool {
+        if pixels.len() != self.pixels.len() {
+            return false;
+        }
+        self.pixels.copy_from_slice(pixels);
+        true
+    }
+
     /// Fill the intersection of `rect` and the buffer, source-over.
     pub fn fill_rect(&mut self, rect: Rect, color: Color) {
         let clipped = rect.intersect(Rect::new(
@@ -157,5 +166,15 @@ mod tests {
         let blended = fb.pixel(0, 0);
         assert!(blended.r > 120 && blended.r < 135, "got {:?}", blended);
         assert_eq!(blended.a, 255);
+    }
+
+    #[test]
+    fn copy_pixels_replaces_the_whole_target() {
+        let mut fb = FrameBuffer::new(2, 1);
+        assert!(fb.copy_pixels(&[Color::RED, Color::WHITE]));
+        assert_eq!(fb.pixel(0, 0), Color::RED);
+        assert_eq!(fb.pixel(1, 0), Color::WHITE);
+        assert!(!fb.copy_pixels(&[Color::RED]), "wrong length is refused");
+        assert_eq!(fb.pixel(0, 0), Color::RED);
     }
 }

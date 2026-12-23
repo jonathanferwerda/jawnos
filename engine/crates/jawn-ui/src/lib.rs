@@ -12,6 +12,7 @@
 //! table, laptop and phone first. See `docs/compositor-backed-engine.md`.
 
 mod geometry;
+mod host;
 mod pixel;
 mod renderer;
 mod scene;
@@ -23,6 +24,7 @@ mod gpu;
 mod wayland;
 
 pub use geometry::{Point, Rect, Size};
+pub use host::Host;
 pub use pixel::{Color, FrameBuffer};
 pub use renderer::RenderTarget;
 pub use scene::{Node, NodeId, Scene};
@@ -31,4 +33,4 @@ pub use wayland_buffer::{argb_word, clip_damage, ShmBuffer};
 #[cfg(feature = "gpu")]
 pub use gpu::GpuRenderer;
 #[cfg(feature = "wayland")]
-pub use wayland::WaylandWindow;
+pub use wayland::{WaylandHost, WaylandWindow};

@@ -203,8 +203,20 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `wayland` feature with a `wl_shm`/xdg toplevel client adapter, and the
   dependency-free ARGB8888/damage mapping; the default build stays zero-dependency.
 - Next on the same spine: text/shape rasterization, input events, the Manager
-  state/action protocol, an Android `ANativeWindow`/JNI adapter, and wiring the
-  wgpu/Wayland presenters into a runnable host.
+  state/action protocol and an Android `ANativeWindow`/JNI adapter.
+- Runnable host landed 2026-12-23: `engine/crates/jawn-ui/src/host.rs` owns the
+  scene, CPU target, damage claim and lazy wgpu paint/readback; `render()`
+  returns `None` while idle so the presenter commits nothing. `WaylandHost` in
+  `src/wayland.rs` drives the toplevel event loop: configure/resize updates the
+  host, buffer release gates the next commit, only the scene's damage rectangle
+  is sent to `wl_surface.damage`, close exits, and idle waits block on the
+  Wayland socket with zero frames. `examples/host.rs` runs it on a live session;
+  `wayland_demo` now pumps events between frames. Tests:
+  `t/2101-jawn-ui-engine.t` and the crate's host/Wayland unit tests. Verified
+  live on the table in the compositor session (`wayland-0`, 2026-12-23):
+  `examples/host` opened a toplevel at the compositor's 956x516 configure size,
+  presented one frame and stayed idle for 2 s; `wayland_demo` presented its two
+  frames and exited cleanly.
 - Verified live on the table (Sway 1.12, `wayland-1`, 2026-12-23):
   `wayland_demo` opened a 320x200 toplevel, Sway's tree listed
   `floating_con 'jawn-ui wayland demo'` focused, two frames presented and it
@@ -381,7 +393,9 @@ judging the focus-gated path.
 
 ## 7. Next step
 
-B is under way: `engine/crates/jawn-ui` holds the pure scene/damage/idle core
-and its tests. Continue the spine with the wgpu renderer and Wayland/Android
-adapters, run slice 0's inventory/baselines (including the phone), and start the
-time-boxed Servo spike so A's foundation is decided by measurement.
+B is under way: `engine/crates/jawn-ui` holds the pure scene/damage/idle core,
+its tests and the runnable host (`host.rs` plus the Wayland event loop).
+Continue the spine with text/shape rasterization, input events, the Manager
+state/action protocol and the Android adapter, run slice 0's inventory/baselines
+(including the phone), and start the time-boxed Servo spike so A's foundation
+is decided by measurement.
