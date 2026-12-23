@@ -61,7 +61,8 @@ nothing else, and publishes the cleaned mono voice into a private null sink
 (`engine/src/voice.rs`). The status reports `voice`, `voice_id` and
 `voice_source`; the desktop listener's `input: engine` follows that node and
 skips `module-echo-cancel`, falling back to the module when the plan or engine
-does not publish it. A voice source needs the card's capture even with no route
+does not publish it, and reopens its capture when PipeWire moves the stream
+after the engine recreates the sink. A voice source needs the card's capture even with no route
 of its own, so `SystemMix::plan_mode` keeps a managed machine on `duplex`.
 
 **Where a guitar stands, 2026-11-17.** Everything below the browser works: capture at 2.7 ms on

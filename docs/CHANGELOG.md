@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6954 - voice: reopen a capture stream PipeWire moved to the default source
 - v0.1.6953 - engine: hand the route bridge to SpiderMonkey page globals
 - v0.1.6952 - engine: add A2 mutation observers and selector combinators
 - v0.1.6951 - engine: jawn-web fetch core, HTTP/1.1 transport seam and JS host bindings

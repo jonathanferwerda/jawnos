@@ -230,7 +230,10 @@ with its pure-Rust echo canceller and publishes the cleaned voice on a private
 null sink (`engine/src/aec.rs`, `engine/src/voice.rs`). An empty setting
 (system default) follows that node too, since an ALSA duplex plan hides the
 card's PipeWire capture node. It holds the engine's microphone source at 30%
-while it listens and restores the source on stop.
+while it listens and restores the source on stop. An engine restart or backend
+change unloads and recreates the private sink; PipeWire moves the open capture
+stream to the default source instead of ending it, so the listener checks the
+stream's real source every few seconds and reopens the expected node.
 
 The spoken turn goes to the same `voice_brain` the watch and Pen page use, so it
 can act — play/pause, appointments, notes — and ask its own confirmation, not

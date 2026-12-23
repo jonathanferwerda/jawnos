@@ -58,6 +58,10 @@ AEC_MIC_VOLUME = 30
 # level gate; judge the event by whether unsuppressed audio reached the gate
 # within this window.
 WAKE_EVENT_WINDOW = 0.5
+# How often to confirm the capture stream is still on the source it opened.
+# PipeWire/PulseAudio move a stream to the default source when its own source
+# disappears; the engine recreating `jawn_voice_aec` does that.
+MIC_SOURCE_CHECK_SECONDS = 5.0
 
 MODES = {
     "hey_jawn": "Hey Jawn",
@@ -853,6 +857,43 @@ def _pactl_source_names():
         if len(parts) >= 2:
             names.add(parts[1])
     return names
+
+
+def _pactl_sources_by_id():
+    """id -> source name for the current sources."""
+    rows = {}
+    for line in _pactl("list", "short", "sources", timeout=2).splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            rows[parts[0]] = parts[1]
+    return rows
+
+
+def capture_stream_source(client_name="jawn-voice"):
+    """The source name this listener's capture stream is reading right now.
+
+    A source that goes away makes PulseAudio and PipeWire move an existing
+    capture stream to the default source instead of ending it. The engine
+    recreating its `jawn_voice_aec` sink on a restart or a plan change is the
+    common one: `parec` keeps running and delivers the new source's silence,
+    so the wake gate would stay armed but deaf. Returns '' when the stream or
+    the server cannot be read, so a machine without pactl keeps its ordinary
+    capture unchanged.
+    """
+    name = str(client_name or "")
+    if not name or not shutil.which("pactl"):
+        return ""
+    text = _pactl("list", "source-outputs", timeout=2)
+    if not text:
+        return ""
+    marker = 'application.name = "%s"' % name
+    for block in text.split("Source Output #")[1:]:
+        if marker not in block:
+            continue
+        match = re.search(r"^\s*Source:\s*(\d+)", block, re.M)
+        if match:
+            return _pactl_sources_by_id().get(match.group(1), "")
+    return ""
 
 
 def _pactl_sinks():
@@ -1683,6 +1724,7 @@ class Daemon:
         self.engine_aec = False
         self.engine_mic_gain = None
         self.aec_check_at = 0.0
+        self.mic_source_at = 0.0
         self.gate_audio_at = 0.0
         self.state_at = 0.0
         self.state = {
@@ -1950,6 +1992,30 @@ class Daemon:
             self.aec.stop()
             self.log.info("echo cancellation stopped; audio routing restored")
 
+    def _reopen_if_mic_moved(self, now):
+        """Reopen the capture when the sound server moved it to another source.
+
+        A source that disappears (the engine unloading and recreating its
+        `jawn_voice_aec` sink on a backend change or restart) makes PipeWire
+        move the running `parec` stream to the default source; the handle stays
+        alive and delivers that source's silence, so the wake gate stays armed
+        but deaf. Reopen the capture on the source the settings resolve to.
+        """
+        if now - self.mic_source_at < MIC_SOURCE_CHECK_SECONDS:
+            return False
+        self.mic_source_at = now
+        expected = str((self.aec.source if self.aec.active()
+                        else self.resolved_input) or "")
+        if not expected or expected == "@DEFAULT_SOURCE@":
+            return False
+        actual = capture_stream_source("jawn-voice")
+        if not actual or actual == expected:
+            return False
+        self.log.warning("the microphone stream moved to %s; reopening %s",
+                         actual, expected)
+        self._close_audio()
+        return True
+
     def _ensure_audio(self):
         if self.mic is not None and self.mic.poll() is not None:
             self.mic = None
@@ -2146,6 +2212,8 @@ class Daemon:
                         self._close_audio()
                         return
                     self.engine = summary
+            if self._reopen_if_mic_moved(now):
+                return
             fds = [self.mic.stdout]
             if self.monitor is not None:
                 if self.monitor.poll() is not None:

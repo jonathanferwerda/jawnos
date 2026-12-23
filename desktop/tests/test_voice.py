@@ -1350,6 +1350,61 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(daemon.engine_aec)
         start.assert_called_once_with("engine", "alsa_input.usb-Mic")
 
+    def test_the_capture_stream_names_the_source_it_is_really_on(self):
+        listing = (
+            "Source Output #970528\n"
+            "\tDriver: PipeWire\n"
+            "\tSource: 970191\n"
+            "\tProperties:\n"
+            "\t\tapplication.name = \"jawn-voice\"\n"
+            "\t\tmedia.name = \"jawn-voice\"\n"
+            "\n"
+            "Source Output #970201\n"
+            "\tSource: 970168\n"
+            "\tProperties:\n"
+            "\t\tapplication.name = \"parec\"\n"
+        )
+        with mock.patch.object(voice, "_pactl", return_value=listing), \
+                mock.patch.object(voice, "_pactl_sources_by_id",
+                                  return_value={"970191": "jawn_voice_aec.monitor"}), \
+                mock.patch.object(voice.shutil, "which", return_value="/usr/bin/pactl"):
+            self.assertEqual(voice.capture_stream_source(),
+                             "jawn_voice_aec.monitor")
+
+    def test_a_moved_stream_is_reopened_on_its_source(self):
+        """The engine recreating its voice sink moves parec to jawn_system."""
+        daemon = voice.Daemon()
+        daemon.resolved_input = "jawn_voice_aec.monitor"
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(voice, "capture_stream_source",
+                                  return_value="jawn_system.monitor"), \
+                mock.patch.object(daemon, "_close_audio") as closed:
+            self.assertTrue(daemon._reopen_if_mic_moved(
+                daemon.mic_source_at + voice.MIC_SOURCE_CHECK_SECONDS))
+        closed.assert_called_once_with()
+
+    def test_a_stream_on_its_own_source_stays_open(self):
+        daemon = voice.Daemon()
+        daemon.resolved_input = "jawn_voice_aec.monitor"
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(voice, "capture_stream_source",
+                                  return_value="jawn_voice_aec.monitor"), \
+                mock.patch.object(daemon, "_close_audio") as closed:
+            self.assertFalse(daemon._reopen_if_mic_moved(
+                daemon.mic_source_at + voice.MIC_SOURCE_CHECK_SECONDS))
+        closed.assert_not_called()
+
+    def test_the_system_default_stream_is_not_checked(self):
+        daemon = voice.Daemon()
+        daemon.resolved_input = ""
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(voice, "capture_stream_source") as source, \
+                mock.patch.object(daemon, "_close_audio") as closed:
+            self.assertFalse(daemon._reopen_if_mic_moved(
+                daemon.mic_source_at + voice.MIC_SOURCE_CHECK_SECONDS))
+        source.assert_not_called()
+        closed.assert_not_called()
+
     def test_a_microphone_source_wins_over_the_guitar(self):
         self._serve({"ok": True, "plan": {"inputs": [
             {"id": "guitar", "node": "alsa_input.usb-Guitar"},
