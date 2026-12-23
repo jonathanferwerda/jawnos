@@ -18,6 +18,8 @@ use JSON::PP ();
 use IPC::Open3 qw(open3);
 use Symbol qw(gensym);
 use JawnOSTest;
+use IO::Socket::UNIX ();
+use Socket qw(SOCK_STREAM);
 
 my $root = root();
 my $python = $ENV{'PYTHON'} || 'python3';
@@ -37,10 +39,14 @@ sub fake {
 	chmod 0755, $path;
 	return $path;
 }
-fake($_) for qw(systemctl swaymsg swayidle swaylock);
+fake($_) for qw(systemctl swaymsg swayidle swaylock jawnos-lock jawnos-compositor-ctl);
 
 sub helper {
-	my (@args) = @_;
+	my @args = @_;
+	my %extra;
+	if (@args && ref $args[0] eq 'HASH') {
+		%extra = %{ shift @args };
+	}
 	local %ENV = (
 		%ENV,
 		PATH => $bin,
@@ -55,6 +61,7 @@ sub helper {
 		JAWNOS_POWER_DEPTH_STATE => "$scratch/depth.json",
 		JAWNOS_IDLE_STATE_FILE => $idle_file,
 		SUDO_USER => '',
+		%extra,
 	);
 	my $err = gensym;
 	my $pid = open3(my $in, my $out, $err, $^X,
@@ -98,6 +105,31 @@ sub helper {
 	is($policy->{'lock_on_sleep'}, 1, 'and the before-sleep lock is requested');
 }
 
+# The JawnOS compositor uses the same idle.json, but locks with jawnos-lock
+# and turns the screen off through the compositor.
+{
+	my $sock_path = "$scratch/jawnos-compositor.sock";
+	unlink $sock_path;
+	my $listener = IO::Socket::UNIX->new(
+		Type => SOCK_STREAM,
+		Local => $sock_path,
+		Listen => 1,
+	);
+	ok($listener, 'a fake compositor socket listens');
+	my $compositor_env = { JAWNOS_COMPOSITOR_SOCKET => $sock_path };
+	my $answer = helper($compositor_env, 'settings', 10, 0, 'suspend', 'suspend', 0, 'poweroff', 'shallow');
+	ok($answer->{'ok'}, 'the settings helper succeeds on the compositor');
+	is($answer->{'screen'}{'method'}, 'compositor', 'the screen timer names the compositor');
+	is($answer->{'screen'}{'file'}, $idle_file, 'still using the idle policy file');
+	my $lock = helper($compositor_env, 'settings', 0, 0, 'suspend_lock', 'suspend', 0, 'suspend_lock', 'shallow');
+	is($lock->{'lock'}{'method'}, 'compositor', 'the suspend lock names the compositor');
+	my $policy = eval { JSON::PP::decode_json(read_file($idle_file)) } || {};
+	is($policy->{'screen_timeout'}, 0, 'the compositor policy writes Never as zero');
+	is($policy->{'lock_on_sleep'}, 1, 'and records the before-sleep lock');
+	close $listener;
+	unlink $sock_path;
+}
+
 my $idle = read_file("$root/desktop/jawnos_desktop/idle.py");
 my $power = read_file("$root/lib/JawnOS/Domain/Power.pm");
 my $sway = read_file("$root/desktop/wayland/sway.conf");
@@ -105,17 +137,28 @@ my $install = read_file("$root/desktop/install.sh");
 my $help = read_file("$root/perl/help/topics_apps.pl");
 my $doc = read_file("$root/docs/desktop-wayland.md");
 
-like($idle, qr/^def swayidle_args\(config, swayidle="swayidle", swaylock=None, swaymsg=None\):/m,
+like($idle, qr/^def swayidle_args\(config, swayidle="swayidle", swaylock=None, swaymsg=None,/m,
 	'the pure swayidle argv builder exists with testable tools');
+like($idle, qr/source="sway", jawnos_lock=None, compositor_ctl=None\).*$/ms,
+	'and a compositor source with the padlock lock and DPMS control');
 like($idle, qr/before-sleep/, 'a sleep lock is an swayidle event');
 like($idle, qr/dpms off/, 'the screen timeout turns DPMS off');
 like($idle, qr/dpms on/, 'and resume turns it back on');
+like($idle, qr/jawnos-lock/, 'the compositor timeout locks with jawnos-lock');
+like($idle, qr/jawnos-compositor-ctl/, 'and controls DPMS through the compositor');
+like($idle, qr/^def resolve_source\(/m, 'the source is resolved per session');
 like($power, qr/^sub power_sway_session \{/m, 'Power detects a live Sway session');
+like($power, qr/^sub power_compositor_session \{/m, 'and a live JawnOS compositor session');
 like($power, qr/method => 'swayidle'/, 'and reports swayidle as the screen method');
+like($power, qr/method => 'compositor'/, 'and compositor when jawnos-lock is used');
 like($sway, qr{^exec --no-startup-id \$jawnos/desktop/jawnos-idle$}m,
 	'the Sway session starts jawnos-idle');
 like($install, qr/jawnos-idle/, 'the installer links jawnos-idle');
+like($install, qr/jawnos-lock/, 'and jawnos-lock');
+like($install, qr/jawnos-compositor-ctl/, 'and jawnos-compositor-ctl');
 like($help, qr/swayidle/, 'the Power help names the Sway idle policy');
+like($help, qr/jawnos-lock/, 'and the compositor padlock lock screen');
 like($doc, qr/swayidle/, 'the desktop plan records the idle policy');
+like($doc, qr/jawnos-lock/, 'and the compositor lock screen');
 
 done_testing();

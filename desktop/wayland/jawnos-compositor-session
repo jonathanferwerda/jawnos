@@ -10,6 +10,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 JAWNOS_ROOT=${JAWNOS_ROOT:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
 COMPOSITOR=${JAWNOS_COMPOSITOR:-$JAWNOS_ROOT/desktop/compositor/build/jawnos-compositor}
+LOCK_UI=${JAWNOS_LOCK_UI:-$JAWNOS_ROOT/desktop/compositor/build/jawnos-lock-ui}
 SERVICES=${JAWNOS_COMPOSITOR_SERVICES:-$HERE/jawnos-compositor-session-services}
 DRY_RUN=${JAWNOS_COMPOSITOR_SESSION_DRY_RUN:-0}
 
@@ -38,12 +39,18 @@ if [ "$DRY_RUN" = 1 ]; then
 	printf 'root: %s\n' "$JAWNOS_ROOT"
 	printf 'build: sh %s %s\n' \
 		"$JAWNOS_ROOT/desktop/compositor/build.sh" "$COMPOSITOR"
+	printf 'build-lock: sh %s %s\n' \
+		"$JAWNOS_ROOT/desktop/compositor/build-lock.sh" "$LOCK_UI"
 	printf 'exec: %s --startup %s\n' "$COMPOSITOR" "$SERVICES"
 	exit 0
 fi
 
 if [ ! -x "$COMPOSITOR" ]; then
 	sh "$JAWNOS_ROOT/desktop/compositor/build.sh" "$COMPOSITOR"
+fi
+if [ ! -x "$LOCK_UI" ]; then
+	sh "$JAWNOS_ROOT/desktop/compositor/build-lock.sh" "$LOCK_UI" || \
+		echo "jawnos-compositor-session: jawnos-lock-ui did not build; the session can still be locked with jawnos-lock only if it is built" >&2
 fi
 
 exec "$COMPOSITOR" --startup "$SERVICES"

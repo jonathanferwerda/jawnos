@@ -15,35 +15,45 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 
 | Piece | Where | State |
 |---|---|---|
-| Compositor binary | `desktop/compositor/main.c` + `wm.c`/`wm.h` | wlroots 0.20: backend/outputs, renderer/allocator, scene graph, xdg-shell toplevels/popups, wlr-layer-shell for `jawnos-shell` and interactive layers (keyboard focus for exclusive/on-demand surfaces such as fuzzel), seat/keyboard/pointer/cursor, interactive move/resize, data device/clipboard, keybindings, ext-idle-notify-v1 + idle-inhibit-v1 with activity on input |
+| Compositor binary | `desktop/compositor/main.c` + `wm.c`/`wm.h` | wlroots 0.20: backend/outputs, renderer/allocator, scene graph, xdg-shell toplevels/popups, wlr-layer-shell for `jawnos-shell` and interactive layers (keyboard focus for exclusive/on-demand surfaces such as fuzzel), seat/keyboard/pointer/cursor, interactive move/resize, data device/clipboard, keybindings, ext-idle-notify-v1 + idle-inhibit-v1 with activity on input, ext-session-lock-v1 with a hidden content tree and black backdrop, output DPMS |
 | Window policy | `desktop/compositor/wm.c` / `wm.h` | pure C, no wlroots: page fills usable area, native windows float 70% centred, desks (page moves, native stays), stack order, focus/raise/cycle, hit test, floating/fullscreen/minimized restore |
 | Output mode config | `desktop/compositor/config.c` / `config.h` | reads `output NAME mode WxH` from the per-machine config dir; fixed mode when offered, custom mode otherwise |
 | Window IPC | `desktop/compositor/ipc.c` / `ipc.h` | user-only Unix socket, one text command per connection, one JSON line per response |
-| Per-window capture | `desktop/compositor/main.c` (`ipc_snapshot_cb`, `write_ppm`) | `snapshot <id> <path>` writes a binary PPM P6 of the toplevel's main surface; independent of stacking/occlusion |
-| Build | `desktop/compositor/build.sh` | `pkg-config wlroots-0.20` + `wayland-server` + `xkbcommon`; generates `wlr-layer-shell-unstable-v1-protocol.h` from the vendored XML with `wayland-scanner` |
-| Session wrapper | `desktop/wayland/jawnos-compositor-session` | builds the binary if missing, exports cursor/desktop env, supports `--dry-run`, execs compositor with `--startup <services>` |
+| Per-window capture | `desktop/compositor/main.c` (`capture_region_ppm`, `ipc_snapshot_cb`, `ipc_screenshot_cb`) | `snapshot <id> <path> [scale]` composites the toplevel's scene subtree (subsurfaces/popups, transform, source box, destination size, opacity) into a binary PPM P6 with returned `x`/`y` origin; `screenshot <path> [output]` captures the visible output; both refuse while locked |
+| Build | `desktop/compositor/build.sh` + `build-lock.sh` | `build.sh`: `pkg-config wlroots-0.20` + `wayland-server` + `xkbcommon`, generates the layer-shell header; `build-lock.sh`: `wayland-client` + `cairo` + `wayland-scanner`, generates the vendored `ext-session-lock-v1` client header/code and builds `jawnos-lock-ui` |
+| Lock screen | `desktop/compositor/lock_ui.c` + `desktop/jawnos_desktop/lock.py` + `desktop/jawnos-lock` | `jawnos-lock-ui` takes `ext-session-lock-v1` and draws the Cairo padlock frame; `jawnos-lock` drives it: locks the house/screen through `/manager/lock_session`, asks paired devices through `padlock_phone_show`, polls `padlock_state`, sends `unlock` when the house opens |
+| Compositor power control | `desktop/jawnos-compositor-ctl` + `desktop/jawnos_desktop/compositor_ctl.py` | `dpms on|off` over the IPC socket for `jawnos-idle` and the Power idle policy |
+| Session wrapper | `desktop/wayland/jawnos-compositor-session` | builds the compositor and lock surface if missing, exports cursor/desktop env, supports `--dry-run`, execs compositor with `--startup <services>` |
 | Session services | `desktop/wayland/jawnos-compositor-session-services` | starts polkit agent, `jawnos-session` (audio/jawn/desktop), `jawnos-wallpaper`, `jawnos-shell`, `jawnos-usage` (retrying while an old session still holds its lock), `jawnos-idle`; waits for the desktop session and tears the rest down; trap exits on TERM/INT/HUP; exports WAYLAND_DISPLAY/XDG_CURRENT_DESKTOP/XDG_SESSION_TYPE/XDG_RUNTIME_DIR to systemd --user |
 | LightDM entry | `desktop/wayland/jawnos-compositor.desktop.in` | `Name=JawnOS Compositor`, `Exec=@SESSION@`, `DesktopNames=jawnos`; installed on the table as `/usr/share/wayland-sessions/jawnos-compositor.desktop` |
-| Python IPC client | `desktop/jawnos_desktop/compositor_ipc.py` | `socket_path`, `available`, `request`, `windows`, `action`, `snapshot`, `switch_desk`, `cycle`, `status` |
+| Python IPC client | `desktop/jawnos_desktop/compositor_ipc.py` | `socket_path`, `available`, `request`, `windows`, `action`, `snapshot(scale)`, `screenshot`, `dpms`, `switch_desk`, `cycle`, `status` |
 | Page/shell window list | `desktop/jawnos_desktop/native_windows.py` | prefers the compositor IPC when its socket exists; keeps explicit `runner=` and the Sway fallback intact |
-| Guide desktop reader | `scripts/desktop_x11.pl` | `jawnos` backend for `--status`, `--windows`, `--window`, `--act`, and `--read` (snapshot + tesseract OCR, same JSON shape as Sway/X11) |
+| Guide desktop reader | `scripts/desktop_x11.pl` | `jawnos` backend for `--status`, `--windows`, `--window`, `--act`, and `--read` (window snapshot with returned origin + tesseract OCR, same JSON shape as Sway/X11) |
 | App-time watcher | `desktop/jawnos_desktop/usage.py` | `--source compositor` (auto picks it when the socket exists): polls the compositor's focused window; Sway and X11 sources stay |
-| Tests | `t/jawnos-compositor.t`, `t/jawnos-compositor-session.t`, `t/jawnos-compositor-ipc.t`, `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_usage_sites.py` | pure model/config unit tests + fake-socket IPC tests + source/build assertions; full compositor compile when `wlroots-0.20` is present (table) |
+| Idle/lock Power integration | `desktop/jawnos_desktop/idle.py`, `scripts/jawnos_power.pl`, `lib/JawnOS/Domain/Power.pm` | `jawnos-idle --source` auto picks compositor: swayidle + `jawnos-lock` + `jawnos-compositor-ctl`; Power reports the `compositor` screen/lock method |
+| Tests | `t/jawnos-compositor.t`, `t/jawnos-compositor-session.t`, `t/jawnos-compositor-ipc.t`, `t/jawnos-lock.t`, `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_lock.py`, `desktop/tests/test_idle.py`, `desktop/tests/test_usage_sites.py` | pure model/config unit tests + fake-socket IPC/lock tests + source/build assertions; full compiles when the development packages are present (table) |
 
 Landed slices: `v0.1.6811` first wlroots slice, `v0.1.6816` session wrapper
 and entry, `v0.1.6818` IPC/Guide backend, `v0.1.6826` per-window snapshot,
-`v0.1.6832` output-mode/teardown/usage fixes and this handoff, then layer-shell
-keyboard focus, idle/inhibit notifications and service retry/env fixes.
+`v0.1.6832` output-mode/teardown/usage fixes and this handoff, `v0.1.6834`
+layer-shell keyboard focus and idle/inhibit notifications, then the full capture
+slice (subsurfaces/popups/transform/scale/screenshot), ext-session-lock-v1,
+the padlock lock screen (`jawnos-lock`) and the compositor idle/DPMS Power
+integration.
 
 ## Build and run
 
 ```sh
 cd /home/jawn/jawnos
 sh desktop/compositor/build.sh            # -> desktop/compositor/build/jawnos-compositor
+sh desktop/compositor/build-lock.sh       # -> desktop/compositor/build/jawnos-lock-ui
 
 # Headless smoke test (no DRM device; creates an output with the given size):
 ./desktop/compositor/build/jawnos-compositor --headless 1280x720 \
   --startup 'foot -T probe -e sleep 2'
+
+# Lock the headless session and unlock it from the same shell:
+WAYLAND_DISPLAY=wayland-0 ./desktop/compositor/build/jawnos-lock-ui
 
 # Real session (from a TTY or a Wayland session entry):
 JAWNOS_COMPOSITOR_SESSION_DRY_RUN=1 sh desktop/wayland/jawnos-compositor-session
@@ -54,7 +64,9 @@ Headless mode forces `WLR_BACKENDS=headless` and `WLR_RENDERER=pixman` when
 unset and sets `WLR_HEADLESS_OUTPUTS=0` so only the sized output is added.
 The table has `wlroots-0.20` development files at `/usr/include/wlroots-0.20`;
 dev (Debian) has no wlroots 0.20, so the full build check skips there and the
-table is the compile target.
+table is the compile target. Building the lock surface also needs
+`wayland-client` and `cairo` development packages and `wayland-scanner` (all on
+the table).
 
 Keyboard bindings (Super = Logo): `Super+Q` close focused native window,
 `Super+Tab` cycle (Shift reverses), `Super+F` fullscreen, `Super+Space`
@@ -79,7 +91,17 @@ Commands (text lines):
 - `move <id> <x> <y> <w> <h>` — set floating geometry (non-page).
 - `desk <n>` — switch JawnOS desk (page follows; native windows stay).
 - `cycle <1|-1>` — cycle focus.
-- `snapshot <id> <path>` — write the toplevel's main surface as binary PPM P6 to `path`; returns `{"ok":true,"id":N,"path":"...","width":W,"height":H}`. Paths containing whitespace are refused by the line protocol. Subsurfaces/popups and scaling are not captured yet; the surface's pixel dimensions can differ from the window geometry by a few pixels for decorated clients.
+- `snapshot <id> <path> [scale]` — composite the toplevel's scene subtree
+  (subsurfaces and popups included; buffer transform, source box, dest size and
+  opacity honoured) to a binary PPM P6; returns
+  `{"ok":true,"id":N,"path":"...","width":W,"height":H,"x":X,"y":Y,"scale":S}`
+  where `x`/`y` is the layout origin and `W`/`H` are output pixels (`scale`
+  1..4). Paths containing whitespace are refused. Refused while locked.
+- `screenshot <path> [output]` — write the visible composited output at its
+  layout box as a PPM P6; returns `{"ok":true,"path":"...","width":W,"height":H,"x":X,"y":Y}`.
+  Refused while locked.
+- `dpms <on|off>` — enable or disable every output (the idle policy's screen
+  off/on); `{"ok":true,"dpms":"on|off"}`.
 
 `compositor_ipc.py` wraps all of these. `native_windows.windows()` filters
 `PAGE_APPS` and `TASKBAR_SKIP_APPS` as before; `action()` whitelist is
@@ -141,6 +163,29 @@ not need Sway. In the compositor session `jawnos-usage` is started by the
 services script, which retries on `LOCKED_EXIT` (exit 3) for up to ~15 s while
 a previous session releases the single-instance lock.
 
+### Session lock and the padlock screen
+
+The compositor exposes `ext-session-lock-v1` through wlroots. On a lock request
+it disables the content scene tree, raises the lock tree (a solid black
+backdrop plus the lock surfaces) above it, routes keyboard/pointer input to
+the lock surface, refuses IPC window actions and capture, and sends `locked`
+after every output has a mapped lock surface and a frame has been committed.
+`unlock_and_destroy` restores the content tree. A lock destroyed before
+`locked` is sent is released; a lock client dying while locked leaves the
+black frame and keeps the session locked (a new lock client may take over).
+
+`desktop/jawnos-lock` runs `jawnos-lock-ui` (Cairo padlock frame over
+stdin/stdout: `locked`/`ask`/`finished` out, `unlock`/`status TEXT` in). The
+driver locks the house or this screen with `/manager/lock_session`, sends the
+fingerprint prompt with `/manager/security/padlock_phone_show`, polls
+`/manager/security/padlock_state`, and sends `unlock` once the state is open.
+The manager still decides the unlock; the lock screen is only the surface.
+A local `swaylock` also works with the protocol but has no house handshake.
+
+`jawnos-idle --source auto` picks the compositor when its socket exists and
+runs swayidle with `jawnos-lock` and `jawnos-compositor-ctl dpms off/on`;
+`Power.pm`/`jawnos_power.pl` report the `compositor` screen and lock method.
+
 ## Testing on the table
 
 Prerequisites: `ssh table`, passwordless sudo, checkout at
@@ -183,34 +228,43 @@ and page snapshot both produced valid PPMs. Found and fixed here: output mode
 `jawnos-usage` (compositor focus source). Table was restored to Sway; backups
 from that run remain under `/tmp/jawnos-compositor-test-*`.
 
+Headless verification of this slice (on the table): `snapshot` with scale and
+`screenshot` return PPMs; `dpms off`/`on` commit; `jawnos-lock-ui` takes the
+lock (`locked` event), capture is refused while locked, `status` redraws, and
+`unlock` restores capture. The lock/client flows were exercised without a live
+session lock; a live compositor-session LightDM test is the next table check.
+
+Test commands:
+
+```sh
+cd ~/jawnos && sh desktop/compositor/build-lock.sh
+perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-session.t t/jawnos-compositor-ipc.t t/jawnos-lock.t t/2095-sway-idle.t
+```
+
 ## Known gaps / next slices
 
-1. **Capture:** subsurfaces/popups, scaling/transform, output/window screenshot
-   for the Guide beyond main-surface PPM; expose a per-window readback API
-   alongside the IPC socket.
-2. **Window chrome/effects:** JawnOS top navbars/decoration, open/close/pile
+1. **Window chrome/effects:** JawnOS top navbars/decoration, open/close/pile
    animations and per-window surfaces or compositor quads so native apps
    interleave with page windows. The wm policy already has the geometry/stack
    model to build on. Design and slices: `docs/compositor-backed-engine.md`.
-3. **Input/desktop conventions:** touch/tablet, pointer/touchpad settings from
+2. **Input/desktop conventions:** touch/tablet, pointer/touchpad settings from
    the Sway config, XWayland; multi-output layout and config;
-   xdg-decoration/CSD; portal/screencopy/screenshot; session-lock protocol and
-   `swaylock`/power/DPMS integration (ext-idle-notify-v1 and idle-inhibit are
-   implemented, so swayidle can drive idle timeouts; `swaylock` still needs
-   session-lock support); `jawnos-display` support for the compositor.
-4. **Session hardening:** verify portal/Qt app id (`jawnos-session` app info
-   warning); verify `swayidle`'s lock path once session-lock lands; test the
-   compositor session on the laptop and multi-monitor.
-5. **Tests:** add a compositor capture unit test that exercises a real
-   wlroots buffer on the table, and a session-switch/teardown integration test;
-   keep `t/99-untested.t` happy when adding files (claim them in the
-   `# tests-for:` header of the relevant `t/` file).
+   xdg-decoration/CSD; portal/screencopy/screenshot; `jawnos-display` support
+   for the compositor. (`ext-session-lock-v1`, idle/inhibit, the padlock lock
+   client and DPMS are in now; verify a live lock/unlock by another device's
+   fingerprint on the table.)
+3. **Session hardening:** verify portal/Qt app id (`jawnos-session` app info
+   warning); test the compositor session on the laptop and multi-monitor; a
+   lock client crash stays black and a new lock client can take over.
+4. **Tests:** add a compositor capture/lock integration test that runs against
+a real wlroots buffer on the table; keep `t/99-untested.t` happy when adding
+files (claim them in the `# tests-for:` header of the relevant `t/` file).
 
 ## Handoff checklist
 
-- [ ] `sh desktop/compositor/build.sh` builds on the table.
-- [ ] `perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-session.t t/jawnos-compositor-ipc.t t/2009-desktop-sites.t` passes.
-- [ ] Headless: `--headless 1280x720 --startup 'foot -T probe -e sleep 2'` maps a 70% floating foot; `snapshot` writes a PPM; config `output HEADLESS-1 mode 800x600` changes `usable`.
-- [ ] Table LightDM compositor session: processes, socket, `--status`, `--windows`, live `--read`, clean teardown; then restore Sway and verify.
+- [ ] `sh desktop/compositor/build.sh` and `sh desktop/compositor/build-lock.sh` build on the table.
+- [ ] `perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-session.t t/jawnos-compositor-ipc.t t/jawnos-lock.t t/2095-sway-idle.t t/2009-desktop-sites.t` passes.
+- [ ] Headless: `--headless 1280x720 --startup 'foot -T probe -e sleep 2'` maps a 70% floating foot; `snapshot` (with scale) and `screenshot` write PPMs; config `output HEADLESS-1 mode 800x600` changes `usable`; `jawnos-lock-ui` locks, refuses capture while locked, and unlocks on `unlock`.
+- [ ] Table LightDM compositor session: processes, socket, `--status`, `--windows`, live `--read`, `jawnos-lock` locked and opened by another device's fingerprint, clean teardown; then restore Sway and verify.
 - [ ] Do not make the compositor session the default until the gaps above are
   addressed; keep `jawnos` (Sway) and XFCE as rollback.

@@ -38,8 +38,11 @@ like($ipc_h, qr/^struct jw_ipc \*jw_ipc_create\(/m, 'the IPC header creates the 
 like($ipc_h, qr/^void jw_ipc_default_socket_path\(/m, 'and resolves the default path');
 like($ipc_h, qr/bool \(\*focus\)\(void \*data, uint32_t id\);/,
 	'and carries whitelisted action callbacks');
-like($ipc_h, qr/bool \(\*snapshot\)\(void \*data, uint32_t id, const char \*path,/,
-	'including the per-window snapshot callback');
+like($ipc_h, qr/bool \(\*snapshot\)\(void \*data, uint32_t id, const char \*path, int scale,/,
+	'including the per-window snapshot callback with a scale');
+like($ipc_h, qr/bool \(\*screenshot\)\(void \*data, const char \*path, const char \*output,/,
+	'and the whole-output screenshot callback');
+like($ipc_h, qr/bool \(\*dpms\)\(void \*data, bool on\);/, 'and the display-power callback');
 like($ipc_c, qr/JAWNOS_COMPOSITOR_SOCKET/, 'the socket honours the explicit env path');
 like($ipc_c, qr/jawnos-compositor\.sock/, 'and uses the runtime-dir default');
 like($ipc_c, qr/wl_event_loop_add_fd\(/, 'it is served from the wlroots event loop');
@@ -51,7 +54,9 @@ like($ipc_c, qr/strcmp\(cmd, "move"\) == 0/, 'move is a command');
 like($ipc_c, qr/strcmp\(cmd, "desk"\) == 0/, 'desk is a command');
 like($ipc_c, qr/strcmp\(cmd, "cycle"\) == 0/, 'cycle is a command');
 like($ipc_c, qr/strcmp\(cmd, "snapshot"\) == 0/, 'snapshot is a command');
-like($ipc_c, qr/snapshot <id> <path>/, 'snapshot documents its arguments');
+like($ipc_c, qr/snapshot <id> <path> \[scale\]/, 'snapshot documents its arguments');
+like($ipc_c, qr/strcmp\(cmd, "screenshot"\) == 0/, 'screenshot is a command');
+like($ipc_c, qr/strcmp\(cmd, "dpms"\) == 0/, 'dpms is a command');
 like($ipc_c, qr/backend/, 'list names a backend');
 like($ipc_c, qr/jawnos-compositor/, 'the compositor backend is named');
 like($ipc_c, qr/sbuf_json_string/, 'window names are JSON-escaped');
@@ -73,7 +78,16 @@ like($main_c, qr/wlr_texture_read_pixels\(texture, &options\)/,
 	'reading the window texture pixels');
 like($main_c, qr/static bool write_ppm\(/,
 	'and writes a PPM snapshot');
-like($main_c, qr/\.snapshot = ipc_snapshot_cb,/, 'the callback is registered');
+like($main_c, qr/wlr_scene_node_for_each_buffer\(/, 'capture walks the scene tree');
+like($main_c, qr/wlr_texture_from_buffer\(/, 'and reads each scene buffer');
+like($main_c, qr/static bool capture_region_ppm\(/, 'composing a capture region');
+like($main_c, qr/static bool ipc_screenshot_cb\(/, 'and implements the output screenshot');
+like($main_c, qr/static bool ipc_dpms_cb\(/, 'and output DPMS');
+like($main_c, qr/wlr_scene_node_for_each_buffer\(&toplevel->scene_tree->node,/,
+	'window capture includes subsurfaces and popups');
+like($main_c, qr/\.snapshot = ipc_snapshot_cb,/, 'the snapshot callback is registered');
+like($main_c, qr/\.screenshot = ipc_screenshot_cb,/, 'the screenshot callback is registered');
+like($main_c, qr/\.dpms = ipc_dpms_cb,/, 'the dpms callback is registered');
 like($build, qr/"\$HERE\/ipc\.c"/, 'the build compiles ipc.c');
 
 # --- the Python client and native_windows routing --------------------------
@@ -86,9 +100,11 @@ like($client, qr/^def windows\(active_only=True, path=None\)/m,
 like($client, qr/"focus": "focus"/, 'the client whitelists focus');
 like($client, qr/^def action\(con_id, name, path=None\)/m, 'and actions');
 like($client, qr/^def switch_desk\(desk_id, path=None\)/m, 'and desk switches');
-like($client, qr/^def snapshot\(con_id, output_path=None, timeout=5\.0, ipc_path=None\)/m,
+like($client, qr/^def snapshot\(con_id, output_path=None, scale=1, timeout=5\.0, ipc_path=None\)/m,
 	'and per-window snapshots');
-like($client, qr/"snapshot %d %s"/, 'sending the snapshot verb');
+like($client, qr/^def screenshot\(/m, 'and whole-output screenshots');
+like($client, qr/^def dpms\(/m, 'and display power');
+like($client, qr/snapshot %d %s/, 'sending the snapshot verb');
 like($native, qr/from \. import compositor_ipc, usage/,
 	'native_windows imports the compositor client');
 like($native, qr/elif compositor_ipc\.available\(\):/,

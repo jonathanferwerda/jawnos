@@ -343,26 +343,79 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 	}
 	if (strcmp(cmd, "snapshot") == 0) {
 		uint32_t id = 0;
-		if (ntok != 3 || !parse_u32(tokens[1], &id)) {
-			json_error(sb, "usage: snapshot <id> <path>");
+		int scale = 1;
+		if ((ntok != 3 && ntok != 4) || !parse_u32(tokens[1], &id)) {
+			json_error(sb, "usage: snapshot <id> <path> [scale]");
+			return;
+		}
+		if (ntok == 4 && (!parse_int(tokens[3], &scale)
+				|| scale < 1 || scale > 4)) {
+			json_error(sb, "usage: snapshot <id> <path> [scale 1..4]");
 			return;
 		}
 		if (ipc->ops.snapshot == NULL) {
 			json_error(sb, "snapshot is unavailable");
 			return;
 		}
-		int width = 0, height = 0;
+		int width = 0, height = 0, x = 0, y = 0;
 		char err[256] = {0};
-		if (!ipc->ops.snapshot(ipc->ops.data, id, tokens[2],
-				&width, &height, err, sizeof(err))) {
+		if (!ipc->ops.snapshot(ipc->ops.data, id, tokens[2], scale,
+				&width, &height, &x, &y, err, sizeof(err))) {
 			json_error(sb, err[0] != '\0' ? err : "could not capture the window");
 			return;
 		}
 		sbuf_appendf(sb, "{\"ok\":true,\"id\":%u,\"path\":",
 			(unsigned int)id);
 		sbuf_json_string(sb, tokens[2]);
-		sbuf_appendf(sb, ",\"width\":%d,\"height\":%d}\n",
-			width, height);
+		sbuf_appendf(sb, ",\"width\":%d,\"height\":%d,"
+			"\"x\":%d,\"y\":%d,\"scale\":%d}\n",
+			width, height, x, y, scale);
+		return;
+	}
+	if (strcmp(cmd, "screenshot") == 0) {
+		if (ntok != 2 && ntok != 3) {
+			json_error(sb, "usage: screenshot <path> [output]");
+			return;
+		}
+		if (ipc->ops.screenshot == NULL) {
+			json_error(sb, "screenshot is unavailable");
+			return;
+		}
+		int width = 0, height = 0, x = 0, y = 0;
+		char err[256] = {0};
+		const char *output = ntok == 3 ? tokens[2] : NULL;
+		if (!ipc->ops.screenshot(ipc->ops.data, tokens[1], output,
+				&width, &height, &x, &y, err, sizeof(err))) {
+			json_error(sb, err[0] != '\0' ? err : "could not capture the output");
+			return;
+		}
+		sbuf_append(sb, "{\"ok\":true,\"path\":");
+		sbuf_json_string(sb, tokens[1]);
+		sbuf_appendf(sb, ",\"width\":%d,\"height\":%d,"
+			"\"x\":%d,\"y\":%d}\n", width, height, x, y);
+		return;
+	}
+	if (strcmp(cmd, "dpms") == 0) {
+		if (ntok != 2) {
+			json_error(sb, "usage: dpms <on|off>");
+			return;
+		}
+		bool on = false;
+		if (strcmp(tokens[1], "on") == 0 || strcmp(tokens[1], "1") == 0) {
+			on = true;
+		} else if (strcmp(tokens[1], "off") == 0
+				|| strcmp(tokens[1], "0") == 0) {
+			on = false;
+		} else {
+			json_error(sb, "usage: dpms <on|off>");
+			return;
+		}
+		if (ipc->ops.dpms == NULL || !ipc->ops.dpms(ipc->ops.data, on)) {
+			json_error(sb, "could not change output power");
+			return;
+		}
+		sbuf_appendf(sb, "{\"ok\":true,\"dpms\":\"%s\"}\n",
+			on ? "on" : "off");
 		return;
 	}
 	if (strcmp(cmd, "cycle") == 0) {

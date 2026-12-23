@@ -46,6 +46,8 @@ like($session_src, qr/XDG_CURRENT_DESKTOP=\$\{XDG_CURRENT_DESKTOP:-jawnos\}/,
 	'and the JawnOS desktop name');
 like($session_src, qr/XDG_SESSION_TYPE=wayland/, 'and the Wayland session type');
 like($session_src, qr/desktop\/compositor\/build\.sh/, 'it builds the compositor when missing');
+like($session_src, qr/desktop\/compositor\/build-lock\.sh/, 'and the padlock lock surface');
+like($session_src, qr/LOCK_UI=/, 'naming the lock UI binary');
 like($session_src, qr/--startup/, 'and starts the compositor with the services script');
 
 my $dry = `JAWNOS_COMPOSITOR_SESSION_DRY_RUN=1 sh '$session' 2>&1`;
@@ -55,6 +57,8 @@ like($dry, qr/desktop\/compositor\/build\/jawnos-compositor/,
 like($dry, qr/--startup/, 'the dry-run includes --startup');
 like($dry, qr/jawnos-compositor-session-services/,
 	'and points --startup at the services script');
+like($dry, qr/build-lock:.*jawnos-lock-ui/,
+	'and the dry-run names the lock surface build');
 my $dry_arg = `sh '$session' --dry-run 2>&1`;
 is($? >> 8, 0, '--dry-run is accepted as an argument') or diag($dry_arg);
 like($dry_arg, qr/--startup/, 'and prints the same command');

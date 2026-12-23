@@ -410,13 +410,12 @@ The greeter is one verifier with a second front end, not a second auth system.
 the service refuses a peer that is not in the gate group, so a shell on the
 kiosk VT cannot read the house.
 
-**P2 — Treeland session lock.** Use Treeland's own lock screen, or a small
-client built on `ext-session-lock-v1`; idle timeout and an explicit lock, both
-routed to the phone signature. On lock, signal jawn to expire the session and
-invalidate web sessions, so the browser behind the compositor is denied too.
-`treeland-debug` (`windows`, `screenshot`) is the test harness. If Treeland's
-lock API turns out to be awkward, Sway/wlroots is the fallback — the verifier
-and the service socket do not change.
+**P2 — session lock.** The JawnOS compositor now implements
+`ext-session-lock-v1` and ships `jawnos-lock` (the padlock lock screen); idle
+timeout and an explicit lock go through the manager's padlock, so a paired
+phone or laptop's fingerprint opens it from another device and the page behind
+is denied while locked. See `docs/jawnos-compositor-handoff.md`. Treeland is
+no longer the lock-screen target; the compositor's own protocol is.
 
 **P3 — custody and at rest.** Service-owned key + peer checks (P1), LUKS/TPM
 (above), and the signature as the only remote unlock. The dial and the camera/QR

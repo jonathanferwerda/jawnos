@@ -145,8 +145,13 @@ def action(con_id, name, path=None):
     return {"ok": True, "id": cid}
 
 
-def snapshot(con_id, output_path=None, timeout=5.0, ipc_path=None):
-    """Capture one window's surface into a PPM file via the compositor."""
+def snapshot(con_id, output_path=None, scale=1, timeout=5.0, ipc_path=None):
+    """Capture one window's surface tree into a PPM file via the compositor.
+
+    The capture includes subsurfaces/popups, honours buffer scale and
+    transform, and returns the layout origin as ``x``/``y`` beside the pixel
+    ``width``/``height``. ``scale`` is 1..4 and multiplies the output pixels.
+    """
     try:
         cid = int(con_id)
     except (TypeError, ValueError):
@@ -156,8 +161,38 @@ def snapshot(con_id, output_path=None, timeout=5.0, ipc_path=None):
     target = str(output_path or "").strip()
     if not target or any(ch.isspace() for ch in target):
         return {"ok": False, "error": "bad path"}
-    return request("snapshot %d %s" % (cid, target), timeout=timeout,
-                   path=ipc_path)
+    try:
+        factor = int(scale)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad scale"}
+    if factor < 1 or factor > 4:
+        return {"ok": False, "error": "bad scale"}
+    command = "snapshot %d %s" % (cid, target)
+    if factor != 1:
+        command += " %d" % factor
+    return request(command, timeout=timeout, path=ipc_path)
+
+
+def screenshot(output_path=None, output=None, timeout=5.0, ipc_path=None):
+    """Capture a whole composited output into a PPM file via the compositor."""
+    target = str(output_path or "").strip()
+    if not target or any(ch.isspace() for ch in target):
+        return {"ok": False, "error": "bad path"}
+    name = str(output or "").strip()
+    if any(ch.isspace() for ch in name):
+        return {"ok": False, "error": "bad output"}
+    command = "screenshot %s" % target
+    if name:
+        command += " " + name
+    return request(command, timeout=timeout, path=ipc_path)
+
+
+def dpms(on, path=None, timeout=2.0):
+    """Turn the compositor's outputs on (True) or off (False)."""
+    if not isinstance(on, bool):
+        on = bool(on)
+    return request("dpms %s" % ("on" if on else "off"), timeout=timeout,
+                   path=path)
 
 
 def switch_desk(desk_id, path=None):

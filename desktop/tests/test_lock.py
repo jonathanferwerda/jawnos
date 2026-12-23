@@ -1,0 +1,230 @@
+"""The JawnOS padlock lock screen driver (jawnos_desktop.lock).
+
+Exercises the manager handshake, the lock-surface stdin/stdout protocol and
+the unlock-by-other-device wait without a Wayland compositor or a live house.
+
+    python3 -m unittest discover -s desktop/tests -p 'test_lock.py'
+"""
+
+import io
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from jawnos_desktop import lock  # noqa: E402
+
+
+class FakeClient:
+    def __init__(self, states=None):
+        self.states = list(states or [])
+        self.posts = []
+        self.gets = []
+
+    def post_form(self, path, data=None, timeout=None):
+        self.posts.append((path, dict(data or {})))
+        if path == "/manager/lock_session":
+            return {"ok": 1, "target": (data or {}).get("device_uuid", "")}
+        if path == "/manager/security/padlock_phone_show":
+            return {"ok": 1, "request_id": "r1"}
+        return {"ok": 0}
+
+    def get_json(self, path, timeout=None):
+        self.gets.append(path)
+        if self.states:
+            return self.states.pop(0)
+        return {"ok": 1, "locked": 0}
+
+
+class FakeProc:
+    """A real pipe for stdout so the driver's reader thread works unchanged."""
+
+    def __init__(self, lines=()):
+        read_fd, write_fd = os.pipe()
+        self.write_fd = write_fd
+        self.stdout = os.fdopen(read_fd, "r", encoding="utf-8")
+        self.stdin = io.StringIO()
+        self.rc = None
+        for line in lines:
+            self.feed(line)
+
+    def feed(self, line):
+        os.write(self.write_fd, (line + "\n").encode("utf-8"))
+
+    def poll(self):
+        return self.rc
+
+    def wait(self, timeout=None):
+        if self.rc is None:
+            self.rc = 0
+        return self.rc
+
+    def terminate(self):
+        self.rc = -15
+
+    def kill(self):
+        self.rc = -9
+
+    def close(self):
+        for closer in (lambda: os.close(self.write_fd),
+                       lambda: self.stdout.close()):
+            try:
+                closer()
+            except OSError:
+                pass
+            except ValueError:
+                pass
+
+
+class PureTests(unittest.TestCase):
+    def test_title_for_scope_and_override(self):
+        self.assertEqual(lock.title_for("all"), "The house is locked.")
+        self.assertEqual(lock.title_for("screen"), "This screen is locked.")
+        self.assertEqual(lock.title_for("all", "Locked here"), "Locked here")
+
+    def test_is_unlocked_fails_closed(self):
+        self.assertFalse(lock.is_unlocked({}))
+        self.assertFalse(lock.is_unlocked({"ok": 0}))
+        self.assertFalse(lock.is_unlocked({"ok": 1, "locked": 1}))
+        self.assertFalse(lock.is_unlocked(
+            {"ok": 1, "locked": 0, "global_locked": 1}))
+        self.assertTrue(lock.is_unlocked(
+            {"ok": 1, "locked": 0, "global_locked": 1}, house=False))
+        self.assertTrue(lock.is_unlocked({"ok": 1, "locked": 0}))
+
+    def test_lock_session_sends_scope_and_device(self):
+        client = FakeClient()
+        answer = lock.lock_session(client, scope="all", device_uuid="devA")
+        self.assertTrue(answer["ok"])
+        self.assertEqual(client.posts, [(
+            "/manager/lock_session",
+            {"scope": "all", "device_uuid": "devA"})])
+        client = FakeClient()
+        lock.lock_session(client, scope="screen", device_uuid="devB")
+        self.assertEqual(client.posts[0][1]["scope"], "")
+        self.assertEqual(client.posts[0][1]["device_uuid"], "devB")
+
+    def test_ask_for_unlock_posts_the_phone_prompt(self):
+        client = FakeClient()
+        lock.ask_for_unlock(client, target="devB", device_uuid="devA")
+        self.assertEqual(client.posts, [(
+            "/manager/security/padlock_phone_show",
+            {"mode": "locker", "target": "devB", "device_uuid": "devA"})])
+
+    def test_padlock_state_queries_the_device(self):
+        client = FakeClient([{"ok": 1, "locked": 0}])
+        state = lock.padlock_state(client, "devA")
+        self.assertEqual(state["locked"], 0)
+        self.assertEqual(client.gets,
+                         ["/manager/security/padlock_state?device_uuid=devA"])
+
+    def test_ui_binary_path_is_the_compositor_build(self):
+        path = lock.ui_binary_path("/tmp/root")
+        self.assertEqual(path,
+                         "/tmp/root/desktop/compositor/build/jawnos-lock-ui")
+
+    def test_ensure_ui_builds_only_when_missing(self):
+        with tempfile.TemporaryDirectory() as root:
+            script = os.path.join(root, "desktop", "compositor",
+                                  "build-lock.sh")
+            os.makedirs(os.path.dirname(script))
+            with open(script, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            binary = lock.ui_binary_path(root)
+            calls = []
+
+            def runner(argv, **kwargs):
+                calls.append(argv)
+                os.makedirs(os.path.dirname(binary), exist_ok=True)
+                with open(binary, "w", encoding="utf-8") as handle:
+                    handle.write("#!/bin/sh\n")
+                os.chmod(binary, 0o755)
+
+            self.assertEqual(lock.ensure_ui(root=root, runner=runner), binary)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(lock.ensure_ui(root=root, runner=runner), binary)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(lock.ensure_ui(root="/nonexistent"), "")
+
+
+class DriverTests(unittest.TestCase):
+    def test_lock_asks_phone_and_unlocks_when_state_opens(self):
+        client = FakeClient([
+            {"ok": 1, "device": "devA", "locked": 1},
+            {"ok": 1, "locked": 1},
+            {"ok": 1, "locked": 0},
+        ])
+        proc = FakeProc(["locked", "ask"])
+        try:
+            driver = lock.LockDriver(
+                "/bin/jawnos-lock-ui", client=client, scope="all",
+                poll_interval=0.02, locked_timeout=2.0,
+                popen=lambda argv: proc)
+            self.assertEqual(driver.run(), 0)
+            written = proc.stdin.getvalue()
+            self.assertIn("status " + lock.ASKED_STATUS, written)
+            self.assertTrue(written.splitlines()[-1] == "unlock")
+            paths = [path for path, _data in client.posts]
+            self.assertEqual(paths.count(
+                "/manager/security/padlock_phone_show"), 2)
+            self.assertEqual(paths[0], "/manager/lock_session")
+            self.assertEqual(client.posts[0][1],
+                             {"scope": "all", "device_uuid": "devA"})
+            self.assertTrue(any(
+                path == "/manager/security/padlock_state?device_uuid=devA"
+                for path in client.gets))
+        finally:
+            proc.close()
+
+    def test_screen_scope_locks_only_this_device(self):
+        client = FakeClient([
+            {"ok": 1, "device": "devA", "locked": 1},
+            {"ok": 1, "locked": 0},
+        ])
+        proc = FakeProc(["locked"])
+        try:
+            driver = lock.LockDriver(
+                "/bin/jawnos-lock-ui", client=client, scope="screen",
+                poll_interval=0.02, locked_timeout=2.0,
+                popen=lambda argv: proc)
+            self.assertEqual(driver.title, lock.TITLE_SCREEN)
+            self.assertEqual(driver.run(), 0)
+            self.assertEqual(client.posts[0],
+                             ("/manager/lock_session",
+                              {"scope": "", "device_uuid": "devA"}))
+            self.assertEqual(client.posts[1][1]["target"], "devA")
+        finally:
+            proc.close()
+
+    def test_refused_lock_surface_fails(self):
+        client = FakeClient()
+        proc = FakeProc(["finished"])
+        try:
+            driver = lock.LockDriver(
+                "/bin/jawnos-lock-ui", client=client, poll_interval=0.02,
+                locked_timeout=0.5, popen=lambda argv: proc)
+            self.assertEqual(driver.run(), 1)
+            self.assertEqual(client.posts, [])
+        finally:
+            proc.close()
+
+    def test_surface_exit_before_unlock_is_reported(self):
+        client = FakeClient([
+            {"ok": 1, "device": "devA", "locked": 1},
+            {"ok": 1, "locked": 1},
+        ])
+        proc = FakeProc(["locked"])
+        proc.rc = 1
+        try:
+            driver = lock.LockDriver(
+                "/bin/jawnos-lock-ui", client=client, poll_interval=0.02,
+                locked_timeout=1.0, popen=lambda argv: proc)
+            self.assertEqual(driver.run(), 1)
+        finally:
+            proc.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

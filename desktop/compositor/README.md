@@ -49,22 +49,36 @@ and input resets idle.
   running `../wayland/jawnos-compositor-session-services` (audio/jawn/desktop,
   wallpaper, shell, usage, idle, polkit).
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
-  `fullscreen`, `floating`, `minimize`, `move`, `desk` and `cycle` as one-line
-  JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
-  `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
-  socket exists.
+  `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
+  `screenshot` and `dpms` as one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py`
+  is the shared client; `native_windows.py` and the Guide's
+  `scripts/desktop_x11.pl` use it when the socket exists.
+- The compositor implements `ext-session-lock-v1`. `desktop/compositor/build-lock.sh`
+  builds `jawnos-lock-ui`, the padlock lock surface; `desktop/jawnos-lock`
+  drives it against the manager's padlock state, so a paired phone or laptop's
+  fingerprint (or the recovery code) opens a locked session from another
+  device. While locked the content tree is hidden, a solid black backdrop and
+  the lock surfaces are shown, window actions and capture are refused, and a
+  new output gets its own lock surface. `dpms off|on` turns the outputs off and
+  back on for the idle policy.
 
 ## Capture
 
-- The IPC `snapshot <id> <path>` command reads the window surface's texture
-  (`wlr_texture_read_pixels`) and writes a binary PPM P6 image of that window,
-  independent of stacking or occlusion. Main surfaces are covered in this
-  slice; subsurfaces/popups are a follow-up.
-- `scripts/desktop_x11.pl --read` snapshots the focused window, runs tesseract
-  on the PPM and returns the same OCR node JSON shape as the Sway backend.
+- The IPC `snapshot <id> <path> [scale]` command composites the whole toplevel
+  scene subtree (subsurfaces and popups included), honours buffer transform,
+  source box, destination size and opacity, and writes a binary PPM P6. It
+  returns the pixel `width`/`height` and the layout origin `x`/`y`; `scale`
+  (1..4) multiplies the pixels. It is independent of stacking and occlusion.
+- `screenshot <path> [output]` writes the composited output at its layout box
+  (the current scene, including the bar and visible windows).
+- Both refuse while the session is locked (`{"ok":false,"error":"session is locked"}`).
+- `scripts/desktop_x11.pl --read` snapshots the focused window, uses the
+  returned origin for its OCR node boxes, and runs tesseract on the PPM.
 
 ## Next slices
 
-- Subsurface/popup capture and scaled snapshots.
 - Window chrome and animations from the JawnOS theme; per-window surfaces or
   compositor quads so native apps interleave with the page windows.
+- Input/desktop conventions: touch/tablet, pointer/touchpad settings,
+  XWayland, multi-output layout, xdg-decoration, portal/screencopy,
+  `jawnos-display` support.

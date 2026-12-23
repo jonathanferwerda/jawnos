@@ -45,6 +45,7 @@
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -69,6 +70,9 @@ struct jw_server {
 	struct wlr_allocator *allocator;
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
+	struct wlr_scene_tree *content_tree;
+	struct wlr_scene_tree *lock_tree;
+	struct wlr_scene_rect *lock_blank;
 	struct wlr_output_layout *output_layout;
 
 	struct wlr_xdg_shell *xdg_shell;
@@ -79,6 +83,11 @@ struct jw_server {
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;
 	struct wl_list layers;
+
+	struct wlr_session_lock_manager_v1 *session_lock_mgr;
+	struct wl_listener new_session_lock;
+	struct jw_session_lock *session_lock;
+	bool locked;
 
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
@@ -119,6 +128,7 @@ struct jw_output {
 	struct wl_list link;
 	struct jw_server *server;
 	struct wlr_output *wlr_output;
+	bool lock_frame_done;
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
@@ -170,6 +180,30 @@ struct jw_layer {
 	struct wl_listener destroy;
 };
 
+struct jw_session_lock;
+
+struct jw_lock_surface {
+	struct wl_list link;
+	struct jw_session_lock *lock;
+	struct wlr_session_lock_surface_v1 *surface;
+	struct wlr_scene_tree *scene_tree;
+	struct wl_listener map;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+struct jw_session_lock {
+	struct jw_server *server;
+	struct wlr_session_lock_v1 *lock;
+	struct wl_list surfaces;
+	struct wl_listener new_surface;
+	struct wl_listener unlock;
+	struct wl_listener destroy;
+	bool unlocked;
+	bool locked_sent;
+	bool unlock_linked;
+};
+
 struct jw_idle_inhibitor {
 	struct jw_server *server;
 	struct wl_listener destroy;
@@ -177,6 +211,7 @@ struct jw_idle_inhibitor {
 
 static void arrange_layers(struct jw_server *server);
 static void focus_focused_wm(struct jw_server *server);
+static void reset_cursor_mode(struct jw_server *server);
 
 static struct jw_toplevel *toplevel_by_wm(struct jw_server *server,
 		uint32_t wm_id) {
@@ -250,7 +285,7 @@ static void arrange_layers(struct jw_server *server) {
 
 static void focus_toplevel(struct jw_server *server,
 		struct jw_toplevel *toplevel) {
-	if (toplevel == NULL) {
+	if (toplevel == NULL || server->locked) {
 		return;
 	}
 	struct wlr_seat *seat = server->seat;
@@ -279,6 +314,9 @@ static void focus_toplevel(struct jw_server *server,
 }
 
 static void focus_focused_wm(struct jw_server *server) {
+	if (server->locked) {
+		return;
+	}
 	jw_window *win = jw_wm_focused(&server->wm);
 	struct jw_toplevel *toplevel = win != NULL
 		? toplevel_by_wm(server, win->id) : NULL;
@@ -290,7 +328,7 @@ static void focus_focused_wm(struct jw_server *server) {
 }
 
 static void focus_layer(struct jw_server *server, struct jw_layer *layer) {
-	if (layer == NULL || layer->layer_surface == NULL
+	if (server->locked || layer == NULL || layer->layer_surface == NULL
 			|| layer->layer_surface->surface == NULL) {
 		return;
 	}
@@ -324,8 +362,349 @@ static void notify_activity(struct jw_server *server) {
 	}
 }
 
+static void schedule_frames(struct jw_server *server) {
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output->enabled) {
+			wlr_output_schedule_frame(output->wlr_output);
+		}
+	}
+}
+
+static void lock_update_backdrop(struct jw_server *server) {
+	if (server->lock_blank == NULL) {
+		return;
+	}
+	bool any = false;
+	int min_x = 0, min_y = 0, max_x = 0, max_y = 0;
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_box box;
+		wlr_output_layout_get_box(server->output_layout,
+			output->wlr_output, &box);
+		if (box.width <= 0 || box.height <= 0) {
+			continue;
+		}
+		if (!any) {
+			min_x = box.x;
+			min_y = box.y;
+			max_x = box.x + box.width;
+			max_y = box.y + box.height;
+			any = true;
+			continue;
+		}
+		if (box.x < min_x) min_x = box.x;
+		if (box.y < min_y) min_y = box.y;
+		if (box.x + box.width > max_x) max_x = box.x + box.width;
+		if (box.y + box.height > max_y) max_y = box.y + box.height;
+	}
+	if (!any) {
+		min_x = 0;
+		min_y = 0;
+		max_x = 1024;
+		max_y = 768;
+	}
+	wlr_scene_rect_set_size(server->lock_blank,
+		max_x - min_x, max_y - min_y);
+	wlr_scene_node_set_position(&server->lock_blank->node,
+		min_x, min_y);
+}
+
+static void focus_lock_surface(struct jw_server *server,
+		struct wlr_surface *surface) {
+	if (surface == NULL || server->seat == NULL) {
+		return;
+	}
+	if (server->seat->keyboard_state.focused_surface == surface) {
+		return;
+	}
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
+	if (keyboard != NULL) {
+		wlr_seat_keyboard_notify_enter(server->seat, surface,
+			keyboard->keycodes, keyboard->num_keycodes,
+			&keyboard->modifiers);
+	} else {
+		wlr_seat_keyboard_notify_enter(server->seat, surface,
+			NULL, 0, NULL);
+	}
+}
+
+static bool lock_surfaces_ready(struct jw_server *server) {
+	if (server->session_lock == NULL) {
+		return false;
+	}
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (!output->wlr_output->enabled) {
+			continue;
+		}
+		bool found = false;
+		struct jw_lock_surface *ls;
+		wl_list_for_each(ls, &server->session_lock->surfaces, link) {
+			if (ls->surface != NULL
+					&& ls->surface->output == output->wlr_output
+					&& ls->surface->surface != NULL
+					&& ls->surface->surface->mapped) {
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool lock_frames_done(struct jw_server *server) {
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output->enabled && !output->lock_frame_done) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void maybe_send_locked(struct jw_server *server) {
+	if (server->session_lock == NULL
+			|| server->session_lock->locked_sent) {
+		return;
+	}
+	if (!server->locked || !lock_surfaces_ready(server)
+			|| !lock_frames_done(server)) {
+		return;
+	}
+	server->session_lock->locked_sent = true;
+	wlr_session_lock_v1_send_locked(server->session_lock->lock);
+	wlr_log(WLR_INFO, "session locked");
+}
+
+static struct wlr_surface *lock_surface_at(struct jw_server *server,
+		double lx, double ly, double *sx, double *sy) {
+	if (server->lock_tree == NULL) {
+		return NULL;
+	}
+	struct wlr_scene_node *node = wlr_scene_node_at(
+		&server->lock_tree->node, lx, ly, sx, sy);
+	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
+		return NULL;
+	}
+	struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+	struct wlr_scene_surface *scene_surface =
+		wlr_scene_surface_try_from_buffer(buffer);
+	return scene_surface != NULL ? scene_surface->surface : NULL;
+}
+
+static void lock_surface_map(struct wl_listener *listener, void *data) {
+	struct jw_lock_surface *ls =
+		wl_container_of(listener, ls, map);
+	struct jw_server *server = ls->lock->server;
+	focus_lock_surface(server, ls->surface->surface);
+	schedule_frames(server);
+	maybe_send_locked(server);
+}
+
+static void lock_surface_commit(struct wl_listener *listener, void *data) {
+	struct jw_lock_surface *ls =
+		wl_container_of(listener, ls, commit);
+	schedule_frames(ls->lock->server);
+}
+
+static void lock_surface_destroy(struct wl_listener *listener, void *data) {
+	struct jw_lock_surface *ls =
+		wl_container_of(listener, ls, destroy);
+	wl_list_remove(&ls->map.link);
+	wl_list_remove(&ls->commit.link);
+	wl_list_remove(&ls->destroy.link);
+	if (ls->scene_tree != NULL) {
+		wlr_scene_node_destroy(&ls->scene_tree->node);
+	}
+	wl_list_remove(&ls->link);
+	free(ls);
+}
+
+static void session_lock_new_surface(struct wl_listener *listener,
+		void *data) {
+	struct jw_session_lock *sl =
+		wl_container_of(listener, sl, new_surface);
+	struct jw_server *server = sl->server;
+	struct wlr_session_lock_surface_v1 *lock_surface = data;
+	struct jw_lock_surface *ls = calloc(1, sizeof(*ls));
+	if (ls == NULL) {
+		return;
+	}
+	ls->lock = sl;
+	ls->surface = lock_surface;
+	lock_surface->data = ls;
+	if (server->lock_tree != NULL) {
+		ls->scene_tree = wlr_scene_tree_create(server->lock_tree);
+		if (ls->scene_tree != NULL) {
+			wlr_scene_surface_create(ls->scene_tree,
+				lock_surface->surface);
+			if (lock_surface->output != NULL) {
+				struct wlr_box box;
+				wlr_output_layout_get_box(server->output_layout,
+					lock_surface->output, &box);
+				wlr_scene_node_set_position(
+					&ls->scene_tree->node, box.x, box.y);
+			}
+		}
+	}
+	int width = 0, height = 0;
+	if (lock_surface->output != NULL) {
+		wlr_output_effective_resolution(lock_surface->output,
+			&width, &height);
+	}
+	if (width <= 0 || height <= 0) {
+		width = 1024;
+		height = 768;
+	}
+	wlr_session_lock_surface_v1_configure(lock_surface,
+		(uint32_t)width, (uint32_t)height);
+	ls->map.notify = lock_surface_map;
+	wl_signal_add(&lock_surface->surface->events.map, &ls->map);
+	ls->commit.notify = lock_surface_commit;
+	wl_signal_add(&lock_surface->surface->events.commit, &ls->commit);
+	ls->destroy.notify = lock_surface_destroy;
+	wl_signal_add(&lock_surface->events.destroy, &ls->destroy);
+	wl_list_insert(&sl->surfaces, &ls->link);
+	if (lock_surface->surface != NULL
+			&& lock_surface->surface->mapped) {
+		focus_lock_surface(server, lock_surface->surface);
+	}
+	schedule_frames(server);
+	maybe_send_locked(server);
+}
+
+static void session_lock_unlock(struct wl_listener *listener, void *data) {
+	struct jw_session_lock *sl =
+		wl_container_of(listener, sl, unlock);
+	struct jw_server *server = sl->server;
+	sl->unlocked = true;
+	server->locked = false;
+	server->session_lock = NULL;
+	if (server->lock_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->lock_tree->node, false);
+	}
+	if (server->content_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->content_tree->node, true);
+	}
+	focus_focused_wm(server);
+	schedule_frames(server);
+	if (sl->unlock_linked) {
+		wl_list_remove(&sl->unlock.link);
+		sl->unlock_linked = false;
+	}
+}
+
+static void session_lock_destroy(struct wl_listener *listener, void *data) {
+	struct jw_session_lock *sl =
+		wl_container_of(listener, sl, destroy);
+	struct jw_server *server = sl->server;
+	wl_list_remove(&sl->new_surface.link);
+	if (sl->unlock_linked) {
+		wl_list_remove(&sl->unlock.link);
+		sl->unlock_linked = false;
+	}
+	wl_list_remove(&sl->destroy.link);
+	struct jw_lock_surface *ls, *tmp;
+	wl_list_for_each_safe(ls, tmp, &sl->surfaces, link) {
+		wl_list_remove(&ls->map.link);
+		wl_list_remove(&ls->commit.link);
+		wl_list_remove(&ls->destroy.link);
+		if (ls->scene_tree != NULL) {
+			wlr_scene_node_destroy(&ls->scene_tree->node);
+		}
+		wl_list_remove(&ls->link);
+		free(ls);
+	}
+	if (server->session_lock == sl) {
+		server->session_lock = NULL;
+	}
+	/* A client dying while locked leaves the session black and locked; a new
+	 * lock client may take responsibility for unlocking it. A lock destroyed
+	 * before the locked event was sent never took effect, so release it. */
+	if (!sl->unlocked && server->locked) {
+		if (sl->locked_sent) {
+			if (server->content_tree != NULL) {
+				wlr_scene_node_set_enabled(&server->content_tree->node,
+					false);
+			}
+			if (server->lock_tree != NULL) {
+				wlr_scene_node_set_enabled(&server->lock_tree->node, true);
+				wlr_scene_node_raise_to_top(&server->lock_tree->node);
+			}
+			lock_update_backdrop(server);
+			schedule_frames(server);
+		} else {
+			server->locked = false;
+			if (server->lock_tree != NULL) {
+				wlr_scene_node_set_enabled(&server->lock_tree->node, false);
+			}
+			if (server->content_tree != NULL) {
+				wlr_scene_node_set_enabled(&server->content_tree->node, true);
+			}
+			focus_focused_wm(server);
+			schedule_frames(server);
+		}
+	}
+	free(sl);
+}
+
+static void server_new_session_lock(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_session_lock);
+	struct wlr_session_lock_v1 *lock = data;
+	if (server->session_lock != NULL) {
+		wlr_session_lock_v1_destroy(lock);
+		return;
+	}
+	struct jw_session_lock *sl = calloc(1, sizeof(*sl));
+	if (sl == NULL) {
+		wlr_session_lock_v1_destroy(lock);
+		return;
+	}
+	sl->server = server;
+	sl->lock = lock;
+	wl_list_init(&sl->surfaces);
+	lock->data = sl;
+	server->session_lock = sl;
+	server->locked = true;
+	sl->new_surface.notify = session_lock_new_surface;
+	wl_signal_add(&lock->events.new_surface, &sl->new_surface);
+	sl->unlock.notify = session_lock_unlock;
+	wl_signal_add(&lock->events.unlock, &sl->unlock);
+	sl->unlock_linked = true;
+	sl->destroy.notify = session_lock_destroy;
+	wl_signal_add(&lock->events.destroy, &sl->destroy);
+	if (server->content_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->content_tree->node, false);
+	}
+	lock_update_backdrop(server);
+	if (server->lock_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->lock_tree->node, true);
+		wlr_scene_node_raise_to_top(&server->lock_tree->node);
+	}
+	reset_cursor_mode(server);
+	if (server->seat != NULL) {
+		wlr_seat_pointer_clear_focus(server->seat);
+		wlr_seat_keyboard_clear_focus(server->seat);
+	}
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		output->lock_frame_done = false;
+	}
+	schedule_frames(server);
+	wlr_log(WLR_INFO, "session lock requested");
+}
+
 static bool ipc_focus_cb(void *data, uint32_t id) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
 	if (toplevel == NULL) {
 		return false;
@@ -336,6 +715,9 @@ static bool ipc_focus_cb(void *data, uint32_t id) {
 
 static bool ipc_close_cb(void *data, uint32_t id) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
 	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
 		return false;
@@ -346,6 +728,9 @@ static bool ipc_close_cb(void *data, uint32_t id) {
 
 static bool ipc_fullscreen_cb(void *data, uint32_t id) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	jw_window *win = jw_wm_find(&server->wm, id);
 	if (win == NULL || jw_is_page_app(win->app_id)) {
 		return false;
@@ -360,6 +745,9 @@ static bool ipc_fullscreen_cb(void *data, uint32_t id) {
 
 static bool ipc_floating_cb(void *data, uint32_t id) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	jw_window *win = jw_wm_find(&server->wm, id);
 	if (win == NULL || jw_is_page_app(win->app_id)) {
 		return false;
@@ -374,6 +762,9 @@ static bool ipc_floating_cb(void *data, uint32_t id) {
 
 static bool ipc_minimize_cb(void *data, uint32_t id, bool minimized) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	if (!jw_wm_set_minimized(&server->wm, id, minimized)) {
 		return false;
 	}
@@ -385,6 +776,9 @@ static bool ipc_minimize_cb(void *data, uint32_t id, bool minimized) {
 
 static bool ipc_move_cb(void *data, uint32_t id, int x, int y, int w, int h) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	jw_window *win = jw_wm_find(&server->wm, id);
 	if (win == NULL || jw_is_page_app(win->app_id)) {
 		return false;
@@ -399,6 +793,9 @@ static bool ipc_move_cb(void *data, uint32_t id, int x, int y, int w, int h) {
 
 static bool ipc_desk_cb(void *data, uint32_t desk) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	if (!jw_wm_switch_desk(&server->wm, desk)) {
 		return false;
 	}
@@ -409,10 +806,420 @@ static bool ipc_desk_cb(void *data, uint32_t desk) {
 
 static bool ipc_cycle_cb(void *data, int direction) {
 	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
 	if (!jw_wm_cycle(&server->wm, direction)) {
 		return false;
 	}
 	focus_focused_wm(server);
+	return true;
+}
+
+static bool transform_is_rotated(enum wl_output_transform transform) {
+	return transform == WL_OUTPUT_TRANSFORM_90
+		|| transform == WL_OUTPUT_TRANSFORM_270
+		|| transform == WL_OUTPUT_TRANSFORM_FLIPPED_90
+		|| transform == WL_OUTPUT_TRANSFORM_FLIPPED_270;
+}
+
+static bool scene_buffer_dims(struct wlr_scene_buffer *sb, int *out_w,
+		int *out_h) {
+	if (sb->buffer == NULL) {
+		return false;
+	}
+	double src_w = sb->buffer->width;
+	double src_h = sb->buffer->height;
+	if (sb->src_box.width > 0 && sb->src_box.height > 0) {
+		src_w = sb->src_box.width;
+		src_h = sb->src_box.height;
+	}
+	bool rotated = transform_is_rotated(sb->transform);
+	int def_w = (int)(rotated ? src_h : src_w);
+	int def_h = (int)(rotated ? src_w : src_h);
+	int w = sb->dst_width > 0 ? sb->dst_width : def_w;
+	int h = sb->dst_height > 0 ? sb->dst_height : def_h;
+	if (w <= 0 || h <= 0) {
+		return false;
+	}
+	*out_w = w;
+	*out_h = h;
+	return true;
+}
+
+static bool capture_format_offsets(uint32_t format, int *ro, int *go,
+		int *bo, int *ao, bool *has_alpha) {
+	switch (format) {
+	case DRM_FORMAT_ARGB8888:
+	case DRM_FORMAT_XRGB8888:
+		*ro = 2; *go = 1; *bo = 0; *ao = 3;
+		*has_alpha = format == DRM_FORMAT_ARGB8888;
+		return true;
+	case DRM_FORMAT_ABGR8888:
+	case DRM_FORMAT_XBGR8888:
+		*ro = 0; *go = 1; *bo = 2; *ao = 3;
+		*has_alpha = format == DRM_FORMAT_ABGR8888;
+		return true;
+	case DRM_FORMAT_RGBA8888:
+	case DRM_FORMAT_RGBX8888:
+		*ro = 3; *go = 2; *bo = 1; *ao = 0;
+		*has_alpha = format == DRM_FORMAT_RGBA8888;
+		return true;
+	case DRM_FORMAT_BGRA8888:
+	case DRM_FORMAT_BGRX8888:
+		*ro = 1; *go = 2; *bo = 3; *ao = 0;
+		*has_alpha = format == DRM_FORMAT_BGRA8888;
+		return true;
+	default:
+		return false;
+	}
+}
+
+struct jw_capture {
+	struct jw_server *server;
+	int origin_x, origin_y;
+	int width, height;
+	int scale;
+	unsigned char *pixels;
+};
+
+struct jw_capture_bounds {
+	int min_x, min_y, max_x, max_y;
+	bool any;
+};
+
+static void capture_bounds_iter(struct wlr_scene_buffer *sb, int sx, int sy,
+		void *data) {
+	struct jw_capture_bounds *bounds = data;
+	(void)sx;
+	(void)sy;
+	int lx = 0, ly = 0;
+	if (!wlr_scene_node_coords(&sb->node, &lx, &ly)) {
+		return;
+	}
+	int w = 0, h = 0;
+	if (!scene_buffer_dims(sb, &w, &h)) {
+		return;
+	}
+	if (!bounds->any) {
+		bounds->min_x = lx;
+		bounds->min_y = ly;
+		bounds->max_x = lx + w;
+		bounds->max_y = ly + h;
+		bounds->any = true;
+		return;
+	}
+	if (lx < bounds->min_x) bounds->min_x = lx;
+	if (ly < bounds->min_y) bounds->min_y = ly;
+	if (lx + w > bounds->max_x) bounds->max_x = lx + w;
+	if (ly + h > bounds->max_y) bounds->max_y = ly + h;
+}
+
+static void capture_draw_iter(struct wlr_scene_buffer *sb, int sx, int sy,
+		void *data) {
+	struct jw_capture *capture = data;
+	(void)sx;
+	(void)sy;
+	int lx = 0, ly = 0;
+	if (!wlr_scene_node_coords(&sb->node, &lx, &ly)) {
+		return;
+	}
+	int dst_w = 0, dst_h = 0;
+	if (!scene_buffer_dims(sb, &dst_w, &dst_h) || sb->buffer == NULL) {
+		return;
+	}
+	float opacity = sb->opacity;
+	if (opacity <= 0.0f) {
+		return;
+	}
+	if (opacity > 1.0f) {
+		opacity = 1.0f;
+	}
+	int out_x = (lx - capture->origin_x) * capture->scale;
+	int out_y = (ly - capture->origin_y) * capture->scale;
+	int out_w = dst_w * capture->scale;
+	int out_h = dst_h * capture->scale;
+	if (out_w <= 0 || out_h <= 0) {
+		return;
+	}
+	int x0 = out_x < 0 ? 0 : out_x;
+	int y0 = out_y < 0 ? 0 : out_y;
+	int x1 = out_x + out_w;
+	int y1 = out_y + out_h;
+	if (x1 > capture->width) x1 = capture->width;
+	if (y1 > capture->height) y1 = capture->height;
+	if (x0 >= x1 || y0 >= y1) {
+		return;
+	}
+	struct wlr_texture *texture = wlr_texture_from_buffer(
+		capture->server->renderer, sb->buffer);
+	if (texture == NULL) {
+		return;
+	}
+	int tex_w = (int)texture->width;
+	int tex_h = (int)texture->height;
+	if (tex_w <= 0 || tex_h <= 0 || tex_w > 16384 || tex_h > 16384) {
+		wlr_texture_destroy(texture);
+		return;
+	}
+	uint32_t format = wlr_texture_preferred_read_format(texture);
+	int ro = 0, go = 0, bo = 0, ao = 0;
+	bool has_alpha = false;
+	if (format == DRM_FORMAT_INVALID
+			|| !capture_format_offsets(format, &ro, &go, &bo, &ao,
+				&has_alpha)) {
+		wlr_texture_destroy(texture);
+		return;
+	}
+	size_t stride = (size_t)tex_w * 4;
+	unsigned char *src = calloc((size_t)tex_h, stride);
+	if (src == NULL) {
+		wlr_texture_destroy(texture);
+		return;
+	}
+	struct wlr_texture_read_pixels_options options = {
+		.data = src,
+		.format = format,
+		.stride = (uint32_t)stride,
+		.dst_x = 0,
+		.dst_y = 0,
+	};
+	bool read_ok = wlr_texture_read_pixels(texture, &options);
+	wlr_texture_destroy(texture);
+	if (!read_ok) {
+		free(src);
+		return;
+	}
+	struct wlr_fbox src_box = sb->src_box;
+	if (src_box.width <= 0 || src_box.height <= 0) {
+		src_box.x = 0;
+		src_box.y = 0;
+		src_box.width = tex_w;
+		src_box.height = tex_h;
+	}
+	enum wl_output_transform transform = sb->transform;
+	for (int dy = y0; dy < y1; dy++) {
+		double v = ((double)(dy - out_y) + 0.5) / (double)out_h;
+		if (v < 0.0) v = 0.0;
+		if (v > 1.0) v = 1.0;
+		for (int dx = x0; dx < x1; dx++) {
+			double u = ((double)(dx - out_x) + 0.5) / (double)out_w;
+			if (u < 0.0) u = 0.0;
+			if (u > 1.0) u = 1.0;
+			double su = u, sv = v;
+			switch (transform) {
+			case WL_OUTPUT_TRANSFORM_90:
+				su = v; sv = 1.0 - u;
+				break;
+			case WL_OUTPUT_TRANSFORM_180:
+				su = 1.0 - u; sv = 1.0 - v;
+				break;
+			case WL_OUTPUT_TRANSFORM_270:
+				su = 1.0 - v; sv = u;
+				break;
+			case WL_OUTPUT_TRANSFORM_FLIPPED:
+				su = 1.0 - u; sv = v;
+				break;
+			case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+				su = 1.0 - v; sv = 1.0 - u;
+				break;
+			case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+				su = u; sv = 1.0 - v;
+				break;
+			case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+				su = v; sv = u;
+				break;
+			default:
+				break;
+			}
+			int tx = (int)(src_box.x + su * src_box.width);
+			int ty = (int)(src_box.y + sv * src_box.height);
+			if (tx < 0) tx = 0;
+			if (ty < 0) ty = 0;
+			if (tx >= tex_w) tx = tex_w - 1;
+			if (ty >= tex_h) ty = tex_h - 1;
+			const unsigned char *p = src + (size_t)ty * stride
+				+ (size_t)tx * 4;
+			double alpha = (has_alpha ? (double)p[ao] / 255.0 : 1.0)
+				* (double)opacity;
+			if (alpha <= 0.0) {
+				continue;
+			}
+			unsigned char *d = capture->pixels
+				+ ((size_t)dy * (size_t)capture->width + (size_t)dx) * 4;
+			if (alpha >= 0.999) {
+				d[0] = p[ro];
+				d[1] = p[go];
+				d[2] = p[bo];
+			} else {
+				d[0] = (unsigned char)(p[ro] * alpha
+					+ d[0] * (1.0 - alpha) + 0.5);
+				d[1] = (unsigned char)(p[go] * alpha
+					+ d[1] * (1.0 - alpha) + 0.5);
+				d[2] = (unsigned char)(p[bo] * alpha
+					+ d[2] * (1.0 - alpha) + 0.5);
+			}
+		}
+	}
+	free(src);
+}
+
+static bool write_ppm(const char *path, const unsigned char *pixels,
+		int width, int height, uint32_t format, char *err, size_t errlen);
+
+static bool capture_region_ppm(struct jw_server *server,
+		struct wlr_scene_node *node, int origin_x, int origin_y,
+		int width, int height, int scale, const char *path,
+		char *err, size_t errlen) {
+	if (width <= 0 || height <= 0 || scale < 1 || scale > 4) {
+		snprintf(err, errlen, "capture region has an unsupported size");
+		return false;
+	}
+	long long out_w = (long long)width * scale;
+	long long out_h = (long long)height * scale;
+	if (out_w > 16384 || out_h > 16384
+			|| out_w * out_h > 64LL * 1024 * 1024) {
+		snprintf(err, errlen, "capture region is too large");
+		return false;
+	}
+	unsigned char *pixels = calloc((size_t)out_h, (size_t)out_w * 4);
+	if (pixels == NULL) {
+		snprintf(err, errlen, "out of memory for capture");
+		return false;
+	}
+	struct jw_capture capture = {
+		.server = server,
+		.origin_x = origin_x,
+		.origin_y = origin_y,
+		.width = (int)out_w,
+		.height = (int)out_h,
+		.scale = scale,
+		.pixels = pixels,
+	};
+	wlr_scene_node_for_each_buffer(node, capture_draw_iter, &capture);
+	/* capture_draw_iter stores pixels in R,G,B,A byte order; ABGR8888 reads
+	 * bytes 0,1,2 as R,G,B in write_ppm(). */
+	bool ok = write_ppm(path, pixels, (int)out_w, (int)out_h,
+		DRM_FORMAT_ABGR8888, err, errlen);
+	free(pixels);
+	return ok;
+}
+
+static bool ipc_snapshot_cb(void *data, uint32_t id, const char *path,
+		int scale, int *width, int *height, int *origin_x, int *origin_y,
+		char *err, size_t errlen) {
+	struct jw_server *server = data;
+	if (server->locked) {
+		snprintf(err, errlen, "session is locked");
+		return false;
+	}
+	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
+	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
+		snprintf(err, errlen, "no such window");
+		return false;
+	}
+	struct jw_capture_bounds bounds = {0};
+	wlr_scene_node_for_each_buffer(&toplevel->scene_tree->node,
+		capture_bounds_iter, &bounds);
+	if (!bounds.any) {
+		snprintf(err, errlen, "window has no buffer");
+		return false;
+	}
+	jw_window *win = jw_wm_find(&server->wm, id);
+	if (win != NULL && win->mapped) {
+		if (win->geometry.x < bounds.min_x) bounds.min_x = win->geometry.x;
+		if (win->geometry.y < bounds.min_y) bounds.min_y = win->geometry.y;
+		if (win->geometry.x + win->geometry.width > bounds.max_x) {
+			bounds.max_x = win->geometry.x + win->geometry.width;
+		}
+		if (win->geometry.y + win->geometry.height > bounds.max_y) {
+			bounds.max_y = win->geometry.y + win->geometry.height;
+		}
+	}
+	int w = bounds.max_x - bounds.min_x;
+	int h = bounds.max_y - bounds.min_y;
+	if (!capture_region_ppm(server, &toplevel->scene_tree->node,
+			bounds.min_x, bounds.min_y, w, h, scale, path,
+			err, errlen)) {
+		return false;
+	}
+	*width = w * scale;
+	*height = h * scale;
+	*origin_x = bounds.min_x;
+	*origin_y = bounds.min_y;
+	return true;
+}
+
+static bool ipc_screenshot_cb(void *data, const char *path,
+		const char *output_name, int *width, int *height,
+		int *origin_x, int *origin_y, char *err, size_t errlen) {
+	struct jw_server *server = data;
+	if (server->locked) {
+		snprintf(err, errlen, "session is locked");
+		return false;
+	}
+	struct jw_output *chosen = NULL;
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output_name == NULL || *output_name == '\0'
+				|| strcmp(output->wlr_output->name, output_name) == 0) {
+			chosen = output;
+			break;
+		}
+	}
+	if (chosen == NULL) {
+		snprintf(err, errlen, output_name != NULL && *output_name != '\0'
+			? "no such output" : "no output is available");
+		return false;
+	}
+	struct wlr_box box;
+	wlr_output_layout_get_box(server->output_layout, chosen->wlr_output,
+		&box);
+	if (box.width <= 0 || box.height <= 0) {
+		snprintf(err, errlen, "output has no usable geometry");
+		return false;
+	}
+	if (!capture_region_ppm(server, &server->scene->tree.node,
+			box.x, box.y, box.width, box.height, 1, path,
+			err, errlen)) {
+		return false;
+	}
+	*width = box.width;
+	*height = box.height;
+	*origin_x = box.x;
+	*origin_y = box.y;
+	return true;
+}
+
+static bool ipc_dpms_cb(void *data, bool on) {
+	struct jw_server *server = data;
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_output *wlr_output = output->wlr_output;
+		if (wlr_output->enabled == on) {
+			continue;
+		}
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_state_set_enabled(&state, on);
+		if (on) {
+			if (wlr_output->current_mode != NULL) {
+				wlr_output_state_set_mode(&state,
+					wlr_output->current_mode);
+			} else if (wlr_output->width > 0 && wlr_output->height > 0) {
+				wlr_output_state_set_custom_mode(&state,
+					wlr_output->width, wlr_output->height,
+					wlr_output->refresh);
+			}
+		}
+		if (!wlr_output_commit_state(wlr_output, &state)) {
+			wlr_log(WLR_ERROR, "could not %s output %s",
+				on ? "enable" : "disable", wlr_output->name);
+		} else if (on) {
+			wlr_output_schedule_frame(wlr_output);
+		}
+		wlr_output_state_finish(&state);
+	}
 	return true;
 }
 
@@ -477,59 +1284,6 @@ static bool write_ppm(const char *path, const unsigned char *pixels,
 	return ok;
 }
 
-static bool ipc_snapshot_cb(void *data, uint32_t id, const char *path,
-		int *width, int *height, char *err, size_t errlen) {
-	struct jw_server *server = data;
-	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
-	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
-		snprintf(err, errlen, "no such window");
-		return false;
-	}
-	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
-	struct wlr_texture *texture = wlr_surface_get_texture(surface);
-	if (texture == NULL) {
-		snprintf(err, errlen, "window has no buffer");
-		return false;
-	}
-	int w = (int)texture->width;
-	int h = (int)texture->height;
-	if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
-		snprintf(err, errlen, "window buffer has an unsupported size");
-		return false;
-	}
-	uint32_t format = wlr_texture_preferred_read_format(texture);
-	if (format == DRM_FORMAT_INVALID) {
-		snprintf(err, errlen, "window format cannot be read");
-		return false;
-	}
-	size_t stride = (size_t)w * 4;
-	unsigned char *pixels = calloc((size_t)h, stride);
-	if (pixels == NULL) {
-		snprintf(err, errlen, "out of memory for capture");
-		return false;
-	}
-	struct wlr_texture_read_pixels_options options = {
-		.data = pixels,
-		.format = format,
-		.stride = (uint32_t)stride,
-		.dst_x = 0,
-		.dst_y = 0,
-	};
-	bool read_ok = wlr_texture_read_pixels(texture, &options);
-	bool write_ok = read_ok
-		&& write_ppm(path, pixels, w, h, format, err, errlen);
-	if (!read_ok) {
-		snprintf(err, errlen, "could not read window pixels");
-	}
-	free(pixels);
-	if (!write_ok) {
-		return false;
-	}
-	*width = w;
-	*height = h;
-	return true;
-}
-
 static void ipc_start(struct jw_server *server) {
 	struct jw_ipc_ops ops = {
 		.data = server,
@@ -542,6 +1296,8 @@ static void ipc_start(struct jw_server *server) {
 		.desk = ipc_desk_cb,
 		.cycle = ipc_cycle_cb,
 		.snapshot = ipc_snapshot_cb,
+		.screenshot = ipc_screenshot_cb,
+		.dpms = ipc_dpms_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
 		NULL);
@@ -619,6 +1375,12 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *seat = server->seat;
 	notify_activity(server);
+	if (server->locked) {
+		wlr_seat_set_keyboard(seat, keyboard->wlr_keyboard);
+		wlr_seat_keyboard_notify_key(seat, event->time_msec,
+			event->keycode, event->state);
+		return;
+	}
 
 	uint32_t keycode = event->keycode + 8;
 	const xkb_keysym_t *syms;
@@ -839,6 +1601,20 @@ static void process_cursor_resize(struct jw_server *server) {
 }
 
 static void process_cursor_motion(struct jw_server *server, uint32_t time) {
+	if (server->locked) {
+		double sx, sy;
+		struct wlr_surface *surface = lock_surface_at(server,
+			server->cursor->x, server->cursor->y, &sx, &sy);
+		if (surface == NULL) {
+			wlr_cursor_set_xcursor(server->cursor,
+				server->cursor_mgr, "default");
+			wlr_seat_pointer_clear_focus(server->seat);
+			return;
+		}
+		wlr_seat_pointer_notify_enter(server->seat, surface, sx, sy);
+		wlr_seat_pointer_notify_motion(server->seat, time, sx, sy);
+		return;
+	}
 	if (server->cursor_mode == JW_CURSOR_MOVE) {
 		process_cursor_move(server);
 		return;
@@ -891,6 +1667,17 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	notify_activity(server);
 	wlr_seat_pointer_notify_button(server->seat, event->time_msec,
 		event->button, event->state);
+	if (server->locked) {
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+			double sx, sy;
+			struct wlr_surface *surface = lock_surface_at(server,
+				server->cursor->x, server->cursor->y, &sx, &sy);
+			if (surface != NULL) {
+				focus_lock_surface(server, surface);
+			}
+		}
+		return;
+	}
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		reset_cursor_mode(server);
 		return;
@@ -931,12 +1718,19 @@ static void server_cursor_frame(struct wl_listener *listener, void *data) {
 
 static void output_frame(struct wl_listener *listener, void *data) {
 	struct jw_output *output = wl_container_of(listener, output, frame);
+	struct jw_server *server = output->server;
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
-		output->server->scene, output->wlr_output);
+		server->scene, output->wlr_output);
 	if (scene_output == NULL) {
 		return;
 	}
 	wlr_scene_output_commit(scene_output, NULL);
+	if (server->locked && server->session_lock != NULL
+			&& !server->session_lock->locked_sent
+			&& lock_surfaces_ready(server)) {
+		output->lock_frame_done = true;
+		maybe_send_locked(server);
+	}
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(scene_output, &now);
@@ -952,11 +1746,13 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct jw_output *output =
 		wl_container_of(listener, output, destroy);
+	struct jw_server *server = output->server;
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
 	free(output);
+	lock_update_backdrop(server);
 }
 
 static void server_new_output(struct wl_listener *listener, void *data) {
@@ -1021,6 +1817,11 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		scene_output);
 	wlr_log(WLR_INFO, "output %s ready", wlr_output->name);
 	arrange_layers(server);
+	lock_update_backdrop(server);
+	if (server->locked) {
+		output->lock_frame_done = false;
+		schedule_frames(server);
+	}
 }
 
 static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
@@ -1173,7 +1974,7 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->server = server;
 	toplevel->xdg_toplevel = xdg_toplevel;
 	toplevel->scene_tree = wlr_scene_xdg_surface_create(
-		&server->scene->tree, xdg_toplevel->base);
+		server->content_tree, xdg_toplevel->base);
 	toplevel->scene_tree->node.data = toplevel;
 	xdg_toplevel->base->data = toplevel->scene_tree;
 	struct jw_window *win = jw_wm_add(&server->wm, 0,
@@ -1321,7 +2122,7 @@ static void server_new_layer_surface(struct wl_listener *listener,
 	layer->layer_surface = layer_surface;
 	layer_surface->data = layer;
 	layer->scene_layer = wlr_scene_layer_surface_v1_create(
-		&server->scene->tree, layer_surface);
+		server->content_tree, layer_surface);
 	layer->commit.notify = layer_surface_commit;
 	wl_signal_add(&layer_surface->surface->events.commit,
 		&layer->commit);
@@ -1525,6 +2326,11 @@ int main(int argc, char *argv[]) {
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene,
 		server.output_layout);
+	server.content_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.lock_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.lock_blank = wlr_scene_rect_create(server.lock_tree, 1024, 768,
+		(float[4]){0.0f, 0.0f, 0.0f, 1.0f});
+	wlr_scene_node_set_enabled(&server.lock_tree->node, false);
 
 	server.new_output.notify = server_new_output;
 	wl_signal_add(&server.backend->events.new_output, &server.new_output);
@@ -1541,6 +2347,12 @@ int main(int argc, char *argv[]) {
 	server.new_layer_surface.notify = server_new_layer_surface;
 	wl_signal_add(&server.layer_shell->events.new_surface,
 		&server.new_layer_surface);
+
+	server.session_lock_mgr = wlr_session_lock_manager_v1_create(
+		server.wl_display);
+	server.new_session_lock.notify = server_new_session_lock;
+	wl_signal_add(&server.session_lock_mgr->events.new_lock,
+		&server.new_session_lock);
 
 	server.cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(server.cursor, server.output_layout);
@@ -1619,6 +2431,7 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);
 	wl_list_remove(&server.new_layer_surface.link);
+	wl_list_remove(&server.new_session_lock.link);
 	wl_list_remove(&server.cursor_motion.link);
 	wl_list_remove(&server.cursor_motion_absolute.link);
 	wl_list_remove(&server.cursor_button.link);

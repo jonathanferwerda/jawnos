@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
-from jawnos_desktop import compositor_ipc, native_windows  # noqa: E402
+from jawnos_desktop import compositor_ctl, compositor_ipc, native_windows  # noqa: E402
 
 
 class FakeCompositor:
@@ -218,8 +218,68 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(compositor_ipc.snapshot(7, "/tmp/a b.ppm")["error"], "bad path")
         self.assertEqual(compositor_ipc.snapshot(7, "")["error"], "bad path")
         self.assertEqual(compositor_ipc.snapshot(0, "/tmp/a.ppm")["error"], "bad window")
+        self.assertEqual(compositor_ipc.snapshot(7, "/tmp/a.ppm", scale=9)["error"],
+                         "bad scale")
         res = compositor_ipc.snapshot(7, "/tmp/a.ppm", ipc_path="/nonexistent/x.sock")
         self.assertFalse(res["ok"])
+
+    def test_snapshot_scale_and_origin_round_trip(self):
+        payload = {"ok": True, "id": 7, "path": "/tmp/w.ppm",
+                   "width": 1792, "height": 1008, "x": 10, "y": 20,
+                   "scale": 2}
+        fake = FakeCompositor([payload])
+        try:
+            res = compositor_ipc.snapshot(7, "/tmp/w.ppm", scale=2,
+                                          ipc_path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["x"], 10)
+            self.assertEqual(res["scale"], 2)
+            self.assertEqual(fake.requests, ["snapshot 7 /tmp/w.ppm 2"])
+        finally:
+            fake.close()
+
+
+class ScreenshotDpmsTests(unittest.TestCase):
+    def test_screenshot_and_dpms_send_the_new_verbs(self):
+        fake = FakeCompositor([
+            {"ok": True, "path": "/tmp/s.ppm", "width": 800, "height": 600},
+            {"ok": True, "path": "/tmp/s.ppm", "width": 800, "height": 600},
+            {"ok": True, "dpms": "off"},
+            {"ok": True, "dpms": "on"},
+        ])
+        try:
+            self.assertTrue(compositor_ipc.screenshot(
+                "/tmp/s.ppm", ipc_path=fake.path)["ok"])
+            self.assertTrue(compositor_ipc.screenshot(
+                "/tmp/s.ppm", "HEADLESS-1", ipc_path=fake.path)["ok"])
+            self.assertTrue(compositor_ipc.dpms(False, path=fake.path)["ok"])
+            self.assertTrue(compositor_ipc.dpms(True, path=fake.path)["ok"])
+            self.assertEqual(fake.requests, [
+                "screenshot /tmp/s.ppm",
+                "screenshot /tmp/s.ppm HEADLESS-1",
+                "dpms off",
+                "dpms on",
+            ])
+        finally:
+            fake.close()
+
+    def test_screenshot_refuses_bad_path_or_output(self):
+        self.assertEqual(compositor_ipc.screenshot("/tmp/a b.ppm")["error"],
+                         "bad path")
+        self.assertEqual(compositor_ipc.screenshot("/tmp/a.ppm", "a b")["error"],
+                         "bad output")
+
+    def test_compositor_ctl_dpms_main(self):
+        fake = FakeCompositor([{"ok": True, "dpms": "off"}])
+        try:
+            self.assertEqual(
+                compositor_ctl.main(["dpms", "off", "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, ["dpms off"])
+        finally:
+            fake.close()
+        self.assertEqual(
+            compositor_ctl.main(["dpms", "off", "--socket",
+                                 "/nonexistent/x.sock"]), 1)
 
 
 class NativeWindowsCompositorTests(unittest.TestCase):

@@ -285,8 +285,8 @@ sub sway_action_command {
 # --- JawnOS compositor backend --------------------------------------------
 # When the JawnOS compositor is running, its user-only window socket answers
 # the same window list and actions the Sway backend gets from swaymsg. Screen
-# capture for --read is still pending a compositor capture protocol, so it
-# reports that plainly rather than returning a stale Sway picture.
+# capture snapshots the window's scene tree (subsurfaces and popups included)
+# as a PPM for tesseract.
 my %COMPOSITOR_SKIP_APPS = map { $_ => 1 } qw(
 	jawnos-voice-widget jawnos-voice jawnos-shell jawnos-session
 );
@@ -938,6 +938,13 @@ sub live_compositor_ocr_tsv {
 			|| 'the compositor did not capture the window';
 		return (undef, 'JawnOS compositor capture failed: ' . $why, '');
 	}
+	my $snap_data = $snap->{'data'};
+	if (ref $snap_data eq 'HASH') {
+		$info->{'capture_x'} = int($snap_data->{'x'})
+			if defined $snap_data->{'x'} && $snap_data->{'x'} =~ /^-?\d+$/;
+		$info->{'capture_y'} = int($snap_data->{'y'})
+			if defined $snap_data->{'y'} && $snap_data->{'y'} =~ /^-?\d+$/;
+	}
 	return (undef, 'The JawnOS compositor wrote no snapshot image.', '')
 		unless -s $ppm;
 	my $ocr = run_capture($run_timeout + 10, $tesseract, $ppm, 'stdout', '--psm', '11', 'tsv');
@@ -1332,8 +1339,10 @@ sub do_read {
 		$tsv = $got;
 		$capture = $mode || 'window';
 	}
-	my $offset_left = $capture eq 'root' ? 0 : ($info->{'window'}->{'left'} // 0);
-	my $offset_top = $capture eq 'root' ? 0 : ($info->{'window'}->{'top'} // 0);
+	my $offset_left = $capture eq 'root' ? 0 : (defined $info->{'capture_x'}
+		? int($info->{'capture_x'}) : ($info->{'window'}->{'left'} // 0));
+	my $offset_top = $capture eq 'root' ? 0 : (defined $info->{'capture_y'}
+		? int($info->{'capture_y'}) : ($info->{'window'}->{'top'} // 0));
 	my $max_nodes = defined $opt_max_nodes && $opt_max_nodes > 0 ? int($opt_max_nodes) : 120;
 	$max_nodes = 400 if $max_nodes > 400;
 	my ($nodes, $lines, $text) = parse_ocr_tsv($tsv, $offset_left, $offset_top, $max_nodes);

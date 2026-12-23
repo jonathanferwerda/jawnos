@@ -89,6 +89,17 @@ like($main_c, qr/wlr_idle_notifier_v1_notify_activity\(/,
 	'and resets idle on input activity');
 like($main_c, qr/wlr_idle_inhibit_v1_create\(/,
 	'and implements idle-inhibit');
+like($main_c, qr/wlr_session_lock_manager_v1_create\(/,
+	'the compositor exposes ext-session-lock-v1');
+like($main_c, qr/static void server_new_session_lock\(/,
+	'and handles a session lock request');
+like($main_c, qr/wlr_session_lock_v1_send_locked\(/,
+	'sending the locked event after a frame is presented');
+like($main_c, qr/static void session_lock_unlock\(/, 'and restores the content on unlock');
+like($main_c, qr/struct jw_session_lock/, 'tracking the lock and its surfaces');
+like($main_c, qr/server->content_tree/, 'with a separate content tree hidden while locked');
+like($main_c, qr/server->lock_tree/, 'and a lock tree above it');
+like($main_c, qr/static bool ipc_dpms_cb\(/, 'and an output DPMS IPC action');
 like($build, qr/"\$HERE\/config\.c"/, 'and the build compiles config.c');
 
 like($build, qr/pkg-config --exists "\$PKG"/, 'the build checks for wlroots');

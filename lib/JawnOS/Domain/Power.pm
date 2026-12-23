@@ -986,16 +986,40 @@ sub power_sway_session {
 	return 0;
 }
 
+# A live JawnOS compositor session (its window socket is under
+# XDG_RUNTIME_DIR, or named by JAWNOS_COMPOSITOR_SOCKET). The idle helper uses
+# swayidle with jawnos-lock and jawnos-compositor-ctl there; a PATH without
+# those tools is never mistaken for the compositor session.
+sub power_compositor_session {
+	return 0 unless &power_command_path('swayidle')
+		&& &power_command_path('jawnos-lock')
+		&& &power_command_path('jawnos-compositor-ctl');
+	my $explicit = $ENV{'JAWNOS_COMPOSITOR_SOCKET'} || '';
+	if (length $explicit) {
+		return -S $explicit ? 1 : 0;
+	}
+	my $runtime = $ENV{'XDG_RUNTIME_DIR'} || ('/run/user/' . $<);
+	return 0 unless length $runtime && -d $runtime;
+	return -S "$runtime/jawnos-compositor.sock" ? 1 : 0;
+}
+
 # The screen timer owns an X or GNOME session rather than the kernel. On Sway
 # the idle policy is swayidle (desktop/jawnos-idle): DPMS and the lock follow
-# Power's choices through the idle.json file. Report the method the helper
-# will use, and never claim one when neither exists.
+# Power's choices through the idle.json file. On the JawnOS compositor it is
+# swayidle with jawnos-lock (the padlock session lock, unlocked by a phone or
+# laptop fingerprint) and jawnos-compositor-ctl for DPMS. Report the method
+# the helper will use, and never claim one when neither exists.
 sub power_screen_support {
+	return { supported => 1, method => 'compositor' }
+		if &power_command_path('swayidle')
+			&& &power_command_path('jawnos-lock')
+			&& &power_command_path('jawnos-compositor-ctl')
+			&& &power_compositor_session();
 	return { supported => 1, method => 'swayidle' }
 		if &power_command_path('swayidle') && &power_command_path('swaymsg') && &power_sway_session();
 	return { supported => 1, method => 'gsettings' } if &power_command_path('gsettings');
 	return { supported => 1, method => 'xset' } if &power_command_path('xset') && length($ENV{'DISPLAY'} || '');
-	return { supported => 0, method => '', reason => 'no swayidle, gsettings or xset with a display was found' };
+	return { supported => 0, method => '', reason => 'no swayidle, jawnos-lock, gsettings or xset with a display was found' };
 }
 
 sub power_sleep_capabilities {

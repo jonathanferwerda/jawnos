@@ -27,8 +27,13 @@ struct jw_ipc_ops {
 	bool (*move)(void *data, uint32_t id, int x, int y, int w, int h);
 	bool (*desk)(void *data, uint32_t desk);
 	bool (*cycle)(void *data, int direction);
-	bool (*snapshot)(void *data, uint32_t id, const char *path,
-		int *width, int *height, char *err, size_t errlen);
+	bool (*snapshot)(void *data, uint32_t id, const char *path, int scale,
+		int *width, int *height, int *origin_x, int *origin_y,
+		char *err, size_t errlen);
+	bool (*screenshot)(void *data, const char *path, const char *output,
+		int *width, int *height, int *origin_x, int *origin_y,
+		char *err, size_t errlen);
+	bool (*dpms)(void *data, bool on);
 };
 
 void jw_ipc_default_socket_path(char *buf, size_t len);

@@ -18,6 +18,7 @@ two things on a desktop:
     jawnos_desktop.gtk_shell the opt-in WebKitGTK view
     jawnos_desktop.gtk_panel the GTK control panel for that engine
     jawnos_desktop.shell  the Qt session bar
+    jawnos_desktop.lock   the padlock session lock driver (jawnos-lock)
     jawnos_desktop.single_instance  one desktop window per user (focus socket)
 
 The supervisor, ticket storage, shell command and GPU seam have Windows
@@ -46,4 +47,5 @@ DESKTOP_DIR = os.path.dirname(PKG_DIR)
 
 __all__ = ["core", "bridge", "ble", "cli", "companion", "session", "voice_service",
            "engine", "gtk_shell", "gtk_panel", "qt_shell", "qt_panel", "shell",
-           "voice", "usage", "__version__", "PKG_DIR", "DESKTOP_DIR"]
+           "lock", "compositor_ipc", "compositor_ctl", "voice", "usage",
+           "__version__", "PKG_DIR", "DESKTOP_DIR"]

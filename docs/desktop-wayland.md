@@ -174,7 +174,8 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 - Where XFCE services had a job, the replacement is: network → JawnOS Network
   app (and `nm-applet` only on demand), sound → JawnOS Sound/taskbar,
   power/battery → JawnOS Power, notifications → JawnOS native notifications,
-  screen lock → `swaylock` (when compositor lock is wanted) + JawnOS's own
+  screen lock → `swaylock` on Sway and `jawnos-lock` (the padlock
+  ext-session-lock-v1 screen) on the JawnOS compositor, plus JawnOS's own
   in-page lock, clipboard history → `cliphist` (optional; `wl-clipboard`
   alone covers copy/paste), display modes → `jawnos-display`.
 
@@ -384,7 +385,10 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   the same window an in-page notice opens.
 - **Lock/idle on Sway is swayidle + swaylock + DPMS, driven by Power.** The
   compositor lock (`swaylock`) covers native windows as well as the JawnOS page;
-  `swayidle` owns the idle DPMS and lock timeouts and the before-sleep lock. The
+  `swayidle` owns the idle DPMS and lock timeouts and the before-sleep lock. On
+  the JawnOS compositor the same idle policy uses `jawnos-lock`, the padlock
+  lock screen (ext-session-lock-v1) that a paired phone or laptop's fingerprint
+  opens from another device, and `jawnos-compositor-ctl dpms off|on`. The
   JawnOS page lock/padlock stays for its own screen/house use, not as the idle
   lock; the XFCE fallback keeps gsettings/xfconf.
 
@@ -421,23 +425,35 @@ render/effect layer; it is not a Sway fork.
 - **Window IPC / Guide API:** the compositor serves a user-only Unix socket
   (`$JAWNOS_COMPOSITOR_SOCKET`, else `$XDG_RUNTIME_DIR/jawnos-compositor.sock`,
   mode 0600) with `list`/`status`, `focus`, `close`, `fullscreen`, `floating`,
-  `minimize`, `move`, `desk` and `cycle`; replies are one JSON line.
-  `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
-  `native_windows.py` prefers it over `swaymsg` when the socket exists, and
-  `scripts/desktop_x11.pl` has a `jawnos` backend for
-  `--status`/`--windows`/`--window`/`--act` (capture for `--read` is still
-  pending). Tests: `t/jawnos-compositor-ipc.t`,
-  `desktop/tests/test_compositor_ipc.py`.
-- **Per-window capture:** the IPC `snapshot <id> <path>` command reads the
-  window surface texture with `wlr_texture_read_pixels` and writes a PPM P6
-  image independent of stacking/occlusion (main surfaces first; subsurfaces
-  and scaling follow up). `scripts/desktop_x11.pl --read` snapshots the
-  focused window and runs tesseract on it, returning the same OCR JSON shape
-  as the Sway backend. Tests: `t/jawnos-compositor-ipc.t`,
-  `desktop/tests/test_compositor_ipc.py`.
-- **Next slices:** subsurfaces/scaling for capture, then JawnOS
-  chrome/animations and per-window surfaces or compositor quads so native
-  apps interleave with the page's windows. See
-  `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and
-  table test procedure; the compositor-backed engine design and its slices
-  are in `docs/compositor-backed-engine.md`.
+  `minimize`, `move`, `desk`, `cycle`, `snapshot`, `screenshot` and `dpms`;
+  replies are one JSON line. `desktop/jawnos_desktop/compositor_ipc.py` is the
+  shared client; `native_windows.py` prefers it over `swaymsg` when the socket
+  exists, and `scripts/desktop_x11.pl` has a `jawnos` backend for
+  `--status`/`--windows`/`--window`/`--act`/`--read`. Tests:
+  `t/jawnos-compositor-ipc.t`, `desktop/tests/test_compositor_ipc.py`.
+- **Per-window and output capture:** the IPC `snapshot <id> <path> [scale]`
+  command composites the toplevel's scene subtree (subsurfaces and popups
+  included), honours transform, source box, destination size and opacity, and
+  writes a PPM P6; `screenshot <path> [output]` captures the whole composited
+  output. Both refuse while the session is locked. `scripts/desktop_x11.pl
+  --read` snapshots the focused window, maps OCR node boxes with the returned
+  layout origin, and returns the same JSON shape as the Sway backend. Tests:
+  `t/jawnos-compositor-ipc.t`, `desktop/tests/test_compositor_ipc.py`.
+- **Session lock and the padlock screen:** the compositor implements
+  `ext-session-lock-v1` (content hidden, black backdrop, lock surfaces on top,
+  input to the lock surface, window actions and capture refused).
+  `desktop/compositor/lock_ui.c` (`build-lock.sh` -> `jawnos-lock-ui`) draws
+  the padlock screen with Cairo; `desktop/jawnos-lock` drives it through the
+  manager's `/manager/lock_session` and `/manager/security/padlock_phone_show`,
+  then unlocks when `/manager/security/padlock_state` says the house is open
+  (a paired phone or laptop fingerprint, recovery code, or another device's
+  approval). `jawnos-idle` picks the compositor commands when its socket
+  exists and `jawnos-compositor-ctl` turns outputs off/on; Power reports the
+  `compositor` method. Tests: `t/jawnos-lock.t`, `t/2095-sway-idle.t`.
+- **Next slices:** JawnOS chrome/animations and per-window surfaces or
+  compositor quads so native apps interleave with the page's windows; input and
+  desktop conventions (touch/tablet, XWayland, multi-output, portal/screencopy,
+  `jawnos-display`). See `docs/jawnos-compositor-handoff.md` for the full
+  handoff, contracts and table test procedure.
+  The compositor-backed engine design and its slices are in
+  `docs/compositor-backed-engine.md`.

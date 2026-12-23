@@ -1117,6 +1117,9 @@ sub release_lid {
 sub ensure_lock {
 	return { ok => 1, skipped => 1, reason => 'the root pass leaves the session settings to the user' }
 		if $ENV{'SUDO_USER'};
+	return { ok => 1, supported => 1, method => 'compositor', set => [],
+		reason => 'jawnos-lock locks the JawnOS compositor session before sleep' }
+		if compositor_session();
 	return { ok => 1, supported => 1, method => 'swayidle', set => [],
 		reason => 'swayidle locks the Sway session before sleep' }
 		if sway_session();
@@ -1225,6 +1228,23 @@ sub depth_apply {
 		: release_depth();
 }
 
+# The JawnOS compositor has no xsettings or gsettings idle timer either:
+# swayidle (kept alive by desktop/jawnos-idle) runs the idle notifications and
+# the lock/DPMS commands are jawnos-lock and jawnos-compositor-ctl. Detect the
+# compositor's user-only window socket; a PATH without those tools is never a
+# compositor session.
+sub compositor_session {
+	return 0 unless command_path('swayidle') && command_path('jawnos-lock')
+		&& command_path('jawnos-compositor-ctl');
+	my $explicit = $ENV{'JAWNOS_COMPOSITOR_SOCKET'} || '';
+	if (length $explicit) {
+		return -S $explicit ? 1 : 0;
+	}
+	my $runtime = $ENV{'XDG_RUNTIME_DIR'} || ('/run/user/' . $<);
+	return 0 unless length $runtime && -d $runtime;
+	return -S "$runtime/jawnos-compositor.sock" ? 1 : 0;
+}
+
 # A Sway session has no xsettings or gsettings idle timer: swayidle (kept
 # alive by desktop/jawnos-idle) owns DPMS and the compositor lock. The Manager
 # worker often has only XDG_RUNTIME_DIR, so look for the compositor socket as
@@ -1271,6 +1291,20 @@ sub idle_state_write {
 sub apply_screen {
 	my ($minutes, $lock_wanted) = @_;
 	my $sec = $minutes * 60;
+	if (compositor_session()) {
+		my $path = idle_state_path();
+		if ($DRY) {
+			return { supported => 1, method => 'compositor', ok => 1, dry_run => 1, file => $path };
+		}
+		my $ok = idle_state_write($minutes, $lock_wanted);
+		return {
+			supported => 1,
+			method => 'compositor',
+			ok => $ok ? 1 : 0,
+			file => $path,
+			($ok ? () : (error => 'the idle policy file could not be written')),
+		};
+	}
 	if (sway_session()) {
 		my $path = idle_state_path();
 		if ($DRY) {
