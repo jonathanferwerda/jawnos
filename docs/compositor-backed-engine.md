@@ -184,6 +184,44 @@ stay in §6.
   and WebKitGTK keep running the current WebUI unchanged as the fallback until
   cutover. The generic Manager-side `UiState` streaming route is the next piece
   of this path.
+- **DOS leaves the web UI (OS-level app).** The DOS emulator is pulled out of the
+  WebUI and built as an OS-level app; the WebAssembly/WebGL/Workers rows it drove
+  drop off `jawn-web`'s required v1 matrix (the remaining non-DOS WebGL uses are
+  probed separately). Office vendor code is the remaining legacy-content-view
+  candidate.
+- **Multimedia is `jawn-video`/`jawn-audio`.** Video/audio playback, MSE,
+  WebRTC/capture and WebAudio are handled by the existing Rust
+  `jawn-video`/`jawn-audio` engines behind the seam with JS shims; `jawn-web`
+  does not grow a native WebRTC/MSE/WebAudio stack. Canvas 2D and image decoding
+  stay engine-side rendering.
+- **As much as possible lives in the engine.** Browser-platform work (DOM/events,
+  CSS/layout, JS runtime, fetch/XHR, WebSocket, cookies/storage, profiles, cache,
+  downloads) is `jawn-web`'s; the host seam keeps house contracts only (app key,
+  peer windows, Browse, media keep-awake, permissions, capture, video embed).
+- **Multi-process.** `jawn-web` is multi-process: isolated sandboxed content
+  processes beside the host, IPC for surface/input/state, crash containment and
+  recovery, per-view/per-origin isolation — designed with the security model
+  before it is exposed to untrusted content.
+- **Rust text stack.** Web text uses a Rust shaping/rasterization/font stack (no
+  Cairo/Pango/HarfBuzz/FreeType dependency for `jawn-web`); the B spine keeps
+  the existing bitmap text for native chrome until a shared Rust stack replaces
+  it.
+- **Android reuses the existing JNI bridge classes.** The Rust engine builds as
+  a `.so` behind `ANativeWindow`/JNI and calls the app's existing Java bridge
+  classes (SMS, contacts, camera, location, audio, notifications, permissions),
+  extending them only for new capabilities; no rewrite in the engine.
+- **Qt WebEngine and WebKitGTK stay the legacy engines.** They (and Android
+  WebView on the phone) remain the legacy fallback until cutover; no new
+  reference-engine build or fork work is planned (Servo/WPE stay comparison
+  oracles only).
+- **Accessibility is a required exit row.** The accessibility tree
+  (roles/names/states), keyboard focus/navigation, AT-SPI on Linux and Android
+  accessibility are designed with the DOM/layout slices and audited before
+  cutover.
+- **Registers behind the engine seam.** `jawn-web` plugs into the `engine.py`
+  registry with its capability probe and the degradation rules in
+  `webengine-interface.md` §4, and into the slice-3 per-window content-view
+  surface seam; legacy selection and rollback stay available.
 
 ## 4. Slices
 
@@ -500,6 +538,45 @@ accessibility gap.
 **Exit:** v1 ships with the compatibility matrix green and the fallback path
 verified.
 
+#### Remaining `jawn-web` build slices and 3-agent estimate (2026-12-23)
+
+Durations are calendar time with three agents in parallel on disjoint
+crates/modules, assuming the landed first slice and the B spine. Estimates are
+engineering ranges, not commitments.
+
+| Slice | Work | Agents | Calendar |
+| --- | --- | --- | --- |
+| A1 Protocol screen platform | generic Manager `UiState` stream route + transport, widget/role set (input/IME, list/scroll, image, focus), per-window solo/coordinator switch, port 2–3 real apps | 1–2 | 4–5 weeks |
+| A2 DOM + events | DOM tree/mutation/query, event dispatch, style/layout invalidation, forms basics | 1–2 | 5–6 weeks |
+| A3 CSS/layout + Rust text stack | box model, borders/backgrounds, inline boxes, floats, flex/grid, replaced elements; shaping/fonts/line-break/bidi, IME | 1 | 5–6 weeks |
+| A4 Own JS runtime | parser/AST, bytecode/interpreter, GC/objects, ES subset builtins, promises/async/event loop, modules, DOM/network bindings | 1–2 | 10–14 weeks |
+| A5 Networking + storage | fetch/XHR, WebSocket, cookies/cache/TLS/trust, origin/profile, localStorage/IndexedDB, service-worker guard, downloads | 1 | 5–6 weeks |
+| A6 Process + security | multiprocess host/renderer split, sandbox, IPC, site isolation, crash recovery, permission broker, update cadence | 1–2 | 5–7 weeks |
+| A7 Media + canvas | canvas 2D + image decode, `jawn-video`/`jawn-audio` JS shims, video/audio elements, non-DOS WebGL probe | 1 | 4–5 weeks |
+| A8 Android host | NDK r30 cross-build, `ANativeWindow`/SurfaceView multiprocess, touch/IME/lifecycle/background audio, existing JNI bridges | 1–2 | 5–6 weeks |
+| A9 Accessibility | accessibility tree roles/names/states, keyboard focus/nav, AT-SPI on Linux, Android accessibility | 1 | 4–5 weeks |
+| A10 App migration + harness | compatibility harness pages per matrix row, port remaining Manager apps to protocol screens, fallback selection, docs | 1 (continuous) | 12–20 weeks |
+| A11 Seam + cutover | `engine.py` entry/capabilities/degradation, slice-3 surfaces, measured per-machine results, rollback, v1 cutover | 1 | 3–4 weeks |
+
+**Total:** roughly 130–200 agent-weeks; with three agents that is **about 12–16
+months to a v1 cutover**. The first **3-month gate** is credible as a checkpoint
+— protocol screens running real apps, DOM/events and CSS/text rendering, and the
+JS runtime executing scripts on a test page — not matrix parity. Best case with
+the JS runtime landing cleanly is ~9–12 months; the JS runtime and
+multiprocess/sandbox are the schedule risk.
+
+Quarter sketch:
+
+- **Months 1–3:** A1 protocol platform + first app ports; A2 DOM/events; A4 JS
+  runtime M1–M2; A3 text/CSS starts once DOM core exists.
+- **Months 4–6:** A3 CSS/text; A4 DOM/async/builtins; A5 networking/storage; A9
+  accessibility with the DOM; A10 harness.
+- **Months 7–9:** A6 multiprocess/sandbox; A7 media/canvas; A8 Android host;
+  remaining app ports.
+- **Months 10–12:** A8 Android parity; matrix completion; migration.
+- **Months 13–16:** security hardening, remaining apps, A11 seam/cutover and
+  measured targets.
+
 ## 5. Measurements and targets
 
 Baseline to fill in during slice 0 (the 2026-12-22 desktop values above are the
@@ -532,19 +609,20 @@ judging the focus-gated path.
   write our own runtime in Rust behind the neutral seam; embedding a maintained
   JS engine is not the plan (§3). Rust stays the engine/host language unless a
   component's ecosystem says C/C++.
-- **Security and process model.** Arbitrary web content needs sandboxing,
-  process isolation and a security-update cadence before it is exposed to
-  untrusted pages; design that with the engine, not after it.
-- **Reference engines.** Servo, WPE WebKit, WebKitGTK and Qt WebEngine stay
-  available as oracles and fallbacks; their licences and policies still apply
-  when one is used as a library or fork (Servo is MPL-2.0 with a no-AI upstream
-  policy; keep any upstream patch human-authored).
+- **Security and process model.** **Locked 2026-12-23:** multi-process with
+  sandboxed content processes, IPC and a security-update cadence designed with
+  the engine before untrusted content is exposed (§3).
+- **Reference engines.** **Locked 2026-12-23:** Qt WebEngine and WebKitGTK (and
+  Android WebView) stay the legacy fallback until cutover; Servo/WPE stay
+  comparison oracles only. Their licences and policies still apply when used as
+  an oracle (Servo is MPL-2.0 with a no-AI upstream policy; keep any upstream
+  patch human-authored).
 - **Per-window memory.** Loading the full Manager bundle in every app view could
-  trade CPU for PSS. Mitigate with a single-window route that loads only the
-  needed app bundle, a shared host process/profile, and PSS measurement.
-- **Engine process model.** Qt WebEngine, WebKitGTK, WebView, reference engines
-  and `jawn-web` differ in process lifetime, surface creation and suspension;
-  decide from measured behaviour, not assumptions.
+  trade CPU for PSS. Mitigate with the protocol screens, a shared host
+  process/profile, and PSS measurement.
+- **Engine process model.** **Locked 2026-12-23:** `jawn-web` is multi-process;
+  process lifetime, surface creation and suspension follow the measured
+  behaviour of the host/compositor seam rather than the legacy engines' model.
 - **Table graphics.** The Skylake HD 530 software decision in `gpu.py` was made
   for older Qt and a GL_OUT_OF_MEMORY failure; verify Qt 6.14 under the compositor
   before flipping it. wlroots generally renders the compositor through Mesa GL,
@@ -556,9 +634,10 @@ judging the focus-gated path.
   window state; splitting views must preserve the app key, peer windows, media
   keep-awake, video embed and workspace rosters. Keep `bridge.py` as the house
   contract.
-- **Rasterizer dependencies.** The scene engine needs a text/shape rasterizer;
-  confirm Cairo/Pango/HarfBuzz/FreeType or a Rust text stack on the table and
-  phone before slice 2.
+- **Rasterizer dependencies.** **Locked 2026-12-23:** web text uses a Rust
+  shaping/rasterization/font stack; no Cairo/Pango/HarfBuzz/FreeType dependency
+  for `jawn-web`. The B spine's bitmap text stays for native chrome until a
+  shared Rust stack replaces it.
 - **Roadmap.** `docs/roadmap.md` now records B as the active checkpoint and A as
   the long-term engine, replacing "native UI is a later project". A still keeps
   the WebUI as fallback until the compatibility matrix is green.

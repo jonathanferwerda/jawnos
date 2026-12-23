@@ -74,14 +74,14 @@ skipped; counts are regex matches / files containing at least one match):
 | --- | --- | --- | --- | --- |
 | DOM / jQuery | `dom_jquery` | 14997 / 317 | `public/js/chunks/backgroundprinter.js`, `public/js/manager/windows.js` | The whole page DOM, events, jQuery selectors. **Locked 2026-12-23:** the house UI protocol replaces this path for the Manager's own screens (`jawn-ui/src/protocol.rs`); the DOM grows only for arbitrary page scripts in web content. |
 | Canvas 2D | `canvas_2d` | 145 / 65 | `backgroundprinter.js`, `timelineprinter.js`, `public/js/chunks/clockfac*.js` | Backdrop, timeline, clock, calendar, games, charts. Must be hardware/CPU-tested in the A engine. |
-| WebGL / WebGL2 | `webgl` | 8 / 4 | `public/js/dos/js-dos.js`, `public/js/manager/guide_feedback.js`, `public/js/manager/travel/03_near3d.js` | DOS emulator and 3D previews; check if legacy/optional or required. |
-| RTCPeerConnection | `rtc_peer_connection` | 14 / 5 | `public/js/manager/jp/01_watcher_webrtc.js`, `junderground/01_junderground_iife.js`, `remote/02_webrtc.js` | Screening, calls, remote screen. A web engine with no RTC needs the `jawn-video`/sidecar shim or a legacy view. |
+| WebGL / WebGL2 | `webgl` | 8 / 4 | `public/js/dos/js-dos.js`, `public/js/manager/guide_feedback.js`, `public/js/manager/travel/03_near3d.js` | DOS is leaving the web UI (locked 2026-12-23); the non-DOS 3D preview uses are probed separately for a shim or legacy view. |
+| RTCPeerConnection | `rtc_peer_connection` | 14 / 5 | `public/js/manager/jp/01_watcher_webrtc.js`, `junderground/01_junderground_iife.js`, `remote/02_webrtc.js` | Screening, calls, remote screen. **Locked 2026-12-23:** `jawn-video`/`jawn-audio` handle it behind the seam with JS shims; no native `jawn-web` RTC stack. |
 | RTC data channel | `rtc_data_channel` | 1 / 1 | `public/js/manager/remote/02_webrtc.js` | Remote desktop data channel. |
-| getUserMedia | `get_user_media` | 42 / 14 | `public/js/manager/camera.js`, `face_tracking.js`, `jp.js` | Camera, gestures, scanning, calls. Needs camera permission and capture bridge. |
-| getDisplayMedia | `get_display_media` | 28 / 6 | `public/js/manager/jp.js`, `junderground/01_junderground_iife.js`, `screen_sources.js` | Screen share / remote; must be probed or shimmed. |
-| MediaSource / MSE | `media_source_mse` | 18 / 1 | `public/js/music.js` | Music playback. The house already has `jawn-video`; a JS shim or native video path may replace browser MSE. |
-| WebAudio | `web_audio` | 105 / 21 | `public/js/manager/junderground/01_junderground_iife.js`, `public/js/dos/js-dos.js` | Calls, music, synthetic audio; reuse `jawn-audio` where possible. |
-| Audio / video elements | `audio_video_elements` | 92 / 41 | `public/js/images.js`, `public/js/manager/camera.js`, `public/js/manager/editor.js` | Media playback and native video embed contract. |
+| getUserMedia | `get_user_media` | 42 / 14 | `public/js/manager/camera.js`, `face_tracking.js`, `jp.js` | Camera, gestures, scanning, calls. Camera permission and capture ride the `jawn-video`/`jawn-audio` seam (locked 2026-12-23). |
+| getDisplayMedia | `get_display_media` | 28 / 6 | `public/js/manager/jp.js`, `junderground/01_junderground_iife.js`, `screen_sources.js` | Screen share / remote; rides the `jawn-video` seam and compositor capture (locked 2026-12-23). |
+| MediaSource / MSE | `media_source_mse` | 18 / 1 | `public/js/music.js` | Music playback. **Locked 2026-12-23:** `jawn-video`/`jawn-audio` handle all multimedia with a JS shim; no browser MSE stack. |
+| WebAudio | `web_audio` | 105 / 21 | `public/js/manager/junderground/01_junderground_iife.js`, `public/js/dos/js-dos.js` | Calls, music, synthetic audio; **locked 2026-12-23:** `jawn-audio` handles it behind the seam. |
+| Audio / video elements | `audio_video_elements` | 92 / 41 | `public/js/images.js`, `public/js/manager/camera.js`, `public/js/manager/editor.js` | Media playback and native video embed contract; `jawn-video`/`jawn-audio` behind the seam (locked 2026-12-23). |
 | WebSocket | `websocket` | 35 / 16 | `public/js/manager/websocket.js`, `mailbox.js` | The Manager live socket and per-window streams; A must carry WebSocket (or a native equivalent). |
 | fetch / XHR | `fetch`, `xmlhttp_request` | 90 / 39, 34 / 14 | `public/js/dos/emulators/*`, manager routes | Almost every app; standard HTTP(S) with the ticket cookie and CSRF guard. |
 | Service worker | `service_worker` | 5 / 2 | `public/js/manager/manager.js`, `public/js/universal/09_webui_diag.js` | Registration is already guarded; verify `navigator.serviceWorker` parity or a no-op path. |
@@ -93,20 +93,21 @@ skipped; counts are regex matches / files containing at least one match):
 | JawnDesktop bridge | `jawn_desktop_bridge` | 31 / 9 | `public/js/manager/eye_tracking.js`, `public/js/manager/manager/11_lock_session.js`, `public/js/manager/packages.js` | The app key, peer windows, media, permissions and lock; A must inject the same contract. |
 | `webkit.messageHandlers` | `webkit_message_handlers` | 31 / 11 | `public/js/manager/eye_tracking.js`, `public/js/manager/junderground/01_junderground_iife.js`, `public/js/manager/keyboard.js` | Both shells install this shim; A's host must provide it. |
 | JawnBrowse | `jawn_browse` | 3 / 1 | `public/js/manager/internet.js` | External Browse launcher; host-side action, not engine. |
-| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js` | Legacy DOS/PDF workers; check whether A can host them or keep those views on a fallback. |
-| WebAssembly | `web_assembly` | 17 / 3 | `public/js/dos/emulators/*.js` | DOS emulators; candidate for legacy/fallback view. |
+| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js` | DOS/PDF only; DOS leaves the web UI (locked 2026-12-23), so Workers are not a required v1 row. |
+| WebAssembly | `web_assembly` | 17 / 3 | `public/js/dos/emulators/*.js` | DOS emulators; DOS leaves the web UI (locked 2026-12-23), so WebAssembly is not a required v1 row. |
 | EventSource | `event_source` | 0 / 0 | — | Not used. |
 | Clipboard | `clipboard` | 65 / 13 | `public/js/manager/chat/01_lorawan.js`, `public/js/manager/configure/06_watch_pay.js` | Copy/paste from tools; needs a host clipboard permission on desktop and Android. |
 | Fullscreen | `fullscreen` | 41 / 11 | `public/js/manager/gaze_tracking.js`, `public/js/manager/keyboard/03_editor_switcher.js` | Fullscreen video/pads; compositor and Android window flags. |
 | Drag and drop | `drag_drop` | 341 / 107 | `public/js/chunks/assistant.js`, `backgroundprinter.js` | In-page window dragging and file drop; pointer/touch mapping. |
 | contenteditable / IME | `ime_contenteditable` | 101 / 41 | `public/js/manager/chat/03_photos.js`, `public/js/manager/clock.js` | Text entry and IME; must be tested with soft keyboard on phone. |
-| Android native bridges | — (app repo) | TO INVENTORY | `~/jawnos-app/termux-app` Java bridges: SMS, contacts, camera, location, audio, notifications | A must call the same JNI/JS bridge contract; reuse existing classes, do not rewrite them in the engine. |
+| Android native bridges | — (app repo) | TO INVENTORY | `~/jawnos-app/termux-app` Java bridges: SMS, contacts, camera, location, audio, notifications | **Locked 2026-12-23:** reuse the existing Java JNI bridge classes through JNI/`ANativeWindow`, extending them only for new capabilities; do not rewrite them in the engine. |
 
-**Reading of the matrix:** DOM/jQuery, canvas 2D, WebSockets/fetch, storage and
-the house bridge are the non-negotiable core. RTC, display capture, MSE, WebGL,
-WebAssembly and Workers are the gap-prone rows; each needs a measured Servo
-answer and a fallback decision. DOS/Office vendor code is the clearest candidate
-to keep on a legacy content view until the A engine covers it.
+**Reading of the matrix:** DOM/events, canvas 2D, WebSockets/fetch, storage and
+the house bridge are the non-negotiable core. Multimedia (RTC, capture, MSE,
+WebAudio, media elements) rides `jawn-video`/`jawn-audio` behind the seam. DOS
+leaves the web UI for an OS-level app, dropping its WebAssembly/WebGL/Workers
+rows from the required v1 matrix; Office vendor code remains the legacy-view
+candidate and the non-DOS 3D/guide previews are probed separately.
 
 ## 3. A engine build and acceptance plan
 
@@ -163,16 +164,18 @@ patch human-authored and human-verified.
 
 - Phone background/active and battery cost (TO MEASURE) — foreground idle is
   measured above; the next sample should cover background/home and active use.
-- Which matrix rows are actually required in v1: DOS/WebAssembly/WebGL and
-  Office vendor code may stay on a legacy content view; confirm with usage.
-- Can `jawn-video`/`jawn-audio` replace RTC/MSE/WebAudio in the page, or does A
-  need a real WebRTC/MSE implementation? The compatibility harness answers this.
-- JS runtime (**locked 2026-12-23**): `jawn-web` writes its own runtime in Rust;
-  embedding QuickJS/Boa/SpiderMonkey is not the plan. The DOM/jQuery path for the
-  Manager's own screens is replaced by the house UI protocol; the remaining
-  matrix rows still decide what arbitrary web content needs.
-- Reference engine Android builds against the app's NDK and existing JNI bridge
-  classes — probe first; do not assume a documented NDK version matches the app.
+- Office vendor code only: confirm whether it stays on a legacy content view or
+  moves to an OS-level app like DOS; the DOS, WebAssembly, WebGL and Workers
+  rows are settled (DOS leaves the web UI, locked 2026-12-23).
+- Multimedia is settled (**locked 2026-12-23**): `jawn-video`/`jawn-audio`
+  handle RTC/capture/MSE/WebAudio/media behind the seam with JS shims; the
+  compatibility harness measures the shims, not a browser media stack.
+- JS runtime, DOM path, engine-owned platform work, multiprocess security, Rust
+  text stack, Android JNI reuse, legacy engines (Qt/WebKit/WebView),
+  accessibility and the engine-seam entry are settled in
+  `docs/compositor-backed-engine.md` §3 (locked 2026-12-23).
+- Android NDK/JNI build: cross-compile the engine and call the existing Java
+  bridge classes first; do not assume a documented NDK version matches the app.
 - The runtime matrix harness (one page per row) and the phone measurement
   runbook belong in the same slice; `scripts/webui_api_inventory.pl` is the
   static half.
