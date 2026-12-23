@@ -204,7 +204,7 @@ SKIP: {
 
 	my $vision_started = JawnOS::Video::Engine::video_engine_vision_start({
 		device => '/dev/video0', width => 640, height => 480, fps => 10,
-	});
+	}, '/tmp/vision-models');
 	ok($vision_started->{'ok'}, 'vision start returns the decoded reply');
 	my $vision_stopped = JawnOS::Video::Engine::video_engine_vision_stop();
 	ok($vision_stopped->{'ok'}, 'vision stop returns the decoded reply');
@@ -257,6 +257,7 @@ SKIP: {
 	is($seen[17]{'action'}, 'cameras', 'cameras sends its action');
 	is($seen[18]{'action'}, 'vision_start', 'vision start sends its action');
 	is($seen[18]{'source'}{'device'}, '/dev/video0', 'and the camera source');
+	is($seen[18]{'model_dir'}, '/tmp/vision-models', 'and the model directory');
 	is($seen[19]{'action'}, 'vision_stop', 'vision stop sends its action');
 	is($seen[20]{'action'}, 'vision_status', 'vision status sends its action');
 

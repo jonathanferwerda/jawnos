@@ -965,8 +965,12 @@ absent on the house box. The remaining unmeasured items are listed there.
   (`src/vision_hands.rs`, `src/vision_hands_model.rs`) runs the MediaPipe hand
   detector, 21-point hand landmark model and gesture classifier at most ~10 Hz
   and reports `hands`, `gesture`, `gesture_score`, `models` and `model_error`.
-  The optional `vision` feature links TensorFlow Lite and XNNPACK through
-  `TFLITE_LIB_DIR` and carries an optional model directory
+  The face pipeline (`src/vision_face.rs`, `src/vision_face_model.rs`) runs the
+  MediaPipe 128×128 face detector and 478-landmark mesh with iris at most 4 Hz
+  continuously (eyes do not trip the luma gate) and reports `face`,
+  `face_presence`, `face_features`, `face_gaze`, `face_models` and
+  `face_error`. The optional `vision` feature links TensorFlow Lite and XNNPACK
+  through `TFLITE_LIB_DIR` and carries an optional model directory
   (`docs/vision-engine.md`).
 - `lib/JawnOS/Video/Clock.pm` and the supervisor's `feed_clock`: while the video
   engine is up, `perl/Video.pl` polls the audio transport status every 200 ms

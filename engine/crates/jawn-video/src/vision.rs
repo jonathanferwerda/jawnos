@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::camera::CameraHub;
 use crate::source::{FrameRate, Source};
+use crate::vision_face::{FaceFeatures, FaceResult, GazeFeatures};
 use crate::Frame;
 
 /// The downscaled luma grid the motion gate compares.
@@ -25,6 +26,10 @@ const GRID_H: u32 = 24;
 /// Mean absolute luma difference (0-255) from the previous frame that counts as
 /// motion. A still camera sits well below this; a moving hand or head crosses it.
 const MOTION_THRESHOLD: f32 = 1.5;
+
+/// The face pass runs at most 4 Hz, continuously: eyes and blinks move too
+/// little for the luma gate, so gaze and head gestures need a steady sample.
+const FACE_INTERVAL: Duration = Duration::from_millis(250);
 
 /// What one vision worker is watching.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +81,18 @@ pub struct VisionStatus {
     pub models: bool,
     /// Why the hand models could not load or run, when one failed.
     pub model_error: Option<String>,
+    /// Whether a face is present in the latest face inference.
+    pub face: bool,
+    /// The latest face presence probability.
+    pub face_presence: f32,
+    /// The latest face's box, eyes, iris, nose, mouth and mouth metrics.
+    pub face_features: Option<FaceFeatures>,
+    /// The latest face's eye-reading gaze features.
+    pub face_gaze: Option<GazeFeatures>,
+    /// Whether the face models loaded and are running.
+    pub face_models: bool,
+    /// Why the face models could not load or run, when one failed.
+    pub face_error: Option<String>,
 }
 
 struct VisionInner {
@@ -89,6 +106,12 @@ struct VisionInner {
     gesture_score: f32,
     models: bool,
     model_error: Option<String>,
+    face: bool,
+    face_presence: f32,
+    face_features: Option<FaceFeatures>,
+    face_gaze: Option<GazeFeatures>,
+    face_models: bool,
+    face_error: Option<String>,
 }
 
 struct VisionState {
@@ -109,6 +132,12 @@ impl VisionState {
                 gesture_score: 0.0,
                 models: false,
                 model_error: None,
+                face: false,
+                face_presence: 0.0,
+                face_features: None,
+                face_gaze: None,
+                face_models: false,
+                face_error: None,
             }),
         }
     }
@@ -155,11 +184,16 @@ impl VisionWorker {
             .name("vision-camera".to_string())
             .spawn(move || {
                 let mut runtime = HandRuntime::load(model_dir.as_deref());
+                let mut face_runtime = FaceRuntime::load(model_dir.as_deref());
                 {
                     let mut inner = lock(&thread_state.inner);
                     inner.models = runtime.ready;
                     if let Some(error) = runtime.error.clone() {
                         inner.model_error = Some(error);
+                    }
+                    inner.face_models = face_runtime.ready;
+                    if let Some(error) = face_runtime.error.clone() {
+                        inner.face_error = Some(error);
                     }
                 }
                 let outcome = watch_frames(
@@ -167,6 +201,7 @@ impl VisionWorker {
                     &thread_state,
                     &thread_stop,
                     &mut runtime,
+                    &mut face_runtime,
                 );
                 let mut inner = lock(&thread_state.inner);
                 inner.running = false;
@@ -205,6 +240,12 @@ impl VisionWorker {
             gesture_score: inner.gesture_score,
             models: inner.models,
             model_error: inner.model_error.clone(),
+            face: inner.face,
+            face_presence: inner.face_presence,
+            face_features: inner.face_features.clone(),
+            face_gaze: inner.face_gaze.clone(),
+            face_models: inner.face_models,
+            face_error: inner.face_error.clone(),
         }
     }
 
@@ -226,9 +267,11 @@ fn watch_frames(
     state: &Arc<VisionState>,
     stop: &Arc<AtomicBool>,
     runtime: &mut HandRuntime,
+    face_runtime: &mut FaceRuntime,
 ) -> Option<String> {
     let mut previous: Option<Vec<u8>> = None;
     let mut last_hands: Option<Instant> = None;
+    let mut last_face: Option<Instant> = None;
     let mut last_motion: Option<Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         match source.next_frame() {
@@ -274,6 +317,34 @@ fn watch_frames(
                         Ok(None) => {}
                         Err(error) => {
                             lock(&state.inner).model_error = Some(error);
+                        }
+                    }
+                }
+                // The face pass is independent of the motion gate: at 4 Hz a
+                // still face keeps its gaze and head-gesture samples fresh.
+                let face_due = last_face
+                    .map(|at| at.elapsed() >= FACE_INTERVAL)
+                    .unwrap_or(true);
+                if face_due && face_runtime.ready {
+                    last_face = Some(Instant::now());
+                    match face_runtime.detect(&frame) {
+                        Ok(Some(face)) => {
+                            let mut inner = lock(&state.inner);
+                            inner.face = true;
+                            inner.face_presence = face.presence;
+                            inner.face_features = Some(face.features);
+                            inner.face_gaze = face.gaze;
+                            inner.face_error = None;
+                        }
+                        Ok(None) => {
+                            let mut inner = lock(&state.inner);
+                            inner.face = false;
+                            inner.face_presence = 0.0;
+                            inner.face_features = None;
+                            inner.face_gaze = None;
+                        }
+                        Err(error) => {
+                            lock(&state.inner).face_error = Some(error);
                         }
                     }
                 }
@@ -342,6 +413,65 @@ impl HandRuntime {
                 .map(|(_, gesture)| (Some(gesture.label.to_string()), gesture.score))
                 .unwrap_or((None, 0.0));
             Ok(Some((count, gesture, score)))
+        }
+        #[cfg(not(feature = "vision"))]
+        {
+            let _ = frame;
+            Ok(None)
+        }
+    }
+}
+
+/// The face landmarker runtime, or a ready=false shell when no model
+/// directory was configured or this build has no TFLite feature.
+struct FaceRuntime {
+    #[cfg(feature = "vision")]
+    pipeline: Option<crate::vision_face_model::FacePipeline>,
+    ready: bool,
+    error: Option<String>,
+}
+
+impl FaceRuntime {
+    fn load(dir: Option<&std::path::Path>) -> Self {
+        #[cfg(feature = "vision")]
+        {
+            let Some(dir) = dir else {
+                return Self {
+                    pipeline: None,
+                    ready: false,
+                    error: None,
+                };
+            };
+            match crate::vision_face_model::FacePipeline::load(dir, 1) {
+                Ok(pipeline) => Self {
+                    pipeline: Some(pipeline),
+                    ready: true,
+                    error: None,
+                },
+                Err(error) => Self {
+                    pipeline: None,
+                    ready: false,
+                    error: Some(error),
+                },
+            }
+        }
+        #[cfg(not(feature = "vision"))]
+        {
+            let _ = dir;
+            Self {
+                ready: false,
+                error: None,
+            }
+        }
+    }
+
+    fn detect(&mut self, frame: &Frame) -> Result<Option<FaceResult>, String> {
+        #[cfg(feature = "vision")]
+        {
+            let Some(pipeline) = self.pipeline.as_mut() else {
+                return Ok(None);
+            };
+            pipeline.detect(frame)
         }
         #[cfg(not(feature = "vision"))]
         {

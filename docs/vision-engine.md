@@ -1,9 +1,10 @@
 # Vision engine — eye gaze and gestures in the native camera path
 
-> **Status:** optional `vision` runtime scaffold. The shared camera hub and the
+> **Status:** optional `vision` runtime. The shared camera hub and the
 > motion gate are in `jawn-video` (`src/camera.rs`, `src/vision.rs`); the
-> TensorFlow Lite C API binding is behind `--features vision`. The default
-> build links nothing new and every machine keeps the browser path.
+> hand gesture pipeline (`src/vision_hands*.rs`) and the face landmarker /
+> gaze pipeline (`src/vision_face*.rs`) are behind `--features vision`. The
+> default build links nothing new and every machine keeps the browser path.
 
 ## Why TensorFlow Lite
 
@@ -89,11 +90,34 @@ already use and the classifier’s metadata label order (`None`, `Closed_Fist`,
 On the current slice it runs at most ~10 Hz during the 1.5 s tail after
 motion (and on the first frame).
 
-The face landmarker and gaze path are the next slice; the canonical face asset
-is Apache-2.0:
+The face pipeline expects two more files in the same `model_dir`:
 
-- Face Landmarker:
-  `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
+```text
+face_detector.tflite
+face_landmarks_detector.tflite
+```
+
+They are the two models inside MediaPipe's Face Landmarker task bundle
+(Apache-2.0, unmodified):
+
+```sh
+curl -Lo /tmp/face_landmarker.task \
+  https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+unzip -o /tmp/face_landmarker.task face_detector.tflite face_landmarks_detector.tflite -d "$MODEL_DIR"
+```
+
+The face pipeline runs the 128×128 short-range detector (896 SSD anchors,
+weighted NMS), expands the detection 1.5× with the observer's eye line level,
+and runs the 256×256 landmark model (478 landmarks with iris and the face
+presence logit). One face pass yields the detector box, eye-contour centroids,
+iris centres, nose tip, mouth centre and the mouth openness/raise metrics, plus
+the eye-reading gaze features (the dark-pupil centroid inside the inset
+eye-contour polygon and the nose-tip head pose). The face pass is paced at
+4 Hz continuously because eyes and blinks do not trip the luma motion gate;
+the hand pipeline stays motion-gated at 10 Hz during the 1.5 s tail after
+motion.
+
+The browser wiring and the native face-profile path are the next slice.
 
 ## Compatibility to plan for
 
@@ -101,18 +125,23 @@ is Apache-2.0:
   A different recognition model changes the vector space; either run the same
   model natively (one-time conversion) or re-enrol the owner’s profile.
 - Gaze calibration (`jawnos_eye_gaze_cal_v2`, browser `localStorage`) is built
-  on face-api’s 68 landmarks and eye pixels. MediaPipe FaceMesh gives 468
-  landmarks, so the native path needs a mapped 68-point subset or a v3
-  calibration and one recalibration.
+  on face-api’s 68 landmarks and eye pixels. The native face pass computes the
+  same eye-reading and head-pose features from MediaPipe’s eye-contour and
+  nose-tip landmarks, so a v3 calibration (one recalibration) replaces the
+  browser-only v2 coefficients.
 - The browser camera path remains the fallback until the native models match
   the gesture and gaze behaviour and the engine camera owns the device.
 
 ## Actions
 
 - `vision_start` — subscribe the vision worker to the shared camera capture at
-  the source’s mode; starts the motion gate and records the model directory.
+  the source’s mode; starts the motion gate and records the model directory
+  (the client’s `video_engine_vision_start` forwards an optional `model_dir`).
 - `vision_stop` — stop the worker; the capture stops when the last subscriber
   (Studio or vision) leaves.
 - `vision_status` — `running`, capture shape, `frames`, `motion_frames`,
-  `motion`, last `error`, `model_dir`, `tflite`, and the hand pipeline’s
-  `models`, `model_error`, `hands`, `gesture` and `gesture_score`.
+  `motion`, last `error`, `model_dir`, `tflite`, the hand pipeline’s `models`,
+  `model_error`, `hands`, `gesture` and `gesture_score`, and the face
+  pipeline’s `face`, `face_presence`, `face_features` (`rect`, `eyes`, `iris`,
+  `nose`, `mouth`, `mouth_open`, `mouth_raise`), `face_gaze` (`ex`, `ey`,
+  `yaw`, `pitch`, `scale`), `face_models` and `face_error`.

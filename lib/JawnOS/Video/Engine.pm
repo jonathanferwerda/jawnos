@@ -238,13 +238,17 @@ sub video_engine_cameras {
 }
 
 # The always-on vision worker's camera and motion gate. The source is a camera
-# object (`device`, `width`, `height`, `fps`) and optionally `model_dir`.
+# object (`device`, `width`, `height`, `fps`) and optionally `model_dir`; the
+# engine also reads JAWNOS_VISION_MODEL_DIR when model_dir is omitted.
 sub video_engine_vision_start {
-	my ($source) = @_;
-	return video_engine_command({
+	my ($source, $model_dir) = @_;
+	my $request = {
 		cmd => 'video', action => 'vision_start',
 		source => (ref $source eq 'HASH' ? $source : {}),
-	});
+	};
+	$request->{'model_dir'} = $model_dir
+		if defined $model_dir && !ref $model_dir && length $model_dir;
+	return video_engine_command($request);
 }
 
 sub video_engine_vision_stop {

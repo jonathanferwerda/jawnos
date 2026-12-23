@@ -94,11 +94,11 @@ pub struct Gesture {
     pub score: f32,
 }
 
-/// The 2016 SSD anchors of the palm detector, in model output order.
-///
-/// Strides 8, 16, 16, 16 with two anchors per cell (aspect ratio 1 and the
-/// interpolated scale), fixed anchor width/height 1.0, offset 0.5.
-pub fn palm_anchors() -> Vec<Anchor> {
+/// The SSD anchors MediaPipe's short-range face/palm detectors emit for a
+/// square `input` of `capacity` anchors. Strides 8, 16, 16, 16 with two
+/// anchors per cell (aspect ratio 1 and the interpolated scale), fixed anchor
+/// width/height 1.0, offset 0.5.
+pub(crate) fn ssd_anchors(input: u32, capacity: usize) -> Vec<Anchor> {
     const STRIDES: [u32; 4] = [8, 16, 16, 16];
     const MIN_SCALE: f32 = 0.1484375;
     const MAX_SCALE: f32 = 0.75;
@@ -106,7 +106,7 @@ pub fn palm_anchors() -> Vec<Anchor> {
     let scale_at = |index: usize| -> f32 {
         MIN_SCALE + (MAX_SCALE - MIN_SCALE) * index as f32 / (STRIDES.len() - 1) as f32
     };
-    let mut anchors = Vec::with_capacity(PALM_ANCHORS);
+    let mut anchors = Vec::with_capacity(capacity);
     let mut layer_id = 0usize;
     while layer_id < NUM_LAYERS {
         let mut scales = Vec::new();
@@ -124,8 +124,8 @@ pub fn palm_anchors() -> Vec<Anchor> {
             last_same += 1;
         }
         let stride = STRIDES[layer_id] as f32;
-        let fw = (PALM_INPUT as f32 / stride).ceil();
-        let fh = (PALM_INPUT as f32 / stride).ceil();
+        let fw = (input as f32 / stride).ceil();
+        let fh = (input as f32 / stride).ceil();
         for y in 0..fh as u32 {
             for x in 0..fw as u32 {
                 for _ in &scales {
@@ -141,6 +141,11 @@ pub fn palm_anchors() -> Vec<Anchor> {
         layer_id = last_same;
     }
     anchors
+}
+
+/// The 2016 SSD anchors of the palm detector, in model output order.
+pub fn palm_anchors() -> Vec<Anchor> {
+    ssd_anchors(PALM_INPUT, PALM_ANCHORS)
 }
 
 /// Sigmoid with the model's score clipping.
@@ -305,11 +310,11 @@ pub fn remove_palm_letterbox(detections: &mut [PalmDetection], padding: [f32; 4]
     }
 }
 
-fn normalize_radians(angle: f32) -> f32 {
+pub(crate) fn normalize_radians(angle: f32) -> f32 {
     angle - 2.0 * std::f32::consts::PI * ((angle - (-std::f32::consts::PI)) / (2.0 * std::f32::consts::PI)).floor()
 }
 
-fn transform_normalized_rect(
+pub(crate) fn transform_normalized_rect(
     mut rect: NormalizedRect,
     image_w: u32,
     image_h: u32,
@@ -405,7 +410,7 @@ fn pad_roi(tensor_w: u32, tensor_h: u32, keep_aspect: bool, roi: &mut RotatedRec
 }
 
 /// MediaPipe's `GetRotatedSubRectToRectTransformMatrix`, with no horizontal flip.
-fn transform_matrix(roi: &RotatedRect, frame_w: f32, frame_h: f32) -> [f32; 16] {
+pub(crate) fn transform_matrix(roi: &RotatedRect, frame_w: f32, frame_h: f32) -> [f32; 16] {
     let a = roi.width;
     let b = roi.height;
     let c = roi.rotation.cos();

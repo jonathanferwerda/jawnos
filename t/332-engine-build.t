@@ -669,6 +669,15 @@ SH
 	like( $hands_model, qr/hand_detector\.tflite/, 'the hand pipeline loads the palm detector' );
 	like( $hands_model, qr/gesture_embedder\.tflite/, 'and the gesture embedder' );
 	like( $hands_model, qr/canned_gesture_classifier\.tflite/, 'and the canned classifier' );
+	my $face = `cat "$root/engine/crates/jawn-video/src/vision_face.rs"`;
+	my $face_model = `cat "$root/engine/crates/jawn-video/src/vision_face_model.rs"`;
+	like( $face, qr/pub fn face_anchors/, 'the face math builds the face detector anchors' );
+	like( $face, qr/pub fn decode_face_detections/, 'decodes face detections' );
+	like( $face, qr/pub fn face_roi/, 'turns a face detection into a rotated ROI' );
+	like( $face, qr/pub fn decode_face_landmarks/, 'projects the 478 face landmarks' );
+	like( $face, qr/pub fn gaze_features/, 'reads the eye-reading gaze features' );
+	like( $face_model, qr/face_detector\.tflite/, 'the face pipeline loads the face detector' );
+	like( $face_model, qr/face_landmarks_detector\.tflite/, 'and the face landmark model' );
 }
 
 done_testing();

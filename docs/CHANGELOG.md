@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-23
+
+- v0.1.6835 - vision: face landmarker, features and eye-reading gaze in the camera worker
+
 ## 2026-12-22
 
 - v0.1.6834 - jawnos compositor: layer-shell keyboard focus, idle notify/inhibit, service retry/env fixes

@@ -64,7 +64,10 @@ mod timeline;
 #[cfg(feature = "vision")]
 mod tflite;
 mod vision;
+mod vision_face;
 mod vision_hands;
+#[cfg(feature = "vision")]
+mod vision_face_model;
 #[cfg(feature = "vision")]
 mod vision_hands_model;
 
