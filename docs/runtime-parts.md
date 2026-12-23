@@ -14,6 +14,11 @@ the parts are separate, independently versioned archives:
   optional payload).
 * `media` — ImageMagick and the libraries it links.
 * `ocr` — Tesseract, leptonica and English tessdata.
+* `engine` — the Android native engines `libjawn_audio.so` and
+  `libjawn_ui.so` (JNI/Oboe audio and the UI spine), built by
+  `scripts/build_engine.pl --android` and packed by
+  `scripts/runtime_engine_part.pl`. It lets the phone take a new engine build
+  without installing a new APK.
 
 The aarch64 core went from **69,360,792 B** (`0.1.1706`) to **31,311,461 B**
 (`0.1.1750`) by moving ffmpeg out. A device that never uses ffmpeg downloads
@@ -109,7 +114,17 @@ the `.pmtiles` archive the house serves at `/manager/travel/basemap`. The
 
 ## App-side (Java) contract
 
-`JawnRuntime` keeps reading `abi[abiName]` and the `.jawnrt-version` marker.
+* **Manifest source.** `jawnrt.json` is read from the newest local manifest
+  (the house's `releases/` dir or a cached GitHub copy), else the APK asset. A
+  background refresh fetches the fixed release tag's `jawnrt.json` on start, so
+  a new part pin (and a core pin) can arrive without an APK update. A staged
+  runtime file in `releases/` is preferred over a download when its sha256
+  matches.
+* **Engine part loading.** `app/src/main/cpp/JawnEngineLib.h` copies a runtime
+  `$PREFIX/lib/libjawn_audio.so` or `libjawn_ui.so` into a memfd and loads it
+  with `android_dlopen_ext(ANDROID_DLEXT_USE_LIBRARY_FD)`; when absent or missing
+  its symbols, the APK's `nativeLibraryDir` copy is the fallback.
+* `JawnRuntime` keeps reading `abi[abiName]` and the `.jawnrt-version` marker.
 For parts:
 
 * `parts[abiName][name]` may be absent -> the part is not offered for this
@@ -197,7 +212,14 @@ perl scripts/runtime_native_bins.pl --zip video=/tmp/video-full.zip \
 
 `app_publish.pl` uploads every part named by the pin that is staged and
 matching. A missing or mismatched part is reported and skipped; it never fails
-the APK or core publish.
+the core. `app_publish.pl --runtime-only` publishes the manifest and parts
+with no APK build, which is the engine-only update path.
+
+`perl scripts/runtime_engine_part.pl [--build] [--so-dir DIR] [--app-repo DIR]`
+builds `releases/jawnrt-aarch64-engine-<version>.zip` plus its `.json` sidecar
+and updates `parts.aarch64.engine` in `releases/jawnrt.json` and the app's
+`assets/jawnrt.json`. `scripts/app_build.pl` calls it after its Android engine
+build; `perl scripts/app_publish.pl --runtime-only` uploads the result.
 
 ## What shipped, and what was pruned
 

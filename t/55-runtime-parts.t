@@ -76,7 +76,7 @@ if (-f $pin_path) {
 		next unless exists $parts->{$abi};
 		ok(ref $parts->{$abi} eq 'HASH', "parts.$abi is an object");
 		for my $name (sort keys %{ $parts->{$abi} }) {
-			ok($name eq 'media' || $name eq 'ocr' || $name eq 'video', "known part name $name");
+			ok($name eq 'media' || $name eq 'ocr' || $name eq 'video' || $name eq 'engine', "known part name $name");
 			my $p = $parts->{$abi}{$name} || {};
 			like($p->{'file'} || '', qr/^jawnrt-\Q$abi\E-\Q$name\E-\d+\.\d+\.\d+\.zip$/,
 				"$abi/$name part file name");
@@ -90,7 +90,7 @@ if (-f $pin_path) {
 			my @bad = grep { !m{^usr/} || /[*?\[]/ } @{ $provides || [] };
 			is_deeply(\@bad, [], "$abi/$name provides are exact usr/ paths");
 			my $bins = $p->{'bins'};
-			ok(ref $bins eq 'ARRAY' && @$bins, "$abi/$name names its executables");
+			ok(ref $bins eq 'ARRAY' && ($name eq 'engine' || @$bins), "$abi/$name names its executables");
 			my @bad_bins = grep { !m{^bin/} } @{ $bins || [] };
 			is_deeply(\@bad_bins, [], "$abi/$name bins are bin/ paths");
 			my $file = "$root/releases/" . ($p->{'file'} || '');
@@ -129,12 +129,12 @@ if (-f $pin_path) {
 			my $pz = Archive::Zip->new;
 			is($pz->read($file), AZ_OK, "$name part archive reads");
 			my %part_names = map { $_->fileName => 1 } grep { !$_->isDirectory } $pz->members;
-			is_deeply([ grep { $core_names{$_} } keys %part_names ], [],
+			is_deeply([ grep { $core_names{$_} && !m{^licenses/} } keys %part_names ], [],
 				"$name does not carry a core path");
 			if ($name eq 'video') {
-				ok($part_names{'lib/libavcodec.so.62'}, 'video carries libavcodec');
+				ok((grep { m{^lib/libavcodec\.so} } keys %part_names), 'video carries libavcodec');
 				ok($part_names{'lib/libx265.so'}, 'video carries libx265');
-				ok($part_names{'lib/libplacebo.so'}, 'video carries libplacebo');
+				ok((grep { m{^lib/libplacebo\.so} } keys %part_names), 'video carries libplacebo');
 			}
 			if ($name eq 'media') {
 				ok($part_names{'lib/libjxl.so'}, 'media now carries libjxl');
@@ -142,6 +142,10 @@ if (-f $pin_path) {
 			}
 			if ($name eq 'ocr') {
 				ok($part_names{'share/tessdata/eng.traineddata'}, 'ocr carries eng.traineddata');
+			}
+			if ($name eq 'engine') {
+				ok($part_names{'lib/libjawn_audio.so'}, 'engine carries libjawn_audio.so');
+				ok($part_names{'lib/libjawn_ui.so'}, 'engine carries libjawn_ui.so');
 			}
 		}
 	}

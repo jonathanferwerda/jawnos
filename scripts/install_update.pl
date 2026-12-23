@@ -575,8 +575,10 @@ sub update_runtime_pin {
 	my $ver  = $step->{_version} || $step->{version} || $version;
 	my $pin_path = File::Spec->catfile($vars{app_repo}, 'app/src/main/assets/jawnrt.json');
 	my $old = read_json($pin_path) || {};
+	my $old_parts = ($old->{parts} && ref $old->{parts} eq 'HASH' && ref $old->{parts}{aarch64} eq 'HASH')
+		? { %{ $old->{parts}{aarch64} } } : {};
 	my $pin = { abi => { aarch64 => {}, x86_64 => $old->{abi}{x86_64} },
-	            parts => { aarch64 => {}, x86_64 => $old->{parts}{x86_64} || {} } };
+	            parts => { aarch64 => $old_parts, x86_64 => $old->{parts}{x86_64} || {} } };
 	if (defined $core && -f $core) {
 		$pin->{abi}{aarch64} = {
 			file => basename($core), sha256 => sha256_file($core),
@@ -594,9 +596,10 @@ sub update_runtime_pin {
 		next unless defined $name;
 		$pin->{parts}{aarch64}{$name} = {
 			bins => $side->{bins} || [], file => basename($part),
-			min_core => $side->{min_core} || $ver, optional => JSON::PP::true,
-			provides => $side->{provides} || [], sha256 => sha256_file($part),
-			size => -s $part, version => $ver,
+			min_core => (exists $side->{min_core} ? $side->{min_core} : $ver),
+			optional => JSON::PP::true, provides => $side->{provides} || [],
+			sha256 => sha256_file($part), size => -s $part,
+			version => (defined $side->{version} && length $side->{version} ? $side->{version} : $ver),
 		};
 	}
 	write_json($pin_path, $pin);

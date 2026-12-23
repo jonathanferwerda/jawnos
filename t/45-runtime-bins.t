@@ -133,6 +133,14 @@ exit 0;
 ENG
 		chmod 0755, "$tree/scripts/build_engine.pl";
 	}
+	if ($opt->{'part'}) {
+		my $part_log = shq("$tmp/part");
+		spew("$tree/scripts/runtime_engine_part.pl",
+			"#!/usr/bin/perl\n"
+				. "open(my \$fh, '>>', $part_log) or exit 1;\n"
+				. "print \$fh join(' ', \@ARGV), \"\\n\";\n"
+				. "exit 0;\n");
+	}
 	# Both steps append their name here, so the test can pin the order: the APK
 	# is staged before the index is touched.
 	my $steps = shq("$tmp/steps");
@@ -273,6 +281,11 @@ ok(-f "$eng->{app}/app/src/main/jniLibs/arm64-v8a/libjawn_audio.so",
 	'staging libjawn_audio.so');
 ok(-f "$eng->{app}/app/src/main/jniLibs/arm64-v8a/libjawn_ui.so",
 	'and libjawn_ui.so');
+
+my $withpart = fake_tree($manifest, 1, { engine => 1, part => 1 });
+is($withpart->{code}, 0, 'a build with the engine part script succeeds') or diag($withpart->{output});
+like(slurp_or_empty("$withpart->{tmp}/part"), qr/--so-dir .*jniLibs.*--app-repo/,
+	'and builds the engine runtime part for the app');
 
 my $noeng = fake_tree($manifest, 1, { engine => 1, args => ['--no-engine'] });
 is($noeng->{code}, 0, '--no-engine skips the engine rebuild') or diag($noeng->{output});

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6983 - runtime: engine part and manifest refresh so phone engines update without an APK
 - v0.1.6982 - engine: jawn-web percentage margin and padding
 - v0.1.6981 - engine: port Music, Weather and Store to protocol screens
 - v0.1.6980 - agents: remote-machine skill resolves peers by signatorial and stable address

@@ -39,6 +39,7 @@ my %CHANNEL = (
 my ($repo, $tag, $apk, $dry_run, $channel) = ('jonathanferwerda/jawnos', 'releases', undef, 0, 'stable');
 my $app_repo = "$ENV{'HOME'}/jawnos-app/termux-app";
 my $runtime_mode = 'missing';   # missing | force | off
+my $runtime_only = 0;
 
 # The release body is the newest dated section of docs/app-release-notes.md
 # (a real changelog, written when the build is made) plus the version codes
@@ -78,16 +79,18 @@ while ( defined(my $arg = shift @ARGV) ) {
 	if ($arg eq '--app-repo'){ $app_repo = shift @ARGV; next; }
 	if ($arg eq '--runtime') { $runtime_mode = 'force'; next; }
 	if ($arg eq '--no-runtime') { $runtime_mode = 'off'; next; }
+	if ($arg eq '--runtime-only') { $runtime_only = 1; $runtime_mode = 'force'; next; }
 	if ($arg eq '--channel') { $channel = shift @ARGV; next; }
 	if ($arg eq '--dry-run') { $dry_run = 1; next; }
 	die "app_publish.pl: unknown option $arg\n";
 }
 $channel = 'stable' if $channel eq 'app';
 die "usage: app_publish.pl [--repo OWNER/NAME] [--tag TAG] [--apk FILE] [--dir DIR]\n"
-	. "                      [--app-repo DIR] [--runtime] [--no-runtime] [--dry-run]\n"
+	. "                      [--app-repo DIR] [--runtime] [--no-runtime] [--runtime-only] [--dry-run]\n"
 	. "                      [--channel stable|working]\n"
 	unless $repo =~ m{^[^/\s]+/[^/\s]+\z} && $tag && $tag =~ /^[0-9A-Za-z._-]+\z/
 		&& $CHANNEL{$channel};
+$runtime_mode = 'off' if $runtime_only && $runtime_mode ne 'force';
 my ($product, $prefix) = ($CHANNEL{$channel}{'product'}, $CHANNEL{$channel}{'prefix'});
 
 # The app source a build came from. The APK is a GPL-3.0-only Termux fork, so the
@@ -113,7 +116,7 @@ my ($source_commit, $source_version, $source_dirty) = app_source();
 
 # The newest staged build of this channel, or the one --apk names.
 my @jobs;
-{
+if (!$runtime_only) {
 	my $file = $apk;
 	if (!$file) {
 		my @f = sort { ( ($b =~ /-(\d+)-/) )[0] <=> ( ($a =~ /-(\d+)-/) )[0] }
@@ -158,7 +161,7 @@ my @jobs;
 		path     => "$dir/" . $CHANNEL{$channel}{'manifest'},
 	};
 }
-die "app_publish.pl: no staged APKs to publish\n" unless @jobs;
+die "app_publish.pl: no staged APKs to publish\n" unless @jobs || $runtime_only;
 
 # --- the runtime the APK pins ----------------------------------------------
 # A clean install downloads the exact files named in the APK's

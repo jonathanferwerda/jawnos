@@ -212,6 +212,14 @@ if ( !$no_engine ) {
 		my $engine_rc = system( $^X, $engine_script, '--android', '--out-dir', $jni_libs );
 		die "app: Android engine build failed (exit " . ( $engine_rc >> 8 )
 			. "); pass --no-engine to ship the staged jniLibs\n" if $engine_rc != 0;
+		# Publishable engine runtime part: the phone can refresh its JNI libs
+		# through the runtime part path without another APK install.
+		my $part_script = "$root/scripts/runtime_engine_part.pl";
+		if ( -f $part_script ) {
+			my $part_rc = system( $^X, $part_script, '--so-dir', "$jni_libs/arm64-v8a", '--app-repo', $dir );
+			die "app: engine runtime part build failed (exit " . ( $part_rc >> 8 ) . ")\n"
+				if $part_rc != 0;
+		}
 	}
 	else {
 		print "app: no scripts/build_engine.pl + engine/Cargo.toml here; keeping the staged jniLibs\n";
