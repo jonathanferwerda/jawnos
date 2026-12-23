@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6932 - compositor: read keyboard and pointer settings from the Sway config
 - v0.1.6931 - engine: start A1 protocol screen platform with UiState stream route and bridge
 - v0.1.6930 - compositor: title-bar controls for native windows
 - v0.1.6929 - engine: add neutral JsRuntime seam and page script evaluation

@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/config.h desktop/compositor/config.c desktop/compositor/background.h desktop/compositor/background.c desktop/compositor/titlebar.h desktop/compositor/titlebar.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
+# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/config.h desktop/compositor/config.c desktop/compositor/background.h desktop/compositor/background.c desktop/compositor/titlebar.h desktop/compositor/titlebar.c desktop/compositor/input_config.h desktop/compositor/input_config.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
 # covers:    jawnos-compositor first slice: the pure window-manager model
 #            (page fills the usable area, native windows float, desks, stack
 #            order, focus, fullscreen/floating restore), the wlroots 0.20 glue
@@ -22,6 +22,8 @@ my $config_h = read_file("$dir/config.h");
 my $config_c = read_file("$dir/config.c");
 my $main_c = read_file("$dir/main.c");
 my $titlebar_c = read_file("$dir/titlebar.c");
+my $input_config_h = read_file("$dir/input_config.h");
+my $input_config_c = read_file("$dir/input_config.c");
 my $background_c = read_file("$dir/background.c");
 my $build = read_file("$dir/build.sh");
 my $readme = read_file("$dir/README.md");
@@ -37,7 +39,7 @@ if (!length $cc) {
 subtest 'window-manager model compiles and its unit tests pass' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
 	my $bin = "$tmp/wm_test";
-	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/config.c' '$dir/background.c' '$dir/titlebar.c' '$dir/wm_test.c' -o '$bin'";
+	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/config.c' '$dir/background.c' '$dir/titlebar.c' '$dir/input_config.c' '$dir/wm_test.c' -o '$bin'";
 	my $out = `$cmd 2>&1`;
 	is($? >> 8, 0, 'wm.c + wm_test.c compile') or diag($out);
 	my $run = `'$bin' 2>&1`;
@@ -153,6 +155,18 @@ like($main_c, qr/static void titlebar_click\(/,
 	'and clicks drive close/minimize/fullscreen or drag');
 like($main_c, qr/jw_titlebar_button_at\(/,
 	'using the pure control hit test');
+like($input_config_h, qr/^size_t jw_input_config_parse_text\(/m,
+	'compositor input settings come from the Sway config');
+like($input_config_c, qr/"type:", 5/,
+	'with type selectors alongside device names and the wildcard');
+like($main_c, qr/jw_input_config_load\(&server\.input_config\)/,
+	'loaded once at startup');
+like($main_c, qr/server_configure_pointer\(server, device\)/,
+	'and pointer/touchpad devices apply the libinput settings');
+like($main_c, qr/xkb_keymap_new_from_names\(context,\s*&names/,
+	'while keyboards take the configured xkb layout');
+like($build, qr/"\$HERE\/input_config\.c"/,
+	'and the build compiles input_config.c');
 like($main_c, qr/wlr_scene_buffer_set_opacity\(ghost->buffer,/, 'closing ghosts fade out');
 like($main_c, qr/static void ghost_add\(/, 'a close animation outlives client unmap');
 like($main_c, qr/start_move_anim\(page, tx, ty \+ 24, tx, ty, 200, true\)/,

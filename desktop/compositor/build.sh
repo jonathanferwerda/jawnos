@@ -31,12 +31,13 @@ if [ ! -f "$PROTO_HEADER" ] \
 		"$HERE/wlr-layer-shell-unstable-v1.xml" "$PROTO_HEADER"
 fi
 # shellcheck disable=SC2046
-set -- $(pkg-config --cflags "$PKG" wayland-server xkbcommon) \
+set -- $(pkg-config --cflags "$PKG" wayland-server xkbcommon libinput) \
 	-std=c11 -O2 -g -Wall -Wextra -Wno-unused-parameter -Werror \
 	-DWLR_USE_UNSTABLE \
 	-I"$HERE" -I"$BUILD_DIR" "$HERE/main.c" "$HERE/wm.c" \
-	"$HERE/ipc.c" "$HERE/config.c" "$HERE/background.c" "$HERE/titlebar.c" -o "$OUT" \
-	$(pkg-config --libs "$PKG" wayland-server xkbcommon) -lm
+	"$HERE/ipc.c" "$HERE/config.c" "$HERE/background.c" "$HERE/titlebar.c" \
+	"$HERE/input_config.c" -o "$OUT" \
+	$(pkg-config --libs "$PKG" wayland-server xkbcommon libinput) -lm
 
 echo "cc $*"
 # shellcheck disable=SC2068

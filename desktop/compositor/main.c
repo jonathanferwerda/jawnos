@@ -31,6 +31,7 @@
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
 #include <wlr/backend/headless.h>
+#include <wlr/backend/libinput.h>
 #include <wlr/backend/multi.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
@@ -61,6 +62,7 @@
 #include "config.h"
 #include "background.h"
 #include "titlebar.h"
+#include "input_config.h"
 
 enum jw_cursor_mode {
 	JW_CURSOR_PASSTHROUGH,
@@ -193,6 +195,8 @@ struct jw_server {
 
 	struct wl_list outputs;
 	struct wl_listener new_output;
+
+	jw_input_config input_config;
 
 	enum jw_cursor_mode cursor_mode;
 	struct jw_toplevel *grabbed_toplevel;
@@ -2498,9 +2502,17 @@ static void server_new_keyboard(struct jw_server *server,
 	keyboard->server = server;
 	keyboard->wlr_keyboard = wlr_keyboard;
 
+	jw_input_rule rule;
+	jw_input_config_match(&server->input_config, device->name,
+		"keyboard", &rule);
+	struct xkb_rule_names names = {
+		.layout = rule.xkb_layout_set ? rule.xkb_layout : NULL,
+		.variant = rule.xkb_variant_set ? rule.xkb_variant : NULL,
+		.options = rule.xkb_options_set ? rule.xkb_options : NULL,
+	};
 	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL,
-		XKB_KEYMAP_COMPILE_NO_FLAGS);
+	struct xkb_keymap *keymap = xkb_keymap_new_from_names(context,
+		&names, XKB_KEYMAP_COMPILE_NO_FLAGS);
 	wlr_keyboard_set_keymap(wlr_keyboard, keymap);
 	xkb_keymap_unref(keymap);
 	xkb_context_unref(context);
@@ -2517,6 +2529,56 @@ static void server_new_keyboard(struct jw_server *server,
 	wl_list_insert(&server->keyboards, &keyboard->link);
 }
 
+static void server_configure_pointer(struct jw_server *server,
+		struct wlr_input_device *device) {
+	if (!wlr_input_device_is_libinput(device)) {
+		return;
+	}
+	struct libinput_device *li = wlr_libinput_get_device_handle(device);
+	if (li == NULL) {
+		return;
+	}
+	bool touchpad = libinput_device_config_tap_get_finger_count(li) > 0;
+	jw_input_rule rule;
+	jw_input_config_match(&server->input_config, device->name,
+		touchpad ? "touchpad" : "pointer", &rule);
+	if (rule.tap_set && touchpad) {
+		libinput_device_config_tap_set_enabled(li, rule.tap
+			? LIBINPUT_CONFIG_TAP_ENABLED
+			: LIBINPUT_CONFIG_TAP_DISABLED);
+	}
+	if (rule.natural_scroll_set
+			&& libinput_device_config_scroll_has_natural_scroll(li)) {
+		libinput_device_config_scroll_set_natural_scroll_enabled(li,
+			rule.natural_scroll);
+	}
+	if (rule.left_handed_set) {
+		libinput_device_config_left_handed_set(li, rule.left_handed);
+	}
+	if (rule.dwt_set && touchpad) {
+		libinput_device_config_dwt_set_enabled(li, rule.dwt
+			? LIBINPUT_CONFIG_DWT_ENABLED
+			: LIBINPUT_CONFIG_DWT_DISABLED);
+	}
+	if (rule.middle_emulation_set && touchpad) {
+		libinput_device_config_middle_emulation_set_enabled(li,
+			rule.middle_emulation
+			? LIBINPUT_CONFIG_MIDDLE_EMULATION_ENABLED
+			: LIBINPUT_CONFIG_MIDDLE_EMULATION_DISABLED);
+	}
+	if (rule.accel_profile_set
+			&& libinput_device_config_accel_is_available(li)) {
+		libinput_device_config_accel_set_profile(li,
+			rule.accel_profile == JW_ACCEL_FLAT
+				? LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT
+				: LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE);
+	}
+	if (rule.pointer_accel_set
+			&& libinput_device_config_accel_is_available(li)) {
+		libinput_device_config_accel_set_speed(li, rule.pointer_accel);
+	}
+}
+
 static void server_new_input(struct wl_listener *listener, void *data) {
 	struct jw_server *server =
 		wl_container_of(listener, server, new_input);
@@ -2527,6 +2589,7 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 		break;
 	case WLR_INPUT_DEVICE_POINTER:
 		wlr_cursor_attach_input_device(server->cursor, device);
+		server_configure_pointer(server, device);
 		break;
 	default:
 		break;
@@ -3514,6 +3577,7 @@ int main(int argc, char *argv[]) {
 	wl_list_init(&server.ghosts);
 	jw_wm_init(&server.wm, headless_w > 0 ? headless_w : 1024,
 		headless_h > 0 ? headless_h : 768);
+	jw_input_config_load(&server.input_config);
 
 	server.wl_display = wl_display_create();
 	if (server.wl_display == NULL) {

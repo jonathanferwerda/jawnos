@@ -11,6 +11,13 @@ This slice covers:
   session bar.
 - `background.c` / `background.h` — the pure background helpers: `#RRGGBB`
   parsing and the 8-bit PPM P6 loader.
+- `input_config.c` / `input_config.h` — the pure parser and matcher for the
+  Sway `input "<selector>" { ... }` blocks (keyboard `xkb_layout`/
+  `xkb_variant`/`xkb_options`, pointer/touchpad `tap`, `natural_scroll`,
+  `left_handed`, `dwt`, `middle_emulation`, `accel_profile`, `pointer_accel`),
+  read from `$JAWNOS_SWAY_CONFIG` or `~/.config/sway/config` and its
+  `config.d/` so the Sway fallback and the compositor share one per-machine
+  input config.
 - `titlebar.c` / `titlebar.h` — pure dependency-free title-bar rendering: a
   5x7 bitmap font, focus-aware palette, label composition/truncation, bar
   geometry and the minimize/fullscreen/close control buttons with their
@@ -29,6 +36,10 @@ This slice covers:
   window leaves a short fading ghost so the close is animated
   even though the client unmapped immediately, and page surfaces animate
   geometry/pile moves like native windows.
+  `jawnos-compositor`, and at startup `main.c` loads the Sway input settings:
+  keyboards take the configured xkb layout/options and pointer/touchpad
+  devices apply the libinput settings (tap, natural scroll, left-handed, DWT,
+  middle emulation, accel profile and speed).
 - page-window registry: the Manager page reports its `.wind` windows over the
   `page_windows` bridge action; `ipc.c` stores them in `wm.c` beside native
   windows and `list` returns `kind:page`/`kind:native` rows ordered by stack.
@@ -122,6 +133,6 @@ and input resets idle.
 - Close/pile animations, JawnOS title bars and their window controls
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
-- Input/desktop conventions: touch/tablet, pointer/touchpad settings,
-  XWayland, multi-output layout, xdg-decoration, portal/screencopy,
-  `jawnos-display` support.
+- Input/desktop conventions: touch/tablet, XWayland, multi-output layout,
+  xdg-decoration, portal/screencopy, `jawnos-display` support (keyboard layout
+  and pointer/touchpad settings now come from the Sway config).

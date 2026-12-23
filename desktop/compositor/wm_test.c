@@ -4,6 +4,7 @@
 #include "config.h"
 #include "background.h"
 #include "titlebar.h"
+#include "input_config.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -554,8 +555,84 @@ static void test_titlebar_helpers(void) {
 		true));
 }
 
+static void test_input_config_parse_and_match(void) {
+	jw_input_config cfg;
+	jw_input_config_init(&cfg);
+	const char *text =
+		"# input settings\n"
+		"seat seat0 xcursor_theme breeze-cursors-snow 31\n"
+		"input \"*\" {\n"
+		"    tap disabled\n"
+		"}\n"
+		"input \"type:keyboard\" {\n"
+		"    xkb_layout us\n"
+		"    xkb_options ctrl:nocaps\n"
+		"}\n"
+		"input \"type:touchpad\" {\n"
+		"    tap enabled\n"
+		"    natural_scroll disabled\n"
+		"    dwt disabled\n"
+		"}\n"
+		"input \"type:pointer\" {\n"
+		"    accel_profile flat\n"
+		"    pointer_accel -0.25\n"
+		"}\n"
+		"input \"Some Mouse\" left_handed enabled\n";
+	CHECK(jw_input_config_parse_text(&cfg, text) == 5);
+	CHECK(cfg.count == 5);
+
+	jw_input_rule kbd;
+	jw_input_config_match(&cfg, "keyboard0", "keyboard", &kbd);
+	CHECK(kbd.xkb_layout_set && strcmp(kbd.xkb_layout, "us") == 0);
+	CHECK(kbd.xkb_options_set
+		&& strcmp(kbd.xkb_options, "ctrl:nocaps") == 0);
+	CHECK(kbd.tap_set && !kbd.tap);
+	CHECK(!kbd.accel_profile_set);
+
+	jw_input_rule pad;
+	jw_input_config_match(&cfg, "touchpad0", "touchpad", &pad);
+	CHECK(pad.tap_set && pad.tap);
+	CHECK(pad.natural_scroll_set && !pad.natural_scroll);
+	CHECK(pad.dwt_set && !pad.dwt);
+	CHECK(!pad.pointer_accel_set);
+
+	jw_input_rule ptr;
+	jw_input_config_match(&cfg, "mouse0", "pointer", &ptr);
+	CHECK(ptr.accel_profile_set && ptr.accel_profile == JW_ACCEL_FLAT);
+	CHECK(ptr.pointer_accel_set && ptr.pointer_accel == -0.25);
+	CHECK(ptr.tap_set && !ptr.tap);
+	CHECK(!ptr.left_handed_set);
+
+	jw_input_rule named;
+	jw_input_config_match(&cfg, "Some Mouse", "pointer", &named);
+	CHECK(named.left_handed_set && named.left_handed);
+	CHECK(named.tap_set && !named.tap);
+	CHECK(jw_input_selector_matches("type:pointer", "x", "pointer"));
+	CHECK(!jw_input_selector_matches("type:touchpad", "x", "pointer"));
+
+	char path[] = "/tmp/jw-input-cfg-XXXXXX";
+	int fd = mkstemp(path);
+	CHECK(fd >= 0);
+	if (fd >= 0) {
+		const char *body =
+			"input \"type:pointer\" {\n accel_profile flat\n}\n";
+		CHECK(write(fd, body, strlen(body)) == (ssize_t)strlen(body));
+		close(fd);
+		setenv("JAWNOS_SWAY_CONFIG", path, 1);
+		jw_input_config loaded;
+		CHECK(jw_input_config_load(&loaded));
+		jw_input_rule loaded_rule;
+		jw_input_config_match(&loaded, "mouse", "pointer", &loaded_rule);
+		CHECK(loaded_rule.accel_profile_set
+			&& loaded_rule.accel_profile == JW_ACCEL_FLAT);
+		unsetenv("JAWNOS_SWAY_CONFIG");
+		unlink(path);
+	}
+}
+
 int main(void) {
 	test_titlebar_helpers();
+	test_input_config_parse_and_match();
 	test_page_fills_usable_and_native_floats();
 	test_app_id_update_makes_page();
 	test_stack_focus_and_hit_test();
