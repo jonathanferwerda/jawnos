@@ -335,6 +335,14 @@ sub action_31042 {
 	# email, scoped to the chat group, so its sidebar carries only those sections
 	# and nothing the mailbox carries besides.
 	$c->stash('mail_scope' => 'chat');
+	if (($c->param('fragment') // '') eq 'recent') {
+		# the live rail: only the conversation list, fetched when a message lands
+		my $checked = &mail_checker($c);
+		my $recent = $checked->{'recent_chats'} || [];
+		my $unread = 0;
+		foreach my $rc ( @{$recent} ) { $unread += ($rc->{'unread'} || 0) if ref $rc eq 'HASH'; }
+		return $c->render(json => { ok => 1, html => $checked->{'contents'}, count => scalar @{$recent}, unread => $unread });
+	}
 	my $timestamp = $c->param('timestamp');
 	my $contents = &mail_checker($c)->{'contents'};
 	my $website = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'chat', contents => $contents }, $timestamp);

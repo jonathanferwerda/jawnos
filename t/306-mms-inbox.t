@@ -80,6 +80,7 @@ my $bridge = [ {
 	is $row->{'phone'}, '5551234567', 'the caller number is cleaned';
 	is $row->{'body'}, 'SEALED:Hi there', 'the body is sealed at rest';
 	is $row->{'status'}, 'inbox', 'the message is an inbox row';
+	is $row->{'seen'}, 'no', 'and starts unread';
 	my $atts = decode_json($row->{'attachments'});
 	is scalar @{$atts}, 1, 'the media part rides the message';
 	is $atts->[0]->{'f'}, '/tmp/pic.enc', 'the attachment names the sealed file';
@@ -115,6 +116,7 @@ my $bridge = [ {
 	is scalar @inserts, 2, 'the sent picture files one mailbox row';
 	my $sent = $inserts[1];
 	is $sent->{'status'}, 'sent', 'the row is an outgoing message';
+	ok !exists $sent->{'seen'}, 'an outgoing copy is not unread';
 	is $sent->{'manager_file'}, 'Me', 'the house author signs it';
 	is $sent->{'phone'}, '5551234567', 'it stays in the person\'s thread';
 	is $sent->{'message_id'}, 'mms:8', 'the system id dedupes it like an arrival';

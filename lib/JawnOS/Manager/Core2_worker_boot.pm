@@ -329,16 +329,27 @@ next unless ref $wsm eq 'HASH';
 		        next if JawnOS::Transport::tcp()
 		            && !JawnOS::Transport::token_ok($m->{'token'});
 
-					# one sender matches it against every tab's address
-					my $count = &mailws_sender($m);
+					# one sender matches it against every tab's address; the second value
+					# counts the tabs actually showing that conversation
+					my (undef, $viewed) = &mailws_sender($m);
 
 					# mail_arrival marked what the server just accepted: the tab socket
 					# hears it for the start menu dot, and when no mailbox is watching
-					# that thread the regular notification speaks
+					# that thread the regular notification speaks. A chat conversation
+					# on screen is reading the message as it lands, so it is not news.
 					if ($m->{'arrival'}) {
 						&Websocket::send('tab', { type => 'mail_arrival', uuid => $m->{'uuid'}, message => $m->{'arrival_message'}, timestamp => $m->{'timestamp'} || &subs::rightNow() });
-						unless ($count) {
-							&notification_sender({ app => 'mailbox', role => 'all', title => 'Mail', message => $m->{'arrival_message'} || 'New mail', image => '/images/decipherable/envelope.png' });
+						unless ($viewed) {
+							my $chat_msg = (!$m->{'email'}
+								&& (($m->{'contact'} || $m->{'mail_contact'} || '') ne 'pen')
+								&& ($m->{'phone'} || (($m->{'thread'} // '') =~ /^mms:/) || $m->{'contact'} || $m->{'mail_contact'})) ? 1 : 0;
+							&notification_sender({
+								app => ($chat_msg ? 'chat' : 'mailbox'),
+								role => 'all',
+								title => ($chat_msg ? 'Chat' : 'Mail'),
+								message => $m->{'arrival_message'} || 'New mail',
+								image => ($chat_msg ? '/images/make believe/phone_sms.png' : '/images/decipherable/envelope.png'),
+							});
 						}
 					}
 

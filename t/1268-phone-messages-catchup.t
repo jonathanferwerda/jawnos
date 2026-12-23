@@ -25,7 +25,7 @@ subs::preload('controller_builder');
 }
 
 my $now = 1_700_000_000_000;
-my (%cursors, %seen_mail, %seen_mms, @mail_inserts, @mms_inserts, @calls, $seed_row, $seed_mms);
+my (%cursors, %seen_mail, %seen_mms, @mail_inserts, @mms_inserts, @calls, $seed_row, $seed_mms, $tickets_seed);
 my $sms_bridge = [];
 my $mms_bridge = [];
 
@@ -58,6 +58,7 @@ sub world {
 	local *subs::db_query = sub {
 		my ($sql) = @_;
 		return FakeRows->new([]) if ($sql // '') =~ /from appointments/;
+		return FakeRows->new($tickets_seed ? [ $tickets_seed ] : []) if ($sql // '') =~ /from tickets/;
 		return FakeRows->new($seed_row ? [ $seed_row ] : []) if ($sql // '') =~ /from mailbox/ && ($sql // '') =~ /max\(timestamp\)/ && ($sql // '') !~ /mms:/;
 		return FakeRows->new($seed_mms ? [ $seed_mms ] : []) if ($sql // '') =~ /from mailbox/ && ($sql // '') =~ /mms:/;
 		return FakeRows->new([]);
@@ -109,6 +110,9 @@ sub world {
 	is(scalar @mail_inserts, 3, 'every missed row is filed');
 	is_deeply([ map { $_->{'body'} } @mail_inserts ], [ 'SEALED:earlier', 'SEALED:sent one', 'SEALED:later' ],
 		'rows are filed oldest first, not in the provider\'s newest-first order');
+	is($mail_inserts[0]{'seen'}, 'no', 'an inbox text is filed unread');
+	ok(!exists $mail_inserts[1]{'seen'}, 'a sent copy is not unread');
+	is($mail_inserts[2]{'seen'}, 'no', 'the later inbox text is unread too');
 	like($cursors{'sms_read_cursor'}, qr/"t":\s*3000/, 'the cursor moves to the newest row');
 	like($cursors{'sms_read_cursor'}, qr/"id":\s*7/, 'and remembers its row id');
 }
@@ -156,6 +160,17 @@ sub world {
 	like($cursors{'mms_read_cursor'}, qr/"id":\s*4/, 'and its id');
 }
 
+# ---- SMS: a person who holds a ticket files on that thread ------------------
+{
+	reset_state();
+	$tickets_seed = { uuid => 'ticket-1', name => 'Phone', app => 'phone' };
+	$sms_bridge = [ { id => 10, number => '5555550101', body => 'hello', received => 7000, type => 'inbox' } ];
+	world(sub { subs::sms_list_check(); });
+	is(scalar @mail_inserts, 1, 'the text is filed once');
+	is($mail_inserts[0]{'contact'}, 'ticket-1', 'on the person\'s open ticket thread');
+	is($mail_inserts[0]{'seen'}, 'no', 'and starts unread');
+}
+
 my $sync_src = do { open(my $fh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Sync.pm") or die $!; local $/; <$fh> };
 like($sync_src, qr/phone_store_read\.lock/, 'the read takes one cross-worker lock so racing triggers cannot duplicate a row');
 like($sync_src, qr/flock\(\$fh, LOCK_EX\)/, 'the lock waits for the other read to finish');
@@ -163,7 +178,7 @@ like($sync_src, qr/flock\(\$fh, LOCK_EX\)/, 'the lock waits for the other read t
 sub reset_state {
 	%cursors = (); %seen_mail = (); %seen_mms = ();
 	@mail_inserts = (); @mms_inserts = (); @calls = ();
-	$seed_row = undef; $seed_mms = undef;
+	$seed_row = undef; $seed_mms = undef; $tickets_seed = undef;
 	$sms_bridge = []; $mms_bridge = [];
 }
 

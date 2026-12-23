@@ -406,6 +406,25 @@
 	max-width: 100%;
 }
 
+/* A conversation with a message the person has not opened wears a count and a
+   bolder name, so the rail says which chats are still unread. */
+.chat_shell .chat_recent:not([data-unread="0"]) .chat_friend_name {
+	font-weight: 700;
+}
+
+.chat_shell .chat_unread_badge {
+	flex: 0 0 auto;
+	min-width: 18px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: #4f8cff;
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+	text-align: center;
+}
+
 .chat_shell .chat_friend {
 	display: flex;
 	align-items: center;

@@ -393,6 +393,9 @@ $(document).on('click', '#mail_hamburger', function() {
 		root.find('#mail_hamburger').attr('aria-expanded', open ? 'true' : 'false');
 		if (typeof chatMenuModeApply === 'function') { chatMenuModeApply(win); }
 		if (open && typeof chatScrollRestore === 'function') { chatScrollRestore(win); }
+		// opening or closing the phone drawer changes whether the open thread is
+		// on screen, so the socket reports the new viewing state
+		if (typeof mailWebSocketStart === 'function') { mailWebSocketStart(); }
 		mailScrollBottom('load', win);
 		return;
 	}
@@ -1473,6 +1476,33 @@ function mailAddressGrabber(el) {
 			address.phone = '';
 		}
 	}
+	// Chat hears every chat message on this socket so its recent list stays
+	// live, and names the conversation actually on screen so the server knows
+	// whether the message is being read or is unread news.
+	var win = mailWindowFor(el);
+	var chat_app = win.length && (win.attr('app') || '') === 'chat';
+	if (chat_app) {
+		var view = (typeof chatViewingIdentity === 'function') ? chatViewingIdentity(win) : null;
+		// dial, list and rooms are tuned channels, not conversations, so their
+		// construct picker stays the thing this socket watches
+		var construct_section = (section == 'dial' || section == 'list' || section == 'rooms');
+		address.chat_live = 1;
+		address.email = '';
+		if (!construct_section) { address.picker = ''; }
+		if (view) {
+			address.mail_contact = view.contact || '';
+			address.phone = view.phone || '';
+			address.mail_thread = view.thread || '';
+			address.picker = '';
+			address.chat_view = 1;
+		}
+		else {
+			address.mail_contact = '';
+			address.phone = '';
+			address.mail_thread = '';
+			delete address.chat_view;
+		}
+	}
 	return address;
 }
 
@@ -1526,7 +1556,7 @@ function mailWebSocketStart() {
 	// A loopback page gets a ws:// URL that already carries its token; the
 	// query separator therefore depends on the URL, not on a bare '?'.
 	var mailws_sep = (mail_ws_url.indexOf('?') >= 0) ? '&' : '?';
-	mailws = new WebSocket(mail_ws_url + mailws_sep + 'timestamp=' + timestamp + '&browser_tab=' + encodeURIComponent(browser_tab) + '&browser_tab_id=' + encodeURIComponent(browser_tab_id) + '&picker=' + encodeURIComponent(address.picker) + '&mail_contact=' + encodeURIComponent(address.mail_contact) + '&phone=' + encodeURIComponent(address.phone) + '&email=' + encodeURIComponent(address.email));
+	mailws = new WebSocket(mail_ws_url + mailws_sep + 'timestamp=' + timestamp + '&browser_tab=' + encodeURIComponent(browser_tab) + '&browser_tab_id=' + encodeURIComponent(browser_tab_id) + '&picker=' + encodeURIComponent(address.picker || '') + '&mail_contact=' + encodeURIComponent(address.mail_contact || '') + '&phone=' + encodeURIComponent(address.phone || '') + '&email=' + encodeURIComponent(address.email || '') + '&mail_thread=' + encodeURIComponent(address.mail_thread || '') + '&chat_live=' + encodeURIComponent(address.chat_live || '') + '&chat_view=' + encodeURIComponent(address.chat_view || ''));
 	mailwsLastAnswer = Date.now();
 	console.log('ws+() mail at ' + mail_ws_url + ' ' + address.mail_contact);
 	mailws.onopen = function (event) {
@@ -1557,7 +1587,12 @@ function mailWebSocketStart() {
 		if (data.type == 'message') {
 			var penElsewhere = penMessageForAnotherRoom(data.contact || data.mail_contact || '', data.conversation_uuid);
 			var penPinned = penElsewhere ? null : ((typeof penIsPinned === 'function') ? penIsPinned(mailwsWindow) : null);
-			if (data.envelope && !penElsewhere) {
+			// A Chat tab hears every chat message for its list; only the one
+			// belonging to the open conversation is drawn into the thread.
+			var chatWin = mailQuery(mailwsWindow, '.chat_shell').length > 0;
+			var chatMsg = chatWin && (typeof chatMessageIsChat === 'function') && chatMessageIsChat(data);
+			var chatMatches = !chatMsg || ((typeof chatMessageMatchesThread === 'function') && chatMessageMatchesThread(mailwsWindow, data));
+			if (data.envelope && !penElsewhere && chatMatches) {
 				// the pen's reply arrives after its placeholder, so a uuid already
 				// on screen is replaced instead of doubled. A delivery that carries
 				// no top-level uuid (a depublicizer pass, say) still names the
@@ -1575,12 +1610,13 @@ function mailWebSocketStart() {
 					mailQuery(mailwsWindow, '#mailbox').append(data.envelope);
 				}
 			}
-			if (!penElsewhere) {
+			if (!penElsewhere && chatMatches) {
 				if (typeof chatDressMessages === 'function') { chatDressMessages(mailwsWindow); }
 				if (penPinned !== false) { mailScrollBottom(undefined, mailwsWindow); }
 				if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
 				if (typeof penMailArrived === 'function') { penMailArrived(mailwsWindow, penPinned); }
 			}
+			if (chatMsg && typeof chatRecentRefresh === 'function') { chatRecentRefresh(mailwsWindow); }
 			last_mail_message = Date.now();
 			if ((data.contact || data.mail_contact || '') === 'pen') {
 				try { $(document).trigger('penRoomMessage', [{ conversation_uuid: data.conversation_uuid || '' }]); } catch (e) {}
@@ -1592,10 +1628,15 @@ function mailWebSocketStart() {
 			// messages that arrived while the socket was down, each with its own
 			// envelope rendered by the server
 			var penAny = false;
+			var chatWin = mailQuery(mailwsWindow, '.chat_shell').length > 0;
+			var chatAny = false;
 			$.each(data.messages, function(i,v) {
 				var elsewhere = penMessageForAnotherRoom(v.contact || '', v.conversation_uuid);
-				if (!elsewhere) { penAny = true; }
-				if (v.envelope && !elsewhere) {
+				var chatMsg = chatWin && (typeof chatMessageIsChat === 'function') && chatMessageIsChat(v);
+				var chatMatches = !chatMsg || ((typeof chatMessageMatchesThread === 'function') && chatMessageMatchesThread(mailwsWindow, v));
+				if (chatMsg) { chatAny = true; }
+				if (!elsewhere && chatMatches) { penAny = true; }
+				if (v.envelope && !elsewhere && chatMatches) {
 					mailQuery(mailwsWindow, '#mailbox').append(v.envelope);
 				}
 				last_mail_message = Date.now();
@@ -1606,6 +1647,7 @@ function mailWebSocketStart() {
 				if (typeof chatKeepPinned === 'function') { chatKeepPinned(mailwsWindow); }
 				if (typeof penMailArrived === 'function' && data.messages && data.messages.length) { penMailArrived(mailwsWindow, penPinned); }
 			}
+			if (chatAny && typeof chatRecentRefresh === 'function') { chatRecentRefresh(mailwsWindow); }
 			appointment_chron();
 		}
 		else if (data.type == 'writing') {

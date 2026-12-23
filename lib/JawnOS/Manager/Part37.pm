@@ -546,6 +546,31 @@ sub mailws_address($c, $picker) {
 		}
 	}
 	else {
+		my $chat_live = $c->param('chat_live');
+		my $chat_view = $c->param('chat_view');
+		if ($chat_live) { $address->{'chat_live'} = 1; }
+		if ($chat_view) {
+			# Chat registers the conversation it is showing: a ticket contact,
+			# the phone line and a group's thread id may all be present, and any
+			# one of them identifies the message. The list view sends only
+			# chat_live, so it hears every chat message without claiming to be
+			# reading one.
+			$address->{'chat_view'} = 1;
+			my $phone = $c->param('phone');
+			my $contact = $c->param('mail_contact');
+			my $thread = $c->param('mail_thread');
+			$address->{'thread'} = $thread if $thread && $thread =~ /^mms:/;
+			$address->{'phone'} = $phone if $phone && $phone ne 'null' && $phone ne 'undefined';
+			$address->{'contact'} = $contact if $contact && $contact ne 'null' && $contact ne 'undefined';
+			return $address;
+		}
+		if ($chat_live) {
+			# a dial/list Chat keeps its tuned construct channel as well
+			if ($picker && ref $picker eq 'HASH' && scalar keys %{$picker}) {
+				$address->{'picker'} = &mailws_constructs($picker);
+			}
+			return $address;
+		}
 		my $phone = $c->param('phone');
 		my $email = $c->param('email');
 		my $contact = $c->param('mail_contact');
@@ -604,6 +629,22 @@ sub mailws_group_addresses($thread) {
 
 sub mailws_address_matches($address, $m, $constructs) {
 	return 0 unless $address;
+	if ($address->{'chat_view'}) {
+		if (defined $m->{'thread'} && $m->{'thread'} =~ /^mms:/) {
+			return (defined $address->{'thread'} && $address->{'thread'} eq $m->{'thread'}) ? 1 : 0;
+		}
+		my $mcontact = $m->{'mail_contact'} || $m->{'contact'};
+		return 1 if defined $mcontact && length $mcontact
+			&& defined $address->{'contact'} && length $address->{'contact'}
+			&& $address->{'contact'} eq $mcontact;
+		my $ap = defined $address->{'phone'} ? $address->{'phone'} : '';
+		my $mp = defined $m->{'phone'} ? $m->{'phone'} : '';
+		$ap =~ s/\D+//g; $mp =~ s/\D+//g;
+		$ap =~ s/^1//; $mp =~ s/^1//;
+		return 1 if length $ap && length $mp && $ap eq $mp;
+		return 0;
+	}
+	return 0 if $address->{'chat_live'} && !$address->{'chat_view'} && !$address->{'picker'};
 	if ($m->{'thread'} && $m->{'thread'} =~ /^mms:/) {
 		return (defined $address->{'thread'} && $address->{'thread'} eq $m->{'thread'}) ? 1 : 0;
 	}
@@ -640,11 +681,21 @@ sub mailws_sender($m) {
 	# the browser as mojibake. Send characters, encoded once.
 	my $wire = $pmsg;
 	utf8::decode($wire) if !utf8::is_utf8($wire);
+	# A message that belongs to a chat conversation: its phone, a group thread,
+	# or a ticket/lora contact - not email (its thread is a mail header chain).
+	my $chat_msg = (!$m->{'email'}
+		&& (($m->{'contact'} || $m->{'mail_contact'} || '') ne 'pen')
+		&& ($m->{'phone'} || (($m->{'thread'} // '') =~ /^mms:/) || $m->{'contact'} || $m->{'mail_contact'})) ? 1 : 0;
 	my $sent = 0;
+	my $viewed = 0;
 	foreach my $bti ( keys %{$gb::mailws} ) {
 		my $entry = $gb::mailws->{$bti};
 		next unless $entry && $entry->{'tx'};
-		next unless &mailws_address_matches($entry->{'address'}, $m, $constructs);
+		my $address = $entry->{'address'} || {};
+		my $exact = &mailws_address_matches($address, $m, $constructs);
+		$exact = 0 if $address->{'chat_live'} && !$address->{'chat_view'} && !$address->{'picker'};
+		my $live = ($chat_msg && $address->{'chat_live'}) ? 1 : 0;
+		next unless $exact || $live;
 		my $ok = eval { $entry->{'tx'}->send($wire); 1 };
 		unless ($ok) {
 			warn "Worker $$: mail send failed for $bti: $@";
@@ -652,8 +703,13 @@ sub mailws_sender($m) {
 			next;
 		}
 		$sent++;
+		$viewed++ if $exact;
 	}
-	return $sent;
+	# A chat conversation open on screen has read the message as it lands.
+	if ($viewed && $chat_msg && ($m->{'status'} || '') eq 'inbox' && $m->{'uuid'}) {
+		eval { &subs::db_update('mailbox', { seen => 'yes' }, { uuid => $m->{'uuid'} }) };
+	}
+	return wantarray ? ($sent, $viewed) : $sent;
 }
 
 1;

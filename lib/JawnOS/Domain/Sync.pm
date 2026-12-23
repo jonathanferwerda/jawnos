@@ -1086,6 +1086,29 @@ my $phone_store_lock = sub {
 	return $fh;
 };
 
+# The open ticket (pass thread) a phone text belongs to, matched the way Chat's
+# recent list joins a number to its ticket: the ticket's name or app is the
+# person's app. A text from a person who holds a ticket files on that thread,
+# so the open conversation (keyed by the ticket) receives it live instead of
+# waiting for the thread to be opened again.
+my $ticket_for_app = sub {
+	my ($app) = @_;
+	return '' unless defined $app && length $app;
+	my $want = lc $app;
+	my $rows = eval { &subs::db_query('select uuid, name, app from tickets')->hashes } || [];
+	foreach my $t ( @{$rows || []} ) {
+		next unless ref $t eq 'HASH' && $t->{'uuid'};
+		my %keys;
+		foreach my $raw ( $t->{'app'}, $t->{'name'} ) {
+			next unless defined $raw && length $raw;
+			$keys{ lc $raw } = 1;
+			$keys{ lc(&subs::unformat_name($raw)) } = 1;
+		}
+		return $t->{'uuid'} if $keys{$want};
+	}
+	return '';
+};
+
 sub sms_list_check {
 my $returner = '';
 	if ($device eq 'mobile') {
@@ -1155,6 +1178,7 @@ my $returner = '';
 					my $status = $outgoing ? 'sent' : ($l->{'type'} eq 'draft' ? 'draft' : 'inbox');
 					my $author = ($outgoing || $l->{'type'} eq 'draft') ? (&subs::manager_file_maker() || '') : $sender;
 					my $suuid = &subs::random_string_creator(44);
+					my $ticket_uuid = &$ticket_for_app($app);
 					&subs::db_insert('mailbox', {
 						uuid => $suuid,
 						timestamp => $time,
@@ -1163,6 +1187,8 @@ my $returner = '';
 						manager_file => $author,
 						status => $status,
 						phone => $phone,
+						($ticket_uuid ? (contact => $ticket_uuid) : ()),
+						($status eq 'inbox' ? (seen => 'no') : ()),
 					});
 					# a delivered text is news; the person's own sent copy was already
 					# drawn when they sent it, so importing it must not announce it again
@@ -1171,6 +1197,7 @@ my $returner = '';
 							c => $c,
 							uuid => $suuid,
 							phone => $phone,
+							($ticket_uuid ? (contact => $ticket_uuid) : ()),
 							manager_file => $author,
 							body => $l->{'body'},
 							status => $status
@@ -1329,6 +1356,9 @@ my $returner = '';
 				my $sender = &subs::format_name($app);
 				my $author = $outgoing ? (&subs::manager_file_maker() || '') : $sender;
 				my $status = $outgoing ? 'sent' : 'inbox';
+				# a group stays on its thread id; a one-to-one text files on the
+				# person's open ticket when they hold one
+				my $ticket_uuid = $group_key ? '' : &$ticket_for_app($app);
 				&subs::db_insert('mailbox', {
 					uuid => $suuid,
 					timestamp => $time,
@@ -1339,6 +1369,8 @@ my $returner = '';
 					phone => $phone,
 					message_id => $message_id,
 					attachments => $attachments,
+					($ticket_uuid ? (contact => $ticket_uuid) : ()),
+					(!$outgoing ? (seen => 'no') : ()),
 					%group_row,
 				});
 				if (!$outgoing) {
@@ -1346,6 +1378,7 @@ my $returner = '';
 						c => $c,
 						uuid => $suuid,
 						phone => $phone,
+						($ticket_uuid ? (contact => $ticket_uuid) : ()),
 						manager_file => $sender,
 						body => $body,
 						status => 'inbox',

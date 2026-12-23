@@ -53,13 +53,16 @@ like( $part25, qr/my \$sort = \$ts \|\| /, 'a corrupted date falls back to the w
 
 # ---------------------------------------------------------------- the panel
 my $template = read_file("$root/templates/apps/chat.html.ep");
-my $recent_at = index($template, 'data-chat_group="recent"');
+my $recent_tpl = read_file("$root/templates/mail/chat_recent_group.html.ep");
+my $recent_at = index($template, "include 'mail/chat_recent_group'");
 my $people_at = index($template, 'data-chat_group="people"');
-cmp_ok($recent_at, '>', -1, 'the recent list is in the rail');
+cmp_ok($recent_at, '>', -1, 'the recent list group is in the rail');
 cmp_ok($people_at, '>', -1, 'the people list is in the rail');
 cmp_ok($recent_at, '<', $people_at, 'recent sits above people');
-like( $template, qr/class="chat_friend chat_recent"/, 'a recent row opens like a friend row' );
-like( $template, qr/chat_recent_preview/, 'and carries the last words' );
+like( $recent_tpl, qr/data-chat_group="recent"/, 'the recent group names its list' );
+like( $recent_tpl, qr/class="chat_friend chat_recent"/, 'a recent row opens like a friend row' );
+like( $recent_tpl, qr/chat_recent_preview/, 'and carries the last words' );
+like( $recent_tpl, qr/data-unread="<%= \$unread %>"/, 'and carries its unread count' );
 
 my $message = read_file("$root/templates/mail/message.html.ep");
 like( $message, qr/&subs::mail_message_incoming\(\$m, \$me\)/, 'the bubble asks the one direction rule' );

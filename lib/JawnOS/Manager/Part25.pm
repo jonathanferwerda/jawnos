@@ -235,7 +235,7 @@ sub mail_checker($c) {
 			$ticket_by_app{$key} ||= $t if length $key;
 		}
 		my $rows = &subs::db_query(
-			"select uuid, timestamp, server_time, status, phone, contact, body, manager_file, ost, thread, cc
+			"select uuid, timestamp, server_time, status, phone, contact, body, manager_file, ost, thread, cc, seen
 			 from mailbox
 			 where coalesce(status,'') not in ('ignored','draft')
 			   and coalesce(contact,'') != 'pen'
@@ -243,6 +243,7 @@ sub mail_checker($c) {
 			 order by rowid desc limit 2000"
 		)->hashes;
 		my %best;
+		my %unread;
 		foreach my $r ( @{$rows} ) {
 			my $contact = $r->{'contact'} || '';
 			my $ph = $r->{'phone'} || '';
@@ -297,6 +298,10 @@ sub mail_checker($c) {
 				}
 			}
 			next unless length $key;
+			# an incoming text the person has not opened yet is unread news
+			if (($r->{'status'} || '') eq 'inbox' && ($r->{'seen'} || '') eq 'no') {
+				$unread{$key}++;
+			}
 			my $ts = $r->{'timestamp'};
 			$ts = 0 unless defined $ts && $ts =~ /^\d+$/ && $ts > 0;
 			my $sort = $ts || (($r->{'server_time'} || 0) + 0);
@@ -311,6 +316,7 @@ sub mail_checker($c) {
 			};
 		}
 		foreach my $b ( values %best ) {
+			$b->{'unread'} = $unread{$b->{'key'}} || 0;
 			my $r = delete $b->{'row'};
 			my $body = &mail_text_chars(&subs::note_decrypter(&subs::suds_grabber(), $r->{'body'}, $r->{'ost'}));
 			$body =~ s/<br\s*\/?>/ /gi;
@@ -323,7 +329,17 @@ sub mail_checker($c) {
 		$recent_chats = [ sort { ($b->{'sort'} || 0) <=> ($a->{'sort'} || 0) } values %best ];
 		splice(@{$recent_chats}, 12) if scalar @{$recent_chats} > 12;
 	}
+	# The live Chat rail: the same rows as a fragment, fetched when a message
+	# lands so the list moves, previews and unread badges update without
+	# rebuilding the open conversation.
+	if (($c->param('fragment') // '') eq 'recent') {
+		return {
+			contents => $c->render_to_string(template => 'mail/chat_recent_group', recent_chats => $recent_chats),
+			recent_chats => $recent_chats,
+		};
+	}
 
+	my $chat_identity = {};
 	if ($settings->{'subsection'} eq 'list') {
 		# The list is every distinct address tuple the mailbox holds, built from
 		# whatever $gb::social_constructs names today, so adding or retiring a
@@ -367,6 +383,7 @@ sub mail_checker($c) {
 	elsif ($settings->{'subsection'} eq 'lora') {
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and contact = ? order by timestamp desc LIMIT 30', $timestamp, 'lora');
 		$main_title = 'LoRa';
+		$chat_identity = { contact => 'lora' };
 	}
 	elsif (length($thread || '') && $thread =~ /^mms:/) {
 		# a group is read by the phone's thread id, not by whoever spoke last
@@ -375,6 +392,7 @@ sub mail_checker($c) {
 		$q = \@trows;
 		$main_title = $group_name->(\@trows);
 		$main_title = &subs::lang('chat.sms') unless length $main_title;
+		$chat_identity = { thread => $thread };
 	}
 	elsif ($phone) {
 		$phone =~ s/\D+//gi;
@@ -391,6 +409,7 @@ sub mail_checker($c) {
 			$main_title = &subs::format_name($papps[0] || $phone);
 			$chat_unassigned = $phone;
 		}
+		$chat_identity = { phone => $phone };
 	}
 	elsif ($email) {
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and email = ? order by timestamp desc LIMIT 30', $timestamp, $email);
@@ -413,6 +432,7 @@ sub mail_checker($c) {
 			&subs::db_query('update mailbox set contact = ? where contact is null and phone = ?', $contact, $pn);
 		}
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and contact = ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 30', $timestamp, $contact);
+		$chat_identity = { contact => $contact };
 	}
 	else {
 		# the tuple is whatever the registry says now: a dial with a picker
@@ -429,6 +449,34 @@ sub mail_checker($c) {
 			sort { $a->{'order'} <=> $b->{'order'} } values %{$gb::social_constructs};
 	}
 	my $mails = ref($q) eq 'ARRAY' ? $q : ($q ? $q->hashes : []);
+	# Opening a Chat conversation marks its incoming texts read, so the rail's
+	# unread badge clears and a live message that lands here is not news. The
+	# identity is also what the socket reports as the conversation on screen.
+	my %identity_keys;
+	foreach my $k ( qw/thread phone contact/ ) {
+		my $v = $chat_identity->{$k};
+		$identity_keys{$k} = $v if defined $v && length $v;
+	}
+	if ($scope && $scope eq 'chat' && $privilege eq 'citizen' && scalar keys %identity_keys) {
+		if (length($identity_keys{'thread'} // '')) {
+			&subs::db_query('update mailbox set seen = ? where thread = ? and coalesce(status, \'\') = ? and coalesce(seen, \'\') != ?', 'yes', $identity_keys{'thread'}, 'inbox', 'yes');
+		}
+		elsif (length($identity_keys{'phone'} // '')) {
+			&subs::db_query('update mailbox set seen = ? where phone = ? and coalesce(status, \'\') = ? and coalesce(seen, \'\') != ?', 'yes', $identity_keys{'phone'}, 'inbox', 'yes');
+		}
+		elsif (length($identity_keys{'contact'} // '')) {
+			&subs::db_query('update mailbox set seen = ? where contact = ? and coalesce(status, \'\') = ? and coalesce(seen, \'\') != ?', 'yes', $identity_keys{'contact'}, 'inbox', 'yes');
+		}
+		foreach my $rc ( @{$recent_chats} ) {
+			next unless ref $rc eq 'HASH';
+			my $same = 0;
+			$same = 1 if length($identity_keys{'thread'} // '') && ($rc->{'thread'} || '') eq $identity_keys{'thread'};
+			$same = 1 if length($identity_keys{'phone'} // '') && ($rc->{'phone'} || '') eq $identity_keys{'phone'};
+			$same = 1 if length($identity_keys{'contact'} // '') && ($rc->{'uuid'} || '') eq $identity_keys{'contact'};
+			$rc->{'unread'} = 0 if $same;
+		}
+	}
+	$c->stash('chat_identity' => \%identity_keys);
 	&subs::subprocessor(sub {
 		foreach my $m ( @{$mails} ) {
 			# A public row is a word the house heard and may file. For an sms the
@@ -538,7 +586,7 @@ sub mail_checker($c) {
 		%{$combined_data}
 	);
 
-	return { contents => $contents, mail => $mails };
+	return { contents => $contents, mail => $mails, recent_chats => $recent_chats };
 }
 
 sub travel_nearby_items {

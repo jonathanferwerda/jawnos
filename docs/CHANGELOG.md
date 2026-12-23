@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6908 - chat: update the view live, mark unread conversations and notify
 - v0.1.6907 - docs: record the table Clock idle CPU/PSS measurement
 - v0.1.6906 - agent-write-mcp: widen jawnos_grep and bounce shell name greps
 - v0.1.6905 - chat: assign an unknown sms number to a person and reassign it on contact sync

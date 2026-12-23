@@ -77,9 +77,9 @@ like( $part25, qr/my \$thread = \$c->param\('mail_thread'\)/, 'the reader takes 
 like( $part25, qr/\$key = 'g:' \. \$r->\{'thread'\}/, 'a group row keys on its thread, not its sender' );
 like( $part25, qr/\$thread_key = \$r->\{'thread'\}/, 'the row hands the thread to the template' );
 like( $part25, qr/thread = \? and coalesce\(status,/, 'a group thread is read back by its thread id' );
-like( $part25, qr/,\s*thread, cc\n/, 'the recent list reads both group columns' );
+like( $part25, qr/,\s*thread, cc, seen\n/, 'the recent list reads both group columns' );
 
-my $template = read_file("$root/templates/apps/chat.html.ep");
+my $template = read_file("$root/templates/mail/chat_recent_group.html.ep");
 like( $template, qr/thread="<%= \$rc->\{'thread'\} \|\| '' %>"/, 'the recent row carries the thread' );
 
 # ---------------------------------------------------------------- the page

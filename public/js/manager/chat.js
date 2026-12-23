@@ -4,6 +4,7 @@
      02_search.js - the header search field: people/phones and message matches
      03_photos.js - the conversation photo viewer: full window, swipe, L/R and keys
      04_assign.js - assign an unassigned number to a person from the chat
+     05_live.js - live conversations, unread badges and the Recent rail refresh
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The Chat app. It is the mailbox's conversation sections as an app of its own -

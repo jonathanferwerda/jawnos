@@ -502,6 +502,22 @@ sub action_45571 {
 			if (($address->{'contact'} // '') eq 'pen') {
 				$q = &subs::db_fresh('select * from pen_messages where timestamp > ? and contact = ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 20', $last_message, 'pen');
 			}
+			elsif ($address->{'chat_live'} && !$address->{'chat_view'}) {
+				# a Chat list tab missed every conversation's news while it was away
+				$q = &subs::db_fresh("select * from mailbox where timestamp > ? and coalesce(status, '') != 'ignored' and coalesce(contact, '') != 'pen' and ((phone is not null and phone != '') or (contact is not null and contact != '')) order by timestamp desc LIMIT 50", $last_message);
+			}
+			elsif ($address->{'chat_view'}) {
+				my (@where, @bind);
+				if (($address->{'thread'} // '') =~ /^mms:/) { push @where, 'thread = ?'; push @bind, $address->{'thread'}; }
+				if (length($address->{'contact'} // '')) { push @where, 'contact = ?'; push @bind, $address->{'contact'}; }
+				if (length($address->{'phone'} // '')) { push @where, 'phone = ?'; push @bind, $address->{'phone'}; }
+				if (scalar @where) {
+					$q = &subs::db_fresh("select * from mailbox where timestamp > ? and coalesce(status, '') != 'ignored' and (" . join(' or ', @where) . ") order by timestamp desc LIMIT 30", $last_message, @bind);
+				}
+				else {
+					$q = &subs::db_fresh('select * from mailbox where timestamp > ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 20', $last_message);
+				}
+			}
 			elsif ($address->{'thread'}) {
 				$q = &subs::db_fresh('select * from mailbox where timestamp > ? and thread = ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 20', $last_message, $address->{'thread'});
 			}
@@ -535,6 +551,10 @@ sub action_45571 {
 					$mess->{'subject'} = &mail_text_chars(&subs::note_decrypter(&subs::session_suds($c), $mess->{'subject'}, $mess->{'ost'}));
 				}
 				$mess->{'decrypted'} = 'yes';
+				# an open Chat conversation is reading the message as it arrives
+				if ($address->{'chat_view'} && ($mess->{'status'} // '') eq 'inbox' && $mess->{'uuid'}) {
+					eval { &subs::db_update('mailbox', { seen => 'yes' }, { uuid => $mess->{'uuid'} }) };
+				}
 				$mess->{'envelope'} = $c->render_to_string(
 					template => 'mail/message',
 					'm' => $mess,

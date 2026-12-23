@@ -12,7 +12,8 @@
 <%# the message partial reads the stash (so it is still defined when the
     decryption pass re-renders a single envelope later) %>
 <% $c->stash('chat_ui' => $chat); %>
-<div id="conversation"<% if ($chat) { %> class="chat_thread"<% } else { %> style="width:99%;height:89%;border-width:2px;border-radius:5px;border:solid;bottom:5px;<% if ($incoming_data->{'sidebar'} == 1) { %>display:none;<% } %>"<% } %>>
+<% my $chat_ident = $c->stash('chat_identity') || {}; %>
+<div id="conversation"<% if ($chat) { %> class="chat_thread"<% } else { %> style="width:99%;height:89%;border-width:2px;border-radius:5px;border:solid;bottom:5px;<% if ($incoming_data->{'sidebar'} == 1) { %>display:none;<% } %>"<% } %> data-chat-contact="<%= $chat_ident->{'contact'} || '' %>" data-chat-phone="<%= $chat_ident->{'phone'} || '' %>" data-chat-thread="<%= $chat_ident->{'thread'} || '' %>">
 	<div id="mailbox_realtime_controls" style="display:none;">
 		<img id="mailbox_audio" src="<%= &subs::icon_for('/images/make believe/microphone.png') %>" hint="Microphone" class="little_thumb">
 		<img id="mailbox_video" src="<%= &subs::icon_for('/images/make believe/camera.png') %>" hint="Camera" class="little_thumb">

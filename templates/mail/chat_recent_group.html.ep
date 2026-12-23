@@ -1,0 +1,30 @@
+<%# Chat's Recent rail group: the conversations that have spoken lately, newest
+    first. Shared by the Chat panel and the live fragment /manager/chat?fragment=recent
+    so a message that lands moves its row, updates the preview and marks the
+    conversation unread without rebuilding the open thread. Expects $recent_chats. %>
+<% no warnings 'uninitialized'; %>
+<% my $recent = ref $recent_chats eq 'ARRAY' ? $recent_chats : []; %>
+<div class="chat_rail_group" id="chat_recent_group">
+	<button type="button" class="chat_rail_subhead" data-chat_group="recent" aria-expanded="true">
+		<span class="chat_rail_subhead_label"><%= &subs::lang('chat.recent') %></span>
+		<span class="chat_rail_subhead_meta"><span class="chat_rail_count" data-reading="chat.recent_count"><%= scalar @{$recent} %></span><span class="chat_rail_chevron" aria-hidden="true">&#9662;</span></span>
+	</button>
+	<div class="chat_rail_list" data-chat_group_body="recent" data-chat-scroll="recent">
+		<div id="chat_recent">
+			<% foreach my $rc ( @{$recent} ) { %>
+				<% my $fallback = $rc->{'kind'} eq 'sms' ? &subs::lang('chat.sms') : $rc->{'kind'} eq 'lora' ? &subs::lang('chat.lora') : &subs::lang('chat.tickets'); %>
+				<% my $preview = length($rc->{'preview'} || '') ? $rc->{'preview'} : $fallback; %>
+				<% my $unread = $rc->{'unread'} || 0; %>
+				<div class="chat_friend chat_recent" uuid="<%= $rc->{'uuid'} %>" phone="<%= $rc->{'phone'} %>" thread="<%= $rc->{'thread'} || '' %>" data-section="<%= $rc->{'section'} %>" data-kind="<%= $rc->{'kind'} %>" data-unread="<%= $unread %>" name="<%= $rc->{'name'} %>">
+					<span class="chat_friend_avatar"><% if (length($rc->{'picture'} || '')) { %><img src="<%= $rc->{'picture'} %>" alt=""><% } else { %><%= substr($rc->{'name'}, 0, 1) %><% } %></span>
+					<span class="chat_friend_text">
+						<span class="chat_friend_name"><%= $rc->{'name'} %></span>
+						<span class="chat_friend_meta chat_recent_preview"><% if (!$rc->{'incoming'}) { %><%= &subs::lang('people.me') %>: <% } %><%= $preview %></span>
+					</span>
+					<% if ($unread) { %><span class="chat_unread_badge" title="<%= &subs::ui('Unread messages') %>" aria-label="<%= &subs::ui('Unread messages') %>"><%= $unread > 99 ? '99+' : $unread %></span><% } %>
+					<span class="time chat_recent_when" timestamp="<%= $rc->{'timestamp'} %>"></span>
+				</div>
+			<% } %>
+		</div>
+	</div>
+</div>
