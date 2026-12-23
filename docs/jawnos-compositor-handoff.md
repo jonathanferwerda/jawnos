@@ -7,7 +7,8 @@ solid on the table. This file is the handoff map: what exists, how to run and
 test it, the contracts to keep, and what is next.
 
 Related docs: `docs/desktop-wayland.md` (the wider Sway/desktop plan),
-`desktop/wayland/README.md` (the Sway setup guide),
+`docs/compositor-backed-engine.md` (the scene engine and per-window content
+surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 `desktop/compositor/README.md` (the compositor's short README).
 
 ## What exists
@@ -190,7 +191,7 @@ from that run remain under `/tmp/jawnos-compositor-test-*`.
 2. **Window chrome/effects:** JawnOS top navbars/decoration, open/close/pile
    animations and per-window surfaces or compositor quads so native apps
    interleave with page windows. The wm policy already has the geometry/stack
-   model to build on.
+   model to build on. Design and slices: `docs/compositor-backed-engine.md`.
 3. **Input/desktop conventions:** touch/tablet, pointer/touchpad settings from
    the Sway config, XWayland; multi-output layout and config;
    xdg-decoration/CSD; portal/screencopy/screenshot; session-lock protocol and

@@ -132,7 +132,7 @@ second line of defence.
 
 ## 5. Non-goals
 
-- **Not writing an engine.** JawnOS hosts engines; it does not grow a renderer.
+- **Not writing a browser engine.** JawnOS hosts web engines; it does not grow an HTML/CSS/JS renderer. The compositor's own scene engine (background, chrome, native pilot screens) is a separate layer, designed in `docs/compositor-backed-engine.md`.
 - **Not forking Chromium.** A fork is an engine with an unbounded maintenance tail, and it would not
   make the seam smaller.
 - **Not changing D7 today.** Qt WebEngine remains the default and only supported engine
@@ -147,7 +147,9 @@ second line of defence.
 
 **Qt WebEngine is the default; WebKitGTK is an opt-in second engine** (D7 amended). The
 narrower point is that the shell should be able to host a second engine without becoming a second
-shell: a second engine is an implementation of the one seam, not a second shell.
+shell: a second engine is an implementation of the one seam, not a second shell. The
+compositor-backed scene engine (`docs/compositor-backed-engine.md`) consumes this seam per window;
+it does not change the browser-engine choice.
 
 The 2026-12-11 renderer work is a reminder of why: a dead renderer is a host problem the shell now
 recovers from (`desktop/jawnos_desktop/qt_shell.py`, `renderProcessTerminated`), not a reason to swap

@@ -439,4 +439,5 @@ render/effect layer; it is not a Sway fork.
   chrome/animations and per-window surfaces or compositor quads so native
   apps interleave with the page's windows. See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and
-  table test procedure.
+  table test procedure; the compositor-backed engine design and its slices
+  are in `docs/compositor-backed-engine.md`.

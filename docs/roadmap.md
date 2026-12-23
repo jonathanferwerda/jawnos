@@ -85,6 +85,7 @@ below owns the decision; the other document links to it instead of restating or 
 | Persona, temperament and the Guide's character | `docs/personality-roadmap.md` | `docs/affect-roadmap.md` supplies feelings and prosody; this doc owns the character and its face |
 | House-shared workspaces | `docs/workspaces-house.md` | `docs/remote-desktop-protocol.md` (window picture and input) |
 | Desktop session (Sway), native apps and windows | `docs/desktop-wayland.md` | `desktop/wayland/README.md` is the setup guide; `docs/workspace-per-window-apps.md` owns in-page windows |
+| Compositor scene engine and per-window content surfaces | `docs/compositor-backed-engine.md` | `docs/jawnos-compositor-handoff.md` owns compositor contracts; `docs/webengine-interface.md` owns the capability seam |
 | Page refreshes after a code update | `docs/refresh-roadmap.md` | `docs/AGENTS-restart.md` owns when a landing restarts the tree; this file owns how few landings still make a refresh |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 
@@ -94,6 +95,7 @@ below owns the decision; the other document links to it instead of restating or 
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
+| `docs/compositor-backed-engine.md` | **design** | compositor scene engine, per-window content surfaces, engine slices and CPU targets |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
 | `docs/memory-index.md` | **built — first slice** | the Guide's machine-local index over Notes and appointment notes, its `find` fallback, and the `all-minilm` vs granite benchmark |
 | `docs/guide-contract.md` | **built — first slice** | the twelve-verb Guide contract (six core and six record verbs), its semantic candidate resolver, the rollback setting and the replay harness |
