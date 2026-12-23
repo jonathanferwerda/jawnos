@@ -226,6 +226,8 @@ struct jw_server {
 
 	enum jw_cursor_mode cursor_mode;
 	struct jw_toplevel *grabbed_toplevel;
+	bool touch_drag;
+	int32_t touch_drag_id;
 	bool tablet_pointer_down;
 	double grab_x, grab_y;
 	struct wlr_box grab_geobox;
@@ -3242,10 +3244,13 @@ static bool titlebar_press(struct jw_server *server, uint32_t button,
 	return true;
 }
 
-/* Touch taps on a title bar only press a control button; dragging needs a
- * tracked touch id, which is not wired yet. */
+/* Touch presses on a title bar focus its window, tap a control button, or
+ * drag the window with the tracked touch id. */
 static bool titlebar_touch_press(struct jw_server *server, double lx,
-		double ly) {
+		double ly, int32_t touch_id) {
+	if (server->touch_drag) {
+		return false;
+	}
 	int bx = 0, by = 0;
 	struct jw_toplevel *bar = titlebar_toplevel_at(server, lx, ly,
 		&bx, &by);
@@ -3253,10 +3258,22 @@ static bool titlebar_touch_press(struct jw_server *server, double lx,
 		return false;
 	}
 	focus_toplevel(server, bar);
-	if (!bar->is_page_surface
-			&& jw_titlebar_button_at(bar->titlebar_width, bx, by)
-				!= JW_TITLEBAR_BUTTON_NONE) {
+	if (bar->is_page_surface) {
+		return true;
+	}
+	if (jw_titlebar_button_at(bar->titlebar_width, bx, by)
+			!= JW_TITLEBAR_BUTTON_NONE) {
 		titlebar_click(server, bar, bx, by);
+		return true;
+	}
+	if ((bar->xdg_toplevel != NULL || bar->x11_surface != NULL)
+			&& bar->scene_tree != NULL) {
+		server->grabbed_toplevel = bar;
+		server->cursor_mode = JW_CURSOR_MOVE;
+		server->grab_x = lx - bar->scene_tree->node.x;
+		server->grab_y = ly - bar->scene_tree->node.y;
+		server->touch_drag = true;
+		server->touch_drag_id = touch_id;
 	}
 	return true;
 }
@@ -3264,15 +3281,18 @@ static bool titlebar_touch_press(struct jw_server *server, double lx,
 static void reset_cursor_mode(struct jw_server *server) {
 	server->cursor_mode = JW_CURSOR_PASSTHROUGH;
 	server->grabbed_toplevel = NULL;
+	server->touch_drag = false;
+	server->touch_drag_id = -1;
 }
 
-static void process_cursor_move(struct jw_server *server) {
+static void process_cursor_move_at(struct jw_server *server, double cx,
+		double cy) {
 	struct jw_toplevel *toplevel = server->grabbed_toplevel;
 	if (toplevel == NULL) {
 		return;
 	}
-	int x = (int)(server->cursor->x - server->grab_x);
-	int y = (int)(server->cursor->y - server->grab_y);
+	int x = (int)(cx - server->grab_x);
+	int y = (int)(cy - server->grab_y);
 	toplevel->animating = false;
 	toplevel->anim_open = false;
 	toplevel->disp_x = x;
@@ -3286,6 +3306,10 @@ static void process_cursor_move(struct jw_server *server) {
 		rect.y = y;
 		jw_wm_set_geometry(&server->wm, toplevel->wm_id, rect);
 	}
+}
+
+static void process_cursor_move(struct jw_server *server) {
+	process_cursor_move_at(server, server->cursor->x, server->cursor->y);
 }
 
 static void process_cursor_resize(struct jw_server *server) {
@@ -3487,7 +3511,7 @@ static void server_cursor_touch_down(struct wl_listener *listener,
 		}
 		return;
 	}
-	if (titlebar_touch_press(server, lx, ly)) {
+	if (titlebar_touch_press(server, lx, ly, event->touch_id)) {
 		return;
 	}
 	double sx = 0.0, sy = 0.0;
@@ -3508,15 +3532,20 @@ static void server_cursor_touch_motion(struct wl_listener *listener,
 		wl_container_of(listener, server, cursor_touch_motion);
 	struct wlr_touch_motion_event *event = data;
 	notify_activity(server);
+	double lx = 0.0, ly = 0.0;
+	wlr_cursor_absolute_to_layout_coords(server->cursor,
+		&event->touch->base, event->x, event->y, &lx, &ly);
+	if (!server->locked && server->touch_drag
+			&& event->touch_id == server->touch_drag_id) {
+		process_cursor_move_at(server, lx, ly);
+		return;
+	}
 	struct wlr_seat *seat = server->seat;
 	struct wlr_touch_point *point = wlr_seat_touch_get_point(seat,
 		event->touch_id);
 	if (point == NULL) {
 		return;
 	}
-	double lx = 0.0, ly = 0.0;
-	wlr_cursor_absolute_to_layout_coords(server->cursor,
-		&event->touch->base, event->x, event->y, &lx, &ly);
 	double sx = 0.0, sy = 0.0;
 	struct wlr_surface *surface = NULL;
 	if (server->locked) {
@@ -3536,6 +3565,9 @@ static void server_cursor_touch_up(struct wl_listener *listener,
 		wl_container_of(listener, server, cursor_touch_up);
 	struct wlr_touch_up_event *event = data;
 	notify_activity(server);
+	if (server->touch_drag && event->touch_id == server->touch_drag_id) {
+		reset_cursor_mode(server);
+	}
 	wlr_seat_touch_notify_up(server->seat, event->time_msec,
 		event->touch_id);
 }
@@ -3546,6 +3578,9 @@ static void server_cursor_touch_cancel(struct wl_listener *listener,
 		wl_container_of(listener, server, cursor_touch_cancel);
 	struct wlr_touch_cancel_event *event = data;
 	notify_activity(server);
+	if (server->touch_drag && event->touch_id == server->touch_drag_id) {
+		reset_cursor_mode(server);
+	}
 	wlr_seat_touch_notify_up(server->seat, event->time_msec,
 		event->touch_id);
 }

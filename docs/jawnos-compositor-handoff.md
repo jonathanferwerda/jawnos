@@ -24,7 +24,7 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Output config | `desktop/compositor/config.c` / `config.h` | reads `output NAME mode WxH`, `output NAME position X Y`, `output NAME scale S` and `output NAME enable|disable` (plus `output * ...` wildcard rules) from the per-machine config dir (`config` then `config.d/*.conf` sorted by name; later lines win); fixed mode when offered, custom mode otherwise; scale is applied at output enable and a configured position places the output in the layout instead of auto placement; a disabled output is not enabled or placed. The output whose layout box contains origin 0,0 is primary and supplies the WM usable area (other outputs still get layers, background, lock surfaces and per-output `screenshot`); removing an output destroys its scene output and layout entry and re-arranges. Runtime mode/enable changes and output state requests share `output_attach_layout_scene`/`output_detach_layout_scene` and re-arrange |
 | Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` + `desktop/jawnos_desktop/compositor_ctl.py` | on the compositor session reads outputs over IPC (`outputs`), enables a disabled output and sets safe modes with `output <name> enable` / `output <name> mode <WxH>` for `--once`/`--list`/`--cycle`/`--watch`; Sway keeps `swaymsg`, X11 keeps `xrandr` |
 | Input settings | `desktop/compositor/input_config.c` / `input_config.h` + `main.c` (`server_new_keyboard`, `server_configure_pointer`) | reads the Sway `input "<selector>" { ... }` blocks from `$JAWNOS_SWAY_CONFIG` else `~/.config/sway/config` + `config.d/`: keyboard xkb layout/variant/options and pointer/touchpad tap, natural scroll, left-handed, DWT, middle emulation, accel profile and pointer speed via libinput. Rule order and selectors (`type:keyboard`, `type:pointer`, `type:touchpad`, `*`, device name) follow Sway |
-| Touch and tablet | `desktop/compositor/main.c` (`server_new_input`, `server_new_touch`, `server_cursor_touch_*`, `server_cursor_tablet_*`, `titlebar_touch_press`, `titlebar_press`) | touch devices attach to the cursor and forward to `wl_touch` through `wlr_seat_touch_notify_down/motion/up/frame` (surface-local coords, lock surface target while locked, title-bar control buttons tap like a click); the seat advertises `TOUCH` while a touch device is attached. Tablet tools attach to the cursor and are emulated as a left pointer: proximity/axis warp the cursor, tip maps to `BTN_LEFT`, side buttons forward as pointer buttons, and title-bar buttons/drag work. Tablet pads, tablet-v2 (pressure/tilt) and touch title-bar dragging are still open |
+| Touch and tablet | `desktop/compositor/main.c` (`server_new_input`, `server_new_touch`, `server_cursor_touch_*`, `server_cursor_tablet_*`, `titlebar_touch_press`, `titlebar_press`) | touch devices attach to the cursor and forward to `wl_touch` through `wlr_seat_touch_notify_down/motion/up/frame` (surface-local coords, lock surface target while locked, title-bar control buttons tap like a click); a non-button title-bar press starts a drag tracked by touch id (`process_cursor_move_at` moves the window in layout coords, up/cancel resets); the seat advertises `TOUCH` while a touch device is attached. Tablet tools attach to the cursor and are emulated as a left pointer: proximity/axis warp the cursor, tip maps to `BTN_LEFT`, side buttons forward as pointer buttons, and title-bar buttons/drag work. Tablet pads and tablet-v2 (pressure/tilt) are still open |
 | XWayland | `desktop/compositor/main.c` (`server_new_xwayland_surface`, `x11_surface_*`, `xwayland_ready`) | `wlr_xwayland_create(..., lazy=true)` starts XWayland on demand and exports `DISPLAY`; X11 windows join the same `toplevels` list and `wm.c` model as native Wayland toplevels (floating, frame/title bar, focus, IPC `list`/`close`/`minimize`/`fullscreen`, Guide capture). Geometry is pushed back with `wlr_xwayland_surface_configure`; title/class, configure/move/resize/minimize/maximize/fullscreen/activate requests are handled; override-redirect windows are placed directly without a frame or model row. XWayland restarts lazily when its last client leaves (`Restarting Xwayland (lazy)`), so a connection/closing check should cover the session |
 | Window IPC | `desktop/compositor/ipc.c` / `ipc.h` | user-only Unix socket, one text command per connection, one JSON line per response |
 | Per-window capture | `desktop/compositor/main.c` (`capture_region_ppm`, `ipc_snapshot_cb`, `ipc_screenshot_cb`) | `snapshot <id> <path> [scale]` composites the toplevel's scene subtree (subsurfaces/popups, transform, source box, destination size, opacity) into a binary PPM P6 with returned `x`/`y` origin; `screenshot <path> [output]` captures the visible output; both refuse while locked |
@@ -382,6 +382,13 @@ Found and fixed here: clean exit segfaulted in `wlr_xwayland_destroy` (from a
 direct `xwayland->seat` write) and in `output_destroy` after the scene was
 freed; `jawnos-compositor-ctl status` printed nothing.
 
+Headless verification 2026-12-23 (table, touch title-bar drag):
+`sh desktop/compositor/build.sh` compiles with `-Werror`; the headless
+compositor starts, `status` answers, and `SIGTERM` exits 0 removing its
+socket. Touch drag is tracked by touch id and moves the window in layout
+coordinates (`t/jawnos-compositor.t` source assertions); a real touch-device
+drag on the table is still to be exercised.
+
 Live compositor session 2026-12-23 (table, v0.1.6947, LightDM): the compositor,
 services, polkit, wallpaper, shell, idle, usage and desktop started;
 `/run/user/1000/jawnos-compositor.sock` appeared; output DP-3 ran at 1366x768
@@ -455,9 +462,10 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
    work). Design and slices: `docs/compositor-backed-engine.md`.
 2. **Input/desktop conventions:** xdg-decoration/CSD;
    portal/screencopy/screenshot (keyboard layout and pointer/touchpad settings
-   come from the Sway config; touch, tablet-as-pointer, XWayland and per-output
-   enable/hotplug rules are in — tablet-v2 pressure/tilt, tablet pads and
-   touch title-bar drag remain; `jawnos-display` configures the compositor too).
+   come from the Sway config; touch, tablet-as-pointer, touch title-bar drag,
+   XWayland and per-output enable/hotplug rules are in — tablet-v2
+   pressure/tilt and tablet pads remain; `jawnos-display` configures the
+   compositor too).
    (`ext-session-lock-v1`, idle/inhibit, the padlock lock
    client and DPMS are in now; the live LightDM lock/unlock by another device's
    fingerprint is verified on the table.)

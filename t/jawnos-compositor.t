@@ -221,6 +221,16 @@ like($main_c, qr/wlr_seat_touch_notify_down\(server->seat, surface,/,
 like($main_c, qr/wlr_seat_touch_notify_motion\(seat,/,
 	'with drag motion in surface coordinates');
 like($main_c, qr/server_cursor_touch_cancel/, 'and cancel/up end the point');
+like($main_c, qr/static bool titlebar_touch_press\(struct jw_server \*server, double lx,\n\t\tdouble ly, int32_t touch_id\)/,
+	'a touch title-bar press tracks the touch id');
+like($main_c, qr/server->touch_drag_id = touch_id;/,
+	'and starts a drag from the title bar');
+like($main_c, qr/static void process_cursor_move_at\(struct jw_server \*server, double cx,/,
+	'moving a window from layout coordinates');
+like($main_c, qr/server->touch_drag\n\t\t\t&& event->touch_id == server->touch_drag_id/,
+	'touch motion drags the grabbed window');
+like($main_c, qr/if \(server->touch_drag && event->touch_id == server->touch_drag_id\) \{\n\t\treset_cursor_mode\(server\);/,
+	'and touch up/cancel ends the drag');
 like($main_c, qr/case WLR_INPUT_DEVICE_TABLET:/,
 	'tablet tools attach to the cursor too');
 like($main_c, qr/server_cursor_tablet_tip/,
