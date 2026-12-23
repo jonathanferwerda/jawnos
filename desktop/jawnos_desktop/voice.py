@@ -1132,7 +1132,7 @@ class EchoCancel:
         self.sync_streams(force=True)
         return True
 
-    def start(self, input_setting="", resolved_input=""):
+    def start(self, input_setting="", resolved_input="", lower_source=True):
         if self.active():
             return True
         self.recover()
@@ -1158,7 +1158,8 @@ class EchoCancel:
         self.master_sink = master_sink
         self.master_source = source_master
         self.follow_default_source = follow
-        original = _source_volume_percent(source_master)
+        original = (_source_volume_percent(source_master) if lower_source
+                    else None)
         self.source_volume = (original if original is not None
                               and original > AEC_MIC_VOLUME else None)
         self.at = time.monotonic()
@@ -1952,11 +1953,24 @@ class Daemon:
                       if self.resolved_input
                       == str(self.engine.get("aec_node") or "") else "")
         if engine_aec:
-            if self.aec.active():
-                self._stop_aec()
             self.engine_aec = True
             self._engine_mic_lower(str(self.engine.get("input") or ""))
-            self.log.info("listening through the engine's echo-cancelled microphone")
+            setting = self.settings.get("input") or ""
+            # The engine's canceller already removes most of its own output.
+            # A WebRTC stage over its cleaned source removes the residual echo
+            # the fast room filter leaves, so a song's speech cannot wake the
+            # gate; the engine has already lowered the microphone, so this
+            # stage does not lower the source again.
+            if (self.aec.active()
+                    and self.aec.matches(setting, self.resolved_input)):
+                self.log.info("listening through the engine's echo-cancelled microphone (WebRTC residual stage)")
+                return
+            if self.aec.active():
+                self.aec.stop()
+            if self.aec.start(setting, self.resolved_input, lower_source=False):
+                self.log.info("listening through the engine's echo-cancelled microphone (WebRTC residual stage)")
+            else:
+                self.log.info("listening through the engine's echo-cancelled microphone")
             return
         self._engine_mic_restore()
         setting = self.settings.get("input") or ""

@@ -224,16 +224,18 @@ through. The fallback is a few thousand arithmetic ops a tick in pure Python,
 with no FFT and no extra model.
 
 When the audio engine owns the machine and its plan has a local `voice` source,
-the listener follows the engine's published `jawn_voice_aec.monitor` instead and
-loads no module: the engine subtracts its own output block from the microphone
-with its pure-Rust echo canceller and publishes the cleaned voice on a private
-null sink (`engine/src/aec.rs`, `engine/src/voice.rs`). An empty setting
-(system default) follows that node too, since an ALSA duplex plan hides the
-card's PipeWire capture node. It holds the engine's microphone source at 30%
-while it listens and restores the source on stop. An engine restart or backend
-change unloads and recreates the private sink; PipeWire moves the open capture
-stream to the default source instead of ending it, so the listener checks the
-stream's real source every few seconds and reopens the expected node.
+the listener follows the engine's published `jawn_voice_aec.monitor`: the engine
+subtracts its own output block from the microphone with its pure-Rust echo
+canceller and publishes the cleaned voice on a private null sink
+(`engine/src/aec.rs`, `engine/src/voice.rs`), and the listener runs a WebRTC
+residual stage over that source using the default sink as reference. An empty
+setting (system default) follows that node too, since an ALSA duplex plan hides
+the card's PipeWire capture node. It holds the engine's microphone source at 30%
+while it listens and restores the source on stop; on an ALSA card it lowers the
+card's `Capture` control by 10.5 dB instead. An engine restart or backend change
+unloads and recreates the private sink; PipeWire moves the open capture stream to
+the default source instead of ending it, so the listener checks the stream's real
+source every few seconds and reopens the expected node.
 
 The spoken turn goes to the same `voice_brain` the watch and Pen page use, so it
 can act — play/pause, appointments, notes — and ask its own confirmation, not

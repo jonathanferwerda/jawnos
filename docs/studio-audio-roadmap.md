@@ -61,10 +61,11 @@ nothing else, and publishes the cleaned mono voice into a private null sink
 (`engine/src/voice.rs`). A silent reference block freezes the filter update, so a
 pause between songs or speech keeps the learned room path instead of letting
 room noise pull it away. The status reports `voice`, `voice_id` and
-`voice_source`; the desktop listener's `input: engine` follows that node and
-skips `module-echo-cancel`, falling back to the module when the plan or engine
-does not publish it, and reopens its capture when PipeWire moves the stream
-after the engine recreates the sink. A voice source needs the card's capture even with no route
+`voice_source`; the desktop listener's `input: engine` follows that node, runs its
+own WebRTC residual suppressor over the cleaned source, falls back to the module
+when the plan or engine does not publish it, and reopens its capture when PipeWire
+moves the stream after the engine recreates the sink. A voice source needs the card's
+capture even with no route
 of its own, so `SystemMix::plan_mode` keeps a managed machine on `duplex`.
 
 **Where a guitar stands, 2026-11-17.** Everything below the browser works: capture at 2.7 ms on

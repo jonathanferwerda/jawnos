@@ -62,16 +62,20 @@ silence while the person speaking over it passes through. The fallback is a few 
 arithmetic ops a tick in pure Python, with no FFT and no second model.
 
 When the audio engine owns the machine and the plan declares a local `voice` source,
-the listener captures the engine's published `jawn_voice_aec.monitor` instead and does
-not load the PipeWire module at all. The engine subtracts its own output block from the
-microphone with a pure-Rust echo canceller, plays the cleaned voice into a private null
-sink, and reports the source as `voice_source` in its status; `input: engine` follows it
-until the engine or plan goes away, then falls back to the module path, and an empty
-(system default) setting follows it too because an ALSA duplex plan hides the card's
-PipeWire capture node. While it runs the listener holds the engine's microphone source
-at 30% and restores it on stop, the same protection against clipping the captured echo;
-on an ALSA card, where there is no PipeWire source volume, it lowers the card's own
-`Capture` control by the same 10.5 dB and restores it.
+the listener captures the engine's published `jawn_voice_aec.monitor`: the engine
+subtracts its own output block from the microphone with a pure-Rust echo canceller,
+plays the cleaned voice into a private null sink, and reports the source as
+`voice_source` in its status. The listener then runs the PipeWire `module-echo-cancel`
+WebRTC stage over that cleaned source as a residual suppressor, using the machine's
+default sink as its reference, so speech from a song or from JawnOS itself cannot
+wake the gate; `input: engine` follows it until the engine or plan goes away, then
+falls back to the module path, and an empty (system default) setting follows it too
+because an ALSA duplex plan hides the card's PipeWire capture node. While it runs the
+listener holds the engine's microphone source at 30% and restores it on stop, the
+same protection against clipping the captured echo; on an ALSA card, where there is
+no PipeWire source volume, it lowers the card's own `Capture` control by the same
+10.5 dB and restores it; the residual WebRTC stage does not lower the cleaned source
+a second time.
 Because an engine restart or backend change unloads and recreates that private sink,
 the daemon confirms every few seconds that its capture stream is still on the node it
 opened (`pactl list source-outputs`): PulseAudio/PipeWire move an orphaned stream to

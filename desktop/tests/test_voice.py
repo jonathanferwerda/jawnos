@@ -1315,7 +1315,7 @@ class EngineTests(unittest.TestCase):
         status = voice.audio_engine_status()
         self.assertEqual(voice.engine_voice_node(status), "")
 
-    def test_the_engine_canceller_skips_the_module_and_falls_back(self):
+    def test_the_engine_canceller_stacks_a_webrtc_residual_stage(self):
         daemon = voice.Daemon()
         daemon.settings = dict(voice.DEFAULTS)
         daemon.settings["input"] = "engine"
@@ -1323,7 +1323,7 @@ class EngineTests(unittest.TestCase):
                          "aec": True, "aec_node": "jawn_voice_aec.monitor"}
         daemon.resolved_input = voice.resolve_input(daemon.settings, daemon.engine)
         with mock.patch.object(daemon.aec, "active", return_value=False), \
-                mock.patch.object(daemon.aec, "start") as start, \
+                mock.patch.object(daemon.aec, "start", return_value=True) as start, \
                 mock.patch.object(voice, "_source_volume_percent", return_value=56), \
                 mock.patch.object(voice, "_pactl_source_names",
                                   return_value={"alsa_input.usb-Mic"}), \
@@ -1331,7 +1331,8 @@ class EngineTests(unittest.TestCase):
             daemon._ensure_aec()
             self.assertTrue(daemon.engine_aec)
             self.assertTrue(daemon._echo_active())
-            start.assert_not_called()
+            start.assert_called_once_with("engine", "jawn_voice_aec.monitor",
+                                          lower_source=False)
             self.assertEqual(daemon.resolved_input, "jawn_voice_aec.monitor")
             self.assertIn(mock.call("set-source-volume", "alsa_input.usb-Mic",
                                     "30%", timeout=2), pactl.call_args_list)
