@@ -2,7 +2,8 @@
 //!
 //! The style model covers the properties layout needs first: `display`,
 //! `color`, `background`/`background-color`, `font-size`, `text-align`,
-//! `margin`/`padding`/`border` (shorthand and sides), `width` and `height`.
+//! `margin`/`padding`/`border` (shorthand and sides), `width` (pixels or a
+//! percentage of the containing block), `min-width`/`max-width` and `height`.
 //! Inheritance covers `color`, `font-size` (as a text scale) and `text-align`.
 
 use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
@@ -25,6 +26,14 @@ pub struct Edges {
     pub left: i32,
 }
 
+/// A CSS length as declared: pixels or a percentage of the containing block's
+/// content width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Length {
+    Px(i32),
+    Percent(i32),
+}
+
 /// The resolved style for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
@@ -40,8 +49,12 @@ pub struct ComputedStyle {
     pub border: Edges,
     /// Border colour; `None` paints the text `color` (CSS currentcolor).
     pub border_color: Option<Color>,
-    /// Optional explicit content width in pixels.
-    pub width: Option<i32>,
+    /// Optional explicit content width (pixels or a percentage).
+    pub width: Option<Length>,
+    /// Optional minimum content width (pixels or a percentage).
+    pub min_width: Option<Length>,
+    /// Optional maximum content width (pixels or a percentage).
+    pub max_width: Option<Length>,
     /// Optional explicit content height in pixels.
     pub height: Option<i32>,
 }
@@ -65,6 +78,8 @@ impl ComputedStyle {
             border: Edges::default(),
             border_color: None,
             width: None,
+            min_width: None,
+            max_width: None,
             height: None,
         }
     }
@@ -82,6 +97,8 @@ impl ComputedStyle {
             border: Edges::default(),
             border_color: None,
             width: None,
+            min_width: None,
+            max_width: None,
             height: None,
         }
     }
@@ -205,8 +222,18 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             }
         }
         "width" => {
-            if let Some(px) = parse_length(value) {
-                style.width = Some(px.max(0));
+            if let Some(length) = parse_length_unit(value) {
+                style.width = Some(length);
+            }
+        }
+        "min-width" => {
+            if let Some(length) = parse_length_unit(value) {
+                style.min_width = Some(length);
+            }
+        }
+        "max-width" => {
+            if let Some(length) = parse_length_unit(value) {
+                style.max_width = Some(length);
             }
         }
         "height" => {
@@ -396,6 +423,20 @@ fn apply_border_side(side: &mut i32, border_color: &mut Option<Color>, value: &s
     }
 }
 
+/// Parse a CSS length in pixels (`0`, `12px`, `-2px`) or a percentage of the
+/// containing block (`50%`); other units are ignored.
+pub fn parse_length_unit(value: &str) -> Option<Length> {
+    let value = value.trim();
+    if let Some(percent) = value.strip_suffix('%') {
+        let digits = percent.trim_start_matches('-');
+        if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return percent.parse::<i32>().ok().map(|pct| Length::Percent(pct.max(0)));
+        }
+        return None;
+    }
+    parse_length(value).map(|px| Length::Px(px.max(0)))
+}
+
 /// Parse a CSS length in pixels (`0`, `12px`, `-2px`); other units are ignored.
 pub fn parse_length(value: &str) -> Option<i32> {
     let value = value.trim();
@@ -506,8 +547,19 @@ mod tests {
         let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.margin, Edges { top: 2, right: 4, bottom: 6, left: 8 });
         assert_eq!(style.padding, Edges { top: 3, right: 3, bottom: 3, left: 3 });
-        assert_eq!(style.width, Some(12));
+        assert_eq!(style.width, Some(Length::Px(12)));
         assert_eq!(style.height, Some(20));
+    }
+
+    #[test]
+    fn parses_percent_and_min_max_widths() {
+        let sheet = StyleSheet::parse(
+            "div { width: 50%; min-width: 20px; max-width: 80% }",
+        );
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.width, Some(Length::Percent(50)));
+        assert_eq!(style.min_width, Some(Length::Px(20)));
+        assert_eq!(style.max_width, Some(Length::Percent(80)));
     }
 
     #[test]

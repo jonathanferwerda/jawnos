@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6935 - engine: jawn-web percentage width and min/max width clamping
 - v0.1.6934 - compositor: touch and tablet input via the seat and cursor
 - v0.1.6933 - engine: jawn-web explicit width and border box model
 - v0.1.6932 - compositor: read keyboard and pointer settings from the Sway config

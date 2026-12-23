@@ -123,9 +123,11 @@ is green; their builds are comparisons, not the base.
    `src/layout.rs` (block/inline layout, wrapping, alignment, painting into the
    retained scene), `examples/render.rs` (PPM). `Page::parse`, `Page::scene`,
    `Page::frame`, `render_html`. No VM backend, networking, images or forms yet.
-   **CSS/layout breadth started 2026-12-23:** explicit `width` and `border`
-   (shorthand, sides, width and colour with currentcolor default) resolve in
-   `src/style.rs` and size/paint the border box in `src/layout.rs`.
+   **CSS/layout breadth started 2026-12-23:** `width` (pixels or percent),
+   `min-width`/`max-width` and `border` (shorthand, sides, width and colour with
+   currentcolor default) resolve in `src/style.rs`; `src/layout.rs` resolves
+   percentages against the containing block, clamps by the min/max widths and
+   sizes/paints the border box.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
@@ -136,7 +138,7 @@ is green; their builds are comparisons, not the base.
    `docs/compositor-backed-engine.md` slice 4);
    DOM mutation/events; an embedded V8 or SpiderMonkey backend behind the
    landed `JsRuntime` seam (`jawnjs` long-term, locked 2026-12-23); CSS
-   breadth (anonymous inline boxes, min/max sizes, floats/flex/grid);
+   breadth (anonymous inline boxes, floats/flex/grid);
    images/replaced elements; forms/focus; networking/fetch/WebSocket;
    storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.

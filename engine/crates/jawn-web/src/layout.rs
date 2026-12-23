@@ -1,17 +1,17 @@
 //! Block/inline layout and painting into the B retained scene.
 //!
 //! This first slice lays out normal-flow blocks (width from the containing
-//! block or an explicit `width`, margins/padding/borders, optional `height`)
-//! and inline text runs with simple whitespace collapsing and word wrapping.
-//! Backgrounds and borders become scene fills and text becomes scene text
-//! nodes, so the same damage/idle/host machinery in `jawn-ui` presents
-//! `jawn-web` output.
+//! block, a declared `width` in pixels or percent, `min-width`/`max-width`
+//! clamping, margins/padding/borders, optional `height`) and inline text runs
+//! with simple whitespace collapsing and word wrapping. Backgrounds and
+//! borders become scene fills and text becomes scene text nodes, so the same
+//! damage/idle/host machinery in `jawn-ui` presents `jawn-web` output.
 
 use jawn_ui::{text_size, Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
-use crate::style::{compute_style, ComputedStyle, Display};
+use crate::style::{compute_style, ComputedStyle, Display, Length};
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
 pub fn render_scene(
@@ -76,6 +76,14 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
 
 struct Layout<'a> {
     sheet: &'a StyleSheet,
+}
+
+/// Resolve a declared length against the containing block's content width.
+fn resolve_length(length: Length, basis: i32) -> i32 {
+    match length {
+        Length::Px(px) => px.max(0),
+        Length::Percent(pct) => (((basis as i64) * (pct as i64)) / 100).max(0) as i32,
+    }
 }
 
 impl<'a> Layout<'a> {
@@ -157,12 +165,18 @@ impl<'a> Layout<'a> {
         let box_x = x + margin.left;
         let box_y = y + margin.top;
         let outer_width = (available_width - margin.left - margin.right).max(0);
-        let content_width = match style.width {
-            Some(width) => width,
+        let mut content_width = match style.width {
+            Some(width) => resolve_length(width, available_width),
             None => {
                 (outer_width - border.left - border.right - padding.left - padding.right).max(0)
             }
         };
+        if let Some(min_width) = style.min_width {
+            content_width = content_width.max(resolve_length(min_width, available_width));
+        }
+        if let Some(max_width) = style.max_width {
+            content_width = content_width.min(resolve_length(max_width, available_width));
+        }
         let border_width =
             content_width + padding.left + padding.right + border.left + border.right;
         let content_x = box_x + border.left + padding.left;
@@ -555,5 +569,34 @@ mod tests {
         );
         let frame = render_frame(&document, &sheet, 40, 30);
         assert_eq!(frame.pixel(0, 0), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn percentage_width_resolves_against_the_containing_block() {
+        let document = parse("<div class=\"outer\"><div class=\"inner\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".outer { width: 40px; padding: 2px; } .inner { width: 50%; height: 6px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        // Outer content is 40 wide, the inner block is 50% = 20, offset by padding 2.
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(21, 2), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(22, 2), Color::WHITE);
+    }
+
+    #[test]
+    fn min_and_max_width_clamp_the_resolved_width() {
+        let document = parse("<div class=\"a\"></div><div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".a { width: 10%; min-width: 20px; height: 5px; background: #ff0000; } \
+             .b { width: 100%; max-width: 12px; height: 5px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        // a: min-width 20 beats 10% of 40 = 4.
+        assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::WHITE);
+        // b sits below a: max-width 12 beats 100% of 40.
+        assert_eq!(frame.pixel(11, 5), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(12, 5), Color::WHITE);
     }
 }
