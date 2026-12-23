@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 jawn-ui = { path = "../jawn-ui" }
+native-tls = { version = "0.2", optional = true }
 
 [[example]]
 # Runs a real page with the typed route bridge installed on SpiderMonkey.
@@ -26,6 +27,8 @@ wayland = ["jawn-ui/wayland"]
 # Link the system SpiderMonkey 128 through c/spidermonkey_shim.cpp; build.rs
 # needs MOZJS_INCLUDE_DIR and MOZJS_LIB_DIR (docs/compositor-backed-engine.md).
 spidermonkey = []
+# Link the system OpenSSL through native-tls for HTTPS and wss:// transports.
+native-tls = ["dep:native-tls"]
 
 [[bin]]
 name = "jawn-web"

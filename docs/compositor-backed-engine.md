@@ -579,7 +579,7 @@ channel) remain.
   `storage_isolates_origins_and_respects_quota`,
   `storage_and_cookie_host_functions_cross_the_runtime_seam`,
   `run_scripts_for_url_installs_storage_and_cookies`) and
-  `t/2105-jawn-web-engine.t`. IndexedDB, profiles and the HTTP cache remain.
+  `t/2105-jawn-web-engine.t`. IndexedDB and profiles remain.
 - **A5 fetch core landed 2026-12-23:** `src/net.rs` resolves relative URLs
   (`resolve_url`), models HTTP/1.1 requests and responses (`HeaderMap`,
   `HttpRequest::to_http1`, `HttpResponse::parse_http1` with Content-Length and
@@ -602,7 +602,8 @@ channel) remain.
   `credentials_and_cors_rules_gate_cookies_and_cross_origin`,
   `fetch_host_functions_expose_status_body_header_and_url`,
   `tcp_transport_fetches_a_plain_http_response`) and
-  `t/2105-jawn-web-engine.t`. TLS transports and the HTTP cache remain.
+  `t/2105-jawn-web-engine.t`. WebSocket `wss://`, TLS and the HTTP cache follow
+  below.
 - **A5 WebSocket and XHR landed 2026-12-23:** `src/websocket.rs` implements
   RFC 6455 (SHA-1/base64 handshake keys and accept validation,
   `handshake_request`/`validate_handshake`, masked/unmasked `Frame` encode and
@@ -621,8 +622,31 @@ channel) remain.
   (`xhr_sends_request_and_exposes_response_state`,
   `xhr_records_errors_and_requires_open_before_headers_or_send`,
   `xhr_host_functions_cross_the_runtime_seam`) plus `t/2105-jawn-web-engine.t`.
-  The JS `WebSocket` event-loop binding, `wss://` TLS transports, async XHR
-  streaming and the HTTP cache remain.
+  The JS `WebSocket` event-loop binding remains.
+- **A5 cache, async XHR streaming and TLS landed 2026-12-23:** `src/cache.rs`
+  adds `HttpCache` (method+URL with `Vary` variants, `Cache-Control`
+  `no-store`/`no-cache`/`max-age`, `Expires` dates, `ETag`/`Last-Modified`
+  validators and oldest-entry eviction) wired into `Network::fetch`: fresh
+  entries skip the transport, stale validators add
+  `If-None-Match`/`If-Modified-Since` and merge `304` onto the cached body,
+  and `HttpResponse::from_cache` marks cache returns. `src/xhr.rs` adds
+  `send_async`/`XhrHub::pump` streaming with partial `responseText` bytes,
+  chunked `progress`/`readystatechange`/`load`/`error`/`loadend` events to a
+  registered global handler, abort, and the `open(method, url, async)` shim.
+  Cargo feature `native-tls` links the system OpenSSL through `native-tls` for
+  `NativeTlsTransport` (HTTPS and plain HTTP) and `websocket::connect_tls`
+  (`wss://`); the default build stays dependency-free. Tests: the crate's
+  cache tests (`parses_http_dates_for_expires`,
+  `fresh_cache_entries_skip_the_transport`,
+  `validators_revalidate_with_304_and_refresh_freshness`,
+  `no_store_is_never_cached_and_vary_separates_variants`,
+  `cache_api_handles_invalidate_and_limits`), async XHR tests
+  (`xhr_async_streaming_pumps_chunks_and_events`,
+  `xhr_async_abort_and_transport_error_finish_the_request`) and feature tests
+  (`native_tls_transport_builds_and_reports_unreachable_https`,
+  `tls_websocket_builds_a_wss_request_and_reports_unreachable_handshake`) plus
+  `t/2105-jawn-web-engine.t`. The JS WebSocket event-loop binding, async XHR
+  host-loop wiring and persistent cache storage remain.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -758,7 +782,7 @@ channel) remain.
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (floats, flex wrap, grid, percentage padding/margins, text stack),
   images/replaced elements, form control layout/focus/IME,
-  WebSocket/XHR and TLS transports, profiles/HTTP cache/IndexedDB, media/canvas/WebAudio,
+  WebSocket event-loop/host transports, profiles/IndexedDB/persistent cache, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6962 - engine: jawn-web HTTP cache, async XHR streaming and native TLS transport
 - v0.1.6961 - engine: add per-window solo/coordinator switch
 - v0.1.6960 - compositor: per-output enable rules, runtime enable/disable and hotplug relayout
 - v0.1.6959 - engine: add A2 pseudo-classes and form-control painting

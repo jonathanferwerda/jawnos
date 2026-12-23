@@ -8,11 +8,13 @@
 //! `SceneCache`; page `<script>` elements run through the neutral `JsRuntime`
 //! seam; the default build compiles in no JavaScript backend yet. A page owns
 //! its origin-scoped storage (`storage.rs`: cookies, localStorage and
-//! sessionStorage), fetch policy/transport (`net.rs`), `XMLHttpRequest`
-//! (`xhr.rs`) and the WebSocket client (`websocket.rs`).
-//! Images, media and full form-control layout are later slices while the
-//! legacy engines stay the fallback.
+//! sessionStorage), fetch policy/transport with an HTTP cache (`net.rs`,
+//! `cache.rs`), `XMLHttpRequest` with queued async streaming (`xhr.rs`) and the
+//! WebSocket client (`websocket.rs`; the optional `native-tls` feature adds
+//! HTTPS and `wss://`). Images, media and full form-control layout are later
+//! slices while the legacy engines stay the fallback.
 
+mod cache;
 mod css;
 mod dom;
 mod events;
@@ -32,6 +34,7 @@ mod xhr;
 
 use jawn_ui::{FrameBuffer, Scene};
 
+pub use cache::{CacheLookup, HttpCache};
 pub use css::{
     AttributeOperator, AttributeSelector, Combinator, Declaration, PseudoClass, Rule, Selector,
     SelectorTarget, StyleSheet,
@@ -49,6 +52,8 @@ pub use net::{
     OfflineTransport, RedirectMode, RequestInit, RequestMode, ScriptedTransport, TcpTransport,
     Transport, FETCH_SHIM_JS, MAX_REDIRECTS,
 };
+#[cfg(feature = "native-tls")]
+pub use net::NativeTlsTransport;
 pub use route_bridge::{
     build_call, LineRouteTransport, RouteBridge, RouteCall, RouteTransport,
     ROUTE_HOST_FUNCTION, ROUTE_SHIM_JS,
@@ -73,6 +78,8 @@ pub use websocket::{
     MessageAssembler, OpCode, WebSocket, WebSocketError, WebSocketMessage, WebSocketState,
     WebSocketStream, WEBSOCKET_GUID,
 };
+#[cfg(feature = "native-tls")]
+pub use websocket::connect_tls;
 pub use xhr::{XhrHub, XhrReadyState, XmlHttpRequest, XHR_SHIM_JS};
 
 /// A parsed page: its live DOM and the CSS collected from `<style>` elements.

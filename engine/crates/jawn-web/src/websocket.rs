@@ -474,23 +474,26 @@ fn request_target(url: &str) -> String {
     }
 }
 
-/// Build the HTTP/1.1 Upgrade request for a `ws://` URL. The request uses the
-/// equivalent `http://` URL so the shared HTTP/1.1 serializer writes the right
-/// `Host` and target.
+/// Build the HTTP/1.1 Upgrade request for a `ws://` or `wss://` URL. The
+/// request uses the equivalent `http://` or `https://` URL so the shared
+/// HTTP/1.1 serializer writes the right `Host` and target.
 pub fn handshake_request(ws_url: &str, client_key: &str) -> Result<HttpRequest, WebSocketError> {
     let origin = parse_origin(ws_url)
         .ok_or_else(|| WebSocketError::Protocol(format!("invalid websocket URL: {ws_url}")))?;
-    if origin.scheme != "ws" {
-        return Err(WebSocketError::Protocol(format!(
-            "{}:// needs a TLS-capable host websocket transport",
-            origin.scheme
-        )));
-    }
+    let http_scheme = match origin.scheme.as_str() {
+        "ws" => "http",
+        "wss" => "https",
+        other => {
+            return Err(WebSocketError::Protocol(format!(
+                "{other}:// is not a websocket scheme"
+            )))
+        }
+    };
     let authority = match origin.port {
         Some(port) => format!("{}:{port}", origin.host),
         None => origin.host.clone(),
     };
-    let http_url = format!("http://{authority}{}", request_target(ws_url));
+    let http_url = format!("{http_scheme}://{authority}{}", request_target(ws_url));
     let mut headers = HeaderMap::new();
     headers.insert("Upgrade", "websocket");
     headers.insert("Connection", "Upgrade");
@@ -778,6 +781,58 @@ pub fn connect_tcp(url: &str) -> Result<WebSocket, WebSocketError> {
     WebSocket::handshake(Box::new(TcpStreamIo { stream }), url)
 }
 
+#[cfg(feature = "native-tls")]
+struct TlsStreamIo {
+    stream: native_tls::TlsStream<TcpStream>,
+}
+
+#[cfg(feature = "native-tls")]
+impl WebSocketStream for TlsStreamIo {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, WebSocketError> {
+        self.stream
+            .read(buffer)
+            .map_err(|error| WebSocketError::Transport(error.to_string()))
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), WebSocketError> {
+        self.stream
+            .write_all(bytes)
+            .map_err(|error| WebSocketError::Transport(error.to_string()))
+    }
+
+    fn flush(&mut self) -> Result<(), WebSocketError> {
+        self.stream
+            .flush()
+            .map_err(|error| WebSocketError::Transport(error.to_string()))
+    }
+}
+
+/// Connect to a `wss://` URL over TLS (`native-tls`) and perform the handshake.
+#[cfg(feature = "native-tls")]
+pub fn connect_tls(url: &str) -> Result<WebSocket, WebSocketError> {
+    let origin = parse_origin(url)
+        .ok_or_else(|| WebSocketError::Protocol(format!("invalid websocket URL: {url}")))?;
+    if origin.scheme != "wss" {
+        return Err(WebSocketError::Protocol(format!(
+            "{}:// is not a TLS websocket URL",
+            origin.scheme
+        )));
+    }
+    let address = format!("{}:{}", origin.host, origin.port.unwrap_or(443));
+    let stream = TcpStream::connect(&address)
+        .map_err(|error| WebSocketError::Transport(format!("connect {address}: {error}")))?;
+    let timeout = Duration::from_secs(15);
+    stream.set_read_timeout(Some(timeout)).ok();
+    stream.set_write_timeout(Some(timeout)).ok();
+    let connector = native_tls::TlsConnector::new()
+        .map_err(|error| WebSocketError::Transport(format!("TLS connector: {error}")))?;
+    let domain = origin.host.trim_start_matches('[').trim_end_matches(']');
+    let stream = connector
+        .connect(domain, stream)
+        .map_err(|error| WebSocketError::Transport(format!("TLS handshake {address}: {error}")))?;
+    WebSocket::handshake(Box::new(TlsStreamIo { stream }), url)
+}
+
 /// A byte-stream wrapper shared between a client and a test/server handle.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryStream {
@@ -1015,6 +1070,21 @@ mod tests {
         assert_eq!(client.state(), WebSocketState::Closed);
         let close_echo = stream.written();
         assert!(decode_frame(&close_echo).unwrap().is_some());
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[test]
+    fn tls_websocket_builds_a_wss_request_and_reports_unreachable_handshake() {
+        let request = handshake_request("wss://example.com/chat", "key").unwrap();
+        assert_eq!(request.url, "https://example.com/chat");
+        assert!(handshake_request("http://example.com/", "key").is_err());
+        match connect_tls("wss://127.0.0.1:1/ws") {
+            Err(error) => {
+                let text = error.to_string().to_lowercase();
+                assert!(text.contains("connect") || text.contains("transport"), "{text}");
+            }
+            Ok(_) => panic!("unexpected TLS websocket connection"),
+        }
     }
 
     #[test]

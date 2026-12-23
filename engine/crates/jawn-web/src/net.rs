@@ -3,11 +3,13 @@
 //! The engine owns the request policy — URL resolution, headers, cookie
 //! attachment/storage, redirects, credentials and a CORS response check — and
 //! hands the wire exchange to a `Transport`. The default build carries a
-//! plain-HTTP `TcpTransport`; TLS and platform sockets plug in behind the same
-//! trait. `HttpRequest::to_http1` and `HttpResponse::parse_http1` implement the
+//! plain-HTTP `TcpTransport`; the optional `native-tls` feature adds
+//! `NativeTlsTransport` for `https://`, and platform sockets plug in behind the
+//! same trait. `HttpCache` supplies fresh entries and `304` revalidation.
+//! `HttpRequest::to_http1` and `HttpResponse::parse_http1` implement the
 //! HTTP/1.1 wire format (Content-Length and chunked bodies). Host functions
 //! `__jawn_fetch*` plus `FETCH_SHIM_JS` expose a basic `fetch` to page script
-//! through the `JsRuntime` seam; WebSocket and XHR are later slices.
+//! through the `JsRuntime` seam.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -16,6 +18,7 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::cache::{CacheLookup, HttpCache};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, CookieJar, Origin};
 
@@ -229,6 +232,8 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
     /// The final URL after any redirects.
     pub url: String,
+    /// True when the response was served from the HTTP cache.
+    pub from_cache: bool,
 }
 
 impl HttpResponse {
@@ -288,6 +293,7 @@ impl HttpResponse {
             headers,
             body,
             url: url.to_string(),
+            from_cache: false,
         })
     }
 
@@ -415,11 +421,92 @@ impl Transport for TcpTransport {
     }
 }
 
-/// The fetch engine: shared transport and last-response slot for host calls.
+/// An HTTPS-capable transport built on `native-tls` (system OpenSSL on the
+/// house machines). Plain `http://` requests take the same TCP path.
+#[cfg(feature = "native-tls")]
+#[derive(Clone)]
+pub struct NativeTlsTransport {
+    pub timeout: Duration,
+    connector: Option<native_tls::TlsConnector>,
+}
+
+#[cfg(feature = "native-tls")]
+impl Default for NativeTlsTransport {
+    fn default() -> NativeTlsTransport {
+        NativeTlsTransport::new().unwrap_or_else(|_| NativeTlsTransport {
+            timeout: Duration::from_secs(15),
+            connector: None,
+        })
+    }
+}
+
+#[cfg(feature = "native-tls")]
+impl NativeTlsTransport {
+    pub fn new() -> Result<NativeTlsTransport, NetError> {
+        let connector = native_tls::TlsConnector::builder()
+            .build()
+            .map_err(|error| NetError::Transport(format!("TLS connector: {error}")))?;
+        Ok(NativeTlsTransport {
+            timeout: Duration::from_secs(15),
+            connector: Some(connector),
+        })
+    }
+
+    pub fn with_timeout(timeout: Duration) -> Result<NativeTlsTransport, NetError> {
+        let mut transport = NativeTlsTransport::new()?;
+        transport.timeout = timeout;
+        Ok(transport)
+    }
+}
+
+#[cfg(feature = "native-tls")]
+impl Transport for NativeTlsTransport {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+        let origin =
+            parse_origin(&request.url).ok_or_else(|| NetError::InvalidUrl(request.url.clone()))?;
+        if origin.scheme == "http" {
+            let mut plain = TcpTransport {
+                timeout: self.timeout,
+            };
+            return plain.send(request);
+        }
+        if origin.scheme != "https" {
+            return Err(NetError::UnsupportedScheme(origin.scheme));
+        }
+        let wire = request.to_http1()?;
+        let address = format!("{}:{}", origin.host, origin.port.unwrap_or(443));
+        let stream = TcpStream::connect(&address)
+            .map_err(|error| NetError::Transport(format!("connect {address}: {error}")))?;
+        stream.set_read_timeout(Some(self.timeout)).ok();
+        stream.set_write_timeout(Some(self.timeout)).ok();
+        let connector = self
+            .connector
+            .as_ref()
+            .ok_or_else(|| NetError::Transport("TLS connector unavailable".to_string()))?;
+        let domain = origin.host.trim_start_matches('[').trim_end_matches(']');
+        let mut stream = connector
+            .connect(domain, stream)
+            .map_err(|error| NetError::Transport(format!("TLS handshake {address}: {error}")))?;
+        stream
+            .write_all(&wire)
+            .map_err(|error| NetError::Transport(format!("write {address}: {error}")))?;
+        stream
+            .flush()
+            .map_err(|error| NetError::Transport(format!("flush {address}: {error}")))?;
+        let mut bytes = Vec::new();
+        stream
+            .read_to_end(&mut bytes)
+            .map_err(|error| NetError::Transport(format!("read {address}: {error}")))?;
+        HttpResponse::parse_http1(&bytes, &request.url)
+    }
+}
+
+/// The fetch engine: shared transport, cache and last-response slot for host calls.
 #[derive(Clone)]
 pub struct Network {
     transport: Arc<Mutex<Box<dyn Transport>>>,
     last: Arc<Mutex<Option<HttpResponse>>>,
+    cache: HttpCache,
 }
 
 impl Default for Network {
@@ -434,10 +521,31 @@ impl Network {
     }
 
     pub fn with_transport(transport: impl Transport + 'static) -> Network {
+        Network::with_transport_and_cache(transport, HttpCache::new())
+    }
+
+    pub fn with_transport_and_cache(
+        transport: impl Transport + 'static,
+        cache: HttpCache,
+    ) -> Network {
         Network {
             transport: Arc::new(Mutex::new(Box::new(transport))),
             last: Arc::new(Mutex::new(None)),
+            cache,
         }
+    }
+
+    pub fn cache(&self) -> HttpCache {
+        self.cache.clone()
+    }
+
+    pub fn clear_cache(&self) {
+        self.cache.clear();
+    }
+
+    #[cfg(feature = "native-tls")]
+    pub fn with_native_tls() -> Result<Network, NetError> {
+        Ok(Network::with_transport(NativeTlsTransport::new()?))
     }
 
     pub fn set_transport(&self, transport: Box<dyn Transport>) {
@@ -539,6 +647,30 @@ impl Network {
             if !same_origin && !matches!(method.as_str(), "GET" | "HEAD") {
                 headers.insert("origin", &page_origin.as_string());
             }
+            let mut conditional_revalidate = false;
+            if method == "GET" {
+                match self.cache.lookup("GET", &url, &headers, now) {
+                    CacheLookup::Fresh(mut cached) => {
+                        cached.url = url.clone();
+                        check_cors(init, same_origin, page_origin, &target_origin, &cached)?;
+                        self.remember(&cached);
+                        return Ok(cached);
+                    }
+                    CacheLookup::Revalidate {
+                        etag,
+                        last_modified,
+                    } => {
+                        conditional_revalidate = true;
+                        if let Some(etag) = etag {
+                            headers.insert("if-none-match", &etag);
+                        }
+                        if let Some(last_modified) = last_modified {
+                            headers.insert("if-modified-since", &last_modified);
+                        }
+                    }
+                    CacheLookup::Miss => {}
+                }
+            }
             let request = HttpRequest {
                 method: method.clone(),
                 url: url.clone(),
@@ -591,32 +723,15 @@ impl Network {
                     }
                 }
             }
-            if init.mode == RequestMode::Cors && !same_origin {
-                let origin = page_origin.as_string();
-                let allowed_origin = response
-                    .headers
-                    .get("access-control-allow-origin")
-                    .unwrap_or("");
-                let origin_allowed = if allowed_origin == "*" {
-                    init.credentials != Credentials::Include
-                } else {
-                    allowed_origin == origin
-                };
-                let credentials_allowed = if init.credentials == Credentials::Include {
-                    response
-                        .headers
-                        .get("access-control-allow-credentials")
-                        .map(|value| value.eq_ignore_ascii_case("true"))
-                        .unwrap_or(false)
-                } else {
-                    true
-                };
-                if !origin_allowed || !credentials_allowed {
-                    return Err(NetError::CorsBlocked {
-                        origin,
-                        url: target_origin.as_string(),
-                    });
+            if conditional_revalidate && response.status == 304 {
+                if let Some(mut merged) = self.cache.revalidate(&request, &response, now) {
+                    merged.url = url.clone();
+                    response = merged;
                 }
+            }
+            check_cors(init, same_origin, page_origin, &target_origin, &response)?;
+            if method == "GET" && !response.is_redirect() && !response.from_cache {
+                self.cache.store(&request, &response, now);
             }
             self.remember(&response);
             return Ok(response);
@@ -710,6 +825,44 @@ impl Network {
         runtime.eval(FETCH_SHIM_JS)?;
         Ok(())
     }
+}
+
+fn check_cors(
+    init: &RequestInit,
+    same_origin: bool,
+    page_origin: &Origin,
+    target_origin: &Origin,
+    response: &HttpResponse,
+) -> Result<(), NetError> {
+    if init.mode != RequestMode::Cors || same_origin {
+        return Ok(());
+    }
+    let origin = page_origin.as_string();
+    let allowed_origin = response
+        .headers
+        .get("access-control-allow-origin")
+        .unwrap_or("");
+    let origin_allowed = if allowed_origin == "*" {
+        init.credentials != Credentials::Include
+    } else {
+        allowed_origin == origin.as_str()
+    };
+    let credentials_allowed = if init.credentials == Credentials::Include {
+        response
+            .headers
+            .get("access-control-allow-credentials")
+            .map(|value| value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    } else {
+        true
+    };
+    if !origin_allowed || !credentials_allowed {
+        return Err(NetError::CorsBlocked {
+            origin,
+            url: target_origin.as_string(),
+        });
+    }
+    Ok(())
 }
 
 /// Resolve `reference` against the absolute `base` URL (RFC 3986 path merge
@@ -896,6 +1049,7 @@ mod tests {
             headers: map,
             body: body.as_bytes().to_vec(),
             url: String::new(),
+            from_cache: false,
         }
     }
 
@@ -1223,6 +1377,20 @@ mod tests {
             runtime.call_global("__jawn_fetch_url", &[]).unwrap(),
             JsValue::String("https://example.com/hello".into())
         );
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[test]
+    fn native_tls_transport_builds_and_reports_unreachable_https() {
+        let transport = NativeTlsTransport::with_timeout(Duration::from_millis(200)).unwrap();
+        assert!(Network::with_native_tls().is_ok());
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let error = network
+            .fetch("https://127.0.0.1:1/", "/", &RequestInit::default(), &cookies, 0)
+            .unwrap_err();
+        let text = error.to_string().to_lowercase();
+        assert!(text.contains("connect") || text.contains("transport"), "{text}");
     }
 
     #[test]

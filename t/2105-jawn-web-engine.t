@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -134,6 +134,20 @@ like(read_file("$crate/src/style.rs"), qr/fn apply_form_control_ua/,
 	'form controls get UA box defaults');
 like(read_file("$crate/src/layout.rs"), qr/fn control_label/,
 	'and paint their labels and boxes');
+like(read_file("$crate/src/cache.rs"), qr/pub struct HttpCache/,
+	'the HTTP cache is present');
+like(read_file("$crate/src/cache.rs"), qr/pub enum CacheLookup/,
+	'with fresh and revalidate lookups');
+like(read_file("$crate/src/xhr.rs"), qr/pub fn send_async/,
+	'XHR queues async requests');
+like(read_file("$crate/src/xhr.rs"), qr/pub fn pump/,
+	'and streams them through the hub pump');
+like(read_file("$crate/Cargo.toml"), qr/native-tls = \["dep:native-tls"\]/,
+	'native-tls is an opt-in feature');
+like(read_file("$crate/src/net.rs"), qr/pub struct NativeTlsTransport/,
+	'the HTTPS transport is present');
+like(read_file("$crate/src/websocket.rs"), qr/pub fn connect_tls/,
+	'and WebSocket has a wss connection');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -157,6 +171,8 @@ like($doc, qr/A5 fetch core landed 2026-12-23/,
 	'and records the fetch core slice');
 like($doc, qr/A5 WebSocket and XHR landed 2026-12-23/,
 	'and records the WebSocket/XHR slice');
+like($doc, qr/A5 cache, async XHR streaming and TLS landed 2026-12-23/,
+	'and records the cache/async XHR/TLS slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -191,6 +207,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 WebSocket and XHR landed 2026-12-23/,
 	'and records the WebSocket/XHR slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 cache, async XHR and TLS landed 2026-12-23/,
+	'and records the cache/async XHR/TLS slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -200,7 +219,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 23 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 24 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -249,6 +268,22 @@ SKIP: {
 		'the WebSocket codec tests ran');
 	like($out, qr/xhr_sends_request_and_exposes_response_state/,
 		'the XHR tests ran');
+	like($out, qr/fresh_cache_entries_skip_the_transport/,
+		'the HTTP cache tests ran');
+	like($out, qr/xhr_async_streaming_pumps_chunks_and_events/,
+		'the async XHR streaming test ran');
+}
+
+SKIP: {
+	skip 'JAWN_WEB_NATIVE_TLS not set', 2 unless length $cargo && $ENV{'JAWN_WEB_NATIVE_TLS'};
+
+	my $target = tempdir(CLEANUP => 1);
+	local $ENV{'CARGO_TARGET_DIR'} = $target;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --features native-tls 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web --features native-tls passes')
+		or diag($out);
+	like($out, qr/native_tls_transport_builds_and_reports_unreachable_https/,
+		'the TLS transport test ran');
 }
 
 SKIP: {

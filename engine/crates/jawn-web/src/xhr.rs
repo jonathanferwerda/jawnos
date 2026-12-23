@@ -3,12 +3,12 @@
 //! `XmlHttpRequest` is the request state machine (Unsent/Opened/
 //! HeadersReceived/Loading/Done) over `Network::fetch`; `XhrHub` keeps the
 //! per-page instances used by `__jawn_xhr_*` host functions and `XHR_SHIM_JS`
-//! installs `globalThis.XMLHttpRequest` over them. The fetch path is
-//! synchronous today, so `send` completes in one turn and the shim fires
-//! `readystatechange`/`load`/`error` immediately; incremental loading and
-//! async scheduling come with the async host loop.
+//! installs `globalThis.XMLHttpRequest` over them. `send` is synchronous, while
+//! `send_async` queues the request and `XhrHub::pump` fetches it, advances the
+//! loading state in body chunks and invokes the request's registered callback
+//! for each event (`readystatechange`, `progress`, `load`, `error`, `loadend`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,8 +16,8 @@ use crate::net::{HeaderMap, HttpResponse, NetError, Network, RequestInit};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::CookieJar;
 
-/// JavaScript that installs a synchronous `XMLHttpRequest` over the
-/// `__jawn_xhr_*` host functions.
+/// JavaScript that installs a synchronous or queued-async `XMLHttpRequest`
+/// (`open(method, url, async)`) over the `__jawn_xhr_*` host functions.
 pub const XHR_SHIM_JS: &str = r#"
 (function () {
   function XMLHttpRequest() {
@@ -33,15 +33,26 @@ pub const XHR_SHIM_JS: &str = r#"
     this.onerror = null;
     this.onabort = null;
     this._listeners = {};
+    this._async = true;
+    this._handlerName = null;
   }
   XMLHttpRequest.UNSENT = 0;
   XMLHttpRequest.OPENED = 1;
   XMLHttpRequest.HEADERS_RECEIVED = 2;
   XMLHttpRequest.LOADING = 3;
   XMLHttpRequest.DONE = 4;
-  XMLHttpRequest.prototype.open = function (method, url) {
+  XMLHttpRequest.prototype._sync = function () {
+    this.readyState = __jawn_xhr_ready_state(this._id);
+    this.status = __jawn_xhr_status(this._id);
+    this.statusText = String(__jawn_xhr_status_text(this._id));
+    this.responseText = String(__jawn_xhr_response_text(this._id));
+    this.response = this.responseText;
+    this.responseURL = String(__jawn_xhr_response_url(this._id));
+  };
+  XMLHttpRequest.prototype.open = function (method, url, async) {
     this._method = String(method || "GET").toUpperCase();
     this._url = String(url);
+    this._async = async !== false;
     __jawn_xhr_open(this._id, this._method, this._url);
     this.readyState = 1;
     this._fire("readystatechange");
@@ -52,6 +63,29 @@ pub const XHR_SHIM_JS: &str = r#"
   XMLHttpRequest.prototype.send = function (body) {
     var payload = (body === undefined || body === null) ? "" : String(body);
     this._fire("loadstart");
+    if (this._async) {
+      var self = this;
+      var name = "__jawn_xhr_cb_" + this._id;
+      globalThis[name] = function (type) {
+        self._sync();
+        if (type === "loadend" && self._handlerName === name) {
+          delete globalThis[name];
+          self._handlerName = null;
+        }
+        self._fire(type);
+      };
+      this._handlerName = name;
+      __jawn_xhr_set_handler(this._id, name);
+      try {
+        __jawn_xhr_send_async(this._id, payload);
+      } catch (error) {
+        this._error = String(error);
+        this.status = 0;
+        this._fire("error");
+        this._fire("loadend");
+      }
+      return;
+    }
     try {
       var status = __jawn_xhr_send(this._id, payload);
       this.readyState = 4;
@@ -75,6 +109,10 @@ pub const XHR_SHIM_JS: &str = r#"
   };
   XMLHttpRequest.prototype.abort = function () {
     __jawn_xhr_abort(this._id);
+    if (this._handlerName) {
+      delete globalThis[this._handlerName];
+      this._handlerName = null;
+    }
     this.readyState = 0;
     this.status = 0;
     this._fire("abort");
@@ -140,6 +178,8 @@ pub struct XmlHttpRequest {
     response: Option<HttpResponse>,
     error: Option<String>,
     aborted: bool,
+    /// Bytes of the response body exposed so far (async streaming).
+    received: usize,
 }
 
 impl Default for XmlHttpRequest {
@@ -152,6 +192,7 @@ impl Default for XmlHttpRequest {
             response: None,
             error: None,
             aborted: false,
+            received: 0,
         }
     }
 }
@@ -193,16 +234,21 @@ impl XmlHttpRequest {
     }
 
     pub fn response_text(&self) -> String {
-        self.response
-            .as_ref()
-            .map(HttpResponse::text)
-            .unwrap_or_default()
+        let Some(response) = &self.response else {
+            return String::new();
+        };
+        let end = self.received.min(response.body.len());
+        String::from_utf8_lossy(&response.body[..end]).into_owned()
     }
 
     pub fn response_bytes(&self) -> &[u8] {
-        self.response
-            .as_ref()
-            .map_or(&[], |response| response.body.as_slice())
+        match &self.response {
+            Some(response) => {
+                let end = self.received.min(response.body.len());
+                &response.body[..end]
+            }
+            None => &[],
+        }
     }
 
     pub fn response_url(&self) -> String {
@@ -250,6 +296,7 @@ impl XmlHttpRequest {
         self.response = None;
         self.error = None;
         self.aborted = false;
+        self.received = 0;
         self.ready_state = XhrReadyState::Opened;
     }
 
@@ -290,6 +337,7 @@ impl XmlHttpRequest {
                 if !response.body.is_empty() {
                     self.ready_state = XhrReadyState::Loading;
                 }
+                self.received = response.body.len();
                 self.response = Some(response);
                 self.error = None;
                 self.ready_state = XhrReadyState::Done;
@@ -297,6 +345,7 @@ impl XmlHttpRequest {
             }
             Err(error) => {
                 self.response = None;
+                self.received = 0;
                 self.error = Some(error.to_string());
                 self.ready_state = XhrReadyState::Done;
                 Err(error)
@@ -308,6 +357,7 @@ impl XmlHttpRequest {
         self.aborted = true;
         self.response = None;
         self.error = None;
+        self.received = 0;
         self.ready_state = XhrReadyState::Unsent;
     }
 }
@@ -318,6 +368,12 @@ struct XhrState {
     network: Network,
     cookies: CookieJar,
     page_url: String,
+    /// Async send requests waiting for their first pump (body, started_at).
+    queued: BTreeMap<u32, (Option<Vec<u8>>, u64)>,
+    /// Requests still streaming or waiting on the transport.
+    pending: BTreeSet<u32>,
+    /// Global callback name per request for event delivery.
+    handlers: BTreeMap<u32, String>,
 }
 
 impl Default for XhrState {
@@ -328,6 +384,9 @@ impl Default for XhrState {
             network: Network::offline(),
             cookies: CookieJar::new(),
             page_url: String::new(),
+            queued: BTreeMap::new(),
+            pending: BTreeSet::new(),
+            handlers: BTreeMap::new(),
         }
     }
 }
@@ -367,6 +426,9 @@ impl XhrHub {
 
     pub fn open(&self, id: u32, method: &str, url: &str) -> Result<(), NetError> {
         let mut state = self.lock();
+        state.queued.remove(&id);
+        state.pending.remove(&id);
+        state.handlers.remove(&id);
         let request = state
             .requests
             .get_mut(&id)
@@ -401,14 +463,172 @@ impl XhrHub {
         request.send(&network, &page_url, &cookies, body, now)
     }
 
+    /// Queue a request for the next `pump`; the request stays `Opened` until
+    /// then.
+    pub fn send_async(&self, id: u32, body: Option<&str>, now: u64) -> Result<(), NetError> {
+        let mut state = self.lock();
+        {
+            let request = state
+                .requests
+                .get_mut(&id)
+                .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))?;
+            if request.ready_state != XhrReadyState::Opened {
+                return Err(NetError::Http(
+                    "XMLHttpRequest.send called before open".to_string(),
+                ));
+            }
+            request.aborted = false;
+            request.response = None;
+            request.error = None;
+            request.received = 0;
+        }
+        state
+            .queued
+            .insert(id, (body.map(|value| value.as_bytes().to_vec()), now));
+        state.pending.insert(id);
+        Ok(())
+    }
+
+    /// Register the global callback invoked with each async event type.
+    pub fn set_handler(&self, id: u32, name: &str) {
+        self.lock().handlers.insert(id, name.to_string());
+    }
+
+    /// Drive queued and streaming async requests: fetch new ones, advance the
+    /// loading state by `chunk_bytes`, and deliver the collected events to each
+    /// request's registered handler through the runtime.
+    pub fn pump(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        chunk_bytes: usize,
+    ) -> Result<usize, JsError> {
+        let chunk = chunk_bytes.max(1);
+        let mut events: Vec<(String, &'static str)> = Vec::new();
+        {
+            let mut state = self.lock();
+            let ids: Vec<u32> = state.pending.iter().copied().collect();
+            for id in ids {
+                let handler = state.handlers.get(&id).cloned();
+                if let Some((body, queued_now)) = state.queued.remove(&id) {
+                    let network = state.network.clone();
+                    let cookies = state.cookies.clone();
+                    let page_url = state.page_url.clone();
+                    let (method, url, request_headers) = match state.requests.get(&id) {
+                        Some(request) => (
+                            request.method.clone(),
+                            request.url.clone(),
+                            request.request_headers.clone(),
+                        ),
+                        None => {
+                            state.pending.remove(&id);
+                            continue;
+                        }
+                    };
+                    let mut init = RequestInit::default();
+                    init.method = method;
+                    init.headers = request_headers;
+                    init.body = body;
+                    let result = network.fetch(&page_url, &url, &init, &cookies, queued_now);
+                    let mut remove = false;
+                    if let Some(request) = state.requests.get_mut(&id) {
+                        match result {
+                            Ok(response) => {
+                                let empty = response.body.is_empty();
+                                request.response = Some(response);
+                                request.error = None;
+                                request.received = 0;
+                                request.ready_state = XhrReadyState::HeadersReceived;
+                                emit_event(&mut events, &handler, "readystatechange");
+                                if empty {
+                                    request.ready_state = XhrReadyState::Done;
+                                    emit_event(&mut events, &handler, "readystatechange");
+                                    emit_event(&mut events, &handler, "load");
+                                    emit_event(&mut events, &handler, "loadend");
+                                    remove = true;
+                                }
+                            }
+                            Err(error) => {
+                                request.response = None;
+                                request.error = Some(error.to_string());
+                                request.received = 0;
+                                request.ready_state = XhrReadyState::Done;
+                                emit_event(&mut events, &handler, "readystatechange");
+                                emit_event(&mut events, &handler, "error");
+                                emit_event(&mut events, &handler, "loadend");
+                                remove = true;
+                            }
+                        }
+                    } else {
+                        remove = true;
+                    }
+                    if remove {
+                        state.pending.remove(&id);
+                    }
+                    continue;
+                }
+                let mut remove = false;
+                if let Some(request) = state.requests.get_mut(&id) {
+                    let total = request
+                        .response
+                        .as_ref()
+                        .map_or(0, |response| response.body.len());
+                    if request.received >= total {
+                        request.ready_state = XhrReadyState::Done;
+                        emit_event(&mut events, &handler, "readystatechange");
+                        emit_event(&mut events, &handler, "load");
+                        emit_event(&mut events, &handler, "loadend");
+                        remove = true;
+                    } else {
+                        request.received = (request.received + chunk).min(total);
+                        let done = request.received >= total;
+                        let next_state = if done {
+                            XhrReadyState::Done
+                        } else {
+                            XhrReadyState::Loading
+                        };
+                        let changed = request.ready_state != next_state;
+                        request.ready_state = next_state;
+                        emit_event(&mut events, &handler, "progress");
+                        if changed {
+                            emit_event(&mut events, &handler, "readystatechange");
+                        }
+                        if done {
+                            emit_event(&mut events, &handler, "load");
+                            emit_event(&mut events, &handler, "loadend");
+                            remove = true;
+                        }
+                    }
+                } else {
+                    remove = true;
+                }
+                if remove {
+                    state.pending.remove(&id);
+                }
+            }
+        }
+        let count = events.len();
+        for (handler, event) in events {
+            runtime.call_global(&handler, &[JsValue::String(event.to_string())])?;
+        }
+        Ok(count)
+    }
+
     pub fn abort(&self, id: u32) {
-        if let Some(request) = self.lock().requests.get_mut(&id) {
+        let mut state = self.lock();
+        state.queued.remove(&id);
+        state.pending.remove(&id);
+        state.handlers.remove(&id);
+        if let Some(request) = state.requests.get_mut(&id) {
             request.abort();
         }
     }
 
     pub fn remove(&self, id: u32) {
-        self.lock().requests.remove(&id);
+        let mut state = self.lock();
+        state.queued.remove(&id);
+        state.pending.remove(&id);
+        state.handlers.remove(&id);
+        state.requests.remove(&id);
     }
 
     pub fn request(&self, id: u32) -> Option<XmlHttpRequest> {
@@ -502,6 +722,44 @@ impl XhrHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_xhr_status",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(JsValue::Number(hub.status(id) as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_ready_state",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(JsValue::Number(hub.ready_state(id).code() as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_send_async",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let body = args.get(1).and_then(JsValue::as_str).unwrap_or("");
+                let body = if body.is_empty() { None } else { Some(body) };
+                hub.send_async(id, body, now_seconds())
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_set_handler",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let name = string_arg(args.get(1), "XHR handler name")?;
+                hub.set_handler(id, &name);
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_xhr_abort",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -569,6 +827,16 @@ impl XhrHub {
     }
 }
 
+fn emit_event(
+    events: &mut Vec<(String, &'static str)>,
+    handler: &Option<String>,
+    event: &'static str,
+) {
+    if let Some(handler) = handler {
+        events.push((handler.clone(), event));
+    }
+}
+
 fn id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
     let number = value
         .and_then(JsValue::as_f64)
@@ -604,6 +872,7 @@ mod tests {
             headers: map,
             body: body.as_bytes().to_vec(),
             url: String::new(),
+            from_cache: false,
         }
     }
 
@@ -665,6 +934,106 @@ mod tests {
         assert_eq!(hub.ready_state(id), XhrReadyState::Unsent);
         assert!(hub.request(id).unwrap().is_aborted());
         assert!(hub.error(id).is_none());
+    }
+
+    #[test]
+    fn xhr_async_streaming_pumps_chunks_and_events() {
+        let (hub, requests, _cookies) = configured_hub(vec![response(
+            200,
+            &[("content-type", "text/plain")],
+            "abcdefghij",
+        )]);
+        let id = hub.create();
+        hub.open(id, "GET", "/stream").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = events.clone();
+        runtime
+            .define_host_function(
+                "xhr_probe",
+                Box::new(move |args| {
+                    if let Some(event) = args.first().and_then(JsValue::as_str) {
+                        captured.lock().unwrap().push(event.to_string());
+                    }
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        hub.set_handler(id, "xhr_probe");
+        hub.send_async(id, None, 100).unwrap();
+        assert_eq!(hub.ready_state(id), XhrReadyState::Opened);
+
+        assert!(hub.pump(&mut runtime, 4).unwrap() > 0);
+        assert_eq!(hub.ready_state(id), XhrReadyState::HeadersReceived);
+        assert_eq!(hub.response_text(id), "");
+
+        hub.pump(&mut runtime, 4).unwrap();
+        assert_eq!(hub.ready_state(id), XhrReadyState::Loading);
+        assert_eq!(hub.response_text(id), "abcd");
+
+        hub.pump(&mut runtime, 4).unwrap();
+        assert_eq!(hub.response_text(id), "abcdefgh");
+        assert_eq!(hub.ready_state(id), XhrReadyState::Loading);
+
+        hub.pump(&mut runtime, 4).unwrap();
+        assert_eq!(hub.response_text(id), "abcdefghij");
+        assert_eq!(hub.ready_state(id), XhrReadyState::Done);
+
+        let events = events.lock().unwrap().clone();
+        assert!(events.iter().any(|event| event == "progress"), "{events:?}");
+        assert_eq!(events.last().map(String::as_str), Some("loadend"));
+        assert_eq!(
+            events.iter().filter(|event| *event == "loadend").count(),
+            1
+        );
+        assert_eq!(hub.pump(&mut runtime, 4).unwrap(), 0);
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn xhr_async_abort_and_transport_error_finish_the_request() {
+        let (hub, _requests, _cookies) =
+            configured_hub(vec![response(200, &[], "abcdefgh")]);
+        let mut runtime = RecordingRuntime::new();
+        let id = hub.create();
+        hub.open(id, "GET", "/stream").unwrap();
+        hub.send_async(id, None, 100).unwrap();
+        hub.pump(&mut runtime, 4).unwrap();
+        assert_eq!(hub.ready_state(id), XhrReadyState::HeadersReceived);
+        hub.abort(id);
+        assert_eq!(hub.ready_state(id), XhrReadyState::Unsent);
+        assert_eq!(hub.pump(&mut runtime, 4).unwrap(), 0);
+
+        let (hub, _requests, _cookies) = configured_hub(vec![]);
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = events.clone();
+        let mut runtime = RecordingRuntime::new();
+        runtime
+            .define_host_function(
+                "xhr_probe",
+                Box::new(move |args| {
+                    if let Some(event) = args.first().and_then(JsValue::as_str) {
+                        captured.lock().unwrap().push(event.to_string());
+                    }
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        let id = hub.create();
+        hub.open(id, "GET", "/missing").unwrap();
+        hub.set_handler(id, "xhr_probe");
+        hub.send_async(id, None, 100).unwrap();
+        hub.pump(&mut runtime, 4).unwrap();
+        assert_eq!(hub.ready_state(id), XhrReadyState::Done);
+        assert_eq!(hub.status(id), 0);
+        assert!(hub.error(id).is_some());
+        let events = events.lock().unwrap().clone();
+        assert_eq!(
+            events.last().map(String::as_str),
+            Some("loadend"),
+            "{events:?}"
+        );
+        assert!(events.iter().any(|event| event == "error"), "{events:?}");
     }
 
     #[test]
