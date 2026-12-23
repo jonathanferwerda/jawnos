@@ -123,6 +123,25 @@ impl FrameBuffer {
         }
     }
 
+    /// Replace the intersection of `rect` and the buffer with one colour.
+    pub fn clear_rect(&mut self, rect: Rect, color: Color) {
+        let clipped = rect.intersect(Rect::new(
+            0,
+            0,
+            self.width as i32,
+            self.height as i32,
+        ));
+        if clipped.is_empty() {
+            return;
+        }
+        for y in clipped.y..clipped.bottom() {
+            for x in clipped.x..clipped.right() {
+                let index = y as usize * self.width as usize + x as usize;
+                self.pixels[index] = color;
+            }
+        }
+    }
+
     /// Replace every pixel from an explicitly ordered RGBA slice.
     pub fn copy_pixels(&mut self, pixels: &[Color]) -> bool {
         if pixels.len() != self.pixels.len() {
@@ -172,6 +191,21 @@ mod tests {
         let blended = fb.pixel(0, 0);
         assert!(blended.r > 120 && blended.r < 135, "got {:?}", blended);
         assert_eq!(blended.a, 255);
+    }
+
+    #[test]
+    fn clear_rect_replaces_only_the_clipped_region() {
+        let mut fb = FrameBuffer::new(4, 4);
+        fb.clear(Color::WHITE);
+        fb.clear_rect(Rect::new(1, 1, 2, 2), Color::RED);
+        assert_eq!(fb.pixel(1, 1), Color::RED);
+        assert_eq!(fb.pixel(2, 2), Color::RED);
+        assert_eq!(fb.pixel(0, 0), Color::WHITE);
+        assert_eq!(fb.pixel(3, 3), Color::WHITE);
+        fb.clear_rect(Rect::new(-2, -2, 4, 4), Color::TRANSPARENT);
+        assert_eq!(fb.pixel(0, 0), Color::TRANSPARENT);
+        assert_eq!(fb.pixel(1, 1), Color::TRANSPARENT);
+        assert_eq!(fb.pixel(2, 2), Color::RED);
     }
 
     #[test]

@@ -12,6 +12,10 @@ use crate::pixel::{Color, FrameBuffer};
 pub trait RenderTarget {
     /// Clear the target to a solid colour before the nodes are painted.
     fn clear(&mut self, color: Color);
+    /// Replace the pixels inside `rect` with a solid colour, clipped to the
+    /// target. Used by damage-clipped painting so pixels outside the damage
+    /// keep the previous frame.
+    fn clear_rect(&mut self, rect: Rect, color: Color);
     /// Paint one filled rectangle, clipped to the target.
     fn fill_rect(&mut self, rect: Rect, color: Color);
 }
@@ -19,6 +23,10 @@ pub trait RenderTarget {
 impl RenderTarget for FrameBuffer {
     fn clear(&mut self, color: Color) {
         FrameBuffer::clear(self, color);
+    }
+
+    fn clear_rect(&mut self, rect: Rect, color: Color) {
+        FrameBuffer::clear_rect(self, rect, color);
     }
 
     fn fill_rect(&mut self, rect: Rect, color: Color) {
@@ -34,12 +42,17 @@ mod tests {
     #[derive(Default)]
     struct RecordingTarget {
         clears: usize,
+        cleared_rects: Vec<(Rect, Color)>,
         rects: Vec<(Rect, Color)>,
     }
 
     impl RenderTarget for RecordingTarget {
         fn clear(&mut self, _color: Color) {
             self.clears += 1;
+        }
+
+        fn clear_rect(&mut self, rect: Rect, color: Color) {
+            self.cleared_rects.push((rect, color));
         }
 
         fn fill_rect(&mut self, rect: Rect, color: Color) {
@@ -58,5 +71,19 @@ mod tests {
         assert_eq!(target.rects, vec![(rect, Color::RED)]);
         assert!(!scene.needs_frame());
         assert!(!scene.render(&mut target), "an idle scene paints nothing");
+    }
+
+    #[test]
+    fn paint_damage_clips_through_the_render_target() {
+        let mut scene = Scene::new();
+        scene.insert(Node::fill(Rect::new(0, 0, 10, 10), Color::RED));
+        let mut target = RecordingTarget::default();
+        scene.paint_damage(&mut target, Rect::new(2, 2, 3, 3));
+        assert_eq!(target.clears, 0);
+        assert_eq!(
+            target.cleared_rects,
+            vec![(Rect::new(2, 2, 3, 3), Color::TRANSPARENT)]
+        );
+        assert_eq!(target.rects, vec![(Rect::new(2, 2, 3, 3), Color::RED)]);
     }
 }

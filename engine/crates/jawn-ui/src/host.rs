@@ -196,12 +196,12 @@ impl Host {
     /// `None` means the scene is idle and the presenter must not commit a frame.
     pub fn render(&mut self) -> Option<Rect> {
         let damage = self.scene.take_damage()?;
-        self.paint();
+        self.paint(damage);
         self.frames += 1;
         Some(damage)
     }
 
-    fn paint(&mut self) {
+    fn paint(&mut self, damage: Rect) {
         #[cfg(feature = "gpu")]
         {
             if !self.gpu_checked {
@@ -217,7 +217,7 @@ impl Host {
             }
             self.gpu = None;
         }
-        self.scene.paint(&mut self.frame);
+        self.scene.paint_damage(&mut self.frame, damage);
     }
 }
 

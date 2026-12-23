@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/src/text.rs engine/crates/jawn-ui/src/shape.rs engine/crates/jawn-ui/src/input.rs engine/crates/jawn-ui/src/json.rs engine/crates/jawn-ui/src/protocol.rs engine/crates/jawn-ui/src/android.rs engine/crates/jawn-ui/src/android_abi.rs engine/crates/jawn-ui/src/clock.rs engine/crates/jawn-ui/examples/host.rs engine/crates/jawn-ui/examples/clock.rs scripts/engine_clock_state.pl scripts/build_engine.pl docs/compositor-backed-engine.md docs/THIRD-PARTY.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/src/bridge.rs engine/crates/jawn-ui/src/text.rs engine/crates/jawn-ui/src/shape.rs engine/crates/jawn-ui/src/input.rs engine/crates/jawn-ui/src/json.rs engine/crates/jawn-ui/src/protocol.rs engine/crates/jawn-ui/src/android.rs engine/crates/jawn-ui/src/android_abi.rs engine/crates/jawn-ui/src/clock.rs engine/crates/jawn-ui/examples/host.rs engine/crates/jawn-ui/examples/bridge.rs engine/crates/jawn-ui/examples/clock.rs scripts/engine_clock_state.pl scripts/build_engine.pl docs/compositor-backed-engine.md docs/THIRD-PARTY.md
 # covers:    the B engine spine: jawn-ui is a workspace member, its retained
 #            scene/damage/idle model and CPU fallback build and pass their
 #            tests, and the design note names B as the active checkpoint with A
@@ -36,6 +36,12 @@ like(read_file("$crate/src/lib.rs"), qr/pub use host::Host/,
 	'the runnable host is exported');
 like(read_file("$crate/src/host.rs"), qr/pub struct Host/,
 	'the host owns the scene and frame');
+like(read_file("$crate/src/bridge.rs"), qr/pub struct Bridge/,
+	'the live line bridge is present');
+like(read_file("$crate/src/lib.rs"), qr/pub use bridge::Bridge/,
+	'and exported from the crate root');
+like(read_file("$crate/examples/bridge.rs"), qr/Bridge::new/,
+	'with a stdin/stdout example');
 like(read_file("$crate/src/host.rs"), qr/fn host_renders_only_changed_frames/,
 	'and its test observes idle frames producing nothing');
 like(read_file("$crate/src/wayland.rs"), qr/pub struct WaylandHost/,
@@ -106,6 +112,10 @@ like(read_file("$crate/src/lib.rs"), qr/pub use wayland_buffer::\{argb_word, cli
 	'and exposes the Wayland buffer mapping');
 like(read_file("$crate/src/renderer.rs"), qr/pub trait RenderTarget/,
 	'the renderer seam is a small target trait');
+like(read_file("$crate/src/renderer.rs"), qr/fn clear_rect/,
+	'a target clears only the damage rectangle');
+like(read_file("$crate/src/scene.rs"), qr/pub fn paint_damage/,
+	'and the CPU paint clips to the damage rectangle');
 like(read_file("$crate/src/gpu.rs"), qr/pub struct GpuRenderer/,
 	'the optional wgpu renderer is present');
 like(read_file("$crate/src/gpu.rs"), qr/fn gpu_renders_a_scene_when_an_adapter_is_available/,
@@ -140,6 +150,10 @@ like($doc, qr/Servo is the leading\s+candidate|Servo is the leading candidate/s,
 like($doc, qr/Runnable host landed/, 'and records the runnable host landing');
 like($doc, qr/Text, shapes, input, the Manager state\/action protocol and the Android adapter/,
 	'and the text/input/protocol/Android landing');
+like($doc, qr/Damage-clipped CPU painting landed/,
+	'and records damage-clipped CPU painting');
+like($doc, qr/Live line bridge landed/,
+	'and the engine-side live line bridge');
 like($doc, qr/First native Clock screen landed/,
 	'and the first native Clock screen landing');
 like(read_file("$root/docs/THIRD-PARTY.md"), qr/5x7 bitmap font glyph data/,

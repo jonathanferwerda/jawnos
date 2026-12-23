@@ -203,8 +203,8 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `wayland` feature with a `wl_shm`/xdg toplevel client adapter, and the
   dependency-free ARGB8888/damage mapping; the default build stays zero-dependency.
 - Next on the same spine: the laptop and Android host checks for the Clock
-  screen, damage-clipped CPU painting, text shaping/font selection and a live
-  Manager IPC bridge for the state/action lines.
+  screen, text shaping/font selection and the Manager-side streaming endpoint
+  for the state/action lines.
 - Text, shapes, input, the Manager state/action protocol and the Android adapter
   landed 2026-12-23: `src/text.rs` paints a dependency-free 5x7 bitmap font as
   clipped runs through `RenderTarget`, `src/shape.rs` adds rounded rectangles
@@ -237,6 +237,19 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `examples/host` opened a toplevel at the compositor's 956x516 configure size,
   presented one frame and stayed idle for 2 s; `wayland_demo` presented its two
   frames and exited cleanly.
+- Damage-clipped CPU painting landed 2026-12-23: `RenderTarget::clear_rect`
+  replaces only the damage rectangle and `Scene::paint_damage` clips every node
+  (fill, rounded rect, circle and bitmap text) to it, so `Host::render` repaints
+  only dirty pixels on the CPU fallback; pixels outside the damage keep the
+  previous frame. The GPU readback path still paints the full scene. Tests:
+  `t/2101-jawn-ui-engine.t` and the crate's pixel/renderer/scene tests.
+- Live line bridge landed 2026-12-23 (engine side): `src/bridge.rs` wraps any
+  `BufRead`/`Write` transport around a `Host`: it greets with the protocol
+  version, applies `state` lines, answers `ack`, replies to `hello` and flushes
+  input actions as `action` lines; `examples/bridge.rs` runs it on
+  stdin/stdout. The Manager-side streaming endpoint (a route or socket that
+  pushes state instead of being polled) is still next. Tests:
+  `t/2101-jawn-ui-engine.t` and the crate's bridge tests.
 - Verified live on the table (Sway 1.12, `wayland-1`, 2026-12-23):
   `wayland_demo` opened a 320x200 toplevel, Sway's tree listed
   `floating_con 'jawn-ui wayland demo'` focused, two frames presented and it
@@ -439,8 +452,11 @@ judging the focus-gated path.
 B is under way: `engine/crates/jawn-ui` holds the pure scene/damage/idle core,
 text/shape rasterization, input, the one-line Manager state/action protocol, the
 runnable host, the Android adapter and the first native Clock screen
-(`src/clock.rs` and `examples/clock.rs`). Next is verifying and measuring the
-Clock screen on the laptop and Android (plus a device check of the Android
-adapter), the remaining slice 0 baselines (phone background/active/battery,
-table probes), and the time-boxed Servo spike so A's foundation is decided by
-measurement.
+(`src/clock.rs` and `examples/clock.rs`). The Clock screen is verified on the
+table and on the phone (SM-S721W, build 1544 / 0.118.546); the laptop stays on
+XFCE/X11 with only the headless compositor run measured. Next is measuring the
+Clock screen's CPU/PSS, phone input/IME and lifecycle, the laptop check, the
+remaining slice 0 baselines (phone background/active/battery, table probes),
+text shaping/font selection, the Manager-side streaming endpoint for the
+state/action lines, and the time-boxed Servo spike so A's foundation is decided
+by measurement.

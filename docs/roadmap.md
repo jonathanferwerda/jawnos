@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-23 on the tree at v0.1.6848 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-23 on the tree at v0.1.6898 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction

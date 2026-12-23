@@ -53,6 +53,12 @@ impl RenderTarget for GpuOps {
         self.clear = Some(color);
     }
 
+    fn clear_rect(&mut self, _rect: Rect, color: Color) {
+        // The GPU path paints the whole scene and reads it back; only the CPU
+        // fallback uses damage-clipped painting today.
+        self.clear = Some(color);
+    }
+
     fn fill_rect(&mut self, rect: Rect, color: Color) {
         if !rect.is_empty() && color.a != 0 {
             self.rects.push((rect, color));

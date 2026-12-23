@@ -11,6 +11,7 @@
 //! HTML/CSS/JS WebUI; B is the checkpoint that proves the engine spine on the
 //! table, laptop and phone first. See `docs/compositor-backed-engine.md`.
 
+mod bridge;
 mod clock;
 mod geometry;
 mod host;
@@ -33,6 +34,7 @@ mod gpu;
 #[cfg(feature = "wayland")]
 mod wayland;
 
+pub use bridge::Bridge;
 pub use clock::{
     eastern_offset_ms, eastern_time, system_now_ms, ClockAlarm, ClockScreen, ClockTimer,
     LocalTime,

@@ -237,6 +237,27 @@ impl Scene {
     /// itself.
     pub fn paint<R: RenderTarget + ?Sized>(&self, target: &mut R) {
         target.clear(Color::TRANSPARENT);
+        self.paint_nodes(target);
+    }
+
+    /// Paint only `damage`: clear that rectangle and clip every node to it.
+    ///
+    /// Pixels outside `damage` keep whatever the target already held, so the
+    /// CPU fallback repaints only dirty regions. `paint` remains the full-frame
+    /// form for backends that render the whole scene (the GPU readback path).
+    pub fn paint_damage<R: RenderTarget + ?Sized>(&self, target: &mut R, damage: Rect) {
+        if damage.is_empty() {
+            return;
+        }
+        target.clear_rect(damage, Color::TRANSPARENT);
+        let mut clipped = ClippedTarget {
+            inner: target,
+            clip: damage,
+        };
+        self.paint_nodes(&mut clipped);
+    }
+
+    fn paint_nodes<R: RenderTarget + ?Sized>(&self, target: &mut R) {
         for (_, node) in self.nodes() {
             if !node.visible {
                 continue;
@@ -257,9 +278,9 @@ impl Scene {
     /// Render one frame through any backend target if anything changed;
     /// returns false when idle.
     ///
-    /// The CPU fallback repaints the whole target after a dirty event. The
-    /// damage rectangle is the contract the GPU renderer will use to repaint
-    /// only changed regions.
+    /// This is the whole-target convenience for a fresh target or a backend
+    /// that renders the full scene. The CPU `Host` path calls `paint_damage`
+    /// with the claimed damage rectangle so only dirty pixels are repainted.
     pub fn render<R: RenderTarget + ?Sized>(&mut self, target: &mut R) -> bool {
         if self.damage.is_none() {
             return false;
@@ -277,6 +298,32 @@ impl Scene {
             Some(current) => current.union(rect),
             None => rect,
         });
+    }
+}
+
+/// A target wrapper that clips clears and fills to one damage rectangle.
+struct ClippedTarget<'a, R: RenderTarget + ?Sized> {
+    inner: &'a mut R,
+    clip: Rect,
+}
+
+impl<R: RenderTarget + ?Sized> RenderTarget for ClippedTarget<'_, R> {
+    fn clear(&mut self, color: Color) {
+        self.inner.clear_rect(self.clip, color);
+    }
+
+    fn clear_rect(&mut self, rect: Rect, color: Color) {
+        let clipped = rect.intersect(self.clip);
+        if !clipped.is_empty() {
+            self.inner.clear_rect(clipped, color);
+        }
+    }
+
+    fn fill_rect(&mut self, rect: Rect, color: Color) {
+        let clipped = rect.intersect(self.clip);
+        if !clipped.is_empty() {
+            self.inner.fill_rect(clipped, color);
+        }
     }
 }
 
@@ -393,6 +440,21 @@ mod tests {
         assert!(scene.needs_frame());
         assert_eq!(scene.damage(), Some(rect(1, 1, 2, 2)));
         assert_eq!(scene.node(id).unwrap().color, Color::RED);
+    }
+
+    #[test]
+    fn paint_damage_clears_and_clips_to_only_the_damage_rectangle() {
+        let mut scene = Scene::new();
+        let mut target = FrameBuffer::new(10, 10);
+        target.clear(Color::WHITE);
+        scene.insert(Node::fill(rect(0, 0, 10, 10), Color::RED));
+        scene.take_damage();
+
+        scene.paint_damage(&mut target, rect(2, 2, 3, 3));
+        assert_eq!(target.pixel(2, 2), Color::RED);
+        assert_eq!(target.pixel(4, 4), Color::RED);
+        assert_eq!(target.pixel(1, 1), Color::WHITE, "outside the damage stays");
+        assert_eq!(target.pixel(5, 5), Color::WHITE, "and is not repainted");
     }
 
     #[test]
