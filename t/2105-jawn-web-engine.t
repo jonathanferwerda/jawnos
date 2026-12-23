@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -44,6 +44,14 @@ like(read_file("$crate/src/runtime.rs"), qr/pub struct NullRuntime/,
 	'and a dependency-free default backend');
 like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts/,
 	'pages evaluate scripts through the seam');
+like(read_file("$crate/Cargo.toml"), qr/spidermonkey = \[\]/,
+	'the SpiderMonkey backend is an opt-in feature');
+like(read_file("$crate/build.rs"), qr/MOZJS_INCLUDE_DIR/,
+	'the build script locates the system SpiderMonkey');
+like(read_file("$crate/src/spidermonkey.rs"), qr/pub struct SpiderMonkeyRuntime/,
+	'the SpiderMonkey runtime implements the seam');
+like(read_file("$crate/c/spidermonkey_shim.cpp"), qr/jw_js_eval/,
+	'and the C ABI shim bridges evaluation');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -81,6 +89,22 @@ SKIP: {
 		'the layout wrapping test ran');
 	like($out, qr/run_scripts_evaluates_in_order_and_drains_jobs/,
 		'the script seam test ran');
+}
+
+SKIP: {
+	my $include = $ENV{'MOZJS_INCLUDE_DIR'} || '';
+	my $lib = $ENV{'MOZJS_LIB_DIR'} || '';
+	skip 'MOZJS_INCLUDE_DIR/MOZJS_LIB_DIR unset', 2
+		unless length $cargo && length $include && length $lib;
+
+	my $target = tempdir(CLEANUP => 1);
+	local $ENV{'CARGO_TARGET_DIR'} = $target;
+	local $ENV{'LD_LIBRARY_PATH'} = join(':', $lib, $ENV{'LD_LIBRARY_PATH'} || '');
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --features spidermonkey 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web --features spidermonkey passes')
+		or diag($out);
+	like($out, qr/globals_promises_and_objects_cross_the_seam/,
+		'the SpiderMonkey promise/object test ran');
 }
 
 done_testing();

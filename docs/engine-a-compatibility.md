@@ -132,12 +132,16 @@ is green; their builds are comparisons, not the base.
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
    elements through it (runtime/script tests in `t/2105-jawn-web-engine.t`).
+   **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
+   links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
+   `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls
+   and promise jobs.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen; see
    `docs/compositor-backed-engine.md` slice 4);
-   DOM mutation/events; an embedded V8 or SpiderMonkey backend behind the
-   landed `JsRuntime` seam (`jawnjs` long-term, locked 2026-12-23); CSS
+   DOM mutation/events; hardening the SpiderMonkey backend (V8 optional;
+   `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (anonymous inline boxes, floats/flex/grid);
    images/replaced elements; forms/focus; networking/fetch/WebSocket;
    storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;

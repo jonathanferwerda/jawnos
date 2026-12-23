@@ -12,3 +12,9 @@ path = "src/lib.rs"
 
 [dependencies]
 jawn-ui = { path = "../jawn-ui" }
+
+[features]
+default = []
+# Link the system SpiderMonkey 128 through c/spidermonkey_shim.cpp; build.rs
+# needs MOZJS_INCLUDE_DIR and MOZJS_LIB_DIR (docs/compositor-backed-engine.md).
+spidermonkey = []

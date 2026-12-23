@@ -11,6 +11,8 @@ mod css;
 mod html;
 mod layout;
 mod runtime;
+#[cfg(feature = "spidermonkey")]
+mod spidermonkey;
 mod style;
 
 use jawn_ui::{FrameBuffer, Scene};
@@ -19,6 +21,8 @@ pub use css::{Declaration, Rule, Selector, StyleSheet};
 pub use html::{Document, Element, Node};
 pub use layout::{document_height, render_frame, render_scene};
 pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime};
+#[cfg(feature = "spidermonkey")]
+pub use spidermonkey::SpiderMonkeyRuntime;
 pub use style::{ComputedStyle, Display, Edges};
 
 /// A parsed page: its DOM and the CSS collected from `<style>` elements.

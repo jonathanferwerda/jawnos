@@ -532,9 +532,18 @@ channel) remain.
   protocol screen (`clock.refresh`). The widget/role set (input/IME, list/scroll,
   image, focus), the per-window solo/coordinator switch and the next app ports
   remain. Tests: `t/2108-engine-ui-protocol.t`.
-- Next slices: DOM
-  mutation/events, an embedded V8 or SpiderMonkey backend behind the `JsRuntime`
-  seam (`jawnjs` is the long-term own runtime), CSS
+- **SpiderMonkey backend landed 2026-12-23:** feature `spidermonkey` in
+  `engine/crates/jawn-web/Cargo.toml` links the system SpiderMonkey 128 through
+  `c/spidermonkey_shim.cpp` (compiled by `build.rs` with `MOZJS_INCLUDE_DIR` and
+  `MOZJS_LIB_DIR`; the default build stays dependency-free).
+  `SpiderMonkeyRuntime` implements `JsRuntime` (`eval`, host callbacks over
+  primitives/strings/objects, `call_global`, promise jobs via `js::RunJobs`), so
+  `Page::run_scripts` runs real page script. Tests: the crate's SpiderMonkey
+  tests (feature build) and `t/2105-jawn-web-engine.t`.
+- Next slices: finishing the protocol screen platform (widget/role set,
+  per-window solo/coordinator switch, app ports), DOM mutation/events,
+  hardening the SpiderMonkey backend (V8 optional; `jawnjs` is the long-term
+  own runtime), CSS
   breadth (anonymous inline boxes, floats/flex/grid),
   images/replaced elements, forms/focus,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
