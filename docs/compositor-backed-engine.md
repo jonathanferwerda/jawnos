@@ -328,9 +328,18 @@ with no GPU.
   (2026-12-23): the live time/date/next alarm rendered, a Refresh tap
   re-fetched the state, and the activity hid the system bars. The laptop stays
   on XFCE/X11; only the headless compositor run is measured there.
-- Measure CPU/PSS on all three, touch/keyboard/IME and lifecycle on the phone,
-  and confirm zero idle frames and no web-engine process when only the native
-  screen is open.
+- **Table idle measurement (2026-12-23, Sway 1.12, `wayland-1`, debug build):**
+  `examples/clock --bridge 20` presented **1 frame** (the initial frame) and
+  stayed idle otherwise. A 15 s sample after a 2 s warm-up used **0 CPU ticks**
+  (clock-tick delta) with 3 voluntary + 1 nonvoluntary context switches (the
+  bridge's 5 s state check); `/proc/<pid>` reported VmRSS **4400 kB**, VmHWM
+  4764 kB and PSS **2367 kB**. The process's only child was
+  `perl scripts/engine_clock_bridge.pl`; the native screen spawns no web-engine
+  process (the session's Qt WebEngine belongs to the separately running desktop
+  app).
+- Measure CPU/PSS on the laptop and phone, touch/keyboard/IME and lifecycle on
+  the phone, and confirm zero idle frames and no web-engine process when only
+  the native screen is open (table done above).
 
 **Exit:** B checkpoint signed off: a native screen reaches parity on all three
 machines and beats the current idle cost. After this, effort moves to A.
@@ -483,6 +492,7 @@ runnable host, the Android adapter and the first native Clock screen
 (`src/clock.rs` and `examples/clock.rs`). The Clock screen is verified on the
 table and on the phone (SM-S721W, build 1544 / 0.118.546); the laptop stays on
 XFCE/X11 with only the headless compositor run measured. Next is measuring the
-Clock screen's CPU/PSS, phone input/IME and lifecycle, the laptop check, the
-remaining slice 0 baselines (phone background/active/battery, table probes),
-and the time-boxed Servo spike so A's foundation is decided by measurement.
+Clock screen's CPU/PSS on the laptop and phone, phone input/IME and lifecycle,
+the laptop check, the remaining slice 0 baselines (phone
+background/active/battery, table probes), and the time-boxed Servo spike so
+A's foundation is decided by measurement.
