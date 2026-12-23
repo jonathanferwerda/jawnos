@@ -1,9 +1,11 @@
-//! Block/inline layout and painting into the B retained scene.
+//! Block/inline/flex layout and painting into the B retained scene.
 //!
 //! This first slice lays out normal-flow blocks (width from the containing
 //! block, a declared `width` in pixels or percent, `min-width`/`max-width`
-//! clamping, margins/padding/borders, optional `height`) and inline text runs
-//! with simple whitespace collapsing and word wrapping. Backgrounds and
+//! clamping, margins/padding/borders, optional `height`), single-line flex
+//! containers (`flex-direction` row/column and their reverses, `justify-content`,
+//! `align-items`, `gap`, `flex-grow`/`flex-shrink`/`flex-basis`) and inline text
+//! runs with simple whitespace collapsing and word wrapping. Backgrounds and
 //! borders become scene fills and text becomes scene text nodes, so the same
 //! damage/idle/host machinery in `jawn-ui` presents `jawn-web` output.
 
@@ -11,7 +13,9 @@ use jawn_ui::{text_size, Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH
 
 use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
-use crate::style::{compute_style, ComputedStyle, Display, Length};
+use crate::style::{
+    compute_style, AlignItems, ComputedStyle, Display, FlexDirection, JustifyContent, Length,
+};
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
 pub fn render_scene(
@@ -86,6 +90,70 @@ fn resolve_length(length: Length, basis: i32) -> i32 {
     }
 }
 
+/// Margins + borders + padding on the horizontal axis.
+fn outer_horizontal(style: &ComputedStyle) -> i32 {
+    style.margin.left
+        + style.margin.right
+        + style.border.left
+        + style.border.right
+        + style.padding.left
+        + style.padding.right
+}
+
+/// Margins + borders + padding on the vertical axis.
+fn outer_vertical(style: &ComputedStyle) -> i32 {
+    style.margin.top
+        + style.margin.bottom
+        + style.border.top
+        + style.border.bottom
+        + style.padding.top
+        + style.padding.bottom
+}
+
+fn collapsed_text_width(text: &str, scale: i32) -> i32 {
+    let normalized: Vec<&str> = text.split_whitespace().collect();
+    if normalized.is_empty() {
+        return 0;
+    }
+    text_size(&normalized.join(" "), scale).0
+}
+
+/// Offset before the first item and extra space between items for
+/// `justify-content`, given the remaining free main-axis space.
+fn justify_offsets(justify: JustifyContent, free: i32, count: usize) -> (i32, i32) {
+    if free <= 0 || count == 0 {
+        return (0, 0);
+    }
+    match justify {
+        JustifyContent::FlexStart => (0, 0),
+        JustifyContent::FlexEnd => (free, 0),
+        JustifyContent::Center => (free / 2, 0),
+        JustifyContent::SpaceBetween => {
+            if count > 1 {
+                (0, free / (count as i32 - 1))
+            } else {
+                (0, 0)
+            }
+        }
+        JustifyContent::SpaceAround => {
+            let slot = free / count as i32;
+            (slot / 2, slot)
+        }
+        JustifyContent::SpaceEvenly => {
+            let slot = free / (count as i32 + 1);
+            (slot, slot)
+        }
+    }
+}
+
+/// One flex item: its index in the container's children plus its computed
+/// style (text nodes use an anonymous inline style inheriting from the
+/// container).
+struct FlexItem {
+    index: usize,
+    style: ComputedStyle,
+}
+
 impl<'a> Layout<'a> {
     fn layout_children(
         &mut self,
@@ -113,7 +181,7 @@ impl<'a> Layout<'a> {
                     if style.display == Display::None {
                         continue;
                     }
-                    if style.display == Display::Block {
+                    if matches!(style.display, Display::Block | Display::Flex) {
                         if !inline.is_empty() {
                             let height = layout_inline(
                                 &inline,
@@ -192,15 +260,27 @@ impl<'a> Layout<'a> {
         let content_x = box_x + border.left + padding.left;
         let content_y = box_y + border.top + padding.top;
         let mut children = Vec::new();
-        let content_height = self.layout_children(
-            &element.children,
-            content_x,
-            content_y,
-            content_width,
-            ancestors,
-            style,
-            &mut children,
-        );
+        let content_height = if style.display == Display::Flex {
+            self.layout_flex_children(
+                &element.children,
+                content_x,
+                content_y,
+                content_width,
+                style,
+                ancestors,
+                &mut children,
+            )
+        } else {
+            self.layout_children(
+                &element.children,
+                content_x,
+                content_y,
+                content_width,
+                ancestors,
+                style,
+                &mut children,
+            )
+        };
         let content_height = content_height.max(style.height.unwrap_or(0));
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
         if let Some(background) = style.background {
@@ -243,6 +323,476 @@ impl<'a> Layout<'a> {
         }
         out.extend(children);
         margin.top + box_height + margin.bottom
+    }
+
+    fn layout_flex_children(
+        &mut self,
+        children: &[HtmlNode],
+        x: i32,
+        y: i32,
+        width: i32,
+        container: &ComputedStyle,
+        ancestors: &[&Element],
+        out: &mut Vec<Node>,
+    ) -> i32 {
+        let mut items: Vec<FlexItem> = Vec::new();
+        for (index, child) in children.iter().enumerate() {
+            match child {
+                HtmlNode::Text(text) => {
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    items.push(FlexItem {
+                        index,
+                        style: ComputedStyle::for_tag("span", container),
+                    });
+                }
+                HtmlNode::Element(element) => {
+                    let style = compute_style(element, ancestors, container, self.sheet);
+                    if style.display == Display::None {
+                        continue;
+                    }
+                    items.push(FlexItem { index, style });
+                }
+            }
+        }
+        if items.is_empty() {
+            return 0;
+        }
+        match container.flex_direction {
+            FlexDirection::Row | FlexDirection::RowReverse => {
+                self.layout_flex_row(children, &items, x, y, width, container, ancestors, out)
+            }
+            FlexDirection::Column | FlexDirection::ColumnReverse => {
+                self.layout_flex_column(children, &items, x, y, width, container, ancestors, out)
+            }
+        }
+    }
+
+    fn clamp_flex_width(&self, style: &ComputedStyle, mut content: i32, basis: i32) -> i32 {
+        if let Some(min_width) = style.min_width {
+            content = content.max(resolve_length(min_width, basis));
+        }
+        if let Some(max_width) = style.max_width {
+            content = content.min(resolve_length(max_width, basis));
+        }
+        content.max(0)
+    }
+
+    /// The max-content content width of an element (no wrapping), used to size
+    /// flex items that have no explicit width or flex-basis.
+    fn intrinsic_content_width(
+        &self,
+        element: &Element,
+        style: &ComputedStyle,
+        ancestors: &[&Element],
+        basis: i32,
+    ) -> i32 {
+        if let Some(width) = style.width {
+            return resolve_length(width, basis);
+        }
+        let mut next = ancestors.to_vec();
+        next.push(element);
+        let mut line = 0i32;
+        let mut max_line = 0i32;
+        for child in &element.children {
+            match child {
+                HtmlNode::Text(text) => {
+                    line += collapsed_text_width(text, style.font_scale);
+                }
+                HtmlNode::Element(child_element) => {
+                    let child_style =
+                        compute_style(child_element, &next, style, self.sheet);
+                    if child_style.display == Display::None {
+                        continue;
+                    }
+                    let inner = self.intrinsic_content_width(
+                        child_element,
+                        &child_style,
+                        &next,
+                        basis,
+                    );
+                    let outer = inner + outer_horizontal(&child_style);
+                    if child_style.display == Display::Inline {
+                        line += outer;
+                    } else {
+                        max_line = max_line.max(line);
+                        line = 0;
+                        max_line = max_line.max(outer);
+                    }
+                }
+            }
+        }
+        max_line.max(line)
+    }
+
+    fn layout_flex_row(
+        &mut self,
+        children: &[HtmlNode],
+        items: &[FlexItem],
+        x: i32,
+        y: i32,
+        width: i32,
+        container: &ComputedStyle,
+        ancestors: &[&Element],
+        out: &mut Vec<Node>,
+    ) -> i32 {
+        let reverse = container.flex_direction == FlexDirection::RowReverse;
+        let count = items.len();
+        let gap = container.column_gap.max(0);
+        let width = width.max(0);
+
+        // 1. Preferred content widths (flex-basis, explicit width, or max-content).
+        let mut content: Vec<i32> = Vec::with_capacity(count);
+        for item in items {
+            let style = &item.style;
+            let preferred = match (&children[item.index], style.flex_basis, style.width) {
+                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale),
+                (HtmlNode::Element(_), Some(basis), _) => resolve_length(basis, width),
+                (HtmlNode::Element(_), None, Some(explicit)) => {
+                    resolve_length(explicit, width)
+                }
+                (HtmlNode::Element(element), None, None) => {
+                    self.intrinsic_content_width(element, style, ancestors, width)
+                }
+            };
+            content.push(self.clamp_flex_width(style, preferred, width));
+        }
+
+        // 2. Grow/shrink on the main axis.
+        let gap_total = gap.saturating_mul((count as i32 - 1).max(0));
+        let outer_width = |index: usize, content: &[i32]| {
+            content[index] + outer_horizontal(&items[index].style)
+        };
+        let mut sum_outer: i32 = (0..count).map(|i| outer_width(i, &content)).sum();
+        let free = width - gap_total - sum_outer;
+        if free > 0 {
+            let total_grow: i32 = items.iter().map(|item| item.style.flex_grow.max(0)).sum();
+            if total_grow > 0 {
+                for (i, item) in items.iter().enumerate() {
+                    let grow = item.style.flex_grow.max(0);
+                    if grow > 0 {
+                        let share = ((free as i64) * (grow as i64) / (total_grow as i64)) as i32;
+                        content[i] += share;
+                    }
+                }
+            }
+        } else if free < 0 {
+            let overflow = -free;
+            let total_weight: i64 = (0..count)
+                .map(|i| {
+                    let shrink = items[i].style.flex_shrink.max(0) as i64;
+                    shrink * outer_width(i, &content) as i64
+                })
+                .sum();
+            if total_weight > 0 {
+                for (i, item) in items.iter().enumerate() {
+                    let shrink = item.style.flex_shrink.max(0) as i64;
+                    if shrink > 0 {
+                        let weight = shrink * outer_width(i, &content) as i64;
+                        let cut = ((overflow as i64) * weight / total_weight) as i32;
+                        content[i] = (content[i] - cut).max(0);
+                    }
+                }
+            }
+        }
+        sum_outer = (0..count).map(|i| outer_width(i, &content)).sum();
+        let remaining = (width - gap_total - sum_outer).max(0);
+        let (start_offset, extra_gap) =
+            justify_offsets(container.justify_content, remaining, count);
+
+        // 3. Measure each item and record its main-axis position.
+        let mut heights: Vec<i32> = Vec::with_capacity(count);
+        let mut positions: Vec<i32> = Vec::with_capacity(count);
+        let mut cursor = x + start_offset;
+        for (i, item) in items.iter().enumerate() {
+            let outer = content[i] + outer_horizontal(&item.style);
+            positions.push(cursor);
+            cursor += outer + gap + extra_gap;
+            let mut sized = item.style;
+            sized.width = Some(Length::Px(content[i]));
+            let height = match &children[item.index] {
+                HtmlNode::Text(text) => {
+                    let mut scratch = Vec::new();
+                    layout_inline(
+                        &[InlineItem::Text(
+                            text.clone(),
+                            sized.color,
+                            sized.font_scale,
+                        )],
+                        0,
+                        0,
+                        content[i].max(1),
+                        sized.text_align,
+                        &mut scratch,
+                    )
+                }
+                HtmlNode::Element(element) => {
+                    let mut next = ancestors.to_vec();
+                    next.push(element);
+                    let mut scratch = Vec::new();
+                    self.layout_block(
+                        element,
+                        &sized,
+                        &next,
+                        0,
+                        0,
+                        width,
+                        &mut scratch,
+                    )
+                }
+            };
+            heights.push(height);
+        }
+        let natural_cross = heights.iter().copied().max().unwrap_or(0);
+        let cross = container.height.unwrap_or(natural_cross);
+
+        if reverse {
+            for i in 0..count {
+                let outer = content[i] + outer_horizontal(&items[i].style);
+                let offset = positions[i] - x;
+                positions[i] = x + width - offset - outer;
+            }
+        }
+
+        // 4. Place each item on the cross axis and paint it.
+        for (i, item) in items.iter().enumerate() {
+            let mut sized = item.style;
+            sized.width = Some(Length::Px(content[i]));
+            let stretched = container.align_items == AlignItems::Stretch
+                && matches!(&children[item.index], HtmlNode::Element(_))
+                && item.style.height.is_none();
+            if stretched {
+                let target = (cross - outer_vertical(&item.style)).max(0);
+                sized.height = Some(target);
+            }
+            let height = if stretched { cross } else { heights[i] };
+            let y_pos = match container.align_items {
+                AlignItems::Stretch | AlignItems::FlexStart => y,
+                AlignItems::FlexEnd => y + cross - height,
+                AlignItems::Center => y + (cross - height) / 2,
+            };
+            match &children[item.index] {
+                HtmlNode::Text(_) => {
+                    if let HtmlNode::Text(text) = &children[item.index] {
+                        let mut scratch = Vec::new();
+                        layout_inline(
+                            &[InlineItem::Text(
+                                text.clone(),
+                                item.style.color,
+                                item.style.font_scale,
+                            )],
+                            positions[i],
+                            y_pos,
+                            content[i].max(1),
+                            item.style.text_align,
+                            &mut scratch,
+                        );
+                        out.extend(scratch);
+                    }
+                }
+                HtmlNode::Element(element) => {
+                    let mut next = ancestors.to_vec();
+                    next.push(element);
+                    self.layout_block(element, &sized, &next, positions[i], y_pos, width, out);
+                }
+            }
+        }
+        cross
+    }
+
+    fn layout_flex_column(
+        &mut self,
+        children: &[HtmlNode],
+        items: &[FlexItem],
+        x: i32,
+        y: i32,
+        width: i32,
+        container: &ComputedStyle,
+        ancestors: &[&Element],
+        out: &mut Vec<Node>,
+    ) -> i32 {
+        let reverse = container.flex_direction == FlexDirection::ColumnReverse;
+        let count = items.len();
+        let gap = container.row_gap.max(0);
+        let width = width.max(0);
+        let stretch = container.align_items == AlignItems::Stretch;
+
+        // 1. Cross-axis (width) sizes: stretch fills the container unless the
+        // item has an explicit width; otherwise use its max-content width.
+        let mut content_w: Vec<i32> = Vec::with_capacity(count);
+        for item in items {
+            let style = &item.style;
+            let w = match &children[item.index] {
+                HtmlNode::Text(text) => collapsed_text_width(text, style.font_scale),
+                HtmlNode::Element(element) => {
+                    if let Some(explicit) = style.width {
+                        resolve_length(explicit, width)
+                    } else if stretch {
+                        (width - outer_horizontal(style)).max(0)
+                    } else {
+                        self.intrinsic_content_width(element, style, ancestors, width)
+                    }
+                }
+            };
+            content_w.push(self.clamp_flex_width(style, w, width));
+        }
+
+        // 2. Measure natural outer heights.
+        let mut sized: Vec<ComputedStyle> = Vec::with_capacity(count);
+        let mut heights: Vec<i32> = Vec::with_capacity(count);
+        for (i, item) in items.iter().enumerate() {
+            let mut item_style = item.style;
+            item_style.width = Some(Length::Px(content_w[i]));
+            let height = match &children[item.index] {
+                HtmlNode::Text(text) => {
+                    let mut scratch = Vec::new();
+                    layout_inline(
+                        &[InlineItem::Text(
+                            text.clone(),
+                            item_style.color,
+                            item_style.font_scale,
+                        )],
+                        0,
+                        0,
+                        content_w[i].max(1),
+                        item_style.text_align,
+                        &mut scratch,
+                    )
+                }
+                HtmlNode::Element(element) => {
+                    let mut next = ancestors.to_vec();
+                    next.push(element);
+                    let mut scratch = Vec::new();
+                    self.layout_block(
+                        element,
+                        &item_style,
+                        &next,
+                        0,
+                        0,
+                        width,
+                        &mut scratch,
+                    )
+                }
+            };
+            sized.push(item_style);
+            heights.push(height);
+        }
+
+        // 3. Main-axis (height) grow/shrink against a definite container height.
+        let gap_total = gap.saturating_mul((count as i32 - 1).max(0));
+        if let Some(available) = container.height {
+            let sum_heights: i32 = heights.iter().sum();
+            let free = available - gap_total - sum_heights;
+            if free > 0 {
+                let total_grow: i32 = items.iter().map(|item| item.style.flex_grow.max(0)).sum();
+                if total_grow > 0 {
+                    for (i, item) in items.iter().enumerate() {
+                        if !matches!(&children[item.index], HtmlNode::Element(_)) {
+                            continue;
+                        }
+                        let grow = item.style.flex_grow.max(0);
+                        if grow > 0 {
+                            let share =
+                                ((free as i64) * (grow as i64) / (total_grow as i64)) as i32;
+                            let base = item
+                                .style
+                                .height
+                                .unwrap_or_else(|| (heights[i] - outer_vertical(&item.style)).max(0));
+                            sized[i].height = Some(base + share);
+                            heights[i] += share;
+                        }
+                    }
+                }
+            } else if free < 0 {
+                let overflow = -free;
+                let total_weight: i64 = items
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| matches!(&children[items[*i].index], HtmlNode::Element(_)))
+                    .map(|(i, item)| item.style.flex_shrink.max(0) as i64 * heights[i] as i64)
+                    .sum();
+                if total_weight > 0 {
+                    for (i, item) in items.iter().enumerate() {
+                        if !matches!(&children[item.index], HtmlNode::Element(_)) {
+                            continue;
+                        }
+                        let shrink = item.style.flex_shrink.max(0) as i64;
+                        if shrink > 0 {
+                            let weight = shrink * heights[i] as i64;
+                            let cut = ((overflow as i64) * weight / total_weight) as i32;
+                            let minimum = outer_vertical(&item.style);
+                            let new_outer = (heights[i] - cut).max(minimum);
+                            let new_content = (new_outer - minimum).max(0);
+                            sized[i].height = Some(new_content);
+                            heights[i] = new_outer;
+                        }
+                    }
+                }
+            }
+        }
+
+        let sum_heights: i32 = heights.iter().sum();
+        let total_span = sum_heights + gap_total;
+        let (main_span, free) = match container.height {
+            Some(available) => {
+                let free = (available - total_span).max(0);
+                (available, free)
+            }
+            None => (total_span, 0),
+        };
+        let (start_offset, extra_gap) = if container.height.is_some() {
+            justify_offsets(container.justify_content, free, count)
+        } else {
+            (0, 0)
+        };
+
+        let mut positions: Vec<i32> = Vec::with_capacity(count);
+        let mut cursor = y + start_offset;
+        for height in &heights {
+            positions.push(cursor);
+            cursor += height + gap + extra_gap;
+        }
+        if reverse {
+            for i in 0..count {
+                let offset = positions[i] - y;
+                positions[i] = y + main_span - offset - heights[i];
+            }
+        }
+
+        // 4. Cross-axis placement and painting.
+        for (i, item) in items.iter().enumerate() {
+            let outer_w = content_w[i] + outer_horizontal(&item.style);
+            let x_pos = match container.align_items {
+                AlignItems::Stretch | AlignItems::FlexStart => x,
+                AlignItems::Center => x + (width - outer_w) / 2,
+                AlignItems::FlexEnd => x + width - outer_w,
+            };
+            match &children[item.index] {
+                HtmlNode::Text(text) => {
+                    let mut scratch = Vec::new();
+                    layout_inline(
+                        &[InlineItem::Text(
+                            text.clone(),
+                            item.style.color,
+                            item.style.font_scale,
+                        )],
+                        x_pos,
+                        positions[i],
+                        content_w[i].max(1),
+                        item.style.text_align,
+                        &mut scratch,
+                    );
+                    out.extend(scratch);
+                }
+                HtmlNode::Element(element) => {
+                    let mut next = ancestors.to_vec();
+                    next.push(element);
+                    self.layout_block(element, &sized[i], &next, x_pos, positions[i], width, out);
+                }
+            }
+        }
+        main_span
     }
 
     fn collect_inline(
@@ -592,6 +1142,184 @@ mod tests {
         assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(21, 2), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(22, 2), Color::WHITE);
+    }
+
+    #[test]
+    fn flex_row_places_items_with_gap() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; gap: 4px; } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .b { width: 20px; height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 60, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(9, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 0), Color::WHITE, "gap between items");
+        assert_eq!(frame.pixel(14, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(33, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(34, 0), Color::WHITE);
+        assert_eq!(document_height(&document, &sheet, 60), 8);
+    }
+
+    #[test]
+    fn flex_grow_shares_free_space() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex } \
+             .a { flex: 1; height: 8px; background: #ff0000; } \
+             .b { flex: 1; height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(39, 0), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn flex_shrink_fits_overflowing_items() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex } \
+             .a { width: 30px; height: 8px; background: #ff0000; } \
+             .b { width: 30px; height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(39, 0), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn justify_content_center_and_space_between() {
+        let document = parse(
+            "<div class=\"c\"><div class=\"a\"></div></div><div class=\"s\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".c { display: flex; justify-content: center } \
+             .s { display: flex; justify-content: space-between } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .b { width: 10px; height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(14, 0), Color::WHITE);
+        assert_eq!(frame.pixel(15, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(24, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(25, 0), Color::WHITE);
+        // The second row starts below the centered item's 8px height.
+        assert_eq!(frame.pixel(0, 8), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 8), Color::WHITE);
+        assert_eq!(frame.pixel(30, 8), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn align_items_center_and_stretch_on_a_row() {
+        let document = parse(
+            "<div class=\"c\"><div class=\"a\"></div></div><div class=\"s\"><div class=\"g\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".c { display: flex; height: 20px; align-items: center } \
+             .s { display: flex; height: 20px } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .g { width: 10px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 50);
+        assert_eq!(frame.pixel(0, 5), Color::WHITE);
+        assert_eq!(frame.pixel(0, 6), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 13), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 14), Color::WHITE);
+        // The second container stretches an item with no height to its 20px.
+        assert_eq!(frame.pixel(0, 20), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 39), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 40), Color::WHITE);
+    }
+
+    #[test]
+    fn row_reverse_mirrors_item_positions() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; flex-direction: row-reverse } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .b { width: 20px; height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(9, 0), Color::WHITE);
+        assert_eq!(frame.pixel(10, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(29, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(30, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(39, 0), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn flex_column_stacks_with_gap_and_centers_items() {
+        let document = parse(
+            "<div class=\"col\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".col { display: flex; flex-direction: column; gap: 4px; align-items: center } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .b { width: 20px; height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(14, 0), Color::WHITE);
+        assert_eq!(frame.pixel(15, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(24, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(25, 0), Color::WHITE);
+        assert_eq!(frame.pixel(0, 12), Color::WHITE);
+        assert_eq!(frame.pixel(10, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(29, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(30, 12), Color::WHITE);
+        assert_eq!(document_height(&document, &sheet, 40), 20);
+    }
+
+    #[test]
+    fn flex_column_grows_items_in_a_definite_height() {
+        let document = parse(
+            "<div class=\"col\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".col { display: flex; flex-direction: column; height: 30px } \
+             .a { flex: 1; background: #ff0000; } \
+             .b { flex: 2; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(39, 9), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(39, 10), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(39, 29), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn flex_column_justify_end_offsets_the_stack() {
+        let document = parse("<div class=\"col\"><div class=\"a\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".col { display: flex; flex-direction: column; height: 30px; justify-content: flex-end } \
+             .a { width: 10px; height: 8px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(5, 21), Color::WHITE);
+        assert_eq!(frame.pixel(5, 22), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(5, 29), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn flex_text_children_become_anonymous_items() {
+        let document = parse("<div class=\"row\"><div class=\"box\"></div>Hi</div>");
+        let sheet = StyleSheet::parse(
+            ".row { display: flex } .box { width: 10px; height: 8px; background: #ff0000 }",
+        );
+        let scene = render_scene(&document, &sheet, 60, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Hi");
+        assert_eq!(texts[0].0.x, 10);
     }
 
     #[test]

@@ -523,7 +523,28 @@ channel) remain.
   `percentage_width_resolves_against_the_containing_block`,
   `min_and_max_width_clamp_the_resolved_width`, `parses_auto_horizontal_margins`,
   `auto_horizontal_margins_center_a_declared_width`) and `t/2105-jawn-web-engine.t`.
-  Anonymous inline boxes, floats and flex/grid remain.
+  Anonymous inline boxes, floats and grid remain.
+- **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
+  `inline-flex`, `flex-direction` (row/column and their reverses),
+  `justify-content` (flex-start/end, center, space-between/around/evenly),
+  `align-items` (stretch/flex-start/end/center),
+  `gap`/`row-gap`/`column-gap`, `flex-grow`/`flex-shrink`/`flex-basis` and the
+  `flex` shorthand; `src/layout.rs` lays out single-line row and column flex
+  containers (`layout_flex_row`/`layout_flex_column`): max-content item sizing
+  with min/max-width clamping, grow/shrink distribution, gap and justify
+  spacing, cross-axis stretch/alignment, reverse directions and anonymous text
+  items. Tests: the crate's flex tests (`flex_row_places_items_with_gap`,
+  `flex_grow_shares_free_space`, `flex_shrink_fits_overflowing_items`,
+  `justify_content_center_and_space_between`,
+  `align_items_center_and_stretch_on_a_row`,
+  `row_reverse_mirrors_item_positions`,
+  `flex_column_stacks_with_gap_and_centers_items`,
+  `flex_column_grows_items_in_a_definite_height`,
+  `flex_column_justify_end_offsets_the_stack`,
+  `flex_text_children_become_anonymous_items`,
+  `parses_flex_display_direction_alignment_and_gap`,
+  `parses_flex_grow_shrink_basis_and_shorthand`) and `t/2105-jawn-web-engine.t`.
+  Flex wrap, grid, floats and anonymous inline boxes remain.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -560,7 +581,7 @@ channel) remain.
 - Next slices: finishing the protocol screen platform (widget/role set,
   per-window solo/coordinator switch, app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth (anonymous inline boxes, floats/flex/grid),
+  breadth (anonymous inline boxes, floats, flex wrap, grid),
   images/replaced elements, form control layout/focus/IME,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.

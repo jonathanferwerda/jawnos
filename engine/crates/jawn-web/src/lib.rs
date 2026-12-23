@@ -31,7 +31,9 @@ pub use layout::{document_height, render_frame, render_scene};
 pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime};
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;
-pub use style::{ComputedStyle, Display, Edges};
+pub use style::{
+    AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
+};
 
 /// A parsed page: its live DOM and the CSS collected from `<style>` elements.
 pub struct Page {

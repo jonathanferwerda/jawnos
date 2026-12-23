@@ -3,8 +3,11 @@
 //! The style model covers the properties layout needs first: `display`,
 //! `color`, `background`/`background-color`, `font-size`, `text-align`,
 //! `margin`/`padding`/`border` (shorthand and sides), `width` (pixels or a
-//! percentage of the containing block), `min-width`/`max-width` and `height`.
-//! Inheritance covers `color`, `font-size` (as a text scale) and `text-align`.
+//! percentage of the containing block), `min-width`/`max-width`, `height` and
+//! the single-line flexbox subset (`flex-direction`, `justify-content`,
+//! `align-items`, `gap`, `flex-grow`/`flex-shrink`/`flex-basis` and the `flex`
+//! shorthand). Inheritance covers `color`, `font-size` (as a text scale) and
+//! `text-align`.
 
 use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
 
@@ -16,6 +19,34 @@ pub enum Display {
     Block,
     Inline,
     None,
+    /// A block-level flex container (`flex` and `inline-flex` share this).
+    Flex,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlexDirection {
+    Row,
+    RowReverse,
+    Column,
+    ColumnReverse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JustifyContent {
+    FlexStart,
+    FlexEnd,
+    Center,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignItems {
+    Stretch,
+    FlexStart,
+    FlexEnd,
+    Center,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,6 +92,18 @@ pub struct ComputedStyle {
     pub max_width: Option<Length>,
     /// Optional explicit content height in pixels.
     pub height: Option<i32>,
+    pub flex_direction: FlexDirection,
+    pub justify_content: JustifyContent,
+    pub align_items: AlignItems,
+    /// Row gap between flex lines and column gap between items, in pixels.
+    pub row_gap: i32,
+    pub column_gap: i32,
+    /// Flex grow/shrink factors stored in hundredths (100 = 1.0) so the
+    /// style stays `Eq`; default shrink is 1.0 (100), default grow 0.
+    pub flex_grow: i32,
+    pub flex_shrink: i32,
+    /// Preferred main size before free space is distributed; `None` is auto.
+    pub flex_basis: Option<Length>,
 }
 
 impl Default for ComputedStyle {
@@ -87,6 +130,14 @@ impl ComputedStyle {
             min_width: None,
             max_width: None,
             height: None,
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::FlexStart,
+            align_items: AlignItems::Stretch,
+            row_gap: 0,
+            column_gap: 0,
+            flex_grow: 0,
+            flex_shrink: 100,
+            flex_basis: None,
         }
     }
 
@@ -108,6 +159,14 @@ impl ComputedStyle {
             min_width: None,
             max_width: None,
             height: None,
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::FlexStart,
+            align_items: AlignItems::Stretch,
+            row_gap: 0,
+            column_gap: 0,
+            flex_grow: 0,
+            flex_shrink: 100,
+            flex_basis: None,
         }
     }
 }
@@ -153,11 +212,67 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
     let value = declaration.value.trim();
     match property {
         "display" => match value.to_ascii_lowercase().as_str() {
-            "block" => style.display = Display::Block,
+            "block" | "flow-root" => style.display = Display::Block,
             "inline" | "inline-block" => style.display = Display::Inline,
             "none" => style.display = Display::None,
+            "flex" | "inline-flex" => style.display = Display::Flex,
             _ => {}
         },
+        "flex-direction" => match value.to_ascii_lowercase().as_str() {
+            "row" => style.flex_direction = FlexDirection::Row,
+            "row-reverse" => style.flex_direction = FlexDirection::RowReverse,
+            "column" => style.flex_direction = FlexDirection::Column,
+            "column-reverse" => style.flex_direction = FlexDirection::ColumnReverse,
+            _ => {}
+        },
+        "justify-content" => match value.to_ascii_lowercase().as_str() {
+            "flex-start" | "start" | "left" => style.justify_content = JustifyContent::FlexStart,
+            "flex-end" | "end" | "right" => style.justify_content = JustifyContent::FlexEnd,
+            "center" => style.justify_content = JustifyContent::Center,
+            "space-between" => style.justify_content = JustifyContent::SpaceBetween,
+            "space-around" => style.justify_content = JustifyContent::SpaceAround,
+            "space-evenly" => style.justify_content = JustifyContent::SpaceEvenly,
+            _ => {}
+        },
+        "align-items" => match value.to_ascii_lowercase().as_str() {
+            "stretch" => style.align_items = AlignItems::Stretch,
+            "flex-start" | "start" => style.align_items = AlignItems::FlexStart,
+            "flex-end" | "end" => style.align_items = AlignItems::FlexEnd,
+            "center" => style.align_items = AlignItems::Center,
+            _ => {}
+        },
+        "gap" => {
+            if let Some((row, column)) = parse_gap(value) {
+                style.row_gap = row;
+                style.column_gap = column;
+            }
+        }
+        "row-gap" => {
+            if let Some(px) = parse_length(value) {
+                style.row_gap = px.max(0);
+            }
+        }
+        "column-gap" => {
+            if let Some(px) = parse_length(value) {
+                style.column_gap = px.max(0);
+            }
+        }
+        "flex-grow" => {
+            if let Some(factor) = parse_flex_number(value) {
+                style.flex_grow = factor;
+            }
+        }
+        "flex-shrink" => {
+            if let Some(factor) = parse_flex_number(value) {
+                style.flex_shrink = factor;
+            }
+        }
+        "flex-basis" => {
+            if let Some(basis) = parse_flex_basis(value) {
+                style.flex_basis = basis;
+            }
+        }
+        "flex" => apply_flex_shorthand(style, value),
         "color" => {
             if let Some(color) = parse_color(value) {
                 style.color = color;
@@ -293,6 +408,89 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             }
         }
         _ => {}
+    }
+}
+
+/// Parse the `flex` shorthand: `1`, `1 0`, `1 0 auto`, `none`, `auto`, or a
+/// single basis length (`10px`, `50%`) which keeps grow/shrink at 1.
+fn apply_flex_shorthand(style: &mut ComputedStyle, value: &str) {
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    if tokens.is_empty() {
+        return;
+    }
+    if tokens.len() == 1 {
+        let lower = tokens[0].to_ascii_lowercase();
+        match lower.as_str() {
+            "none" => {
+                style.flex_grow = 0;
+                style.flex_shrink = 0;
+                style.flex_basis = None;
+            }
+            "auto" => {
+                style.flex_grow = 100;
+                style.flex_shrink = 100;
+                style.flex_basis = None;
+            }
+            _ => {
+                if let Some(factor) = parse_flex_number(tokens[0]) {
+                    style.flex_grow = factor;
+                    style.flex_shrink = 100;
+                    style.flex_basis = Some(Length::Px(0));
+                } else if let Some(basis) = parse_flex_basis(tokens[0]) {
+                    style.flex_grow = 100;
+                    style.flex_shrink = 100;
+                    style.flex_basis = basis;
+                }
+            }
+        }
+        return;
+    }
+    let mut grow_set = false;
+    let mut shrink_set = false;
+    for token in tokens {
+        if let Some(factor) = parse_flex_number(token) {
+            if !grow_set {
+                style.flex_grow = factor;
+                grow_set = true;
+            } else if !shrink_set {
+                style.flex_shrink = factor;
+                shrink_set = true;
+            }
+        } else if let Some(basis) = parse_flex_basis(token) {
+            style.flex_basis = basis;
+        }
+    }
+}
+
+fn parse_flex_number(value: &str) -> Option<i32> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let parsed = value.parse::<f32>().ok()?;
+    if !parsed.is_finite() || parsed < 0.0 {
+        return None;
+    }
+    Some((parsed * 100.0).round() as i32)
+}
+
+fn parse_flex_basis(value: &str) -> Option<Option<Length>> {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower == "auto" || lower == "content" {
+        return Some(None);
+    }
+    parse_length_unit(value).map(Some)
+}
+
+fn parse_gap(value: &str) -> Option<(i32, i32)> {
+    let values: Vec<i32> = value
+        .split_whitespace()
+        .map(parse_length)
+        .collect::<Option<Vec<i32>>>()?;
+    match values.as_slice() {
+        [both] => Some(((*both).max(0), (*both).max(0))),
+        [row, column] => Some(((*row).max(0), (*column).max(0))),
+        _ => None,
     }
 }
 
@@ -645,5 +843,57 @@ mod tests {
         assert_eq!(default_display("div"), Display::Block);
         assert_eq!(default_display("span"), Display::Inline);
         assert_eq!(default_display("style"), Display::None);
+    }
+
+    #[test]
+    fn parses_flex_display_direction_alignment_and_gap() {
+        let sheet = StyleSheet::parse(
+            "div { display: flex; flex-direction: column-reverse; justify-content: space-between; \
+             align-items: center; gap: 4px 10px; }\n\
+             span { display: inline-flex; flex-direction: row-reverse; justify-content: space-evenly; \
+             align-items: flex-end; row-gap: 2px; column-gap: 6px }"
+        );
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.display, Display::Flex);
+        assert_eq!(style.flex_direction, FlexDirection::ColumnReverse);
+        assert_eq!(style.justify_content, JustifyContent::SpaceBetween);
+        assert_eq!(style.align_items, AlignItems::Center);
+        assert_eq!(style.row_gap, 4);
+        assert_eq!(style.column_gap, 10);
+
+        let inline = compute_style(&el("span", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(inline.display, Display::Flex);
+        assert_eq!(inline.flex_direction, FlexDirection::RowReverse);
+        assert_eq!(inline.justify_content, JustifyContent::SpaceEvenly);
+        assert_eq!(inline.align_items, AlignItems::FlexEnd);
+        assert_eq!(inline.row_gap, 2);
+        assert_eq!(inline.column_gap, 6);
+    }
+
+    #[test]
+    fn parses_flex_grow_shrink_basis_and_shorthand() {
+        let sheet = StyleSheet::parse(
+            "div { flex: 2 } span { flex-grow: 0.5; flex-shrink: 2; flex-basis: 25% } \
+             p { flex: 1 0 40px } em { flex: none }"
+        );
+        let div = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(div.flex_grow, 200);
+        assert_eq!(div.flex_shrink, 100);
+        assert_eq!(div.flex_basis, Some(Length::Px(0)));
+
+        let span = compute_style(&el("span", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(span.flex_grow, 50);
+        assert_eq!(span.flex_shrink, 200);
+        assert_eq!(span.flex_basis, Some(Length::Percent(25)));
+
+        let p = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(p.flex_grow, 100);
+        assert_eq!(p.flex_shrink, 0);
+        assert_eq!(p.flex_basis, Some(Length::Px(40)));
+
+        let em = compute_style(&el("em", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(em.flex_grow, 0);
+        assert_eq!(em.flex_shrink, 0);
+        assert_eq!(em.flex_basis, None);
     }
 }
