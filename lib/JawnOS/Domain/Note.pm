@@ -1368,17 +1368,38 @@ sub step_source_state_write {
 	return $state;
 }
 
-# Remember that a source was checked even when it had no reading yet (the phone
-# bridge times out while the phone is still), so the next real sample's span
-# starts at the last check instead of hours ago.
+# Remember that a source was checked even when it had no reading (the phone
+# bridge timed out), without moving the last sample's start time: the next
+# sample's delta covers the whole interval since that sample, so shortening the
+# span to the last check would inflate its rate and break overlap dedup.
 sub step_source_touch {
 	my ($source, $ts) = @_;
 	$source = 'watch' unless defined $source && !ref $source && length $source;
 	$ts = (defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/) ? $ts + 0 : 0;
 	return {} unless $ts > 0;
 	my $state = &step_source_state_read($source);
-	$state->{'ts'} = $ts if !defined $state->{'ts'} || $ts > $state->{'ts'};
+	$state->{'checked'} = $ts if !defined $state->{'checked'} || $ts > $state->{'checked'};
 	return &step_source_state_write($source, $state);
+}
+
+# The sources a repaired step row says were rebuilt. A repaired copy wins over
+# an unrepaired peer's old artifact spans in step_appointment_union.
+sub _step_data_repaired {
+	my ($raw) = @_;
+	my $doc = $raw;
+	if (!ref $doc && defined $doc && length $doc) {
+		$doc = eval { decode_json($doc) };
+	}
+	return {} unless ref $doc eq 'HASH' && ref $doc->{'repaired'} eq 'HASH';
+	my %out;
+	foreach my $source ( keys %{ $doc->{'repaired'} } ) {
+		my $value = $doc->{'repaired'}{$source};
+		next unless defined $value && !ref $value && $value;
+		my $key = lc "$source";
+		$key =~ s/[^a-z0-9_-]+/_/g;
+		$out{$key} = $value if length $key;
+	}
+	return \%out;
 }
 
 # Merge two copies of one hourly step appointment into the fields to store.
@@ -1391,20 +1412,50 @@ sub step_appointment_union {
 	$existing = {} unless ref $existing eq 'HASH';
 	$incoming = {} unless ref $incoming eq 'HASH';
 	my $bucket = &step_bucket_ms($existing->{'timestamp'} // $incoming->{'timestamp'});
+	my $old_rep = &_step_data_repaired($existing->{'data'});
+	my $new_rep = &_step_data_repaired($incoming->{'data'});
 	my $old = &step_spans_decode($existing->{'data'});
 	my $new = &step_spans_decode($incoming->{'data'});
+	if ($old_rep->{'phone'} || $new_rep->{'phone'}) {
+		# A repaired copy has rebuilt the phone spans; the other copy's short
+		# phone spans up to the repair moment are the old lost-state artifacts
+		# and must not union back. A later short span (a real reboot reset) is
+		# kept.
+		my $repair_cutoff = sub {
+			my ($value) = @_;
+			return (defined $value && "$value" =~ /^\d{12,}$/) ? $value + 0 : undef;
+		};
+		my $drop_artifacts = sub {
+			my ($list, $cutoff) = @_;
+			return [ grep {
+				my $short_phone = (($_->{'source'} // 'watch') eq 'phone')
+					&& ($_->{'to'} - $_->{'from'}) <= 61000;
+				!$short_phone || (defined $cutoff && $_->{'to'} > $cutoff);
+			} @{ $list } ];
+		};
+		$old = $drop_artifacts->($old, $repair_cutoff->($new_rep->{'phone'})) unless $old_rep->{'phone'};
+		$new = $drop_artifacts->($new, $repair_cutoff->($old_rep->{'phone'})) unless $new_rep->{'phone'};
+	}
 	my $merged = &step_spans_merge($old, $new);
 	my $canon = sub { return JSON::PP->new->canonical->encode($_[0]) };
 	my $measures = &step_spans_measures($merged, $bucket);
 	my $old_c = $canon->($old);
 	my $new_c = $canon->($merged);
+	my %repaired = (%{$old_rep}, %{$new_rep});
+	if ($old_rep->{'phone'} && $new_rep->{'phone'}
+		&& "$old_rep->{'phone'}" =~ /^\d+$/ && "$new_rep->{'phone'}" =~ /^\d+$/) {
+		$repaired{'phone'} = ($old_rep->{'phone'} + 0 > $new_rep->{'phone'} + 0)
+			? $old_rep->{'phone'} : $new_rep->{'phone'};
+	}
+	my $old_rep_c = $canon->($old_rep);
+	my $new_rep_c = $canon->(\%repaired);
 	my $old_measures = '';
 	if (defined $existing->{'measures'} && length $existing->{'measures'}) {
 		my $dec = eval { decode_json($existing->{'measures'}) };
 		$old_measures = ref $dec eq 'ARRAY' ? $canon->($dec) : '';
 	}
 	my $measures_c = $canon->($measures);
-	my $changed = ($old_c ne $new_c || $old_measures ne $measures_c) ? 1 : 0;
+	my $changed = ($old_c ne $new_c || $old_measures ne $measures_c || $old_rep_c ne $new_rep_c) ? 1 : 0;
 	my $now = eval { &subs::rightNow() } || time() * 1000;
 	my ($earliest, $latest);
 	foreach my $s ( @{$merged} ) {
@@ -1413,9 +1464,11 @@ sub step_appointment_union {
 	}
 	my $duration = (defined $earliest && defined $latest) ? $latest - $earliest : 1;
 	$duration = 1 if $duration <= 0;
+	my %data = ( step_spans => $merged );
+	$data{'repaired'} = { map { $_ => $repaired{$_} } sort keys %repaired } if keys %repaired;
 	return ({
 		measures => encode_json($measures),
-		data => encode_json({ step_spans => $merged }),
+		data => encode_json(\%data),
 		duration => $duration,
 		server_time => $now,
 		seen => 'yes',
@@ -1432,7 +1485,7 @@ sub _step_split_into_buckets {
 	my $total = $to - $from;
 	my $first_bucket = int($from / $STEP_BUCKET_MS) * $STEP_BUCKET_MS;
 	my $last_bucket = int($to / $STEP_BUCKET_MS) * $STEP_BUCKET_MS;
-	my ($acc, $taken) = (0, 0);
+	my ($acc, $taken, $last_span) = (0, 0, undef);
 	for (my $bucket = $first_bucket; $bucket <= $last_bucket; $bucket += $STEP_BUCKET_MS) {
 		my $a = $from > $bucket ? $from : $bucket;
 		my $b = $to < $bucket + $STEP_BUCKET_MS ? $to : $bucket + $STEP_BUCKET_MS;
@@ -1441,22 +1494,31 @@ sub _step_split_into_buckets {
 		my $take = int($acc + 1e-9);
 		$acc -= $take;
 		next unless $take > 0;
-		push @{ $bucket_spans->{$bucket} }, {
+		my $span = {
 			source => $source,
 			from => $a,
 			to => $b,
 			steps => $take,
 		};
+		push @{ $bucket_spans->{$bucket} }, $span;
+		$last_span = $span;
 		$taken += $take;
 	}
 	if ($taken < $steps) {
-		my $bucket = $last_bucket;
-		push @{ $bucket_spans->{$bucket} }, {
-			source => $source,
-			from => $from > $bucket ? $from : $bucket,
-			to => $to,
-			steps => $steps - $taken,
-		};
+		if ($last_span) {
+			$last_span->{'steps'} += $steps - $taken;
+		}
+		else {
+			my $bucket = $first_bucket;
+			my $a = $from > $bucket ? $from : $bucket;
+			my $b = $to < $bucket + $STEP_BUCKET_MS ? $to : $bucket + $STEP_BUCKET_MS;
+			push @{ $bucket_spans->{$bucket} }, {
+				source => $source,
+				from => $a,
+				to => $b,
+				steps => $steps,
+			} if $b > $a;
+		}
 	}
 	return 1;
 }
@@ -1553,6 +1615,272 @@ sub step_ingest {
 		});
 	}
 	return 1;
+}
+
+# ---- repair: rebuild the phone spans a lost counter state inflated ----------
+#
+# Before the source state kept its warranty, alarm_haircut wiped it every hour.
+# The next phone sample then read an empty state and counted its whole
+# cumulative counter as one 60-second (or shorter, split at the hour) span. A
+# short phone span is therefore a counter marker, not a minute's walking: its
+# `steps` is the counter at its end, and the true steps are the difference from
+# the previous known counter. Rebuild each app's phone spans from that sequence,
+# drop hourly rows left empty, and mark each rewritten row so a peer's old copy
+# cannot union the artifacts back.
+sub _step_repair_doc {
+	my ($raw) = @_;
+	my $doc = $raw;
+	if (!ref $doc && defined $doc && length $doc) {
+		$doc = eval { decode_json($doc) };
+	}
+	return ref $doc eq 'HASH' ? { %{$doc} } : {};
+}
+
+sub _step_repair_phone_events {
+	my ($spans) = @_;
+	my @sorted = sort {
+		$a->{'from'} <=> $b->{'from'}
+			|| $a->{'to'} <=> $b->{'to'}
+			|| $a->{'steps'} <=> $b->{'steps'}
+	} @{ ref $spans eq 'ARRAY' ? $spans : [] };
+	my @events;
+	foreach my $s ( @sorted ) {
+		my $short = $s->{'artifact'} ? 1 : 0;
+		if (@events && $events[-1]{'artifact'} && $short
+			&& $events[-1]{'to'} == $s->{'from'}
+			&& ($s->{'to'} - $events[-1]{'from'}) <= 61000) {
+			$events[-1]{'to'} = $s->{'to'} + 0;
+			$events[-1]{'steps'} += $s->{'steps'} + 0;
+			next;
+		}
+		push @events, {
+			artifact => $short,
+			from => $s->{'from'} + 0,
+			to => $s->{'to'} + 0,
+			steps => $s->{'steps'} + 0,
+		};
+	}
+	return \@events;
+}
+
+sub _step_repair_rebuild_phone {
+	my ($events) = @_;
+	my @out;
+	my ($raw, $prev_to);
+	foreach my $ev ( @{ ref $events eq 'ARRAY' ? $events : [] } ) {
+		if (!$ev->{'artifact'}) {
+			push @out, {
+				source => 'phone', from => $ev->{'from'}, to => $ev->{'to'}, steps => $ev->{'steps'},
+			};
+			$raw = (defined $raw ? $raw : 0) + $ev->{'steps'};
+			$prev_to = $ev->{'to'};
+			next;
+		}
+		my $new_raw = $ev->{'steps'};
+		if (!defined $raw) {
+			# The first counter reading is the baseline; counting its whole
+			# since-boot value would invent a day of steps.
+			$raw = $new_raw;
+			$prev_to = $ev->{'to'};
+			next;
+		}
+		my $delta = $new_raw >= $raw ? $new_raw - $raw : $new_raw;
+		$raw = $new_raw;
+		my $to = $ev->{'to'};
+		my $from = defined $prev_to && $prev_to < $to ? $prev_to : $ev->{'from'};
+		if ($to - $from > $STEP_MAX_SPAN_MS) { $from = $to - $STEP_MAX_SPAN_MS; }
+		push @out, {
+			source => 'phone', from => $from, to => $to, steps => $delta,
+		} if $delta > 0 && $to > $from;
+		$prev_to = $to;
+	}
+	return \@out;
+}
+
+sub steps_repair_plan {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $since = (defined $opts->{'since'} && !ref $opts->{'since'} && "$opts->{'since'}" =~ /^\d+$/)
+		? $opts->{'since'} + 0 : 0;
+	my $rows = &subs::db_query('select * from appointments where subtype = ? order by timestamp asc, uuid asc', 'steps')->hashes || [];
+	my %by_app;
+	push @{ $by_app{ $_->{'app'} // '' } }, $_ for @{$rows};
+	my $now = eval { &subs::rightNow() } || time() * 1000;
+	my $canon = sub { return JSON::PP->new->canonical->encode($_[0]) };
+	my (@actions, %summary);
+	my ($scanned, $artifacts, $before_total, $after_total) = (0, 0, 0, 0);
+	foreach my $app ( sort keys %by_app ) {
+		my $app_rows = $by_app{$app};
+		my (%row_by_bucket, %bucket_spans, %old_doc, %old_rep, %existing_spans, @phone_spans);
+		my $warranty;
+		foreach my $row ( @{$app_rows} ) {
+			$scanned++;
+			my $bucket = &step_bucket_ms($row->{'timestamp'});
+			my $rep = &_step_data_repaired($row->{'data'});
+			my $spans = &step_spans_decode($row->{'data'});
+			$row_by_bucket{$bucket} = $row;
+			$old_doc{$bucket} = &_step_repair_doc($row->{'data'});
+			$old_rep{$bucket} = $rep;
+			$existing_spans{$bucket} = $spans;
+			$warranty ||= $row->{'warranty'} if defined $row->{'warranty'} && length $row->{'warranty'};
+			foreach my $s ( @{$spans} ) {
+				if ( ($s->{'source'} // 'watch') eq 'phone' ) {
+					my $artifact = (!$rep->{'phone'} && ($s->{'to'} - $s->{'from'}) <= 61000) ? 1 : 0;
+					$artifacts++ if $artifact;
+					$before_total += $s->{'steps'} if $s->{'steps'} > 0;
+					push @phone_spans, { %{$s}, artifact => $artifact };
+				}
+				else {
+					push @{ $bucket_spans{$bucket} }, $s;
+				}
+			}
+		}
+		next unless @phone_spans;
+		my $events = &_step_repair_phone_events(\@phone_spans);
+		my $rebuilt = &_step_repair_rebuild_phone($events);
+		foreach my $s ( @{$rebuilt} ) {
+			$after_total += $s->{'steps'} if $s->{'steps'} > 0;
+			&_step_split_into_buckets(\%bucket_spans, 'phone', $s->{'from'}, $s->{'to'}, $s->{'steps'});
+		}
+		my %buckets = map { $_ => 1 } (keys %row_by_bucket, keys %bucket_spans);
+		foreach my $bucket ( sort { $a <=> $b } keys %buckets ) {
+			my $row = $row_by_bucket{$bucket};
+			my $new_spans = &step_spans_merge([], $bucket_spans{$bucket} || []);
+			my $old_spans = &step_spans_merge([], $existing_spans{$bucket} || []);
+			my $new_measures = @{$new_spans} ? &step_spans_measures($new_spans, $bucket) : [];
+			my $old_measures = [];
+			if ($row && defined $row->{'measures'} && length $row->{'measures'}) {
+				my $dec = eval { decode_json($row->{'measures'}) };
+				$old_measures = $dec if ref $dec eq 'ARRAY';
+			}
+			my $spans_changed = $canon->($new_spans) ne $canon->($old_spans) ? 1 : 0;
+			my $measures_changed = $canon->($new_measures) ne $canon->($old_measures) ? 1 : 0;
+			next unless $spans_changed || $measures_changed || (!$row && @{$new_spans});
+			next if $bucket < $since;
+			my $before = 0;
+			$before += $_->{'steps'} for grep { ($_->{'source'} // 'watch') eq 'phone' } @{$old_spans};
+			my $after = 0;
+			$after += $_->{'steps'} for grep { ($_->{'source'} // 'watch') eq 'phone' } @{$new_spans};
+			if (!@{$new_spans}) {
+				push @actions, {
+					action => 'delete', app => $app, uuid => $row->{'uuid'},
+					bucket => $bucket, before_phone => $before, after_phone => 0,
+				} if $row;
+				next;
+			}
+			my %repaired = %{ $old_rep{$bucket} || {} };
+			my $cutoff = (defined $repaired{'phone'} && "$repaired{'phone'}" =~ /^\d+$/ 
+				&& $repaired{'phone'} + 0 > $now) ? $repaired{'phone'} + 0 : $now;
+			$repaired{'phone'} = $cutoff;
+			my %doc = %{ $old_doc{$bucket} || {} };
+			$doc{'step_spans'} = $new_spans;
+			$doc{'repaired'} = { map { $_ => 1 } sort keys %repaired };
+			my ($first_from, $last_to);
+			foreach my $s ( @{$new_spans} ) {
+				$first_from = $s->{'from'} if !defined $first_from || $s->{'from'} < $first_from;
+				$last_to = $s->{'to'} if !defined $last_to || $s->{'to'} > $last_to;
+			}
+			my $duration = (defined $first_from && defined $last_to) ? $last_to - $first_from : 1;
+			$duration = 1 if $duration <= 0;
+			push @actions, {
+				action => $row ? 'update' : 'insert',
+				app => $app,
+				uuid => $row ? $row->{'uuid'} : &step_appointment_uuid($app, $bucket),
+				bucket => $bucket,
+				data => encode_json(\%doc),
+				measures => encode_json($new_measures),
+				duration => $duration,
+				warranty => ($row && defined $row->{'warranty'} && length $row->{'warranty'})
+					? $row->{'warranty'} : $warranty,
+				before_phone => $before,
+				after_phone => $after,
+			};
+		}
+	}
+	my %counts = ( update => 0, insert => 0, delete => 0 );
+	$counts{ $_->{'action'} }++ for @actions;
+	return {
+		actions => \@actions,
+		now => $now,
+		summary => {
+			rows_scanned => $scanned,
+			artifacts => $artifacts,
+			updates => $counts{'update'} || 0,
+			inserts => $counts{'insert'} || 0,
+			deletes => $counts{'delete'} || 0,
+			phone_before => $before_total,
+			phone_after => $after_total,
+		},
+	};
+}
+
+sub steps_repair_apply {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $plan = &steps_repair_plan($opts);
+	my %out = %{$plan};
+	$out{'applied'} = 0;
+	return \%out unless $opts->{'apply'};
+	my $now = eval { &subs::rightNow() } || time() * 1000;
+	my @deletions;
+	my $applied = 0;
+	my $warranty_default;
+	foreach my $a ( sort { $a->{'bucket'} <=> $b->{'bucket'} } @{ $plan->{'actions'} } ) {
+		if ($a->{'action'} eq 'update') {
+			&subs::db_update('appointments', {
+				data => $a->{'data'},
+				measures => $a->{'measures'},
+				duration => $a->{'duration'},
+				seen => 'yes',
+				server_time => $now,
+			}, { uuid => $a->{'uuid'}, app => $a->{'app'} });
+			$applied++;
+		}
+		elsif ($a->{'action'} eq 'insert') {
+			my $warranty = $a->{'warranty'};
+			if (!defined $warranty || !length $warranty) {
+				unless (defined $warranty_default) {
+					my $spec = &subs::setting_grabber({ app => 'me', setting => 'warranty' });
+					$spec = '-10y' unless defined $spec && !ref $spec && length "$spec";
+					$warranty_default = eval { &subs::ago_calc($spec, $now) };
+				}
+				$warranty = $warranty_default;
+			}
+			&subs::db_insert('appointments', {
+				app => $a->{'app'},
+				uuid => $a->{'uuid'},
+				type => 'measure',
+				subtype => 'steps',
+				timestamp => $a->{'bucket'},
+				data => $a->{'data'},
+				measures => $a->{'measures'},
+				duration => $a->{'duration'},
+				seen => 'yes',
+				server_time => $now,
+				warranty => $warranty,
+			});
+			$applied++;
+		}
+		elsif ($a->{'action'} eq 'delete') {
+			&subs::db_delete('appointments', { uuid => $a->{'uuid'}, app => $a->{'app'} });
+			push @deletions, {
+				table => 'appointments', app => $a->{'app'}, uuid => $a->{'uuid'},
+				scope => 'single', server_time => $now,
+			};
+			$applied++;
+		}
+	}
+	&subs::deletion_registration_many(\@deletions) if @deletions;
+	my $days = 2;
+	foreach my $a ( @{ $plan->{'actions'} } ) {
+		my $d = int(($now - ($a->{'bucket'} || 0)) / (86400 * 1000)) + 2;
+		$days = $d if $d > $days;
+	}
+	$days = 900 if $days > 900;
+	eval { &subs::rollup_refresh(days => $days) };
+	$out{'applied'} = $applied;
+	$out{'rollup_days'} = $days;
+	return \%out;
 }
 
 1;

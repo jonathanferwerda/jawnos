@@ -4,8 +4,10 @@
 #            hour is split at the boundary, overlapping device spans count the
 #            larger device total once while non-overlapping spans add, the union
 #            of two copies settles without echoing, the phone poll sends its
-#            counter with source phone and touches the state on a timeout, and
-#            the utility schedule and help name the phone step job.
+#            counter with source phone and records a timeout's check time without
+#            moving the span start, a repaired row filters a peer's old short
+#            phone artifacts, and the utility schedule and help name the phone
+#            step job.
 
 use strict;
 use warnings;
@@ -98,6 +100,50 @@ my ($again, $changed_again) = subs::step_appointment_union($settled, $incoming);
 ok(!$changed_again, 're-offering the same phone copy settles without an update');
 is($again->{'measures'}, $fields->{'measures'}, 'and names the same measures');
 
+# A repaired row's phone mark drops an unrepaired peer's 60 s artifact, so the
+# old copy cannot union the inflated counter span back after a sync.
+my $artifact = { source => 'phone', from => $hour, to => $hour + $min, steps => 4861 };
+my $normal = { source => 'phone', from => $hour + $min, to => $hour + 6 * $min, steps => 100 };
+my $watch_span = { source => 'watch', from => $hour + $min, to => $hour + 2 * $min, steps => 30 };
+my $repaired = {
+	app => 'jon_ferwerda', type => 'measure', subtype => 'steps', timestamp => $hour,
+	data => encode_json({ step_spans => [ $watch_span, $normal ], repaired => { phone => 1 } }),
+	measures => encode_json(subs::step_spans_measures([ $watch_span, $normal ], $hour)),
+};
+my $peer = {
+	app => 'jon_ferwerda', type => 'measure', subtype => 'steps', timestamp => $hour,
+	data => encode_json({ step_spans => [ $artifact, $watch_span ] }),
+	measures => encode_json(subs::step_spans_measures([ $artifact, $watch_span ], $hour)),
+};
+my ($fixed, $fixed_changed) = subs::step_appointment_union($peer, $repaired);
+ok($fixed_changed, 'the repaired copy changes the peer row');
+my $fixed_doc = decode_json($fixed->{'data'});
+ok(1 == $fixed_doc->{'repaired'}{'phone'}, 'the repaired phone mark is kept');
+my @fixed_phone = grep { ($_->{'source'} // '') eq 'phone' } @{ $fixed_doc->{'step_spans'} };
+is(scalar(@fixed_phone), 1, 'the peer 60 s phone artifact is dropped, the repaired span kept');
+is($fixed_phone[0]{'steps'}, 100, 'with the reconstructed steps');
+my ($fixed_watch) = grep { ($_->{'source'} // '') eq 'watch' } @{ $fixed_doc->{'step_spans'} };
+ok($fixed_watch, 'the watch span is still unioned from both copies');
+
+# The repair moment bounds the drop: a real reset (a short span produced after
+# it) is not mistaken for an old artifact.
+my $cutoff = $hour + 5 * $min;
+my $repaired_cut = {
+	app => 'jon_ferwerda', type => 'measure', subtype => 'steps', timestamp => $hour,
+	data => encode_json({ step_spans => [ $normal ], repaired => { phone => $cutoff } }),
+	measures => encode_json(subs::step_spans_measures([ $normal ], $hour)),
+};
+my $reboot = { source => 'phone', from => $hour + 9 * $min, to => $hour + 10 * $min, steps => 12 };
+my $live = {
+	app => 'jon_ferwerda', type => 'measure', subtype => 'steps', timestamp => $hour,
+	data => encode_json({ step_spans => [ $reboot ] }),
+	measures => encode_json(subs::step_spans_measures([ $reboot ], $hour)),
+};
+my ($cut_fields) = subs::step_appointment_union($repaired_cut, $live);
+my @cut_phone = grep { ($_->{'source'} // '') eq 'phone' } @{ decode_json($cut_fields->{'data'})->{'step_spans'} };
+is(scalar(@cut_phone), 2, 'a short phone span after the repair moment is kept beside the repaired one');
+ok( (grep { $_->{'steps'} == 12 } @cut_phone), 'with its reboot steps');
+
 # ---- step_ingest turns cumulative samples into hourly spans -----------------
 my %CACHE;
 my @CACHE_PUT;
@@ -145,6 +191,12 @@ my $NOW = $hour + 50 * $min;
 	is($CACHE{'step_source|watch'}{'counter'}, 120, 'the source state remembers the counter');
 	is($CACHE{'step_source|watch'}{'ts'}, $t0, 'and its sample time');
 	is($CACHE_PUT[0]{'warranty'}, '-1y', 'the step source state is given a warranty ahead so the hourly haircut keeps it');
+
+	# A failed check records when it was checked but must not move the span start:
+	# the next delta covers the whole interval since the last successful sample.
+	subs::step_source_touch('watch', $t0 + 5 * $min);
+	is($CACHE{'step_source|watch'}{'ts'}, $t0, 'a timeout leaves the last sample time alone');
+	is($CACHE{'step_source|watch'}{'checked'}, $t0 + 5 * $min, 'and records the check time separately');
 
 	@ROWS = ();
 	my $t1 = $t0 + 2 * $min;
