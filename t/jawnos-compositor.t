@@ -180,6 +180,18 @@ like($main_c, qr/server_cursor_tablet_tip/,
 	'and emulating the pen tip as a left pointer press');
 like($main_c, qr/server_cursor_tablet_proximity/,
 	'with proximity enter/leave around the tool');
+like($main_c, qr/wlr_xwayland_create\(server\.wl_display,/,
+	'XWayland is created beside the Wayland display');
+like($main_c, qr/setenv\("DISPLAY", server\.xwayland->display_name/,
+	'and DISPLAY is exported for clients');
+like($main_c, qr/server_new_xwayland_surface/,
+	'X11 windows enter the same toplevel list');
+like($main_c, qr/x11_surface_associate/,
+	'associating a scene surface and frame on their Wayland surface');
+like($main_c, qr/wlr_xwayland_surface_configure\(toplevel->x11_surface,/,
+	'with geometry pushed back through XWM');
+like($main_c, qr/x11_surface_destroy/,
+	'and X11 window teardown removing the model row');
 like($build, qr/"\$HERE\/input_config\.c"/,
 	'and the build compiles input_config.c');
 like($main_c, qr/wlr_scene_buffer_set_opacity\(ghost->buffer,/, 'closing ghosts fade out');

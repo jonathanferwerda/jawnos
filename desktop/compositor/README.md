@@ -46,6 +46,10 @@ This slice covers:
   locked); tablet tools attach to the cursor and are emulated as a left
   pointer (proximity/axis warp, tip = `BTN_LEFT`, side buttons forward).
   Tablet-v2 pressure/tilt, pads and touch title-bar drag remain.
+- XWayland: the compositor creates a lazy `wlr_xwayland`, exports `DISPLAY`
+  and manages X11 windows beside Wayland toplevels in the same `wm.c` model
+  (frame/title bar, focus, IPC actions, Guide capture); override-redirect
+  windows are placed without a frame. Tested headless with an xcb client.
 - page-window registry: the Manager page reports its `.wind` windows over the
   `page_windows` bridge action; `ipc.c` stores them in `wm.c` beside native
   windows and `list` returns `kind:page`/`kind:native` rows ordered by stack.
@@ -139,7 +143,7 @@ and input resets idle.
 - Close/pile animations, JawnOS title bars and their window controls
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
-- Input/desktop conventions: XWayland, multi-output layout,
+- Input/desktop conventions: multi-output layout,
   xdg-decoration, portal/screencopy, `jawnos-display` support (keyboard layout
-  and pointer/touchpad settings come from the Sway config; touch and
-  tablet-as-pointer are in; tablet-v2 pen and pads are next).
+  and pointer/touchpad settings come from the Sway config; touch,
+  tablet-as-pointer and XWayland are in; tablet-v2 pen and pads are next).

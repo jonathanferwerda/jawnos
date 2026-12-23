@@ -72,7 +72,7 @@ like($wm_c, qr{^bool jw_page_surface_title_id\(}m,
 like($wm_c, qr{\.occluded = false,}, 'and marks occluded stack rows');
 like($main_c, qr{jw_page_surface_title_id\(toplevel->xdg_toplevel->title,},
 	'the compositor adopts the title binding');
-like($main_c, qr{\trestack_windows\(server\);\n\twlr_xdg_toplevel_set_activated},
+like($main_c, qr{\trestack_windows\(server\);\n\tif \(toplevel->xdg_toplevel != NULL\) \{\n\t\twlr_xdg_toplevel_set_activated},
 	'focus restacks by the reported row order instead of raising blindly');
 
 like($controller, qr{my \$solo_view = }, 'the Manager route accepts solo mode');

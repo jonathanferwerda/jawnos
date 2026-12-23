@@ -55,6 +55,7 @@
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/xwayland/xwayland.h>
 #include <wlr/util/box.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
@@ -175,6 +176,10 @@ struct jw_server {
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
 	struct wl_list toplevels;
+	struct wlr_compositor *compositor;
+	struct wlr_xwayland *xwayland;
+	struct wl_listener new_xwayland_surface;
+	struct wl_listener xwayland_ready;
 
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;
@@ -290,6 +295,28 @@ struct jw_toplevel {
 	struct wl_listener request_fullscreen;
 	struct wl_listener set_title;
 	struct wl_listener set_app_id;
+	struct wlr_xwayland_surface *x11_surface;
+	struct wlr_scene_surface *scene_surface;
+	bool is_x11;
+	bool x11_override;
+	bool x11_minimized;
+	bool x11_fullscreen;
+	bool x11_map_listening;
+	int x11_cfg_x, x11_cfg_y, x11_cfg_w, x11_cfg_h;
+	struct wl_listener x11_associate;
+	struct wl_listener x11_dissociate;
+	struct wl_listener x11_destroy;
+	struct wl_listener x11_request_configure;
+	struct wl_listener x11_request_move;
+	struct wl_listener x11_request_resize;
+	struct wl_listener x11_request_minimize;
+	struct wl_listener x11_request_maximize;
+	struct wl_listener x11_request_fullscreen;
+	struct wl_listener x11_request_activate;
+	struct wl_listener x11_set_title;
+	struct wl_listener x11_set_class;
+	struct wl_listener x11_set_override_redirect;
+	struct wl_listener x11_set_geometry;
 };
 
 struct jw_popup {
@@ -530,6 +557,14 @@ static void refresh_frames(struct jw_server *server) {
 		}
 		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
 		if (win == NULL) {
+			if (toplevel->frame_tree != NULL) {
+				wlr_scene_node_set_enabled(
+					&toplevel->frame_tree->node, false);
+			}
+			if (toplevel->titlebar != NULL) {
+				wlr_scene_node_set_enabled(
+					&toplevel->titlebar->node, false);
+			}
 			continue;
 		}
 		bool visible = win->mapped && !win->minimized
@@ -642,6 +677,20 @@ static void start_open_anim(struct jw_toplevel *toplevel, jw_window *win) {
 	start_move_anim(toplevel, tx, ty + 24, tx, ty, 200, true);
 }
 
+static struct wlr_surface *toplevel_surface(
+		const struct jw_toplevel *toplevel) {
+	if (toplevel == NULL) {
+		return NULL;
+	}
+	if (toplevel->xdg_toplevel != NULL) {
+		return toplevel->xdg_toplevel->base->surface;
+	}
+	if (toplevel->x11_surface != NULL) {
+		return toplevel->x11_surface->surface;
+	}
+	return NULL;
+}
+
 static struct jw_toplevel *toplevel_by_wm(struct jw_server *server,
 		uint32_t wm_id) {
 	struct jw_toplevel *toplevel;
@@ -733,6 +782,10 @@ static void restack_windows(struct jw_server *server) {
 		}
 		if (toplevel != NULL) {
 			wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
+			if (toplevel->is_x11 && toplevel->x11_surface != NULL) {
+				wlr_xwayland_surface_restack(toplevel->x11_surface,
+					NULL, XCB_STACK_MODE_ABOVE);
+			}
 		}
 	}
 }
@@ -741,7 +794,7 @@ static void apply_wm(struct jw_server *server) {
 	struct jw_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
-		if (win == NULL) {
+		if (win == NULL || toplevel->scene_tree == NULL) {
 			continue;
 		}
 		bool visible = win->mapped && !win->minimized
@@ -798,8 +851,36 @@ static void apply_wm(struct jw_server *server) {
 				|| win->geometry.height != toplevel->last_height) {
 			toplevel->last_width = win->geometry.width;
 			toplevel->last_height = win->geometry.height;
-			wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
-				win->geometry.width, win->geometry.height);
+			if (toplevel->xdg_toplevel != NULL) {
+				wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
+					win->geometry.width, win->geometry.height);
+			}
+		}
+		if (toplevel->is_x11 && toplevel->x11_surface != NULL
+				&& (toplevel->x11_cfg_x != target_x
+					|| toplevel->x11_cfg_y != target_y
+					|| toplevel->x11_cfg_w != win->geometry.width
+					|| toplevel->x11_cfg_h != win->geometry.height)) {
+			toplevel->x11_cfg_x = target_x;
+			toplevel->x11_cfg_y = target_y;
+			toplevel->x11_cfg_w = win->geometry.width;
+			toplevel->x11_cfg_h = win->geometry.height;
+			wlr_xwayland_surface_configure(toplevel->x11_surface,
+				(int16_t)target_x, (int16_t)target_y,
+				(uint16_t)win->geometry.width,
+				(uint16_t)win->geometry.height);
+		}
+		if (toplevel->is_x11 && toplevel->x11_surface != NULL) {
+			if (toplevel->x11_minimized != win->minimized) {
+				toplevel->x11_minimized = win->minimized;
+				wlr_xwayland_surface_set_minimized(
+					toplevel->x11_surface, win->minimized);
+			}
+			if (toplevel->x11_fullscreen != win->fullscreen) {
+				toplevel->x11_fullscreen = win->fullscreen;
+				wlr_xwayland_surface_set_fullscreen(
+					toplevel->x11_surface, win->fullscreen);
+			}
 		}
 	}
 	struct jw_toplevel *page;
@@ -862,6 +943,21 @@ static void apply_wm(struct jw_server *server) {
 		}
 	}
 	restack_windows(server);
+	struct jw_toplevel *x11;
+	wl_list_for_each(x11, &server->toplevels, link) {
+		if (!x11->is_x11 || !x11->x11_override
+				|| x11->x11_surface == NULL || x11->scene_tree == NULL
+				|| x11->x11_surface->surface == NULL) {
+			continue;
+		}
+		bool mapped = x11->x11_surface->surface->mapped;
+		wlr_scene_node_set_enabled(&x11->scene_tree->node, mapped);
+		wlr_scene_node_set_position(&x11->scene_tree->node,
+			x11->x11_surface->x, x11->x11_surface->y);
+		if (mapped) {
+			wlr_scene_node_raise_to_top(&x11->scene_tree->node);
+		}
+	}
 	refresh_frames(server);
 }
 
@@ -907,8 +1003,14 @@ static void focus_toplevel(struct jw_server *server,
 	if (toplevel == NULL || server->locked) {
 		return;
 	}
+	if (toplevel->is_x11 && toplevel->x11_override) {
+		return;
+	}
 	struct wlr_seat *seat = server->seat;
-	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	struct wlr_surface *surface = toplevel_surface(toplevel);
+	if (surface == NULL) {
+		return;
+	}
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	if (prev_surface == surface) {
 		if (toplevel->is_page_surface) {
@@ -925,6 +1027,11 @@ static void focus_toplevel(struct jw_server *server,
 		if (prev_toplevel != NULL) {
 			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
 		}
+		struct wlr_xwayland_surface *prev_x11 =
+			wlr_xwayland_surface_try_from_wlr_surface(prev_surface);
+		if (prev_x11 != NULL) {
+			wlr_xwayland_surface_activate(prev_x11, false);
+		}
 	}
 	if (toplevel->is_page_surface) {
 		jw_wm_page_focus(&server->wm, toplevel->page_id);
@@ -932,7 +1039,13 @@ static void focus_toplevel(struct jw_server *server,
 		jw_wm_focus(&server->wm, toplevel->wm_id);
 	}
 	restack_windows(server);
-	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
+	if (toplevel->xdg_toplevel != NULL) {
+		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
+	} else if (toplevel->is_x11 && toplevel->x11_surface != NULL) {
+		wlr_xwayland_surface_activate(toplevel->x11_surface, true);
+		wlr_xwayland_surface_restack(toplevel->x11_surface, NULL,
+			XCB_STACK_MODE_ABOVE);
+	}
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
 	if (keyboard != NULL) {
 		wlr_seat_keyboard_notify_enter(seat, surface,
@@ -949,7 +1062,7 @@ static void focus_focused_wm(struct jw_server *server) {
 	jw_window *win = jw_wm_focused(&server->wm);
 	struct jw_toplevel *toplevel = win != NULL
 		? toplevel_by_wm(server, win->id) : NULL;
-	if (toplevel != NULL && toplevel->xdg_toplevel != NULL) {
+	if (toplevel != NULL && toplevel_surface(toplevel) != NULL) {
 		focus_toplevel(server, toplevel);
 		return;
 	}
@@ -1436,11 +1549,18 @@ static bool ipc_close_cb(void *data, uint32_t id) {
 		return false;
 	}
 	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
-	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
+	if (toplevel == NULL) {
 		return false;
 	}
-	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
-	return true;
+	if (toplevel->xdg_toplevel != NULL) {
+		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		return true;
+	}
+	if (toplevel->x11_surface != NULL) {
+		wlr_xwayland_surface_close(toplevel->x11_surface);
+		return true;
+	}
+	return false;
 }
 
 static bool ipc_fullscreen_cb(void *data, uint32_t id) {
@@ -2720,14 +2840,23 @@ static struct jw_toplevel *toplevel_at(struct jw_server *server,
 	}
 	struct wlr_xdg_toplevel *xdg_toplevel =
 		wlr_xdg_toplevel_try_from_wlr_surface(root);
-	if (xdg_toplevel == NULL) {
+	struct wlr_xwayland_surface *x11 =
+		wlr_xwayland_surface_try_from_wlr_surface(root);
+	if (xdg_toplevel == NULL && x11 == NULL) {
 		return NULL;
 	}
 	struct wlr_scene_tree *tree = node->parent;
 	while (tree != NULL && tree->node.data == NULL) {
 		tree = tree->node.parent;
 	}
-	return tree != NULL ? tree->node.data : NULL;
+	if (tree == NULL || tree->node.data == NULL) {
+		return NULL;
+	}
+	struct jw_toplevel *toplevel = tree->node.data;
+	if (toplevel->is_x11 && toplevel->x11_override) {
+		return NULL;
+	}
+	return toplevel;
 }
 
 /* The toplevel whose compositor-drawn title bar is under (lx, ly), with the
@@ -2769,15 +2898,21 @@ static struct jw_toplevel *titlebar_toplevel_at(struct jw_server *server,
 
 static void titlebar_click(struct jw_server *server,
 		struct jw_toplevel *toplevel, int bx, int by) {
-	if (toplevel == NULL || toplevel->is_page_surface
-			|| toplevel->xdg_toplevel == NULL) {
+	if (toplevel == NULL || toplevel->is_page_surface) {
+		return;
+	}
+	if (toplevel->xdg_toplevel == NULL && toplevel->x11_surface == NULL) {
 		return;
 	}
 	jw_titlebar_button button = jw_titlebar_button_at(
 		toplevel->titlebar_width, bx, by);
 	switch (button) {
 	case JW_TITLEBAR_BUTTON_CLOSE:
-		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		if (toplevel->xdg_toplevel != NULL) {
+			wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		} else if (toplevel->x11_surface != NULL) {
+			wlr_xwayland_surface_close(toplevel->x11_surface);
+		}
 		return;
 	case JW_TITLEBAR_BUTTON_MINIMIZE:
 		if (jw_wm_set_minimized(&server->wm, toplevel->wm_id, true)) {
@@ -2902,7 +3037,15 @@ static void process_cursor_resize(struct jw_server *server) {
 		}
 	}
 
-	struct wlr_box *geo_box = &toplevel->xdg_toplevel->base->geometry;
+	struct wlr_box geo_box_storage = {0};
+	struct wlr_box *geo_box = NULL;
+	if (toplevel->xdg_toplevel != NULL) {
+		geo_box = &toplevel->xdg_toplevel->base->geometry;
+	} else {
+		geo_box_storage = (struct wlr_box){0, 0,
+			toplevel->last_width, toplevel->last_height};
+		geo_box = &geo_box_storage;
+	}
 	int scene_x = new_left - geo_box->x;
 	int scene_y = new_top - geo_box->y;
 	toplevel->animating = false;
@@ -3356,9 +3499,37 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	}
 }
 
-static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
+static void toplevel_map(struct wl_listener *listener, void *data) {
 	struct jw_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 	struct jw_server *server = toplevel->server;
+	(void)data;
+	if (toplevel->is_x11) {
+		if (toplevel->x11_override) {
+			apply_wm(server);
+			return;
+		}
+		struct wlr_xwayland_surface *xs = toplevel->x11_surface;
+		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+		if (xs == NULL || win == NULL) {
+			return;
+		}
+		jw_wm_update(&server->wm, toplevel->wm_id, xs->class,
+			xs->title);
+		jw_wm_set_mapped(&server->wm, toplevel->wm_id, true);
+		jw_wm_layout(&server->wm);
+		toplevel->has_disp = false;
+		apply_wm(server);
+		focus_toplevel(server, toplevel);
+		win = jw_wm_find(&server->wm, toplevel->wm_id);
+		if (win != NULL) {
+			start_open_anim(toplevel, win);
+			wlr_log(WLR_INFO, "x11 window %u mapped class=%s title=%s geometry=%d,%d %dx%d",
+				win->id, win->app_id, win->title,
+				win->geometry.x, win->geometry.y,
+				win->geometry.width, win->geometry.height);
+		}
+		return;
+	}
 	toplevel_sync_role(toplevel);
 	if (toplevel->is_page_surface) {
 		jw_wm_page_set_surface(&server->wm, toplevel->page_id, true);
@@ -3384,16 +3555,21 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	}
 }
 
-static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
+static void toplevel_unmap(struct wl_listener *listener, void *data) {
 	struct jw_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
 	struct jw_server *server = toplevel->server;
+	(void)data;
 	if (toplevel == server->grabbed_toplevel) {
 		reset_cursor_mode(server);
 	}
 	toplevel->animating = false;
 	toplevel->anim_open = false;
 	toplevel->has_disp = false;
-	if (toplevel->is_page_surface) {
+	if (toplevel->is_x11 && toplevel->x11_override) {
+		apply_wm(server);
+		return;
+	}
+	if (!toplevel->is_x11 && toplevel->is_page_surface) {
 		jw_page_window *row = jw_wm_page_find(&server->wm,
 			toplevel->page_id);
 		bool hidden = row != NULL && !row->visible;
@@ -3475,8 +3651,17 @@ static void begin_interactive(struct jw_toplevel *toplevel,
 		server->grab_x = server->cursor->x - toplevel->scene_tree->node.x;
 		server->grab_y = server->cursor->y - toplevel->scene_tree->node.y;
 	} else {
-		struct wlr_box *geo_box =
-			&toplevel->xdg_toplevel->base->geometry;
+	struct wlr_box geo_box_storage = {0};
+	struct wlr_box *geo_box = NULL;
+	if (toplevel->xdg_toplevel != NULL) {
+		geo_box = &toplevel->xdg_toplevel->base->geometry;
+	} else {
+		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+		geo_box_storage = (struct wlr_box){0, 0,
+			win != NULL ? win->geometry.width : toplevel->last_width,
+			win != NULL ? win->geometry.height : toplevel->last_height};
+		geo_box = &geo_box_storage;
+	}
 		double border_x = (toplevel->scene_tree->node.x + geo_box->x)
 			+ ((edges & WLR_EDGE_RIGHT) ? geo_box->width : 0);
 		double border_y = (toplevel->scene_tree->node.y + geo_box->y)
@@ -3577,10 +3762,10 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->wm_id = win->id;
 	wl_list_insert(&server->toplevels, &toplevel->link);
 
-	toplevel->map.notify = xdg_toplevel_map;
+	toplevel->map.notify = toplevel_map;
 	wl_signal_add(&xdg_toplevel->base->surface->events.map,
 		&toplevel->map);
-	toplevel->unmap.notify = xdg_toplevel_unmap;
+	toplevel->unmap.notify = toplevel_unmap;
 	wl_signal_add(&xdg_toplevel->base->surface->events.unmap,
 		&toplevel->unmap);
 	toplevel->commit.notify = xdg_toplevel_commit;
@@ -3605,6 +3790,383 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->set_app_id.notify = xdg_toplevel_set_app_id;
 	wl_signal_add(&xdg_toplevel->events.set_app_id,
 		&toplevel->set_app_id);
+}
+
+static void x11_surface_associate(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_associate);
+	struct jw_server *server = toplevel->server;
+	struct wlr_xwayland_surface *xs = toplevel->x11_surface;
+	(void)data;
+	if (xs == NULL || xs->surface == NULL) {
+		return;
+	}
+	if (toplevel->scene_tree == NULL) {
+		toplevel->scene_tree = wlr_scene_tree_create(
+			server->windows_tree);
+		if (toplevel->scene_tree == NULL) {
+			return;
+		}
+		toplevel->scene_tree->node.data = toplevel;
+		toplevel->scene_surface = wlr_scene_surface_create(
+			toplevel->scene_tree, xs->surface);
+		if (!toplevel->x11_override) {
+			frame_create(toplevel);
+		}
+	}
+	if (!toplevel->x11_map_listening) {
+		toplevel->map.notify = toplevel_map;
+		wl_signal_add(&xs->surface->events.map, &toplevel->map);
+		toplevel->unmap.notify = toplevel_unmap;
+		wl_signal_add(&xs->surface->events.unmap, &toplevel->unmap);
+		toplevel->x11_map_listening = true;
+	}
+	toplevel->x11_cfg_x = -1;
+	toplevel->x11_cfg_y = -1;
+	toplevel->x11_cfg_w = -1;
+	toplevel->x11_cfg_h = -1;
+	if (xs->surface->mapped) {
+		toplevel_map(&toplevel->map, NULL);
+	}
+}
+
+static void x11_clear_scene(struct jw_toplevel *toplevel) {
+	if (toplevel->x11_map_listening) {
+		wl_list_remove(&toplevel->map.link);
+		wl_list_remove(&toplevel->unmap.link);
+		toplevel->x11_map_listening = false;
+	}
+	if (toplevel->scene_tree != NULL) {
+		wlr_scene_node_destroy(&toplevel->scene_tree->node);
+		toplevel->scene_tree = NULL;
+	}
+	toplevel->scene_surface = NULL;
+	toplevel->frame_tree = NULL;
+	toplevel->frame_top = NULL;
+	toplevel->frame_bottom = NULL;
+	toplevel->frame_left = NULL;
+	toplevel->frame_right = NULL;
+	toplevel->titlebar = NULL;
+	toplevel->titlebar_width = 0;
+	toplevel->titlebar_app[0] = '\0';
+	toplevel->titlebar_title[0] = '\0';
+}
+
+static void x11_surface_dissociate(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_dissociate);
+	struct jw_server *server = toplevel->server;
+	(void)data;
+	if (toplevel == server->grabbed_toplevel) {
+		reset_cursor_mode(server);
+	}
+	x11_clear_scene(toplevel);
+	if (toplevel->x11_override) {
+		apply_wm(server);
+		return;
+	}
+	if (toplevel->wm_id != 0) {
+		jw_wm_set_mapped(&server->wm, toplevel->wm_id, false);
+	}
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	focus_focused_wm(server);
+}
+
+static void x11_surface_destroy(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_destroy);
+	struct jw_server *server = toplevel->server;
+	(void)data;
+	if (toplevel == server->grabbed_toplevel) {
+		reset_cursor_mode(server);
+	}
+	wl_list_remove(&toplevel->x11_associate.link);
+	wl_list_remove(&toplevel->x11_dissociate.link);
+	wl_list_remove(&toplevel->x11_destroy.link);
+	wl_list_remove(&toplevel->x11_request_configure.link);
+	wl_list_remove(&toplevel->x11_request_move.link);
+	wl_list_remove(&toplevel->x11_request_resize.link);
+	wl_list_remove(&toplevel->x11_request_minimize.link);
+	wl_list_remove(&toplevel->x11_request_maximize.link);
+	wl_list_remove(&toplevel->x11_request_fullscreen.link);
+	wl_list_remove(&toplevel->x11_request_activate.link);
+	wl_list_remove(&toplevel->x11_set_title.link);
+	wl_list_remove(&toplevel->x11_set_class.link);
+	wl_list_remove(&toplevel->x11_set_override_redirect.link);
+	wl_list_remove(&toplevel->x11_set_geometry.link);
+	x11_clear_scene(toplevel);
+	wl_list_remove(&toplevel->link);
+	if (toplevel->x11_surface != NULL) {
+		toplevel->x11_surface->data = NULL;
+	}
+	if (toplevel->wm_id != 0) {
+		jw_wm_remove(&server->wm, toplevel->wm_id);
+	}
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	focus_focused_wm(server);
+	free(toplevel);
+}
+
+static void x11_surface_set_title(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_set_title);
+	struct jw_server *server = toplevel->server;
+	(void)data;
+	struct wlr_xwayland_surface *xs = toplevel->x11_surface;
+	if (toplevel->wm_id != 0 && xs != NULL) {
+		jw_wm_update(&server->wm, toplevel->wm_id, NULL,
+			xs->title != NULL ? xs->title : "");
+	}
+	refresh_frames(server);
+}
+
+static void x11_surface_set_class(struct wl_listener *listener, void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_set_class);
+	struct jw_server *server = toplevel->server;
+	(void)data;
+	struct wlr_xwayland_surface *xs = toplevel->x11_surface;
+	if (toplevel->wm_id != 0 && xs != NULL) {
+		const char *app = xs->class != NULL ? xs->class
+			: (xs->instance != NULL ? xs->instance : "");
+		jw_wm_update(&server->wm, toplevel->wm_id, app,
+			xs->title != NULL ? xs->title : "");
+	}
+	refresh_frames(server);
+}
+
+static void x11_surface_set_override_redirect(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_set_override_redirect);
+	struct jw_server *server = toplevel->server;
+	(void)data;
+	struct wlr_xwayland_surface *xs = toplevel->x11_surface;
+	if (xs == NULL) {
+		return;
+	}
+	bool override = xs->override_redirect;
+	if (override == toplevel->x11_override) {
+		return;
+	}
+	toplevel->x11_override = override;
+	if (override) {
+		if (toplevel->wm_id != 0) {
+			jw_wm_remove(&server->wm, toplevel->wm_id);
+			toplevel->wm_id = 0;
+		}
+		if (toplevel->frame_tree != NULL) {
+			wlr_scene_node_set_enabled(&toplevel->frame_tree->node,
+				false);
+		}
+		if (toplevel->titlebar != NULL) {
+			wlr_scene_node_set_enabled(&toplevel->titlebar->node,
+				false);
+		}
+	} else if (toplevel->wm_id == 0) {
+		const char *app = xs->class != NULL ? xs->class
+			: (xs->instance != NULL ? xs->instance : "x11");
+		jw_window *win = jw_wm_add(&server->wm, 0, app,
+			xs->title != NULL ? xs->title : "");
+		if (win != NULL) {
+			toplevel->wm_id = win->id;
+		}
+	}
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+}
+
+static void x11_surface_set_geometry(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_set_geometry);
+	(void)data;
+	if (toplevel->x11_override) {
+		apply_wm(toplevel->server);
+	}
+}
+
+static void x11_surface_request_configure(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwayland_surface_configure_event *event = data;
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_request_configure);
+	struct jw_server *server = toplevel->server;
+	if (toplevel->wm_id == 0 || event->width < 1 || event->height < 1) {
+		return;
+	}
+	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+	if (win == NULL || !win->floating || win->fullscreen) {
+		return;
+	}
+	jw_wm_set_geometry(&server->wm, toplevel->wm_id,
+		(struct jw_rect){event->x, event->y, event->width,
+			event->height});
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+}
+
+static void x11_surface_request_move(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_request_move);
+	(void)data;
+	begin_interactive(toplevel, JW_CURSOR_MOVE, 0);
+}
+
+static void x11_surface_request_resize(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwayland_resize_event *event = data;
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_request_resize);
+	begin_interactive(toplevel, JW_CURSOR_RESIZE, event->edges);
+}
+
+static void x11_surface_request_minimize(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwayland_minimize_event *event = data;
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_request_minimize);
+	struct jw_server *server = toplevel->server;
+	if (toplevel->wm_id == 0) {
+		return;
+	}
+	jw_wm_set_minimized(&server->wm, toplevel->wm_id, event->minimize);
+	jw_wm_layout(&server->wm);
+	apply_wm(server);
+	focus_focused_wm(server);
+}
+
+static void x11_surface_request_maximize(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_request_maximize);
+	struct jw_server *server = toplevel->server;
+	(void)data;
+	struct wlr_xwayland_surface *xs = toplevel->x11_surface;
+	if (toplevel->wm_id == 0 || xs == NULL) {
+		return;
+	}
+	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+	bool want = xs->maximized_horz || xs->maximized_vert;
+	if (win != NULL && win->fullscreen != want) {
+		jw_wm_toggle_fullscreen(&server->wm, toplevel->wm_id);
+		jw_wm_layout(&server->wm);
+		apply_wm(server);
+	}
+}
+
+static void x11_surface_request_fullscreen(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_request_fullscreen);
+	struct jw_server *server = toplevel->server;
+	(void)data;
+	struct wlr_xwayland_surface *xs = toplevel->x11_surface;
+	if (toplevel->wm_id == 0 || xs == NULL) {
+		return;
+	}
+	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+	if (win != NULL && win->fullscreen != xs->fullscreen) {
+		jw_wm_toggle_fullscreen(&server->wm, toplevel->wm_id);
+		jw_wm_layout(&server->wm);
+		apply_wm(server);
+	}
+}
+
+static void x11_surface_request_activate(struct wl_listener *listener,
+		void *data) {
+	struct jw_toplevel *toplevel =
+		wl_container_of(listener, toplevel, x11_request_activate);
+	(void)data;
+	focus_toplevel(toplevel->server, toplevel);
+}
+
+static void server_new_xwayland_surface(struct wl_listener *listener,
+		void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_xwayland_surface);
+	struct wlr_xwayland_surface *xs = data;
+	struct jw_toplevel *toplevel = calloc(1, sizeof(*toplevel));
+	if (toplevel == NULL) {
+		return;
+	}
+	toplevel->server = server;
+	toplevel->x11_surface = xs;
+	toplevel->is_x11 = true;
+	toplevel->x11_override = xs->override_redirect;
+	toplevel->x11_cfg_x = -1;
+	toplevel->x11_cfg_y = -1;
+	toplevel->x11_cfg_w = -1;
+	toplevel->x11_cfg_h = -1;
+	xs->data = toplevel;
+	if (!xs->override_redirect) {
+		const char *app = xs->class != NULL ? xs->class
+			: (xs->instance != NULL ? xs->instance : "x11");
+		jw_window *win = jw_wm_add(&server->wm, 0, app,
+			xs->title != NULL ? xs->title : "");
+		if (win == NULL) {
+			wlr_log(WLR_ERROR, "window table full; refusing an x11 window");
+			wlr_xwayland_surface_close(xs);
+			xs->data = NULL;
+			free(toplevel);
+			return;
+		}
+		toplevel->wm_id = win->id;
+	}
+	wl_list_insert(&server->toplevels, &toplevel->link);
+	toplevel->x11_associate.notify = x11_surface_associate;
+	wl_signal_add(&xs->events.associate, &toplevel->x11_associate);
+	toplevel->x11_dissociate.notify = x11_surface_dissociate;
+	wl_signal_add(&xs->events.dissociate, &toplevel->x11_dissociate);
+	toplevel->x11_destroy.notify = x11_surface_destroy;
+	wl_signal_add(&xs->events.destroy, &toplevel->x11_destroy);
+	toplevel->x11_request_configure.notify =
+		x11_surface_request_configure;
+	wl_signal_add(&xs->events.request_configure,
+		&toplevel->x11_request_configure);
+	toplevel->x11_request_move.notify = x11_surface_request_move;
+	wl_signal_add(&xs->events.request_move, &toplevel->x11_request_move);
+	toplevel->x11_request_resize.notify = x11_surface_request_resize;
+	wl_signal_add(&xs->events.request_resize,
+		&toplevel->x11_request_resize);
+	toplevel->x11_request_minimize.notify = x11_surface_request_minimize;
+	wl_signal_add(&xs->events.request_minimize,
+		&toplevel->x11_request_minimize);
+	toplevel->x11_request_maximize.notify = x11_surface_request_maximize;
+	wl_signal_add(&xs->events.request_maximize,
+		&toplevel->x11_request_maximize);
+	toplevel->x11_request_fullscreen.notify =
+		x11_surface_request_fullscreen;
+	wl_signal_add(&xs->events.request_fullscreen,
+		&toplevel->x11_request_fullscreen);
+	toplevel->x11_request_activate.notify = x11_surface_request_activate;
+	wl_signal_add(&xs->events.request_activate,
+		&toplevel->x11_request_activate);
+	toplevel->x11_set_title.notify = x11_surface_set_title;
+	wl_signal_add(&xs->events.set_title, &toplevel->x11_set_title);
+	toplevel->x11_set_class.notify = x11_surface_set_class;
+	wl_signal_add(&xs->events.set_class, &toplevel->x11_set_class);
+	toplevel->x11_set_override_redirect.notify =
+		x11_surface_set_override_redirect;
+	wl_signal_add(&xs->events.set_override_redirect,
+		&toplevel->x11_set_override_redirect);
+	toplevel->x11_set_geometry.notify = x11_surface_set_geometry;
+	wl_signal_add(&xs->events.set_geometry,
+		&toplevel->x11_set_geometry);
+}
+
+static void xwayland_ready(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, xwayland_ready);
+	(void)data;
+	if (server->xwayland != NULL && server->xwayland->display_name != NULL) {
+		setenv("DISPLAY", server->xwayland->display_name, true);
+		wlr_log(WLR_INFO, "XWayland ready on DISPLAY=%s",
+			server->xwayland->display_name);
+	}
 }
 
 static void xdg_popup_commit(struct wl_listener *listener, void *data) {
@@ -3904,7 +4466,8 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
-	wlr_compositor_create(server.wl_display, 5, server.renderer);
+	server.compositor = wlr_compositor_create(server.wl_display, 5,
+		server.renderer);
 	wlr_subcompositor_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
 	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
@@ -4022,6 +4585,23 @@ int main(int argc, char *argv[]) {
 	server.request_set_selection.notify = seat_request_set_selection;
 	wl_signal_add(&server.seat->events.request_set_selection,
 		&server.request_set_selection);
+	server.xwayland = wlr_xwayland_create(server.wl_display,
+		server.compositor, true);
+	if (server.xwayland != NULL) {
+		server.xwayland->seat = server.seat;
+		server.new_xwayland_surface.notify =
+			server_new_xwayland_surface;
+		wl_signal_add(&server.xwayland->events.new_surface,
+			&server.new_xwayland_surface);
+		server.xwayland_ready.notify = xwayland_ready;
+		wl_signal_add(&server.xwayland->events.ready,
+			&server.xwayland_ready);
+		if (server.xwayland->display_name != NULL) {
+			setenv("DISPLAY", server.xwayland->display_name, true);
+		}
+	} else {
+		wlr_log(WLR_ERROR, "failed to create XWayland");
+	}
 	server.animate = true;
 	const char *animations = getenv("JAWNOS_COMPOSITOR_ANIMATIONS");
 	if (animations != NULL && (strcmp(animations, "0") == 0
@@ -4098,6 +4678,11 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.request_cursor.link);
 	wl_list_remove(&server.pointer_focus_change.link);
 	wl_list_remove(&server.request_set_selection.link);
+	if (server.xwayland != NULL) {
+		wl_list_remove(&server.new_xwayland_surface.link);
+		wl_list_remove(&server.xwayland_ready.link);
+		wlr_xwayland_destroy(server.xwayland);
+	}
 	wl_list_remove(&server.new_output.link);
 	if (server.idle_inhibit != NULL) {
 		wl_list_remove(&server.new_idle_inhibitor.link);
