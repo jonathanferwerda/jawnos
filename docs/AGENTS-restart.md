@@ -95,16 +95,20 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
 
 ## What a pull restages
 
-The two engines are build artifacts, staged per machine and tracked only as output: a pull that
-changes `engine/` must rebuild `perl/audio/jawn-audio` and `perl/video/jawn-video`, or the restart
-boots the previous binary.
+The engines and helpers are build artifacts, staged per machine and tracked only as output: a pull that
+changes `engine/` must rebuild `perl/audio/jawn-audio` (with `jawn-asr`/`jawn-speaker` when the sherpa
+libraries are staged beside it) and `perl/video/jawn-video`, or the restart boots the previous binary.
 
 - **The git watcher** runs `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl
-  --if-stale` and `scripts/build_grep.pl --if-stale` after a pull, before its restart. The grep
-  helper has no hardware gate and builds when cargo is present (or a helper is already staged);
-  `--if-stale` is a no-op when the crate did not move, so a machine that never runs an engine pays
-  nothing. The grep helper is optional; without it (or without cargo) `jawnos_grep` uses the exact
-  Perl scanner.
+  --if-stale`, `scripts/build_grep.pl --if-stale`, `scripts/build_sco.pl --if-stale` and the
+  compositor's `build.sh --if-stale` / `build-lock.sh --if-stale` after a pull, before its restart.
+  The grep helper has no hardware gate and builds when cargo is present (or a helper is already
+  staged). The SCO helper and the compositor pair build only where a binary is already staged, so a
+  machine without BlueZ or wlroots development headers pays nothing. The audio build adopts a staged
+  sherpa runtime beside the engine (as the video build adopts a staged LiteRT), so a changed engine
+  does not leave an old `jawn-asr` or `jawn-speaker`. `--if-stale` is a no-op when the source did
+  not move, so a machine that never runs an engine pays nothing. The grep helper is optional;
+  without it (or without cargo) `jawnos_grep` uses the exact Perl scanner.
 - **A pull is not instant.** The watcher also restages the stylesheet/script sidecars and the
   minified core bundle (`compress_assets.pl`, `prebuild_bundle.pl`) before its restart, and leaves
   `~/.president/git-updating` while it does. The desktop's version check honours that marker for

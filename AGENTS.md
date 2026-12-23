@@ -128,8 +128,10 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   `docs/`, `.md` and `LICENSE` observe nothing (a test's `tests-for:` header can still claim one).
 - Engines and staged builds, master plumbing, verify manifest, restart record, sockets, Docker,
   installers: `docs/AGENTS-restart.md`, `docs/docker.md`, `docs/install-updates.md`. Engine builds:
-  `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl --if-stale`, and the optional grep
-  helper `scripts/build_grep.pl --if-stale` (`scripts/jawnos_grep/` → `perl/grep/jawnos-grep`).
+  `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl --if-stale`, the optional grep
+  helper `scripts/build_grep.pl --if-stale` (`scripts/jawnos_grep/` → `perl/grep/jawnos-grep`),
+  the SCO helper `scripts/build_sco.pl --if-stale` and the compositor's `build.sh --if-stale` /
+  `build-lock.sh --if-stale`.
 
 ## Many agents at once
 

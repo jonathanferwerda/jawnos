@@ -419,6 +419,25 @@ sub git_watcher_check {
 		&& -f './scripts/build_grep.pl' && -f './scripts/jawnos_grep/Cargo.toml' ) {
 		$restage_engine->('grep helper', $^X, './scripts/build_grep.pl', '--if-stale');
 	}
+	# The SCO gateway helper is a per-machine C build like the Rust engines: a
+	# machine that already has one restages it after a pull, so a change to the
+	# helper never keeps the previous binary while the adapter is on. BlueZ
+	# headers are not on every host, so machines without a staged helper skip.
+	if ( -x './perl/sco/sco_helper'
+		&& -f './scripts/build_sco.pl' && -f './perl/sco/sco_helper.c' ) {
+		$restage_engine->('sco helper', $^X, './scripts/build_sco.pl', '--if-stale');
+	}
+	# The desktop compositor and its lock surface are native per-machine builds
+	# too. A machine that already runs one restages it after a pull; --if-stale
+	# is a no-op when no C source moved.
+	if ( -x './desktop/compositor/build/jawnos-compositor'
+		&& -f './desktop/compositor/build.sh' ) {
+		$restage_engine->('compositor', 'sh', './desktop/compositor/build.sh', '--if-stale');
+	}
+	if ( -x './desktop/compositor/build/jawnos-lock-ui'
+		&& -f './desktop/compositor/build-lock.sh' ) {
+		$restage_engine->('lock UI', 'sh', './desktop/compositor/build-lock.sh', '--if-stale');
+	}
 	# The first page load after a pull used to pay for three things a browser does
 	# not need to wait on: the stylesheet/script gzip sidecars, the `?string=`
 	# content token (so an update that changes no asset keeps the browser's copy),

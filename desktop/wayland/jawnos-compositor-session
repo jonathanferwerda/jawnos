@@ -37,20 +37,18 @@ export XDG_SESSION_TYPE=wayland
 
 if [ "$DRY_RUN" = 1 ]; then
 	printf 'root: %s\n' "$JAWNOS_ROOT"
-	printf 'build: sh %s %s\n' \
+	printf 'build: sh %s --if-stale %s\n' \
 		"$JAWNOS_ROOT/desktop/compositor/build.sh" "$COMPOSITOR"
-	printf 'build-lock: sh %s %s\n' \
+	printf 'build-lock: sh %s --if-stale %s\n' \
 		"$JAWNOS_ROOT/desktop/compositor/build-lock.sh" "$LOCK_UI"
 	printf 'exec: %s --startup %s\n' "$COMPOSITOR" "$SERVICES"
 	exit 0
 fi
 
-if [ ! -x "$COMPOSITOR" ]; then
-	sh "$JAWNOS_ROOT/desktop/compositor/build.sh" "$COMPOSITOR"
-fi
-if [ ! -x "$LOCK_UI" ]; then
-	sh "$JAWNOS_ROOT/desktop/compositor/build-lock.sh" "$LOCK_UI" || \
-		echo "jawnos-compositor-session: jawnos-lock-ui did not build; the session can still be locked with jawnos-lock only if it is built" >&2
-fi
+# The build scripts skip a fresh binary and rebuild a stale one, so a pull
+# that moved a compositor source never leaves the session on the old binary.
+sh "$JAWNOS_ROOT/desktop/compositor/build.sh" --if-stale "$COMPOSITOR"
+sh "$JAWNOS_ROOT/desktop/compositor/build-lock.sh" --if-stale "$LOCK_UI" || \
+	echo "jawnos-compositor-session: jawnos-lock-ui did not build; the session can still be locked with jawnos-lock only if it is built" >&2
 
 exec "$COMPOSITOR" --startup "$SERVICES"

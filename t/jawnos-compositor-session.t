@@ -46,7 +46,9 @@ like($session_src, qr/XDG_CURRENT_DESKTOP=\$\{XDG_CURRENT_DESKTOP:-jawnos\}/,
 	'and the JawnOS desktop name');
 like($session_src, qr/XDG_SESSION_TYPE=wayland/, 'and the Wayland session type');
 like($session_src, qr/desktop\/compositor\/build\.sh/, 'it builds the compositor when missing');
+like($session_src, qr/build\.sh" --if-stale/, 'and rebuilds a stale compositor on session start');
 like($session_src, qr/desktop\/compositor\/build-lock\.sh/, 'and the padlock lock surface');
+like($session_src, qr/build-lock\.sh" --if-stale/, 'rebuilding that too when its source moved');
 like($session_src, qr/LOCK_UI=/, 'naming the lock UI binary');
 like($session_src, qr/--startup/, 'and starts the compositor with the services script');
 

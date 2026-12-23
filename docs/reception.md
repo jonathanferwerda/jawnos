@@ -149,7 +149,8 @@ silence while the gateway recorded 20 s of digital zeros.)
 
 Nothing needs a systemd unit of its own: `President.pl` starts `perl/Sco.pl`
 and `perl/Reception.pl` when `perl/sco/sco_helper` exists (build it with
-`perl scripts/build_sco.pl`), and `Mixer::ensure` creates the virtual devices
+`perl scripts/build_sco.pl`; a pull restages an already-staged helper with
+`--if-stale`), and `Mixer::ensure` creates the virtual devices
 the first time a call needs them.
 
 ### When the gateway is another machine

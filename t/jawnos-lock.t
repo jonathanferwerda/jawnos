@@ -55,6 +55,8 @@ like($ui_c, qr/emit_line\("ask"\)/, 'Enter/Space or a click asks again');
 like($ui_c, qr/emit_line\("locked"\)/, 'and reports the locked event');
 
 like($build_lock, qr/wayland-client/, 'build-lock.sh checks wayland-client');
+like($build_lock, qr/--if-stale/, 'build-lock.sh supports --if-stale for a pull restage');
+like($build_lock, qr/echo "built: /, 'and prints the built line the git watcher logs');
 like($build_lock, qr/\bcairo\b/, 'and cairo');
 like($build_lock, qr/wayland-scanner client-header/, 'it generates the client header');
 like($build_lock, qr/wayland-scanner private-code/, 'and the protocol code');

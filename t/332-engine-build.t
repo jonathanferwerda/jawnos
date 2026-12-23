@@ -378,6 +378,58 @@ SH
 	isnt( ( stat $out )[1], $first, 'and stages a new binary for the drums change' );
 }
 
+# --- a staged sherpa runtime keeps the recogniser and speaker rebuilt ------
+# A machine that once staged the sherpa libraries beside the engine should not
+# keep a stale jawn-asr or jawn-speaker after an engine change; the default and
+# --if-stale builds adopt the staged runtime the way build_video.pl adopts a
+# staged LiteRT. An explicit --features list stays exact.
+{
+	my $dir   = fixture();
+	my $cargo = fake_cargo($dir);
+	my $ware  = tempdir( CLEANUP => 1 );
+	make_path("$dir/engine/src");
+	open( my $src, '>', "$dir/engine/src/lib.rs" ) or die $!;
+	print {$src} "pub fn fixture() {}\n";
+	close $src;
+	for my $name ( 'libsherpa-onnx-c-api.so', 'libonnxruntime.so' ) {
+		open( my $fh, '>', "$dir/perl/audio/$name" ) or die "$dir/perl/audio/$name: $!";
+		print {$fh} "fixture";
+		close $fh;
+	}
+
+	local $ENV{'CARGO'}            = $cargo;
+	local $ENV{'CARGO_TARGET_DIR'} = $ware;
+	local $ENV{'SHERPA_ONNX_LIB_DIR'} = '';
+
+	my ( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, 'a default --if-stale build adopts a staged sherpa runtime' )
+		or diag( $stdout . $stderr );
+	ok( -x "$dir/perl/audio/jawn-asr", 'and stages the recogniser' );
+	ok( -x "$dir/perl/audio/jawn-speaker", 'and the speaker embedder' );
+	like( $stdout, qr/^built: .*jawn-asr/m, 'and says where the recogniser landed' );
+
+	my $first = ( stat "$dir/perl/audio/jawn-asr" )[1];
+	my $future = time + 30;
+	utime( $future, $future, "$dir/engine/src/lib.rs" ) or die "utime: $!";
+	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, '--if-stale rebuilds the recogniser after an engine change' )
+		or diag( $stdout . $stderr );
+	isnt( ( stat "$dir/perl/audio/jawn-asr" )[1], $first,
+		'and stages a new recogniser, not the previous one' );
+
+	# An explicit feature list stays exact: no sherpa is added behind the ask.
+	my $explicit = fixture();
+	for my $name ( 'libsherpa-onnx-c-api.so', 'libonnxruntime.so' ) {
+		open( my $fh, '>', "$explicit/perl/audio/$name" ) or die $!;
+		print {$fh} "fixture";
+		close $fh;
+	}
+	( $status, $stdout, $stderr ) = run_in( $explicit, '--features', 'alsa' );
+	is( $status, 0, 'an explicit --features list still builds' ) or diag( $stdout . $stderr );
+	ok( !-e "$explicit/perl/audio/jawn-asr",
+		'and does not adopt staged sherpa behind the explicit list' );
+}
+
 # --- a requested sherpa is staged with its libraries, or fails loudly -------
 # The default build never sees this code. A sherpa request is the one place
 # the script must not fall back: build.rs links `sherpa-onnx-c-api` and

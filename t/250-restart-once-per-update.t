@@ -136,6 +136,29 @@ ok($grep_at < $ask_at, 'and before it asks for the restart');
 like($git, qr/grep_cargo \|\| -x '\.\/perl\/grep\/jawnos-grep'.*?build_grep\.pl/s,
 	'and builds when cargo is present or a helper is already staged');
 
+# The SCO helper and the desktop compositor are per-machine builds too: a pull
+# restages each when a binary is already staged and a C source moved.
+my $sco_at = index($git, "build_sco.pl', '--if-stale'");
+ok($sco_at >= 0, 'the watcher restages a stale SCO helper');
+ok($sco_at > $installs_at, 'after the installs, like the other artifacts');
+ok($sco_at < $ask_at, 'and before it asks for the restart');
+like($git, qr/-x '\.\/perl\/sco\/sco_helper'.*?build_sco\.pl/s,
+	'and only when a SCO helper is already staged');
+
+my $compositor_at = index($git, "build.sh', '--if-stale'");
+ok($compositor_at >= 0, 'the watcher restages a stale compositor');
+ok($compositor_at > $installs_at, 'after the installs');
+ok($compositor_at < $ask_at, 'and before it asks for the restart');
+like($git, qr/-x '\.\/desktop\/compositor\/build\/jawnos-compositor'.*?build\.sh/s,
+	'and only when a compositor is already staged');
+
+my $lock_at = index($git, "build-lock.sh', '--if-stale'");
+ok($lock_at >= 0, 'the watcher restages a stale lock surface');
+ok($lock_at > $installs_at && $lock_at < $ask_at,
+	'after the installs and before the restart');
+like($git, qr/-x '\.\/desktop\/compositor\/build\/jawnos-lock-ui'.*?build-lock\.sh/s,
+	'and only when a lock surface is already staged');
+
 unlike($git, qr/, restarting\\n/, 'the move no longer promises a restart it may not ask for');
 
 # --- the watcher cannot run two passes at once ------------------------------

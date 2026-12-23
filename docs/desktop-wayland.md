@@ -420,7 +420,8 @@ render/effect layer; it is not a Sway fork.
   headless compositor maps `foot` as a 70% centred floating window
   (`window 1 mapped app=foot ... 896x504`) and accepts `jawnos-shell` as a
   layer surface.
-- **Session:** `desktop/wayland/jawnos-compositor-session` builds/starts the
+- **Session:** `desktop/wayland/jawnos-compositor-session` builds or rebuids (with
+  `--if-stale`) and starts the
   compositor and hands `--startup` to
   `desktop/wayland/jawnos-compositor-session-services`, which starts the same
   services the Sway session used (audio/jawn/desktop, wallpaper, shell,

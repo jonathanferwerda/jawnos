@@ -150,7 +150,10 @@ perl scripts/build_engine.pl --features sherpa
 This stages `perl/audio/jawn-asr` and the `lib*.so*` files beside it, with
 `-Wl,-rpath,$ORIGIN`, so the pair can move without `LD_LIBRARY_PATH`. A
 requested `sherpa` is never dropped from the fallback attempts; only `alsa`
-and `jack` may be retried with fewer backends. `--android` adds
+and `jack` may be retried with fewer backends. Once the shared libraries are
+staged beside the engine, the default and `--if-stale` builds adopt `sherpa`
+without the variable or flag, so a pull rebuilds the recogniser with the
+audio engine; an explicit `--features` list stays exact. `--android` adds
 `--features oboe,sherpa` only when `SHERPA_ONNX_LIB_DIR` already contains the
 Android aarch64 libraries, and copies them into `jniLibs/arm64-v8a/`.
 

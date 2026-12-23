@@ -879,7 +879,7 @@ one should read P0 as finished until it exists.
 
 An `engine/` Cargo workspace and the `jawn-audio` binary: open the UM2, pass 2 in / 2 out through,
 report xruns and the measured round trip on a Unix socket under `~/.president/`.
-`scripts/build_engine.pl` mirrors `build_sco.pl` (build, `--check`, no compiler → no engine); the
+`scripts/build_engine.pl` mirrors `build_sco.pl` (build, `--check`, `--if-stale`, no compiler → no engine); the
 binary is gitignored beside `perl/sco/sco_helper`.
 
 **In the tree:** the crate, the CLI, the null device, the datagram header, master election and clock
@@ -914,8 +914,9 @@ because a restart may forget those. The first boot after the move migrates an ol
 of the wipe's reach once, and a lost copy is rebuilt from the settings rows anyway.
 
 **The engine is rebuilt from the tree, not shipped as a file.** `scripts/build_engine.pl --if-stale`
-compares the staged binary against `engine/Cargo.toml`, `Cargo.lock` and `engine/src`, and builds only
-when the source is newer. Three callers keep a machine from booting an old engine: the git watcher
+compares the staged binary against `engine/Cargo.toml`, `Cargo.lock`, `engine/src` and the
+`jawn-synth`/`jawn-drums` path crates, and builds only when the source is newer. A staged sherpa
+runtime beside the engine is adopted too, so `jawn-asr` and `jawn-speaker` rebuild with it. Three callers keep a machine from booting an old engine: the git watcher
 (`lib/JawnOS/Domain/Git.pm`) runs it after a pull and before the restart it asks for, the supervisor
 runs it before it spawns a child (so a hand pull or a peer sync is covered too), and President starts
 the supervisor on a Linux machine that has a sound card, the engine source and a Rust toolchain even

@@ -140,7 +140,8 @@ SHERPA_ONNX_LIB_DIR=/path/to/sherpa-onnx-v2.0.3-linux-x64-shared/lib \
 ```
 
 A sherpa build stages `perl/audio/jawn-speaker` beside `jawn-asr` and the shared
-libraries, with an `$ORIGIN` rpath.
+libraries, with an `$ORIGIN` rpath. The default and `--if-stale` builds adopt
+the staged libraries, so a pull rebuilds the speaker embedder with the engine.
 
 The model is a download, not a build. The first choice is WeSpeaker's
 `wespeaker_en_voxceleb_CAM++` (Apache-2.0; ~29 MB, 512-dim, English):

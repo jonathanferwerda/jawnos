@@ -233,11 +233,27 @@ like($build, qr/"\$HERE\/config\.c"/, 'and the build compiles config.c');
 like($build, qr/"\$HERE\/titlebar\.c"/, 'and titlebar.c');
 
 like($build, qr/pkg-config --exists "\$PKG"/, 'the build checks for wlroots');
+like($build, qr/--if-stale/, 'the build supports --if-stale for a pull restage');
+like($build, qr/echo "built: /, 'and prints the built line the git watcher logs');
 like($build, qr/wlroots-0\.20/, 'and targets wlroots 0.20');
 like($build, qr/wayland-scanner server-header/, 'it generates the layer-shell protocol header');
 like($proto, qr/<protocol name="wlr_layer_shell_unstable_v1">/, 'the vendored layer-shell XML is present');
 like($readme, qr/jawnos-compositor/, 'the README names the compositor');
 like($readme, qr/Next slices/i, 'and names the next slices');
+
+subtest '--if-stale accepts a fresh binary without a compiler' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $out = "$tmp/jawnos-compositor";
+	open(my $fh, '>', $out) or die "$out: $!";
+	print {$fh} "#!/bin/sh\nexit 0\n";
+	close $fh;
+	chmod 0755, $out;
+	my $future = time + 30;
+	utime($future, $future, $out);
+	my $o = `cd '$root' && CC=/bin/false sh desktop/compositor/build.sh --if-stale '$out' 2>&1`;
+	is($? >> 8, 0, 'a fresh binary exits 0 without invoking the compiler') or diag($o);
+	like($o, qr/^fresh: /m, 'and says fresh: with the path');
+};
 
 subtest 'wlroots 0.20 build check' => sub {
 	my $pkg = $ENV{'WLROOTS_PC'} || 'wlroots-0.20';

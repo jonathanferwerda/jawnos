@@ -81,6 +81,20 @@ for ( my $i = 0; $i < @ARGV; $i++ ) {
 }
 my $build_features = defined $features ? $features : 'alsa,jack';
 
+# A staged sherpa runtime beside the engine keeps the recogniser and the
+# speaker embedder rebuilding on a change: stage the shared libraries once
+# (docs/engine-asr.md, docs/voice-speaker.md) and the default/--if-stale build
+# links them without an env var or --features, mirroring build_video.pl's
+# staged LiteRT rule. An explicit --features list stays exact.
+my $staged_sherpa_dir = File::Spec->catdir( $root, 'perl', 'audio' );
+my $auto_sherpa = 0;
+if ( !defined $features && sherpa_libs_present($staged_sherpa_dir) ) {
+	$auto_sherpa = 1;
+	$ENV{'SHERPA_ONNX_LIB_DIR'} = $staged_sherpa_dir
+		unless defined $ENV{'SHERPA_ONNX_LIB_DIR'} && length $ENV{'SHERPA_ONNX_LIB_DIR'};
+	$build_features .= ',sherpa';
+}
+
 # The feature list is kept apart so a retry can drop only `alsa` or `jack`.
 # `sherpa` is never dropped: build.rs links the C libraries from
 # SHERPA_ONNX_LIB_DIR, and a link failure must be loud (docs/engine-asr.md).
@@ -179,7 +193,17 @@ if ($if_stale) {
 	my $source = newest_source_mtime();
 	if ( -x $out ) {
 		my $staged = ( stat($out) )[9] || 0;
-		if ( !$source || $staged >= $source ) {
+		my $fresh = ( !$source || $staged >= $source ) ? 1 : 0;
+		if ( $fresh && $auto_sherpa ) {
+			for my $name (qw(jawn-asr jawn-speaker)) {
+				my $path = File::Spec->catfile( $root, 'perl', 'audio', $name );
+				if ( !-x $path || ( ( stat($path) )[9] || 0 ) < $source ) {
+					$fresh = 0;
+					last;
+				}
+			}
+		}
+		if ($fresh) {
 			print "fresh: $out\n";
 			exit 0;
 		}

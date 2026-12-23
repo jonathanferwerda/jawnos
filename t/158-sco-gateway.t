@@ -11,6 +11,7 @@ use Test::More;
 use Cwd qw(realpath);
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
+use File::Copy qw(copy);
 use File::Slurp qw(read_file write_file);
 use IO::Socket::UNIX;
 use IO::Socket::INET;
@@ -34,6 +35,60 @@ use JawnOS::Sco::Gateway;
 }
 
 my $repo = root();
+
+# --- build_sco.pl: --if-stale rebuilds only after the C source moves ---------
+# A copy of the script under its own root, with a stand-in cc so the test does
+# not need BlueZ headers. The staged helper is replaced atomically and a fresh
+# binary answers without invoking the compiler.
+subtest 'build_sco --if-stale' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/scripts", "$tmp/perl/sco", "$tmp/bin");
+	copy("$repo/scripts/build_sco.pl", "$tmp/scripts/build_sco.pl") or die "copy: $!";
+	open(my $cfh, '>', "$tmp/perl/sco/sco_helper.c") or die $!;
+	print {$cfh} "int main(void){return 0;}\n";
+	close $cfh;
+
+	my $cc = "$tmp/bin/cc";
+	open(my $fh, '>', $cc) or die $!;
+	print {$fh} <<'SH';
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+	if [ "$1" = "-o" ]; then shift; out=$1; fi
+	shift
+done
+[ -n "$out" ] || exit 2
+printf '#!/bin/sh\necho fake-sco\n' > "$out" || exit 1
+chmod 0755 "$out" || exit 1
+exit 0
+SH
+	close $fh;
+	chmod 0755, $cc or die "chmod $cc: $!";
+
+	my $run = sub {
+		local $ENV{'PATH'} = "$tmp/bin:$ENV{'PATH'}";
+		my $out = `$^X '$tmp/scripts/build_sco.pl' @_ 2>&1`;
+		return ($? >> 8, $out);
+	};
+
+	my ($status, $out) = $run->('--if-stale');
+	is($status, 0, '--if-stale builds when no helper is staged') or diag($out);
+	like($out, qr/^built: /m, 'and says built: with the path');
+	ok(-x "$tmp/perl/sco/sco_helper", 'and stages an executable helper');
+	my $first = (stat("$tmp/perl/sco/sco_helper"))[1];
+
+	($status, $out) = $run->('--if-stale');
+	is($status, 0, '--if-stale accepts the helper it just staged') or diag($out);
+	like($out, qr/^fresh: /m, 'and says fresh: instead of rebuilding');
+	is((stat("$tmp/perl/sco/sco_helper"))[1], $first, 'leaving the same inode in place');
+
+	my $future = time + 30;
+	utime($future, $future, "$tmp/perl/sco/sco_helper.c") or die "utime: $!";
+	($status, $out) = $run->('--if-stale');
+	is($status, 0, '--if-stale rebuilds after the C source changes') or diag($out);
+	like($out, qr/^built: /m, 'and reports the new build');
+	isnt((stat("$tmp/perl/sco/sco_helper"))[1], $first, 'staging a new binary');
+};
 
 # This file walks the helper protocol. The gateway machine's own house has
 # misc/sco_pipe = yes (the virtual handset is installed), which would send every
