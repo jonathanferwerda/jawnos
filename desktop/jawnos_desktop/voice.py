@@ -53,6 +53,9 @@ AEC_ARGS = "webrtc.mobile_mode=true"
 # be cancelled. This gain is low enough to stay linear at 100% output while a
 # near-end voice still crosses the gate; the original is restored on stop.
 AEC_MIC_VOLUME = 30
+# The ALSA Capture control moves in 0.75 dB steps; 14 steps is 10.5 dB below
+# the current level, the same 30% amplitude the PipeWire source path uses.
+ALSA_AEC_CAPTURE_STEPS = 14
 # The wake helper prints WAKE from its stdout a few frames after the audio that
 # crossed the cutoff was fed, and the current frame may already be under the
 # level gate; judge the event by whether unsuppressed audio reached the gate
@@ -323,6 +326,8 @@ def engine_summary(status=None):
         "patching": bool(plan),
         "mode": str(plan.get("mode") or ""),
         "inputs": len(plan.get("inputs") or []) if isinstance(plan.get("inputs"), list) else 0,
+        "backend": str((status or {}).get("backend") or "") if isinstance(status, dict) else "",
+        "device": str((status or {}).get("device") or "") if isinstance(status, dict) else "",
         "error": str((status or {}).get("error") or "") if isinstance(status, dict) else "",
     }
 
@@ -925,6 +930,42 @@ def _source_volume_percent(name):
     text = _pactl("get-source-volume", name, timeout=2)
     match = re.search(r"/\s*(\d+)%", text)
     return int(match.group(1)) if match else None
+
+
+def _amixer(*args, timeout=2):
+    """Run one amixer query or set and return its trimmed stdout, or ''."""
+    if not shutil.which("amixer"):
+        return ""
+    try:
+        done = subprocess.run(["amixer"] + [str(a) for a in args],
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if done.returncode != 0:
+        return ""
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def alsa_capture_level(device):
+    """The card's Capture volume index for an ALSA device like hw:PCH,0, or None."""
+    device = str(device or "")
+    if not device:
+        return None
+    card = device.split(",", 1)[0]
+    text = _amixer("-D", card, "sget", "Capture")
+    match = re.search(r"Capture\s+(\d+)\s+\[", text)
+    return int(match.group(1)) if match else None
+
+
+def alsa_capture_set(device, value):
+    """Set an ALSA card's Capture volume index."""
+    device = str(device or "")
+    if not device:
+        return False
+    card = device.split(",", 1)[0]
+    _amixer("-D", card, "sset", "Capture", str(int(value)))
+    return True
 
 
 class EchoCancel:
@@ -1933,33 +1974,66 @@ class Daemon:
         path uses, so a loud speaker cannot clip the captured echo before the
         canceller sees it. Restored by `_engine_mic_restore` on stop."""
         if not node:
+            self._engine_alsa_mic_lower()
             return
-        if self.engine_mic_gain and self.engine_mic_gain[0] == node:
+        if (self.engine_mic_gain and self.engine_mic_gain[0] == "node"
+                and self.engine_mic_gain[1] == node):
             return
         self._engine_mic_restore()
         original = _source_volume_percent(node)
         if original is not None and original > AEC_MIC_VOLUME:
-            path = engine_mic_state_path()
-            try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                tmp = path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump({"node": node, "source_volume": original}, fh)
-                    fh.write("\n")
-                os.chmod(tmp, 0o600)
-                os.replace(tmp, path)
-            except OSError:
-                pass
+            self._write_engine_mic_state({"kind": "node", "node": node,
+                                          "source_volume": original})
             _pactl("set-source-volume", node, "%d%%" % AEC_MIC_VOLUME, timeout=2)
-            self.engine_mic_gain = (node, original)
+            self.engine_mic_gain = ("node", node, original)
+
+    def _engine_alsa_mic_lower(self):
+        """The ALSA card has no PipeWire source volume to lower: hold its own
+        Capture control at the same lower gain, or a loud speaker clips the
+        hardware capture and the Rust canceller cannot remove the echo."""
+        if str(self.engine.get("backend") or "") != "alsa":
+            return
+        device = str(self.engine.get("device") or "")
+        if not device:
+            return
+        if (self.engine_mic_gain and self.engine_mic_gain[0] == "card"
+                and self.engine_mic_gain[1] == device):
+            return
+        self._engine_mic_restore()
+        original = alsa_capture_level(device)
+        if original is None or original <= 0:
+            return
+        target = max(0, original - ALSA_AEC_CAPTURE_STEPS)
+        if target >= original:
+            return
+        self._write_engine_mic_state({"kind": "card", "device": device,
+                                      "capture": original})
+        alsa_capture_set(device, target)
+        self.engine_mic_gain = ("card", device, original)
+
+    def _write_engine_mic_state(self, data):
+        path = engine_mic_state_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+                fh.write("\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
     def _engine_mic_restore(self):
         if not self.engine_mic_gain:
             return
-        node, original = self.engine_mic_gain
+        kind, key, original = self.engine_mic_gain
         self.engine_mic_gain = None
-        if node in _pactl_source_names():
-            _pactl("set-source-volume", node, "%d%%" % original, timeout=2)
+        if kind == "node":
+            if key in _pactl_source_names():
+                _pactl("set-source-volume", key, "%d%%" % original, timeout=2)
+        elif kind == "card":
+            alsa_capture_set(key, original)
         try:
             os.unlink(engine_mic_state_path())
         except OSError:
@@ -1975,11 +2049,17 @@ class Daemon:
         except (OSError, ValueError):
             data = None
         if isinstance(data, dict):
-            node = str(data.get("node") or "")
-            volume = data.get("source_volume")
-            if node and isinstance(volume, int) and volume > 0:
-                if node in _pactl_source_names():
-                    _pactl("set-source-volume", node, "%d%%" % volume, timeout=2)
+            if str(data.get("kind") or "") == "card":
+                device = str(data.get("device") or "")
+                capture = data.get("capture")
+                if device and isinstance(capture, int) and capture > 0:
+                    alsa_capture_set(device, capture)
+            else:
+                node = str(data.get("node") or "")
+                volume = data.get("source_volume")
+                if node and isinstance(volume, int) and volume > 0:
+                    if node in _pactl_source_names():
+                        _pactl("set-source-volume", node, "%d%%" % volume, timeout=2)
         try:
             os.unlink(path)
         except OSError:

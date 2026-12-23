@@ -69,7 +69,9 @@ sink, and reports the source as `voice_source` in its status; `input: engine` fo
 until the engine or plan goes away, then falls back to the module path, and an empty
 (system default) setting follows it too because an ALSA duplex plan hides the card's
 PipeWire capture node. While it runs the listener holds the engine's microphone source
-at 30% and restores it on stop, the same protection against clipping the captured echo.
+at 30% and restores it on stop, the same protection against clipping the captured echo;
+on an ALSA card, where there is no PipeWire source volume, it lowers the card's own
+`Capture` control by the same 10.5 dB and restores it.
 Because an engine restart or backend change unloads and recreates that private sink,
 the daemon confirms every few seconds that its capture stream is still on the node it
 opened (`pactl list source-outputs`): PulseAudio/PipeWire move an orphaned stream to

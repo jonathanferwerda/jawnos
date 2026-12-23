@@ -1405,6 +1405,53 @@ class EngineTests(unittest.TestCase):
         source.assert_not_called()
         closed.assert_not_called()
 
+    def test_the_engine_summary_carries_its_card(self):
+        self._serve({"ok": True, "backend": "alsa", "device": "hw:PCH,0",
+                     "plan": {"mode": "duplex", "inputs": [
+                         {"id": "laptop-voice", "node": "@DEFAULT_SOURCE@"}]}})
+        summary = voice.engine_summary(voice.audio_engine_status())
+        self.assertEqual(summary["backend"], "alsa")
+        self.assertEqual(summary["device"], "hw:PCH,0")
+
+    def test_alsa_capture_level_reads_and_sets_the_mixer(self):
+        text = ("Simple mixer control 'Capture',0\n"
+                "  Front Left: Capture 61 [97%] [28.50dB] [on]\n")
+        with mock.patch.object(voice, "_amixer", return_value=text) as amixer:
+            self.assertEqual(voice.alsa_capture_level("hw:PCH,0"), 61)
+        amixer.assert_called_once_with("-D", "hw:PCH", "sget", "Capture")
+        with mock.patch.object(voice, "_amixer") as amixer:
+            self.assertTrue(voice.alsa_capture_set("hw:PCH,0", 47))
+        amixer.assert_called_once_with("-D", "hw:PCH", "sset", "Capture", "47")
+
+    def test_the_alsa_capture_is_lowered_and_restored(self):
+        daemon = voice.Daemon()
+        daemon.settings = dict(voice.DEFAULTS)
+        daemon.settings["input"] = ""
+        daemon.engine = {"ok": True, "input": "", "aec": True,
+                         "aec_node": "jawn_voice_aec.monitor",
+                         "backend": "alsa", "device": "hw:PCH,0"}
+        daemon.resolved_input = "jawn_voice_aec.monitor"
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(voice, "alsa_capture_level", return_value=61), \
+                mock.patch.object(voice, "alsa_capture_set") as set_level:
+            daemon._ensure_aec()
+            self.assertTrue(daemon.engine_aec)
+            set_level.assert_called_once_with(
+                "hw:PCH,0", 61 - voice.ALSA_AEC_CAPTURE_STEPS)
+            daemon._stop_aec()
+        self.assertIn(mock.call("hw:PCH,0", 61), set_level.call_args_list)
+
+    def test_a_crashed_alsa_listener_restores_the_capture(self):
+        daemon = voice.Daemon()
+        os.makedirs(os.path.dirname(voice.engine_mic_state_path()),
+                    exist_ok=True)
+        with open(voice.engine_mic_state_path(), "w", encoding="utf-8") as fh:
+            json.dump({"kind": "card", "device": "hw:PCH,0", "capture": 61}, fh)
+        with mock.patch.object(voice, "alsa_capture_set") as set_level:
+            daemon._engine_mic_recover()
+        set_level.assert_called_once_with("hw:PCH,0", 61)
+        self.assertFalse(os.path.exists(voice.engine_mic_state_path()))
+
     def test_a_microphone_source_wins_over_the_guitar(self):
         self._serve({"ok": True, "plan": {"inputs": [
             {"id": "guitar", "node": "alsa_input.usb-Guitar"},

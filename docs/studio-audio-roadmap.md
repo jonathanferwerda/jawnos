@@ -58,7 +58,9 @@ floor). The patchbay learns the
 room path from the previous block's final output to the microphone, suppresses
 nothing else, and publishes the cleaned mono voice into a private null sink
 `jawn_voice_aec` (monitor `jawn_voice_aec.monitor`) through a `pacat` drain
-(`engine/src/voice.rs`). The status reports `voice`, `voice_id` and
+(`engine/src/voice.rs`). A silent reference block freezes the filter update, so a
+pause between songs or speech keeps the learned room path instead of letting
+room noise pull it away. The status reports `voice`, `voice_id` and
 `voice_source`; the desktop listener's `input: engine` follows that node and
 skips `module-echo-cancel`, falling back to the module when the plan or engine
 does not publish it, and reopens its capture when PipeWire moves the stream

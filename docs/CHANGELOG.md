@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6979 - voice: keep the ALSA echo canceller trained and lower the card capture
 - v0.1.6978 - compositor: wlr-screencopy, export-dmabuf and the portal preference
 - v0.1.6977 - compositor: screen capture protocols for portal and screenshot clients
 - v0.1.6976 - spawn_agent: keep known names out of paths; fall back to coding model

@@ -413,6 +413,13 @@ impl EchoCanceller {
         self.push_block();
         self.previous_ref.copy_from_slice(&self.ref_block);
 
+        // A silent reference has no path information to teach: adapting on the
+        // stale history while room noise supplies the error would pull the
+        // learned filter away from the room. Keep the path for when sound returns.
+        if silent {
+            return;
+        }
+
         self.update_tick = self.update_tick.wrapping_add(1);
         if self.update_tick % AEC_UPDATE_BLOCKS as u64 != 0 {
             return;
@@ -752,6 +759,97 @@ mod tests {
         assert!(
             residual < raw * 0.35,
             "echo after silence was not cancelled: raw {raw:.4}, residual {residual:.4}"
+        );
+    }
+
+    #[test]
+    fn speech_like_echo_with_a_room_noise_floor_is_cancelled() {
+        // The live microphone always has room noise on it. A sparse, speech-like
+        // reference must not let the room noise drive the filter's quiet bins.
+        let rate = 48_000usize;
+        let seconds = 4usize;
+        let total = rate * seconds;
+        let mut reference = vec![0.0f32; total];
+        let formants = [(220.0f32, 0.08f32), (440.0, 0.05), (880.0, 0.035), (1760.0, 0.02)];
+        for (n, sample) in reference.iter_mut().enumerate() {
+            let t = n as f32 / rate as f32;
+            // Syllables: about 4 Hz with pauses, so the reference is not steady.
+            let syllable = (2.0 * PI * 4.0 * t).sin();
+            let envelope = 0.15 + if syllable > 0.0 { syllable } else { 0.0 };
+            let mut value = 0.0f32;
+            for (hz, gain) in formants {
+                value += gain * (2.0 * PI * hz * t).sin();
+            }
+            *sample = value * envelope;
+        }
+        let taps = [0.5f32, 0.0, 0.0, 0.25, 0.1, 0.04];
+        let raw_echo = echo(&reference, 700, &taps);
+        let mut noise = Noise(0x55aa_1234);
+        let mic: Vec<f32> = raw_echo
+            .iter()
+            .map(|sample| sample + noise.next() * 0.02)
+            .collect();
+        let mut aec = EchoCanceller::new(rate as u32, 256);
+        let mut out = vec![0.0f32; 256];
+        let mut cleaned = Vec::with_capacity(total);
+        for start in (0..total).step_by(256) {
+            if start + 256 > total {
+                break;
+            }
+            aec.process(
+                &mic[start..start + 256],
+                &reference[start..start + 256],
+                &mut out,
+            );
+            cleaned.extend_from_slice(&out);
+        }
+        let judge = rate * 2..rate * 4;
+        let raw = rms(&raw_echo[judge.clone()]);
+        let residual = rms(&cleaned[judge]);
+        let reduction_db = 20.0 * (raw / residual.max(1.0e-9)).log10();
+        assert!(
+            reduction_db > 9.0,
+            "speech echo reduction was only {reduction_db:.1} dB (raw {raw:.4}, residual {residual:.4})"
+        );
+    }
+
+    #[test]
+    fn it_keeps_the_learned_path_across_a_silence() {
+        // A pause between songs must not cost the learned room path: the
+        // filter used to adapt on the stale history while the reference was
+        // silent, so the first half second after playback returned leaked the
+        // echo the listener had already cancelled.
+        let rate = 48_000usize;
+        let mut noise = Noise(0x2468_ace0);
+        let mut reference = vec![0.0f32; rate * 5];
+        for (index, value) in reference.iter_mut().enumerate() {
+            let second = index / rate;
+            if second < 2 || second >= 4 {
+                *value = noise.next() * 0.25;
+            }
+        }
+        let taps = [0.5f32, 0.0, 0.0, 0.25, 0.1, 0.04];
+        let mic = echo(&reference, 700, &taps);
+        let mut aec = EchoCanceller::new(rate as u32, 256);
+        let mut out = vec![0.0f32; 256];
+        let mut cleaned = Vec::with_capacity(mic.len());
+        for start in (0..mic.len()).step_by(256) {
+            if start + 256 > mic.len() {
+                break;
+            }
+            aec.process(
+                &mic[start..start + 256],
+                &reference[start..start + 256],
+                &mut out,
+            );
+            cleaned.extend_from_slice(&out);
+        }
+        let judge = rate * 4 + rate / 10..rate * 4 + rate / 2;
+        let raw = rms(&mic[judge.clone()]);
+        let residual = rms(&cleaned[judge]);
+        assert!(
+            residual < raw * 0.1,
+            "echo leaked after silence: raw {raw:.4}, residual {residual:.4}"
         );
     }
 
