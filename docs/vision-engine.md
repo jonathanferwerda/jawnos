@@ -48,9 +48,11 @@ nm -D "$LITERT_LIB_DIR/libLiteRtRuntimeCApi.so" | grep LiteRtCreateCompiledModel
 Each model is compiled on the CPU accelerator with one thread
 (`LiteRtSetCpuOptionsNumThread`), which keeps the always-on pass cheap.
 `build_video.pl` stages the runtime shared library beside
-`perl/video/jawn-video`, and `build.rs` adds `$ORIGIN` to its rpath. A missing
-`LITERT_LIB_DIR` or library fails loudly when `vision` was requested; the
-default build (`serve,remote`, plus `gst` when available) is unchanged and
+`perl/video/jawn-video`, and `build.rs` adds `$ORIGIN` to its rpath. A staged
+`libLiteRtRuntimeCApi.so` beside the engine keeps `vision` on for plain and
+`--if-stale` rebuilds, so the supervisor does not drop it after a pull. A
+missing `LITERT_LIB_DIR` or library fails loudly when `vision` was requested;
+the default build (`serve,remote`, plus `gst` when available) is unchanged and
 still falls back to the browser path.
 
 ## Model directory

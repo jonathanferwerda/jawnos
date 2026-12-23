@@ -178,6 +178,15 @@ else {
 if ( defined $features_arg ) {
 	push @features, grep { length } split /\s*,\s*/, $features_arg;
 }
+# A staged LiteRT runtime beside the engine keeps vision on across plain and
+# --if-stale rebuilds: stage the library once (docs/vision-engine.md) and
+# every later build links it without an env var or --features.
+my $staged_litert = File::Spec->catfile( dirname($out), 'libLiteRtRuntimeCApi.so' );
+if ( -f $staged_litert && !grep { $_ eq 'vision' } @features ) {
+	push @features, 'vision';
+	$ENV{'LITERT_LIB_DIR'} = dirname($out)
+		unless defined $ENV{'LITERT_LIB_DIR'} && length $ENV{'LITERT_LIB_DIR'};
+}
 my %seen;
 @features = grep { !$seen{$_}++ } @features;
 my $features = join( ',', @features );

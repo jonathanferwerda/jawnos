@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6838 - vision: keep a staged LiteRT runtime on across plain engine rebuilds
 - v0.1.6837 - vision: bind the LiteRT C runtime for the vision models
 - v0.1.6836 - MCP jawnos_tests: refresh worktree list on demand, refuse unregistered .worktrees cwd
 - v0.1.6835 - vision: face landmarker, features and eye-reading gaze in the camera worker

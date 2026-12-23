@@ -280,6 +280,13 @@ sub features_of {
 	isnt( $status, 0, 'a vision build with no LiteRT runtime library fails' );
 	like( $stdout . $stderr, qr/libLiteRtRuntimeCApi\.so/,
 		'and names the library it needs' );
+
+	delete $ENV{'LITERT_LIB_DIR'};
+	( $status, $stdout, $stderr ) = run_in( $dir );
+	is( $status, 0, 'a plain rebuild keeps vision when the runtime is staged' )
+		or diag( $stdout . $stderr );
+	like( features_of($ware), qr/(?:^|,)vision(?:,|$)/,
+		'and links the staged runtime again' );
 }
 
 done_testing();
