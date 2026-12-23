@@ -128,7 +128,8 @@ is green; their builds are comparisons, not the base.
    (shorthand, sides, width and colour with currentcolor default) resolve in
    `src/style.rs`; `src/layout.rs` resolves percentages against the containing
    block, clamps by the min/max widths, centres a declared width between auto
-   margins and sizes/paints the border box.
+   margins, sizes/paints the border box and paints inline element
+   background/border/padding boxes around each line run.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, justify-content, align-items, gap, grow/shrink/basis and the
    `flex` shorthand resolve in `src/style.rs` and lay out in `src/layout.rs`'s
@@ -153,7 +154,8 @@ is green; their builds are comparisons, not the base.
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
-   breadth (anonymous inline boxes, floats, flex wrap, grid);
+   breadth (inline-block, floats, flex wrap, grid, percentage padding/margins,
+   text stack);
    images/replaced elements; form control layout/focus/IME; networking/fetch/WebSocket;
    storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.

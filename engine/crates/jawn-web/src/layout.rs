@@ -5,16 +5,18 @@
 //! clamping, margins/padding/borders, optional `height`), single-line flex
 //! containers (`flex-direction` row/column and their reverses, `justify-content`,
 //! `align-items`, `gap`, `flex-grow`/`flex-shrink`/`flex-basis`) and inline text
-//! runs with simple whitespace collapsing and word wrapping. Backgrounds and
-//! borders become scene fills and text becomes scene text nodes, so the same
-//! damage/idle/host machinery in `jawn-ui` presents `jawn-web` output.
+//! runs with simple whitespace collapsing and word wrapping; an inline element
+//! paints its own background/border/padding box behind its run on each line.
+//! Backgrounds and borders become scene fills and text becomes scene text
+//! nodes, so the same damage/idle/host machinery in `jawn-ui` presents
+//! `jawn-web` output.
 
 use jawn_ui::{text_size, Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::style::{
-    compute_style, AlignItems, ComputedStyle, Display, FlexDirection, JustifyContent, Length,
+    compute_style, AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent, Length,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -167,6 +169,7 @@ impl<'a> Layout<'a> {
     ) -> i32 {
         let mut cursor = 0i32;
         let mut inline: Vec<InlineItem> = Vec::new();
+        let mut spans: Vec<InlineSpan> = Vec::new();
         for child in children {
             match child {
                 HtmlNode::Text(text) => {
@@ -174,6 +177,7 @@ impl<'a> Layout<'a> {
                         text.clone(),
                         parent_style.color,
                         parent_style.font_scale,
+                        None,
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -189,6 +193,7 @@ impl<'a> Layout<'a> {
                                 y + cursor,
                                 width,
                                 parent_style.text_align,
+                                &spans,
                                 out,
                             );
                             cursor += height;
@@ -206,13 +211,28 @@ impl<'a> Layout<'a> {
                             out,
                         );
                     } else {
-                        self.collect_inline(element, ancestors, &style, &mut inline);
+                        self.collect_inline(
+                            element,
+                            ancestors,
+                            &style,
+                            &mut inline,
+                            &mut spans,
+                            None,
+                        );
                     }
                 }
             }
         }
         if !inline.is_empty() {
-            cursor += layout_inline(&inline, x, y + cursor, width, parent_style.text_align, out);
+            cursor += layout_inline(
+                &inline,
+                x,
+                y + cursor,
+                width,
+                parent_style.text_align,
+                &spans,
+                out,
+            );
         }
         cursor
     }
@@ -292,35 +312,15 @@ impl<'a> Layout<'a> {
             }
         }
         let border_color = style.border_color.unwrap_or(style.color);
-        if border.top > 0 && border_width > 0 {
-            out.push(Node::fill(
-                Rect::new(box_x, box_y, border_width, border.top),
-                border_color,
-            ));
-        }
-        if border.bottom > 0 && border_width > 0 {
-            out.push(Node::fill(
-                Rect::new(box_x, box_y + box_height - border.bottom, border_width, border.bottom),
-                border_color,
-            ));
-        }
-        if border.left > 0 && box_height > 0 {
-            out.push(Node::fill(
-                Rect::new(box_x, box_y, border.left, box_height),
-                border_color,
-            ));
-        }
-        if border.right > 0 && box_height > 0 {
-            out.push(Node::fill(
-                Rect::new(
-                    box_x + border_width - border.right,
-                    box_y,
-                    border.right,
-                    box_height,
-                ),
-                border_color,
-            ));
-        }
+        paint_border(
+            box_x,
+            box_y,
+            border_width,
+            box_height,
+            border,
+            border_color,
+            out,
+        );
         out.extend(children);
         margin.top + box_height + margin.bottom
     }
@@ -519,11 +519,13 @@ impl<'a> Layout<'a> {
                             text.clone(),
                             sized.color,
                             sized.font_scale,
+                            None,
                         )],
                         0,
                         0,
                         content[i].max(1),
                         sized.text_align,
+                        &[],
                         &mut scratch,
                     )
                 }
@@ -581,11 +583,13 @@ impl<'a> Layout<'a> {
                                 text.clone(),
                                 item.style.color,
                                 item.style.font_scale,
+                                None,
                             )],
                             positions[i],
                             y_pos,
                             content[i].max(1),
                             item.style.text_align,
+                            &[],
                             &mut scratch,
                         );
                         out.extend(scratch);
@@ -652,11 +656,13 @@ impl<'a> Layout<'a> {
                             text.clone(),
                             item_style.color,
                             item_style.font_scale,
+                            None,
                         )],
                         0,
                         0,
                         content_w[i].max(1),
                         item_style.text_align,
+                        &[],
                         &mut scratch,
                     )
                 }
@@ -776,11 +782,13 @@ impl<'a> Layout<'a> {
                             text.clone(),
                             item.style.color,
                             item.style.font_scale,
+                            None,
                         )],
                         x_pos,
                         positions[i],
                         content_w[i].max(1),
                         item.style.text_align,
+                        &[],
                         &mut scratch,
                     );
                     out.extend(scratch);
@@ -801,11 +809,22 @@ impl<'a> Layout<'a> {
         ancestors: &[&Element],
         style: &ComputedStyle,
         out: &mut Vec<InlineItem>,
+        spans: &mut Vec<InlineSpan>,
+        parent: Option<usize>,
     ) {
         if element.tag == "br" {
             out.push(InlineItem::Break);
             return;
         }
+        let span = spans.len();
+        spans.push(InlineSpan {
+            background: style.background,
+            border: style.border,
+            border_color: style.border_color,
+            padding: style.padding,
+            color: style.color,
+            parent,
+        });
         let mut next = ancestors.to_vec();
         next.push(element);
         for child in &element.children {
@@ -814,6 +833,7 @@ impl<'a> Layout<'a> {
                     text.clone(),
                     style.color,
                     style.font_scale,
+                    Some(span),
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style =
@@ -821,7 +841,14 @@ impl<'a> Layout<'a> {
                     if child_style.display == Display::None {
                         continue;
                     }
-                    self.collect_inline(child_element, &next, &child_style, out);
+                    self.collect_inline(
+                        child_element,
+                        &next,
+                        &child_style,
+                        out,
+                        spans,
+                        Some(span),
+                    );
                 }
             }
         }
@@ -829,8 +856,17 @@ impl<'a> Layout<'a> {
 }
 
 enum InlineItem {
-    Text(String, Color, i32),
+    Text(String, Color, i32, Option<usize>),
     Break,
+}
+
+struct InlineSpan {
+    background: Option<Color>,
+    border: Edges,
+    border_color: Option<Color>,
+    padding: Edges,
+    color: Color,
+    parent: Option<usize>,
 }
 
 struct Piece {
@@ -838,6 +874,7 @@ struct Piece {
     color: Color,
     scale: i32,
     width: i32,
+    span: Option<usize>,
 }
 
 struct LineState {
@@ -845,6 +882,7 @@ struct LineState {
     width: i32,
     max_scale: i32,
     pending_space: bool,
+    pending_span: Option<usize>,
 }
 
 impl LineState {
@@ -854,10 +892,11 @@ impl LineState {
             width: 0,
             max_scale: 1,
             pending_space: false,
+            pending_span: None,
         }
     }
 
-    fn push_word(&mut self, word: String, color: Color, scale: i32) {
+    fn push_word(&mut self, word: String, color: Color, scale: i32, span: Option<usize>) {
         if self.pending_space && !self.pieces.is_empty() {
             let space_width = text_size(" ", scale).0;
             self.pieces.push(Piece {
@@ -865,22 +904,33 @@ impl LineState {
                 color,
                 scale,
                 width: space_width,
+                span: self.pending_span.or(span),
             });
             self.width += space_width;
         }
         self.pending_space = false;
+        self.pending_span = None;
         let width = text_size(&word, scale).0;
         self.pieces.push(Piece {
             text: word,
             color,
             scale,
             width,
+            span,
         });
         self.width += width;
         self.max_scale = self.max_scale.max(scale);
     }
 
-    fn finish(self, x: i32, y: i32, available: i32, align: TextAlign, out: &mut Vec<Node>) -> i32 {
+    fn finish(
+        self,
+        x: i32,
+        y: i32,
+        available: i32,
+        align: TextAlign,
+        spans: &[InlineSpan],
+        out: &mut Vec<Node>,
+    ) -> i32 {
         let line_height = self.max_scale * (GLYPH_HEIGHT + 1);
         let offset = match align {
             TextAlign::Left => 0,
@@ -889,16 +939,110 @@ impl LineState {
         }
         .max(0);
         let mut cursor = x + offset;
+        let mut placed: Vec<(i32, Piece)> = Vec::new();
         for piece in self.pieces {
+            let start = cursor;
+            cursor += piece.width;
+            placed.push((start, piece));
+        }
+        // Each inline element paints one box around its run on this line;
+        // a nested span's run also extends its ancestors' runs.
+        let mut extents: Vec<(usize, i32, i32)> = Vec::new();
+        for (start, piece) in &placed {
+            let mut span = match piece.span {
+                Some(span) => span,
+                None => continue,
+            };
+            loop {
+                let end = *start + piece.width;
+                match extents.iter_mut().find(|(id, _, _)| *id == span) {
+                    Some((_, min_x, max_x)) => {
+                        *min_x = (*min_x).min(*start);
+                        *max_x = (*max_x).max(end);
+                    }
+                    None => extents.push((span, *start, end)),
+                }
+                match spans[span].parent {
+                    Some(parent) => span = parent,
+                    None => break,
+                }
+            }
+        }
+        extents.sort_by_key(|(span, _, _)| span_depth(spans, *span));
+        for (span, min_x, max_x) in extents {
+            let inline = &spans[span];
+            let padding = inline.padding;
+            let border = inline.border;
+            let box_x = min_x - padding.left - border.left;
+            let box_width =
+                (max_x - min_x) + padding.left + padding.right + border.left + border.right;
+            let box_y = y - padding.top - border.top;
+            let box_height =
+                line_height + padding.top + padding.bottom + border.top + border.bottom;
+            if let Some(background) = inline.background {
+                if box_width > 0 && box_height > 0 {
+                    out.push(Node::fill(
+                        Rect::new(box_x, box_y, box_width, box_height),
+                        background,
+                    ));
+                }
+            }
+            let border_color = inline.border_color.unwrap_or(inline.color);
+            paint_border(box_x, box_y, box_width, box_height, border, border_color, out);
+        }
+        for (start, piece) in placed {
             if piece.text.trim().is_empty() {
-                cursor += piece.width;
                 continue;
             }
-            let bounds = Rect::new(cursor, y, piece.width.max(1), piece.scale * GLYPH_HEIGHT);
+            let bounds = Rect::new(start, y, piece.width.max(1), piece.scale * GLYPH_HEIGHT);
             out.push(Node::text(bounds, &piece.text, piece.color, piece.scale));
-            cursor += piece.width;
         }
         line_height
+    }
+}
+
+fn span_depth(spans: &[InlineSpan], index: usize) -> usize {
+    let mut depth = 0;
+    let mut parent = spans[index].parent;
+    while let Some(current) = parent {
+        depth += 1;
+        parent = spans[current].parent;
+    }
+    depth
+}
+
+fn paint_border(
+    box_x: i32,
+    box_y: i32,
+    box_width: i32,
+    box_height: i32,
+    border: Edges,
+    color: Color,
+    out: &mut Vec<Node>,
+) {
+    if border.top > 0 && box_width > 0 {
+        out.push(Node::fill(
+            Rect::new(box_x, box_y, box_width, border.top),
+            color,
+        ));
+    }
+    if border.bottom > 0 && box_width > 0 {
+        out.push(Node::fill(
+            Rect::new(box_x, box_y + box_height - border.bottom, box_width, border.bottom),
+            color,
+        ));
+    }
+    if border.left > 0 && box_height > 0 {
+        out.push(Node::fill(
+            Rect::new(box_x, box_y, border.left, box_height),
+            color,
+        ));
+    }
+    if border.right > 0 && box_height > 0 {
+        out.push(Node::fill(
+            Rect::new(box_x + box_width - border.right, box_y, border.right, box_height),
+            color,
+        ));
     }
 }
 
@@ -908,6 +1052,7 @@ fn layout_inline(
     y: i32,
     width: i32,
     align: TextAlign,
+    spans: &[InlineSpan],
     out: &mut Vec<Node>,
 ) -> i32 {
     let mut lines: Vec<LineState> = Vec::new();
@@ -918,8 +1063,8 @@ fn layout_inline(
                 lines.push(current);
                 current = LineState::new();
             }
-            InlineItem::Text(text, color, scale) => {
-                feed_text(text, *color, *scale, width, &mut current, &mut lines);
+            InlineItem::Text(text, color, scale, span) => {
+                feed_text(text, *color, *scale, *span, width, &mut current, &mut lines);
             }
         }
     }
@@ -928,7 +1073,7 @@ fn layout_inline(
     }
     let mut cursor = 0i32;
     for line in lines {
-        cursor += line.finish(x, y + cursor, width, align, out);
+        cursor += line.finish(x, y + cursor, width, align, spans, out);
     }
     cursor
 }
@@ -937,6 +1082,7 @@ fn feed_text(
     text: &str,
     color: Color,
     scale: i32,
+    span: Option<usize>,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -945,16 +1091,17 @@ fn feed_text(
     for ch in text.chars() {
         if ch.is_whitespace() {
             if !word.is_empty() {
-                emit_word(&word, color, scale, width, current, lines);
+                emit_word(&word, color, scale, span, width, current, lines);
                 word.clear();
             }
             current.pending_space = true;
+            current.pending_span = span;
         } else {
             word.push(ch);
         }
     }
     if !word.is_empty() {
-        emit_word(&word, color, scale, width, current, lines);
+        emit_word(&word, color, scale, span, width, current, lines);
     }
 }
 
@@ -962,6 +1109,7 @@ fn emit_word(
     word: &str,
     color: Color,
     scale: i32,
+    span: Option<usize>,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -975,7 +1123,7 @@ fn emit_word(
     if !current.pieces.is_empty() && current.width + space_width + word_width > width {
         lines.push(std::mem::replace(current, LineState::new()));
     }
-    current.push_word(word.to_string(), color, scale);
+    current.push_word(word.to_string(), color, scale, span);
 }
 
 #[cfg(test)]
@@ -1353,5 +1501,32 @@ mod tests {
         // A block with no declared width still fills the line.
         assert_eq!(frame.pixel(0, 4), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(39, 4), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn inline_span_paints_background_border_and_padding() {
+        let document = parse("<p><span class=\"hl\">X</span></p>");
+        let sheet = StyleSheet::parse(".hl { background: #ff0000; border: 2px solid #0000ff; }");
+        let frame = render_frame(&document, &sheet, 40, 20);
+        let width = jawn_ui::text_size("X", 1).0;
+        assert_eq!(frame.pixel(0, 7), Color::rgba(255, 0, 0, 255), "background behind text");
+        assert_eq!(frame.pixel(width + 1, 7), Color::rgba(0, 0, 255, 255), "right border");
+        assert_eq!(frame.pixel(width + 4, 7), Color::WHITE, "outside the span");
+    }
+
+    #[test]
+    fn nested_inline_spans_paint_outer_first_and_padding_extends_the_box() {
+        let document =
+            parse("<p><span class=\"outer\">A<span class=\"inner\">B</span></span></p>");
+        let sheet = StyleSheet::parse(
+            ".outer { background: #ff0000; padding: 0 2px; } .inner { background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 60, 20);
+        let a = jawn_ui::text_size("A", 1).0;
+        let b = jawn_ui::text_size("B", 1).0;
+        assert_eq!(frame.pixel(0, 7), Color::rgba(255, 0, 0, 255), "outer padding box");
+        assert_eq!(frame.pixel(a, 7), Color::rgba(0, 255, 0, 255), "inner over outer");
+        assert_eq!(frame.pixel(a + b + 1, 7), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(a + b + 2, 7), Color::WHITE);
     }
 }

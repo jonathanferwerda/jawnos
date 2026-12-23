@@ -517,13 +517,18 @@ channel) remain.
   the colour defaults to the element's `text` colour) and `height`;
   `src/layout.rs` resolves percentages against the containing block's content
   width, clamps with the min/max widths, centres a declared width between auto
-  margins, sizes the border box from the content width and paints the four
-  border strips inside the margin and outside the padding. Tests: the crate's
-  border/width/margin tests (`parses_percent_and_min_max_widths`,
+  margins, sizes the border box from the content width, paints the four border
+  strips inside the margin and outside the padding, and paints each inline
+  element's background/border/padding box around its run on each line (nested
+  spans extend their ancestors and paint outer first). Tests: the crate's
+  border/width/margin/inline tests (`parses_percent_and_min_max_widths`,
   `percentage_width_resolves_against_the_containing_block`,
   `min_and_max_width_clamp_the_resolved_width`, `parses_auto_horizontal_margins`,
-  `auto_horizontal_margins_center_a_declared_width`) and `t/2105-jawn-web-engine.t`.
-  Anonymous inline boxes, floats and grid remain.
+  `auto_horizontal_margins_center_a_declared_width`,
+  `inline_span_paints_background_border_and_padding`,
+  `nested_inline_spans_paint_outer_first_and_padding_extends_the_box`) and
+  `t/2105-jawn-web-engine.t`. Inline-block, floats, percentage padding/margins
+  and the text stack remain.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),
@@ -544,7 +549,7 @@ channel) remain.
   `flex_text_children_become_anonymous_items`,
   `parses_flex_display_direction_alignment_and_gap`,
   `parses_flex_grow_shrink_basis_and_shorthand`) and `t/2105-jawn-web-engine.t`.
-  Flex wrap, grid, floats and anonymous inline boxes remain.
+  Flex wrap, grid, floats and inline-block remain.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -578,10 +583,10 @@ channel) remain.
   primitives/strings/objects, `call_global`, promise jobs via `js::RunJobs`), so
   `Page::run_scripts` runs real page script. Tests: the crate's SpiderMonkey
   tests (feature build) and `t/2105-jawn-web-engine.t`.
-- Next slices: finishing the protocol screen platform (widget/role set,
   per-window solo/coordinator switch, app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth (anonymous inline boxes, floats, flex wrap, grid),
+  breadth (inline-block, floats, flex wrap, grid, percentage padding/margins,
+  text stack),
   images/replaced elements, form control layout/focus/IME,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
