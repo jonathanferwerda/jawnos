@@ -153,7 +153,7 @@ SH
 # --- helper exactness, MCP integration and throughput -----------------------
 SKIP: {
 	my $cargo = find_cargo();
-	skip 'no cargo toolchain on this machine', 64 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 71 unless length $cargo;
 
 	my $work = tempdir( CLEANUP => 1 );
 	my $bin  = "$work/jawnos-grep";
@@ -297,6 +297,26 @@ SKIP: {
 		like( $err, qr/exact Perl scanner/, 'and says the exact scanner is needed' );
 	}
 
+	# A symlink must not be followed (it could point at a forbidden file).
+	if ( eval { symlink( 'u.txt', "$repo/link-k.txt" ) } ) {
+		capture( 'git', '-C', $repo, 'add', 'link-k.txt' );
+		my ( $lc, $lcand ) = $helper_candidates->( 'k', 1 );
+		is( $lc, 0, 'helper scans with a symlink present' );
+		ok( !$lcand->{'link-k.txt:1'}, 'and does not follow symlinks' );
+	}
+	else {
+		skip 'symlink unavailable', 2;
+	}
+
+	# A file over the streaming threshold is scanned in bounded chunks.
+	my $big_lines = 450_000;
+	my $big_file  = "$repo/big.txt";
+	put_file( $big_file, ( "filler-zzzzzzzzzz\n" x $big_lines ) . "needle-big-stream\n" );
+	my ( $bgc, $bgcand, $bgerr ) = $helper_candidates->( 'needle-big-stream', 0 );
+	is( $bgc, 0, 'the helper scans a large file' ) or diag($bgerr);
+	ok( $bgcand->{'big.txt:' . ( $big_lines + 1 )}, 'and finds a line near its end' );
+	unlink $big_file;
+
 	# --- MCP integration: the superset is rechecked in Perl ------------------
 	my $mrepo = "$work/mrepo";
 	make_path( "$mrepo/scripts", "$mrepo/lib/JawnOS/Domain" );
@@ -307,6 +327,7 @@ SKIP: {
 		or die "copy filter: $!";
 	put_file( "$mrepo/u.txt", encode( 'UTF-8', "$kelvin\nplain k\n$long_s\n" ) );
 	put_file( "$mrepo/look.txt", "foobar\nbar\n" );
+	symlink( 'u.txt', "$mrepo/link.txt" );
 	{
 		my ( $rc, $ro, $re ) = capture( 'git', '-C', $mrepo, 'init', '-q' );
 		is( $rc, 0, 'MCP fixture repo initialised' ) or diag( $ro . $re );
@@ -375,6 +396,18 @@ SKIP: {
 		my $texti = $msgi && $msgi->{result}{content}[0]{text} // '';
 		like( $texti, qr/u\.txt:1:.*\Q$kelvin\E/, 'a basename include reaches the matching file' );
 		unlike( $texti, qr/scripts\//, 'and keeps nonmatching paths out of the result' );
+		unlike( $texti, qr/link\.txt:/, 'and does not follow a symlink into a match' );
+
+		my ( $mcl, $msgl ) = $run_mcp->( {
+			pattern => 'k', include => ( 'a' x 501 ),
+		} );
+		like( $msgl->{error}{message} // '', qr/include is too long/,
+			'a long include is refused' );
+		my ( $mcc, $msgc ) = $run_mcp->( {
+			pattern => 'k', include => "a\0b",
+		} );
+		like( $msgc->{error}{message} // '', qr/control characters/,
+			'an include with a control character is refused' );
 
 		my ( $mcj, $msgj ) = $run_mcp->( {
 			pattern => 'k', path => '.', include => 'lib/**/*.pm', max_matches => 10,

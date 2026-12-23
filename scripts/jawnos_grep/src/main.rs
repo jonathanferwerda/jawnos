@@ -942,7 +942,7 @@ fn glob_match(text: &[u8], pattern: &[u8], path_mode: bool) -> bool {
 }
 
 fn include_match(path: &[u8], include: &[u8]) -> bool {
-    if include.is_empty() {
+    if include.is_empty() || include.len() > 512 {
         return true;
     }
     let slash = include.contains(&b'/');
@@ -962,7 +962,7 @@ fn include_match(path: &[u8], include: &[u8]) -> bool {
 }
 
 fn parse_condition(pattern: &[u8], ignore_case: bool) -> Result<Cond, ()> {
-    if pattern.is_empty() || !pattern.iter().all(|&b| b < 0x80) {
+    if pattern.is_empty() || pattern.len() > 500 || !pattern.iter().all(|&b| b < 0x80) {
         return Err(());
     }
     let ast = Parser::new(pattern, ignore_case).parse()?;
@@ -975,6 +975,7 @@ fn parse_condition(pattern: &[u8], ignore_case: bool) -> Result<Cond, ()> {
 
 fn git_files(root: &Path, target: &OsStr) -> Result<Vec<Vec<u8>>, String> {
     let output = Command::new("git")
+        .arg("--literal-pathspecs")
         .arg("-C")
         .arg(root)
         .arg("ls-files")
@@ -999,11 +1000,71 @@ fn git_files(root: &Path, target: &OsStr) -> Result<Vec<Vec<u8>>, String> {
     Ok(files)
 }
 
+fn emit_line(out: &mut Vec<u8>, rel: &[u8], lineno: u64, line: &[u8]) {
+    out.extend_from_slice(rel);
+    out.push(0);
+    out.extend_from_slice(lineno.to_string().as_bytes());
+    out.push(0);
+    out.extend_from_slice(line);
+    out.push(b'\n');
+}
+
+// Large files are scanned in bounded chunks so a huge tracked text file cannot
+// make the helper allocate its whole size. A NUL anywhere discards the file,
+// matching the small-file binary skip.
+fn scan_stream(file: &mut File, rel: &[u8], matcher: &Matcher) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut pending: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 65536];
+    let mut lineno = 1u64;
+    loop {
+        let n = match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return None,
+        };
+        if memchr::memchr(0, &chunk[..n]).is_some() {
+            return None;
+        }
+        pending.extend_from_slice(&chunk[..n]);
+        let mut start = 0usize;
+        while let Some(idx) = memchr::memchr(b'\n', &pending[start..]) {
+            let end = start + idx;
+            let line = &pending[start..end];
+            if matcher.is_candidate(line, false) {
+                emit_line(&mut out, rel, lineno, line);
+            }
+            lineno += 1;
+            start = end + 1;
+        }
+        if start > 0 {
+            pending.drain(..start);
+        }
+    }
+    if !pending.is_empty() && matcher.is_candidate(&pending, false) {
+        emit_line(&mut out, rel, lineno, &pending);
+    }
+    Some(out)
+}
+
 fn scan_file(path: &Path, rel: &[u8], matcher: &Matcher) -> Vec<u8> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(_) => return Vec::new(),
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Vec::new();
+    }
     let mut file = match File::open(path) {
         Ok(f) => f,
         Err(_) => return Vec::new(),
     };
+    if meta.len() > 8 * 1024 * 1024 {
+        return match scan_stream(&mut file, rel, matcher) {
+            Some(out) => out,
+            None => Vec::new(),
+        };
+    }
     let mut head = [0u8; 8192];
     let n = match file.read(&mut head) {
         Ok(n) => n,
@@ -1013,13 +1074,13 @@ fn scan_file(path: &Path, rel: &[u8], matcher: &Matcher) -> Vec<u8> {
         return Vec::new();
     }
     let mut big: Vec<u8> = Vec::new();
-    let buf: &[u8] = if n < head.len() {
+    let buf: &[u8] = if n < head.len() || meta.len() <= n as u64 {
         &head[..n]
     } else {
         big.extend_from_slice(&head[..n]);
-        if let Ok(meta) = file.metadata() {
-            let remaining = meta.len().saturating_sub(n as u64) as usize;
-            big.reserve(remaining);
+        let remaining = meta.len().saturating_sub(n as u64);
+        if remaining <= 64 * 1024 * 1024 {
+            big.reserve(remaining as usize);
         }
         if file.read_to_end(&mut big).is_err() {
             return Vec::new();
@@ -1056,12 +1117,7 @@ fn scan_file(path: &Path, rel: &[u8], matcher: &Matcher) -> Vec<u8> {
         };
         let line = &buf[start..line_end];
         if matcher.is_candidate(line, file_ascii) {
-            out.extend_from_slice(rel);
-            out.push(0);
-            out.extend_from_slice(lineno.to_string().as_bytes());
-            out.push(0);
-            out.extend_from_slice(line);
-            out.push(b'\n');
+            emit_line(&mut out, rel, lineno, line);
         }
         lineno += 1;
         start = next;

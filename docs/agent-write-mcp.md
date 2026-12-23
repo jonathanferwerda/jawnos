@@ -62,8 +62,9 @@ Tools:
   (a file, folder, checkout root or the checkout's repo name), `include`
   (filename or path glob such as `*.pm` or `lib/**/*.pm`), `max_matches`
   (default 50, max 200), `case_sensitive`. Uses the optional native helper
-  `perl/grep/jawnos-grep` (source `scripts/jawnos_grep/`, built with
-  `perl scripts/build_grep.pl`), which scans git's file list in parallel and
+  `perl/grep/jawnos-grep` (in the checkout or the primary checkout for a
+  worktree; source `scripts/jawnos_grep/`, built with `perl scripts/build_grep.pl`),
+  which scans git's file list in parallel and
   streams lines matching a conservative superset condition derived from the
   Perl pattern (a required literal/alternation or ASCII byte class). Perl then
   makes the final regex decision and applies the privacy filter. Non-ASCII

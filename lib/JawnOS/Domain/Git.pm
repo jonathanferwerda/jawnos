@@ -396,11 +396,26 @@ sub git_watcher_check {
 		&& -f './scripts/build_video.pl' && -f './engine/Cargo.toml' ) {
 		$restage_engine->('video engine', $^X, './scripts/build_video.pl', '--if-stale');
 	}
-	# The grep prefilter is an optional native helper like the engines: restage
-	# it after a pull when a staged binary already exists, so a changed crate
-	# does not keep running the previous helper. A machine without one keeps
-	# the exact Perl fallback.
-	if ( -x './perl/grep/jawnos-grep'
+	# The grep prefilter is an optional Rust helper like the engines, but has
+	# no hardware gate: build it after a pull when cargo is present (or when a
+	# helper is already staged) so a changed crate never keeps running the
+	# previous helper. A machine without cargo simply keeps the exact Perl
+	# fallback.
+	my $grep_cargo = 0;
+	if ( defined $ENV{'CARGO'} && length $ENV{'CARGO'} && -f $ENV{'CARGO'} && -x $ENV{'CARGO'} ) {
+		$grep_cargo = 1;
+	}
+	else {
+		for my $dir ( split /:/, ( $ENV{'PATH'} // '' ) ) {
+			next unless length $dir;
+			if ( -f "$dir/cargo" && -x "$dir/cargo" ) { $grep_cargo = 1; last }
+		}
+		if ( !$grep_cargo && defined $ENV{'HOME'} && length $ENV{'HOME'} ) {
+			my $cargo = "$ENV{'HOME'}/.cargo/bin/cargo";
+			$grep_cargo = 1 if -f $cargo && -x $cargo;
+		}
+	}
+	if ( ( $grep_cargo || -x './perl/grep/jawnos-grep' )
 		&& -f './scripts/build_grep.pl' && -f './scripts/jawnos_grep/Cargo.toml' ) {
 		$restage_engine->('grep helper', $^X, './scripts/build_grep.pl', '--if-stale');
 	}

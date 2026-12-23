@@ -100,10 +100,11 @@ changes `engine/` must rebuild `perl/audio/jawn-audio` and `perl/video/jawn-vide
 boots the previous binary.
 
 - **The git watcher** runs `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl
-  --if-stale` and `scripts/build_grep.pl --if-stale` (when its helper is already staged) after a
-  pull, before its restart. `--if-stale` is a no-op when the crate did not move, so a machine that
-  never runs an engine pays nothing. The grep helper is optional; without it `jawnos_grep` uses
-  the exact Perl scanner.
+  --if-stale` and `scripts/build_grep.pl --if-stale` after a pull, before its restart. The grep
+  helper has no hardware gate and builds when cargo is present (or a helper is already staged);
+  `--if-stale` is a no-op when the crate did not move, so a machine that never runs an engine pays
+  nothing. The grep helper is optional; without it (or without cargo) `jawnos_grep` uses the exact
+  Perl scanner.
 - **A pull is not instant.** The watcher also restages the stylesheet/script sidecars and the
   minified core bundle (`compress_assets.pl`, `prebuild_bundle.pl`) before its restart, and leaves
   `~/.president/git-updating` while it does. The desktop's version check honours that marker for

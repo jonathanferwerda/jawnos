@@ -250,20 +250,25 @@ sub run_cmd_capture {
 	}
 	if ($timed_out) {
 		kill 'TERM', $pid;
+		my $reaped = 0;
 		for (1 .. 20) {
 			my $r = waitpid($pid, 1);
-			last if $r == $pid || $r == -1;
+			if ($r == $pid) { $reaped = 1; last; }
+			last if $r == -1;
 			select(undef, undef, undef, 0.05);
 		}
-		kill 'KILL', $pid;
-		waitpid($pid, 0);
+		if (!$reaped) {
+			kill 'KILL', $pid;
+			waitpid($pid, 0);
+		}
 		eval { close $out; close $err };
 		return (1, $so, $se . "timed out after ${timeout}s", 1);
 	}
 	waitpid($pid, 0);
 	my $status = $?;
 	eval { close $out; close $err };
-	return ($status >> 8, $so, $se, 0);
+	my $code = ($status & 127) ? 128 + ($status & 127) : ($status >> 8);
+	return ($code, $so, $se, 0);
 }
 
 # Run a command and hand each stdout chunk to $on_chunk without buffering the
@@ -317,13 +322,17 @@ sub run_cmd_stream {
 	}
 	if ($timed_out || $stopped || length $failed) {
 		kill 'TERM', $pid;
+		my $reaped = 0;
 		for (1 .. 20) {
 			my $r = waitpid($pid, 1);
-			last if $r == $pid || $r == -1;
+			if ($r == $pid) { $reaped = 1; last; }
+			last if $r == -1;
 			select(undef, undef, undef, 0.05);
 		}
-		kill 'KILL', $pid;
-		waitpid($pid, 0);
+		if (!$reaped) {
+			kill 'KILL', $pid;
+			waitpid($pid, 0);
+		}
 		eval { close $out; close $err };
 		if (length $failed) {
 			$failed =~ s/\s+$//;
@@ -334,7 +343,8 @@ sub run_cmd_stream {
 	waitpid($pid, 0);
 	my $status = $?;
 	eval { close $out; close $err };
-	return ($status >> 8, $se, 0, 0);
+	my $code = ($status & 127) ? 128 + ($status & 127) : ($status >> 8);
+	return ($code, $se, 0, 0);
 }
 
 sub git_top {
@@ -511,15 +521,24 @@ sub glob_match {
 	return $name =~ /^$re$/ ? 1 : 0;
 }
 
+# The native grep prefilter lives beside the script or in the primary checkout
+# (a worktree does not copy the ignored binary), unless a test names one.
+sub grep_helper_path {
+	my @bins;
+	push @bins, $ENV{'JAWNOS_GREP_BIN'}
+		if defined $ENV{'JAWNOS_GREP_BIN'} && length $ENV{'JAWNOS_GREP_BIN'};
+	push @bins, "$REPO/perl/grep/jawnos-grep";
+	push @bins, "$PRIMARY_REAL/perl/grep/jawnos-grep"
+		if defined $PRIMARY_REAL && length $PRIMARY_REAL;
+	for my $bin (@bins) {
+		return $bin if -f $bin && -x $bin;
+	}
+	return '';
+}
+
 # A filename glob matches the basename, as before; a glob containing a slash
 # matches the path relative to the checkout, like ripgrep's -g (with ** across
 # directories and * within one component).
-sub grep_helper_path {
-	my $bin = (defined $ENV{'JAWNOS_GREP_BIN'} && length $ENV{'JAWNOS_GREP_BIN'})
-		? $ENV{'JAWNOS_GREP_BIN'} : "$REPO/perl/grep/jawnos-grep";
-	return -x $bin ? $bin : '';
-}
-
 sub glob_match_path {
 	my ($path, $pattern) = @_;
 	return 1 unless defined $pattern && length $pattern;
@@ -1198,6 +1217,10 @@ sub call_grep_tool {
 		unless is_str($pattern) && length $pattern && length($pattern) <= 500;
 	my $include = $args->{include};
 	return _bad_arg('include must be a string') if defined $include && !is_str($include);
+	if (defined $include) {
+		return _bad_arg('include is too long') if length($include) > 500;
+		return _bad_arg('include must not contain control characters') if $include =~ /[\x00-\x1f]/;
+	}
 	my ($max, $me) = _int_arg($args->{max_matches}, 'max_matches', 1, 200);
 	return _bad_arg($me) if defined $me;
 	$max //= 50;
@@ -1266,13 +1289,22 @@ sub call_grep_tool {
 	my $scan_file = sub {
 		my ($f) = @_;
 		my $file = "$root/$f";
-		return 0 unless -f $file;
+		return 0 unless -f $file && !-l $file;
+		open(my $chk, '<:raw', $file) or return 0;
+		my $chunk = '';
+		my $binary = 0;
+		while (1) {
+			my $n = read($chk, $chunk, 65536);
+			last unless defined $n && $n > 0;
+			if (index($chunk, "\0") >= 0) { $binary = 1; last; }
+		}
+		close $chk;
+		return 0 if $binary;
 		open(my $fh, '<:raw', $file) or return 0;
 		my $lineno = 0;
 		while (my $line = <$fh>) {
 			$lineno++;
 			$line =~ s/\n\z//;
-			if (index($line, "\0") >= 0) { last; }
 			my $dec = ($pat_high || $line =~ /[^\x00-\x7f]/) ? decode_text($line) : $line;
 			my $stop = $record_match->($f, $lineno, $dec);
 			if ($stop) { close $fh; return 1; }
@@ -1318,7 +1350,8 @@ sub call_grep_tool {
 		if (length $helper) {
 			my @hcmd = ($helper, '--root', $root, '--target', $target, '--pattern', $pattern);
 			push @hcmd, '--ignore-case' unless $case;
-			push @hcmd, '--include', $include if defined $include && length $include;
+			push @hcmd, '--include', $include
+				if defined $include && length $include && $include !~ /[^\x00-\x7f]/;
 			my ($hcode, $herr, $htimed, $hstopped) = run_cmd_stream(undef, 30, $on_records, @hcmd);
 			if ($htimed) {
 				return (tool_result(privacy_filter_text('search failed: jawnos-grep timed out after 30s', $scope), 1), undef);
@@ -1352,7 +1385,10 @@ sub call_grep_tool {
 			};
 			my ($lcode, $lerr, $ltimed, $lstopped) = run_cmd_stream(undef, 30, $on_list,
 				'git', '-C', $root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', $target);
-			if (!$lstopped && $lcode != 0 && !@matches) {
+			if ($ltimed) {
+				return (tool_result(privacy_filter_text('search failed: git ls-files timed out after 30s', $scope), 1), undef);
+			}
+			if (!$lstopped && $lcode != 0) {
 				return (tool_result(privacy_filter_text('search failed: ' . ($lerr || 'git ls-files failed'), $scope), 1), undef);
 			}
 		}
