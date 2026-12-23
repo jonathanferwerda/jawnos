@@ -76,8 +76,30 @@ like($config_c, qr/"output %63s mode %dx%d"/,
 	'and parses the Sway-style output mode line');
 like($config_c, qr/JAWNOS_COMPOSITOR_CONFIG_DIR/,
 	'from a per-machine config dir override');
-like($main_c, qr/jw_config_mode_for_output\(wlr_output->name, &cfg_w, &cfg_h\)/,
-	'the output picks its configured mode');
+like($config_h, qr/^bool jw_config_for_output\(/m,
+	'per-machine output config also carries position and scale');
+like($config_h, qr/^bool jw_parse_output_line\(/m,
+	'parsed by one output-line function');
+like($config_c, qr/"output %63s %31s%n"/,
+	'from the Sway-style output line');
+like($config_c, qr/strcmp\(option, "position"\) == 0/,
+	'including position');
+like($config_c, qr/strcmp\(option, "scale"\) == 0/,
+	'and scale');
+like($config_c, qr/qsort\(names, count, sizeof\(names\[0\]\), compare_names\)/,
+	'and config.d files apply in sorted name order');
+like($main_c, qr/jw_config_for_output\(wlr_output->name, &cfg\)/,
+	'the output picks its configured mode, position and scale');
+like($main_c, qr/wlr_output_state_set_scale\(&state, cfg\.scale\)/,
+	'setting the configured scale');
+like($main_c, qr/wlr_output_layout_add\(server->output_layout,/,
+	'and placing the output at the configured position');
+like($main_c, qr/wlr_output_layout_add_auto\(server->output_layout,/,
+	'falling back to auto placement when unconfigured');
+like($main_c, qr/static bool ipc_outputs_cb\(/,
+	'with an IPC outputs listing');
+like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name, int width,/,
+	'and a runtime output-mode change');
 like($main_c, qr/static void stop_startup_child\(pid_t pid\)/,
 	'and the compositor stops its startup child on exit');
 like($main_c, qr/server\.startup_pid = pid/, 'tracking the --startup child pid');

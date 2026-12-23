@@ -6,6 +6,7 @@ connection the way desktop/compositor/ipc.c does.
     python3 -m unittest discover -s desktop/tests -p 'test_compositor_ipc.py'
 """
 
+import io
 import json
 import os
 import socket
@@ -529,6 +530,93 @@ class BackgroundTests(unittest.TestCase):
             ])
         finally:
             fake.close()
+
+
+class OutputTests(unittest.TestCase):
+    def test_outputs_parse_box_mode_scale_and_modes(self):
+        fake = FakeCompositor([{
+            "ok": True,
+            "outputs": [
+                {"name": "eDP-1", "x": 0, "y": 0, "w": 1366,
+                 "h": 768, "mode_width": 1366, "mode_height": 768,
+                 "scale": 1.0, "enabled": True,
+                 "modes": ["1366x768", "1280x720", "1366x768"]},
+                {"name": "HDMI-1", "x": 1366, "y": 0, "w": 1920,
+                 "h": 1080, "mode_width": 1920, "mode_height": 1080,
+                 "scale": 1.5, "enabled": True,
+                 "modes": ["1920x1080"]},
+            ],
+        }])
+        try:
+            rows = compositor_ipc.outputs(path=fake.path)
+            self.assertEqual(fake.requests, ["outputs"])
+            self.assertEqual([r["name"] for r in rows], ["eDP-1", "HDMI-1"])
+            self.assertEqual(rows[0]["mode"], "1366x768")
+            self.assertEqual(rows[0]["width"], 1366)
+            self.assertEqual(rows[0]["modes"], ["1366x768", "1280x720"])
+            self.assertEqual(rows[1]["x"], 1366)
+            self.assertAlmostEqual(rows[1]["scale"], 1.5)
+            self.assertTrue(rows[0]["enabled"])
+        finally:
+            fake.close()
+
+    def test_outputs_failure_is_empty(self):
+        self.assertEqual(compositor_ipc.outputs(path="/nonexistent/x.sock"),
+                         [])
+        self.assertEqual(compositor_ipc.output_rows({"ok": False}), [])
+        self.assertEqual(compositor_ipc.output_rows("nope"), [])
+
+    def test_output_mode_sends_name_and_mode(self):
+        fake = FakeCompositor([{"ok": True, "name": "HDMI-1",
+                                "mode": "1366x768"}])
+        try:
+            res = compositor_ipc.output_mode("HDMI-1", 1366, 768,
+                                             path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["mode"], "1366x768")
+            self.assertEqual(fake.requests, ["output HDMI-1 mode 1366x768"])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.output_mode("", 1, 1)["error"],
+                         "bad output")
+        self.assertEqual(compositor_ipc.output_mode("HDMI 1", 1, 1)["error"],
+                         "bad output")
+        self.assertEqual(compositor_ipc.output_mode("HDMI-1", 0, 1)["error"],
+                         "bad mode")
+        self.assertEqual(compositor_ipc.output_mode("HDMI-1", "x", 1)["error"],
+                         "bad mode")
+
+    def test_compositor_ctl_outputs_json_and_output_main(self):
+        fake = FakeCompositor([
+            {"ok": True, "outputs": [
+                {"name": "HEADLESS-1", "x": 0, "y": 0, "w": 800,
+                 "h": 600, "mode_width": 800, "mode_height": 600,
+                 "scale": 1.0, "enabled": True, "modes": ["800x600"]},
+            ]},
+            {"ok": True, "name": "HEADLESS-1", "mode": "800x600"},
+        ])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "outputs", "--json", "--socket", fake.path]), 0)
+            rows = json.loads(out.getvalue())
+            self.assertEqual(rows[0]["name"], "HEADLESS-1")
+            self.assertEqual(rows[0]["mode"], "800x600")
+            self.assertEqual(compositor_ctl.main([
+                "output", "HEADLESS-1", "mode", "800x600",
+                "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, [
+                "outputs",
+                "output HEADLESS-1 mode 800x600",
+            ])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ctl.main([
+            "output", "HEADLESS-1", "mode", "bad", "--socket",
+            "/nonexistent/x.sock"]), 2)
+        self.assertEqual(compositor_ctl.parse_mode("1366x768"), (1366, 768))
+        self.assertIsNone(compositor_ctl.parse_mode("1366"))
 
 
 if __name__ == "__main__":

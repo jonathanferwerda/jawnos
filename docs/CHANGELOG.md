@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6941 - compositor: output layout config, outputs/mode IPC and jawnos-display
 - v0.1.6940 - engine: jawn-web single-line flexbox layout
 - v0.1.6939 - compositor: XWayland windows join the toplevel list and wm model
 - v0.1.6938 - engine: start A2 DOM tree, event dispatch, forms basics and invalidation

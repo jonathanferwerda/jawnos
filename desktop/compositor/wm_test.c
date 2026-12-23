@@ -219,6 +219,72 @@ static void test_output_mode_config(void) {
 	rmdir(dir);
 }
 
+static void test_output_layout_config(void) {
+	char name[64];
+	struct jw_output_config cfg;
+	memset(&cfg, 0, sizeof(cfg));
+	CHECK(jw_parse_output_line("output DP-3 mode 1366x768\n", name,
+		sizeof(name), &cfg));
+	CHECK(strcmp(name, "DP-3") == 0);
+	CHECK(cfg.has_mode && cfg.width == 1366 && cfg.height == 768);
+	CHECK(!cfg.has_position && !cfg.has_scale);
+
+	memset(&cfg, 0, sizeof(cfg));
+	CHECK(jw_parse_output_line("output HDMI-1 position 1366 0\n", name,
+		sizeof(name), &cfg));
+	CHECK(strcmp(name, "HDMI-1") == 0);
+	CHECK(cfg.has_position && cfg.x == 1366 && cfg.y == 0);
+	CHECK(!cfg.has_mode && !cfg.has_scale);
+
+	memset(&cfg, 0, sizeof(cfg));
+	CHECK(jw_parse_output_line("output HDMI-1 scale 1.5\n", name,
+		sizeof(name), &cfg));
+	CHECK(cfg.has_scale && cfg.scale > 1.49 && cfg.scale < 1.51);
+	CHECK(!jw_parse_output_line("output HDMI-1 scale 9", name,
+		sizeof(name), &cfg));
+	CHECK(!jw_parse_output_line("output HDMI-1 position 5", name,
+		sizeof(name), &cfg));
+	CHECK(!jw_parse_output_line("# output HDMI-1 scale 2", name,
+		sizeof(name), &cfg));
+	CHECK(!jw_parse_output_line("output HDMI-1 mode 1366x768 junk", name,
+		sizeof(name), &cfg));
+
+	char dir[] = "/tmp/jw-output-cfg-XXXXXX";
+	CHECK(mkdtemp(dir) != NULL);
+	char sub[300];
+	snprintf(sub, sizeof(sub), "%s/config.d", dir);
+	CHECK(mkdir(sub, 0700) == 0);
+	char first[400], second[400];
+	snprintf(first, sizeof(first), "%s/10-left.conf", sub);
+	snprintf(second, sizeof(second), "%s/20-right.conf", sub);
+	FILE *fh = fopen(first, "w");
+	CHECK(fh != NULL);
+	if (fh != NULL) {
+		fputs("output HDMI-1 position 1366 0\n"
+			"output HDMI-1 mode 1920x1080\n"
+			"output HDMI-1 scale 1.5\n", fh);
+		fclose(fh);
+	}
+	fh = fopen(second, "w");
+	CHECK(fh != NULL);
+	if (fh != NULL) {
+		fputs("output HDMI-1 mode 1280x720\n", fh);
+		fclose(fh);
+	}
+	setenv("JAWNOS_COMPOSITOR_CONFIG_DIR", dir, 1);
+	CHECK(jw_config_for_output("HDMI-1", &cfg));
+	CHECK(cfg.has_mode && cfg.width == 1280 && cfg.height == 720);
+	CHECK(cfg.has_position && cfg.x == 1366 && cfg.y == 0);
+	CHECK(cfg.has_scale && cfg.scale > 1.49 && cfg.scale < 1.51);
+	CHECK(!jw_config_for_output("DP-3", &cfg));
+	CHECK(cfg.has_mode == false);
+	CHECK(!jw_config_mode_for_output("DP-3", &cfg.width, &cfg.height));
+	unlink(first);
+	unlink(second);
+	rmdir(sub);
+	rmdir(dir);
+}
+
 static void test_usable_area_change_relayouts(void) {
 	jw_wm wm;
 	jw_wm_init(&wm, 1366, 768);
@@ -641,6 +707,7 @@ int main(void) {
 	test_minimized_hides_and_restores_focus();
 	test_desks_move_page_and_keep_native();
 	test_output_mode_config();
+	test_output_layout_config();
 	test_usable_area_change_relayouts();
 	test_background_helpers();
 	test_page_window_registry_and_stack_rows();

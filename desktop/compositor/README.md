@@ -9,6 +9,10 @@ This slice covers:
   usable area, native windows float by default, desks, focus/stack order,
   hit testing, fullscreen/floating restore and the usable area left by the
   session bar.
+- `config.c` / `config.h` — the pure per-machine output config parser:
+  `output NAME mode WxH`, `output NAME position X Y` and `output NAME scale S`
+  from `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor`
+  (`config` then sorted `config.d/*.conf`, later lines win).
 - `background.c` / `background.h` — the pure background helpers: `#RRGGBB`
   parsing and the 8-bit PPM P6 loader.
 - `input_config.c` / `input_config.h` — the pure parser and matcher for the
@@ -102,11 +106,19 @@ and input resets idle.
   wallpaper, shell, usage, idle, polkit).
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
   `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
-  `screenshot`, `dpms`, `background`, `page-windows clear`, `page-window`,
-  `page-focus` and `page-snapshot` as one-line JSON.
-  `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
-  `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
-  socket exists.
+  `screenshot`, `dpms`, `outputs`, `output <name> mode <WxH>`, `background`,
+  `page-windows clear`, `page-window`, `page-focus` and `page-snapshot` as
+  one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared
+  client; `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it
+  when the socket exists.
+- Outputs: `output NAME mode WxH`, `output NAME position X Y` and
+  `output NAME scale S` configure each output when it enables (fixed mode when
+  offered, else custom; scale 0.5..4; `position` places the output in the
+  layout, otherwise auto placement). `outputs` lists the layout box, current
+  mode, scale and offered modes; `output <name> mode <WxH>` switches a mode at
+  runtime and re-lays out layers, the usable area and the background.
+  `jawnos-display` uses that pair on the compositor session
+  (`jawnos-compositor-ctl outputs [--json]` / `output <name> mode <WxH>`).
 - `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets
   the compositor's background layer; `jawnos-wallpaper` feeds it on the
   compositor session (Sway keeps `swaybg`). The main page sees
@@ -143,7 +155,7 @@ and input resets idle.
 - Close/pile animations, JawnOS title bars and their window controls
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
-- Input/desktop conventions: multi-output layout,
-  xdg-decoration, portal/screencopy, `jawnos-display` support (keyboard layout
-  and pointer/touchpad settings come from the Sway config; touch,
-  tablet-as-pointer and XWayland are in; tablet-v2 pen and pads are next).
+- Input/desktop conventions: per-output enable rules and hotplug,
+  xdg-decoration, portal/screencopy (keyboard layout and pointer/touchpad
+  settings come from the Sway config; touch, tablet-as-pointer and XWayland
+  are in; tablet-v2 pen and pads are next).

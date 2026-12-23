@@ -1,10 +1,12 @@
 #!/bin/sh
-# jawnos-display - bring up a monitor that Sway or X11 left blank.
+# jawnos-display - bring up a monitor that the session left blank.
 #
 # An unfamiliar monitor on a ProDesk 600 G3 comes up black until a person runs
 #   xrandr -s 1366x768
 # The live image runs Sway (Wayland), where the same fix is
 #   swaymsg output <name> enable; swaymsg output <name> mode 1366x768
+# and the JawnOS compositor, where the fix goes through its IPC socket:
+#   jawnos-compositor-ctl output <name> mode 1366x768
 # This script does that automatically at session start, and --cycle repeats it
 # from a key binding so an obscure monitor can be fixed without a terminal.
 #
@@ -20,10 +22,10 @@
 # workaround). A mode command that Sway accepts but does not apply is treated
 # as a failure and the next mode is tried.
 #
-# Wayland is recognised by SWAYSOCK; X11 by DISPLAY. An output that is disabled
-# or has no current mode, or one smaller than 1024x768, is configured; a
-# genuinely working 1024x768-or-larger monitor is left alone. The run is
-# idempotent and exits 0 when there is nothing to do.
+# Wayland is recognised by the compositor socket or SWAYSOCK; X11 by DISPLAY.
+# An output that is disabled or has no current mode, or one smaller than
+# 1024x768, is configured; a genuinely working 1024x768-or-larger monitor is
+# left alone. The run is idempotent and exits 0 when there is nothing to do.
 #
 # This is meant to be called from a Sway `exec`, not run as a detached daemon.
 set -u
@@ -34,6 +36,16 @@ X11_SAFE_MODES="1366x768 1360x768 1920x1080 1280x720 1024x768"
 # Unit separator, not a tab: with an IFS whitespace character `read` collapses
 # empty fields, and an output with no advertised modes has one.
 SEP=$(printf '\037')
+
+# The compositor socket follows compositor_ipc.socket_path().
+COMPOSITOR_SOCKET=${JAWNOS_COMPOSITOR_SOCKET:-}
+if [ -z "$COMPOSITOR_SOCKET" ]; then
+    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        COMPOSITOR_SOCKET=$XDG_RUNTIME_DIR/jawnos-compositor.sock
+    else
+        COMPOSITOR_SOCKET=/tmp/jawnos-compositor-$(id -u).sock
+    fi
+fi
 
 ACTION=once
 INTERVAL=${JAWNOS_DISPLAY_INTERVAL:-5}
@@ -111,6 +123,34 @@ for o in outs:
     focused = "1" if o.get("focused") else "0"
     print("\x1f".join([name, "ok" if (active and cur != "-") else "needs",
                       cur, ",".join(modes), focused]))
+'
+
+# The compositor answers JSON output rows; flatten them the same way.
+PY_COMPOSITOR_OUTPUTS='
+import json, sys
+try:
+    rows = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+if not isinstance(rows, list):
+    sys.exit(1)
+for o in rows:
+    try:
+        name = str(o.get("name") or "?")
+        w = int(o.get("mode_width") or 0)
+        h = int(o.get("mode_height") or 0)
+    except Exception:
+        w = 0
+        h = 0
+    cur = ("%dx%d" % (w, h)) if (w > 0 and h > 0) else "-"
+    active = bool(o.get("enabled", True))
+    modes = []
+    for m in (o.get("modes") or []):
+        s = str(m or "").strip()
+        if s and s not in modes:
+            modes.append(s)
+    print("\x1f".join([name, "ok" if (active and cur != "-") else "needs",
+                      cur, ",".join(modes), "0"]))
 '
 
 wayland_outputs() {
@@ -278,6 +318,146 @@ EOF
     return 0
 }
 
+compositor_ctl_path() {
+    if [ -n "${JAWNOS_COMPOSITOR_CTL:-}" ] && [ -x "$JAWNOS_COMPOSITOR_CTL" ]; then
+        printf '%s\n' "$JAWNOS_COMPOSITOR_CTL"
+        return 0
+    fi
+    if command -v jawnos-compositor-ctl >/dev/null 2>&1; then
+        command -v jawnos-compositor-ctl
+        return 0
+    fi
+    here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    for candidate in \
+        "$here/jawnos-compositor-ctl" \
+        "$here/../../../../../../desktop/jawnos-compositor-ctl" \
+        "/opt/jawnos/tree/desktop/jawnos-compositor-ctl"; do
+        if [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+compositor_outputs() {
+    ctl=$(compositor_ctl_path) || { log "jawnos-compositor-ctl not found"; return 1; }
+    command -v python3 >/dev/null 2>&1 || { log "python3 not found"; return 1; }
+    json=$("$ctl" outputs --json --socket "$COMPOSITOR_SOCKET" 2>/dev/null) || {
+        log "compositor outputs failed"
+        return 1
+    }
+    printf '%s\n' "$json" | python3 -c "$PY_COMPOSITOR_OUTPUTS" 2>/dev/null || {
+        log "could not parse the compositor output list"
+        return 1
+    }
+}
+
+compositor_current_mode() {
+    wanted=$1
+    compositor_outputs 2>/dev/null | while IFS="$SEP" read -r n status cur modes focused; do
+        if [ "$n" = "$wanted" ]; then
+            printf '%s\n' "$cur"
+            return 0
+        fi
+    done
+}
+
+compositor_try_mode() {
+    name=$1
+    mode=$2
+    ctl=$(compositor_ctl_path) || return 1
+    if "$ctl" output "$name" mode "$mode" --socket "$COMPOSITOR_SOCKET" >/dev/null 2>&1; then
+        now=$(compositor_current_mode "$name")
+        if [ "$now" = "$mode" ]; then
+            log "output $name: mode $mode"
+            return 0
+        fi
+        log "output $name: mode $mode was accepted but current is ${now:-unknown}"
+    fi
+    return 1
+}
+
+compositor_set_output() {
+    name=$1
+    for mode in $SAFE_MODES; do
+        compositor_try_mode "$name" "$mode" && return 0
+    done
+    log "output $name: no safe mode was accepted"
+    return 1
+}
+
+compositor_once() {
+    info=$(compositor_outputs) || return 1
+    changed=0
+    failed=0
+    while IFS="$SEP" read -r name status cur modes focused; do
+        [ -n "$name" ] || continue
+        if [ "$status" = needs ]; then
+            log "output $name has no working mode (current: $cur); trying ${SAFE_MODES}"
+        elif mode_is_small "$cur"; then
+            log "output $name is $cur (below 1024x768); trying ${SAFE_MODES}"
+        else
+            continue
+        fi
+        if compositor_set_output "$name"; then
+            changed=1
+        else
+            failed=1
+        fi
+    done <<EOF
+$info
+EOF
+    if [ "$changed" = 0 ] && [ "$failed" = 0 ] && [ "$QUIET_NOOP" != yes ]; then
+        log "all connected outputs already have a working mode"
+    fi
+    [ "$failed" = 0 ] || return 1
+    return 0
+}
+
+compositor_list() {
+    info=$(compositor_outputs) || return 1
+    while IFS="$SEP" read -r name status cur modes focused; do
+        [ -n "$name" ] || continue
+        printf '%s: %s' "$name" "$cur"
+        [ "$status" = needs ] && printf ' (disabled or no current mode)'
+        printf '\n'
+        [ -n "$modes" ] && printf '  modes: %s\n' "$(printf '%s' "$modes" | tr ',' ' ')"
+    done <<EOF
+$info
+EOF
+    return 0
+}
+
+compositor_cycle() {
+    info=$(compositor_outputs) || return 1
+    name=
+    cur=-
+    while IFS="$SEP" read -r n status c modes focused; do
+        [ -n "$n" ] || continue
+        if [ -z "$name" ]; then
+            name=$n
+            cur=$c
+        fi
+        if [ "$focused" = 1 ]; then
+            name=$n
+            cur=$c
+            break
+        fi
+    done <<EOF
+$info
+EOF
+    if [ -z "$name" ]; then
+        log "no outputs reported by the compositor"
+        return 1
+    fi
+    mode=$(next_mode "$cur")
+    printf '%s\n' "$mode"
+    log "cycling output $name from $cur to $mode"
+    compositor_try_mode "$name" "$mode" || return 1
+    return 0
+}
+
 x11_screen_size() {
     xrandr --current 2>/dev/null \
         | sed -n 's/.*current \([0-9][0-9]*\) x \([0-9][0-9]*\).*/\1x\2/p' \
@@ -360,32 +540,50 @@ case $INTERVAL in
 esac
 [ "$INTERVAL" -ge 1 ] 2>/dev/null || INTERVAL=5
 
-if [ -n "${SWAYSOCK:-}" ]; then
+if [ -S "$COMPOSITOR_SOCKET" ]; then
+    SESSION=compositor
+elif [ -n "${SWAYSOCK:-}" ]; then
     SESSION=wayland
 elif [ -n "${DISPLAY:-}" ]; then
     SESSION=x11
 else
-    log "neither SWAYSOCK nor DISPLAY is set; nothing to do"
+    log "neither a compositor socket, SWAYSOCK nor DISPLAY is set; nothing to do"
     exit 0
 fi
 
 case $ACTION in
     list)
-        if [ "$SESSION" = wayland ]; then wayland_list; else x11_list; fi
+        case $SESSION in
+            compositor) compositor_list ;;
+            wayland) wayland_list ;;
+            *) x11_list ;;
+        esac
         ;;
     cycle)
-        if [ "$SESSION" = wayland ]; then wayland_cycle; else x11_cycle; fi
+        case $SESSION in
+            compositor) compositor_cycle ;;
+            wayland) wayland_cycle ;;
+            *) x11_cycle ;;
+        esac
         ;;
     watch)
         QUIET_NOOP=yes
         trap 'log "watch: stopping"; exit 0' INT TERM
         log "watch: checking every ${INTERVAL}s"
         while :; do
-            if [ "$SESSION" = wayland ]; then wayland_once; else x11_once; fi
+            case $SESSION in
+                compositor) compositor_once ;;
+                wayland) wayland_once ;;
+                *) x11_once ;;
+            esac
             sleep "$INTERVAL"
         done
         ;;
     *)
-        if [ "$SESSION" = wayland ]; then wayland_once; else x11_once; fi
+        case $SESSION in
+            compositor) compositor_once ;;
+            wayland) wayland_once ;;
+            *) x11_once ;;
+        esac
         ;;
 esac

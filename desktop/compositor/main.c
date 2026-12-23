@@ -2234,6 +2234,149 @@ static bool ipc_screenshot_cb(void *data, const char *path,
 	return true;
 }
 
+static bool output_mode_list_has(const char *list, const char *item) {
+	size_t len = strlen(item);
+	const char *p = list;
+	while (*p != '\0') {
+		const char *end = strchr(p, ',');
+		size_t part = end != NULL ? (size_t)(end - p) : strlen(p);
+		if (part == len && strncmp(p, item, len) == 0) {
+			return true;
+		}
+		if (end == NULL) {
+			break;
+		}
+		p = end + 1;
+	}
+	return false;
+}
+
+static bool ipc_outputs_cb(void *data, struct jw_output_row *rows, size_t max,
+		size_t *count) {
+	struct jw_server *server = data;
+	if (rows == NULL || count == NULL || server == NULL) {
+		return false;
+	}
+	size_t n = 0;
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (n >= max) {
+			break;
+		}
+		struct wlr_output *wlr_output = output->wlr_output;
+		struct jw_output_row *row = &rows[n];
+		memset(row, 0, sizeof(*row));
+		snprintf(row->name, sizeof(row->name), "%s",
+			wlr_output->name);
+		struct wlr_box box;
+		wlr_output_layout_get_box(server->output_layout, wlr_output,
+			&box);
+		row->x = box.x;
+		row->y = box.y;
+		row->width = box.width;
+		row->height = box.height;
+		row->scale = wlr_output->scale;
+		row->enabled = wlr_output->enabled;
+		if (wlr_output->current_mode != NULL) {
+			row->mode_width = wlr_output->current_mode->width;
+			row->mode_height = wlr_output->current_mode->height;
+		} else {
+			row->mode_width = wlr_output->width;
+			row->mode_height = wlr_output->height;
+		}
+		size_t used = 0;
+		struct wlr_output_mode *mode;
+		wl_list_for_each(mode, &wlr_output->modes, link) {
+			char item[48];
+			snprintf(item, sizeof(item), "%dx%d", mode->width,
+				mode->height);
+			if (output_mode_list_has(row->modes, item)) {
+				continue;
+			}
+			size_t len = strlen(item);
+			size_t need = len + (used > 0 ? 1 : 0);
+			if (used + need + 1 > sizeof(row->modes)) {
+				break;
+			}
+			if (used > 0) {
+				row->modes[used++] = ',';
+			}
+			memcpy(row->modes + used, item, len);
+			used += len;
+			row->modes[used] = '\0';
+		}
+		n++;
+	}
+	*count = n;
+	return true;
+}
+
+static struct jw_output *output_by_name(struct jw_server *server,
+		const char *name) {
+	struct jw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (strcmp(output->wlr_output->name, name) == 0) {
+			return output;
+		}
+	}
+	return NULL;
+}
+
+static bool ipc_output_mode_cb(void *data, const char *name, int width,
+		int height, int *applied_width, int *applied_height, char *err,
+		size_t errlen) {
+	struct jw_server *server = data;
+	struct jw_output *output = name != NULL
+		? output_by_name(server, name) : NULL;
+	if (output == NULL) {
+		snprintf(err, errlen, "no such output");
+		return false;
+	}
+	struct wlr_output *wlr_output = output->wlr_output;
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, true);
+	struct wlr_output_mode *chosen = NULL;
+	struct wlr_output_mode *candidate;
+	wl_list_for_each(candidate, &wlr_output->modes, link) {
+		if (candidate->width == width && candidate->height == height) {
+			chosen = candidate;
+			break;
+		}
+	}
+	if (chosen != NULL) {
+		wlr_output_state_set_mode(&state, chosen);
+	} else {
+		wlr_output_state_set_custom_mode(&state, width, height, 0);
+	}
+	if (!wlr_output_commit_state(wlr_output, &state)) {
+		wlr_output_state_finish(&state);
+		snprintf(err, errlen, "could not set mode %dx%d", width,
+			height);
+		return false;
+	}
+	wlr_output_state_finish(&state);
+	struct wlr_box box;
+	wlr_output_layout_get_box(server->output_layout, wlr_output, &box);
+	wlr_log(WLR_INFO, "output %s mode %dx%d (%d,%d %dx%d)",
+		wlr_output->name, width, height, box.x, box.y, box.width,
+		box.height);
+	if (applied_width != NULL) {
+		*applied_width = wlr_output->current_mode != NULL
+			? wlr_output->current_mode->width : wlr_output->width;
+	}
+	if (applied_height != NULL) {
+		*applied_height = wlr_output->current_mode != NULL
+			? wlr_output->current_mode->height
+			: wlr_output->height;
+	}
+	arrange_layers(server);
+	lock_update_backdrop(server);
+	background_update_layout(server);
+	schedule_frames(server);
+	return true;
+}
+
 struct jw_bg_buffer {
 	struct wlr_buffer base;
 	unsigned char *pixels;
@@ -2520,6 +2663,8 @@ static void ipc_start(struct jw_server *server) {
 		.page_set = ipc_page_set_cb,
 		.page_focus = ipc_page_focus_cb,
 		.page_snapshot = ipc_page_snapshot_cb,
+		.outputs = ipc_outputs_cb,
+		.output_mode = ipc_output_mode_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
 		NULL);
@@ -3438,13 +3583,15 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	wlr_output_state_set_enabled(&state, true);
-	int cfg_w = 0, cfg_h = 0;
+	struct jw_output_config cfg;
+	bool have_cfg = jw_config_for_output(wlr_output->name, &cfg);
 	bool custom = false;
 	struct wlr_output_mode *mode = NULL;
-	if (jw_config_mode_for_output(wlr_output->name, &cfg_w, &cfg_h)) {
+	if (have_cfg && cfg.has_mode) {
 		struct wlr_output_mode *candidate;
 		wl_list_for_each(candidate, &wlr_output->modes, link) {
-			if (candidate->width == cfg_w && candidate->height == cfg_h) {
+			if (candidate->width == cfg.width
+					&& candidate->height == cfg.height) {
 				mode = candidate;
 				break;
 			}
@@ -3452,8 +3599,9 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		if (mode == NULL) {
 			wlr_log(WLR_INFO,
 				"output %s: using custom configured mode %dx%d",
-				wlr_output->name, cfg_w, cfg_h);
-			wlr_output_state_set_custom_mode(&state, cfg_w, cfg_h, 0);
+				wlr_output->name, cfg.width, cfg.height);
+			wlr_output_state_set_custom_mode(&state, cfg.width,
+				cfg.height, 0);
 			custom = true;
 		}
 	}
@@ -3464,6 +3612,9 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		if (mode != NULL) {
 			wlr_output_state_set_mode(&state, mode);
 		}
+	}
+	if (have_cfg && cfg.has_scale) {
+		wlr_output_state_set_scale(&state, cfg.scale);
 	}
 	if (!wlr_output_commit_state(wlr_output, &state)) {
 		wlr_log(WLR_ERROR, "could not enable output %s",
@@ -3483,8 +3634,20 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
 	wl_list_insert(&server->outputs, &output->link);
 
-	struct wlr_output_layout_output *l_output =
-		wlr_output_layout_add_auto(server->output_layout, wlr_output);
+	struct wlr_output_layout_output *l_output = NULL;
+	if (have_cfg && cfg.has_position) {
+		l_output = wlr_output_layout_add(server->output_layout,
+			wlr_output, cfg.x, cfg.y);
+		wlr_log(WLR_INFO, "output %s placed at %d,%d",
+			wlr_output->name, cfg.x, cfg.y);
+	} else {
+		l_output = wlr_output_layout_add_auto(server->output_layout,
+			wlr_output);
+	}
+	if (have_cfg && cfg.has_scale) {
+		wlr_log(WLR_INFO, "output %s scale %.2f", wlr_output->name,
+			cfg.scale);
+	}
 	struct wlr_scene_output *scene_output =
 		wlr_scene_output_create(server->scene, wlr_output);
 	wlr_scene_output_layout_add_output(server->scene_layout, l_output,

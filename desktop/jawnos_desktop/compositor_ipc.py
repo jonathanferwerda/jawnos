@@ -98,6 +98,13 @@ def _bool(value):
     return bool(value)
 
 
+def _float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def windows(active_only=True, path=None):
     """Visible windows as rows compatible with native_windows.windows()."""
     res = request("list", path=path)
@@ -307,6 +314,67 @@ def screenshot(output_path=None, output=None, timeout=5.0, ipc_path=None):
     if name:
         command += " " + name
     return request(command, timeout=timeout, path=ipc_path)
+
+
+def output_rows(response):
+    """Normalize an ``outputs`` IPC response into output dicts."""
+    if not isinstance(response, dict) or not response.get("ok"):
+        return []
+    out = []
+    for row in response.get("outputs") or []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()
+        if not name:
+            continue
+        mode_w = _int(row.get("mode_width"), 0)
+        mode_h = _int(row.get("mode_height"), 0)
+        modes = []
+        for item in row.get("modes") or []:
+            text = str(item or "").strip()
+            if text and text not in modes:
+                modes.append(text)
+        out.append({
+            "name": name,
+            "x": _int(row.get("x"), 0),
+            "y": _int(row.get("y"), 0),
+            "width": _int(row.get("w"), 0),
+            "height": _int(row.get("h"), 0),
+            "mode_width": mode_w,
+            "mode_height": mode_h,
+            "mode": ("%dx%d" % (mode_w, mode_h)
+                     if mode_w > 0 and mode_h > 0 else ""),
+            "scale": _float(row.get("scale"), 1.0),
+            "enabled": _bool(row.get("enabled", True)),
+            "modes": modes,
+        })
+    return out
+
+
+def outputs(path=None):
+    """The compositor's outputs: layout box, current mode and offered modes."""
+    return output_rows(request("outputs", path=path))
+
+
+def output_mode(name, width, height, path=None, timeout=2.0):
+    """Set one output's mode (WxH) over the compositor IPC."""
+    ident = str(name or "").strip()
+    if not ident or any(ch.isspace() for ch in ident):
+        return {"ok": False, "error": "bad output"}
+    try:
+        w = int(width)
+        h = int(height)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad mode"}
+    if w < 1 or h < 1:
+        return {"ok": False, "error": "bad mode"}
+    res = request("output %s mode %dx%d" % (ident, w, h), timeout=timeout,
+                  path=path)
+    if not res.get("ok"):
+        return {"ok": False,
+                "error": res.get("error") or "could not set the mode"}
+    return {"ok": True, "name": ident,
+            "mode": str(res.get("mode") or "%dx%d" % (w, h))}
 
 
 def dpms(on, path=None, timeout=2.0):

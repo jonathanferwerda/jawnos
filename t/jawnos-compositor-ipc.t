@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/ipc.h desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/native_windows.py desktop/tests/test_compositor_ipc.py desktop/compositor/main.c desktop/compositor/build.sh scripts/desktop_x11.pl public/js/manager/taskbar/03_page_windows.js desktop/jawnos_desktop/bridge.py
+# tests-for: desktop/compositor/ipc.h desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/compositor_ctl.py desktop/jawnos_desktop/native_windows.py desktop/tests/test_compositor_ipc.py desktop/tests/test_jawnos_display.py desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display desktop/compositor/main.c desktop/compositor/build.sh scripts/desktop_x11.pl public/js/manager/taskbar/03_page_windows.js desktop/jawnos_desktop/bridge.py
 # covers:    the JawnOS compositor window IPC socket: the C server's command
 #            whitelist and JSON list, its wiring in main.c/build.sh, the Python
 #            client, and native_windows preferring the compositor when its
@@ -24,6 +24,8 @@ my $desktop = read_file("$root/scripts/desktop_x11.pl");
 my $native = read_file("$root/desktop/jawnos_desktop/native_windows.py");
 my $page_js = read_file("$root/public/js/manager/taskbar/03_page_windows.js");
 my $bridge_py = read_file("$root/desktop/jawnos_desktop/bridge.py");
+my $ctl_py = read_file("$root/desktop/jawnos_desktop/compositor_ctl.py");
+my $display = read_file("$root/desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display");
 my $python = $ENV{'PYTHON'} || 'python3';
 
 subtest 'Python IPC client and native_windows route through the compositor' => sub {
@@ -33,6 +35,9 @@ subtest 'Python IPC client and native_windows route through the compositor' => s
 	my $native_out = qx{cd "$root" && "$python" -m unittest discover -s desktop/tests -p 'test_native_windows.py' 2>&1};
 	is($? >> 8, 0, 'the existing native-window unit tests pass') or diag($native_out);
 	unlike($native_out, qr/FAILED|ERROR/, 'and have no failures');
+	my $display_out = qx{cd "$root" && "$python" -m unittest discover -s desktop/tests -p 'test_jawnos_display.py' 2>&1};
+	is($? >> 8, 0, 'jawnos-display compositor tests pass') or diag($display_out);
+	unlike($display_out, qr/FAILED|ERROR/, 'and have no failures');
 };
 
 # --- the C socket ----------------------------------------------------------
@@ -63,8 +68,7 @@ like($ipc_c, qr/strcmp\(cmd, "snapshot"\) == 0/, 'snapshot is a command');
 like($ipc_c, qr/snapshot <id> <path> \[scale\]/, 'snapshot documents its arguments');
 like($ipc_c, qr/strcmp\(cmd, "screenshot"\) == 0/, 'screenshot is a command');
 like($ipc_c, qr/strcmp\(cmd, "dpms"\) == 0/, 'dpms is a command');
-like($ipc_c, qr/strcmp\(cmd, "background"\) == 0/, 'background is a command');
-like($ipc_c, qr/background plain\|colour/, 'background documents its plain form');
+like($ipc_c, qr/strcmp\(cmd, "background"\) == 0/, 'background is a command');like($ipc_c, qr/background plain\|colour/, 'background documents its plain form');
 like($ipc_c, qr/background image <path>/, 'and its image form');
 like($ipc_c, qr/backend/, 'list names a backend');
 like($ipc_c, qr/jawnos-compositor/, 'the compositor backend is named');
@@ -154,6 +158,35 @@ like($client, qr/^def switch_desk\(desk_id, path=None\)/m, 'and desk switches');
 like($client, qr/^def snapshot\(con_id, output_path=None, scale=1, timeout=5\.0, ipc_path=None\)/m,
 	'and per-window snapshots');
 like($client, qr/^def screenshot\(/m, 'and whole-output screenshots');
+like($ipc_h, qr/^struct jw_output_row \{/m,
+	'the IPC header describes one output row');
+like($ipc_h, qr/bool \(\*outputs\)\(void \*data, struct jw_output_row \*rows, size_t max,/,
+	'and lists outputs through a callback');
+like($ipc_h, qr/bool \(\*output_mode\)\(void \*data, const char \*name, int width, int height,/,
+	'and sets an output mode');
+like($ipc_c, qr/strcmp\(cmd, "outputs"\) == 0/, 'outputs is a command');
+like($ipc_c, qr/strcmp\(cmd, "output"\) == 0/, 'output is a command');
+like($ipc_c, qr/usage: output <name> mode <WxH>/, 'output documents its grammar');
+like($ipc_c, qr/parse_mode_wh\(tokens\[3\], &w, &h\)/, 'and validates the WxH mode');
+like($ipc_c, qr/\\"mode_width\\":%d/, 'outputs reports the current mode');
+like($ipc_c, qr/\\"modes\\":\[/, 'and the offered modes');
+like($main_c, qr/static bool ipc_outputs_cb\(/, 'main lists outputs');
+like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name, int width,/,
+	'and sets one output mode');
+like($main_c, qr/wlr_output_state_set_custom_mode\(&state, width, height, 0\)/,
+	'with a custom mode fallback');
+like($main_c, qr/\.outputs = ipc_outputs_cb,/, 'the outputs callback is registered');
+like($main_c, qr/\.output_mode = ipc_output_mode_cb,/, 'and the output-mode callback');
+like($client, qr/^def outputs\(path=None\):/m, 'the client lists outputs');
+like($client, qr/^def output_mode\(name, width, height, path=None, timeout=2\.0\):/m,
+	'and sets an output mode');
+like($ctl_py, qr/sub\.add_parser\("outputs"/, 'compositor-ctl prints outputs');
+like($ctl_py, qr/sub\.add_parser\("output"/, 'and sets an output mode');
+like($display, qr/COMPOSITOR_SOCKET=/, 'jawnos-display finds the compositor socket');
+like($display, qr/^compositor_once\(\) \{/m, 'and configures outputs through the compositor');
+like($display, qr/^compositor_cycle\(\) \{/m, 'including safe-mode cycling');
+like($display, qr/PY_COMPOSITOR_OUTPUTS=/, 'parsing the compositor output rows');
+like($display, qr/jawnos-compositor-ctl/, 'using the compositor control');
 like($client, qr/^def dpms\(/m, 'and display power');
 like($client, qr/^def background_colour\(/m, 'and the background colour');
 like($client, qr/^def background_image\(/m, 'and the background image');

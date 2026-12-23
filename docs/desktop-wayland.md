@@ -91,7 +91,7 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 | Clipboard | `lib/JawnOS/Platform/Shell.pm` | already tries `xclip`/`xsel`, then `wl-paste`/`wl-copy` |
 | Input injection | `perl/remote_input.pl` via `JawnOS::Platform::Shell` | `wtype`/`ydotool`/`dotool` backends exist; `ydotool`/`wtype` are in the Manjaro repos |
 | Screen geometry | `perl/remote_input.pl` | `swaymsg -t get_outputs` path exists |
-| Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` | `swaymsg output … mode`; copy/install on the two boxes |
+| Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` | `swaymsg output … mode` on Sway, `jawnos-compositor-ctl output <name> mode <WxH>` over the compositor socket, `xrandr` on X11; copy/install on the two boxes |
 | Guide native window control | `scripts/desktop_x11.pl` (X11 + Sway auto-detected), `lib/JawnOS/Domain/GuideDevice.pm` | Sway backend built: `swaymsg` tree/actions, `grim` + tesseract, same JSON shape |
 | Voice widget | `desktop/jawnos_desktop/widget.py`, `pointer.py` | Wayland layer-shell overlay built (margins, local pointer drag/gaze, on-demand keyboard replaced by exclusive-while-typing); X11 path kept for XFCE |
 
@@ -489,10 +489,24 @@ render/effect layer; it is not a Sway fork.
   `t/2102-compositor-content-views.t`, `desktop/tests/test_compositor_ipc.py`,
   `desktop/tests/test_content_views.py`. Guide `--windows`/`--act`/`--read`
   include page rows (`page-focus`, `page-snapshot`).
+- **Output config and display modes:** the compositor reads `output NAME mode
+  WxH`, `output NAME position X Y` and `output NAME scale S` from
+  `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor` (`config`
+  then sorted `config.d/*.conf`, later lines win), applying the fixed-or-custom
+  mode, the scale and the layout position when the output enables. The IPC
+  serves `outputs` (layout box, current mode, scale, offered modes) and
+  `output <name> mode <WxH>` (runtime mode switch that re-lays out layers, the
+  usable area and the background); `compositor_ipc.outputs`/`output_mode` and
+  `jawnos-compositor-ctl outputs [--json]`/`output <name> mode <WxH>` wrap them.
+  `jawnos-display` detects the compositor socket and uses that pair for
+  `--once`/`--list`/`--cycle`/`--watch` at session start and from the key
+  binding (Sway keeps `swaymsg`, X11 keeps `xrandr`). Tests:
+  `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
+  `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_jawnos_display.py`.
 - **Next slices:** retiring the coordinator WebEngine page (the engine
   spine), decoration/CSD beyond the compositor bar (page-surface window
   controls need a page channel), and input/
-  desktop conventions (multi-output, portal/screencopy, `jawnos-display`;
+  desktop conventions (portal/screencopy, per-output enable rules and hotplug;
   keyboard layouts and pointer/touchpad settings come from the Sway config,
   touch, tablet-as-pointer and XWayland are in; tablet-v2 pen and pads are
   next). See

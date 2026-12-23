@@ -1,12 +1,14 @@
-"""``jawnos-compositor-ctl`` -- the small compositor control used by jawnos-idle.
+"""``jawnos-compositor-ctl`` -- the small compositor control used by jawnos-idle
+and jawnos-display.
 
 The idle helper runs on Sway and on the JawnOS compositor. Where Sway uses
 ``swaymsg output '*' dpms``, the compositor answers its own IPC socket; this
-module is the scriptable bridge for that one action so the idle policy stays a
-plain command string.
+module is the scriptable bridge for that one action (and output mode lists /
+changes) so the idle and display policies stay plain command strings.
 """
 
 import argparse
+import json
 import sys
 
 from . import compositor_ipc
@@ -15,6 +17,32 @@ from . import compositor_ipc
 def dpms(on, path=None):
     """Turn the outputs on (True) or off (False) over the compositor socket."""
     return compositor_ipc.dpms(bool(on), path=path)
+
+
+def outputs(path=None):
+    """The compositor's output rows (name, box, mode, modes, scale)."""
+    return compositor_ipc.outputs(path=path)
+
+
+def output_mode(name, width, height, path=None):
+    """Set one output's mode over the compositor socket."""
+    return compositor_ipc.output_mode(name, width, height, path=path)
+
+
+def parse_mode(text):
+    """Parse a WxH mode string; returns (width, height) or None."""
+    value = str(text or "").strip().lower()
+    if "x" not in value:
+        return None
+    left, _, right = value.partition("x")
+    try:
+        width = int(left)
+        height = int(right)
+    except (TypeError, ValueError):
+        return None
+    if width < 1 or height < 1:
+        return None
+    return width, height
 
 
 def main(argv=None):
@@ -36,7 +64,37 @@ def main(argv=None):
     status = sub.add_parser("status", help="read the compositor window list")
     status.add_argument("--socket", default=None,
                         help="compositor IPC socket path")
+    outs = sub.add_parser("outputs", help="list outputs and their modes")
+    outs.add_argument("--json", action="store_true",
+                      help="print the output rows as a JSON array")
+    outs.add_argument("--socket", default=None,
+                      help="compositor IPC socket path")
+    out = sub.add_parser("output", help="set one output's mode")
+    out.add_argument("name", help="output name, e.g. HDMI-1")
+    out.add_argument("setting", choices=("mode",))
+    out.add_argument("value", help="mode as WxH, e.g. 1366x768")
+    out.add_argument("--socket", default=None,
+                     help="compositor IPC socket path")
     args = parser.parse_args(argv)
+
+    if args.command == "outputs":
+        res = compositor_ipc.request("outputs", path=args.socket)
+        if not res.get("ok"):
+            sys.stderr.write("jawnos-compositor-ctl: %s\n" % (
+                res.get("error") or "the compositor did not answer"))
+            return 1
+        rows = compositor_ipc.output_rows(res)
+        if args.json:
+            sys.stdout.write(json.dumps(rows) + "\n")
+            return 0
+        if not rows:
+            sys.stderr.write("jawnos-compositor-ctl: no outputs reported\n")
+            return 1
+        for row in rows:
+            sys.stdout.write("%s %s %dx%d\n" % (
+                row["name"], row["mode"] or "-",
+                row["width"], row["height"]))
+        return 0
 
     if args.command == "dpms":
         on = args.state in ("on", "1")
@@ -48,6 +106,14 @@ def main(argv=None):
         else:
             answer = compositor_ipc.background_colour(args.value,
                                                       path=args.socket)
+    elif args.command == "output":
+        parsed = parse_mode(args.value)
+        if parsed is None:
+            sys.stderr.write("jawnos-compositor-ctl: bad mode: %s\n"
+                             % args.value)
+            return 2
+        answer = output_mode(args.name, parsed[0], parsed[1],
+                             path=args.socket)
     else:
         answer = compositor_ipc.status(path=args.socket)
 
@@ -55,4 +121,7 @@ def main(argv=None):
         sys.stderr.write("jawnos-compositor-ctl: %s\n" % (
             (answer or {}).get("error", "the compositor did not answer")))
         return 1
+    if args.command == "output":
+        sys.stdout.write("%s %s\n" % (answer.get("name", args.name),
+                                       answer.get("mode", args.value)))
     return 0

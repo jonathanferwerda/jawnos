@@ -242,6 +242,46 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 	sbuf_append(sb, "]}\n");
 }
 
+static void json_outputs(struct jw_ipc *ipc, struct sbuf *sb) {
+	struct jw_output_row rows[16];
+	size_t count = 0;
+	if (ipc->ops.outputs == NULL
+			|| !ipc->ops.outputs(ipc->ops.data, rows,
+				sizeof(rows) / sizeof(rows[0]), &count)) {
+		json_error(sb, "outputs are unavailable");
+		return;
+	}
+	sbuf_append(sb, "{\"ok\":true,\"outputs\":[");
+	for (size_t i = 0; i < count; i++) {
+		if (i > 0) {
+			sbuf_append(sb, ",");
+		}
+		sbuf_append(sb, "{\"name\":");
+		sbuf_json_string(sb, rows[i].name);
+		sbuf_appendf(sb,
+			",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
+			"\"mode_width\":%d,\"mode_height\":%d,"
+			"\"scale\":%.2f,\"enabled\":%s,\"modes\":[",
+			rows[i].x, rows[i].y, rows[i].width, rows[i].height,
+			rows[i].mode_width, rows[i].mode_height, rows[i].scale,
+			rows[i].enabled ? "true" : "false");
+		char modes[JW_IPC_OUTPUT_MODES_MAX];
+		snprintf(modes, sizeof(modes), "%s", rows[i].modes);
+		char *save = NULL;
+		bool first = true;
+		for (char *tok = strtok_r(modes, ",", &save); tok != NULL;
+				tok = strtok_r(NULL, ",", &save)) {
+			if (!first) {
+				sbuf_append(sb, ",");
+			}
+			sbuf_json_string(sb, tok);
+			first = false;
+		}
+		sbuf_append(sb, "]}");
+	}
+	sbuf_append(sb, "]}\n");
+}
+
 static bool parse_u32(const char *text, uint32_t *out) {
 	if (text == NULL || *text == '\0') {
 		return false;
@@ -286,6 +326,17 @@ static bool parse_u64(const char *text, uint64_t *out) {
 	return true;
 }
 
+static bool parse_mode_wh(const char *text, int *width, int *height) {
+	int w = 0, h = 0, used = 0;
+	if (text == NULL || sscanf(text, "%dx%d%n", &w, &h, &used) != 2
+			|| text[used] != '\0' || w < 1 || h < 1) {
+		return false;
+	}
+	*width = w;
+	*height = h;
+	return true;
+}
+
 static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 	size_t len = strlen(line);
 	while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
@@ -309,6 +360,39 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 	const char *cmd = tokens[0];
 	if (strcmp(cmd, "list") == 0 || strcmp(cmd, "status") == 0) {
 		json_list(ipc->wm, sb);
+		return;
+	}
+	if (strcmp(cmd, "outputs") == 0) {
+		if (ntok != 1) {
+			json_error(sb, "usage: outputs");
+			return;
+		}
+		json_outputs(ipc, sb);
+		return;
+	}
+	if (strcmp(cmd, "output") == 0) {
+		int w = 0, h = 0;
+		if (ntok != 4 || strcmp(tokens[2], "mode") != 0) {
+			json_error(sb, "usage: output <name> mode <WxH>");
+			return;
+		}
+		if (!parse_mode_wh(tokens[3], &w, &h)) {
+			json_error(sb, "bad mode (want WxH)");
+			return;
+		}
+		int applied_w = 0, applied_h = 0;
+		char err[256] = {0};
+		if (ipc->ops.output_mode == NULL
+				|| !ipc->ops.output_mode(ipc->ops.data, tokens[1], w, h,
+					&applied_w, &applied_h, err, sizeof(err))) {
+			json_error(sb, err[0] != '\0' ? err
+				: "could not set the output mode");
+			return;
+		}
+		sbuf_append(sb, "{\"ok\":true,\"name\":");
+		sbuf_json_string(sb, tokens[1]);
+		sbuf_appendf(sb, ",\"mode\":\"%dx%d\"}\n", applied_w,
+			applied_h);
 		return;
 	}
 	if (strcmp(cmd, "page-windows") == 0) {

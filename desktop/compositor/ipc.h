@@ -17,6 +17,18 @@
 
 struct jw_ipc;
 
+#define JW_IPC_OUTPUT_NAME_MAX 64
+#define JW_IPC_OUTPUT_MODES_MAX 512
+
+struct jw_output_row {
+	char name[JW_IPC_OUTPUT_NAME_MAX];
+	int x, y, width, height;
+	int mode_width, mode_height;
+	double scale;
+	bool enabled;
+	char modes[JW_IPC_OUTPUT_MODES_MAX];
+};
+
 struct jw_ipc_ops {
 	void *data;
 	bool (*focus)(void *data, uint32_t id);
@@ -47,6 +59,10 @@ struct jw_ipc_ops {
 	bool (*page_snapshot)(void *data, const char *id, const char *path,
 		int scale, int *width, int *height, int *origin_x, int *origin_y,
 		char *err, size_t errlen);
+	bool (*outputs)(void *data, struct jw_output_row *rows, size_t max,
+		size_t *count);
+	bool (*output_mode)(void *data, const char *name, int width, int height,
+		int *applied_width, int *applied_height, char *err, size_t errlen);
 };
 
 void jw_ipc_default_socket_path(char *buf, size_t len);
