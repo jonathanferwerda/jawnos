@@ -29,10 +29,13 @@ mod style;
 
 use jawn_ui::{FrameBuffer, Scene};
 
-pub use css::{Declaration, Rule, Selector, SelectorTarget, StyleSheet};
+pub use css::{
+    AttributeOperator, AttributeSelector, Combinator, Declaration, Rule, Selector, SelectorTarget,
+    StyleSheet,
+};
 pub use dom::{
-    Dom, DomElement, DomError, Invalidation, MutationKind, MutationRecord, NodeKind, NodeId,
-    DOCUMENT,
+    Dom, DomElement, DomError, Invalidation, MutationKind, MutationObserverId, MutationObserverInit,
+    MutationRecord, NodeKind, NodeId, ObserverCallback, DOCUMENT,
 };
 pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
 pub use forms::{ElementState, FormSubmission};

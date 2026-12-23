@@ -100,6 +100,14 @@ like(read_file("$crate/src/net.rs"), qr/pub fn resolve_url/,
 	'and URLs resolve against a page');
 like(read_file("$crate/src/lib.rs"), qr/pub network: Network/,
 	'the page owns a network');
+like(read_file("$crate/src/css.rs"), qr/pub enum Combinator/,
+	'selector combinators are modelled');
+like(read_file("$crate/src/css.rs"), qr/pub struct AttributeSelector/,
+	'and attribute selectors');
+like(read_file("$crate/src/dom.rs"), qr/pub fn add_mutation_observer/,
+	'the DOM has a mutation observer registry');
+like(read_file("$crate/src/dom.rs"), qr/pub fn flush_mutation_observers/,
+	'with batched delivery');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -113,6 +121,8 @@ like($doc, qr/A3 flexbox landed 2026-12-23/,
 	'and records the single-line flexbox slice');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
+like($doc, qr/A2 selectors and observers started 2026-12-23/,
+	'and the selector/observer slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -137,6 +147,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 selectors and observers started 2026-12-23/,
+	'and its selector/observer slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -151,7 +164,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 14 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 17 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -182,6 +195,12 @@ SKIP: {
 		'the origin storage tests ran');
 	like($out, qr/tcp_transport_fetches_a_plain_http_response/,
 		'the fetch transport tests ran');
+	like($out, qr/mutation_observers_filter_batch_and_flush_records/,
+		'the mutation observer test ran');
+	like($out, qr/selector_combinators_and_attributes_match_the_dom/,
+		'the DOM selector combinator test ran');
+	like($out, qr/parses_and_matches_combinators_and_attribute_selectors/,
+		'the CSS selector parser test ran');
 }
 
 SKIP: {

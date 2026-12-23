@@ -6,8 +6,10 @@
 //! invalidation flags a renderer can consume. Event listeners live in
 //! `events.rs` and form state in `forms.rs`; both are fields on [`Dom`].
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 
 use crate::css::{Selector, SelectorTarget};
 use crate::events::{Listener, ListenerId};
@@ -115,6 +117,10 @@ impl SelectorTarget for DomElement {
     fn has_name_class(&self, class: &str) -> bool {
         self.has_class(class)
     }
+
+    fn attribute(&self, name: &str) -> Option<&str> {
+        self.attr(name)
+    }
 }
 
 /// What a node is.
@@ -180,11 +186,85 @@ pub struct MutationRecord {
     pub old_value: Option<String>,
 }
 
-/// The live document tree plus listeners, form state and dirty flags.
+/// A handle returned by [`Dom::add_mutation_observer`].
+pub type MutationObserverId = u64;
+
+/// What a mutation observer listens for, matching the DOM `MutationObserverInit`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MutationObserverInit {
+    pub child_list: bool,
+    pub attributes: bool,
+    pub character_data: bool,
+    pub subtree: bool,
+    /// Only report these attribute names (lower-cased); `None` reports all.
+    pub attribute_filter: Option<Vec<String>>,
+    pub attribute_old_value: bool,
+    pub character_data_old_value: bool,
+}
+
+impl MutationObserverInit {
+    pub fn new() -> MutationObserverInit {
+        MutationObserverInit::default()
+    }
+
+    pub fn child_list(mut self) -> MutationObserverInit {
+        self.child_list = true;
+        self
+    }
+
+    pub fn attributes(mut self) -> MutationObserverInit {
+        self.attributes = true;
+        self
+    }
+
+    pub fn character_data(mut self) -> MutationObserverInit {
+        self.character_data = true;
+        self
+    }
+
+    pub fn subtree(mut self) -> MutationObserverInit {
+        self.subtree = true;
+        self
+    }
+
+    pub fn attribute_filter(mut self, names: &[&str]) -> MutationObserverInit {
+        self.attribute_filter = Some(
+            names
+                .iter()
+                .map(|name| name.to_ascii_lowercase())
+                .collect(),
+        );
+        self
+    }
+
+    pub fn attribute_old_value(mut self) -> MutationObserverInit {
+        self.attribute_old_value = true;
+        self
+    }
+
+    pub fn character_data_old_value(mut self) -> MutationObserverInit {
+        self.character_data_old_value = true;
+        self
+    }
+}
+
+/// A mutation observer callback: the queued records and the live DOM.
+pub type ObserverCallback = Box<dyn FnMut(&[MutationRecord], &mut Dom)>;
+
+pub(crate) struct MutationObserver {
+    pub(crate) target: NodeId,
+    pub(crate) init: MutationObserverInit,
+    pub(crate) callback: Rc<RefCell<ObserverCallback>>,
+    pub(crate) pending: Vec<MutationRecord>,
+}
+
+/// The live document tree plus listeners, observers, form state and dirty flags.
 pub struct Dom {
     pub(crate) nodes: Vec<DomNode>,
     pub(crate) listeners: HashMap<ListenerId, Listener>,
     pub(crate) next_listener_id: u64,
+    pub(crate) observers: HashMap<MutationObserverId, MutationObserver>,
+    pub(crate) next_observer_id: u64,
     pub(crate) form_state: HashMap<NodeId, ElementState>,
     pub(crate) active_element: Option<NodeId>,
     pub(crate) mutations: Vec<MutationRecord>,
@@ -209,6 +289,8 @@ impl Dom {
             }],
             listeners: HashMap::new(),
             next_listener_id: 1,
+            observers: HashMap::new(),
+            next_observer_id: 1,
             form_state: HashMap::new(),
             active_element: None,
             mutations: Vec::new(),
@@ -274,7 +356,121 @@ impl Dom {
     }
 
     pub(crate) fn record(&mut self, record: MutationRecord) {
+        let matching: Vec<MutationObserverId> = self
+            .observers
+            .iter()
+            .filter(|(_, observer)| self.observer_matches(observer, &record))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in matching {
+            if let Some(observer) = self.observers.get_mut(&id) {
+                let mut queued = record.clone();
+                if queued.kind == MutationKind::Attributes && !observer.init.attribute_old_value {
+                    queued.old_value = None;
+                }
+                if queued.kind == MutationKind::CharacterData
+                    && !observer.init.character_data_old_value
+                {
+                    queued.old_value = None;
+                }
+                observer.pending.push(queued);
+            }
+        }
         self.mutations.push(record);
+    }
+
+    fn observer_matches(&self, observer: &MutationObserver, record: &MutationRecord) -> bool {
+        let in_scope = if observer.target == record.target {
+            true
+        } else {
+            observer.init.subtree && self.contains(observer.target, record.target)
+        };
+        if !in_scope {
+            return false;
+        }
+        match record.kind {
+            MutationKind::ChildList => observer.init.child_list,
+            MutationKind::Attributes => {
+                if !observer.init.attributes {
+                    return false;
+                }
+                if let Some(filter) = &observer.init.attribute_filter {
+                    match record.attribute_name.as_deref() {
+                        Some(name) => filter.iter().any(|wanted| wanted == &name.to_ascii_lowercase()),
+                        None => false,
+                    }
+                } else {
+                    true
+                }
+            }
+            MutationKind::CharacterData => observer.init.character_data,
+        }
+    }
+
+    /// Observe mutations at `target` according to `init`.
+    pub fn add_mutation_observer<F>(
+        &mut self,
+        target: NodeId,
+        init: MutationObserverInit,
+        callback: F,
+    ) -> MutationObserverId
+    where
+        F: FnMut(&[MutationRecord], &mut Dom) + 'static,
+    {
+        let id = self.next_observer_id;
+        self.next_observer_id += 1;
+        let callback: ObserverCallback = Box::new(callback);
+        self.observers.insert(
+            id,
+            MutationObserver {
+                target,
+                init,
+                callback: Rc::new(RefCell::new(callback)),
+                pending: Vec::new(),
+            },
+        );
+        id
+    }
+
+    pub fn remove_mutation_observer(&mut self, id: MutationObserverId) {
+        self.observers.remove(&id);
+    }
+
+    pub fn observer_count(&self) -> usize {
+        self.observers.len()
+    }
+
+    /// Deliver queued records to every observer in one batch (the microtask
+    /// checkpoint). Callbacks run with the pending batch already cleared, so
+    /// mutations they make queue for the next flush. Returns the number of
+    /// callbacks invoked.
+    pub fn flush_mutation_observers(&mut self) -> usize {
+        let batches: Vec<(MutationObserverId, Vec<MutationRecord>, Rc<RefCell<ObserverCallback>>)> = self
+            .observers
+            .iter_mut()
+            .filter_map(|(id, observer)| {
+                if observer.pending.is_empty() {
+                    None
+                } else {
+                    Some((
+                        *id,
+                        std::mem::take(&mut observer.pending),
+                        Rc::clone(&observer.callback),
+                    ))
+                }
+            })
+            .collect();
+        let mut called = 0usize;
+        for (id, records, callback) in batches {
+            if !self.observers.contains_key(&id) {
+                continue;
+            }
+            if let Ok(mut callback) = callback.try_borrow_mut() {
+                (callback)(&records, self);
+                called += 1;
+            }
+        }
+        called
     }
 
     pub(crate) fn invalidate(&mut self, invalidation: Invalidation) {
@@ -353,6 +549,28 @@ impl Dom {
         } else {
             Some(siblings[index - 1])
         }
+    }
+
+    pub fn next_element_sibling(&self, id: NodeId) -> Option<NodeId> {
+        let mut sibling = self.next_sibling(id);
+        while let Some(node) = sibling {
+            if self.is_element(node) {
+                return Some(node);
+            }
+            sibling = self.next_sibling(node);
+        }
+        None
+    }
+
+    pub fn previous_element_sibling(&self, id: NodeId) -> Option<NodeId> {
+        let mut sibling = self.previous_sibling(id);
+        while let Some(node) = sibling {
+            if self.is_element(node) {
+                return Some(node);
+            }
+            sibling = self.previous_sibling(node);
+        }
+        None
     }
 
     /// True when `node` is `ancestor` or one of its descendants.
@@ -552,15 +770,46 @@ impl Dom {
     }
 
     fn matches_selector(&self, id: NodeId, selector: &Selector) -> bool {
-        let Some(element) = self.nodes.get(id).and_then(|node| node.element()) else {
+        if selector.parts.is_empty() || selector.combinators.len() + 1 != selector.parts.len() {
+            return false;
+        }
+        self.match_selector_part(id, selector, selector.parts.len() - 1)
+    }
+
+    fn match_selector_part(&self, node: NodeId, selector: &Selector, part_index: usize) -> bool {
+        let Some(element) = self.nodes.get(node).and_then(|dom_node| dom_node.element()) else {
             return false;
         };
-        let ancestor_ids: Vec<NodeId> = self.ancestors(id).into_iter().rev().collect();
-        let ancestors: Vec<&DomElement> = ancestor_ids
-            .iter()
-            .filter_map(|&ancestor| self.nodes[ancestor].element())
-            .collect();
-        selector.matches(element, &ancestors)
+        if !selector.parts[part_index].matches(element) {
+            return false;
+        }
+        if part_index == 0 {
+            return true;
+        }
+        match selector.combinators[part_index - 1] {
+            crate::css::Combinator::Descendant => self
+                .ancestors(node)
+                .into_iter()
+                .any(|ancestor| self.match_selector_part(ancestor, selector, part_index - 1)),
+            crate::css::Combinator::Child => self
+                .parent(node)
+                .map_or(false, |parent| self.match_selector_part(parent, selector, part_index - 1)),
+            crate::css::Combinator::AdjacentSibling => self
+                .previous_element_sibling(node)
+                .map_or(false, |sibling| {
+                    self.match_selector_part(sibling, selector, part_index - 1)
+                }),
+            crate::css::Combinator::GeneralSibling => {
+                let mut sibling = self.previous_element_sibling(node);
+                while let Some(previous) = sibling {
+                    if self.match_selector_part(previous, selector, part_index - 1) {
+                        return true;
+                    }
+                    sibling = self.previous_element_sibling(previous);
+                }
+                false
+            }
+        }
     }
 
     /// The CSS text inside `<style>` elements, in document order.
@@ -1073,6 +1322,9 @@ fn escape_attr(value: &str, out: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use super::*;
 
     #[test]
@@ -1250,5 +1502,129 @@ mod tests {
         assert_eq!(dom.inner_html(clone), dom.inner_html(x));
         let shallow = dom.clone_node(x, false).unwrap();
         assert_eq!(dom.children(shallow).to_vec(), Vec::<NodeId>::new());
+    }
+
+    #[test]
+    fn selector_combinators_and_attributes_match_the_dom() {
+        let dom = Dom::parse(
+            "<div id=\"outer\" class=\"wrap\"><p id=\"one\">A</p><p id=\"two\">B</p><span id=\"mid\"></span><em id=\"end\"></em><input id=\"box\" type=\"checkbox\" disabled><input id=\"user\" name=\"username\"></div>",
+        );
+        let outer = dom.get_element_by_id("outer").unwrap();
+        let one = dom.get_element_by_id("one").unwrap();
+        let two = dom.get_element_by_id("two").unwrap();
+        let mid = dom.get_element_by_id("mid").unwrap();
+        let end = dom.get_element_by_id("end").unwrap();
+        let boxed = dom.get_element_by_id("box").unwrap();
+        let user = dom.get_element_by_id("user").unwrap();
+        assert_eq!(dom.query_selector("div.wrap > p"), Some(one));
+        assert_eq!(dom.query_selector("div.wrap>p"), Some(one));
+        assert_eq!(dom.query_selector("p + p"), Some(two));
+        assert_eq!(dom.query_selector("p+p"), Some(two));
+        assert_eq!(dom.query_selector("p + span"), Some(mid));
+        assert_eq!(dom.query_selector("p ~ em"), Some(end));
+        assert_eq!(dom.query_selector("#outer > p + p"), Some(two));
+        assert_eq!(dom.query_selector("input[type=\"checkbox\"]"), Some(boxed));
+        assert_eq!(dom.query_selector("input[disabled]"), Some(boxed));
+        assert_eq!(dom.query_selector("input[name^=\"user\"]"), Some(user));
+        assert_eq!(dom.query_selector("[class~=wrap]"), Some(outer));
+        assert_eq!(dom.query_selector("div > input:not([type])"), None);
+        assert!(dom.matches(one, "div.wrap > p"));
+        assert!(dom.matches(two, "p + p"));
+        assert!(!dom.matches(one, "p + p"));
+    }
+
+    #[test]
+    fn mutation_observers_filter_batch_and_flush_records() {
+        let mut dom = Dom::parse("<div id=\"box\" class=\"a\">one</div><div id=\"other\"></div>");
+        let box_id = dom.get_element_by_id("box").unwrap();
+        let other = dom.get_element_by_id("other").unwrap();
+        let seen1 = Rc::new(RefCell::new(Vec::<Vec<MutationRecord>>::new()));
+        let sink1 = seen1.clone();
+        let observer1 = dom.add_mutation_observer(
+            box_id,
+            MutationObserverInit::new()
+                .child_list()
+                .attributes()
+                .attribute_filter(&["class"]),
+            move |records, _| sink1.borrow_mut().push(records.to_vec()),
+        );
+        assert_eq!(dom.observer_count(), 1);
+
+        dom.set_attribute(box_id, "title", "x").unwrap();
+        dom.set_attribute(other, "class", "b").unwrap();
+        assert_eq!(dom.flush_mutation_observers(), 0, "filtered and out of scope");
+
+        let child = dom.create_element("span");
+        dom.append_child(box_id, child).unwrap();
+        dom.set_attribute(box_id, "class", "c").unwrap();
+        dom.set_text_content(box_id, "two").unwrap();
+        assert_eq!(dom.flush_mutation_observers(), 1);
+        let batches = seen1.borrow().clone();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].len(), 3);
+        assert_eq!(batches[0][0].kind, MutationKind::ChildList);
+        assert_eq!(batches[0][1].kind, MutationKind::Attributes);
+        assert_eq!(batches[0][1].attribute_name.as_deref(), Some("class"));
+        assert_eq!(batches[0][1].old_value, None, "old_value was not requested");
+        assert_eq!(batches[0][2].kind, MutationKind::ChildList);
+        assert_eq!(dom.flush_mutation_observers(), 0, "the batch drained");
+
+        let seen2 = Rc::new(RefCell::new(Vec::<Vec<MutationRecord>>::new()));
+        let sink2 = seen2.clone();
+        let observer2 = dom.add_mutation_observer(
+            box_id,
+            MutationObserverInit::new()
+                .subtree()
+                .character_data()
+                .character_data_old_value(),
+            move |records, _| sink2.borrow_mut().push(records.to_vec()),
+        );
+        let text_node = dom.create_text("t");
+        dom.append_child(box_id, text_node).unwrap();
+        dom.set_text_content(text_node, "u").unwrap();
+        assert_eq!(dom.flush_mutation_observers(), 2);
+        let second = seen2.borrow().clone();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].len(), 1);
+        assert_eq!(second[0][0].kind, MutationKind::CharacterData);
+        assert_eq!(second[0][0].target, text_node);
+        assert_eq!(second[0][0].old_value.as_deref(), Some("t"));
+        assert_eq!(seen1.borrow().len(), 2, "the first observer saw the new child");
+
+        dom.remove_mutation_observer(observer1);
+        dom.remove_mutation_observer(observer2);
+        assert_eq!(dom.observer_count(), 0);
+        dom.set_attribute(box_id, "class", "d").unwrap();
+        assert_eq!(dom.flush_mutation_observers(), 0);
+    }
+
+    #[test]
+    fn mutation_observer_callback_mutations_queue_for_next_flush() {
+        let mut dom = Dom::parse("<div id=\"box\"></div>");
+        let box_id = dom.get_element_by_id("box").unwrap();
+        let calls = Rc::new(RefCell::new(Vec::<usize>::new()));
+        let sink = calls.clone();
+        dom.add_mutation_observer(
+            box_id,
+            MutationObserverInit::new()
+                .attributes()
+                .attribute_filter(&["data-tick"]),
+            move |records, dom| {
+                let first = {
+                    let mut seen = sink.borrow_mut();
+                    seen.push(records.len());
+                    seen.len() == 1
+                };
+                if first {
+                    dom.set_attribute(box_id, "data-tick", "2").unwrap();
+                }
+            },
+        );
+        dom.set_attribute(box_id, "data-tick", "1").unwrap();
+        assert_eq!(dom.flush_mutation_observers(), 1);
+        assert_eq!(*calls.borrow(), vec![1]);
+        assert_eq!(dom.flush_mutation_observers(), 1);
+        assert_eq!(*calls.borrow(), vec![1, 1]);
+        assert_eq!(dom.flush_mutation_observers(), 0);
     }
 }

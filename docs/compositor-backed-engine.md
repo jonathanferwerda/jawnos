@@ -627,6 +627,18 @@ channel) remain.
   refreshes styles when style work is queued. Tests: the crate's
   dom/events/forms/SceneCache tests and `t/2105-jawn-web-engine.t`. Full
   form-control layout and IME, and the JS DOM bindings, remain.
+- **A2 selectors and observers started 2026-12-23:** `src/css.rs` adds
+  attribute selectors (`[attr]`, `=`, `~=`, `^=`, `$=`, `*=`) and `>`, `+`,
+  `~` combinators beside the descendant combinator (the stylesheet path
+  resolves descendant/child/attributes; the live DOM resolves all four);
+  `src/dom.rs` adds the `MutationObserver` registry (`MutationObserverInit`,
+  `add_mutation_observer`, `flush_mutation_observers`,
+  `remove_mutation_observer`), filtering by scope, kind and attribute name,
+  batching queued `MutationRecord`s and clearing the batch before callbacks so
+  callback mutations queue for the next flush, with
+  `next_element_sibling`/`previous_element_sibling` backing the sibling
+  combinators. Tests: the crate's css/dom tests and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

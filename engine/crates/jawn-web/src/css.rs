@@ -1,9 +1,12 @@
-//! A dependency-free CSS parser for the first jawn-web slice.
+//! A dependency-free CSS parser for the first jawn-web slices.
 //!
-//! Supported: rule sets with comma-separated selectors, descendant compounds
-//! (`tag`, `*`, `.class`, `#id`), declarations and comments. At-rules,
-//! pseudo-classes, attribute selectors and combinators beyond the descendant
-//! space are ignored in this slice.
+//! Supported: rule sets with comma-separated selectors, compounds (`tag`,
+//! `*`, `.class`, `#id`, `[attr]` / `[attr=value]` / `~=`, `^=`, `$=`, `*=`),
+//! descendant, child (`>`), adjacent-sibling (`+`) and general-sibling (`~`)
+//! combinators, declarations and comments. At-rules and pseudo-classes are
+//! ignored in this slice. `Selector::matches` handles descendant and child
+//! combinators with the parser tree's ancestor chain; the live DOM
+//! (`Dom::query_selector`, `Dom::matches`) also resolves sibling combinators.
 
 use crate::html::Element;
 
@@ -14,12 +17,13 @@ pub struct Declaration {
     pub value: String,
 }
 
-/// What a selector needs from an element: tag, id and class names.
+/// What a selector needs from an element: tag, id, classes and attributes.
 /// Implemented by the parsed HTML `Element` and the live DOM element.
 pub trait SelectorTarget {
     fn tag_name(&self) -> &str;
     fn element_id(&self) -> Option<&str>;
     fn has_name_class(&self, class: &str) -> bool;
+    fn attribute(&self, name: &str) -> Option<&str>;
 }
 
 impl SelectorTarget for Element {
@@ -34,21 +38,69 @@ impl SelectorTarget for Element {
     fn has_name_class(&self, class: &str) -> bool {
         self.has_class(class)
     }
+
+    fn attribute(&self, name: &str) -> Option<&str> {
+        self.attr(name)
+    }
 }
 
-/// One compound selector: `tag#id.class1.class2` (each part optional).
+/// How an attribute selector compares the attribute value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttributeOperator {
+    Exists,
+    Equals,
+    Includes,
+    Prefix,
+    Suffix,
+    Substring,
+}
+
+/// One `[name]` / `[name=value]` attribute selector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttributeSelector {
+    pub name: String,
+    pub operator: AttributeOperator,
+    pub value: Option<String>,
+}
+
+impl AttributeSelector {
+    pub fn matches<T: SelectorTarget + ?Sized>(&self, element: &T) -> bool {
+        let Some(actual) = element.attribute(&self.name) else {
+            return false;
+        };
+        let Some(expected) = &self.value else {
+            return true;
+        };
+        match self.operator {
+            AttributeOperator::Exists => true,
+            AttributeOperator::Equals => actual == expected,
+            AttributeOperator::Includes => {
+                !expected.is_empty()
+                    && actual.split_whitespace().any(|part| part == expected)
+            }
+            AttributeOperator::Prefix => actual.starts_with(expected),
+            AttributeOperator::Suffix => actual.ends_with(expected),
+            AttributeOperator::Substring => {
+                !expected.is_empty() && actual.contains(expected.as_str())
+            }
+        }
+    }
+}
+
+/// One compound selector: `tag#id.class1.class2[attr=value]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompoundSelector {
     pub tag: Option<String>,
     pub id: Option<String>,
     pub classes: Vec<String>,
+    pub attributes: Vec<AttributeSelector>,
 }
 
 impl CompoundSelector {
     /// Packed `(id, class, tag)` specificity, comparable as a number.
     pub fn specificity(&self) -> u32 {
         let ids = u32::from(self.id.is_some());
-        let classes = self.classes.len() as u32;
+        let classes = (self.classes.len() + self.attributes.len()) as u32;
         let tags = u32::from(self.tag.is_some());
         (ids << 20) | (classes << 10) | tags
     }
@@ -69,27 +121,63 @@ impl CompoundSelector {
                 return false;
             }
         }
+        for attribute in &self.attributes {
+            if !attribute.matches(element) {
+                return false;
+            }
+        }
         true
     }
 }
 
-/// A descendant selector: `ancestor descendant` compounds, rightmost last.
+/// How the compound on the left relates to the one on the right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combinator {
+    Descendant,
+    Child,
+    AdjacentSibling,
+    GeneralSibling,
+}
+
+/// A selector: compounds rightmost-last with a combinator between each pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selector {
     pub parts: Vec<CompoundSelector>,
+    /// `combinators[i]` relates `parts[i]` to `parts[i + 1]`.
+    pub combinators: Vec<Combinator>,
 }
 
 impl Selector {
     pub fn parse(text: &str) -> Option<Selector> {
+        let pieces = split_selector(text)?;
         let mut parts = Vec::new();
-        for word in text.split_whitespace() {
-            parts.push(parse_compound(word)?);
+        let mut combinators: Vec<Combinator> = Vec::new();
+        let mut expect_compound = true;
+        for piece in pieces {
+            match piece {
+                SelectorPiece::Compound(word) => {
+                    if !expect_compound {
+                        combinators.push(Combinator::Descendant);
+                    }
+                    parts.push(parse_compound(&word)?);
+                    expect_compound = false;
+                }
+                SelectorPiece::Combinator(combinator) => {
+                    if expect_compound {
+                        return None;
+                    }
+                    combinators.push(combinator);
+                    expect_compound = true;
+                }
+            }
         }
-        if parts.is_empty() {
-            None
-        } else {
-            Some(Selector { parts })
+        if parts.is_empty() || expect_compound || combinators.len() != parts.len() - 1 {
+            return None;
         }
+        Some(Selector {
+            parts,
+            combinators,
+        })
     }
 
     pub fn specificity(&self) -> u32 {
@@ -97,28 +185,114 @@ impl Selector {
     }
 
     /// True when the rightmost compound matches `element` and the preceding
-    /// compounds match ancestors in order.
+    /// compounds match `ancestors` (root to parent). Child and descendant
+    /// combinators resolve here; sibling combinators need the live DOM and
+    /// return false on a bare ancestor chain.
     pub fn matches<T: SelectorTarget + ?Sized>(&self, element: &T, ancestors: &[&T]) -> bool {
-        let Some((last, rest)) = self.parts.split_last() else {
-            return false;
-        };
-        if !last.matches(element) {
+        if self.parts.is_empty() || self.combinators.len() + 1 != self.parts.len() {
             return false;
         }
-        if rest.is_empty() {
+        self.match_part(self.parts.len() - 1, element, ancestors)
+    }
+
+    fn match_part<T: SelectorTarget + ?Sized>(
+        &self,
+        index: usize,
+        element: &T,
+        ancestors: &[&T],
+    ) -> bool {
+        if !self.parts[index].matches(element) {
+            return false;
+        }
+        if index == 0 {
             return true;
         }
-        let mut remaining = rest.len();
-        for ancestor in ancestors.iter().rev() {
-            if rest[remaining - 1].matches(*ancestor) {
-                remaining -= 1;
-                if remaining == 0 {
-                    return true;
+        match self.combinators[index - 1] {
+            Combinator::Child => {
+                let Some((parent, above)) = ancestors.split_last() else {
+                    return false;
+                };
+                self.match_part(index - 1, *parent, above)
+            }
+            Combinator::Descendant => {
+                for candidate_index in (0..ancestors.len()).rev() {
+                    let candidate = ancestors[candidate_index];
+                    if self.match_part(index - 1, candidate, &ancestors[..candidate_index]) {
+                        return true;
+                    }
+                }
+                false
+            }
+            Combinator::AdjacentSibling | Combinator::GeneralSibling => false,
+        }
+    }
+}
+
+enum SelectorPiece {
+    Compound(String),
+    Combinator(Combinator),
+}
+
+fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
+    let mut pieces = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut brackets = 0usize;
+    for ch in text.chars() {
+        if let Some(open) = quote {
+            current.push(ch);
+            if ch == open {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' if brackets > 0 => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            '[' => {
+                brackets += 1;
+                current.push(ch);
+            }
+            ']' => {
+                if brackets == 0 {
+                    return None;
+                }
+                brackets -= 1;
+                current.push(ch);
+            }
+            _ if brackets > 0 => current.push(ch),
+            c if c.is_whitespace() => {
+                if !current.is_empty() {
+                    pieces.push(SelectorPiece::Compound(std::mem::take(&mut current)));
                 }
             }
+            '>' | '+' | '~' => {
+                if !current.is_empty() {
+                    pieces.push(SelectorPiece::Compound(std::mem::take(&mut current)));
+                }
+                if matches!(pieces.last(), None | Some(SelectorPiece::Combinator(_))) {
+                    return None;
+                }
+                let combinator = match ch {
+                    '>' => Combinator::Child,
+                    '+' => Combinator::AdjacentSibling,
+                    '~' => Combinator::GeneralSibling,
+                    _ => return None,
+                };
+                pieces.push(SelectorPiece::Combinator(combinator));
+            }
+            c => current.push(c),
         }
-        false
     }
+    if brackets != 0 || quote.is_some() {
+        return None;
+    }
+    if !current.is_empty() {
+        pieces.push(SelectorPiece::Compound(current));
+    }
+    Some(pieces)
 }
 
 /// One CSS rule: selectors and declarations.
@@ -303,10 +477,10 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
     let bytes = word.as_bytes();
     let mut index = 0usize;
     let mut selector = CompoundSelector::default();
-    let mut saw_tag = false;
+    let mut saw_part = false;
     if index < bytes.len() && bytes[index] == b'*' {
         index += 1;
-        saw_tag = true;
+        saw_part = true;
     } else if index < bytes.len() && (bytes[index].is_ascii_alphabetic() || bytes[index] == b'-')
     {
         let start = index;
@@ -314,11 +488,18 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
             index += 1;
         }
         selector.tag = Some(word[start..index].to_ascii_lowercase());
-        saw_tag = true;
+        saw_part = true;
     }
-    let mut saw_part = saw_tag;
     while index < bytes.len() {
         let marker = bytes[index];
+        if marker == b'[' {
+            let close = word[index + 1..].find(']')? + index + 1;
+            let attribute = parse_attribute_selector(&word[index + 1..close])?;
+            selector.attributes.push(attribute);
+            index = close + 1;
+            saw_part = true;
+            continue;
+        }
         if marker != b'.' && marker != b'#' {
             return None;
         }
@@ -343,6 +524,60 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
     } else {
         None
     }
+}
+
+fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
+    let inner = inner.trim();
+    if inner.is_empty() {
+        return None;
+    }
+    let bytes = inner.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len()
+        && !bytes[index].is_ascii_whitespace()
+        && !matches!(bytes[index], b'=' | b'~' | b'^' | b'$' | b'*' | b'|')
+    {
+        index += 1;
+    }
+    let name = inner[..index].trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    let rest = inner[index..].trim();
+    if rest.is_empty() {
+        return Some(AttributeSelector {
+            name,
+            operator: AttributeOperator::Exists,
+            value: None,
+        });
+    }
+    let (operator, raw_value) = if let Some(value) = rest.strip_prefix("~=") {
+        (AttributeOperator::Includes, value)
+    } else if let Some(value) = rest.strip_prefix("^=") {
+        (AttributeOperator::Prefix, value)
+    } else if let Some(value) = rest.strip_prefix("$=") {
+        (AttributeOperator::Suffix, value)
+    } else if let Some(value) = rest.strip_prefix("*=") {
+        (AttributeOperator::Substring, value)
+    } else if let Some(value) = rest.strip_prefix('=') {
+        (AttributeOperator::Equals, value)
+    } else {
+        return None;
+    };
+    let raw_value = raw_value.trim();
+    let value = if raw_value.len() >= 2
+        && ((raw_value.starts_with('"') && raw_value.ends_with('"'))
+            || (raw_value.starts_with('\'') && raw_value.ends_with('\'')))
+    {
+        &raw_value[1..raw_value.len() - 1]
+    } else {
+        raw_value
+    };
+    Some(AttributeSelector {
+        name,
+        operator,
+        value: Some(crate::html::decode_entities(value)),
+    })
 }
 
 fn is_ident_byte(byte: u8) -> bool {
@@ -387,6 +622,51 @@ mod tests {
         assert!(descendant.matches(&target, &[&ancestor]));
         let wrong = Selector::parse("article .box").unwrap();
         assert!(!wrong.matches(&target, &[&ancestor]));
+    }
+
+    #[test]
+    fn parses_and_matches_combinators_and_attribute_selectors() {
+        let child = Selector::parse("section > div > p").unwrap();
+        assert_eq!(child.combinators, vec![Combinator::Child, Combinator::Child]);
+        let section = el("section", &[]);
+        let div = el("div", &[]);
+        let p = el("p", &[]);
+        assert!(child.matches(&p, &[&section, &div]));
+        assert!(!child.matches(&p, &[&div]));
+
+        let mixed = Selector::parse("body > div p + span ~ i").unwrap();
+        assert_eq!(
+            mixed.combinators,
+            vec![
+                Combinator::Child,
+                Combinator::Descendant,
+                Combinator::AdjacentSibling,
+                Combinator::GeneralSibling,
+            ]
+        );
+        // Sibling combinators need the live DOM, not a bare ancestor chain.
+        assert!(!mixed.matches(&el("i", &[]), &[]));
+        assert!(Selector::parse("div >").is_none());
+        assert!(Selector::parse("> div").is_none());
+        assert!(Selector::parse("div > > p").is_none());
+
+        let by_attr = Selector::parse("input[type=\"checkbox\"]").unwrap();
+        let boxed = el("input", &[("type", "checkbox")]);
+        assert!(by_attr.matches(&boxed, &[]));
+        let text = el("input", &[("type", "text")]);
+        assert!(!by_attr.matches(&text, &[]));
+        let exists = Selector::parse("[disabled]").unwrap();
+        assert!(exists.matches(&el("input", &[("disabled", "")]), &[]));
+        assert!(!exists.matches(&el("input", &[]), &[]));
+        let classes = Selector::parse("[class~=box]").unwrap();
+        assert!(classes.matches(&el("div", &[("class", "a box")]), &[]));
+        let prefix = Selector::parse("[name^=user]").unwrap();
+        assert!(prefix.matches(&el("input", &[("name", "username")]), &[]));
+        let suffix = Selector::parse("[name$=name]").unwrap();
+        assert!(suffix.matches(&el("input", &[("name", "username")]), &[]));
+        let contains = Selector::parse("[title*=ell]").unwrap();
+        assert!(contains.matches(&el("div", &[("title", "hello")]), &[]));
+        assert!(contains.specificity() > Selector::parse("div").unwrap().specificity());
     }
 
     #[test]

@@ -148,6 +148,10 @@ is green; their builds are comparisons, not the base.
    focus/blur with `active_element`, labels, disabled fieldsets,
    `novalidate`/submitter overrides and length/number validation; `SceneCache`
    re-renders only on a revision or viewport change.
+   **A2 selectors and observers started 2026-12-23:** `src/css.rs` adds
+   attribute selectors and `>`, `+`, `~` combinators; `src/dom.rs` adds the
+   `MutationObserver` registry with batched `flush_mutation_observers` and
+   element-sibling helpers.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
