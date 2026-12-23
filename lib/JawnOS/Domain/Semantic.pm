@@ -184,9 +184,12 @@ sub semantic_tokens {
 	my $set = eval { &voice_funnel_words($text) } || {};
 	$set = {} unless ref $set eq 'HASH';
 	my %out = %$set;
+	my $vsyn = eval { &voice_funnel_synonyms() } || {};
 	foreach my $word (keys %out) {
 		my $syn = $SEMANTIC_SYNONYM{$word} // '';
 		$out{$syn} = 1 if length $syn;
+		my $vs = ref $vsyn eq 'HASH' ? ($vsyn->{$word} // '') : '';
+		$out{$vs} = 1 if length $vs;
 		my $stem = &_semantic_stem($word);
 		$out{$stem} = 1 if length($stem) && $stem ne $word;
 	}
@@ -199,6 +202,32 @@ sub semantic_tokens {
 		}
 	}
 	return \%out;
+}
+
+# A bounded edit-distance check for a typo against the index vocabulary.
+sub _semantic_edit_within {
+	my ($a, $b, $max) = @_;
+	my ($la, $lb) = (length($a), length($b));
+	return 0 if abs($la - $lb) > $max;
+	my @prev = (0 .. $lb);
+	for my $i (1 .. $la) {
+		my $ca = substr($a, $i - 1, 1);
+		my @cur = ($i);
+		my $best = $i;
+		for my $j (1 .. $lb) {
+			my $cost = $ca eq substr($b, $j - 1, 1) ? 0 : 1;
+			my $v = $prev[$j] + 1;
+			my $ins = $cur[$j - 1] + 1;
+			my $sub = $prev[$j - 1] + $cost;
+			$v = $ins if $ins < $v;
+			$v = $sub if $sub < $v;
+			$cur[$j] = $v;
+			$best = $v if $v < $best;
+		}
+		return 0 if $best > $max;
+		@prev = @cur;
+	}
+	return $prev[$lb] <= $max ? 1 : 0;
 }
 
 # FNV-1a: a stable 32-bit feature index. The same word maps to the same slot
@@ -229,6 +258,26 @@ sub _semantic_dot {
 	my $limit = @{$a} < @{$b} ? @{$a} : @{$b};
 	for my $i (0 .. $limit - 1) { $sum += $a->[$i] * $b->[$i]; }
 	return $sum;
+}
+
+# The hashed score is linear: 0.65*(head.q) + 0.35*(body.q) equals
+# (0.65*head + 0.35*body).q. Cache the combined vector once per loaded document
+# so a query dots one vector instead of two (and PDL builds one matrix, not two).
+sub _semantic_combined_vector {
+	my ($doc, $dim) = @_;
+	return [] unless ref $doc eq 'HASH';
+	my $cached = $doc->{'__combined'};
+	return $cached if ref $cached eq 'ARRAY';
+	my $head = ref $doc->{'head'} eq 'ARRAY' ? $doc->{'head'} : [];
+	my $body = ref $doc->{'body'} eq 'ARRAY' ? $doc->{'body'} : [];
+	my $n = @{$head} > @{$body} ? scalar @{$head} : scalar @{$body};
+	$n = int($dim) if defined $dim && $dim > $n;
+	my @v = (0) x $n;
+	for my $i (0 .. $n - 1) {
+		$v[$i] = 0.65 * ($head->[$i] // 0) + 0.35 * ($body->[$i] // 0);
+	}
+	$doc->{'__combined'} = \@v;
+	return \@v;
 }
 
 # Signed feature hashing (hash_version 2): the sign comes from an independent
@@ -595,11 +644,20 @@ sub _semantic_doc_text_hash {
 	return sha256_hex(&_semantic_embed_text($doc));
 }
 
+# Token strings for a model row: the model ranks by meaning; storing the
+# expanded head/body words lets a query fuse IDF lexical evidence with cosine.
+sub _semantic_row_words {
+	my ($doc) = @_;
+	my ($head, $body) = &_semantic_doc_fields($doc);
+	return (join(' ', sort keys %{$head}), join(' ', sort keys %{$body}));
+}
+
 # A model row built from a fresh embedding: normalize, then apply the document's
 # weight (a learned turn is deliberately lighter than a help page).
 sub _semantic_model_row {
 	my ($doc, $vector) = @_;
 	$doc = {} unless ref $doc eq 'HASH';
+	my ($head_words, $body_words) = &_semantic_row_words($doc);
 	my @vector = map { 0 + $_ } @{ ref $vector eq 'ARRAY' ? $vector : [] };
 	&_semantic_normalize(\@vector);
 	my $weight = $doc->{'weight'} // 1;
@@ -613,6 +671,8 @@ sub _semantic_model_row {
 		kind => ($doc->{'kind'} // ''),
 		action => ($doc->{'action'} // ''),
 		action_kind => ($doc->{'action_kind'} // ''),
+		head_words => $head_words,
+		body_words => $body_words,
 		text_hash => &_semantic_doc_text_hash($doc),
 		vector => \@vector,
 	};
@@ -623,6 +683,7 @@ sub _semantic_model_row {
 sub _semantic_model_row_cached {
 	my ($doc, $vector) = @_;
 	$doc = {} unless ref $doc eq 'HASH';
+	my ($head_words, $body_words) = &_semantic_row_words($doc);
 	return {
 		id => ($doc->{'id'} // ''),
 		app => ($doc->{'app'} // ''),
@@ -630,6 +691,8 @@ sub _semantic_model_row_cached {
 		kind => ($doc->{'kind'} // ''),
 		action => ($doc->{'action'} // ''),
 		action_kind => ($doc->{'action_kind'} // ''),
+		head_words => $head_words,
+		body_words => $body_words,
 		text_hash => &_semantic_doc_text_hash($doc),
 		vector => [ map { 0 + $_ } @{ ref $vector eq 'ARRAY' ? $vector : [] } ],
 	};
@@ -654,6 +717,43 @@ sub _semantic_unpack_vector {
 	return undef unless defined $bytes && length $bytes;
 	my @v = unpack('f*', $bytes);
 	return \@v;
+}
+
+# A model build persists each completed embedding batch in a sidecar beside
+# the index, so a killed build resumes instead of re-embedding the corpus. The
+# live index keeps its previous rows until the whole build succeeds.
+sub _semantic_partial_path {
+	my ($path) = @_;
+	return $path . '.partial.json';
+}
+
+sub _semantic_partial_read {
+	my ($path, $backend, $model, $use_prefix) = @_;
+	my $file = &_semantic_partial_path($path);
+	return {} unless -f $file;
+	my $raw = eval { read_file($file) };
+	my $data = defined $raw && length $raw ? eval { decode_json($raw) } : undef;
+	return {} unless ref $data eq 'HASH';
+	return {} unless ($data->{'version'} // 0) == $SEMANTIC_VERSION
+		&& ($data->{'backend'} // '') eq $backend
+		&& ($data->{'model'} // '') eq $model
+		&& int($data->{'prefix'} // 0) == ($use_prefix ? 1 : 0);
+	return ref $data->{'docs'} eq 'HASH' ? $data->{'docs'} : {};
+}
+
+sub _semantic_partial_write {
+	my ($path, $backend, $model, $use_prefix, $docs) = @_;
+	my $file = &_semantic_partial_path($path);
+	my $json = encode_json({
+		version => $SEMANTIC_VERSION, backend => $backend, model => $model,
+		prefix => ($use_prefix ? 1 : 0), updated => int(time()), docs => $docs,
+	});
+	my $tmp = $file . '.tmp.' . $$;
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print {$fh} $json or do { close $fh; unlink $tmp; return 0 };
+	close($fh) or do { unlink $tmp; return 0 };
+	unless (rename($tmp, $file)) { unlink $tmp; return 0; }
+	return 1;
 }
 
 # Write one built index atomically and describe it. The result carries the
@@ -839,6 +939,8 @@ sub semantic_build {
 			request_timeout => $request_timeout,
 			batch => $batch,
 		};
+		$embed_opts->{'concurrency'} = int($opts->{'concurrency'})
+			if defined $opts->{'concurrency'};
 
 		# The previous index is the cache. The scheduled rebuild hands it in;
 		# the CLI and a bare build read the file beside the path they write.
@@ -867,12 +969,26 @@ sub semantic_build {
 
 		my %reuse;
 		my (@texts, @embed_idx);
+		my $partial = &_semantic_partial_read($path, $backend, $model, $use_prefix);
 		for my $i (0 .. $#{$docs}) {
 			my $doc = $docs->[$i];
 			my $hash = &_semantic_doc_text_hash($doc);
-			my $row = $compatible ? $prev_by_id{ $doc->{'id'} // '' } : undef;
+			my $id = $doc->{'id'} // '';
+			my $row = $compatible ? $prev_by_id{$id} : undef;
 			if ($row && ($row->{'text_hash'} // '') eq $hash) {
 				$reuse{$i} = $row->{'vector'};
+			}
+			elsif (ref $partial->{$id} eq 'HASH'
+				&& ($partial->{$id}{'text_hash'} // '') eq $hash) {
+				my $vec = &_semantic_unpack_vector($partial->{$id}{'vector_f32'});
+				if (ref $vec eq 'ARRAY' && @{$vec}) {
+					$reuse{$i} = $vec;
+				}
+				else {
+					push @embed_idx, $i;
+					my $text = &_semantic_embed_text($doc);
+					push @texts, ($use_prefix ? &_semantic_prefix_document($model, $text) : $text);
+				}
 			}
 			else {
 				push @embed_idx, $i;
@@ -881,12 +997,41 @@ sub semantic_build {
 			}
 		}
 
+		# Persist completed batches to the sidecar through the embed callback; a
+		# failed or killed build keeps them for the next run.
+		my %partial_docs = %{$partial};
+		my $embed_batches = sub {
+			my ($list_texts, $list_idx) = @_;
+			my $on_batch = sub {
+				my ($bi, $vectors) = @_;
+				my $start = $bi * $batch;
+				for my $j (0 .. $#$vectors) {
+					my $pos = $start + $j;
+					last if $pos > $#$list_idx;
+					my $i = $list_idx->[$pos];
+					my $vec = $vectors->[$j];
+					next unless ref $vec eq 'ARRAY' && @{$vec};
+					my $doc = $docs->[$i];
+					my $id = $doc->{'id'} // '';
+					next unless length $id;
+					$partial_docs{$id} = {
+						text_hash => &_semantic_doc_text_hash($doc),
+						dim => scalar(@{$vec}),
+						vector_f32 => &_semantic_pack_vector($vec),
+					};
+				}
+				&_semantic_partial_write($path, $backend, $model, $use_prefix, \%partial_docs);
+			};
+			my %o = (%{$embed_opts}, on_batch => $on_batch);
+			return &_semantic_embed($list_texts, $model, \%o);
+		};
+
 		my $embedded = scalar @embed_idx;
 		my $dim;
 		my @rows;
 		if (@embed_idx) {
 			&subs::subprocessor_keepalive();
-			my $emb = &_semantic_embed(\@texts, $model, $embed_opts);
+			my $emb = $embed_batches->(\@texts, \@embed_idx);
 			&subs::subprocessor_keepalive();
 			return $emb unless $emb->{'ok'};
 			$dim = $emb->{'dim'};
@@ -900,12 +1045,15 @@ sub semantic_build {
 			}
 			if ($mismatch) {
 				%reuse = ();
+				unlink &_semantic_partial_path($path);
+				%partial_docs = ();
+				my @all_idx = (0 .. $#{$docs});
 				my @all = map {
 					my $text = &_semantic_embed_text($_);
 					$use_prefix ? &_semantic_prefix_document($model, $text) : $text;
 				} @{$docs};
 				&subs::subprocessor_keepalive();
-				my $full = &_semantic_embed(\@all, $model, $embed_opts);
+				my $full = $embed_batches->(\@all, \@all_idx);
 				&subs::subprocessor_keepalive();
 				return $full unless $full->{'ok'};
 				$dim = $full->{'dim'};
@@ -932,7 +1080,7 @@ sub semantic_build {
 				$rows[$i] = &_semantic_model_row_cached($docs->[$i], $reuse{$i});
 			}
 		}
-		return &_semantic_write_index({
+		my $written = &_semantic_write_index({
 			version => $SEMANTIC_VERSION,
 			dim => $dim,
 			backend => $backend,
@@ -944,6 +1092,8 @@ sub semantic_build {
 			embedded => $embedded,
 			docs => \@rows,
 		}, $path);
+		unlink &_semantic_partial_path($path) if ref $written eq 'HASH' && $written->{'ok'};
+		return $written;
 	}
 
 	my $dim = int($opts->{'dim'} // $SEMANTIC_DIM);
@@ -951,11 +1101,13 @@ sub semantic_build {
 	$dim = 4096 if $dim > 4096;
 	my @df = (0) x $dim;
 	my @fields;
+	my %vocab;
 	foreach my $doc (@{$docs}) {
 		my ($head, $body) = &_semantic_doc_fields($doc);
 		my %features;
 		$features{ &_semantic_hash($_) % $dim } = 1 for keys %{$head}, keys %{$body};
 		$df[$_]++ for keys %features;
+		$vocab{$_} = 1 for grep { length($_) >= 3 && length($_) <= 40 } keys %{$head}, keys %{$body};
 		push @fields, [ $head, $body ];
 	}
 	my $n = scalar @{$docs};
@@ -998,6 +1150,7 @@ sub semantic_build {
 		dim => $dim,
 		backend => 'hashed',
 		hash_version => $SEMANTIC_HASH_VERSION,
+		vocab => [ sort keys %vocab ],
 		pdl => (&semantic_pdl_available() ? 1 : 0),
 		source_hash => &semantic_source_hash($docs),
 		built_at => int(time() * 1000),
@@ -1088,11 +1241,44 @@ sub semantic_query {
 		my $tokens = &semantic_tokens($text);
 		my $idf = ref $index->{'idf'} eq 'ARRAY' ? $index->{'idf'} : [];
 		my $hash_version = int($index->{'hash_version'} // 1);
+		my %qweight = map { $_ => 1 } keys %{$tokens};
+		# A typo against the indexed vocabulary gets a lighter fuzzy expansion
+		# (an edit or two, at most two candidates); an exact word is untouched.
+		if (ref $index->{'vocab'} eq 'ARRAY' && @{ $index->{'vocab'} }) {
+			my $vocab_h = $index->{'__vocab_hash'};
+			unless (ref $vocab_h eq 'HASH') {
+				$vocab_h = $index->{'__vocab_hash'} = { map { $_ => 1 } @{ $index->{'vocab'} } };
+			}
+			my $by_len = $index->{'__vocab_len'};
+			unless (ref $by_len eq 'HASH') {
+				my %b;
+				push @{ $b{ length($_) } }, $_ for @{ $index->{'vocab'} };
+				$by_len = $index->{'__vocab_len'} = \%b;
+			}
+			foreach my $w (sort keys %qweight) {
+				next if $vocab_h->{$w};
+				next if length($w) < 4 || $w =~ /^\d+$/;
+				my $max = length($w) <= 5 ? 1 : 2;
+				my @best;
+				for my $len (length($w) - $max .. length($w) + $max) {
+					foreach my $v ( @{ $by_len->{$len} || [] } ) {
+						if (&_semantic_edit_within($w, $v, $max)) {
+							push @best, $v;
+							last if @best >= 2;
+						}
+					}
+					last if @best >= 2;
+				}
+				foreach my $v ( @best ) {
+					$qweight{$v} = (($qweight{$v} // 0) >= 1) ? $qweight{$v} : 0.6;
+				}
+			}
+		}
 		@query = (0) x $dim;
-		foreach my $word (keys %{$tokens}) {
+		foreach my $word (sort keys %qweight) {
 			my $slot = &_semantic_hash($word) % $dim;
 			my $sign = $hash_version >= 2 ? &_semantic_hash_sign($word) : 1;
-			$query[$slot] += $sign * (defined $idf->[$slot] ? $idf->[$slot] : 1);
+			$query[$slot] += $sign * $qweight{$word} * (defined $idf->[$slot] ? $idf->[$slot] : 1);
 		}
 		&_semantic_normalize(\@query);
 	}
@@ -1112,34 +1298,116 @@ sub semantic_query {
 				@{ $index->{'docs'} };
 			$backend = 'ollama';
 		}
+		# Fuse cosine with IDF-weighted lexical evidence (head words first) by
+		# reciprocal rank fusion; without any lexical overlap cosine stands alone.
+		my @mdocs = @{ $index->{'docs'} };
+		if (@scores == @mdocs && @mdocs) {
+			my $q_tokens = &semantic_tokens($text);
+			my @qterms = sort grep { length } keys %{$q_tokens};
+			if (@qterms) {
+				my $n = scalar @mdocs;
+				my @df = (0) x scalar @qterms;
+				my (@doc_hits, @doc_head_hits);
+				for my $di (0 .. $n - 1) {
+					my $d = $mdocs[$di];
+					my $hw = defined $d->{'head_words'} ? "$d->{'head_words'}" : '';
+					my $bw = defined $d->{'body_words'} ? "$d->{'body_words'}" : '';
+					my $hay = ' ' . $hw . ' ' . $bw . ' ';
+					my $h_end = length($hw) + 2;
+					my (@hits, $hh);
+					$hh = 0;
+					for my $ti (0 .. $#qterms) {
+						my $pos = index($hay, " $qterms[$ti] ");
+						next if $pos < 0;
+						push @hits, $ti;
+						$df[$ti]++;
+						$hh++ if $pos < $h_end;
+					}
+					$doc_hits[$di] = \@hits;
+					$doc_head_hits[$di] = $hh;
+				}
+				my @idf = map {
+					$df[$_] > 0 ? log(1 + ($n - $df[$_] + 0.5) / ($df[$_] + 0.5)) : 0
+				} 0 .. $#qterms;
+				my $idf_total = 0;
+				$idf_total += $_ for @idf;
+				if ($idf_total > 0) {
+					my @lex = (0) x $n;
+					for my $di (0 .. $n - 1) {
+						my $sum = 0;
+						$sum += $idf[$_] for @{ $doc_hits[$di] || [] };
+						my $base = $sum / $idf_total;
+						my $hs = ($doc_head_hits[$di] // 0) / scalar @qterms;
+						$lex[$di] = $base > 0 ? $base + (1 - $base) * 0.15 * $hs : 0;
+					}
+					my @lex_order = sort {
+						$lex[$b] <=> $lex[$a]
+							|| ($mdocs[$a]{'id'} // '') cmp ($mdocs[$b]{'id'} // '')
+					} grep { $lex[$_] > 0 } 0 .. $n - 1;
+					my %lex_rank;
+					{
+						my ($last, $last_rank);
+						for my $i (0 .. $#lex_order) {
+							my $di = $lex_order[$i];
+							my $v = $lex[$di];
+							if (defined $last && abs($v - $last) <= 1e-9) {
+								$lex_rank{$di} = $last_rank;
+							}
+							else {
+								$lex_rank{$di} = $i;
+								$last_rank = $i;
+								$last = $v;
+							}
+						}
+					}
+					my @vec_order = sort {
+						$scores[$b] <=> $scores[$a]
+							|| ($mdocs[$a]{'id'} // '') cmp ($mdocs[$b]{'id'} // '')
+					} 0 .. $n - 1;
+					my %vec_rank;
+					{
+						my ($last, $last_rank);
+						for my $i (0 .. $#vec_order) {
+							my $di = $vec_order[$i];
+							my $v = $scores[$di] // 0;
+							if (defined $last && abs($v - $last) <= 0.01) {
+								$vec_rank{$di} = $last_rank;
+							}
+							else {
+								$vec_rank{$di} = $i;
+								$last_rank = $i;
+								$last = $v;
+							}
+						}
+					}
+					my $K = 60;
+					my $max_rrf = (0.5 + 0.5) / ($K + 1);
+					my @fused = (0) x $n;
+					for my $di (0 .. $n - 1) {
+						my $rrf = 0.5 / ($K + 1 + $vec_rank{$di});
+						$rrf += 0.5 / ($K + 1 + $lex_rank{$di}) if defined $lex_rank{$di};
+						$fused[$di] = $rrf / $max_rrf;
+					}
+					@scores = @fused;
+				}
+			}
+		}
 	}
 	else {
-		my (@head_scores, @body_scores);
+		my @combined = map { &_semantic_combined_vector($_, $dim) } @{ $index->{'docs'} };
 		if (($want eq '' || $want eq 'pdl') && &semantic_pdl_available()) {
 			$backend = eval {
-				my $head_matrix = $index->{'__pdl'}{'head'};
-				$head_matrix = $index->{'__pdl'}{'head'} = pdl([ map { $_->{'head'} } @{ $index->{'docs'} } ]) unless defined $head_matrix;
-				my $body_matrix = $index->{'__pdl'}{'body'};
-				$body_matrix = $index->{'__pdl'}{'body'} = pdl([ map { $_->{'body'} } @{ $index->{'docs'} } ]) unless defined $body_matrix;
+				my $matrix = $index->{'__pdl'}{'combined'};
+				$matrix = $index->{'__pdl'}{'combined'} = pdl([ @combined ]) unless defined $matrix;
 				my $vector = pdl([ map { [$_] } @query ]);
-				@head_scores = ($head_matrix x $vector)->list;
-				@body_scores = ($body_matrix x $vector)->list;
+				@scores = ($matrix x $vector)->list;
 				'pdl';
-			} || do { 'pure' };
+			} || 'pure';
 		}
-		unless (@head_scores == @{ $index->{'docs'} } && @body_scores == @{ $index->{'docs'} }) {
-			@head_scores = ();
-			@body_scores = ();
-			foreach my $doc (@{ $index->{'docs'} }) {
-				my $head = ref $doc->{'head'} eq 'ARRAY' ? $doc->{'head'} : [];
-				my $body = ref $doc->{'body'} eq 'ARRAY' ? $doc->{'body'} : [];
-				push @head_scores, &_semantic_dot($head, \@query);
-				push @body_scores, &_semantic_dot($body, \@query);
-			}
+		unless (@scores == @{ $index->{'docs'} }) {
+			@scores = map { &_semantic_dot($_, \@query) } @combined;
 			$backend = 'pure';
 		}
-		@scores = map { 0.65 * ($head_scores[$_] // 0) + 0.35 * ($body_scores[$_] // 0) }
-			0 .. $#head_scores;
 	}
 	my @rows;
 	for my $i (0 .. $#scores) {
@@ -1539,9 +1807,14 @@ sub semantic_index_stale {
 	return 1 unless ref $index eq 'HASH';
 	if (($index->{'backend'} // 'hashed') eq 'hashed') {
 		return 1 if int($index->{'hash_version'} // 0) < $SEMANTIC_HASH_VERSION;
+		return 1 if ref $index->{'vocab'} ne 'ARRAY';
 	}
 	elsif (&_semantic_is_nomic($index->{'model'}) && !$index->{'prefix'}) {
 		return 1;
+	}
+	if (($index->{'backend'} // 'hashed') ne 'hashed') {
+		my ($first) = grep { ref $_ eq 'HASH' } @{ ref $index->{'docs'} eq 'ARRAY' ? $index->{'docs'} : [] };
+		return 1 if $first && !defined $first->{'head_words'};
 	}
 	my $want = &semantic_source_hash(&semantic_index_documents($opts));
 	return (($index->{'source_hash'} // '') ne $want) ? 1 : 0;

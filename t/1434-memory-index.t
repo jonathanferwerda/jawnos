@@ -135,6 +135,12 @@ my @docs = (
 	ok($q->{'ok'}, 'the model query runs');
 	is($q->{'matches'}[0]{'uuid'}, 'n1', 'the cosine ranks the kitchen note first');
 	ok(!$q->{'degraded'}, 'and the model path did not degrade');
+	$calls = 0;
+	my $again = subs::memory_index_query('which tile goes in the kitchen', {
+		path => $model_path, allow_index_text => 1,
+	});
+	ok($again->{'ok'}, 'a repeated model query runs');
+	is($calls, 0, 'reusing the cached query embedding');
 }
 
 # A dense chunk keeps its tail in the lexical half. The index cap sits above a
@@ -211,5 +217,113 @@ my @docs = (
 like(read_file("$FindBin::Bin/../lib/JawnOS/Domain/MemoryIndex.pm"),
 	qr/for \(my \$i = 0;.*?subprocessor_keepalive\(\).*?&_semantic_embed.*?subprocessor_keepalive\(\)/s,
 	'the memory index keeps its resident lease alive per embedding batch');
+
+# --- IDF, title words, incremental delta and partial resume -----------------
+{
+	no warnings 'redefine';
+	local *subs::app_private_now = sub { return 0 };
+	local *subs::app_hidden_now = sub { return 0 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::clock_zone_house = sub { return 'UTC' };
+	local *subs::clock_zone_text = sub { return 'December 01, 2026' };
+	local *subs::memory_index_record_text = sub { return { ok => 0, hidden => 1 } };
+	local *subs::private_reachable_now = sub { return 0 };
+	local *subs::private_revealed = sub { return 0 };
+	local *subs::appointment_private_now = sub { return 0 };
+
+	# Title words are stored separately for the lexical title boost.
+	my $tchunks = subs::memory_index_chunks({ documents => [
+		{ source => 'note', uuid => 'tw', app => 'notes', ts => 1, title => 'Kitchen Tile',
+			text => 'the sample board' },
+	] });
+	like($tchunks->[0]{'title_words'}, qr/\bkitchen\b/, 'the chunk stores title words');
+
+	# IDF: a rare term outweighs a common one when only lexical scoring runs.
+	my @idf_docs = (
+		{ source => 'note', uuid => 'ia', app => 'notes', ts => 1_700_000_000_000, text => 'widget only' },
+		{ source => 'note', uuid => 'ib', app => 'notes', ts => 1_700_000_000_001, text => 'widget only' },
+		{ source => 'note', uuid => 'ic', app => 'notes', ts => 1_700_000_000_002, text => 'widget only' },
+		{ source => 'note', uuid => 'iz', app => 'notes', ts => 1_700_000_000_003, text => 'zebra only' },
+	);
+	my $idf_path = "$dir/idf.db";
+	my $idf_built = subs::memory_index_build({ documents => \@idf_docs, path => $idf_path,
+		backend => 'lexical', model => 'all-minilm', source_watermark => 1 });
+	ok($idf_built->{'ok'}, 'the IDF fixture builds');
+	my $idf_q = subs::memory_index_query('widget zebra', {
+		path => $idf_path, backend => 'lexical', allow_index_text => 1,
+	});
+	is($idf_q->{'matches'}[0]{'uuid'}, 'iz', 'the rare-term record outranks the common-term record');
+
+	# Incremental update: the changed chunk updates, the removed chunk leaves
+	# both the chunk table and the FTS mirror, and the counts follow.
+	my $inc_path = "$dir/inc.db";
+	my @inc_docs = (
+		{ source => 'note', uuid => 'm1', app => 'notes', ts => 1_700_000_000_000, text => 'kitchen tile parcel' },
+		{ source => 'note', uuid => 'm2', app => 'notes', ts => 1_700_000_000_001, text => 'roof shingle order' },
+	);
+	subs::memory_index_build({ documents => \@inc_docs, path => $inc_path, backend => 'lexical',
+		model => 'all-minilm', source_watermark => 1 });
+	my @inc_next = (
+		{ source => 'note', uuid => 'm2', app => 'notes', ts => 1_700_000_000_001, text => 'roof shingle order cedar' },
+		{ source => 'note', uuid => 'm3', app => 'notes', ts => 1_700_000_000_002, text => 'garden hose reel' },
+	);
+	my $inc_built = subs::memory_index_build({ documents => \@inc_next, path => $inc_path,
+		backend => 'lexical', model => 'all-minilm', source_watermark => 2 });
+	ok($inc_built->{'ok'}, 'the incremental lexical rebuild succeeds');
+	my $inc_report = subs::memory_index_report({ path => $inc_path });
+	is($inc_report->{'chunks'}, 2, 'the removed record is gone from the chunk count');
+	is($inc_report->{'records'}, 2, 'and from the record count');
+	my $gone = subs::memory_index_query('parcel', {
+		path => $inc_path, backend => 'lexical', allow_index_text => 1,
+	});
+	is(scalar @{ $gone->{'matches'} || [] }, 0, 'the removed record no longer answers');
+	my $new = subs::memory_index_query('cedar', {
+		path => $inc_path, backend => 'lexical', allow_index_text => 1,
+	});
+	is($new->{'matches'}[0]{'uuid'}, 'm2', 'the changed record answers with its new text');
+	if ($inc_built->{'fts'}) {
+		require DBI;
+		my $h = DBI->connect("dbi:SQLite:dbname=$inc_path", '', '', { RaiseError => 1, PrintError => 0 });
+		my ($fts_n) = $h->selectrow_array('select count(*) from chunk_fts');
+		$h->disconnect;
+		is($fts_n, 2, 'the FTS mirror follows the delta');
+	}
+
+	# A killed model build keeps its completed batches in a sidecar and the
+	# resumed build embeds only what is left.
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	my $p_path = "$dir/partial_memory.db";
+	my @p_docs = (
+		{ source => 'note', uuid => 'p1', app => 'notes', ts => 1_700_000_000_000, text => 'first record alpha' },
+		{ source => 'note', uuid => 'p2', app => 'notes', ts => 1_700_000_000_001, text => 'second record beta' },
+		{ source => 'note', uuid => 'p3', app => 'notes', ts => 1_700_000_000_002, text => 'third record gamma' },
+	);
+	my $calls = 0;
+	my $fail_at = 2;
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		$calls++;
+		return { ok => 0, error => 'down' } if $fail_at && $calls == $fail_at;
+		my @emb = map {
+			my @v = (0, 0, 0);
+			$v[0] = 1 if /first/i; $v[1] = 1 if /second/i; $v[2] = 1 if /third/i;
+			[ @v ];
+		} @{$texts || []};
+		return { ok => 1, dim => 3, embeddings => \@emb };
+	};
+	my $failed = subs::memory_index_build({ documents => \@p_docs, path => $p_path,
+		backend => 'ollama', model => 'fake-mini', source_watermark => 1, batch => 1 });
+	ok(!$failed->{'ok'}, 'a build that fails on its second batch reports failure');
+	ok(-f "$p_path.partial.json", 'the completed first batch is kept in the sidecar');
+	$fail_at = 0;
+	$calls = 0;
+	$subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	my $resumed = subs::memory_index_build({ documents => \@p_docs, path => $p_path,
+		backend => 'ollama', model => 'fake-mini', source_watermark => 1, batch => 1 });
+	ok($resumed->{'ok'}, 'the resumed build succeeds');
+	is($resumed->{'embedded'}, 2, 'embedding only the two chunks the failure left');
+	is($calls, 2, 'with one call per remaining chunk');
+	ok(!-f "$p_path.partial.json", 'and removes the sidecar on success');
+}
 
 done_testing();

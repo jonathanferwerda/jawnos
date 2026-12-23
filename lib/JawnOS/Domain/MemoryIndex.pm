@@ -30,10 +30,12 @@ use Digest::SHA qw(sha256_hex);
 use File::Basename qw(dirname);
 use Fcntl qw(:flock);
 use Time::HiRes qw(time);
+use Mojo::JSON qw(encode_json decode_json);
 
 our $MEMORY_INDEX_MODEL       = 'granite-embedding:278m';
-# Version 3 keeps raw local text and vectors (no index-side privacy filter).
-our $MEMORY_INDEX_VERSION     = 3;
+# Version 4 adds title_words (a title boost in the lexical half); an older
+# index upgrades in place on its next build (vectors are reused by text_hash).
+our $MEMORY_INDEX_VERSION     = 4;
 our $MEMORY_INDEX_MAX_CHARS   = 1200;
 our $MEMORY_INDEX_OVERLAP     = 120;
 # A chunk is one bounded part plus its header, so it can never hold more than
@@ -46,6 +48,19 @@ our $MEMORY_INDEX_QUERY_WORDS = 80;
 our $MEMORY_INDEX_LIMIT       = 8;
 our $MEMORY_INDEX_SOURCE_CAP  = 5000;
 our $MEMORY_INDEX_EXCERPT     = 300;
+
+# Query-time caches and the optional PDL matrix product. The schema flags are
+# cached by the db file's shape, query embeddings by model and text, and a
+# large row set is narrowed to its lexical and BM25 leaders before vectors are
+# unpacked.
+our %MEMORY_INDEX_SCHEMA_CACHE;
+our %MEMORY_INDEX_EMBED_CACHE;
+my @MEMORY_INDEX_EMBED_CACHE_ORDER;
+our $MEMORY_INDEX_EMBED_CACHE_MAX = 128;
+our $MEMORY_INDEX_EMBED_CACHE_TTL = 600;
+our $MEMORY_INDEX_CANDIDATE_CAP  = 512;
+my $MEMORY_INDEX_PDL;
+my $MEMORY_INDEX_PDL_CHECKED = 0;
 
 # Words that carry no record. Kept local because this index is a reader, not
 # another writer to the Guide's vocabulary.
@@ -97,6 +112,59 @@ sub memory_index_model {
 sub memory_index_text_hash {
 	my ($text) = @_;
 	return sha256_hex(defined $text ? $text : '');
+}
+
+sub _memory_index_pack_vector {
+	my ($array) = @_;
+	return undef unless ref $array eq 'ARRAY';
+	require MIME::Base64;
+	return MIME::Base64::encode_base64(pack('f*', map { 0 + $_ } @{$array}), '');
+}
+
+sub _memory_index_unpack_vector {
+	my ($b64) = @_;
+	return undef unless defined $b64 && !ref $b64 && length $b64;
+	require MIME::Base64;
+	my $bytes = eval { MIME::Base64::decode_base64($b64) };
+	return undef unless defined $bytes && length $bytes;
+	my @v = unpack('f*', $bytes);
+	return \@v;
+}
+
+# Partial vectors from a killed model build live in a sidecar beside the index;
+# a resumed build reuses them and the live index keeps its previous rows until
+# the whole build succeeds.
+sub _memory_index_partial_path {
+	my ($path) = @_;
+	return $path . '.partial.json';
+}
+
+sub _memory_index_partial_read {
+	my ($path, $backend, $model) = @_;
+	my $file = &_memory_index_partial_path($path);
+	return {} unless -f $file;
+	my $raw = eval { local $/; open my $fh, '<', $file or die $!; <$fh> };
+	my $data = defined $raw ? eval { decode_json($raw) } : undef;
+	return {} unless ref $data eq 'HASH';
+	return {} unless ($data->{'version'} // 0) == $MEMORY_INDEX_VERSION
+		&& ($data->{'backend'} // '') eq $backend
+		&& ($data->{'model'} // '') eq $model;
+	return ref $data->{'docs'} eq 'HASH' ? $data->{'docs'} : {};
+}
+
+sub _memory_index_partial_write {
+	my ($path, $backend, $model, $docs) = @_;
+	my $file = &_memory_index_partial_path($path);
+	my $json = encode_json({
+		version => $MEMORY_INDEX_VERSION, backend => $backend, model => $model,
+		updated => int(time()), docs => $docs,
+	});
+	my $tmp = $file . '.tmp.' . $$;
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print {$fh} $json or do { close $fh; unlink $tmp; return 0 };
+	close($fh) or do { unlink $tmp; return 0 };
+	unless (rename($tmp, $file)) { unlink $tmp; return 0; }
+	return 1;
 }
 
 # The index is machine-local, so its chunks, queries and returned excerpts stay
@@ -155,9 +223,9 @@ sub memory_index_words {
 # A local date for a record. The house's zone is the person's calendar; a
 # missing zone falls back to the box's own localtime.
 sub memory_index_when {
-	my ($ts) = @_;
+	my ($ts, $zone) = @_;
 	return '' unless defined $ts && "$ts" =~ /^\d+$/;
-	my $zone = eval { &clock_zone_house() } || 'UTC';
+	$zone = eval { &clock_zone_house() } || 'UTC' unless defined $zone && length $zone;
 	my $text = eval { &clock_zone_text(0 + $ts, $zone, '%A %B %d, %Y') };
 	return $text if defined $text && length $text;
 	my @t = localtime(int($ts) / 1000);
@@ -328,14 +396,15 @@ sub memory_index_chunks {
 	}
 
 	my @chunks;
+	my $zone = eval { &clock_zone_house() } || 'UTC';
 	foreach my $doc ( @docs ) {
 		next unless length($doc->{'uuid'} // '');
 		my $header = $doc->{'source'} eq 'appointment'
 			? 'Appointment ' . ($doc->{'app'} || 'record')
 				. (length($doc->{'type'} // '') ? ' (' . $doc->{'type'} . ')' : '')
-				. ' on ' . (&memory_index_when($doc->{'ts'}) || 'an unknown date') . ': '
+				. ' on ' . (&memory_index_when($doc->{'ts'}, $zone) || 'an unknown date') . ': '
 			: 'Note' . (length($doc->{'app'} // '') ? ' (' . $doc->{'app'} . ')' : '')
-				. ' on ' . (&memory_index_when($doc->{'ts'}) || 'an unknown date') . ': ';
+				. ' on ' . (&memory_index_when($doc->{'ts'}, $zone) || 'an unknown date') . ': ';
 		my $doc_title = $doc->{'title'} // '';
 		my $doc_text = $doc->{'text'} // '';
 		my $parts = &memory_index_split_text($doc_text);
@@ -352,6 +421,7 @@ sub memory_index_chunks {
 				ts       => 0 + $doc->{'ts'},
 				seq      => $seq,
 				title    => $doc_title,
+				title_words => &memory_index_words($doc_title),
 				text     => $text,
 				excerpt  => &memory_index_excerpt($part),
 				words    => &memory_index_words($text . ' ' . $doc_title),
@@ -371,16 +441,102 @@ sub _memory_index_db {
 	});
 	return undef unless $dbh;
 	if ($create) {
-		$dbh->do('create table if not exists chunk (id text primary key, source text, uuid text, app text, ts int, seq int, title text, excerpt text, words text, text_hash text, dim int, vector blob)');
+		$dbh->do('create table if not exists chunk (id text primary key, source text, uuid text, app text, ts int, seq int, title text, title_words text, excerpt text, words text, text_hash text, dim int, vector blob)');
 		$dbh->do('create table if not exists meta (k text primary key, v text)');
+		my $cols = $dbh->selectall_arrayref('pragma table_info(chunk)', { Slice => {} }) || [];
+		unless (grep { ($_->{'name'} // '') eq 'title_words' } @$cols) {
+			$dbh->do('alter table chunk add column title_words text');
+		}
+		$dbh->do('create index if not exists idx_memory_chunk_uuid on chunk(uuid)');
+		$dbh->do('create index if not exists idx_memory_chunk_source on chunk(source, uuid)');
+		$dbh->do('create index if not exists idx_memory_chunk_ts on chunk(ts)');
 		# The FTS5 mirror is optional. An engine without FTS5 still builds the
-		# vector index; the query keeps its cosine+lexical score.
+		# vector index; the query keeps its IDF cosine + lexical score.
 		eval {
 			$dbh->do("create virtual table if not exists chunk_fts using fts5(id, source, app, title, words, tokenize='unicode61')");
 			1;
 		};
 	}
 	return $dbh;
+}
+
+sub _memory_index_pdl_available {
+	return $MEMORY_INDEX_PDL ? 1 : 0 if $MEMORY_INDEX_PDL_CHECKED;
+	$MEMORY_INDEX_PDL_CHECKED = 1;
+	$MEMORY_INDEX_PDL = eval { require PDL; PDL->import; 1 } ? 1 : 0;
+	return $MEMORY_INDEX_PDL ? 1 : 0;
+}
+
+sub _memory_index_schema {
+	my ($dbh, $path) = @_;
+	my @st = stat($path);
+	my @wst = stat("$path-wal");
+	my $key = join(':', $path, $st[9] // 0, $st[7] // 0, $wst[9] // 0, $wst[7] // 0);
+	my $hit = $MEMORY_INDEX_SCHEMA_CACHE{$key};
+	return $hit if ref $hit eq 'HASH';
+	my $cols = $dbh->selectall_arrayref('pragma table_info(chunk)', { Slice => {} }) || [];
+	my $has_title = grep { ($_->{'name'} // '') eq 'title_words' } @$cols;
+	my $schema = {
+		has_title_words => ($has_title ? 1 : 0),
+		fts => &_memory_index_fts_present($dbh),
+	};
+	%MEMORY_INDEX_SCHEMA_CACHE = () if keys %MEMORY_INDEX_SCHEMA_CACHE >= 8;
+	$MEMORY_INDEX_SCHEMA_CACHE{$key} = $schema;
+	return $schema;
+}
+
+sub _memory_index_embed_cached {
+	my ($texts, $model, $opts) = @_;
+	$texts = [] unless ref $texts eq 'ARRAY';
+	return &_semantic_embed($texts, $model, $opts) unless @{$texts};
+	my $m = (defined $model && length $model) ? $model : &memory_index_model();
+	my ($now, $ttl) = (time(), $MEMORY_INDEX_EMBED_CACHE_TTL);
+	my (@out, @miss_idx, @miss_texts, @miss_key);
+	for my $i (0 .. $#{$texts}) {
+		my $raw = defined $texts->[$i] ? "$texts->[$i]" : '';
+		my $key = $m . "\x1f" . sha256_hex($raw);
+		my $hit = $MEMORY_INDEX_EMBED_CACHE{$key};
+		if (ref $hit eq 'HASH' && $hit->{'at'} > $now - $ttl
+			&& ref $hit->{'vector'} eq 'ARRAY') {
+			$out[$i] = [ @{ $hit->{'vector'} } ];
+		}
+		else {
+			push @miss_idx, $i;
+			push @miss_texts, $texts->[$i];
+			push @miss_key, $key;
+		}
+	}
+	my (%result, $dim);
+	if (@miss_idx) {
+		my $r = &_semantic_embed(\@miss_texts, $m, $opts);
+		return $r unless ref $r eq 'HASH' && $r->{'ok'};
+		%result = %{$r};
+		$dim = $r->{'dim'};
+		my $embs = ref $r->{'embeddings'} eq 'ARRAY' ? $r->{'embeddings'} : [];
+		return { ok => 0, error => 'the embedding service returned no vectors' }
+			unless @{$embs} == @miss_idx;
+		for my $j (0 .. $#miss_idx) {
+			my $i = $miss_idx[$j];
+			my $vec = $embs->[$j];
+			$out[$i] = $vec;
+			next unless ref $vec eq 'ARRAY' && @{$vec};
+			$MEMORY_INDEX_EMBED_CACHE{ $miss_key[$j] } = { at => $now, vector => [ map { 0 + $_ } @{$vec} ] };
+			push @MEMORY_INDEX_EMBED_CACHE_ORDER, $miss_key[$j];
+			while (@MEMORY_INDEX_EMBED_CACHE_ORDER > $MEMORY_INDEX_EMBED_CACHE_MAX) {
+				my $old = shift @MEMORY_INDEX_EMBED_CACHE_ORDER;
+				delete $MEMORY_INDEX_EMBED_CACHE{$old} if defined $old;
+			}
+		}
+	}
+	unless (defined $dim) {
+		my $first = $out[0];
+		$dim = ref $first eq 'ARRAY' ? scalar @{$first} : 0;
+	}
+	$result{'embeddings'} = \@out;
+	$result{'dim'} = $dim if defined $dim;
+	$result{'ok'} = 1;
+	$result{'model'} = $m unless defined $result{'model'};
+	return \%result;
 }
 
 sub _memory_index_fts_present {
@@ -437,9 +593,10 @@ sub memory_index_build {
 		unless $dbh;
 
 	my %existing;
-	my $rows = $dbh->selectall_arrayref('select id, text_hash, dim, vector from chunk', { Slice => {} }) || [];
+	my $rows = $dbh->selectall_arrayref(
+		'select id, source, uuid, app, ts, seq, title, title_words, excerpt, words, text_hash, dim, vector from chunk',
+		{ Slice => {} }) || [];
 	foreach my $row ( @{$rows} ) {
-		next unless defined $row->{'vector'} && length $row->{'vector'};
 		$existing{ $row->{'id'} } = $row;
 	}
 	my ($meta_model) = $dbh->selectrow_array('select v from meta where k = ?', undef, 'model');
@@ -448,6 +605,8 @@ sub memory_index_build {
 		|| (defined $meta_backend && length $meta_backend && $meta_backend ne $backend)) {
 		%existing = ();
 	}
+	my %partial = $backend eq 'lexical' ? ()
+		: %{ &_memory_index_partial_read($path, $backend, $model) };
 
 	my (@need, @texts);
 	my $dim = 0;
@@ -459,10 +618,23 @@ sub memory_index_build {
 			$c->{'vector'} = '';
 			next;
 		}
-		if ($old && ($old->{'text_hash'} // '') eq $c->{'hash'}) {
+		if ($old && defined $old->{'vector'} && length $old->{'vector'}
+			&& ($old->{'text_hash'} // '') eq $c->{'hash'}) {
 			$c->{'vector'} = $old->{'vector'};
 			$c->{'dim'} = $old->{'dim'};
 			$dim ||= ($old->{'dim'} // 0);
+		}
+		elsif (ref $partial{ $c->{'id'} } eq 'HASH'
+			&& ($partial{ $c->{'id'} }{'text_hash'} // '') eq $c->{'hash'}) {
+			my $vec = &_memory_index_unpack_vector($partial{ $c->{'id'} }{'vector_f32'});
+			if (ref $vec eq 'ARRAY' && @{$vec}) {
+				$c->{'vector'} = pack('f*', @{$vec});
+				$c->{'dim'} = scalar @{$vec};
+				$dim ||= $c->{'dim'};
+				next;
+			}
+			push @need, $i;
+			push @texts, $c->{'text'};
 		}
 		else {
 			push @need, $i;
@@ -497,34 +669,84 @@ sub memory_index_build {
 				$chunks->[$idx]{'vector'} = pack('f*', @vec);
 				$chunks->[$idx]{'dim'} = scalar @vec;
 				$dim ||= scalar @vec;
+				my $c = $chunks->[$idx];
+				$partial{ $c->{'id'} } = {
+					text_hash => $c->{'hash'}, dim => $c->{'dim'},
+					vector_f32 => &_memory_index_pack_vector(\@vec),
+				};
 			}
+			&_memory_index_partial_write($path, $backend, $model, \%partial);
 			&subs::subprocessor_keepalive();
 		}
 	}
 
 	$dbh->begin_work;
-	$dbh->do('delete from chunk');
-	my $ins = $dbh->prepare('insert or replace into chunk (id, source, uuid, app, ts, seq, title, excerpt, words, text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?,?,?,?)');
+	my $ins = $dbh->prepare('insert or replace into chunk (id, source, uuid, app, ts, seq, title, title_words, excerpt, words, text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?,?,?,?,?)');
+	my $same_row = sub {
+		my ($c, $o) = @_;
+		return 0 unless ref $o eq 'HASH';
+		return 0 if $backend ne 'lexical'
+			&& !(defined $o->{'vector'} && length $o->{'vector'});
+		return 0 unless ($o->{'source'} // '') eq ($c->{'source'} // '')
+			&& ($o->{'uuid'} // '') eq ($c->{'uuid'} // '')
+			&& ($o->{'app'} // '') eq ($c->{'app'} // '')
+			&& int($o->{'ts'} // 0) == int($c->{'ts'} // 0)
+			&& int($o->{'seq'} // 0) == int($c->{'seq'} // 0)
+			&& ($o->{'title'} // '') eq ($c->{'title'} // '')
+			&& ($o->{'title_words'} // '') eq ($c->{'title_words'} // '')
+			&& ($o->{'excerpt'} // '') eq ($c->{'excerpt'} // '')
+			&& ($o->{'words'} // '') eq ($c->{'words'} // '')
+			&& ($o->{'text_hash'} // '') eq ($c->{'hash'} // '')
+			&& int($o->{'dim'} // 0) == int($c->{'dim'} // 0);
+	};
 	my $n = 0;
-	my @written;
+	my (%current_ids, %record_keys, @changed_ids, @changed_rows, @written);
 	foreach my $c ( @{$chunks} ) {
 		next unless defined $c->{'vector'} || $backend eq 'lexical';
-		$ins->execute(
-			$c->{'id'}, $c->{'source'}, $c->{'uuid'}, $c->{'app'}, $c->{'ts'}, $c->{'seq'},
-			$c->{'title'}, $c->{'excerpt'}, $c->{'words'}, $c->{'hash'},
-			$c->{'dim'} // 0, ($c->{'vector'} // '')
-		);
+		$current_ids{ $c->{'id'} } = 1;
+		$record_keys{ ($c->{'source'} // '') . ':' . ($c->{'uuid'} // '') } = 1;
 		push @written, $c;
 		$n++;
+		my $old = $existing{ $c->{'id'} };
+		next if $old && $same_row->($c, $old);
+		$ins->execute(
+			$c->{'id'}, $c->{'source'}, $c->{'uuid'}, $c->{'app'}, $c->{'ts'}, $c->{'seq'},
+			$c->{'title'}, $c->{'title_words'}, $c->{'excerpt'}, $c->{'words'}, $c->{'hash'},
+			$c->{'dim'} // 0, ($c->{'vector'} // '')
+		);
+		push @changed_ids, $c->{'id'};
+		push @changed_rows, $c;
 	}
 	$ins->finish;
+	my @removed_ids = grep { !$current_ids{$_} } keys %existing;
+	if (@removed_ids) {
+		my $del = $dbh->prepare('delete from chunk where id = ?');
+		if ($del) {
+			$del->execute($_) for @removed_ids;
+			$del->finish;
+		}
+	}
 
 	my $fts = 0;
-	if (defined $dbh->do('delete from chunk_fts')) {
-		my $fins = $dbh->prepare('insert into chunk_fts (id, source, app, title, words) values (?,?,?,?,?)');
+	if (&_memory_index_fts_present($dbh)) {
+		my @fts_rows = @changed_rows;
+		my @fts_delete = (@changed_ids, @removed_ids);
+		if ($n > 0) {
+			my $fts_count = $dbh->selectrow_array('select count(*) from chunk_fts') // 0;
+			if ($fts_count == 0) { @fts_rows = @written; @fts_delete = @removed_ids; }
+		}
+		my $del_fts = $dbh->prepare('delete from chunk_fts where id = ?');
+		my $ok_fts = $del_fts ? 1 : 0;
+		if ($del_fts) {
+			for my $id (@fts_delete) {
+				unless ($del_fts->execute($id)) { $ok_fts = 0; last; }
+			}
+			$del_fts->finish;
+		}
+		my $fins = $ok_fts ? $dbh->prepare('insert into chunk_fts (id, source, app, title, words) values (?,?,?,?,?)') : undef;
 		if ($fins) {
 			$fts = 1;
-			foreach my $c ( @written ) {
+			foreach my $c ( @fts_rows ) {
 				unless ($fins->execute($c->{'id'}, $c->{'source'} // '', $c->{'app'} // '', $c->{'title'} // '', $c->{'words'} // '')) {
 					$fts = 0;
 					last;
@@ -536,6 +758,7 @@ sub memory_index_build {
 
 	my %meta = (
 		model => $model, backend => $backend, count => $n, dim => $dim,
+		records => scalar(keys %record_keys),
 		built_at => &rightNow(), source_watermark => &memory_index_source_watermark($opts),
 		version => $MEMORY_INDEX_VERSION, fts => $fts,
 	);
@@ -544,6 +767,10 @@ sub memory_index_build {
 	}
 	$dbh->commit;
 	$dbh->disconnect;
+	unlink &_memory_index_partial_path($path);
+	%MEMORY_INDEX_EMBED_CACHE = ();
+	@MEMORY_INDEX_EMBED_CACHE_ORDER = ();
+	%MEMORY_INDEX_SCHEMA_CACHE = ();
 	return {
 		ok => 1, path => $path, model => $model, backend => $backend, count => $n,
 		embedded => scalar @need, dim => $dim, seconds => time - $started, fts => $fts,
@@ -606,6 +833,90 @@ sub memory_index_record_text {
 # Query by meaning. The score is the same hybrid shape the code index uses:
 # cosine, the query's own words, and (when FTS5 is present) BM25. A model
 # outage degrades to the lexical half rather than failing the turn.
+# Read a bounded set of matched records live in two queries (one per source),
+# under the same visibility and privacy rules as memory_index_record_text.
+# Returns key => live row hash; a missing key means hidden or unreadable.
+sub _memory_index_live_batch {
+	my ($rows, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $device = $opts->{'device'} // '';
+	my $deleted = eval { &notes_delete_marker() } || 'deleting';
+	my (%want_note, %want_appt);
+	foreach my $r ( @{$rows || []} ) {
+		my $uuid = $r->{'uuid'} // '';
+		next unless length $uuid;
+		my $source = $r->{'source'} // '';
+		$want_note{$uuid} = 1 if $source eq 'note';
+		$want_appt{$uuid} = 1 if $source eq 'appointment';
+	}
+	my %out;
+	return \%out unless %want_note || %want_appt;
+	my $zone = eval { &clock_zone_house() } || 'UTC';
+	if (%want_note) {
+		my @ids = sort keys %want_note;
+		for (my $i = 0; $i < @ids; $i += 400) {
+			my $last = $i + 399 < $#ids ? $i + 399 : $#ids;
+			my @slice = @ids[$i .. $last];
+			my $ph = join(',', ('?') x scalar @slice);
+			my $found = eval {
+				&db_query("select uuid, app, timestamp, text, ost from notes where uuid in ($ph)", @slice)->hashes
+			} || [];
+			foreach my $row ( @{$found} ) {
+				next unless ref $row eq 'HASH';
+				my $uuid = $row->{'uuid'} // '';
+				next unless length $uuid;
+				next if ($row->{'ost'} // '') eq $deleted;
+				my $app = $row->{'app'} // '';
+				next if length $app && &app_hidden_now($app);
+				my $text = $row->{'text'} // '';
+				next unless &memory_index_readable($text);
+				$out{'note:' . $uuid} = {
+					ok => 1, source => 'note', uuid => $uuid, app => $app,
+					ts => 0 + ($row->{'timestamp'} // 0),
+					title => &memory_index_title($text, $app || 'note'),
+					text => $text, excerpt => &memory_index_excerpt($text),
+					when => &memory_index_when($row->{'timestamp'}, $zone),
+				};
+			}
+		}
+	}
+	if (%want_appt) {
+		my $private_ok = (eval { &private_reachable_now() } && eval { &private_revealed($device) }) ? 1 : 0;
+		my @ids = sort keys %want_appt;
+		for (my $i = 0; $i < @ids; $i += 400) {
+			my $last = $i + 399 < $#ids ? $i + 399 : $#ids;
+			my @slice = @ids[$i .. $last];
+			my $ph = join(',', ('?') x scalar @slice);
+			my $found = eval {
+				&db_query("select * from appointments where uuid in ($ph)", @slice)->hashes
+			} || [];
+			foreach my $row ( @{$found} ) {
+				next unless ref $row eq 'HASH';
+				my $uuid = $row->{'uuid'} // '';
+				next unless length $uuid;
+				next if ($row->{'ost'} // '') eq $deleted;
+				my $app = $row->{'app'} // '';
+				next if length $app && &app_hidden_now($app);
+				next if &appointment_private_now($row) && !$private_ok;
+				my $text = join(' ', grep { defined && length } (
+					$row->{'notes'}, $row->{'start_notes'}, $row->{'end_notes'}
+				));
+				$text =~ s/\s+/ /g;
+				$text =~ s/^\s+|\s+$//g;
+				next unless &memory_index_readable($text);
+				$out{'appointment:' . $uuid} = {
+					ok => 1, source => 'appointment', uuid => $uuid, app => $app,
+					ts => 0 + ($row->{'timestamp'} // 0),
+					title => &memory_index_title($text, ($row->{'type'} // '') || $app || 'appointment'),
+					text => $text, excerpt => &memory_index_excerpt($text),
+					when => &memory_index_when($row->{'timestamp'}, $zone),
+				};
+			}
+		}
+	}
+	return \%out;
+}
+
 sub memory_index_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -624,11 +935,14 @@ sub memory_index_query {
 	$limit = 1 if $limit < 1;
 	$limit = 20 if $limit > 20;
 	my $min_score = defined $opts->{'min_score'} ? $opts->{'min_score'} + 0 : 0;
-	my $rows = $dbh->selectall_arrayref('select id, source, uuid, app, ts, seq, title, excerpt, words, dim, vector from chunk', { Slice => {} }) || [];
-	my $fts = &_memory_index_fts_present($dbh);
+	my $schema = &_memory_index_schema($dbh, $path);
+	my $title_col = $schema->{'has_title_words'} ? ', title_words' : '';
+	my $rows = $dbh->selectall_arrayref(
+		'select id, source, uuid, app, ts, seq, title, excerpt, words, dim' . $title_col . ' from chunk',
+		{ Slice => {} }) || [];
+	my @terms = grep { length } split /\s+/, &memory_index_words($text, $MEMORY_INDEX_QUERY_WORDS);
 	my %bm25;
-	if ($fts) {
-		my @terms = split /\s+/, &memory_index_words($text, $MEMORY_INDEX_QUERY_WORDS);
+	if ($schema->{'fts'}) {
 		my $match = &_memory_index_fts_match(\@terms);
 		if (length $match) {
 			my $frows = $dbh->selectall_arrayref(
@@ -641,13 +955,15 @@ sub memory_index_query {
 			}
 		}
 	}
-	$dbh->disconnect();
-	return { ok => 1, model => $model, backend => $backend, matches => [] } unless @{$rows};
+	if (!@{$rows}) {
+		$dbh->disconnect();
+		return { ok => 1, model => $model, backend => $backend, matches => [] };
+	}
 
 	my @query_vec;
 	my $degraded = 0;
 	if ($backend ne 'lexical') {
-		my $emb = &_semantic_embed([$text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
+		my $emb = &_memory_index_embed_cached([$text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
 		if (ref $emb eq 'HASH' && $emb->{'ok'}) {
 			@query_vec = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
 			&_semantic_normalize(\@query_vec);
@@ -656,50 +972,216 @@ sub memory_index_query {
 			$degraded = 1;
 		}
 	}
-	my @terms = grep { length } split /\s+/, &memory_index_words($text, $MEMORY_INDEX_QUERY_WORDS);
-	my %term = map { $_ => 1 } @terms;
-	my ($bm_min, $bm_max);
-	if (%bm25) {
-		$bm_min = $bm_max = (values %bm25)[0];
-		foreach my $v ( values %bm25 ) {
-			$bm_min = $v if $v < $bm_min;
-			$bm_max = $v if $v > $bm_max;
+
+	# IDF-weighted lexical analysis over the row set; title words come first in
+	# the haystack so a title match is the stronger signal.
+	my %title_cache;
+	my $nrows = scalar @{$rows};
+	my @df = (0) x scalar @terms;
+	foreach my $row ( @{$rows} ) {
+		my $tw = $row->{'title_words'};
+		unless (defined $tw) {
+			my $title = $row->{'title'} // '';
+			$tw = $title_cache{$title};
+			unless (defined $tw) {
+				$tw = &memory_index_words($title);
+				$title_cache{$title} = $tw;
+			}
+		}
+		my $hay = ' ' . $tw . ' ' . ($row->{'words'} // '') . ' ';
+		my $tw_end = length($tw) + 2;
+		my (@hits, $title_hits);
+		$title_hits = 0;
+		for my $ti (0 .. $#terms) {
+			my $pos = index($hay, " $terms[$ti] ");
+			next if $pos < 0;
+			push @hits, $ti;
+			$df[$ti]++;
+			$title_hits++ if $pos < $tw_end;
+		}
+		$row->{'__hits'} = \@hits;
+		$row->{'__title_hits'} = $title_hits;
+	}
+	my @idf = map {
+		$df[$_] > 0 ? log(1 + ($nrows - $df[$_] + 0.5) / ($df[$_] + 0.5)) : 0
+	} 0 .. $#terms;
+	my $idf_total = 0;
+	$idf_total += $_ for @idf;
+	my $lex_signal = $idf_total > 0 ? 1 : 0;
+	my $term_count = scalar @terms;
+	foreach my $row ( @{$rows} ) {
+		my $sum = 0;
+		$sum += $idf[$_] for @{ $row->{'__hits'} || [] };
+		my $base = $idf_total > 0 ? $sum / $idf_total : 0;
+		my $title_share = $term_count > 0 ? (($row->{'__title_hits'} // 0) / $term_count) : 0;
+		$row->{'__lex'} = $base > 0 ? $base + (1 - $base) * 0.15 * $title_share : 0;
+	}
+
+	my (%lex_rank, %bm_rank, %vec_rank);
+	my @lex_order = sort {
+		($rows->[$b]{'__lex'} // 0) <=> ($rows->[$a]{'__lex'} // 0)
+			|| ($rows->[$a]{'id'} // '') cmp ($rows->[$b]{'id'} // '')
+	} grep { ($rows->[$_]{'__lex'} // 0) > 0 } 0 .. $#$rows;
+	{
+		my ($last, $last_rank);
+		for my $i (0 .. $#lex_order) {
+			my $r = $lex_order[$i];
+			my $v = $rows->[$r]{'__lex'} // 0;
+			if (defined $last && abs($v - $last) <= 1e-9) {
+				$lex_rank{ $rows->[$r]{'id'} } = $last_rank;
+			}
+			else {
+				$lex_rank{ $rows->[$r]{'id'} } = $i;
+				$last_rank = $i;
+				$last = $v;
+			}
 		}
 	}
+	my @bm_order = sort {
+		($bm25{ $rows->[$b]{'id'} } // -1) <=> ($bm25{ $rows->[$a]{'id'} } // -1)
+			|| ($rows->[$a]{'id'} // '') cmp ($rows->[$b]{'id'} // '')
+	} grep { exists $bm25{ $rows->[$_]{'id'} } } 0 .. $#$rows;
+	{
+		my ($last, $last_rank);
+		for my $i (0 .. $#bm_order) {
+			my $r = $bm_order[$i];
+			my $v = $bm25{ $rows->[$r]{'id'} } // 0;
+			if (defined $last && abs($v - $last) <= 1e-9) {
+				$bm_rank{ $rows->[$r]{'id'} } = $last_rank;
+			}
+			else {
+				$bm_rank{ $rows->[$r]{'id'} } = $i;
+				$last_rank = $i;
+				$last = $v;
+			}
+		}
+	}
+
+	my $lex_only = ($backend eq 'lexical' || !@query_vec) ? 1 : 0;
 	my %best;
-	foreach my $row ( @{$rows} ) {
-		my $cos = 0;
-		if (@query_vec && ($row->{'dim'} // 0) == scalar @query_vec && length($row->{'vector'} // '')) {
-			my @vec = unpack('f*', $row->{'vector'});
-			if (@vec == @query_vec) {
-				for my $i ( 0 .. $#query_vec ) { $cos += $vec[$i] * $query_vec[$i] }
-			}
-		}
-		my %have = map { $_ => 1 } split /\s+/, ($row->{'words'} // '');
-		my $hit = 0;
-		foreach my $t ( @terms ) { $hit++ if $have{$t} }
-		my $lex = @terms ? $hit / scalar @terms : 0;
-		my $score;
-		if ($backend eq 'lexical' || (!@query_vec && $degraded)) {
-			$score = $lex;
-		}
-		elsif ($fts && %bm25) {
-			my $bn = 0;
-			if (defined $bm_max && exists $bm25{ $row->{'id'} }) {
-				$bn = ($bm_max > $bm_min)
-					? ($bm25{ $row->{'id'} } - $bm_min) / ($bm_max - $bm_min)
-					: 1;
-			}
-			$score = 0.6 * $cos + 0.2 * $lex + 0.2 * $bn;
-		}
-		else {
-			$score = 0.75 * $cos + 0.25 * $lex;
-		}
-		next if $score <= 0;
-		next if $score < $min_score;
+	my $remember = sub {
+		my ($row, $score) = @_;
+		return if $score <= 0 || $score < $min_score;
 		my $key = ($row->{'source'} // '') . ':' . ($row->{'uuid'} // '');
 		if (!$best{$key} || $score > $best{$key}{'score'}) {
 			$best{$key} = { %{$row}, score => $score };
+		}
+	};
+	if ($lex_only) {
+		$dbh->disconnect();
+		foreach my $row ( @{$rows} ) {
+			$remember->($row, $row->{'__lex'} // 0);
+		}
+	}
+	else {
+		my @cand;
+		if (@{$rows} > $MEMORY_INDEX_CANDIDATE_CAP && ($lex_signal || @bm_order)) {
+			my $half = int($MEMORY_INDEX_CANDIDATE_CAP / 2);
+			$half = 1 if $half < 1;
+			my %seen;
+			my $lex_last = $#lex_order < $half - 1 ? $#lex_order : $half - 1;
+			if ($lex_last >= 0) {
+				foreach my $i ( @lex_order[0 .. $lex_last] ) {
+					next unless defined $i;
+					push @cand, $rows->[$i] unless $seen{$i}++;
+				}
+			}
+			my $bm_last = $#bm_order < $half - 1 ? $#bm_order : $half - 1;
+			if ($bm_last >= 0) {
+				foreach my $i ( @bm_order[0 .. $bm_last] ) {
+					next unless defined $i;
+					push @cand, $rows->[$i] unless $seen{$i}++;
+				}
+			}
+		}
+		else {
+			@cand = @{$rows};
+		}
+		# Fetch vectors only for the candidates; PDL does the matrix product
+		# when it is installed.
+		my %vec_by_id;
+		my @cand_ids = map { $_->{'id'} } @cand;
+		for (my $i = 0; $i < @cand_ids; $i += 400) {
+			my $last = $i + 399 < $#cand_ids ? $i + 399 : $#cand_ids;
+			my @slice = @cand_ids[$i .. $last];
+			my $ph = join(',', ('?') x scalar @slice);
+			my $vrows = $dbh->selectall_arrayref(
+				"select id, dim, vector from chunk where id in ($ph)",
+				{ Slice => {} }, @slice) || [];
+			$vec_by_id{ $_->{'id'} } = $_ for grep { ref $_ eq 'HASH' } @{$vrows};
+		}
+		$dbh->disconnect();
+		my @valid;
+		foreach my $row ( @cand ) {
+			my $v = $vec_by_id{ $row->{'id'} };
+			next unless $v && (($v->{'dim'} // 0) == scalar @query_vec) && length($v->{'vector'} // '');
+			my @vec = unpack('f*', $v->{'vector'});
+			next unless @vec && @vec == @query_vec;
+			push @valid, [ $row, \@vec ];
+		}
+		if (!@valid) {
+			foreach my $row ( @{$rows} ) {
+				$remember->($row, $row->{'__lex'} // 0);
+			}
+		}
+		else {
+			my @dots;
+			my $done = 0;
+			if (&_memory_index_pdl_available()) {
+				my $d = eval {
+					my $mat = pdl([ map { $_->[1] } @valid ]);
+					my $v = pdl([ map { [$_] } @query_vec ]);
+					[ ($mat x $v)->list ];
+				};
+				if (ref $d eq 'ARRAY' && @$d == @valid) { @dots = @$d; $done = 1; }
+			}
+			unless ($done) {
+				for my $i (0 .. $#valid) {
+					my $vec = $valid[$i][1];
+					my $sum = 0;
+					$sum += $vec->[$_] * $query_vec[$_] for 0 .. $#query_vec;
+					$dots[$i] = $sum;
+				}
+			}
+			my @vorder = sort {
+				($dots[$b] // 0) <=> ($dots[$a] // 0)
+					|| ($valid[$a][0]{'id'} // '') cmp ($valid[$b][0]{'id'} // '')
+			} 0 .. $#valid;
+			my ($last, $last_rank);
+			for my $i (0 .. $#vorder) {
+				my $r = $vorder[$i];
+				my $id = $valid[$r][0]{'id'} // '';
+				my $v = $dots[$r] // 0;
+				if (defined $last && abs($v - $last) <= 0.01) {
+					$vec_rank{$id} = $last_rank;
+				}
+				else {
+					$vec_rank{$id} = $i;
+					$last_rank = $i;
+					$last = $v;
+				}
+			}
+			my $RRF_K = 60;
+			my %weight = keys %bm_rank
+				? ( vec => 0.4, lex => 0.3, bm25 => 0.3 )
+				: ( vec => 0.6, lex => 0.4 );
+			$weight{'lex'} = 0 unless $lex_signal;
+			$weight{'bm25'} = 0 unless keys %bm_rank;
+			my $max_rrf = 0;
+			$max_rrf += ($weight{$_} / ($RRF_K + 1)) for grep { $weight{$_} > 0 } qw(vec lex bm25);
+			$max_rrf = 1 unless $max_rrf > 0;
+			foreach my $i (0 .. $#valid) {
+				my $row = $valid[$i][0];
+				my $id = $row->{'id'} // '';
+				my $rrf = 0;
+				$rrf += $weight{'vec'} / ($RRF_K + 1 + $vec_rank{$id})
+					if $weight{'vec'} > 0 && defined $vec_rank{$id};
+				$rrf += $weight{'lex'} / ($RRF_K + 1 + $lex_rank{$id})
+					if $weight{'lex'} > 0 && defined $lex_rank{$id};
+				$rrf += $weight{'bm25'} / ($RRF_K + 1 + $bm_rank{$id})
+					if $weight{'bm25'} > 0 && defined $bm_rank{$id};
+				$remember->($row, $rrf / $max_rrf);
+			}
 		}
 	}
 	my @ordered = sort {
@@ -707,29 +1189,35 @@ sub memory_index_query {
 	} values %best;
 	my @out;
 	my $allow_index_text = $opts->{'allow_index_text'} ? 1 : 0;
-	foreach my $row ( @ordered ) {
-		last if @out >= $limit;
-		my $live = &memory_index_record_text($row->{'source'}, $row->{'uuid'}, {
-			device => ($opts->{'device'} // ''),
-		});
-		if (ref $live ne 'HASH' || !$live->{'ok'}) {
-			# A test or benchmark over an explicit document list has no live row
-			# to read. That seam may use the indexed excerpt; a real build never
-			# does, so a stale or hidden record cannot be named.
-			next unless $allow_index_text;
-			$live = {
-				ok => 1, source => $row->{'source'}, uuid => $row->{'uuid'},
-				app => $row->{'app'}, ts => $row->{'ts'}, title => $row->{'title'},
-				excerpt => $row->{'excerpt'}, when => &memory_index_when($row->{'ts'}),
+	my $i = 0;
+	while ($i < @ordered && @out < $limit) {
+		my $last = $i + 49 < $#ordered ? $i + 49 : $#ordered;
+		my @batch = @ordered[$i .. $last];
+		$i = $last + 1;
+		my $live_map = &_memory_index_live_batch(\@batch, { device => ($opts->{'device'} // '') });
+		foreach my $row ( @batch ) {
+			last if @out >= $limit;
+			my $key = ($row->{'source'} // '') . ':' . ($row->{'uuid'} // '');
+			my $live = $live_map->{$key};
+			if (ref $live ne 'HASH' || !$live->{'ok'}) {
+				# A test or benchmark over an explicit document list has no live row
+				# to read. That seam may use the indexed excerpt; a real build never
+				# does, so a stale or hidden record cannot be named.
+				next unless $allow_index_text;
+				$live = {
+					ok => 1, source => $row->{'source'}, uuid => $row->{'uuid'},
+					app => $row->{'app'}, ts => $row->{'ts'}, title => $row->{'title'},
+					excerpt => $row->{'excerpt'}, when => &memory_index_when($row->{'ts'}),
+				};
+			}
+			push @out, {
+				source => $live->{'source'}, uuid => $live->{'uuid'}, app => $live->{'app'},
+				ts => $live->{'ts'},
+				title => ($live->{'title'} // ''),
+				excerpt => ($live->{'excerpt'} // ''),
+				when => $live->{'when'}, score => $row->{'score'},
 			};
 		}
-		push @out, {
-			source => $live->{'source'}, uuid => $live->{'uuid'}, app => $live->{'app'},
-			ts => $live->{'ts'},
-			title => ($live->{'title'} // ''),
-			excerpt => ($live->{'excerpt'} // ''),
-			when => $live->{'when'}, score => $row->{'score'},
-		};
 	}
 	return {
 		ok => 1, model => $model, backend => $backend, path => $path,
@@ -745,8 +1233,14 @@ sub memory_index_report {
 	return { ok => 0, path => $path, error => 'not built' } unless $dbh;
 	my $meta = $dbh->selectall_arrayref('select k, v from meta', { Slice => {} }) || [];
 	my %m = map { $_->{'k'} => $_->{'v'} } @{$meta};
-	my ($count) = $dbh->selectrow_array('select count(*) from chunk');
-	my ($records) = $dbh->selectrow_array("select count(distinct source || ':' || uuid) from chunk");
+	my $count = defined $m{'count'} ? 0 + $m{'count'} : 0;
+	unless (defined $m{'count'}) {
+		($count) = $dbh->selectrow_array('select count(*) from chunk');
+	}
+	my $records = defined $m{'records'} ? 0 + $m{'records'} : undef;
+	unless (defined $records) {
+		($records) = $dbh->selectrow_array("select count(distinct source || ':' || uuid) from chunk");
+	}
 	my $fts = &_memory_index_fts_present($dbh);
 	$dbh->disconnect;
 	return {

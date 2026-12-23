@@ -165,11 +165,14 @@ like(read_file("$root/lib/JawnOS/Domain/CodeIndex.pm"),
 
 	local *subs::semantic_index_stale = sub { return 0 };
 	ok(!&subs::semantic_index_due(), 'a current index before its cadence is not due');
+	ok(!&subs::semantic_index_due(), 'the cached stale probe answers within its interval');
 
+	$now += $subs::SEMANTIC_STALE_PROBE_EVERY + 1;
 	local *subs::semantic_index_stale = sub { return 1 };
 	ok(&subs::semantic_index_due(), 'a stale help catalogue is due before its cadence');
 
 	# The 5-minute failure backoff still wins over staleness.
+	$now = 2000;
 	$report = { at => 1000, ok => 0, attempt => 1999 };
 	ok(!&subs::semantic_index_due(), 'the failure backoff stops a stale rebuild retry');
 

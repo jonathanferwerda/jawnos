@@ -72,9 +72,29 @@ setting `mail/memory_index_model` overrides it per house; on a machine with a
 local CPU, `all-minilm` builds and queries several times faster. The code index
 keeps the same granite model, so the hub loads one embedder for both.
 
-The query score is the same hybrid shape the code index uses: cosine, the
-query's own words, and BM25 when SQLite has FTS5. A model outage degrades to
-the lexical half and sets `degraded => 1`; it does not fail the turn.
+The query score is the hybrid shape the code index uses, now with IDF weights
+and rank fusion: cosine, an IDF-weighted lexical score over the chunk's words
+plus a lighter title-words match, and BM25 when SQLite has FTS5, are ranked
+separately and fused by reciprocal rank fusion (k=60, 0.40 vector / 0.30
+lexical / 0.30 BM25; without FTS5 0.60 / 0.40). The lexical half compares the
+stored words as one haystack instead of rebuilding a hash per row, and query
+embeddings are cached by model and text. A model outage degrades to the
+lexical half and sets `degraded => 1`; it does not fail the turn.
+
+A query fetches only metadata first, narrows a large index to the lexical and
+BM25 leaders, then fetches and unpacks vectors for the candidate set (PDL is
+used when installed). Top matches are read live in batched `uuid in (...)`
+queries per source instead of one query per match, and `memory_index_when` uses
+one zone lookup per build/query.
+
+The build is incremental in the DNA sense: it reads each row's metadata with
+its vector, upserts only changed rows (including title/line metadata), deletes
+removed ids, keeps the FTS mirror in step with the delta, and stores the record
+and chunk counts in `meta`. A model build keeps each completed embedding batch
+in a sidecar beside the index, so a killed build resumes instead of starting
+over; the old index stays readable until the new one is committed. Version 4
+adds `title_words` and upgrades an existing index in place while reusing its
+vectors.
 
 ## How the Guide uses it
 
@@ -112,11 +132,10 @@ perl -Ilib qa/memory-index/bench.pl --models all-minilm,granite-embedding:278m -
 ```
 
 The self-test uses the lexical backend and needs no Ollama. On the committed
-fixture (27 queries), lexical, `all-minilm` and `granite-embedding:278m` each
-ranked 25/27 at top-1 with MRR 0.963. The two misses are the same topic filed
-twice (a note and an appointment), so the right topic is first either way. The
+fixture (27 queries), the `all-minilm` run after the IDF/RRF/title-words change
+ranked 27/27 at top-1 with MRR 1.000; the lexical self-test still passes. The
 `dense-list` query puts its phrase past the old 80-word lexical ceiling; the
-lexical half now indexes the whole bounded chunk and answers it. `all-minilm`
+lexical half indexes the whole bounded chunk and answers it. `all-minilm`
 built and queried faster on a local CPU. The house default is granite because
 its embed hub already serves that model for code; the setting moves a machine
 to `all-minilm` when build speed matters more than keeping one model warm.

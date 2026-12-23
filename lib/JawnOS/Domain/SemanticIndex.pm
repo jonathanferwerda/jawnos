@@ -53,6 +53,10 @@ my $SEMANTIC_STALE_COOLDOWN = 5 * 60 * 1000;
 # cooldown above; this keeps the probe itself off the minute loop.
 our $SEMANTIC_STALE_PROBE_AT = 0;
 our $SEMANTIC_STALE_PROBE_EVERY = 5 * 60 * 1000;
+# The stale catalogue hash (and learned-turn query) is the expensive part of
+# the due check; cache its result for the same probe interval as the tick.
+our $SEMANTIC_DUE_STALE_AT = 0;
+our $SEMANTIC_DUE_STALE_RESULT = 0;
 
 # Off pauses the scheduled rebuild without losing the cadence; Run now still
 # works, and the index that exists keeps answering.
@@ -160,12 +164,18 @@ sub semantic_index_due {
 	# A failed run leaves `at` where it was; the attempt marker keeps the tick
 	# from retrying a broken build every minute.
 	return 0 if $attempt && !$report->{'ok'} && ($now - $attempt) < 5 * 60 * 1000;
+	return 1 if !$at || $now >= $at + $interval;
 	# A help-topic change (or a new learned turn) marks the catalogue hash stale;
-	# rebuild on the next tick rather than waiting out the cadence. The backoff
-	# above still keeps a failing build from hammering the model.
-	return 1 if eval { &subs::semantic_index_stale({ learned => 1 }) };
-	return 1 unless $at;
-	return $now >= $at + $interval ? 1 : 0;
+	# rebuild rather than waiting out the cadence. The probe itself is cached for
+	# the probe interval so the source hash and learned query do not run every
+	# minute; the backoff above still keeps a failing build from hammering the
+	# model.
+	if (!$SEMANTIC_DUE_STALE_AT || ($now - $SEMANTIC_DUE_STALE_AT) >= $SEMANTIC_STALE_PROBE_EVERY) {
+		$SEMANTIC_DUE_STALE_AT = $now;
+		$SEMANTIC_DUE_STALE_RESULT = eval { &subs::semantic_index_stale({ learned => 1 }) } ? 1 : 0;
+	}
+	return 1 if $SEMANTIC_DUE_STALE_RESULT;
+	return 0;
 }
 
 # The slow loop asks this every minute. The cadence is the usual reason; when

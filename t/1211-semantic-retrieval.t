@@ -573,4 +573,101 @@ my @docs = (
 	is($two, $one, 'the catalogue documents are memoised in process');
 }
 
+# ---------------------------------------------------------------- model lexical fusion
+{
+	my $hyb_path = "$dir/model_hybrid_index.json";
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	local *subs::ai_embedding_texts = sub {
+		my ($texts, $model) = @_;
+		return { ok => 1, model => ($model // 'test-embed'), dim => 3,
+			embeddings => [ map { [1, 0, 0] } @{$texts || []} ] };
+	};
+	my @hdocs = (
+		{ id => 'kitchen', app => 'budget', title => 'Accounting', text => 'record a sale ledger entry' },
+		{ id => 'garden', app => 'garden', title => 'Garden', text => 'water the lawn sprinkler' },
+	);
+	my $built = subs::semantic_build({ backend => 'ollama', model => 'test-embed',
+		documents => \@hdocs, path => $hyb_path });
+	ok($built->{'ok'}, 'a model index builds with row words');
+	my $raw = decode_json(read_file($hyb_path));
+	like($raw->{'docs'}[0]{'head_words'} // '', qr/\b(?:sale|record|accounting)\b/,
+		'the model row stores its head words');
+	like($raw->{'docs'}[0]{'body_words'} // '', qr/\bledger\b/,
+		'and its body words');
+	my $q = subs::semantic_query('sale ledger', { path => $hyb_path, limit => 2 });
+	ok($q->{'ok'}, 'the hybrid model query runs');
+	is($q->{'matches'}[0]{'id'}, 'kitchen',
+		'IDF lexical evidence breaks a cosine tie between equal vectors');
+}
+
+# ---------------------------------------------------------------- fuzzy and shared synonyms
+{
+	my $fz_path = "$dir/fuzzy_index.json";
+	my @fdocs = (
+		{ id => 'aardvark', app => 'x', title => 'Other', text => 'water the lawn sprinkler' },
+		{ id => 'fridge', app => 'kitchen', title => 'Refrigerator',
+			text => 'the refrigerator compressor and email contact' },
+	);
+	my $built = subs::semantic_build({ documents => \@fdocs, dim => 128, path => $fz_path });
+	ok($built->{'ok'}, 'the fuzzy fixture builds');
+	my $raw = decode_json(read_file($fz_path));
+	ok(ref $raw->{'vocab'} eq 'ARRAY' && @{ $raw->{'vocab'} },
+		'the hashed index stores its vocabulary');
+	my $typo = subs::semantic_query('refridgerator', { path => $fz_path, limit => 1 });
+	is($typo->{'matches'}[0]{'id'}, 'fridge',
+		'a typo reaches the document through the vocabulary');
+	my $syn = subs::semantic_query('mail', { path => $fz_path, limit => 1 });
+	is($syn->{'matches'}[0]{'id'}, 'fridge',
+		'the shared VoiceFunnel synonym maps mail to email');
+}
+
+# ---------------------------------------------------------------- resumable model build
+{
+	my $rpath = "$dir/resume_index.json";
+	unlink $rpath, "$rpath.partial.json";
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	my $calls = 0;
+	my $fail_at = 2;
+	local *subs::ai_embedding_texts = sub {
+		my ($texts, $model, $opts) = @_;
+		my $batch = (ref $opts eq 'HASH' && $opts->{'batch'}) ? int($opts->{'batch'}) : 32;
+		my $cb = ref $opts eq 'HASH' ? $opts->{'on_batch'} : undef;
+		my @all;
+		my $bi = 0;
+		for (my $i = 0; $i < @{$texts || []}; $i += $batch) {
+			$calls++;
+			return { ok => 0, error => 'down' } if $fail_at && $calls == $fail_at;
+			my $last = $i + $batch - 1 < $#{$texts} ? $i + $batch - 1 : $#{$texts};
+			my @slice = @{$texts}[$i .. $last];
+			my @vecs = map {
+				my @v = (0, 0, 0);
+				$v[0] = 1 if /first/i; $v[1] = 1 if /second/i; $v[2] = 1 if /third/i;
+				[ @v ];
+			} @slice;
+			$cb->($bi, \@vecs) if ref $cb eq 'CODE';
+			push @all, @vecs;
+			$bi++;
+		}
+		return { ok => 1, model => ($model // 'test-embed'), dim => 3, embeddings => \@all };
+	};
+	my @rdocs = (
+		{ id => 'r1', app => 'a', title => 'First', text => 'first record' },
+		{ id => 'r2', app => 'a', title => 'Second', text => 'second record' },
+		{ id => 'r3', app => 'a', title => 'Third', text => 'third record' },
+	);
+	my $failed = subs::semantic_build({ backend => 'ollama', model => 'test-embed',
+		documents => \@rdocs, path => $rpath, batch => 1 });
+	ok(!$failed->{'ok'}, 'a build failing on its second batch fails');
+	ok(-f "$rpath.partial.json", 'the first batch is persisted in the partial sidecar');
+	$fail_at = 0;
+	$calls = 0;
+	$subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	my $resumed = subs::semantic_build({ backend => 'ollama', model => 'test-embed',
+		documents => \@rdocs, path => $rpath, batch => 1 });
+	ok($resumed->{'ok'}, 'the resumed build succeeds');
+	is($resumed->{'embedded'}, 2, 'embedding only the two documents the failure left');
+	is($calls, 2, 'with one batch call per remaining document');
+	ok(!-f "$rpath.partial.json", 'and removes the sidecar on success');
+}
+
 done_testing();

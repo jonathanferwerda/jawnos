@@ -211,22 +211,29 @@ sub _voice_funnel_fuzzy_word($word, $entry) {
 	return $best;
 }
 
+# The person's everyday word often differs from the word the help page uses.
+# Add the doc's word alongside it; the alias is only a matcher hint, never a
+# rewrite of the request sent to the Guide. Exposed so the semantic help index
+# expands the same vocabulary.
+our %VOICE_FUNNEL_SYNONYM = (
+	weigh => 'weight', weight => 'weight', weighing => 'weight',
+	steps => 'walk', step => 'walk', walked => 'walk', walking => 'walk',
+	spend => 'budget', spent => 'budget', spending => 'budget',
+	mail => 'email', emails => 'email', calendar => 'appointments',
+	visit => 'travel', visited => 'travel', trip => 'travel',
+	bike => 'bicycle', shop => 'market', shopping => 'market',
+	# "turn up the volume" names Sound's own subject without saying "sound";
+	# the topic's title is what the match scores highest.
+	volume => 'sound', louder => 'sound', quieter => 'sound',
+);
+
+sub voice_funnel_synonyms {
+	return { %VOICE_FUNNEL_SYNONYM };
+}
+
 sub voice_funnel_match($text) {
 	my $words = &voice_funnel_words($text);
-	# The person's everyday word often differs from the word the help page uses.
-	# Add the doc's word alongside it; the alias is only a matcher hint, never a
-	# rewrite of the request sent to the Guide.
-	my %synonym = (
-		weigh => 'weight', weight => 'weight', weighing => 'weight',
-		steps => 'walk', step => 'walk', walked => 'walk', walking => 'walk',
-		spend => 'budget', spent => 'budget', spending => 'budget',
-		mail => 'email', emails => 'email', calendar => 'appointments',
-		visit => 'travel', visited => 'travel', trip => 'travel',
-		bike => 'bicycle', shop => 'market', shopping => 'market',
-		# "turn up the volume" names Sound's own subject without saying "sound";
-		# the topic's title is what the match scores highest.
-		volume => 'sound', louder => 'sound', quieter => 'sound',
-	);
+	my %synonym = %VOICE_FUNNEL_SYNONYM;
 	foreach my $w (keys %$words) { $words->{ $synonym{$w} } = 1 if $synonym{$w}; }
 	my $flat = lc(defined $text ? $text : '');
 	$flat =~ s/[^\p{L}\p{N}]+/ /g;

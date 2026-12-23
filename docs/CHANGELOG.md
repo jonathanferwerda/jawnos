@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6860 - memory/help indexes: IDF+RRF, incremental builds, caches, resumable models
 - v0.1.6859 - spawn_agent: default to the calling agent's model via model argument
 - v0.1.6858 - engine: add wgpu/Wayland adapters and slice-0 WebUI API inventory
 - v0.1.6857 - studio: read an engine-backed channel camera as the program source directly

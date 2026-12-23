@@ -33,7 +33,24 @@ while an older unsigned index keeps answering with its own version until its
 next rebuild. A nomic model index records `prefix` and embeds documents with
 `search_document:` and queries with `search_query:`; an older prefixless nomic
 index is treated as stale and rebuilt once. The catalogue documents and token
-sets are memoised per process.
+sets are memoised per process. A hashed index also stores its `vocab` (expanded
+words of length 3..40): a query word absent from it gets at most two fuzzy
+candidates (one or two edits, weight 0.6) before hashing, alongside the shared
+VoiceFunnel synonym map, and the head/body dot product uses one cached combined
+vector `0.65*head + 0.35*body`.
+
+A model index stores each row's expanded `head_words` and `body_words`. Its
+query ranks cosine and IDF-weighted lexical evidence separately (head words
+first) and fuses them by reciprocal rank fusion (k=60, 0.50 vector / 0.50
+lexical, cosines within 0.01 sharing a rank); a model row without words is
+treated as stale and rebuilt once, reusing its vector by text hash.
+
+A model build persists each completed embedding batch in a sidecar beside the
+index (`<index>.partial.json`) so a killed build resumes, and `<index>` keeps
+its previous rows until the new index is written; on success the sidecar is
+removed. `ai_embedding_texts` applies the privacy filter to batches in order and
+sends hosted-endpoint batches with bounded concurrency (default 2 for a remote
+endpoint, 1 for a local Ollama, overridable via `concurrency`).
 
 ## Build and inspect
 
@@ -315,7 +332,10 @@ query and `semantic_rerank_rows`, so the scope, the rerank and a learned hint in
 one turn reuse the question vector and unchanged candidates instead of asking
 the embedder again; an injected embedder bypasses it. Both caches clear when
 the index is written. The embedding transport keeps one `Mojo::UserAgent` per
-process and re-applies its timeouts per call. The learned perceptron hint in
+process and re-applies its timeouts per call. The scheduled rebuild's stale
+probe is cached for 5 minutes (in `semantic_index_due` as well as
+`semantic_index_tick`), so the catalogue source hash and learned-turn query do
+not run every minute. The learned perceptron hint in
 `Guide.pm` is reused while the successful ledger rows it trained on are
 unchanged, so a voice turn that asks for the hint twice trains once.
 
@@ -335,11 +355,13 @@ program test; PDL only changes the arithmetic.
 
 `qa/help-semantic/bench.pl` compares `all-minilm`, `nomic-embed-text` and
 `granite-embedding:278m` on a synthetic 22-topic, 39-query help fixture, using
-the shipped `semantic_build`/`semantic_query` path. On that fixture
-`nomic-embed-text` ranks 36/39 at top-1; `all-minilm` and
-`granite-embedding:278m` each rank 34/39. That agrees with the older measured
-set above, which rejected `all-minilm` at 16/24, so the default stays
-`nomic-embed-text`. The scheduled rebuild reads `__president/semantic_index_model`
+the shipped `semantic_build`/`semantic_query` path. On that fixture after the
+vocabulary/fuzzy and model lexical-fusion changes the hashed backend ranks
+26/39 at top-1 (37/39 top-5), `all-minilm` 35/39 (39/39 top-5) and
+`nomic-embed-text` 35/39 (39/39 top-5). The default stays `nomic-embed-text`:
+it remains the strongest measured model on the older set below, and the model
+fusion lifted both models to 39/39 on the fixture. The scheduled rebuild reads
+`__president/semantic_index_model`
 when the current index names no model, so a house that prefers the faster
 `all-minilm` can set it without a code change. Run
 `perl -Ilib qa/help-semantic/bench.pl --self-test` for

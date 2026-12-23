@@ -1934,8 +1934,16 @@ sub ai_embedding_texts {
 			$pf_state = eval { &subs::privacy_filter_start($pf_policy, $pf_scope) };
 			return { ok => 0, error => 'the privacy filter could not start' } unless ref $pf_state eq 'HASH';
 		}
-		my @out;
-		my $failed = 0;
+		my $concurrency = (ref $opts eq 'HASH' && defined $opts->{'concurrency'})
+			? int($opts->{'concurrency'})
+			: ($endpoint->{'local'} ? 1 : 2);
+		$concurrency = 1 if $concurrency < 1;
+		$concurrency = 8 if $concurrency > 8;
+		my $on_batch = (ref $opts eq 'HASH' && ref $opts->{'on_batch'} eq 'CODE')
+			? $opts->{'on_batch'} : undef;
+		# Apply the privacy filter in order, then send the batches (sequentially,
+		# or with bounded concurrency on a hosted endpoint).
+		my @batches;
 		for (my $i = 0; $i < @{$texts}; $i += $batch_size) {
 			my $last = $i + $batch_size - 1 < $#{$texts} ? $i + $batch_size - 1 : $#{$texts};
 			my @batch = @{$texts}[$i .. $last];
@@ -1949,35 +1957,116 @@ sub ai_embedding_texts {
 				}
 				@send = @clean;
 			}
-			my $tx = eval {
-				$ua->post($endpoint->{'url'} => $headers => json => {
-					model => $model,
-					input => \@send,
-				})
+			push @batches, \@send;
+		}
+		my @out;
+		my $failed = 0;
+		if ($concurrency > 1 && @batches > 1) {
+			require Mojo::Promise;
+			my @slots = (undef) x scalar @batches;
+			my $done = Mojo::Promise->new;
+			my ($active, $next, $fatal) = (0, 0, 0);
+			my $finish;
+			my $launch;
+			$finish = sub {
+				$active--;
+				if ($fatal) {
+					$done->resolve if $active <= 0;
+					return;
+				}
+				$launch->() if $next < @batches;
+				$done->resolve if $active <= 0 && $next >= @batches;
 			};
-			if (!$tx) {
-				$last_error = $@ || 'the embedding request failed';
+			$launch = sub {
+				while (!$fatal && $active < $concurrency && $next < @batches) {
+					my $bi = $next++;
+					my $send = $batches[$bi];
+					$active++;
+					my $p = eval {
+						$ua->post_p($endpoint->{'url'} => $headers => json => {
+							model => $model,
+							input => $send,
+						})
+					};
+					if (!$p) {
+						$last_error = $@ || 'the embedding request failed';
+						$fatal = 1;
+						$active--;
+						last;
+					}
+					$p->then(sub {
+						my $tx = shift;
+						my $res = $tx ? $tx->res : undef;
+						if (!$res || !$res->is_success) {
+							my $code = $res ? ($res->code // 0) : 0;
+							my $why = ($tx && $tx->error && $tx->error->{'message'}) || '';
+							$last_error = $why || ($code == 401
+								? 'the Ollama key is not authorized for embeddings (HTTP 401); use a local Ollama with nomic-embed-text, or a provider that offers embeddings'
+								: ($code ? ('embeddings HTTP ' . $code) : 'the embedding service did not answer'));
+							$fatal = 1;
+							return;
+						}
+						my $body = eval { $res->json };
+						my $vectors = &ai_embedding_vectors($body);
+						if (!(ref $vectors eq 'ARRAY' && @{$vectors} == @{$send})) {
+							$last_error = 'the embedding service returned no vectors';
+							$fatal = 1;
+							return;
+						}
+						$slots[$bi] = $vectors;
+						if ($on_batch) { eval { $on_batch->($bi, $vectors); }; }
+					})->catch(sub {
+						my $err = shift;
+						$last_error = (ref $err eq 'HASH' && $err->{'message'})
+							? $err->{'message'} : ($err || 'the embedding request failed');
+						$fatal = 1;
+					})->finally($finish);
+				}
+				$done->resolve if ($fatal || $next >= @batches) && $active <= 0;
+			};
+			$launch->();
+			$done->wait;
+			if ($fatal || grep { !defined } @slots) {
 				$failed = 1;
-				last;
 			}
-			my $res = $tx->res;
-			if (!$res->is_success) {
-				my $code = $res->code // 0;
-				my $why = ($tx->error && $tx->error->{'message'}) || '';
-				$last_error = $why || ($code == 401
-					? 'the Ollama key is not authorized for embeddings (HTTP 401); use a local Ollama with nomic-embed-text, or a provider that offers embeddings'
-					: ($code ? ('embeddings HTTP ' . $code) : 'the embedding service did not answer'));
-				$failed = 1;
-				last;
+			else {
+				@out = map { @{$_} } @slots;
 			}
-			my $body = eval { $res->json };
-			my $vectors = &ai_embedding_vectors($body);
-			if (!(ref $vectors eq 'ARRAY' && @{$vectors} == @batch)) {
-				$last_error = 'the embedding service returned no vectors';
-				$failed = 1;
-				last;
+		}
+		else {
+			for my $bi (0 .. $#batches) {
+				my $send = $batches[$bi];
+				my $tx = eval {
+					$ua->post($endpoint->{'url'} => $headers => json => {
+						model => $model,
+						input => $send,
+					})
+				};
+				if (!$tx) {
+					$last_error = $@ || 'the embedding request failed';
+					$failed = 1;
+					last;
+				}
+				my $res = $tx->res;
+				if (!$res->is_success) {
+					my $code = $res->code // 0;
+					my $why = ($tx->error && $tx->error->{'message'}) || '';
+					$last_error = $why || ($code == 401
+						? 'the Ollama key is not authorized for embeddings (HTTP 401); use a local Ollama with nomic-embed-text, or a provider that offers embeddings'
+						: ($code ? ('embeddings HTTP ' . $code) : 'the embedding service did not answer'));
+					$failed = 1;
+					last;
+				}
+				my $body = eval { $res->json };
+				my $vectors = &ai_embedding_vectors($body);
+				if (!(ref $vectors eq 'ARRAY' && @{$vectors} == @{$send})) {
+					$last_error = 'the embedding service returned no vectors';
+					$failed = 1;
+					last;
+				}
+				push @out, @{$vectors};
+				if ($on_batch) { eval { $on_batch->($bi, $vectors); }; }
 			}
-			push @out, @{$vectors};
 		}
 		eval { &subs::privacy_filter_flush($pf_state) } if $pf_state;
 		next if $failed;
