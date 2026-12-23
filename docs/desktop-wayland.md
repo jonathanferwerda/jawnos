@@ -464,11 +464,14 @@ render/effect layer; it is not a Sway fork.
   empty `#background` canvas while keeping the tone/ink logic. Tests:
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`, `t/2088-sway-wallpaper.t`,
   `t/736-background-repaint.t`, `t/185-desktop-qt-shell.t`.
-- **Window chrome and page-window registry:** native toplevels wear a JawnOS
-  accent frame (2px focused, 1px unfocused) with a 200ms open slide and 160ms
-  move animation on the compositor timer (`JAWNOS_COMPOSITOR_ANIMATIONS=0`
-  disables motion; close remains immediate because the client owns unmap). On
-  the compositor session `JawnDesktop.hostWindows` makes the page report its
+- **Window chrome, title bars and animation:** native and page toplevels wear
+  a JawnOS accent frame (2px focused, 1px unfocused) and a compositor-drawn
+  22px title bar above the content (5x7 bitmap font, focus-aware palette,
+  excluded from snapshots) on the compositor timer, with a 200ms open slide,
+  160ms move/resize/pile animation and a 160ms closing ghost that outlives the
+  client's immediate unmap (`JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion;
+  title bars remain). On the compositor session `JawnDesktop.hostWindows` makes
+  the page report its
   `.wind`/`.assistant_view` rows via the `page_windows` bridge action; the
   compositor stores them in `wm.c` and `list` returns interleaved
   `kind:page`/`kind:native` rows by stack. A per-window content surface (xdg
@@ -483,10 +486,10 @@ render/effect layer; it is not a Sway fork.
   `t/2102-compositor-content-views.t`, `desktop/tests/test_compositor_ipc.py`,
   `desktop/tests/test_content_views.py`. Guide `--windows`/`--act`/`--read`
   include page rows (`page-focus`, `page-snapshot`).
-- **Next slices:** close/pile animations and JawnOS title bars/decoration
-  beyond the compositor frame, retiring the coordinator WebEngine page (the
-  engine spine), and input/desktop conventions (touch/tablet, XWayland,
-  multi-output, portal/screencopy, `jawnos-display`). See
+- **Next slices:** retiring the coordinator WebEngine page (the engine
+  spine), title-bar controls/decoration beyond the compositor bar, and input/
+  desktop conventions (touch/tablet, XWayland, multi-output, portal/screencopy,
+  `jawnos-display`). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
   test procedure.
   The compositor-backed engine design and its slices are in

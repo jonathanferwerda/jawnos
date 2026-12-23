@@ -59,11 +59,82 @@
 #include "ipc.h"
 #include "config.h"
 #include "background.h"
+#include "titlebar.h"
 
 enum jw_cursor_mode {
 	JW_CURSOR_PASSTHROUGH,
 	JW_CURSOR_MOVE,
 	JW_CURSOR_RESIZE,
+};
+
+static int JW_TITLEBAR_MARKER;
+
+/* A compositor-owned raw ARGB8888 buffer used for title bars and closing
+ * ghosts. The scene buffer holds a reference; the destroy hook frees pixels. */
+struct jw_pixel_buffer {
+	struct wlr_buffer base;
+	unsigned char *pixels;
+};
+
+static void jw_pixel_buffer_destroy(struct wlr_buffer *buffer) {
+	struct jw_pixel_buffer *pb = (struct jw_pixel_buffer *)buffer;
+	free(pb->pixels);
+	free(pb);
+}
+
+static bool jw_pixel_buffer_begin_data_ptr_access(struct wlr_buffer *buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	if (!(flags & WLR_BUFFER_DATA_PTR_ACCESS_READ)) {
+		return false;
+	}
+	struct jw_pixel_buffer *pb = (struct jw_pixel_buffer *)buffer;
+	*data = pb->pixels;
+	*format = DRM_FORMAT_ARGB8888;
+	*stride = (size_t)buffer->width * 4;
+	return true;
+}
+
+static void jw_pixel_buffer_end_data_ptr_access(struct wlr_buffer *buffer) {
+	(void)buffer;
+}
+
+static const struct wlr_buffer_impl jw_pixel_buffer_impl = {
+	.destroy = jw_pixel_buffer_destroy,
+	.begin_data_ptr_access = jw_pixel_buffer_begin_data_ptr_access,
+	.end_data_ptr_access = jw_pixel_buffer_end_data_ptr_access,
+};
+
+static struct wlr_scene_buffer *jw_scene_pixel_buffer_create(
+		struct wlr_scene_tree *parent, unsigned char *pixels,
+		int width, int height, bool titlebar_marker) {
+	if (parent == NULL || pixels == NULL || width < 1 || height < 1) {
+		free(pixels);
+		return NULL;
+	}
+	struct jw_pixel_buffer *pb = calloc(1, sizeof(*pb));
+	if (pb == NULL) {
+		free(pixels);
+		return NULL;
+	}
+	pb->pixels = pixels;
+	wlr_buffer_init(&pb->base, &jw_pixel_buffer_impl, width, height);
+	struct wlr_scene_buffer *sb = wlr_scene_buffer_create(parent,
+		&pb->base);
+	wlr_buffer_drop(&pb->base);
+	if (sb != NULL && titlebar_marker) {
+		sb->node.data = &JW_TITLEBAR_MARKER;
+	}
+	return sb;
+}
+
+struct jw_ghost {
+	struct wl_list link;
+	struct jw_server *server;
+	struct wlr_scene_buffer *buffer;
+	int from_x, from_y;
+	float from_opacity;
+	int64_t start_ms;
+	int ms;
 };
 
 struct jw_server {
@@ -84,6 +155,7 @@ struct jw_server {
 	uint8_t background_rgb[3];
 	struct wlr_scene_rect *lock_blank;
 	struct wlr_output_layout *output_layout;
+	struct wl_list ghosts;
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
@@ -156,6 +228,12 @@ struct jw_toplevel {
 	struct wlr_scene_rect *frame_left;
 	struct wlr_scene_rect *frame_right;
 	struct wlr_scene_rect *frame_bottom;
+	struct wlr_scene_buffer *titlebar;
+	int titlebar_width;
+	bool titlebar_focused;
+	int titlebar_border;
+	char titlebar_app[JW_APP_MAX];
+	char titlebar_title[JW_TITLE_MAX];
 	int frame_width;
 	int frame_height;
 	bool animating;
@@ -277,8 +355,62 @@ static void frame_set_colour(struct wlr_scene_rect *rect,
 	wlr_scene_rect_set_color(rect, colour);
 }
 
+static void titlebar_update(struct jw_toplevel *toplevel, int width,
+		int height, bool focused, bool visible, const char *app,
+		const char *title) {
+	(void)height;
+	if (toplevel == NULL || toplevel->scene_tree == NULL) {
+		return;
+	}
+	if (width < 1) {
+		width = 1;
+	}
+	int border = focused ? 2 : 1;
+	const char *app_s = app != NULL ? app : "";
+	const char *title_s = title != NULL ? title : "";
+	bool rebuild = toplevel->titlebar == NULL
+		|| toplevel->titlebar_width != width
+		|| toplevel->titlebar_focused != focused
+		|| toplevel->titlebar_border != border
+		|| strcmp(toplevel->titlebar_app, app_s) != 0
+		|| strcmp(toplevel->titlebar_title, title_s) != 0;
+	if (rebuild) {
+		int stride = width * 4;
+		unsigned char *pixels = calloc((size_t)JW_TITLEBAR_HEIGHT,
+			(size_t)stride);
+		if (pixels != NULL && !jw_titlebar_render(pixels, width,
+				JW_TITLEBAR_HEIGHT, stride, app_s, title_s,
+				focused)) {
+			free(pixels);
+			pixels = NULL;
+		}
+		struct wlr_scene_buffer *old = toplevel->titlebar;
+		toplevel->titlebar = NULL;
+		if (pixels != NULL) {
+			toplevel->titlebar = jw_scene_pixel_buffer_create(
+				toplevel->scene_tree, pixels, width,
+				JW_TITLEBAR_HEIGHT, true);
+		}
+		if (old != NULL) {
+			wlr_scene_node_destroy(&old->node);
+		}
+		toplevel->titlebar_width = width;
+		toplevel->titlebar_focused = focused;
+		toplevel->titlebar_border = border;
+		snprintf(toplevel->titlebar_app,
+			sizeof(toplevel->titlebar_app), "%s", app_s);
+		snprintf(toplevel->titlebar_title,
+			sizeof(toplevel->titlebar_title), "%s", title_s);
+	}
+	if (toplevel->titlebar != NULL) {
+		wlr_scene_node_set_position(&toplevel->titlebar->node, 0,
+			-(JW_TITLEBAR_HEIGHT + border));
+		wlr_scene_node_set_enabled(&toplevel->titlebar->node, visible);
+	}
+}
+
 static void frame_update(struct jw_toplevel *toplevel, int width, int height,
-		bool focused, bool visible) {
+		bool focused, bool visible, const char *app, const char *title) {
 	if (toplevel == NULL || toplevel->frame_tree == NULL) {
 		return;
 	}
@@ -313,6 +445,7 @@ static void frame_update(struct jw_toplevel *toplevel, int width, int height,
 	toplevel->frame_width = width;
 	toplevel->frame_height = height;
 	wlr_scene_node_set_enabled(&toplevel->frame_tree->node, visible);
+	titlebar_update(toplevel, width, height, focused, visible, app, title);
 }
 
 static void frame_create(struct jw_toplevel *toplevel) {
@@ -347,12 +480,18 @@ static void refresh_frames(struct jw_server *server) {
 					wlr_scene_node_set_enabled(
 						&toplevel->frame_tree->node, false);
 				}
+				if (toplevel->titlebar != NULL) {
+					wlr_scene_node_set_enabled(
+						&toplevel->titlebar->node, false);
+				}
 				continue;
 			}
 			bool visible = jw_wm_page_is_visible(&server->wm, row)
 				&& !server->locked;
 			frame_update(toplevel, row->geometry.width,
-				row->geometry.height, row->focused, visible);
+				row->geometry.height, row->focused, visible,
+				row->app_id, row->title[0] != '\0'
+					? row->title : row->app_id);
 			continue;
 		}
 		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
@@ -362,7 +501,9 @@ static void refresh_frames(struct jw_server *server) {
 		bool visible = win->mapped && !win->minimized
 			&& win->desk == server->wm.active_desk && !win->fullscreen;
 		frame_update(toplevel, win->geometry.width,
-			win->geometry.height, win->focused, visible);
+			win->geometry.height, win->focused, visible,
+			win->app_id, win->title[0] != '\0'
+				? win->title : win->app_id);
 	}
 }
 
@@ -370,6 +511,28 @@ static int anim_tick(void *data) {
 	struct jw_server *server = data;
 	int64_t now = jw_now_ms();
 	bool any = false;
+	struct jw_ghost *ghost, *gtmp;
+	wl_list_for_each_safe(ghost, gtmp, &server->ghosts, link) {
+		int64_t elapsed = now - ghost->start_ms;
+		double p = ghost->ms > 0
+			? (double)elapsed / (double)ghost->ms : 1.0;
+		if (p < 0.0) {
+			p = 0.0;
+		}
+		if (p >= 1.0) {
+			wlr_scene_node_destroy(&ghost->buffer->node);
+			wl_list_remove(&ghost->link);
+			free(ghost);
+			continue;
+		}
+		double eased = jw_ease_out_cubic(p);
+		wlr_scene_buffer_set_opacity(ghost->buffer,
+			(float)(ghost->from_opacity * (1.0 - eased)));
+		wlr_scene_node_set_position(&ghost->buffer->node,
+			ghost->from_x,
+			ghost->from_y - (int)lround(eased * 12.0));
+		any = true;
+	}
 	struct jw_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (!toplevel->animating) {
@@ -612,19 +775,49 @@ static void apply_wm(struct jw_server *server) {
 		}
 		jw_page_window *row = jw_wm_page_find(&server->wm,
 			page->page_id);
-		bool visible = jw_wm_page_is_visible(&server->wm, row);
+		bool mapped = page->xdg_toplevel->base->surface->mapped;
+		bool visible = jw_wm_page_is_visible(&server->wm, row)
+			&& mapped;
 		wlr_scene_node_set_enabled(&page->scene_tree->node, visible);
 		if (row == NULL) {
 			continue;
 		}
-		row->surface = page->xdg_toplevel->base->surface->mapped;
-		wlr_scene_node_set_position(&page->scene_tree->node,
-			row->geometry.x, row->geometry.y);
-		page->disp_x = row->geometry.x;
-		page->disp_y = row->geometry.y;
-		page->has_disp = true;
-		page->animating = false;
-		page->anim_open = false;
+		row->surface = mapped;
+		int tx = row->geometry.x;
+		int ty = row->geometry.y;
+		if (!visible) {
+			page->animating = false;
+			page->anim_open = false;
+			page->disp_x = tx;
+			page->disp_y = ty;
+			page->has_disp = true;
+			wlr_scene_node_set_position(&page->scene_tree->node, tx, ty);
+		} else if (!page->has_disp) {
+			start_move_anim(page, tx, ty + 24, tx, ty, 200, true);
+		} else if (page->animating && page->anim_to_x == tx
+				&& page->anim_to_y == ty) {
+			/* The timer owns the displayed position until it lands. */
+		} else if (server->animate
+				&& server->grabbed_toplevel != page) {
+			int cx = page->animating
+				? page->scene_tree->node.x : page->disp_x;
+			int cy = page->animating
+				? page->scene_tree->node.y : page->disp_y;
+			if (cx != tx || cy != ty) {
+				start_move_anim(page, cx, cy, tx, ty, 160, false);
+			} else {
+				wlr_scene_node_set_position(
+					&page->scene_tree->node, tx, ty);
+				page->disp_x = tx;
+				page->disp_y = ty;
+			}
+		} else {
+			page->animating = false;
+			page->anim_open = false;
+			wlr_scene_node_set_position(&page->scene_tree->node, tx, ty);
+			page->disp_x = tx;
+			page->disp_y = ty;
+		}
 		if (row->geometry.width > 0 && row->geometry.height > 0
 				&& (row->geometry.width != page->last_width
 				|| row->geometry.height != page->last_height)) {
@@ -1380,6 +1573,9 @@ struct jw_capture_bounds {
 
 static void capture_bounds_iter(struct wlr_scene_buffer *sb, int sx, int sy,
 		void *data) {
+	if (sb->node.data == &JW_TITLEBAR_MARKER) {
+		return;
+	}
 	struct jw_capture_bounds *bounds = data;
 	(void)sx;
 	(void)sy;
@@ -1407,6 +1603,9 @@ static void capture_bounds_iter(struct wlr_scene_buffer *sb, int sx, int sy,
 
 static void capture_draw_iter(struct wlr_scene_buffer *sb, int sx, int sy,
 		void *data) {
+	if (sb->node.data == &JW_TITLEBAR_MARKER) {
+		return;
+	}
 	struct jw_capture *capture = data;
 	(void)sx;
 	(void)sy;
@@ -1639,6 +1838,115 @@ static bool capture_region_ppm(struct jw_server *server,
 		DRM_FORMAT_ABGR8888, err, errlen);
 	free(pixels);
 	return ok;
+}
+
+static unsigned char *ghost_placeholder_pixels(int width, int height) {
+	if (width < 1 || height < 1) {
+		return NULL;
+	}
+	unsigned char *pixels = calloc((size_t)width * (size_t)height, 4);
+	if (pixels == NULL) {
+		return NULL;
+	}
+	for (size_t i = 0; i < (size_t)width * (size_t)height; i++) {
+		pixels[i * 4 + 0] = 0x35;
+		pixels[i * 4 + 1] = 0x2e;
+		pixels[i * 4 + 2] = 0x2a;
+		pixels[i * 4 + 3] = 255;
+	}
+	return pixels;
+}
+
+static unsigned char *ghost_capture_pixels(struct jw_server *server,
+		struct wlr_scene_node *node, int x, int y, int width, int height) {
+	if (node == NULL || width < 1 || height < 1) {
+		return NULL;
+	}
+	if ((long long)width * height > 4096LL * 4096LL) {
+		return NULL;
+	}
+	struct jw_capture_bounds bounds = {0};
+	wlr_scene_node_for_each_buffer(node, capture_bounds_iter, &bounds);
+	if (!bounds.any) {
+		return NULL;
+	}
+	unsigned char *pixels = calloc((size_t)width * (size_t)height, 4);
+	if (pixels == NULL) {
+		return NULL;
+	}
+	struct jw_capture capture = {
+		.server = server,
+		.origin_x = x,
+		.origin_y = y,
+		.width = width,
+		.height = height,
+		.scale = 1,
+		.pixels = pixels,
+	};
+	wlr_scene_node_for_each_buffer(node, capture_draw_iter, &capture);
+	for (size_t i = 0; i < (size_t)width * (size_t)height; i++) {
+		unsigned char r = pixels[i * 4 + 0];
+		unsigned char g = pixels[i * 4 + 1];
+		unsigned char b = pixels[i * 4 + 2];
+		pixels[i * 4 + 0] = b;
+		pixels[i * 4 + 1] = g;
+		pixels[i * 4 + 2] = r;
+		pixels[i * 4 + 3] = 255;
+	}
+	return pixels;
+}
+
+static void ghost_add(struct jw_server *server,
+		struct wlr_scene_node *node, int x, int y, int width, int height) {
+	if (server == NULL || !server->animate || server->locked
+			|| server->chrome_tree == NULL) {
+		return;
+	}
+	if (width < 1 || height < 1) {
+		return;
+	}
+	unsigned char *pixels = ghost_capture_pixels(server, node, x, y,
+		width, height);
+	if (pixels == NULL) {
+		pixels = ghost_placeholder_pixels(width, height);
+	}
+	if (pixels == NULL) {
+		return;
+	}
+	struct wlr_scene_buffer *sb = jw_scene_pixel_buffer_create(
+		server->chrome_tree, pixels, width, height, false);
+	if (sb == NULL) {
+		return;
+	}
+	struct jw_ghost *ghost = calloc(1, sizeof(*ghost));
+	if (ghost == NULL) {
+		wlr_scene_node_destroy(&sb->node);
+		return;
+	}
+	ghost->server = server;
+	ghost->buffer = sb;
+	ghost->from_x = x;
+	ghost->from_y = y;
+	ghost->from_opacity = 0.85f;
+	ghost->start_ms = jw_now_ms();
+	ghost->ms = 160;
+	wlr_scene_node_set_position(&sb->node, x, y);
+	wlr_scene_buffer_set_opacity(sb, ghost->from_opacity);
+	wl_list_insert(&server->ghosts, &ghost->link);
+	if (server->anim_timer != NULL) {
+		wl_event_source_timer_update(server->anim_timer, 16);
+	}
+}
+
+static void ghosts_clear(struct jw_server *server) {
+	struct jw_ghost *ghost, *tmp;
+	wl_list_for_each_safe(ghost, tmp, &server->ghosts, link) {
+		if (ghost->buffer != NULL) {
+			wlr_scene_node_destroy(&ghost->buffer->node);
+		}
+		wl_list_remove(&ghost->link);
+		free(ghost);
+	}
 }
 
 static bool ipc_snapshot_cb(void *data, uint32_t id, const char *path,
@@ -2637,10 +2945,29 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	toplevel->anim_open = false;
 	toplevel->has_disp = false;
 	if (toplevel->is_page_surface) {
+		jw_page_window *row = jw_wm_page_find(&server->wm,
+			toplevel->page_id);
+		bool hidden = row != NULL && !row->visible;
+		if (!hidden) {
+			int gx = row != NULL ? row->geometry.x : toplevel->disp_x;
+			int gy = row != NULL ? row->geometry.y : toplevel->disp_y;
+			int gw = row != NULL ? row->geometry.width
+				: toplevel->last_width;
+			int gh = row != NULL ? row->geometry.height
+				: toplevel->last_height;
+			ghost_add(server, &toplevel->scene_tree->node,
+				gx, gy, gw, gh);
+		}
 		jw_wm_page_set_surface(&server->wm, toplevel->page_id, false);
 		apply_wm(server);
 		focus_focused_wm(server);
 		return;
+	}
+	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+	if (win != NULL && win->mapped) {
+		ghost_add(server, &toplevel->scene_tree->node,
+			win->geometry.x, win->geometry.y,
+			win->geometry.width, win->geometry.height);
 	}
 	jw_wm_set_mapped(&server->wm, toplevel->wm_id, false);
 	jw_wm_layout(&server->wm);
@@ -2759,6 +3086,7 @@ static void xdg_toplevel_set_title(struct wl_listener *listener,
 	}
 	jw_wm_update(&toplevel->server->wm, toplevel->wm_id, NULL,
 		toplevel->xdg_toplevel->title);
+	refresh_frames(toplevel->server);
 }
 
 static void xdg_toplevel_set_app_id(struct wl_listener *listener,
@@ -3088,6 +3416,7 @@ int main(int argc, char *argv[]) {
 	wl_list_init(&server.layers);
 	wl_list_init(&server.keyboards);
 	wl_list_init(&server.outputs);
+	wl_list_init(&server.ghosts);
 	jw_wm_init(&server.wm, headless_w > 0 ? headless_w : 1024,
 		headless_h > 0 ? headless_h : 768);
 
@@ -3262,6 +3591,7 @@ int main(int argc, char *argv[]) {
 	wl_display_run(server.wl_display);
 
 	stop_startup_child(server.startup_pid);
+	ghosts_clear(&server);
 	if (server.anim_timer != NULL) {
 		wl_event_source_remove(server.anim_timer);
 		server.anim_timer = NULL;

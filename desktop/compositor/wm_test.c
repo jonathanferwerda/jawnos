@@ -3,6 +3,7 @@
 #include "wm.h"
 #include "config.h"
 #include "background.h"
+#include "titlebar.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -480,7 +481,50 @@ static void test_page_surface_title_and_occlusion(void) {
 	CHECK(li < count && !rows[li].occluded);
 }
 
+static void test_titlebar_helpers(void) {
+	uint8_t bg[3], ink[3], line[3];
+	CHECK(jw_titlebar_colour(true, bg, ink, line));
+	CHECK(bg[0] == 0x3b && bg[1] == 0x7d && bg[2] == 0xdd);
+	uint8_t fbg[3];
+	CHECK(jw_titlebar_colour(false, fbg, ink, line));
+	CHECK(fbg[0] != bg[0]);
+	CHECK(jw_titlebar_glyph('A')[0] != 0);
+	CHECK(jw_titlebar_glyph('\x01') == jw_titlebar_glyph('?'));
+	CHECK(jw_titlebar_text_width("") == 0);
+	CHECK(jw_titlebar_text_width("AB") == 11);
+	char label[64];
+	CHECK(jw_titlebar_label("mail", "Inbox", 200, label, sizeof(label)));
+	CHECK(strcmp(label, "mail - Inbox") == 0);
+	CHECK(jw_titlebar_label("mail", "MAIL", 200, label, sizeof(label)));
+	CHECK(strcmp(label, "MAIL") == 0);
+	CHECK(jw_titlebar_label("notes", "A very long window title here", 60,
+		label, sizeof(label)));
+	CHECK(strlen(label) < strlen("notes - A very long window title here"));
+	jw_titlebar_layout layout = jw_titlebar_geometry(400, 300, 2);
+	CHECK(layout.bar_width == 400);
+	CHECK(layout.bar_height == JW_TITLEBAR_HEIGHT);
+	CHECK(layout.bar_y == -(JW_TITLEBAR_HEIGHT + 2));
+	CHECK(layout.total_height == 300 + layout.content_offset_y);
+	jw_titlebar_rect abs_rect;
+	jw_titlebar_absolute(100, 120, 400, 300, 2, &abs_rect);
+	CHECK(abs_rect.x == 100 && abs_rect.y == 96);
+	CHECK(abs_rect.width == 400);
+	unsigned char pixels[120 * 22 * 4];
+	memset(pixels, 0, sizeof(pixels));
+	CHECK(jw_titlebar_render(pixels, 120, 22, 120 * 4, "mail", "Inbox", true));
+	int lit = 0;
+	for (size_t i = 0; i < sizeof(pixels); i += 4) {
+		if (pixels[i + 3] == 255) {
+			lit++;
+		}
+	}
+	CHECK(lit > 0);
+	CHECK(!jw_titlebar_render(NULL, 120, 22, 480, "mail", "Inbox", true));
+	CHECK(!jw_titlebar_render(pixels, 0, 22, 480, "mail", "Inbox", true));
+}
+
 int main(void) {
+	test_titlebar_helpers();
 	test_page_fills_usable_and_native_floats();
 	test_app_id_update_makes_page();
 	test_stack_focus_and_hit_test();

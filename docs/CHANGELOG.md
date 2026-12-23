@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6923 - compositor: title bars, close ghosts and page-surface pile animations
 - v0.1.6922 - t: a test child no longer inherits the runner's signal handler
 - v0.1.6921 - subagent: raise turns and time caps 3x, batch reads, retry rate limits
 - v0.1.6920 - contacts: checkpoint the phone address-book sync with a local digest

@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/config.h desktop/compositor/config.c desktop/compositor/background.h desktop/compositor/background.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
+# tests-for: desktop/compositor/wm.h desktop/compositor/wm.c desktop/compositor/wm_test.c desktop/compositor/config.h desktop/compositor/config.c desktop/compositor/background.h desktop/compositor/background.c desktop/compositor/titlebar.h desktop/compositor/titlebar.c desktop/compositor/main.c desktop/compositor/build.sh desktop/compositor/README.md desktop/compositor/.gitignore desktop/compositor/wlr-layer-shell-unstable-v1.xml
 # covers:    jawnos-compositor first slice: the pure window-manager model
 #            (page fills the usable area, native windows float, desks, stack
 #            order, focus, fullscreen/floating restore), the wlroots 0.20 glue
@@ -21,6 +21,7 @@ my $wm_c = read_file("$dir/wm.c");
 my $config_h = read_file("$dir/config.h");
 my $config_c = read_file("$dir/config.c");
 my $main_c = read_file("$dir/main.c");
+my $titlebar_c = read_file("$dir/titlebar.c");
 my $background_c = read_file("$dir/background.c");
 my $build = read_file("$dir/build.sh");
 my $readme = read_file("$dir/README.md");
@@ -36,7 +37,7 @@ if (!length $cc) {
 subtest 'window-manager model compiles and its unit tests pass' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
 	my $bin = "$tmp/wm_test";
-	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/config.c' '$dir/background.c' '$dir/wm_test.c' -o '$bin'";
+	my $cmd = "$cc -std=c11 -Wall -Wextra -Werror -I'$dir' '$dir/wm.c' '$dir/config.c' '$dir/background.c' '$dir/titlebar.c' '$dir/wm_test.c' -o '$bin'";
 	my $out = `$cmd 2>&1`;
 	is($? >> 8, 0, 'wm.c + wm_test.c compile') or diag($out);
 	my $run = `'$bin' 2>&1`;
@@ -128,7 +129,7 @@ like($main_c, qr/static void toplevel_sync_role\(/, 'and adopts that role from a
 like($main_c, qr/jw_page_surface_id\(toplevel->xdg_toplevel->app_id,/, 'using the shared parser');
 like($main_c, qr/static void restack_windows\(struct jw_server \*server\)/,
 	'page and native scene nodes are restacked by the merged rows');
-like($main_c, qr/row->surface = page->xdg_toplevel->base->surface->mapped/, 
+like($main_c, qr/row->surface = mapped;/, 
 	'and the row reports its bound surface');
 like($wm_c, qr/^bool jw_page_surface_title_id\(/m,
 	'the model also parses a title binding prefix');
@@ -139,6 +140,14 @@ like($main_c, qr/static void frame_create\(struct jw_toplevel \*toplevel\)/,
 	'native toplevels get a JawnOS frame');
 like($main_c, qr/static void refresh_frames\(struct jw_server \*server\)/,
 	'that follows focus, geometry and visibility');
+like($titlebar_c, qr/^bool jw_titlebar_render\(/m, 'the pure titlebar renderer exists');
+like($titlebar_c, qr/^jw_titlebar_layout jw_titlebar_geometry\(/m, 'with pure bar geometry');
+like($main_c, qr/static void titlebar_update\(/, 'the compositor draws per-window title bars');
+like($main_c, qr/wlr_scene_buffer_set_opacity\(ghost->buffer,/, 'closing ghosts fade out');
+like($main_c, qr/static void ghost_add\(/, 'a close animation outlives client unmap');
+like($main_c, qr/start_move_anim\(page, tx, ty \+ 24, tx, ty, 200, true\)/,
+	'page surfaces animate open and pile moves');
+like($main_c, qr/JW_TITLEBAR_MARKER/, 'title bars stay out of snapshot capture');
 like($main_c, qr/static int anim_tick\(void \*data\)/,
 	'and a timer drives open and move animations');
 like($main_c, qr/wl_event_loop_add_timer\(/, 'on the compositor event loop');
@@ -148,6 +157,7 @@ like($main_c, qr/static bool ipc_page_set_cb\(/, 'and page windows arrive over I
 like($background_c, qr/bool jw_load_ppm\(/, 'the pure PPM loader exists');
 like($main_c, qr/static bool ipc_dpms_cb\(/, 'and an output DPMS IPC action');
 like($build, qr/"\$HERE\/config\.c"/, 'and the build compiles config.c');
+like($build, qr/"\$HERE\/titlebar\.c"/, 'and titlebar.c');
 
 like($build, qr/pkg-config --exists "\$PKG"/, 'the build checks for wlroots');
 like($build, qr/wlroots-0\.20/, 'and targets wlroots 0.20');

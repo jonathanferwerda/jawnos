@@ -11,13 +11,21 @@ This slice covers:
   session bar.
 - `background.c` / `background.h` — the pure background helpers: `#RRGGBB`
   parsing and the 8-bit PPM P6 loader.
+- `titlebar.c` / `titlebar.h` — pure dependency-free title-bar rendering: a
+  5x7 bitmap font, focus-aware palette, label composition/truncation and bar
+  geometry. The bar sits above the window content (22px high, outside the
+  content rect) and is excluded from per-window capture; the model/list
+  geometry still describes the content rect.
 - `main.c` — wlroots 0.20 glue: one seat, outputs, named scene trees
   (`background_tree` < `windows_tree` < `chrome_tree` < `overlay_tree`),
   xdg-shell toplevels, layer-shell (the `jawnos-shell` bar), clipboard/data-
   device, cursor, keyboard bindings, ext-session-lock-v1, DPMS and scene graph
   rendering, plus a JawnOS frame around native toplevels and open/move
   animations on the compositor event loop (`JAWNOS_COMPOSITOR_ANIMATIONS=0`
-  disables motion).
+  disables motion). Native and page surfaces wear the compositor-drawn title
+  bar; closing a window leaves a short fading ghost so the close is animated
+  even though the client unmapped immediately, and page surfaces animate
+  geometry/pile moves like native windows.
 - page-window registry: the Manager page reports its `.wind` windows over the
   `page_windows` bridge action; `ipc.c` stores them in `wm.c` beside native
   windows and `list` returns `kind:page`/`kind:native` rows ordered by stack.
@@ -109,8 +117,8 @@ and input resets idle.
 ## Next slices
 
 - Close/pile animations and JawnOS title bars/decoration beyond the
-  compositor frame; retiring the coordinator desktop WebEngine page (the
-  engine spine).
+  compositor frame are in; next is the coordinator retirement and input/desktop
+  conventions.
 - Input/desktop conventions: touch/tablet, pointer/touchpad settings,
   XWayland, multi-output layout, xdg-decoration, portal/screencopy,
   `jawnos-display` support.
