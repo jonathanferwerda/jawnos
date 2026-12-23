@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6855 - code index: IDF-weighted lexical and reciprocal rank fusion
 - v0.1.6854 - jawnos compositor: scene layers and background, fed by jawnos-wallpaper
 - v0.1.6853 - studio: raise the video websocket incoming message cap for published cameras
 - v0.1.6852 - engine: start B spine with jawn-ui scene core and revise A/B direction

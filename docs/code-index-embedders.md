@@ -42,18 +42,21 @@ model, builds an index, and scores a gold set.
   embedding cap is unrelated and stays 1,600.
 - **Query:** hybrid over three signals. When the SQLite build has FTS5, the
   chunk's `path`, `name` and `words` are mirrored into `chunk_fts`; the query
-  runs a quoted, OR-joined match and uses **0.6 × cosine + 0.2 × lexical +
-  0.2 × BM25** (BM25 normalised 0..1 across the candidates). Without FTS5, or
-  when no term survives, it keeps the earlier **0.75 × cosine + 0.25 ×
-  lexical**. The lexical component gives a term in the symbol name or path a
-  small lift over one only in the body, and an exact symbol-name query adds a
-  direct-hit bonus. The path filter runs in SQL (`path = ? or path like ?
-  escape`), the schema/FTS flags are cached per db file shape, the path/name
-  word split is memoised per query, and on a corpus over 512 rows the vector
-  scan is narrowed to the union of the lexical and BM25 leaders. The cosine
-  uses PDL when available. Query embeddings are cached per model and text, the
-  ledger connection is reused and a duplicate query in the same minute is not
-  logged twice. Either way it keeps at most four chunks per path.
+  runs a quoted, OR-joined FTS5 match. Cosine, IDF-weighted lexical and BM25
+  (FTS5) are ranked separately (cosines within 0.01 share a rank, and equal
+  ranks share one) and fused by reciprocal rank fusion with k=60, weights
+  0.40 vector / 0.30 lexical / 0.30 BM25 (without FTS5 or terms: 0.60 vector /
+  0.40 lexical). The fused score is normalised to 0..1 so `min_score` keeps its
+  meaning, and an exact symbol-name query gets a direct-hit lift. The lexical
+  component weights each query term by its IDF over the query's row set, and
+  gives a term in the symbol name or path a small lift over one only in the
+  body. The path filter runs in SQL (`path = ? or path like ? escape`), the
+  schema/FTS flags are cached per db file shape, the path/name word split is
+  memoised per query, and on a corpus over 512 rows the vector scan is
+  narrowed to the union of the lexical and BM25 leaders. The cosine uses PDL
+  when available. Query embeddings are cached per model and text, the ledger
+  connection is reused and a duplicate query in the same minute is not logged
+  twice. It keeps at most four chunks per path.
 - **Gold set:** short natural-language phrases **and** long imperative task
   prose of the shape the production prompt sends; one expected symbol each.
   Short and long are scored separately.
@@ -86,6 +89,24 @@ upserts only the changed rows, deleting ids that disappeared. The `chunk_fts`
 mirror follows the same delta (or is filled from all current rows when it was
 created empty beside existing chunks). `chunk(name)` and `chunk(path, start)`
 carry indexes for by-name lookup and path filtering.
+
+## Ranking measurement (IDF + RRF)
+
+On a bounded 949-chunk sample (`Coding.pm`, `Ai2.pm`, `Semantic.pm`,
+`AgentHost.pm`, `perl/crew.pl`, `thejawn_companion.js`), `all-minilm`, 27 gold
+queries (16 short, 11 long) with the shipped query path:
+
+| ranking | top-1 | top-3 | top-5 | short top-1/3/5 | long top-1/3/5 |
+|---|---|---|---|---|---|
+| fixed weights, no IDF | 13/27 | 18/27 | 18/27 | 9/12/12 | 4/6/6 |
+| IDF + RRF (shipped) | 16/27 | 18/27 | 18/27 | 10/12/12 | 6/6/6 |
+
+With the embedder stubbed, query latency on that index was about 45 ms/query
+both before and after (median 44.2 vs 44.9 ms over 216 queries); the 512-row
+candidate cap keeps the full measured quality (a 200-row cap loses one top-1).
+The build time is unchanged (176 s for 949 chunks). The Guide's offline hashed
+benchmark (`qa/help-semantic/bench.pl --backend hashed`) measured 2.84 ms/query,
+23/39 top-1, 35/39 top-5 on its 22-topic fixture.
 
 ## Live query shape
 

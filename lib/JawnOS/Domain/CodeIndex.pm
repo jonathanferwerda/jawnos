@@ -1257,41 +1257,119 @@ sub code_index_query {
 	my @query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
 	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the query embedding is empty', model => $model }) unless @query;
 	&_semantic_normalize(\@query);
-	# Normalise the BM25 candidates to 0..1. With no spread (one candidate, or
-	# ties) the best scores 1; a row outside the mirror scores 0.
-	my ($bm_min, $bm_max);
-	if (%bm25) {
-		$bm_min = $bm_max = (values %bm25)[0];
-		foreach my $v ( values %bm25 ) {
-			$bm_min = $v if $v < $bm_min;
-			$bm_max = $v if $v > $bm_max;
+	my $hybrid = length $fts_match ? 1 : 0;
+	# IDF-weighted lexical analysis over the rows in this query's set. A term
+	# that appears in few chunks weighs more than a common one, and each row
+	# keeps the matched term indexes for its score.
+	my %lex_cache;
+	my $nrows = scalar @$rows;
+	my @qterms = grep { defined $_ && !ref $_ && length $_ } @terms;
+	my @df = (0) x scalar @qterms;
+	foreach my $row ( @$rows ) {
+		my $w = defined $row->{'words'} ? "$row->{'words'}" : '';
+		$w = join(' ', &_code_index_words($w)) if $w =~ /[^a-z0-9 ]/;
+		my $pk = (defined $row->{'path'} ? $row->{'path'} : '') . "\x1f"
+			. (defined $row->{'name'} ? $row->{'name'} : '');
+		my $pn = $lex_cache{$pk};
+		unless (defined $pn) {
+			$pn = join(' ', &_code_index_words(join(' ',
+				map { defined $_ ? "$_" : '' } ($row->{'path'}, $row->{'name'}))));
+			$lex_cache{$pk} = $pn;
+		}
+		# One haystack: path/name first, then words; the match position says
+		# whether the term came from the symbol/path (the stronger signal).
+		my $hay = ' ' . $pn . ' ' . $w . ' ';
+		my $pn_end = length($pn) + 2;
+		my (@hits, $pn_hits);
+		$pn_hits = 0;
+		for my $ti (0 .. $#qterms) {
+			my $pos = index($hay, " $qterms[$ti] ");
+			next if $pos < 0;
+			push @hits, $ti;
+			$df[$ti]++;
+			$pn_hits++ if $pos < $pn_end;
+		}
+		$row->{'__hits'} = \@hits;
+		$row->{'__pn_hits'} = $pn_hits;
+	}
+	my @idf = map {
+		$df[$_] > 0
+			? log(1 + ($nrows - $df[$_] + 0.5) / ($df[$_] + 0.5))
+			: 0
+	} 0 .. $#qterms;
+	my $idf_total = 0;
+	$idf_total += $_ for @idf;
+	my $lex_signal = $idf_total > 0 ? 1 : 0;
+	my $term_count = scalar @qterms;
+	foreach my $row ( @$rows ) {
+		my $sum = 0;
+		$sum += $idf[$_] for @{ $row->{'__hits'} || [] };
+		my $base = $idf_total > 0 ? $sum / $idf_total : 0;
+		my $pn_share = ($term_count > 0) ? (($row->{'__pn_hits'} // 0) / $term_count) : 0;
+		$row->{'__lex'} = $base > 0 ? $base + (1 - $base) * 0.15 * $pn_share : 0;
+	}
+
+	# Per-signal ranks: lexical (IDF-weighted, only matching rows), BM25 (only
+	# matched rows), and cosine (over the candidate set). Ranks are fused by
+	# reciprocal rank fusion, then normalised to 0..1.
+	my @lex_order = sort {
+		($rows->[$b]{'__lex'} // 0) <=> ($rows->[$a]{'__lex'} // 0)
+			|| ($rows->[$a]{'id'} // '') cmp ($rows->[$b]{'id'} // '')
+	} grep { ($rows->[$_]{'__lex'} // 0) > 0 } 0 .. $#$rows;
+	my %lex_rank;
+	{
+		my ($last, $last_rank);
+		for my $i (0 .. $#lex_order) {
+			my $r = $lex_order[$i];
+			my $v = $rows->[$r]{'__lex'} // 0;
+			if (defined $last && abs($v - $last) <= 1e-9) {
+				$lex_rank{ $rows->[$r]{'id'} } = $last_rank;
+			}
+			else {
+				$lex_rank{ $rows->[$r]{'id'} } = $i;
+				$last_rank = $i;
+				$last = $v;
+			}
 		}
 	}
-	my $hybrid = length $fts_match ? 1 : 0;
-	# Lexical for every row (cheap; the path/name split is memoised per query).
-	my %lex_cache;
-	foreach my $row ( @$rows ) {
-		$row->{'__lex'} = &_code_index_lexical_score(\@terms, $row->{'words'}, $row->{'path'}, $row->{'name'}, \%lex_cache);
+	my @bm_order = sort {
+		($bm25{ $rows->[$b]{'id'} } // -1) <=> ($bm25{ $rows->[$a]{'id'} } // -1)
+			|| ($rows->[$a]{'id'} // '') cmp ($rows->[$b]{'id'} // '')
+	} grep { exists $bm25{ $rows->[$_]{'id'} } } 0 .. $#$rows;
+	my %bm_rank;
+	{
+		my ($last, $last_rank);
+		for my $i (0 .. $#bm_order) {
+			my $r = $bm_order[$i];
+			my $v = $bm25{ $rows->[$r]{'id'} } // 0;
+			if (defined $last && abs($v - $last) <= 1e-9) {
+				$bm_rank{ $rows->[$r]{'id'} } = $last_rank;
+			}
+			else {
+				$bm_rank{ $rows->[$r]{'id'} } = $i;
+				$last_rank = $i;
+				$last = $v;
+			}
+		}
 	}
+
 	# On a large corpus, score vectors only for the lexical and BM25 leaders;
 	# a small corpus is scanned whole.
 	my @cand;
-	if (@$rows > $CODE_INDEX_CANDIDATE_CAP && ($hybrid || @terms)) {
+	if (@$rows > $CODE_INDEX_CANDIDATE_CAP && ($lex_signal || @bm_order)) {
 		my $half = int($CODE_INDEX_CANDIDATE_CAP / 2);
 		$half = 1 if $half < 1;
-		my @by_lex = sort { ($rows->[$b]{'__lex'} // 0) <=> ($rows->[$a]{'__lex'} // 0) } 0 .. $#$rows;
-		my @by_bm = sort {
-			($bm25{ $rows->[$b]{'id'} } // -1) <=> ($bm25{ $rows->[$a]{'id'} } // -1)
-		} grep { exists $bm25{ $rows->[$_]{'id'} } } 0 .. $#$rows;
 		my %seen;
-		my $lex_last = $#by_lex < $half - 1 ? $#by_lex : $half - 1;
-		foreach my $i ( @by_lex[0 .. $lex_last] ) {
-			next unless defined $i;
-			push @cand, $rows->[$i] unless $seen{$i}++;
+		my $lex_last = $#lex_order < $half - 1 ? $#lex_order : $half - 1;
+		if ($lex_last >= 0) {
+			foreach my $i ( @lex_order[0 .. $lex_last] ) {
+				next unless defined $i;
+				push @cand, $rows->[$i] unless $seen{$i}++;
+			}
 		}
-		my $bm_last = $#by_bm < $half - 1 ? $#by_bm : $half - 1;
+		my $bm_last = $#bm_order < $half - 1 ? $#bm_order : $half - 1;
 		if ($bm_last >= 0) {
-			foreach my $i ( @by_bm[0 .. $bm_last] ) {
+			foreach my $i ( @bm_order[0 .. $bm_last] ) {
 				next unless defined $i;
 				push @cand, $rows->[$i] unless $seen{$i}++;
 			}
@@ -1328,27 +1406,58 @@ sub code_index_query {
 			}
 		}
 	}
-	my @scored;
-	for my $i (0 .. $#valid) {
-		my $row = $valid[$i][0];
-		my $dot = $dots[$i] // 0;
-		my $lex = $row->{'__lex'} // 0;
-		my $score;
-		if ($hybrid) {
-			my $fts_norm = 0;
-			if (defined $bm_max && exists $bm25{ $row->{'id'} }) {
-				$fts_norm = ($bm_max > $bm_min)
-					? ($bm25{ $row->{'id'} } - $bm_min) / ($bm_max - $bm_min)
-					: 1;
+	my %vec_rank;
+	if (@valid) {
+		my @vorder = sort {
+			($dots[$b] // 0) <=> ($dots[$a] // 0)
+				|| ($valid[$a][0]{'id'} // '') cmp ($valid[$b][0]{'id'} // '')
+		} 0 .. $#valid;
+		my ($last, $last_rank);
+		for my $i (0 .. $#vorder) {
+			my $r = $vorder[$i];
+			my $id = $valid[$r][0]{'id'} // '';
+			my $v = $dots[$r] // 0;
+			# Cosines within 0.01 share a rank: the embedder often scores two
+			# near-identical symbols a hair apart, and rank fusion must not turn
+			# that noise into a full rank penalty.
+			if (defined $last && abs($v - $last) <= 0.01) {
+				$vec_rank{$id} = $last_rank;
 			}
-			$score = 0.6 * $dot + 0.2 * $lex + 0.2 * $fts_norm;
+			else {
+				$vec_rank{$id} = $i;
+				$last_rank = $i;
+				$last = $v;
+			}
 		}
-		else {
-			$score = 0.75 * $dot + 0.25 * $lex;
-		}
+	}
+
+	# Reciprocal rank fusion (k=60) across the active signals, with balanced
+	# weights (a strong exact name and rare IDF term can counter a close
+	# cosine), normalised so a rank-0 row across every active signal is 1.
+	my $RRF_K = 60;
+	my %weight = $hybrid
+		? ( vec => 0.4, lex => 0.3, bm25 => 0.3 )
+		: ( vec => 0.6, lex => 0.4 );
+	$weight{'lex'} = 0 unless $lex_signal;
+	$weight{'bm25'} = 0 unless keys %bm_rank;
+	my $max_rrf = 0;
+	$max_rrf += ($weight{$_} / ($RRF_K + 1)) for grep { $weight{$_} > 0 } qw(vec lex bm25);
+	$max_rrf = 1 unless $max_rrf > 0;
+	my @scored;
+	foreach my $i (0 .. $#valid) {
+		my $row = $valid[$i][0];
+		my $id = $row->{'id'} // '';
+		my $rrf = 0;
+		$rrf += $weight{'vec'} / ($RRF_K + 1 + $vec_rank{$id})
+			if $weight{'vec'} > 0 && defined $vec_rank{$id};
+		$rrf += $weight{'lex'} / ($RRF_K + 1 + $lex_rank{$id})
+			if $weight{'lex'} > 0 && defined $lex_rank{$id};
+		$rrf += $weight{'bm25'} / ($RRF_K + 1 + $bm_rank{$id})
+			if $weight{'bm25'} > 0 && defined $bm_rank{$id};
+		my $score = $max_rrf > 0 ? $rrf / $max_rrf : 0;
 		# An exact symbol name in the query is a direct hit, not a similarity.
 		if (length($query_text) && lc($row->{'name'} // '') eq lc($query_text)) {
-			$score += 0.2;
+			$score = $score + (1 - $score) * 0.3;
 		}
 		next if $score < $min_score;
 		push @scored, {

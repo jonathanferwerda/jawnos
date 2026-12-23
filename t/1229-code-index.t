@@ -635,4 +635,45 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	}
 }
 
+# --- IDF weighting and reciprocal rank fusion --------------------------------
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	# Query terms: widget is common, zebra is rare. Aaa matches only widget,
+	# Zzz matches only zebra. With identical vectors and no FTS mirror, only
+	# IDF can put the rare-term chunk first.
+	write_file("$tmp/lib/Aaa.pm", "sub aaaWidget {\n\treturn 'widget';\n}\n");
+	write_file("$tmp/lib/Mid.pm", "sub midWidget {\n\treturn 'widget';\n}\n");
+	write_file("$tmp/lib/Top.pm", "sub topWidget {\n\treturn 'widget';\n}\n");
+	write_file("$tmp/lib/Zzz.pm", "sub zzzZebra {\n\treturn 'zebra';\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => ['lib'], indexed_commit => 'abc',
+	});
+	ok($built->{'ok'}, 'the IDF fixture builds');
+	if ($built->{'fts'}) {
+		require DBI;
+		my $h = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+		$h->do('drop table chunk_fts');
+		$h->disconnect;
+	}
+	my $found = subs::code_index_query('widget zebra', { path => $db, limit => 4 });
+	ok($found->{'ok'}, 'the IDF query runs');
+	is($found->{'matches'}[0]{'name'}, 'zzzZebra',
+		'the rare-term chunk outranks the common-term chunk (IDF weight)');
+	my $max = 0;
+	foreach my $m ( @{ $found->{'matches'} || [] } ) {
+		$max = $m->{'score'} if ($m->{'score'} // 0) > $max;
+		cmp_ok($m->{'score'}, '<=', 1.0001, 'a fused score stays in 0..1');
+	}
+	cmp_ok($max, '>', 0, 'the fused score is positive');
+}
+
 done_testing();
