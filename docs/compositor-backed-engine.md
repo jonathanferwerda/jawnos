@@ -171,9 +171,12 @@ and fallback; Servo/WPE probes remain useful comparisons, not the choice.
 These are settled before the DOM/script slice grows; the remaining questions
 stay in §6.
 
-- **JS runtime: write one.** `jawn-web` grows its own JavaScript runtime in Rust
-  behind the neutral seam. Embedding a maintained engine (QuickJS, Boa,
-  SpiderMonkey) is not the plan; a reference runtime stays an oracle only.
+- **JS runtime: embedded first, `jawnjs` long-term.** During the build,
+  `jawn-web` embeds a maintained JS runtime (V8 or SpiderMonkey — measured, not
+  fixed yet) behind a neutral `JsRuntime` seam. The long-term goal is `jawnjs`,
+  our own Rust runtime behind the same seam, developed on a parallel track and
+  swapped in only when it clears conformance, security, footprint and idle
+  measurements; it does not block the build or the v1 cutover.
 - **House UI protocol replaces DOM/jQuery for the Manager's own UI.** House
   screens move to the declarative state/action protocol already in
   `engine/crates/jawn-ui/src/protocol.rs` (`UiState`/`UiItem` state lines and
@@ -498,8 +501,9 @@ compositor frame and close/pile animations remain.
   `t/2105-jawn-web-engine.t`. No script execution, networking, images or forms
   yet.
 - Next slices: house UI protocol screens for the Manager's own apps, DOM
-  mutation/events, the JS runtime (own Rust runtime, locked 2026-12-23) and
-  execution, CSS breadth (width/height/box model, borders, anonymous inline
+  mutation/events, the JS runtime (embedded V8 or SpiderMonkey behind a neutral
+  `JsRuntime` seam; `jawnjs` is the long-term own runtime) and execution, CSS
+  breadth (width/height/box model, borders, anonymous inline
   boxes, floats/flex/grid), images/replaced elements, forms/focus,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
@@ -549,7 +553,7 @@ engineering ranges, not commitments.
 | A1 Protocol screen platform | generic Manager `UiState` stream route + transport, widget/role set (input/IME, list/scroll, image, focus), per-window solo/coordinator switch, port 2–3 real apps | 1–2 | 4–5 weeks |
 | A2 DOM + events | DOM tree/mutation/query, event dispatch, style/layout invalidation, forms basics | 1–2 | 5–6 weeks |
 | A3 CSS/layout + Rust text stack | box model, borders/backgrounds, inline boxes, floats, flex/grid, replaced elements; shaping/fonts/line-break/bidi, IME | 1 | 5–6 weeks |
-| A4 Own JS runtime | parser/AST, bytecode/interpreter, GC/objects, ES subset builtins, promises/async/event loop, modules, DOM/network bindings | 1–2 | 10–14 weeks |
+| A4 JS runtime integration | neutral `JsRuntime` seam, embed V8 or SpiderMonkey, DOM/event-loop/host-callback/network bindings, promises/async, modules; `jawnjs` stays a parallel long-term track | 1–2 | 4–6 weeks |
 | A5 Networking + storage | fetch/XHR, WebSocket, cookies/cache/TLS/trust, origin/profile, localStorage/IndexedDB, service-worker guard, downloads | 1 | 5–6 weeks |
 | A6 Process + security | multiprocess host/renderer split, sandbox, IPC, site isolation, crash recovery, permission broker, update cadence | 1–2 | 5–7 weeks |
 | A7 Media + canvas | canvas 2D + image decode, `jawn-video`/`jawn-audio` JS shims, video/audio elements, non-DOS WebGL probe | 1 | 4–5 weeks |
@@ -558,19 +562,24 @@ engineering ranges, not commitments.
 | A10 App migration + harness | compatibility harness pages per matrix row, port remaining Manager apps to protocol screens, fallback selection, docs | 1 (continuous) | 12–20 weeks |
 | A11 Seam + cutover | `engine.py` entry/capabilities/degradation, slice-3 surfaces, measured per-machine results, rollback, v1 cutover | 1 | 3–4 weeks |
 
-**Total:** roughly 130–200 agent-weeks; with three agents that is **about 12–16
+`jawnjs` — the own Rust JS runtime — is a separate parallel long-term track
+behind the same `JsRuntime` seam. It is not in the v1 critical path and replaces
+the embedded V8/SpiderMonkey VM only after conformance, security, footprint and
+idle measurements.
+
+**Total:** roughly 110–170 agent-weeks; with three agents that is **about 10–13
 months to a v1 cutover**. The first **3-month gate** is credible as a checkpoint
 — protocol screens running real apps, DOM/events and CSS/text rendering, and the
-JS runtime executing scripts on a test page — not matrix parity. Best case with
-the JS runtime landing cleanly is ~9–12 months; the JS runtime and
-multiprocess/sandbox are the schedule risk.
+embedded JS runtime executing scripts on a test page — not matrix parity. Best
+case is ~8–10 months; multiprocess/sandbox is the schedule risk. `jawnjs` runs
+as a parallel long-term track and is not on this critical path.
 
 Quarter sketch:
 
-- **Months 1–3:** A1 protocol platform + first app ports; A2 DOM/events; A4 JS
-  runtime M1–M2; A3 text/CSS starts once DOM core exists.
-- **Months 4–6:** A3 CSS/text; A4 DOM/async/builtins; A5 networking/storage; A9
-  accessibility with the DOM; A10 harness.
+- **Months 1–3:** A1 protocol platform + first app ports; A2 DOM/events; A4
+  runtime seam + embedded VM; A3 text/CSS starts once DOM core exists.
+- **Months 4–6:** A3 CSS/text; A4 DOM/async/host-callback bindings; A5
+  networking/storage; A9 accessibility with the DOM; A10 harness.
 - **Months 7–9:** A6 multiprocess/sandbox; A7 media/canvas; A8 Android host;
   remaining app ports.
 - **Months 10–12:** A8 Android parity; matrix completion; migration.
@@ -606,9 +615,10 @@ judging the focus-gated path.
   accessibility and platform bridges are all still to grow. Use the
   compatibility matrix and the existing engines as measured oracles.
 - **JS runtime.** `jawn-web` has no script execution yet. **Locked 2026-12-23:**
-  write our own runtime in Rust behind the neutral seam; embedding a maintained
-  JS engine is not the plan (§3). Rust stays the engine/host language unless a
-  component's ecosystem says C/C++.
+  embed a maintained runtime (V8 or SpiderMonkey) behind a neutral `JsRuntime`
+  seam during the build; the own Rust runtime `jawnjs` is the long-term goal on
+  a parallel track, not on the cutover critical path (§3). Rust stays the
+  engine/host language; the embedded VM is the measured C/C++ exception.
 - **Security and process model.** **Locked 2026-12-23:** multi-process with
   sandboxed content processes, IPC and a security-update cadence designed with
   the engine before untrusted content is exposed (§3).
@@ -656,6 +666,7 @@ is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
 Next is switching the Qt shell coordinator onto the native coordinator screen,
 measuring the Clock screen's CPU/PSS on the laptop, the remaining slice 0
 baselines (phone background/active/battery, table probes), and the next
-`jawn-web` slices (house UI protocol screens, DOM events, the own JS runtime, CSS
-breadth, network) so A grows against the compatibility matrix while the legacy
-engines stay the fallback.
+`jawn-web` slices (house UI protocol screens, DOM events, the runtime seam with
+embedded V8/SpiderMonkey, CSS breadth, network) so A grows against the
+compatibility matrix while the legacy engines stay the fallback. `jawnjs` (own
+Rust runtime) runs as a parallel long-term track behind the same seam.

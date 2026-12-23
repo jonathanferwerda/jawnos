@@ -125,8 +125,9 @@ is green; their builds are comparisons, not the base.
    `Page::frame`, `render_html`. No script execution, networking, images or
    forms yet.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps;
-   DOM mutation/events; the JS runtime (own Rust runtime, locked 2026-12-23) and
-   execution; CSS breadth (box model, borders, anonymous boxes, flex/grid
+   DOM mutation/events; the JS runtime (embedded V8 or SpiderMonkey behind a
+   neutral seam; `jawnjs` long-term, locked 2026-12-23) and execution; CSS
+   breadth (box model, borders, anonymous boxes, flex/grid
    later); images/replaced elements; forms/focus; networking/fetch/WebSocket;
    storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
@@ -170,9 +171,10 @@ patch human-authored and human-verified.
 - Multimedia is settled (**locked 2026-12-23**): `jawn-video`/`jawn-audio`
   handle RTC/capture/MSE/WebAudio/media behind the seam with JS shims; the
   compatibility harness measures the shims, not a browser media stack.
-- JS runtime, DOM path, engine-owned platform work, multiprocess security, Rust
-  text stack, Android JNI reuse, legacy engines (Qt/WebKit/WebView),
-  accessibility and the engine-seam entry are settled in
+- JS runtime (embedded V8 or SpiderMonkey during the build; `jawnjs` own Rust
+  runtime long-term), DOM path, engine-owned platform work, multiprocess
+  security, Rust text stack, Android JNI reuse, legacy engines
+  (Qt/WebKit/WebView), accessibility and the engine-seam entry are settled in
   `docs/compositor-backed-engine.md` §3 (locked 2026-12-23).
 - Android NDK/JNI build: cross-compile the engine and call the existing Java
   bridge classes first; do not assume a documented NDK version matches the app.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6928 - engine: embed V8/SpiderMonkey for now, track jawnjs long-term
 - v0.1.6927 - engine: lock jawn-web decisions 3-11 and add 3-agent build slices
 - v0.1.6926 - engine: lock jawn-web JS runtime and house UI protocol decisions
 - v0.1.6925 - t/1197: clear inherited JAWNOS_AGENT and load the domain loader
