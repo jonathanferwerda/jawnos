@@ -62,6 +62,14 @@ like(read_file("$crate/src/text.rs"), qr/pub fn draw_text/,
 	'the text rasterizer paints glyph runs');
 like(read_file("$crate/src/text.rs"), qr/fn scale_doubles_glyph_pixels/,
 	'with a scale test');
+like(read_file("$crate/src/text.rs"), qr/pub enum FontFamily/,
+	'the text rasterizer selects a font family');
+like(read_file("$crate/src/text.rs"), qr/pub fn text_size_styled/,
+	'and shapes styled text for measurement');
+like(read_file("$crate/src/text.rs"), qr/pub fn draw_text_styled/,
+	'and draws aligned shaped text');
+like(read_file("$crate/src/lib.rs"), qr/draw_text_styled/,
+	'and exports the styled text API');
 like(read_file("$crate/src/shape.rs"), qr/pub fn rounded_rect/,
 	'the shape rasterizer draws rounded rectangles');
 like(read_file("$crate/src/shape.rs"), qr/pub fn circle/,
@@ -162,6 +170,10 @@ like($doc, qr/Damage-clipped CPU painting landed/,
 	'and records damage-clipped CPU painting');
 like($doc, qr/Live line bridge landed/,
 	'and the engine-side live line bridge');
+like($doc, qr/Font selection and text shaping landed/,
+	'and records text shaping and font selection');
+like($doc, qr/Manager-side Clock stream landed/,
+	'and the Manager-side Clock stream');
 like($doc, qr/First native Clock screen landed/,
 	'and the first native Clock screen landing');
 like(read_file("$root/docs/THIRD-PARTY.md"), qr/5x7 bitmap font glyph data/,

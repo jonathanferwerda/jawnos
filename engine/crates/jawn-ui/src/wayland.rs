@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, RawFd};
 use std::time::{Duration, Instant};
 
 use wayland_client::{
@@ -288,31 +288,51 @@ impl WaylandWindow {
     /// `None` blocks until an event arrives; `Some(Duration::ZERO)` polls.
     /// Returns the number of events dispatched (0 when the timeout elapsed).
     pub fn poll(&mut self, timeout: Option<Duration>) -> Result<usize, String> {
+        self.poll_extra(timeout, None).map(|(dispatched, _)| dispatched)
+    }
+
+    /// Like `poll`, but also waits on one extra file descriptor (for example a
+    /// live bridge's stdout) and reports whether it became readable. Waiting on
+    /// both keeps a live stream from needing a wakeup timer while idle.
+    pub fn poll_extra(
+        &mut self,
+        timeout: Option<Duration>,
+        extra: Option<RawFd>,
+    ) -> Result<(usize, bool), String> {
         let dispatched = self
             .event_queue
             .dispatch_pending(&mut self.state)
             .map_err(|e| e.to_string())?;
         if dispatched > 0 {
-            return Ok(dispatched);
+            return Ok((dispatched, false));
         }
         self.event_queue.flush().map_err(|e| e.to_string())?;
         let Some(guard) = self.event_queue.prepare_read() else {
-            return self
+            let dispatched = self
                 .event_queue
                 .dispatch_pending(&mut self.state)
-                .map_err(|e| e.to_string());
+                .map_err(|e| e.to_string())?;
+            return Ok((dispatched, false));
         };
         let timeout_ms = match timeout {
             None => -1,
             Some(duration) => duration.as_millis().min(i32::MAX as u128) as i32,
         };
-        let mut pfd = libc::pollfd {
-            fd: guard.connection_fd().as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
+        let mut pfds = [
+            libc::pollfd {
+                fd: guard.connection_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: extra.unwrap_or(-1),
+                events: libc::POLLIN | libc::POLLHUP,
+                revents: 0,
+            },
+        ];
+        let count = if extra.is_some() { 2 } else { 1 };
         let rc = loop {
-            let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), count, timeout_ms) };
             if rc < 0
                 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
             {
@@ -327,12 +347,24 @@ impl WaylandWindow {
             ));
         }
         if rc == 0 {
-            return Ok(0);
+            return Ok((0, false));
+        }
+        let extra_ready = extra.is_some()
+            && (pfds[1].revents & (libc::POLLIN | libc::POLLHUP)) != 0;
+        let wayland_ready = (pfds[0].revents
+            & (libc::POLLIN | libc::POLLHUP | libc::POLLERR))
+            != 0;
+        if !wayland_ready {
+            // Dropping the guard cancels the prepared read; the extra fd woke us.
+            drop(guard);
+            return Ok((0, extra_ready));
         }
         guard.read().map_err(|e| e.to_string())?;
-        self.event_queue
+        let dispatched = self
+            .event_queue
             .dispatch_pending(&mut self.state)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok((dispatched, extra_ready))
     }
 
     pub fn is_running(&self) -> bool {
@@ -433,10 +465,18 @@ impl WaylandHost {
         self.host.take_actions()
     }
 
-    fn poll_and_input(&mut self, timeout: Option<Duration>) -> Result<usize, String> {
-        let dispatched = self.window.poll(timeout)?;
+    fn poll_and_input_extra(
+        &mut self,
+        timeout: Option<Duration>,
+        extra: Option<RawFd>,
+    ) -> Result<(usize, bool), String> {
+        let (dispatched, extra_ready) = self.window.poll_extra(timeout, extra)?;
         self.pump_input();
-        Ok(dispatched)
+        Ok((dispatched, extra_ready))
+    }
+
+    fn poll_and_input(&mut self, timeout: Option<Duration>) -> Result<usize, String> {
+        Ok(self.poll_and_input_extra(timeout, None)?.0)
     }
 
     /// Render and present one frame if the scene changed; false when idle.
@@ -473,6 +513,22 @@ impl WaylandHost {
         }
         self.present_if_needed()?;
         Ok(events)
+    }
+
+    /// Like `pump`, but also waits on one extra descriptor (a live bridge's
+    /// stdout) and reports whether it became readable, without adding a
+    /// wakeup timer while the screen is idle.
+    pub fn pump_with_fd(
+        &mut self,
+        timeout: Option<Duration>,
+        fd: RawFd,
+    ) -> Result<(usize, bool), String> {
+        let (events, ready) = self.poll_and_input_extra(timeout, Some(fd))?;
+        if let Some((width, height)) = self.window.take_resize() {
+            self.host.resize(width, height);
+        }
+        self.present_if_needed()?;
+        Ok((events, ready))
     }
 
     /// Run the event loop until the toplevel closes, or for `seconds` when set.

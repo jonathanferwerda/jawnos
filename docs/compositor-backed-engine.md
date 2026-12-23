@@ -202,9 +202,8 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `gpu` feature with an offscreen wgpu renderer + readback test, an optional
   `wayland` feature with a `wl_shm`/xdg toplevel client adapter, and the
   dependency-free ARGB8888/damage mapping; the default build stays zero-dependency.
-- Next on the same spine: the laptop and Android host checks for the Clock
-  screen, text shaping/font selection and the Manager-side streaming endpoint
-  for the state/action lines.
+- Next on the same spine: the laptop host check and the Clock screen's
+  CPU/PSS, input/IME and lifecycle measurements.
 - Text, shapes, input, the Manager state/action protocol and the Android adapter
   landed 2026-12-23: `src/text.rs` paints a dependency-free 5x7 bitmap font as
   clipped runs through `RenderTarget`, `src/shape.rs` adds rounded rectangles
@@ -247,9 +246,22 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `BufRead`/`Write` transport around a `Host`: it greets with the protocol
   version, applies `state` lines, answers `ack`, replies to `hello` and flushes
   input actions as `action` lines; `examples/bridge.rs` runs it on
-  stdin/stdout. The Manager-side streaming endpoint (a route or socket that
-  pushes state instead of being polled) is still next. Tests:
+  stdin/stdout. The generic Manager-side `UiState` streaming route is still
+  next; the Clock screen's own live stream landed below. Tests:
   `t/2101-jawn-ui-engine.t` and the crate's bridge tests.
+- Font selection and text shaping landed 2026-12-23: `src/text.rs` adds
+  `FontFamily::{Mono, Proportional}`, `TextAlign`, `TextStyle` and the shared
+  `text_size_styled` / `draw_text_styled` shaping path (multi-line, per-line
+  alignment, scale, tracking and small proportional kerning pairs). The legacy
+  `text_size` / `draw_text` remain the Mono default. Tests:
+  `t/2101-jawn-ui-engine.t` and the crate's text tests.
+- Manager-side Clock stream landed 2026-12-23: `scripts/engine_clock_bridge.pl`
+  keeps one persistent line session for the Clock screen: it emits the raw
+  clock state only on change or a `clock.refresh` action, reads action lines
+  from stdin and exits on EOF. `examples/clock.rs --bridge` (or
+  `--bridge-command`) spawns it once, and `WaylandHost::pump_with_fd` waits on
+  the Wayland fd plus the bridge's stdout so an idle screen adds no wakeup
+  timer. Tests: `t/2104-engine-clock-bridge.t`.
 - Verified live on the table (Sway 1.12, `wayland-1`, 2026-12-23):
   `wayland_demo` opened a 320x200 toplevel, Sway's tree listed
   `floating_con 'jawn-ui wayland demo'` focused, two frames presented and it
@@ -469,6 +481,4 @@ table and on the phone (SM-S721W, build 1544 / 0.118.546); the laptop stays on
 XFCE/X11 with only the headless compositor run measured. Next is measuring the
 Clock screen's CPU/PSS, phone input/IME and lifecycle, the laptop check, the
 remaining slice 0 baselines (phone background/active/battery, table probes),
-text shaping/font selection, the Manager-side streaming endpoint for the
-state/action lines, and the time-boxed Servo spike so A's foundation is decided
-by measurement.
+and the time-boxed Servo spike so A's foundation is decided by measurement.
