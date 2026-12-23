@@ -110,6 +110,19 @@ function studioVideoCameraSize(ch) {
 function studioVideoCameraProgramSource() {
 	var ch = parseInt(studioVideoDisplayed.program, 10);
 	if (!isFinite(ch) || ch <= 0) { return null; }
+	// An engine-backed channel already has the capture in the camera hub. With
+	// no preview camera displayed, the program reads the engine camera source
+	// directly (no browser publish round trip); with a preview, both cameras
+	// stay published so the engine can switch between them in place.
+	if (!studioVideoDisplayed.preview && typeof studioCameraEngineChannelSource === 'function') {
+		var engine = studioCameraEngineChannelSource(ch);
+		if (engine) {
+			return {
+				kind: 'camera', device: engine.device,
+				width: engine.width, height: engine.height, fps: engine.fps, ch: ch
+			};
+		}
+	}
 	return { kind: 'publish', id: 'cam' + ch, ch: ch };
 }
 
@@ -119,6 +132,13 @@ function studioVideoCameraPlanSources() {
 	var sources = {};
 	var displayed = [];
 	$.each(studioVideoDisplayedList(), function (_, ch) {
+		// The engine-backed program with no preview reads the engine camera
+		// directly, so it needs no browser publish sink.
+		if (parseInt(studioVideoDisplayed.program, 10) === ch && !studioVideoDisplayed.preview
+			&& typeof studioCameraEngineChannelSource === 'function'
+			&& studioCameraEngineChannelSource(ch)) {
+			return;
+		}
 		var size = studioVideoCameraSize(ch);
 		studioVideoCameraSizes['cam' + ch] = size;
 		var row = { kind: 'publish', width: size.width, height: size.height, fps: size.fps };
@@ -295,6 +315,20 @@ function studioCameraEngineStatus(text) {
 	if (typeof studioVideoSwitcherStatus === 'function') { studioVideoSwitcherStatus(text || ''); }
 }
 
+// The camera source for an engine-backed channel, once its watch is live.
+function studioCameraEngineChannelSource(ch) {
+	var state = studioCameraEngineStreams && studioCameraEngineStreams[String(ch)];
+	if (!state || !state.stream) { return null; }
+	var cam = state.camera || { device: state.device, width: state.mode.width, height: state.mode.height, fps: state.mode.fps };
+	if (!cam || !cam.device) { return null; }
+	return {
+		device: String(cam.device),
+		width: parseInt(cam.width, 10) || state.mode.width,
+		height: parseInt(cam.height, 10) || state.mode.height,
+		fps: parseInt(cam.fps, 10) || state.mode.fps
+	};
+}
+
 // The message a person sees when a device is held by another application.
 function studioCameraBusyText(error) {
 	var name = (error && error.name) ? String(error.name) : '';
@@ -377,7 +411,20 @@ function studioCameraEngineOpen(ch, plug) {
 				if (typeof data === 'string') {
 					var reply = null;
 					try { reply = JSON.parse(data); } catch (e) { reply = null; }
-					if (reply && reply.ok) { return; }
+					if (reply && reply.ok) {
+						// The manager reports the capture's real mode (which may have
+						// adopted an active capture's shape): the program source and
+						// any switch use that same mode so the hub shares one capture.
+						if (reply.camera) {
+							state.camera = {
+								device: String(reply.camera.device || device),
+								width: parseInt(reply.camera.width, 10) || mode.width,
+								height: parseInt(reply.camera.height, 10) || mode.height,
+								fps: parseInt(reply.camera.fps, 10) || mode.fps
+							};
+						}
+						return;
+					}
 					var why = (reply && reply.error) ? String(reply.error) : 'the engine camera was refused';
 					if (/already open|busy|in use/i.test(why)) { studioCameraEngineBusy = why; }
 					fail(why);

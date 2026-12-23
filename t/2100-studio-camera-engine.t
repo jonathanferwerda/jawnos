@@ -129,6 +129,16 @@ like($switcher, qr/function studioCameraEngineDeviceMatch/, 'the browser camera 
 like($switcher, qr/function studioCameraBusyText/, 'the busy sentence is one helper');
 like($switcher, qr/The camera is busy \(another application is using it\)\./, 'the busy sentence is explicit');
 like($switcher, qr/already open\|busy\|in use/, 'an engine busy refusal is recognised');
+like($switcher, qr/function studioCameraEngineChannelSource\(ch\)/,
+	'an engine-backed channel exposes its engine camera source');
+like($switcher, qr/if \(!studioVideoDisplayed\.preview && typeof studioCameraEngineChannelSource === 'function'\)/,
+	'a single displayed engine camera is the program source directly');
+like($switcher, qr/kind: 'camera', device: engine\.device,/,
+	'the direct program source is the native camera, not a publish sink');
+like($switcher, qr/studioCameraEngineChannelSource\(ch\)\) \{\s*\n\s*return;/,
+	'the direct program channel is left out of the publish camera map');
+like($switcher, qr/state\.camera = \{/,
+	'the engine camera watch reply records the real capture mode');
 
 # --- docs and help name the engine camera and the busy status ----------------
 my $video_doc = slurp('docs/video-engine.md');

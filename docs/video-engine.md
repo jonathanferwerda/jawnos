@@ -968,7 +968,11 @@ absent on the house box. The remaining unmeasured items are listed there.
   `camera_watch_start`, `camera_watch_stop` and `camera_watch_status` manage
   them; the manager's `/manager/studio/camera` websocket relays the frames to
   the page and stops the watch when the socket closes. A watch adopts the
-  active capture's mode, so Studio and vision share one physical capture.
+  active capture's mode, so Studio and vision share one physical capture. An
+  engine-backed channel that is the program with no preview camera reads this
+  capture as a `camera` program source directly, so the preview needs no
+  browser publish round trip; with a preview camera the publish sinks still
+  carry both cameras for an in-place switch.
 - `src/vision.rs` — `VisionWorker`: the always-on vision subscriber on the
   camera hub. Its first stage is a 32×24 luma frame-difference gate, measured
   through `video` actions `vision_start` / `vision_stop` / `vision_status`
