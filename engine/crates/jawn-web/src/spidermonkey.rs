@@ -10,6 +10,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::ptr;
 
+use crate::route_bridge::{LineRouteTransport, RouteBridge, RouteTransport};
 use crate::runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue};
 
 #[repr(C)]
@@ -106,6 +107,30 @@ impl SpiderMonkeyRuntime {
             return Err(unsafe { take_shim_error(error) });
         }
         Ok(SpiderMonkeyRuntime { engine, host })
+    }
+
+    /// Create a runtime with the typed route bridge installed so page script
+    /// sees `jawnos.route(name, params)`.
+    pub fn with_route_bridge<T: RouteTransport + Send + 'static>(
+        transport: T,
+    ) -> Result<SpiderMonkeyRuntime, JsError> {
+        let mut runtime = SpiderMonkeyRuntime::new()?;
+        runtime.install_route_bridge(transport)?;
+        Ok(runtime)
+    }
+
+    /// Create a runtime wired to the Manager line bridge
+    /// (`scripts/engine_route_bridge.pl`, from `JAWNOS_ROOT` or the cwd).
+    pub fn with_default_route_bridge() -> Result<SpiderMonkeyRuntime, JsError> {
+        SpiderMonkeyRuntime::with_route_bridge(LineRouteTransport::spawn_default()?)
+    }
+
+    /// Install the typed route bridge on an existing runtime.
+    pub fn install_route_bridge<T: RouteTransport + Send + 'static>(
+        &mut self,
+        transport: T,
+    ) -> Result<(), JsError> {
+        RouteBridge::new(transport).install(self)
     }
 }
 

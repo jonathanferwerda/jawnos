@@ -48,7 +48,7 @@ pub use net::{
 };
 pub use route_bridge::{
     build_call, LineRouteTransport, RouteBridge, RouteCall, RouteTransport,
-    ROUTE_HOST_FUNCTION,
+    ROUTE_HOST_FUNCTION, ROUTE_SHIM_JS,
 };
 pub use routes::{
     find as find_route, find_by_path as find_route_by_path, len as route_count, RouteKind,
@@ -187,6 +187,29 @@ impl Page {
     ) -> Result<(), JsError> {
         self.install_storage_host_functions(url, runtime)?;
         self.install_network_host_functions(url, runtime)?;
+        self.run_scripts(runtime)
+    }
+
+    /// Install the typed route bridge (host function + `jawnos.route` shim)
+    /// on the runtime.
+    pub fn install_route_bridge<T: RouteTransport + Send + 'static>(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        transport: T,
+    ) -> Result<(), JsError> {
+        RouteBridge::new(transport).install(runtime)
+    }
+
+    /// Install storage/cookies for `url` and the route bridge, then evaluate
+    /// the page's scripts.
+    pub fn run_scripts_with_routes<T: RouteTransport + Send + 'static>(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+        transport: T,
+    ) -> Result<(), JsError> {
+        self.install_storage_host_functions(url, runtime)?;
+        self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
 }
@@ -371,6 +394,44 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_fetch", &["GET".into(), "/x".into(), "".into()])
             .is_err(), "the default network is offline");
+    }
+
+    #[test]
+    fn run_scripts_with_routes_installs_the_route_bridge() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        struct Echo;
+        impl RouteTransport for Echo {
+            fn call(&mut self, call: &RouteCall) -> Result<String, JsError> {
+                Ok(format!(
+                    "{{\"route\":\"{}\",\"folder\":\"{}\"}}",
+                    call.name(),
+                    call.param("folder").unwrap_or("")
+                ))
+            }
+        }
+
+        let page = Page::parse("<script>first()</script>");
+        let mut runtime = RecordingRuntime::new();
+        page.run_scripts_with_routes("https://example.com/app", &mut runtime, Echo)
+            .unwrap();
+        assert!(runtime.evals[0].contains("globalThis.localStorage"));
+        assert_eq!(runtime.evals[1], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[2], "first()");
+        let result = runtime
+            .call_global(
+                "jawnos_route",
+                &[
+                    "email.count".into(),
+                    "folder".into(),
+                    "inbox".into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            result,
+            JsValue::String("{\"route\":\"email.count\",\"folder\":\"inbox\"}".into())
+        );
     }
 
     #[test]

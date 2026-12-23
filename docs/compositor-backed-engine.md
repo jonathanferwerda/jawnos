@@ -684,8 +684,14 @@ channel) remain.
   `JsRuntime` seam and `LineRouteTransport` speaks the line protocol of
   `scripts/engine_route_bridge.pl`, which resolves the route in
   `JawnOS::Routes` and dispatches it through a synthetic Mojo transaction like
-  `Manager::app_action_execute`. Tests: the crate's route tests (including the
-  SpiderMonkey host call) and `t/2109-engine-route-bridge.t`.
+  `Manager::app_action_execute`. `ROUTE_SHIM_JS` exposes
+  `jawnos.route(name, params)` over the host function;
+  `SpiderMonkeyRuntime::with_route_bridge`/`with_default_route_bridge` (and
+  `install_route_bridge`) hand the bridge to the SpiderMonkey backend, and
+  `Page::install_route_bridge`/`run_scripts_with_routes` install storage and
+  routes before page script. Tests: the crate's route tests (including
+  SpiderMonkey evaluating `jawnos.route`), `t/2109-engine-route-bridge.t` and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (widget/role set,
   per-window solo/coordinator switch, app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS

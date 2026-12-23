@@ -22,6 +22,34 @@ use crate::runtime::{JsError, JsRuntime, JsValue};
 /// The JS global function name the bridge installs.
 pub const ROUTE_HOST_FUNCTION: &str = "jawnos_route";
 
+/// JavaScript that exposes `jawnos.route(name, params)` over the
+/// `jawnos_route` host function; params become name/value pairs and the JSON
+/// answer is parsed for page script.
+pub const ROUTE_SHIM_JS: &str = r#"
+(function () {
+  function text(value) {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'object') return JSON.stringify(value);
+    return String(value);
+  }
+  function route(name, params) {
+    var args = [String(name)];
+    if (params !== null && typeof params === 'object') {
+      Object.keys(params).forEach(function (key) {
+        args.push(String(key), text(params[key]));
+      });
+    }
+    var body = jawnos_route.apply(null, args);
+    if (body === null || body === undefined || body === '') return null;
+    return JSON.parse(String(body));
+  }
+  if (!globalThis.jawnos || typeof globalThis.jawnos !== 'object') {
+    globalThis.jawnos = {};
+  }
+  globalThis.jawnos.route = route;
+})();
+"#;
+
 /// One validated route call ready for a transport.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteCall {
@@ -122,12 +150,15 @@ impl<T: RouteTransport> RouteBridge<T> {
 }
 
 impl<T: RouteTransport + Send + 'static> RouteBridge<T> {
-    /// Register `jawnos_route` on the runtime seam.
+    /// Register `jawnos_route` on the runtime seam and evaluate `ROUTE_SHIM_JS`
+    /// so page script sees `jawnos.route(name, params)`.
     pub fn install(mut self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
         runtime.define_host_function(
             ROUTE_HOST_FUNCTION,
             Box::new(move |args| self.handle_js(args)),
-        )
+        )?;
+        runtime.eval(ROUTE_SHIM_JS)?;
+        runtime.drain_jobs()
     }
 }
 
@@ -284,6 +315,7 @@ mod tests {
 
     use super::{
         build_call, LineRouteTransport, RouteBridge, RouteTransport, ROUTE_HOST_FUNCTION,
+        ROUTE_SHIM_JS,
     };
     use crate::routes::{self, RouteKind};
     use crate::runtime::{HostFunction, JsError, JsRuntime, JsValue};
@@ -302,6 +334,7 @@ mod tests {
     struct MockRuntime {
         host: Option<HostFunction>,
         host_name: Option<String>,
+        evals: Vec<String>,
     }
 
     impl MockRuntime {
@@ -309,6 +342,7 @@ mod tests {
             MockRuntime {
                 host: None,
                 host_name: None,
+                evals: Vec::new(),
             }
         }
     }
@@ -318,8 +352,9 @@ mod tests {
             "mock"
         }
 
-        fn eval(&mut self, _source: &str) -> Result<JsValue, JsError> {
-            Err(JsError::new("mock runtime cannot evaluate"))
+        fn eval(&mut self, source: &str) -> Result<JsValue, JsError> {
+            self.evals.push(source.to_string());
+            Ok(JsValue::Undefined)
         }
 
         fn define_host_function(
@@ -411,6 +446,7 @@ mod tests {
         .install(&mut runtime)
         .unwrap();
         assert_eq!(runtime.host_name.as_deref(), Some(ROUTE_HOST_FUNCTION));
+        assert_eq!(runtime.evals, vec![ROUTE_SHIM_JS.to_string()]);
         let mut host = runtime.host.take().expect("host function installed");
         let result = host(&[
             JsValue::String("clock.timers".into()),
@@ -461,13 +497,27 @@ mod tests {
         .install(&mut runtime)
         .unwrap();
         let result = runtime
-            .eval("jawnos_route('email.count', 'folder', 'inbox')")
+            .eval("jawnos.route('email.count', { folder: 'inbox' }).route")
             .unwrap();
-        assert_eq!(
-            result,
-            JsValue::String("{\"route\":\"email.count\"}".into())
-        );
-        let error = runtime.eval("jawnos_route('no.such_route')").unwrap_err();
+        assert_eq!(result, JsValue::String("email.count".into()));
+        let raw = runtime
+            .eval("JSON.parse(jawnos_route('clock.timers')).route")
+            .unwrap();
+        assert_eq!(raw, JsValue::String("clock.timers".into()));
+        let error = runtime.eval("jawnos.route('no.such_route')").unwrap_err();
         assert!(error.message.contains("unknown route"), "{}", error.message);
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    #[test]
+    fn spider_monkey_runtime_constructor_wires_the_route_bridge() {
+        use crate::SpiderMonkeyRuntime;
+
+        let mut runtime = SpiderMonkeyRuntime::with_route_bridge(Recording {
+            calls: RefCell::new(Vec::new()),
+        })
+        .expect("SpiderMonkey runtime with route bridge");
+        let result = runtime.eval("jawnos.route('clock.timers').route").unwrap();
+        assert_eq!(result, JsValue::String("clock.timers".into()));
     }
 }

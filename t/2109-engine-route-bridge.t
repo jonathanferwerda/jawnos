@@ -34,6 +34,16 @@ like(read_file("$crate/src/route_bridge.rs"), qr/pub trait RouteTransport/,
 	'the Rust route bridge has a transport seam');
 like(read_file("$crate/src/route_bridge.rs"), qr/pub const ROUTE_HOST_FUNCTION: &str = "jawnos_route"/,
 	'and installs the jawnos_route host function');
+like(read_file("$crate/src/route_bridge.rs"), qr/pub const ROUTE_SHIM_JS/,
+	'with a JS shim for jawnos.route');
+like(read_file("$crate/src/route_bridge.rs"), qr/globalThis\.jawnos\.route = route/,
+	'that exposes jawnos.route on the global');
+like(read_file("$crate/src/spidermonkey.rs"), qr/pub fn with_route_bridge/,
+	'SpiderMonkeyRuntime can be created with the route bridge');
+like(read_file("$crate/src/spidermonkey.rs"), qr/pub fn with_default_route_bridge/,
+	'or wired to the Manager line bridge by default');
+like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_with_routes/,
+	'Page can install storage and routes before its scripts');
 like(read_file("$crate/src/route_bridge.rs"), qr/pub struct LineRouteTransport/,
 	'with a line transport for the Manager bridge');
 
@@ -103,7 +113,7 @@ SKIP: {
 my $include = $ENV{'MOZJS_INCLUDE_DIR'} || '';
 my $lib = $ENV{'MOZJS_LIB_DIR'} || '';
 SKIP: {
-	skip 'MOZJS_INCLUDE_DIR/MOZJS_LIB_DIR unset', 2
+	skip 'MOZJS_INCLUDE_DIR/MOZJS_LIB_DIR unset', 3
 		unless length $cargo && length $include && length $lib;
 
 	my $manifest = "$root/engine/Cargo.toml";
@@ -114,6 +124,8 @@ SKIP: {
 	is($? >> 8, 0, 'cargo test -p jawn-web --features spidermonkey passes') or diag($test);
 	like($test, qr/route_bridge::tests::spider_monkey_calls_the_typed_route_host_function/,
 		'SpiderMonkey calls jawnos_route through the route bridge');
+	like($test, qr/route_bridge::tests::spider_monkey_runtime_constructor_wires_the_route_bridge/,
+		'and jawnos.route is installed by SpiderMonkeyRuntime::with_route_bridge');
 }
 
 done_testing();
