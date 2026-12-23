@@ -49,11 +49,15 @@ pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
   the desktop widget, `data-voice-overlay` for Android, or adaptive with its
   native companion up). The gaze loop, dwell/edge/drag checks, face verify timer
   and native ring all use the same rule, so minimizing the WebUI no longer stops
-  the camera while the floating Jawn is out. The hold keeps the ONE shared stream open without a session timer and
-  re-verifies the owner face every 4.5 s inside the server's 8 s unlock lease.
-  Gesture windows (`guide_feedback.js`) and Guide turns still open and close
-  their own bounded sessions over that stream: ending their session only drops
-  their own count and never closes the stream or stops the gaze loop.
+  the camera while the floating Jawn is out. A second named hold
+  (`holdStart('gesture')`) keeps the shared stream open continuously while the
+  camera gesture watch is on, and `holdStart('calibration')` covers a slow
+  calibration run. The holds keep the ONE shared stream open without a session
+  timer and re-verify the owner face every 4.5 s inside the server's 8 s
+  unlock lease. Gesture windows (`guide_feedback.js`) and Guide turns still
+  open and close their own bounded sessions over that stream: ending their
+  session only drops their own count and never closes the stream or stops the
+  gaze loop.
 - **Facial recognition**: the gate, and it is required for pointer movement.
   `public/js/manager/face_tracking.js` loads the vendored face-api.js
   (`public/js/vendor/face-api/`, see `docs/THIRD-PARTY.md`) only when a face is
@@ -66,7 +70,7 @@ pill in Intelligence (`templates/apps/intelligence/guide.html.ep`):
   house's owner (principal). Only the owner may enrol, forget or verify.
 - **Calibrate eyes** / **Forget calibration**: `public/js/manager/gaze_tracking.js`
   asks the shell for full screen (the Qt shell grants it), opens a long bounded
-  camera session that covers the whole run, then shows a 13-step calibration
+  camera session plus a calibration hold that covers the whole run, then shows a 13-step calibration
   spanning 4%-96% of the **full-screen frame** (the display when fullscreen;
   otherwise the larger extent of the reported screen and the window, with a
   hint that the edges are missed when the dots cannot reach them):
@@ -189,8 +193,10 @@ toggles no longer drain the battery:
 - `holdStart(name)` / `holdStop(name)` / `holdActive()` are the named holds that
   do not expire with a session. Eye tracking owns `'gaze'` while both switches
   are on and the page is visible or the native desktop/adaptive Jawn is active;
-  a periodic recursive timeout re-verifies the owner face every 4.5 s so the
-  pointer stays unlocked between checks.
+  camera gestures own `'gesture'` while "Watch for camera gestures" is on;
+  calibration owns `'calibration'` while the dots run. A periodic recursive
+  timeout re-verifies the owner face every 4.5 s so the pointer stays unlocked
+  between checks.
 - Facial recognition alone still opens nothing: toggling it calls `start()` /
   `stop()`, which mark the gate wanted/idle and only arm the verify timer when a
   hold or a session actually needs the camera.
@@ -205,7 +211,10 @@ toggles no longer drain the battery:
   calibration is running): the hold makes `sessionActive()` true while Eye
   tracking and Facial recognition are on, so the camera gaze and pointer keep
   running continuously and are not stopped when a gesture window or Guide turn
-  closes its own session. Slice 1's in-memory `gaze.log` keeps filling only
+  closes its own session. The gesture watch holds the same stream continuously
+  while its switch is on, and the gaze loop re-reads the gate's live `<video>`
+  each tick so a stream that closed and reopened under it resumes without a
+  reload. Slice 1's in-memory `gaze.log` keeps filling only
   while camera gaze is active, still bounded to 24 samples and never stored.
 
 ## Gaze prefers the full screen

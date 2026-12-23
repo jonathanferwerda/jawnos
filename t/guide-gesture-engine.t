@@ -2,7 +2,7 @@
 # covers:    the camera gesture engine and its Guide panel: the nineteen row
 #            bindings (gesture/action ids, text, compiled), the watch switch
 #            and status line, the help topic, the gesture route posts, the
-#            unified bounded camera window and 6s/2s duty cycle, action
+#            unified camera window, continuous watch and gesture hold, action
 #            dispatch (rate, wake, close_all, yes/no, compiled Guide action),
 #            the close_all/fuck_you shim, privacy guards, and functional node
 #            tests of the pure helpers jawnosHandGesture, jawnosWaveState,
@@ -40,7 +40,7 @@ like($guide, qr/<input type="checkbox" id="health_guide_gestures_watch"<% if \(\
 	'the watch switch is bound to the Guide pill data');
 like($guide, qr/&subs::ui\('Watch for camera gestures'\)/,
 	'the watch switch label is translatable');
-like($guide, qr/short duty-cycled windows/, 'the note explains the duty-cycled camera windows');
+like($guide, qr/stays open continuously/, 'the note explains the continuous camera watch');
 like($guide, qr/uses battery/, 'the note explains battery use');
 like($guide, qr/never opens for gestures/, 'the note says the camera is off while the switch is off');
 like($guide, qr/No picture is uploaded or kept/, 'the note states nothing is uploaded or stored');
@@ -86,13 +86,13 @@ like($topics, qr/Nod yes and Shake head no answer yes or no/, 'the topic says no
 like($topics, qr/Thumbs up and Thumbs down rate the answer good or bad/, 'the topic says thumbs rate the answer');
 like($topics, qr/Ask the Guide sends your typed sentence through the Guide/,
 	'the topic says Ask the Guide compiles a typed sentence');
-like($topics, qr/six seconds long every eight seconds/, 'the topic documents the watch duty cycle');
+like($topics, qr/stays open continuously and watches/, 'the topic documents the continuous watch');
 like($topics, qr/Nothing is uploaded or stored/, 'the topic states the privacy rule');
 
 # --- the engine wiring --------------------------------------------------------
 like($js, qr/var SESSION_MS = 7000;/, 'a rating window is seven seconds');
-like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'a watch window is six seconds');
-like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between windows');
+like($js, qr/var WATCH_SESSION_MS = 30000;/, 'the watch requests one long session while its hold keeps it open');
+like($js, qr/var TRAIN_WINDOW_MS = 8000;/, 'a training window is eight seconds');
 like($js, qr/var SAMPLE_MS = 120;/, 'hand sampling is about eight hertz');
 like($js, qr/var FACE_SAMPLE_MS = 250;/, 'face sampling is about four hertz');
 like($js, qr/var CONFIRM_SAMPLES = 2;/, 'a static hold confirms on two samples');
@@ -105,10 +105,12 @@ like($js, qr/post\[field\] = String\(value\)/, 'training posts gesture, train fl
 like($topics, qr/Train on any row learns your own threshold/, 'the topic describes training');
 like($js, qr/var CONFIRM_SCORE = 0\.6;/, 'the confirm floor sits where laptop thumb scores actually hover');
 like($js, qr/var COOLDOWN_MS = 2500;/, 'each gesture has a 2.5 s cooldown');
-like($js, qr/function startWindow\(ms, bar, kind\)/,
-	'one camera window function handles both rating and watch windows');
-like($js, qr/if \(windowActive\) \{[\s\S]{0,260}activeBar = bar;/,
+like($js, qr/function startWindow\(ms, bar, kind, persistent\)/,
+	'one camera window function handles rating, training and persistent watch windows');
+like($js, qr/if \(windowActive\) \{[\s\S]{0,220}attachRatingBar\(bar\);/,
 	'an open window is reused and remembers an arriving verdict bar');
+like($js, qr/function attachRatingBar\(bar\) \{[\s\S]{0,120}activeBar = bar;/,
+	'and the attached bar becomes the rating prompt');
 like($js, qr/window\.jawnosFaceGate\.session\(dur\)/,
 	'the window borrows the shared camera through the gate');
 like($js, qr/typeof window\.jawnosFaceGate\.session !== 'function'/,
@@ -116,7 +118,7 @@ like($js, qr/typeof window\.jawnosFaceGate\.session !== 'function'/,
 like($js, qr/typeof window\.jawnosFaceGate\.sessionEnd === 'function'/,
 	'the session end is guarded with typeof');
 like($js, qr/window\.jawnosFaceGate\.sessionEnd\(\)/, 'every exit closes the gate session');
-like($js, qr/function scheduleNextWindow\(\)/, 'the watch cycle schedules the next bounded window');
+like($js, qr/function scheduleNextWindow\(\)/, 'the watch cycle reopens the watch window after a bounded one ends');
 like($js, qr/documentHidden\(\)/, 'the watch is suppressed while the page is hidden');
 like($js, qr/addEventListener\('visibilitychange'/, 'a hidden page stops the watch');
 like($js, qr/pendingBars\.length < 4/, 'pending verdict bars are capped');
@@ -146,7 +148,13 @@ unlike($js, qr{https?://}, 'no runtime CDN dependency in the script');
 # status strings
 like($js, qr/gfT\('Camera gestures are off\.'\)/, 'the idle status says gestures are off');
 like($js, qr/gfT\('Watching for a gesture…'\)/, 'an open window says it is watching');
-like($js, qr/gfT\('Waiting for the next watch window…'\)/, 'the gap between watch windows says it is waiting, not paused');
+unlike($js, qr/Waiting for the next watch window/, 'the watch no longer waits between windows');
+like($js, qr/holdStart\('gesture'\)/, 'the watch takes a named hold on the shared camera');
+like($js, qr/holdStop\('gesture'\)/, 'and releases it when the switch goes off or the page hides');
+like($js, qr/startWindow\(WATCH_SESSION_MS, null, 'watch', true\)/, 'the watch opens one persistent camera window');
+like($js, qr/if \(!persistent\) \{/, 'the persistent watch window has no expiry backstop');
+like($js, qr/function attachRatingBar/, 'a rating prompt rides the open watch window');
+like($js, qr/function closeActiveBar/, 'and clears itself without closing the watch');
 like($js, qr/gfT\('The camera gesture is unavailable\.'\)/, 'the camera-unavailable status exists');
 like($js, qr/gfT\('The gesture model is unavailable\.'\)/, 'the model-unavailable status exists');
 like($js, qr/gfT\('Show 👍 or 👎 to the camera'\)/, 'a rating window prompts for a thumb');
@@ -216,6 +224,7 @@ like($js, qr/Thumb_Up: \{ action: 'rate_good'/, 'the fallback bindings match the
 like($start, qr/function close_all\(\) \{/, 'the close implementation is named close_all');
 like($start, qr/function fuck_you\(\) \{ return close_all\(\); \}/,
 	'fuck_you still delegates to close_all for old callers');
+unlike($start, qr/locationWatchers/, 'close_all no longer references an undefined locationWatchers loop');
 like($start, qr/\$\(document\)\.on\('click', '\.fuck_you', function\(\) \{[\s\S]{0,80}close_all\(\);/
 	, 'the .fuck_you click handler still closes all windows');
 like($start, qr/\$\(document\)\.on\('click', '\.close_all', function\(\) \{[\s\S]{0,80}close_all\(\);/
@@ -246,7 +255,8 @@ like($doc, qr/Vulcan/, 'the doc names Vulcan');
 like($doc, qr/Fingers_1/, 'the doc names Fingers_1');
 like($doc, qr/Face_Hold/, 'the doc names Face_Hold');
 like($doc, qr/Point_Eyes/, 'the doc names Point_Eyes');
-like($doc, qr/6 s on \/ 2 s wait|6 s on/, 'the doc gives the watch duty cycle');
+like($doc, qr/continuous watch/i, 'the doc describes the continuous watch');
+like($doc, qr/holdStart\('gesture'\)/, 'the doc names the gesture hold');
 like($doc, qr/close_all\(\)/, 'the doc explains middle finger -> close_all()');
 like($doc, qr/compiled/, 'the doc explains the compiled Guide action');
 like($doc, qr/No picture is uploaded/, 'the doc states the privacy rule');

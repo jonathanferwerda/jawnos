@@ -5,11 +5,10 @@
    estimate, learns a calibration on the screen (nine head-still dots plus four
    head-turn steps at the centre), and feeds the tracked screen point to
    eye_tracking.js. The pointer moves only while the owner's face is unlocked;
-   the server enforces the same face lease. The camera gaze loop runs only
-   during a bounded camera session (`jawnosFaceGate.session(ms)`) or a
-   calibration, never whenever the two switches happen to be on. No picture and no tracker sample is
-   stored: only the calibration coefficients stay in this browser's
-   localStorage. */
+   the server enforces the same face lease. The camera gaze loop runs while the shared stream is held (a gaze
+   hold, a bounded session or a calibration hold), never merely because the two
+   switches happen to be on. No picture and no tracker sample is stored: only
+   the calibration coefficients stay in this browser's localStorage. */
 
 (function () {
 	var CAL_KEY = 'jawnos_eye_gaze_cal_v2';
@@ -102,6 +101,21 @@
 	function gazeCalSessionEnd() {
 		var gate = window.jawnosFaceGate;
 		if (gate && typeof gate.sessionEnd === 'function') { gate.sessionEnd(); }
+	}
+	// A named hold covers the whole calibration run, so a gesture session or the
+	// gate's session timer cannot close the camera midway through the dots.
+	function gazeCalHold() {
+		var gate = window.jawnosFaceGate;
+		if (!gate || typeof gate.holdStart !== 'function') { return; }
+		var p = null;
+		try { p = gate.holdStart('calibration'); } catch (e) { p = null; }
+		if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+	}
+	function gazeCalHoldEnd() {
+		var gate = window.jawnosFaceGate;
+		if (gate && typeof gate.holdStop === 'function') {
+			try { gate.holdStop('calibration'); } catch (e) { /* already released */ }
+		}
 	}
 	// The frame the calibration dots span. Calibration asks for fullscreen, so
 	// its viewport is the whole display when the shell grants it; if fullscreen
@@ -565,9 +579,19 @@
 			return;
 		}
 		var faceapi = window.faceapi;
-		var video = state.video || ((window.jawnosFaceGate && typeof window.jawnosFaceGate.video === 'function')
-			? window.jawnosFaceGate.video() : null);
-		if (!faceapi || !video || !video.videoWidth || !state.ctx) { gazeSchedule(TICK_MS); return; }
+		var gate = window.jawnosFaceGate;
+		var hasVideoApi = !!(gate && typeof gate.video === 'function');
+		var live = hasVideoApi ? gate.video() : null;
+		if (live && live !== state.video) {
+			state.video = live;
+			state.lastSeen = 0;
+			gazeResetFilter();
+		}
+		var video = hasVideoApi ? live : state.video;
+		if (!faceapi || !video || !video.videoWidth || !state.ctx || video.__jawnosEngineVision) {
+			gazeSchedule(TICK_MS);
+			return;
+		}
 		state.video = video;
 		gazeEnsureCanvas(video);
 		state.ctx.drawImage(video, 0, 0, state.canvas.width, state.canvas.height);
@@ -733,9 +757,10 @@
 		if (wasFs && document.exitFullscreen) {
 			try { document.exitFullscreen(); } catch (e) {}
 		}
-		// Calibration is done with the camera: end its session so the gate
-		// closes the stream unless another session still needs it.
+		// Calibration is done with the camera: release its hold and session so the
+		// gate closes the stream unless another hold or session still needs it.
 		gazeCalSessionEnd();
+		gazeCalHoldEnd();
 	}
 	function gazeCalFinish() {
 		var c = state.calibrating;
@@ -747,6 +772,9 @@
 			gazeResetFilter();
 			gazeSaveCal(cal);
 			gazeNote(gazeT('Calibrated') + ': ' + gazeCalDate(cal.at) + '.');
+			// Re-apply the eye-tracking hold so tracking starts at once even if
+			// the hold had lapsed while the dots were running.
+			if (typeof window.jawnosEyeTrackingApply === 'function') { window.jawnosEyeTrackingApply(); }
 		} else {
 			gazeNote(gazeT('The calibration could not be measured. Try again in good light.'));
 		}
@@ -768,8 +796,9 @@
 		gazeNote(gazeT('Calibrating') + '…');
 		var gate = window.jawnosFaceGate;
 		if (gate && typeof gate.session === 'function') {
-			// The session covers the whole calibration; the cap is a safety net if
-			// this tab is backgrounded mid-run without the cancel path firing.
+			// The session covers the whole calibration; the hold keeps the camera
+			// open past the session cap if the run is slow.
+			gazeCalHold();
 			gazeCalSession(CAL_SESSION_MS);
 			gazeStart();
 		} else if (gate && typeof gate.ensureCamera === 'function') {

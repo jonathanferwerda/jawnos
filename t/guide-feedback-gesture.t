@@ -84,8 +84,8 @@ like($js, qr/\.assistant_thumbs/, 'it knows the Associate panel bar');
 # Toggle guard: no window, and no observer work, while the switch is off.
 like($js, qr/function feedbackOn\(\) \{ return !!window\.jawnos_guide_camera_feedback; \}/,
 	'the switch reads the layout global');
-like($js, qr/function startWindow\(ms, bar, kind\)/,
-	'one unified window function opens bounded sessions');
+like($js, qr/function startWindow\(ms, bar, kind, persistent\)/,
+	'one unified window function opens bounded and persistent sessions');
 like($js, qr/if \(windowActive \|\| !feedbackOn\(\)\) \{/, 
 	'pending work and rating windows respect the feedback switch');
 like($js, qr/if \(!feedbackOn\(\) \|\| !node \|\| node\.nodeType !== 1\) \{ return; \}/,
@@ -95,8 +95,8 @@ like($js, qr/typeof window\.jawnosFaceGate\.session !== 'function'/,
 	'the script stays dormant when the gate publishes no session API');
 like($js, qr/window\.jawnosFaceGate\.session\(dur\)/,
 	'the window asks the gate for a bounded session');
-like($js, qr/startWindow\(WATCH_WINDOW_MS, null, 'watch'\)/,
-	'watch mode opens a bounded watch window');
+like($js, qr/startWindow\(WATCH_SESSION_MS, null, 'watch', true\)/,
+	'watch mode opens one persistent watch window');
 like($js, qr/typeof window\.jawnosFaceGate\.sessionEnd === 'function'/,
 	'the close goes through sessionEnd when the gate offers it');
 my $endwin = () = ($js =~ /endWindow\(/g);
@@ -137,15 +137,18 @@ like($js, qr/\$\.post\('\/manager\/intelligence\/gesture', \{ gesture: gesture, 
 	'the Save button posts the row binding to the gesture route');
 like($js, qr/window\.jawnos_guide_gestures_watch = on;/,
 	'the watch switch keeps the layout global in step with the reply');
-like($js, qr/var WATCH_WINDOW_MS = 6000;/, 'one watch window is six seconds');
-like($js, qr/var WATCH_WAIT_MS = 2000;/, 'the watch waits two seconds between windows');
+like($js, qr/var WATCH_SESSION_MS = 30000;/, 'the watch requests one long session while its hold keeps it open');
+like($js, qr/var TRAIN_WINDOW_MS = 8000;/, 'a training window is eight seconds');
+like($js, qr/holdStart\('gesture'\)/, 'the watch takes a named hold on the shared camera');
+like($js, qr/holdStop\('gesture'\)/, 'and releases it on stop or hide');
+like($js, qr/function attachRatingBar/, 'a rating prompt rides the continuous watch window');
 like($js, qr/visibilityState === 'hidden'/, 'a hidden page stops the watch cycle');
 like($js, qr/function cameraStatusSuffix/, 'the gesture status adds the chosen camera mode');
 like($js, qr/window\.jawnosFaceGate\.cameraText/, 'reading it from the face gate');
 like($js, qr/gfT\('Camera'\)/, 'with a Camera label');
 like($js, qr/function refreshStatus/, 'refreshing once the camera opens or closes');
 like($js, qr/activeVideo = video;\n\t\t\trefreshStatus\(\);/, 'when the window has the video');
-like($js, qr/closeSession\(\);\n\t\trefreshStatus\(\);/, 'and removing it when the window closes');
+like($js, qr/closeSession\(\);[\s\S]{0,200}refreshStatus\(\);/, 'and removing it when the window closes');
 like($topics, qr/the camera mode it is using while open/, 'the help topic says the gesture status shows the camera mode');
 like($doc, qr/names the chosen mode/, 'the doc explains the camera mode in the status line');
 like($js, qr/return !window\.jawnosCompanionCameraAllowed\(\);/, 'the pause rule asks the companion camera rule');
@@ -153,7 +156,7 @@ like($js, qr/window\.jawnosCompanionCameraAllowed/, 'a hidden page keeps watchin
 like($js, qr/function gestureVisibilitySync/, 'one sync function re-checks the watch on visibility or surface change');
 like($js, qr/document\.addEventListener\('visibilitychange', gestureVisibilitySync\)/, 'visibilitychange uses that sync');
 like($js, qr/window\.jawnosGestureWatchSync = gestureVisibilitySync/, 'and a surface change can re-sync it while hidden');
-like($doc, qr/while hidden when the desktop\/adaptive Jawn is on the glass/, 'the doc explains the hidden-page rule');
+like($doc, qr/while hidden when the desktop\/adaptive Jawn\s+is on the glass/, 'the doc explains the hidden-page rule');
 like($topics, qr/keeps watching while the WebUI is minimized/, 'the help topic says the watch continues while minimized with the desktop Jawn');
 like($js, qr/window\.close_all\(\)/, 'close_all dispatches the middle-finger action');
 like($js, qr/window\.thejawnCompanionConverse\(\)/, 'wake tries the companion first');

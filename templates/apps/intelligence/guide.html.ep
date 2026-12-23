@@ -169,7 +169,7 @@
 		<input type="checkbox" id="health_guide_gestures_watch"<% if ($ggwatch) { %> checked<% } %>>
 		<%= &subs::ui('Watch for camera gestures') %>
 	</label>
-	<div class="health_note"><%= &subs::ui('While watching, the camera opens in short duty-cycled windows of about six seconds every eight seconds, and it uses battery while it watches. When this switch is off the camera never opens for gestures. No picture is uploaded or kept.') %></div>
+	<div class="health_note"><%= &subs::ui('While watching, the camera stays open continuously and watches until you turn this switch off or hide the page; it uses battery while it watches. When this switch is off the camera never opens for gestures. No picture is uploaded or kept.') %></div>
 	<div class="health_note"><%= &subs::ui('Assign each camera gesture an action. A gesture is read in this browser only while a window is open; nothing is uploaded or stored. Typing what the Guide should do saves it as Ask the Guide; Ask the Guide compiles your typed sentence through the Guide\'s model into a saved action. Changing the picker to a built-in action keeps that action even with text in the box.') %></div>
 	<div id="health_gesture_rows">
 <% foreach my $gr ( @{$ggestures} ) {

@@ -172,39 +172,46 @@ The eight action ids and what they do:
   row whose note said "close all windows" beside `close_all`, compiling it
   into an unrelated screen action instead of closing the windows.
 
-## One camera window and the watch duty cycle
+## One camera window and the continuous watch
 
 The camera belongs to `face_tracking.js`; this script borrows the one shared
 stream through the gate's bounded-session API, guarded with `typeof` so the
 feature stays dormant when the API is absent:
 
-- `window.jawnosFaceGate.session(ms)` — resolves with the shared `<video>` and
-  keeps the camera open for at most `ms`, closing itself after;
+- `window.jawnosFaceGate.session(ms)` — resolves with the shared `<video>` for
+  a bounded window;
 - `window.jawnosFaceGate.sessionEnd()` — called on every exit path (timeout,
   action done, model error, toggle off, hidden page), so no path leaves the
-  camera open.
+  camera open;
+- `window.jawnosFaceGate.holdStart('gesture')` / `holdStop('gesture')` — while
+  "Watch for camera gestures" is on and the page is visible (or hidden with
+  the desktop/adaptive Jawn on the glass), a named hold keeps the one shared
+  stream open continuously, so the webcam light no longer cuts out between
+  checks.
 
 Never does this script call the browser's camera API itself.
 
 Only one window is active at a time. A **rating window** is 7 s and opens when
-a fresh verdict bar appears and the rating switch is on. A **watch window** is
-6 s and, while "Watch for camera gestures" is on, repeats on a **6 s on / 2 s
-wait** duty cycle (an 8 s period, 75% duty), so a held gesture waits at most
-about two seconds for a window to open. It runs while the page is visible, or
-while hidden when the desktop/adaptive Jawn is on the glass
-(`window.jawnosCompanionCameraAllowed()`): the shared camera hold keeps the
-device open and the gesture loops ride the same `<video>` stream (on Linux the
-same `/dev/video*` device eye tracking uses). On a hidden page with no native
-Jawn, or when the switch goes off, the window ends (`sessionEnd()`) and
-timers are cancelled. A verdict bar arriving during a watch window reuses it
+a fresh verdict bar appears and the rating switch is on; it closes itself
+after the prompt and returns to watching if the watch switch is on. A
+**watch window** is persistent and opens while "Watch for camera gestures" is
+on: one long-lived loop with the gesture hold keeping the camera open until
+the switch goes off or the page hides without the native Jawn. Hand landmarks
+are sampled about 8 Hz (`120 ms`), face landmarks about 4 Hz (`250 ms`). It
+runs while the page is visible, or while hidden when the desktop/adaptive Jawn
+is on the glass (`window.jawnosCompanionCameraAllowed()`): the shared camera
+hold keeps the device open and the gesture loops ride the same `<video>`
+stream (on Linux the same `/dev/video*` device eye tracking uses). On a hidden
+page with no native Jawn, or when the switch goes off, the window ends
+(`sessionEnd()` / `holdStop('gesture')`) and timers are cancelled. A verdict bar arriving during a watch window reuses it
 and remembers the bar; extra pending bars are capped at 4. Hand landmarks are
 sampled about 8 Hz (`120 ms`), face landmarks about 4 Hz (`250 ms`).
 
 ## Privacy, battery and limits
 
-- The camera opens only inside the bounded windows; off means no window and no
-  camera. The watch switch uses battery by design (6 s every 8 s), which is
-  why it is off by default and separate from the rating switch.
+- The camera opens only while a window or the gesture hold needs it; off means
+  no camera. The watch switch uses battery by design (continuous watching),
+  which is why it is off by default and separate from the rating switch.
 - No picture is uploaded and none is kept: frames are read sample by sample
   from the borrowed video and dropped, the face canvas is memory-only, and
   nothing is written to any browser storage. The only thing stored is the
@@ -236,8 +243,8 @@ sampled about 8 Hz (`120 ms`), face landmarks about 4 Hz (`250 ms`).
   panel, watch op, engine wiring, action dispatch and pure helpers under node.
 - `t/guide-gesture-engine.t` — the gesture engine and panel specifics: DOM
   ids/labels/options/data attributes, help topic, `close_all`/`fuck_you`
-  delegation, route payloads, duty cycle, privacy guards, and functional node
-  tests of `jawnosHandGesture`, `jawnosWaveState`,
+  delegation, route payloads, continuous watch and gesture hold, privacy guards,
+  and functional node tests of `jawnosHandGesture`, `jawnosWaveState`,
   `jawnosHeadGestureState`, `jawnosGestureConfirmState` and
   `jawnosFeedbackTogglePatch`.
 - Existing suites that observe the neighbourhood: `t/11-help.t`,
@@ -259,6 +266,6 @@ from the GPU delegate to the CPU delegate when the GPU graph fails; the table's
 Qt WebEngine needed the CPU delegate and then recognised from the shared camera.
 
 
-The status line reads "Watching for a gesture…" while a window is open, "Waiting
-for the next watch window…" during the 9 s gap, "Watching is paused." only when
-the page is hidden, and "Camera gestures are off." when the watch switch is off.
+The status line reads "Watching for a gesture…" while the continuous watch is
+open, "Watching is paused." only when the page is hidden, and "Camera gestures
+are off." when the watch switch is off.

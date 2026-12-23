@@ -330,8 +330,13 @@ like($gaze_js, qr/gate\.sessionActive/, 'the gaze loop asks the gate for a live 
 like($gaze_js, qr/state\.calibrating \|\| \(state\.cal && gazeSessionActive\(\)\)/,
 	'the loop runs only during a session or a calibration');
 like($gaze_js, qr/gazeCalSession\(CAL_SESSION_MS\)/, 'calibration opens a camera session covering its run');
+like($gaze_js, qr/holdStart\('calibration'\)/, 'calibration also holds the shared camera for its whole run');
+like($gaze_js, qr/holdStop\('calibration'\)/, 'and releases that hold when it ends or cancels');
+like($gaze_js, qr/jawnosEyeTrackingApply/, 'a finished calibration re-applies the eye-tracking camera hold');
 like($gaze_js, qr/function gazeCalClose\(\) \{.*gazeCalSessionEnd\(\);/s,
 	'ending, cancelling or failing calibration releases the camera');
+like($gaze_js, qr/hasVideoApi \? live : state\.video/, 'the gaze loop re-reads the live shared video every tick');
+like($gaze_js, qr/video\.__jawnosEngineVision/, 'and skips the engine pseudo-video in the browser fallback');
 like($gaze_js, qr/frame\.w \* CAL_FRAC/, 'calibration dots span the visible frame');
 like($gaze_js, qr/function gazeFrame\(\) \{.*window\.innerWidth \|\| 1/s,
 	'in fullscreen the viewport is the full display; otherwise the dots stay inside it');

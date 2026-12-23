@@ -9,11 +9,12 @@
      assigned actions resume. Thumb_Up / Thumb_Down press that bar's own
      verdict span, so the page's own click handler still POSTs
      /manager/help/feedback.
-   - "Watch for camera gestures" (window.jawnos_guide_gestures_watch) runs a
-     duty-cycled watch: a 6 s camera window every 8 s (6 s on, 2 s waiting),
-     while the page is visible, or while hidden when the desktop/adaptive Jawn is
-     on the glass (the same rule eye tracking uses for its camera hold). Off
-     means no window and no camera.
+   - "Watch for camera gestures" (window.jawnos_guide_gestures_watch) keeps
+     the shared camera open continuously while the switch is on and the page is
+     visible, or while hidden when the desktop/adaptive Jawn is on the glass
+     (the same rule eye tracking uses for its camera hold). A named 'gesture'
+     hold and one persistent watch window keep the light steady instead of
+     stopping between checks. Off means no window and no camera.
 
    Seven gestures were recognised locally and assigned to actions in the panel:
    Thumb_Up, Thumb_Down, Wave, Middle_Finger, A_OK, Nod, Shake. Eight more
@@ -44,8 +45,8 @@
 (function () {
 	// --- timing and thresholds ------------------------------------------------
 	var SESSION_MS = 7000;          // rating window after an answer
-	var WATCH_WINDOW_MS = 6000;     // one watch window
-	var WATCH_WAIT_MS = 2000;       // wait between watch windows (6 on / 2 off)
+	var WATCH_SESSION_MS = 30000;   // one session request; the gesture hold keeps it open
+	var TRAIN_WINDOW_MS = 8000;     // one training window
 	var SAMPLE_MS = 120;            // hand sampling, ~8 Hz
 	var FACE_SAMPLE_MS = 250;       // face landmark sampling, ~4 Hz
 	var CONFIRM_SAMPLES = 2;
@@ -789,7 +790,7 @@
 	var windowTimers = [];
 	var pendingBars = [];
 	var watchRunning = false;
-	var watchTimer = null;
+	var watchHeld = false;
 	var activeConfirm = { label: '', streak: 0, confirmed: '' };
 	var faceConfirm = { label: '', streak: 0, confirmed: '' };
 	var latestFaceFrame = null;
@@ -840,9 +841,42 @@
 	function clearWindowTimers() {
 		while (windowTimers.length) { clearTimeout(windowTimers.pop()); }
 	}
+	// A recursive loop reschedules itself for as long as the continuous watch is
+	// open; drop each fired id from the list so it cannot grow without bound.
+	function windowTimer(fn, ms) {
+		var id = setTimeout(function () {
+			var at = windowTimers.indexOf(id);
+			if (at >= 0) { windowTimers.splice(at, 1); }
+			fn();
+		}, ms);
+		windowTimers.push(id);
+		return id;
+	}
 	function closeSession() {
 		if (window.jawnosFaceGate && typeof window.jawnosFaceGate.sessionEnd === 'function') {
 			try { window.jawnosFaceGate.sessionEnd(); } catch (e) { /* already closed */ }
+		}
+	}
+	// The shared camera stays open while gestures are enabled: a named hold
+	// keeps the stream (and the webcam light) steady across rating windows and
+	// the session timer, and is released only when watching stops or hides.
+	function watchHoldOn() {
+		if (watchHeld) { return; }
+		var gate = window.jawnosFaceGate;
+		if (!gate || typeof gate.holdStart !== 'function') { return; }
+		watchHeld = true;
+		var p = null;
+		try { p = gate.holdStart('gesture'); } catch (e) { p = null; }
+		if (p && typeof p.catch === 'function') {
+			p.catch(function () { watchHeld = false; });
+		}
+	}
+	function watchHoldOff() {
+		if (!watchHeld) { return; }
+		watchHeld = false;
+		var gate = window.jawnosFaceGate;
+		if (gate && typeof gate.holdStop === 'function') {
+			try { gate.holdStop('gesture'); } catch (e) { /* already released */ }
 		}
 	}
 
@@ -863,21 +897,18 @@
 	function scheduleNextWindow() {
 		if (windowActive) { return; }
 		if (pendingBars.length && feedbackOn()) {
-			windowTimers.push(setTimeout(function () { openNextPending(); }, 250));
+			windowTimer(function () { openNextPending(); }, 250);
 			return;
 		}
 		if (watchRunning && watchWanted() && !documentHidden()) {
-			if (watchTimer) { clearTimeout(watchTimer); }
-			watchTimer = setTimeout(function () {
-				watchTimer = null;
-				if (!watchRunning || !watchWanted() || documentHidden() || windowActive) { return; }
-				if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
-					watchRunning = false;
-					setStatus(gfT('The camera gesture is unavailable.'));
-					return;
-				}
-				startWindow(WATCH_WINDOW_MS, null, 'watch');
-			}, WATCH_WAIT_MS);
+			if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
+				watchRunning = false;
+				watchHoldOff();
+				setStatus(gfT('The camera gesture is unavailable.'));
+				return;
+			}
+			watchHoldOn();
+			startWindow(WATCH_SESSION_MS, null, 'watch', true);
 		}
 	}
 
@@ -892,6 +923,7 @@
 		windowToken++;
 		clearWindowTimers();
 		closeSession();
+		if (!watchRunning || !watchWanted() || documentHidden()) { watchHoldOff(); }
 		refreshStatus();
 		if (bar && msg) { setBarStatus(bar, msg); }
 		if (msg) { setStatus(msg); }
@@ -976,12 +1008,19 @@
 		});
 	}
 
-	function openNextPending() {
-		if (windowActive || !feedbackOn()) { scheduleNextWindow(); return; }
+	function nextPendingBar() {
 		while (pendingBars.length) {
 			var b = pendingBars.shift();
 			if (!b || b.isConnected === false) { continue; }
 			if (!b.querySelector || !b.querySelector('.help_chat_vote, .assistant_vote')) { continue; }
+			return b;
+		}
+		return null;
+	}
+	function openNextPending() {
+		if (windowActive || !feedbackOn()) { scheduleNextWindow(); return; }
+		var b = nextPendingBar();
+		if (b) {
 			latestBar = b;
 			startWindow(SESSION_MS, b, 'rating');
 			return;
@@ -989,16 +1028,47 @@
 		scheduleNextWindow();
 	}
 
+	// A verdict bar arriving on the continuous watch window reuses it for a
+	// rating prompt and clears that prompt after SESSION_MS without closing the
+	// watch; with watching off the same call ends the rating window.
+	function attachRatingBar(bar) {
+		if (!bar || activeBar) { return; }
+		activeBar = bar;
+		activeKind = 'rating';
+		ratingUntil = nowMs() + RATING_OVERRIDE_MS;
+		setBarStatus(bar, gfT('Show 👍 or 👎 to the camera'));
+		var token = windowToken;
+		windowTimer(function () {
+			if (!windowActive || token !== windowToken || activeBar !== bar || activeKind !== 'rating') { return; }
+			closeActiveBar(gfT('Rating window closed.'));
+		}, SESSION_MS);
+	}
+	function closeActiveBar(msg) {
+		var bar = activeBar;
+		if (!bar) { return; }
+		if (watchRunning && watchWanted() && !documentHidden()) {
+			activeBar = null;
+			activeKind = 'watch';
+			ratingUntil = 0;
+			if (msg) {
+				setBarStatus(bar, msg);
+				setStatus(gfT('Watching for a gesture…'));
+			}
+			if (feedbackOn()) {
+				var next = nextPendingBar();
+				if (next) { latestBar = next; attachRatingBar(next); }
+			}
+			return;
+		}
+		endWindow(msg);
+	}
+
 	// The unified window: one session at a time. If a window is already open
 	// and a verdict bar arrives, remember the bar on the open window instead of
 	// asking the gate for a second session.
-	function startWindow(ms, bar, kind) {
+	function startWindow(ms, bar, kind, persistent) {
 		if (windowActive) {
-			if (bar && !activeBar) {
-				activeBar = bar;
-				activeKind = 'rating';
-				setBarStatus(bar, gfT('Show 👍 or 👎 to the camera'));
-			}
+			if (bar && !activeBar) { latestBar = bar; attachRatingBar(bar); }
 			return true;
 		}
 		if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
@@ -1023,18 +1093,21 @@
 		headPrev = null;
 		setStatus(gfT('Watching for a gesture…'));
 		if (bar) { setBarStatus(bar, gfT('Show 👍 or 👎 to the camera')); }
-		// The gate closes itself at dur; this backstop ends our window even if
-		// the session promise never settles, so no timer or state remains.
-		windowTimers.push(setTimeout(function () {
-			if (token !== windowToken || !windowActive) { return; }
-			var hb = activeBar;
-			if (hb) {
-				endWindow(null);
-				setBarStatus(hb, gfT('Rating window closed.'));
-			} else {
-				endWindow(gfT('Waiting for the next watch window…'));
-			}
-		}, dur + 1500));
+		// A bounded window gets a backstop even if its session promise never
+		// settles; the continuous watch window lives until the switch or page
+		// state changes, so it has none.
+		if (!persistent) {
+			windowTimer(function () {
+				if (token !== windowToken || !windowActive) { return; }
+				var hb = activeBar;
+				if (hb) {
+					endWindow(null);
+					setBarStatus(hb, gfT('Rating window closed.'));
+				} else {
+					endWindow(null);
+				}
+			}, dur + 1500);
+		}
 		window.jawnosFaceGate.session(dur).then(function (video) {
 			if (!windowActive || token !== windowToken) { return; }
 			activeEngine = !!(window.jawnosFaceGate && typeof window.jawnosFaceGate.engineActive === 'function'
@@ -1048,7 +1121,6 @@
 			}
 			if (!webglAvailable()) {
 				watchRunning = false;
-				if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
 				endWindow(gfT('Camera gestures need WebGL, which this window does not offer.'));
 				return;
 			}
@@ -1058,10 +1130,12 @@
 				if (needFaceGestures() || training) { runFaceLoop(token, video); }
 			}, function () {
 				if (!windowActive || token !== windowToken) { return; }
+				watchRunning = false;
 				endWindow(gfT('The gesture model is unavailable.'));
 			});
 		}, function () {
 			if (!windowActive || token !== windowToken) { return; }
+			watchRunning = false;
 			endWindow(gfT('The camera gesture is unavailable.'));
 		});
 		return true;
@@ -1115,7 +1189,7 @@
 				// has already read must not confirm or re-fire a gesture.
 				var sample = (vision && typeof vision.hand_sample === 'number') ? vision.hand_sample : null;
 				if (sample !== null && sample === engineHandSample) {
-					windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+					windowTimer(function () { runHandLoop(token, video); }, SAMPLE_MS);
 					return;
 				}
 				if (sample !== null) { engineHandSample = sample; }
@@ -1125,10 +1199,10 @@
 					processHandResult(result, aspect);
 				}
 				if (!windowActive || token !== windowToken) { return; }
-				windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+				windowTimer(function () { runHandLoop(token, video); }, SAMPLE_MS);
 			}, function () {
 				if (!windowActive || token !== windowToken) { return; }
-				windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+				windowTimer(function () { runHandLoop(token, video); }, SAMPLE_MS);
 			});
 			return;
 		}
@@ -1144,7 +1218,7 @@
 			processHandResult(result, aspect);
 		}
 		if (!windowActive || token !== windowToken) { return; }
-		windowTimers.push(setTimeout(function () { runHandLoop(token, video); }, SAMPLE_MS));
+		windowTimer(function () { runHandLoop(token, video); }, SAMPLE_MS);
 	}
 
 	function processHandResult(result, aspect) {
@@ -1306,15 +1380,15 @@
 			if (!windowActive || token !== windowToken) { return; }
 			var sample = (vision && typeof vision.face_sample === 'number') ? vision.face_sample : null;
 			if (sample !== null && sample === engineFaceSample) {
-				windowTimers.push(setTimeout(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS));
+				windowTimer(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS);
 				return;
 			}
 			if (sample !== null) { engineFaceSample = sample; }
 			processEngineFace(vision);
-			windowTimers.push(setTimeout(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS));
+			windowTimer(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS);
 		}, function () {
 			if (!windowActive || token !== windowToken) { return; }
-			windowTimers.push(setTimeout(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS));
+			windowTimer(function () { sampleFaceEngine(token); }, FACE_SAMPLE_MS);
 		});
 	}
 
@@ -1385,7 +1459,7 @@
 			}
 		}
 		if (!windowActive || token !== windowToken) { return; }
-		windowTimers.push(setTimeout(function () { sampleFace(token, video, faceapi); }, FACE_SAMPLE_MS));
+		windowTimer(function () { sampleFace(token, video, faceapi); }, FACE_SAMPLE_MS);
 	}
 
 	// --- action dispatch ------------------------------------------------------
@@ -1526,9 +1600,9 @@
 				return;
 			}
 			setStatus(gestureStatus(name, 'Rated the answer.'));
-			// Save battery: a verdict ends a rating window at once; the watch
-			// cycle (if on) resumes from scheduleNextWindow().
-			if (windowActive && activeBar === bar) { endWindow(null); }
+			// A verdict ends the rating prompt at once; the watch window stays
+			// open when gestures are watching.
+			if (windowActive && activeBar === bar) { closeActiveBar(null); }
 			return;
 		}
 		if (action === 'wake') {
@@ -1587,10 +1661,7 @@
 		if (windowActive) {
 			if (activeKind === 'watch' && !activeBar && barSeen(bar)) {
 				latestBar = bar;
-				activeBar = bar;
-				activeKind = 'rating';
-				ratingUntil = nowMs() + RATING_OVERRIDE_MS;
-				setBarStatus(bar, gfT('Show 👍 or 👎 to the camera'));
+				attachRatingBar(bar);
 				return;
 			}
 			if (pendingBars.indexOf(bar) < 0 && !(seenBars && seenBars.has(bar)) && pendingBars.length < 4) {
@@ -1637,15 +1708,15 @@
 		$(document).on('change', '#health_guide_camera_feedback', function () {
 			var box = this;
 			var value = $(box).is(':checked') ? 'on' : 'off';
-			if (value === 'off') { ratingUntil = 0; if (windowActive && activeKind === 'rating') { endWindow(null); } }
+			if (value === 'off') { ratingUntil = 0; if (windowActive && activeKind === 'rating') { closeActiveBar(null); } }
 			$.post('/manager/intelligence/guide', { op: 'guide_camera_feedback', value: value }, function (r) {
 				window.jawnos_guide_camera_feedback = jawnosFeedbackTogglePatch(r);
-				if (!window.jawnos_guide_camera_feedback && windowActive && activeKind === 'rating') { endWindow(null); }
+				if (!window.jawnos_guide_camera_feedback && windowActive && activeKind === 'rating') { closeActiveBar(null); }
 			}, 'json').fail(function () {
 				$(box).prop('checked', !!window.jawnos_guide_camera_feedback);
 			});
 		});
-		// Gesture watch toggle: short duty-cycled windows.
+		// Gesture watch toggle: continuous watching while the switch is on.
 		$(document).on('change', '#health_guide_gestures_watch', function () {
 			var box = this;
 			var value = $(box).is(':checked') ? 'on' : 'off';
@@ -1676,7 +1747,16 @@
 			setNote(label + gfT(' — hold it up to the camera until the window closes…'));
 			setTrainStatus(gesture, gfT('Training… hold it up to the camera'));
 			setStatus(gfT('Training…'));
-			if (!windowActive) { startWindow(8000, null, 'watch'); }
+			if (!windowActive) {
+				startWindow(TRAIN_WINDOW_MS, null, 'watch');
+			} else if (activeKind === 'watch' && watchRunning) {
+				var trainToken = windowToken;
+				windowTimer(function () {
+					if (!windowActive || trainToken !== windowToken || !training || training.gesture !== gesture) { return; }
+					finishTraining();
+					if (watchRunning && watchWanted() && !documentHidden()) { setStatus(gfT('Watching for a gesture…')); }
+				}, TRAIN_WINDOW_MS);
+			}
 		});
 		// Save binding: POST the row's gesture/action/text and keep the row's
 		// data-* attributes (including compiled) in step with the reply.
@@ -1763,29 +1843,31 @@
 		});
 	}
 
-	// --- watch duty cycle -----------------------------------------------------
+	// --- continuous watch ------------------------------------------------------
 	function startWatch() {
 		if (!watchWanted()) { stopWatch(); return; }
 		watchRunning = true;
 		if (documentHidden()) {
+			watchHoldOff();
 			setStatus(gfT('Watching is paused.'));
 			return;
 		}
-		if (windowActive) { return; }
-		if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
 		if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
 			watchRunning = false;
+			watchHoldOff();
 			setStatus(gfT('The camera gesture is unavailable.'));
 			return;
 		}
-		startWindow(WATCH_WINDOW_MS, null, 'watch');
+		watchHoldOn();
+		if (windowActive) { return; }
+		startWindow(WATCH_SESSION_MS, null, 'watch', true);
 	}
 
 	function stopWatch() {
 		watchRunning = false;
-		if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
 		while (pendingBars.length) { pendingBars.pop(); }
 		if (windowActive) { endWindow(null); }
+		watchHoldOff();
 		updateIdleStatus();
 	}
 
@@ -1793,6 +1875,7 @@
 		if (windowActive) { return; }
 		if (watchWanted()) {
 			if (documentHidden()) { setStatus(gfT('Watching is paused.')); }
+			else if (watchRunning) { setStatus(gfT('Watching for a gesture…')); }
 			return;
 		}
 		setStatus(gfT('Camera gestures are off.'));
@@ -1801,11 +1884,12 @@
 
 	function gestureVisibilitySync() {
 		if (documentHidden()) {
-			if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
 			if (windowActive) { endWindow(null); }
+			else { watchHoldOff(); }
 			if (watchRunning) { setStatus(gfT('Watching is paused.')); }
-		} else if (watchRunning && watchWanted() && !windowActive) {
-			startWatch();
+		} else if (watchRunning && watchWanted()) {
+			if (!windowActive) { startWatch(); }
+			else { watchHoldOn(); }
 		}
 	}
 	if (typeof window !== 'undefined') { window.jawnosGestureWatchSync = gestureVisibilitySync; }
@@ -1821,7 +1905,7 @@
 		observeLogs();
 		scanExisting();
 		bindVisibility();
-		if (watchWanted() && !documentHidden()) { startWatch(); }
+		if (watchWanted()) { startWatch(); }
 		else { updateIdleStatus(); }
 	}
 

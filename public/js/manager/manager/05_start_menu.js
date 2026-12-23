@@ -170,9 +170,6 @@ function close_all() {
 	if (typeof jawnosWorkspaceRosterClear == 'function') { jawnosWorkspaceRosterClear(); }
 	else if (typeof jawnosWorkspaceRosterPush == 'function') { jawnosWorkspaceRosterPush(); }
 	var timestamp = Date.now();
-	$.each(locationWatchers, function(i,v) {
-	//	continent_cancel(i);
-	});
 	$.ajax({
 		url: '/manager/close_all',
 		type: 'POST',
