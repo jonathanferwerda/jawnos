@@ -302,6 +302,24 @@ if ($android) {
 	}
 	print "built: $staged\n";
 
+	# The UI engine's first native screen ships as a second cdylib the app's
+	# JNI shim dlopen()s (JawnNativeUiJni.cpp).
+	my @ui_cmd = (
+		$cargo, 'build', '--manifest-path', $manifest, '--lib', '--target',
+		'aarch64-linux-android', '--features', 'android', '-p', 'jawn-ui', '-j', '4'
+	);
+	push @ui_cmd, '--release' unless $debug;
+	print "+ @ui_cmd\n";
+	die "cargo build (Android UI) failed\n" unless system(@ui_cmd) == 0;
+
+	my $ui_library = File::Spec->catfile(
+		$target, 'aarch64-linux-android', $profile, 'libjawn_ui.so'
+	);
+	die "cargo reported success but $ui_library is missing\n" unless -f $ui_library;
+	my $ui_staged = File::Spec->catfile( $abi_dir, 'libjawn_ui.so' );
+	stage_file( $ui_library, $ui_staged, 0644 );
+	print "built: $ui_staged\n";
+
 	# The app's loader resolves DT_NEEDED by soname from the same native
 	# library directory, so the sherpa `.so`s sit beside libjawn_audio.so.
 	if ( defined $android_sherpa_dir ) {

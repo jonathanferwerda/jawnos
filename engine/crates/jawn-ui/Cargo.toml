@@ -9,6 +9,7 @@ publish = false
 [lib]
 name = "jawn_ui"
 path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
 
 # The engine spine is zero-dependency by default. The GPU backend and the
 # Wayland surface adapter are opt-in so the default build and tests stay fast

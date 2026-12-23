@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/src/text.rs engine/crates/jawn-ui/src/shape.rs engine/crates/jawn-ui/src/input.rs engine/crates/jawn-ui/src/json.rs engine/crates/jawn-ui/src/protocol.rs engine/crates/jawn-ui/src/android.rs engine/crates/jawn-ui/src/clock.rs engine/crates/jawn-ui/examples/host.rs engine/crates/jawn-ui/examples/clock.rs scripts/engine_clock_state.pl docs/compositor-backed-engine.md docs/THIRD-PARTY.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/src/text.rs engine/crates/jawn-ui/src/shape.rs engine/crates/jawn-ui/src/input.rs engine/crates/jawn-ui/src/json.rs engine/crates/jawn-ui/src/protocol.rs engine/crates/jawn-ui/src/android.rs engine/crates/jawn-ui/src/android_abi.rs engine/crates/jawn-ui/src/clock.rs engine/crates/jawn-ui/examples/host.rs engine/crates/jawn-ui/examples/clock.rs scripts/engine_clock_state.pl scripts/build_engine.pl docs/compositor-backed-engine.md docs/THIRD-PARTY.md
 # covers:    the B engine spine: jawn-ui is a workspace member, its retained
 #            scene/damage/idle model and CPU fallback build and pass their
 #            tests, and the design note names B as the active checkpoint with A
@@ -80,6 +80,14 @@ like(read_file("$crate/src/android.rs"), qr/pub struct AndroidSurface/,
 	'and wraps ANativeWindow');
 like(read_file("$crate/src/android.rs"), qr/pub struct AndroidHost/,
 	'and the runnable Android host');
+like(read_file("$crate/src/android_abi.rs"), qr/jawn_ui_android_attach/,
+	'and exports the Android C ABI for the app JNI shim');
+like(read_file("$crate/src/android_abi.rs"), qr/jawn_ui_android_present/,
+	'including present and state/compat calls');
+like(read_file("$crate/Cargo.toml"), qr/crate-type = \["rlib", "cdylib"\]/,
+	'and builds a cdylib for Android');
+like(read_file("$root/scripts/build_engine.pl"), qr/libjawn_ui\.so/,
+	'and the Android engine build stages libjawn_ui.so');
 like(read_file("$crate/src/android.rs"), qr/fn rgba_format_premultiplies_and_honours_stride/,
 	'with a conversion test');
 like(read_file("$crate/src/clock.rs"), qr/pub struct ClockScreen/,

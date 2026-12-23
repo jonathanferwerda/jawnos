@@ -148,6 +148,10 @@ mod window {
         window: *mut ffi::ANativeWindow,
     }
 
+    // The JNI bridge serialises all calls behind a mutex; the surface pointer is
+    // only used from the thread that holds it, one call at a time.
+    unsafe impl Send for AndroidSurface {}
+
     impl AndroidSurface {
         /// Adopt a Java `Surface` jobject; JNI supplies `env` and `surface`.
         pub fn from_surface(env: *mut c_void, surface: *mut c_void) -> Option<AndroidSurface> {

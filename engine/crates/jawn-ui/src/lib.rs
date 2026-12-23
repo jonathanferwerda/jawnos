@@ -26,6 +26,8 @@ mod wayland_buffer;
 
 #[cfg(feature = "android")]
 mod android;
+#[cfg(all(feature = "android", target_os = "android"))]
+mod android_abi;
 #[cfg(feature = "gpu")]
 mod gpu;
 #[cfg(feature = "wayland")]
