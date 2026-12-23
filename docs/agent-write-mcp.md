@@ -215,7 +215,9 @@ Tools:
   model, via `scripts/agent_subagent.pl --serve` (each bridge boots
   `perl/Manager.pl` once; each turn is a job line on a FIFO and a
   result file, so a turn does not pay the boot again, and a finished bridge is
-  released to the idle pool for the next subagent). A
+  released to the idle pool for the next subagent). When the named model cannot
+  be reached and the request gave no fallback, the bridge retries the call on
+  the Coding agent's configured model. A
   subagent cannot see this thread, start another subagent, commit, push or
   restart; up to 3 run at once per server process. A turn may batch up to 6
   independent read-only actions as `{"actions":[...]}` (`read`, `grep`, `where`,
@@ -259,7 +261,10 @@ are launched with a `cd` wrapper instead of process-global `chdir`, so concurren
 calls with different `cwd` values do not race. Writes and patches to the same
 canonical file serialize across MCP processes and direct CLI calls with a
 cross-process `flock` under `<git-common-dir>/jawnos-agent-write-locks/`; batch
-calls lock all their targets in sorted path order. `jawnos_write` and `jawnos_patch`
+calls lock all their targets in sorted path order. Path arguments on the read
+and write tools (`path`, `paths`, `outline`, `cwd`) and a subagent action's
+path fields restore placeholders before resolving, so a placeholder copied from
+an observation still names a real file. `jawnos_write` and `jawnos_patch`
 restore those placeholders back to the original terms before invoking
 `agent_write.pl`, and the write/patch result text is filtered on the way back to
 the agent, so an edit never writes a placeholder and the agent never sees the

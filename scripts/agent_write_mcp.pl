@@ -1674,6 +1674,7 @@ sub call_read_tool {
 	if (defined $path && (!is_str($path) || !length $path)) {
 		return _bad_arg('path must be a non-empty string');
 	}
+	$path = privacy_restore_text($path, $scope) if defined $path;
 	if (defined $symbol && (!is_str($symbol) || !length $symbol)) {
 		return _bad_arg('symbol must be a non-empty string');
 	}
@@ -1808,13 +1809,13 @@ sub call_grep_tool {
 	my @raw_paths;
 	if (defined $args->{path}) {
 		return _bad_arg('path must be a non-empty string') unless is_str($args->{path}) && length $args->{path};
-		push @raw_paths, $args->{path};
+		push @raw_paths, privacy_restore_text($args->{path}, $scope);
 	}
 	if (defined $args->{paths}) {
 		return _bad_arg('paths must be an array of repo paths') unless ref $args->{paths} eq 'ARRAY';
 		for my $p (@{ $args->{paths} }) {
 			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
-			push @raw_paths, $p;
+			push @raw_paths, privacy_restore_text($p, $scope);
 		}
 	}
 	my @targets;
@@ -2093,6 +2094,7 @@ sub call_where_tool {
 	return _bad_arg('give name or outline') unless (is_str($name) && length $name) || (is_str($outline) && length $outline);
 	return _bad_arg('name must be a string') if defined $name && !is_str($name);
 	return _bad_arg('outline must be a string') if defined $outline && !is_str($outline);
+	$outline = privacy_restore_text($outline, $scope) if defined $outline && length $outline;
 	my ($context, $ce) = _int_arg($args->{context}, 'context', 0, 50);
 	return _bad_arg($ce) if defined $ce;
 	my (@wargs);
@@ -2568,11 +2570,13 @@ sub call_tests_tool {
 		return _bad_arg('too many paths (max 50)') if @$paths > 50;
 		for my $p (@$paths) {
 			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
-			push @given, $p;
+			push @given, privacy_restore_text($p, $scope);
 		}
 	}
 
-	my ($cwd_root, $cwd_err) = tests_resolve_cwd($args->{cwd});
+	my $tests_cwd = defined $args->{cwd} ? $args->{cwd} : undef;
+	$tests_cwd = privacy_restore_text($tests_cwd, $scope) if defined $tests_cwd && !ref $tests_cwd;
+	my ($cwd_root, $cwd_err) = tests_resolve_cwd($tests_cwd);
 	return _bad_arg(privacy_filter_text($cwd_err, $scope)) if defined $cwd_err;
 
 	my (@clean, %tasks);
@@ -3081,6 +3085,7 @@ sub call_focus_tool {
 	return _bad_arg($e) if defined $e;
 	my $path = $args->{path};
 	return _bad_arg('path must be a non-empty string') unless is_str($path) && length $path;
+	$path = privacy_restore_text($path, $scope);
 	my $query = $args->{query};
 	return _bad_arg('query must be a non-empty string')
 		unless is_str($query) && length $query && length($query) <= 400;
@@ -3182,13 +3187,13 @@ sub call_semantic_tool {
 	my @raw_paths;
 	if (defined $args->{path}) {
 		return _bad_arg('path must be a non-empty string') unless is_str($args->{path}) && length $args->{path};
-		push @raw_paths, $args->{path};
+		push @raw_paths, privacy_restore_text($args->{path}, $scope);
 	}
 	if (defined $args->{paths}) {
 		return _bad_arg('paths must be an array of repo paths') unless ref $args->{paths} eq 'ARRAY';
 		for my $p (@{ $args->{paths} }) {
 			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
-			push @raw_paths, $p;
+			push @raw_paths, privacy_restore_text($p, $scope);
 		}
 	}
 	my @filters;
@@ -3325,8 +3330,24 @@ sub spawn_looks_action {
 	return 0;
 }
 
+# A subagent copies privacy placeholders it saw in its brief or a tool
+# observation; restore them in path-like action fields before a tool or the
+# allowed-path guard sees them.
+sub spawn_restore_action_paths {
+	my ($a, $privacy_scope) = @_;
+	return unless ref $a eq 'HASH' && defined $privacy_scope && length $privacy_scope;
+	for my $k (qw(path outline cwd)) {
+		next unless defined $a->{$k} && !ref $a->{$k} && length $a->{$k};
+		$a->{$k} = privacy_restore_text($a->{$k}, $privacy_scope);
+	}
+	if (ref $a->{paths} eq 'ARRAY') {
+		$a->{paths} = [ map { defined $_ && !ref $_ ? privacy_restore_text($_, $privacy_scope) : $_ } @{ $a->{paths} } ];
+	}
+	return;
+}
+
 sub spawn_action_call {
-	my ($verb, $act, $scope, $paths) = @_;
+	my ($verb, $act, $scope, $paths, $privacy_scope) = @_;
 	$verb = lc(defined $verb ? "$verb" : '');
 	return (undef, undef, 'unknown action: use read, grep, where, semantic, fetch, run or done')
 		unless length $verb;
@@ -3335,6 +3356,7 @@ sub spawn_action_call {
 		for my $k (qw(path offset limit max_bytes)) {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
+		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_read', \%a, undef);
 	}
 	if ($verb eq 'grep') {
@@ -3342,6 +3364,7 @@ sub spawn_action_call {
 		for my $k (qw(pattern path include max_matches case_sensitive)) {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
+		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_grep', \%a, undef);
 	}
 	if ($verb eq 'where') {
@@ -3349,6 +3372,7 @@ sub spawn_action_call {
 		for my $k (qw(name outline body context terse)) {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
+		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_where', \%a, undef);
 	}
 	if ($verb eq 'semantic') {
@@ -3356,6 +3380,7 @@ sub spawn_action_call {
 		for my $k (qw(query limit path paths)) {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
+		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_semantic', \%a, undef);
 	}
 	if ($verb eq 'help') {
@@ -3366,11 +3391,13 @@ sub spawn_action_call {
 	if ($verb eq 'tests') {
 		my %a;
 		for my $k (qw(paths cwd run staged range)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
+		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_tests', \%a, undef);
 	}
 	if ($verb eq 'focus') {
 		my %a;
 		for my $k (qw(path query limit max_bytes)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
+		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_focus', \%a, undef);
 	}
 	if ($verb eq 'fetch' || $verb eq 'web_fetch') {
@@ -3388,12 +3415,15 @@ sub spawn_action_call {
 		my $cmd = defined $a{command} ? "$a{command}" : '';
 		return (undef, undef, 'refused: a subagent may not commit, push, reset or run a restart/land/bump/publish script')
 			unless spawn_run_ok($cmd);
+		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_run', \%a, undef);
 	}
 	if ($verb eq 'write' || $verb eq 'patch') {
 		return (undef, undef, 'refused: this subagent is read-only (spawn it with scope "write" and paths to edit)')
 			unless $scope eq 'write';
 		my $path = defined $act->{path} ? "$act->{path}" : '';
+		$path = privacy_restore_text($path, $privacy_scope)
+			if length $path && defined $privacy_scope && length $privacy_scope;
 		return (undef, undef, "refused: that path is not one of this subagent's allowed paths")
 			unless spawn_write_ok($path, $paths);
 		my @keys = $verb eq 'write'
@@ -3403,6 +3433,7 @@ sub spawn_action_call {
 		for my $k (@keys) {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
 		}
+		$a{path} = $path;
 		return ($verb eq 'write' ? 'jawnos_write' : 'jawnos_patch', \%a, undef);
 	}
 	return (undef, undef, 'refused: a subagent may not "' . $verb . '"');
@@ -3461,7 +3492,7 @@ sub spawn_batch_observe {
 			$obs = 'refused: each batch item must be one JSON action object';
 		}
 		else {
-			my ($tool, $targs, $refusal) = spawn_action_call(lc($verb), $item, $scope, $paths);
+			my ($tool, $targs, $refusal) = spawn_action_call(lc($verb), $item, $scope, $paths, $opt->{privacy_scope});
 			if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
 				$targs->{scope} = $opt->{privacy_scope};
 			}
@@ -3859,7 +3890,7 @@ sub spawn_loop {
 			$obs = spawn_batch_observe($opt, $act->{'actions'}, $scope, \@paths);
 		}
 		else {
-			my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths);
+			my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths, $opt->{privacy_scope});
 			if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
 				$targs->{scope} = $opt->{privacy_scope};
 			}
@@ -3950,8 +3981,9 @@ sub call_spawn_agent_tool {
 		return _bad_arg('paths must be an array of repo paths') unless ref $args->{paths} eq 'ARRAY';
 		for my $p (@{ $args->{paths} }) {
 			return _bad_arg('paths entries must be non-empty strings') unless is_str($p) && length $p;
-			my $n = spawn_norm_path($p);
-			return _bad_arg(privacy_filter_text("path not allowed: $p", $privacy_scope))
+			my $rp = privacy_restore_text($p, $privacy_scope);
+			my $n = spawn_norm_path($rp);
+			return _bad_arg(privacy_filter_text("path not allowed: $rp", $privacy_scope))
 				unless length $n && $n !~ m{(^|/)\.\.(/|$)} && $n !~ /[\x00-\x1f"`\\]/;
 			push @paths, $n;
 		}
@@ -4068,6 +4100,7 @@ sub call_tool {
 	my $path = $args->{path};
 	return (undef, { code => -32602, message => 'path must be a non-empty string' })
 		unless is_str($path) && length $path;
+	$path = privacy_restore_text($path, $scope);
 
 	if (exists $args->{test} && !is_bool($args->{test})) {
 		return (undef, { code => -32602, message => 'test must be a boolean' });

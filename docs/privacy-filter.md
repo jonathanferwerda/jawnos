@@ -24,7 +24,11 @@ only the placeholder; the reply is mapped back locally in `ai_response_text`,
 `ai_response_reasoning` and the live streaming sink, so Guide and Evaluation
 still answer naturally. Underscores are boundaries too, so a code identifier
 such as `vagina_left` is filtered (`[redacted body part]_left` in index mode,
-`[[ANATOMY_1]]_left` with a restore map in the MCP server).
+`[[ANATOMY_1]]_left` with a restore map in the MCP server). Known person names and
+custom `extra_terms` do not match inside a path or a code identifier
+(`jawn-web`, `/home/jawn`, `table_name`, `.worktrees/jawn-web-css-text`), so
+tool output still names a path a tool can resolve, while a standalone mention
+in prose (`ask Jawn.`) is still hidden.
 
 Envelope-style and JSON secret labels (`OPENAI_API_KEY=`, `"password": "..."`),
 whole `Authorization: Bearer` / `Basic` headers and URI userinfo
@@ -225,7 +229,10 @@ for every tool/index call does not open the database each time;
   contact tables (or the `JAWNOS_PRIVACY_NAMES` test hook), merged into
   `extra_terms`; ambiguous short names are matched case-sensitively and fixture
   rows, device/app labels and email addresses are skipped by `_pf_fixture_name`
-  and `_pf_name_candidate`.
+  and `_pf_name_candidate`. The house database is located from this module's
+  checkout (`_pf_db_path`) when the caller's working directory is not the repo,
+  so an MCP server started in `$HOME` and a subprocess started in the repo load
+  the same names.
 - `subs::privacy_filter_known_places` / `_pf_known_sensitive_terms` - configured
   place names and sensitive terms.
 - `subs::_pf_settings_ttl` - the pure-process settings cache lifetime (5s by

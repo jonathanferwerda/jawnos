@@ -144,6 +144,17 @@ sub run_turn {
 	$model = $resolved if defined $resolved && length $resolved;
 	my $fallback = defined $req->{fallback} && !ref $req->{fallback}
 		? "$req->{fallback}" : ($cfg->{'fallback'} // '');
+	# A caller names the model it runs on, which can be an exhausted free-trial
+	# model or otherwise unreachable. Fall back to the Coding agent's configured
+	# model when the request did not name one.
+	if (!length $fallback) {
+		my $cfg_model = defined $cfg->{'model'} ? "$cfg->{'model'}" : '';
+		if (length $cfg_model) {
+			my $resolved_cfg = eval { subs::ai_model_resolve_name($cfg_model) };
+			$cfg_model = $resolved_cfg if defined $resolved_cfg && length $resolved_cfg;
+		}
+		$fallback = $cfg_model if length $cfg_model && $cfg_model ne $model;
+	}
 	my $thinking = $req->{thinking};
 	if (!defined $thinking || ref $thinking) {
 		$thinking = ($cfg->{'thinking'} && $cfg->{'thinking'} eq 'on')

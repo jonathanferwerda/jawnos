@@ -146,40 +146,53 @@ my $PROFANITY_MASKED_RE = qr{
 	(?![A-Za-z0-9])
 }ix;
 
-sub _pf_words_regex {
-	my (@words) = @_;
+sub _pf_words_alt {
+	my ($exact, @words) = @_;
 	my @parts;
 	my %seen;
 	for my $word (@words) {
-		$word = lc(defined $word ? $word : '');
+		$word = defined $word ? ($exact ? "$word" : lc("$word")) : '';
 		$word =~ s/^\s+|\s+$//g;
 		next unless length $word;
 		next if $seen{$word}++;
 		my @tokens = split /\s+/, $word;
 		push @parts, join('\s+', map { quotemeta } @tokens);
 	}
-	return () unless @parts;
+	return undef unless @parts;
 	@parts = sort { length($b) <=> length($a) } @parts;
-	my $alt = join('|', @parts);
+	return join('|', @parts);
+}
+
+sub _pf_words_regex {
+	my (@words) = @_;
+	my $alt = _pf_words_alt(0, @words);
+	return () unless defined $alt;
 	return qr/(?<![A-Za-z0-9])(?:$alt)(?![A-Za-z0-9])/i;
 }
 
 sub _pf_words_regex_exact {
 	my (@words) = @_;
-	my @parts;
-	my %seen;
-	for my $word (@words) {
-		$word = defined $word ? "$word" : '';
-		$word =~ s/^\s+|\s+$//g;
-		next unless length $word;
-		next if $seen{$word}++;
-		my @tokens = split /\s+/, $word;
-		push @parts, join('\s+', map { quotemeta } @tokens);
-	}
-	return () unless @parts;
-	@parts = sort { length($b) <=> length($a) } @parts;
-	my $alt = join('|', @parts);
+	my $alt = _pf_words_alt(1, @words);
+	return () unless defined $alt;
 	return qr/(?<![A-Za-z0-9])(?:$alt)(?![A-Za-z0-9])/;
+}
+
+# A known person name or custom term sitting inside a path or a code
+# identifier (jawn-web, /home/jawn, table_name) is an operational name: hiding
+# it would hand a tool a path that does not exist. Keep the word there, while a
+# standalone mention in prose is still hidden.
+sub _pf_ident_regex {
+	my (@words) = @_;
+	my $alt = _pf_words_alt(0, @words);
+	return () unless defined $alt;
+	return qr/(?<![A-Za-z0-9_\/\-])(?:$alt)(?![A-Za-z0-9_\/\-])/i;
+}
+
+sub _pf_ident_regex_exact {
+	my (@words) = @_;
+	my $alt = _pf_words_alt(1, @words);
+	return () unless defined $alt;
+	return qr/(?<![A-Za-z0-9_\/\-])(?:$alt)(?![A-Za-z0-9_\/\-])/;
 }
 
 my $ANATOMY_RE = _pf_words_regex(@ANATOMY_WORDS);
@@ -607,6 +620,25 @@ sub privacy_filter_config($raw) {
 
 my $PRIVACY_SETTINGS_CACHE;
 
+# The house database path. A tool launched from outside the checkout (an MCP
+# server started in $HOME, for one) still reads the repo's own settings and
+# known names, so the in-process and subprocess filters agree on what to hide.
+sub _pf_db_path {
+	my $rel = 'database/jawnos.db';
+	return $rel if -f $rel;
+	my $self = defined __FILE__ ? __FILE__ : '';
+	if (length $self) {
+		require Cwd;
+		my $abs = Cwd::abs_path($self);
+		$abs = $self unless defined $abs && length $abs;
+		if ($abs =~ m{^(.*)/lib/JawnOS/Domain/PrivacyFilter\.pm$}) {
+			my $p = "$1/$rel";
+			return $p if -f $p;
+		}
+	}
+	return $rel;
+}
+
 sub _pf_settings_ttl {
 	my $v = $ENV{'JAWNOS_PRIVACY_SETTINGS_TTL'};
 	return 5 unless defined $v && length $v;
@@ -625,7 +657,7 @@ sub privacy_filter_settings() {
 	# for every tool and index call, so that read is cached briefly instead of
 	# opening SQLite each time.
 	my $path = (defined $ENV{'JAWNOS_DB_FILE'} && length $ENV{'JAWNOS_DB_FILE'})
-		? $ENV{'JAWNOS_DB_FILE'} : 'database/jawnos.db';
+		? $ENV{'JAWNOS_DB_FILE'} : _pf_db_path();
 	my $now = time;
 	my $ttl = _pf_settings_ttl();
 	if ($ttl > 0 && ref $PRIVACY_SETTINGS_CACHE eq 'HASH'
@@ -786,7 +818,7 @@ sub privacy_filter_known_names() {
 	}
 	unless (@names) {
 		my $path = (defined $ENV{'JAWNOS_DB_FILE'} && length $ENV{'JAWNOS_DB_FILE'})
-			? $ENV{'JAWNOS_DB_FILE'} : 'database/jawnos.db';
+			? $ENV{'JAWNOS_DB_FILE'} : _pf_db_path();
 		if (-f $path) {
 			eval {
 				require DBI;
@@ -1263,9 +1295,9 @@ sub privacy_vault_purge {
 sub privacy_filter_start($policy, $scope = undef) {
 	$policy = privacy_filter_policy('tool', '', {}) unless ref $policy eq 'HASH';
 	my @extra = @{ ref $policy->{'extra_terms'} eq 'ARRAY' ? $policy->{'extra_terms'} : [] };
-	my $extra_re = @extra ? _pf_words_regex(@extra) : undef;
+	my $extra_re = @extra ? _pf_ident_regex(@extra) : undef;
 	my @extra_case = @{ ref $policy->{'extra_terms_case'} eq 'ARRAY' ? $policy->{'extra_terms_case'} : [] };
-	my $extra_case_re = @extra_case ? _pf_words_regex_exact(@extra_case) : undef;
+	my $extra_case_re = @extra_case ? _pf_ident_regex_exact(@extra_case) : undef;
 	my @sensitive = @{ ref $policy->{'sensitive_terms'} eq 'ARRAY' ? $policy->{'sensitive_terms'} : [] };
 	my $sensitive_re = @sensitive ? _pf_words_regex(@sensitive) : undef;
 	my $state = {
@@ -1570,6 +1602,8 @@ sub _pf_state_term_re {
 	return undef unless ref $terms eq 'ARRAY' && @$terms;
 	my @clean = grep { defined $_ && !ref $_ && length "$_" } @$terms;
 	return undef unless @clean;
+	return $exact ? _pf_ident_regex_exact(@clean) : _pf_ident_regex(@clean)
+		if $key =~ /^extra/;
 	return $exact ? _pf_words_regex_exact(@clean) : _pf_words_regex(@clean);
 }
 

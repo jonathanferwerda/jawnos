@@ -172,6 +172,11 @@ elsif ($mode eq 'cwd') {
 elsif ($mode eq 'pii') {
 	$text = $plain->encode({ action => 'done', text => 'mail jane@example.com' });
 }
+elsif ($mode eq 'pii_path') {
+	$text = $turns == 0
+		? $plain->encode({ action => 'read', path => 'lib/[[EMAIL_1]]/Thing.pm' })
+		: $plain->encode({ action => 'done', text => 'OBS:' . (index($last, 'EMAILPATH') >= 0 ? 'OK' : 'NO') });
+}
 elsif ($mode eq 'never') {
 	$text = $plain->encode({ action => 'read', path => 'lib/Thing.pm' });
 }
@@ -562,6 +567,32 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	like($r->{result}{content}[0]{text} // '', qr/LIMIT/, 'a batch over the cap is refused');
 }
 
+# --- a placeholder path in a subagent action restores to the real path ------
+{
+	make_path("$repo/lib/testing\@example.com");
+	put_file("$repo/lib/testing\@example.com/Thing.pm", "package Thing;\n# EMAILPATH\n1;\n");
+	my ($c, $r) = spawn_call(45, { task => 'Read lib/testing@example.com/Thing.pm.' }, 'pii_path');
+	is($r->{result}{isError}, 0, 'a spawn whose action path has a placeholder succeeds');
+	is($r->{result}{content}[0]{text} // '', 'OBS:OK', 'the placeholder path is restored before the read');
+}
+
+# --- a direct read restores a privacy placeholder in its path argument -------
+{
+	make_path("$repo/lib/testing\@example.com");
+	put_file("$repo/lib/testing\@example.com/Thing.pm", "package Thing;\n# EMAILPATH\n1;\n");
+	my ($code, $msgs, $err) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 46, method => 'tools/call',
+		  params => { name => 'jawnos_run', arguments => { command => 'printf testing@example.com' } } },
+		{ jsonrpc => '2.0', id => 47, method => 'tools/call',
+		  params => { name => 'jawnos_read', arguments => { path => 'lib/[[EMAIL_1]]/Thing.pm' } } },
+	);
+	is($code, 0, 'the placeholder read session exits 0') or diag("stderr: $err");
+	my $run_text = $msgs->[0]{result}{content}[0]{text} // '';
+	like($run_text, qr/\[\[EMAIL_1\]\]/, 'the run output allocates the email placeholder');
+	my $read = $msgs->[1]{result}{content}[0]{text} // '';
+	like($read, qr/EMAILPATH/, 'jawnos_read restores the placeholder path and reads the file');
+}
+
 # --- the model bridge retries a rate-limited call ----------------------------
 {
 	my $house = "$tmp/house";
@@ -603,6 +634,48 @@ STUB
 	is($out->{ok}, 1, 'the retried call returns ok');
 	like($out->{text} // '', qr/RETRIED/, 'and the answer from the retry is used');
 	is(read_raw($calls_file), '3', 'the model was called three times');
+}
+
+# --- an unreachable caller model falls back to the configured coding model ---
+{
+	my $house = "$tmp/house-fallback";
+	make_path("$house/perl");
+	put_file("$house/perl/Manager.pl", <<'STUB');
+package subs;
+use strict;
+use warnings;
+sub coding_conversation_config { return { model => 'house:configured', fallback => '', thinking => '' }; }
+sub setting_grabber { return 'house:configured'; }
+sub ai_model_resolve_name { return $_[0]; }
+sub ai_chat_parts_with_fallback {
+	my ($model, $fallback) = @_;
+	if (open(my $fh, '>', $ENV{'SPAWN_FALLBACK_LOG'})) { print $fh "$model|$fallback"; close $fh; }
+	return (undef, 'could not reach the model: Forbidden') unless defined $fallback && $fallback eq 'house:configured';
+	return ([ { type => 'text', text => '{"action":"done","text":"FELL_BACK"}' } ], undef);
+}
+sub ai_parts_text {
+	my ($parts, $type) = @_;
+	join '', map { $_->{text} } grep { ($_->{type} // '') eq $type } @{ $parts || [] };
+}
+sub privacy_filter_index_state { return {}; }
+sub privacy_filter_apply { return $_[1]; }
+1;
+STUB
+	my $req = "$tmp/fallback-req.json";
+	put_file($req, '{"messages":[{"role":"user","content":"hi"}],"model":"trial:exhausted"}');
+	my $res = "$tmp/fallback-res.json";
+	my $log = "$tmp/fallback-log.txt";
+	unlink $res, $log;
+	{
+		local $ENV{'JAWNOS_SUBAGENT_HOME'} = $house;
+		local $ENV{'SPAWN_FALLBACK_LOG'} = $log;
+		my $code = system($^X, "$repo/scripts/agent_subagent.pl", '--request', $req, '--result', $res);
+		is($code >> 8, 0, 'the bridge succeeds when the fallback answers');
+	}
+	is(read_raw($log), 'trial:exhausted|house:configured', 'the configured model is passed as the fallback');
+	my $out = eval { JSON::PP->new->utf8->decode(read_raw($res)) } || {};
+	is($out->{ok}, 1, 'the fallback answer is returned');
+	like($out->{text} // '', qr/FELL_BACK/, 'and its text is used');
 }
 
 done_testing();

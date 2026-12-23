@@ -812,4 +812,55 @@ sub run_script {
 	like(join('', @seen), qr/\Q$mail\E/, 'a lowercase placeholder split across deltas restores');
 }
 
+# a known name inside a path or code identifier is operational, not a mention
+{
+	local $ENV{'JAWNOS_PRIVACY_NAMES'} = 'jawn,table';
+	my $state = subs::privacy_filter_start(policy('alibaba'));
+	my $path = '.worktrees/jawn-web-css-text/engine/crates/jawn-web/src/lib.rs';
+	is(subs::privacy_filter_apply($state, $path), $path,
+		'a known name inside a worktree path stays readable');
+	my $code = 'my $table_name = jawn_ui::text_size();';
+	is(subs::privacy_filter_apply($state, $code), $code,
+		'a known name inside a code identifier stays readable');
+	my $prose = subs::privacy_filter_apply($state, 'ask jawn about the table');
+	unlike($prose, qr/\bjawn\b|\btable\b/, 'a standalone known name in prose is still hidden');
+	like($prose, qr/\[\[CUSTOM_\d+\]\]/, 'with a custom placeholder');
+	unlike(subs::privacy_filter_apply($state, 'ask Jawn.'), qr/Jawn/,
+		'a name before a full stop is still hidden');
+}
+
+# the default database path resolves from this checkout even from another cwd
+{
+	my $tr = tempdir(CLEANUP => 1);
+	my $repo = "$tr/repo";
+	make_path("$repo/lib/JawnOS/Domain", "$repo/database");
+	my $src = "$root/lib/JawnOS/Domain/PrivacyFilter.pm";
+	open(my $in, '<:raw', $src) or die "open $src: $!";
+	{
+		local $/;
+		my $code = <$in>;
+		close $in;
+		my $dst = "$repo/lib/JawnOS/Domain/PrivacyFilter.pm";
+		open(my $out, '>:raw', $dst) or die "open $dst: $!";
+		print $out $code;
+		close $out;
+	}
+	open(my $db, '>', "$repo/database/jawnos.db") or die "create db: $!";
+	close $db;
+	my $probe = "$tr/probe.pl";
+	open(my $pf, '>:raw', $probe) or die "open $probe: $!";
+	print $pf "require q{$repo/lib/JawnOS/Domain/PrivacyFilter.pm};\nprint subs::_pf_db_path(), qq{\n};\n";
+	close $pf;
+	require Cwd;
+	my $old = Cwd::getcwd();
+	chdir($tr) or die "chdir $tr: $!";
+	my $got = qx{$^X $probe};
+	my $rc = $?;
+	chdir($old);
+	is($rc, 0, 'the path probe exits 0');
+	chomp $got;
+	is($got, "$repo/database/jawnos.db",
+		'the default DB path follows the PrivacyFilter checkout, not the caller cwd');
+}
+
 done_testing();
