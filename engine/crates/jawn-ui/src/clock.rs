@@ -148,8 +148,8 @@ impl ClockScreen {
         let h = height.max(180);
         let pad = (w / 20).clamp(10, 24);
         let time = format!("{:02}:{:02}", self.local.hour, self.local.minute);
-        let max_by_width = ((w - pad * 2) / 29).clamp(1, 9);
-        let max_by_height = ((h / 2) / 7).clamp(1, 9);
+        let max_by_width = ((w - pad * 2) / 29).clamp(1, 40);
+        let max_by_height = ((h / 3) / 7).clamp(1, 40);
         let time_scale = max_by_width.min(max_by_height).max(2);
         let (time_w, time_h) = text_size(&time, time_scale);
         let card_h = time_h + pad * 2;
@@ -184,7 +184,7 @@ impl ClockScreen {
             month_name(self.local.month),
             self.local.day
         );
-        let mut date_scale = if w >= 420 { 2 } else { 1 };
+        let mut date_scale = (w / 360).clamp(1, 6);
         if text_size(&date_text, date_scale).0 > w - pad * 2 && date_scale > 1 {
             date_scale = 1;
         }
@@ -199,7 +199,7 @@ impl ClockScreen {
         ));
 
         let (next_text, ringing) = self.next_alarm_line();
-        let mut status_scale = if w >= 520 { 2 } else { 1 };
+        let mut status_scale = (w / 520).clamp(1, 4);
         if text_size(&next_text, status_scale).0 > w - pad * 2 && status_scale > 1 {
             status_scale = 1;
         }
@@ -223,7 +223,7 @@ impl ClockScreen {
         ));
 
         let mut y = status_y + status_h + pad / 2 + 4;
-        let timer_scale = if w >= 520 && h >= 340 { 2 } else { 1 };
+        let timer_scale = (w / 480).clamp(1, 4);
         let lines = self.timer_lines();
         if lines.is_empty() {
             items.push(UiItem::text(
@@ -260,8 +260,8 @@ impl ClockScreen {
             ));
         }
 
-        let button_w = 92;
-        let button_h = 26;
+        let button_w = (w / 8).clamp(92, 220);
+        let button_h = (h / 36).clamp(26, 64);
         let mut refresh = UiItem::button(
             "refresh",
             Rect::new(w - pad - button_w, h - pad - button_h, button_w, button_h),
@@ -270,7 +270,8 @@ impl ClockScreen {
             Color::WHITE,
             "clock.refresh",
         );
-        refresh.radius = 6;
+        refresh.radius = (button_h / 4).clamp(6, 16);
+        refresh.scale = (w / 480).clamp(1, 3);
         items.push(refresh);
 
         UiState {
@@ -638,8 +639,8 @@ mod tests {
         assert_eq!(frame.pixel(0, 0), Color::rgba(13, 17, 23, 255));
         // The time has painted inside the card.
         let mut painted = 0;
-        for y in 0..60 {
-            for x in 100..380 {
+        for y in 0..200 {
+            for x in 20..460 {
                 if frame.pixel(x, y) == Color::WHITE {
                     painted += 1;
                 }
@@ -677,6 +678,23 @@ mod tests {
         let state = screen.to_state(480, 320);
         let next = state.items.iter().find(|item| item.id == "next").unwrap();
         assert!(next.text.starts_with("ALARM RINGING"));
+    }
+
+    #[test]
+    fn phone_sized_screen_scales_time_and_button() {
+        let screen = ClockScreen::from_state_line(SAMPLE).unwrap();
+        let state = screen.to_state(1080, 2340);
+        let time = state.items.iter().find(|item| item.id == "time").unwrap();
+        assert!(time.scale >= 20, "the time scales up on a phone-sized surface");
+        let refresh = state.items.iter().find(|item| item.id == "refresh").unwrap();
+        assert!(refresh.rect.width >= 100 && refresh.rect.height >= 40);
+        let mut scene = Scene::new();
+        state.apply_to(&mut scene);
+        let hit = scene.hit_test(refresh.rect.x + 10, refresh.rect.y + 10);
+        assert_eq!(
+            scene.node(hit.unwrap()).unwrap().action.as_deref(),
+            Some("clock.refresh")
+        );
     }
 
     #[test]

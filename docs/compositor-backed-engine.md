@@ -288,7 +288,13 @@ with no GPU.
   (`wayland-0` compositor session, 2026-12-23): the screen opened, read the live
   Manager state and presented one frame over 2 s (state polling did not
   redraw); an 8 s idle sample after startup used 0 CPU ticks and ~5.7 MB RSS
-  (debug build). Laptop/Android device measurements remain.
+  (debug build). On the phone the app pilot (`JawnNativeClockActivity`,
+  `JawnNativeUi` and `JawnNativeUiJni.cpp` in the app repo) presents the same
+  engine scene in a SurfaceView, reads `/manager/clock/state` with the app's
+  cookie (reminting a stale session on 401) and forwards touches; verified on
+  the SM-S721W (2026-12-23): the live time/date/next alarm rendered, a Refresh
+  tap re-fetched the state, and the activity hid the system bars. The laptop
+  stays on XFCE/X11; only the headless compositor run is measured there.
 - Measure CPU/PSS on all three, touch/keyboard/IME and lifecycle on the phone,
   and confirm zero idle frames and no web-engine process when only the native
   screen is open.
