@@ -24,11 +24,14 @@ callers keep one import: ``core_paths`` (paths), ``core_process``
 (login unit) and ``core_shell`` (browser/terminal launch).
 """
 
+import glob
 import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
+import sqlite3
 import ssl
 import subprocess
 import time
@@ -40,8 +43,8 @@ from .core_autostart import (
 )
 from .core_paths import (
     DEFAULT_DIRNAME, IS_WINDOWS, _boot_id, _xdg, ble_log_path, ble_pid_path,
-    config_dir, daemon_path, default_jawn_dir, held_path, home, is_held,
-    jawn_stdout_log_path, set_held, settings_path, state_dir,
+    config_dir, daemon_path, data_dir, default_jawn_dir, held_path, home,
+    is_held, jawn_stdout_log_path, set_held, settings_path, state_dir,
 )
 from .core_process import (
     _detached_children, _jawn_master_pids, _perl, _perl_env, _read_pidfile,
@@ -376,6 +379,63 @@ def _as_port(value, fallback):
 
 def jawn_working_port(jawn_dir):
     return _as_port(read_app_config(jawn_dir).get("working_port"), DOCK_PORT)
+
+
+def local_device_uuid(jawn_dir=None, data_root=None):
+    """This machine's paired device id from the desktop's localstorage store.
+
+    The Qt page keeps it in its Chromium profile, but the desktop app also
+    leaves the old WebKit per-origin store behind: a plain SQLite table that
+    needs no browser to read. Prefer the desktop app's own directory and its
+    working-port origin, then the rest of that store, then any leftover store.
+    """
+    if jawn_dir is None:
+        try:
+            jawn_dir = default_jawn_dir()
+        except Exception:
+            jawn_dir = None
+    try:
+        port = int(jawn_working_port(jawn_dir)) if jawn_dir else 0
+    except Exception:
+        port = 0
+    root = data_root or data_dir()
+    patterns = []
+    if port:
+        patterns.append(os.path.join(
+            root, "jawnos-desktop", "localstorage",
+            "https_*_%d.localstorage" % port))
+        patterns.append(os.path.join(
+            root, "*", "localstorage", "https_*_%d.localstorage" % port))
+    patterns.append(os.path.join(
+        root, "jawnos-desktop", "localstorage", "https_*.localstorage"))
+    patterns.append(os.path.join(
+        root, "*", "localstorage", "https_*.localstorage"))
+    seen = set()
+    for pattern in patterns:
+        paths = sorted(glob.glob(pattern))
+        paths.sort(key=lambda path: (0 if "_127.0.0.1_" in path else 1, path))
+        for path in paths:
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+                row = con.execute(
+                    "select value from ItemTable where key = 'device_uuid'"
+                ).fetchone()
+                con.close()
+            except sqlite3.Error:
+                continue
+            value = row[0] if row else ""
+            if isinstance(value, bytes):
+                try:
+                    value = value.decode("utf-16-le")
+                except UnicodeDecodeError:
+                    continue
+            value = str(value or "").strip()
+            if re.match(r"^[A-Za-z0-9]{8,64}$", value):
+                return value
+    return ""
 
 
 def jawn_log_path(jawn_dir):

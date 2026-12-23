@@ -145,16 +145,19 @@ like($locked_layout, qr/js_script_urls\('public\/js\/universal\.js'\)/,
 unlike($locked_layout, qr{/js/chunks/padlock\.js},
 	'the locked layout never loads the manager padlock chunk');
 
-# The moved helper keeps the defensive #locked_screen guard: if a page ever
-# loaded the chunk beside the lock overlay, it still adds no second poll.
+# The moved helper skips the standalone locked page by its missing taskbar, so
+# a manager page wearing the injected lock overlay keeps polling and reloads
+# to the standalone locked page (whose own CSP nonce runs its script).
 my ($keycheck) = $chunk =~ /(function jawnPadlockKeyCheck\(force\) \{.*?\n\})/s;
 ok($keycheck, 'jawnPadlockKeyCheck can be read out of the chunk');
-like($keycheck, qr/document\.getElementById\('locked_screen'\)\) \{ return; \}/,
-	'the chunk helper returns early on the locked page');
-my $early = index($keycheck, "getElementById('locked_screen')");
+like($keycheck, qr/!document\.getElementById\('taskbar'\)\) \{ return; \}/,
+	'the chunk helper serves only a page with a taskbar');
+unlike($keycheck, qr/document\.getElementById\('locked_screen'\)\) \{ return; \}/,
+	'the injected lock overlay does not stop the manager poll and reload');
+my $guard = index($keycheck, "getElementById('taskbar')");
 my $state = index($keycheck, '/manager/security/padlock_state');
-ok($early >= 0 && $state >= 0 && $early < $state,
-	'the locked-page return comes before the padlock_state request');
+ok($guard >= 0 && $state >= 0 && $guard < $state,
+	'the taskbar guard comes before the padlock_state request');
 
 # --- the chunk registers a factory and binds through the tracked ctx --------
 like($chunk, qr/jawnosChunkRegister\('padlock'/, 'the chunk registers the padlock factory');

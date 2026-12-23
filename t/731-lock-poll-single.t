@@ -1,13 +1,16 @@
 # tests-for: public/js/chunks/padlock.js templates/locked_screen/script.html.ep
 # tests-for: public/js/universal.js templates/layouts/locked.html.ep
+# tests-for: templates/locked_screen.html.ep lib/JawnOS/Manager/Part11.pm
 # covers:    The locked page used to poll /manager/security/padlock_state twice
 #            in parallel: its interval called jawnPadlockKeyCheck (which fetched
-#            the route) and then fetched it again. jawnPadlockKeyCheck now
-#            returns early on a #locked_screen, and the locked page owns a
-#            single ~5 s poll that reloads when the answer says !locked. The
-#            helper moved out of universal.js into the manager-only padlock
-#            chunk; the locked page never loads it, and this test still proves
-#            the guard it would honour if it ever did.
+#            the route) and then fetched it again. The helper now serves only a
+#            page with a taskbar, so the standalone locked page (which has none)
+#            keeps its single ~5 s poll while a manager page wearing the
+#            injected lock overlay still polls and reloads to the standalone
+#            locked page, whose script carries that page's own CSP nonce. The
+#            websocket-injected padlock HTML omits inline scripts (scripts => 0)
+#            because a script rendered for the locking session has another
+#            session's CSP nonce and the browser blocks it.
 
 use strict;
 use warnings;
@@ -22,26 +25,36 @@ use RepoSource qw(repo_root);
 my $root = repo_root();
 my $universal = read_file("$root/public/js/chunks/padlock.js");
 my $locked    = read_file("$root/templates/locked_screen/script.html.ep");
+my $screen_tpl = read_file("$root/templates/locked_screen.html.ep");
+my $part11 = read_file("$root/lib/JawnOS/Manager/Part11.pm");
 
 # --- the manager helper is no longer a universal part ------------------------
 my $universal_index = read_file("$root/public/js/universal.js");
 unlike($universal_index, qr/04_padlock_prompts_approvals/, 'the universal split no longer names the padlock part');
 ok(!-e "$root/public/js/universal/04_padlock_prompts_approvals.js", 'the universal padlock part is gone');
 
-# --- the universal helper skips the locked page ------------------------------
+# --- the universal helper skips the standalone locked page -----------------
 my ($fn) = $universal =~ /(function jawnPadlockKeyCheck\(force\) \{.*?\n\})/s;
 ok($fn, 'jawnPadlockKeyCheck can be read out of the source');
 
-like($fn, qr/document\.getElementById\('locked_screen'\)\) \{ return; \}/,
-	'the helper returns early when the locked page is present');
 like($fn, qr/!document\.getElementById\('taskbar'\)\) \{ return; \}/,
-	'and only serves a page with a taskbar');
+	'the helper serves only a page with a taskbar');
+unlike($fn, qr/document\.getElementById\('locked_screen'\)\) \{ return; \}/,
+	'a manager page wearing the injected lock overlay still polls and reloads');
 
-# The early return must sit before the state request it is meant to skip.
-my $early = index($fn, "getElementById('locked_screen')");
+# The taskbar guard must sit before the state request it is meant to skip.
+my $guard = index($fn, "getElementById('taskbar')");
 my $state = index($fn, '/manager/security/padlock_state');
-ok($early >= 0 && $state >= 0 && $early < $state,
-	'the locked-page return comes before the padlock_state request');
+ok($guard >= 0 && $state >= 0 && $guard < $state,
+	'the taskbar guard comes before the padlock_state request');
+
+# The websocket-injected lock screen is rendered for the locking session, so
+# its inline scripts have another session's CSP nonce. Omit them; the page
+# reloads to the standalone locked page whose own nonce runs its script.
+like($screen_tpl, qr/\$with_scripts = defined \$scripts \? \$scripts : 1/,
+	'the locked screen template can omit its inline scripts');
+like($part11, qr/render_to_string\(template => 'locked_screen'[^;]*scripts => 0/s,
+	'the websocket padlock HTML omits inline scripts from another session');
 
 # --- the locked page owns one poll ------------------------------------------
 my ($poller) = $locked =~ /(if \(!window\.jawnLockedPoller\).*?\}, \d+\);)/s;
@@ -86,13 +99,13 @@ var $ = { getJSON: function (url) { requested.push(url); } };
 JS
 	$script .= "\n" . $fn . "\n";
 	$script .= <<'JS';
-// the locked page owns the poll: the helper must ask nothing
+// the standalone locked page has no taskbar: the helper must ask nothing
 ids = { locked_screen: {} };
 jawnPadlockCheckedAt = 0;
 jawnPadlockKeyCheck(true);
 if (requested.length !== 0) { console.log('BAD locked page requested ' + requested.length); process.exit(1); }
-// the manager has a taskbar and no locked_screen: one request
-ids = { taskbar: {} };
+// the manager has a taskbar, even with the injected lock overlay: one request
+ids = { taskbar: {}, locked_screen: {} };
 jawnPadlockCheckedAt = 0;
 jawnPadlockKeyCheck(true);
 if (requested.length !== 1) { console.log('BAD manager requested ' + requested.length); process.exit(1); }
@@ -110,7 +123,7 @@ JS
 		close $pipe;
 	}
 	chomp $out;
-	is($out, 'OK', 'the helper skips #locked_screen and still polls the manager');
+	is($out, 'OK', 'the helper skips the standalone locked page and still polls the manager');
 }
 
 done_testing();

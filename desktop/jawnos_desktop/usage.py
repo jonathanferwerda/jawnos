@@ -644,16 +644,32 @@ class ManagerClient:
                 self.log.debug("manager request %s failed: %s", path, exc)
             return None
 
+    @staticmethod
+    def _decode_json(raw):
+        if raw is None:
+            return None, False
+        try:
+            return json.loads(raw.decode("utf-8", "replace")), True
+        except ValueError:
+            return None, False
+
     def _request(self, path, data=None, timeout=None):
         body = urllib.parse.urlencode(data).encode("utf-8") if data else None
-        raw = self._send(path, body, "application/x-www-form-urlencoded",
-                         timeout=timeout)
-        if raw is None:
-            return None
-        try:
-            return json.loads(raw.decode("utf-8", "replace"))
-        except ValueError:
-            return None
+        for attempt in (0, 1):
+            raw = self._send(path, body, "application/x-www-form-urlencoded",
+                             timeout=timeout)
+            value, ok = self._decode_json(raw)
+            if ok:
+                return value
+            # A restarted manager answers an old cookie with its denial HTML
+            # rather than JSON. Forget that session and mint one once more so
+            # a poller (the lock driver) recovers instead of seeing no answer
+            # forever.
+            if raw is not None and attempt == 0:
+                self.reset_session()
+            else:
+                break
+        return None
 
     def post_form(self, path, data=None, timeout=None):
         """POST urlencoded fields, returning the parsed JSON answer."""
@@ -680,14 +696,21 @@ class ManagerClient:
         return self._send(path, None, None, limit=limit, timeout=timeout)
 
     def get_json(self, path, timeout=None):
-        """GET one JSON answer from the manager, or None when it cannot."""
-        raw = self._send(path, None, None, timeout=timeout)
-        if raw is None:
-            return None
-        try:
-            return json.loads(raw.decode("utf-8", "replace"))
-        except ValueError:
-            return None
+        """GET one JSON answer from the manager, or None when it cannot.
+
+        A stale session's HTML answer drops the session and retries once; a
+        dead connection returns None so the caller's next poll can try again.
+        """
+        for attempt in (0, 1):
+            raw = self._send(path, None, None, timeout=timeout)
+            value, ok = self._decode_json(raw)
+            if ok:
+                return value
+            if raw is not None and attempt == 0:
+                self.reset_session()
+            else:
+                break
+        return None
 
     def post_session(self, record):
         """POST one finished span. Returns True when the manager accepted it."""

@@ -391,7 +391,8 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   compositor lock (`swaylock`) covers native windows as well as the JawnOS page;
   `swayidle` owns the idle DPMS and lock timeouts and the before-sleep lock. On
   the JawnOS compositor the same idle policy uses `jawnos-lock`, the padlock
-  lock screen (ext-session-lock-v1) that a paired phone or laptop's fingerprint
+  lock screen (ext-session-lock-v1) that locks this screen by default (`--scope
+  all` locks the whole house) and that a paired phone or laptop's fingerprint
   opens from another device, and `jawnos-compositor-ctl dpms off|on`. The
   JawnOS page lock/padlock stays for its own screen/house use, not as the idle
   lock; the XFCE fallback keeps gsettings/xfconf.

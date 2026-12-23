@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/lock_ui.c desktop/compositor/build-lock.sh desktop/compositor/ext-session-lock-v1.xml desktop/jawnos-lock desktop/jawnos-compositor-ctl desktop/jawnos_desktop/lock.py desktop/jawnos_desktop/compositor_ctl.py desktop/tests/test_lock.py desktop/compositor/main.c desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/idle.py
+# tests-for: desktop/compositor/lock_ui.c desktop/compositor/build-lock.sh desktop/compositor/ext-session-lock-v1.xml desktop/jawnos-lock desktop/jawnos-compositor-ctl desktop/jawnos_desktop/lock.py desktop/jawnos_desktop/compositor_ctl.py desktop/tests/test_lock.py desktop/compositor/main.c desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/idle.py desktop/jawnos_desktop/core.py
 # covers:    the JawnOS padlock session lock: ext-session-lock-v1 support in
 #            the compositor, the lock surface client that draws the padlock
 #            screen, the Python driver that asks a paired device for a

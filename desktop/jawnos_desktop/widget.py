@@ -3859,52 +3859,8 @@ class FloatingJawn:
             os.system("xdg-open '%s' >/dev/null 2>&1 &" % self._manager_url())
 
     def _device_uuid(self):
-        """This machine's paired device id, as the page's localStorage wears it.
-
-        The Qt page has it in its Chromium profile, but the desktop app also
-        leaves the old WebKit per-origin store behind, which is a plain SQLite
-        table the widget can read without touching the Qt profile. The id is
-        the same one the page's jawnDeviceUuid() returns, so a chat frame can
-        be aimed at this machine and not every Manager page on the house.
-        """
-        try:
-            port = int(core.jawn_working_port(self.client.jawn_dir))
-        except Exception:
-            return ""
-        if not port:
-            return ""
-        pattern = os.path.join(core_paths.data_dir(), "*", "localstorage",
-                               "https_*_%d.localstorage" % port)
-        preferred = os.path.join(core_paths.data_dir(), "jawnos-desktop",
-                                 "localstorage",
-                                 "https_*_%d.localstorage" % port)
-        paths = glob.glob(preferred)
-        if not paths:
-            paths = glob.glob(pattern)
-        # The desktop app's own store is the identity the page wears; prefer
-        # its loopback origin, then the rest of that store, then any leftover
-        # store. Test/probe stores in the same data root are ignored because
-        # only the app's own directory is read first.
-        paths.sort(key=lambda path: (0 if "_127.0.0.1_" in path else 1, path))
-        for path in paths:
-            try:
-                con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
-                row = con.execute(
-                    "select value from ItemTable where key = 'device_uuid'"
-                ).fetchone()
-                con.close()
-            except sqlite3.Error:
-                continue
-            value = row[0] if row else ""
-            if isinstance(value, bytes):
-                try:
-                    value = value.decode("utf-16-le")
-                except UnicodeDecodeError:
-                    continue
-            value = str(value or "").strip()
-            if re.match(r"^[A-Za-z0-9]{8,64}$", value):
-                return value
-        return ""
+        """This machine's paired device id, as the page's localStorage wears it."""
+        return core.local_device_uuid(self.client.jawn_dir)
 
     def _greeting_line(self):
         """A canned opener for the chat bubble, chosen locally by the hour.

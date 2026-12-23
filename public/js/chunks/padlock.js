@@ -38,11 +38,13 @@ function jawnPadlockKeyShow(mode, target, show) {
 var jawnPadlockCheckedAt = 0;
 function jawnPadlockKeyCheck(force) {
 	if ((location.pathname || '') == '/manager/security/padlock_key') { return; }
-	// One poller per page. The standalone locked page has no websocket and owns
-	// its own 5 s poll in templates/locked_screen/script.html.ep; returning here
-	// keeps this helper from adding a second parallel padlock_state request on
-	// that page. This helper serves the manager, the only page with a taskbar.
-	if (document.getElementById('locked_screen')) { return; }
+	// One poller per page. The standalone locked page has no websocket and no
+	// taskbar, and owns its own 5 s poll in templates/locked_screen/script.html.ep;
+	// the taskbar guard keeps this helper off it. A manager page wearing the
+	// injected lock overlay still has its taskbar, so it keeps polling and
+	// reloads to the standalone locked page, whose script carries this page's
+	// own CSP nonce (the websocket-injected HTML was rendered with another
+	// session's nonce and its inline script is blocked by the browser).
 	if (!document.getElementById('taskbar')) { return; }
 	var now = Date.now();
 	if (!force && now - jawnPadlockCheckedAt < 5000) { return; }

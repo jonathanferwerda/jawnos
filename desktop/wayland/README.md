@@ -83,7 +83,7 @@ sudo pacman -S zed
 | `../jawnos-wallpaper` | run from `sway.conf`'s `exec` | keeps swaybg on Sway, and feeds the JawnOS compositor's background layer, on the JawnOS Display pick (including shuffle and theme changes) |
 | `../jawnos_desktop/wallpaper.py` | imported by `jawnos-wallpaper` | the wallpaper helper's implementation |
 | `../jawnos-idle` | run from `sway.conf`'s `exec` (and the compositor services) | keeps swayidle in step with Power's idle policy: on Sway with swaylock and swaymsg, on the JawnOS compositor with jawnos-lock and jawnos-compositor-ctl |
-| `../jawnos-lock` | run by `jawnos-idle` / before-sleep | the padlock session lock screen for the JawnOS compositor; unlocks when a paired phone or laptop confirms its fingerprint |
+| `../jawnos-lock` | run by `jawnos-idle` / before-sleep | the padlock session lock screen for the JawnOS compositor; locks this screen by default (`--scope all` locks the whole house) and unlocks when a paired phone or laptop confirms its fingerprint |
 | `../jawnos-compositor-ctl` | run by `jawnos-idle` | turns the compositor outputs off/on (`dpms off|on`) for the idle policy |
 
 Adjust the `~/jawnos` paths in `sway.conf` to wherever the tree lives on the box.

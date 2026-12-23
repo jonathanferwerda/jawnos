@@ -8,13 +8,15 @@ the unlock-by-other-device wait without a Wayland compositor or a live house.
 
 import io
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
-from jawnos_desktop import lock  # noqa: E402
+from jawnos_desktop import core, lock, usage  # noqa: E402
 
 
 class FakeClient:
@@ -105,6 +107,27 @@ class PureTests(unittest.TestCase):
         lock.lock_session(client, scope="screen", device_uuid="devB")
         self.assertEqual(client.posts[0][1]["scope"], "")
         self.assertEqual(client.posts[0][1]["device_uuid"], "devB")
+        client = FakeClient()
+        lock.lock_session(client, device_uuid="devC")
+        self.assertEqual(client.posts[0][1]["scope"], "")
+        self.assertEqual(client.posts[0][1]["device_uuid"], "devC")
+
+    def test_local_device_uuid_reads_the_webkit_store(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = os.path.join(root, "jawnos-desktop", "localstorage")
+            os.makedirs(store)
+            path = os.path.join(store, "https_127.0.0.1_3000.localstorage")
+            con = sqlite3.connect(path)
+            con.execute("create table ItemTable (key text primary key, value text)")
+            con.execute("insert into ItemTable (key, value) values (?, ?)",
+                        ("device_uuid", "devLocal1"))
+            con.commit()
+            con.close()
+            self.assertEqual(
+                core.local_device_uuid(jawn_dir=root, data_root=root),
+                "devLocal1")
+            self.assertEqual(core.local_device_uuid(
+                jawn_dir=root, data_root=os.path.join(root, "none")), "")
 
     def test_ask_for_unlock_posts_the_phone_prompt(self):
         client = FakeClient()
@@ -150,6 +173,46 @@ class PureTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_default_scope_is_this_screen(self):
+        client = FakeClient([
+            {"ok": 1, "device": "devA", "locked": 1},
+            {"ok": 1, "locked": 0},
+        ])
+        proc = FakeProc(["locked"])
+        try:
+            with mock.patch.object(core, "local_device_uuid", return_value=""):
+                driver = lock.LockDriver(
+                    "/bin/jawnos-lock-ui", client=client, poll_interval=0.02,
+                    locked_timeout=2.0, popen=lambda argv: proc)
+                self.assertEqual(driver.scope, "screen")
+                self.assertEqual(driver.title, lock.TITLE_SCREEN)
+                self.assertEqual(driver.run(), 0)
+            self.assertEqual(client.posts[0], (
+                "/manager/lock_session",
+                {"scope": "", "device_uuid": "devA"}))
+            self.assertEqual(client.posts[1][1]["target"], "devA")
+        finally:
+            proc.close()
+
+    def test_screen_scope_uses_the_local_device_when_the_state_has_none(self):
+        client = FakeClient([
+            {"ok": 1, "device": "", "locked": 1},
+            {"ok": 1, "locked": 0},
+        ])
+        proc = FakeProc(["locked"])
+        try:
+            with mock.patch.object(core, "local_device_uuid", return_value="devLocal"):
+                driver = lock.LockDriver(
+                    "/bin/jawnos-lock-ui", client=client, poll_interval=0.02,
+                    locked_timeout=2.0, popen=lambda argv: proc)
+                self.assertEqual(driver.run(), 0)
+            self.assertEqual(client.posts[0], (
+                "/manager/lock_session",
+                {"scope": "", "device_uuid": "devLocal"}))
+            self.assertEqual(client.posts[1][1]["target"], "devLocal")
+        finally:
+            proc.close()
+
     def test_lock_asks_phone_and_unlocks_when_state_opens(self):
         client = FakeClient([
             {"ok": 1, "device": "devA", "locked": 1},
@@ -224,6 +287,62 @@ class DriverTests(unittest.TestCase):
             self.assertEqual(driver.run(), 1)
         finally:
             proc.close()
+
+
+class ManagerClientRetryTests(unittest.TestCase):
+    def client(self):
+        client = usage.ManagerClient(jawn_dir=tempfile.mkdtemp())
+        client._base = "https://127.0.0.1:1"
+        return client
+
+    def stub(self, client, answers):
+        calls = []
+
+        def send(path, body=None, content_type=None, limit=65536, timeout=None):
+            calls.append(path)
+            return answers.pop(0) if answers else None
+
+        client._send = send
+        return calls
+
+    def test_get_json_resets_a_stale_session_and_retries(self):
+        client = self.client()
+        resets = []
+        original = client.reset_session
+
+        def reset():
+            resets.append(1)
+            original()
+
+        client.reset_session = reset
+        calls = self.stub(client, [
+            b"<!DOCTYPE html><html>denied</html>",
+            b'{"ok": true, "locked": 0}',
+        ])
+        self.assertEqual(client.get_json("/manager/security/padlock_state"),
+                         {"ok": True, "locked": 0})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(resets, [1])
+
+    def test_post_form_resets_a_stale_session_and_retries(self):
+        client = self.client()
+        calls = self.stub(client, [
+            b"<html>denied</html>",
+            b'{"ok": 1}',
+        ])
+        self.assertEqual(client.post_form("/manager/lock_session", {"scope": ""}),
+                         {"ok": 1})
+        self.assertEqual(len(calls), 2)
+
+    def test_no_answer_returns_none_without_resetting(self):
+        client = self.client()
+        resets = []
+        original = client.reset_session
+        client.reset_session = lambda: (resets.append(1), original())[1]
+        calls = self.stub(client, [None, b'{"ok": 1}'])
+        self.assertIsNone(client.get_json("/x"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(resets, [])
 
 
 if __name__ == "__main__":

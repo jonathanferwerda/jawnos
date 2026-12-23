@@ -1,7 +1,12 @@
 <% my $target = defined $target ? $target : ''; %>
 <% my $bio_enrolled = defined $c->stash('biometric') ? $c->stash('biometric') : 0; %>
+<% my $with_scripts = defined $scripts ? $scripts : 1; %>
+<% if ($with_scripts) { %>
 <%= include 'locked_screen/head_script', target => $target %>
+<% } %>
 <%= include 'locked_screen/markup', bio_enrolled => $bio_enrolled, target => $target %>
 <%= include 'locked_screen/style' %>
 
+<% if ($with_scripts) { %>
 <%= include 'locked_screen/script', target => $target %>
+<% } %>

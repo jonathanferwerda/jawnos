@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6873 - compositor: lock this screen by default and fix the lock handshake
 - v0.1.6872 - studio: raise the peer camera frame cap on the upgraded transaction
 - v0.1.6871 - studio: raise the peer camera websocket frame cap on the consumer
 - v0.1.6870 - studio: keep the camera share peer user agent alive until the socket closes

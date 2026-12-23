@@ -23,9 +23,9 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Window IPC | `desktop/compositor/ipc.c` / `ipc.h` | user-only Unix socket, one text command per connection, one JSON line per response |
 | Per-window capture | `desktop/compositor/main.c` (`capture_region_ppm`, `ipc_snapshot_cb`, `ipc_screenshot_cb`) | `snapshot <id> <path> [scale]` composites the toplevel's scene subtree (subsurfaces/popups, transform, source box, destination size, opacity) into a binary PPM P6 with returned `x`/`y` origin; `screenshot <path> [output]` captures the visible output; both refuse while locked |
 | Build | `desktop/compositor/build.sh` + `build-lock.sh` | `build.sh`: `pkg-config wlroots-0.20` + `wayland-server` + `xkbcommon`, generates the layer-shell header; `build-lock.sh`: `wayland-client` + `cairo` + `wayland-scanner`, generates the vendored `ext-session-lock-v1` client header/code and builds `jawnos-lock-ui` |
-| Lock screen | `desktop/compositor/lock_ui.c` + `desktop/jawnos_desktop/lock.py` + `desktop/jawnos-lock` | `jawnos-lock-ui` takes `ext-session-lock-v1` and draws the Cairo padlock frame; `jawnos-lock` drives it: locks the house/screen through `/manager/lock_session`, asks paired devices through `padlock_phone_show`, polls `padlock_state`, sends `unlock` when the house opens |
+| Lock screen | `desktop/compositor/lock_ui.c` + `desktop/jawnos_desktop/lock.py` + `desktop/jawnos-lock` | `jawnos-lock-ui` takes `ext-session-lock-v1` and draws the Cairo padlock frame; `jawnos-lock` drives it: locks this screen by default (`--scope all` locks the whole house) through `/manager/lock_session` using this machine's paired device id, asks paired devices through `padlock_phone_show`, polls `padlock_state`, sends `unlock` when the screen opens |
 | Compositor power control | `desktop/jawnos-compositor-ctl` + `desktop/jawnos_desktop/compositor_ctl.py` | `dpms on|off` over the IPC socket for `jawnos-idle` and the Power idle policy |
-| Session wrapper | `desktop/wayland/jawnos-compositor-session` | builds the compositor and lock surface if missing, exports cursor/desktop env, supports `--dry-run`, execs compositor with `--startup <services>` |
+| Session wrapper | `desktop/wayland/jawnos-compositor-session` | builds the compositor and lock surface when missing (run `build.sh`/`build-lock.sh` after a pull; it does not rebuild a stale binary), exports cursor/desktop env, supports `--dry-run`, execs compositor with `--startup <services>` |
 | Session services | `desktop/wayland/jawnos-compositor-session-services` | starts polkit agent, `jawnos-session` (audio/jawn/desktop), `jawnos-wallpaper`, `jawnos-shell`, `jawnos-usage` (retrying while an old session still holds its lock), `jawnos-idle`; waits for the desktop session and tears the rest down; trap exits on TERM/INT/HUP; exports WAYLAND_DISPLAY/XDG_CURRENT_DESKTOP/XDG_SESSION_TYPE/XDG_RUNTIME_DIR to systemd --user |
 | LightDM entry | `desktop/wayland/jawnos-compositor.desktop.in` | `Name=JawnOS Compositor`, `Exec=@SESSION@`, `DesktopNames=jawnos`; installed on the table as `/usr/share/wayland-sessions/jawnos-compositor.desktop` |
 | Python IPC client | `desktop/jawnos_desktop/compositor_ipc.py` | `socket_path`, `available`, `request`, `windows` (native rows), `page_rows`, `page_window_set`, `page_windows_clear`, `action`, `snapshot(scale)`, `screenshot`, `dpms`, `background_colour`, `background_image`, `switch_desk`, `cycle`, `status` |
@@ -64,6 +64,9 @@ WAYLAND_DISPLAY=wayland-0 ./desktop/compositor/build/jawnos-lock-ui
 JAWNOS_COMPOSITOR_SESSION_DRY_RUN=1 sh desktop/wayland/jawnos-compositor-session
 sh desktop/wayland/jawnos-compositor-session
 ```
+
+Rebuild both after pulling compositor changes: `jawnos-compositor-session` only
+builds when a binary is missing, so a stale binary otherwise keeps running.
 
 Headless mode forces `WLR_BACKENDS=headless` and `WLR_RENDERER=pixman` when
 unset and sets `WLR_HEADLESS_OUTPUTS=0` so only the sized output is added.
@@ -214,11 +217,15 @@ black frame and keeps the session locked (a new lock client may take over).
 
 `desktop/jawnos-lock` runs `jawnos-lock-ui` (Cairo padlock frame over
 stdin/stdout: `locked`/`ask`/`finished` out, `unlock`/`status TEXT` in). The
-driver locks the house or this screen with `/manager/lock_session`, sends the
-fingerprint prompt with `/manager/security/padlock_phone_show`, polls
+driver locks **this screen** by default (`--scope all` locks the whole house),
+sending this machine's paired device id from the desktop's localstorage store
+(`core.local_device_uuid`) and `/manager/lock_session`, sends the fingerprint
+prompt with `/manager/security/padlock_phone_show`, polls
 `/manager/security/padlock_state`, and sends `unlock` once the state is open.
 The manager still decides the unlock; the lock screen is only the surface.
-A local `swaylock` also works with the protocol but has no house handshake.
+`ManagerClient` drops a stale session that answers with HTML and retries once,
+so a manager restart during a lock does not stall the unlock poll. A local
+`swaylock` also works with the protocol but has no house handshake.
 
 `jawnos-idle --source auto` picks the compositor when its socket exists and
 runs swayidle with `jawnos-lock` and `jawnos-compositor-ctl dpms off/on`;
@@ -269,8 +276,32 @@ from that run remain under `/tmp/jawnos-compositor-test-*`.
 Headless verification of this slice (on the table): `snapshot` with scale and
 `screenshot` return PPMs; `dpms off`/`on` commit; `jawnos-lock-ui` takes the
 lock (`locked` event), capture is refused while locked, `status` redraws, and
-`unlock` restores capture. The lock/client flows were exercised without a live
-session lock; a live compositor-session LightDM test is the next table check.
+`unlock` restores capture.
+
+Test run 2026-12-22 (live compositor session under LightDM): after rebuilding
+the stale compositor binary (`jawnos-compositor-session` builds only when the
+binary is missing, not when its source is newer), the session started with
+compositor, services, polkit, wallpaper, shell, usage, idle and desktop; the
+page reported at `0,30 1366x738`; a live `foot` mapped floating 70% centred
+with its frame; `desktop_x11.pl --status`/`--windows`/`--read` worked;
+`snapshot`/`screenshot` wrote valid PPMs and the page-window rows reached the
+registry. `jawnos-lock` locked the session, capture was refused with `session
+is locked`, and the phone's fingerprint unlocked the house (`padlock: peer
+unlock from Phone mode=locker house`); capture and `--read` worked again after
+`unlock`. Then the three LightDM selection files were restored, LightDM
+restarted, and Sway/wallpaper/shell/usage/idle/desktop verified with no
+compositor process or socket (`wayland-0` was reused by Sway). Found and fixed
+from this run: the websocket-injected lock overlay's inline script carried the
+locking session's CSP nonce and was blocked on every other device, so the
+phone had to close and reopen the app before its fingerprint prompt appeared;
+`jawnPadlockKeyCheck` now serves only a page with a taskbar (so a manager page
+wearing the injected overlay reloads to the standalone locked page, whose own
+nonce runs its script) and the websocket HTML omits inline scripts. Also fixed:
+`jawnos-lock` ignored a stale HTTP session after a manager restart (the driver
+never sent `unlock` to the lock surface); `ManagerClient` now resets a session
+that answers with HTML and retries once. `jawnos-lock` now locks this screen by
+default (the table, not the whole house) using the local device id. Backups
+from the run remain under `/tmp/jawnos-compositor-test-*`.
 
 Test commands:
 
@@ -291,8 +322,8 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
    the Sway config, XWayland; multi-output layout and config;
    xdg-decoration/CSD; portal/screencopy/screenshot; `jawnos-display` support
    for the compositor. (`ext-session-lock-v1`, idle/inhibit, the padlock lock
-   client and DPMS are in now; verify a live lock/unlock by another device's
-   fingerprint on the table.)
+   client and DPMS are in now; the live LightDM lock/unlock by another device's
+   fingerprint is verified on the table.)
 3. **Session hardening:** verify portal/Qt app id (`jawnos-session` app info
    warning); test the compositor session on the laptop and multi-monitor; a
    lock client crash stays black and a new lock client can take over.
@@ -302,9 +333,9 @@ files (claim them in the `# tests-for:` header of the relevant `t/` file).
 
 ## Handoff checklist
 
-- [ ] `sh desktop/compositor/build.sh` and `sh desktop/compositor/build-lock.sh` build on the table.
+- [x] `sh desktop/compositor/build.sh` and `sh desktop/compositor/build-lock.sh` build on the table.
 - [ ] `perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-session.t t/jawnos-compositor-ipc.t t/jawnos-lock.t t/2095-sway-idle.t t/2009-desktop-sites.t` passes.
 - [ ] Headless: `--headless 1280x720 --startup 'foot -T probe -e sleep 2'` maps a 70% floating foot with a JawnOS frame and open slide; `page-window`/`page-windows clear` rows appear in `list` interleaved by stack and `JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion; `snapshot` (with scale) and `screenshot` write PPMs; config `output HEADLESS-1 mode 800x600` changes `usable`; `jawnos-lock-ui` locks, refuses capture while locked, and unlocks on `unlock`; `background plain`/`background image` render in the headless screenshot.
-- [ ] Table LightDM compositor session: processes, socket, `--status`, `--windows`, live `--read`, `jawnos-lock` locked and opened by another device's fingerprint, clean teardown; then restore Sway and verify.
+- [x] Table LightDM compositor session: processes, socket, `--status`, `--windows`, live `--read`, `jawnos-lock` locked and opened by another device's fingerprint, clean teardown; then restore Sway and verify. (Run 2026-12-22; see the test run above, including the two fixes made from it.)
 - [ ] Do not make the compositor session the default until the gaps above are
   addressed; keep `jawnos` (Sway) and XFCE as rollback.

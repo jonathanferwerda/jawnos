@@ -73,7 +73,8 @@ and input resets idle.
   run.
 - The compositor implements `ext-session-lock-v1`. `desktop/compositor/build-lock.sh`
   builds `jawnos-lock-ui`, the padlock lock surface; `desktop/jawnos-lock`
-  drives it against the manager's padlock state, so a paired phone or laptop's
+  drives it against the manager's padlock state, locking this screen by default
+  (`--scope all` locks the whole house), so a paired phone or laptop's
   fingerprint (or the recovery code) opens a locked session from another
   device. While locked the content tree is hidden, a solid black backdrop and
   the lock surfaces are shown, window actions and capture are refused, and a

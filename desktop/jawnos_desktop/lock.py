@@ -4,17 +4,17 @@ The lock screen is two pieces working together:
 
 * ``desktop/compositor/lock_ui.c`` (``jawnos-lock-ui``) owns the
   ext-session-lock-v1 surface and draws the padlock frame with Cairo.
-* this module owns the house handshake: it locks the house through the
-  manager, asks the paired phones/laptops for a fingerprint prompt, and waits
-  for the house to be opened. When the state says unlocked (a phone's or
-  laptop's fingerprint, the paper code, or an explicit unlock), it sends
-  ``unlock`` to the lock surface.
+* this module owns the handshake: it locks this screen through the manager
+  (``--scope all`` locks the whole house), asks the paired phones/laptops for
+  a fingerprint prompt, and waits for the house to be opened. When the state
+  says unlocked (a phone's or laptop's fingerprint, the paper code, or an
+  explicit unlock), it sends ``unlock`` to the lock surface.
 
 The two talk over the lock surface's stdin/stdout, which keeps the screen up
 even when the shell or the page is gone and lets the driver be tested without
 a compositor::
 
-    jawnos-lock [--scope all|screen] [--target UUID] [--title TEXT]
+    jawnos-lock [--scope screen|all] [--target UUID] [--title TEXT]
 
 The lock screen is the padlock page's look: a black ground with the hand-drawn
 padlock and the same ways in. It is intentionally a session lock first; the
@@ -33,7 +33,7 @@ import threading
 import time
 import urllib.parse
 
-from . import DESKTOP_DIR, usage
+from . import DESKTOP_DIR, core, usage
 
 LOG = logging.getLogger("jawnos.lock")
 
@@ -75,8 +75,8 @@ def ensure_ui(root=None, build=True, runner=None):
     return ""
 
 
-def lock_session(client, scope="all", device_uuid=""):
-    """Ask the manager to lock the house or this screen."""
+def lock_session(client, scope="screen", device_uuid=""):
+    """Ask the manager to lock this screen or the whole house."""
     data = {
         "scope": "all" if (scope or "all") == "all" else "",
         "device_uuid": device_uuid or "",
@@ -136,13 +136,13 @@ def title_for(scope, explicit=None):
 class LockDriver:
     """Run one lock surface against the manager's padlock state."""
 
-    def __init__(self, ui_path, client=None, scope="all", target="",
-                 title="", jawn_dir=None, poll_interval=1.0,
-                 locked_timeout=10.0, popen=None, stop_event=None,
-                 logger=None, now=None):
+    def __init__(self, ui_path, client=None, scope="screen", target="",
+                 title="", jawn_dir=None, device_uuid="",
+                 poll_interval=1.0, locked_timeout=10.0, popen=None,
+                 stop_event=None, logger=None, now=None):
         self.ui_path = ui_path
         self.client = client
-        self.scope = "all" if (scope or "all") == "all" else "screen"
+        self.scope = "all" if (scope or "screen") == "all" else "screen"
         self.target = target or ""
         self.title = title_for(self.scope, title)
         self.jawn_dir = jawn_dir
@@ -153,7 +153,7 @@ class LockDriver:
         self.log = logger or LOG
         self.now = now or time.monotonic
         self.proc = None
-        self.device_uuid = ""
+        self.device_uuid = device_uuid or ""
         self.ui_lines = queue.Queue()
 
     def _popen(self, argv):
@@ -226,11 +226,17 @@ class LockDriver:
 
     def _manager_lock_and_ask(self):
         client = self._manager()
-        state = padlock_state(client)
+        local = self.device_uuid or core.local_device_uuid(self.jawn_dir) or ""
+        state = padlock_state(client, local)
         if isinstance(state, dict) and isinstance(state.get("device"), str):
-            self.device_uuid = state.get("device") or ""
+            self.device_uuid = state.get("device") or local
+        else:
+            self.device_uuid = local
         target = (self.target or self.device_uuid) if self.scope == "screen" else self.target
         self.target = target
+        if self.scope == "screen" and not self.device_uuid:
+            self.log.warning(
+                "no paired device id for this screen; the manager will lock the house")
         answer = lock_session(client, scope=self.scope,
                               device_uuid=self.device_uuid)
         if not answer.get("ok"):
@@ -321,8 +327,8 @@ def main(argv=None):
         prog="jawnos-lock",
         description="Lock the JawnOS compositor session with the padlock screen "
                     "and unlock it from a paired phone or laptop's fingerprint.")
-    parser.add_argument("--scope", choices=("all", "screen"), default="all",
-                        help="lock the whole house or only this screen (default all)")
+    parser.add_argument("--scope", choices=("screen", "all"), default="screen",
+                        help="lock only this screen (default) or the whole house")
     parser.add_argument("--target", default="",
                         help="device uuid for a single-screen lock "
                              "(default this screen's paired device)")
