@@ -40,6 +40,7 @@
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_export_dmabuf_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
@@ -226,6 +227,7 @@ struct jw_server {
 	struct wlr_ext_output_image_capture_source_manager_v1
 		*image_capture_sources;
 	struct wlr_xdg_output_manager_v1 *xdg_output;
+	struct wlr_export_dmabuf_manager_v1 *export_dmabuf_mgr;
 	struct wlr_xwayland *xwayland;
 	struct wl_listener new_xwayland_surface;
 	struct wl_listener xwayland_ready;
@@ -5445,6 +5447,11 @@ int main(int argc, char *argv[]) {
 	}
 	wlr_subcompositor_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
+	server.export_dmabuf_mgr = wlr_export_dmabuf_manager_v1_create(
+		server.wl_display);
+	if (server.export_dmabuf_mgr == NULL) {
+		wlr_log(WLR_ERROR, "failed to create export-dmabuf manager");
+	}
 	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
 	server.idle_inhibit = wlr_idle_inhibit_v1_create(server.wl_display);
 	if (server.idle_inhibit != NULL) {
@@ -5455,6 +5462,9 @@ int main(int argc, char *argv[]) {
 	server.output_layout = wlr_output_layout_create(server.wl_display);
 	server.xdg_output = wlr_xdg_output_manager_v1_create(
 		server.wl_display, server.output_layout);
+	if (server.xdg_output == NULL) {
+		wlr_log(WLR_ERROR, "failed to create xdg-output manager");
+	}
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene,
 		server.output_layout);

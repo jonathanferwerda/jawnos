@@ -308,11 +308,14 @@ like($main_c, qr/libinput_device_get_device_group\(handle\)/,
 like($main_c, qr/static void tablet_tool_set_cursor\(struct wl_listener \*listener,/,
 	'a tablet tool can supply its cursor surface');
 like($main_c, qr/wlr_xwayland_create\(server\.wl_display,/,
-	'XWayland is created beside the Wayland display');
-like($main_c, qr/wlr_xwayland_set_seat\(server\.xwayland, server\.seat\)/,
+	'XWayland is created beside the Wayland display');like($main_c, qr/wlr_xwayland_set_seat\(server\.xwayland, server\.seat\)/,
 	'with the seat attached through the wlroots setter so teardown is clean');
 like($main_c, qr/setenv\("DISPLAY", server\.xwayland->display_name/,
 	'and DISPLAY is exported for clients');
+like($main_c, qr/#include <wlr\/types\/wlr_export_dmabuf_v1\.h>/,
+	'and export-dmabuf-unstable-v1');
+like($main_c, qr/server\.export_dmabuf_mgr = wlr_export_dmabuf_manager_v1_create\(/,
+	'creating the export-dmabuf manager for the portal');
 like($main_c, qr/server_new_xwayland_surface/,
 	'X11 windows enter the same toplevel list');
 like($main_c, qr/x11_surface_associate/,

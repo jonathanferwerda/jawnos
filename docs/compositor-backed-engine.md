@@ -995,8 +995,9 @@ judging the focus-gated path.
   for older Qt and a GL_OUT_OF_MEMORY failure; verify Qt 6.14 under the compositor
   before flipping it. wlroots generally renders the compositor through Mesa GL,
   but the browser's SwiftShader path is the measured CPU cost.
-- **Wayland gaps.** CSD/decoration, session-lock, screencopy, XWayland, touch and
-  multi-output remain on the compositor handoff; the engine slices must not
+- **Wayland gaps.** CSD/decoration, session-lock, screencopy and the portal,
+  XWayland, and touch/tablet are in on the compositor handoff; physical
+  multi-output and laptop session checks remain. The engine slices must not
   claim them early. Keep Sway/XFCE rollback.
 - **Page/bridge coupling.** The page assumes one document owns sockets and
   window state; splitting views must preserve the app key, peer windows, media

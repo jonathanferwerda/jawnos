@@ -19,7 +19,7 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Window policy | `desktop/compositor/wm.c` / `wm.h` | pure C, no wlroots: page fills usable area, native windows float 70% centred, desks (page moves, native stays), stack order, focus/raise/cycle, hit test, floating/fullscreen/minimized restore, page-window registry and merged native/page stack rows |
 | Window chrome and animation | `desktop/compositor/titlebar.c` + `titlebar.h` + `main.c` (`frame_create`, `refresh_frames`, `anim_tick`, `ghost_add`, `titlebar_toplevel_at`, `titlebar_click`) | native and page toplevels wear a JawnOS accent frame (2px focused, 1px unfocused), a compositor-drawn 22px title bar above the content (5x7 bitmap font, focus-aware palette; excluded from `snapshot`/`page-snapshot`), a 200ms open slide and 160ms move/resize/pile animation on the compositor timer; a closing window leaves a 160ms fading ghost that outlives the client's immediate unmap. Native title bars draw minimize/fullscreen/close buttons (`jw_titlebar_button_at`); a left press focuses the window, hits a button (close sends xdg close, minimize/restore and fullscreen toggle use the `wm.c` model) or drags the window by the bar. `JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion |
 | XDG decorations | `desktop/compositor/main.c` (`server_new_xdg_decoration`, `decoration_set_server_side`, `xdg_decoration_*`) | advertises `zxdg_decoration_manager_v1` and forces `SERVER_SIDE` decoration, so Wayland clients leave decoration to the compositor frame/title bar; re-applied on `request_mode` and after the initial commit (wlroots asserts if scheduled before the xdg surface is initialized) |
-| Screen capture protocols | `desktop/compositor/main.c` (`server.screencopy`, `server.image_copy_capture`, `server.image_capture_sources`, `server.xdg_output`) | exposes `wlr-screencopy-unstable-v1` (grim and older portals), `ext-image-copy-capture-v1` with `ext-output-image-capture-source-v1` (modern portal backends) and `zxdg_output_v1` (output names/geometry); wlroots serves output capture from output commits, so the compositor just creates the managers. Verified headless with `grim -o HEADLESS-1` and an ext-capture shm probe (640x480, background pixel). The IPC `screenshot`/`snapshot`/`page-snapshot` paths stay separate |
+| Screen capture protocols | `desktop/compositor/main.c` (`server.screencopy`, `server.image_copy_capture`, `server.image_capture_sources`, `server.xdg_output`, `server.export_dmabuf_mgr`) + `desktop/wayland/jawnos-portals.conf` | exposes `wlr-screencopy-unstable-v1` (grim and older portals), `ext-image-copy-capture-v1` with `ext-output-image-capture-source-v1` (modern portal backends), `export-dmabuf-unstable-v1` and `zxdg_output_v1` (output names/geometry); wlroots serves output capture from output commits, so the compositor just creates the managers. `jawnos-portals.conf` routes xdg-desktop-portal ScreenCast and Screenshot to `xdg-desktop-portal-wlr` and is shipped by `desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/`. Verified headless with `grim` and an ext-capture shm probe; the IPC `screenshot`/`snapshot`/`page-snapshot` paths stay separate |
 | Page-window reporting | `public/js/manager/taskbar/03_page_windows.js` + `desktop/jawnos_desktop/native_windows.py` (`report_page_windows`) + `desktop/compositor/ipc.c` | the compositor session marks `JawnDesktop.hostWindows`; the page reports its `.wind`/`.assistant_view` rows (id, app, title, desk number, rect, z, visible) over the `page_windows` bridge action, which sends `page-windows clear` and `page-window ...` to the compositor |
 | Page content surfaces | `desktop/compositor/main.c` (`toplevel_sync_role`, `restack_windows`) + `desktop/compositor/ipc.c` + `desktop/jawnos_desktop/compositor_ipc.py` | a toplevel with xdg app_id `jawnos-window:<page id>` (or a title starting with that prefix) binds to that page-window row instead of entering the native window table; the compositor places and sizes it at the row's rect, shows it only on the row's active desk and reported visibility, orders it with native toplevels by the merged stack (focus restacks by row order), marks rows `occluded` when a higher visible row covers them, gives it keyboard focus and a per-window capture (`page-focus`, `page-snapshot`), and the `list` row reports `surface`/`focused`/effective `visible`/`occluded`; `list`/`status` advertise `page_surfaces:true` |
 | Per-window content views | `desktop/jawnos_desktop/content_views.py` + `desktop/jawnos_desktop/qt_shell.py` + `lib/JawnOS/Controller/manager_misc4.pm` + `templates/layouts/manager.html.ep` | on the compositor session the Qt shell opens one top-level Manager view per reported page window in solo mode (`/manager?solo=1&app=...&timestamp=...`); the view binds its surface by the `jawnos-window:` title prefix, the coordinator stops painting that `.wind` (`host_surface_window`), and hidden/occluded rows hide (unmap) the view, so they produce no frames |
@@ -176,6 +176,29 @@ desk ids only for the compositor. `page_surface_app_id(window_id)` builds the
 `jawnos-window:` app_id a content surface advertises; `outputs()` and
 `output_mode(name, width, height)` wrap the display-mode commands and
 `jawnos-compositor-ctl` exposes the same pair for scripts.
+
+### Screen capture and portal
+
+The compositor creates `wlr_screencopy_manager_v1`
+(`zwlr_screencopy_manager_v1` v3), `wlr_ext_image_copy_capture_manager_v1`
+with `wlr_ext_output_image_capture_source_manager_v1`,
+`wlr_export_dmabuf_manager_v1` (`zwlr_export_dmabuf_manager_v1` v1) and
+`wlr_xdg_output_manager_v1` (`zxdg_output_manager_v1`) so `grim`/`slurp` and
+`xdg-desktop-portal-wlr` can enumerate and capture outputs over Wayland. The IPC `snapshot`/`screenshot`
+commands stay as the compositor-native path and refuse while locked; protocol
+capture follows the composited scene, so while locked it captures the lock
+surface and the hidden content tree stays out of it.
+
+`desktop/wayland/jawnos-portals.conf` (also shipped by
+`desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/`) routes
+`org.freedesktop.impl.portal.ScreenCast` and `.Screenshot` to `wlr`,
+`default=gtk`, and leaves `Inhibit=none` (Wayland idle-inhibit handles that
+case). On a box install it as
+`/usr/share/xdg-desktop-portal/jawnos-portals.conf` (the session sets
+`XDG_CURRENT_DESKTOP=jawnos`), e.g. `sudo install -Dm644
+desktop/wayland/jawnos-portals.conf
+/usr/share/xdg-desktop-portal/jawnos-portals.conf`. Then `grim` captures
+directly and portal clients get ScreenCast/Screenshot through the wlr backend.
 
 ### Output mode and layout configuration
 
@@ -400,6 +423,18 @@ rotation/slider/wheel, down/up with the implicit grab, tool buttons,
 `set_cursor` and pad enter/leave/button/ring/strip/mode; a real tablet device
 check on the table is still to be exercised.
 
+Headless verification 2026-12-23 (table, screencopy and portal globals):
+`sh desktop/compositor/build.sh` compiles with `-Werror`; the headless
+compositor's registry advertises `zwlr_export_dmabuf_manager_v1 v1`,
+`zwlr_screencopy_manager_v1 v3`, `zxdg_output_manager_v1` and
+`zwp_tablet_manager_v2 v1`; `grim` captured an 800x600 PNG whose pixel was the
+configured `#102030` background; `SIGTERM` exits 0 removing its socket. With
+`XDG_CURRENT_DESKTOP=jawnos` and a temporary `XDG_DATA_HOME` carrying
+`jawnos-portals.conf`, `xdg-desktop-portal -v` logged `Preferred portals`
+`ScreenCast: wlr` and `Screenshot: wlr` and `Using portal configuration file
+... for desktop 'jawnos'`. The portal DBus ScreenCast/Screenshot flight on a
+live session (with PipeWire) is still to be exercised.
+
 Live compositor session 2026-12-23 (table, v0.1.6947, LightDM): the compositor,
 services, polkit, wallpaper, shell, idle, usage and desktop started;
 `/run/user/1000/jawnos-compositor.sock` appeared; output DP-3 ran at 1366x768
@@ -472,13 +507,16 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
    process” exit (engine work). xdg-decoration is exposed and forced server-side.
    Design and slices: `docs/compositor-backed-engine.md`.
 2. **Input/desktop conventions:** screen capture protocols (`wlr-screencopy`,
-   `ext-image-copy-capture`, `xdg-output`) are exposed for portal backends, so
-   screenshot/screencast works through the system portal without compositor
-   D-Bus code (keyboard layout and pointer/touchpad settings come from the Sway
-   config; touch, touch title-bar drag, tablet-as-pointer, tablet-v2 pen and
-   pads, XWayland, xdg-decoration server-side decoration and per-output
-   enable/hotplug rules are in; `jawnos-display` configures the compositor
-   too).
+   `ext-image-copy-capture`, `export-dmabuf`, `xdg-output`) are exposed for
+   portal backends, with `jawnos-portals.conf` routing ScreenCast/Screenshot to
+   `xdg-desktop-portal-wlr`, so screenshot/screencast works through the system
+   portal without compositor D-Bus code (keyboard layout and pointer/touchpad
+   settings come from the Sway config; touch, touch title-bar drag,
+   tablet-as-pointer, tablet-v2 pen and pads, XWayland, xdg-decoration
+   server-side decoration and per-output enable/hotplug rules are in;
+   `jawnos-display` configures the compositor too). Remaining: exercise a real
+   `xdg-desktop-portal` ScreenCast/Screenshot request on the table (the portal
+   config selection and headless `grim` capture are verified).
    (`ext-session-lock-v1`, idle/inhibit, the padlock lock
    client and DPMS are in now; the live LightDM lock/unlock by another device's
    fingerprint is verified on the table.)

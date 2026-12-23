@@ -44,10 +44,11 @@ This slice covers:
   geometry/pile moves like native windows.
 - screen capture protocols: `main.c` exposes `wlr-screencopy-unstable-v1`
   (for grim and older portals), `ext-image-copy-capture-v1` with
-  `ext-output-image-capture-source-v1` (modern portal capture) and
-  `zxdg_output_v1` (output names/geometry), so a portal backend can serve
-  screenshot and screencast requests; the compositor's own IPC `snapshot`,
-  `page-snapshot` and `screenshot` paths stay.
+  `ext-output-image-capture-source-v1` (modern portal capture), `export-dmabuf`
+  and `zxdg_output_v1` (output names/geometry), so a portal backend can serve
+  screenshot and screencast requests; `desktop/wayland/jawnos-portals.conf` routes
+  ScreenCast and Screenshot to `xdg-desktop-portal-wlr`. The compositor's own
+  IPC `snapshot`, `page-snapshot` and `screenshot` paths stay.
 - xdg-decoration: `main.c` (`server_new_xdg_decoration`) advertises
   `zxdg_decoration_manager_v1` and forces `SERVER_SIDE` decoration (re-applied
   on `request_mode` and after the initial commit), so Wayland clients leave
@@ -168,6 +169,13 @@ and input resets idle.
 - Both refuse while the session is locked (`{"ok":false,"error":"session is locked"}`).
 - `scripts/desktop_x11.pl --read` snapshots the focused window, uses the
   returned origin for its OCR node boxes, and runs tesseract on the PPM.
+- Wayland screen capture is exposed through `wlr-screencopy-unstable-v1`,
+  `wlr-export-dmabuf-unstable-v1` and `xdg-output`, so `grim`/`slurp` and
+  `xdg-desktop-portal-wlr` capture the compositor. `desktop/wayland/jawnos-portals.conf`
+  (installed as `/usr/share/xdg-desktop-portal/jawnos-portals.conf`, shipped by
+  `desktop/mkosi/mkosi.extra/`) routes the portal ScreenCast and Screenshot to
+  the wlr backend. The IPC snapshot/screenshot commands still refuse while
+  locked.
 
 ## Next slices
 
@@ -175,7 +183,8 @@ and input resets idle.
   (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
   next is the coordinator retirement and input/desktop conventions.
 - Input/desktop conventions: screen capture protocols and xdg-output are in
-  (a portal backend can serve screenshots/screencasts); keyboard layout and
-  pointer/touchpad settings come from the Sway config; touch, touch title-bar
-  drag, tablet-as-pointer and tablet-v2 pen and pads, XWayland, xdg-decoration
-  and per-output enable/hotplug rules are in.
+  (a portal backend serves screenshots/screencasts, routed by
+  `jawnos-portals.conf`); keyboard layout and pointer/touchpad settings come
+  from the Sway config; touch, touch title-bar drag, tablet-as-pointer and
+  tablet-v2 pen and pads, XWayland, xdg-decoration and per-output
+  enable/hotplug rules are in.

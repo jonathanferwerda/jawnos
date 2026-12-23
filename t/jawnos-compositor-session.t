@@ -1,4 +1,4 @@
-# tests-for: desktop/wayland/jawnos-compositor-session desktop/wayland/jawnos-compositor-session-services desktop/wayland/jawnos-compositor.desktop.in desktop/wayland/jawnos-session
+# tests-for: desktop/wayland/jawnos-compositor-session desktop/wayland/jawnos-compositor-session-services desktop/wayland/jawnos-compositor.desktop.in desktop/wayland/jawnos-session desktop/wayland/jawnos-portals.conf desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/jawnos-portals.conf
 # covers:    the JawnOS compositor session wrapper, its startup services script
 #            and the LightDM/Wayland session entry template: the compositor is
 #            launched with --startup running the existing session services
@@ -18,11 +18,15 @@ my $session = "$wayland/jawnos-compositor-session";
 my $services = "$wayland/jawnos-compositor-session-services";
 my $entry = "$wayland/jawnos-compositor.desktop.in";
 my $existing = "$wayland/jawnos-session";
+my $portals = "$wayland/jawnos-portals.conf";
+my $mkosi_portals = "$root/desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/jawnos-portals.conf";
 
 my $session_src = read_file($session);
 my $services_src = read_file($services);
 my $entry_src = read_file($entry);
 my $existing_src = read_file($existing);
+my $portals_src = read_file($portals);
+my $mkosi_portals_src = read_file($mkosi_portals);
 
 ok(-f $session, 'the compositor session wrapper exists');
 ok(-x $session, 'the compositor session wrapper is executable');
@@ -101,5 +105,18 @@ like($entry_src, qr/^Type=Application$/m, 'and the application type');
 like($entry_src, qr/^DesktopNames=jawnos$/m, 'and the JawnOS desktop name');
 
 like($existing_src, qr/--webview/, 'the existing session script is still the desktop launcher');
+
+ok(-f $portals, 'the JawnOS portal preference file exists');
+ok(-f $mkosi_portals, 'and the mkosi image ships it');
+is($portals_src, $mkosi_portals_src,
+	'the table and image copies of jawnos-portals.conf agree');
+like($portals_src, qr/^\[preferred\]$/m, 'the portal preference has a preferred section');
+like($portals_src, qr/^default=gtk$/m, 'defaulting to the gtk portal');
+like($portals_src, qr/^org\.freedesktop\.impl\.portal\.ScreenCast=wlr$/m,
+	'routing ScreenCast to xdg-desktop-portal-wlr');
+like($portals_src, qr/^org\.freedesktop\.impl\.portal\.Screenshot=wlr$/m,
+	'and Screenshot to xdg-desktop-portal-wlr');
+like($portals_src, qr/^org\.freedesktop\.impl\.portal\.Inhibit=none$/m,
+	'and leaving Inhibit to Wayland idle-inhibit');
 
 done_testing();
