@@ -101,6 +101,25 @@ function chatAssignSearch(el) {
 	else { setTimeout(run, 180); }
 }
 
+// The phone in the person's hand updates its own address book: a manager on
+// the phone has already written it through the device bridge, so this only
+// runs when the page itself is in the app and the response did not say so.
+function chatAssignSaveContact(r) {
+	if (!r || r.contact === 'created' || r.contact === 'updated' || r.contact === 'exists') { return; }
+	if (!window.JawnContacts || typeof window.JawnContacts.save !== 'function') { return; }
+	var name = r.name || '';
+	var phone = r.phone || '';
+	if (!name || !phone) { return; }
+	try {
+		var raw = window.JawnContacts.save(name, phone);
+		var res = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+		if (res && res.error === 'no-permission' && typeof window.JawnContacts.request === 'function') {
+			window.JawnContacts.request();
+		}
+	}
+	catch (e) { }
+}
+
 function chatAssignReload(win, r) {
 	var uuid = (r && r.ticket_uuid) || '';
 	var phone = (r && r.phone) || mailPick('phone', win) || '';
@@ -176,6 +195,7 @@ $(document).on('click', '.chat_shell .chat_assign_result', function (e) {
 			panel.find('.chat_assign_status').text(msg);
 			return;
 		}
+		chatAssignSaveContact(r);
 		chatAssignReload(win, r);
 	}).fail(function () {
 		panel.find('.chat_assign_result').prop('disabled', false);

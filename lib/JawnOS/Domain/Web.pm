@@ -636,7 +636,7 @@ sub telephone_contacts_check {
 			|| &subs::db_query("select 1 from mailbox where phone = ? and coalesce(manager_file, '') = ? limit 1", $digits, $digits)->hashes->[0];
 		my $assigned = 0;
 		if ($changed || $needs_assign) {
-			my $res = &phone_number_assign($number, $name);
+			my $res = &phone_number_assign($number, $name, { skip_contact => 1 });
 			$assigned = 1 if ref $res eq 'HASH' && $res->{'ok'} && ($res->{'mail'} || $res->{'appointments'} || $res->{'removed'});
 		}
 		$n++ if $changed || $assigned;
@@ -880,11 +880,24 @@ sub phone_number_assign {
 		$removed = eval { &subs::db_query('delete from settings where app = ?', $digits)->rows; } || 0;
 		eval { &subs::db_query('delete from cache where app = ?', $digits); };
 	}
-	if ($added || $mail_labeled || $mail_contacted || $moved_appts || $removed) {
+	# The phone that holds the manager can write the person into its own
+	# address book; a page in the app does the same through window.JawnContacts
+	# when the manager runs on another machine.
+	my $contact = '';
+	if (($device // '') eq 'mobile' && !$opts->{'skip_contact'}) {
+		my $saved = eval { &subs::device_call('contact.save', { name => $name, number => $digits }, 5) };
+		if (ref $saved eq 'HASH') {
+			$contact = $saved->{'ok'} ? ($saved->{'action'} || 'saved') : ($saved->{'error'} || 'failed');
+		}
+		else {
+			$contact = 'unavailable';
+		}
+	}
+	if ($added || $mail_labeled || $mail_contacted || $moved_appts || $removed || length $contact) {
 		eval { &Websocket::send('server', { console => &Websocket::console_command('chatReload') }) };
 	}
 	return { ok => 1, app => $person_app, name => $name, phone => $digits,
-		ticket_uuid => $ticket_uuid, added => $added ? 1 : 0,
+		ticket_uuid => $ticket_uuid, added => $added ? 1 : 0, contact => $contact,
 		mail => ($mail_labeled + $mail_contacted), appointments => $moved_appts, removed => $removed };
 }
 

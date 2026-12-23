@@ -138,6 +138,26 @@ is($owned->{'app'}, 'bob', 'and the owner is named');
 is(subs::phone_number_assign('', 'alice')->{'error'}, 'no number', 'a missing number is refused');
 is(subs::phone_number_assign('5551234', 'nobody_here')->{'error'}, 'no such person', 'an unknown person is refused');
 
+# --- the phone's own address book holds the person too -----------------------
+{
+	my @saved;
+	local $subs::device = 'mobile';
+	local *subs::device_call = sub {
+		my ($method, $args) = @_;
+		push @saved, [ $method, $args ];
+		return { ok => 1, action => 'created' };
+	};
+	setting_row('6661234', 'phone', '6661234');
+	&subs::db_insert('mailbox', { uuid => 'm6', phone => '6661234', contact => undef, manager_file => '6661234', status => 'inbox', server_time => $now });
+	my $r = subs::phone_number_assign('6661234', 'alice');
+	ok($r->{'ok'}, 'assigning while the manager runs on the phone answers ok');
+	is($r->{'contact'}, 'created', 'the address-book write is reported');
+	is(scalar @saved, 1, 'one contact.save call reaches the phone bridge');
+	is($saved[0][0], 'contact.save', 'through the contact.save method');
+	is($saved[0][1]{'name'}, 'Alice', 'with the person\'s name');
+	is($saved[0][1]{'number'}, '6661234', 'and the assigned number');
+}
+
 # --- address-book sync makes the same assignment ------------------------------
 local *subs::device_call = sub {
 	return { contacts => [
@@ -188,6 +208,7 @@ my $assign_js = source('public/js/manager/chat/04_assign.js');
 like($assign_js, qr{url: '/manager/chat/people'}, 'the assign box searches the people route');
 like($assign_js, qr{/manager/chat/assign}, 'and posts the chosen person to the assign route');
 like($assign_js, qr/function chatReloadWindows/, 'a console command reloads open chats');
+like($assign_js, qr/window\.JawnContacts\.save/, 'the page also writes the person into the phone address book');
 
 my $chat_js = source('public/js/manager/chat.js');
 like($chat_js, qr/04_assign\.js/, 'the chat index names the assign part');
@@ -218,5 +239,6 @@ my $help = source('perl/help/topics_mail.pl');
 like($help, qr/Assign an unknown number/, 'the Chat help topic explains the assign flow');
 like($help, qr/private appointments stay out of the list/, 'and names the private exclusion');
 like($help, qr/Naming the contact in the phone\\'s address book/, 'and the address-book reassignment');
+like($help, qr/written into the phone\\'s own address book/, 'and the phone address-book write');
 
 done_testing();

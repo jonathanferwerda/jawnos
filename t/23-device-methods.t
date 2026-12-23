@@ -52,6 +52,7 @@ my %known = map { $_ => 1 } qw(
 	telephony.call_log
 	telephony.numbers
 	contact.list
+	contact.save
 	location.current
 	speech.speak
 	speech.synth

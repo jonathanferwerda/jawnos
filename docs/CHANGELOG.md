@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6915 - chat: write an assigned number into the phone's address book
 - v0.1.6914 - agent-write-mcp: check a Zed profile enables every MCP tool
 - v0.1.6913 - downloads: the app release names 0.118.547 (jawnos-app-1545-0.118.547.apk)
 - v0.1.6912 - docs: record the phone native Clock measurement
