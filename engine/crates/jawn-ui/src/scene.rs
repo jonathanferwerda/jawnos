@@ -9,6 +9,8 @@
 use crate::geometry::Rect;
 use crate::pixel::Color;
 use crate::renderer::RenderTarget;
+use crate::shape;
+use crate::text;
 
 /// A stable identity for one node in a scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -20,13 +22,27 @@ impl NodeId {
     }
 }
 
-/// One retained scene node. Later slices grow the paint kinds; the bounds and
-/// visibility stay the damage-tracking contract.
+/// One retained scene node. The bounds stay the damage-tracking contract;
+/// `paint` selects how the node fills them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
     pub bounds: Rect,
     pub color: Color,
     pub visible: bool,
+    pub paint: Paint,
+    /// Manager action emitted when this node is pressed.
+    pub action: Option<String>,
+    /// Stable state-item identity the action names as its target.
+    pub item_id: Option<String>,
+}
+
+/// The kinds of mark one node can paint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Paint {
+    Fill,
+    RoundedRect { radius: i32 },
+    Circle,
+    Text { text: String, scale: i32 },
 }
 
 impl Node {
@@ -35,7 +51,44 @@ impl Node {
             bounds,
             color,
             visible: true,
+            paint: Paint::Fill,
+            action: None,
+            item_id: None,
         }
+    }
+
+    pub fn rounded(bounds: Rect, radius: i32, color: Color) -> Node {
+        Node {
+            paint: Paint::RoundedRect { radius },
+            ..Node::fill(bounds, color)
+        }
+    }
+
+    pub fn circle(bounds: Rect, color: Color) -> Node {
+        Node {
+            paint: Paint::Circle,
+            ..Node::fill(bounds, color)
+        }
+    }
+
+    pub fn text(bounds: Rect, text: &str, color: Color, scale: i32) -> Node {
+        Node {
+            paint: Paint::Text {
+                text: text.to_string(),
+                scale: scale.max(1),
+            },
+            ..Node::fill(bounds, color)
+        }
+    }
+
+    pub fn with_action(mut self, action: &str) -> Node {
+        self.action = Some(action.to_string());
+        self
+    }
+
+    pub fn with_item_id(mut self, id: &str) -> Node {
+        self.item_id = Some(id.to_string());
+        self
     }
 }
 
@@ -125,6 +178,38 @@ impl Scene {
             .filter_map(|(index, entry)| entry.as_ref().map(|node| (NodeId(index as u32), node)))
     }
 
+    /// Topmost visible node containing `(x, y)`, if any.
+    pub fn hit_test(&self, x: i32, y: i32) -> Option<NodeId> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, entry)| match entry {
+                Some(node) if node.visible && node.bounds.contains(x, y) => {
+                    Some(NodeId(index as u32))
+                }
+                _ => None,
+            })
+    }
+
+    /// Remove every node, damaging their visible bounds.
+    pub fn clear(&mut self) {
+        let mut damage: Option<Rect> = None;
+        for entry in &mut self.nodes {
+            if let Some(node) = entry.take() {
+                if node.visible {
+                    damage = Some(match damage {
+                        Some(current) => current.union(node.bounds),
+                        None => node.bounds,
+                    });
+                }
+            }
+        }
+        if let Some(rect) = damage {
+            self.add_damage(rect);
+        }
+    }
+
     /// True when the scene changed since the last frame.
     pub fn needs_frame(&self) -> bool {
         self.damage.is_some()
@@ -153,8 +238,18 @@ impl Scene {
     pub fn paint<R: RenderTarget + ?Sized>(&self, target: &mut R) {
         target.clear(Color::TRANSPARENT);
         for (_, node) in self.nodes() {
-            if node.visible {
-                target.fill_rect(node.bounds, node.color);
+            if !node.visible {
+                continue;
+            }
+            match &node.paint {
+                Paint::Fill => target.fill_rect(node.bounds, node.color),
+                Paint::RoundedRect { radius } => {
+                    shape::rounded_rect(target, node.bounds, *radius, node.color)
+                }
+                Paint::Circle => shape::circle(target, node.bounds, node.color),
+                Paint::Text { text, scale } => {
+                    text::draw_text(target, node.bounds, text, *scale, node.color)
+                }
             }
         }
     }
@@ -312,5 +407,54 @@ mod tests {
         scene.paint(&mut target);
         assert_eq!(target.pixel(1, 1), Color::WHITE);
         assert!(!scene.needs_frame(), "paint does not request another frame");
+    }
+
+    #[test]
+    fn text_and_shapes_paint_through_the_scene() {
+        let mut scene = Scene::new();
+        scene.insert(Node::text(
+            rect(0, 0, 12, 10),
+            "A",
+            Color::WHITE,
+            1,
+        ));
+        scene.insert(Node::circle(rect(2, 2, 4, 4), Color::RED));
+        let mut target = FrameBuffer::new(12, 10);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(4, 4), Color::RED);
+        assert_eq!(target.pixel(0, 1), Color::WHITE);
+    }
+
+    #[test]
+    fn hit_test_returns_the_topmost_visible_node() {
+        let mut scene = Scene::new();
+        let back = scene.insert(Node::fill(rect(0, 0, 10, 10), Color::RED));
+        let front = scene.insert(Node::fill(rect(2, 2, 4, 4), Color::WHITE));
+        assert_eq!(scene.hit_test(3, 3), Some(front));
+        assert_eq!(scene.hit_test(8, 8), Some(back));
+        assert_eq!(scene.hit_test(20, 20), None);
+        scene.set_visible(front, false);
+        assert_eq!(scene.hit_test(3, 3), Some(back));
+    }
+
+    #[test]
+    fn clear_damages_removed_nodes_and_empties_the_scene() {
+        let mut scene = Scene::new();
+        scene.insert(Node::fill(rect(1, 1, 3, 3), Color::RED));
+        scene.insert(Node::fill(rect(5, 5, 2, 2), Color::WHITE));
+        scene.take_damage();
+        scene.clear();
+        assert_eq!(scene.damage(), Some(rect(1, 1, 6, 6)));
+        assert_eq!(scene.nodes().count(), 0);
+        assert_eq!(scene.hit_test(1, 1), None);
+    }
+
+    #[test]
+    fn nodes_carry_action_metadata() {
+        let node = Node::fill(rect(0, 0, 10, 10), Color::WHITE)
+            .with_item_id("snooze")
+            .with_action("clock.snooze");
+        assert_eq!(node.item_id.as_deref(), Some("snooze"));
+        assert_eq!(node.action.as_deref(), Some("clock.snooze"));
     }
 }

@@ -13,11 +13,18 @@
 
 mod geometry;
 mod host;
+mod input;
+mod json;
 mod pixel;
+mod protocol;
 mod renderer;
 mod scene;
+mod shape;
+mod text;
 mod wayland_buffer;
 
+#[cfg(feature = "android")]
+mod android;
 #[cfg(feature = "gpu")]
 mod gpu;
 #[cfg(feature = "wayland")]
@@ -25,11 +32,26 @@ mod wayland;
 
 pub use geometry::{Point, Rect, Size};
 pub use host::Host;
+pub use input::{
+    key_from_evdev, InputEvent, InputOutcome, InputState, Key, Modifiers, PointerButton,
+    TouchPhase,
+};
 pub use pixel::{Color, FrameBuffer};
+pub use protocol::{
+    ActionKind, Message, Role, UiAction, UiItem, UiState, PROTOCOL_VERSION,
+};
 pub use renderer::RenderTarget;
-pub use scene::{Node, NodeId, Scene};
+pub use scene::{Node, NodeId, Paint, Scene};
+pub use text::{text_size, GLYPH_HEIGHT, GLYPH_WIDTH};
 pub use wayland_buffer::{argb_word, clip_damage, ShmBuffer};
 
+#[cfg(feature = "android")]
+pub use android::{
+    bytes_per_pixel, write_frame_to_slice, ANDROID_FORMAT_RGBA_8888,
+    ANDROID_FORMAT_RGBX_8888, ANDROID_FORMAT_RGB_565,
+};
+#[cfg(all(feature = "android", target_os = "android"))]
+pub use android::{AndroidHost, AndroidSurface};
 #[cfg(feature = "gpu")]
 pub use gpu::GpuRenderer;
 #[cfg(feature = "wayland")]

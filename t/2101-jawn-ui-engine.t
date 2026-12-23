@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/examples/host.rs docs/compositor-backed-engine.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-ui/ engine/crates/jawn-ui/src/host.rs engine/crates/jawn-ui/src/text.rs engine/crates/jawn-ui/src/shape.rs engine/crates/jawn-ui/src/input.rs engine/crates/jawn-ui/src/json.rs engine/crates/jawn-ui/src/protocol.rs engine/crates/jawn-ui/src/android.rs engine/crates/jawn-ui/examples/host.rs docs/compositor-backed-engine.md docs/THIRD-PARTY.md
 # covers:    the B engine spine: jawn-ui is a workspace member, its retained
 #            scene/damage/idle model and CPU fallback build and pass their
 #            tests, and the design note names B as the active checkpoint with A
@@ -22,8 +22,13 @@ my $workspace = read_file($manifest);
 like($workspace, qr/"crates\/jawn-ui"/, 'jawn-ui is a Cargo workspace member');
 like(read_file("$crate/Cargo.toml"), qr/^name = "jawn-ui"$/m,
 	'the crate manifest names jawn-ui');
-like(read_file("$crate/src/lib.rs"), qr/pub use scene::\{Node, NodeId, Scene\}/,
+like(read_file("$crate/src/lib.rs"), qr/pub use scene::\{Node, NodeId, Paint, Scene\}/,
 	'the public spine exposes the scene types');
+like(read_file("$crate/src/lib.rs"), qr/pub use text::\{text_size, GLYPH_HEIGHT, GLYPH_WIDTH\}/,
+	'and text metrics');
+like(read_file("$crate/src/lib.rs"), qr/pub use input::/, 'and input events');
+like(read_file("$crate/src/lib.rs"), qr/pub use protocol::/, 'and the state/action protocol');
+like(read_file("$crate/src/lib.rs"), qr/pub use android::/, 'and the Android conversion seam');
 like(read_file("$crate/src/lib.rs"), qr/pub use renderer::RenderTarget/,
 	'the scene paints through the render-target seam');
 like(read_file("$crate/src/lib.rs"), qr/pub use host::Host/,
@@ -34,8 +39,48 @@ like(read_file("$crate/src/host.rs"), qr/fn host_renders_only_changed_frames/,
 	'and its test observes idle frames producing nothing');
 like(read_file("$crate/src/wayland.rs"), qr/pub struct WaylandHost/,
 	'the Wayland host drives the event loop');
+like(read_file("$crate/src/wayland.rs"), qr/impl Dispatch<wl_seat::WlSeat/,
+	'and binds the Wayland seat');
 like(read_file("$crate/src/wayland.rs"), qr/fn configure_updates_size_and_ignores_zero/,
 	'and its test checks configure size changes');
+like(read_file("$crate/src/text.rs"), qr/pub fn draw_text/,
+	'the text rasterizer paints glyph runs');
+like(read_file("$crate/src/text.rs"), qr/fn scale_doubles_glyph_pixels/,
+	'with a scale test');
+like(read_file("$crate/src/shape.rs"), qr/pub fn rounded_rect/,
+	'the shape rasterizer draws rounded rectangles');
+like(read_file("$crate/src/shape.rs"), qr/pub fn circle/,
+	'and circles');
+like(read_file("$crate/src/scene.rs"), qr/pub fn hit_test/,
+	'the scene hit-tests visible nodes');
+like(read_file("$crate/src/input.rs"), qr/pub struct InputState/,
+	'the input state is pure and testable');
+like(read_file("$crate/src/input.rs"), qr/pub fn key_from_evdev/,
+	'and evdev keys translate');
+like(read_file("$crate/src/input.rs"), qr/fn pointer_press_and_release_click_the_topmost_node/,
+	'with a hit-test click test');
+like(read_file("$crate/src/json.rs"), qr/pub fn parse/,
+	'the in-tree JSON parser handles protocol lines');
+like(read_file("$crate/src/protocol.rs"), qr/pub enum Message/,
+	'the one-line state/action protocol is exported');
+like(read_file("$crate/src/protocol.rs"), qr/fn state_message_roundtrips_as_one_line/,
+	'with a roundtrip test');
+like(read_file("$crate/src/protocol.rs"), qr/pub struct UiState/,
+	'and state/action types');
+like(read_file("$crate/src/host.rs"), qr/pub fn set_state/,
+	'the host applies Manager state snapshots');
+like(read_file("$crate/src/host.rs"), qr/pub fn input/,
+	'and routes input events');
+like(read_file("$crate/src/host.rs"), qr/fn host_applies_state_and_turns_clicks_into_actions/,
+	'with a click-to-action test');
+like(read_file("$crate/src/android.rs"), qr/pub fn write_frame_to_slice/,
+	'the Android adapter converts frame formats');
+like(read_file("$crate/src/android.rs"), qr/pub struct AndroidSurface/,
+	'and wraps ANativeWindow');
+like(read_file("$crate/src/android.rs"), qr/pub struct AndroidHost/,
+	'and the runnable Android host');
+like(read_file("$crate/src/android.rs"), qr/fn rgba_format_premultiplies_and_honours_stride/,
+	'with a conversion test');
 like(read_file("$crate/src/lib.rs"), qr/pub use wayland_buffer::\{argb_word, clip_damage, ShmBuffer\}/,
 	'and exposes the Wayland buffer mapping');
 like(read_file("$crate/src/renderer.rs"), qr/pub trait RenderTarget/,
@@ -58,6 +103,7 @@ my $toml = read_file("$crate/Cargo.toml");
 like($toml, qr/^gpu = \["dep:wgpu"\]$/m, 'the gpu feature is opt-in');
 like($toml, qr/^wayland = \["dep:wayland-client", "dep:wayland-protocols", "dep:libc"\]$/m,
 	'and the wayland feature carries its own dependencies');
+like($toml, qr/^android = \[\]$/m, 'and the android feature is dependency-free');
 like($toml, qr/name = "wayland_demo"[\s\S]*required-features = \["wayland"\]/,
 	'the Wayland demo is gated on the wayland feature');
 like($toml, qr/name = "host"[\s\S]*required-features = \["wayland"\]/,
@@ -69,6 +115,10 @@ like($doc, qr/\*\*B \(checkpoint\):\*\*/, 'and B as the active checkpoint');
 like($doc, qr/Servo is the leading\s+candidate|Servo is the leading candidate/s,
 	'and Servo as the leading candidate foundation for A');
 like($doc, qr/Runnable host landed/, 'and records the runnable host landing');
+like($doc, qr/Text, shapes, input, the Manager state\/action protocol and the Android adapter/,
+	'and the text/input/protocol/Android landing');
+like(read_file("$root/docs/THIRD-PARTY.md"), qr/5x7 bitmap font glyph data/,
+	'the bundled public-domain font data is noticed');
 
 # Prefer cargo on PATH, then the usual rustup location; skip when neither exists.
 my $cargo = $ENV{'CARGO'} || '';
@@ -79,13 +129,16 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 4 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawn-ui passes') or diag($out);
 	like($out, qr/test result: ok\./, 'the scene model tests ran');
+	my $android = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui --features android 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-ui --features android passes') or diag($android);
+	like($android, qr/rgba_format_premultiplies_and_honours_stride/, 'the Android conversion tests ran');
 }
 
 done_testing();

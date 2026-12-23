@@ -202,8 +202,28 @@ matrix, and a measured WebKitGTK/GPU verdict.
   `gpu` feature with an offscreen wgpu renderer + readback test, an optional
   `wayland` feature with a `wl_shm`/xdg toplevel client adapter, and the
   dependency-free ARGB8888/damage mapping; the default build stays zero-dependency.
-- Next on the same spine: text/shape rasterization, input events, the Manager
-  state/action protocol and an Android `ANativeWindow`/JNI adapter.
+- Next on the same spine: damage-clipped CPU painting, text shaping/font selection,
+  a live Manager IPC bridge for the state/action lines, and slice 2's first
+  native screen.
+- Text, shapes, input, the Manager state/action protocol and the Android adapter
+  landed 2026-12-23: `src/text.rs` paints a dependency-free 5x7 bitmap font as
+  clipped runs through `RenderTarget`, `src/shape.rs` adds rounded rectangles
+  and circles, and `Node` carries `Paint` plus `action`/`item_id` metadata with
+  `Scene::hit_test`. `src/input.rs` models pointer/key/axis/touch events, evdev
+  translation and a pure `InputState`; the Wayland adapter binds
+  `wl_seat`/pointer/keyboard/touch and `WaylandHost::pump_input` feeds events
+  into the host. `src/protocol.rs` over the in-tree `src/json.rs` is the
+  one-line JSON state/action protocol: `Message::State` applies a screen
+  snapshot to the scene, and clicks/keys/text on items queue `Message::Action`
+  lines. `src/android.rs` behind the `android` feature converts the frame to
+  `ANativeWindow_Buffer` formats/stride and wraps `ANativeWindow_fromSurface`
+  plus lock/post for `AndroidHost`; the pure conversion tests run on the host
+  and `cargo check --target aarch64-linux-android --features android` passed
+  (device run pending). Verified live on the table (Sway 1.12, `wayland-1`,
+  2026-12-23): `examples/host` opened 320x200 with the bitmap text/button state,
+  presented one frame and idled; a ydotool pointer click on the button emitted
+  `{"type":"action","revision":1,"kind":"press","target":"click","value":"host.click"}`.
+  Tests: `t/2101-jawn-ui-engine.t` and the crate tests.
 - Runnable host landed 2026-12-23: `engine/crates/jawn-ui/src/host.rs` owns the
   scene, CPU target, damage claim and lazy wgpu paint/readback; `render()`
   returns `None` while idle so the presenter commits nothing. `WaylandHost` in
@@ -394,8 +414,8 @@ judging the focus-gated path.
 ## 7. Next step
 
 B is under way: `engine/crates/jawn-ui` holds the pure scene/damage/idle core,
-its tests and the runnable host (`host.rs` plus the Wayland event loop).
-Continue the spine with text/shape rasterization, input events, the Manager
-state/action protocol and the Android adapter, run slice 0's inventory/baselines
-(including the phone), and start the time-boxed Servo spike so A's foundation
-is decided by measurement.
+text/shape rasterization, input, the one-line Manager state/action protocol, the
+runnable host and the Android adapter. Next is slice 2's first native
+Clock/Status screen (and a device check of the Android adapter), the remaining
+slice 0 baselines (phone background/active/battery, table probes), and the
+time-boxed Servo spike so A's foundation is decided by measurement.

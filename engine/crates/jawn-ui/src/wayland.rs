@@ -10,6 +10,7 @@
 //! damage and blocks in the event queue when idle (zero idle frames). It is
 //! behind the `wayland` feature.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
@@ -17,14 +18,21 @@ use std::time::{Duration, Instant};
 
 use wayland_client::{
     delegate_noop,
-    protocol::{wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
-    Connection, Dispatch, EventQueue, QueueHandle,
+    protocol::{
+        wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface, wl_touch,
+    },
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::geometry::Rect;
 use crate::host::Host;
+use crate::input::{
+    key_from_evdev, InputEvent, Modifiers, PointerButton, TouchPhase,
+};
 use crate::pixel::FrameBuffer;
+use crate::protocol::UiAction;
 use crate::wayland_buffer::{clip_damage, ShmBuffer};
 
 /// One `wl_shm` toplevel owned by the engine.
@@ -49,6 +57,13 @@ struct State {
     pool: Option<wl_shm_pool::WlShmPool>,
     file: Option<File>,
     in_flight: bool,
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    touch: Option<wl_touch::WlTouch>,
+    modifiers: Modifiers,
+    pointer_pos: (i32, i32),
+    input_events: VecDeque<InputEvent>,
 }
 
 impl State {
@@ -69,6 +84,13 @@ impl State {
             pool: None,
             file: None,
             in_flight: false,
+            seat: None,
+            pointer: None,
+            keyboard: None,
+            touch: None,
+            modifiers: Modifiers::default(),
+            pointer_pos: (0, 0),
+            input_events: VecDeque::new(),
         }
     }
 
@@ -302,6 +324,20 @@ impl WaylandWindow {
     pub fn height(&self) -> u32 {
         self.state.height
     }
+
+    /// Drain input events collected from the Wayland seat.
+    pub fn take_input(&mut self) -> Vec<InputEvent> {
+        self.state.input_events.drain(..).collect()
+    }
+}
+
+impl State {
+    fn pointer_motion(&mut self, x: f64, y: f64) {
+        let x = x.round() as i32;
+        let y = y.round() as i32;
+        self.pointer_pos = (x, y);
+        self.input_events.push_back(InputEvent::pointer_move(x, y));
+    }
 }
 
 /// The runnable host: a `Host` driven by one Wayland toplevel.
@@ -329,6 +365,31 @@ impl WaylandHost {
         &self.window
     }
 
+    /// Drain input events collected from the Wayland seat into the host.
+    pub fn pump_input(&mut self) -> usize {
+        let events = self.window.take_input();
+        let count = events.len();
+        for event in events {
+            self.host.input(event);
+        }
+        count
+    }
+
+    /// Take the next Manager action produced by input, if any.
+    pub fn take_action(&mut self) -> Option<UiAction> {
+        self.host.take_action()
+    }
+
+    pub fn take_actions(&mut self) -> Vec<UiAction> {
+        self.host.take_actions()
+    }
+
+    fn poll_and_input(&mut self, timeout: Option<Duration>) -> Result<usize, String> {
+        let dispatched = self.window.poll(timeout)?;
+        self.pump_input();
+        Ok(dispatched)
+    }
+
     /// Render and present one frame if the scene changed; false when idle.
     pub fn present_if_needed(&mut self) -> Result<bool, String> {
         if let Some((width, height)) = self.window.take_resize() {
@@ -339,6 +400,7 @@ impl WaylandHost {
         }
         while self.window.is_in_flight() && self.window.is_running() {
             self.window.poll(None)?;
+            self.pump_input();
         }
         if let Some((width, height)) = self.window.take_resize() {
             self.host.resize(width, height);
@@ -370,13 +432,13 @@ impl WaylandHost {
                     if now >= deadline {
                         break;
                     }
-                    let events = self.window.poll(Some(deadline - now))?;
+                    let events = self.poll_and_input(Some(deadline - now))?;
                     if events == 0 && Instant::now() >= deadline {
                         break;
                     }
                 }
                 None => {
-                    self.window.poll(None)?;
+                    self.poll_and_input(None)?;
                 }
             }
             if !self.window.is_running() {
@@ -427,6 +489,14 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                     state.wm_base = Some(registry.bind::<xdg_wm_base::XdgWmBase, _, _>(
                         name,
                         version.min(1),
+                        qh,
+                        (),
+                    ));
+                }
+                "wl_seat" => {
+                    state.seat = Some(registry.bind::<wl_seat::WlSeat, _, _>(
+                        name,
+                        version.min(5),
                         qh,
                         (),
                     ));
@@ -502,6 +572,184 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for State {
         if let wl_buffer::Event::Release = event {
             buffer.destroy();
             state.release_buffer();
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for State {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities } = event {
+            let caps = match capabilities {
+                WEnum::Value(value) => value,
+                _ => return,
+            };
+            if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
+            }
+            if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                state.keyboard = Some(seat.get_keyboard(qh, ()));
+            }
+            if caps.contains(wl_seat::Capability::Touch) && state.touch.is_none() {
+                state.touch = Some(seat.get_touch(qh, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _pointer: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                surface_x,
+                surface_y,
+                ..
+            }
+            | wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                state.pointer_motion(surface_x, surface_y);
+            }
+            wl_pointer::Event::Button {
+                button,
+                state: button_state,
+                ..
+            } => {
+                let pressed = matches!(
+                    button_state,
+                    WEnum::Value(wl_pointer::ButtonState::Pressed)
+                );
+                let (x, y) = state.pointer_pos;
+                state.input_events.push_back(InputEvent::pointer_button(
+                    x,
+                    y,
+                    PointerButton::from_evdev(button),
+                    pressed,
+                ));
+            }
+            wl_pointer::Event::Axis { axis, value, .. } => {
+                let (dx, dy) = match axis {
+                    WEnum::Value(wl_pointer::Axis::HorizontalScroll) => {
+                        (value.round() as i32, 0)
+                    }
+                    WEnum::Value(wl_pointer::Axis::VerticalScroll) => {
+                        (0, value.round() as i32)
+                    }
+                    _ => (0, 0),
+                };
+                let (x, y) = state.pointer_pos;
+                state.input_events.push_back(InputEvent::PointerAxis {
+                    x,
+                    y,
+                    dx,
+                    dy,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
+    fn event(
+        state: &mut Self,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Key {
+                key,
+                state: key_state,
+                ..
+            } => {
+                let pressed = matches!(
+                    key_state,
+                    WEnum::Value(wl_keyboard::KeyState::Pressed)
+                );
+                let key = key_from_evdev(key, state.modifiers.shift);
+                state.input_events.push_back(InputEvent::Key {
+                    key,
+                    pressed,
+                    modifiers: state.modifiers,
+                });
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed, ..
+            } => {
+                state.modifiers = Modifiers::from_xkb_mask(mods_depressed);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for State {
+    fn event(
+        state: &mut Self,
+        _touch: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down { id, x, y, .. } => {
+                state.pointer_motion(x, y);
+                let (px, py) = state.pointer_pos;
+                state.input_events.push_back(InputEvent::Touch {
+                    id: id as i32,
+                    x: px,
+                    y: py,
+                    phase: TouchPhase::Down,
+                });
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                state.pointer_motion(x, y);
+                let (px, py) = state.pointer_pos;
+                state.input_events.push_back(InputEvent::Touch {
+                    id: id as i32,
+                    x: px,
+                    y: py,
+                    phase: TouchPhase::Move,
+                });
+            }
+            wl_touch::Event::Up { id, .. } => {
+                let (px, py) = state.pointer_pos;
+                state.input_events.push_back(InputEvent::Touch {
+                    id: id as i32,
+                    x: px,
+                    y: py,
+                    phase: TouchPhase::Up,
+                });
+            }
+            wl_touch::Event::Cancel => {
+                let (px, py) = state.pointer_pos;
+                state.input_events.push_back(InputEvent::Touch {
+                    id: 0,
+                    x: px,
+                    y: py,
+                    phase: TouchPhase::Cancel,
+                });
+            }
+            _ => {}
         }
     }
 }

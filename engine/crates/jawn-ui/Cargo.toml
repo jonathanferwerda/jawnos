@@ -17,6 +17,7 @@ path = "src/lib.rs"
 default = []
 gpu = ["dep:wgpu"]
 wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:libc"]
+android = []
 
 [dependencies]
 wgpu = { version = "0.20.1", optional = true }
