@@ -493,13 +493,34 @@ static void test_titlebar_helpers(void) {
 	CHECK(jw_titlebar_text_width("") == 0);
 	CHECK(jw_titlebar_text_width("AB") == 11);
 	char label[64];
-	CHECK(jw_titlebar_label("mail", "Inbox", 200, label, sizeof(label)));
+	CHECK(jw_titlebar_label("mail", "Inbox", 200, false, label,
+		sizeof(label)));
 	CHECK(strcmp(label, "mail - Inbox") == 0);
-	CHECK(jw_titlebar_label("mail", "MAIL", 200, label, sizeof(label)));
+	CHECK(jw_titlebar_label("mail", "MAIL", 200, false, label,
+		sizeof(label)));
 	CHECK(strcmp(label, "MAIL") == 0);
 	CHECK(jw_titlebar_label("notes", "A very long window title here", 60,
-		label, sizeof(label)));
+		false, label, sizeof(label)));
 	CHECK(strlen(label) < strlen("notes - A very long window title here"));
+	char label_no_controls[64];
+	CHECK(jw_titlebar_label("notes", "A very long window title here", 120,
+		false, label, sizeof(label)));
+	CHECK(jw_titlebar_label("notes", "A very long window title here", 120,
+		true, label_no_controls, sizeof(label_no_controls)));
+	CHECK(strlen(label_no_controls) < strlen(label));
+	jw_titlebar_rect min_rect, close_rect;
+	CHECK(jw_titlebar_button_rect(120, JW_TITLEBAR_BUTTON_MINIMIZE,
+		&min_rect));
+	CHECK(min_rect.x == 54 && min_rect.width == JW_TITLEBAR_BUTTON_W);
+	CHECK(jw_titlebar_button_rect(120, JW_TITLEBAR_BUTTON_CLOSE,
+		&close_rect));
+	CHECK(close_rect.x == 98 && close_rect.width == JW_TITLEBAR_BUTTON_W);
+	CHECK(!jw_titlebar_button_rect(40, JW_TITLEBAR_BUTTON_CLOSE,
+		&close_rect));
+	CHECK(jw_titlebar_button_at(120, 110, 10) == JW_TITLEBAR_BUTTON_CLOSE);
+	CHECK(jw_titlebar_button_at(120, 60, 5) == JW_TITLEBAR_BUTTON_MINIMIZE);
+	CHECK(jw_titlebar_button_at(120, 18, 10) == JW_TITLEBAR_BUTTON_NONE);
+	CHECK(jw_titlebar_button_at(120, 110, 30) == JW_TITLEBAR_BUTTON_NONE);
 	jw_titlebar_layout layout = jw_titlebar_geometry(400, 300, 2);
 	CHECK(layout.bar_width == 400);
 	CHECK(layout.bar_height == JW_TITLEBAR_HEIGHT);
@@ -511,7 +532,8 @@ static void test_titlebar_helpers(void) {
 	CHECK(abs_rect.width == 400);
 	unsigned char pixels[120 * 22 * 4];
 	memset(pixels, 0, sizeof(pixels));
-	CHECK(jw_titlebar_render(pixels, 120, 22, 120 * 4, "mail", "Inbox", true));
+	CHECK(jw_titlebar_render(pixels, 120, 22, 120 * 4, "mail", "Inbox",
+		true, false));
 	int lit = 0;
 	for (size_t i = 0; i < sizeof(pixels); i += 4) {
 		if (pixels[i + 3] == 255) {
@@ -519,8 +541,17 @@ static void test_titlebar_helpers(void) {
 		}
 	}
 	CHECK(lit > 0);
-	CHECK(!jw_titlebar_render(NULL, 120, 22, 480, "mail", "Inbox", true));
-	CHECK(!jw_titlebar_render(pixels, 0, 22, 480, "mail", "Inbox", true));
+	unsigned char controls_pixels[120 * 22 * 4];
+	memset(controls_pixels, 0, sizeof(controls_pixels));
+	CHECK(jw_titlebar_render(controls_pixels, 120, 22, 120 * 4, "mail",
+		"Inbox", true, true));
+	size_t close_center = (11 * 120 + 109) * 4;
+	CHECK(memcmp(&pixels[close_center], &controls_pixels[close_center], 3)
+		!= 0);
+	CHECK(!jw_titlebar_render(NULL, 120, 22, 480, "mail", "Inbox", true,
+		true));
+	CHECK(!jw_titlebar_render(pixels, 0, 22, 480, "mail", "Inbox", true,
+		true));
 }
 
 int main(void) {

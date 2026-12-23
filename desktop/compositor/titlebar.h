@@ -51,6 +51,28 @@ typedef struct jw_titlebar_rect {
 bool jw_titlebar_colour(bool focused, uint8_t bg[3], uint8_t ink[3],
 	uint8_t line[3]);
 
+/* Window-control buttons drawn at the right end of the bar. Native toplevels
+ * show them; page-surface rows have no close/minimize channel back to the
+ * page yet, so the caller renders them without controls. */
+typedef enum jw_titlebar_button {
+	JW_TITLEBAR_BUTTON_NONE = 0,
+	JW_TITLEBAR_BUTTON_MINIMIZE,
+	JW_TITLEBAR_BUTTON_FULLSCREEN,
+	JW_TITLEBAR_BUTTON_CLOSE,
+} jw_titlebar_button;
+
+#define JW_TITLEBAR_BUTTON_W 22
+#define JW_TITLEBAR_BUTTON_COUNT 3
+
+/* The bar-local rect of one control button, false for NONE or a bar too
+ * narrow to hold the control strip. */
+bool jw_titlebar_button_rect(int bar_width, jw_titlebar_button button,
+	jw_titlebar_rect *out);
+
+/* Which control button is at bar-local (x, y), or NONE. The strip is only
+ * present when the controls fit in bar_width. */
+jw_titlebar_button jw_titlebar_button_at(int bar_width, int x, int y);
+
 /* The 7 rows of a glyph, most significant bit of each row being the leftmost
  * pixel (bit 4..bit 0). Non-printable input falls back to '?'. */
 const uint8_t *jw_titlebar_glyph(int ch);
@@ -59,9 +81,10 @@ const uint8_t *jw_titlebar_glyph(int ch);
 int jw_titlebar_text_width(const char *text);
 
 /* Compose the bar label from the app id and the window title and copy it into
- * out, truncating with a two-dot marker so it fits bar_width. */
+ * out, truncating with a two-dot marker so it fits bar_width, leaving room for
+ * the control strip when controls is true. */
 bool jw_titlebar_label(const char *app_id, const char *title, int bar_width,
-	char *out, size_t outlen);
+	bool controls, char *out, size_t outlen);
 
 /* Bar geometry for a content rect. border is the frame thickness the bar sits
  * on top of; width/height are clamped to at least 1. */
@@ -73,8 +96,9 @@ void jw_titlebar_absolute(int content_x, int content_y, int content_width,
 	int content_height, int border, jw_titlebar_rect *out);
 
 /* Render a bar into pixels (ARGB8888 byte order, `stride` bytes per row).
- * The buffer must be at least (size_t)stride * height bytes. */
+ * The buffer must be at least (size_t)stride * height bytes. controls draws
+ * the minimize/fullscreen/close buttons at the right end. */
 bool jw_titlebar_render(uint8_t *pixels, int width, int height, int stride,
-	const char *app_id, const char *title, bool focused);
+	const char *app_id, const char *title, bool focused, bool controls);
 
 #endif

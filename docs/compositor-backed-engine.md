@@ -473,8 +473,10 @@ machines and beats the current idle cost. After this, effort moves to A.
   `t/2105-engine-coordinator.t`.
 - **Compositor chrome landed 2026-12-23:** `desktop/compositor/titlebar.c`
   renders compositor-drawn title bars (5x7 bitmap font, focus-aware, excluded
-  from snapshot capture); `main.c` animates open/move/resize/pile motion for
-  page surfaces and leaves a fading close ghost that outlives client unmap.
+  from snapshot capture) with minimize/fullscreen/close buttons on native
+  windows and a title-bar drag-move; `main.c` animates
+  open/move/resize/pile motion for page surfaces and leaves a fading close
+  ghost that outlives client unmap.
 - A single-window Manager route/mode and a small coordinator page keep sockets
   alive while hidden app views throttle/freeze instead of the mains no-throttle
   rule.
@@ -483,8 +485,9 @@ machines and beats the current idle cost. After this, effort moves to A.
 views produce no frames; closing all apps leaves no web-engine process. The
 first two are met by the landed compositor binding + solo views; the third
 still leaves the coordinator desktop page as a WebEngine process until the
-engine spine (B) or A replaces that shell. Title bars/decoration beyond the
-compositor frame and close/pile animations remain.
+engine spine (B) or A replaces that shell. JawnOS decoration/CSD beyond the
+compositor bar (and window controls for page-surface rows, which need a page
+channel) remain.
 
 ### Slice 4 — Web engine A (`jawn-web`, own engine)
 

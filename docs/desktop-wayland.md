@@ -470,7 +470,10 @@ render/effect layer; it is not a Sway fork.
   excluded from snapshots) on the compositor timer, with a 200ms open slide,
   160ms move/resize/pile animation and a 160ms closing ghost that outlives the
   client's immediate unmap (`JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion;
-  title bars remain). On the compositor session `JawnDesktop.hostWindows` makes
+  title bars remain). Native title bars draw minimize/fullscreen/close
+  buttons: a left press focuses the window, hits a button (close, minimize
+  and fullscreen via the `wm.c` model) or drags the window by the bar. On the
+  compositor session `JawnDesktop.hostWindows` makes
   the page report its
   `.wind`/`.assistant_view` rows via the `page_windows` bridge action; the
   compositor stores them in `wm.c` and `list` returns interleaved
@@ -487,7 +490,8 @@ render/effect layer; it is not a Sway fork.
   `desktop/tests/test_content_views.py`. Guide `--windows`/`--act`/`--read`
   include page rows (`page-focus`, `page-snapshot`).
 - **Next slices:** retiring the coordinator WebEngine page (the engine
-  spine), title-bar controls/decoration beyond the compositor bar, and input/
+  spine), decoration/CSD beyond the compositor bar (page-surface window
+  controls need a page channel), and input/
   desktop conventions (touch/tablet, XWayland, multi-output, portal/screencopy,
   `jawnos-display`). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table

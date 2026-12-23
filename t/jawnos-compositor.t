@@ -142,7 +142,17 @@ like($main_c, qr/static void refresh_frames\(struct jw_server \*server\)/,
 	'that follows focus, geometry and visibility');
 like($titlebar_c, qr/^bool jw_titlebar_render\(/m, 'the pure titlebar renderer exists');
 like($titlebar_c, qr/^jw_titlebar_layout jw_titlebar_geometry\(/m, 'with pure bar geometry');
+like($titlebar_c, qr/^bool jw_titlebar_button_rect\(/m,
+	'and per-button control rects');
+like($titlebar_c, qr/^jw_titlebar_button jw_titlebar_button_at\(/m,
+	'that hit-test bar-local pointer positions');
 like($main_c, qr/static void titlebar_update\(/, 'the compositor draws per-window title bars');
+like($main_c, qr/static struct jw_toplevel \*titlebar_toplevel_at\(/,
+	'title-bar presses map back to their toplevel');
+like($main_c, qr/static void titlebar_click\(/,
+	'and clicks drive close/minimize/fullscreen or drag');
+like($main_c, qr/jw_titlebar_button_at\(/,
+	'using the pure control hit test');
 like($main_c, qr/wlr_scene_buffer_set_opacity\(ghost->buffer,/, 'closing ghosts fade out');
 like($main_c, qr/static void ghost_add\(/, 'a close animation outlives client unmap');
 like($main_c, qr/start_move_anim\(page, tx, ty \+ 24, tx, ty, 200, true\)/,

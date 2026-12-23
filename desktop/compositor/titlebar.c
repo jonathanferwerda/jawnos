@@ -126,6 +126,63 @@ const uint8_t *jw_titlebar_glyph(int ch) {
 	return GLYPHS[ch - JW_TITLEBAR_FIRST_CHAR];
 }
 
+#define JW_TITLEBAR_CONTROLS_W \
+	(JW_TITLEBAR_BUTTON_W * JW_TITLEBAR_BUTTON_COUNT)
+
+bool jw_titlebar_button_rect(int bar_width, jw_titlebar_button button,
+		jw_titlebar_rect *out) {
+	if (out == NULL) {
+		return false;
+	}
+	out->x = 0;
+	out->y = 0;
+	out->width = 0;
+	out->height = 0;
+	if (bar_width < JW_TITLEBAR_CONTROLS_W) {
+		return false;
+	}
+	int slot;
+	switch (button) {
+	case JW_TITLEBAR_BUTTON_CLOSE:
+		slot = 0;
+		break;
+	case JW_TITLEBAR_BUTTON_FULLSCREEN:
+		slot = 1;
+		break;
+	case JW_TITLEBAR_BUTTON_MINIMIZE:
+		slot = 2;
+		break;
+	default:
+		return false;
+	}
+	out->x = bar_width - (slot + 1) * JW_TITLEBAR_BUTTON_W;
+	out->y = 0;
+	out->width = JW_TITLEBAR_BUTTON_W;
+	out->height = JW_TITLEBAR_HEIGHT;
+	return true;
+}
+
+jw_titlebar_button jw_titlebar_button_at(int bar_width, int x, int y) {
+	if (y < 0 || y >= JW_TITLEBAR_HEIGHT) {
+		return JW_TITLEBAR_BUTTON_NONE;
+	}
+	const jw_titlebar_button buttons[] = {
+		JW_TITLEBAR_BUTTON_MINIMIZE,
+		JW_TITLEBAR_BUTTON_FULLSCREEN,
+		JW_TITLEBAR_BUTTON_CLOSE,
+	};
+	for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+		jw_titlebar_rect rect;
+		if (!jw_titlebar_button_rect(bar_width, buttons[i], &rect)) {
+			continue;
+		}
+		if (x >= rect.x && x < rect.x + rect.width) {
+			return buttons[i];
+		}
+	}
+	return JW_TITLEBAR_BUTTON_NONE;
+}
+
 int jw_titlebar_text_width(const char *text) {
 	if (text == NULL || *text == '\0') {
 		return 0;
@@ -182,7 +239,7 @@ static bool title_matches_app(const char *app, const char *title) {
 }
 
 bool jw_titlebar_label(const char *app_id, const char *title, int bar_width,
-		char *out, size_t outlen) {
+		bool controls, char *out, size_t outlen) {
 	if (out == NULL || outlen == 0) {
 		return false;
 	}
@@ -201,7 +258,8 @@ bool jw_titlebar_label(const char *app_id, const char *title, int bar_width,
 		snprintf(combined, sizeof(combined), "%s - %s", app__, title__);
 		label = combined;
 	}
-	int available = bar_width - 2 * JW_TITLEBAR_PAD;
+	int available = bar_width - 2 * JW_TITLEBAR_PAD
+		- (controls ? JW_TITLEBAR_CONTROLS_W : 0);
 	if (available < 0) {
 		available = 0;
 	}
@@ -282,12 +340,51 @@ static void put_pixel(uint8_t *pixels, int stride, int width, int height,
 	p[3] = alpha;
 }
 
+static void draw_button_glyph(uint8_t *pixels, int stride, int width,
+		int height, jw_titlebar_rect rect, jw_titlebar_button button,
+		const uint8_t ink[3]) {
+	int cx = rect.x + rect.width / 2;
+	int cy = rect.y + rect.height / 2;
+	switch (button) {
+	case JW_TITLEBAR_BUTTON_MINIMIZE:
+		for (int dx = -3; dx <= 3; dx++) {
+			put_pixel(pixels, stride, width, height,
+				cx + dx, cy + 2, ink, 255);
+		}
+		break;
+	case JW_TITLEBAR_BUTTON_FULLSCREEN:
+		for (int d = -3; d <= 3; d++) {
+			put_pixel(pixels, stride, width, height,
+				cx + d, cy - 3, ink, 255);
+			put_pixel(pixels, stride, width, height,
+				cx + d, cy + 3, ink, 255);
+			put_pixel(pixels, stride, width, height,
+				cx - 3, cy + d, ink, 255);
+			put_pixel(pixels, stride, width, height,
+				cx + 3, cy + d, ink, 255);
+		}
+		break;
+	case JW_TITLEBAR_BUTTON_CLOSE:
+		for (int d = -3; d <= 3; d++) {
+			put_pixel(pixels, stride, width, height,
+				cx + d, cy + d, ink, 255);
+			put_pixel(pixels, stride, width, height,
+				cx + d, cy - d, ink, 255);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
 bool jw_titlebar_render(uint8_t *pixels, int width, int height, int stride,
-		const char *app_id, const char *title, bool focused) {
+		const char *app_id, const char *title, bool focused, bool controls) {
 	if (pixels == NULL || width < 1 || height < 1
 			|| stride < width * 4) {
 		return false;
 	}
+	bool draw_controls = controls && width >= JW_TITLEBAR_CONTROLS_W
+		&& height >= JW_TITLEBAR_HEIGHT;
 	uint8_t bg[3], ink[3], line[3];
 	jw_titlebar_colour(focused, bg, ink, line);
 	for (int y = 0; y < height; y++) {
@@ -308,13 +405,29 @@ bool jw_titlebar_render(uint8_t *pixels, int width, int height, int stride,
 			row[x * 4 + 3] = 255;
 		}
 	}
+	if (draw_controls) {
+		const jw_titlebar_button buttons[] = {
+			JW_TITLEBAR_BUTTON_MINIMIZE,
+			JW_TITLEBAR_BUTTON_FULLSCREEN,
+			JW_TITLEBAR_BUTTON_CLOSE,
+		};
+		for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+			jw_titlebar_rect rect;
+			if (jw_titlebar_button_rect(width, buttons[i], &rect)) {
+				draw_button_glyph(pixels, stride, width, height,
+					rect, buttons[i], ink);
+			}
+		}
+	}
 	char label[JW_TITLEBAR_LABEL_MAX];
-	if (!jw_titlebar_label(app_id, title, width, label, sizeof(label))
-			|| label[0] == '\0') {
+	if (!jw_titlebar_label(app_id, title, width, draw_controls, label,
+			sizeof(label)) || label[0] == '\0') {
 		return true;
 	}
 	int text_w = jw_titlebar_text_width(label);
-	int origin_x = (width > text_w ? (width - text_w) / 2 : JW_TITLEBAR_PAD);
+	int label_width = width - (draw_controls ? JW_TITLEBAR_CONTROLS_W : 0);
+	int origin_x = (label_width > text_w
+		? (label_width - text_w) / 2 : JW_TITLEBAR_PAD);
 	if (origin_x < 0) {
 		origin_x = 0;
 	}

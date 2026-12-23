@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include <drm_fourcc.h>
+#include <linux/input-event-codes.h>
 
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
@@ -231,6 +232,7 @@ struct jw_toplevel {
 	struct wlr_scene_buffer *titlebar;
 	int titlebar_width;
 	bool titlebar_focused;
+	bool titlebar_controls;
 	int titlebar_border;
 	char titlebar_app[JW_APP_MAX];
 	char titlebar_title[JW_TITLE_MAX];
@@ -323,6 +325,8 @@ static void arrange_layers(struct jw_server *server);
 static void focus_focused_wm(struct jw_server *server);
 static void reset_cursor_mode(struct jw_server *server);
 static void refresh_frames(struct jw_server *server);
+static void begin_interactive(struct jw_toplevel *toplevel,
+	enum jw_cursor_mode mode, uint32_t edges);
 
 static int64_t jw_now_ms(void) {
 	struct timespec ts;
@@ -357,7 +361,7 @@ static void frame_set_colour(struct wlr_scene_rect *rect,
 
 static void titlebar_update(struct jw_toplevel *toplevel, int width,
 		int height, bool focused, bool visible, const char *app,
-		const char *title) {
+		const char *title, bool controls) {
 	(void)height;
 	if (toplevel == NULL || toplevel->scene_tree == NULL) {
 		return;
@@ -371,6 +375,7 @@ static void titlebar_update(struct jw_toplevel *toplevel, int width,
 	bool rebuild = toplevel->titlebar == NULL
 		|| toplevel->titlebar_width != width
 		|| toplevel->titlebar_focused != focused
+		|| toplevel->titlebar_controls != controls
 		|| toplevel->titlebar_border != border
 		|| strcmp(toplevel->titlebar_app, app_s) != 0
 		|| strcmp(toplevel->titlebar_title, title_s) != 0;
@@ -380,7 +385,7 @@ static void titlebar_update(struct jw_toplevel *toplevel, int width,
 			(size_t)stride);
 		if (pixels != NULL && !jw_titlebar_render(pixels, width,
 				JW_TITLEBAR_HEIGHT, stride, app_s, title_s,
-				focused)) {
+				focused, controls)) {
 			free(pixels);
 			pixels = NULL;
 		}
@@ -396,6 +401,7 @@ static void titlebar_update(struct jw_toplevel *toplevel, int width,
 		}
 		toplevel->titlebar_width = width;
 		toplevel->titlebar_focused = focused;
+		toplevel->titlebar_controls = controls;
 		toplevel->titlebar_border = border;
 		snprintf(toplevel->titlebar_app,
 			sizeof(toplevel->titlebar_app), "%s", app_s);
@@ -410,7 +416,8 @@ static void titlebar_update(struct jw_toplevel *toplevel, int width,
 }
 
 static void frame_update(struct jw_toplevel *toplevel, int width, int height,
-		bool focused, bool visible, const char *app, const char *title) {
+		bool focused, bool visible, const char *app, const char *title,
+		bool controls) {
 	if (toplevel == NULL || toplevel->frame_tree == NULL) {
 		return;
 	}
@@ -445,7 +452,8 @@ static void frame_update(struct jw_toplevel *toplevel, int width, int height,
 	toplevel->frame_width = width;
 	toplevel->frame_height = height;
 	wlr_scene_node_set_enabled(&toplevel->frame_tree->node, visible);
-	titlebar_update(toplevel, width, height, focused, visible, app, title);
+	titlebar_update(toplevel, width, height, focused, visible, app, title,
+		controls);
 }
 
 static void frame_create(struct jw_toplevel *toplevel) {
@@ -491,7 +499,7 @@ static void refresh_frames(struct jw_server *server) {
 			frame_update(toplevel, row->geometry.width,
 				row->geometry.height, row->focused, visible,
 				row->app_id, row->title[0] != '\0'
-					? row->title : row->app_id);
+					? row->title : row->app_id, false);
 			continue;
 		}
 		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
@@ -503,7 +511,7 @@ static void refresh_frames(struct jw_server *server) {
 		frame_update(toplevel, win->geometry.width,
 			win->geometry.height, win->focused, visible,
 			win->app_id, win->title[0] != '\0'
-				? win->title : win->app_id);
+				? win->title : win->app_id, true);
 	}
 }
 
@@ -2595,6 +2603,74 @@ static struct jw_toplevel *toplevel_at(struct jw_server *server,
 	return tree != NULL ? tree->node.data : NULL;
 }
 
+/* The toplevel whose compositor-drawn title bar is under (lx, ly), with the
+ * bar-local coordinates; NULL when the pointer is not on a title bar. */
+static struct jw_toplevel *titlebar_toplevel_at(struct jw_server *server,
+		double lx, double ly, int *bar_x, int *bar_y) {
+	double sx = 0.0, sy = 0.0;
+	struct wlr_scene_node *node = wlr_scene_node_at(
+		&server->scene->tree.node, lx, ly, &sx, &sy);
+	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
+		return NULL;
+	}
+	struct wlr_scene_buffer *sb = wlr_scene_buffer_from_node(node);
+	if (sb->node.data != &JW_TITLEBAR_MARKER) {
+		return NULL;
+	}
+	struct wlr_scene_node *parent = sb->node.parent != NULL
+		? &sb->node.parent->node : NULL;
+	while (parent != NULL && (parent->data == NULL
+			|| parent->data == &JW_TITLEBAR_MARKER)) {
+		parent = parent->parent != NULL
+			? &parent->parent->node : NULL;
+	}
+	if (parent == NULL || parent->data == NULL) {
+		return NULL;
+	}
+	int nx = 0, ny = 0;
+	if (!wlr_scene_node_coords(node, &nx, &ny)) {
+		return NULL;
+	}
+	if (bar_x != NULL) {
+		*bar_x = (int)lx - nx;
+	}
+	if (bar_y != NULL) {
+		*bar_y = (int)ly - ny;
+	}
+	return parent->data;
+}
+
+static void titlebar_click(struct jw_server *server,
+		struct jw_toplevel *toplevel, int bx, int by) {
+	if (toplevel == NULL || toplevel->is_page_surface
+			|| toplevel->xdg_toplevel == NULL) {
+		return;
+	}
+	jw_titlebar_button button = jw_titlebar_button_at(
+		toplevel->titlebar_width, bx, by);
+	switch (button) {
+	case JW_TITLEBAR_BUTTON_CLOSE:
+		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		return;
+	case JW_TITLEBAR_BUTTON_MINIMIZE:
+		if (jw_wm_set_minimized(&server->wm, toplevel->wm_id, true)) {
+			jw_wm_layout(&server->wm);
+			apply_wm(server);
+			focus_focused_wm(server);
+		}
+		return;
+	case JW_TITLEBAR_BUTTON_FULLSCREEN:
+		if (jw_wm_toggle_fullscreen(&server->wm, toplevel->wm_id)) {
+			jw_wm_layout(&server->wm);
+			apply_wm(server);
+		}
+		return;
+	default:
+		break;
+	}
+	begin_interactive(toplevel, JW_CURSOR_MOVE, 0);
+}
+
 static void reset_cursor_mode(struct jw_server *server) {
 	server->cursor_mode = JW_CURSOR_PASSTHROUGH;
 	server->grabbed_toplevel = NULL;
@@ -2711,8 +2787,17 @@ static void process_cursor_motion(struct jw_server *server, uint32_t time) {
 		server->cursor->x, server->cursor->y, &surface, &sx, &sy);
 	(void)toplevel;
 	if (surface == NULL) {
+		const char *cursor_name = "default";
+		int bx = 0, by = 0;
+		struct jw_toplevel *bar = titlebar_toplevel_at(server,
+			server->cursor->x, server->cursor->y, &bx, &by);
+		if (bar != NULL && !bar->is_page_surface
+				&& jw_titlebar_button_at(bar->titlebar_width,
+					bx, by) != JW_TITLEBAR_BUTTON_NONE) {
+			cursor_name = "pointer";
+		}
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
-			"default");
+			cursor_name);
 		wlr_seat_pointer_clear_focus(seat);
 		return;
 	}
@@ -2762,6 +2847,16 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		reset_cursor_mode(server);
 		return;
+	}
+	if (event->button == BTN_LEFT) {
+		int bx = 0, by = 0;
+		struct jw_toplevel *bar = titlebar_toplevel_at(server,
+			server->cursor->x, server->cursor->y, &bx, &by);
+		if (bar != NULL) {
+			focus_toplevel(server, bar);
+			titlebar_click(server, bar, bx, by);
+			return;
+		}
 	}
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
