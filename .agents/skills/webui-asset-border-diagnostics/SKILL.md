@@ -17,8 +17,10 @@ ssh is fragile; write the JS locally, base64 it, and run it on the laptop:
 
 ```sh
 B=$(base64 -w0 /tmp/q.js)
-ssh laptop "node ~/jawnos/scripts/desktop_webui_probe.js 9222 --json --expr \"eval(atob('$B'))\""
+perl scripts/remote_machine.pl ssh laptop "node ~/jawnos/scripts/desktop_webui_probe.js 9222 --json --expr \"eval(atob('$B'))\""
 ```
+
+The `remote-machine` skill resolves the laptop's current address from the roster by signatorial.
 
 The answer is `record.expr[0].value`, capped at 4000 characters, so return a compact
 summary (counts, groups, a few samples) per call. Every `--expr` is read-only.

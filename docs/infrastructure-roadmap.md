@@ -512,6 +512,8 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
       shell itself needs the native `sshd` binary's prefix rewritten at build time — an APK
       rebuild, not a tree update.
 - [x] **`.secrets/ssh.txt` checked on each host** — entries are current; nothing from it is recorded here.
+      Agents no longer take an address from it: the `remote-machine` skill resolves a peer by signatorial
+      through `scripts/remote_machine.pl` against `remote_machines` (`fqdn`/`tailnet_ip`/`ip`).
 - **Known gap:** the **tablet is LAN-only.** It has no Tailscale client and no `tailscale0`
       interface, so its Headscale node 8 (`192.0.2.8`) is stale and `dev` cannot reach it — `dev`
       has no route into `198.51.100.0/24`. Reach the tablet from the laptop, or re-enrol it.

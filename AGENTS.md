@@ -67,9 +67,12 @@ Pins: `t/54` helpers, `t/58` routes, `t/91` domain subs, `t/11` help, `t/99` unt
 
 ## Credentials
 
-SSH host/user/password pairs: `.secrets/ssh.txt` (gitignored, `chmod 600`). Key auth
-(`~/.ssh/id_ed25519`) works on all four hosts on port **8022**, not 22. Prefer the key. Never copy
-credentials into a commit, log or tracked file.
+To reach another machine, resolve it by **signatorial** from the house roster — skill `remote-machine`:
+`perl scripts/remote_machine.pl ssh <machine> ...` (or `resolve <machine>`). It finds the current
+address (`fqdn`/`tailnet_ip`/`ip`) in `remote_machines`, so a changed IP does not strand the agent.
+`.secrets/ssh.txt` (gitignored, `chmod 600`) is a legacy host/user/password list, not an address
+source. Key auth works on port **8022**, not 22. Prefer the key; never copy credentials into a
+commit, log or tracked file.
 
 ---
 
@@ -167,6 +170,7 @@ agent reads the file. The map stays lean; the skill carries the steps and the de
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
 - `desktop-webui-diagnostics` — structured diagnostics of the running jawnos-desktop page: live snapshot, Qt DevTools port, Qt probe; no screenshots (`docs/AGENTS-web.md`, `scripts/desktop_webui_probe.js`).
 - `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh (display from the desktop process, probe `--screenshot` or X `import`), copy it back, show it without opening views.
+- `remote-machine` — resolve a JawnOS peer by signatorial and ssh to its current address (`scripts/remote_machine.pl list|resolve|ssh`), instead of reading `.secrets/ssh.txt` or trusting an IP.
 - `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI: computed styles, color-less `border: solid`, and the WebP icon-mirror cache.
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
 - `update-docs` — keep every doc the change touches current in the same commit (`scripts/docs_for_change.pl`, `docs/roadmap.md` single-home table, release notes).
@@ -210,6 +214,8 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   `jawnos_run` (a bare-name shell grep there bounces once too, and `jawnos_grep` is the search
   tool). Prefer the MCP/harness tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so the lookup
   ledger records agent rather than human. `grep` is only for free text, literals and comments.
+- **Remote machines by signatorial.** SSH to a peer through `perl scripts/remote_machine.pl ssh <machine> ...`
+  (skill `remote-machine`); never read `.secrets/ssh.txt` for an address or trust a hardcoded IP.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the
   sanctioned email receives mail.
