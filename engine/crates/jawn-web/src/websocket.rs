@@ -4,18 +4,111 @@
 //! base64 without external crates), masked/unmasked frame encoding and
 //! decoding, fragmented message assembly, ping/pong and close handling. The
 //! client runs over a small `WebSocketStream` seam so the host can supply TCP,
-//! TLS or platform sockets; `connect_tcp` wires a plain `ws://` connection for
-//! the default build. The JS `WebSocket` event-loop binding and the `wss://`
-//! TLS transport are later slices.
+//! TLS or platform sockets; `connect_tcp` wires a plain `ws://` connection and
+//! the optional `native-tls` feature adds `connect_tls` for `wss://`.
+//! `WebSocketHub` holds the per-page client instances, polls them non-blockingly
+//! on each pump, and delivers `open`/`message`/`close`/`error` events to a
+//! registered global handler; `WEBSOCKET_SHIM_JS` installs `globalThis.WebSocket`
+//! over the `__jawn_ws_*` host functions.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::net::{HeaderMap, HttpRequest, HttpResponse, NetError};
+use crate::net::{resolve_url, HeaderMap, HttpRequest, HttpResponse, NetError};
+use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::parse_origin;
+
+/// JavaScript that installs `globalThis.WebSocket` over the `__jawn_ws_*` host
+/// functions.
+pub const WEBSOCKET_SHIM_JS: &str = r#"
+(function () {
+  function WebSocket(url) {
+    this.url = String(url);
+    this.readyState = 0;
+    this.bufferedAmount = 0;
+    this.onopen = null;
+    this.onmessage = null;
+    this.onclose = null;
+    this.onerror = null;
+    this._listeners = {};
+    this._id = __jawn_ws_open(this.url);
+    var self = this;
+    var name = "__jawn_ws_cb_" + this._id;
+    globalThis[name] = function (type, data) {
+      self.readyState = __jawn_ws_ready_state(self._id);
+      if (type === "message") {
+        self._fire("message", { type: "message", data: String(data), target: self, currentTarget: self });
+        return;
+      }
+      if (type === "close") {
+        self.readyState = 3;
+        var code = __jawn_ws_close_code(self._id);
+        var event = {
+          type: "close",
+          code: code === 0 ? 1006 : code,
+          reason: "",
+          wasClean: code > 0,
+          target: self,
+          currentTarget: self
+        };
+        delete globalThis[name];
+        self._fire("close", event);
+        return;
+      }
+      if (type === "error") {
+        var message = __jawn_ws_error(self._id);
+        self._fire("error", {
+          type: "error",
+          message: message === null ? "" : String(message),
+          target: self,
+          currentTarget: self
+        });
+        return;
+      }
+      self._fire(type, { type: type, target: self, currentTarget: self });
+    };
+    __jawn_ws_set_handler(this._id, name);
+  }
+  WebSocket.CONNECTING = 0;
+  WebSocket.OPEN = 1;
+  WebSocket.CLOSING = 2;
+  WebSocket.CLOSED = 3;
+  WebSocket.prototype.send = function (data) {
+    __jawn_ws_send(this._id, String(data));
+    this.bufferedAmount = 0;
+  };
+  WebSocket.prototype.close = function (code, reason) {
+    if (this.readyState >= 2) { return; }
+    this.readyState = 2;
+    __jawn_ws_close(
+      this._id,
+      code === undefined ? 1000 : Number(code),
+      reason === undefined ? "" : String(reason)
+    );
+  };
+  WebSocket.prototype.addEventListener = function (type, fn) {
+    if (!this._listeners[type]) { this._listeners[type] = []; }
+    this._listeners[type].push(fn);
+  };
+  WebSocket.prototype.removeEventListener = function (type, fn) {
+    var list = this._listeners[type];
+    if (!list) { return; }
+    var index = list.indexOf(fn);
+    if (index >= 0) { list.splice(index, 1); }
+  };
+  WebSocket.prototype._fire = function (type, event) {
+    var handler = this["on" + type];
+    if (typeof handler === "function") { handler.call(this, event); }
+    var list = this._listeners[type] || [];
+    for (var i = 0; i < list.length; i++) { list[i].call(this, event); }
+  };
+  globalThis.WebSocket = WebSocket;
+})();
+"#;
 
 /// RFC 6455 GUID mixed into the client key to compute the accept value.
 pub const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -555,28 +648,64 @@ pub trait WebSocketStream: Send {
     fn flush(&mut self) -> Result<(), WebSocketError> {
         Ok(())
     }
+    /// Non-blocking read: `None` when no bytes are ready yet.
+    fn poll_read(&mut self, buffer: &mut [u8]) -> Result<Option<usize>, WebSocketError> {
+        Ok(Some(self.read(buffer)?))
+    }
+    /// Switch the read side between blocking (handshake) and non-blocking
+    /// (event-loop polling).
+    fn set_blocking(&mut self, _blocking: bool) -> Result<(), WebSocketError> {
+        Ok(())
+    }
 }
 
 struct TcpStreamIo {
-    stream: TcpStream,
+    read_stream: TcpStream,
+    write_stream: TcpStream,
+}
+
+impl TcpStreamIo {
+    fn new(stream: TcpStream) -> Result<TcpStreamIo, WebSocketError> {
+        let write_stream = stream
+            .try_clone()
+            .map_err(|error| WebSocketError::Transport(error.to_string()))?;
+        Ok(TcpStreamIo {
+            read_stream: stream,
+            write_stream,
+        })
+    }
 }
 
 impl WebSocketStream for TcpStreamIo {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, WebSocketError> {
-        self.stream
+        self.read_stream
             .read(buffer)
             .map_err(|error| WebSocketError::Transport(error.to_string()))
     }
 
+    fn poll_read(&mut self, buffer: &mut [u8]) -> Result<Option<usize>, WebSocketError> {
+        match self.read_stream.read(buffer) {
+            Ok(count) => Ok(Some(count)),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(error) => Err(WebSocketError::Transport(error.to_string())),
+        }
+    }
+
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), WebSocketError> {
-        self.stream
+        self.write_stream
             .write_all(bytes)
             .map_err(|error| WebSocketError::Transport(error.to_string()))
     }
 
     fn flush(&mut self) -> Result<(), WebSocketError> {
-        self.stream
+        self.write_stream
             .flush()
+            .map_err(|error| WebSocketError::Transport(error.to_string()))
+    }
+
+    fn set_blocking(&mut self, blocking: bool) -> Result<(), WebSocketError> {
+        self.read_stream
+            .set_nonblocking(!blocking)
             .map_err(|error| WebSocketError::Transport(error.to_string()))
     }
 }
@@ -652,6 +781,11 @@ impl WebSocket {
 
     pub fn state(&self) -> WebSocketState {
         self.state
+    }
+
+    /// Switch the stream to non-blocking reads for `poll_message`.
+    pub fn set_nonblocking(&mut self) -> Result<(), WebSocketError> {
+        self.stream.set_blocking(false)
     }
 
     pub fn close_code(&self) -> Option<u16> {
@@ -746,6 +880,53 @@ impl WebSocket {
             self.buffer.extend_from_slice(&temporary[..read]);
         }
     }
+
+    /// Poll for the next data message without blocking; `Pending` means no
+    /// frame is ready yet, `Closed` is a close frame or EOF.
+    pub fn poll_message(&mut self) -> Result<WebSocketPoll, WebSocketError> {
+        loop {
+            if let Some((frame, used)) = decode_frame(&self.buffer)? {
+                self.buffer.drain(..used);
+                match frame.opcode {
+                    OpCode::Close => {
+                        self.close_code = parse_close_code(&frame.payload);
+                        if self.state == WebSocketState::Open {
+                            let _ = self.send_frame(OpCode::Close, frame.payload);
+                        }
+                        self.state = WebSocketState::Closed;
+                        return Ok(WebSocketPoll::Closed);
+                    }
+                    OpCode::Ping => {
+                        let _ = self.send_pong(&frame.payload);
+                    }
+                    OpCode::Pong => {}
+                    OpCode::Continuation | OpCode::Text | OpCode::Binary => {
+                        if let Some(message) = self.assembler.push(frame)? {
+                            return Ok(WebSocketPoll::Message(message));
+                        }
+                    }
+                }
+                continue;
+            }
+            let mut temporary = [0u8; 4096];
+            match self.stream.poll_read(&mut temporary)? {
+                Some(0) => {
+                    self.state = WebSocketState::Closed;
+                    return Ok(WebSocketPoll::Closed);
+                }
+                Some(count) => self.buffer.extend_from_slice(&temporary[..count]),
+                None => return Ok(WebSocketPoll::Pending),
+            }
+        }
+    }
+}
+
+/// One non-blocking poll result for the event loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebSocketPoll {
+    Message(WebSocketMessage),
+    Closed,
+    Pending,
 }
 
 fn random_mask_key() -> [u8; 4] {
@@ -778,7 +959,8 @@ pub fn connect_tcp(url: &str) -> Result<WebSocket, WebSocketError> {
     let timeout = Duration::from_secs(15);
     stream.set_read_timeout(Some(timeout)).ok();
     stream.set_write_timeout(Some(timeout)).ok();
-    WebSocket::handshake(Box::new(TcpStreamIo { stream }), url)
+    let io = TcpStreamIo::new(stream)?;
+    WebSocket::handshake(Box::new(io), url)
 }
 
 #[cfg(feature = "native-tls")]
@@ -794,6 +976,14 @@ impl WebSocketStream for TlsStreamIo {
             .map_err(|error| WebSocketError::Transport(error.to_string()))
     }
 
+    fn poll_read(&mut self, buffer: &mut [u8]) -> Result<Option<usize>, WebSocketError> {
+        match self.stream.read(buffer) {
+            Ok(count) => Ok(Some(count)),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(error) => Err(WebSocketError::Transport(error.to_string())),
+        }
+    }
+
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), WebSocketError> {
         self.stream
             .write_all(bytes)
@@ -803,6 +993,13 @@ impl WebSocketStream for TlsStreamIo {
     fn flush(&mut self) -> Result<(), WebSocketError> {
         self.stream
             .flush()
+            .map_err(|error| WebSocketError::Transport(error.to_string()))
+    }
+
+    fn set_blocking(&mut self, blocking: bool) -> Result<(), WebSocketError> {
+        self.stream
+            .get_ref()
+            .set_nonblocking(!blocking)
             .map_err(|error| WebSocketError::Transport(error.to_string()))
     }
 }
@@ -831,6 +1028,428 @@ pub fn connect_tls(url: &str) -> Result<WebSocket, WebSocketError> {
         .connect(domain, stream)
         .map_err(|error| WebSocketError::Transport(format!("TLS handshake {address}: {error}")))?;
     WebSocket::handshake(Box::new(TlsStreamIo { stream }), url)
+}
+
+#[cfg(feature = "native-tls")]
+fn connect_wss(url: &str) -> Result<WebSocket, WebSocketError> {
+    connect_tls(url)
+}
+
+#[cfg(not(feature = "native-tls"))]
+fn connect_wss(_url: &str) -> Result<WebSocket, WebSocketError> {
+    Err(WebSocketError::Protocol(
+        "wss:// needs the native-tls feature".to_string(),
+    ))
+}
+
+fn default_connect(url: &str) -> Result<WebSocket, WebSocketError> {
+    let origin = parse_origin(url)
+        .ok_or_else(|| WebSocketError::Protocol(format!("invalid websocket URL: {url}")))?;
+    match origin.scheme.as_str() {
+        "ws" => connect_tcp(url),
+        "wss" => connect_wss(url),
+        other => Err(WebSocketError::Protocol(format!(
+            "{other}:// is not a websocket scheme"
+        ))),
+    }
+}
+
+fn resolve_websocket_url(page_url: Option<&str>, target: &str) -> String {
+    let target = target.trim();
+    if target.starts_with("ws://") || target.starts_with("wss://") {
+        return target.to_string();
+    }
+    if let Some(page_url) = page_url {
+        if let Some(resolved) = resolve_url(page_url, target) {
+            if let Some(rest) = resolved.strip_prefix("https://") {
+                return format!("wss://{rest}");
+            }
+            if let Some(rest) = resolved.strip_prefix("http://") {
+                return format!("ws://{rest}");
+            }
+            return resolved;
+        }
+    }
+    target.to_string()
+}
+
+fn state_code(state: WebSocketState) -> u8 {
+    match state {
+        WebSocketState::Connecting => 0,
+        WebSocketState::Open => 1,
+        WebSocketState::Closing => 2,
+        WebSocketState::Closed => 3,
+    }
+}
+
+type Connector = Box<dyn FnMut(&str) -> Result<WebSocket, WebSocketError> + Send>;
+
+struct WsConnection {
+    url: String,
+    socket: Option<WebSocket>,
+    state: WebSocketState,
+    handler: Option<String>,
+    error: Option<String>,
+    close_code: Option<u16>,
+    events: VecDeque<(String, String)>,
+}
+
+struct WebSocketHubState {
+    next_id: u32,
+    connections: BTreeMap<u32, WsConnection>,
+    connector: Connector,
+    page_url: Option<String>,
+}
+
+/// Per-page WebSocket clients for the JS event loop. `pump` connects new
+/// sockets, polls messages non-blockingly and delivers events to each
+/// connection's registered global handler.
+#[derive(Clone)]
+pub struct WebSocketHub {
+    inner: Arc<Mutex<WebSocketHubState>>,
+}
+
+impl Default for WebSocketHub {
+    fn default() -> WebSocketHub {
+        WebSocketHub::new()
+    }
+}
+
+impl WebSocketHub {
+    pub fn new() -> WebSocketHub {
+        WebSocketHub::with_connector(default_connect)
+    }
+
+    pub fn with_connector(
+        connector: impl FnMut(&str) -> Result<WebSocket, WebSocketError> + Send + 'static,
+    ) -> WebSocketHub {
+        WebSocketHub {
+            inner: Arc::new(Mutex::new(WebSocketHubState {
+                next_id: 1,
+                connections: BTreeMap::new(),
+                connector: Box::new(connector),
+                page_url: None,
+            })),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, WebSocketHubState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Page URL used to resolve relative WebSocket URLs.
+    pub fn configure(&self, page_url: &str) {
+        self.lock().page_url = Some(page_url.to_string());
+    }
+
+    pub fn create(&self, url: &str) -> u32 {
+        let mut state = self.lock();
+        let url = resolve_websocket_url(state.page_url.as_deref(), url);
+        let id = state.next_id;
+        state.next_id = state.next_id.wrapping_add(1).max(1);
+        state.connections.insert(
+            id,
+            WsConnection {
+                url,
+                socket: None,
+                state: WebSocketState::Connecting,
+                handler: None,
+                error: None,
+                close_code: None,
+                events: VecDeque::new(),
+            },
+        );
+        id
+    }
+
+    pub fn set_handler(&self, id: u32, name: &str) {
+        if let Some(connection) = self.lock().connections.get_mut(&id) {
+            connection.handler = Some(name.to_string());
+        }
+    }
+
+    pub fn send(&self, id: u32, text: &str) -> Result<(), WebSocketError> {
+        let mut state = self.lock();
+        let connection = state
+            .connections
+            .get_mut(&id)
+            .ok_or_else(|| WebSocketError::Protocol(format!("unknown WebSocket id {id}")))?;
+        if connection.state != WebSocketState::Open {
+            return Err(WebSocketError::Closed);
+        }
+        let socket = connection.socket.as_mut().ok_or(WebSocketError::Closed)?;
+        socket.send_text(text)
+    }
+
+    pub fn close(&self, id: u32, code: u16, reason: &str) {
+        let mut state = self.lock();
+        let Some(connection) = state.connections.get_mut(&id) else {
+            return;
+        };
+        match connection.state {
+            WebSocketState::Open => {
+                if let Some(socket) = connection.socket.as_mut() {
+                    let _ = socket.send_close(code, reason);
+                }
+                connection.state = WebSocketState::Closing;
+            }
+            WebSocketState::Connecting => {
+                connection.state = WebSocketState::Closed;
+                connection
+                    .events
+                    .push_back(("close".to_string(), String::new()));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn remove(&self, id: u32) {
+        self.lock().connections.remove(&id);
+    }
+
+    pub fn ready_state(&self, id: u32) -> WebSocketState {
+        self.lock()
+            .connections
+            .get(&id)
+            .map_or(WebSocketState::Closed, |connection| connection.state)
+    }
+
+    pub fn close_code(&self, id: u32) -> u16 {
+        self.lock()
+            .connections
+            .get(&id)
+            .and_then(|connection| connection.close_code)
+            .unwrap_or(0)
+    }
+
+    pub fn error(&self, id: u32) -> Option<String> {
+        self.lock()
+            .connections
+            .get(&id)
+            .and_then(|connection| connection.error.clone())
+    }
+
+    /// Connect new sockets, poll every open socket and deliver up to
+    /// `max_events` events to registered handlers through `runtime`.
+    pub fn pump(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        max_events: usize,
+    ) -> Result<usize, JsError> {
+        let mut deliveries: Vec<(String, String, String)> = Vec::new();
+        {
+            let mut state = self.lock();
+            let ids: Vec<u32> = state.connections.keys().copied().collect();
+            for id in ids {
+                let connect_url = match state.connections.get(&id) {
+                    Some(connection)
+                        if connection.socket.is_none()
+                            && connection.state == WebSocketState::Connecting =>
+                    {
+                        Some(connection.url.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(url) = connect_url {
+                    let result = (state.connector)(&url);
+                    if let Some(connection) = state.connections.get_mut(&id) {
+                        match result {
+                            Ok(mut socket) => {
+                                let _ = socket.set_nonblocking();
+                                connection.socket = Some(socket);
+                                connection.state = WebSocketState::Open;
+                                connection
+                                    .events
+                                    .push_back(("open".to_string(), String::new()));
+                            }
+                            Err(error) => {
+                                connection.error = Some(error.to_string());
+                                connection.state = WebSocketState::Closed;
+                                connection
+                                    .events
+                                    .push_back(("error".to_string(), String::new()));
+                                connection
+                                    .events
+                                    .push_back(("close".to_string(), String::new()));
+                            }
+                        }
+                    }
+                }
+                let Some(connection) = state.connections.get_mut(&id) else {
+                    continue;
+                };
+                if connection.state == WebSocketState::Open
+                    || connection.state == WebSocketState::Closing
+                {
+                    let mut pending: Vec<(String, String)> = Vec::new();
+                    let mut closed = false;
+                    let mut close_code: Option<u16> = None;
+                    let mut error_text = None;
+                    if let Some(socket) = connection.socket.as_mut() {
+                        for _ in 0..16 {
+                            match socket.poll_message() {
+                                Ok(WebSocketPoll::Message(WebSocketMessage::Text(text))) => {
+                                    pending.push(("message".to_string(), text));
+                                }
+                                Ok(WebSocketPoll::Message(WebSocketMessage::Binary(data))) => {
+                                    pending.push((
+                                        "message".to_string(),
+                                        String::from_utf8_lossy(&data).into_owned(),
+                                    ));
+                                }
+                                Ok(WebSocketPoll::Closed) => {
+                                    close_code = socket.close_code();
+                                    closed = true;
+                                    pending.push(("close".to_string(), String::new()));
+                                    break;
+                                }
+                                Ok(WebSocketPoll::Pending) => break,
+                                Err(error) => {
+                                    error_text = Some(error.to_string());
+                                    closed = true;
+                                    pending.push(("error".to_string(), String::new()));
+                                    pending.push(("close".to_string(), String::new()));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(code) = close_code {
+                        connection.close_code = Some(code);
+                    }
+                    if let Some(error) = error_text {
+                        connection.error = Some(error);
+                    }
+                    if closed {
+                        connection.state = WebSocketState::Closed;
+                    }
+                    for event in pending {
+                        connection.events.push_back(event);
+                    }
+                }
+            }
+            for connection in state.connections.values_mut() {
+                let Some(handler) = connection.handler.clone() else {
+                    continue;
+                };
+                while deliveries.len() < max_events {
+                    let Some((event, data)) = connection.events.pop_front() else {
+                        break;
+                    };
+                    deliveries.push((handler.clone(), event, data));
+                }
+                if deliveries.len() >= max_events {
+                    break;
+                }
+            }
+        }
+        let count = deliveries.len();
+        for (handler, event, data) in deliveries {
+            runtime.call_global(
+                &handler,
+                &[JsValue::String(event), JsValue::String(data)],
+            )?;
+        }
+        Ok(count)
+    }
+
+    /// Register the `__jawn_ws_*` host functions and evaluate
+    /// `WEBSOCKET_SHIM_JS`.
+    pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_open",
+            Box::new(move |args| {
+                let url = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("WebSocket URL must be a string"))?;
+                Ok(JsValue::Number(hub.create(url) as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_set_handler",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                let name = ws_string_arg(args.get(1), "WebSocket handler name")?;
+                hub.set_handler(id, &name);
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_send",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                let text = ws_string_arg(args.get(1), "WebSocket message")?;
+                hub.send(id, &text)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_close",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                let code = args
+                    .get(1)
+                    .and_then(JsValue::as_f64)
+                    .map(|value| value.clamp(0.0, 65535.0) as u16)
+                    .unwrap_or(1000);
+                let reason = args.get(2).and_then(JsValue::as_str).unwrap_or("");
+                hub.close(id, code, reason);
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_ready_state",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                Ok(JsValue::Number(state_code(hub.ready_state(id)) as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_close_code",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                Ok(JsValue::Number(hub.close_code(id) as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_error",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                Ok(match hub.error(id) {
+                    Some(error) => JsValue::String(error),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        runtime.eval(WEBSOCKET_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+fn ws_id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
+    let number = value
+        .and_then(JsValue::as_f64)
+        .filter(|number| *number >= 0.0 && *number <= u32::MAX as f64)
+        .ok_or_else(|| JsError::new("WebSocket id must be a non-negative number"))?;
+    Ok(number as u32)
+}
+
+fn ws_string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
+    value
+        .and_then(JsValue::as_str)
+        .map(|text| text.to_string())
+        .ok_or_else(|| JsError::new(format!("{what} must be a string")))
 }
 
 /// A byte-stream wrapper shared between a client and a test/server handle.
@@ -886,13 +1505,180 @@ impl WebSocketStream for MemoryStream {
         MemoryStream::lock(&self.client_output).extend_from_slice(bytes);
         Ok(())
     }
+
+    fn poll_read(&mut self, buffer: &mut [u8]) -> Result<Option<usize>, WebSocketError> {
+        let mut input = MemoryStream::lock(&self.client_input);
+        if input.is_empty() {
+            if *self.closed.lock().unwrap_or_else(|poison| poison.into_inner()) {
+                return Ok(Some(0));
+            }
+            return Ok(None);
+        }
+        let count = buffer.len().min(input.len());
+        buffer[..count].copy_from_slice(&input[..count]);
+        input.drain(..count);
+        Ok(Some(count))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::test_support::RecordingRuntime;
+    use crate::runtime::JsValue;
     use std::net::TcpListener;
     use std::thread;
+
+    fn test_socket(url: &str, frames: &[Vec<u8>]) -> (WebSocket, MemoryStream) {
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let accept = accept_key(key);
+        let stream = MemoryStream::new();
+        let mut incoming = handshake_response(&accept);
+        for frame in frames {
+            incoming.extend_from_slice(frame);
+        }
+        stream.feed(&incoming);
+        let socket = WebSocket::handshake_with_key(Box::new(stream.clone()), url, key).unwrap();
+        let _ = stream.written();
+        (socket, stream)
+    }
+
+    #[test]
+    fn web_socket_hub_pumps_open_message_and_close_events() {
+        let text = Frame {
+            fin: true,
+            opcode: OpCode::Text,
+            payload: b"hello ws".to_vec(),
+        }
+        .encode(None);
+        let close = Frame {
+            fin: true,
+            opcode: OpCode::Close,
+            payload: close_payload(1000, "bye"),
+        }
+        .encode(None);
+        let (socket, _stream) = test_socket("ws://example.com/ws", &[text, close]);
+        let mut once = Some(socket);
+        let hub = WebSocketHub::with_connector(move |_| {
+            once.take()
+                .ok_or_else(|| WebSocketError::Transport("no socket".to_string()))
+        });
+        let id = hub.create("ws://example.com/ws");
+        let mut runtime = RecordingRuntime::new();
+        let events = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let captured = events.clone();
+        runtime
+            .define_host_function(
+                "ws_probe",
+                Box::new(move |args| {
+                    let event = args
+                        .first()
+                        .and_then(JsValue::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let data = args
+                        .get(1)
+                        .and_then(JsValue::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    captured.lock().unwrap().push((event, data));
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        hub.set_handler(id, "ws_probe");
+        assert!(hub.pump(&mut runtime, 16).unwrap() >= 3);
+        let events = events.lock().unwrap().clone();
+        assert_eq!(events[0].0, "open");
+        assert!(
+            events.iter().any(|(event, data)| event == "message" && data == "hello ws"),
+            "{events:?}"
+        );
+        assert!(events.iter().any(|(event, _)| event == "close"), "{events:?}");
+        assert_eq!(hub.ready_state(id), WebSocketState::Closed);
+        assert_eq!(hub.close_code(id), 1000);
+    }
+
+    #[test]
+    fn web_socket_hub_sends_frames_and_closes_with_the_peer() {
+        let (socket, stream) = test_socket("ws://example.com/ws", &[]);
+        let mut once = Some(socket);
+        let hub = WebSocketHub::with_connector(move |_| {
+            once.take()
+                .ok_or_else(|| WebSocketError::Transport("no socket".to_string()))
+        });
+        let id = hub.create("ws://example.com/ws");
+        let mut runtime = RecordingRuntime::new();
+        hub.pump(&mut runtime, 4).unwrap();
+        assert_eq!(hub.ready_state(id), WebSocketState::Open);
+
+        hub.send(id, "hi").unwrap();
+        let written = stream.written();
+        let (frame, _) = decode_frame(&written).unwrap().unwrap();
+        assert_eq!(frame.opcode, OpCode::Text);
+        assert_eq!(frame.payload, b"hi");
+
+        hub.close(id, 1000, "bye");
+        assert_eq!(hub.ready_state(id), WebSocketState::Closing);
+        let written = stream.written();
+        let (frame, _) = decode_frame(&written).unwrap().unwrap();
+        assert_eq!(frame.opcode, OpCode::Close);
+        assert_eq!(parse_close_code(&frame.payload), Some(1000));
+
+        stream.feed(
+            &Frame {
+                fin: true,
+                opcode: OpCode::Close,
+                payload: close_payload(1000, ""),
+            }
+            .encode(None),
+        );
+        hub.pump(&mut runtime, 8).unwrap();
+        assert_eq!(hub.ready_state(id), WebSocketState::Closed);
+        assert_eq!(hub.close_code(id), 1000);
+    }
+
+    #[test]
+    fn web_socket_hub_reports_connection_failures_and_exposes_host_functions() {
+        let hub = WebSocketHub::with_connector(|_| {
+            Err(WebSocketError::Transport("connection refused".to_string()))
+        });
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("globalThis.WebSocket")));
+        let id = runtime
+            .call_global("__jawn_ws_open", &["ws://example.com/ws".into()])
+            .unwrap();
+        let id_number = id.as_f64().unwrap();
+        runtime
+            .call_global(
+                "__jawn_ws_set_handler",
+                &[id_number.into(), "ws_probe".into()],
+            )
+            .unwrap();
+        runtime
+            .define_host_function("ws_probe", Box::new(|_| Ok(JsValue::Undefined)))
+            .unwrap();
+        assert!(hub.pump(&mut runtime, 8).unwrap() >= 2);
+        assert_eq!(
+            runtime
+                .call_global("__jawn_ws_ready_state", &[id_number.into()])
+                .unwrap(),
+            JsValue::Number(3.0)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_ws_error", &[id_number.into()])
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .contains("connection refused"),
+            true
+        );
+    }
 
     fn handshake_response(accept: &str) -> Vec<u8> {
         format!(

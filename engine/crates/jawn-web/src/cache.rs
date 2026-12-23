@@ -9,12 +9,19 @@
 //! `304` response back onto the cached body.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::{HeaderMap, HttpRequest, HttpResponse};
 
 pub const DEFAULT_CACHE_MAX_ENTRIES: usize = 256;
 pub const DEFAULT_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+const CACHE_MAGIC: &[u8] = b"JWCACHE1";
+const MAX_CACHE_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The result of looking a GET request up in the cache.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -317,6 +324,252 @@ impl HttpCache {
     pub fn invalidate(&self, url: &str) {
         self.lock().entries.remove(&format!("GET {url}"));
     }
+
+    /// Persist every entry to `path` atomically (temp file + rename) in a
+    /// compact length-prefixed binary format; returns the entry count.
+    pub fn save_to_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let (out, count) = {
+            let state = self.lock();
+            let entries: Vec<&CacheEntry> = state.entries.values().flatten().collect();
+            let mut out = Vec::new();
+            out.extend_from_slice(CACHE_MAGIC);
+            out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+            for entry in &entries {
+                encode_entry(&mut out, entry);
+            }
+            (out, entries.len())
+        };
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "cache".to_string());
+        let temp = path.with_file_name(format!(
+            ".{file_name}.{}.{nanos}.tmp",
+            std::process::id()
+        ));
+        if let Err(error) = fs::write(&temp, &out) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&temp, path) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        Ok(count)
+    }
+
+    /// Replace the cache contents with the file at `path`; a malformed file
+    /// returns `InvalidData` without changing the current entries.
+    pub fn load_from_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let bytes = fs::read(path)?;
+        if bytes.len() > MAX_CACHE_FILE_BYTES {
+            return Err(invalid_data("cache file is too large"));
+        }
+        if !bytes.starts_with(CACHE_MAGIC) {
+            return Err(invalid_data("cache file has the wrong magic"));
+        }
+        let mut cursor = CacheCursor {
+            bytes: &bytes[CACHE_MAGIC.len()..],
+            pos: 0,
+        };
+        let count = cursor.u32()? as usize;
+        if count > DEFAULT_CACHE_MAX_ENTRIES * 64 {
+            return Err(invalid_data("cache entry count is implausible"));
+        }
+        let mut loaded = Vec::with_capacity(count.min(1024));
+        for _ in 0..count {
+            loaded.push(decode_entry(&mut cursor)?);
+        }
+        if cursor.pos != cursor.bytes.len() {
+            return Err(invalid_data("cache file has trailing bytes"));
+        }
+        let mut state = self.lock();
+        state.entries.clear();
+        for entry in loaded {
+            state
+                .entries
+                .entry(format!("GET {}", entry.url))
+                .or_default()
+                .push(entry);
+        }
+        evict(&mut state);
+        Ok(state.entries.values().map(Vec::len).sum())
+    }
+}
+
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn put_str(out: &mut Vec<u8>, value: &str) {
+    out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn put_opt_u64(out: &mut Vec<u8>, value: Option<u64>) {
+    match value {
+        Some(number) => {
+            out.push(1);
+            out.extend_from_slice(&number.to_le_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn put_opt_str(out: &mut Vec<u8>, value: Option<&str>) {
+    match value {
+        Some(text) => {
+            out.push(1);
+            put_str(out, text);
+        }
+        None => out.push(0),
+    }
+}
+
+fn encode_entry(out: &mut Vec<u8>, entry: &CacheEntry) {
+    put_str(out, &entry.url);
+    out.extend_from_slice(&entry.status.to_le_bytes());
+    put_str(out, &entry.status_text);
+    let headers: Vec<(&str, &str)> = entry.headers.iter().collect();
+    out.extend_from_slice(&(headers.len() as u32).to_le_bytes());
+    for (name, value) in headers {
+        put_str(out, name);
+        put_str(out, value);
+    }
+    out.extend_from_slice(&(entry.body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&entry.body);
+    out.extend_from_slice(&entry.stored_at.to_le_bytes());
+    put_opt_u64(out, entry.fresh_until);
+    put_opt_str(out, entry.etag.as_deref());
+    put_opt_str(out, entry.last_modified.as_deref());
+    out.extend_from_slice(&(entry.vary_values.len() as u32).to_le_bytes());
+    for (name, value) in &entry.vary_values {
+        put_str(out, name);
+        put_opt_str(out, value.as_deref());
+    }
+}
+
+struct CacheCursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> CacheCursor<'a> {
+    fn take(&mut self, length: usize) -> io::Result<&'a [u8]> {
+        let remaining = self.bytes.len().saturating_sub(self.pos);
+        if length > remaining {
+            return Err(invalid_data("cache file is truncated"));
+        }
+        let slice = &self.bytes[self.pos..self.pos + length];
+        self.pos += length;
+        Ok(slice)
+    }
+
+    fn u8(&mut self) -> io::Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> io::Result<u16> {
+        let bytes = self.take(2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn u32(&mut self) -> io::Result<u32> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3],
+        ]))
+    }
+
+    fn u64(&mut self) -> io::Result<u64> {
+        let bytes = self.take(8)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    fn string(&mut self) -> io::Result<String> {
+        let length = self.u32()? as usize;
+        if length > 16 * 1024 * 1024 {
+            return Err(invalid_data("cache string is too large"));
+        }
+        let bytes = self.take(length)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| invalid_data("cache string is not UTF-8"))
+    }
+
+    fn bytes(&mut self) -> io::Result<Vec<u8>> {
+        let length = self.u32()? as usize;
+        Ok(self.take(length)?.to_vec())
+    }
+
+    fn opt_u64(&mut self) -> io::Result<Option<u64>> {
+        match self.u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(self.u64()?)),
+            _ => Err(invalid_data("invalid cache option tag")),
+        }
+    }
+
+    fn opt_str(&mut self) -> io::Result<Option<String>> {
+        match self.u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(self.string()?)),
+            _ => Err(invalid_data("invalid cache option tag")),
+        }
+    }
+}
+
+fn decode_entry(cursor: &mut CacheCursor<'_>) -> io::Result<CacheEntry> {
+    let url = cursor.string()?;
+    let status = cursor.u16()?;
+    let status_text = cursor.string()?;
+    let header_count = cursor.u32()? as usize;
+    if header_count > 1024 {
+        return Err(invalid_data("too many cache headers"));
+    }
+    let mut headers = HeaderMap::new();
+    for _ in 0..header_count {
+        let name = cursor.string()?;
+        let value = cursor.string()?;
+        headers.append(&name, &value);
+    }
+    let body = cursor.bytes()?;
+    let stored_at = cursor.u64()?;
+    let fresh_until = cursor.opt_u64()?;
+    let etag = cursor.opt_str()?;
+    let last_modified = cursor.opt_str()?;
+    let vary_count = cursor.u32()? as usize;
+    if vary_count > 1024 {
+        return Err(invalid_data("too many cache vary names"));
+    }
+    let mut vary_values = Vec::with_capacity(vary_count);
+    for _ in 0..vary_count {
+        let name = cursor.string()?;
+        let value = cursor.opt_str()?;
+        vary_values.push((name, value));
+    }
+    Ok(CacheEntry {
+        url,
+        status,
+        status_text,
+        headers,
+        body,
+        stored_at,
+        fresh_until,
+        etag,
+        last_modified,
+        vary_values,
+    })
 }
 
 fn vary_names(headers: &HeaderMap) -> Vec<String> {
@@ -639,6 +892,86 @@ mod tests {
         assert_eq!(again.text(), "english");
         assert!(again.from_cache);
         assert_eq!(requests.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn cache_persists_to_disk_and_loads_back() {
+        let path = std::env::temp_dir().join(format!(
+            "jawn-web-cache-{}-{}.bin",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let cache = HttpCache::new();
+        let fresh = response(
+            200,
+            &[
+                ("cache-control", "max-age=60"),
+                ("vary", "accept-language"),
+            ],
+            "fresh body",
+        );
+        let fresh_req = request("https://example.com/fresh", &[("accept-language", "en")]);
+        cache.store(&fresh_req, &fresh, 100);
+        let stale = response(
+            200,
+            &[("cache-control", "max-age=1"), ("etag", "\"v9\"")],
+            "stale body",
+        );
+        cache.store(&request("https://example.com/stale", &[]), &stale, 100);
+        assert_eq!(cache.save_to_path(&path).unwrap(), 2);
+
+        let loaded = HttpCache::new();
+        assert_eq!(loaded.load_from_path(&path).unwrap(), 2);
+        let hit = loaded.lookup(
+            "GET",
+            "https://example.com/fresh",
+            &fresh_req.headers,
+            110,
+        );
+        match hit {
+            CacheLookup::Fresh(response) => assert_eq!(response.text(), "fresh body"),
+            other => panic!("expected fresh cache hit, got {other:?}"),
+        }
+        let stale_hit = loaded.lookup(
+            "GET",
+            "https://example.com/stale",
+            &HeaderMap::new(),
+            200,
+        );
+        assert_eq!(
+            stale_hit,
+            CacheLookup::Revalidate {
+                etag: Some("\"v9\"".to_string()),
+                last_modified: None,
+            }
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn corrupt_cache_files_are_rejected_without_touching_entries() {
+        let cache = HttpCache::new();
+        cache.store(
+            &request("https://example.com/a", &[]),
+            &response(200, &[("cache-control", "max-age=60")], "body"),
+            100,
+        );
+        let path = std::env::temp_dir().join(format!(
+            "jawn-web-cache-bad-{}-{}.bin",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&path, b"not a cache file").unwrap();
+        let error = cache.load_from_path(&path).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(cache.len(), 1, "a failed load keeps existing entries");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

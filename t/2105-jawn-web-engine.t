@@ -164,6 +164,16 @@ like(read_file("$crate/src/forms.rs"), qr/pub fn focus_next/,
 	'and tab navigation moves focus');
 like(read_file("$crate/src/css.rs"), qr/fn tree_control_validity/,
 	'parsed-tree selectors check validity');
+like(read_file("$crate/src/websocket.rs"), qr/pub struct WebSocketHub/,
+	'the WebSocket event-loop hub is present');
+like(read_file("$crate/src/websocket.rs"), qr/pub fn poll_message/,
+	'with non-blocking message polling');
+like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
+	'the page has an async host-loop pump');
+like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
+	'the cache persists to disk');
+like(read_file("$crate/src/cache.rs"), qr/pub fn load_from_path/,
+	'and loads back');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -193,6 +203,8 @@ like($doc, qr/A5 WebSocket and XHR landed 2026-12-23/,
 	'and records the WebSocket/XHR slice');
 like($doc, qr/A5 cache, async XHR streaming and TLS landed 2026-12-23/,
 	'and records the cache/async XHR/TLS slice');
+like($doc, qr/A5 WebSocket event loop, async XHR host loop and persistent cache landed/,
+	'and records the event-loop/persistence slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -236,6 +248,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 cache, async XHR and TLS landed 2026-12-23/,
 	'and records the cache/async XHR/TLS slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 WebSocket event loop, host loop and persistent cache landed/,
+	'and records the event-loop/persistence slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -245,7 +260,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 34 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 35 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -316,6 +331,10 @@ SKIP: {
 		'the HTTP cache tests ran');
 	like($out, qr/xhr_async_streaming_pumps_chunks_and_events/,
 		'the async XHR streaming test ran');
+	like($out, qr/web_socket_hub_pumps_open_message_and_close_events/,
+		'the WebSocket event-loop tests ran');
+	like($out, qr/cache_persists_to_disk_and_loads_back/,
+		'the persistent cache test ran');
 }
 
 SKIP: {

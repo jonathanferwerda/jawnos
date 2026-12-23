@@ -76,8 +76,8 @@ pub use style::{
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
     handshake_request, parse_close_code, validate_handshake, Frame, MemoryStream,
-    MessageAssembler, OpCode, WebSocket, WebSocketError, WebSocketMessage, WebSocketState,
-    WebSocketStream, WEBSOCKET_GUID,
+    MessageAssembler, OpCode, WebSocket, WebSocketError, WebSocketHub, WebSocketMessage,
+    WebSocketPoll, WebSocketState, WebSocketStream, WEBSOCKET_GUID, WEBSOCKET_SHIM_JS,
 };
 #[cfg(feature = "native-tls")]
 pub use websocket::connect_tls;
@@ -91,6 +91,7 @@ pub struct Page {
     pub cookies: CookieJar,
     pub network: Network,
     pub xhr: XhrHub,
+    pub websockets: WebSocketHub,
 }
 
 impl Default for Page {
@@ -102,6 +103,7 @@ impl Default for Page {
             cookies: CookieJar::new(),
             network: Network::offline(),
             xhr: XhrHub::new(),
+            websockets: WebSocketHub::new(),
         }
     }
 }
@@ -118,6 +120,7 @@ impl Page {
             cookies: CookieJar::new(),
             network: Network::offline(),
             xhr: XhrHub::new(),
+            websockets: WebSocketHub::new(),
         }
     }
 
@@ -209,8 +212,31 @@ impl Page {
         self.xhr.install_host_functions(runtime)
     }
 
-    /// Install storage/cookie/fetch/XHR host functions for `url`, then evaluate
-    /// the page's scripts against them.
+    /// Register the page's `WebSocket` host functions for `url`.
+    pub fn install_websocket_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.websockets.configure(url);
+        self.websockets.install_host_functions(runtime)
+    }
+
+    /// Drive the page's async work for one host-loop turn: stream queued XHR
+    /// chunks, poll WebSocket events, then drain promise jobs.
+    pub fn pump_async(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        chunk_bytes: usize,
+    ) -> Result<usize, JsError> {
+        let xhr_events = self.xhr.pump(runtime, chunk_bytes)?;
+        let websocket_events = self.websockets.pump(runtime, 64)?;
+        runtime.drain_jobs()?;
+        Ok(xhr_events + websocket_events)
+    }
+
+    /// Install storage/cookie/fetch/XHR/WebSocket host functions for `url`,
+    /// then evaluate the page's scripts against them.
     pub fn run_scripts_for_url(
         &self,
         url: &str,
@@ -219,6 +245,7 @@ impl Page {
         self.install_storage_host_functions(url, runtime)?;
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
+        self.install_websocket_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -232,8 +259,8 @@ impl Page {
         RouteBridge::new(transport).install(runtime)
     }
 
-    /// Install storage/cookies/fetch host functions for `url` and the route
-    /// bridge, then evaluate the page's scripts.
+    /// Install storage/cookies/fetch/XHR/WebSocket host functions for `url`
+    /// and the route bridge, then evaluate the page's scripts.
     pub fn run_scripts_with_routes<T: RouteTransport + Send + 'static>(
         &self,
         url: &str,
@@ -242,6 +269,8 @@ impl Page {
     ) -> Result<(), JsError> {
         self.install_storage_host_functions(url, runtime)?;
         self.install_network_host_functions(url, runtime)?;
+        self.install_xhr_host_functions(url, runtime)?;
+        self.install_websocket_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -403,7 +432,8 @@ mod tests {
         assert!(runtime.evals[0].contains("globalThis.localStorage"));
         assert!(runtime.evals[1].contains("globalThis.fetch"));
         assert!(runtime.evals[2].contains("globalThis.XMLHttpRequest"));
-        assert_eq!(runtime.evals[3], "first()");
+        assert!(runtime.evals[3].contains("globalThis.WebSocket"));
+        assert_eq!(runtime.evals[4], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -430,6 +460,8 @@ mod tests {
             .is_err(), "the default network is offline");
         let xhr_id = runtime.call_global("__jawn_xhr_create", &[]).unwrap();
         assert!(xhr_id.as_f64().unwrap() >= 1.0, "XHR ids start at 1");
+        assert_eq!(page.pump_async(&mut runtime, 1024).unwrap(), 0);
+        assert!(runtime.drains > 0, "pump_async drains promise jobs");
     }
 
     #[test]
@@ -453,8 +485,10 @@ mod tests {
             .unwrap();
         assert!(runtime.evals[0].contains("globalThis.localStorage"));
         assert!(runtime.evals[1].contains("globalThis.fetch"));
-        assert_eq!(runtime.evals[2], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[3], "first()");
+        assert!(runtime.evals[2].contains("globalThis.XMLHttpRequest"));
+        assert!(runtime.evals[3].contains("globalThis.WebSocket"));
+        assert_eq!(runtime.evals[4], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[5], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

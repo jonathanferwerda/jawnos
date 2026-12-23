@@ -655,8 +655,25 @@ channel) remain.
   `xhr_async_abort_and_transport_error_finish_the_request`) and feature tests
   (`native_tls_transport_builds_and_reports_unreachable_https`,
   `tls_websocket_builds_a_wss_request_and_reports_unreachable_handshake`) plus
-  `t/2105-jawn-web-engine.t`. The JS WebSocket event-loop binding, async XHR
-  host-loop wiring and persistent cache storage remain.
+  `t/2105-jawn-web-engine.t`. Host-level event-loop scheduling, WebSocket
+  cookies/Origin headers and a durable profile store remain.
+- **A5 WebSocket event loop, async XHR host loop and persistent cache landed
+  2026-12-23:** `WebSocketHub` owns per-page `WebSocket` clients, polls them
+  non-blockingly (`WebSocket::poll_message`, `WebSocketStream::poll_read`/
+  `set_blocking`) and delivers `open`/`message`/`close`/`error` events to
+  global handlers; `WEBSOCKET_SHIM_JS` installs `globalThis.WebSocket` over
+  `__jawn_ws_*`. `Page::pump_async` runs one host-loop turn (XHR streaming
+  chunks, WebSocket polling, promise job drain), and `run_scripts_for_url`/
+  `run_scripts_with_routes` install the WebSocket host functions.
+  `HttpCache::save_to_path`/`load_from_path` persist entries atomically in a
+  versioned binary format; malformed files are rejected without touching the
+  current entries. Tests: the crate's WebSocket hub tests
+  (`web_socket_hub_pumps_open_message_and_close_events`,
+  `web_socket_hub_sends_frames_and_closes_with_the_peer`,
+  `web_socket_hub_reports_connection_failures_and_exposes_host_functions`) and
+  cache persistence tests (`cache_persists_to_disk_and_loads_back`,
+  `corrupt_cache_files_are_rejected_without_touching_entries`) plus
+  `t/2105-jawn-web-engine.t`.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -821,7 +838,7 @@ channel) remain.
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (floats, flex wrap, grid, percentage padding/margins),
   images/replaced elements, form control layout/focus/IME,
-  WebSocket event-loop/host transports, profiles/IndexedDB/persistent cache, media/canvas/WebAudio,
+  WebSocket host transports/cookies, profiles/IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
