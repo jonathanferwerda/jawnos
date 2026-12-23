@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6925 - t/1197: clear inherited JAWNOS_AGENT and load the domain loader
 - v0.1.6924 - engine: native coordinator screen and compositor bridge
 - v0.1.6923 - compositor: title bars, close ghosts and page-surface pile animations
 - v0.1.6922 - t: a test child no longer inherits the runner's signal handler

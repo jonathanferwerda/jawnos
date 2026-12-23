@@ -20,6 +20,11 @@ use Test::More;
 
 my $root = "$FindBin::Bin/..";
 
+# An agent shell exports JAWNOS_AGENT; the Coding tools tag their own child
+# scripts, so a test run inside an agent must not inherit the outer label.
+delete $ENV{'JAWNOS_AGENT'};
+
+require JawnOS::Domain::Loader;
 require JawnOS::Domain::Coding;
 require JawnOS::Domain::Misc;
 require "$root/perl/gb/03_engines_and_tools.pl";
