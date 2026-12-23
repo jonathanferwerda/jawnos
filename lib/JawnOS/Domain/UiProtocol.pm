@@ -152,6 +152,29 @@ sub ui_protocol_text_size {
 	return [$max * $scale, $height * $scale];
 }
 
+# Truncate one line to a pixel budget in the mono font (with an ellipsis).
+sub ui_protocol_fit_text {
+	my ($text, $width, $scale) = @_;
+	$text = '' unless defined $text;
+	$width = int($width || 0);
+	$scale = 1 unless defined $scale && int($scale) >= 1;
+	$scale = int($scale);
+	return '' if $width <= 0;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	return $text if ui_protocol_text_size($text, $scale)->[0] <= $width;
+	my $ellipsis = '...';
+	my $budget = $width - ui_protocol_text_size($ellipsis, $scale)->[0];
+	return '' if $budget <= 0;
+	my $out = '';
+	foreach my $ch (split //, $text) {
+		my $next = $out . $ch;
+		last if ui_protocol_text_size($next, $scale)->[0] > $budget;
+		$out = $next;
+	}
+	return $out . $ellipsis;
+}
+
 # Register a screen for one app. `source` reads the app's live Manager state,
 # `screen` turns that state into items for a viewport, and `action` answers one
 # protocol UiAction.
@@ -652,6 +675,10 @@ ui_protocol_register(
 		return _ui_protocol_widgets_action($message);
 	},
 );
+
+require JawnOS::Domain::UiMusic;
+require JawnOS::Domain::UiWeather;
+require JawnOS::Domain::UiStore;
 
 ui_protocol_register(
 	app => 'clock',

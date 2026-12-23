@@ -235,8 +235,10 @@ is green; their builds are comparisons, not the base.
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
    widget/role set (input/IME, list/scroll, image, focus) plus the Widgets demo
-   screen and Wayland screen example landed, and the per-window solo/coordinator switch landed
-   (ScreenMode/WindowProfile, page-window app_id binding, unified runner; see `docs/compositor-backed-engine.md` slice 4);
+   screen and Wayland screen example landed, the per-window solo/coordinator switch landed
+   (ScreenMode/WindowProfile, page-window app_id binding, unified runner), and
+   Music, Weather and Store are ported to protocol screens; see
+   `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (floats, flex wrap, grid, percentage padding/margins, text stack);

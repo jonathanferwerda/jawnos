@@ -859,7 +859,24 @@ channel) remain.
   (including SpiderMonkey rendering and event dispatch),
   `t/2109-engine-route-bridge.t` and `t/2105-jawn-web-engine.t`. Full form
   state/focus/IME bindings remain.
-- Next slices: finishing the protocol screen platform (app ports), hardening the SpiderMonkey
+- **A1 real app ports landed 2026-12-23:** Music
+  (`lib/JawnOS/Domain/UiMusic.pm`), Weather (`UiWeather.pm`) and Store
+  (`UiStore.pm`) register protocol screens beside Clock. Music shows the
+  cached track title, artist/album, playback state and progress bar and drives
+  Prev/Play-Pause/Next/Refresh through `Manager::music_transport_local()`.
+  Weather shows the home place's kept reading: location, temperature,
+  condition, feels-like, high/low/rain and up to three daily lines; Refresh
+  asks `weather_fetch` for a fresh reading. Store lists the open orders with
+  their totals and a scrollable list (wheel and keyboard) and opens a new
+  walk-in order through `store_register_order_open()`. Shared text fitting is
+  `ui_protocol_fit_text`; the three screens are loaded by `UiProtocol` and
+  mapped in `Domain/Loader.pm`. Verified on the table (Sway 1.12,
+  `wayland-1`, 2026-12-23): live Music, Weather and Store solo windows each
+  read the running Manager, opened with their page-window app_id and presented
+  one frame over a five-second idle run; Store's Refresh press emitted
+  `store.refresh` and presented two more frames. Tests:
+  `t/2111-engine-ui-apps.t`.
+- Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (floats, flex wrap, grid, percentage padding/margins),
   images/replaced elements, form control layout/focus/IME,

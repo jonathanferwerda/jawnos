@@ -387,4 +387,17 @@ require "./perl/Music/06_track_naming.pl";
 require "./perl/Music/07_song_maker.pl";
 require "./perl/Music/08_music_routes.pl";
 require "./perl/Music/09_remote_control.pl";
+
+# The protocol screen (UiMusic) reads the transport state and sends a transport
+# command through these top-level entries; the definitions live in the nested
+# 09_remote_control.pl, and the cross-package scan reads this entry file.
+sub music_protocol_state {
+	return &music_transport_state(@_);
+}
+
+sub music_protocol_transport {
+	my ($action, $opts) = @_;
+	return &music_transport_local($action, $opts || {});
+}
+
 1;

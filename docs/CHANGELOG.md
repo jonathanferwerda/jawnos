@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6981 - engine: port Music, Weather and Store to protocol screens
 - v0.1.6980 - agents: remote-machine skill resolves peers by signatorial and stable address
 - v0.1.6979 - voice: keep the ALSA echo canceller trained and lower the card capture
 - v0.1.6978 - compositor: wlr-screencopy, export-dmabuf and the portal preference
