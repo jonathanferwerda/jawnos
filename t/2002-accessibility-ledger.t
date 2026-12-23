@@ -56,6 +56,21 @@ is($newest->{'amount'}, -53.10, 'newest row amount is negative');
 my $empty = subs::accessibility_libro_lines("not a statement\n");
 is(scalar @{$empty}, 0, 'a screen without dated rows parses to nothing');
 
+my $same_day = <<'TXT';
+Dec 18, 2026
+e-Transfer - Out, Koho Jawn including Service Charge of $-1.50-$216.50$6.44
+e-Transfer - Autodeposit, From: Sharon Ferwerda$200.00$222.94
+Dec 10, 2026
+EFTPOS Flash Purchase; Dairy Mart Wyoming Onca-$53.10$22.94
+TXT
+my ($sd_lines, $sd_balance) = subs::accessibility_libro_lines($same_day);
+is($sd_balance, 6.44, 'same-day rows take the closing balance from the topmost row');
+my ($sd_out) = grep { ($_->{'description'} || '') =~ /^e-Transfer - Out/ } @{$sd_lines};
+is($sd_out->{'service_charge'}, 1.50, 'the service charge inside an e-transfer description is parsed');
+is($sd_out->{'amount'}, -216.50, 'the row amount still spans the main move and its fee');
+my ($sd_in) = grep { ($_->{'description'} || '') =~ /^e-Transfer - Autodeposit/ } @{$sd_lines};
+ok(!defined $sd_in->{'service_charge'}, 'a row with no service charge carries none');
+
 my $cfg = subs::accessibility_config_normalize({ apps => [ { package => 'ca.libro.android', label => 'Libro', mode => 'ledger', account => ' libro_chequing ' } ] });
 is($cfg->{'apps'}->[0]->{'account'}, 'libro_chequing', 'the tracked app account is trimmed and kept');
 
@@ -423,6 +438,111 @@ my @written;
 	is($res->{'lines_count'}, 1, 'the fresh frame feeds the parser');
 }
 
+# --- ledger-only row explains a balance delta -------------------------------
+{
+	my @written5;
+	my $day = 86400000;
+	my $t0 = 1797500000000;
+	no warnings 'redefine';
+	local *subs::accessibility_for = sub { return { apps => [ { package => 'ca.libro.android', label => 'Libro', mode => 'ledger', account => 'libro_chequing' } ] } };
+	local *subs::accessibility_account_for = sub { return 'libro_chequing' };
+	local *subs::signatorial_designer = sub { return 'a' x 32 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::log_writer = sub { return 1 };
+	local *subs::accessibility_suggestions_write = sub { push @written5, $_[0]; return 1 };
+	local *Manager::bank_reviewed_read = sub { return {} };
+	local *Manager::bank_reconcile_result = sub {
+		return {
+			lines => [],
+			outstanding => [ { uuid => 'coffee1', total => -3, timestamp => $t0 + 2 * $day, vendor => 'the_cottage', app => 'coffee' } ],
+			accounts => [ 'libro_chequing', 'cash', 'koho' ],
+			last_inventory_time => $t0,
+			matched_count => 10, unmatched_count => 0, covered_count => 0, near_count => 0,
+			delta_defined => 1, delta => 3, statement_balance => 6.44, ledger_balance => 3.44,
+		};
+	};
+	my $res = Manager::accessibility_ledger_check({ package => 'ca.libro.android', text => "Dec 18, 2026\nCoffee-\$3.00\$6.44\n", account => 'libro_chequing', snapshot_at => $t0 });
+	is($res->{'ok'}, 1, 'the delta check runs');
+	is($res->{'delta'}, 3, 'the balance delta is rounded to cents');
+	is(scalar @{$res->{'suggestions'}}, 1, 'a ledger-only row explains the delta instead of a bare card');
+	my $s = $res->{'suggestions'}->[0];
+	is($s->{'kind'}, 'ledger_only', 'the row is offered as a ledger-only suggestion');
+	like($s->{'title'}, qr/Not on Libro: The Cottage -3\.00/, 'the title names the account, row and amount');
+	like($s->{'detail'}, qr/move to:/, 'the detail says the account buttons are moves');
+	is($s->{'line'}->{'uuid'}, 'coffee1', 'the suggestion names the recorded row');
+	is_deeply([ map { $_->{'id'} } @{$s->{'actions'}} ], [ 'move', 'move', 'dismiss' ], 'the row offers a move per other account and Dismiss');
+	is_deeply([ map { $_->{'app'} } grep { $_->{'id'} eq 'move' } @{$s->{'actions'} } ], [ 'cash', 'koho' ], 'the move buttons name the other house accounts');
+}
+
+{
+	my $store = { account => 'libro_chequing', source => 'libro-screen', delta_defined => 1, delta => 3, statement_balance => 6.44, count => 1,
+		suggestions => [ { id => 'led:1', fingerprint => 'fp1', kind => 'ledger_only', account => 'libro_chequing',
+			line => { uuid => 'coffee1', total => -3, timestamp => 1 }, actions => [] } ] };
+	my (@moves, @reviewed);
+	no warnings 'redefine';
+	local *subs::accessibility_suggestions_read = sub { return decode_json(encode_json($store)) };
+	local *subs::accessibility_suggestions_write = sub { $store = $_[0]; return 1 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *Manager::bank_transaction_account_update = sub { my ($uuid, $target, $src) = @_; push @moves, [ $uuid, $target, $src ]; return { ok => 1, uuid => $uuid, account => $target } };
+	local *Manager::bank_reviewed_add = sub { push @reviewed, $_[0]; return 1 };
+	my $res = Manager::accessibility_suggestions_act('led:1', 'move', { app => 'cash' });
+	is($res->{'ok'}, 1, 'a ledger-only row can be moved from the companion');
+	is($res->{'moved'}, 1, 'the move is reported');
+	is_deeply($moves[0], [ 'coffee1', 'cash', 'libro-screen' ], 'the move names the row and target account');
+	is($res->{'suggestions'}->{'count'}, 0, 'the moved suggestion leaves the list');
+	ok((grep { $_ eq 'fp1' } @reviewed), 'the moved row fingerprint is remembered');
+
+	@reviewed = ();
+	$store = { account => 'libro_chequing', source => 'libro-screen', delta_defined => 1, delta => 3, statement_balance => 6.44, count => 1,
+		suggestions => [ { id => 'led:2', fingerprint => 'fp2', kind => 'ledger_only', account => 'libro_chequing',
+			line => { uuid => 'coffee1', total => -3, timestamp => 1 }, actions => [] } ] };
+	my $dis = Manager::accessibility_suggestions_act('led:2', 'dismiss');
+	is($dis->{'ok'}, 1, 'dismissing a ledger-only row runs');
+	is($dis->{'suggestions'}->{'count'}, 0, 'the dismissed row leaves the list');
+	my $bfp = subs::md5_sum(join '|', 'balance_delta', 'libro_chequing', '3.00', '6.44');
+	ok((grep { $_ eq $bfp } @reviewed), 'dismissing also settles the matching difference card');
+}
+
+# --- moving a recorded row to another account -------------------------------
+{
+	my (@updates, @edits, @logs);
+	my $parent = { uuid => 'coffee1', app => 'coffee', type => 'transaction', movement => 'expense', account => 'libro_chequing', total => -3, amount => -3 };
+	my @children = ( { uuid => 'child1', source_uuid => 'coffee1', type => 'purchase', account => 'libro_chequing' } );
+	no warnings 'redefine';
+	local *subs::unformat_name = sub { my $s = shift || ''; $s = lc $s; $s =~ s/[^a-z0-9]+/_/g; $s =~ s/^_|_$//g; return $s };
+	local *subs::db_query = sub {
+		my ($sql) = @_;
+		package MoveRows;
+		sub hashes { return $_[0]->{'rows'} }
+		package main;
+		if ($sql =~ /from settings/) { return bless { rows => [ { app => 'cash' }, { app => 'libro_chequing' } ] }, 'MoveRows'; }
+		if ($sql =~ /from warehouse where kind='money' and account is not null/) { return bless { rows => [ { account => 'koho' } ] }, 'MoveRows'; }
+		if ($sql =~ /source_uuid=\?/) { return bless { rows => \@children }, 'MoveRows'; }
+		return bless { rows => [ $parent ] }, 'MoveRows';
+	};
+	local *subs::db_update = sub { my ($table, $fields, $where) = @_; push @updates, { fields => { %{$fields} }, where => { %{$where} } }; return 1 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *Manager::appointment_edit_ledger = sub { my ($c, $before, $sdata) = @_; push @edits, { %{$sdata} }; return 1 };
+	local *Manager::appointment_log_record = sub { push @logs, $_[0]; return 1 };
+	local *subs::cache_delete = sub { return 1 };
+	local $gb::budget_modes = {};
+	my $res = Manager::bank_transaction_account_update('coffee1', 'cash', 'companion');
+	is($res->{'ok'}, 1, 'a recorded row can move to another account');
+	is($res->{'account'}, 'cash', 'the target account rides back');
+	is($res->{'old_account'}, 'libro_chequing', 'the old account rides back');
+	my ($p_upd) = grep { ($_->{'where'}->{'uuid'} || '') eq 'coffee1' } @updates;
+	is($p_upd->{'fields'}->{'account'}, 'cash', 'the appointment account moves');
+	is($edits[0]->{'account'}, 'cash', 'the warehouse mirror edit carries the new account');
+	my ($c_upd) = grep { ($_->{'where'}->{'uuid'} || '') eq 'child1' } @updates;
+	is($c_upd->{'fields'}->{'account'}, 'cash', 'the child purchase row follows');
+	is($logs[0]->{'source'}, 'reconcile', 'the move is logged as a reconcile edit');
+	my $bad = Manager::bank_transaction_account_update('coffee1', 'nowhere', 'companion');
+	ok($bad->{'error'}, 'an account the house does not know is refused');
+	$parent->{'movement'} = 'transfer';
+	my $tr = Manager::bank_transaction_account_update('coffee1', 'cash', 'companion');
+	ok($tr->{'error'}, 'a transfer is not moved on one end');
+}
+
 # --- routes, templates and companion hooks -----------------------------------
 {
 	my %routes = map { $_->[2] => [ $_->[1], $_->[3] ] } JawnOS::Routes::manager_help->routes;
@@ -440,6 +560,7 @@ my $js = read_file("$root/public/js/manager/thejawn_companion.js");
 like($js, qr#/manager/accessibility/suggestions/act#, 'the panel posts suggestion actions');
 like($js, qr/thejawn_companion_has_suggestions/, 'the companion gets the has-suggestions class');
 like($js, qr/disposition = 'hold'/, 'a waiting suggestion keeps the speech bubble out of the way');
+like($js, qr/op === 'move'/, 'the companion reports a moved row');
 my $cfg_tpl = read_file("$root/templates/configure/accessibility_list.html.ep");
 like($cfg_tpl, qr/class="accessibility_app_account"/, 'the Configure pill has the tracked app account field');
 like($cfg_tpl, qr/class="accessibility_ledger_check"/, 'the Configure pill has Check ledger now');
@@ -450,6 +571,7 @@ my $topic = help::get('configure');
 my $body = join ' ', @{ $topic->{'body'} || [] };
 like($body, qr/Suggested actions/, 'the Configure help explains the companion suggestions');
 like($body, qr/libro_chequing/, 'the Configure help names the ledger account field');
+like($body, qr/ledger row inside the on-screen date range/, 'the Configure help explains the ledger-only row suggestion');
 like(read_file("$root/perl/Alarm.pl"), qr/accessibility_watcher/, 'the phone alarm tick runs the accessibility watcher');
 
 done_testing();

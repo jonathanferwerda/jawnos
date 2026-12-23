@@ -5284,12 +5284,19 @@ sub action_37757 {
 }
 
 # POST /manager/accessibility/suggestions/act
-# id + op (record or dismiss) from the companion's suggestion list.
+# id + op (record, update, mark, move or dismiss) from the companion's suggestion
+# list. app names a target account for a ledger-only move (or a selection app),
+# and to/voice carry through for selection actions.
 sub action_37758 {
 	my $c = shift;
 	my $id = $c->param('id') || '';
 	my $op = $c->param('op') || '';
-	my $result = eval { &Manager::accessibility_suggestions_act($id, $op) };
+	my %arg;
+	foreach my $key ( qw(app to voice) ) {
+		my $value = $c->param($key);
+		$arg{$key} = $value . '' if defined $value && !ref $value;
+	}
+	my $result = eval { &Manager::accessibility_suggestions_act($id, $op, \%arg) };
 	$result = { ok => 0, error => ($@ || 'the suggestion action failed') } unless ref $result eq 'HASH';
 	$c->render(json => $result);
 }

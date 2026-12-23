@@ -416,6 +416,15 @@ like($offer_sug->{'title'}, qr/Meet at noon/, 'the offer previews the picked tex
 	is($c->{'json'}->{'op'}, 'translate', 'the selection route passes op');
 	is($c->{'json'}->{'text'}, 'Hello', 'the selection route passes text');
 
+	local *Manager::accessibility_suggestions_act = sub {
+		my ($id, $op, $arg) = @_;
+		return { ok => 1, id => $id, op => $op, app => $arg->{'app'} };
+	};
+	my $sg = ModesCtl->new(id => 'led:1', op => 'move', app => 'cash');
+	Manager::action_37758($sg);
+	is($sg->{'json'}->{'ok'}, 1, 'the suggestion route action answers ok');
+	is($sg->{'json'}->{'app'}, 'cash', 'the suggestion route passes the target account');
+
 	local *Manager::accessibility_transcript_save = sub {
 		my ($arg) = @_;
 		return { ok => 1, app => $arg->{'app'}, package => $arg->{'package'} };

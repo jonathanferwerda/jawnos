@@ -107,4 +107,21 @@ my @outstanding = @{ $result->{'outstanding'} || [] };
 is(scalar @outstanding, 1, 'only the reversed 28 Nov leg is outstanding');
 is($outstanding[0]->{'total'}, 45, 'and it is the +45 left in libro');
 
+# A stated service charge is the only small remainder an e-transfer line may
+# take: an unrelated small row inside the window must stay outstanding.
+{
+	my $t = 1797500000000;
+	my @lines = ( { timestamp => $t, amount => -101.50,
+		description => 'e-Transfer - Out including Service Charge of $-1.50', service_charge => 1.50 } );
+	my @cands = (
+		{ uuid => 'main', timestamp => $t, total => -100 },
+		{ uuid => 'coffee', timestamp => $t + 3600000, total => -1.00 },
+	);
+	my $out = Manager::bank_reconcile_match(\@lines, \@cands);
+	is($lines[0]->{'record_amount'}, -1.50, 'the stated fee is left to record when its own row is missing');
+	ok(!$lines[0]->{'settled'}, 'an unrelated small row does not settle the transfer line');
+	is(scalar @{ $lines[0]->{'parts'} || [] }, 1, 'only the main move is taken');
+	is(scalar @{$out}, 1, 'the unrelated row stays outstanding');
+}
+
 done_testing();

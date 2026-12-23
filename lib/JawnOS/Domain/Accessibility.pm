@@ -853,7 +853,7 @@ sub accessibility_libro_lines($text) {
 		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
 		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
 	);
-	my ($date_ts, @lines, $file_balance);
+	my ($date_ts, @lines, $file_balance, $file_balance_ts);
 	foreach my $raw ( split /\n/, (defined $text ? $text : '') ) {
 		my $line = $raw;
 		$line =~ s/\r$//;
@@ -881,21 +881,33 @@ sub accessibility_libro_lines($text) {
 		my $description = substr($line, 0, $amt->{'start'});
 		$description =~ s/\s+$//g;
 		next unless length $description;
+		# Libro folds the e-transfer charge into the description ("Service Charge
+		# of $-1.50"); keep the magnitude so the matcher can reserve that exact
+		# remainder instead of pairing an unrelated small row.
+		my $service_charge;
+		if ($description =~ /service\s+charge\s+of\s+\$?\s*-?\s*\$?\s*([0-9][0-9,]*\.[0-9]{2})/i) {
+			my $fee = $1;
+			$fee =~ s/,//g;
+			$fee += 0;
+			$service_charge = abs($fee) if $fee != 0;
+		}
 		push @lines, {
 			timestamp   => $date_ts,
 			amount      => $amt->{'value'},
 			balance     => $bal->{'value'},
 			description => $description,
 			type        => ($description =~ /\be[\s-]?transfer\b/i ? 'Transfer' : ''),
+			(defined $service_charge ? (service_charge => $service_charge) : ()),
 		};
+		# The screen lists newest rows first, so the first row of the newest date
+		# is its closing balance. Comparing the date keeps same-day rows in screen
+		# order rather than depending on how the sort breaks a noon tie.
+		if (!defined $file_balance_ts || $date_ts > $file_balance_ts) {
+			$file_balance = $bal->{'value'};
+			$file_balance_ts = $date_ts;
+		}
 	}
-	# The screenshot lists newest rows first. Pick the balance of the newest
-	# dated row for the closing figure, then return lines oldest-first for the
-	# same matcher the CSV/OFX importer uses.
-	if (scalar @lines) {
-		my ($newest) = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @lines;
-		$file_balance = $newest->{'balance'};
-	}
+	# Return lines oldest-first for the same matcher the CSV/OFX importer uses.
 	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'description'} cmp $b->{'description'} } @lines;
 	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return (\@lines, $file_balance);

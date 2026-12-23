@@ -3880,6 +3880,7 @@ $(document).on('click', '.thejawn_suggestion_action', function (e) {
 			if (r.suggestions) { thejawnSuggestionsApply(r.suggestions); }
 			var done = '';
 			if (op === 'record') { done = thejawnSuggestionsT('Recorded.'); }
+			else if (op === 'move') { done = thejawnSuggestionsT('Moved.'); }
 			else if (op === 'note' || op === 'save_app' || op === 'save_note') { done = thejawnSuggestionsT('Saved.'); }
 			else if (op === 'speak') { done = thejawnSuggestionsT('Reading aloud.'); }
 			else if (op === 'translate') {

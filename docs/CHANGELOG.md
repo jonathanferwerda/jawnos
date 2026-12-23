@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6850 - accessibility: show ledger-only rows behind a balance delta
 - v0.1.6849 - navigation: a loose reading keeps the plate's mode; resume enables the toggle
 - v0.1.6848 - jawnos compositor: scene-tree capture, session lock and the padlock lock screen
 - v0.1.6847 - studio: capture channel cameras in the engine and share the capture with vision

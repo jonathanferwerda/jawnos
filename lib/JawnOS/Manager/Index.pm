@@ -98,6 +98,7 @@ our %SUB = (
 	'bank_line_date'                         => 'JawnOS/Manager/Part18.pm',
 	'bank_transaction_rescale'               => 'JawnOS/Manager/Part18.pm',
 	'bank_transaction_amount_update'         => 'JawnOS/Manager/Part18.pm',
+	'bank_transaction_account_update'        => 'JawnOS/Manager/Part18.pm',
 	'bank_transaction_mark_reconciled'       => 'JawnOS/Manager/Part18.pm',
 	'bank_reviewed_read'                     => 'JawnOS/Manager/Part18.pm',
 	'bank_reviewed_add'                      => 'JawnOS/Manager/Part18.pm',

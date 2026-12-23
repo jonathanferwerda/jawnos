@@ -880,6 +880,7 @@ sub bank_reconcile_match {
 		next unless &bank_line_transfer_like($line);
 		my $sign = $line->{'amount'} < 0 ? -1 : 1;
 		my $remaining = $line->{'amount'} + 0;
+		my $stated_fee = ($line->{'service_charge'} || 0) + 0;
 		my @parts;
 		my @near = sort { abs((($a->{'timestamp'} || 0) + 0) - $line->{'timestamp'}) <=> abs((($b->{'timestamp'} || 0) + 0) - $line->{'timestamp'}) }
 			grep {
@@ -898,6 +899,9 @@ sub bank_reconcile_match {
 		foreach my $candidate ( @near ) {
 			my $a = (($candidate->{'total'} || 0) + 0);
 			next if abs($a) > abs($remaining) + 0.005;
+			# the description names the e-transfer's service charge, so once the
+			# remainder is that fee only a row of that size may settle it
+			next if $stated_fee > 0 && abs(abs($remaining) - $stated_fee) <= 0.05 && abs(abs($a) - $stated_fee) > 0.05;
 			push @parts, $candidate;
 			$used->{$candidate->{'uuid'}} = 1;
 			$remaining -= $a;
@@ -1217,11 +1221,11 @@ sub bank_reconcile_result {
 	}
 	my $outstanding_total = 0;
 	$outstanding_total += (($_->{'total'} || 0) + 0) for @inside;
-	my $ledger_balance = &bank_ledger_balance($account, $end);
+	my $ledger_balance = 0 + sprintf('%.2f', &bank_ledger_balance($account, $end));
 	my $statement_balance = defined $file_balance ? $file_balance : '';
 	my $delta;
 	my $delta_defined = 0;
-	if (defined $file_balance) { $delta = $file_balance - $ledger_balance; $delta_defined = 1; }
+	if (defined $file_balance) { $delta = 0 + sprintf('%.2f', $file_balance - $ledger_balance); $delta_defined = 1; }
 	my $settings = &subs::settings_grabber({ app => $account, benign => 1 });
 	return {
 		account => $account,
@@ -1449,6 +1453,64 @@ sub bank_transaction_amount_update {
 		amount => $fig->{'amount'}, tax => $fig->{'tax'}, total => $fig->{'total'} };
 }
 
+# Move one recorded money transaction to another ledger account (the row, its
+# children and the warehouse mirror travel together) so a row the bank screen
+# does not show can be put on the account it was actually paid from. A transfer
+# is refused because its two ends would no longer agree.
+sub bank_transaction_account_update {
+	my ($uuid, $new_account, $source) = @_;
+	$uuid = '' unless defined $uuid && !ref $uuid;
+	return { ok => 0, error => 'No recorded transaction was named.' } unless length $uuid;
+	my $row = &subs::db_query('select * from appointments where uuid=?', $uuid)->hashes->[0];
+	return { ok => 0, error => 'That recorded transaction no longer exists.' } unless ref $row eq 'HASH';
+	return { ok => 0, error => 'Only a money transaction can be moved to another account.' }
+		unless (($row->{'type'} || '') eq 'transaction' && length($row->{'account'} || ''));
+	my $movement = $row->{'movement'} || '';
+	return { ok => 0, error => 'Only an expense or income can be moved to another account.' }
+		unless $movement eq 'expense' || $movement eq 'income';
+	my $target = (defined $new_account && !ref $new_account) ? &subs::unformat_name($new_account) : '';
+	$target = $new_account if !length $target && defined $new_account && !ref $new_account && $new_account =~ /^[a-z0-9_]+$/;
+	return { ok => 0, error => 'Choose an account to move it to.' } unless length $target;
+	my $old_account = $row->{'account'} || '';
+	my $old_key = &subs::unformat_name($old_account);
+	$old_key = $old_account unless length $old_key;
+	return { ok => 0, error => 'That row is already on that account.' } if $target eq $old_key;
+	my @setting_accounts = map { $_->{'app'} } @{ &subs::db_query('select distinct(app) from settings where (setting=? or setting=?) and value=?', 'pos', 'mab', 'account')->hashes || [] };
+	my @warehouse_accounts = map { $_->{'account'} } @{ &subs::db_query("select distinct account from warehouse where kind='money' and account is not null and account != ''")->hashes || [] };
+	my %known;
+	foreach my $name ( @setting_accounts, @warehouse_accounts ) {
+		next unless defined $name && length $name;
+		my $key = &subs::unformat_name($name);
+		$key = $name unless length $key;
+		$known{$key} = 1;
+	}
+	return { ok => 0, error => 'That account is not a known money account.' } unless $known{$target};
+	my $server_time = &subs::rightNow();
+	my %upd = ( account => $target, server_time => $server_time );
+	my $before = { %{$row} };
+	&subs::db_update('appointments', \%upd, { uuid => $uuid });
+	&appointment_edit_ledger(undef, $before, \%upd);
+	my $children = &subs::db_query("select * from appointments where source_uuid=? and type in ('purchase','sale')", $uuid)->hashes || [];
+	foreach my $child ( @{$children} ) {
+		&subs::db_update('appointments', { account => $target, server_time => $server_time }, { uuid => $child->{'uuid'} });
+	}
+	eval {
+		&Manager::appointment_log_record({
+			appointment_uuid => $uuid, app => $row->{'app'},
+			before => $before, after => { %{$before}, %upd },
+			kind => 'update', source => 'reconcile',
+		});
+	};
+	foreach my $acct ( $old_account, $target ) {
+		next unless defined $acct && length $acct;
+		foreach my $circumstance (keys %{$gb::budget_modes}) {
+			&subs::cache_delete({ app => $acct, context => 'budget', subcontext => $circumstance });
+		}
+		&subs::cache_delete({ app => $acct, context => 'template' });
+	}
+	return { ok => 1, moved => 1, uuid => $uuid, account => $target, old_account => $old_account };
+}
+
 # Stamp a recorded transaction as reconciled without moving any money:
 # the sign-flipped pairs (same amount, opposite sign) are the same charge
 # seen from the other side, so the figures stay exactly as recorded.
@@ -1669,22 +1731,80 @@ sub accessibility_ledger_check {
 			actions  => [ { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ],
 		};
 	}
-	# Ledger rows the screen does not show are counted, not suggested: a
-	# screen is one viewport, not a complete statement, so its outstanding
-	# rows are mostly older scrolling that never reached this frame. The
-	# Budget file import keeps the full outstanding list.
-	my $ledger_only_count = scalar @{ $result->{'outstanding'} || [] };
+	# Rows the screen does not show are mostly older scrolling in one viewport,
+	# so they are counted rather than listed. When the closing balance disagrees,
+	# though, a row inside the on-screen date span that is still only on the
+	# ledger is what the person needs to see: name it so they can move it to the
+	# account it was actually paid from, or dismiss it.
+	my $outstanding = ref $result->{'outstanding'} eq 'ARRAY' ? $result->{'outstanding'} : [];
+	my $ledger_only_count = scalar @{$outstanding};
 	my $delta_defined = $result->{'delta_defined'} ? 1 : 0;
-	my $delta = $delta_defined && defined $result->{'delta'} ? $result->{'delta'} + 0 : undef;
-	if ($delta_defined && defined $delta && abs($delta) >= 0.005 && !scalar @suggestions) {
+	my $delta = $delta_defined && defined $result->{'delta'} ? 0 + sprintf('%.2f', $result->{'delta'}) : undef;
+	my $ledger_balance = 0 + sprintf('%.2f', $result->{'ledger_balance'} || 0);
+	my $balance_fp = ($delta_defined && defined $delta)
+		? &subs::md5_sum(join '|', 'balance_delta', $account, sprintf('%.2f', $delta), sprintf('%.2f', defined $file_balance ? $file_balance : 0))
+		: '';
+	if ($delta_defined && defined $delta && abs($delta) >= 0.005) {
+		my $account_key = &subs::unformat_name($account || '');
+		$account_key = $account unless length $account_key;
+		my (@move_accounts, %seen_move);
+		foreach my $other ( @{ ref $result->{'accounts'} eq 'ARRAY' ? $result->{'accounts'} : [] } ) {
+			next unless defined $other && !ref $other && length $other;
+			my $key = &subs::unformat_name($other);
+			$key = $other unless length $key;
+			next if $key eq $account_key || $seen_move{$key}++;
+			push @move_accounts, $key;
+		}
+		my $anchor_ts = (defined $result->{'last_inventory_time'} && $result->{'last_inventory_time'} =~ /^\d+$/) ? $result->{'last_inventory_time'} + 0 : undef;
+		my $shown = 0;
+		foreach my $row ( sort { (($b->{'timestamp'} || 0) + 0) <=> (($a->{'timestamp'} || 0) + 0) } grep { ref $_ eq 'HASH' } @{$outstanding} ) {
+			last if $shown >= 6;
+			next if defined $anchor_ts && (($row->{'timestamp'} || 0) + 0) <= $anchor_ts;
+			my $total = ($row->{'total'} || 0) + 0;
+			next if abs($total) < 0.005;
+			my $fp = &subs::md5_sum(join '|', 'ledger_only', $account, $row->{'uuid'} || '', $total, ($row->{'timestamp'} || 0) + 0);
+			next if $reviewed->{$fp};
+			my $date = &bank_line_date($row->{'timestamp'});
+			my $label = $row->{'vendor'} || $row->{'item'} || $row->{'app'} || 'recorded row';
+			$label = &subs::format_name($label) if length $label;
+			my @actions = map { { id => 'move', label => &subs::format_name($_), app => $_ } } @move_accounts;
+			push @actions, { id => 'dismiss', label => 'Dismiss' };
+			push @suggestions, {
+				id          => 'led:' . $fp,
+				fingerprint => $fp,
+				kind        => 'ledger_only',
+				package     => $package,
+				account     => $account,
+				title       => sprintf('Not on %s: %s %s%.2f', $screen_name, $label, ($total < 0 ? '-' : '+'), abs($total)),
+				detail      => sprintf('%s · in the ledger, not on the screen%s', $date, (@move_accounts ? ' · move to:' : '')),
+				amount      => $total,
+				timestamp   => ($row->{'timestamp'} || 0) + 0,
+				date        => $date,
+				line        => {
+					uuid => $row->{'uuid'} || '',
+					timestamp => ($row->{'timestamp'} || 0) + 0,
+					total => $total,
+					account => $account,
+					app => $row->{'app'} || '',
+					vendor => $row->{'vendor'} || '',
+					item => $row->{'item'} || '',
+				},
+				actions     => \@actions,
+			};
+			$shown++;
+		}
+	}
+	if ($delta_defined && defined $delta && abs($delta) >= 0.005 && !scalar @suggestions
+		&& !($balance_fp && $reviewed->{$balance_fp})) {
 		push @suggestions, {
-			id      => 'bal:' . &subs::md5_sum(join '|', $account, $delta, $file_balance || ''),
-			kind    => 'balance_delta',
-			package => $package,
-			account => $account,
-			title   => sprintf('%s shows $%.2f; ledger is $%.2f', $screen_name, $file_balance || 0, $result->{'ledger_balance'} || 0),
-			detail  => sprintf('Difference: $%.2f', $delta),
-			actions => [ { id => 'dismiss', label => 'Dismiss' } ],
+			id          => 'bal:' . $balance_fp,
+			fingerprint => $balance_fp,
+			kind        => 'balance_delta',
+			package     => $package,
+			account     => $account,
+			title       => sprintf('%s shows $%.2f; ledger is $%.2f', $screen_name, $file_balance || 0, $ledger_balance),
+			detail      => sprintf('Difference: $%.2f', $delta),
+			actions     => [ { id => 'dismiss', label => 'Dismiss' } ],
 		};
 	}
 	@suggestions = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @suggestions;
@@ -1705,7 +1825,7 @@ sub accessibility_ledger_check {
 		delta_defined     => $delta_defined,
 		delta             => $delta,
 		statement_balance => defined $result->{'statement_balance'} ? $result->{'statement_balance'} : '',
-		ledger_balance    => $result->{'ledger_balance'} || 0,
+		ledger_balance    => $ledger_balance,
 		count             => scalar @suggestions,
 		suggestions       => \@suggestions,
 	};
@@ -1835,6 +1955,20 @@ sub accessibility_suggestions_act {
 			return { ok => 0, error => 'Unknown suggestion action.' };
 		}
 	}
+	elsif ($kind eq 'ledger_only') {
+		if ($op eq 'move') {
+			my $line = ref $found->{'line'} eq 'HASH' ? $found->{'line'} : {};
+			my $target = (defined $arg->{'app'} && !ref $arg->{'app'}) ? $arg->{'app'} : '';
+			my $res = &bank_transaction_account_update($line->{'uuid'} || '', $target, $payload->{'source'} || 'companion');
+			return { ok => 0, error => $res->{'error'} || 'The recorded transaction could not be moved.', suggestions => $payload } unless $res->{'ok'};
+			$extra{'moved'} = 1;
+			$extra{'uuid'} = $res->{'uuid'};
+			$extra{'account'} = $res->{'account'};
+		}
+		elsif ($op ne 'dismiss') {
+			return { ok => 0, error => 'Unknown suggestion action.' };
+		}
+	}
 	elsif ($op ne 'dismiss') {
 		return { ok => 0, error => 'Unknown suggestion action.' };
 	}
@@ -1845,6 +1979,19 @@ sub accessibility_suggestions_act {
 			my $samount = defined $sline->{'amount'} ? $sline->{'amount'} + 0 : ($found->{'amount'} || 0) + 0;
 			my $fingerprint = &subs::md5_sum(join '|', $saccount, $sline->{'timestamp'} || 0, $sline->{'description'} || '', $samount);
 			&bank_reviewed_add($fingerprint);
+		}
+		elsif ($kind eq 'ledger_only' || $kind eq 'balance_delta') {
+			my $fingerprint = $found->{'fingerprint'} || '';
+			&bank_reviewed_add($fingerprint) if length $fingerprint;
+			# dismissing the row that explained a balance difference also settles
+			# the generic difference card for this figure
+			if ($kind eq 'ledger_only' && $op eq 'dismiss'
+				&& $payload->{'delta_defined'} && abs(($payload->{'delta'} || 0) + 0) >= 0.005) {
+				my $bfp = &subs::md5_sum(join '|', 'balance_delta', $payload->{'account'} || '',
+					sprintf('%.2f', $payload->{'delta'} || 0),
+					sprintf('%.2f', $payload->{'statement_balance'} || 0));
+				&bank_reviewed_add($bfp);
+			}
 		}
 		@suggestions = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') ne $id) } @suggestions;
 	}
