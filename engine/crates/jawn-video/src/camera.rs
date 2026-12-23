@@ -391,6 +391,28 @@ impl Drop for CameraSubscriber {
     }
 }
 
+/// Whether a capture failure says another client holds the device.
+pub fn camera_error_is_busy(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("resource busy")
+        || lower.contains("device or resource busy")
+        || lower.contains("already in use")
+        || lower.contains("ebusy")
+}
+
+/// One sentence for a camera failure; a held device is named as busy so the
+/// page can show that status instead of the raw ffmpeg text.
+pub fn camera_error_message(device: &Path, error: &str) -> String {
+    if camera_error_is_busy(error) {
+        format!(
+            "camera {} is busy (another application is using it)",
+            device.display()
+        )
+    } else {
+        format!("camera capture failed: {error}")
+    }
+}
+
 /// Capture frames until stopped or the capture ends, then remove its slot.
 fn run_capture(
     hub: Arc<HubInner>,
@@ -403,7 +425,8 @@ fn run_capture(
     let mut source = match open(&config.device, config.width, config.height, config.fps) {
         Ok(source) => source,
         Err(error) => {
-            finish_capture(&hub, &key, &slot, &state, Some(error.to_string()));
+            let message = camera_error_message(&config.device, &error.to_string());
+            finish_capture(&hub, &key, &slot, &state, Some(message));
             return;
         }
     };
@@ -421,7 +444,7 @@ fn run_capture(
                 state.ready.notify_all();
             }
             Ok(None) => break Some("the camera source ended".to_string()),
-            Err(error) => break Some(format!("camera capture failed: {error}")),
+            Err(error) => break Some(camera_error_message(&config.device, &error.to_string())),
         }
     };
     drop(source);
@@ -597,6 +620,18 @@ mod tests {
         assert_eq!((frame.width(), frame.height()), (4, 4));
         drop(second);
         wait_for_empty(&hub);
+    }
+
+    #[test]
+    fn a_busy_camera_names_the_device_and_busy() {
+        assert!(camera_error_is_busy("ffmpeg: Device or resource busy"));
+        assert!(camera_error_is_busy("EBUSY"));
+        assert!(!camera_error_is_busy("no such device"));
+        let message = camera_error_message(Path::new("/dev/video0"), "Device or resource busy");
+        assert!(
+            message.contains("/dev/video0") && message.contains("busy"),
+            "the busy device is named: {message}"
+        );
     }
 
     #[test]

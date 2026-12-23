@@ -955,9 +955,17 @@ absent on the house box. The remaining unmeasured items are listed there.
   device is absent. A browser blob never reaches the engine.
 - `src/camera.rs` — `CameraHub`: one native V4L2 capture per device (its mode
   must match), fanned out to `CameraSubscriber` sources. A Studio program
-  source and the vision worker subscribe to the same capture; the last
-  subscriber leaving stops the ffmpeg child. The `cameras` action also reports
-  `active` captures with their subscriber count.
+  source, a Studio channel camera and the vision worker subscribe to the same
+  capture; the last subscriber leaving stops the ffmpeg child. A held device
+  reports `camera /dev/videoN is busy (another application is using it)`
+  instead of the raw ffmpeg error. The `cameras` action also reports `active`
+  captures with their subscriber count.
+- `src/camera_watch.rs` — `CameraWatch`: one hub subscriber per browser camera
+  channel, streaming JVID frames on a free loopback port. The engine actions
+  `camera_watch_start`, `camera_watch_stop` and `camera_watch_status` manage
+  them; the manager's `/manager/studio/camera` websocket relays the frames to
+  the page and stops the watch when the socket closes. A watch adopts the
+  active capture's mode, so Studio and vision share one physical capture.
 - `src/vision.rs` — `VisionWorker`: the always-on vision subscriber on the
   camera hub. Its first stage is a 32×24 luma frame-difference gate, measured
   through `video` actions `vision_start` / `vision_stop` / `vision_status`

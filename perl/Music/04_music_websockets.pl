@@ -3673,6 +3673,181 @@ sub studio_video_broadcast_format {
 	return 'jvid';
 }
 
+# ---- Studio camera: the engine's V4L2 capture on a websocket --------------
+#
+# The browser opens one Studio camera channel through this socket when the
+# engine can capture the device: text `{action:"start", id, device, width,
+# height, fps}` asks the engine for a camera watch, then the manager relays
+# its loopback JVID frames as binary messages (the same framing as the video
+# preview). Closing the socket stops the watch, so the camera hub releases the
+# capture when its last subscriber leaves. When the engine is absent or refuses
+# (a busy device names itself), the page falls back to getUserMedia.
+
+sub studio_camera_watch_request {
+	my ($d) = @_;
+	return ('the camera socket needs a start object', undef, undef)
+		unless ref $d eq 'HASH';
+	my $id = studio_video_id($d->{'id'});
+	return ('the camera watch needs a bounded id', undef, undef) unless defined $id;
+	my $device = $d->{'device'};
+	$device = '' unless defined $device && !ref $device;
+	return ('the camera watch needs a device under /dev/ (for example /dev/video0)', undef, undef)
+		unless $device =~ m{\A/dev/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z};
+	my %bounds = (
+		width  => [ 640, 16, 3840 ],
+		height => [ 480, 16, 2160 ],
+		fps    => [ 15, 1, 60 ],
+	);
+	my %spec = ( kind => 'camera', device => $device );
+	for my $key (qw(width height fps)) {
+		my ($default, $min, $max) = @{ $bounds{$key} };
+		my $value = $d->{$key};
+		$value = $default unless defined $value && !ref $value && length $value;
+		return ("the camera watch $key must be an integer from $min to $max", undef, undef)
+			unless !ref $value && $value =~ /\A\d+\z/ && $value >= $min && $value <= $max;
+		$spec{$key} = $value + 0;
+	}
+	return (undef, $id, \%spec);
+}
+
+Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
+	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
+	require JawnOS::Video::Engine;
+
+	my $st = { id => '', stream => undef, buffer => '', closed => 0 };
+
+	my $reply = sub {
+		my ($answer) = @_;
+		$answer = { ok => 0, error => 'the camera stream did not answer' }
+			unless ref $answer eq 'HASH';
+		eval { $c->tx->send({ text => encode_json($answer) }); };
+	};
+
+	my $close_stream = sub {
+		if (my $stream = $st->{'stream'}) {
+			$st->{'stream'} = undef;
+			eval { $stream->close; };
+		}
+	};
+
+	my $stop_watch = sub {
+		my $id = delete $st->{'id'};
+		return unless defined $id && length $id;
+		eval { &JawnOS::Video::Engine::video_engine_camera_watch_stop($id) };
+	};
+
+	# The engine keeps a stopped watch's sentence; relay it so a busy device or
+	# a capture failure reaches the page as words rather than a closed socket.
+	my $watch_error = sub {
+		my $id = $st->{'id'} // '';
+		return '' unless length $id;
+		my $status = eval { &JawnOS::Video::Engine::video_engine_camera_watch_status() };
+		return '' unless ref $status eq 'HASH' && ref $status->{'watches'} eq 'ARRAY';
+		for my $watch (@{ $status->{'watches'} }) {
+			next unless ref $watch eq 'HASH' && ($watch->{'id'} // '') eq $id;
+			my $error = $watch->{'error'};
+			return defined $error && !ref $error ? $error : '';
+		}
+		return '';
+	};
+
+	my $open_stream = sub {
+		my ($port) = @_;
+		return unless $port && !$st->{'stream'} && !$st->{'closed'};
+		Mojo::IOLoop->client({ host => '127.0.0.1', port => $port }, sub {
+			my ($loop, $err, $stream) = @_;
+			if ($err || !$stream) {
+				$reply->({ ok => 0, error => 'the camera stream could not be opened' });
+				$stop_watch->();
+				return;
+			}
+			if ($st->{'closed'}) { eval { $stream->close; }; return; }
+			$st->{'stream'} = $stream;
+			$st->{'buffer'} = '';
+			$stream->on(read => sub {
+				my ($stream, $bytes) = @_;
+				$st->{'buffer'} .= $bytes;
+				my ($frames, $rest, $error) = studio_video_frames($st->{'buffer'});
+				$st->{'buffer'} = $rest;
+				for my $frame (@$frames) {
+					next if length($c->tx->{write} // '') > 8 * 1024 * 1024;
+					eval { $c->tx->send({ binary => $frame }); };
+				}
+				if (defined $error) {
+					$reply->({ ok => 0, error => $error });
+					$st->{'closed'} = 1;
+					$close_stream->();
+					$stop_watch->();
+				}
+			});
+			$stream->on(close => sub {
+				return unless defined $st->{'stream'} && $st->{'stream'} == $stream;
+				$st->{'stream'} = undef;
+				return if $st->{'closed'};
+				$st->{'closed'} = 1;
+				my $error = $watch_error->();
+				$stop_watch->();
+				$reply->({ ok => 0, error => length $error ? $error : 'the camera stream stopped' });
+			});
+		});
+	};
+
+	$c->on(text => sub {
+		my ($c, $msg) = @_;
+		my $d = eval { decode_json $msg };
+		$d = {} unless ref $d eq 'HASH';
+		my $action = $d->{'action'} // '';
+		if ($action eq 'stop') {
+			$st->{'closed'} = 1;
+			$close_stream->();
+			$stop_watch->();
+			$reply->({ ok => 1 });
+			return;
+		}
+		if ($action ne 'start') {
+			$reply->({ ok => 0, error => 'the studio camera socket needs start or stop' });
+			return;
+		}
+		return if $st->{'id'};
+		my ($error, $id, $spec) = studio_camera_watch_request($d);
+		if (defined $error) { $reply->({ ok => 0, error => $error }); return; }
+		my $answer = eval { &JawnOS::Video::Engine::video_engine_camera_watch_start($id, $spec) };
+		$answer = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }
+			unless ref $answer eq 'HASH';
+		unless ($answer->{'ok'}) {
+			$reply->({ ok => 0, error => $answer->{'error'} // 'the video engine refused the camera' });
+			return;
+		}
+		my $watch = ref $answer->{'watch'} eq 'HASH' ? $answer->{'watch'} : {};
+		my $port = $watch->{'port'} // 0;
+		unless ($port =~ /\A\d+\z/ && $port > 0 && $port < 65536) {
+			eval { &JawnOS::Video::Engine::video_engine_camera_watch_stop($id) };
+			$reply->({ ok => 0, error => 'the camera stream has no port' });
+			return;
+		}
+		$st->{'id'} = $id;
+		$st->{'closed'} = 0;
+		my $fps = ref $watch->{'fps'} eq 'HASH' ? $watch->{'fps'}{'value'} : $watch->{'fps'};
+		$reply->({
+			ok => 1,
+			camera => {
+				id => $id,
+				device => $watch->{'device'} // $spec->{'device'},
+				width => $watch->{'width'} // $spec->{'width'},
+				height => $watch->{'height'} // $spec->{'height'},
+				fps => $fps // $spec->{'fps'},
+			},
+		});
+		$open_stream->($port);
+	});
+
+	$c->on(finish => sub {
+		$st->{'closed'} = 1;
+		$close_stream->();
+		$stop_watch->();
+	});
+});
+
 Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
 	require JawnOS::Video::Engine;

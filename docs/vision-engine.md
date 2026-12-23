@@ -195,7 +195,11 @@ gate starts it (`POST /manager/vision/start`), waits for `models` and
 `face_models`, and the gesture loop (`guide_feedback.js`) and gaze loop
 (`gaze_tracking.js`) read `GET /manager/vision/status` — hand landmarks and
 gesture, face features and eye-reading gaze — instead of running MediaPipe
-WebGL or face-api on a browser stream. The browser face check still runs for
+WebGL or face-api on a browser stream. Studio's channel camera uses the same
+hub through `camera_watch_start` and `/manager/studio/camera`, so Studio's
+monitor, tiles and recording and the vision worker share one capture; the
+engine adds an explicit busy sentence when another application holds the
+device. The browser face check still runs for
 the owner profile: `GET /manager/vision/frame` returns a packed RGBA frame
 from the worker’s camera hub, and face-api runs on that canvas. When the engine
 is absent, was built without the runtime, the models are missing or the camera

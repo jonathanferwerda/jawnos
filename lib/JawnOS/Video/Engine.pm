@@ -265,6 +265,33 @@ sub video_engine_vision_frame {
 	return video_engine_command({ cmd => 'video', action => 'vision_frame' });
 }
 
+# A browser-facing camera watch on the shared camera hub. The engine opens the
+# device (or joins the active capture's mode), streams JVID frames on a
+# loopback port, and forks the one capture with the vision worker. The id is
+# the browser's camera slot, bounded like a publish id.
+sub video_engine_camera_watch_start {
+	my ($id, $source) = @_;
+	return { ok => 0, error => 'a camera watch needs an id' }
+		unless defined $id && !ref $id && length $id;
+	my $request = {
+		cmd => 'video', action => 'camera_watch_start',
+		id => $id,
+		source => (ref $source eq 'HASH' ? $source : {}),
+	};
+	return video_engine_command($request);
+}
+
+sub video_engine_camera_watch_stop {
+	my ($id) = @_;
+	return { ok => 0, error => 'a camera watch stop needs an id' }
+		unless defined $id && !ref $id && length $id;
+	return video_engine_command({ cmd => 'video', action => 'camera_watch_stop', id => $id });
+}
+
+sub video_engine_camera_watch_status {
+	return video_engine_command({ cmd => 'video', action => 'camera_watch_status' });
+}
+
 # Change the live MJPEG broadcast encoder's quality in place. `q` is ffmpeg's
 # `-q:v` and `height` caps the output; the worker drops and respawns only the
 # encoder, keeping the listener, its port and every viewer. With no broadcast

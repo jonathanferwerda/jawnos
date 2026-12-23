@@ -42,6 +42,7 @@ var studioVideoPublishers = {};
 // list empty and the existing browser camera path untouched.
 var studioVideoEngineCameras = [];
 var studioVideoEngineCamerasAsked = false;
+var studioVideoEngineCamerasPending = null;
 if (typeof studioVideoEngineCameraDevice === 'undefined') {
 	var studioVideoEngineCameraDevice = '';
 }
@@ -147,14 +148,17 @@ function studioVideoEngineCameraLabel(cam) {
 }
 
 function studioVideoEngineCamerasLoad(force) {
-	if (studioVideoEngineCamerasAsked && !force) { return; }
+	if (studioVideoEngineCamerasAsked && !force) { return studioVideoEngineCamerasPending; }
 	studioVideoEngineCamerasAsked = true;
-	$.ajax({
+	var xhr = $.ajax({
 		url: '/manager/studio/cameras',
 		type: 'GET',
 		dataType: 'json',
 		timeout: 5000
-	}).done(function (reply) {
+	});
+	studioVideoEngineCamerasPending = xhr;
+	xhr.done(function (reply) {
+		studioVideoEngineCamerasPending = null;
 		if (reply && reply.ok && $.isArray(reply.cameras)) {
 			studioVideoEngineCameras = reply.cameras;
 			studioVideoSwitcherRender();
@@ -163,7 +167,270 @@ function studioVideoEngineCamerasLoad(force) {
 			studioVideoEngineCamerasAsked = false;
 		}
 	}).fail(function () {
+		studioVideoEngineCamerasPending = null;
 		studioVideoEngineCamerasAsked = false;
+	});
+	return xhr;
+}
+
+// Resolve with the engine's camera list once the one request has answered; a
+// page that has not asked yet asks now, and a failed request is an empty list
+// (the browser camera path stays the fallback).
+function studioVideoEngineCamerasReady() {
+	return new Promise(function (resolve) {
+		if (studioVideoEngineCamerasAsked && !studioVideoEngineCamerasPending) {
+			resolve(studioVideoEngineCameras || []);
+			return;
+		}
+		var xhr = studioVideoEngineCamerasPending || studioVideoEngineCamerasLoad(true);
+		if (!xhr || !xhr.done) { resolve(studioVideoEngineCameras || []); return; }
+		xhr.done(function (reply) {
+			resolve((reply && reply.ok && $.isArray(reply.cameras)) ? reply.cameras : (studioVideoEngineCameras || []));
+		}).fail(function () { resolve(studioVideoEngineCameras || []); });
+	});
+}
+
+// ---- engine camera channel stream ------------------------------------------
+// A channel's camera is captured by the engine when it can open the device: the
+// engine camera hub forks one capture between Studio and vision, and this page
+// paints the JVID frames on a canvas whose captureStream() is the channel's
+// video track (tiles, the program publish and MediaRecorder all keep working).
+// When the engine is absent or refuses, the browser getUserMedia path stays the
+// fallback.
+var studioCameraEngineStreams = {};
+var studioCameraEngineBusy = '';
+
+function studioCameraEngineText(s) {
+	return (typeof jawnosT === 'function') ? jawnosT(s) : s;
+}
+
+function studioCameraEngineNorm(s) {
+	return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+// Which native device matches the browser camera the channel picked. The
+// browser names a camera by its hashed deviceId and label; the engine names
+// the /dev/videoN node and its card name, so match by label and keep the
+// lowest node (the capture node, not the metadata companion).
+function studioCameraEngineDeviceMatch(label) {
+	var list = [];
+	$.each(studioVideoEngineCameras || [], function (_, cam) {
+		if (!cam || !cam.path) { return; }
+		var path = String(cam.path);
+		var name = String(cam.name || '');
+		var num = parseInt((path.match(/(\d+)$/) || [ 0, 0 ])[1], 10) || 0;
+		list.push({ path: path, name: name, num: num, key: studioCameraEngineNorm(name) || path });
+	});
+	list.sort(function (a, b) { return a.num - b.num; });
+	if (!list.length) { return ''; }
+	var want = studioCameraEngineNorm(label);
+	if (want) {
+		for (var i = 0; i < list.length; i++) {
+			var have = studioCameraEngineNorm(list[i].name);
+			if (have && (want.indexOf(have) >= 0 || have.indexOf(want) >= 0)) { return list[i].path; }
+		}
+	}
+	var seen = {};
+	var distinct = [];
+	$.each(list, function (_, d) {
+		if (seen[d.key]) { return; }
+		seen[d.key] = true;
+		distinct.push(d);
+	});
+	if (distinct.length === 1) { return distinct[0].path; }
+	return '';
+}
+
+// The browser's label for the plug's camera device, so the engine device can
+// be matched to the camera the channel picked.
+function studioCameraEngineBrowserLabel(plug) {
+	var id = plug && plug['id'] ? String(plug['id']) : '';
+	if (!(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices)) { return Promise.resolve(''); }
+	return navigator.mediaDevices.enumerateDevices().then(function (list) {
+		var label = '';
+		$.each(list || [], function (_, device) {
+			if (!device || device.kind !== 'videoinput') { return; }
+			if (id && String(device.deviceId) === id) { label = String(device.label || ''); return false; }
+		});
+		if (!label && !id) {
+			$.each(list || [], function (_, device) {
+				if (device && device.kind === 'videoinput' && device.label) { label = String(device.label); return false; }
+			});
+		}
+		return label;
+	}, function () { return ''; });
+}
+
+// The capture mode a channel asks of the engine (the channel settings cap it;
+// the default 640x480 at 15 fps is the browser camera's usual shape and cheap).
+function studioCameraEngineMode() {
+	var height = (typeof studioSettingNumber === 'function') ? studioSettingNumber('video_height', 0) : 0;
+	var fps = (typeof studioSettingNumber === 'function') ? studioSettingNumber('video_fps', 0) : 0;
+	if (!(fps > 0)) { fps = 15; }
+	if (fps > 30) { fps = 30; }
+	if (fps < 1) { fps = 1; }
+	var width = 640;
+	var out_h = 480;
+	if (height >= 1080) { width = 1920; out_h = 1080; }
+	else if (height >= 720) { width = 1280; out_h = 720; }
+	else if (height > 0 && height < 480) { width = 320; out_h = 240; }
+	return { width: width, height: out_h, fps: Math.round(fps) };
+}
+
+// Decode one JVID loopback frame (32-byte header + stride * height RGBA).
+function studioCameraEngineJvid(buffer) {
+	if (!buffer || buffer.byteLength < 32) { return null; }
+	var bytes = new Uint8Array(buffer);
+	if (bytes[0] !== 0x4a || bytes[1] !== 0x56 || bytes[2] !== 0x49 || bytes[3] !== 0x44) { return null; }
+	var view = new DataView(buffer);
+	if (view.getUint16(4) !== 1) { return null; }
+	var width = view.getUint32(8);
+	var height = view.getUint32(12);
+	var stride = view.getUint32(16);
+	if (!width || !height || stride < width * 4 || bytes.length < 32 + stride * height) { return null; }
+	return { width: width, height: height, stride: stride, bytes: bytes };
+}
+
+function studioCameraEngineStatus(text) {
+	if (typeof studioVideoSwitcherStatus === 'function') { studioVideoSwitcherStatus(text || ''); }
+}
+
+// The message a person sees when a device is held by another application.
+function studioCameraBusyText(error) {
+	var name = (error && error.name) ? String(error.name) : '';
+	var message = String((error && error.message) || error || '');
+	if (name === 'NotReadableError' || name === 'AbortError'
+		|| /busy|in use|could not start|resource/i.test(message)) {
+		return studioCameraEngineText('The camera is busy (another application is using it).');
+	}
+	return '';
+}
+
+function studioCameraEngineStop(ch) {
+	ch = String(ch);
+	var state = studioCameraEngineStreams[ch];
+	if (!state) { return; }
+	delete studioCameraEngineStreams[ch];
+	state.stopped = true;
+	if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+	if (state.socket) {
+		try { if (state.socket.readyState === 1) { state.socket.send(JSON.stringify({ action: 'stop' })); } } catch (e) {}
+		try { state.socket.close(); } catch (e) {}
+		state.socket = null;
+	}
+	if (state.stream) {
+		try { state.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+	}
+	if (state.track) { try { state.track.stop(); } catch (e) {} }
+	if (state.fail) { var fail = state.fail; state.fail = null; fail('stopped'); }
+	if (state.canvas) { state.canvas.width = 0; state.canvas.height = 0; }
+}
+
+// Open the channel's camera in the engine. Resolves with a MediaStream (one
+// canvas-captured video track) on the first frame, or null when the engine is
+// absent. A refusal rejects with the engine's sentence so the caller can show
+// a busy device and still try the browser fallback.
+function studioCameraEngineOpen(ch, plug) {
+	ch = String(ch);
+	studioCameraEngineStop(ch);
+	studioCameraEngineBusy = '';
+	if (typeof WebSocket !== 'function' || !navigator.mediaDevices) { return Promise.resolve(null); }
+	return studioVideoEngineCamerasReady().then(function () {
+		return studioCameraEngineBrowserLabel(plug);
+	}).then(function (label) {
+		var device = studioCameraEngineDeviceMatch(label);
+		if (!device) { return null; }
+		return new Promise(function (resolve, reject) {
+			var mode = studioCameraEngineMode();
+			var proto = (window.location.protocol === 'https:') ? 'wss://' : 'ws://';
+			var socket;
+			try { socket = new WebSocket(proto + window.location.host + '/manager/studio/camera'); }
+			catch (e) { reject(null); return; }
+			socket.binaryType = 'arraybuffer';
+			var state = { socket: socket, ch: ch, device: device, mode: mode, canvas: null, ctx: null, stream: null, track: null };
+			studioCameraEngineStreams[ch] = state;
+			var done = function (value) {
+				if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+				state.fail = null;
+				resolve(value);
+			};
+			var fail = function (why) {
+				if (state.failed) { return; }
+				state.failed = true;
+				if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+				state.fail = null;
+				studioCameraEngineStop(ch);
+				reject(why || null);
+			};
+			state.fail = fail;
+			state.timer = setTimeout(function () { fail('the engine camera did not answer'); }, 5000);
+			socket.onopen = function () {
+				try {
+					socket.send(JSON.stringify({
+						action: 'start', id: 'cam' + ch, device: device,
+						width: mode.width, height: mode.height, fps: mode.fps
+					}));
+				} catch (e) { fail('the engine camera could not be asked'); }
+			};
+			socket.onmessage = function (event) {
+				var data = event.data;
+				if (typeof data === 'string') {
+					var reply = null;
+					try { reply = JSON.parse(data); } catch (e) { reply = null; }
+					if (reply && reply.ok) { return; }
+					var why = (reply && reply.error) ? String(reply.error) : 'the engine camera was refused';
+					if (/already open|busy|in use/i.test(why)) { studioCameraEngineBusy = why; }
+					fail(why);
+					return;
+				}
+				var paint = function (buffer) {
+					if (state.failed || state.stopped) { return; }
+					var frame = studioCameraEngineJvid(buffer);
+					if (!frame) { return; }
+					if (!state.canvas) {
+						state.canvas = document.createElement('canvas');
+						state.canvas.width = frame.width;
+						state.canvas.height = frame.height;
+						state.ctx = state.canvas.getContext('2d');
+						if (!state.ctx) { fail('this browser cannot draw the engine camera'); return; }
+					}
+					var image = state.ctx.createImageData(frame.width, frame.height);
+					if (frame.stride === frame.width * 4) {
+						image.data.set(frame.bytes.subarray(32, 32 + frame.width * frame.height * 4));
+					}
+					else {
+						for (var y = 0; y < frame.height; y++) {
+							var from = 32 + y * frame.stride;
+							image.data.set(frame.bytes.subarray(from, from + frame.width * 4), y * frame.width * 4);
+						}
+					}
+					state.ctx.putImageData(image, 0, 0);
+					if (!state.stream) {
+						try {
+							state.stream = state.canvas.captureStream(mode.fps);
+							state.track = state.stream.getVideoTracks()[0];
+						} catch (e) { state.stream = null; state.track = null; }
+						if (!state.stream || !state.track) { fail('this browser cannot use the engine camera'); return; }
+						var out = new MediaStream();
+						out.addTrack(state.track);
+						done(out);
+					}
+				};
+				if (data instanceof ArrayBuffer) { paint(data); return; }
+				if (typeof Blob !== 'undefined' && data instanceof Blob) {
+					data.arrayBuffer().then(function (buffer) { paint(buffer); });
+				}
+			};
+			socket.onerror = function () { fail('the engine camera socket failed'); };
+			socket.onclose = function () {
+				if (state.stopped || state.failed) { return; }
+				if (state.stream) {
+					studioCameraEngineStop(ch);
+					studioCameraEngineStatus(studioCameraEngineBusy || studioCameraEngineText('The engine camera stream stopped.'));
+				}
+				else { fail(null); }
+			};
+		});
 	});
 }
 

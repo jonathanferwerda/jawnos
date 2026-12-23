@@ -683,6 +683,7 @@ async function studioInputStreamGrabber(channel,state) {
 	// while the track is not armed: opening the device lights its LED and may ask
 	// for permission, so only the two selected channels take this path.
 	if (state != 'rec' && state != 'loop' && state != 'preview') {
+		if (typeof studioCameraEngineStop === 'function') { studioCameraEngineStop(ch); }
 		if (mixer[ch].media.inRaw) {
 			mixer[ch].media.inRaw.getTracks().forEach(function(track) { track.stop(); });
 		}
@@ -760,8 +761,30 @@ async function studioInputStreamGrabber(channel,state) {
 	}
 
 	var stream;
+	// Engine first: when the engine can open this camera, its shared hub forks
+	// the one capture between Studio and the vision worker, and the page paints
+	// the engine's JVID frames on a canvas for the channel's video track. A
+	// missing engine or device falls through to getUserMedia.
+	var engine_error = '';
+	var engine_stream = null;
+	if (video && !screen_share && plug['type'] == 'usermedia'
+		&& typeof studioCameraEngineOpen === 'function') {
+		try { engine_stream = await studioCameraEngineOpen(ch, plug); }
+		catch (e) { engine_error = (e && e.message) ? String(e.message) : String(e || ''); engine_stream = null; }
+	}
+	if (engine_stream) {
+		stream = new MediaStream();
+		engine_stream.getVideoTracks().forEach(function (track) { stream.addTrack(track); });
+		// A camera+mic plug keeps its audio path; the picture works without it.
+		if (plug['av'] == 'av' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+			try {
+				var cam_audio = await navigator.mediaDevices.getUserMedia({ audio: audio, video: false });
+				cam_audio.getAudioTracks().forEach(function (track) { stream.addTrack(track); });
+			} catch (e) {}
+		}
+	}
 	try {
-		if (screen_share) {
+		if (!stream && screen_share) {
 			if (!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)) {
 				console.log('studio: this browser cannot share a screen');
 				mixer[ch].media.active = false;
@@ -774,11 +797,14 @@ async function studioInputStreamGrabber(channel,state) {
 					audio: true
 				});
 		}
-		else {
+		else if (!stream) {
 			stream = await navigator.mediaDevices.getUserMedia(constraints);
 		}
 	} catch (e) {
 		console.log('studio: could not open input for channel ' + ch, e);
+		var busy = (typeof studioCameraBusyText === 'function')
+			? (studioCameraBusyText(e) || studioCameraBusyText(engine_error)) : '';
+		if (busy && typeof studioCameraEngineStatus === 'function') { studioCameraEngineStatus(busy); }
 		mixer[ch].media.active = false;
 		return;
 	}

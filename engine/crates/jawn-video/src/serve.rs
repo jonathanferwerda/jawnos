@@ -19,6 +19,7 @@
 //! (`docs/video-engine.md` §4.3). With no master sample it falls back to a
 //! monotonic deadline at the plan's frame rate.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -33,6 +34,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::camera::CameraHub;
+use crate::camera_watch::{active_camera_mode, CameraWatch, CameraWatchConfig, CameraWatchStatus};
 use crate::hwaccel::{self, HwEncoder};
 use crate::vision::{VisionConfig, VisionStatus, VisionWorker};
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
@@ -503,6 +505,8 @@ pub struct Engine {
     cameras: CameraHub,
     /// The always-on vision camera consumer (motion gate; models later).
     vision: Option<VisionWorker>,
+    /// Browser-facing camera streams on the shared hub, by watch id.
+    camera_watches: BTreeMap<String, CameraWatch>,
     /// The state a worker publishes.
     shared: Arc<Shared>,
     /// Set to ask the worker to stop at its next check.
@@ -529,6 +533,7 @@ impl Engine {
             publish: Arc::new(PublishHub::new()),
             cameras: CameraHub::new(),
             vision: None,
+            camera_watches: BTreeMap::new(),
             shared: Arc::new(Shared {
                 inner: Mutex::new(SharedInner {
                     video_plan: VideoPlan::new(),
@@ -673,7 +678,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status, vision_frame or status",
+                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, camera_watch_start, camera_watch_stop, camera_watch_status, vision_start, vision_stop, vision_status, vision_frame or status",
             )
         }
     };
@@ -693,13 +698,16 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "remote_begin" | "remote_answer" | "remote_ice" | "remote_input" | "remote_camera"
         | "remote_poll" | "remote_close" => remote_command(engine, object, action),
         "cameras" => cameras_command(&engine.cameras),
+        "camera_watch_start" => camera_watch_start_command(engine, object),
+        "camera_watch_stop" => camera_watch_stop_command(engine, object),
+        "camera_watch_status" => camera_watch_status_command(engine),
         "vision_start" => vision_start_command(engine, object),
         "vision_stop" => vision_stop_command(engine),
         "vision_status" => vision_status_command(engine),
         "vision_frame" => vision_frame_command(engine),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, vision_start, vision_stop, vision_status, vision_frame or status"
+            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality, cameras, camera_watch_start, camera_watch_stop, camera_watch_status, vision_start, vision_stop, vision_status, vision_frame or status"
         )),
     }
 }
@@ -2113,10 +2121,15 @@ fn vision_start_command(engine: &mut Engine, object: &Map<String, Value>) -> Str
         }
     }
     engine.vision = None;
-    let config = match vision_config_from(object) {
+    let mut config = match vision_config_from(object) {
         Ok(config) => config,
         Err(message) => return error_line(message),
     };
+    if let Some((width, height, fps)) = active_camera_mode(&engine.cameras, &config.device) {
+        config.width = width;
+        config.height = height;
+        config.fps = fps;
+    }
     let worker = match VisionWorker::start(engine.cameras.clone(), config) {
         Ok(worker) => worker,
         Err(message) => return error_line(message),
@@ -2167,6 +2180,144 @@ fn vision_frame_command(engine: &Engine) -> String {
         .to_string(),
         Err(message) => error_line(message),
     }
+}
+
+/// The most browser camera streams one engine keeps open at once.
+const MAX_CAMERA_WATCHES: usize = 8;
+
+fn camera_watch_id(object: &Map<String, Value>) -> Result<String, String> {
+    let id = match object.get("id") {
+        Some(Value::String(text)) => text.trim(),
+        _ => "",
+    };
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+    {
+        return Err(
+            "camera watch \"id\" must be 1..64 characters of letters, digits, _ - . :"
+                .to_string(),
+        );
+    }
+    Ok(id.to_string())
+}
+
+/// Parse the camera a watch names: the same `source` shape a camera plan uses
+/// (`device`, `width`, `height`, `fps`); a non-camera kind is refused here.
+fn camera_watch_config_from(object: &Map<String, Value>) -> Result<CameraWatchConfig, String> {
+    let source = match object.get("source") {
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err("camera watch \"source\" must be an object".to_string()),
+        None => object,
+    };
+    if let Some(kind) = source.get("kind").and_then(Value::as_str) {
+        if kind != "camera" {
+            return Err(format!("the camera watch source must be a camera, not {kind:?}"));
+        }
+    }
+    match resolve_camera(source)? {
+        SourceSpec::Camera {
+            device,
+            width,
+            height,
+            fps,
+        } => Ok(CameraWatchConfig {
+            device,
+            width,
+            height,
+            fps,
+        }),
+        other => Err(format!(
+            "the camera watch source is not a camera: {}",
+            other.display_name()
+        )),
+    }
+}
+
+fn camera_watch_json(id: &str, status: &CameraWatchStatus) -> Value {
+    json!({
+        "id": id,
+        "running": status.running,
+        "device": status.device.to_string_lossy(),
+        "width": status.width,
+        "height": status.height,
+        "fps": {
+            "numerator": status.fps.numerator,
+            "denominator": status.fps.denominator,
+            "value": status.fps.as_f64(),
+        },
+        "port": status.port,
+        "frames": status.frames,
+        "error": status.error,
+    })
+}
+
+fn camera_watch_start_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let id = match camera_watch_id(object) {
+        Ok(id) => id,
+        Err(message) => return error_line(message),
+    };
+    let mut config = match camera_watch_config_from(object) {
+        Ok(config) => config,
+        Err(message) => return error_line(message),
+    };
+    if let Some(existing) = engine.camera_watches.get(&id) {
+        let status = existing.status();
+        if status.running && status.device == config.device {
+            return json!({
+                "ok": 1,
+                "watch": camera_watch_json(&id, &status),
+                "existing": true,
+            })
+            .to_string();
+        }
+    }
+    engine.camera_watches.remove(&id);
+    if engine.camera_watches.len() >= MAX_CAMERA_WATCHES {
+        return error_line("too many camera watches are open");
+    }
+    if let Some((width, height, fps)) = active_camera_mode(&engine.cameras, &config.device) {
+        config.width = width;
+        config.height = height;
+        config.fps = fps;
+    }
+    match CameraWatch::start(engine.cameras.clone(), config) {
+        Ok(watch) => {
+            let status = watch.status();
+            engine.camera_watches.insert(id.clone(), watch);
+            json!({
+                "ok": 1,
+                "watch": camera_watch_json(&id, &status),
+            })
+            .to_string()
+        }
+        Err(message) => error_line(message),
+    }
+}
+
+fn camera_watch_stop_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    if object.get("all").and_then(Value::as_bool).unwrap_or(false) {
+        let count = engine.camera_watches.len();
+        engine.camera_watches.clear();
+        return json!({"ok": 1, "stopped": count}).to_string();
+    }
+    let id = match camera_watch_id(object) {
+        Ok(id) => id,
+        Err(message) => return error_line(message),
+    };
+    let stopped = engine.camera_watches.remove(&id).is_some();
+    json!({"ok": 1, "stopped": if stopped { 1 } else { 0 }}).to_string()
+}
+
+fn camera_watch_status_command(engine: &Engine) -> String {
+    let watches: Vec<Value> = engine
+        .camera_watches
+        .iter()
+        .map(|(id, watch)| camera_watch_json(id, &watch.status()))
+        .collect();
+    json!({"ok": 1, "watches": watches}).to_string()
 }
 
 fn base64_encode(bytes: &[u8]) -> String {
@@ -8478,6 +8629,59 @@ mod tests {
             missing_dir["error"].as_str().unwrap_or("").contains("model directory"),
             "a missing model directory is refused before the camera opens: {missing_dir}"
         );
+    }
+
+    #[test]
+    fn camera_watch_commands_validate_and_list() {
+        let mut engine = Engine::new();
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"camera_watch_status"}"#,
+        ));
+        assert_eq!(status["ok"], 1, "{status}");
+        assert_eq!(status["watches"].as_array().map(|a| a.len()), Some(0));
+
+        let bad_id = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"camera_watch_start","id":"bad id!","source":{"kind":"camera","device":"/dev/video0"}}"#,
+        ));
+        assert_eq!(bad_id["ok"], 0, "{bad_id}");
+        assert!(
+            bad_id["error"].as_str().unwrap_or("").contains("id"),
+            "a bad watch id is refused: {bad_id}"
+        );
+
+        let non_camera = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"camera_watch_start","id":"cam1","source":{"kind":"test"}}"#,
+        ));
+        assert_eq!(non_camera["ok"], 0, "{non_camera}");
+        assert!(
+            non_camera["error"].as_str().unwrap_or("").contains("camera"),
+            "a non-camera source is refused: {non_camera}"
+        );
+
+        let bad_device = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"camera_watch_start","id":"cam1","source":{"kind":"camera","device":"/tmp/video0"}}"#,
+        ));
+        assert_eq!(bad_device["ok"], 0, "{bad_device}");
+        assert!(
+            bad_device["error"].as_str().unwrap_or("").contains("/dev/"),
+            "the device rule is enforced: {bad_device}"
+        );
+
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"camera_watch_stop","id":"cam1"}"#,
+        ));
+        assert_eq!(stopped["ok"], 1, "{stopped}");
+        assert_eq!(stopped["stopped"], 0, "stopping an unknown watch is harmless");
+        let no_id = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"camera_watch_stop"}"#,
+        ));
+        assert_eq!(no_id["ok"], 0, "{no_id}");
     }
 
     #[test]
