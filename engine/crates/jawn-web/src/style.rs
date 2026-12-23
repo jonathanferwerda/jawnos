@@ -4,7 +4,7 @@
 //! `color`, `background`/`background-color`, `font-size`, `text-align`,
 //! `margin`/`padding`/`border` (shorthand and sides), `width` (pixels or a
 //! percentage of the containing block), `min-width`/`max-width`, `height` and
-//! the single-line flexbox subset (`flex-direction`, `justify-content`,
+//! the flexbox subset (`flex-direction`, `flex-wrap`, `justify-content`,
 //! `align-items`, `gap`, `flex-grow`/`flex-shrink`/`flex-basis` and the `flex`
 //! shorthand). Inheritance covers `color`, `font-size` (as a text scale) and
 //! `text-align`.
@@ -31,6 +31,13 @@ pub enum FlexDirection {
     RowReverse,
     Column,
     ColumnReverse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlexWrap {
+    NoWrap,
+    Wrap,
+    WrapReverse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +107,8 @@ pub struct ComputedStyle {
     /// Optional explicit content height in pixels.
     pub height: Option<i32>,
     pub flex_direction: FlexDirection,
+    /// Whether a row flex container breaks its items onto multiple lines.
+    pub flex_wrap: FlexWrap,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
     /// Row gap between flex lines and column gap between items, in pixels.
@@ -140,6 +149,7 @@ impl ComputedStyle {
             max_width: None,
             height: None,
             flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
             align_items: AlignItems::Stretch,
             row_gap: 0,
@@ -171,6 +181,7 @@ impl ComputedStyle {
             max_width: None,
             height: None,
             flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
             align_items: AlignItems::Stretch,
             row_gap: 0,
@@ -325,6 +336,12 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "row-reverse" => style.flex_direction = FlexDirection::RowReverse,
             "column" => style.flex_direction = FlexDirection::Column,
             "column-reverse" => style.flex_direction = FlexDirection::ColumnReverse,
+            _ => {}
+        },
+        "flex-wrap" => match value.to_ascii_lowercase().as_str() {
+            "nowrap" => style.flex_wrap = FlexWrap::NoWrap,
+            "wrap" => style.flex_wrap = FlexWrap::Wrap,
+            "wrap-reverse" => style.flex_wrap = FlexWrap::WrapReverse,
             _ => {}
         },
         "justify-content" => match value.to_ascii_lowercase().as_str() {
@@ -1101,6 +1118,34 @@ mod tests {
         assert_eq!(inline.align_items, AlignItems::FlexEnd);
         assert_eq!(inline.row_gap, 2);
         assert_eq!(inline.column_gap, 6);
+    }
+
+    #[test]
+    fn parses_flex_wrap() {
+        let sheet = StyleSheet::parse(
+            "div { flex-wrap: wrap } .r { flex-wrap: wrap-reverse } .n { flex-wrap: nowrap }",
+        );
+        let wrap = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(wrap.flex_wrap, FlexWrap::Wrap);
+        let reverse = compute_style(
+            &el("div", &[("class", "r")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(reverse.flex_wrap, FlexWrap::WrapReverse);
+        let none = compute_style(
+            &el("div", &[("class", "n")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(none.flex_wrap, FlexWrap::NoWrap);
+        assert_eq!(ComputedStyle::initial().flex_wrap, FlexWrap::NoWrap);
+        assert_eq!(
+            ComputedStyle::for_tag("div", &ComputedStyle::initial()).flex_wrap,
+            FlexWrap::NoWrap
+        );
     }
 
     #[test]

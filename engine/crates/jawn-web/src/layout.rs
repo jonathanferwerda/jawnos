@@ -2,8 +2,9 @@
 //!
 //! This first slice lays out normal-flow blocks (width from the containing
 //! block, a declared `width` in pixels or percent, `min-width`/`max-width`
-//! clamping, margins/padding/borders, optional `height`), single-line flex
-//! containers (`flex-direction` row/column and their reverses, `justify-content`,
+//! clamping, margins/padding/borders, optional `height`), flex
+//! containers (`flex-direction` row/column and their reverses, `flex-wrap`,
+//! `justify-content`,
 //! `align-items`, `gap`, `flex-grow`/`flex-shrink`/`flex-basis`) and inline text
 //! runs with simple whitespace collapsing and word wrapping; an inline element
 //! paints its own background/border/padding box behind its run on each line
@@ -17,7 +18,8 @@ use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_style, AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent, Length,
+    compute_style, AlignItems, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
+    JustifyContent, Length,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -591,10 +593,137 @@ impl<'a> Layout<'a> {
         max_line.max(line)
     }
 
+    /// Lay out a row container: one line when `flex-wrap: nowrap`, otherwise
+    /// items are packed greedily into lines that fit the container width and
+    /// each line is laid out with the single-line algorithm. `wrap-reverse`
+    /// stacks the lines from the bottom up.
     fn layout_flex_row(
         &mut self,
         children: &[HtmlNode],
         items: &[FlexItem],
+        x: i32,
+        y: i32,
+        width: i32,
+        container: &ComputedStyle,
+        ancestors: &[&Element],
+        out: &mut Vec<Node>,
+    ) -> i32 {
+        if container.flex_wrap == FlexWrap::NoWrap {
+            let all: Vec<&FlexItem> = items.iter().collect();
+            return self.layout_flex_line(
+                children,
+                &all,
+                x,
+                y,
+                width,
+                container,
+                ancestors,
+                out,
+            );
+        }
+        let width = width.max(0);
+        let gap = container.column_gap.max(0);
+        let row_gap = container.row_gap.max(0);
+
+        // 1. Preferred outer widths, the same main sizes the single-line pass
+        // starts from before grow/shrink.
+        let mut outer: Vec<i32> = Vec::with_capacity(items.len());
+        for item in items {
+            let style = &item.style;
+            let preferred = match (&children[item.index], style.flex_basis, style.width) {
+                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale),
+                (HtmlNode::Element(_), Some(basis), _) => resolve_length(basis, width),
+                (HtmlNode::Element(_), None, Some(explicit)) => resolve_length(explicit, width),
+                (HtmlNode::Element(element), None, None) => {
+                    self.intrinsic_content_width(element, style, ancestors, width)
+                }
+            };
+            let content = self.clamp_flex_width(style, preferred, width);
+            outer.push(content + outer_horizontal(style, width));
+        }
+
+        // 2. Greedy packing: an item that alone exceeds the width gets a line.
+        let mut lines: Vec<Vec<usize>> = Vec::new();
+        let mut current: Vec<usize> = Vec::new();
+        let mut used = 0i32;
+        for (i, item_outer) in outer.iter().enumerate() {
+            let add = if current.is_empty() {
+                *item_outer
+            } else {
+                gap + *item_outer
+            };
+            if !current.is_empty() && used + add > width {
+                lines.push(std::mem::take(&mut current));
+                used = 0;
+            }
+            let first = current.is_empty();
+            current.push(i);
+            used += if first { *item_outer } else { gap + *item_outer };
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+
+        // 3. Each line keeps its own cross size (a declared container height
+        // does not stretch individual wrapped lines).
+        let line_container = ComputedStyle {
+            height: None,
+            ..*container
+        };
+        let mut cross_sizes: Vec<i32> = Vec::with_capacity(lines.len());
+        for line in &lines {
+            let refs: Vec<&FlexItem> = line.iter().map(|index| &items[*index]).collect();
+            let mut scratch = Vec::new();
+            let cross = self.layout_flex_line(
+                children,
+                &refs,
+                x,
+                0,
+                width,
+                &line_container,
+                ancestors,
+                &mut scratch,
+            );
+            cross_sizes.push(cross);
+        }
+        let reverse_lines = container.flex_wrap == FlexWrap::WrapReverse;
+        let mut offsets = vec![0i32; lines.len()];
+        let mut cursor = y;
+        if reverse_lines {
+            for line in (0..lines.len()).rev() {
+                offsets[line] = cursor;
+                cursor += cross_sizes[line] + row_gap;
+            }
+        } else {
+            for line in 0..lines.len() {
+                offsets[line] = cursor;
+                cursor += cross_sizes[line] + row_gap;
+            }
+        }
+        let total = cross_sizes.iter().sum::<i32>()
+            + row_gap.saturating_mul((lines.len() as i32 - 1).max(0));
+        for (line, indices) in lines.iter().enumerate() {
+            let refs: Vec<&FlexItem> = indices.iter().map(|index| &items[*index]).collect();
+            self.layout_flex_line(
+                children,
+                &refs,
+                x,
+                offsets[line],
+                width,
+                &line_container,
+                ancestors,
+                out,
+            );
+        }
+        total
+    }
+
+    /// Lay out one single-line row flex container (`items` in DOM order);
+    /// returns the line's cross size.
+    fn layout_flex_line(
+        &mut self,
+        children: &[HtmlNode],
+        items: &[&FlexItem],
         x: i32,
         y: i32,
         width: i32,
@@ -1705,6 +1834,85 @@ mod tests {
         assert_eq!(frame.pixel(29, 0), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(30, 0), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(39, 0), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn flex_wrap_breaks_items_onto_new_lines() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; flex-wrap: wrap; row-gap: 2px } \
+             .a { width: 30px; height: 10px; background: #ff0000; } \
+             .b { width: 30px; height: 10px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        // Each 30px item needs its own line in the 40px container.
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(29, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(30, 0), Color::WHITE);
+        assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(29, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 10), Color::WHITE, "row-gap between lines");
+        assert_eq!(document_height(&document, &sheet, 40), 22);
+    }
+
+    #[test]
+    fn flex_wrap_reverse_stacks_the_last_line_on_top() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; flex-wrap: wrap-reverse } \
+             .a { width: 30px; height: 10px; background: #ff0000; } \
+             .b { width: 30px; height: 10px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 9), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 10), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 19), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn flex_nowrap_keeps_one_line_and_shrinks_items() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex } \
+             .a { width: 30px; height: 10px; background: #ff0000; } \
+             .b { width: 30px; height: 10px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(39, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 10), Color::WHITE, "no second line without wrap");
+        assert_eq!(document_height(&document, &sheet, 40), 10);
+    }
+
+    #[test]
+    fn flex_wrap_centers_items_within_their_line() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"b\"></div><div class=\"c\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; flex-wrap: wrap; align-items: flex-start } \
+             .a { width: 25px; height: 6px; background: #ff0000; } \
+             .b { width: 25px; height: 12px; background: #00ff00; } \
+             .c { width: 25px; height: 6px; background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 50, 40);
+        // Line 1 holds .a + .b (25 + 25), so .c starts a second line at y = 12.
+        assert_eq!(frame.pixel(0, 6), Color::WHITE, "flex-start keeps .a short");
+        assert_eq!(frame.pixel(25, 11), Color::rgba(0, 255, 0, 255), ".b sets the line height");
+        assert_eq!(frame.pixel(0, 12), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(0, 17), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(0, 18), Color::WHITE);
+        assert_eq!(document_height(&document, &sheet, 50), 18);
     }
 
     #[test]

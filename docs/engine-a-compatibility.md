@@ -139,9 +139,10 @@ is green; their builds are comparisons, not the base.
    whitespace, after `-` and between CJK ideographs; fonts/shaping/bidi plug in
    behind the trait.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
-   direction, justify-content, align-items, gap, grow/shrink/basis and the
-   `flex` shorthand resolve in `src/style.rs` and lay out in `src/layout.rs`'s
-   row/column flex path.
+   direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
+   gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;
+   `src/layout.rs` lays out row/column flex and wraps row items onto stacked
+   flex lines.
    **DOM/events/forms basics started 2026-12-23:** `src/dom.rs` is a live
    arena DOM (mutation, id/tag/selector queries, style/layout invalidation,
    snapshot back to the layout tree), `src/events.rs` dispatches
@@ -242,7 +243,7 @@ is green; their builds are comparisons, not the base.
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
-   breadth (floats, flex wrap, grid);
+   breadth (floats, grid);
    images/replaced elements; form control layout/focus/IME; WebSocket host transports/cookies;
    profiles/IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
