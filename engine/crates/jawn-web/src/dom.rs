@@ -1403,6 +1403,14 @@ impl SelectorTarget for DomTarget<'_> {
     fn is_focused(&self) -> bool {
         self.dom.active_element() == Some(self.node)
     }
+
+    fn validity(&self) -> Option<bool> {
+        if self.dom.tag(self.node) == Some("form") {
+            self.dom.form_validity(self.node)
+        } else {
+            self.dom.control_validity(self.node)
+        }
+    }
 }
 
 fn escape_text(text: &str, out: &mut String) {
@@ -1817,5 +1825,26 @@ mod tests {
         assert!(dom.focus(text));
         assert!(dom.matches(text, "input:focus"));
         assert_eq!(dom.query_selector("input:focus"), Some(text));
+    }
+
+    #[test]
+    fn selector_validity_pseudo_classes_follow_constraints() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"a\" required><input id=\"b\" readonly required><input id=\"c\" required></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let a = dom.get_element_by_id("a").unwrap();
+        let readonly = dom.get_element_by_id("b").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        assert_eq!(dom.query_selector("input:invalid"), Some(a));
+        assert_eq!(dom.query_selector("form:invalid"), Some(form));
+        assert_eq!(dom.query_selector("input:valid"), None);
+        assert!(!dom.matches(readonly, "input:valid"));
+        assert!(!dom.matches(readonly, "input:invalid"));
+        dom.set_value(a, "x");
+        assert!(dom.matches(a, "input:valid"));
+        dom.set_value(c, "y");
+        assert!(dom.matches(form, "form:valid"));
+        assert_eq!(dom.query_selector("input:valid"), Some(a));
     }
 }

@@ -729,6 +729,20 @@ channel) remain.
   `cascade_matches_sibling_combinators_and_pseudo_classes`,
   `radio_check_marks_and_multiple_select_paint`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 validity and focus navigation started 2026-12-23:** `:valid`/`:invalid`
+  evaluate constraint validation on controls and forms in both the parsed
+  tree (`Selector::matches_tree`) and the live DOM (`control_validity`/
+  `form_validity` share `control_value_valid`, with disabled, readonly,
+  button and hidden controls barred); `tab_order`, `focus_next` and
+  `focus_previous` walk positive `tabindex` ascending then natural order,
+  keeping negative `tabindex` programmatic and skipping disabled and hidden
+  inputs. Tests: the crate's css/dom/forms/layout tests
+  (`control_and_form_validity_state`,
+  `tab_order_follows_tabindex_and_moves_focus`,
+  `selector_validity_pseudo_classes_follow_constraints`,
+  `matches_tree_checks_validity_pseudo_classes`,
+  `cascade_matches_validity_pseudo_classes`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

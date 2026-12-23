@@ -312,97 +312,55 @@ impl Dom {
     }
 
     /// Controls that fail the basic constraints (`required`, `email`,
-    /// `minlength`/`maxlength`, number `min`/`max`). Disabled controls are
-    /// barred from constraint validation.
+    /// `pattern`, `minlength`/`maxlength`, number `min`/`max`). Disabled and
+    /// readonly controls are barred from constraint validation.
     pub fn validate_form(&self, form: NodeId) -> Vec<NodeId> {
         let mut invalid = Vec::new();
         for control in self.form_elements(form) {
-            if self.is_disabled(control) {
-                continue;
-            }
-            if !self.control_is_valid(control) {
+            if self.control_validity(control) == Some(false) {
                 invalid.push(control);
             }
         }
         invalid
     }
 
-    fn control_is_valid(&self, control: NodeId) -> bool {
-        let tag = self.tag(control).unwrap_or("");
-        let kind = self.input_type(control);
-        if tag == "button" {
-            return true;
+    /// Constraint validation state of a control: `None` when the element is
+    /// not a validated control (disabled, readonly, button, hidden input, ...).
+    pub fn control_validity(&self, control: NodeId) -> Option<bool> {
+        let tag = self.tag(control)?;
+        if !matches!(tag, "input" | "textarea" | "select") {
+            return None;
         }
-        let value = self.value(control).unwrap_or_default();
-        let required = self.has_attr(control, "required");
-        if required {
-            let empty = if tag == "input" && (kind == "checkbox" || kind == "radio") {
-                !self.checked(control)
-            } else {
-                value.trim().is_empty()
-            };
-            if empty {
-                return false;
-            }
-        }
-        if tag == "input" && kind == "email" && !value.trim().is_empty() {
-            return value.contains('@');
+        if self.is_disabled(control) || self.has_attr(control, "readonly") {
+            return None;
         }
         if tag == "input"
             && matches!(
-                kind.as_str(),
-                "text" | "search" | "url" | "tel" | "email" | "password"
+                self.input_type(control).as_str(),
+                "hidden" | "button" | "submit" | "reset" | "image"
             )
         {
-            if let Some(pattern) = self.attr(control, "pattern") {
-                if !pattern.is_empty() && !matches_pattern(pattern, &value) {
-                    return false;
-                }
-            }
+            return None;
         }
-        if tag == "input" || tag == "textarea" {
-            if !value.is_empty() {
-                let length = value.chars().count() as i64;
-                if let Some(min) = self
-                    .attr(control, "minlength")
-                    .and_then(|text| text.trim().parse::<i64>().ok())
-                {
-                    if length < min {
-                        return false;
-                    }
-                }
-                if let Some(max) = self
-                    .attr(control, "maxlength")
-                    .and_then(|text| text.trim().parse::<i64>().ok())
-                {
-                    if length > max {
-                        return false;
-                    }
-                }
-            }
+        Some(self.control_is_valid(control))
+    }
+
+    /// Constraint validation state of a form; a form with no controls is valid.
+    pub fn form_validity(&self, form: NodeId) -> Option<bool> {
+        if self.tag(form) != Some("form") {
+            return None;
         }
-        if tag == "input" && kind == "number" && !value.trim().is_empty() {
-            let Ok(number) = value.trim().parse::<f64>() else {
-                return false;
-            };
-            if let Some(min) = self
-                .attr(control, "min")
-                .and_then(|text| text.trim().parse::<f64>().ok())
-            {
-                if number < min {
-                    return false;
-                }
-            }
-            if let Some(max) = self
-                .attr(control, "max")
-                .and_then(|text| text.trim().parse::<f64>().ok())
-            {
-                if number > max {
-                    return false;
-                }
-            }
-        }
-        true
+        Some(self.validate_form(form).is_empty())
+    }
+
+    fn control_is_valid(&self, control: NodeId) -> bool {
+        let tag = self.tag(control).unwrap_or("");
+        let kind = self.input_type(control);
+        let value = self.value(control).unwrap_or_default();
+        let checked = self.checked(control);
+        control_value_valid(tag, &kind, &value, checked, |name| {
+            self.attr(control, name).map(|value| value.to_string())
+        })
     }
 
     /// Submit a form: validate, dispatch a cancelable `submit`, then return
@@ -547,11 +505,83 @@ impl Dom {
         if self.is_disabled(node) {
             return false;
         }
+        if self.tag(node) == Some("input") && self.input_type(node) == "hidden" {
+            return false;
+        }
+        if self.has_attr(node, "tabindex") {
+            return true;
+        }
         match self.tag(node) {
             Some("input") | Some("textarea") | Some("select") | Some("button") => true,
             Some("a") => self.has_attr(node, "href"),
-            _ => self.has_attr(node, "tabindex"),
+            _ => false,
         }
+    }
+
+    fn tab_index(&self, node: NodeId) -> i32 {
+        self.attr(node, "tabindex")
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Sequential focus order: positive `tabindex` ascending (ties in document
+    /// order), then natural order (`tabindex=0` or unset). Negative `tabindex`
+    /// elements stay programmatically focusable but out of the tab sequence.
+    pub fn tab_order(&self) -> Vec<NodeId> {
+        let mut positive: Vec<(i32, usize, NodeId)> = Vec::new();
+        let mut natural: Vec<NodeId> = Vec::new();
+        for (order, node) in self.elements_by_tag_name("*").into_iter().enumerate() {
+            if !self.is_focusable(node) {
+                continue;
+            }
+            let index = self.tab_index(node);
+            if index > 0 {
+                positive.push((index, order, node));
+            } else if index == 0 {
+                natural.push(node);
+            }
+        }
+        positive.sort_by_key(|(index, order, _)| (*index, *order));
+        positive
+            .into_iter()
+            .map(|(_, _, node)| node)
+            .chain(natural)
+            .collect()
+    }
+
+    /// Move focus to the next tab-order element (wrapping around).
+    pub fn focus_next(&mut self) -> Option<NodeId> {
+        let order = self.tab_order();
+        if order.is_empty() {
+            return None;
+        }
+        let next = match self
+            .active_element
+            .and_then(|active| order.iter().position(|&node| node == active))
+        {
+            Some(position) => order[(position + 1) % order.len()],
+            None => order[0],
+        };
+        self.focus(next);
+        Some(next)
+    }
+
+    /// Move focus to the previous tab-order element (wrapping around).
+    pub fn focus_previous(&mut self) -> Option<NodeId> {
+        let order = self.tab_order();
+        if order.is_empty() {
+            return None;
+        }
+        let previous = match self
+            .active_element
+            .and_then(|active| order.iter().position(|&node| node == active))
+        {
+            Some(0) => order[order.len() - 1],
+            Some(position) => order[position - 1],
+            None => order[order.len() - 1],
+        };
+        self.focus(previous);
+        Some(previous)
     }
 
     pub fn active_element(&self) -> Option<NodeId> {
@@ -806,6 +836,75 @@ fn match_pattern_atoms(atoms: &[PatternAtom], text: &[char]) -> bool {
             false
         }
     }
+}
+
+/// Shared constraint validation for a live control or a parsed-tree snapshot.
+pub(crate) fn control_value_valid(
+    tag: &str,
+    kind: &str,
+    value: &str,
+    checked: bool,
+    attr: impl Fn(&str) -> Option<String>,
+) -> bool {
+    if tag == "button" {
+        return true;
+    }
+    if attr("required").is_some() {
+        let empty = if tag == "input" && (kind == "checkbox" || kind == "radio") {
+            !checked
+        } else {
+            value.trim().is_empty()
+        };
+        if empty {
+            return false;
+        }
+    }
+    if tag == "input" && kind == "email" && !value.trim().is_empty() && !value.contains('@') {
+        return false;
+    }
+    if tag == "input"
+        && matches!(
+            kind,
+            "text" | "search" | "url" | "tel" | "email" | "password"
+        )
+    {
+        if let Some(pattern) = attr("pattern") {
+            if !pattern.is_empty() && !matches_pattern(&pattern, value) {
+                return false;
+            }
+        }
+    }
+    if tag == "input" || tag == "textarea" {
+        if !value.is_empty() {
+            let length = value.chars().count() as i64;
+            if let Some(min) = attr("minlength").and_then(|text| text.trim().parse::<i64>().ok()) {
+                if length < min {
+                    return false;
+                }
+            }
+            if let Some(max) = attr("maxlength").and_then(|text| text.trim().parse::<i64>().ok()) {
+                if length > max {
+                    return false;
+                }
+            }
+        }
+    }
+    if tag == "input" && kind == "number" && !value.trim().is_empty() {
+        let Ok(number) = value.trim().parse::<f64>() else {
+            return false;
+        };
+        if let Some(min) = attr("min").and_then(|text| text.trim().parse::<f64>().ok()) {
+            if number < min {
+                return false;
+            }
+        }
+        if let Some(max) = attr("max").and_then(|text| text.trim().parse::<f64>().ok()) {
+            if number > max {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -1093,5 +1192,65 @@ mod tests {
         assert!(matches_pattern("\\d+", "123"));
         assert!(matches_pattern("[^0-9]+", "abc"));
         assert!(matches_pattern("\\w+@\\w+\\.\\w+", "a@b.c"));
+    }
+
+    #[test]
+    fn control_and_form_validity_state() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"req\" name=\"req\" required><input id=\"ro\" name=\"ro\" required readonly><input id=\"dis\" name=\"dis\" required disabled><button id=\"btn\" type=\"button\">B</button><input id=\"hid\" type=\"hidden\" required></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let req = dom.get_element_by_id("req").unwrap();
+        let readonly = dom.get_element_by_id("ro").unwrap();
+        let disabled = dom.get_element_by_id("dis").unwrap();
+        let button = dom.get_element_by_id("btn").unwrap();
+        let hidden = dom.get_element_by_id("hid").unwrap();
+        assert_eq!(dom.control_validity(req), Some(false));
+        assert_eq!(dom.control_validity(readonly), None);
+        assert_eq!(dom.control_validity(disabled), None);
+        assert_eq!(dom.control_validity(button), None);
+        assert_eq!(dom.control_validity(hidden), None);
+        assert_eq!(dom.form_validity(form), Some(false));
+        assert_eq!(dom.validate_form(form), vec![req]);
+        dom.set_value(req, "ok");
+        assert_eq!(dom.control_validity(req), Some(true));
+        assert_eq!(dom.form_validity(form), Some(true));
+        assert_eq!(dom.form_validity(req), None);
+    }
+
+    #[test]
+    fn tab_order_follows_tabindex_and_moves_focus() {
+        let mut dom = Dom::parse(
+            "<form><input id=\"a\" name=\"a\"><button id=\"b\">B</button><a id=\"link\" href=\"/x\">L</a><div id=\"neg\" tabindex=\"-1\"></div><span id=\"zero\" tabindex=\"0\"></span><input id=\"last\" tabindex=\"2\"><input id=\"first\" tabindex=\"1\"><input id=\"disabled\" disabled><input id=\"hidden\" type=\"hidden\"></form>",
+        );
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let link = dom.get_element_by_id("link").unwrap();
+        let neg = dom.get_element_by_id("neg").unwrap();
+        let zero = dom.get_element_by_id("zero").unwrap();
+        let last = dom.get_element_by_id("last").unwrap();
+        let first = dom.get_element_by_id("first").unwrap();
+        let disabled = dom.get_element_by_id("disabled").unwrap();
+        let hidden = dom.get_element_by_id("hidden").unwrap();
+        assert_eq!(dom.tab_order(), vec![first, last, a, b, link, zero]);
+        assert!(!dom.is_focusable(disabled));
+        assert!(!dom.is_focusable(hidden));
+        assert!(dom.is_focusable(neg));
+        assert_eq!(dom.focus_next(), Some(first));
+        assert_eq!(dom.active_element(), Some(first));
+        assert_eq!(dom.focus_next(), Some(last));
+        assert_eq!(dom.focus_next(), Some(a));
+        assert_eq!(dom.focus_next(), Some(b));
+        assert_eq!(dom.focus_next(), Some(link));
+        assert_eq!(dom.focus_next(), Some(zero));
+        assert_eq!(dom.focus_next(), Some(first), "wraps to the start");
+        assert_eq!(dom.focus_previous(), Some(zero), "wraps to the end");
+        assert_eq!(dom.focus_previous(), Some(link));
+        assert!(dom.focus(neg));
+        assert_eq!(
+            dom.focus_next(),
+            Some(first),
+            "off-sequence active restarts at the first"
+        );
     }
 }

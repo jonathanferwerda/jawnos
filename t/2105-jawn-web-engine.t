@@ -156,6 +156,14 @@ like(read_file("$crate/src/forms.rs"), qr/fn matches_pattern/,
 	'pattern constraints validate text inputs');
 like(read_file("$crate/src/layout.rs"), qr/fn select_label/,
 	'and multiple select labels join');
+like(read_file("$crate/src/forms.rs"), qr/pub fn control_validity/,
+	'controls expose constraint validity');
+like(read_file("$crate/src/forms.rs"), qr/pub fn tab_order/,
+	'focus order follows tabindex');
+like(read_file("$crate/src/forms.rs"), qr/pub fn focus_next/,
+	'and tab navigation moves focus');
+like(read_file("$crate/src/css.rs"), qr/fn tree_control_validity/,
+	'parsed-tree selectors check validity');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -175,6 +183,8 @@ like($doc, qr/A2 pseudo-classes and form-control painting started 2026-12-23/,
 	'and the pseudo-class/control painting slice');
 like($doc, qr/A2 cascade and form extras started 2026-12-23/,
 	'and the cascade/form extras slice');
+like($doc, qr/A2 validity and focus navigation started 2026-12-23/,
+	'and the validity/focus navigation slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -212,6 +222,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 cascade and form extras started 2026-12-23/,
 	'and its cascade/form extras slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 validity and focus navigation started 2026-12-23/,
+	'and its validity/focus navigation slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -232,7 +245,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 29 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 34 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -275,6 +288,16 @@ SKIP: {
 		'the cascade sibling test ran');
 	like($out, qr/radio_check_marks_and_multiple_select_paint/,
 		'the radio/multiple-select painting test ran');
+	like($out, qr/control_and_form_validity_state/,
+		'the control/form validity test ran');
+	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
+		'the tab-order focus test ran');
+	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
+		'the DOM validity pseudo-class test ran');
+	like($out, qr/matches_tree_checks_validity_pseudo_classes/,
+		'the tree validity pseudo-class test ran');
+	like($out, qr/cascade_matches_validity_pseudo_classes/,
+		'the cascade validity test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/tcp_transport_fetches_a_plain_http_response/,

@@ -57,6 +57,12 @@ pub trait SelectorTarget {
     fn is_focused(&self) -> bool {
         false
     }
+
+    /// `:valid` / `:invalid`: `Some(true)`/`Some(false)` for a validated
+    /// control or form, `None` when constraint validation does not apply.
+    fn validity(&self) -> Option<bool> {
+        None
+    }
 }
 
 impl SelectorTarget for Element {
@@ -142,6 +148,8 @@ pub enum PseudoClass {
     LastChild,
     Empty,
     Focus,
+    Valid,
+    Invalid,
     Not(Box<CompoundSelector>),
 }
 
@@ -154,6 +162,8 @@ impl PseudoClass {
             PseudoClass::LastChild => element.is_last_child(),
             PseudoClass::Empty => element.is_empty(),
             PseudoClass::Focus => element.is_focused(),
+            PseudoClass::Valid => element.validity() == Some(true),
+            PseudoClass::Invalid => element.validity() == Some(false),
             PseudoClass::Not(inner) => !inner.matches(element),
         }
     }
@@ -439,6 +449,123 @@ impl SelectorTarget for ElementTreeTarget<'_> {
     fn is_empty(&self) -> bool {
         self.element.children.is_empty()
     }
+
+    fn validity(&self) -> Option<bool> {
+        if self.element.tag == "form" {
+            let mut valid = true;
+            let mut chain: Vec<&Element> = self.ancestors.to_vec();
+            chain.push(self.element);
+            walk_form_children_validity(&self.element.children, &chain, &mut valid);
+            return Some(valid);
+        }
+        tree_control_validity(self.element, self.ancestors)
+    }
+}
+
+fn tree_control_validity(element: &Element, ancestors: &[&Element]) -> Option<bool> {
+    let tag = element.tag.as_str();
+    if !matches!(tag, "input" | "textarea" | "select") {
+        return None;
+    }
+    let kind = if tag == "input" {
+        element
+            .attr("type")
+            .unwrap_or("text")
+            .to_ascii_lowercase()
+    } else {
+        String::new()
+    };
+    if tag == "input"
+        && matches!(
+            kind.as_str(),
+            "hidden" | "button" | "submit" | "reset" | "image"
+        )
+    {
+        return None;
+    }
+    if element.attr("disabled").is_some()
+        || element.attr("readonly").is_some()
+        || ancestors.iter().any(|ancestor| {
+            ancestor.tag == "fieldset" && ancestor.attr("disabled").is_some()
+        })
+    {
+        return None;
+    }
+    let (value, checked) = if tag == "input" {
+        let checked = element.attr("checked").is_some();
+        let value = if kind == "checkbox" || kind == "radio" {
+            element.attr("value").unwrap_or("on").to_string()
+        } else {
+            element.attr("value").unwrap_or("").to_string()
+        };
+        (value, checked)
+    } else if tag == "textarea" {
+        (element.text_content(), false)
+    } else {
+        let options = select_options_in_tree(element);
+        let multiple = element.attr("multiple").is_some();
+        let mut value = String::new();
+        for option in &options {
+            if option.attr("selected").is_some() {
+                value = option_value_in_tree(option);
+                break;
+            }
+        }
+        if !multiple && value.is_empty() && !options.is_empty() {
+            value = option_value_in_tree(options[0]);
+        }
+        (value, false)
+    };
+    Some(crate::forms::control_value_valid(
+        tag,
+        &kind,
+        &value,
+        checked,
+        |name| element.attr(name).map(|value| value.to_string()),
+    ))
+}
+
+fn walk_form_children_validity(
+    children: &[HtmlNode],
+    ancestors: &[&Element],
+    valid: &mut bool,
+) {
+    for child in children {
+        if let HtmlNode::Element(element) = child {
+            if let Some(control_valid) = tree_control_validity(element, ancestors) {
+                if !control_valid {
+                    *valid = false;
+                }
+            }
+            let mut next: Vec<&Element> = ancestors.to_vec();
+            next.push(element);
+            walk_form_children_validity(&element.children, &next, valid);
+        }
+    }
+}
+
+fn select_options_in_tree(element: &Element) -> Vec<&Element> {
+    fn collect<'a>(nodes: &'a [HtmlNode], out: &mut Vec<&'a Element>) {
+        for node in nodes {
+            if let HtmlNode::Element(element) = node {
+                if element.tag == "option" {
+                    out.push(element);
+                } else {
+                    collect(&element.children, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(&element.children, &mut out);
+    out
+}
+
+fn option_value_in_tree(option: &Element) -> String {
+    option
+        .attr("value")
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| option.text_content())
 }
 
 fn element_children(parent: &Element) -> Vec<&Element> {
@@ -778,6 +905,8 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
                     "last-child" => PseudoClass::LastChild,
                     "empty" => PseudoClass::Empty,
                     "focus" => PseudoClass::Focus,
+                    "valid" => PseudoClass::Valid,
+                    "invalid" => PseudoClass::Invalid,
                     _ => return None,
                 };
                 selector.pseudos.push(pseudo);
@@ -1068,6 +1197,27 @@ mod tests {
         assert!(Selector::parse("input:disabled")
             .unwrap()
             .matches_tree(input, &[&fieldset]));
+    }
+
+    #[test]
+    fn matches_tree_checks_validity_pseudo_classes() {
+        let invalid = Selector::parse("input:invalid").unwrap();
+        let required = el("input", &[("required", "")]);
+        assert!(invalid.matches_tree(&required, &[]));
+        let filled = el("input", &[("required", ""), ("value", "x")]);
+        assert!(!invalid.matches_tree(&filled, &[]));
+        assert!(Selector::parse("input:valid")
+            .unwrap()
+            .matches_tree(&filled, &[]));
+        let mut form = el("form", &[]);
+        form.children
+            .push(HtmlNode::Element(el("input", &[("required", "")])));
+        assert!(Selector::parse("form:invalid")
+            .unwrap()
+            .matches_tree(&form, &[]));
+        assert!(!Selector::parse("form:valid")
+            .unwrap()
+            .matches_tree(&form, &[]));
     }
 
     #[test]

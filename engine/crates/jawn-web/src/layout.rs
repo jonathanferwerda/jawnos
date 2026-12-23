@@ -1890,4 +1890,25 @@ mod tests {
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].1, "Alpha, Gamma");
     }
+
+    #[test]
+    fn cascade_matches_validity_pseudo_classes() {
+        let document = parse("<input required><input required value=\"ok\">");
+        let sheet = StyleSheet::parse(
+            "input { width: 40px; height: 8px; }\n\
+             input:invalid { background: #ff0000; }\n\
+             input:valid { background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 120, 20);
+        assert_eq!(
+            frame.pixel(20, 12),
+            Color::rgba(255, 0, 0, 255),
+            "empty required input is invalid"
+        );
+        assert_eq!(
+            frame.pixel(60, 12),
+            Color::rgba(0, 255, 0, 255),
+            "filled required input is valid"
+        );
+    }
 }

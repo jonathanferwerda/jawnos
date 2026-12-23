@@ -169,6 +169,10 @@ is green; their builds are comparisons, not the base.
    cascade; forms add `pattern` validation, `<select multiple>` values and
    multi-pair `form_data`; multi-select labels join in layout and radio marks
    paint as inset dots.
+   **A2 validity and focus navigation started 2026-12-23:** `:valid`/`:invalid`
+   evaluate constraint validation in the parsed tree and the live DOM;
+   `tab_order`/`focus_next`/`focus_previous` follow positive `tabindex` and
+   natural order while skipping disabled and hidden inputs.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
