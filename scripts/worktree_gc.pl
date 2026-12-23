@@ -35,6 +35,8 @@ use strict;
 use warnings;
 
 use Getopt::Long qw(GetOptions);
+use FindBin ();
+use JSON::PP ();
 
 my %opt = (trunk => 'main', 'older-than' => 0, fetch => 1, apply => 0, remote => 1, 'remote-only' => 0);
 GetOptions(
@@ -68,6 +70,20 @@ sub git {
 	my ($code, $out) = capture('git', @args);
 	$out =~ s/\s+$// if defined $out;
 	return ($code, $out);
+}
+
+# A removed worktree's claim goes with it, so the board does not list a finished
+# task as in progress until the TTL. The helper lives beside this script; a
+# fixture that has not copied it simply keeps the claim to go stale.
+sub release_worktree_claim {
+	my ($path) = @_;
+	my $helper = "$FindBin::Bin/agent_claim.pl";
+	return ('') unless -f $helper;
+	my ($rc, $out) = capture($^X, $helper, 'release', '--worktree', $path, '--json');
+	return ('') if $rc != 0;
+	my $j = eval { JSON::PP->new->decode($out) };
+	return ('') unless ref $j eq 'HASH' && ref $j->{'released'} eq 'ARRAY' && @{ $j->{'released'} };
+	return (join(', ', @{ $j->{'released'} }));
 }
 
 sub say_line { print $_[0], "\n" }
@@ -283,6 +299,8 @@ for my $w ($opt{'remote-only'} ? () : @records) {
 		$kept++;
 		next;
 	}
+	my $claim_ids = release_worktree_claim($path);
+	say_line("        claim $claim_ids released") if length $claim_ids;
 	if (length $branch) {
 		my ($brc, $bout) = git('branch', '-D', $branch);
 		say_line("        branch $branch not deleted: $bout") if $brc != 0;

@@ -27,8 +27,11 @@ steps, one at a time:
    the person already asked for.
 
 Don't re-read files you just wrote, batch a multi-part spec into one giant rewrite, or claim a step
-works without running its test. Work in the task's worktree; land once through the queue when done
-(`AGENTS.md`, "Many agents at once").
+works without running its test. Work in the task's worktree; claim the task before the first edit
+(`jawnos_claim` with `worktree` or `cwd`, or `perl scripts/agent_claim.pl claim --goal "..." --paths a,b`),
+read the board with `jawnos_claims` / `list` when another agent may be on the same files, release
+the claim when the work lands, and land once through the queue when done (`AGENTS.md`, "Many agents
+at once"; `docs/AGENTS-concurrency.md`).
 
 ## Example shape
 

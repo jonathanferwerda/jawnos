@@ -22,6 +22,10 @@ was meant to save. Every spawn prompt must be self-contained:
   unless the user asked for a different one. The house catalogue resolves the display name;
   omitting it uses the Coding agent's configured model.
 - **No recursion**: never ask a subagent to spawn another subagent.
+- **The parent owns the claim**: claim the task and paths before spawning (`jawnos_claim`, or
+  `agent_claim.pl claim`), and give the subagent the claim id and its disjoint paths. A subagent
+  does not claim or release; it may read the board with `jawnos_claims` (list or check). Release
+  the claim when the parent's work lands.
 
 When several tasks are independent, emit all `spawn_agent` calls in one message so they run in
 parallel; keep dependent tasks sequential in the main thread. Do not delegate work you can finish in

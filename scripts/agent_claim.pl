@@ -9,6 +9,7 @@
 #   perl scripts/agent_claim.pl check --paths public/js/manager/camera.js
 #   perl scripts/agent_claim.pl release
 #   perl scripts/agent_claim.pl release --id 7
+#   perl scripts/agent_claim.pl release --worktree /path/to/.worktrees/task
 #   perl scripts/agent_claim.pl prune
 #
 # Claims live in <git-common-dir>/agent-claims/: untracked, never committed,
@@ -26,7 +27,8 @@
 # another agent on a path that is not one of the hot files named in
 # docs/AGENTS-concurrency.md ("Hot files"); an overlap on only hot paths is
 # reported as shared and allowed. --force claims over a conflict and records
-# the claim ids it overrode.
+# the claim ids it overrode. release --worktree PATH is the system path the
+# lander and worktree_gc use after removing a worktree.
 #
 # Exit: 0 ok / claimed / no conflicting claim - 1 refused or a conflict was
 # found by check - 2 usage or not inside a git worktree.
@@ -85,6 +87,7 @@ my %opt = (
 	'note'  => undef,
 	'next'  => undef,
 	'id'    => undef,
+	'worktree' => undef,
 	'ttl'   => undef,
 	'force' => 0,
 	'json'  => 0,
@@ -98,6 +101,7 @@ GetOptions(
 	'note=s'        => \$opt{'note'},
 	'next=s'        => \$opt{'next'},
 	'id=s'          => \$opt{'id'},
+	'worktree=s'    => \$opt{'worktree'},
 	'ttl=s'         => \$opt{'ttl'},
 	'force'         => \$opt{'force'},
 	'json'          => \$opt{'json'},
@@ -125,7 +129,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--id N] [--force] [--ttl SECONDS]
   perl scripts/agent_claim.pl list [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl check --paths a,b,c | --task slug [--json]
-  perl scripts/agent_claim.pl release [--id N | --task slug] [--agent ID] [--force]
+  perl scripts/agent_claim.pl release [--id N | --task slug | --worktree PATH]
+                                    [--agent ID] [--force]
   perl scripts/agent_claim.pl prune [--json] [--ttl SECONDS]
 
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
@@ -134,7 +139,8 @@ its worktree exists. claim refreshes the claim of the worktree it runs in.
 --paths takes repo-relative files, directories or * globs; overlapping paths
 conflict unless they are only the hot files listed in
 docs/AGENTS-concurrency.md. release with no selector removes this worktree's
-claim; prune removes stale ones.
+claim; --worktree PATH removes the claim of that worktree (the path the lander
+and worktree_gc use); prune removes stale ones.
 USAGE
 	exit $code;
 }
@@ -650,11 +656,15 @@ sub cmd_release {
 	my ($root, $common) = @_;
 	my $dir   = claims_dir($common);
 	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : undef;
+	my $by_worktree = defined $opt{'worktree'} && length $opt{'worktree'};
 	my @removed;
 	with_lock($dir, sub {
 		my @claims = read_claims($dir);
 		my @sel;
-		if (defined $opt{'id'} && length $opt{'id'}) {
+		if ($by_worktree) {
+			my $wt = norm_path($opt{'worktree'});
+			@sel = grep { norm_path($_->{'worktree'} // '') eq $wt } @claims;
+		} elsif (defined $opt{'id'} && length $opt{'id'}) {
 			my $id = pad_id($opt{'id'});
 			@sel = grep { ($_->{'id'} // '') eq $id } @claims;
 			fail(1, "no claim $id") unless @sel;
@@ -667,7 +677,7 @@ sub cmd_release {
 					&& (!$agent || ($_->{'agent'} // '') eq $agent)
 			} @claims;
 		}
-		my @foreign = grep {
+		my @foreign = $by_worktree ? () : grep {
 			norm_path($_->{'worktree'} // '') ne norm_path($root)
 				&& !($agent && ($_->{'agent'} // '') eq $agent)
 		} @sel;
@@ -685,7 +695,7 @@ sub cmd_release {
 		return;
 	}
 	if (!@removed) {
-		print "no claim for $root\n";
+		print 'no claim for ' . ($by_worktree ? norm_path($opt{'worktree'}) : $root) . "\n";
 		return;
 	}
 	for my $c (@removed) {

@@ -25,7 +25,7 @@ A low-token index of where things live. Read this before searching, then search 
 Every source write — edit, new file, delete — happens in a worktree; the primary checkout is
 read-only for agents, even a lone one. before the first edit:
 `git -C ~/jawnos worktree add .worktrees/<task> -b agent/<task> origin/working`, then claim the task
-(`perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`) and work in it.
+(`jawnos_claim` MCP, or `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`) and work in it.
 If the editor's `edit_file`/`write_file` says `path not found` or `parent directory doesn't exist`
 under `.worktrees/`, do not fall back to `cat >`: use the `agent-write` skill / `perl
 scripts/agent_write.pl` (resolves the path, checks the write, prints tests/help follow-ups).
@@ -140,10 +140,12 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
 
 ## Many agents at once
 
-- **Claim before you edit.** `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b` writes
-  your claim in `<git-common-dir>/agent-claims/` (shared by every worktree); a non-hot overlap with
-  another agent's live claim is refused. `list` shows every claim, worktree and overlap; `release`
-  clears yours when done. Doc: `docs/AGENTS-concurrency.md`, "The claim board".
+- **Claim before you edit.** MCP: `jawnos_claim` (claim / release, pass `worktree` or `cwd`) and
+  `jawnos_claims` (list / check); otherwise `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`.
+  Claims live in `<git-common-dir>/agent-claims/` (shared by every worktree); a non-hot overlap with
+  another agent's live claim is refused. `list` shows every claim, worktree and overlap; release
+  when the work lands — the lander and `worktree_gc` release a removed worktree automatically.
+  Doc: `docs/AGENTS-concurrency.md`, "The claim board".
 - Branch from `origin/working`; queue with `scripts/land_enqueue.pl --trunk working --wait`, sole
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless

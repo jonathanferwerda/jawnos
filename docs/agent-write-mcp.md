@@ -151,6 +151,27 @@ Tools:
   registered worktree is refused rather than falling back to the primary
   checkout. A
   long run yields with a job id; wait with `jawnos_run` and `{"job":"<id>"}`.
+- `jawnos_claim` — arguments `action` (`claim`, the default, or `release`),
+  `goal` (required for a new claim), `paths` (array of repo paths, directories
+  or `*` globs, relative to the worktree; worktree-prefixed paths such as
+  `.worktrees/<task>/lib/Foo.pm` are accepted and stripped), `task`, `next`,
+  `note`, `agent` (default: this MCP label and the thread privacy scope, so two
+  threads on the box do not read as one agent), `id`, `force`, `ttl` (seconds;
+  default 12h), `worktree` (a `.worktrees/<task>` name) or `cwd` (a repo folder
+  or worktree root). Wraps `scripts/agent_claim.pl`; a claim is keyed to the
+  worktree, so pass `worktree`, `cwd` or worktree-prefixed paths when working in
+  a worktree, or it lands on the primary checkout. A non-hot path overlap with
+  another live claim is refused (error result) and names the holder; a hot-file
+  overlap is reported as shared and allowed. Re-running `claim` in the same
+  worktree refreshes it.
+- `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`),
+  `paths` (array; for check, and worktree-prefixed paths pick the worktree),
+  `task`, `ttl` (seconds), `worktree` or `cwd`. `list` prints the shared board
+  (active and stale claims, every worktree with its claim or `(no active
+  claim)`, and the overlaps); `check` is the read-only question before touching
+  a file and returns an error result when a live claim overlaps a non-hot path;
+  `prune` removes stale claims. Wraps `scripts/agent_claim.pl` and the output is
+  privacy filtered.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the
@@ -205,7 +226,7 @@ Tools:
   observation are filtered before the prompt reaches the model bridge. Runs a
   subagent loop in the calling worker thread with `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
-  `jawnos_tests`, `jawnos_fetch` and `jawnos_run` (shipping
+  `jawnos_tests`, `jawnos_claims`, `jawnos_fetch` and `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   inherits the thread's privacy scope and placeholder vault, and the same tokens
@@ -221,7 +242,8 @@ Tools:
   subagent cannot see this thread, start another subagent, commit, push or
   restart; up to 3 run at once per server process. A turn may batch up to 6
   independent read-only actions as `{"actions":[...]}` (`read`, `grep`, `where`,
-  `semantic`, `focus`, `help`, `fetch`, and `tests` without `run`), whose
+  `semantic`, `focus`, `help`, `fetch`, `claims` (list or check), and `tests`
+  without `run`), whose
   observations come back together; write, patch, run, tests with run and done
   stay one per turn. One observation is capped at 36,000 characters, a batch at
   36,000, and the history at 420,000. A model call that answers "Too Many
@@ -368,6 +390,8 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_focus": true,
               "jawnos_help": true,
               "jawnos_tests": true,
+              "jawnos_claim": true,
+              "jawnos_claims": true,
               "jawnos_run": true,
               "jawnos_fetch": true,
               "spawn_agent": true,
@@ -398,6 +422,8 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_focus": { "default": "allow" },
         "mcp:jawnos-write:jawnos_help": { "default": "allow" },
         "mcp:jawnos-write:jawnos_tests": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_claim": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_claims": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
         "mcp:jawnos-write:jawnos_fetch": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" },

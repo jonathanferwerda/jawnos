@@ -225,6 +225,9 @@ die "fixture repo is not isolated: $fixture_top\n" unless $trc == 0 && defined $
 	write_file("$primary/scripts/version_bump.pl", $BUMP);
 	write_file("$primary/scripts/restart.pl",   $arg{'restart'} // $RESTART);
 	write_file("$primary/scripts/agent_land.pl", read_file($real));
+	# The lander releases a removed worktree's claim through its neighbour.
+	write_file("$primary/scripts/agent_claim.pl",
+		read_file("$FindBin::Bin/../scripts/agent_claim.pl"));
 	# The lander asks the picker which tests observe the change; only the test
 	# that skips the suite needs it, and an absent picker must still run everything.
 	if ($arg{'picker'}) {
@@ -598,10 +601,17 @@ subtest 'a second landing waits for the lock and then gives up' => sub {
 subtest 'a landing removes its worktree by default' => sub {
 	my $f = fixture();
 	commit_in_worktree($f, 'note.txt', "a\n", 'v0.1.1 - add a note');
+	my $claims = "$f->{'primary'}/.git/agent-claims";
+	make_path($claims);
+	write_file("$claims/00000001.json",
+		'{"id":"00000001","agent":"qa","goal":"note","task":"task","worktree":"'
+		. $f->{'wt'} . '","paths":["note.txt"],"started":' . time() . ',"updated":' . time() . "}\n");
 
 	my ($rc, $out) = land($f);
 	is($rc, 0, 'the landing exits cleanly') or diag($out);
 	like($out, qr/removed the worktree/, 'and says the worktree went with it');
+	like($out, qr/released claim 00000001/, 'and releases the removed worktree claim');
+	ok(!-f "$claims/00000001.json", 'the claim file is gone with the worktree');
 	like($out, qr/its \.shots\/ scratch went with it/,
 		'and that its scratch went too, so a continuing thread does not hunt for it');
 	ok(!-d $f->{'wt'}, 'the worktree directory is gone');
@@ -640,11 +650,17 @@ subtest '--remove forces past an open checkpoint' => sub {
 subtest '--keep spares the worktree' => sub {
 	my $f = fixture();
 	commit_in_worktree($f, 'note.txt', "a\n", 'v0.1.1 - add a note');
+	my $claims = "$f->{'primary'}/.git/agent-claims";
+	make_path($claims);
+	write_file("$claims/00000001.json",
+		'{"id":"00000001","agent":"qa","goal":"note","task":"task","worktree":"'
+		. $f->{'wt'} . '","paths":["note.txt"],"started":' . time() . ',"updated":' . time() . "}\n");
 
 	my ($rc, $out) = land($f, '--keep');
 	is($rc, 0, 'the landing exits cleanly') or diag($out);
 	like($out, qr/worktree kept: git worktree remove/, 'and names the command to drop it');
 	ok(-d $f->{'wt'}, 'the worktree is still there');
+	ok(-f "$claims/00000001.json", 'a kept worktree keeps its claim');
 	my ($code) = git($f->{'primary'}, 'rev-parse', '--verify', 'refs/heads/agent/task');
 	is($code, 0, 'and so is its branch');
 };

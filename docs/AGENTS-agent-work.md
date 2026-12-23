@@ -32,8 +32,10 @@ that into a slow patch instead of a frozen machine. Protect the work, not the ch
   main thread when the parts touch the same files.
 - **Checkpoint** each step in `.shots/AGENT-CHECKPOINT.md` (goal, done + paths, next action, last commit)
   and **commit** it (`git add -p`, `v<version> - <summary>`). The cross-worktree equivalent is the
-  claim board: `perl scripts/agent_claim.pl claim --goal "..." --paths a,b` before the first edit,
-  `list` to see who else is on what, `release` when done (`docs/AGENTS-concurrency.md`). After a crash start a *fresh* thread that
+  claim board: claim the goal and paths before the first edit (`jawnos_claim` MCP with `worktree` or
+  `cwd`, or `perl scripts/agent_claim.pl claim --goal "..." --paths a,b`), see who else is on what
+  with `jawnos_claims` / `list`, and release it when the work lands (`docs/AGENTS-concurrency.md`;
+  the lander and `worktree_gc` release a removed worktree automatically). After a crash start a *fresh* thread that
   reads it first; delete it when the task is done. While it is open the lander keeps your
   worktree and the `.shots/` beside it across a landing, so a task that lands a first piece and
   goes on does not lose its screenshots or probes.

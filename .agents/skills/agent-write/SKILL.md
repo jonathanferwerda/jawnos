@@ -9,6 +9,11 @@ If the `jawnos_write` / `jawnos_patch` MCP tools are available (see
 `docs/agent-write-mcp.md`), prefer them; otherwise use
 `scripts/agent_write.pl` via terminal as documented below.
 
+Before the first edit, claim the task and paths on the shared board (`jawnos_claim` with
+`worktree` or `cwd`, or `perl scripts/agent_claim.pl claim --goal "..." --paths a,b`);
+`jawnos_claims` / `perl scripts/agent_claim.pl list` shows who else is on what. Release the
+claim when the work lands (`docs/AGENTS-concurrency.md`, "The claim board").
+
 Zed's `edit_file` and `write_file` resolve through the project snapshot, which
 excludes gitignored trees. A file under `.worktrees/<task>/` often answers
 `Can't edit file: path not found` (or `Can't create file: parent directory
@@ -184,7 +189,7 @@ review and commit in the main thread.
 - Add or update the test and the app's help topic in the **same commit** as the
   behaviour change (`AGENTS.md`, Tests/Help rules). Run the returned tests with
   `perl scripts/run_tests.pl --jobs 2 <tests>` (or pass `--test`) before the
-  commit, then `perl scripts/land_enqueue.pl --trunk working --wait` from the
+  commit, then release the claim and `perl scripts/land_enqueue.pl --trunk working --wait` from the
   worktree.
 - Do not edit the indexes (`run/code_index.db`, `run/semantic_index.json`): the
   code index follows the landed trunk (`code_index_due`) and the semantic index

@@ -647,6 +647,7 @@ sub remove_worktree {
 			. "git worktree remove '$root' && git branch -d $branch");
 		return;
 	}
+	release_worktree_claim($root);
 	my ($wrc, $wout) = capture('git', '-C', $primary, 'worktree', 'remove', '--force', $root);
 	if ($wrc != 0) {
 		print STDERR "agent_land: the landing is safe, but the worktree could not be removed:\n$wout\n"
@@ -656,6 +657,21 @@ sub remove_worktree {
 	my ($brc, $bout) = capture('git', '-C', $primary, 'branch', '-d', $branch);
 	print STDERR "agent_land: the worktree is gone; the branch was not deleted:\n$bout\n" if $brc != 0;
 	say_step("removed the worktree at $root (its .shots/ scratch went with it)");
+}
+
+# A worktree's claim dies with it: the lander's default removal is the moment the
+# task is over, so the board does not show a landed agent as still working until
+# the TTL. A kept worktree keeps its claim (the task may go on).
+sub release_worktree_claim {
+	my ($path) = @_;
+	my $helper = "$FindBin::Bin/agent_claim.pl";
+	return unless -f $helper;
+	my ($rc, $out) = capture($^X, $helper, 'release', '--worktree', $path, '--json');
+	return unless $rc == 0;
+	my $j = eval { JSON::PP->new->decode($out) };
+	return unless ref $j eq 'HASH' && ref $j->{'released'} eq 'ARRAY' && @{ $j->{'released'} };
+	say_step('released claim ' . join(', ', @{ $j->{'released'} }));
+	return;
 }
 
 # The index and the baked protocols are generated from the tree, and the rebase

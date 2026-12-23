@@ -1,0 +1,257 @@
+#!/usr/bin/perl
+# tests-for: scripts/agent_write_mcp.pl scripts/agent_claim.pl docs/agent-write-mcp.md
+# covers:    jawnos_claim and jawnos_claims - claiming with a worktree or a
+#            worktree-prefixed path, the non-hot refusal, the shared board,
+#            check, release, prune and argument errors
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use FindBin;
+use IO::Select;
+use JSON::PP ();
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $git = '';
+for my $dir (split /:/, ($ENV{'PATH'} // '')) {
+	next unless length $dir;
+	if (-x "$dir/git") { $git = "$dir/git"; last; }
+}
+plan skip_all => 'git is required' unless length $git;
+
+my $tmp = tempdir(CLEANUP => 1);
+my $repo = "$tmp/jawnos";
+make_path("$repo/scripts", "$repo/lib/JawnOS/Domain");
+
+sub put_file {
+	my ($path, $content) = @_;
+	open(my $fh, '>:raw', $path) or die "open $path: $!";
+	print $fh $content;
+	close $fh;
+}
+
+sub read_raw {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path) or return '';
+	local $/;
+	my $d = <$fh>;
+	close $fh;
+	return defined $d ? $d : '';
+}
+
+sub git_in {
+	my ($dir, @args) = @_;
+	my $old = Cwd::getcwd();
+	chdir($dir) or die "chdir $dir: $!";
+	my $rc = system({ $git } $git, @args);
+	chdir($old);
+	return $rc >> 8;
+}
+
+put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
+put_file("$repo/README", "fixture\n");
+copy("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl")
+	or die "copy agent_write_mcp.pl: $!";
+chmod(0755, "$repo/scripts/agent_write_mcp.pl");
+copy("$root/scripts/agent_claim.pl", "$repo/scripts/agent_claim.pl")
+	or die "copy agent_claim.pl: $!";
+chmod(0755, "$repo/scripts/agent_claim.pl");
+copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
+	or die "copy PrivacyFilter.pm: $!";
+
+is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
+git_in($repo, 'config', 'user.email', 'claim-test@example.test');
+git_in($repo, 'config', 'user.name', 'claim test');
+git_in($repo, 'checkout', '-q', '-b', 'working');
+git_in($repo, 'add', '.');
+is(git_in($repo, 'commit', '-q', '-m', 'seed'), 0, 'seed commit');
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/task", '-b', 'agent/task'), 0, 'fixture worktree task');
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/other", '-b', 'agent/other'), 0, 'fixture worktree other');
+
+my $task  = abs_path("$repo/.worktrees/task");
+my $other = abs_path("$repo/.worktrees/other");
+my $claims = "$repo/.git/agent-claims";
+my $JSON = JSON::PP->new->utf8;
+
+sub mcp_line {
+	return JSON::PP->new->utf8->encode($_[0]) . "\n";
+}
+
+sub run_mcp_steps {
+	my ($cwd, @requests) = @_;
+	my $old = Cwd::getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = open3($in, $out, $err, $^X, "$repo/scripts/agent_write_mcp.pl");
+	chdir($old);
+	binmode($in, ':raw');
+	binmode($out, ':raw');
+	binmode($err, ':raw');
+	my $se = '';
+	my @msgs;
+	for my $req (@requests) {
+		my $line = mcp_line($req);
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($in, $line, length($line) - $off, $off);
+			die "write mcp request: $!" unless defined $n && $n > 0;
+			$off += $n;
+		}
+		my $buf = '';
+		my $sel = IO::Select->new($out, $err);
+		while ($buf !~ /\n/) {
+			my @ready = $sel->can_read(20);
+			die 'timed out waiting for MCP response' unless @ready;
+			for my $fh (@ready) {
+				my $n = sysread($fh, my $chunk, 65536);
+				if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+				if (fileno($fh) == fileno($out)) { $buf .= $chunk }
+				else { $se .= $chunk }
+			}
+		}
+		my $msg = eval { JSON::PP->new->utf8->decode($buf) };
+		push @msgs, defined $msg ? $msg : { parse_error => $@ };
+	}
+	close $in;
+	my $sel = IO::Select->new($out, $err);
+	while ($sel->count) {
+		for my $fh ($sel->can_read(10)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			$se .= $chunk if fileno($fh) == fileno($err);
+		}
+	}
+	waitpid($pid, 0);
+	return ($? >> 8, \@msgs, $se);
+}
+
+sub call {
+	my ($id, $name, $args) = @_;
+	return {
+		jsonrpc => '2.0', id => $id, method => 'tools/call',
+		params => { name => $name, arguments => $args },
+	};
+}
+
+sub claim_file {
+	my ($id) = @_;
+	my $text = read_raw("$claims/$id.json");
+	return undef unless length $text;
+	my $j = eval { $JSON->decode($text) };
+	return ref $j eq 'HASH' ? $j : undef;
+}
+
+my ($code, $msgs, $err) = run_mcp_steps($repo,
+	{ jsonrpc => '2.0', id => 1, method => 'tools/list' },
+	call(2, 'jawnos_claim', {
+		action => 'claim', goal => 'camera shutter',
+		paths => [ 'lib/Camera.pm', 'public/js/camera.js' ],
+		next => 'wire the route', worktree => 'task', scope => 'claimtestscope01',
+	}),
+	call(3, 'jawnos_claim', {
+		goal => 'other work', paths => [ 'lib/Camera.pm' ],
+		worktree => 'other', scope => 'claimtestscope02',
+	}),
+	call(4, 'jawnos_claim', {
+		goal => 'other work', paths => [ '.worktrees/other/lib/Other.pm' ],
+		scope => 'claimtestscope02',
+	}),
+	call(5, 'jawnos_claims', { action => 'list', scope => 'claimtestscope01' }),
+	call(6, 'jawnos_claims', {
+		action => 'check', paths => [ 'lib/Camera.pm' ], scope => 'claimtestscope02',
+	}),
+	call(7, 'jawnos_claims', {
+		action => 'check', paths => [ 'lib/Nope.pm' ], scope => 'claimtestscope02',
+	}),
+	call(8, 'jawnos_claim', { action => 'claim', goal => 'x', worktree => 'nope' }),
+	call(9, 'jawnos_claim', { action => 'claim', goal => 'x', worktree => 'task', bogus => 1 }),
+	call(10, 'jawnos_claims', {
+		action => 'check',
+		paths => [ '.worktrees/task/lib/Camera.pm', '.worktrees/other/lib/Other.pm' ],
+	}),
+);
+
+is($code, 0, 'claim MCP session exits 0') or diag("stderr: $err");
+
+my @tools = map { $_->{name} } @{ $msgs->[0]{result}{tools} // [] };
+ok(scalar(grep { $_ eq 'jawnos_claim' } @tools), 'tools/list offers jawnos_claim');
+ok(scalar(grep { $_ eq 'jawnos_claims' } @tools), 'tools/list offers jawnos_claims');
+
+my $claim1 = $msgs->[1]{result}{content}[0]{text} // '';
+is($msgs->[1]{result}{isError}, 0, 'claim succeeds through the tool');
+like($claim1, qr/claimed 00000001/, 'claim prints its id');
+my $c1 = claim_file('00000001');
+ok(defined $c1, 'claim file written in the shared common dir');
+is($c1->{'goal'}, 'camera shutter', 'goal recorded');
+is($c1->{'worktree'}, $task, 'worktree pinpoints the named worktree');
+is($c1->{'task'}, 'task', 'task from the worktree branch');
+is_deeply($c1->{'paths'}, [ 'lib/Camera.pm', 'public/js/camera.js' ], 'paths are repo-relative');
+like($c1->{'agent'}, qr{/claimtestscope01$}, 'agent carries the thread scope');
+
+my $refused = $msgs->[2]{result}{content}[0]{text} // '';
+is($msgs->[2]{result}{isError}, 1, 'overlap on a non-hot path is an error result');
+like($refused, qr/refused:/, 'refusal is named');
+like($refused, qr/00000001/, 'refusal names the holder');
+unlike($refused, qr/claimed/, 'a refused claim prints no claim line');
+
+my $claim2 = $msgs->[3]{result}{content}[0]{text} // '';
+is($msgs->[3]{result}{isError}, 0, 'claim with worktree-prefixed paths succeeds');
+like($claim2, qr/claimed 00000002/, 'second claim id');
+my $c2 = claim_file('00000002');
+ok(defined $c2, 'second claim file');
+is($c2->{'worktree'}, $other, 'worktree inferred from the .worktrees/ path');
+is_deeply($c2->{'paths'}, [ 'lib/Other.pm' ], 'the worktree prefix is stripped from paths');
+
+my $board = $msgs->[4]{result}{content}[0]{text} // '';
+is($msgs->[4]{result}{isError}, 0, 'list succeeds');
+like($board, qr/camera shutter/, 'board shows the first goal');
+like($board, qr/other work/, 'board shows the second goal');
+like($board, qr/claim 00000001/, 'board lists the claiming worktree');
+like($board, qr/\(no active claim\)/, 'board lists unclaimed worktrees');
+
+my $check_hit = $msgs->[5]{result}{content}[0]{text} // '';
+is($msgs->[5]{result}{isError}, 1, 'check on a held path is an error result');
+like($check_hit, qr/00000001/, 'check names the holder');
+my $check_clear = $msgs->[6]{result}{content}[0]{text} // '';
+is($msgs->[6]{result}{isError}, 0, 'check on a free path is clear');
+like($check_clear, qr/clear:/, 'clear is named');
+
+ok($msgs->[7]{error}, 'a missing worktree is a JSON-RPC error');
+like($msgs->[7]{error}{message} // '', qr/no such worktree/, 'and names the worktree');
+ok($msgs->[8]{error}, 'an unknown argument is a JSON-RPC error');
+like($msgs->[8]{error}{message} // '', qr/unknown argument/, 'and names the argument');
+ok($msgs->[9]{error}, 'paths in two checkouts are refused');
+like($msgs->[9]{error}{message} // '', qr/different checkout/, 'and name the mismatch');
+
+# Release and prune run in their own sessions after the file assertions, so
+# the claim files are still there when they are read above.
+my ($rc2, $m2, $e2) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', { action => 'release', worktree => 'other', scope => 'claimtestscope02' }),
+);
+is($rc2, 0, 'release MCP session exits 0') or diag("stderr: $e2");
+my $released = $m2->[0]{result}{content}[0]{text} // '';
+is($m2->[0]{result}{isError}, 0, 'release succeeds');
+like($released, qr/released 00000002/, 'release names the claim');
+ok(!-f "$claims/00000002.json", 'the released claim file is gone');
+ok(-f "$claims/00000001.json", 'the other claim is untouched');
+
+my ($rc3, $m3, $e3) = run_mcp_steps($repo,
+	call(1, 'jawnos_claims', { action => 'prune', ttl => 0 }),
+);
+is($rc3, 0, 'prune MCP session exits 0') or diag("stderr: $e3");
+my $pruned = $m3->[0]{result}{content}[0]{text} // '';
+is($m3->[0]{result}{isError}, 0, 'prune succeeds');
+like($pruned, qr/pruned 00000001/, 'prune removes the stale claim');
+ok(!-f "$claims/00000001.json", 'the stale claim file is gone');
+
+done_testing;

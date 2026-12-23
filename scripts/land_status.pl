@@ -184,6 +184,9 @@ sub cleanup_steps {
 	return () unless ($t->{'state'} // '') eq 'landed';
 	my @steps;
 	my $wt = $t->{'worktree'} // '';
+	# Release the claim first: it runs from the worktree the agent is standing
+	# in, before the worktree is gone.
+	push @steps, 'perl scripts/agent_claim.pl release';
 	push @steps, "git worktree remove $wt" if length $wt && -d $wt;
 	push @steps, "git branch -D $t->{'branch'}" if length($t->{'branch'} // '');
 	return @steps;

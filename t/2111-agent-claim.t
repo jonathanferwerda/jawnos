@@ -229,7 +229,23 @@ is(scalar(@{ $tj->{'stale'} }), 1, 'ttl 0 shows it stale');
 like($out, qr/pruned 00000001/, 'prune --ttl 0 removes it');
 ok(!-f "$claims/00000001.json", 'ttl-stale claim file removed');
 
-# 11. Help and unknown command.
+# 11. release --worktree removes the claim of a worktree path (the lander's
+# and worktree_gc's path), without an ownership check.
+my $wt_path = "$repo/.worktrees/path";
+($rc) = git($repo, 'worktree', 'add', '-q', $wt_path, '-b', 'agent/path');
+is($rc, 0, 'fixture worktree path');
+($rc, $out) = claim_cmd($wt_path, 'claim', '--goal', 'by path', '--paths', 'lib/Path.pm', '--agent', 'agent-a');
+is($rc, 0, 'claim for worktree release');
+($rc, $out) = claim_cmd($repo, 'release', '--worktree', $wt_path, '--json');
+is($rc, 0, 'release --worktree exits 0');
+my $rw = $JSON->decode($out);
+is_deeply($rw->{'released'}, ['00000001'], 'release --worktree names the claim');
+ok(!-f "$claims/00000001.json", 'the worktree claim file is removed');
+($rc, $out) = claim_cmd($repo, 'release', '--worktree', $wt_path);
+is($rc, 0, 'worktree release with no claim is not an error');
+like($out, qr/no claim for/, 'and says there was none');
+
+# 12. Help and unknown command.
 ($rc, $out) = claim_cmd($repo, '--help');
 is($rc, 0, '--help exits 0');
 like($out, qr/agent_claim\.pl/, 'help names the script');

@@ -36,14 +36,20 @@ before the first edit, where the land queue only sees work after it is committed
 
 Claims live in `<git-common-dir>/agent-claims/` — untracked, never committed, shared by the primary
 checkout and every linked worktree on the box, beside `land-queue/`. One JSON file per claim. The
-tool is `scripts/agent_claim.pl`:
+script is `scripts/agent_claim.pl`; Zed agents use the MCP tools `jawnos_claim` (claim / release)
+and `jawnos_claims` (list / check / prune), which wrap the same script and pass the worktree and
+paths the way `jawnos_write` names them:
 
+- **Every agent calls the board.** Zed agents call `jawnos_claims` (list, or check --paths a,b) and
+  claim through `jawnos_claim` with `worktree` or `cwd`; the Coding agent and a plain shell run
+  `perl scripts/agent_claim.pl`. A claim that is never made is a collision the board cannot see.
 - **Claim before you edit.** After `git worktree add`, run
   `perl scripts/agent_claim.pl claim --goal "camera shutter" --paths public/js/manager/camera.js,lib/Foo.pm`
-  (add `--next "the step you are on"` and `--note` when they help another agent; `--paths` takes
-  files, directories or `*` globs). The claim records the goal, paths, worktree, branch and `--agent`
-  (default `JAWNOS_AGENT`, else `user@host`), and prints its id. Re-running `claim` in the same
-  worktree refreshes that claim and updates the fields passed.
+  (or `jawnos_claim` with the same goal and paths). Add `--next "the step you are on"` and `--note`
+  when they help another agent; `--paths` takes files, directories or `*` globs. The claim records
+  the goal, paths, worktree, branch and `--agent` (MCP: the server label and the thread privacy
+  scope, so two threads are not one agent; CLI: `JAWNOS_AGENT`, else `user@host`), and prints its
+  id. Re-running `claim` in the same worktree refreshes that claim and updates the fields passed.
 - **A conflict refuses.** `claim` refuses (exit 1, nothing written) when a live claim of another
   agent overlaps a non-hot path or claims the same task name. It names the other claim, its agent,
   goal and worktree. Coordinate through the board, narrow `--paths`, or use `--force` — which claims
@@ -64,6 +70,12 @@ tool is `scripts/agent_claim.pl`:
   stale at once). Stale claims never block a claim or a `check`, are listed apart, and `prune`
   removes them. `release` (no selector) removes this worktree's claim; by `--id` or `--task` another
   agent's claim needs `--force`. Release when the task is done.
+- **Landing releases or removes it.** The lander (`agent_land.pl`) and `worktree_gc.pl` release a
+  removed worktree's claim automatically through `release --worktree PATH`; a kept worktree (an open
+  checkpoint, `--keep`) keeps its claim. A queued landing does not remove the worktree, so release
+  it yourself as part of landing: the landed verdict prints `perl scripts/agent_claim.pl release` as
+  the first safe cleanup step (before `git worktree remove`), and the MCP release takes
+  `worktree` or no selector from the worktree.
 
 The board is advisory state for agents, not a gate: the pre-commit hook, the landing queue and the
 `VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes
@@ -493,8 +505,9 @@ rebase immediately before running the gate:
 
 ## In a worktree
 
-- `git worktree add .worktrees/<task> -b agent/<task> origin/working` **before your first edit**, and
-  work only there. The primary checkout is read-only for agents: a source write left in it makes
+- `git worktree add .worktrees/<task> -b agent/<task> origin/working` **before your first edit**, then
+  claim the task (`jawnos_claim` / `agent_claim.pl claim`), and work only there. The primary
+  checkout is read-only for agents: a source write left in it makes
   `agent_land.pl` refuse every landing, not just yours. Generated artifacts that scripts stage in
   place — `releases/`, firmware `build/`, `.shots/` — are gitignored and are not source writes.
 - An audit that pins a count moves when the tree does: `t/97` pins the Configure route count, and

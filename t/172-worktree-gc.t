@@ -158,9 +158,19 @@ ok(-d $wt_merged, 'report-only removed nothing');
 ok(-d $wt_merged, 'and it is still there');
 
 # --- apply removes exactly the safe one -----------------------------------
+# --- apply removes exactly the safe one -----------------------------------
+# A claim on a removed worktree goes with it (the helper sits beside
+# worktree_gc.pl).
+my $claim_dir = "$primary/.git/agent-claims";
+make_path($claim_dir);
+write_file("$claim_dir/00000001.json",
+	'{"id":"00000001","agent":"qa","goal":"merged work","task":"merged","worktree":"'
+	. $wt_merged . '","paths":["merged.txt"],"started":' . time() . ',"updated":' . time() . "}\n");
 ($rc, $out) = gc($primary, '--apply');
 is($rc, 0, 'the sweep exits cleanly') or diag($out);
 like($out, qr/removed \Q$wt_merged\E/, 'the default sweep removes the landed worktree at once');
+like($out, qr/claim 00000001 released/, 'and reports the released claim');
+ok(!-f "$claim_dir/00000001.json", 'the removed worktree claim is gone');
 ok(!-d $wt_merged, 'its directory is gone');
 ok(!-d $wt_rewritten, 'the rewritten-trunk worktree is removed');
 	ok(-d $wt_unmerged, 'the unmerged worktree survives');
