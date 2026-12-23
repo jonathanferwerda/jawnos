@@ -223,7 +223,9 @@ sending this machine's paired device id from the desktop's localstorage store
 prompt with `/manager/security/padlock_phone_show`, polls
 `/manager/security/padlock_state`, and sends `unlock` once the state is open.
 The manager still decides the unlock; the lock screen is only the surface.
-`ManagerClient` drops a stale session that answers with HTML and retries once,
+The whole-house (`--scope all`) peer relay runs in a background subprocessor,
+so an unreachable peer's timeout never holds up the lock reply or the driver's
+prompt. `ManagerClient` drops a stale session that answers with HTML and retries once,
 so a manager restart during a lock does not stall the unlock poll. A local
 `swaylock` also works with the protocol but has no house handshake.
 

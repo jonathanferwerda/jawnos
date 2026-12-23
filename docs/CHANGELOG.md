@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6877 - compositor: relay whole-house lock in the background
 - v0.1.6876 - camera gestures: continuous watch, gesture/calibration holds, gaze stream refresh
 - v0.1.6875 - studio: drop camera share debug traces and name the target machine in the reply
 - v0.1.6874 - engine: add text, shapes, input, state/action protocol and Android adapter

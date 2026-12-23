@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/lock_ui.c desktop/compositor/build-lock.sh desktop/compositor/ext-session-lock-v1.xml desktop/jawnos-lock desktop/jawnos-compositor-ctl desktop/jawnos_desktop/lock.py desktop/jawnos_desktop/compositor_ctl.py desktop/tests/test_lock.py desktop/compositor/main.c desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/idle.py desktop/jawnos_desktop/core.py
+# tests-for: desktop/compositor/lock_ui.c desktop/compositor/build-lock.sh desktop/compositor/ext-session-lock-v1.xml desktop/jawnos-lock desktop/jawnos-compositor-ctl desktop/jawnos_desktop/lock.py desktop/jawnos_desktop/compositor_ctl.py desktop/tests/test_lock.py desktop/compositor/main.c desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/idle.py desktop/jawnos_desktop/core.py lib/JawnOS/Controller/manager_misc4.pm
 # covers:    the JawnOS padlock session lock: ext-session-lock-v1 support in
 #            the compositor, the lock surface client that draws the padlock
 #            screen, the Python driver that asks a paired device for a
@@ -91,6 +91,18 @@ like($lock_py, qr/cmd.*unlock|send\("unlock"\)|send\(.*unlock/s,
 like($lock_py, qr/^def ensure_ui\(/m, 'building the lock surface when missing');
 like($entry, qr/from jawnos_desktop\.lock import main/,
 	'jawnos-lock is the desktop entry point');
+
+# The whole-house lock relays to peers, which can wait on an unreachable peer
+# for its own timeout; that relay must not hold up the lock reply.
+my $lock_ctl = read_file("$root/lib/JawnOS/Controller/manager_misc4.pm");
+my ($lock_route) = $lock_ctl =~ /(sub action_12848 \{.*?\n\})/s;
+ok($lock_route, 'the lock_session route can be read out of the controller');
+like($lock_route, qr/if \(\$scope eq 'all'\) \{\s*&subs::subprocessor\(sub \{\s*Mojo::IOLoop->reset;\s*eval \{ &remote_relay_request\(\$c\); \};\s*\}, \{ name => 'lock session relay' \}\);/s,
+	'the scope-all peer relay runs in a background subprocessor');
+my $relay = index($lock_route, 'remote_relay_request($c)');
+my $render = index($lock_route, 'render(json => { ok => 1');
+ok($relay >= 0 && $render >= 0 && $relay < $render,
+	'and the route renders the lock overlay without waiting on the relay');
 
 like($ctl_py, qr/^def dpms\(/m, 'the compositor control exposes dpms');
 like($ctl_py, qr/compositor_ipc\.dpms/, 'through the shared compositor client');

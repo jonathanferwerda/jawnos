@@ -438,8 +438,16 @@ sub action_12848 {
 	}
 	&lock_session($c, 1, $scope);
 	# a single-screen lock stays on that screen; only an explicit whole-house
-	# lock is handed to the peers
-	&remote_relay_request($c) if $scope eq 'all';
+	# lock is handed to the peers. The relay can wait on an unreachable peer up
+	# to its own timeout, so run it in a subprocessor and answer the locking
+	# screen at once: the lock is already set above, and the overlay reply must
+	# not wait on other machines.
+	if ($scope eq 'all') {
+		&subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			eval { &remote_relay_request($c); };
+		}, { name => 'lock session relay' });
+	}
 	# The screen that pressed the lock shows its own overlay from this reply.
 	# The websocket push is the cross-screen path, but on a handheld its unix
 	# socket can be owned by another worker, so the send silently went nowhere
