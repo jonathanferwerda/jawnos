@@ -427,6 +427,49 @@ subtest 'a hung test is killed at the per-test timeout' => sub {
 	cmp_ok($elapsed, '<', 30, 'the run returns instead of waiting out the sleep');
 };
 
+# 8c. a test that forks a helper and kills it must not signal its siblings: the
+# runner's INT/TERM handler closes over the sibling pids it knew at fork time,
+# so a test child that inherited it broadcast TERM to every neighbour.
+subtest 'a test that kills its forked helper leaves its sibling alone' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $sibling = "$dir/sibling.t";
+	my $helper = "$dir/helper.t";
+	my $mark = "$dir/sibling-alive.txt";
+	open(my $sfh, '>', $sibling) or die "$sibling: $!";
+	print $sfh <<'PERL';
+use Test::More;
+select(undef, undef, undef, 0.8);
+open(my $f, '>', $ENV{SIBLING_MARK}) or die $!;
+print $f "alive\n";
+close $f;
+ok(1, 'sibling survived');
+done_testing;
+PERL
+	close $sfh;
+	open(my $hfh, '>', $helper) or die "$helper: $!";
+	print $hfh <<'PERL';
+use Test::More;
+use POSIX ();
+select(undef, undef, undef, 0.2);
+my $pid = fork();
+die "fork: $!" unless defined $pid;
+if (!$pid) { sleep 30; POSIX::_exit(0); }
+select(undef, undef, undef, 0.2);
+kill 'TERM', $pid;
+waitpid($pid, 0);
+ok(1, 'killed its helper');
+done_testing;
+PERL
+	close $hfh;
+
+	local $ENV{SIBLING_MARK} = $mark;
+	my ($rc, $out) = run_engine('--no-pool', '--jobs', 2, $sibling, $helper);
+	is($rc, 0, 'the run passes') or diag($out);
+	like($out, qr/sibling\.t\s+ok/, 'the sibling test still passes');
+	like($out, qr/helper\.t\s+ok/, 'the helper test passes');
+	ok(-f $mark && -s $mark, 'the sibling ran to completion after the helper killed its child');
+};
+
 # 9. a worktree is seeded before the engine runs (config.json, test database)
 {
 	open(my $fh, '<', $runner) or die "$runner: $!";

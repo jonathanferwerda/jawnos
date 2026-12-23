@@ -66,7 +66,11 @@ falls back to prove automatically, as does `--prove`. The runner is what
 Concurrent files are safe because every one of them gets a private temp
 sandbox (below) and the socket tests bind ephemeral ports. Nothing in `t/`
 writes to the live database, the repo, or a fixed port; a test that needs a git
-repository builds one in its temp directory.
+repository builds one in its temp directory. Each test child also resets the
+runner's INT/TERM/HUP handlers before it starts: the runner's handler closes over
+the sibling pids alive when the child was forked, so a test that forks a helper
+and kills it with TERM would otherwise broadcast TERM to every sibling. The
+harness's own scratch-cleanup handler is installed instead.
 
 On the 12-core house box the fork engine finishes the suite in ~12-20 s,
 `prove -l -j8 t` in ~15 s idle, and `prove -l t` serial in ~46 s. Timings drift

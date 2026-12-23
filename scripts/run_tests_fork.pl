@@ -545,6 +545,13 @@ sub start_test {
 		# well as the test itself. The parent sets the same group too; whichever
 		# call lands first makes the group exist for the timeout kill.
 		eval { POSIX::setpgid(0, 0) };
+		# The runner's INT/TERM handler closes over %running (the sibling pids
+		# alive when this child was forked). A test that forks a helper and later
+		# sends it TERM (or a timeout) would run that inherited handler and
+		# broadcast TERM to its siblings. Reset it, then install the harness's
+		# own scratch cleanup handler, which only touches this pid's dirs.
+		$SIG{$_} = 'DEFAULT' for qw(INT TERM HUP);
+		eval { JawnOSTest::_install_scratch_signals() };
 		# the child: all TAP goes to the temp file, never to our terminal
 		# Drop our copies of the slot descriptors: the parent owns the lock, and
 		# a test that leaks an fd must not hold a slot past its release.

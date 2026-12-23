@@ -25,6 +25,10 @@ use Test::More;
 
 my $root = abs_path("$FindBin::Bin/..");
 
+# An agent shell exports JAWNOS_AGENT; the MCP server derives its own label from
+# initialize clientInfo, so a test run inside an agent must not inherit it.
+delete $ENV{'JAWNOS_AGENT'};
+
 my $skill = "$root/.agents/skills/agent-write/SKILL.md";
 ok(-f $skill, 'the agent-write skill exists');
 open(my $sfh, '<:raw', $skill) or die "open $skill: $!";

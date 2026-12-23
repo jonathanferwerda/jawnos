@@ -403,6 +403,10 @@ so a killed runner cannot leak one.
 - **`# suite: exclusive`** means "the whole pool": the test runs after the parallel phase, one at a
   time, and a `land` run really owns every slot. It is still the last resort for a timing test that
   cannot be made deterministic; most broad source-scan tests use `slots 2` instead.
+- **A test child resets the runner's signal handlers.** The runner's INT/TERM handler closes over
+  the sibling pids alive when a child was forked; if a test forked a helper and killed it with TERM,
+  that inherited handler would broadcast TERM to every sibling. The child installs the harness's
+  scratch-cleanup handler instead, which only removes this pid's scratch dirs.
 - **The per-test timeout is duration-aware.** With no `--test-timeout`/`JAWNOS_TEST_TIMEOUT`
   override, a test gets `clamp(10 x its last recorded duration, 120, 1800)` seconds, or 600 s when
   the hints do not know it. A 60 s test under load is no longer killed at the same limit as a 1 s
