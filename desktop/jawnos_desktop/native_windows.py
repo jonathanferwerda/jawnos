@@ -84,6 +84,67 @@ def sway_windows(tree, skip_apps=TASKBAR_SKIP_APPS):
     return out
 
 
+def page_window_rows(windows):
+    """Shape the page's .wind snapshot into compositor page-window rows."""
+    out = []
+    for row in windows or []:
+        if not isinstance(row, dict):
+            continue
+        ident = str(row.get("id") or "").strip()
+        app = str(row.get("app") or "").strip()
+        if not ident or not app:
+            continue
+        try:
+            desk = int(row.get("desk") or 0)
+            x = int(row.get("x") or 0)
+            y = int(row.get("y") or 0)
+            w = int(row.get("w", row.get("width", 0)) or 0)
+            h = int(row.get("h", row.get("height", 0)) or 0)
+            stack = int(row.get("stack", row.get("z", 0)) or 0)
+        except (TypeError, ValueError):
+            continue
+        out.append({
+            "id": ident,
+            "app": app,
+            "title": str(row.get("title") or row.get("name") or app),
+            "desk": max(0, desk),
+            "x": x,
+            "y": y,
+            "width": max(0, w),
+            "height": max(0, h),
+            "stack": max(0, stack),
+            "visible": bool(row.get("visible", row.get("mapped", True))),
+        })
+    return out
+
+
+def report_page_windows(windows, active_desk=None, path=None):
+    """Send one page-window snapshot to the JawnOS compositor."""
+    if not compositor_ipc.available(path):
+        return {"ok": True, "reported": 0, "skipped": True}
+    try:
+        desk = int(active_desk or 0)
+    except (TypeError, ValueError):
+        desk = 0
+    if desk > 0:
+        compositor_ipc.request("desk %d" % desk, path=path)
+    cleared = compositor_ipc.page_windows_clear(path=path)
+    if not cleared.get("ok"):
+        return {"ok": False,
+                "error": cleared.get("error") or "could not clear page windows"}
+    reported = 0
+    for row in page_window_rows(windows):
+        answer = compositor_ipc.page_window_set(
+            row["id"], row["app"], row["desk"], row["x"], row["y"],
+            row["width"], row["height"], row["stack"], row["visible"],
+            row["title"], path=path)
+        if not answer.get("ok"):
+            return {"ok": False,
+                    "error": answer.get("error") or "could not report page window"}
+        reported += 1
+    return {"ok": True, "reported": reported}
+
+
 def windows(runner=None, skip_apps=TASKBAR_SKIP_APPS + PAGE_APPS):
     """The visible native windows for the page, the page surface left out."""
     if runner is not None:

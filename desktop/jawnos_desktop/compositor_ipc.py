@@ -15,6 +15,7 @@ running; the Sway paths stay in ``native_windows.py`` for the interim session.
 
 import json
 import os
+import re
 import socket
 
 BACKEND = "jawnos-compositor"
@@ -103,6 +104,8 @@ def windows(active_only=True, path=None):
     for row in res.get("windows") or []:
         if not isinstance(row, dict):
             continue
+        if str(row.get("kind") or "") == "page":
+            continue
         if row.get("id") is None:
             continue
         desk = _int(row.get("desk"), active)
@@ -127,6 +130,76 @@ def windows(active_only=True, path=None):
             "desk": desk,
         })
     return out
+
+
+def page_rows(active_only=True, path=None):
+    """The page-reported window rows from the compositor's stack list."""
+    res = request("list", path=path)
+    if not res.get("ok"):
+        return []
+    active = _int(res.get("active_desk"), 0)
+    out = []
+    for row in res.get("windows") or []:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("kind") or "") != "page":
+            continue
+        desk = _int(row.get("desk"), active)
+        if active_only and active and desk and desk != active:
+            continue
+        out.append({
+            "id": str(row.get("id") or ""),
+            "app": str(row.get("app") or ""),
+            "name": str(row.get("name") or row.get("title") or ""),
+            "title": str(row.get("title") or ""),
+            "x": _int(row.get("x"), 0),
+            "y": _int(row.get("y"), 0),
+            "width": _int(row.get("w"), 0),
+            "height": _int(row.get("h"), 0),
+            "desk": desk,
+            "stack": _int(row.get("stack"), 0),
+            "visible": _bool(row.get("visible")),
+            "mapped": _bool(row.get("mapped")),
+        })
+    return out
+
+
+def _page_token(value):
+    text = re.sub(r"\s+", "_", str(value or "").strip())
+    return text
+
+
+def _page_title(value):
+    return " ".join(str(value or "").split())
+
+
+def page_windows_clear(path=None):
+    """Drop every page window row from the compositor's window model."""
+    return request("page-windows clear", path=path)
+
+
+def page_window_set(window_id, app, desk, x, y, width, height, stack,
+                    visible, title="", path=None):
+    """Add or replace one page window row over the compositor IPC."""
+    ident = _page_token(window_id)
+    app_name = _page_token(app)
+    if not ident or not app_name:
+        return {"ok": False, "error": "bad window"}
+    try:
+        values = (int(desk), int(x), int(y), int(width), int(height),
+                  int(stack))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad geometry"}
+    desk_n, x_n, y_n, w_n, h_n, stack_n = values
+    if desk_n < 0 or w_n < 0 or h_n < 0 or stack_n < 0:
+        return {"ok": False, "error": "bad geometry"}
+    command = ("page-window %s %s %d %d %d %d %d %d %d" % (
+        ident, app_name, desk_n, x_n, y_n, w_n, h_n, stack_n,
+        1 if visible else 0))
+    clean_title = _page_title(title)
+    if clean_title:
+        command += " " + clean_title
+    return request(command, path=path)
 
 
 def action(con_id, name, path=None):

@@ -463,10 +463,21 @@ render/effect layer; it is not a Sway fork.
   empty `#background` canvas while keeping the tone/ink logic. Tests:
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`, `t/2088-sway-wallpaper.t`,
   `t/736-background-repaint.t`, `t/185-desktop-qt-shell.t`.
-- **Next slices:** JawnOS chrome/animations and per-window surfaces or
-  compositor quads so native apps interleave with the page's windows; input and
-  desktop conventions (touch/tablet, XWayland, multi-output, portal/screencopy,
-  `jawnos-display`). See `docs/jawnos-compositor-handoff.md` for the full
-  handoff, contracts and table test procedure.
+- **Window chrome and page-window registry:** native toplevels wear a JawnOS
+  accent frame (2px focused, 1px unfocused) with a 200ms open slide and 160ms
+  move animation on the compositor timer (`JAWNOS_COMPOSITOR_ANIMATIONS=0`
+  disables motion; close remains immediate because the client owns unmap). On
+  the compositor session `JawnDesktop.hostWindows` makes the page report its
+  `.wind`/`.assistant_view` rows via the `page_windows` bridge action; the
+  compositor stores them in `wm.c` and `list` returns interleaved
+  `kind:page`/`kind:native` rows by stack. Tests:
+  `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
+  `desktop/tests/test_compositor_ipc.py`.
+- **Next slices:** per-window surfaces or compositor quads so native apps
+  interleave with the page's windows, close/pile animations, and JawnOS title
+  bars/decoration; input and desktop conventions (touch/tablet, XWayland,
+  multi-output, portal/screencopy, `jawnos-display`). See
+  `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
+  test procedure.
   The compositor-backed engine design and its slices are in
   `docs/compositor-backed-engine.md`.

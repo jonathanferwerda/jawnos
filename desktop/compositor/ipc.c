@@ -16,7 +16,7 @@
 
 #include <wayland-server-core.h>
 
-#define JW_IPC_LINE_MAX 4096
+#define JW_IPC_LINE_MAX 8192
 
 struct jw_ipc {
 	struct wl_display *display;
@@ -179,12 +179,41 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 		"\"active_desk\":%u,\"usable\":[%d,%d,%d,%d],\"windows\":[",
 		(unsigned int)wm->active_desk,
 		wm->usable.x, wm->usable.y, wm->usable.width, wm->usable.height);
-	for (size_t i = 0; i < wm->count; i++) {
-		const jw_window *win = &wm->windows[i];
+	jw_stack_row rows[JW_MAX_WINDOWS + JW_MAX_PAGE_WINDOWS];
+	size_t nrows = jw_wm_stack_rows(wm, rows,
+		sizeof(rows) / sizeof(rows[0]));
+	for (size_t i = 0; i < nrows; i++) {
 		if (i > 0) {
 			sbuf_append(sb, ",");
 		}
-		sbuf_appendf(sb, "{\"id\":%u,\"app\":", (unsigned int)win->id);
+		if (rows[i].page) {
+			const jw_page_window *page = rows[i].page_window;
+			sbuf_append(sb, "{\"kind\":\"page\",\"id\":");
+			sbuf_json_string(sb, page->id);
+			sbuf_append(sb, ",\"app\":");
+			sbuf_json_string(sb, page->app_id);
+			sbuf_append(sb, ",\"name\":");
+			sbuf_json_string(sb, page->title[0] != '\0'
+				? page->title : page->app_id);
+			sbuf_append(sb, ",\"title\":");
+			sbuf_json_string(sb, page->title);
+			sbuf_appendf(sb,
+				",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
+				"\"floating\":false,\"minimized\":false,"
+				"\"fullscreen\":false,\"focused\":false,"
+				"\"mapped\":%s,\"visible\":%s,\"desk\":%u,"
+				"\"stack\":%llu}",
+				page->geometry.x, page->geometry.y,
+				page->geometry.width, page->geometry.height,
+				page->visible ? "true" : "false",
+				page->visible ? "true" : "false",
+				(unsigned int)page->desk,
+				(unsigned long long)page->stack);
+			continue;
+		}
+		const jw_window *win = rows[i].window;
+		sbuf_appendf(sb, "{\"kind\":\"native\",\"id\":%u,\"app\":",
+			(unsigned int)win->id);
 		sbuf_json_string(sb, win->app_id);
 		sbuf_append(sb, ",\"name\":");
 		sbuf_json_string(sb, window_name(win));
@@ -237,6 +266,20 @@ static bool parse_int(const char *text, int *out) {
 	return true;
 }
 
+static bool parse_u64(const char *text, uint64_t *out) {
+	if (text == NULL || *text == '\0') {
+		return false;
+	}
+	char *end = NULL;
+	errno = 0;
+	unsigned long long value = strtoull(text, &end, 10);
+	if (errno != 0 || end == text || *end != '\0') {
+		return false;
+	}
+	*out = (uint64_t)value;
+	return true;
+}
+
 static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 	size_t len = strlen(line);
 	while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
@@ -249,17 +292,73 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 		json_error(sb, "empty command");
 		return;
 	}
-	char *tokens[8];
+	char *tokens[64];
 	size_t ntok = 0;
 	char *save = NULL;
 	for (char *tok = strtok_r(line, " \t", &save);
-			tok != NULL && ntok < 8;
+			tok != NULL && ntok < 64;
 			tok = strtok_r(NULL, " \t", &save)) {
 		tokens[ntok++] = tok;
 	}
 	const char *cmd = tokens[0];
 	if (strcmp(cmd, "list") == 0 || strcmp(cmd, "status") == 0) {
 		json_list(ipc->wm, sb);
+		return;
+	}
+	if (strcmp(cmd, "page-windows") == 0) {
+		if (ntok != 2 || strcmp(tokens[1], "clear") != 0) {
+			json_error(sb, "usage: page-windows clear");
+			return;
+		}
+		if (ipc->ops.page_clear == NULL || !ipc->ops.page_clear(ipc->ops.data)) {
+			json_error(sb, "could not clear page windows");
+			return;
+		}
+		json_ok(sb);
+		return;
+	}
+	if (strcmp(cmd, "page-window") == 0) {
+		if (ntok < 10) {
+			json_error(sb, "usage: page-window <id> <app> <desk> <x> <y> <w> <h> <z> <visible> [title]");
+			return;
+		}
+		int desk = 0, x = 0, y = 0, w = 0, h = 0, visible = 0;
+		uint64_t z = 0;
+		if (!parse_int(tokens[3], &desk) || desk < 0
+				|| !parse_int(tokens[4], &x)
+				|| !parse_int(tokens[5], &y)
+				|| !parse_int(tokens[6], &w) || w < 0
+				|| !parse_int(tokens[7], &h) || h < 0
+				|| !parse_u64(tokens[8], &z)
+				|| !parse_int(tokens[9], &visible)
+				|| (visible != 0 && visible != 1)) {
+			json_error(sb, "usage: page-window <id> <app> <desk> <x> <y> <w> <h> <z> <visible> [title]");
+			return;
+		}
+		char title[256] = {0};
+		size_t used = 0;
+		for (size_t ti = 10; ti < ntok; ti++) {
+			size_t need = strlen(tokens[ti]) + (used > 0 ? 1 : 0);
+			if (used + need + 1 >= sizeof(title)) {
+				break;
+			}
+			if (used > 0) {
+				title[used++] = ' ';
+			}
+			memcpy(title + used, tokens[ti], strlen(tokens[ti]));
+			used += strlen(tokens[ti]);
+			title[used] = '\0';
+		}
+		if (ipc->ops.page_set == NULL
+				|| !ipc->ops.page_set(ipc->ops.data, tokens[1],
+					tokens[2], (uint32_t)desk, x, y, w, h, z,
+					visible != 0, title)) {
+			json_error(sb, "could not set page window");
+			return;
+		}
+		sbuf_append(sb, "{\"ok\":true,\"page_window\":");
+		sbuf_json_string(sb, tokens[1]);
+		sbuf_append(sb, "}\n");
 		return;
 	}
 	if (strcmp(cmd, "focus") == 0 || strcmp(cmd, "close") == 0

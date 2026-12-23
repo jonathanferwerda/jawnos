@@ -41,6 +41,7 @@ HOST_BACKDROP_JS = """
 (function () {
     window.JawnDesktop = window.JawnDesktop || {};
     window.JawnDesktop.hostBackdrop = true;
+    window.JawnDesktop.hostWindows = true;
     function mark() {
         try {
             if (document.documentElement && document.documentElement.classList) {

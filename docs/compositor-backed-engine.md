@@ -221,6 +221,16 @@ marker: the main page uses a transparent Qt WebEngine surface and leaves
 `t/2088-sway-wallpaper.t`, `t/736-background-repaint.t`,
 `t/185-desktop-qt-shell.t`, `desktop/tests/test_wallpaper.py`.
 
+**Compositor chrome and page-window registry landed next:** native toplevels
+wear a 1px/2px JawnOS frame that follows focus, desk and lock visibility, with
+a 200ms open slide and 160ms geometry-change animation on the compositor event
+loop (`JAWNOS_COMPOSITOR_ANIMATIONS=0` turns motion off). Close stays immediate
+until per-window surfaces can outlive the client's unmap. The page reports its
+DOM windows over the bridge into the `wm.c` page-window registry; `list`
+returns both kinds sorted by stack (`kind:page`/`kind:native`). Tests:
+`t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
+`desktop/tests/test_compositor_ipc.py`.
+
 **Exit:** the same scene renders through wgpu on the table/laptop and through
 the Android adapter; idle produces zero frames; host tests pass on a machine
 with no GPU.
@@ -239,13 +249,20 @@ machines and beats the current idle cost. After this, effort moves to A.
 
 ### Slice 3 — Compositor seam and per-window surfaces
 
-- Page reports its `.wind` windows (id, app, title, desk, rect, z/visible) over
-  the bridge/IPC (identity rules in `docs/workspace-per-window-apps.md`).
-- Extend `wm.c` with page-window rows and stack interleaving with native
-  toplevels; extend `ipc.c`/`compositor_ipc.py` so `list` exposes the same rows.
+- **Landed:** the page reports its `.wind`/`.assistant_view` windows (id, app,
+  title, desk, rect, z/visible) over the `page_windows` bridge action;
+  `native_windows.report_page_windows` sends `desk`, `page-windows clear` and
+  `page-window` rows to the compositor. `wm.c` has a bounded page-window
+  registry and `jw_wm_stack_rows` merges page and native rows by stack;
+  `ipc.c` `list` exposes `kind:page`/`kind:native` rows, and
+  `compositor_ipc.py` splits `windows()` (native) from `page_rows()`. The
+  compositor session marks `JawnDesktop.hostWindows`; Sway/plain pages do no
+  reporting work. Tests: `t/jawnos-compositor.t`,
+  `t/jawnos-compositor-ipc.t`, `desktop/tests/test_compositor_ipc.py`.
 - Legacy content views and, later, `jawn-web` views each produce their own
   surface; the compositor places them at the window rect/stack, sends real
   visibility/focus/occlusion, and keeps per-window `snapshot`/Guide readback.
+  The registry above is the model half; the surface half is next.
 - A single-window Manager route/mode and a small coordinator page keep sockets
   alive while hidden app views throttle/freeze instead of the mains no-throttle
   rule.

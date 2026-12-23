@@ -2832,7 +2832,7 @@ def main(argv=None):
         if action not in ("app_pubkey", "app_sign", "media_state",
                           "open_manager", "browse", "screen_list",
                           "screen_want", "screen_cancel", "gaze_overlay",
-                          "resume_fullscreen",
+                          "page_windows", "resume_fullscreen",
                           "video_embed", "video_native", "rtc_sidecar",
                           "native_apps", "native_launch",
                           "sway_windows", "sway_window_action",
@@ -2939,7 +2939,8 @@ def main(argv=None):
                 sys.stderr.write("qt-gaze %s\n" % (message.get("op"),))
             return
         if action in ("native_apps", "native_launch",
-                      "sway_windows", "sway_window_action", "sway_desk"):
+                      "sway_windows", "sway_window_action", "sway_desk",
+                      "page_windows"):
             msg_id = message.get("id") or ""
             args = message.get("args") or {}
             try:
@@ -2952,6 +2953,9 @@ def main(argv=None):
                     reply = {"ok": True, "windows": native_windows.windows()}
                 elif action == "sway_desk":
                     reply = native_windows.switch_desk(args.get("id"))
+                elif action == "page_windows":
+                    reply = native_windows.report_page_windows(
+                        args.get("windows"), args.get("active_desk"))
                 else:
                     reply = native_windows.action(args.get("id"),
                                                   args.get("action"))

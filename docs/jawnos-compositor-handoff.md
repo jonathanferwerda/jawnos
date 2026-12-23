@@ -16,7 +16,9 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Piece | Where | State |
 |---|---|---|
 | Compositor binary | `desktop/compositor/main.c` + `wm.c`/`wm.h` + `background.c`/`background.h` | wlroots 0.20: backend/outputs, renderer/allocator, named scene trees (background, windows, chrome, overlays) with a compositor background rect/PPM image, xdg-shell toplevels/popups, wlr-layer-shell for `jawnos-shell` and interactive layers (keyboard focus for exclusive/on-demand surfaces such as fuzzel), seat/keyboard/pointer/cursor, interactive move/resize, data device/clipboard, keybindings, ext-idle-notify-v1 + idle-inhibit-v1 with activity on input, ext-session-lock-v1 with a hidden content tree and black backdrop, output DPMS |
-| Window policy | `desktop/compositor/wm.c` / `wm.h` | pure C, no wlroots: page fills usable area, native windows float 70% centred, desks (page moves, native stays), stack order, focus/raise/cycle, hit test, floating/fullscreen/minimized restore |
+| Window policy | `desktop/compositor/wm.c` / `wm.h` | pure C, no wlroots: page fills usable area, native windows float 70% centred, desks (page moves, native stays), stack order, focus/raise/cycle, hit test, floating/fullscreen/minimized restore, page-window registry and merged native/page stack rows |
+| Window chrome and animation | `desktop/compositor/main.c` (`frame_create`, `refresh_frames`, `anim_tick`) | native toplevels wear a JawnOS accent frame (2px focused, 1px unfocused) and a 200ms open slide; geometry changes animate over 160ms; `JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion. Close is still immediate because the client owns unmap |
+| Page-window reporting | `public/js/manager/taskbar/03_page_windows.js` + `desktop/jawnos_desktop/native_windows.py` (`report_page_windows`) + `desktop/compositor/ipc.c` | the compositor session marks `JawnDesktop.hostWindows`; the page reports its `.wind`/`.assistant_view` rows (id, app, title, desk number, rect, z, visible) over the `page_windows` bridge action, which sends `page-windows clear` and `page-window ...` to the compositor |
 | Output mode config | `desktop/compositor/config.c` / `config.h` | reads `output NAME mode WxH` from the per-machine config dir; fixed mode when offered, custom mode otherwise |
 | Window IPC | `desktop/compositor/ipc.c` / `ipc.h` | user-only Unix socket, one text command per connection, one JSON line per response |
 | Per-window capture | `desktop/compositor/main.c` (`capture_region_ppm`, `ipc_snapshot_cb`, `ipc_screenshot_cb`) | `snapshot <id> <path> [scale]` composites the toplevel's scene subtree (subsurfaces/popups, transform, source box, destination size, opacity) into a binary PPM P6 with returned `x`/`y` origin; `screenshot <path> [output]` captures the visible output; both refuse while locked |
@@ -26,7 +28,7 @@ surfaces, with slices), `desktop/wayland/README.md` (the Sway setup guide),
 | Session wrapper | `desktop/wayland/jawnos-compositor-session` | builds the compositor and lock surface if missing, exports cursor/desktop env, supports `--dry-run`, execs compositor with `--startup <services>` |
 | Session services | `desktop/wayland/jawnos-compositor-session-services` | starts polkit agent, `jawnos-session` (audio/jawn/desktop), `jawnos-wallpaper`, `jawnos-shell`, `jawnos-usage` (retrying while an old session still holds its lock), `jawnos-idle`; waits for the desktop session and tears the rest down; trap exits on TERM/INT/HUP; exports WAYLAND_DISPLAY/XDG_CURRENT_DESKTOP/XDG_SESSION_TYPE/XDG_RUNTIME_DIR to systemd --user |
 | LightDM entry | `desktop/wayland/jawnos-compositor.desktop.in` | `Name=JawnOS Compositor`, `Exec=@SESSION@`, `DesktopNames=jawnos`; installed on the table as `/usr/share/wayland-sessions/jawnos-compositor.desktop` |
-| Python IPC client | `desktop/jawnos_desktop/compositor_ipc.py` | `socket_path`, `available`, `request`, `windows`, `action`, `snapshot(scale)`, `screenshot`, `dpms`, `background_colour`, `background_image`, `switch_desk`, `cycle`, `status` |
+| Python IPC client | `desktop/jawnos_desktop/compositor_ipc.py` | `socket_path`, `available`, `request`, `windows` (native rows), `page_rows`, `page_window_set`, `page_windows_clear`, `action`, `snapshot(scale)`, `screenshot`, `dpms`, `background_colour`, `background_image`, `switch_desk`, `cycle`, `status` |
 | Page/shell window list | `desktop/jawnos_desktop/native_windows.py` | prefers the compositor IPC when its socket exists; keeps explicit `runner=` and the Sway fallback intact |
 | Guide desktop reader | `scripts/desktop_x11.pl` | `jawnos` backend for `--status`, `--windows`, `--window`, `--act`, and `--read` (window snapshot with returned origin + tesseract OCR, same JSON shape as Sway/X11) |
 | Compositor wallpaper/backdrop | `desktop/jawnos_desktop/wallpaper.py` + `desktop/jawnos_desktop/qt_shell.py` + `public/js/chunks/backgroundprinter.js` | on the compositor `jawnos-wallpaper` sends the pick over IPC (PPM image or colour); the main page gets `JawnDesktop.hostBackdrop`, a transparent Qt surface and empty `#background` canvas while keeping the tone/ink helpers; Sway keeps `swaybg` |
@@ -41,7 +43,8 @@ layer-shell keyboard focus and idle/inhibit notifications, `v0.1.6848` the full
 capture slice (subsurfaces/popups/transform/scale/screenshot), ext-session-lock-v1,
 the padlock lock screen (`jawnos-lock`) and the compositor idle/DPMS Power
 integration, then the scene layers and compositor background with the
-`jawnos-wallpaper` feed and the page backdrop handoff.
+`jawnos-wallpaper` feed and the page backdrop handoff, then the page-window
+registry/stack interleaving and the first window chrome/animations slice.
 
 ## Build and run
 
@@ -87,7 +90,7 @@ the compositor.
 
 Commands (text lines):
 
-- `list` / `status` — `{"ok":true,"backend":"jawnos-compositor","active_desk":N,"usable":[x,y,w,h],"windows":[{...}]}` where each row has `id`, `app`, `name`, `title`, `x`, `y`, `w`, `h`, `floating`, `minimized`, `fullscreen`, `focused`, `mapped`, `desk`, `stack`. Includes the page window.
+- `list` / `status` — `{"ok":true,"backend":"jawnos-compositor","active_desk":N,"usable":[x,y,w,h],"windows":[{...}]}`. Rows are ordered bottom to top by `stack`; native rows have `"kind":"native"` and numeric `id`, page rows have `"kind":"page"`, string `id`, and `app`, `name`, `title`, `x`, `y`, `w`, `h`, `mapped`, `visible`, `desk`, `stack`. Both carry the same geometry/state fields native consumers expect; `compositor_ipc.windows()` returns only native rows and `page_rows()` only page rows.
 - `focus <id>`, `close <id>`, `fullscreen <id>`, `floating <id>` — act on one window; `{"ok":true,"id":N}`.
 - `minimize <id> [0|1]` — minimize (default 1) or restore (`0`).
 - `move <id> <x> <y> <w> <h>` — set floating geometry (non-page).
@@ -112,6 +115,14 @@ Commands (text lines):
   `{"ok":true,"background":"image","path":"...","width":W,"height":H}`.
   The picture is drawn from the `background_tree` scene layer, below every
   window and layer-shell surface, and is cleared by `background plain`.
+- `page-windows clear` — drop every page-reported window row; `{"ok":true}`.
+- `page-window <id> <app> <desk> <x> <y> <w> <h> <z> <visible> [title]` — add or
+  replace one page-reported row (the title is the remaining text, spaces
+  kept); the compositor translates `x`/`y` to the mapped JawnOS page origin and
+  returns `{"ok":true,"page_window":"<id>"}`. The page bridge sends a
+  snapshot as `desk <active>`, `page-windows clear`, then one `page-window` per
+  row. The compositor still renders the page as one toplevel; this registry is
+  the model seam for per-window surfaces and stack interleaving.
 
 Scenes are layered `background_tree` < `windows_tree` < `chrome_tree` <
 `overlay_tree`; the lock screen uses `overlay_tree` and hides both content
@@ -270,10 +281,12 @@ perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-ses
 
 ## Known gaps / next slices
 
-1. **Window chrome/effects:** JawnOS top navbars/decoration, open/close/pile
-   animations and per-window surfaces or compositor quads so native apps
-   interleave with page windows. The wm policy already has the geometry/stack
-   model to build on. Design and slices: `docs/compositor-backed-engine.md`.
+1. **Per-window surfaces and remaining chrome:** the frame/open/move chrome
+   and the page-window registry/stack rows are in. Still to build: per-window
+   content surfaces (or compositor quads) so native apps and page windows truly
+   interleave, close/pile animations that can outlive a client's immediate
+   unmap, and JawnOS title bars/decoration beyond the compositor frame. Design
+   and slices: `docs/compositor-backed-engine.md`.
 2. **Input/desktop conventions:** touch/tablet, pointer/touchpad settings from
    the Sway config, XWayland; multi-output layout and config;
    xdg-decoration/CSD; portal/screencopy/screenshot; `jawnos-display` support
@@ -291,7 +304,7 @@ files (claim them in the `# tests-for:` header of the relevant `t/` file).
 
 - [ ] `sh desktop/compositor/build.sh` and `sh desktop/compositor/build-lock.sh` build on the table.
 - [ ] `perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-session.t t/jawnos-compositor-ipc.t t/jawnos-lock.t t/2095-sway-idle.t t/2009-desktop-sites.t` passes.
-- [ ] Headless: `--headless 1280x720 --startup 'foot -T probe -e sleep 2'` maps a 70% floating foot; `snapshot` (with scale) and `screenshot` write PPMs; config `output HEADLESS-1 mode 800x600` changes `usable`; `jawnos-lock-ui` locks, refuses capture while locked, and unlocks on `unlock`; `background plain`/`background image` render in the headless screenshot.
+- [ ] Headless: `--headless 1280x720 --startup 'foot -T probe -e sleep 2'` maps a 70% floating foot with a JawnOS frame and open slide; `page-window`/`page-windows clear` rows appear in `list` interleaved by stack and `JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion; `snapshot` (with scale) and `screenshot` write PPMs; config `output HEADLESS-1 mode 800x600` changes `usable`; `jawnos-lock-ui` locks, refuses capture while locked, and unlocks on `unlock`; `background plain`/`background image` render in the headless screenshot.
 - [ ] Table LightDM compositor session: processes, socket, `--status`, `--windows`, live `--read`, `jawnos-lock` locked and opened by another device's fingerprint, clean teardown; then restore Sway and verify.
 - [ ] Do not make the compositor session the default until the gaps above are
   addressed; keep `jawnos` (Sway) and XFCE as rollback.

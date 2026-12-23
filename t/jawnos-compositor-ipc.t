@@ -1,4 +1,4 @@
-# tests-for: desktop/compositor/ipc.h desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/native_windows.py desktop/tests/test_compositor_ipc.py desktop/compositor/main.c desktop/compositor/build.sh scripts/desktop_x11.pl
+# tests-for: desktop/compositor/ipc.h desktop/compositor/ipc.c desktop/jawnos_desktop/compositor_ipc.py desktop/jawnos_desktop/native_windows.py desktop/tests/test_compositor_ipc.py desktop/compositor/main.c desktop/compositor/build.sh scripts/desktop_x11.pl public/js/manager/taskbar/03_page_windows.js desktop/jawnos_desktop/bridge.py
 # covers:    the JawnOS compositor window IPC socket: the C server's command
 #            whitelist and JSON list, its wiring in main.c/build.sh, the Python
 #            client, and native_windows preferring the compositor when its
@@ -22,6 +22,8 @@ my $build = read_file("$compositor/build.sh");
 my $client = read_file("$root/desktop/jawnos_desktop/compositor_ipc.py");
 my $desktop = read_file("$root/scripts/desktop_x11.pl");
 my $native = read_file("$root/desktop/jawnos_desktop/native_windows.py");
+my $page_js = read_file("$root/public/js/manager/taskbar/03_page_windows.js");
+my $bridge_py = read_file("$root/desktop/jawnos_desktop/bridge.py");
 my $python = $ENV{'PYTHON'} || 'python3';
 
 subtest 'Python IPC client and native_windows route through the compositor' => sub {
@@ -68,6 +70,16 @@ like($ipc_c, qr/backend/, 'list names a backend');
 like($ipc_c, qr/jawnos-compositor/, 'the compositor backend is named');
 like($ipc_c, qr/sbuf_json_string/, 'window names are JSON-escaped');
 like($ipc_c, qr/JW_IPC_LINE_MAX/, 'requests are bounded');
+like($ipc_h, qr/bool \(\*page_clear\)\(void \*data\);/, 'page-window clear is an IPC callback');
+like($ipc_h, qr/bool \(\*page_set\)\(void \*data, const char \*id, const char \*app,/, 'and page-window set');
+like($ipc_c, qr/strcmp\(cmd, "page-windows"\) == 0/, 'page-windows is a command');
+like($ipc_c, qr/strcmp\(cmd, "page-window"\) == 0/, 'page-window is a command');
+like($ipc_c, qr/page-window <id> <app> <desk> <x> <y> <w> <h> <z> <visible> \[title\]/, 'the page-window grammar is documented');
+like($ipc_c, qr/\\"kind\\":\\"page\\"/, 'list marks page rows');
+like($ipc_c, qr/\\"kind\\":\\"native\\"/, 'and native rows');
+like($main_c, qr/static bool ipc_page_clear_cb\(void \*data\)/, 'main clears page rows');
+like($main_c, qr/static bool ipc_page_set_cb\(void \*data, const char \*id, const char \*app,/, 'and translates page geometry to the page origin');
+like($main_c, qr/\.page_set = ipc_page_set_cb,/, 'the page-window callbacks are registered');
 
 # --- wiring in the compositor ---------------------------------------------
 like($main_c, qr/#include "ipc\.h"/, 'main.c includes the IPC header');
@@ -102,6 +114,14 @@ like($main_c, qr/\.background_colour = ipc_background_colour_cb,/,
 like($main_c, qr/\.background_image = ipc_background_image_cb,/,
 	'and the background image callback');
 like($build, qr/"\$HERE\/ipc\.c"/, 'the build compiles ipc.c');
+like($page_js, qr/jawnosDesktopCall\('page_windows', snapshot, 4000\)/,
+	'the page reports its .wind windows to the compositor');
+like($page_js, qr/function jawnosPageWindowsSnapshot\(\)/,
+	'building id/app/title/desk/rect/z/visible rows');
+like($page_js, qr/jawnosPageDeskNumber\(/,
+	'with page workspace ids mapped to compositor desk numbers');
+like($bridge_py, qr/window\.JawnDesktop\.hostWindows = true;/,
+	'the compositor session advertises page-window reporting');
 
 # --- the Python client and native_windows routing --------------------------
 like($client, qr/^def socket_path\(/m, 'the client resolves the socket path');
@@ -119,6 +139,12 @@ like($client, qr/^def screenshot\(/m, 'and whole-output screenshots');
 like($client, qr/^def dpms\(/m, 'and display power');
 like($client, qr/^def background_colour\(/m, 'and the background colour');
 like($client, qr/^def background_image\(/m, 'and the background image');
+like($client, qr/^def page_rows\(/m, 'the client exposes page rows separately');
+like($client, qr/^def page_windows_clear\(/m, 'and clears the page-window registry');
+like($client, qr/^def page_window_set\(/m, 'and sets one page window');
+like($native, qr/^def page_window_rows\(windows\):/m, 'native_windows shapes the page snapshot');
+like($native, qr/^def report_page_windows\(/m, 'and reports it to the compositor');
+like($desktop, qr/next if \(\$w->\{'kind'\} \/\/ ''\) eq 'page';/, 'the Guide backend skips page rows for native actions');
 like($client, qr/snapshot %d %s/, 'sending the snapshot verb');
 like($native, qr/from \. import compositor_ipc, usage/,
 	'native_windows imports the compositor client');

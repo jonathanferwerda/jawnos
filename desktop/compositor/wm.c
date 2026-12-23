@@ -385,3 +385,94 @@ jw_window *jw_wm_at(jw_wm *wm, int x, int y) {
 	}
 	return best;
 }
+
+bool jw_wm_page_set(jw_wm *wm, const jw_page_window *row) {
+	if (wm == NULL || row == NULL || row->id[0] == '\0') {
+		return false;
+	}
+	jw_page_window *slot = jw_wm_page_find(wm, row->id);
+	if (slot == NULL) {
+		if (wm->page_count >= JW_MAX_PAGE_WINDOWS) {
+			return false;
+		}
+		slot = &wm->page_windows[wm->page_count++];
+		memset(slot, 0, sizeof(*slot));
+	}
+	copy_string(slot->id, sizeof(slot->id), row->id);
+	copy_string(slot->app_id, sizeof(slot->app_id), row->app_id);
+	copy_string(slot->title, sizeof(slot->title), row->title);
+	slot->geometry = row->geometry;
+	slot->desk = row->desk ? row->desk : wm->active_desk;
+	slot->stack = row->stack;
+	slot->visible = row->visible;
+	return true;
+}
+
+bool jw_wm_page_clear(jw_wm *wm) {
+	if (wm == NULL) {
+		return false;
+	}
+	wm->page_count = 0;
+	return true;
+}
+
+jw_page_window *jw_wm_page_find(jw_wm *wm, const char *id) {
+	if (wm == NULL || id == NULL || *id == '\0') {
+		return NULL;
+	}
+	for (size_t i = 0; i < wm->page_count; i++) {
+		if (strcmp(wm->page_windows[i].id, id) == 0) {
+			return &wm->page_windows[i];
+		}
+	}
+	return NULL;
+}
+
+size_t jw_wm_page_count(const jw_wm *wm) {
+	return wm != NULL ? wm->page_count : 0;
+}
+
+const jw_page_window *jw_wm_page_at(const jw_wm *wm, size_t index) {
+	if (wm == NULL || index >= wm->page_count) {
+		return NULL;
+	}
+	return &wm->page_windows[index];
+}
+
+size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max) {
+	if (wm == NULL || out == NULL || max == 0) {
+		return 0;
+	}
+	size_t count = 0;
+	for (size_t i = 0; i < wm->count && count < max; i++) {
+		jw_stack_row row = {
+			.page = false,
+			.window = &wm->windows[i],
+			.page_window = NULL,
+			.stack = wm->windows[i].stack,
+		};
+		size_t pos = count;
+		while (pos > 0 && out[pos - 1].stack > row.stack) {
+			out[pos] = out[pos - 1];
+			pos--;
+		}
+		out[pos] = row;
+		count++;
+	}
+	for (size_t i = 0; i < wm->page_count && count < max; i++) {
+		jw_stack_row row = {
+			.page = true,
+			.window = NULL,
+			.page_window = &wm->page_windows[i],
+			.stack = wm->page_windows[i].stack,
+		};
+		size_t pos = count;
+		while (pos > 0 && out[pos - 1].stack > row.stack) {
+			out[pos] = out[pos - 1];
+			pos--;
+		}
+		out[pos] = row;
+		count++;
+	}
+	return count;
+}

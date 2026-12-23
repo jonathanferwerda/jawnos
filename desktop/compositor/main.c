@@ -14,6 +14,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <getopt.h>
+#include <math.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -128,6 +129,8 @@ struct jw_server {
 
 	jw_wm wm;
 	struct jw_ipc *ipc;
+	struct wl_event_source *anim_timer;
+	bool animate;
 	pid_t startup_pid;
 	int headless_width;
 	int headless_height;
@@ -148,6 +151,24 @@ struct jw_toplevel {
 	struct jw_server *server;
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct wlr_scene_tree *scene_tree;
+	struct wlr_scene_tree *frame_tree;
+	struct wlr_scene_rect *frame_top;
+	struct wlr_scene_rect *frame_left;
+	struct wlr_scene_rect *frame_right;
+	struct wlr_scene_rect *frame_bottom;
+	int frame_width;
+	int frame_height;
+	bool animating;
+	bool anim_open;
+	bool has_disp;
+	int64_t anim_start_ms;
+	int anim_ms;
+	int anim_from_x;
+	int anim_from_y;
+	int anim_to_x;
+	int anim_to_y;
+	int disp_x;
+	int disp_y;
 	uint32_t wm_id;
 	int last_width;
 	int last_height;
@@ -221,6 +242,190 @@ struct jw_idle_inhibitor {
 static void arrange_layers(struct jw_server *server);
 static void focus_focused_wm(struct jw_server *server);
 static void reset_cursor_mode(struct jw_server *server);
+static void refresh_frames(struct jw_server *server);
+
+static int64_t jw_now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static double jw_ease_out_cubic(double t) {
+	if (t <= 0.0) {
+		return 0.0;
+	}
+	if (t >= 1.0) {
+		return 1.0;
+	}
+	double p = 1.0 - t;
+	return 1.0 - p * p * p;
+}
+
+static void frame_set_colour(struct wlr_scene_rect *rect,
+		const uint8_t rgb[3], float alpha) {
+	if (rect == NULL) {
+		return;
+	}
+	float colour[4] = {
+		(rgb[0] / 255.0f) * alpha,
+		(rgb[1] / 255.0f) * alpha,
+		(rgb[2] / 255.0f) * alpha,
+		alpha,
+	};
+	wlr_scene_rect_set_color(rect, colour);
+}
+
+static void frame_update(struct jw_toplevel *toplevel, int width, int height,
+		bool focused, bool visible) {
+	if (toplevel == NULL || toplevel->frame_tree == NULL) {
+		return;
+	}
+	if (width < 1) {
+		width = 1;
+	}
+	if (height < 1) {
+		height = 1;
+	}
+	int border = focused ? 2 : 1;
+	wlr_scene_rect_set_size(toplevel->frame_top, width + 2 * border,
+		border);
+	wlr_scene_node_set_position(&toplevel->frame_top->node, -border,
+		-border);
+	wlr_scene_rect_set_size(toplevel->frame_bottom, width + 2 * border,
+		border);
+	wlr_scene_node_set_position(&toplevel->frame_bottom->node, -border,
+		height);
+	wlr_scene_rect_set_size(toplevel->frame_left, border, height);
+	wlr_scene_node_set_position(&toplevel->frame_left->node, -border, 0);
+	wlr_scene_rect_set_size(toplevel->frame_right, border, height);
+	wlr_scene_node_set_position(&toplevel->frame_right->node, width, 0);
+	uint8_t accent[3], line[3];
+	jw_parse_colour("#3b7ddd", accent);
+	jw_parse_colour("#3a3f47", line);
+	const uint8_t *rgb = focused ? accent : line;
+	float alpha = focused ? 1.0f : 0.75f;
+	frame_set_colour(toplevel->frame_top, rgb, alpha);
+	frame_set_colour(toplevel->frame_bottom, rgb, alpha);
+	frame_set_colour(toplevel->frame_left, rgb, alpha);
+	frame_set_colour(toplevel->frame_right, rgb, alpha);
+	toplevel->frame_width = width;
+	toplevel->frame_height = height;
+	wlr_scene_node_set_enabled(&toplevel->frame_tree->node, visible);
+}
+
+static void frame_create(struct jw_toplevel *toplevel) {
+	struct wlr_scene_tree *tree = toplevel->scene_tree;
+	if (tree == NULL) {
+		return;
+	}
+	toplevel->frame_tree = wlr_scene_tree_create(tree);
+	if (toplevel->frame_tree == NULL) {
+		return;
+	}
+	float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+	toplevel->frame_top = wlr_scene_rect_create(toplevel->frame_tree,
+		1, 1, black);
+	toplevel->frame_bottom = wlr_scene_rect_create(toplevel->frame_tree,
+		1, 1, black);
+	toplevel->frame_left = wlr_scene_rect_create(toplevel->frame_tree,
+		1, 1, black);
+	toplevel->frame_right = wlr_scene_rect_create(toplevel->frame_tree,
+		1, 1, black);
+	wlr_scene_node_set_enabled(&toplevel->frame_tree->node, false);
+}
+
+static void refresh_frames(struct jw_server *server) {
+	struct jw_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
+		if (win == NULL) {
+			continue;
+		}
+		bool visible = win->mapped && !win->minimized
+			&& win->desk == server->wm.active_desk && !win->fullscreen;
+		frame_update(toplevel, win->geometry.width,
+			win->geometry.height, win->focused, visible);
+	}
+}
+
+static int anim_tick(void *data) {
+	struct jw_server *server = data;
+	int64_t now = jw_now_ms();
+	bool any = false;
+	struct jw_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (!toplevel->animating) {
+			continue;
+		}
+		int64_t elapsed = now - toplevel->anim_start_ms;
+		double p = toplevel->anim_ms > 0
+			? (double)elapsed / (double)toplevel->anim_ms : 1.0;
+		double eased = jw_ease_out_cubic(p);
+		int x = (int)lround(toplevel->anim_from_x
+			+ (toplevel->anim_to_x - toplevel->anim_from_x) * eased);
+		int y = (int)lround(toplevel->anim_from_y
+			+ (toplevel->anim_to_y - toplevel->anim_from_y) * eased);
+		if (p >= 1.0) {
+			x = toplevel->anim_to_x;
+			y = toplevel->anim_to_y;
+			toplevel->animating = false;
+			toplevel->anim_open = false;
+		}
+		wlr_scene_node_set_position(&toplevel->scene_tree->node, x, y);
+		toplevel->disp_x = x;
+		toplevel->disp_y = y;
+		toplevel->has_disp = true;
+		if (toplevel->animating) {
+			any = true;
+		}
+	}
+	if (any && server->anim_timer != NULL) {
+		wl_event_source_timer_update(server->anim_timer, 16);
+	}
+	return 0;
+}
+
+static void start_move_anim(struct jw_toplevel *toplevel,
+		int from_x, int from_y, int to_x, int to_y, int ms,
+		bool opening) {
+	struct jw_server *server = toplevel->server;
+	if (!server->animate) {
+		toplevel->animating = false;
+		toplevel->anim_open = false;
+		wlr_scene_node_set_position(&toplevel->scene_tree->node,
+			to_x, to_y);
+		toplevel->disp_x = to_x;
+		toplevel->disp_y = to_y;
+		toplevel->has_disp = true;
+		return;
+	}
+	toplevel->animating = true;
+	toplevel->anim_open = opening;
+	toplevel->anim_start_ms = jw_now_ms();
+	toplevel->anim_ms = ms < 1 ? 1 : ms;
+	toplevel->anim_from_x = from_x;
+	toplevel->anim_from_y = from_y;
+	toplevel->anim_to_x = to_x;
+	toplevel->anim_to_y = to_y;
+	wlr_scene_node_set_position(&toplevel->scene_tree->node,
+		from_x, from_y);
+	toplevel->disp_x = from_x;
+	toplevel->disp_y = from_y;
+	toplevel->has_disp = true;
+	if (server->anim_timer != NULL) {
+		wl_event_source_timer_update(server->anim_timer, 16);
+	}
+}
+
+static void start_open_anim(struct jw_toplevel *toplevel, jw_window *win) {
+	if (win == NULL || jw_is_page_app(win->app_id)
+			|| !toplevel->server->animate) {
+		return;
+	}
+	int tx = win->geometry.x;
+	int ty = win->geometry.y;
+	start_move_anim(toplevel, tx, ty + 24, tx, ty, 200, true);
+}
 
 static struct jw_toplevel *toplevel_by_wm(struct jw_server *server,
 		uint32_t wm_id) {
@@ -242,9 +447,54 @@ static void apply_wm(struct jw_server *server) {
 		}
 		bool visible = win->mapped && !win->minimized
 			&& win->desk == server->wm.active_desk;
+		int target_x = win->geometry.x;
+		int target_y = win->geometry.y;
 		wlr_scene_node_set_enabled(&toplevel->scene_tree->node, visible);
-		wlr_scene_node_set_position(&toplevel->scene_tree->node,
-			win->geometry.x, win->geometry.y);
+		if (!visible) {
+			toplevel->animating = false;
+			toplevel->anim_open = false;
+			toplevel->disp_x = target_x;
+			toplevel->disp_y = target_y;
+			toplevel->has_disp = true;
+			wlr_scene_node_set_position(&toplevel->scene_tree->node,
+				target_x, target_y);
+		} else if (!toplevel->has_disp) {
+			wlr_scene_node_set_position(&toplevel->scene_tree->node,
+				target_x, target_y);
+			toplevel->disp_x = target_x;
+			toplevel->disp_y = target_y;
+			toplevel->has_disp = true;
+			toplevel->animating = false;
+			toplevel->anim_open = false;
+		} else if (toplevel->animating
+				&& toplevel->anim_to_x == target_x
+				&& toplevel->anim_to_y == target_y) {
+			/* The timer owns the displayed position until it lands. */
+		} else if (server->animate
+				&& server->grabbed_toplevel != toplevel) {
+			int cx = toplevel->disp_x;
+			int cy = toplevel->disp_y;
+			if (toplevel->animating) {
+				cx = toplevel->scene_tree->node.x;
+				cy = toplevel->scene_tree->node.y;
+			}
+			if (cx != target_x || cy != target_y) {
+				start_move_anim(toplevel, cx, cy,
+					target_x, target_y, 160, false);
+			} else {
+				wlr_scene_node_set_position(&toplevel->scene_tree->node,
+					target_x, target_y);
+				toplevel->disp_x = target_x;
+				toplevel->disp_y = target_y;
+			}
+		} else {
+			toplevel->animating = false;
+			toplevel->anim_open = false;
+			wlr_scene_node_set_position(&toplevel->scene_tree->node,
+				target_x, target_y);
+			toplevel->disp_x = target_x;
+			toplevel->disp_y = target_y;
+		}
 		if (win->geometry.width != toplevel->last_width
 				|| win->geometry.height != toplevel->last_height) {
 			toplevel->last_width = win->geometry.width;
@@ -253,6 +503,7 @@ static void apply_wm(struct jw_server *server) {
 				win->geometry.width, win->geometry.height);
 		}
 	}
+	refresh_frames(server);
 }
 
 static void arrange_layers(struct jw_server *server) {
@@ -302,6 +553,7 @@ static void focus_toplevel(struct jw_server *server,
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	if (prev_surface == surface) {
 		jw_wm_focus(&server->wm, toplevel->wm_id);
+		refresh_frames(server);
 		return;
 	}
 	if (prev_surface != NULL) {
@@ -320,6 +572,7 @@ static void focus_toplevel(struct jw_server *server,
 			keyboard->keycodes, keyboard->num_keycodes,
 			&keyboard->modifiers);
 	}
+	refresh_frames(server);
 }
 
 static void focus_focused_wm(struct jw_server *server) {
@@ -333,6 +586,7 @@ static void focus_focused_wm(struct jw_server *server) {
 		focus_toplevel(server, toplevel);
 	} else {
 		wlr_seat_keyboard_clear_focus(server->seat);
+		refresh_frames(server);
 	}
 }
 
@@ -467,6 +721,23 @@ static void set_content_visible(struct jw_server *server, bool visible) {
 	}
 	if (server->chrome_tree != NULL) {
 		wlr_scene_node_set_enabled(&server->chrome_tree->node, visible);
+	}
+	if (!visible) {
+		struct jw_toplevel *toplevel;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			toplevel->animating = false;
+			toplevel->anim_open = false;
+			jw_window *win = jw_wm_find(&server->wm,
+				toplevel->wm_id);
+			if (win != NULL) {
+				toplevel->disp_x = win->geometry.x;
+				toplevel->disp_y = win->geometry.y;
+				toplevel->has_disp = true;
+				wlr_scene_node_set_position(
+					&toplevel->scene_tree->node,
+					win->geometry.x, win->geometry.y);
+			}
+		}
 	}
 }
 
@@ -1508,6 +1779,47 @@ static bool write_ppm(const char *path, const unsigned char *pixels,
 	return ok;
 }
 
+static bool ipc_page_clear_cb(void *data) {
+	struct jw_server *server = data;
+	return jw_wm_page_clear(&server->wm);
+}
+
+static bool ipc_page_set_cb(void *data, const char *id, const char *app,
+		uint32_t desk, int x, int y, int w, int h, uint64_t stack,
+		bool visible, const char *title) {
+	struct jw_server *server = data;
+	if (id == NULL || id[0] == '\0' || app == NULL || app[0] == '\0') {
+		return false;
+	}
+	int origin_x = 0, origin_y = 0;
+	for (size_t i = 0; i < server->wm.count; i++) {
+		jw_window *win = &server->wm.windows[i];
+		if (jw_is_page_app(win->app_id) && win->mapped) {
+			origin_x = win->geometry.x;
+			origin_y = win->geometry.y;
+			break;
+		}
+	}
+	jw_page_window row = {0};
+	snprintf(row.id, sizeof(row.id), "%s", id);
+	snprintf(row.app_id, sizeof(row.app_id), "%s", app);
+	snprintf(row.title, sizeof(row.title), "%s",
+		title != NULL ? title : "");
+	row.geometry = (struct jw_rect){x + origin_x, y + origin_y, w, h};
+	row.desk = desk;
+	row.stack = stack;
+	row.visible = visible;
+	if (!jw_wm_page_set(&server->wm, &row)) {
+		return false;
+	}
+	wlr_log(WLR_DEBUG, "page window %s app=%s desk=%u %d,%d %dx%d visible=%d",
+		row.id, row.app_id, (unsigned int)row.desk,
+		row.geometry.x, row.geometry.y,
+		row.geometry.width, row.geometry.height,
+		row.visible ? 1 : 0);
+	return true;
+}
+
 static void ipc_start(struct jw_server *server) {
 	struct jw_ipc_ops ops = {
 		.data = server,
@@ -1524,6 +1836,8 @@ static void ipc_start(struct jw_server *server) {
 		.dpms = ipc_dpms_cb,
 		.background_colour = ipc_background_colour_cb,
 		.background_image = ipc_background_image_cb,
+		.page_clear = ipc_page_clear_cb,
+		.page_set = ipc_page_set_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
 		NULL);
@@ -1765,6 +2079,11 @@ static void process_cursor_move(struct jw_server *server) {
 	}
 	int x = (int)(server->cursor->x - server->grab_x);
 	int y = (int)(server->cursor->y - server->grab_y);
+	toplevel->animating = false;
+	toplevel->anim_open = false;
+	toplevel->disp_x = x;
+	toplevel->disp_y = y;
+	toplevel->has_disp = true;
 	wlr_scene_node_set_position(&toplevel->scene_tree->node, x, y);
 	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
 	if (win != NULL) {
@@ -1811,8 +2130,15 @@ static void process_cursor_resize(struct jw_server *server) {
 	}
 
 	struct wlr_box *geo_box = &toplevel->xdg_toplevel->base->geometry;
+	int scene_x = new_left - geo_box->x;
+	int scene_y = new_top - geo_box->y;
+	toplevel->animating = false;
+	toplevel->anim_open = false;
+	toplevel->disp_x = scene_x;
+	toplevel->disp_y = scene_y;
+	toplevel->has_disp = true;
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
-		new_left - geo_box->x, new_top - geo_box->y);
+		scene_x, scene_y);
 	int new_width = new_right - new_left;
 	int new_height = new_bottom - new_top;
 	toplevel->last_width = new_width;
@@ -1824,6 +2150,7 @@ static void process_cursor_resize(struct jw_server *server) {
 		jw_wm_set_geometry(&server->wm, toplevel->wm_id,
 			(struct jw_rect){new_left, new_top, new_width, new_height});
 	}
+	refresh_frames(server);
 }
 
 static void process_cursor_motion(struct jw_server *server, uint32_t time) {
@@ -2059,10 +2386,12 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 		toplevel->xdg_toplevel->app_id, toplevel->xdg_toplevel->title);
 	jw_wm_set_mapped(&server->wm, toplevel->wm_id, true);
 	jw_wm_layout(&server->wm);
+	toplevel->has_disp = false;
 	apply_wm(server);
 	focus_toplevel(server, toplevel);
 	jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
 	if (win != NULL) {
+		start_open_anim(toplevel, win);
 		wlr_log(WLR_INFO, "window %u mapped app=%s title=%s geometry=%d,%d %dx%d",
 			win->id, win->app_id, win->title, win->geometry.x,
 			win->geometry.y, win->geometry.width, win->geometry.height);
@@ -2075,6 +2404,9 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	if (toplevel == server->grabbed_toplevel) {
 		reset_cursor_mode(server);
 	}
+	toplevel->animating = false;
+	toplevel->anim_open = false;
+	toplevel->has_disp = false;
 	jw_wm_set_mapped(&server->wm, toplevel->wm_id, false);
 	jw_wm_layout(&server->wm);
 	apply_wm(server);
@@ -2205,6 +2537,7 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 		server->windows_tree, xdg_toplevel->base);
 	toplevel->scene_tree->node.data = toplevel;
 	xdg_toplevel->base->data = toplevel->scene_tree;
+	frame_create(toplevel);
 	struct jw_window *win = jw_wm_add(&server->wm, 0,
 		xdg_toplevel->app_id, xdg_toplevel->title);
 	if (win == NULL) {
@@ -2630,6 +2963,15 @@ int main(int argc, char *argv[]) {
 	server.request_set_selection.notify = seat_request_set_selection;
 	wl_signal_add(&server.seat->events.request_set_selection,
 		&server.request_set_selection);
+	server.animate = true;
+	const char *animations = getenv("JAWNOS_COMPOSITOR_ANIMATIONS");
+	if (animations != NULL && (strcmp(animations, "0") == 0
+			|| strcmp(animations, "off") == 0
+			|| strcmp(animations, "false") == 0)) {
+		server.animate = false;
+	}
+	server.anim_timer = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display), anim_tick, &server);
 	ipc_start(&server);
 
 	const char *socket = wl_display_add_socket_auto(server.wl_display);
@@ -2669,6 +3011,10 @@ int main(int argc, char *argv[]) {
 	wl_display_run(server.wl_display);
 
 	stop_startup_child(server.startup_pid);
+	if (server.anim_timer != NULL) {
+		wl_event_source_remove(server.anim_timer);
+		server.anim_timer = NULL;
+	}
 	wl_display_destroy_clients(server.wl_display);
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);

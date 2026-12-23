@@ -15,7 +15,12 @@ This slice covers:
   (`background_tree` < `windows_tree` < `chrome_tree` < `overlay_tree`),
   xdg-shell toplevels, layer-shell (the `jawnos-shell` bar), clipboard/data-
   device, cursor, keyboard bindings, ext-session-lock-v1, DPMS and scene graph
-  rendering.
+  rendering, plus a JawnOS frame around native toplevels and open/move
+  animations on the compositor event loop (`JAWNOS_COMPOSITOR_ANIMATIONS=0`
+  disables motion).
+- page-window registry: the Manager page reports its `.wind` windows over the
+  `page_windows` bridge action; `ipc.c` stores them in `wm.c` beside native
+  windows and `list` returns `kind:page`/`kind:native` rows ordered by stack.
 - `wm_test.c` — unit tests for the policy and background helpers, compiled
   without wlroots.
 - `build.sh` — compiles `main.c` + `wm.c` + `background.c` into
@@ -56,8 +61,8 @@ and input resets idle.
   wallpaper, shell, usage, idle, polkit).
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
   `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
-  `screenshot`, `dpms` and `background` as one-line JSON.
-  `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
+  `screenshot`, `dpms`, `background`, `page-windows clear` and `page-window` as
+  one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
   `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
   socket exists.
 - `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets
@@ -90,8 +95,9 @@ and input resets idle.
 
 ## Next slices
 
-- Window chrome and animations from the JawnOS theme; per-window surfaces or
-  compositor quads so native apps interleave with the page windows.
+- Per-window surfaces or compositor quads so native apps interleave with the
+  page windows; close/pile animations and JawnOS title bars/decoration beyond
+  the compositor frame.
 - Input/desktop conventions: touch/tablet, pointer/touchpad settings,
   XWayland, multi-output layout, xdg-decoration, portal/screencopy,
   `jawnos-display` support.

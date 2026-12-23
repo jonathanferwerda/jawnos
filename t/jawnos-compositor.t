@@ -106,6 +106,22 @@ like($main_c, qr/wlr_scene_rect_create\(server\.background_tree,/, 'the backgrou
 like($main_c, qr/static void background_update_layout\(/, 'that covers the output layout');
 like($main_c, qr/static bool ipc_background_colour_cb\(/, 'with an IPC colour command');
 like($main_c, qr/static bool ipc_background_image_cb\(/, 'and an image command');
+like($wm_h, qr/^#define JW_MAX_PAGE_WINDOWS 128$/m,
+	'page windows have a fixed table beside native ones');
+like($wm_c, qr/^bool jw_wm_page_set\(jw_wm \*wm, const jw_page_window \*row\) \{$/m,
+	'the model registers a page window');
+like($wm_c, qr/^size_t jw_wm_stack_rows\(/m,
+	'and orders page and native rows together by stack');
+like($main_c, qr/static void frame_create\(struct jw_toplevel \*toplevel\)/,
+	'native toplevels get a JawnOS frame');
+like($main_c, qr/static void refresh_frames\(struct jw_server \*server\)/,
+	'that follows focus, geometry and visibility');
+like($main_c, qr/static int anim_tick\(void \*data\)/,
+	'and a timer drives open and move animations');
+like($main_c, qr/wl_event_loop_add_timer\(/, 'on the compositor event loop');
+like($main_c, qr/JAWNOS_COMPOSITOR_ANIMATIONS/, 'with a per-session off switch');
+like($main_c, qr/start_open_anim\(toplevel, win\);/, 'a mapped native window animates open');
+like($main_c, qr/static bool ipc_page_set_cb\(/, 'and page windows arrive over IPC');
 like($background_c, qr/bool jw_load_ppm\(/, 'the pure PPM loader exists');
 like($main_c, qr/static bool ipc_dpms_cb\(/, 'and an output DPMS IPC action');
 like($build, qr/"\$HERE\/config\.c"/, 'and the build compiles config.c');

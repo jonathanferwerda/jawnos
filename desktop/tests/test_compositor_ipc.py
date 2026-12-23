@@ -89,6 +89,11 @@ def list_response():
              "title": "JawnOS", "x": 0, "y": 30, "w": 10, "h": 10,
              "floating": False, "minimized": False, "fullscreen": False,
              "focused": False, "mapped": True, "desk": 1, "stack": 1},
+            {"kind": "page", "id": "window_10", "app": "mail",
+             "name": "Inbox", "title": "Inbox", "x": 40, "y": 70,
+             "w": 500, "h": 400, "floating": False, "minimized": False,
+             "fullscreen": False, "focused": False, "mapped": True,
+             "visible": True, "desk": 1, "stack": 5},
         ],
     }
 
@@ -167,6 +172,48 @@ class WindowsTests(unittest.TestCase):
 
     def test_windows_returns_empty_on_failure(self):
         self.assertEqual(compositor_ipc.windows(path="/nonexistent/x.sock"), [])
+
+    def test_page_rows_are_separate_from_native_windows(self):
+        fake = FakeCompositor([list_response()])
+        try:
+            rows = compositor_ipc.page_rows(path=fake.path)
+            self.assertEqual([r["id"] for r in rows], ["window_10"])
+            self.assertEqual(rows[0]["app"], "mail")
+            self.assertEqual(rows[0]["width"], 500)
+            self.assertEqual(rows[0]["height"], 400)
+            self.assertEqual(rows[0]["stack"], 5)
+            self.assertTrue(rows[0]["visible"])
+        finally:
+            fake.close()
+
+    def test_page_window_commands_are_shaped_and_escaped(self):
+        fake = FakeCompositor([
+            {"ok": True},
+            {"ok": True, "page_window": "window_10"},
+        ])
+        try:
+            self.assertTrue(compositor_ipc.page_windows_clear(
+                path=fake.path)["ok"])
+            answer = compositor_ipc.page_window_set(
+                "window_10", "mail", 2, 10, 20, 500, 400, 7, True,
+                "  Inbox\n mail  ", path=fake.path)
+            self.assertTrue(answer["ok"])
+            self.assertEqual(fake.requests, [
+                "page-windows clear",
+                "page-window window_10 mail 2 10 20 500 400 7 1 Inbox mail",
+            ])
+        finally:
+            fake.close()
+
+    def test_page_window_refuses_bad_rows(self):
+        self.assertEqual(compositor_ipc.page_window_set(
+            "", "mail", 1, 0, 0, 10, 10, 1, True)["error"], "bad window")
+        self.assertEqual(compositor_ipc.page_window_set(
+            "w", "mail", 1, "x", 0, 10, 10, 1, True)["error"],
+            "bad geometry")
+        self.assertEqual(compositor_ipc.page_window_set(
+            "w", "mail", 1, 0, 0, -1, 10, 1, True)["error"],
+            "bad geometry")
 
 
 class ActionTests(unittest.TestCase):
@@ -316,6 +363,52 @@ class NativeWindowsCompositorTests(unittest.TestCase):
         rows = native_windows.windows(runner=runner)
         self.assertEqual(rows, [])
         self.assertEqual(calls, [["-t", "get_tree"]])
+
+    def test_page_window_rows_shape_the_page_snapshot(self):
+        rows = native_windows.page_window_rows([
+            {"id": "window_1", "app": "mail", "title": "Inbox",
+             "desk": "2", "x": "10", "y": 20, "width": 300,
+             "height": 200, "z": 7, "visible": 1},
+            {"id": "window_2", "app": "notes", "stack": 9,
+             "visible": False},
+            {"id": "", "app": "bad"},
+            "not a row",
+        ])
+        self.assertEqual([r["id"] for r in rows], ["window_1", "window_2"])
+        self.assertEqual(rows[0]["width"], 300)
+        self.assertEqual(rows[0]["height"], 200)
+        self.assertEqual(rows[0]["stack"], 7)
+        self.assertTrue(rows[0]["visible"])
+        self.assertEqual(rows[1]["title"], "notes")
+        self.assertEqual(rows[1]["stack"], 9)
+        self.assertFalse(rows[1]["visible"])
+
+    def test_report_page_windows_sends_desk_clear_and_rows(self):
+        fake = FakeCompositor([
+            {"ok": True},
+            {"ok": True},
+            {"ok": True, "page_window": "window_10"},
+        ])
+        try:
+            res = native_windows.report_page_windows([
+                {"id": "window_10", "app": "mail", "title": "Inbox",
+                 "desk": 2, "x": 40, "y": 70, "w": 500, "h": 400,
+                 "z": 101, "visible": True},
+                {"id": "", "app": "skip"},
+            ], active_desk=2, path=fake.path)
+            self.assertEqual(res, {"ok": True, "reported": 1})
+            self.assertEqual(fake.requests, [
+                "desk 2",
+                "page-windows clear",
+                "page-window window_10 mail 2 40 70 500 400 101 1 Inbox",
+            ])
+        finally:
+            fake.close()
+
+    def test_report_page_windows_skips_without_a_compositor(self):
+        self.assertEqual(
+            native_windows.report_page_windows([], path="/nonexistent/x.sock"),
+            {"ok": True, "reported": 0, "skipped": True})
 
     def test_action_refuses_unknown_name_before_ipc(self):
         fake = FakeCompositor([])

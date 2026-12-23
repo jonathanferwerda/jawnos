@@ -303,6 +303,7 @@ sub parse_compositor_windows {
 	my $wins = ref $payload->{'windows'} eq 'ARRAY' ? $payload->{'windows'} : [];
 	for my $w ( @{$wins} ) {
 		next unless ref $w eq 'HASH';
+		next if ($w->{'kind'} // '') eq 'page';
 		my $id = int($w->{'id'} // 0);
 		my $app = trim($w->{'app'} // '');
 		next unless $id && length $app && !$COMPOSITOR_SKIP_APPS{$app};

@@ -39,6 +39,10 @@ struct jw_ipc_ops {
 	bool (*background_image)(void *data, const char *path,
 		const char *colour, int *width, int *height,
 		char *err, size_t errlen);
+	bool (*page_clear)(void *data);
+	bool (*page_set)(void *data, const char *id, const char *app,
+		uint32_t desk, int x, int y, int w, int h, uint64_t stack,
+		bool visible, const char *title);
 };
 
 void jw_ipc_default_socket_path(char *buf, size_t len);

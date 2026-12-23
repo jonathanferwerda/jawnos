@@ -270,6 +270,76 @@ static void test_background_helpers(void) {
 	CHECK(pixels == NULL);
 }
 
+static void test_page_window_registry_and_stack_rows(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 0, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 0, "foot", "Terminal");
+	CHECK(page != NULL && term != NULL);
+
+	jw_page_window row = {0};
+	snprintf(row.id, sizeof(row.id), "window_a");
+	snprintf(row.app_id, sizeof(row.app_id), "mail");
+	snprintf(row.title, sizeof(row.title), "Inbox");
+	row.geometry = (struct jw_rect){10, 40, 320, 240};
+	row.stack = 0;
+	row.visible = true;
+	CHECK(jw_wm_page_set(&wm, &row));
+	CHECK(jw_wm_page_count(&wm) == 1);
+	jw_page_window *found = jw_wm_page_find(&wm, "window_a");
+	CHECK(found != NULL);
+	CHECK(found != NULL && strcmp(found->title, "Inbox") == 0);
+	CHECK(found != NULL && found->desk == wm.active_desk);
+	CHECK(rect_eq(found->geometry, row.geometry));
+
+	/* replacing the same id updates the row in place */
+	row.stack = 3;
+	row.geometry = (struct jw_rect){20, 50, 400, 300};
+	snprintf(row.title, sizeof(row.title), "Updated");
+	CHECK(jw_wm_page_set(&wm, &row));
+	CHECK(jw_wm_page_count(&wm) == 1);
+	found = jw_wm_page_find(&wm, "window_a");
+	CHECK(found != NULL && strcmp(found->title, "Updated") == 0);
+	CHECK(rect_eq(found->geometry, row.geometry));
+
+	jw_page_window second = {0};
+	snprintf(second.id, sizeof(second.id), "window_b");
+	snprintf(second.app_id, sizeof(second.app_id), "notes");
+	snprintf(second.title, sizeof(second.title), "Notes");
+	second.geometry = (struct jw_rect){30, 60, 200, 150};
+	second.stack = 10;
+	second.desk = 1;
+	second.visible = true;
+	CHECK(jw_wm_page_set(&wm, &second));
+	CHECK(jw_wm_page_count(&wm) == 2);
+
+	jw_stack_row rows[JW_MAX_WINDOWS + JW_MAX_PAGE_WINDOWS];
+	size_t nrows = jw_wm_stack_rows(&wm, rows,
+		sizeof(rows) / sizeof(rows[0]));
+	CHECK(nrows == 4);
+	CHECK(!rows[0].page && rows[0].window == page);
+	CHECK(!rows[1].page && rows[1].window == term);
+	CHECK(rows[2].page
+		&& strcmp(rows[2].page_window->id, "window_a") == 0);
+	CHECK(rows[3].page
+		&& strcmp(rows[3].page_window->id, "window_b") == 0);
+	CHECK(jw_wm_stack_rows(&wm, rows, 2) == 2);
+	CHECK(jw_wm_stack_rows(NULL, rows, 4) == 0);
+	CHECK(jw_wm_stack_rows(&wm, NULL, 4) == 0);
+
+	jw_page_window bad = {0};
+	CHECK(!jw_wm_page_set(&wm, &bad));
+	CHECK(!jw_wm_page_set(&wm, NULL));
+	CHECK(jw_wm_page_find(&wm, "missing") == NULL);
+	CHECK(jw_wm_page_at(&wm, 1) != NULL);
+	CHECK(jw_wm_page_at(&wm, 9) == NULL);
+
+	CHECK(jw_wm_page_clear(&wm));
+	CHECK(jw_wm_page_count(&wm) == 0);
+	CHECK(jw_wm_stack_rows(&wm, rows,
+		sizeof(rows) / sizeof(rows[0])) == 2);
+}
+
 int main(void) {
 	test_page_fills_usable_and_native_floats();
 	test_app_id_update_makes_page();
@@ -281,6 +351,7 @@ int main(void) {
 	test_output_mode_config();
 	test_usable_area_change_relayouts();
 	test_background_helpers();
+	test_page_window_registry_and_stack_rows();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
 		return 1;

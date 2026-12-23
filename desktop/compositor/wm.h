@@ -13,8 +13,10 @@
 #include <stdint.h>
 
 #define JW_MAX_WINDOWS 128
+#define JW_MAX_PAGE_WINDOWS 128
 #define JW_APP_MAX 128
 #define JW_TITLE_MAX 256
+#define JW_PAGE_ID_MAX 64
 
 struct jw_rect {
 	int x, y, width, height;
@@ -35,9 +37,31 @@ typedef struct jw_window {
 	uint64_t stack; /* higher is nearer the top */
 } jw_window;
 
+/* An in-page window reported by the Manager page. The compositor cannot
+ * render it as its own toplevel yet; the model keeps its identity, geometry,
+ * desk and stack so the page and native windows can be ordered together. */
+typedef struct jw_page_window {
+	char id[JW_PAGE_ID_MAX];
+	char app_id[JW_APP_MAX];
+	char title[JW_TITLE_MAX];
+	struct jw_rect geometry;
+	uint32_t desk;
+	uint64_t stack; /* the page's reported z/order */
+	bool visible;
+} jw_page_window;
+
+typedef struct jw_stack_row {
+	bool page;
+	const jw_window *window;
+	const jw_page_window *page_window;
+	uint64_t stack;
+} jw_stack_row;
+
 typedef struct jw_wm {
 	jw_window windows[JW_MAX_WINDOWS];
 	size_t count;
+	jw_page_window page_windows[JW_MAX_PAGE_WINDOWS];
+	size_t page_count;
 	uint32_t next_id;
 	uint64_t next_stack;
 	uint32_t active_desk;
@@ -74,5 +98,15 @@ jw_window *jw_wm_at(jw_wm *wm, int x, int y);
 
 /* Visible windows on the active desk, bottom to top. Returns the count. */
 size_t jw_wm_stack_order(const jw_wm *wm, jw_window **out, size_t max);
+
+/* Page-window registry (reported over IPC by the Manager page). */
+bool jw_wm_page_set(jw_wm *wm, const jw_page_window *row);
+bool jw_wm_page_clear(jw_wm *wm);
+jw_page_window *jw_wm_page_find(jw_wm *wm, const char *id);
+size_t jw_wm_page_count(const jw_wm *wm);
+const jw_page_window *jw_wm_page_at(const jw_wm *wm, size_t index);
+
+/* Every native and page window, bottom to top by stack. */
+size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max);
 
 #endif
