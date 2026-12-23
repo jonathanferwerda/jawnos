@@ -6,9 +6,10 @@
 //! is a live DOM (`dom.rs`) with mutation records, event dispatch
 //! (`events.rs`), focus and forms basics (`forms.rs`), and a revision-keyed
 //! `SceneCache`; page `<script>` elements run through the neutral `JsRuntime`
-//! seam; the default build compiles in no JavaScript backend yet. Networking,
-//! images, media and full form-control layout are later slices while the
-//! legacy engines stay the fallback.
+//! seam; the default build compiles in no JavaScript backend yet. A page owns
+//! its origin-scoped storage (`storage.rs`: cookies, localStorage and
+//! sessionStorage). Networking, images, media and full form-control layout are
+//! later slices while the legacy engines stay the fallback.
 
 mod css;
 mod dom;
@@ -19,6 +20,7 @@ mod layout;
 mod runtime;
 #[cfg(feature = "spidermonkey")]
 mod spidermonkey;
+mod storage;
 mod style;
 
 use jawn_ui::{FrameBuffer, Scene};
@@ -35,6 +37,10 @@ pub use layout::{document_height, render_frame, render_scene};
 pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime};
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;
+pub use storage::{
+    origin_of, parse_origin, url_path, Cookie, CookieError, CookieJar, Origin, SameSite, Storage,
+    StorageArea, StorageError, DEFAULT_STORAGE_QUOTA_BYTES, STORAGE_SHIM_JS,
+};
 pub use style::{
     AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
 };
@@ -43,6 +49,8 @@ pub use style::{
 pub struct Page {
     pub dom: Dom,
     pub stylesheet: StyleSheet,
+    pub storage: Storage,
+    pub cookies: CookieJar,
 }
 
 impl Default for Page {
@@ -50,6 +58,8 @@ impl Default for Page {
         Page {
             dom: Dom::default(),
             stylesheet: StyleSheet::default(),
+            storage: Storage::new(),
+            cookies: CookieJar::new(),
         }
     }
 }
@@ -59,7 +69,12 @@ impl Page {
     pub fn parse(html_text: &str) -> Page {
         let dom = Dom::parse(html_text);
         let stylesheet = StyleSheet::parse(&dom.style_text());
-        Page { dom, stylesheet }
+        Page {
+            dom,
+            stylesheet,
+            storage: Storage::new(),
+            cookies: CookieJar::new(),
+        }
     }
 
     /// A snapshot of the live DOM in the parser tree shape layout consumes.
@@ -116,6 +131,29 @@ impl Page {
             runtime.drain_jobs()?;
         }
         Ok(())
+    }
+
+    /// Register the page's storage and cookie host functions for `url`.
+    pub fn install_storage_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let origin = origin_of(url)
+            .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
+        self.storage.install_host_functions(&origin, runtime)?;
+        self.cookies.install_host_functions(url, runtime)
+    }
+
+    /// Install storage/cookie host functions for `url`, then evaluate the
+    /// page's scripts against them.
+    pub fn run_scripts_for_url(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.install_storage_host_functions(url, runtime)?;
+        self.run_scripts(runtime)
     }
 }
 
@@ -263,6 +301,38 @@ mod tests {
         let mut runtime = NullRuntime;
         let error = page.run_scripts(&mut runtime).unwrap_err();
         assert!(error.message.contains("unavailable"));
+    }
+
+    #[test]
+    fn run_scripts_for_url_installs_storage_and_cookies() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let page = Page::parse("<script>first()</script>");
+        let mut runtime = RecordingRuntime::new();
+        page.run_scripts_for_url("https://example.com/app", &mut runtime)
+            .unwrap();
+        assert!(runtime.evals[0].contains("globalThis.localStorage"));
+        assert_eq!(runtime.evals[1], "first()");
+        runtime
+            .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
+            .unwrap();
+        assert_eq!(
+            page.cookies.header_for("https://example.com/x", 0),
+            "sid=7"
+        );
+        runtime
+            .call_global(
+                "__jawn_storage_set",
+                &["local".into(), "theme".into(), "dark".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            page.storage.get_item(
+                "https://example.com",
+                StorageArea::Local,
+                "theme"
+            ),
+            Some("dark".to_string())
+        );
     }
 
     #[test]

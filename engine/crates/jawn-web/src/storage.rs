@@ -1,0 +1,951 @@
+//! Origin-scoped browser storage for `jawn-web` (A5): URLs and origins, a
+//! cookie jar, and `localStorage`/`sessionStorage` semantics.
+//!
+//! The engine keeps storage as plain Rust state owned by the host so the
+//! network layer, page scripts and the Android/Linux shells share one model.
+//! Origins are `scheme://host[:port]` with default ports dropped; cookies
+//! follow host-only/domain, path, `Secure` and `Max-Age` rules; Web Storage is
+//! a per-origin key/value map with a quota. Host functions
+//! (`__jawn_storage_*`, `__jawn_cookie_*`) expose the state to page script
+//! through the `JsRuntime` seam and `STORAGE_SHIM_JS` installs the
+//! `localStorage`/`sessionStorage` globals on top of them.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::runtime::{JsError, JsRuntime, JsValue};
+
+/// Default per-origin, per-area Web Storage quota (5 MiB of key+value bytes).
+pub const DEFAULT_STORAGE_QUOTA_BYTES: usize = 5 * 1024 * 1024;
+
+/// JavaScript that installs `localStorage` and `sessionStorage` over the
+/// `__jawn_storage_*` host functions.
+pub const STORAGE_SHIM_JS: &str = r#"
+(function () {
+  function make(name) {
+    var api = {
+      getItem: function (k) {
+        var v = __jawn_storage_get(name, String(k));
+        return v === null ? null : String(v);
+      },
+      setItem: function (k, v) { __jawn_storage_set(name, String(k), String(v)); },
+      removeItem: function (k) { __jawn_storage_remove(name, String(k)); },
+      clear: function () { __jawn_storage_clear(name); },
+      key: function (i) {
+        var v = __jawn_storage_key(name, i);
+        return v === null ? null : String(v);
+      }
+    };
+    Object.defineProperty(api, "length", {
+      get: function () { return __jawn_storage_length(name); }
+    });
+    return api;
+  }
+  globalThis.localStorage = make("local");
+  globalThis.sessionStorage = make("session");
+})();
+"#;
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+/// A parsed origin: lowercase scheme and host, explicit non-default port.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Origin {
+    pub scheme: String,
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+impl Origin {
+    pub fn as_string(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}://{}:{}", self.scheme, self.host, port),
+            None => format!("{}://{}", self.scheme, self.host),
+        }
+    }
+}
+
+/// Parse the origin of an absolute `scheme://host[:port]/...` URL. Default
+/// ports (80 for http, 443 for https) are dropped and userinfo is ignored.
+pub fn parse_origin(url: &str) -> Option<Origin> {
+    let trimmed = url.trim();
+    let (scheme, rest) = trimmed.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme.is_empty() {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if host_port.is_empty() {
+        return None;
+    }
+    let (host, port) = if host_port.starts_with('[') {
+        let end = host_port.find(']')?;
+        let host = host_port[..=end].to_ascii_lowercase();
+        let tail = &host_port[end + 1..];
+        let port = if tail.is_empty() {
+            None
+        } else if let Some(digits) = tail.strip_prefix(':') {
+            Some(digits.parse::<u16>().ok()?)
+        } else {
+            return None;
+        };
+        (host, port)
+    } else if let Some((host, digits)) = host_port.rsplit_once(':') {
+        let port = if digits.is_empty() {
+            None
+        } else {
+            Some(digits.parse::<u16>().ok()?)
+        };
+        (host.to_ascii_lowercase(), port)
+    } else {
+        (host_port.to_ascii_lowercase(), None)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let port = match (scheme.as_str(), port) {
+        ("http", Some(80)) => None,
+        ("https", Some(443)) => None,
+        _ => port,
+    };
+    Some(Origin { scheme, host, port })
+}
+
+/// The canonical origin string for a URL.
+pub fn origin_of(url: &str) -> Option<String> {
+    parse_origin(url).map(|origin| origin.as_string())
+}
+
+/// The request path of a URL (without query or fragment), defaulting to `/`.
+pub fn url_path(url: &str) -> String {
+    let trimmed = url.trim();
+    let Some((_, rest)) = trimmed.split_once("://") else {
+        return "/".to_string();
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let after_authority = &rest[authority_end..];
+    if !after_authority.starts_with('/') {
+        return "/".to_string();
+    }
+    let path_end = after_authority.find(['?', '#']).unwrap_or(after_authority.len());
+    let path = &after_authority[..path_end];
+    if path.is_empty() {
+        "/".to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+fn domain_matches(host: &str, domain: &str) -> bool {
+    if host == domain {
+        return true;
+    }
+    host.len() > domain.len()
+        && host.ends_with(domain)
+        && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
+}
+
+fn path_matches(cookie_path: &str, request_path: &str) -> bool {
+    if request_path == cookie_path {
+        return true;
+    }
+    if !request_path.starts_with(cookie_path) {
+        return false;
+    }
+    cookie_path.ends_with('/')
+        || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')
+}
+
+fn default_cookie_path(request_path: &str) -> String {
+    if !request_path.starts_with('/') {
+        return "/".to_string();
+    }
+    match request_path.rfind('/') {
+        Some(index) if index > 0 => request_path[..index].to_string(),
+        _ => "/".to_string(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SameSite {
+    Strict,
+    Lax,
+    None,
+}
+
+/// One stored cookie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cookie {
+    pub name: String,
+    pub value: String,
+    /// Lowercase cookie domain without a leading dot.
+    pub domain: String,
+    /// True when no `Domain` attribute was sent (exact host match only).
+    pub host_only: bool,
+    pub path: String,
+    pub secure: bool,
+    pub http_only: bool,
+    pub same_site: SameSite,
+    /// Unix seconds when the cookie expires; `None` is a session cookie.
+    pub expires_at: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CookieError {
+    InvalidUrl(String),
+    InvalidCookie(String),
+}
+
+impl fmt::Display for CookieError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CookieError::InvalidUrl(url) => write!(f, "invalid cookie URL: {url}"),
+            CookieError::InvalidCookie(reason) => write!(f, "invalid cookie: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for CookieError {}
+
+/// A shareable cookie jar: one instance is cloned into host functions and
+/// shared with the network layer and page script.
+#[derive(Clone, Debug, Default)]
+pub struct CookieJar {
+    cookies: Arc<Mutex<Vec<Cookie>>>,
+}
+
+impl CookieJar {
+    pub fn new() -> CookieJar {
+        CookieJar::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Cookie>> {
+        self.cookies
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    /// Store one `Set-Cookie` header value for a URL. Returns the stored cookie,
+    /// or `None` when `Max-Age <= 0` deleted an existing cookie.
+    pub fn store_set_cookie(
+        &self,
+        url: &str,
+        header: &str,
+        now: u64,
+    ) -> Result<Option<Cookie>, CookieError> {
+        let origin = parse_origin(url).ok_or_else(|| CookieError::InvalidUrl(url.to_string()))?;
+        let mut parts = header.split(';');
+        let pair = parts.next().unwrap_or("").trim();
+        let (name, value) = pair
+            .split_once('=')
+            .ok_or_else(|| CookieError::InvalidCookie(format!("missing '=' in {pair:?}")))?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(CookieError::InvalidCookie("empty cookie name".to_string()));
+        }
+        let value = value.trim().to_string();
+        let request_path = url_path(url);
+        let mut path: Option<String> = None;
+        let mut domain_attr: Option<String> = None;
+        let mut secure = false;
+        let mut http_only = false;
+        let mut same_site = SameSite::Lax;
+        let mut max_age: Option<i64> = None;
+        for attribute in parts {
+            let attribute = attribute.trim();
+            if attribute.is_empty() {
+                continue;
+            }
+            let (key, val) = match attribute.split_once('=') {
+                Some((key, val)) => (key.trim().to_ascii_lowercase(), val.trim().to_string()),
+                None => (attribute.to_ascii_lowercase(), String::new()),
+            };
+            match key.as_str() {
+                "path" if val.starts_with('/') => path = Some(val),
+                "domain" if !val.is_empty() => {
+                    domain_attr = Some(val.trim_start_matches('.').to_ascii_lowercase());
+                }
+                "secure" => secure = true,
+                "httponly" => http_only = true,
+                "samesite" => {
+                    same_site = match val.to_ascii_lowercase().as_str() {
+                        "strict" => SameSite::Strict,
+                        "none" => SameSite::None,
+                        _ => SameSite::Lax,
+                    };
+                }
+                "max-age" => {
+                    if let Ok(seconds) = val.parse::<i64>() {
+                        max_age = Some(seconds);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (host_only, domain) = match domain_attr {
+            Some(domain) => {
+                if !domain_matches(&origin.host, &domain) {
+                    return Err(CookieError::InvalidCookie(format!(
+                        "domain {domain} does not match host {}",
+                        origin.host
+                    )));
+                }
+                (false, domain)
+            }
+            None => (true, origin.host.clone()),
+        };
+        let path = path.unwrap_or_else(|| default_cookie_path(&request_path));
+        let expires_at = match max_age {
+            Some(seconds) if seconds > 0 => Some(now.saturating_add(seconds as u64)),
+            Some(_) => None,
+            None => None,
+        };
+        let mut cookies = self.lock();
+        cookies.retain(|cookie| {
+            !(cookie.name == name && cookie.domain == domain && cookie.path == path)
+        });
+        if matches!(max_age, Some(seconds) if seconds <= 0) {
+            return Ok(None);
+        }
+        let cookie = Cookie {
+            name: name.to_string(),
+            value,
+            domain,
+            host_only,
+            path,
+            secure,
+            http_only,
+            same_site,
+            expires_at,
+        };
+        cookies.push(cookie.clone());
+        Ok(Some(cookie))
+    }
+
+    /// Matching, unexpired cookies for a URL ordered by longest path first,
+    /// then name.
+    pub fn cookies_for(&self, url: &str, now: u64) -> Vec<Cookie> {
+        let Some(origin) = parse_origin(url) else {
+            return Vec::new();
+        };
+        let request_path = url_path(url);
+        let mut matched: Vec<Cookie> = self
+            .lock()
+            .iter()
+            .filter(|cookie| {
+                if cookie.expires_at.map_or(false, |expires| expires <= now) {
+                    return false;
+                }
+                if cookie.secure && origin.scheme != "https" {
+                    return false;
+                }
+                let host_matches = if cookie.host_only {
+                    cookie.domain == origin.host
+                } else {
+                    domain_matches(&origin.host, &cookie.domain)
+                };
+                host_matches && path_matches(&cookie.path, &request_path)
+            })
+            .cloned()
+            .collect();
+        matched.sort_by(|a, b| {
+            b.path
+                .len()
+                .cmp(&a.path.len())
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        matched
+    }
+
+    /// The `Cookie` request header value for a URL.
+    pub fn header_for(&self, url: &str, now: u64) -> String {
+        self.cookies_for(url, now)
+            .into_iter()
+            .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// Drop expired cookies and return how many were removed.
+    pub fn prune_expired(&self, now: u64) -> usize {
+        let mut cookies = self.lock();
+        let before = cookies.len();
+        cookies.retain(|cookie| !cookie.expires_at.map_or(false, |expires| expires <= now));
+        before - cookies.len()
+    }
+
+    /// Install the `__jawn_cookie_header`/`__jawn_cookie_set` host functions.
+    pub fn install_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let jar = self.clone();
+        let page_url = url.to_string();
+        runtime.define_host_function(
+            "__jawn_cookie_header",
+            Box::new(move |_args| {
+                Ok(JsValue::String(jar.header_for(&page_url, now_seconds())))
+            }),
+        )?;
+        let jar = self.clone();
+        let page_url = url.to_string();
+        runtime.define_host_function(
+            "__jawn_cookie_set",
+            Box::new(move |args| {
+                let header = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("cookie header must be a string"))?;
+                jar.store_set_cookie(&page_url, header, now_seconds())
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageArea {
+    Local,
+    Session,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageError {
+    QuotaExceeded {
+        used: usize,
+        requested: usize,
+        quota: usize,
+    },
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StorageError::QuotaExceeded {
+                used,
+                requested,
+                quota,
+            } => write!(
+                f,
+                "storage quota exceeded: {used} + {requested} > {quota} bytes"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StorageError {}
+
+#[derive(Debug, Default)]
+struct OriginBuckets {
+    local: BTreeMap<String, String>,
+    session: BTreeMap<String, String>,
+}
+
+impl OriginBuckets {
+    fn area(&self, area: StorageArea) -> &BTreeMap<String, String> {
+        match area {
+            StorageArea::Local => &self.local,
+            StorageArea::Session => &self.session,
+        }
+    }
+
+    fn area_mut(&mut self, area: StorageArea) -> &mut BTreeMap<String, String> {
+        match area {
+            StorageArea::Local => &mut self.local,
+            StorageArea::Session => &mut self.session,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct StorageState {
+    quota_bytes: usize,
+    origins: BTreeMap<String, OriginBuckets>,
+}
+
+impl Default for StorageState {
+    fn default() -> StorageState {
+        StorageState {
+            quota_bytes: DEFAULT_STORAGE_QUOTA_BYTES,
+            origins: BTreeMap::new(),
+        }
+    }
+}
+
+/// Per-origin `localStorage`/`sessionStorage`. Clones share the same state so
+/// host functions and the host shell see one map.
+#[derive(Clone, Debug, Default)]
+pub struct Storage {
+    inner: Arc<Mutex<StorageState>>,
+}
+
+impl Storage {
+    pub fn new() -> Storage {
+        Storage::default()
+    }
+
+    /// A storage with a custom per-origin, per-area byte quota.
+    pub fn with_quota(quota_bytes: usize) -> Storage {
+        Storage {
+            inner: Arc::new(Mutex::new(StorageState {
+                quota_bytes,
+                origins: BTreeMap::new(),
+            })),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, StorageState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn used_bytes(state: &StorageState, origin: &str, area: StorageArea) -> usize {
+        state
+            .origins
+            .get(origin)
+            .map_or(0, |buckets| {
+                buckets
+                    .area(area)
+                    .iter()
+                    .map(|(key, value)| key.len() + value.len())
+                    .sum()
+            })
+    }
+
+    pub fn get_item(&self, origin: &str, area: StorageArea, key: &str) -> Option<String> {
+        let state = self.lock();
+        state
+            .origins
+            .get(origin)
+            .and_then(|buckets| buckets.area(area).get(key))
+            .cloned()
+    }
+
+    pub fn set_item(
+        &self,
+        origin: &str,
+        area: StorageArea,
+        key: &str,
+        value: &str,
+    ) -> Result<(), StorageError> {
+        let mut state = self.lock();
+        let used = Storage::used_bytes(&state, origin, area);
+        let existing = state
+            .origins
+            .get(origin)
+            .and_then(|buckets| buckets.area(area).get(key))
+            .map_or(0, |old| key.len() + old.len());
+        let requested = key.len() + value.len();
+        let projected = used - existing + requested;
+        if projected > state.quota_bytes {
+            return Err(StorageError::QuotaExceeded {
+                used,
+                requested,
+                quota: state.quota_bytes,
+            });
+        }
+        state
+            .origins
+            .entry(origin.to_string())
+            .or_default()
+            .area_mut(area)
+            .insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    pub fn remove_item(&self, origin: &str, area: StorageArea, key: &str) {
+        let mut state = self.lock();
+        if let Some(buckets) = state.origins.get_mut(origin) {
+            buckets.area_mut(area).remove(key);
+            if buckets.local.is_empty() && buckets.session.is_empty() {
+                state.origins.remove(origin);
+            }
+        }
+    }
+
+    pub fn clear(&self, origin: &str, area: StorageArea) {
+        let mut state = self.lock();
+        if let Some(buckets) = state.origins.get_mut(origin) {
+            buckets.area_mut(area).clear();
+            if buckets.local.is_empty() && buckets.session.is_empty() {
+                state.origins.remove(origin);
+            }
+        }
+    }
+
+    /// Clear every origin's `sessionStorage` (navigation/close).
+    pub fn clear_session(&self) {
+        let mut state = self.lock();
+        state.origins.retain(|_, buckets| {
+            buckets.session.clear();
+            !buckets.local.is_empty()
+        });
+    }
+
+    /// Clear all local and session storage for every origin.
+    pub fn clear_all(&self) {
+        self.lock().origins.clear();
+    }
+
+    pub fn length(&self, origin: &str, area: StorageArea) -> usize {
+        let state = self.lock();
+        state
+            .origins
+            .get(origin)
+            .map_or(0, |buckets| buckets.area(area).len())
+    }
+
+    pub fn key(&self, origin: &str, area: StorageArea, index: usize) -> Option<String> {
+        let state = self.lock();
+        state
+            .origins
+            .get(origin)
+            .and_then(|buckets| buckets.area(area).keys().nth(index))
+            .cloned()
+    }
+
+    pub fn all(&self, origin: &str, area: StorageArea) -> Vec<(String, String)> {
+        let state = self.lock();
+        state.origins.get(origin).map_or_else(Vec::new, |buckets| {
+            buckets
+                .area(area)
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+    }
+
+    pub fn set_quota(&self, quota_bytes: usize) {
+        self.lock().quota_bytes = quota_bytes;
+    }
+
+    pub fn quota(&self) -> usize {
+        self.lock().quota_bytes
+    }
+
+    /// Register the `__jawn_storage_*` host functions for an origin and
+    /// evaluate `STORAGE_SHIM_JS` so page script sees `localStorage` and
+    /// `sessionStorage`.
+    pub fn install_host_functions(
+        &self,
+        origin: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let storage = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_storage_get",
+            Box::new(move |args| {
+                let area = area_arg(args.first())?;
+                let key = string_arg(args.get(1), "storage key")?;
+                Ok(match storage.get_item(&scope, area, &key) {
+                    Some(value) => JsValue::String(value),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let storage = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_storage_set",
+            Box::new(move |args| {
+                let area = area_arg(args.first())?;
+                let key = string_arg(args.get(1), "storage key")?;
+                let value = string_arg(args.get(2), "storage value")?;
+                storage
+                    .set_item(&scope, area, &key, &value)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let storage = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_storage_remove",
+            Box::new(move |args| {
+                let area = area_arg(args.first())?;
+                let key = string_arg(args.get(1), "storage key")?;
+                storage.remove_item(&scope, area, &key);
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let storage = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_storage_clear",
+            Box::new(move |args| {
+                let area = area_arg(args.first())?;
+                storage.clear(&scope, area);
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let storage = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_storage_length",
+            Box::new(move |args| {
+                let area = area_arg(args.first())?;
+                Ok(JsValue::Number(storage.length(&scope, area) as f64))
+            }),
+        )?;
+        let storage = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_storage_key",
+            Box::new(move |args| {
+                let area = area_arg(args.first())?;
+                let index = args
+                    .get(1)
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| *value >= 0.0)
+                    .ok_or_else(|| JsError::new("storage index must be a non-negative number"))?;
+                Ok(match storage.key(&scope, area, index as usize) {
+                    Some(key) => JsValue::String(key),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        runtime.eval(STORAGE_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+fn area_arg(value: Option<&JsValue>) -> Result<StorageArea, JsError> {
+    match value.and_then(JsValue::as_str) {
+        Some("local") => Ok(StorageArea::Local),
+        Some("session") => Ok(StorageArea::Session),
+        Some(other) => Err(JsError::new(format!("unknown storage area: {other}"))),
+        None => Err(JsError::new("storage area must be \"local\" or \"session\"")),
+    }
+}
+
+fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
+    value
+        .and_then(JsValue::as_str)
+        .map(|text| text.to_string())
+        .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::test_support::RecordingRuntime;
+
+    const ORIGIN: &str = "https://example.com";
+
+    #[test]
+    fn parses_origins_default_ports_and_paths() {
+        let origin = parse_origin("http://Example.COM:80/a/b?x=1#f").unwrap();
+        assert_eq!(origin.scheme, "http");
+        assert_eq!(origin.host, "example.com");
+        assert_eq!(origin.port, None);
+        assert_eq!(origin.as_string(), "http://example.com");
+        assert_eq!(url_path("http://Example.COM:80/a/b?x=1#f"), "/a/b");
+
+        let custom = parse_origin("https://example.com:8443/x").unwrap();
+        assert_eq!(custom.as_string(), "https://example.com:8443");
+        assert_eq!(origin_of("https://user:pass@example.com/y").as_deref(), Some(ORIGIN));
+        assert_eq!(origin_of("http://[::1]:8080/z").as_deref(), Some("http://[::1]:8080"));
+        assert_eq!(origin_of("not a url"), None);
+        assert_eq!(url_path("https://example.com"), "/");
+        assert_eq!(url_path("https://example.com?x=1"), "/");
+    }
+
+    #[test]
+    fn cookies_match_domain_path_secure_and_order() {
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            "https://example.com/app/page",
+            "sid=abc; Path=/; HttpOnly; SameSite=Lax",
+            100,
+        )
+        .unwrap();
+        jar.store_set_cookie("https://example.com/app/page", "theme=dark; Path=/app", 100)
+            .unwrap();
+        jar.store_set_cookie(
+            "https://example.com/app/page",
+            "token=1; Secure; Path=/",
+            100,
+        )
+        .unwrap();
+
+        assert_eq!(
+            jar.header_for("https://example.com/app/other", 101),
+            "theme=dark; sid=abc; token=1"
+        );
+        assert_eq!(
+            jar.header_for("http://example.com/app/other", 101),
+            "theme=dark; sid=abc",
+            "Secure cookies are not sent over http"
+        );
+        assert_eq!(
+            jar.header_for("https://example.com/apple", 101),
+            "sid=abc; token=1",
+            "a /app path does not match /apple"
+        );
+
+        jar.store_set_cookie("https://example.com/", "host=1", 100).unwrap();
+        jar.store_set_cookie(
+            "https://example.com/",
+            "dom=2; Domain=example.com",
+            100,
+        )
+        .unwrap();
+        let sub = jar.header_for("https://sub.example.com/", 100);
+        assert!(sub.contains("dom=2"), "domain cookie reaches subdomains: {sub}");
+        assert!(!sub.contains("host=1"), "host-only cookie stays on the host: {sub}");
+        let same = jar.header_for("https://example.com/", 100);
+        assert!(same.contains("host=1") && same.contains("dom=2"), "{same}");
+    }
+
+    #[test]
+    fn cookies_replace_expire_and_delete() {
+        let jar = CookieJar::new();
+        jar.store_set_cookie(ORIGIN, "a=1; Path=/", 100).unwrap();
+        jar.store_set_cookie(ORIGIN, "a=2; Path=/", 100).unwrap();
+        assert_eq!(jar.len(), 1);
+        assert_eq!(jar.header_for(ORIGIN, 100), "a=2");
+
+        jar.store_set_cookie(ORIGIN, "tmp=1; Max-Age=10", 100).unwrap();
+        assert_eq!(jar.header_for(ORIGIN, 109), "a=2; tmp=1");
+        assert_eq!(jar.header_for(ORIGIN, 110), "a=2");
+        assert_eq!(jar.prune_expired(110), 1);
+
+        assert_eq!(
+            jar.store_set_cookie(ORIGIN, "a=; Max-Age=0", 110).unwrap(),
+            None
+        );
+        assert!(jar.is_empty());
+        assert_eq!(jar.header_for(ORIGIN, 110), "");
+    }
+
+    #[test]
+    fn cookies_reject_bad_input_and_foreign_domains() {
+        let jar = CookieJar::new();
+        assert!(matches!(
+            jar.store_set_cookie("not a url", "a=1", 0),
+            Err(CookieError::InvalidUrl(_))
+        ));
+        assert!(matches!(
+            jar.store_set_cookie(ORIGIN, "no-equals", 0),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(matches!(
+            jar.store_set_cookie(ORIGIN, "a=1; Domain=other.com", 0),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(jar.is_empty());
+    }
+
+    #[test]
+    fn storage_isolates_origins_and_respects_quota() {
+        let storage = Storage::with_quota(8);
+        storage.set_item(ORIGIN, StorageArea::Local, "a", "1234567").unwrap();
+        assert_eq!(storage.length(ORIGIN, StorageArea::Local), 1);
+        assert_eq!(storage.get_item(ORIGIN, StorageArea::Local, "a").as_deref(), Some("1234567"));
+        assert_eq!(storage.get_item("https://other.example", StorageArea::Local, "a"), None);
+
+        let error = storage
+            .set_item(ORIGIN, StorageArea::Local, "a", "12345678")
+            .unwrap_err();
+        assert!(matches!(error, StorageError::QuotaExceeded { .. }));
+        assert_eq!(
+            storage.get_item(ORIGIN, StorageArea::Local, "a").as_deref(),
+            Some("1234567"),
+            "a refused write leaves the old value"
+        );
+
+        storage.set_quota(16);
+        storage.set_item(ORIGIN, StorageArea::Local, "b", "x").unwrap();
+        assert_eq!(storage.key(ORIGIN, StorageArea::Local, 0).as_deref(), Some("a"));
+        assert_eq!(storage.key(ORIGIN, StorageArea::Local, 1).as_deref(), Some("b"));
+        assert_eq!(storage.key(ORIGIN, StorageArea::Local, 2), None);
+
+        storage.set_item(ORIGIN, StorageArea::Session, "s", "1").unwrap();
+        storage.clear_session();
+        assert_eq!(storage.length(ORIGIN, StorageArea::Session), 0);
+        assert_eq!(storage.length(ORIGIN, StorageArea::Local), 2);
+
+        storage.remove_item(ORIGIN, StorageArea::Local, "a");
+        storage.clear(ORIGIN, StorageArea::Local);
+        assert!(storage.all(ORIGIN, StorageArea::Local).is_empty());
+    }
+
+    #[test]
+    fn storage_and_cookie_host_functions_cross_the_runtime_seam() {
+        let storage = Storage::new();
+        let jar = CookieJar::new();
+        let mut runtime = RecordingRuntime::new();
+        storage
+            .install_host_functions(ORIGIN, &mut runtime)
+            .unwrap();
+        jar.install_host_functions(ORIGIN, &mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("globalThis.localStorage")));
+
+        runtime
+            .call_global(
+                "__jawn_storage_set",
+                &["local".into(), "k".into(), "v".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_storage_get", &["local".into(), "k".into()])
+                .unwrap(),
+            JsValue::String("v".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_storage_length", &["local".into()])
+                .unwrap(),
+            JsValue::Number(1.0)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_storage_get", &["session".into(), "k".into()])
+                .unwrap(),
+            JsValue::Null
+        );
+        assert!(runtime
+            .call_global("__jawn_storage_get", &["bogus".into(), "k".into()])
+            .is_err());
+
+        runtime
+            .call_global("__jawn_cookie_set", &["sid=42; Path=/".into()])
+            .unwrap();
+        let header = runtime
+            .call_global("__jawn_cookie_header", &[])
+            .unwrap();
+        assert_eq!(header, JsValue::String("sid=42".into()));
+        assert!(runtime
+            .call_global("__jawn_cookie_set", &["broken".into()])
+            .is_err());
+    }
+}

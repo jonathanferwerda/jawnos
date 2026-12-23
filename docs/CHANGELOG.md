@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6946 - engine: jawn-web origin storage, cookies and Web Storage
 - v0.1.6945 - engines: restage SCO, sherpa binaries and compositor on change
 - v0.1.6944 - engine: extend A2 DOM with mutation records, focus, forms and scene cache
 - v0.1.6943 - engine: jawn-web inline-block atomic boxes on a line

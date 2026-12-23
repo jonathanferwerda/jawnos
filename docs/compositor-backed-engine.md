@@ -554,6 +554,26 @@ channel) remain.
   `parses_flex_display_direction_alignment_and_gap`,
   `parses_flex_grow_shrink_basis_and_shorthand`) and `t/2105-jawn-web-engine.t`.
   Flex wrap, grid and floats remain.
+- **A5 origin storage landed 2026-12-23:** `src/storage.rs` parses absolute
+  URLs into origins (`parse_origin`/`origin_of`/`url_path`), owns a shareable
+  `CookieJar` (host-only/domain, path, `Secure`, `HttpOnly`, `SameSite` and
+  `Max-Age` rules, longest-path ordering, expiry pruning and `Max-Age <= 0`
+  deletion) and per-origin `Storage` for `localStorage`/`sessionStorage`
+  (`get_item`/`set_item`/`remove_item`/`clear`/`length`/`key`, a 5 MiB default
+  quota and session clearing). `Page` owns `storage`/`cookies` and
+  `install_storage_host_functions`/`run_scripts_for_url` register the
+  `__jawn_storage_*`/`__jawn_cookie_*` host functions and evaluate
+  `STORAGE_SHIM_JS` (`globalThis.localStorage`/`sessionStorage`) before page
+  scripts. Tests: the crate's storage tests
+  (`parses_origins_default_ports_and_paths`,
+  `cookies_match_domain_path_secure_and_order`,
+  `cookies_replace_expire_and_delete`,
+  `cookies_reject_bad_input_and_foreign_domains`,
+  `storage_isolates_origins_and_respects_quota`,
+  `storage_and_cookie_host_functions_cross_the_runtime_seam`,
+  `run_scripts_for_url_installs_storage_and_cookies`) and
+  `t/2105-jawn-web-engine.t`. Networking/fetch, IndexedDB, profiles and the
+  HTTP cache remain.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -605,7 +625,7 @@ channel) remain.
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (floats, flex wrap, grid, percentage padding/margins, text stack),
   images/replaced elements, form control layout/focus/IME,
-  networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
+  networking/fetch/WebSocket, profiles/HTTP cache/IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their

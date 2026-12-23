@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -86,6 +86,12 @@ like(read_file("$crate/src/forms.rs"), qr/pub fn is_disabled/,
 	'forms handle disabled fieldsets');
 like(read_file("$crate/src/lib.rs"), qr/pub struct SceneCache/,
 	'the page scene cache consumes invalidation');
+like(read_file("$crate/src/storage.rs"), qr/pub struct CookieJar/,
+	'the cookie jar is present');
+like(read_file("$crate/src/storage.rs"), qr/pub struct Storage/,
+	'and origin-scoped Web Storage');
+like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_for_url/,
+	'pages install storage host functions before scripts');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -99,6 +105,8 @@ like($doc, qr/A3 flexbox landed 2026-12-23/,
 	'and records the single-line flexbox slice');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
+like($doc, qr/A5 origin storage landed 2026-12-23/,
+	'and records the origin storage slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -118,6 +126,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 origin storage landed 2026-12-23/,
+	'and records the origin storage slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -127,7 +138,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 12 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 13 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -154,6 +165,8 @@ SKIP: {
 		'the listener removal test ran');
 	like($out, qr/scene_cache_rebuilds_only_on_a_mutation/,
 		'the scene cache test ran');
+	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
+		'the origin storage tests ran');
 }
 
 SKIP: {

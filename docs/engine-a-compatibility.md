@@ -152,6 +152,12 @@ is green; their builds are comparisons, not the base.
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
    elements through it (runtime/script tests in `t/2105-jawn-web-engine.t`).
+   **A5 origin storage landed 2026-12-23:** `src/storage.rs` parses origins,
+   keeps a `CookieJar` (domain/host-only, path, Secure, HttpOnly, SameSite,
+   Max-Age, expiry/pruning and deletion) and per-origin `Storage` for
+   localStorage/sessionStorage with a 5 MiB default quota; `Page` owns both and
+   `run_scripts_for_url` installs the `__jawn_storage_*`/`__jawn_cookie_*` host
+   functions plus the `localStorage`/`sessionStorage` shim before page script.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls
@@ -164,7 +170,7 @@ is green; their builds are comparisons, not the base.
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (floats, flex wrap, grid, percentage padding/margins, text stack);
    images/replaced elements; form control layout/focus/IME; networking/fetch/WebSocket;
-   storage/cookies; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
+   profiles/HTTP cache/IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
