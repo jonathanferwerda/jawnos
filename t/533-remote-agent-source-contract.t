@@ -388,6 +388,10 @@ my $agent_build = do {
 };
 like( $agent_build, qr/JawnOS Remote Help/,
 	'the build README names the help shortcut' );
+like( $agent_build, qr/if \(-not \$AgentExe\)/,
+	'the agent installer build compiles the agent when not prebuilt' );
+like( $agent_build, qr/if \(-not \$LauncherExe\)/,
+	'and the launcher' );
 
 my $installer_doc = do {
 	open my $fh, '<', "$root/docs/remote-agent-installer.md" or die "read installer doc: $!\n";

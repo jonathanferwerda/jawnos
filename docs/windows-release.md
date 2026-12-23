@@ -6,7 +6,8 @@ bundle contains and how to install it; this is the release and publish runbook.
 
 > **The default build path is the workflow.** `perl scripts/install_update.pl
 > --build --target windows --yes` dispatches `.github/workflows/windows-release.yml`,
-> which builds, writes the manifest and updates the `releases` feed on
+> which builds the Setup.exe and the remote agent installer (agent and launcher
+> compiled from `remote/`), writes the manifest and updates the `releases` feed on
 > `windows-latest`. See [install-updates.md](install-updates.md). The VM200
 > steps below remain the offline / signed-build path.
 
@@ -14,6 +15,9 @@ The release is two artifacts and one small feed:
 
 - `dist\JawnOS-<version>-Setup.exe` — the per-user installer.
 - `dist\JawnOS-<version>.zip` — the same payload as a portable archive.
+- `dist\JawnOS-Remote-Agent-<version>-Setup.exe` — the agent-only installer
+  (`JawnOS-Remote-Agent-Installer.exe`; the bare agent is published as
+  `JawnOS-Remote-Agent.exe` and `JawnOS-Remote-Agent-Setup.exe`).
 - `windows_release.json` — the machine-readable "what is current" file, served
   from a fixed GitHub URL beside the Android app's `app_release.json`.
 

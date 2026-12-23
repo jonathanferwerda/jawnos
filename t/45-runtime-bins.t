@@ -108,6 +108,31 @@ sub fake_tree {
 
 	copy($real_build, "$tree/scripts/app_build.pl")
 		or die "copy app_build.pl: $!";
+	# A stand-in Android engine builder: logs its arguments and stages the two
+	# libjawn_*.so files into the --out-dir it is given.
+	if ($opt->{'engine'}) {
+		make_path("$tree/engine");
+		spew("$tree/engine/Cargo.toml", "[package]\nname = \"fixture\"\n");
+		my $engine_log = shq("$tmp/engine");
+		spew("$tree/scripts/build_engine.pl", <<"ENG");
+#!/usr/bin/perl
+use File::Path qw(make_path);
+open(my \$fh, '>>', $engine_log) or exit 1;
+print {\$fh} join(' ', \@ARGV), "\\n";
+my \$out_dir;
+for (my \$i = 0; \$i < \@ARGV; \$i++) {
+	\$out_dir = \$ARGV[\$i + 1] if \$ARGV[\$i] eq '--out-dir';
+}
+exit 3 unless defined \$out_dir;
+make_path("\$out_dir/arm64-v8a");
+for my \$name (qw(libjawn_audio.so libjawn_ui.so)) {
+	open(my \$out, '>', "\$out_dir/arm64-v8a/\$name") or exit 1;
+	print {\$out} "fixture";
+}
+exit 0;
+ENG
+		chmod 0755, "$tree/scripts/build_engine.pl";
+	}
 	# Both steps append their name here, so the test can pin the order: the APK
 	# is staged before the index is touched.
 	my $steps = shq("$tmp/steps");
@@ -236,6 +261,22 @@ is(slurp($r->{asset}), $manifest,
 	'the manifest is copied verbatim over the checked-in placeholder');
 like($r->{args}, qr/^-PjawnNativeBins=\Q$bins_dir\E$/m,
 	"gradle is told where the native binaries live");
+
+# The APK ships this tree's Android engines: app_build runs the Android engine
+# builder into the app's jniLibs before gradle. --no-engine skips it.
+my $eng = fake_tree($manifest, 1, { engine => 1 });
+is($eng->{code}, 0, 'a build with the engine source succeeds') or diag($eng->{output});
+like($eng->{output}, qr/building Android engine libs/, 'it runs the Android engine builder');
+like(slurp_or_empty("$eng->{tmp}/engine"), qr/^--android --out-dir .*app\/src\/main\/jniLibs/m,
+	'with --android into the app jniLibs');
+ok(-f "$eng->{app}/app/src/main/jniLibs/arm64-v8a/libjawn_audio.so",
+	'staging libjawn_audio.so');
+ok(-f "$eng->{app}/app/src/main/jniLibs/arm64-v8a/libjawn_ui.so",
+	'and libjawn_ui.so');
+
+my $noeng = fake_tree($manifest, 1, { engine => 1, args => ['--no-engine'] });
+is($noeng->{code}, 0, '--no-engine skips the engine rebuild') or diag($noeng->{output});
+ok(!-e "$noeng->{tmp}/engine", 'and never runs the engine builder');
 
 # The daemon check runs before the refresh starts: a loopback endpoint that is
 # down is started through ollama.service, a remote hub is the caller's, and the

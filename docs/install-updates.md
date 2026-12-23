@@ -77,7 +77,8 @@ perl scripts/install_update.pl --build --target android --yes \
 # ... commit and push the app repo, then:
 perl scripts/install_update.pl --publish --target android --yes
 
-# Windows: dispatch windows-release (builds and publishes on windows-latest)
+# Windows: dispatch windows-release (builds the Setup.exe, remote agent
+# installer and feed on windows-latest)
 perl scripts/install_update.pl --build --target windows --yes --watch
 # --no-windows-draft makes v<version> a real release instead of a draft
 
@@ -117,8 +118,8 @@ and push the app repo before `--publish`; `app_publish.pl` records
 
 | target | artifacts | build | publish |
 | --- | --- | --- | --- |
-| `android` | APK, arm64 core/parts, x86_64 core, native bins, AAR | `runtime_build.pl`, `runtime_native_bins.pl`, `app_build.pl` | `app_publish.pl` |
-| `windows` | Setup.exe, SHA256SUMS, `windows_release.json` | `windows-release.yml` on `windows-latest` | the workflow uploads to the `releases` feed |
+| `android` | APK, arm64 core/parts, x86_64 core, native bins, AAR | `runtime_build.pl`, `runtime_native_bins.pl`, `app_build.pl` (runs `build_engine.pl --android` for the APK's engine libs) | `app_publish.pl` |
+| `windows` | Setup.exe, remote agent installer + agent, SHA256SUMS, `windows_release.json` | `windows-release.yml` on `windows-latest` (runs `installer/remote/build.ps1`, which builds the agent and launcher) | the workflow uploads to the `releases` feed |
 | `linux` | `.deb`, AUR package | `packaging/build_deb.sh`, `updpkgsums`/`makepkg` | `gh release upload`, AUR push |
 | `mkosi` | compressed live image + `desktop_release.json` | `scripts/mkosi_build.pl` | `scripts/mkosi_publish.pl --r2` |
 | `gou` | eMMC `.img.zst` | `scripts/gou_image_build.sh build` | `gh release upload` |

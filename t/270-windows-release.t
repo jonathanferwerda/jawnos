@@ -174,6 +174,11 @@ for my $module (qw(Mojolicious Mojo::SQLite Minion Minion::Backend::SQLite
 
 like($wf, qr/choco install innosetup/, 'Inno Setup 6 comes from choco');
 like($wf, qr/ISCC\.exe/, 'the build locates ISCC.exe');
+like($wf, qr/dtolnay\/rust-toolchain\@stable/, 'the runner has a Rust toolchain for the remote agent');
+like($wf, qr/installer\\remote\\build\.ps1/, 'it builds the remote agent installer');
+like($wf, qr/JawnOS-Remote-Agent-Installer\.exe/, 'and publishes the fixed-name installer');
+like($wf, qr/JawnOS-Remote-Agent\.exe/, 'plus the bare remote agent');
+like($wf, qr/gh release upload releases/, 'the fixed feed carries the remote agent assets');
 
 # The release path, in order: the portable bundle, the wrapper, the manifest.
 like($wf, qr/build-portable\.ps1/, 'it runs the portable bundle build');

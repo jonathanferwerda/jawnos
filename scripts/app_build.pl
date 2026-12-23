@@ -1,19 +1,23 @@
 #!/usr/bin/perl
 # Bump the JawnOS Android app and build+stage the next APK, in one step.
 #
-#   perl scripts/app_build.pl [--repo DIR] [--no-build] [--debug]
+#   perl scripts/app_build.pl [--repo DIR] [--no-build] [--debug] [--no-engine]
 #                            [--channel stable|working] [--no-index | --index-only]
 #
 # It:
 # 1. bumps versionCode (+1) and the patch segment of versionName in
 #    app/build.gradle,
 # 2. makes sure local.properties points at an Android SDK,
-# 3. builds the signed release APK (the default whenever the app repo carries
+# 3. rebuilds the Android engine libraries (libjawn_audio.so and libjawn_ui.so)
+#    with scripts/build_engine.pl --android into the app's jniLibs, so the APK
+#    ships this tree's engines rather than the last hand-staged ones;
+#    --no-engine skips that step,
+# 4. builds the signed release APK (the default whenever the app repo carries
 #    keystore.properties, which names the tree's .secrets/jawnos-release.jks),
 #    or a debug APK with --debug. --channel working builds the release-signed
 #    ":app:assembleWorking" variant instead, a second channel of the same
 #    applicationId for testing the tree you are on,
-# 4. stages it with scripts/app_release.pl on that channel's product, replacing
+# 5. stages it with scripts/app_release.pl on that channel's product, replacing
 #    the old build of that product so every peer's next app_release_sync
 #    carries it. The stable and working channels never replace each other,
 # 5. starts the app's semantic index refresh (scripts/code_index.pl --build
@@ -60,7 +64,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $home = $ENV{'HOME'};
 my $dir = "$home/jawnos-app/termux-app";
 my $build = 1;
-my ($no_index, $index_only);
+my ($no_index, $index_only, $no_engine);
 my $release;    # undef means: decide from the key, below
 my $channel = 'stable';
 while ( defined(my $arg = shift @ARGV) ) {
@@ -71,7 +75,8 @@ while ( defined(my $arg = shift @ARGV) ) {
 	if ($arg eq '--channel')  { $channel = shift @ARGV; next; }
 	if ($arg eq '--no-index') { $no_index = 1; next; }
 	if ($arg eq '--index-only') { $index_only = 1; next; }
-	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug] [--channel stable|working] [--no-index | --index-only]\n";
+	if ($arg eq '--no-engine') { $no_engine = 1; next; }
+	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug] [--no-engine] [--channel stable|working] [--no-index | --index-only]\n";
 }
 $channel = 'stable' if $channel eq 'app';
 die "usage: app_build.pl: unknown --channel $channel (stable|working)\n"
@@ -191,6 +196,28 @@ local $ENV{'JAVA_HOME'} = $java;
 $ENV{'ANDROID_SDK_ROOT'} ||= (read_file($props) =~ /sdk\.dir\s*=\s*(\S+)/)[0];
 $ENV{'TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS'} = '0';
 $ENV{'TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS'} = '0';
+
+# 4. The APK ships this tree's Android engines, not whatever .so was staged by
+#    hand last. build_engine.pl --android builds libjawn_audio.so (and its
+#    jawn-ui libjawn_ui.so) for arm64-v8a into the app's jniLibs; gradle packs
+#    that folder unchanged (it never runs cargo). A tree without the engine
+#    source keeps the staged libs, and --no-engine skips the rebuild for app-only
+#    iteration.
+if ( !$no_engine ) {
+	my $engine_script = "$root/scripts/build_engine.pl";
+	if ( -f $engine_script && -f "$root/engine/Cargo.toml" ) {
+		my $jni_libs = "$dir/app/src/main/jniLibs";
+		make_path($jni_libs) unless -d $jni_libs;
+		print "app: building Android engine libs -> $jni_libs\n";
+		my $engine_rc = system( $^X, $engine_script, '--android', '--out-dir', $jni_libs );
+		die "app: Android engine build failed (exit " . ( $engine_rc >> 8 )
+			. "); pass --no-engine to ship the staged jniLibs\n" if $engine_rc != 0;
+	}
+	else {
+		print "app: no scripts/build_engine.pl + engine/Cargo.toml here; keeping the staged jniLibs\n";
+	}
+}
+
 my $task = $channel eq 'working' ? ':app:assembleWorking'
 	: $release ? ':app:assembleRelease' : ':app:assembleDebug';
 my $flavour = $channel eq 'working' ? 'working'

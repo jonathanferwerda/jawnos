@@ -21,12 +21,15 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   default is stable. It prints a note when a build does not out-number the staged one of its own
   product (devices would not see an update).
 - **Build the next one:** `perl scripts/app_build.pl` bumps the app repo's versionCode and the
-  versionName patch, builds the signed **release** APK and stages it — so the next release is always
+  versionName patch, rebuilds the Android engine libraries (`scripts/build_engine.pl --android`
+  stages `libjawn_audio.so` and `libjawn_ui.so` into the app's `jniLibs`), builds the signed
+  **release** APK and stages it — so the next release is always
   the current number + 1 (1294 staged; the next is 1295). The release variant is the default whenever
   the app repo carries `keystore.properties` (which names `.secrets/jawnos-release.jks`); before
   staging, the script compares the APK's certificate with that keystore and refuses anything else. A
   debug-signed APK is a valid APK and still cannot install over a release-signed app, so `--debug` is
-  only for developing against the app and says so. `--no-build` stops after the bump. After staging it
+  only for developing against the app and says so. `--no-build` stops after the bump; `--no-engine`
+  skips the Android engine rebuild for app-only iteration. After staging it
   starts the app's semantic index refresh (`~/jawnos-app/termux-app/scripts/code_index.pl --build
   --if-due`) **in the background**, best effort: landing the app is a plain `git push fork jawnos`
   with no coordinator, so this is the step that keeps `~/jawnos-app/run/code_index.db` on the tip the

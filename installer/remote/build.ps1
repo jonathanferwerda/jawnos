@@ -11,11 +11,12 @@
   only. It must never bundle the 1.19 GB JawnOS tree.
 
   The launcher is a Rust crate (../remote/launcher). The agent is the Rust crate
-  in ../remote/agent. Build both for Windows first, or pass -AgentExe and
-  -LauncherExe paths to prebuilt files.
+  in ../remote/agent. Both are built here with cargo unless prebuilt files are
+  passed; pass -AgentExe and -LauncherExe to stage existing binaries.
 
 .PARAMETER AgentExe
-  Path to a prebuilt remote-agent.exe for Windows x64.
+  Path to a prebuilt remote-agent.exe for Windows x64. If omitted, the agent
+  is built from ../remote/agent with cargo.
 
 .PARAMETER LauncherExe
   Path to a prebuilt jawnos-remote-launcher.exe. If omitted, the launcher is
@@ -74,22 +75,29 @@ if (-not $Version) {
 if (-not $PayloadDir) { $PayloadDir = Join-Path $env:TEMP ('jawnos-agent-payload-' + $Version) }
 if (-not $OutDir) { $OutDir = Join-Path $repoRoot 'dist' }
 
-if (-not $AgentExe) {
-    throw 'Pass -AgentExe <path to a Windows x64 remote-agent.exe>. Build it with: cargo build --release --target x86_64-pc-windows-msvc (in remote\agent).'
+if ($AgentExe -and -not (Test-Path -LiteralPath $AgentExe)) {
+    throw "Agent executable not found: $AgentExe"
 }
-if (-not (Test-Path -LiteralPath $AgentExe)) { throw "Agent executable not found: $AgentExe" }
+if ($LauncherExe -and -not (Test-Path -LiteralPath $LauncherExe)) {
+    throw "Launcher executable not found: $LauncherExe"
+}
 
-# --- stage the two executables ---------------------------------------------
+# --- build the two executables when not given prebuilt copies -----------------
 
-New-Item -ItemType Directory -Force -Path $PayloadDir | Out-Null
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+if (-not $AgentExe) {
+    Write-Host 'Building the agent (cargo build --release) ...'
+    Push-Location (Join-Path $remoteDir 'agent')
+    try {
+        cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw 'cargo build for the agent failed.' }
+    } finally {
+        Pop-Location
+    }
+    $AgentExe = Join-Path $remoteDir 'agent\target\release\remote-agent.exe'
+    if (-not (Test-Path -LiteralPath $AgentExe)) { throw "The agent did not build: $AgentExe" }
+}
 
-Copy-Item -LiteralPath $AgentExe -Destination (Join-Path $PayloadDir 'remote-agent.exe') -Force
-
-if ($LauncherExe) {
-    if (-not (Test-Path -LiteralPath $LauncherExe)) { throw "Launcher executable not found: $LauncherExe" }
-    Copy-Item -LiteralPath $LauncherExe -Destination (Join-Path $PayloadDir 'jawnos-remote-launcher.exe') -Force
-} else {
+if (-not $LauncherExe) {
     Write-Host 'Building the launcher (cargo build --release) ...'
     Push-Location (Join-Path $remoteDir 'launcher')
     try {
@@ -98,10 +106,17 @@ if ($LauncherExe) {
     } finally {
         Pop-Location
     }
-    $built = Join-Path $remoteDir 'launcher\target\release\jawnos-remote-launcher.exe'
-    if (-not (Test-Path -LiteralPath $built)) { throw "The launcher did not build: $built" }
-    Copy-Item -LiteralPath $built -Destination (Join-Path $PayloadDir 'jawnos-remote-launcher.exe') -Force
+    $LauncherExe = Join-Path $remoteDir 'launcher\target\release\jawnos-remote-launcher.exe'
+    if (-not (Test-Path -LiteralPath $LauncherExe)) { throw "The launcher did not build: $LauncherExe" }
 }
+
+# --- stage the two executables ---------------------------------------------
+
+New-Item -ItemType Directory -Force -Path $PayloadDir | Out-Null
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+
+Copy-Item -LiteralPath $AgentExe -Destination (Join-Path $PayloadDir 'remote-agent.exe') -Force
+Copy-Item -LiteralPath $LauncherExe -Destination (Join-Path $PayloadDir 'jawnos-remote-launcher.exe') -Force
 
 # --- the README the customer sees ------------------------------------------
 

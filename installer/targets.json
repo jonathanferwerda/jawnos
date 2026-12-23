@@ -14,7 +14,7 @@
         "java",
         "adb"
       ],
-      "notes": "The runtime prefix is built from the Termux stable packages (docs/runtime-parts.md); pass --runtime-prefix and --core-prefix. The app repo is left dirty for you to commit and push before publishing.",
+      "notes": "The runtime prefix is built from the Termux stable packages (docs/runtime-parts.md); pass --runtime-prefix and --core-prefix. app_build also rebuilds the Android engine libs with build_engine.pl --android before gradle. The app repo is left dirty for you to commit and push before publishing.",
       "checks": [
         {
           "kind": "json-version",
@@ -387,7 +387,7 @@
       "requires": [
         "gh"
       ],
-      "notes": "The release is built on the windows-latest runner by .github/workflows/windows-release.yml (Strawberry Perl, Inno Setup, manifest, feed upload). The VM200 runbook in docs/windows-release.md remains for an offline build.",
+      "notes": "The release is built on the windows-latest runner by .github/workflows/windows-release.yml (Strawberry Perl, Inno Setup, manifest, feed upload); it also builds the remote agent and launcher and publishes the remote agent installer. The VM200 runbook in docs/windows-release.md remains for an offline build.",
       "checks": [
         {
           "kind": "feed-json",

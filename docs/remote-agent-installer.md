@@ -270,17 +270,20 @@ signed bytes, taken after signing and before publishing.
 Build and sign:
 
 ```powershell
-# 1. build the agent for Windows (in remote\agent)
-cargo build --release --target x86_64-pc-windows-msvc
-# 2. build + stage + compile the installer (launcher is built by the script)
+# build the agent, launcher and installer in one step
 powershell -ExecutionPolicy Bypass -File installer\remote\build.ps1 `
-    -AgentExe remote\agent\target\x86_64-pc-windows-msvc\release\remote-agent.exe `
     -Sign -CertThumbprint '<thumbprint of CN=JawnOS Test Signing>'
 ```
 
-`build.ps1` stages the two executables and a short `README.txt`, then runs
-`iscc` with `/DAgentPayloadDir` and, when `-Sign` is given, `/DUseSign` and a
-`SignTool` command (`signtool sign /fd sha256 /tr <timestamp> /td sha256 …`).
+`build.ps1` builds `remote\agent` and `remote\launcher` with `cargo build
+--release` unless `-AgentExe` / `-LauncherExe` name prebuilt copies, then stages
+the two executables and a short `README.txt`, then runs `iscc` with
+`/DAgentPayloadDir` and, when `-Sign` is given, `/DUseSign` and a `SignTool`
+command (`signtool sign /fd sha256 /tr <timestamp> /td sha256 …`).
+
+The regular GitHub Windows release (`windows-release.yml`) runs this script and
+publishes the installer as `JawnOS-Remote-Agent-Installer.exe` beside the bare
+agent.
 
 ## Signing
 

@@ -138,6 +138,9 @@ jobs:
 
       # --- build the payload and the wrapper ---------------------------------
 
+      - name: Rust toolchain (remote agent)
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Build the portable bundle
         shell: powershell
         run: |
@@ -155,6 +158,22 @@ jobs:
           $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
           & $env:ISCC "/DAppVersion=$version" "/DPayloadDir=$dist" installer\windows\jawnos.iss
           if ($LASTEXITCODE -ne 0) { throw "iscc failed (exit $LASTEXITCODE)" }
+
+      - name: Build the remote agent installer
+        shell: powershell
+        run: |
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          powershell -NoProfile -ExecutionPolicy Bypass `
+            -File installer\remote\build.ps1 -OutDir $dist
+          if ($LASTEXITCODE -ne 0) { throw "installer\remote\build.ps1 failed (exit $LASTEXITCODE)" }
+          $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          $installer = Join-Path $dist "JawnOS-Remote-Agent-$version-Setup.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "remote agent installer missing: $installer" }
+          Copy-Item -LiteralPath $installer -Destination (Join-Path $dist 'JawnOS-Remote-Agent-Installer.exe') -Force
+          $agent = Join-Path $env:GITHUB_WORKSPACE 'remote\agent\target\release\remote-agent.exe'
+          if (-not (Test-Path -LiteralPath $agent)) { throw "remote agent missing: $agent" }
+          Copy-Item -LiteralPath $agent -Destination (Join-Path $dist 'JawnOS-Remote-Agent.exe') -Force
+          Copy-Item -LiteralPath $agent -Destination (Join-Path $dist 'JawnOS-Remote-Agent-Setup.exe') -Force
 
       - name: Write the release manifest
         shell: powershell
@@ -184,6 +203,17 @@ jobs:
             dist/JawnOS-${{ steps.version.outputs.version }}-Setup.exe
             dist/SHA256SUMS
             dist/windows_release.json
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload the remote agent artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-remote-agent-${{ steps.version.outputs.version }}
+          path: |
+            dist/JawnOS-Remote-Agent-${{ steps.version.outputs.version }}-Setup.exe
+            dist/JawnOS-Remote-Agent-Installer.exe
+            dist/JawnOS-Remote-Agent.exe
           compression-level: 0
           if-no-files-found: error
 
@@ -228,6 +258,7 @@ jobs:
           gh release upload $tag --repo $env:REPO --clobber `
             (Join-Path $dist "JawnOS-$version-Setup.exe") `
             (Join-Path $dist "JawnOS-$version.zip") `
+            (Join-Path $dist "JawnOS-Remote-Agent-$version-Setup.exe") `
             (Join-Path $dist 'SHA256SUMS') `
             (Join-Path $dist 'windows_release.json')
           if ($LASTEXITCODE -ne 0) { throw "could not upload the $tag assets" }
@@ -252,7 +283,10 @@ jobs:
 
           gh release upload releases --repo $env:REPO --clobber `
             (Join-Path $dist 'windows_release.json') `
-            (Join-Path $dist "JawnOS-$version-Setup.exe")
+            (Join-Path $dist "JawnOS-$version-Setup.exe") `
+            (Join-Path $dist 'JawnOS-Remote-Agent-Installer.exe') `
+            (Join-Path $dist 'JawnOS-Remote-Agent.exe') `
+            (Join-Path $dist 'JawnOS-Remote-Agent-Setup.exe')
           if ($LASTEXITCODE -ne 0) { throw 'could not update the releases feed' }
 
       # --- signing ------------------------------------------------------------
