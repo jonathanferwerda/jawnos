@@ -3948,6 +3948,7 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 
 	my $close_peer = sub {
 		if (my $tx = delete $st->{'peer'}) { eval { $tx->finish; }; }
+		delete $st->{'peer_ua'};
 	};
 
 	# The engine keeps a stopped watch's sentence; relay it so a busy device or
@@ -4049,6 +4050,10 @@ Manager::app->routes->websocket('/manager/studio/camera' => sub ($c) {
 			}
 			require Mojo::UserAgent;
 			my $ua = Mojo::UserAgent->new()->connect_timeout(5)->request_timeout(0)->inactivity_timeout(0);
+			# The socket belongs to the user agent: dropping this reference would
+			# destroy the connection before the upgrade answers (the Music video
+			# rail keeps its UA in the client record for the same reason).
+			$st->{'peer_ua'} = $ua;
 			if ($verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }
 			$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });
 			my $signatory = &subs::signatorial_designer() || '';
