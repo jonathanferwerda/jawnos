@@ -678,6 +678,85 @@ sub ai_model_catalogue {
 	return \@out;
 }
 
+# Resolve the model name an agent gives for itself: a display label such as
+# "DeepSeek V4.1 Flash 1214 · $0.30/$1.20", a bare model name, or an explicit
+# provider:model id. A name that matches the house catalogue becomes a callable
+# model id; an explicit id the catalogue does not know is returned trimmed so it
+# still reaches its provider. The catalogue order breaks ties: built-in
+# providers first, then the enabled Ollama Cloud models.
+sub ai_model_resolve_name {
+	my ($input) = @_;
+	return '' unless defined $input && !ref $input;
+	my $want = "$input";
+	$want =~ s/^\s+|\s+$//g;
+	return '' unless length $want;
+	my $provider = eval { &subs::ai_model_provider($want) };
+	# An explicit provider:model, a peer model or a @cf model keeps its id.
+	if (defined $provider && $provider ne 'ollama' && $want =~ /^(?:[a-z][a-z0-9_]*:|@)/) {
+		return $want;
+	}
+	my @cands;
+	my $providers = eval { &subs::ai_providers() };
+	$providers = [] unless ref $providers eq 'ARRAY';
+	foreach my $p ( @$providers ) {
+		next unless ref $p eq 'HASH';
+		my $pid = $p->{'id'} // '';
+		next unless length $pid;
+		my $specs = ref $p->{'model_specs'} eq 'HASH' ? $p->{'model_specs'} : {};
+		foreach my $m ( @{ $p->{'models'} || [] } ) {
+			next unless defined $m && length $m && !ref $m;
+			my $spec = ref $specs->{$m} eq 'HASH' ? $specs->{$m} : {};
+			my $display = (defined $spec->{'display_name'} && !ref $spec->{'display_name'} && length $spec->{'display_name'})
+				? "$spec->{'display_name'}" : '';
+			push @cands, { id => $pid . ':' . $m, name => "$m", display => $display, provider => $pid };
+		}
+	}
+	my $cloud = eval { &subs::ai_ollama_cloud_models() };
+	$cloud = [] unless ref $cloud eq 'ARRAY';
+	foreach my $m ( @$cloud ) {
+		next unless defined $m && length $m && !ref $m;
+		push @cands, { id => "ollama_cloud:$m", name => "$m", display => "$m", provider => 'ollama_cloud' };
+	}
+	return $want unless @cands;
+	my $lw = lc $want;
+	my %seen;
+	my @uniq = grep { !$seen{ $_->{'id'} }++ } @cands;
+	my @match = grep { lc($_->{'id'}) eq $lw
+		|| lc($_->{'name'}) eq $lw
+		|| (length $_->{'display'} && lc($_->{'display'}) eq $lw) } @uniq;
+	unless (@match) {
+		my $key = sub {
+			my ($v) = @_;
+			$v = lc "$v";
+			$v =~ s/\x{00b7}.*$//;
+			$v =~ s/\([^)]*\)//g;
+			$v =~ s/[^a-z0-9.]+/ /g;
+			$v =~ s/\s+/ /g;
+			$v =~ s/^\s+|\s+$//g;
+			return $v;
+		};
+		my $nk = $key->($want);
+		if (length $nk) {
+			@match = grep {
+				my ($ik, $mk, $dk) = ($key->($_->{'id'}), $key->($_->{'name'}), $key->($_->{'display'}));
+				$ik eq $nk || $mk eq $nk || (length $dk && $dk eq $nk);
+			} @uniq;
+			unless (@match) {
+				# A label may carry a version the catalogue leaves out
+				# ("DeepSeek V4.1 Flash 1214" against "DeepSeek V4.1 Flash").
+				@match = grep {
+					my ($mk, $dk) = ($key->($_->{'name'}), $key->($_->{'display'}));
+					(length $mk >= 3 && (index($mk, $nk) == 0 || index($nk, $mk) == 0))
+					|| (length $dk >= 3 && (index($dk, $nk) == 0 || index($nk, $dk) == 0));
+				} @uniq;
+			}
+		}
+	}
+	return $want unless @match;
+	my ($ready) = grep { eval { &subs::ai_provider_ready($_->{'provider'}) } } @match;
+	return ($ready || $match[0])->{'id'};
+}
+
 # Talk to whichever provider a model id points at, and return the whole answer.
 # The message list may carry a system message; Anthropic and Google want it
 # apart from the turns, so it is lifted out and put back per provider.

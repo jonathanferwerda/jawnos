@@ -49,6 +49,22 @@ is(subs::coding_model_thinks('alibaba_subscription:qwen3.8-flash'), 1,
 is(subs::ai_model_context_window('alibaba_subscription:qwen3.8-flash'), 262144,
 	'and resolves its context window');
 
+# A model an agent names about itself resolves to a callable provider id.
+is(subs::ai_model_resolve_name('DeepSeek V4.1 Flash 1214 · $0.30/$1.20'),
+	'alibaba_subscription:deepseek-v4.1-flash-1214',
+	'a display label resolves to its subscription model id');
+is(subs::ai_model_resolve_name('deepseek-v4.1-flash-1214'),
+	'alibaba_subscription:deepseek-v4.1-flash-1214',
+	'a bare model name resolves to its provider id');
+is(subs::ai_model_resolve_name('alibaba_subscription:deepseek-v4.1-flash-1214'),
+	'alibaba_subscription:deepseek-v4.1-flash-1214',
+	'an explicit model id is kept');
+is(subs::ai_model_resolve_name('  alibaba:qwen3.8-flash  '), 'alibaba:qwen3.8-flash',
+	'whitespace is trimmed from an explicit id');
+is(subs::ai_model_resolve_name('custom_my_endpoint:my-model'),
+	'custom_my_endpoint:my-model', 'an explicit custom provider id is kept');
+is(subs::ai_model_resolve_name(''), '', 'an empty name stays empty');
+
 # The model catalogue every picker reads carries the new group and its models.
 {
 	package CatalogRows;

@@ -136,6 +136,12 @@ sub run_turn {
 	$model = eval { subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) } // ''
 		unless length $model;
 	return $fail->('no model is configured for the Coding agent') unless length $model;
+	$model =~ s/^\s+|\s+$//g;
+	# A caller may name the model it is running on by its display label
+	# ("DeepSeek V4.1 Flash 1214 · $0.30/$1.20") or a bare name; the house
+	# catalogue turns that into a callable provider:model id.
+	my $resolved = eval { subs::ai_model_resolve_name($model) };
+	$model = $resolved if defined $resolved && length $resolved;
 	my $fallback = defined $req->{fallback} && !ref $req->{fallback}
 		? "$req->{fallback}" : ($cfg->{'fallback'} // '');
 	my $thinking = $req->{thinking};

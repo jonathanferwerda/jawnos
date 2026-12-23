@@ -147,7 +147,10 @@ Tools:
 - `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
   default, or `write`), `paths` (repo paths it may write within; required for
   `write`), `max_turns` (1..24, default 12), `timeout` seconds (5..600, default
-  240), `privacy_scope` (the thread's privacy scope id; defaults to the active
+  240), `model` (optional model id `provider:model` or catalogue display name;
+  pass the calling agent's own model unless the user asked for another, and the
+  house catalogue resolves the name — omitted uses the Coding agent's configured
+  model), `privacy_scope` (the thread's privacy scope id; defaults to the active
   scope). Path errors, the task, working folder, allowed paths and each
   observation are filtered before the prompt reaches the model bridge. Runs a
   subagent loop in the calling worker thread with `jawnos_read`,
@@ -157,8 +160,9 @@ Tools:
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   inherits the thread's privacy scope and placeholder vault, and the same tokens
   resolve across parent and child. The
-  model comes from the Coding agent's configured model via
-  `scripts/agent_subagent.pl --serve` (one bridge process boots
+  model comes from `model` when given (`ai_model_resolve_name` maps a display
+  name or bare name to its provider id), else the Coding agent's configured
+  model, via `scripts/agent_subagent.pl --serve` (one bridge process boots
   `perl/Manager.pl` once for the whole subagent; each turn is a job line and a
   result file, so a turn does not pay the boot again). A
   subagent cannot see this thread, start another subagent, commit, push or

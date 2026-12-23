@@ -844,7 +844,8 @@ sub tool_list {
 				. 'within, the same way you would name them to jawnos_write) and lets it use jawnos_write '
 				. 'and jawnos_patch inside those paths. A subagent never commits, pushes, restarts or '
 				. 'starts another subagent. Send several spawn_agent calls in one message to run them in '
-				. 'parallel; keep them on disjoint paths.',
+				. 'parallel; keep them on disjoint paths. Pass the model you are running on as model '
+				. '(from your Model Information) unless the user asked for a different one.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -853,6 +854,7 @@ sub tool_list {
 					paths => { type => 'array', items => { type => 'string' } },
 					max_turns => { type => 'integer' },
 					timeout => { type => 'integer' },
+					model => { type => 'string', description => 'Model for the subagent: a model id (provider:model) or the display name from your Model Information. Pass the model you are running on unless the user asked for a different one; omitted uses the Coding agent\'s configured model' },
 					privacy_scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; defaults to the active scope so the subagent inherits the thread vault' },
 				},
 				required => ['task'],
@@ -2550,6 +2552,7 @@ sub spawn_bridge_call {
 	my $req_file = "$dir/request.json";
 	my $res_file = "$dir/response.json";
 	my $req = { messages => $messages, max_tokens => $opt->{max_tokens}, thinking => '' };
+	$req->{model} = $opt->{model} if defined $opt->{model} && length $opt->{model};
 	open(my $fh, '>:raw', $req_file) or return (undef, "cannot write the model request: $!");
 	print $fh $JSON->encode($req);
 	close $fh;
@@ -2733,7 +2736,7 @@ sub spawn_run {
 
 sub call_spawn_agent_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(task scope paths max_turns timeout privacy_scope));
+	my $e = check_keys($args, qw(task scope paths max_turns timeout model privacy_scope));
 	return _bad_arg($e) if defined $e;
 	my $privacy_scope;
 	if (defined $args->{privacy_scope}) {
@@ -2767,6 +2770,15 @@ sub call_spawn_agent_tool {
 		}
 	}
 	return _bad_arg('write scope needs a non-empty paths list') if $scope eq 'write' && !@paths;
+	my $model;
+	if (defined $args->{model}) {
+		$model = $args->{model};
+		return _bad_arg('model must be a non-empty string')
+			unless is_str($model) && length $model && length($model) <= 300;
+		$model =~ s/^\s+|\s+$//g;
+		return _bad_arg('model must be a non-empty string') unless length $model;
+		return _bad_arg('model must not contain control characters') if $model =~ /[\x00-\x1f\x7f]/;
+	}
 	my ($max_turns, $me) = _int_arg($args->{max_turns}, 'max_turns', 1, 24);
 	return _bad_arg($me) if defined $me;
 	$max_turns //= 12;
@@ -2788,6 +2800,7 @@ sub call_spawn_agent_tool {
 		paths => [ @paths ],
 		max_turns => $max_turns,
 		timeout => $timeout,
+		model => $model,
 		cwd => $cwd,
 		max_tokens => 8192,
 	};

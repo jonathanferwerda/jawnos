@@ -171,7 +171,9 @@ If the `spawn_agent` tool is available, hand one self-contained investigation
 or scoped edit to a subagent instead of reading a wide tree in the main thread:
 `{"task":"...","scope":"read"}` (the default) reads, searches and runs
 checks; `{"scope":"write","paths":["jawnos/.worktrees/<task>/lib/..."]}` also
-lets it write or patch inside those paths. A subagent starts with none of this
+lets it write or patch inside those paths. Pass your own model as `model`
+unless the user asked for another; omitting it uses the Coding agent's
+configured model. A subagent starts with none of this
 thread's history, so put exact paths, symbols, constraints and the output
 format in `task`. It cannot spawn another agent, commit, push or restart. Run
 independent tasks as parallel `spawn_agent` calls on disjoint paths, then

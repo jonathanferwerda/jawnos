@@ -1,9 +1,10 @@
 #!/usr/bin/perl
-# tests-for: scripts/agent_write_mcp.pl scripts/agent_subagent.pl docs/agent-write-mcp.md .agents/skills/agent-write/SKILL.md
+# tests-for: scripts/agent_write_mcp.pl scripts/agent_subagent.pl docs/agent-write-mcp.md .agents/skills/agent-write/SKILL.md .agents/skills/subagent-brief/SKILL.md
 # covers:    the spawn_agent MCP tool runs a subagent loop over the filtered,
 #           worktree-aware tools, scopes writes to its paths, refuses recursion
-#           and shipping commands, and returns its final summary; the model
-#           bridge reports a bad request cleanly.
+#           and shipping commands, passes the caller's model to the bridge, and
+#           returns its final summary; the model bridge reports a bad request
+#           cleanly.
 
 use strict;
 use warnings;
@@ -284,6 +285,8 @@ ok($by_name{spawn_agent}, 'spawn_agent is listed');
 ok($by_name{jawnos_privacy_scope}, 'jawnos_privacy_scope is listed');
 is_deeply($by_name{spawn_agent}{inputSchema}{required}, ['task'], 'spawn_agent requires task');
 is_deeply($by_name{spawn_agent}{inputSchema}{properties}{scope}{enum}, ['read', 'write'], 'spawn_agent scope is read or write');
+ok($by_name{spawn_agent}{inputSchema}{properties}{model}, 'spawn_agent accepts a model');
+is($by_name{spawn_agent}{inputSchema}{properties}{model}{type}, 'string', 'the model argument is a string');
 like($by_name{spawn_agent}{description} // '', qr/cannot see this thread/, 'spawn_agent says the brief must be self-contained');
 like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restarts or starts another subagent/, 'spawn_agent says a subagent cannot ship or recurse');
 
@@ -435,6 +438,30 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	like($logged, qr/\[\[EMAIL_\d+\]\]|\[redacted email\]/, 'and shows the email placeholder');
 	like($logged, qr/Working folder: [^\n]*\[\[EMAIL_\d+\]\]/, 'the working folder is filtered');
 	like($logged, qr/Allowed paths: lib\/\[\[EMAIL_\d+\]\]/, 'the allowed path is filtered');
+}
+
+# --- the caller's model is passed to the bridge ------------------------------
+{
+	my $req_log = "$tmp/spawn-model.log";
+	unlink $req_log;
+	my ($c, $r) = spawn_call(26, {
+		task  => 'Use the parent model.',
+		model => 'alibaba_subscription:deepseek-v4.1-flash-1214',
+	}, 'prose', { SPAWN_REQUEST_LOG => $req_log });
+	is($r->{result}{isError}, 0, 'a spawn with an explicit model succeeds');
+	my ($line) = split /\n/, read_raw($req_log);
+	my $req = eval { JSON::PP->new->utf8->decode($line) } || {};
+	is($req->{model} // '', 'alibaba_subscription:deepseek-v4.1-flash-1214',
+		'the model reaches the bridge request');
+}
+{
+	my ($c, $r) = spawn_call(27, { task => 'x', model => '' }, 'read');
+	ok($r->{error}, 'an empty model is a JSON-RPC error');
+	is($r->{error}{code}, -32602, 'empty model is -32602');
+}
+{
+	my ($c, $r) = spawn_call(28, { task => 'x', model => "bad\nmodel" }, 'read');
+	ok($r->{error}, 'a control character in model is a JSON-RPC error');
 }
 
 # --- the model bridge boots once for the whole subagent ----------------------

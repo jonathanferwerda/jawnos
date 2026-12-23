@@ -18,6 +18,9 @@ was meant to save. Every spawn prompt must be self-contained:
   parallel tasks touch the same file), the tests to run, and what not to touch.
 - **Verification**: the command it should run and what to report (the pass/fail line only, never
   raw logs).
+- **Same model**: pass your own model's display name or `provider:model` id as `model`
+  unless the user asked for a different one. The house catalogue resolves the display name;
+  omitting it uses the Coding agent's configured model.
 - **No recursion**: never ask a subagent to spawn another subagent.
 
 When several tasks are independent, emit all `spawn_agent` calls in one message so they run in
