@@ -132,7 +132,7 @@ second line of defence.
 
 ## 5. Non-goals
 
-- **Not writing a browser engine.** JawnOS hosts web engines; it does not grow an HTML/CSS/JS renderer. The compositor's own scene engine (background, chrome, native pilot screens) is a separate layer, designed in `docs/compositor-backed-engine.md`.
+- **Not writing a browser engine from scratch.** JawnOS intends to own its engine (A) on a real Rust web-engine foundation — Servo is the candidate under evaluation, see `docs/compositor-backed-engine.md` — and does not grow HTML/CSS/JS from zero. Until that engine clears the house matrix, Qt WebEngine and WebKitGTK remain the reliability floor and fallback; the compositor scene spine (B) is a separate native layer.
 - **Not forking Chromium.** A fork is an engine with an unbounded maintenance tail, and it would not
   make the seam smaller.
 - **Not changing D7 today.** Qt WebEngine remains the default and only supported engine
@@ -148,8 +148,9 @@ second line of defence.
 **Qt WebEngine is the default; WebKitGTK is an opt-in second engine** (D7 amended). The
 narrower point is that the shell should be able to host a second engine without becoming a second
 shell: a second engine is an implementation of the one seam, not a second shell. The
-compositor-backed scene engine (`docs/compositor-backed-engine.md`) consumes this seam per window;
-it does not change the browser-engine choice.
+compositor-backed engine direction — B native spine, A web engine — is in
+`docs/compositor-backed-engine.md`; the browser-engine floor below remains the current default until A
+clears the matrix.
 
 The 2026-12-11 renderer work is a reminder of why: a dead renderer is a host problem the shell now
 recovers from (`desktop/jawnos_desktop/qt_shell.py`, `renderProcessTerminated`), not a reason to swap
@@ -161,7 +162,8 @@ measured engine that clears the house matrix below.
 | **WebKitGTK 4.1** | A smaller GTK-native host, packaged by most distros | `RTCPeerConnection` absent in the measured (Debian) build; screening rides the Qt sidecar there, remote desktop now terminates in the video engine (`jawn-video` `remote` feature, no Chromium needed) | **Taken**, opt-in and capability-gated (`gtk_shell.py`, probed `rtc`). On builds that ship WebRTC it is a full engine. |
 | **Ladybird** | An independent engine with a real RTC stack | VP8-only send, no `getDisplayMedia`, no host bridge; not embeddable (LibWebView is a C++ application framework) and not distro-packaged | **Deferred.** Revisit only with an embedding story; the seam reserves the name and the launcher refuses it. |
 | **WebView2** | Already the Windows lane (`webview/JawnOSShell.exe`) | The Linux seam does not cover it yet | The next engine to put behind the seam, because it already ships. |
-| **CEF / Electron / Servo** | — | CEF is Chromium with a larger release tail; Electron is a runtime, not a lighter engine; Servo lacks the web-platform surface and the bridge | Not worth hosting. |
+| **Servo** | Rust web engine, Linux/Android, WebGL/WebGPU, WebView API in progress | Needs a spike against the house matrix (RTC, capture, media, storage, Android bridges); JS runtime is SpiderMonkey (C++); upstream no-AI policy limits contributed patches | **Candidate foundation for the A engine** (`docs/compositor-backed-engine.md`), not a drop-in host today. |
+| **CEF / Electron** | Same Chromium cost, larger bundle | No CPU advantage over Qt WebEngine | Not worth hosting. |
 
 A candidate is a full engine only when it clears the rows the house needs — `rtc`, `get_user_media`,
 `display_capture`, `bridge`, `profiles`, `downloads` and the codecs in §3. Failing an optional row is

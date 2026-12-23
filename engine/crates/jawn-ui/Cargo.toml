@@ -1,0 +1,11 @@
+[package]
+name = "jawn-ui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The JawnOS UI engine spine: a pure retained scene with damage tracking and a software fallback renderer."
+publish = false
+
+[lib]
+name = "jawn_ui"
+path = "src/lib.rs"

@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-17 on the tree at v0.1.6336 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-23 on the tree at v0.1.6848 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -12,8 +12,9 @@ measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files)
    and 335 test files already guard behaviour.
 2. **The Windows/macOS work continues in parallel** (`docs/platform-roadmap.md`). It is active and
    is not blocked by anything here.
-3. **Native UI is a later project.** The web UI stays as the fallback until one native surface
-   reaches parity. The next native step is one pilot screen.
+3. **Engine path: B checkpoint now, A long-term.** The web UI stays the fallback while the
+   compositor-backed engine is built: B is the native engine spine and one native screen on table,
+   laptop and phone; A is the long-term engine that renders the current WebUI (`docs/compositor-backed-engine.md`).
 4. **This season is installation and idle cost**, because those are felt daily.
 
 ## This season — three finishable steps
@@ -61,7 +62,7 @@ navigation applied at most every five seconds.
 | Perl server | **kept** — no rewrite this season |
 | Full rewrite (Go or Rust) | **deferred**; revisit only on the triggers below |
 | Windows/macOS roadmap | **active** (`docs/platform-roadmap.md`) |
-| Native UI | **later project**; toolkit open (platform D7 stands until a decision) |
+| Native UI / engine | **B checkpoint now; A long-term** — Rust engine spine in `engine/crates/jawn-ui`; language-neutral seam, see `docs/compositor-backed-engine.md` |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
 | Prolog/Datalog reasoning layer | **first slice built** — a bounded, stratified Datalog evaluator plus the read-only Health derivation and its shared projection; the Health window renders it, the voice, Guide, associate, peer rail and wrist read it behind their own gates, the Handbook Today ghost line carries the unprompted rest hint, the clothesline rail leads with a per-request Rest? pill, and a greeting-only voice turn carries the hint. See `docs/affect-roadmap.md` |
 
@@ -85,7 +86,7 @@ below owns the decision; the other document links to it instead of restating or 
 | Persona, temperament and the Guide's character | `docs/personality-roadmap.md` | `docs/affect-roadmap.md` supplies feelings and prosody; this doc owns the character and its face |
 | House-shared workspaces | `docs/workspaces-house.md` | `docs/remote-desktop-protocol.md` (window picture and input) |
 | Desktop session (Sway), native apps and windows | `docs/desktop-wayland.md` | `desktop/wayland/README.md` is the setup guide; `docs/workspace-per-window-apps.md` owns in-page windows |
-| Compositor scene engine and per-window content surfaces | `docs/compositor-backed-engine.md` | `docs/jawnos-compositor-handoff.md` owns compositor contracts; `docs/webengine-interface.md` owns the capability seam |
+| Compositor-backed engine (B spine, A web engine) | `docs/compositor-backed-engine.md` | `docs/jawnos-compositor-handoff.md` owns compositor contracts; `docs/webengine-interface.md` owns the capability seam |
 | Page refreshes after a code update | `docs/refresh-roadmap.md` | `docs/AGENTS-restart.md` owns when a landing restarts the tree; this file owns how few landings still make a refresh |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 
@@ -95,7 +96,7 @@ below owns the decision; the other document links to it instead of restating or 
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
-| `docs/compositor-backed-engine.md` | **design** | compositor scene engine, per-window content surfaces, engine slices and CPU targets |
+| `docs/compositor-backed-engine.md` | **active** | A web-engine destination, B checkpoint, Rust engine spine, per-window surfaces, slices and CPU targets |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
 | `docs/memory-index.md` | **built — first slice** | the Guide's machine-local index over Notes and appointment notes, its `find` fallback, and the `all-minilm` vs granite benchmark |
 | `docs/guide-contract.md` | **built — first slice** | the twelve-verb Guide contract (six core and six record verbs), its semantic candidate resolver, the rollback setting and the replay harness |
@@ -114,5 +115,5 @@ below owns the decision; the other document links to it instead of restating or 
 
 ## Not this season
 
-No full rewrite · no server language change · no template or web-UI deletion · no native UI this
-season (a later project) · no new OS-image work beyond keeping `mkosi` building.
+No server rewrite · no template or web-UI deletion · no full engine cutover this season (B checkpoint
+starts; A is the long-term engine) · no new OS-image work beyond keeping `mkosi` building.

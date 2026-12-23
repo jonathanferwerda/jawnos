@@ -66,7 +66,8 @@ jawn-synth = { path = "crates/jawn-synth" }
 jawn-drums = { path = "crates/jawn-drums" }
 
 # Its own workspace root: engine/ must build without dragging the repository's
-# tree into a Cargo workspace. The app voices are members, so `cargo test
-# --workspace` covers them and the engine binary links them when they are wired.
+# tree into a Cargo workspace. The app voices and the UI spine are members, so
+# `cargo test --workspace` covers them and the engine binary links the voices
+# when they are wired.
 [workspace]
-members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video"]
+members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-ui"]

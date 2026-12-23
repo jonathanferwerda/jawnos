@@ -1,24 +1,36 @@
 # Compositor-backed engine — design note
 
-**Status:** design, 2026-12-22. The compositor owns the desktop scene; the web
-engine becomes a per-window content provider behind a scene-engine seam. The
-engine write is the scene/host layer, not a browser-engine rewrite. Slices 0–1
-are cheap; slice 3 is the first large CPU win.
+**Status:** active, 2026-12-23. **A (destination):** a JawnOS-owned engine that
+renders the current HTML/CSS/JS WebUI on table, laptop and phone.
+**B (checkpoint):** the native engine spine — scene, damage, idle, text, input
+and platform hosts — and one real native screen on all three machines.
+
+The compositor stays C/wlroots and composites engine surfaces; it does not grow
+a UI renderer. The language is chosen per component: Rust for the engine spine
+unless a component's ecosystem makes C or C++ the better tool, C for the
+compositor, assembly only for a measured hot loop. The seam is language-neutral
+(Wayland surfaces/dmabuf, Android `ANativeWindow`/JNI, JSON/line IPC) so A can
+be Rust, C++ or a mix without rewriting B.
 
 Related: `docs/jawnos-compositor-handoff.md` (the compositor and its contracts),
 `docs/desktop-wayland.md` (the session), `docs/webengine-interface.md` (the
-engine seam and capability record), `docs/workspace-per-window-apps.md` (window
-identity and per-window state), `docs/roadmap.md`.
+engine capability record), `docs/workspace-per-window-apps.md` (window identity
+and per-window state), `docs/roadmap.md`.
 
 ## 1. The measured problem
 
 The page is idle in JavaScript; the cost is engine composition and full-surface
-repaint, not app logic. Measured 2026-12-22 on the two working machines:
+repaint, not app logic. Measured 2026-12-22 on the two desktop machines:
 
 | Machine | Session / GPU | What was measured |
 | --- | --- | --- |
 | table | Sway/Wayland, i5-6500T, Skylake HD 530 (`0x1912`) | Qt WebEngine renderer ~49% + app ~34% of one core while idle. `gpu.py` deliberately sends weak integrated Intel to the software path: `_INTEL_WEAK_RANGES` covers Skylake (`desktop/jawnos_desktop/gpu.py:114-118`), and `prepare_env` picks `--disable-gpu --disable-gpu-compositing --use-angle=swiftshader` (`:389-396`, `:97-104`). Full-screen raster and compositing run on the CPU. |
 | laptop | XFCE/X11, i5-1235U, Iris Xe (`0x46a8`) | Qt WebEngine renderer 23–50% CPU, ~920 MB RSS; a 3 s trace showed 2.1 s idle main thread, only ~40 ms JS, and ~9 commits/s. The GPU path is selected. |
+
+The phone is Android WebView (`JawnWebViewActivity`/`JawnAppActivity` in the
+app repo) with JNI bridges for SMS, contacts, camera, location and audio. All
+three clients are Chromium-family today, so one engine is also a unification
+win; the phone baseline still has to be measured.
 
 The page itself is quiet: 958 DOM nodes, 33 MB JS heap, no `requestAnimationFrame`
 loop and no CSS animation. The full-screen `JawnView` (`desktop/jawnos_desktop/qt_shell.py:1739`,
@@ -30,7 +42,7 @@ and occlusion throttling so the page's sockets keep working behind another
 window; that also lets the full-surface compositor keep committing.
 
 The focus-gated JS pause landed as v0.1.6844 (`public/js/universal.js:53`,
-``public/js/manager/manager/07_timeshift.js:466-467`; the backdrop watchdog is
+`public/js/manager/manager/07_timeshift.js:466-467`; the backdrop watchdog is
 now 30 s and skips hidden pages at `backgroundprinter.js:114-150`). That removes
 page-side work out of focus, but it cannot make Chromium stop compositing the
 whole surface, and it does nothing about a hidden native window covering the
@@ -41,52 +53,58 @@ The compositor already has the pieces the engine needs: one wlroots scene graph
 (`main.c:932-943`), a pure window model (`desktop/compositor/wm.c`), per-window
 capture (`main.c:480-531`), and a one-line JSON IPC (`desktop/compositor/ipc.h:20-32`,
 `desktop/jawnos_desktop/compositor_ipc.py`). It sees the whole page as one
-toplevel (`jw_is_page_app`, `wm.c:13-19`). In-page windows are DOM, so native
+toplevel (`jw_is_page_app`, `wm.c:13-19`); in-page windows are DOM, so native
 windows cannot interleave with them and the compositor cannot tell the engine
-that one window is hidden or covered — the known gap in
-`docs/jawnos-compositor-handoff.md` ("Known gaps / next slices").
+which window is hidden or covered (`docs/jawnos-compositor-handoff.md`, "Known
+gaps / next slices").
 
-## 2. What “compositor-backed engine” means
-
-Not a new HTML/CSS/JS engine and not a Chromium fork. Two separate things:
-
-1. **Scene engine (the engine write).** The compositor owns named scene layers
-   and retained scene nodes — rects and cached textures for the background,
-   session chrome and, later, pilot screens. It renders text/shapes through a
-   small rasterizer (Cairo/Pango or a helper) into textures, updates only
-   changed rectangles, and produces zero frames when nothing changed. This is a
-   scene/host engine, small enough to own and test.
-2. **Content engines (the existing engines).** Web content stays in a real web
-   engine — Qt WebEngine, WebKitGTK, and possibly WPE WebKit later — but each
-   app window is its own view/surface instead of sharing one full-screen page.
-   The engine is told when a view is visible, focused or occluded, and only
-   renders when it is visible and dirty.
+## 2. Two layers: A (web engine) and B (engine spine)
 
 ```mermaid
 flowchart TB
-  subgraph Compositor["jawnos-compositor (wlroots scene)"]
-    BG["background layer · wallpaper / colour · scene texture"]
-    WIN["window layer · stack order from wm.c"]
-    CHR["chrome layer · bar / clock / notifications"]
-    OVL["overlays · launcher / lock / cursor"]
+  Manager["JawnOS Manager · Perl/Python · routes · app key · bridge"]
+  Host["jawn-engine-host · windows · damage · input · lifecycle"]
+  subgraph Spine["B · engine spine"]
+    Scene["jawn-scene · retained scene · text · damage · zero idle"]
+    Proto["jawn-protocol · state and actions"]
   end
-  BG --> WIN --> CHR --> OVL
-  subgraph Views["content engine hosts (one view per app window)"]
-    V1["app window surface A"]
-    V2["app window surface B"]
+  subgraph Web["A · web engine (Servo candidate)"]
+    WebView["jawn-web · current HTML/CSS/JS · bridge · profiles"]
   end
-  subgraph Native["native Wayland clients"]
-    N1["xdg-shell toplevel"]
-  end
-  V1 --> WIN
-  V2 --> WIN
-  N1 --> WIN
+  Comp["jawnos-compositor · wlroots C · window policy / input / output"]
+  Android["Android app · SurfaceView / JNI bridges"]
+  Manager --> Host
+  Host --> Scene
+  Host --> WebView
+  Scene --> Comp
+  WebView --> Comp
+  Host --> Android
 ```
+
+**B is the shared spine and the first checkpoint.** It owns the host, retained
+scene, damage/idle rules, input, text, protocol and the Wayland and Android
+adapters. It gives an immediate CPU win and proves the same code on table,
+laptop and phone. B is not the final product: after its checkpoint, effort goes
+to A, not to moving more screens away from the WebUI.
+
+**A is the web engine.** Rendering the current HTML/CSS/JS means a browser
+class engine. Writing one from zero in the v1 window is not credible; the
+realistic foundation is a real Rust web engine — Servo is the leading
+candidate, active (0.9.0, December 2026), cross-platform including Android, with
+a WebView API in progress and `servo-gtk`/`tauri-runtime-verso` embeddings. Its
+JS runtime is SpiderMonkey (C++ via Rust bindings), so "Rust engine" means the
+engine/host/renderer are Rust, not every dependency. Its gaps against the
+house matrix (RTC, display capture, MSE/codecs, service workers, WebAuthn,
+downloads/profiles, Android bridges) must be probed before committing.
+
+Existing engines — Qt WebEngine, WebKitGTK and Android WebView — remain the
+**reference, baseline and fallback** content views. A window can be hosted by a
+legacy engine while `jawn-web` climbs the compatibility matrix.
 
 ### The seam
 
-The content view contract has to give the compositor and the engine these facts,
-in the house vocabulary `engine.py` already uses:
+The content view contract gives the host, compositor and engine these facts in
+the vocabulary `engine.py` already uses:
 
 - **identity:** window id, app, desk, title and semantic size
   (`docs/workspace-per-window-apps.md`, `docs/workspaces-house.md`);
@@ -98,166 +116,182 @@ in the house vocabulary `engine.py` already uses:
   `downloads`, `serviceWorkers`, `virtualScreen` and codecs, probed per build and
   degraded per `docs/webengine-interface.md` §4. The registry stays
   `desktop/jawnos_desktop/engine.py:104-134` / `:140-175`;
-- **input:** pointer, keyboard, touch and IME from the compositor seat to the
-  focused view;
+- **input:** pointer, keyboard, touch and IME from the compositor seat or the
+  Android view to the focused surface;
 - **capture:** the existing per-window `snapshot` path and Guide `--read` keep
   working, now per view as well as per native toplevel.
 
 House APIs stay out of the engine: the app key, peer windows, Browse, media
 keep-awake and video embed remain in `desktop/jawnos_desktop/bridge.py` and the
-page. `wm.c` remains pure and unit-tested; IPC stays one line JSON; the Sway and
-XFCE sessions remain fallbacks. The laptop stays on XFCE until the compositor
-session is solid on the table (`docs/desktop-wayland.md`).
+Manager; media/RTC work can use the existing Rust `jawn-video`/`jawn-audio`
+engines behind JS shims where the web engine lacks the platform API. `wm.c`
+remains pure and unit-tested; IPC stays one line JSON; the Sway and XFCE
+sessions remain fallbacks. The laptop stays on XFCE until the compositor session
+is solid on the table (`docs/desktop-wayland.md`).
 
-## 3. Options considered (CPU efficiency)
+### Language rule
+
+- **Rust** is the default for the engine spine: it fits the existing `engine/`
+  workspace, builds native and Android `.so` with the NDK
+  (`scripts/build_engine.pl --android`), and gives safe ownership of scene,
+  damage and input state. `jawn-ui` is the first crate.
+- **C** stays for the compositor and wlroots glue. The engine talks to it over
+  Wayland surfaces/dmabuf and the existing IPC; it does not link wlroots.
+- **C++** is allowed where its ecosystem is the best tool (text shaping, Skia/
+  HarfBuzz/FreeType, a Servo/SpiderMonkey embedding seam, Android NDK APIs).
+- **Kotlin/Java** stays the Android app shell, permissions and existing native
+  bridges; the Rust engine is a `.so` behind JNI/`ANativeWindow`.
+- **Assembly** only after profiling names a hot loop; it is not a plan for the
+  engine.
+- The boundary stays language-neutral, so choosing a C++ component or a
+  different web engine for A does not force a rewrite of B.
+
+## 3. Options considered
 
 | Candidate | CPU / memory | Fit and gaps | Verdict |
 | --- | --- | --- | --- |
-| **Qt WebEngine** (current) | Heavy multi-process; full-surface software compositing on the table; acceptable on the laptop's GPU path | Complete house matrix (RTC, capture, bridge); the Qt shell already owns it | Keep as the rich-content backend behind the seam; run the cheap GPU/flag experiments before deciding its per-machine role |
-| **WebKitGTK 4.1/2.54** | Smaller GTK host and web process; still has a Skylake-X11 software fallback (`gtk_shell.py:57-79`, `:89-117`) | Installed on table; RTC build-dependent, always probed; GTK widget surface | Strong candidate for standard app windows, A/B it on both machines |
-| **WPE WebKit** | WebKit without GTK, embeddable EGL/dmabuf for a compositor | Same WebKit platform and RTC caveat; packaging must be checked on table/laptop | Preferred “another engine” candidate for per-window content; probe before committing |
-| **Ladybird** | Unmeasured on the house page | Not embeddable, incomplete media/RTC, no distro package | Deferred, as `engine.py` already records |
-| **Servo / Verso** | Small Rust engine, but not a complete web platform | Canvas/media/WebRTC/JS surface and embedding API are not there for the Manager | Not for the Manager; revisit only for a restricted screen |
+| **Servo** | Rust engine designed for embedding (lightweight/high-performance); Linux/Android; WebGL/WebGPU; 0.9.0 Dec 2026 | WebView API still in progress; RTC, capture, MSE, storage, downloads and Android bridges must be probed; JS is SpiderMonkey (C++); upstream has a strict no-AI policy | **Candidate foundation for A**; time-boxed spike on desktop and phone before committing |
+| **Qt WebEngine** (current desktop) | Heavy multi-process; full-surface software compositing on the table; acceptable on the laptop GPU | Complete house matrix (RTC, capture, bridge); the Qt shell already owns it | Reference/fallback and baseline; not the v1 engine |
+| **WebKitGTK 4.1/2.54** | Smaller GTK host/web process; Skylake-X11 software fallback (`gtk_shell.py:57-79`, `:89-117`) | Installed on table; RTC build-dependent, probed; GTK widget surface | Reference/fallback; A/B on both machines |
+| **Android WebView** (current phone) | Chromium inside the app; current phone baseline to measure | Complete platform bridges via JNI; same Chromium family as Qt | Reference/fallback and bridge oracle |
+| **WPE WebKit** | WebKit without GTK, EGL/dmabuf-friendly | Same WebKit platform/RTC caveat; packaging probe | Fallback content backend if needed, not the A engine |
+| **Ladybird** | Unmeasured on the house page | Not embeddable, incomplete media/RTC, no distro package | Deferred, as `engine.py` records |
+| **Verso** | Servo-based browser | Archived; contributions integrated into Servo | Use Servo directly (`servo-gtk`/`tauri-runtime-verso`) |
 | **CEF / Electron** | Same Chromium cost, larger bundle | No CPU advantage over Qt WebEngine | Not worth hosting |
 | **Ultralight** | Lightweight HTML renderer | Commercial; partial web platform, no WebRTC/media stack | Only for simple panels, not the Manager |
-| **Native scene renderer / Qt Widgets bar** | Cheapest for static chrome and simple screens | Hand-written UI, not web content | The scene-engine write; use for chrome and the native pilot screen |
-| **Write a full browser engine** | Years of work and an unbounded compatibility tail | The house's contract is the whole WebUI (canvas, video, RTC, bridge) | Reject |
+| **Write a full browser engine from scratch** | Years and an unbounded security/compatibility tail | The house contract is the whole WebUI (canvas, video, RTC, bridge) | Reject for v1; build on a real Rust web engine |
+| **Native scene renderer (B)** | Cheapest for static chrome and simple screens | Hand-written UI, not web content | The engine spine and checkpoint; not a web engine |
 
-**Decision:** do not write a browser engine. Write the compositor scene engine
-for the background/chrome/simple screens, and make existing web engines
-per-window content providers behind one seam. The table/laptop engine A/B in
-slice 0 may change which backend is default, but not the architecture.
+**Decision:** A is the destination, B is the active checkpoint. Start the B
+spine now in Rust by default, keep the seam language-neutral, and run a
+time-boxed Servo desktop/Android spike plus the WebUI browser-API inventory to
+choose A's foundation. The table/laptop engine probes are still cheap wins and
+baseline evidence.
 
 ## 4. Slices
 
-Each slice lands on its own with its tests and help/docs update. Slice 0 has no
-engine code; 1–2 are foundation; 3 is the main CPU win; 4 removes the baseline
-web engine; 5 is a backend swap; 6 is the native pilot.
+### Slice 0 — Inventory and baselines
 
-### Slice 0 — Measure and probe (cheap, no engine code)
-
-- Record table and laptop baselines with `scripts/webui_audit.pl` and
-  `scripts/power_audit.pl` (idle focused, idle unfocused, active) plus PSS and
-  wakeups.
-- Run `desktop/jawnos-desktop --probe` and `desktop/jawnos-desktop --engine webkit --probe`
-  on both machines; keep the page's probed answers, never assume.
-- Table: try `JAWNOS_GPU=1` in `~/.config/jawnos/qt.env` under Qt 6.14 on the
-  Skylake HD 530. If the GPU path is stable, update `gpu.py`'s weak-Intel
-  decision and its test; if not, record the failure mode.
-- Run the WebKitGTK Wayland probe on the table; the X11 Skylake fallback is
+- Record table, laptop and **phone** baselines (idle focused/unfocused, active,
+  CPU/PSS/wakeups) with `scripts/webui_audit.pl` and `scripts/power_audit.pl`;
+  sample the phone WebView process too.
+- Extract the WebUI's actual browser-API usage into the **compatibility matrix**
+  for A: canvas 2D/WebGL, WebRTC, getUserMedia/getDisplayMedia, MSE/video/WebAudio,
+  service workers, IndexedDB/localStorage, WebAuthn, downloads, notifications,
+  custom protocols, file input, IME, accessibility and the Android JNI bridges.
+  Each row gets a test page or harness so A can be measured, not guessed.
+- Keep the cheap probes: `desktop/jawnos-desktop --probe`,
+  `--engine webkit --probe`, and the table `JAWNOS_GPU=1` experiment under Qt
+  6.14 on the Skylake HD 530. A stable GPU result updates `gpu.py` and its test;
+  otherwise record the failure mode.
+- Run the WebKitGTK Wayland probe on the table; its X11 Skylake fallback is
   explicit in `gtk_shell.py`, so do not assume the Wayland result.
 
-**Exit:** a baseline table in this note, a go/no-go on the table GPU path, and a
-measured WebKitGTK verdict. This slice can land a `gpu.py` change if the
-experiment supports it.
+**Exit:** baseline table in this note (desktop and phone), the compatibility
+matrix, and a measured WebKitGTK/GPU verdict.
 
-### Slice 1 — Compositor background and scene layers
+### Slice 1 — Engine spine (B, started)
 
-- Give the compositor named scene trees: background, windows, chrome, overlays.
-- Draw the background from a scene rect/texture: colour or the wallpaper image,
-  loaded without a full-screen web surface. Extend the IPC with one background
-  command (or read the resolved pick) and let `desktop/jawnos-wallpaper` feed
-  the compositor on the compositor session; Sway keeps `swaybg`.
-- Page side: when the host owns the backdrop, stop painting the full-screen
-  `#background` canvas (`public/js/chunks/backgroundprinter.js`, template
-  `templates/manager.html.ep:27`) and let the compositor show through. Preserve
-  the wallpaper tone/ink logic so panel text still reads.
-- Headless compositor test: a configured background renders and a static scene
-  produces no further commits.
+- `engine/crates/jawn-ui` (workspace member): pure retained scene, geometry,
+  damage union, idle detection and a CPU fallback target; no wlroots, Qt,
+  WebKit or JNI dependency. This slice landed its scene/damage/idle tests.
+- Next on the same spine: wgpu renderer with the damage contract, text/shape
+  rasterization, input events, the Manager state/action protocol, a Wayland
+  adapter (client surface or buffer provider) and an Android
+  `ANativeWindow`/JNI adapter.
+- Keep the C compositor as the window/scene compositor; the engine produces
+  surfaces/buffers. A compositor-owned background/backdrop handoff remains a
+  cheap win and may land before the engine host is ready.
 
-**Exit:** on the compositor session the compositor draws the background, the
-page has no full-screen backdrop canvas, and idle output commits stop.
+**Exit:** the same scene renders through wgpu on the table/laptop and through
+the Android adapter; idle produces zero frames; host tests pass on a machine
+with no GPU.
 
-### Slice 2 — Page window registry in the window model
+### Slice 2 — First native screen (B checkpoint)
+
+- Pick one real, simple Manager screen (Clock/Status) and render it through the
+  engine spine on table, laptop and phone from the existing Manager state/routes;
+  the WebUI stays the fallback on every machine.
+- Measure CPU/PSS on all three, touch/keyboard/IME and lifecycle on the phone,
+  and confirm zero idle frames and no web-engine process when only the native
+  screen is open.
+
+**Exit:** B checkpoint signed off: a native screen reaches parity on all three
+machines and beats the current idle cost. After this, effort moves to A.
+
+### Slice 3 — Compositor seam and per-window surfaces
 
 - Page reports its `.wind` windows (id, app, title, desk, rect, z/visible) over
-  the bridge/IPC, reusing the identity rules in
-  `docs/workspace-per-window-apps.md`.
-- Extend `wm.c` with page-window rows: a kind, the page window identity, and
-  stack ordering that interleaves page windows with native toplevels. Add unit
-  cases in `wm_test.c` for interleaving, desk switches and focus.
-- Extend `ipc.c`/`compositor_ipc.py` so `list` exposes page windows in the same
-  row shape; keep `native_windows.py`, usage and `scripts/desktop_x11.pl` working.
+  the bridge/IPC (identity rules in `docs/workspace-per-window-apps.md`).
+- Extend `wm.c` with page-window rows and stack interleaving with native
+  toplevels; extend `ipc.c`/`compositor_ipc.py` so `list` exposes the same rows.
+- Legacy content views and, later, `jawn-web` views each produce their own
+  surface; the compositor places them at the window rect/stack, sends real
+  visibility/focus/occlusion, and keeps per-window `snapshot`/Guide readback.
+- A single-window Manager route/mode and a small coordinator page keep sockets
+  alive while hidden app views throttle/freeze instead of the mains no-throttle
+  rule.
 
-**Exit:** `list`/wm model knows every page window and native windows can be
-ordered between them in model tests. Rendering is still the one page surface.
+**Exit:** two app windows and one native window interleave; hidden or occluded
+views produce no frames; closing all apps leaves no web-engine process.
 
-### Slice 3 — Per-window content surfaces (the large CPU win)
+### Slice 4 — Web engine A spike (Servo candidate)
 
-- Page split: a single-window Manager route/mode (for example `?window=<app>`
-  or an app route) that renders one app window and keeps its existing
-  per-window state. The current full page remains the browser/fallback. The
-  shared sockets can live in a small coordinator page, which is allowed to stay
-  alive while app views are throttled/frozen — the current `_CHROMIUM_FLAGS`
-  no-throttle rule is what makes a hidden full page expensive.
-- Engine host: one view per app window, lazily started, each producing its own
-  Wayland surface/buffer. Existing per-window wiring such as
-  `manager_window`/`install_bridge` (`qt_shell.py:2117`) carries the app key,
-  permissions and bridge into each view.
-- Compositor: place each view surface as a scene node at the page window
-  rectangle and stack order, interleaving with native toplevels. Send real
-  visibility/focus/occlusion to the view; stop frames when hidden; keep
-  per-window `snapshot` and Guide readback.
-- Measure PSS per window as well as CPU: each view must not drag a full 33 MB
-  JS heap plus engine processes if a thin route or a shared host process can
-  avoid it.
+- Time-box a Servo build and embedding on the table/laptop (Linux) and phone
+  (Android): load the real Manager page with its ticket login and test the
+  compatibility matrix; measure CPU/PSS, startup, canvas, WebSockets, storage,
+  media and bridge.
+- Probe Servo APIs/House needs: custom protocol/scheme for the Manager, profile/
+  cookie store, bridge injection (`JawnDesktop`/`JawnBrowse`/`webkit.messageHandlers`),
+  permissions, downloads, notifications, service workers/IndexedDB, WebAuthn,
+  WebRTC/getUserMedia/getDisplayMedia/MSE and the Android JNI bridges.
+- Record the gap list and the upstream/fork decision. Servo's no-AI
+  contribution policy means AI-authored patches cannot be sent upstream; local
+  changes stay in our own crates or a JawnOS fork (MPL-2.0 obligations apply).
+- Keep Qt WebEngine, WebKitGTK and Android WebView as the measured fallback.
 
-**Exit:** two app windows and one native window stack and interleave; a hidden
-or occluded app view produces no frames; closing all apps leaves no
-`QtWebEngineProcess`; a compositor-only desktop stays near idle; taskbar, Guide,
-usage and workspace rosters read the same rows.
+**Exit:** a written Go/No-Go on Servo as A's foundation, with a measured spike
+on desktop and phone. If No-Go, re-plan the A foundation (another Rust/C++
+engine or a smaller subset) before spending the rest of v1.
 
-### Slice 4 — Native chrome in the scene engine
+### Slice 5 — A engine integration
 
-- Move the session chrome (bar, clock/date, workspace/desk, notifications, and
-  the in-page desktop chrome that is not an app) to compositor scene nodes with
-  cached raster textures and per-rect damage. Start with the most static pieces
-  (background, clock, bar) and leave the launcher/start menu as a small surface
-  until its interaction needs are clear.
-- Decide the rasterizer for the compositor (Cairo/Pango in C or a small helper
-  process) after checking development headers on the table; cache text textures
-  and repaint only when the displayed string/layout changes.
-- Keep the existing `jawnos-shell` Qt bar on Sway/XFCE; retire it only on the
-  compositor session.
+- `jawn-web`: Servo embedding host, profiles/cookies, bridge/login/apps,
+  permissions, downloads, notifications, storage/service workers as required.
+- Fill media/RTC gaps with the existing Rust `jawn-video`/`jawn-audio` engines
+  and JS shims; a feature that cannot clear parity stays on a legacy content
+  view behind the seam.
+- Android parity: JNI bridges, IME/touch, lifecycle/background audio,
+  notifications, permissions; reuse the app's existing Java bridge classes.
+- Per-window views and damage/visibility come from slice 3, so A inherits the
+  CPU behaviour B proved.
 
-**Exit:** a compositor-session desktop with no app windows runs no web engine;
-a clock tick touches only its rectangle; native chrome stacks over native and
-page windows; help topics match the visible wording.
+**Exit:** the current WebUI's compatibility matrix is green on table, laptop and
+phone; idle CPU/PSS at or below today; no unhandled crash, security or
+accessibility gap.
 
-### Slice 5 — Content backend selection (WPE / WebKitGTK / Qt)
+### Slice 6 — v1 cutover
 
-- Put the view backend behind the seam: `qt` remains the compatibility backend;
-  `webkit`/`wpe` are candidate default backends per machine and capability.
-- Probe each build on table and laptop (RTC, media, capture, bridge) and apply
-  the `webengine-interface.md` degradation rules; update the measured matrix in
-  that note.
-- Keep the panels' engine choice and the Qt RTC sidecar for no-RTC builds.
+- `jawn-web` is the default engine on table, laptop and phone; B handles the
+  native chrome/simple screens; Qt WebEngine/WebKitGTK/Android WebView remain
+  optional fallbacks behind the seam.
+- Keep Sway/XFCE and the legacy engine selection available; document the
+  rollback and the measured result per machine.
 
-**Exit:** one app window runs on a second backend behind the same seam, with
-measured CPU/PSS on both machines and no app-key/Browse/media regression. If
-WPE packaging is missing, that packaging is its own measured slice.
-
-### Slice 6 — Native pilot screen (later, roadmap pilot)
-
-- Pick one hot, simple screen (Clock/time machine, Health, Power, Weather) and
-  render it in the scene engine behind the existing Manager state/routes, with
-  the page as fallback.
-- This is the first native screen from the roadmap's native-UI later project;
-  keep it one screen until it reaches parity.
-
-**Exit:** the pilot screen reaches parity on table and laptop; when it is the
-only thing open there is no web-engine process; help/docs updated.
+**Exit:** v1 ships with the compatibility matrix green and the fallback path
+verified.
 
 ## 5. Measurements and targets
 
-Baseline to fill in during slice 0 (the 2026-12-22 values above are the starting
-point):
+Baseline to fill in during slice 0 (the 2026-12-22 desktop values above are the
+starting point):
 
 | Metric | Current | Target |
 | --- | --- | --- |
-| Compositor session, no app window | web engine full-page baseline | compositor < 1% of one core; zero `QtWebEngineProcess`; no idle output commits |
+| Compositor session, no app window | web engine full-page baseline | compositor/engine < 1% of one core; zero `QtWebEngineProcess`; no idle frames |
 | One app window, idle | renderer ~49% (table) / 23–50% (laptop) | renderer ~2–3% or less; hidden/occluded ~0% |
-| Client PSS | laptop renderer ~920 MB RSS | lower than today; measured per view |
+| Client PSS | laptop renderer ~920 MB RSS | lower than today; measured per view and on phone |
+| Phone WebView | baseline to measure | A/B v1 at or below the WebView idle cost |
 | Whole JawnOS tree idle | roadmap target < 3% of one core, < 800 MB PSS (`docs/roadmap.md`) | unchanged target |
 | Active interaction | smooth input and video | no regression; frame pacing checked with `scripts/webui_audit.pl` / `webui` live |
 
@@ -268,12 +302,26 @@ judging the focus-gated path.
 
 ## 6. Risks and open questions
 
+- **Scope and schedule.** A is a browser-engine-class project. The 3-month gate
+  (engine spine + first native screen + Servo desktop/phone spike + compatibility
+  matrix) decides whether v1 keeps A on Servo or re-plans. Do not commit the
+  remaining time before that verdict.
+- **Servo gaps.** RTC, display capture, MSE/codecs, service workers, WebAuthn,
+  downloads/profiles, IME/accessibility and Android bridges must be probed
+  against the real page; the house matrix in `docs/webengine-interface.md` is
+  the yardstick.
+- **JS runtime and “Rust”.** Servo's JS is SpiderMonkey (C++/bindings); no
+  production-grade pure-Rust JS engine covers the current 223k JS. Rust stays
+  the engine/host language unless a component's ecosystem says C/C++.
+- **Servo upstream policy and license.** Servo forbids AI-generated
+  contributions; use it as a dependency/vendored engine under MPL-2.0, keep our
+  patches in our crates or fork, and use a human for any upstream patch.
 - **Per-window memory.** Loading the full Manager bundle in every app view could
   trade CPU for PSS. Mitigate with a single-window route that loads only the
-  needed app bundle, a shared host process/profile, and by measuring PSS.
-- **Engine process model.** Qt WebEngine's process lifetime, Wayland surface
-  creation and view suspension need a probe; WebKitGTK/WPE may share web
-  processes differently. Decide from measured behavior, not assumptions.
+  needed app bundle, a shared host process/profile, and PSS measurement.
+- **Engine process model.** Qt WebEngine, WebKitGTK, WebView and Servo differ
+  in process lifetime, surface creation and suspension; decide from measured
+  behaviour, not assumptions.
 - **Table graphics.** The Skylake HD 530 software decision in `gpu.py` was made
   for older Qt and a GL_OUT_OF_MEMORY failure; verify Qt 6.14 under the compositor
   before flipping it. wlroots generally renders the compositor through Mesa GL,
@@ -286,14 +334,15 @@ judging the focus-gated path.
   keep-awake, video embed and workspace rosters. Keep `bridge.py` as the house
   contract.
 - **Rasterizer dependencies.** The scene engine needs a text/shape rasterizer;
-  confirm Cairo/Pango headers or choose a helper before slice 4.
-- **Roadmap conflict.** `docs/roadmap.md` says native UI is a later project.
-  This note is the compositor-facing foundation and cheap scene work; native
-  pilot screens stay in slice 6 and do not replace the web UI until parity.
+  confirm Cairo/Pango/HarfBuzz/FreeType or a Rust text stack on the table and
+  phone before slice 2.
+- **Roadmap.** `docs/roadmap.md` now records B as the active checkpoint and A as
+  the long-term engine, replacing "native UI is a later project". A still keeps
+  the WebUI as fallback until the compatibility matrix is green.
 
 ## 7. Next step
 
-Run **slice 0** on the table and laptop: capture baselines and engine probes,
-test `JAWNOS_GPU=1` on the table, and probe WebKitGTK on Wayland. Then take
-**slice 1** (compositor background and page backdrop handoff), which is the
-cheapest step that removes a full-screen page painting job.
+B is under way: `engine/crates/jawn-ui` holds the pure scene/damage/idle core
+and its tests. Continue the spine with the wgpu renderer and Wayland/Android
+adapters, run slice 0's inventory/baselines (including the phone), and start the
+time-boxed Servo spike so A's foundation is decided by measurement.

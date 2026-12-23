@@ -166,8 +166,8 @@ SKIP: {
 			'--test', 'reverb', '--test', 'disk', '--test', 'mixer', '--test', 'bearing',
 		],
 		'unit and bin targets' => [ '--lib', '--bins' ],
-		'voice crates' => [
-			'-p', 'jawn-synth', '-p', 'jawn-drums', '-p', 'jawn-video',
+		'voice and UI crates' => [
+			'-p', 'jawn-synth', '-p', 'jawn-drums', '-p', 'jawn-video', '-p', 'jawn-ui',
 			# jawn-video's control surface (serve.rs, mixer.rs) is opt-in; its
 			# tests only compile with the feature the staged binary is built with.
 			'--features', 'jawn-video/serve',
