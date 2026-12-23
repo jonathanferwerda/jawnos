@@ -6,15 +6,17 @@
 > gaze pipeline (`src/vision_face*.rs`) are behind `--features vision`. The
 > default build links nothing new and every machine keeps the browser path.
 
-## Why TensorFlow Lite
+## Why TensorFlow Lite / LiteRT
 
 The gaze and gesture models are MediaPipe models, published as TensorFlow Lite
-graphs (`.tflite`, sometimes inside a `.task` bundle). TFLite with XNNPACK is
-the runtime those models are built for:
+graphs (`.tflite`, sometimes inside a `.task` bundle). They run on LiteRT,
+Google's current name for the TensorFlow Lite runtime, which is the runtime
+those models are built for:
 
 - no training or Colab run is needed — Google publishes the models;
 - no model conversion step stands between the model and the runtime;
-- XNNPACK is the CPU fast path for the small CNN graphs these tasks use.
+- the CPU accelerator uses the XNNPACK delegate for the small CNN graphs these
+  tasks use.
 
 ONNX Runtime is already in the tree for audio (sherpa/piper), but the
 MediaPipe models would need conversion and a parity pass. The framework
@@ -27,21 +29,27 @@ hands only on motion.
 The feature is opt-in, in the same shape as `sherpa` in the audio engine:
 
 ```sh
-export TFLITE_LIB_DIR=/path/to/libtensorflowlite_c-directory
+# the runtime library from the ai-edge-litert 1.4.0 wheel
+python3 -m pip download --no-deps ai-edge-litert==1.4.0 -d /tmp/litert-wheel
+unzip -j /tmp/litert-wheel/ai_edge_litert-1.4.0-*.whl \
+  ai_edge_litert/libLiteRtRuntimeCApi.so -d /tmp/litert
+export LITERT_LIB_DIR=/tmp/litert
 perl scripts/build_video.pl --features vision
 ```
 
-`TFLITE_LIB_DIR` must contain `libtensorflowlite_c.so` (or a versioned/dylib
-equivalent), built with XNNPACK enabled. A build without XNNPACK still runs on
-the standard CPU kernels, but is slower; verify the delegate symbol with:
+`LITERT_LIB_DIR` must contain `libLiteRtRuntimeCApi.so` from the
+`ai-edge-litert` 1.4.0 wheel: the C API this binding was written against, with
+XNNPACK built into the runtime. Verify the surface with:
 
 ```sh
-nm -D "$TFLITE_LIB_DIR/libtensorflowlite_c.so" | grep TfLiteXNNPackDelegateCreate
+nm -D "$LITERT_LIB_DIR/libLiteRtRuntimeCApi.so" | grep LiteRtCreateCompiledModel
 ```
 
-`build_video.pl` stages the TensorFlow Lite shared libraries beside
+Each model is compiled on the CPU accelerator with one thread
+(`LiteRtSetCpuOptionsNumThread`), which keeps the always-on pass cheap.
+`build_video.pl` stages the runtime shared library beside
 `perl/video/jawn-video`, and `build.rs` adds `$ORIGIN` to its rpath. A missing
-`TFLITE_LIB_DIR` or library fails loudly when `vision` was requested; the
+`LITERT_LIB_DIR` or library fails loudly when `vision` was requested; the
 default build (`serve,remote`, plus `gst` when available) is unchanged and
 still falls back to the browser path.
 

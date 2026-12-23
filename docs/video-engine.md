@@ -969,8 +969,8 @@ absent on the house box. The remaining unmeasured items are listed there.
   MediaPipe 128×128 face detector and 478-landmark mesh with iris at most 4 Hz
   continuously (eyes do not trip the luma gate) and reports `face`,
   `face_presence`, `face_features`, `face_gaze`, `face_models` and
-  `face_error`. The optional `vision` feature links TensorFlow Lite and XNNPACK
-  through `TFLITE_LIB_DIR` and carries an optional model directory
+  `face_error`. The optional `vision` feature links the LiteRT runtime through
+  `LITERT_LIB_DIR` and carries an optional model directory
   (`docs/vision-engine.md`).
 - `lib/JawnOS/Video/Clock.pm` and the supervisor's `feed_clock`: while the video
   engine is up, `perl/Video.pl` polls the audio transport status every 200 ms

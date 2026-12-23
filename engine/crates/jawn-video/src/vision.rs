@@ -169,7 +169,7 @@ impl VisionWorker {
             }
             if !cfg!(feature = "vision") {
                 return Err(
-                    "this video engine was built without the vision feature; rebuild with --features vision and TFLITE_LIB_DIR (docs/vision-engine.md)"
+                    "this video engine was built without the vision feature; rebuild with --features vision and LITERT_LIB_DIR (docs/vision-engine.md)"
                         .to_string(),
                 );
             }

@@ -1,10 +1,10 @@
-//! Link the prebuilt TensorFlow Lite C API when `--features vision` is on.
+//! Link the prebuilt LiteRT C runtime when `--features vision` is on.
 //!
 //! The default engine has no build-script work and no C dependency. With the
-//! feature on, `TFLITE_LIB_DIR` must name the directory that holds
-//! `libtensorflowlite_c.so` (and any sibling XNNPACK library the asset ships);
-//! this script emits the search path and link names. There is deliberately no
-//! download and no crate: docs/vision-engine.md.
+//! feature on, `LITERT_LIB_DIR` must name the directory that holds
+//! `libLiteRtRuntimeCApi.so` (the runtime from the `ai-edge-litert` 1.4.0
+//! wheel); this script emits the search path and link name. There is
+//! deliberately no download and no crate: docs/vision-engine.md.
 //!
 //! A missing variable or library is a loud, one-line failure. Falling through
 //! to a build without the feature would stage a vision worker that cannot load
@@ -20,32 +20,26 @@ fn main() {
         return;
     }
 
-    println!("cargo:rerun-if-env-changed=TFLITE_LIB_DIR");
+    println!("cargo:rerun-if-env-changed=LITERT_LIB_DIR");
 
-    let value = match env::var_os("TFLITE_LIB_DIR") {
+    let value = match env::var_os("LITERT_LIB_DIR") {
         Some(value) if !value.is_empty() => PathBuf::from(value),
         _ => fail(
-            "TFLITE_LIB_DIR is unset: point it at the directory holding \
-             libtensorflowlite_c.so (docs/vision-engine.md)",
+            "LITERT_LIB_DIR is unset: point it at the directory holding \
+             libLiteRtRuntimeCApi.so (docs/vision-engine.md)",
         ),
     };
 
-    if !has_library(&value, "tensorflowlite_c") {
+    if !has_library(&value, "LiteRtRuntimeCApi") {
         fail(&format!(
-            "{} has no libtensorflowlite_c.so: point TFLITE_LIB_DIR at the \
-             directory holding the TensorFlow Lite C shared library (docs/vision-engine.md)",
+            "{} has no libLiteRtRuntimeCApi.so: point LITERT_LIB_DIR at the \
+             directory holding the LiteRT C runtime shared library (docs/vision-engine.md)",
             value.display()
         ));
     }
 
     println!("cargo:rustc-link-search=native={}", value.display());
-    println!("cargo:rustc-link-lib=dylib=tensorflowlite_c");
-    // Some builds ship XNNPACK as a sibling shared library; link it when the
-    // asset has it. TFLite builds with XNNPACK compiled in need no second name,
-    // and a missing sibling is not an error here.
-    if has_library(&value, "xnnpack") {
-        println!("cargo:rustc-link-lib=dylib=xnnpack");
-    }
+    println!("cargo:rustc-link-lib=dylib=LiteRtRuntimeCApi");
 
     // The video supervisor stages the shared library beside the binary, so the
     // pair moves together without a caller's LD_LIBRARY_PATH.

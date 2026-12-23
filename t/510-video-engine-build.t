@@ -244,41 +244,41 @@ sub features_of {
 	isnt( ( stat $out )[1], $first, 'and stages a new binary' );
 }
 
-# --- vision is opt-in and stages its TensorFlow Lite library --------------
+# --- vision is opt-in and stages its LiteRT library -------------------------
 {
 	my $dir   = fixture();
 	my $cargo = fake_cargo($dir);
 	fake_pkg_config($dir);
 	my $ware  = tempdir( CLEANUP => 1 );
 	my $libs  = tempdir( CLEANUP => 1 );
-	open( my $lib, '>', "$libs/libtensorflowlite_c.so" ) or die $!;
+	open( my $lib, '>', "$libs/libLiteRtRuntimeCApi.so" ) or die $!;
 	print {$lib} "not a real library\n";
 	close $lib;
 	local $ENV{'CARGO'}            = $cargo;
 	local $ENV{'CARGO_TARGET_DIR'} = $ware;
 	local $ENV{'PATH'}             = "$dir:$ENV{'PATH'}";
 	local $ENV{'FAKE_GST'}         = 0;
-	local $ENV{'TFLITE_LIB_DIR'}   = $libs;
+	local $ENV{'LITERT_LIB_DIR'}   = $libs;
 
 	my ( $status, $stdout, $stderr ) = run_in( $dir, '--features', 'vision' );
-	is( $status, 0, 'vision builds with TFLITE_LIB_DIR present' )
+	is( $status, 0, 'vision builds with LITERT_LIB_DIR present' )
 		or diag( $stdout . $stderr );
 	my $features = features_of($ware);
 	like( $features, qr/(?:^|,)vision(?:,|$)/, 'the vision feature reaches cargo' );
-	ok( -f "$dir/perl/video/libtensorflowlite_c.so",
-		'and the TensorFlow Lite library is staged beside the binary' );
-	like( $stdout, qr/TensorFlow Lite shared libraries/, 'and says it staged them' );
+	ok( -f "$dir/perl/video/libLiteRtRuntimeCApi.so",
+		'and the LiteRT runtime library is staged beside the binary' );
+	like( $stdout, qr/LiteRT shared libraries/, 'and says it staged them' );
 
-	local $ENV{'TFLITE_LIB_DIR'} = "$dir/no-such-tflite";
+	local $ENV{'LITERT_LIB_DIR'} = "$dir/no-such-litert";
 	( $status, $stdout, $stderr ) = run_in( $dir, '--features', 'vision' );
-	isnt( $status, 0, 'a vision build with a missing TFLITE_LIB_DIR fails' );
-	like( $stdout . $stderr, qr/TFLITE_LIB_DIR/, 'and names the variable to set' );
+	isnt( $status, 0, 'a vision build with a missing LITERT_LIB_DIR fails' );
+	like( $stdout . $stderr, qr/LITERT_LIB_DIR/, 'and names the variable to set' );
 
 	my $empty = tempdir( CLEANUP => 1 );
-	local $ENV{'TFLITE_LIB_DIR'} = $empty;
+	local $ENV{'LITERT_LIB_DIR'} = $empty;
 	( $status, $stdout, $stderr ) = run_in( $dir, '--features', 'vision' );
-	isnt( $status, 0, 'a vision build with no TensorFlow Lite library fails' );
-	like( $stdout . $stderr, qr/libtensorflowlite_c\.so/,
+	isnt( $status, 0, 'a vision build with no LiteRT runtime library fails' );
+	like( $stdout . $stderr, qr/libLiteRtRuntimeCApi\.so/,
 		'and names the library it needs' );
 }
 
