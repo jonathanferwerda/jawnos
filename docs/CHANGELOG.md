@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6904 - docs: record the table live check for the clock bridge
 - v0.1.6903 - engine: live Manager clock bridge and text shaping
 - v0.1.6902 - steps: keep the source state so the hourly haircut stops re-adding the counter
 - v0.1.6901 - Decode note_retriever plaintext so emoji survive the JSON route

@@ -261,7 +261,11 @@ matrix, and a measured WebKitGTK/GPU verdict.
   from stdin and exits on EOF. `examples/clock.rs --bridge` (or
   `--bridge-command`) spawns it once, and `WaylandHost::pump_with_fd` waits on
   the Wayland fd plus the bridge's stdout so an idle screen adds no wakeup
-  timer. Tests: `t/2104-engine-clock-bridge.t`.
+  timer. Verified on the table (Sway 1.12, `wayland-1`, 2026-12-23): the bridge
+  read the live Manager clock state, emitted the initial line plus one after a
+  `clock.refresh` action and exited cleanly on stdin close; `examples/clock
+  --bridge` presented one frame over 3 s and exited. Tests:
+  `t/2104-engine-clock-bridge.t`.
 - Verified live on the table (Sway 1.12, `wayland-1`, 2026-12-23):
   `wayland_demo` opened a 320x200 toplevel, Sway's tree listed
   `floating_con 'jawn-ui wayland demo'` focused, two frames presented and it
