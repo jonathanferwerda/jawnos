@@ -23,6 +23,7 @@ mod pixel;
 mod protocol;
 mod renderer;
 mod scene;
+mod screen_mode;
 mod shape;
 mod text;
 mod wayland_buffer;
@@ -55,6 +56,10 @@ pub use protocol::{
 };
 pub use renderer::RenderTarget;
 pub use scene::{Node, NodeId, Paint, Scene};
+pub use screen_mode::{
+    action_switches_mode, ScreenMode, WindowProfile, ACTION_MODE_SWITCH,
+    COORDINATOR_APP_ID, COORDINATOR_WINDOW_TITLE,
+};
 pub use text::{text_size, GLYPH_HEIGHT, GLYPH_WIDTH};
 pub use text::{
     draw_text_styled, text_size_styled, FontFamily, TextAlign, TextStyle,

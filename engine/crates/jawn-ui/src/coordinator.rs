@@ -12,6 +12,7 @@ use crate::geometry::Rect;
 use crate::json::{self, Json};
 use crate::pixel::Color;
 use crate::protocol::{UiItem, UiState};
+use crate::screen_mode::ACTION_MODE_SWITCH;
 use crate::text::text_size;
 
 pub const COORDINATOR_APP: &str = "coordinator";
@@ -165,7 +166,14 @@ impl CoordinatorScreen {
         let right_limit = width - 8;
         let refresh_w = 22.min(right_limit.saturating_sub(x));
         let refresh_x = (right_limit - refresh_w).max(x);
-        let prev_w = 22.min(refresh_x.saturating_sub(x));
+        let mode_w = 24.min(refresh_x.saturating_sub(x).saturating_sub(4));
+        let mode_x = refresh_x.saturating_sub(4 + mode_w).max(x);
+        let controls_right = if mode_w >= 12 {
+            mode_x.saturating_sub(4).max(x)
+        } else {
+            refresh_x
+        };
+        let prev_w = 22.min(controls_right.saturating_sub(x));
         if prev_w >= 12 {
             items.push(UiItem::button(
                 "coordinator.prev",
@@ -177,7 +185,7 @@ impl CoordinatorScreen {
             ));
             x += prev_w + 4;
         }
-        let next_w = 22.min(refresh_x.saturating_sub(x));
+        let next_w = 22.min(controls_right.saturating_sub(x));
         if next_w >= 12 {
             items.push(UiItem::button(
                 "coordinator.next",
@@ -190,7 +198,7 @@ impl CoordinatorScreen {
             x += next_w + 8;
         }
         let visible = self.visible_rows();
-        let space = refresh_x.saturating_sub(x + 4).max(0);
+        let space = controls_right.saturating_sub(x + 4).max(0);
         let count = visible.len().max(1) as i32;
         let gap = 4;
         let mut room = space;
@@ -223,6 +231,16 @@ impl CoordinatorScreen {
                 1,
             ));
         }
+        if mode_w >= 12 {
+            items.push(UiItem::button(
+                "coordinator.mode",
+                Rect::new(mode_x, btn_y, mode_w, btn_h),
+                "App",
+                BUTTON,
+                INK,
+                ACTION_MODE_SWITCH,
+            ));
+        }
         if refresh_w >= 12 {
             items.push(UiItem::button(
                 "coordinator.refresh",
@@ -242,16 +260,32 @@ impl CoordinatorScreen {
     }
 
     fn push_refresh(&self, items: &mut Vec<UiItem>, width: i32, height: i32) {
+        let btn_h = 20.min(height.max(12));
+        let y = ((height - btn_h) / 2).max(0);
         let w = 22.min(width.saturating_sub(16));
+        let mut right = width.saturating_sub(8);
         if w >= 12 {
-            let y = ((height - 20) / 2).max(0);
+            let x = right.saturating_sub(w);
             items.push(UiItem::button(
                 "coordinator.refresh",
-                Rect::new(width - 8 - w, y, w, 20.min(height.max(12))),
+                Rect::new(x, y, w, btn_h),
                 "R",
                 BUTTON,
                 INK,
                 ACTION_REFRESH,
+            ));
+            right = x.saturating_sub(4);
+        }
+        let mode_w = 24.min(right.saturating_sub(8));
+        if mode_w >= 12 {
+            let x = right.saturating_sub(mode_w);
+            items.push(UiItem::button(
+                "coordinator.mode",
+                Rect::new(x, y, mode_w, btn_h),
+                "App",
+                BUTTON,
+                INK,
+                ACTION_MODE_SWITCH,
             ));
         }
     }
@@ -401,6 +435,7 @@ mod tests {
         assert!(actions.contains(&"coordinator.cycle:-1"));
         assert!(actions.contains(&"coordinator.cycle:1"));
         assert!(actions.contains(&ACTION_REFRESH));
+        assert!(actions.contains(&ACTION_MODE_SWITCH));
         let focused = state
             .items
             .iter()
@@ -425,6 +460,7 @@ mod tests {
         let offline = CoordinatorScreen::offline();
         let state = offline.to_state(200, 30);
         assert!(state.items.iter().any(|item| item.text.contains("offline")));
+        assert!(state.items.iter().any(|item| item.action.as_deref() == Some(ACTION_MODE_SWITCH)));
     }
 
     #[test]

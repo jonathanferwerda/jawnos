@@ -196,10 +196,10 @@ is green; their builds are comparisons, not the base.
    resolves/dispatches through `JawnOS::Routes` (`t/2109-engine-route-bridge.t`).
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
-   transport landed with Clock as the first protocol screen, and the
+   transport landed with Clock as the first protocol screen, the
    widget/role set (input/IME, list/scroll, image, focus) plus the Widgets demo
-   screen and Wayland screen example landed; see
-   `docs/compositor-backed-engine.md` slice 4);
+   screen and Wayland screen example landed, and the per-window solo/coordinator switch landed
+   (ScreenMode/WindowProfile, page-window app_id binding, unified runner; see `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (floats, flex wrap, grid, percentage padding/margins, text stack);

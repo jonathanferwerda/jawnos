@@ -687,8 +687,8 @@ channel) remain.
   `scripts/engine_ui_bridge.pl` share one screen registry in
   `lib/JawnOS/Domain/UiProtocol.pm` (`ui_protocol_item`/`panel`/`text`/`button`,
   `ui_protocol_state`, `ui_protocol_action`). The Clock screen is the first
-  protocol screen (`clock.refresh`). The per-window solo/coordinator switch and
-  the next app ports remain. Tests: `t/2108-engine-ui-protocol.t`.
+  protocol screen (`clock.refresh`). The next app ports remain. Tests:
+  `t/2108-engine-ui-protocol.t`.
 - **A1 widget/role set landed 2026-12-23:** the protocol adds `input` (value,
   placeholder, caret, focus), `list` (scroll offset/extent, wheel `scroll`
   actions, keyboard Up/Down/PageUp/PageDown/Home/End, a painted scrollbar) and
@@ -737,8 +737,24 @@ channel) remain.
   offline smoke tests). Tests: the crate's route tests (including SpiderMonkey
   evaluating `jawnos.route`), `t/2109-engine-route-bridge.t` and
   `t/2105-jawn-web-engine.t`.
-- Next slices: finishing the protocol screen platform (widget/role set,
-  per-window solo/coordinator switch, app ports), hardening the SpiderMonkey
+- **A1 per-window solo/coordinator switch landed 2026-12-23:**
+  `src/screen_mode.rs` adds `ScreenMode` (`solo`/`coordinator`) and
+  `WindowProfile` (solo binds its surface to `jawnos-window:<window_id>` via
+  `page_surface_app_id`, coordinator advertises `jawnos-coordinator`; mode
+  actions `window.mode:solo|coordinator|switch|toggle`); `WaylandWindow::
+  set_title`/`set_app_id` and `WaylandHost::set_window_identity` follow a
+  runtime switch. `examples/screen.rs` is the unified runner: `--mode`,
+  `--window-id`, `--app`, `--title`, `--solo-bridge`/`--coordinator-bridge`; it
+  reads a Manager protocol screen or the compositor list, starts coordinator
+  mode with the offline bar until the first list line, and respawns the bridge
+  on a mode switch. The coordinator bar and the Widgets demo screen expose
+  `window.mode:switch` controls. Verified on the table (Sway 1.12,
+  `wayland-1`, 2026-12-23): a solo `widgets` window
+  (`jawnos-window:window_10`, 480x320) clicked Mode and became the coordinator
+  (`jawnos-coordinator`, `JawnOS Coordinator`), then clicked App and returned
+  to `JawnOS widgets`; the log recorded both mode actions and 5 frames total.
+  Tests: the crate's `screen_mode` tests and `t/2110-engine-window-mode.t`.
+- Next slices: finishing the protocol screen platform (app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (floats, flex wrap, grid, percentage padding/margins, text stack),
   images/replaced elements, form control layout/focus/IME,

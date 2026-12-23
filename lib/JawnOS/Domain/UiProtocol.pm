@@ -559,6 +559,8 @@ sub _ui_protocol_widgets_screen {
 		_ui_protocol_ui('Add'), '#233044', '#ffffff', 'widgets.add', radius => 6);
 	push @items, ui_protocol_button('clear', [ $pad + 122, $button_y, 110, $button_h ],
 		_ui_protocol_ui('Clear'), '#233044', '#ffffff', 'widgets.clear', radius => 6);
+	push @items, ui_protocol_button('mode', [ $pad + 244, $button_y, 110, $button_h ],
+		_ui_protocol_ui('Mode'), '#233044', '#ffffff', 'window.mode:switch', radius => 6);
 	return \@items;
 }
 

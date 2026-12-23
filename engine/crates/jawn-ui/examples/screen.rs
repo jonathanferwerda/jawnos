@@ -1,153 +1,369 @@
-//! Run a Manager protocol screen (UiState lines) on the live Wayland session.
+//! Run a Manager protocol screen or the coordinator as one Wayland window.
 //!
 //! Build/run:
 //!   cargo run --offline -p jawn-ui --features wayland --example screen -- widgets 30
+//!   cargo run --offline -p jawn-ui --features wayland --example screen -- \
+//!       --mode solo --app widgets --window-id window_10 30
+//!   cargo run --offline -p jawn-ui --features wayland --example screen -- \
+//!       --mode coordinator 30
 //!
-//! The screen reads `state` lines from a live bridge (`scripts/engine_ui_bridge.pl`
-//! by default for the named app), applies them to a `Host` and sends the host's
-//! `action` lines back on the bridge's stdin. It redraws only when a state line
-//! changes the scene, so an idle screen produces zero frames. Omit the seconds
-//! argument to stay until the toplevel closes.
+//! A solo window binds its surface to its reported page-window row through the
+//! `jawnos-window:<id>` app_id (`--window-id`) and reads `state` lines from
+//! `scripts/engine_ui_bridge.pl`; a coordinator window advertises
+//! `jawnos-coordinator` and reads the compositor list through
+//! `scripts/engine_coordinator_bridge.pl`. The window carries one profile, so
+//! an action `window.mode:solo`, `window.mode:coordinator` or
+//! `window.mode:switch` changes that window's mode at runtime (the title and
+//! app_id follow, and the bridge is respawned for the new screen). Omit the
+//! seconds argument to stay until the toplevel closes.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::fd::AsRawFd;
-use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+use std::os::fd::{AsRawFd, RawFd};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use jawn_ui::{Message, WaylandHost};
+use jawn_ui::{
+    action_switches_mode, CoordinatorScreen, Message, ScreenMode, UiAction, WaylandHost,
+    WindowProfile,
+};
 
 struct Options {
-    app: String,
-    bridge_command: Option<String>,
+    profile: WindowProfile,
     seconds: Option<f32>,
-    width: u32,
-    height: u32,
+    width: Option<u32>,
+    height: Option<u32>,
+    solo_bridge: Option<String>,
+    coordinator_bridge: Option<String>,
+}
+
+fn usage_error(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(2);
 }
 
 fn parse_options() -> Options {
-    let mut options = Options {
-        app: "widgets".into(),
-        bridge_command: None,
-        seconds: None,
-        width: 480,
-        height: 320,
-    };
+    let mut mode = ScreenMode::Solo;
+    let mut app = "widgets".to_string();
+    let mut app_set = false;
+    let mut window_id = String::new();
+    let mut title = String::new();
+    let mut seconds = None;
+    let mut width = None;
+    let mut height = None;
+    let mut bridge_command = None;
+    let mut solo_bridge = None;
+    let mut coordinator_bridge = None;
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
+            "--mode" => {
+                let value = args.get(index + 1).map(String::as_str).unwrap_or("");
+                mode = ScreenMode::parse(value)
+                    .unwrap_or_else(|| usage_error("--mode needs solo or coordinator"));
+                index += 2;
+            }
             "--app" => {
-                if let Some(value) = args.get(index + 1) {
-                    options.app = value.clone();
-                    index += 2;
-                } else {
-                    eprintln!("--app needs a name");
-                    std::process::exit(2);
-                }
+                let value = args.get(index + 1)
+                    .unwrap_or_else(|| usage_error("--app needs a name"));
+                app = value.clone();
+                app_set = true;
+                index += 2;
+            }
+            "--window-id" => {
+                let value = args.get(index + 1)
+                    .unwrap_or_else(|| usage_error("--window-id needs an id"));
+                window_id = value.clone();
+                index += 2;
+            }
+            "--title" => {
+                let value = args.get(index + 1)
+                    .unwrap_or_else(|| usage_error("--title needs text"));
+                title = value.clone();
+                index += 2;
             }
             "--bridge-command" => {
-                if let Some(value) = args.get(index + 1) {
-                    options.bridge_command = Some(value.clone());
-                    index += 2;
-                } else {
-                    eprintln!("--bridge-command needs a command");
-                    std::process::exit(2);
-                }
+                let value = args.get(index + 1)
+                    .unwrap_or_else(|| usage_error("--bridge-command needs a command"));
+                bridge_command = Some(value.clone());
+                index += 2;
+            }
+            "--solo-bridge" => {
+                let value = args.get(index + 1)
+                    .unwrap_or_else(|| usage_error("--solo-bridge needs a command"));
+                solo_bridge = Some(value.clone());
+                index += 2;
+            }
+            "--coordinator-bridge" => {
+                let value = args.get(index + 1)
+                    .unwrap_or_else(|| usage_error("--coordinator-bridge needs a command"));
+                coordinator_bridge = Some(value.clone());
+                index += 2;
             }
             "--width" => {
-                if let Some(value) = args.get(index + 1).and_then(|v| v.parse::<u32>().ok()) {
-                    options.width = value.clamp(240, 4096);
-                    index += 2;
-                } else {
-                    eprintln!("--width needs a number");
-                    std::process::exit(2);
-                }
+                let value = args.get(index + 1).and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or_else(|| usage_error("--width needs a number"));
+                width = Some(value.clamp(1, 4096));
+                index += 2;
             }
             "--height" => {
-                if let Some(value) = args.get(index + 1).and_then(|v| v.parse::<u32>().ok()) {
-                    options.height = value.clamp(180, 4096);
-                    index += 2;
-                } else {
-                    eprintln!("--height needs a number");
-                    std::process::exit(2);
-                }
+                let value = args.get(index + 1).and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or_else(|| usage_error("--height needs a number"));
+                height = Some(value.clamp(1, 4096));
+                index += 2;
             }
             value => {
-                if options.seconds.is_none() {
-                    options.seconds = value.parse().ok();
+                if let Ok(parsed) = value.parse::<f32>() {
+                    if seconds.is_none() {
+                        seconds = Some(parsed);
+                    }
+                } else if !app_set {
+                    app = value.to_string();
+                    app_set = true;
                 }
                 index += 1;
             }
         }
     }
-    options
-}
-
-fn apply_line(app: &mut WaylandHost, line: &str) -> bool {
-    match Message::parse_line(line.trim()) {
-        Ok(Message::State(state)) => {
-            app.host_mut().set_state(&state);
-            true
-        }
-        _ => false,
-    }
-}
-
-fn read_initial_state(reader: &mut BufReader<ChildStdout>, app: &mut WaylandHost) -> bool {
-    loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => return false,
-            Ok(_) => {
-                if apply_line(app, &line) {
-                    return true;
+    if let Some(command) = bridge_command {
+        match mode {
+            ScreenMode::Solo => {
+                if solo_bridge.is_none() {
+                    solo_bridge = Some(command);
+                }
+            }
+            ScreenMode::Coordinator => {
+                if coordinator_bridge.is_none() {
+                    coordinator_bridge = Some(command);
                 }
             }
         }
     }
+    let mut profile = WindowProfile::new(mode, &app, &window_id);
+    profile.title = title;
+    Options {
+        profile,
+        seconds,
+        width,
+        height,
+        solo_bridge,
+        coordinator_bridge,
+    }
 }
 
-fn send_action(child_in: &mut ChildStdin, action: &jawn_ui::UiAction) -> Result<(), String> {
-    writeln!(child_in, "{}", Message::Action(action.clone()).to_line())
+fn apply_line(session: &mut BridgeSession, app: &mut WaylandHost, line: &str) -> bool {
+    match session.mode {
+        ScreenMode::Solo => match Message::parse_line(line.trim()) {
+            Ok(Message::State(state)) => {
+                app.host_mut().set_state(&state);
+                true
+            }
+            _ => false,
+        },
+        ScreenMode::Coordinator => match CoordinatorScreen::from_list_line(line.trim()) {
+            Ok(screen) => {
+                let (width, height) = (
+                    app.host().width() as i32,
+                    app.host().height() as i32,
+                );
+                app.host_mut().set_state(&screen.to_state(width, height));
+                session.last_coord = Some(screen);
+                session.last_size = (width, height);
+                true
+            }
+            Err(_) => false,
+        },
+    }
+}
+
+struct BridgeSession {
+    mode: ScreenMode,
+    child: Child,
+    child_in: ChildStdin,
+    reader: BufReader<ChildStdout>,
+    out_fd: RawFd,
+    open: bool,
+    last_coord: Option<CoordinatorScreen>,
+    last_size: (i32, i32),
+}
+
+impl BridgeSession {
+    fn spawn(
+        mode: ScreenMode,
+        profile: &WindowProfile,
+        options: &Options,
+        width: u32,
+        height: u32,
+    ) -> Result<BridgeSession, String> {
+        let command = match mode {
+            ScreenMode::Solo => options
+                .solo_bridge
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| {
+                    format!(
+                        "perl scripts/engine_ui_bridge.pl --app {} --width {} --height {}",
+                        profile.app, width, height
+                    )
+                }),
+            ScreenMode::Coordinator => options
+                .coordinator_bridge
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "perl scripts/engine_coordinator_bridge.pl".into()),
+        };
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("bridge command: {err}"))?;
+        let child_in = child.stdin.take().ok_or("bridge command has no stdin")?;
+        let child_out = child.stdout.take().ok_or("bridge command has no stdout")?;
+        let out_fd = child_out.as_raw_fd();
+        let reader = BufReader::new(child_out);
+        Ok(BridgeSession {
+            mode,
+            child,
+            child_in,
+            reader,
+            out_fd,
+            open: true,
+            last_coord: None,
+            last_size: (width as i32, height as i32),
+        })
+    }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Show the initial screen. Solo waits for the bridge's first state line;
+    /// the coordinator starts with the offline bar and lets the first list line
+    /// replace it when it arrives.
+    fn apply_initial(&mut self, app: &mut WaylandHost) -> bool {
+        match self.mode {
+            ScreenMode::Solo => loop {
+                let mut line = String::new();
+                match self.reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => {
+                        self.open = false;
+                        return false;
+                    }
+                    Ok(_) => {
+                        if apply_line(self, app, &line) {
+                            return true;
+                        }
+                    }
+                }
+            },
+            ScreenMode::Coordinator => {
+                let (width, height) = (
+                    app.host().width() as i32,
+                    app.host().height() as i32,
+                );
+                let offline = CoordinatorScreen::offline();
+                app.host_mut().set_state(&offline.to_state(width, height));
+                self.last_coord = Some(offline);
+                self.last_size = (width, height);
+                true
+            }
+        }
+    }
+
+    fn send_action(&mut self, action: &UiAction) -> Result<(), String> {
+        writeln!(
+            self.child_in,
+            "{}",
+            Message::Action(action.clone()).to_line()
+        )
         .map_err(|err| format!("bridge write: {err}"))?;
-    child_in
-        .flush()
-        .map_err(|err| format!("bridge write: {err}"))
+        self.child_in
+            .flush()
+            .map_err(|err| format!("bridge write: {err}"))
+    }
+
+    fn read_ready(&mut self, app: &mut WaylandHost) {
+        loop {
+            let mut line = String::new();
+            match self.reader.read_line(&mut line) {
+                Ok(0) => {
+                    self.open = false;
+                    break;
+                }
+                Ok(_) => {
+                    apply_line(self, app, &line);
+                }
+                Err(err) => {
+                    eprintln!("bridge read: {err}");
+                    self.open = false;
+                    break;
+                }
+            }
+            if self.reader.buffer().is_empty() {
+                break;
+            }
+        }
+    }
+
+    /// A coordinator window lays out a fresh bar for the new surface size.
+    fn sync_size(&mut self, app: &mut WaylandHost) {
+        if self.mode != ScreenMode::Coordinator {
+            return;
+        }
+        let size = (app.host().width() as i32, app.host().height() as i32);
+        if size == self.last_size {
+            return;
+        }
+        if let Some(screen) = &self.last_coord {
+            app.host_mut().set_state(&screen.to_state(size.0, size.1));
+            self.last_size = size;
+        }
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let options = parse_options();
-    if !options
-        .app
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+    let mut options = parse_options();
+    if options.profile.app.is_empty()
+        || !options
+            .profile
+            .app
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
     {
-        eprintln!("screen: --app must be a simple app name");
-        std::process::exit(2);
+        usage_error("screen: --app must be a simple app name");
     }
-    let mut app = WaylandHost::open("JawnOS Protocol Screen", options.width, options.height)?;
-    let width = app.host().width();
-    let height = app.host().height();
-    let command = options.bridge_command.clone().unwrap_or_else(|| {
-        format!(
-            "perl scripts/engine_ui_bridge.pl --app {} --width {} --height {}",
-            options.app, width, height
-        )
-    });
+    let default_width = if options.profile.mode == ScreenMode::Coordinator {
+        720
+    } else {
+        480
+    };
+    let default_height = if options.profile.mode == ScreenMode::Coordinator {
+        32
+    } else {
+        320
+    };
+    let width = options.width.unwrap_or(default_width);
+    let height = options.height.unwrap_or(default_height);
 
-    let mut child = Command::new("sh")
-        .arg("-c")
-        .arg(&command)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("bridge command: {err}"))?;
-    let mut child_in = child.stdin.take().ok_or("bridge command has no stdin")?;
-    let child_out = child.stdout.take().ok_or("bridge command has no stdout")?;
-    let out_fd = child_out.as_raw_fd();
-    let mut reader = BufReader::new(child_out);
-    let mut bridge_open = read_initial_state(&mut reader, &mut app);
-    if !bridge_open {
+    let mut app = WaylandHost::open_with_app_id(
+        &options.profile.window_title(),
+        &options.profile.surface_app_id(),
+        width,
+        height,
+    )?;
+    let mut session = BridgeSession::spawn(
+        options.profile.mode,
+        &options.profile,
+        &options,
+        app.host().width(),
+        app.host().height(),
+    )?;
+    let has_state = session.apply_initial(&mut app);
+    if !has_state && options.profile.mode == ScreenMode::Solo {
         eprintln!("screen: the bridge produced no state line");
     }
     app.present_if_needed()?;
@@ -158,8 +374,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while app.window().is_running() {
         for action in app.take_actions() {
             println!("action: {}", Message::Action(action.clone()).to_line());
-            if bridge_open {
-                send_action(&mut child_in, &action)?;
+            if action_switches_mode(&action) {
+                let value = action.value.as_deref().unwrap_or("");
+                if let Some(new_mode) = options.profile.apply_action(value) {
+                    println!("mode: {}", new_mode.as_str());
+                    session.stop();
+                    app.set_window_identity(
+                        &options.profile.window_title(),
+                        &options.profile.surface_app_id(),
+                    )?;
+                    session = BridgeSession::spawn(
+                        new_mode,
+                        &options.profile,
+                        &options,
+                        app.host().width(),
+                        app.host().height(),
+                    )?;
+                    let state = session.apply_initial(&mut app);
+                    if !state && new_mode == ScreenMode::Solo {
+                        eprintln!("screen: the bridge produced no state line");
+                    }
+                    app.present_if_needed()?;
+                }
+                continue;
+            }
+            if session.open {
+                if let Err(err) = session.send_action(&action) {
+                    eprintln!("{err}");
+                    session.open = false;
+                }
             }
         }
         if let Some(deadline) = deadline {
@@ -168,37 +411,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let wait = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        if bridge_open {
-            let (_, ready) = app.pump_with_fd(wait, out_fd)?;
+        if session.open {
+            let (_, ready) = app.pump_with_fd(wait, session.out_fd)?;
             if ready {
-                loop {
-                    let mut line = String::new();
-                    match reader.read_line(&mut line) {
-                        Ok(0) => {
-                            bridge_open = false;
-                            break;
-                        }
-                        Ok(_) => {
-                            apply_line(&mut app, &line);
-                        }
-                        Err(err) => {
-                            eprintln!("bridge read: {err}");
-                            bridge_open = false;
-                            break;
-                        }
-                    }
-                    if reader.buffer().is_empty() {
-                        break;
-                    }
-                }
+                session.read_ready(&mut app);
+                app.present_if_needed()?;
+            }
+            session.sync_size(&mut app);
+            if app.host().needs_frame() {
                 app.present_if_needed()?;
             }
         } else {
             app.pump(wait)?;
+            session.sync_size(&mut app);
+            if app.host().needs_frame() {
+                app.present_if_needed()?;
+            }
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    session.stop();
     println!("presented {} frame(s)", app.host().frame_count());
     Ok(())
 }

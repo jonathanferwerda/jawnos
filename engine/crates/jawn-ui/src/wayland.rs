@@ -264,6 +264,38 @@ impl WaylandWindow {
         Ok(WaylandWindow { event_queue, state })
     }
 
+    /// Change the toplevel title (a window mode switch updates it).
+    pub fn set_title(&mut self, title: &str) -> Result<(), String> {
+        if let Some((_, toplevel)) = self.state.xdg.as_ref() {
+            toplevel.set_title(title.to_string());
+        }
+        self.state.title = title.to_string();
+        if let Some(surface) = self.state.surface.as_ref() {
+            surface.commit();
+        }
+        self.event_queue.dispatch_pending(&mut self.state)
+            .map_err(|e| e.to_string())?;
+        self.event_queue.flush().map_err(|e| e.to_string())
+    }
+
+    /// Change the toplevel app_id (solo page surface vs coordinator).
+    pub fn set_app_id(&mut self, app_id: &str) -> Result<(), String> {
+        if let Some((_, toplevel)) = self.state.xdg.as_ref() {
+            toplevel.set_app_id(app_id.to_string());
+        }
+        self.state.app_id = if app_id.is_empty() {
+            None
+        } else {
+            Some(app_id.to_string())
+        };
+        if let Some(surface) = self.state.surface.as_ref() {
+            surface.commit();
+        }
+        self.event_queue.dispatch_pending(&mut self.state)
+            .map_err(|e| e.to_string())?;
+        self.event_queue.flush().map_err(|e| e.to_string())
+    }
+
     /// Present a painted CPU frame as one shm buffer.
     pub fn present(&mut self, frame: &FrameBuffer) -> Result<(), String> {
         let full = Rect::new(0, 0, frame.width() as i32, frame.height() as i32);
@@ -509,6 +541,13 @@ impl WaylandHost {
 
     pub fn window(&self) -> &WaylandWindow {
         &self.window
+    }
+
+    /// Update the toplevel title and app_id together (per-window mode switch).
+    pub fn set_window_identity(&mut self, title: &str, app_id: &str) -> Result<(), String> {
+        self.window.set_title(title)?;
+        self.window.set_app_id(app_id)?;
+        Ok(())
     }
 
     /// Drain input events collected from the Wayland seat into the host.
