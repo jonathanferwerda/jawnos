@@ -1041,9 +1041,24 @@ function jawnosWorkspaceRosterPushReceived(data) {
 			});
 		}
 	}
-	if (typeof jawnosWorkspaceWidgetPanelRebuild == 'function') { jawnosWorkspaceWidgetPanelRebuild(); }
+	jawnosWorkspaceRosterScheduleRebuild();
 }
 window.jawnosWorkspaceRosterPushReceived = jawnosWorkspaceRosterPushReceived;
+
+// Bursty roster pushes (desk park/close-all fan-out, several machines
+// re-stating, or the sender's own broadcast echo) would each rebuild the whole
+// switcher. The cache and in-memory desk are updated synchronously above; defer
+// only the DOM render and coalesce a burst into one rebuild. The rebuild itself
+// no-ops when the panel is closed and the open path always builds it fresh.
+var jawnosWorkspaceRosterRebuildTimer = null;
+function jawnosWorkspaceRosterScheduleRebuild() {
+	if (typeof jawnosWorkspaceWidgetPanelRebuild != 'function') { return; }
+	if (jawnosWorkspaceRosterRebuildTimer) { clearTimeout(jawnosWorkspaceRosterRebuildTimer); }
+	jawnosWorkspaceRosterRebuildTimer = setTimeout(function () {
+		jawnosWorkspaceRosterRebuildTimer = null;
+		jawnosWorkspaceWidgetPanelRebuild();
+	}, 60);
+}
 
 // Forget a machine's roster for a desk: drop every cached desk for it, remove
 // it from the desk in memory, and tombstone the one desk on the server. The

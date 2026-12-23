@@ -35,6 +35,10 @@ like($space, qr/jawnosWorkspaceUiState\.expanded\[key\]/, 'an opened machine gro
 like($space, qr/jawnosWorkspaceUiState\.expanded\[key \+ ':all'\]/, 'and so is Show all');
 like($space, qr/var scroll = panel\.scrollTop\(\);[\s\S]*?jawnosWorkspaceWidgetPanelBuild\(panel\);[\s\S]*?panel\.scrollTop\(scroll\);/,
 	'a rebuild keeps the scroll position');
+like($space, qr/jawnosWorkspaceRosterScheduleRebuild\(\);/, 'a roster push schedules a coalesced panel rebuild instead of building at once');
+like($space, qr/var jawnosWorkspaceRosterRebuildTimer = null;/, 'the coalesce timer is module state');
+like($space, qr/clearTimeout\(jawnosWorkspaceRosterRebuildTimer\)/, 'a further push cancels the pending rebuild so a burst renders once');
+like($space, qr/setTimeout\(function \(\) \{[\s\S]*?jawnosWorkspaceWidgetPanelRebuild\(\);[\s\S]*?\}, 60\);/, 'the burst settles into one guarded panel rebuild');
 like($space, qr/function jawnosWorkspacePanelHead\(/, 'the active desk heads the panel');
 like($space, qr/taskbar_panel_close/, 'the corner close stays');
 like($css, qr/\.taskbar_panel_top\s*\{[^}]*position: sticky/s, 'the head and tabs stick while the body scrolls');

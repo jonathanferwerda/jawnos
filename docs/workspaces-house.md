@@ -174,8 +174,7 @@ back is seen live.
 The roster route broadcasts `{type:'workspace_roster', desk, signatorial, name, windows, removed}` on
 the sender's socket when it accepts a roster. `wsMessageDispatch` hands it to
 `window.jawnosWorkspaceRosterPushReceived`, which updates that machine's cache and the desk in memory
-(deleting the entry when `removed`) and rebuilds the switcher panel, so every page sees a roster change
-without waiting for its next house read.
+(deleting the entry when `removed`) and schedules one switcher-panel rebuild. A burst of pushes - a desk park/close-all fan-out, several machines re-stating, or the sender's own broadcast echo - is coalesced into a single rebuild on a short idle timer, and a closed panel rebuilds nothing, so every page still sees a roster change without waiting for its next house read or paying a rebuild per frame.
 
 Each machine roster in the pool carries a small **Forget** action. It posts
 `{desk, signatorial, host_name, windows: '[]', remove: 1}` to
@@ -345,8 +344,12 @@ resets per canvas (`public/js/manager/marker/02_input_panel.js:91`).
   carries it.
 - Floating bars are clamped to the screen. A roster window's size is semantic, and the host lays it
   out on its own screen.
-- Remote desktop v1 still has live `?transport=tcp` and `turns:` validation outstanding; the
-  per-window picture inherits that path (`docs/remote-desktop-protocol.md`).
+- Full Remote desktop's WebRTC data-channel transport still has live `?transport=tcp` and `turns:`
+  validation outstanding against the switch's coturn and a symmetric NAT agent
+  (`docs/remote-desktop-protocol.md`, section 10.1). The per-window **Share live** view uses a separate
+  ordinary-websocket + HTTP relay (`/manager/window_share/*`, `$gb::remote_ws`;
+  `docs/workspace-windows-live.md`): it reuses the Motion JPEG picture and input vocabulary but not
+  the WebRTC transport, so the tcp/turns validation is not a Share-live dependency today.
 
 ## References
 
