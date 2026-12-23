@@ -191,6 +191,48 @@ sub queue_dir {
 	return $dir;
 }
 
+# The claim board's dir sits beside the queue (scripts/agent_claim.pl owns the
+# format). A landed ticket releases the claim of its local worktree, so the
+# board does not show a finished task as still working until the TTL; a remote
+# ticket carries no worktree path and is left to the worker's own release.
+sub release_worktree_claim {
+	my ($common, $worktree) = @_;
+	return () unless defined $common && length $common
+		&& defined $worktree && length $worktree;
+	my $dir = "$common/agent-claims";
+	return () unless -d $dir;
+	my $norm = sub {
+		my $p = defined $_[0] ? "$_[0]" : '';
+		$p =~ s/^\s+|\s+$//g;
+		$p =~ s{^\./}{};
+		$p =~ s{/+$}{};
+		$p =~ s{/+}{/}g;
+		return $p;
+	};
+	my $want = $norm->($worktree);
+	my @released;
+	open(my $lock, '>>', "$dir/.lock") or return ();
+	flock($lock, LOCK_EX);
+	opendir(my $dh, $dir) or do { close $lock; return () };
+	for my $name (sort readdir $dh) {
+		next unless $name =~ /^(\d+)\.json$/;
+		my $id = $1;
+		my $path = "$dir/$name";
+		open(my $fh, '<', $path) or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $c = eval { json()->decode($text // '') };
+		next unless ref $c eq 'HASH';
+		next unless $norm->($c->{'worktree'} // '') eq $want;
+		unlink $path or next;
+		push @released, (defined $c->{'id'} && length $c->{'id'} ? $c->{'id'} : $id);
+	}
+	closedir $dh;
+	close $lock;
+	return @released;
+}
+
 sub metrics_path {
 	my ($dir) = @_;
 	return "$dir/land.jsonl";

@@ -644,6 +644,7 @@ sub run_wave {
 		my $t = $i->{'ticket'};
 		my $wait = ($t->{'started_at'} // $finished) - ($t->{'submitted_at'} // $finished);
 		mark_landed($dir, $t, $i->{'version'}, $i->{'subject'}, $i->{'tip'}, $wait, $finished);
+		release_ticket_claim($t, 'landed');
 		git_in($root, 'push', 'origin', '--delete', $t->{'branch'});
 	}
 
@@ -965,6 +966,24 @@ sub refuse_ticket {
 	$event{'excerpt'} = $excerpt if defined $excerpt && length $excerpt;
 	LandQueue::event($dir, \%event);
 	logit("refused $t->{'branch'} ($class): $why");
+	# A ticket with nothing left to land is already on the trunk, so its
+	# worktree's claim goes too; a real refusal keeps the claim for the fix.
+	release_ticket_claim($t, 'already on the trunk') if ($class // '') eq 'nothing';
+}
+
+# A landed ticket releases its local worktree's claim (the board is shared in
+# the git common dir): the agent's ticketed work is on the trunk. A continuing
+# thread re-claims from the same worktree; a remote ticket carries no worktree
+# path and the worker releases its own claim.
+sub release_ticket_claim {
+	my ($t, $why) = @_;
+	my $wt = $t->{'worktree'} // '';
+	return unless length $wt;
+	my @released = LandQueue::release_worktree_claim($common, $wt);
+	return unless @released;
+	logit('released claim ' . join(', ', @released) . " for ticket $t->{'id'}"
+		. (defined $why && length $why ? " ($why)" : ''));
+	return;
 }
 
 sub requeue {

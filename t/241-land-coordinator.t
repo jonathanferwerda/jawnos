@@ -379,8 +379,19 @@ subtest 'two branches land in one wave, with one suite and one restart' => sub {
 	my $t2 = ticket_json($o2);
 	isnt($t1->{'id'}, $t2->{'id'}, 'the two branches get two tickets');
 
+	my $claims = "$f->{'primary'}/.git/agent-claims";
+	make_path($claims);
+	for my $row ([ '00000001', $f->{'wt1'} ], [ '00000002', $f->{'wt2'} ]) {
+		write_file("$claims/$row->[0].json",
+			'{"id":"' . $row->[0] . '","agent":"qa","goal":"land me","task":"t","worktree":"'
+			. $row->[1] . '","paths":[],"started":' . time() . ',"updated":' . time() . "}\n");
+	}
+
 	my ($rc, $out) = coordinator($f, '--train-size', '2', '--jobs', '1');
 	is($rc, 0, 'the coordinator drains') or diag($out);
+	ok(!-f "$claims/00000001.json" && !-f "$claims/00000002.json",
+		'a landed wave releases the claims of its worktrees');
+	like($out, qr/released claim 0000000[12]/, 'and says it released them');
 
 	my (undef, $one) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
 	my (undef, $two) = git($f->{'primary'}, 'show', 'origin/main:two.txt');
@@ -490,6 +501,14 @@ subtest 'a red wave splits and lands the branches that pass' => sub {
 	enqueue($f, $f->{'wt1'});
 	enqueue($f, $f->{'wt2'});
 
+	my $claims = "$f->{'primary'}/.git/agent-claims";
+	make_path($claims);
+	for my $row ([ '00000001', $f->{'wt1'} ], [ '00000002', $f->{'wt2'} ]) {
+		write_file("$claims/$row->[0].json",
+			'{"id":"' . $row->[0] . '","agent":"qa","goal":"red wave","task":"t","worktree":"'
+			. $row->[1] . '","paths":[],"started":' . time() . ',"updated":' . time() . "}\n");
+	}
+
 	my ($rc, $out) = coordinator($f, '--train-size', '2', '--jobs', '1', '--suite-retries', '0');
 	is($rc, 0, 'the coordinator drains') or diag($out);
 
@@ -510,6 +529,8 @@ subtest 'a red wave splits and lands the branches that pass' => sub {
 		'and the line inside it');
 	my (undef, $s2) = status($f, '--branch', 'agent/two');
 	is($s2->{'ticket'}{'state'}, 'landed', 'the good ticket is landed');
+	ok(!-f "$claims/00000002.json", 'the landed branch claim is released');
+	ok(-f "$claims/00000001.json", 'the refused branch keeps its claim for the fix');
 };
 
 # --- the retry is targeted at the files that failed ------------------------

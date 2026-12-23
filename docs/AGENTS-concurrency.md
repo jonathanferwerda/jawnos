@@ -70,12 +70,15 @@ paths the way `jawnos_write` names them:
   stale at once). Stale claims never block a claim or a `check`, are listed apart, and `prune`
   removes them. `release` (no selector) removes this worktree's claim; by `--id` or `--task` another
   agent's claim needs `--force`. Release when the task is done.
-- **Landing releases or removes it.** The lander (`agent_land.pl`) and `worktree_gc.pl` release a
-  removed worktree's claim automatically through `release --worktree PATH`; a kept worktree (an open
-  checkpoint, `--keep`) keeps its claim. A queued landing does not remove the worktree, so release
-  it yourself as part of landing: the landed verdict prints `perl scripts/agent_claim.pl release` as
-  the first safe cleanup step (before `git worktree remove`), and the MCP release takes
-  `worktree` or no selector from the worktree.
+- **Landing releases or removes it.** The land coordinator releases a landed ticket's claim through
+  `LandQueue::release_worktree_claim` (a same-box ticket carries its worktree path; a remote ticket
+  carries none and the worker releases its own); a ticket with `nothing` left to land (already on
+  the trunk) releases it too, while a real refusal keeps it for the fix. The lander
+  (`agent_land.pl`) and `worktree_gc.pl` release a removed worktree's claim automatically through
+  `release --worktree PATH`; a kept worktree (an open checkpoint, `--keep`) keeps its claim. A
+  continuing thread that still needs the board re-claims from the same worktree. `land_status`
+  prints `perl scripts/agent_claim.pl release` as the first safe cleanup step on a landed verdict
+  (before `git worktree remove`), so an agent with a remote/authority landing releases it manually.
 
 The board is advisory state for agents, not a gate: the pre-commit hook, the landing queue and the
 `VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes

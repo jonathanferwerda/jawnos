@@ -59,8 +59,8 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   `jawnos_claims` (list / check); otherwise `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`.
   Claims live in `<git-common-dir>/agent-claims/` (shared by every worktree); a non-hot overlap with
   another agent's live claim is refused. `list` shows every claim, worktree and overlap; release
-  when the work lands — the lander and `worktree_gc` release a removed worktree automatically.
-  Doc: `docs/AGENTS-concurrency.md`, "The claim board".
+  when the work lands — the land coordinator, the lander and `worktree_gc` release a landed
+  ticket's claim automatically. Doc: `docs/AGENTS-concurrency.md`, "The claim board".
 - Branch from `origin/working`; queue with `scripts/land_enqueue.pl --trunk working --wait`, sole
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless
