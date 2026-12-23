@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6972 - engine: jawn-web hide Set-Cookie from fetch/XHR script header reads
 - v0.1.6971 - compositor: tablet-v2 pen events and paired tablet pads
 - v0.1.6970 - engine: jawn-web WebSocket event loop, host pump and persistent cache
 - v0.1.6969 - engine: jawn-web review hardening - HttpOnly, CRLF injection, supercookie, response cap

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::net::{HeaderMap, HttpResponse, NetError, Network, RequestInit};
+use crate::net::{HeaderMap, HttpResponse, NetError, Network, RequestInit, is_forbidden_response_header};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::CookieJar;
 
@@ -259,6 +259,9 @@ impl XmlHttpRequest {
     }
 
     pub fn response_header(&self, name: &str) -> Option<&str> {
+        if is_forbidden_response_header(name) {
+            return None;
+        }
         self.response
             .as_ref()
             .and_then(|response| response.headers.get(name))
@@ -270,6 +273,9 @@ impl XmlHttpRequest {
         };
         let mut out = String::new();
         for (name, value) in response.headers.iter() {
+            if is_forbidden_response_header(name) {
+                continue;
+            }
             out.push_str(name);
             out.push_str(": ");
             out.push_str(value);
@@ -914,6 +920,33 @@ mod tests {
         assert_eq!(sent.url, "https://example.com/api/save");
         assert_eq!(sent.headers.get("content-type"), Some("application/json"));
         assert_eq!(sent.body, b"{\"a\":1}");
+    }
+
+    #[test]
+    fn xhr_hides_set_cookie_from_script_headers() {
+        let (hub, _requests, _cookies) = configured_hub(vec![response(
+            200,
+            &[
+                ("content-type", "application/json"),
+                ("set-cookie", "sid=secret; Path=/; HttpOnly"),
+            ],
+            "{\"ok\":true}",
+        )]);
+        let id = hub.create();
+        hub.open(id, "GET", "/login").unwrap();
+        hub.send(id, None, 100).unwrap();
+
+        // JS-facing header reads hide Set-Cookie, under any casing, while
+        // ordinary headers remain visible.
+        assert_eq!(hub.response_header(id, "set-cookie"), None);
+        assert_eq!(hub.response_header(id, "Set-Cookie"), None);
+        assert_eq!(
+            hub.response_header(id, "content-type").as_deref(),
+            Some("application/json")
+        );
+        let all = hub.all_response_headers(id);
+        assert!(!all.to_ascii_lowercase().contains("set-cookie"), "{all}");
+        assert!(all.contains("content-type: application/json"), "{all}");
     }
 
     #[test]

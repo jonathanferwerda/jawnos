@@ -840,6 +840,11 @@ impl Network {
                     .first()
                     .and_then(JsValue::as_str)
                     .ok_or_else(|| JsError::new("header name must be a string"))?;
+                // Set-Cookie is a forbidden response header: the engine stores
+                // it in the jar, but page script cannot read it back (HttpOnly).
+                if is_forbidden_response_header(name) {
+                    return Ok(JsValue::Null);
+                }
                 Ok(match network
                     .last_response()
                     .and_then(|response| response.headers.get(name).map(str::to_string))
@@ -991,6 +996,15 @@ fn is_http_token(value: &str) -> bool {
                         | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
                 )
         })
+}
+
+/// Response header names page JavaScript is forbidden from reading (the Fetch
+/// and XHR forbidden response-header names). The engine still processes
+/// `Set-Cookie` into the cookie jar; script just cannot read the header back,
+/// which keeps HttpOnly cookies out of page JS.
+pub fn is_forbidden_response_header(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower == "set-cookie" || lower == "set-cookie2"
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1453,6 +1467,47 @@ mod tests {
         assert_eq!(
             runtime.call_global("__jawn_fetch_url", &[]).unwrap(),
             JsValue::String("https://example.com/hello".into())
+        );
+    }
+
+    #[test]
+    fn fetch_header_hides_set_cookie_but_jar_stores_it() {
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[
+                ("content-type", "text/plain"),
+                ("set-cookie", "sid=secret; Path=/; HttpOnly"),
+            ],
+            "ok",
+        ))]);
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let mut runtime = RecordingRuntime::new();
+        network
+            .install_host_functions("https://example.com/app", &cookies, &mut runtime)
+            .unwrap();
+        runtime
+            .call_global("__jawn_fetch", &["GET".into(), "/login".into(), "".into()])
+            .unwrap();
+
+        // The cookie was processed into the jar and goes on later requests.
+        assert!(cookies
+            .header_for("https://example.com/home", 100)
+            .contains("sid=secret"));
+
+        // Page script cannot read Set-Cookie back through the fetch header API,
+        // under any casing, while ordinary headers remain visible.
+        assert_eq!(
+            runtime.call_global("__jawn_fetch_header", &["set-cookie".into()]).unwrap(),
+            JsValue::Null
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_fetch_header", &["Set-Cookie".into()]).unwrap(),
+            JsValue::Null
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_fetch_header", &["content-type".into()]).unwrap(),
+            JsValue::String("text/plain".into())
         );
     }
 
