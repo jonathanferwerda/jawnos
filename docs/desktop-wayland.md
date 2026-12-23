@@ -471,12 +471,15 @@ render/effect layer; it is not a Sway fork.
   the compositor session `JawnDesktop.hostWindows` makes the page report its
   `.wind`/`.assistant_view` rows via the `page_windows` bridge action; the
   compositor stores them in `wm.c` and `list` returns interleaved
-  `kind:page`/`kind:native` rows by stack. Tests:
+  `kind:page`/`kind:native` rows by stack. A per-window content surface (xdg
+  app_id `jawnos-window:<page id>`) binds to its page row: the compositor
+  places/sizes it at the row rect, stacks it with native windows, focuses it
+  (`page-focus`) and captures it (`page-snapshot`). Tests:
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
   `desktop/tests/test_compositor_ipc.py`.
-- **Next slices:** per-window surfaces or compositor quads so native apps
-  interleave with the page's windows, close/pile animations, and JawnOS title
-  bars/decoration; input and desktop conventions (touch/tablet, XWayland,
+- **Next slices:** the page/legacy views producing per-window content
+  surfaces (the compositor binding is in), close/pile animations, and JawnOS
+  title bars/decoration; input and desktop conventions (touch/tablet, XWayland,
   multi-output, portal/screencopy, `jawnos-display`). See
   `docs/jawnos-compositor-handoff.md` for the full handoff, contracts and table
   test procedure.

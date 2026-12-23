@@ -18,6 +18,11 @@
 #define JW_TITLE_MAX 256
 #define JW_PAGE_ID_MAX 64
 
+/* A content surface for one page-reported window sets this app_id prefix
+ * followed by the page window id. The compositor binds the toplevel to that
+ * registry row instead of treating it as a native window. */
+#define JW_PAGE_SURFACE_PREFIX "jawnos-window:"
+
 struct jw_rect {
 	int x, y, width, height;
 };
@@ -37,9 +42,9 @@ typedef struct jw_window {
 	uint64_t stack; /* higher is nearer the top */
 } jw_window;
 
-/* An in-page window reported by the Manager page. The compositor cannot
- * render it as its own toplevel yet; the model keeps its identity, geometry,
- * desk and stack so the page and native windows can be ordered together. */
+/* An in-page window reported by the Manager page. The model keeps its
+ * identity, geometry, desk and stack so the page and native windows can be
+ * ordered together; a dedicated content surface may bind to the row. */
 typedef struct jw_page_window {
 	char id[JW_PAGE_ID_MAX];
 	char app_id[JW_APP_MAX];
@@ -48,6 +53,8 @@ typedef struct jw_page_window {
 	uint32_t desk;
 	uint64_t stack; /* the page's reported z/order */
 	bool visible;
+	bool focused;
+	bool surface; /* a compositor toplevel is bound to this row */
 } jw_page_window;
 
 typedef struct jw_stack_row {
@@ -71,6 +78,9 @@ typedef struct jw_wm {
 
 void jw_wm_init(jw_wm *wm, int width, int height);
 bool jw_is_page_app(const char *app_id);
+
+/* Parse a page-surface app_id (JW_PAGE_SURFACE_PREFIX + page window id). */
+bool jw_page_surface_id(const char *app_id, char *out, size_t outlen);
 
 void jw_wm_set_usable(jw_wm *wm, struct jw_rect usable);
 struct jw_rect jw_wm_usable_area(const jw_wm *wm);
@@ -105,6 +115,10 @@ bool jw_wm_page_clear(jw_wm *wm);
 jw_page_window *jw_wm_page_find(jw_wm *wm, const char *id);
 size_t jw_wm_page_count(const jw_wm *wm);
 const jw_page_window *jw_wm_page_at(const jw_wm *wm, size_t index);
+bool jw_wm_page_is_visible(const jw_wm *wm, const jw_page_window *row);
+bool jw_wm_page_set_surface(jw_wm *wm, const char *id, bool bound);
+/* Focus one page window (clearing native focus); id NULL clears page focus. */
+bool jw_wm_page_focus(jw_wm *wm, const char *id);
 
 /* Every native and page window, bottom to top by stack. */
 size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max);

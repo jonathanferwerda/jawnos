@@ -92,8 +92,8 @@ def list_response():
             {"kind": "page", "id": "window_10", "app": "mail",
              "name": "Inbox", "title": "Inbox", "x": 40, "y": 70,
              "w": 500, "h": 400, "floating": False, "minimized": False,
-             "fullscreen": False, "focused": False, "mapped": True,
-             "visible": True, "desk": 1, "stack": 5},
+             "fullscreen": False, "focused": True, "mapped": True,
+             "visible": True, "surface": True, "desk": 1, "stack": 5},
         ],
     }
 
@@ -183,8 +183,46 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual(rows[0]["height"], 400)
             self.assertEqual(rows[0]["stack"], 5)
             self.assertTrue(rows[0]["visible"])
+            self.assertTrue(rows[0]["focused"])
+            self.assertTrue(rows[0]["surface"])
         finally:
             fake.close()
+
+    def test_page_surface_app_id_and_focus(self):
+        self.assertEqual(compositor_ipc.page_surface_app_id("window 10"),
+                         "jawnos-window:window_10")
+        self.assertEqual(compositor_ipc.page_surface_app_id("window_10"),
+                         "jawnos-window:window_10")
+        self.assertEqual(compositor_ipc.page_surface_app_id(""), "")
+        fake = FakeCompositor([{"ok": True, "page_window": "window_10"}])
+        try:
+            self.assertTrue(compositor_ipc.page_focus(
+                "window_10", path=fake.path)["ok"])
+            self.assertEqual(fake.requests, ["page-focus window_10"])
+        finally:
+            fake.close()
+        self.assertFalse(compositor_ipc.page_focus("")["ok"])
+
+    def test_page_snapshot_sends_the_window_and_path(self):
+        payload = {"ok": True, "page_window": "window_10",
+                   "path": "/tmp/p.ppm", "width": 500, "height": 400,
+                   "x": 40, "y": 70, "scale": 2}
+        fake = FakeCompositor([payload])
+        try:
+            res = compositor_ipc.page_snapshot(
+                "window_10", "/tmp/p.ppm", scale=2, ipc_path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["scale"], 2)
+            self.assertEqual(fake.requests,
+                             ["page-snapshot window_10 /tmp/p.ppm 2"])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.page_snapshot(
+            "", "/tmp/p.ppm")["error"], "bad window")
+        self.assertEqual(compositor_ipc.page_snapshot(
+            "w", "/tmp/a b.ppm")["error"], "bad path")
+        self.assertEqual(compositor_ipc.page_snapshot(
+            "w", "/tmp/p.ppm", scale=9)["error"], "bad scale")
 
     def test_page_window_commands_are_shaped_and_escaped(self):
         fake = FakeCompositor([

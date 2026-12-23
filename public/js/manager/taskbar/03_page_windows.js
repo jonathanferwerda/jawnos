@@ -4,9 +4,10 @@
 // The compositor cannot see them, so the page reports each visible window's
 // identity, desk, rectangle, z order and visibility over the desktop bridge.
 // The compositor keeps them in wm.c beside the native windows and exposes both
-// through its `list` IPC; this is the seam the per-window surface slice builds
-// on. Only the compositor session advertises `JawnDesktop.hostWindows`, so a
-// Sway or plain-browser page does no work here.
+// through its `list` IPC; a per-window content surface binds to a row by
+// advertising `jawnos-window:<id>` as its xdg app_id. Only the compositor
+// session advertises `JawnDesktop.hostWindows`, so a Sway or plain-browser page
+// does no work here.
 
 var jawnosPageWindowsSig = '';
 var jawnosPageWindowsInFlight = false;

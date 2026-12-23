@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6900 - compositor: per-window content surfaces bind to page-window rows
 - v0.1.6899 - engine: damage-clipped CPU painting and live line bridge
 - v0.1.6898 - voice: system default follows the engine's published microphone
 - v0.1.6897 - docs: add update-docs skill, doc pointer and native Clock verification

@@ -50,6 +50,14 @@ like(read_file("$crate/src/wayland.rs"), qr/impl Dispatch<wl_seat::WlSeat/,
 	'and binds the Wayland seat');
 like(read_file("$crate/src/wayland.rs"), qr/fn configure_updates_size_and_ignores_zero/,
 	'and its test checks configure size changes');
+like(read_file("$crate/src/wayland.rs"), qr/pub fn page_surface_app_id/,
+	'the Wayland adapter names per-window content surfaces');
+like(read_file("$crate/src/wayland.rs"), qr/pub fn open_with_app_id/,
+	'and opens a toplevel with an app id');
+like(read_file("$crate/src/wayland.rs"), qr/fn page_surface_app_id_prefixes_and_normalises/,
+	'with an app-id normalisation test');
+like(read_file("$crate/src/lib.rs"), qr/pub use wayland::\{[\s\S]*page_surface_app_id/,
+	'and exports the page-surface helper');
 like(read_file("$crate/src/text.rs"), qr/pub fn draw_text/,
 	'the text rasterizer paints glyph runs');
 like(read_file("$crate/src/text.rs"), qr/fn scale_doubles_glyph_pixels/,

@@ -35,6 +35,21 @@ use crate::pixel::FrameBuffer;
 use crate::protocol::UiAction;
 use crate::wayland_buffer::{clip_damage, ShmBuffer};
 
+/// The xdg app_id prefix the compositor binds to a reported page-window row.
+pub const PAGE_SURFACE_PREFIX: &str = "jawnos-window:";
+
+/// Normalise a page window id into the app_id of its content surface.
+pub fn page_surface_app_id(window_id: &str) -> String {
+    let token = window_id
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_");
+    if token.is_empty() {
+        return String::new();
+    }
+    format!("{}{}", PAGE_SURFACE_PREFIX, token)
+}
+
 /// One `wl_shm` toplevel owned by the engine.
 pub struct WaylandWindow {
     event_queue: EventQueue<State>,
@@ -43,6 +58,7 @@ pub struct WaylandWindow {
 
 struct State {
     title: String,
+    app_id: Option<String>,
     width: u32,
     height: u32,
     running: bool,
@@ -70,6 +86,7 @@ impl State {
     fn new(title: &str, width: u32, height: u32) -> State {
         State {
             title: title.to_string(),
+            app_id: None,
             width,
             height,
             running: true,
@@ -92,6 +109,15 @@ impl State {
             pointer_pos: (0, 0),
             input_events: VecDeque::new(),
         }
+    }
+
+    fn with_app_id(mut self, app_id: &str) -> State {
+        self.app_id = if app_id.is_empty() {
+            None
+        } else {
+            Some(app_id.to_string())
+        };
+        self
     }
 
     /// Apply an xdg_toplevel configure size; zero means keep our choice.
@@ -131,6 +157,9 @@ impl State {
         let xdg_surface = wm_base.get_xdg_surface(&surface, qh, ());
         let toplevel = xdg_surface.get_toplevel(qh, ());
         toplevel.set_title(self.title.clone());
+        if let Some(app_id) = &self.app_id {
+            toplevel.set_app_id(app_id.clone());
+        }
         surface.commit();
         self.surface = Some(surface);
         self.xdg = Some((xdg_surface, toplevel));
@@ -140,6 +169,17 @@ impl State {
 impl WaylandWindow {
     /// Connect and create a configured toplevel of the requested buffer size.
     pub fn open(title: &str, width: u32, height: u32) -> Result<WaylandWindow, String> {
+        WaylandWindow::open_with_app_id(title, "", width, height)
+    }
+
+    /// Like `open`, but advertise an xdg app_id (a page surface uses
+    /// `page_surface_app_id(window_id)`).
+    pub fn open_with_app_id(
+        title: &str,
+        app_id: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<WaylandWindow, String> {
         if width == 0 || height == 0 {
             return Err("window dimensions must be non-zero".into());
         }
@@ -149,7 +189,7 @@ impl WaylandWindow {
         let display = conn.display();
         display.get_registry(&qh, ());
 
-        let mut state = State::new(title, width, height);
+        let mut state = State::new(title, width, height).with_app_id(app_id);
         event_queue
             .roundtrip(&mut state)
             .map_err(|e| e.to_string())?;
@@ -348,7 +388,16 @@ pub struct WaylandHost {
 
 impl WaylandHost {
     pub fn open(title: &str, width: u32, height: u32) -> Result<WaylandHost, String> {
-        let window = WaylandWindow::open(title, width, height)?;
+        WaylandHost::open_with_app_id(title, "", width, height)
+    }
+
+    pub fn open_with_app_id(
+        title: &str,
+        app_id: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<WaylandHost, String> {
+        let window = WaylandWindow::open_with_app_id(title, app_id, width, height)?;
         let host = Host::new(window.width(), window.height());
         Ok(WaylandHost { window, host })
     }
@@ -801,6 +850,24 @@ mod tests {
 
         state.apply_configure(640, 480);
         assert_eq!((state.width, state.height), (640, 480));
+    }
+
+    #[test]
+    fn page_surface_app_id_prefixes_and_normalises() {
+        assert_eq!(
+            page_surface_app_id("window_10"),
+            "jawnos-window:window_10"
+        );
+        assert_eq!(
+            page_surface_app_id("  window 10 \n"),
+            "jawnos-window:window_10"
+        );
+        assert_eq!(page_surface_app_id("   "), "");
+        let state = State::new("test", 320, 200)
+            .with_app_id(&page_surface_app_id("window_10"));
+        assert_eq!(state.app_id.as_deref(), Some("jawnos-window:window_10"));
+        let state = State::new("test", 320, 200).with_app_id("");
+        assert!(state.app_id.is_none());
     }
 
     #[test]

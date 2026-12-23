@@ -112,6 +112,24 @@ like($wm_c, qr/^bool jw_wm_page_set\(jw_wm \*wm, const jw_page_window \*row\) \{
 	'the model registers a page window');
 like($wm_c, qr/^size_t jw_wm_stack_rows\(/m,
 	'and orders page and native rows together by stack');
+like($wm_h, qr/^#define JW_PAGE_SURFACE_PREFIX "jawnos-window:"$/m,
+	'page content surfaces advertise a window id prefix');
+like($wm_c, qr/^bool jw_page_surface_id\(const char \*app_id,/m,
+	'and the model parses that app id');
+like($wm_c, qr/^bool jw_wm_page_is_visible\(/m,
+	'with effective page visibility for the active desk');
+like($wm_c, qr/^bool jw_wm_page_set_surface\(/m,
+	'and a surface binding flag per row');
+like($wm_c, qr/^bool jw_wm_page_focus\(/m,
+	'and page focus that clears native focus');
+like($main_c, qr/static struct jw_toplevel \*toplevel_by_page\(/,
+	'the compositor finds the toplevel bound to a page window');
+like($main_c, qr/static void toplevel_sync_role\(/, 'and adopts that role from app_id');
+like($main_c, qr/jw_page_surface_id\(toplevel->xdg_toplevel->app_id,/, 'using the shared parser');
+like($main_c, qr/static void restack_windows\(struct jw_server \*server\)/,
+	'page and native scene nodes are restacked by the merged rows');
+like($main_c, qr/row->surface = page->xdg_toplevel->base->surface->mapped/, 
+	'and the row reports its bound surface');
 like($main_c, qr/static void frame_create\(struct jw_toplevel \*toplevel\)/,
 	'native toplevels get a JawnOS frame');
 like($main_c, qr/static void refresh_frames\(struct jw_server \*server\)/,

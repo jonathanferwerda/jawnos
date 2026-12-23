@@ -18,6 +18,22 @@ bool jw_is_page_app(const char *app_id) {
 		|| strcmp(app_id, "jawnos-desktop") == 0;
 }
 
+bool jw_page_surface_id(const char *app_id, char *out, size_t outlen) {
+	if (app_id == NULL || out == NULL || outlen == 0) {
+		return false;
+	}
+	size_t plen = strlen(JW_PAGE_SURFACE_PREFIX);
+	if (strncmp(app_id, JW_PAGE_SURFACE_PREFIX, plen) != 0) {
+		return false;
+	}
+	const char *id = app_id + plen;
+	if (*id == '\0') {
+		return false;
+	}
+	copy_string(out, outlen, id);
+	return true;
+}
+
 void jw_wm_init(jw_wm *wm, int width, int height) {
 	memset(wm, 0, sizeof(*wm));
 	if (width < 1) {
@@ -69,6 +85,9 @@ jw_window *jw_wm_focused(const jw_wm *wm) {
 static void focus_window(jw_wm *wm, jw_window *win) {
 	for (size_t i = 0; i < wm->count; i++) {
 		wm->windows[i].focused = false;
+	}
+	for (size_t i = 0; i < wm->page_count; i++) {
+		wm->page_windows[i].focused = false;
 	}
 	win->focused = true;
 	win->stack = wm->next_stack++;
@@ -325,6 +344,9 @@ bool jw_wm_switch_desk(jw_wm *wm, uint32_t desk) {
 			win->desk = desk;
 		}
 	}
+	for (size_t i = 0; i < wm->page_count; i++) {
+		wm->page_windows[i].focused = false;
+	}
 	jw_wm_layout(wm);
 	refocus(wm, desk, 0);
 	return true;
@@ -437,6 +459,46 @@ const jw_page_window *jw_wm_page_at(const jw_wm *wm, size_t index) {
 		return NULL;
 	}
 	return &wm->page_windows[index];
+}
+
+bool jw_wm_page_is_visible(const jw_wm *wm, const jw_page_window *row) {
+	if (wm == NULL || row == NULL || !row->visible) {
+		return false;
+	}
+	return row->desk == wm->active_desk;
+}
+
+bool jw_wm_page_set_surface(jw_wm *wm, const char *id, bool bound) {
+	jw_page_window *row = jw_wm_page_find(wm, id);
+	if (row == NULL) {
+		return false;
+	}
+	row->surface = bound;
+	return true;
+}
+
+bool jw_wm_page_focus(jw_wm *wm, const char *id) {
+	if (wm == NULL) {
+		return false;
+	}
+	if (id == NULL || *id == '\0') {
+		for (size_t i = 0; i < wm->page_count; i++) {
+			wm->page_windows[i].focused = false;
+		}
+		return true;
+	}
+	jw_page_window *row = jw_wm_page_find(wm, id);
+	if (row == NULL) {
+		return false;
+	}
+	for (size_t i = 0; i < wm->count; i++) {
+		wm->windows[i].focused = false;
+	}
+	for (size_t i = 0; i < wm->page_count; i++) {
+		wm->page_windows[i].focused = false;
+	}
+	row->focused = true;
+	return true;
 }
 
 size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max) {

@@ -20,6 +20,10 @@ import socket
 
 BACKEND = "jawnos-compositor"
 
+# A per-window content surface advertises this xdg app_id prefix followed by
+# the page window id; the compositor binds it to that page-window row.
+PAGE_SURFACE_PREFIX = "jawnos-window:"
+
 ACTIONS = {
     "focus": "focus",
     "close": "close",
@@ -160,6 +164,8 @@ def page_rows(active_only=True, path=None):
             "stack": _int(row.get("stack"), 0),
             "visible": _bool(row.get("visible")),
             "mapped": _bool(row.get("mapped")),
+            "focused": _bool(row.get("focused")),
+            "surface": _bool(row.get("surface")),
         })
     return out
 
@@ -171,6 +177,14 @@ def _page_token(value):
 
 def _page_title(value):
     return " ".join(str(value or "").split())
+
+
+def page_surface_app_id(window_id):
+    """The xdg app_id a content surface for one page window advertises."""
+    ident = _page_token(window_id)
+    if not ident:
+        return ""
+    return PAGE_SURFACE_PREFIX + ident
 
 
 def page_windows_clear(path=None):
@@ -200,6 +214,39 @@ def page_window_set(window_id, app, desk, x, y, width, height, stack,
     if clean_title:
         command += " " + clean_title
     return request(command, path=path)
+
+
+def page_focus(window_id, path=None):
+    """Focus the compositor surface bound to one page window."""
+    ident = _page_token(window_id)
+    if not ident:
+        return {"ok": False, "error": "bad window"}
+    res = request("page-focus " + ident, path=path)
+    if not res.get("ok"):
+        return {"ok": False,
+                "error": res.get("error") or "no such page window"}
+    return {"ok": True, "page_window": ident}
+
+
+def page_snapshot(window_id, output_path=None, scale=1, timeout=5.0,
+                  ipc_path=None):
+    """Capture one bound page-window surface into a PPM file."""
+    ident = _page_token(window_id)
+    if not ident:
+        return {"ok": False, "error": "bad window"}
+    target = str(output_path or "").strip()
+    if not target or any(ch.isspace() for ch in target):
+        return {"ok": False, "error": "bad path"}
+    try:
+        factor = int(scale)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad scale"}
+    if factor < 1 or factor > 4:
+        return {"ok": False, "error": "bad scale"}
+    command = "page-snapshot %s %s" % (ident, target)
+    if factor != 1:
+        command += " %d" % factor
+    return request(command, timeout=timeout, path=ipc_path)
 
 
 def action(con_id, name, path=None):

@@ -188,6 +188,7 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 		}
 		if (rows[i].page) {
 			const jw_page_window *page = rows[i].page_window;
+			bool visible = jw_wm_page_is_visible(wm, page);
 			sbuf_append(sb, "{\"kind\":\"page\",\"id\":");
 			sbuf_json_string(sb, page->id);
 			sbuf_append(sb, ",\"app\":");
@@ -200,13 +201,15 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 			sbuf_appendf(sb,
 				",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
 				"\"floating\":false,\"minimized\":false,"
-				"\"fullscreen\":false,\"focused\":false,"
-				"\"mapped\":%s,\"visible\":%s,\"desk\":%u,"
-				"\"stack\":%llu}",
+				"\"fullscreen\":false,\"focused\":%s,"
+				"\"mapped\":%s,\"visible\":%s,\"surface\":%s,"
+				"\"desk\":%u,\"stack\":%llu}",
 				page->geometry.x, page->geometry.y,
 				page->geometry.width, page->geometry.height,
+				page->focused ? "true" : "false",
 				page->visible ? "true" : "false",
-				page->visible ? "true" : "false",
+				visible ? "true" : "false",
+				page->surface ? "true" : "false",
 				(unsigned int)page->desk,
 				(unsigned long long)page->stack);
 			continue;
@@ -359,6 +362,53 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 		sbuf_append(sb, "{\"ok\":true,\"page_window\":");
 		sbuf_json_string(sb, tokens[1]);
 		sbuf_append(sb, "}\n");
+		return;
+	}
+	if (strcmp(cmd, "page-focus") == 0) {
+		if (ntok != 2) {
+			json_error(sb, "usage: page-focus <id>");
+			return;
+		}
+		if (ipc->ops.page_focus == NULL
+				|| !ipc->ops.page_focus(ipc->ops.data, tokens[1])) {
+			json_error(sb, "no such page window");
+			return;
+		}
+		sbuf_append(sb, "{\"ok\":true,\"page_window\":");
+		sbuf_json_string(sb, tokens[1]);
+		sbuf_append(sb, "}\n");
+		return;
+	}
+	if (strcmp(cmd, "page-snapshot") == 0) {
+		int scale = 1;
+		if (ntok != 3 && ntok != 4) {
+			json_error(sb, "usage: page-snapshot <id> <path> [scale]");
+			return;
+		}
+		if (ntok == 4 && (!parse_int(tokens[3], &scale)
+				|| scale < 1 || scale > 4)) {
+			json_error(sb, "usage: page-snapshot <id> <path> [scale 1..4]");
+			return;
+		}
+		if (ipc->ops.page_snapshot == NULL) {
+			json_error(sb, "snapshot is unavailable");
+			return;
+		}
+		int width = 0, height = 0, x = 0, y = 0;
+		char err[256] = {0};
+		if (!ipc->ops.page_snapshot(ipc->ops.data, tokens[1], tokens[2],
+				scale, &width, &height, &x, &y, err, sizeof(err))) {
+			json_error(sb, err[0] != '\0' ? err
+				: "could not capture the page window");
+			return;
+		}
+		sbuf_append(sb, "{\"ok\":true,\"page_window\":");
+		sbuf_json_string(sb, tokens[1]);
+		sbuf_append(sb, ",\"path\":");
+		sbuf_json_string(sb, tokens[2]);
+		sbuf_appendf(sb, ",\"width\":%d,\"height\":%d,"
+			"\"x\":%d,\"y\":%d,\"scale\":%d}\n",
+			width, height, x, y, scale);
 		return;
 	}
 	if (strcmp(cmd, "focus") == 0 || strcmp(cmd, "close") == 0

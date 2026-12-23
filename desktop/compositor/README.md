@@ -21,6 +21,13 @@ This slice covers:
 - page-window registry: the Manager page reports its `.wind` windows over the
   `page_windows` bridge action; `ipc.c` stores them in `wm.c` beside native
   windows and `list` returns `kind:page`/`kind:native` rows ordered by stack.
+- page content surfaces: a toplevel whose xdg app_id is
+  `jawnos-window:<page window id>` binds to that page-window row instead of
+  entering the native window table; the compositor places and sizes it at the
+  row rect, follows the row's desk/visibility, interleaves it with native
+  windows by the merged stack, focuses it (`page-focus`) and captures it
+  (`page-snapshot`). `list` rows carry `surface`, `focused` and effective
+  `visible`; `compositor_ipc.page_surface_app_id` names the app id.
 - `wm_test.c` — unit tests for the policy and background helpers, compiled
   without wlroots.
 - `build.sh` — compiles `main.c` + `wm.c` + `background.c` into
@@ -61,8 +68,9 @@ and input resets idle.
   wallpaper, shell, usage, idle, polkit).
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
   `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
-  `screenshot`, `dpms`, `background`, `page-windows clear` and `page-window` as
-  one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
+  `screenshot`, `dpms`, `background`, `page-windows clear`, `page-window`,
+  `page-focus` and `page-snapshot` as one-line JSON.
+  `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
   `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
   socket exists.
 - `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets
@@ -90,14 +98,16 @@ and input resets idle.
   (1..4) multiplies the pixels. It is independent of stacking and occlusion.
 - `screenshot <path> [output]` writes the composited output at its layout box
   (the current scene, including the bar and visible windows).
+- `page-snapshot <id> <path> [scale]` composites the content surface bound to
+  one page-window row, with the same PPM/scale/origin contract as `snapshot`.
 - Both refuse while the session is locked (`{"ok":false,"error":"session is locked"}`).
 - `scripts/desktop_x11.pl --read` snapshots the focused window, uses the
   returned origin for its OCR node boxes, and runs tesseract on the PPM.
 
 ## Next slices
 
-- Per-window surfaces or compositor quads so native apps interleave with the
-  page windows; close/pile animations and JawnOS title bars/decoration beyond
+- The page/legacy content views producing per-window surfaces (the compositor
+  binding is in); close/pile animations and JawnOS title bars/decoration beyond
   the compositor frame.
 - Input/desktop conventions: touch/tablet, pointer/touchpad settings,
   XWayland, multi-output layout, xdg-decoration, portal/screencopy,

@@ -335,6 +335,18 @@ machines and beats the current idle cost. After this, effort moves to A.
   surface; the compositor places them at the window rect/stack, sends real
   visibility/focus/occlusion, and keeps per-window `snapshot`/Guide readback.
   The registry above is the model half; the surface half is next.
+- **Compositor surface half landed 2026-12-23:** a content surface sets its
+  xdg app_id to `jawnos-window:<page window id>`; `main.c`
+  (`toplevel_sync_role`, `restack_windows`) binds it to the `wm.c` row instead
+  of the native window table, places/sizes it at the reported rect, shows it
+  only on the row's active desk and reported visibility, orders it with native
+  toplevels by the merged stack, focuses it (`page-focus`) and captures it
+  (`page-snapshot`). `list` reports `surface`, `focused` and effective
+  `visible` per page row. `compositor_ipc.page_surface_app_id`/`page_focus`/
+  `page_snapshot` wrap the seam, and the engine Wayland adapter exposes
+  `WaylandWindow::open_with_app_id` with `page_surface_app_id`. Remaining for
+  this slice: the page/legacy views actually producing these surfaces and the
+  single-window Manager route/coordinator page.
 - A single-window Manager route/mode and a small coordinator page keep sockets
   alive while hidden app views throttle/freeze instead of the mains no-throttle
   rule.

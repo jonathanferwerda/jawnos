@@ -170,6 +170,8 @@ struct jw_toplevel {
 	int disp_x;
 	int disp_y;
 	uint32_t wm_id;
+	bool is_page_surface;
+	char page_id[JW_PAGE_ID_MAX];
 	int last_width;
 	int last_height;
 	struct wl_listener map;
@@ -337,6 +339,22 @@ static void frame_create(struct jw_toplevel *toplevel) {
 static void refresh_frames(struct jw_server *server) {
 	struct jw_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->is_page_surface) {
+			jw_page_window *row = jw_wm_page_find(&server->wm,
+				toplevel->page_id);
+			if (row == NULL || toplevel->frame_tree == NULL) {
+				if (toplevel->frame_tree != NULL) {
+					wlr_scene_node_set_enabled(
+						&toplevel->frame_tree->node, false);
+				}
+				continue;
+			}
+			bool visible = jw_wm_page_is_visible(&server->wm, row)
+				&& !server->locked;
+			frame_update(toplevel, row->geometry.width,
+				row->geometry.height, row->focused, visible);
+			continue;
+		}
 		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
 		if (win == NULL) {
 			continue;
@@ -438,6 +456,88 @@ static struct jw_toplevel *toplevel_by_wm(struct jw_server *server,
 	return NULL;
 }
 
+static struct jw_toplevel *toplevel_by_page(struct jw_server *server,
+		const char *page_id) {
+	if (page_id == NULL || *page_id == '\0') {
+		return NULL;
+	}
+	struct jw_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->is_page_surface
+				&& strcmp(toplevel->page_id, page_id) == 0) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+/* Adopt the page-surface role from the xdg app_id: jawnos-window:<id>. */
+static void toplevel_sync_role(struct jw_toplevel *toplevel) {
+	struct jw_server *server = toplevel->server;
+	bool mapped = toplevel->xdg_toplevel->base->surface->mapped;
+	char page_id[JW_PAGE_ID_MAX];
+	bool page = jw_page_surface_id(toplevel->xdg_toplevel->app_id,
+		page_id, sizeof(page_id));
+	if (page) {
+		if (!toplevel->is_page_surface) {
+			if (toplevel->wm_id != 0) {
+				jw_wm_remove(&server->wm, toplevel->wm_id);
+				toplevel->wm_id = 0;
+			}
+			toplevel->is_page_surface = true;
+			snprintf(toplevel->page_id, sizeof(toplevel->page_id),
+				"%s", page_id);
+		} else if (strcmp(toplevel->page_id, page_id) != 0) {
+			if (mapped) {
+				jw_wm_page_set_surface(&server->wm,
+					toplevel->page_id, false);
+			}
+			snprintf(toplevel->page_id, sizeof(toplevel->page_id),
+				"%s", page_id);
+		}
+		if (mapped) {
+			jw_wm_page_set_surface(&server->wm, toplevel->page_id,
+				true);
+		}
+		return;
+	}
+	if (!toplevel->is_page_surface) {
+		return;
+	}
+	if (mapped) {
+		jw_wm_page_set_surface(&server->wm, toplevel->page_id, false);
+	}
+	toplevel->is_page_surface = false;
+	toplevel->page_id[0] = '\0';
+	jw_window *win = jw_wm_add(&server->wm, 0,
+		toplevel->xdg_toplevel->app_id, toplevel->xdg_toplevel->title);
+	if (win != NULL) {
+		toplevel->wm_id = win->id;
+		if (mapped) {
+			jw_wm_set_mapped(&server->wm, win->id, true);
+		}
+	}
+}
+
+/* Order every window scene node by the merged native/page stack rows. */
+static void restack_windows(struct jw_server *server) {
+	jw_stack_row rows[JW_MAX_WINDOWS + JW_MAX_PAGE_WINDOWS];
+	size_t count = jw_wm_stack_rows(&server->wm, rows,
+		 sizeof(rows) / sizeof(rows[0]));
+	for (size_t i = 0; i < count; i++) {
+		struct jw_toplevel *toplevel = NULL;
+		if (rows[i].page) {
+			toplevel = toplevel_by_page(server,
+				rows[i].page_window->id);
+		} else {
+			toplevel = toplevel_by_wm(server, rows[i].window->id);
+		}
+		if (toplevel != NULL) {
+			wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
+		}
+	}
+}
+
 static void apply_wm(struct jw_server *server) {
 	struct jw_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
@@ -503,6 +603,36 @@ static void apply_wm(struct jw_server *server) {
 				win->geometry.width, win->geometry.height);
 		}
 	}
+	struct jw_toplevel *page;
+	wl_list_for_each(page, &server->toplevels, link) {
+		if (!page->is_page_surface) {
+			continue;
+		}
+		jw_page_window *row = jw_wm_page_find(&server->wm,
+			page->page_id);
+		bool visible = jw_wm_page_is_visible(&server->wm, row);
+		wlr_scene_node_set_enabled(&page->scene_tree->node, visible);
+		if (row == NULL) {
+			continue;
+		}
+		row->surface = page->xdg_toplevel->base->surface->mapped;
+		wlr_scene_node_set_position(&page->scene_tree->node,
+			row->geometry.x, row->geometry.y);
+		page->disp_x = row->geometry.x;
+		page->disp_y = row->geometry.y;
+		page->has_disp = true;
+		page->animating = false;
+		page->anim_open = false;
+		if (row->geometry.width > 0 && row->geometry.height > 0
+				&& (row->geometry.width != page->last_width
+				|| row->geometry.height != page->last_height)) {
+			page->last_width = row->geometry.width;
+			page->last_height = row->geometry.height;
+			wlr_xdg_toplevel_set_size(page->xdg_toplevel,
+				row->geometry.width, row->geometry.height);
+		}
+	}
+	restack_windows(server);
 	refresh_frames(server);
 }
 
@@ -552,7 +682,11 @@ static void focus_toplevel(struct jw_server *server,
 	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	if (prev_surface == surface) {
-		jw_wm_focus(&server->wm, toplevel->wm_id);
+		if (toplevel->is_page_surface) {
+			jw_wm_page_focus(&server->wm, toplevel->page_id);
+		} else {
+			jw_wm_focus(&server->wm, toplevel->wm_id);
+		}
 		refresh_frames(server);
 		return;
 	}
@@ -563,7 +697,11 @@ static void focus_toplevel(struct jw_server *server,
 			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
 		}
 	}
-	jw_wm_focus(&server->wm, toplevel->wm_id);
+	if (toplevel->is_page_surface) {
+		jw_wm_page_focus(&server->wm, toplevel->page_id);
+	} else {
+		jw_wm_focus(&server->wm, toplevel->wm_id);
+	}
 	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
 	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
@@ -584,10 +722,25 @@ static void focus_focused_wm(struct jw_server *server) {
 		? toplevel_by_wm(server, win->id) : NULL;
 	if (toplevel != NULL && toplevel->xdg_toplevel != NULL) {
 		focus_toplevel(server, toplevel);
-	} else {
-		wlr_seat_keyboard_clear_focus(server->seat);
-		refresh_frames(server);
+		return;
 	}
+	const jw_page_window *page = NULL;
+	for (size_t i = 0; i < jw_wm_page_count(&server->wm); i++) {
+		const jw_page_window *row = jw_wm_page_at(&server->wm, i);
+		if (row != NULL && row->focused) {
+			page = row;
+			break;
+		}
+	}
+	struct jw_toplevel *page_toplevel = page != NULL
+		? toplevel_by_page(server, page->id) : NULL;
+	if (page_toplevel != NULL) {
+		focus_toplevel(server, page_toplevel);
+		return;
+	}
+	jw_wm_page_focus(&server->wm, NULL);
+	wlr_seat_keyboard_clear_focus(server->seat);
+	refresh_frames(server);
 }
 
 static void focus_layer(struct jw_server *server, struct jw_layer *layer) {
@@ -1028,6 +1181,19 @@ static bool ipc_focus_cb(void *data, uint32_t id) {
 		return false;
 	}
 	struct jw_toplevel *toplevel = toplevel_by_wm(server, id);
+	if (toplevel == NULL) {
+		return false;
+	}
+	focus_toplevel(server, toplevel);
+	return true;
+}
+
+static bool ipc_page_focus_cb(void *data, const char *id) {
+	struct jw_server *server = data;
+	if (server->locked) {
+		return false;
+	}
+	struct jw_toplevel *toplevel = toplevel_by_page(server, id);
 	if (toplevel == NULL) {
 		return false;
 	}
@@ -1518,6 +1684,51 @@ static bool ipc_snapshot_cb(void *data, uint32_t id, const char *path,
 	return true;
 }
 
+static bool ipc_page_snapshot_cb(void *data, const char *id,
+		const char *path, int scale, int *width, int *height,
+		int *origin_x, int *origin_y, char *err, size_t errlen) {
+	struct jw_server *server = data;
+	if (server->locked) {
+		snprintf(err, errlen, "session is locked");
+		return false;
+	}
+	struct jw_toplevel *toplevel = toplevel_by_page(server, id);
+	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
+		snprintf(err, errlen, "no such page window");
+		return false;
+	}
+	struct jw_capture_bounds bounds = {0};
+	wlr_scene_node_for_each_buffer(&toplevel->scene_tree->node,
+		capture_bounds_iter, &bounds);
+	if (!bounds.any) {
+		snprintf(err, errlen, "window has no buffer");
+		return false;
+	}
+	jw_page_window *row = jw_wm_page_find(&server->wm, id);
+	if (row != NULL) {
+		if (row->geometry.x < bounds.min_x) bounds.min_x = row->geometry.x;
+		if (row->geometry.y < bounds.min_y) bounds.min_y = row->geometry.y;
+		if (row->geometry.x + row->geometry.width > bounds.max_x) {
+			bounds.max_x = row->geometry.x + row->geometry.width;
+		}
+		if (row->geometry.y + row->geometry.height > bounds.max_y) {
+			bounds.max_y = row->geometry.y + row->geometry.height;
+		}
+	}
+	int w = bounds.max_x - bounds.min_x;
+	int h = bounds.max_y - bounds.min_y;
+	if (!capture_region_ppm(server, &toplevel->scene_tree->node,
+			bounds.min_x, bounds.min_y, w, h, scale, path, false,
+			err, errlen)) {
+		return false;
+	}
+	*width = w * scale;
+	*height = h * scale;
+	*origin_x = bounds.min_x;
+	*origin_y = bounds.min_y;
+	return true;
+}
+
 static bool ipc_screenshot_cb(void *data, const char *path,
 		const char *output_name, int *width, int *height,
 		int *origin_x, int *origin_y, char *err, size_t errlen) {
@@ -1781,7 +1992,11 @@ static bool write_ppm(const char *path, const unsigned char *pixels,
 
 static bool ipc_page_clear_cb(void *data) {
 	struct jw_server *server = data;
-	return jw_wm_page_clear(&server->wm);
+	if (!jw_wm_page_clear(&server->wm)) {
+		return false;
+	}
+	apply_wm(server);
+	return true;
 }
 
 static bool ipc_page_set_cb(void *data, const char *id, const char *app,
@@ -1812,6 +2027,7 @@ static bool ipc_page_set_cb(void *data, const char *id, const char *app,
 	if (!jw_wm_page_set(&server->wm, &row)) {
 		return false;
 	}
+	apply_wm(server);
 	wlr_log(WLR_DEBUG, "page window %s app=%s desk=%u %d,%d %dx%d visible=%d",
 		row.id, row.app_id, (unsigned int)row.desk,
 		row.geometry.x, row.geometry.y,
@@ -1838,6 +2054,8 @@ static void ipc_start(struct jw_server *server) {
 		.background_image = ipc_background_image_cb,
 		.page_clear = ipc_page_clear_cb,
 		.page_set = ipc_page_set_cb,
+		.page_focus = ipc_page_focus_cb,
+		.page_snapshot = ipc_page_snapshot_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,
 		NULL);
@@ -2382,6 +2600,15 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	struct jw_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 	struct jw_server *server = toplevel->server;
+	toplevel_sync_role(toplevel);
+	if (toplevel->is_page_surface) {
+		jw_wm_page_set_surface(&server->wm, toplevel->page_id, true);
+		jw_wm_layout(&server->wm);
+		toplevel->has_disp = false;
+		apply_wm(server);
+		wlr_log(WLR_INFO, "page surface %s mapped", toplevel->page_id);
+		return;
+	}
 	jw_wm_update(&server->wm, toplevel->wm_id,
 		toplevel->xdg_toplevel->app_id, toplevel->xdg_toplevel->title);
 	jw_wm_set_mapped(&server->wm, toplevel->wm_id, true);
@@ -2407,6 +2634,12 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	toplevel->animating = false;
 	toplevel->anim_open = false;
 	toplevel->has_disp = false;
+	if (toplevel->is_page_surface) {
+		jw_wm_page_set_surface(&server->wm, toplevel->page_id, false);
+		apply_wm(server);
+		focus_focused_wm(server);
+		return;
+	}
 	jw_wm_set_mapped(&server->wm, toplevel->wm_id, false);
 	jw_wm_layout(&server->wm);
 	apply_wm(server);
@@ -2418,9 +2651,12 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		wl_container_of(listener, toplevel, commit);
 	struct jw_server *server = toplevel->server;
 	if (toplevel->xdg_toplevel->base->initial_commit) {
-		jw_wm_update(&server->wm, toplevel->wm_id,
-			toplevel->xdg_toplevel->app_id,
-			toplevel->xdg_toplevel->title);
+		toplevel_sync_role(toplevel);
+		if (!toplevel->is_page_surface) {
+			jw_wm_update(&server->wm, toplevel->wm_id,
+				toplevel->xdg_toplevel->app_id,
+				toplevel->xdg_toplevel->title);
+		}
 		jw_wm_layout(&server->wm);
 		apply_wm(server);
 	}
@@ -2441,7 +2677,11 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->set_title.link);
 	wl_list_remove(&toplevel->set_app_id.link);
 	wl_list_remove(&toplevel->link);
-	jw_wm_remove(&server->wm, toplevel->wm_id);
+	if (toplevel->is_page_surface) {
+		jw_wm_page_set_surface(&server->wm, toplevel->page_id, false);
+	} else {
+		jw_wm_remove(&server->wm, toplevel->wm_id);
+	}
 	jw_wm_layout(&server->wm);
 	apply_wm(server);
 	focus_focused_wm(server);
@@ -2509,6 +2749,9 @@ static void xdg_toplevel_set_title(struct wl_listener *listener,
 		void *data) {
 	struct jw_toplevel *toplevel =
 		wl_container_of(listener, toplevel, set_title);
+	if (toplevel->is_page_surface) {
+		return;
+	}
 	jw_wm_update(&toplevel->server->wm, toplevel->wm_id, NULL,
 		toplevel->xdg_toplevel->title);
 }
@@ -2518,8 +2761,11 @@ static void xdg_toplevel_set_app_id(struct wl_listener *listener,
 	struct jw_toplevel *toplevel =
 		wl_container_of(listener, toplevel, set_app_id);
 	struct jw_server *server = toplevel->server;
-	jw_wm_update(&server->wm, toplevel->wm_id,
-		toplevel->xdg_toplevel->app_id, NULL);
+	toplevel_sync_role(toplevel);
+	if (!toplevel->is_page_surface) {
+		jw_wm_update(&server->wm, toplevel->wm_id,
+			toplevel->xdg_toplevel->app_id, NULL);
+	}
 	if (toplevel->xdg_toplevel->base->initialized) {
 		jw_wm_layout(&server->wm);
 		apply_wm(server);

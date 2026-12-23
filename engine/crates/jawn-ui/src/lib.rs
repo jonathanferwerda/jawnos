@@ -64,4 +64,6 @@ pub use android::{AndroidHost, AndroidSurface};
 #[cfg(feature = "gpu")]
 pub use gpu::GpuRenderer;
 #[cfg(feature = "wayland")]
-pub use wayland::{WaylandHost, WaylandWindow};
+pub use wayland::{
+    page_surface_app_id, WaylandHost, WaylandWindow, PAGE_SURFACE_PREFIX,
+};
