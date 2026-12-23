@@ -1347,10 +1347,11 @@ sub call_grep_tool {
 		# candidate line. An unsupported pattern (or a machine without the
 		# helper) falls back to streaming ls-files and scanning with Perl's own
 		# regex, so another engine's semantics can never drop a match.
-		my $helper = $pat_high ? '' : grep_helper_path();
+		my $helper = grep_helper_path();
 		my $used_helper = 0;
 		if (length $helper) {
-			my @hcmd = ($helper, '--root', $root, '--target', $target, '--pattern', $pattern);
+			my $helper_pattern = $pat_high ? Encode::encode('UTF-8', $pattern) : $pattern;
+			my @hcmd = ($helper, '--root', $root, '--target', $target, '--pattern', $helper_pattern);
 			push @hcmd, '--ignore-case' unless $case;
 			push @hcmd, '--include', $include
 				if defined $include && length $include && $include !~ /[^\x00-\x7f]/;

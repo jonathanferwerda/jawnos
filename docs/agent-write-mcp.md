@@ -66,12 +66,16 @@ Tools:
   worktree; source `scripts/jawnos_grep/`, built with `perl scripts/build_grep.pl`),
   which scans git's file list in parallel and
   streams lines matching a conservative superset condition derived from the
-  Perl pattern (a required literal/alternation or ASCII byte class). Perl then
-  makes the final regex decision and applies the privacy filter. Non-ASCII
-  lines always stay candidates for case-insensitive/class conditions (Perl's
-  `/k/i` matches the Kelvin sign, for example), and a pattern the helper cannot
-  safely prefilter uses the exact Perl scanner, so no other regex engine can
-  drop a match. The cap stops the scan early instead of truncating its list.
+  Perl pattern (a required literal/alternation or byte class). Perl then makes
+  the final regex decision and applies the privacy filter. The helper handles
+  lookarounds, backreferences, Unicode literals/classes, POSIX and `\p`
+  property classes, named groups, conditionals, `/x`, and patterns with no
+  required character. Non-ASCII lines always stay candidates for
+  case-insensitive/class conditions (Perl's `/k/i` matches the Kelvin sign, for
+  example), and only patterns with no safe structural rewrite yet (executable
+  `(?{...})` assertions, named `\N{...}` characters, ambiguous octal/backref
+  escapes) use the exact Perl scanner, so no other regex engine can drop a
+  match. The cap stops the scan early instead of truncating its list.
   Its refusal, hint and invalid-pattern messages are filtered too. A bare
   identifier pattern is refused once until `jawnos_where` answers that name; a
   literal is never blocked beyond that one bounce.

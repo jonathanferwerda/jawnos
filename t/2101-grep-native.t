@@ -153,7 +153,7 @@ SH
 # --- helper exactness, MCP integration and throughput -----------------------
 SKIP: {
 	my $cargo = find_cargo();
-	skip 'no cargo toolchain on this machine', 71 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 93 unless length $cargo;
 
 	my $work = tempdir( CLEANUP => 1 );
 	my $bin  = "$work/jawnos-grep";
@@ -190,7 +190,8 @@ SKIP: {
 		encode(
 			'UTF-8',
 			"table\nTABLE\nlaptop\ntabl\nsub thing\nsub   thing\na1b\nabc\n"
-				. "foo.bar\nfoobar\nfooXbar\n123\nfoo\nbar\n"
+				. "foo.bar\nfoobar\nfooXbar\n123\nfoo\nbar\naa\n"
+				. "caf\x{e9}\nCAF\x{c9}\nQfoo.Ebar\n\x{263A}\n\x01\n"
 		)
 	);
 	my ( $ic, $io, $ie ) = capture( 'git', '-C', $repo, 'init', '-q' );
@@ -213,7 +214,8 @@ SKIP: {
 
 	my $helper_candidates = sub {
 		my ( $pattern, $ci ) = @_;
-		my @cmd = ( $bin, '--root', $repo, '--target', '.', '--pattern', $pattern );
+		my $pat_arg = $pattern =~ /[^\x00-\x7f]/ ? encode( 'UTF-8', $pattern ) : $pattern;
+		my @cmd = ( $bin, '--root', $repo, '--target', '.', '--pattern', $pat_arg );
 		push @cmd, '--ignore-case' if $ci;
 		my ( $code, $out, $err ) = capture(@cmd);
 		return ( $code, undef, $err ) if $code != 0;
@@ -246,7 +248,8 @@ SKIP: {
 			next if index( $raw, "\0" ) >= 0;
 			my $text = eval { decode( 'UTF-8', $raw, Encode::FB_CROAK ) };
 			$text = decode( 'UTF-8', $raw ) unless defined $text;
-			my @lines = split /\n/, $text, -1;
+			my @lines = length($text) ? split /\n/, $text, -1 : ();
+			pop @lines if @lines && substr( $text, -1 ) eq "\n";
 			for my $i ( 0 .. $#lines ) {
 				$hit{"$f:" . ( $i + 1 )} = 1 if $lines[$i] =~ $re;
 			}
@@ -269,6 +272,19 @@ SKIP: {
 		[ '(?:ab)+',        0 ],
 		[ 'a?b',            0 ],
 		[ '\x41',           0 ],
+		[ 'foo(?=bar)',     0 ],
+		[ '(?<=foo)bar',    0 ],
+		[ '(a)\1',          0 ],
+		[ '\p{L}+',         0 ],
+		[ '(?x)foo bar',    0 ],
+		[ '\Qfoo.\Ebar',    0 ],
+		[ 'caf\x{e9}',       0 ],
+		[ 'caf\x{e9}',       1 ],
+		[ '[\x{263A}]',     0 ],
+		[ 'a*',             0 ],
+		[ '^$',             0 ],
+		[ '(?!foo)',        0 ],
+		[ '\cA',            0 ],
 	);
 	for my $case (@exact_cases) {
 		my ( $pattern, $ci ) = @$case;
@@ -291,7 +307,7 @@ SKIP: {
 		ok( $scand->{'u.txt:3'}, 'case-insensitive s keeps the long-s line as a candidate' );
 	}
 
-	for my $pattern ( 'foo(?=bar)', '(a)\1', '\p{L}', 'a*', '(?x)foo bar', '\Qfoo.\Ebar' ) {
+	for my $pattern ( '\10', '\N{LATIN SMALL LETTER A}', '[[:bogus:]]' ) {
 		my ( $code, $cand, $err ) = $helper_candidates->( $pattern, 0 );
 		is( $code, 3, "helper refuses an unsafe prefilter for $pattern" );
 		like( $err, qr/exact Perl scanner/, 'and says the exact scanner is needed' );
@@ -327,6 +343,7 @@ SKIP: {
 		or die "copy filter: $!";
 	put_file( "$mrepo/u.txt", encode( 'UTF-8', "$kelvin\nplain k\n$long_s\n" ) );
 	put_file( "$mrepo/look.txt", "foobar\nbar\n" );
+	put_file( "$mrepo/uni.txt", encode( 'UTF-8', "caf\x{e9}\n" ) );
 	symlink( 'u.txt', "$mrepo/link.txt" );
 	{
 		my ( $rc, $ro, $re ) = capture( 'git', '-C', $mrepo, 'init', '-q' );
@@ -385,10 +402,23 @@ SKIP: {
 		unlike( $texte, qr/u\.txt:1:/, 'case-sensitive MCP grep omits the Kelvin line' );
 		like( $texte, qr/u\.txt:2:.*plain k/, 'and keeps the exact k line' );
 
-		my ( $mcf, $msgf ) = $run_mcp->( { pattern => 'foo(?=bar)', path => 'look.txt', max_matches => 10 } );
+		my ( $mcf, $msgf ) = $run_mcp->( {
+			pattern => '^\N{LATIN SMALL LETTER B}ar$', path => 'look.txt', max_matches => 10,
+		} );
 		my $textf = $msgf && $msgf->{result}{content}[0]{text} // '';
 		ok( $msgf && !$msgf->{result}{isError}, 'an unsupported pattern uses the exact fallback' );
-		like( $textf, qr/look\.txt:1:.*foobar/, 'and finds the lookahead match' );
+		like( $textf, qr/look\.txt:2:.*bar/, 'and finds the named-char match' );
+
+		my ( $mcu, $msgu ) = $run_mcp->( {
+			pattern => 'caf\x{e9}', path => 'uni.txt', max_matches => 10, case_sensitive => JSON::PP::true(),
+		} );
+		my $textu = $msgu && $msgu->{result}{content}[0]{text} // '';
+		like( $textu, qr/uni\.txt:1:.*caf\x{e9}/, 'a non-ASCII pattern runs through the helper' );
+		my ( $mcu2, $msgu2 ) = $run_mcp->( {
+			pattern => 'caf\x{c9}', path => 'uni.txt', max_matches => 10,
+		} );
+		like( $msgu2 && ( $msgu2->{result}{content}[0]{text} // '' ), qr/uni\.txt:1:.*caf\x{e9}/,
+			'case-insensitive non-ASCII pattern still matches through Perl' );
 
 		my ( $mci, $msgi ) = $run_mcp->( {
 			pattern => 'k', path => '.', include => '*.txt', max_matches => 10,

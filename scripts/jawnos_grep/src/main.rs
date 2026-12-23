@@ -149,27 +149,153 @@ impl ByteSet {
         }
         out
     }
+
+    fn hspace() -> Self {
+        let mut out = Self::empty();
+        out.add(0x09);
+        out.add(0x20);
+        out
+    }
+
+    fn vspace() -> Self {
+        Self::of_range(0x0a, 0x0d)
+    }
+
+    fn alpha() -> Self {
+        let mut out = Self::empty();
+        for b in b'a'..=b'z' {
+            out.add(b);
+        }
+        for b in b'A'..=b'Z' {
+            out.add(b);
+        }
+        out
+    }
+
+    fn upper() -> Self {
+        Self::of_range(b'A', b'Z')
+    }
+
+    fn lower() -> Self {
+        Self::of_range(b'a', b'z')
+    }
+
+    fn alnum() -> Self {
+        let mut out = Self::alpha();
+        out.union(&Self::digits());
+        out
+    }
+
+    fn xdigit() -> Self {
+        let mut out = Self::digits();
+        out.union(&Self::of_range(b'a', b'f'));
+        out.union(&Self::of_range(b'A', b'F'));
+        out
+    }
+
+    fn punct() -> Self {
+        let mut out = Self::empty();
+        for b in 0x21u8..=0x7e {
+            if !b.is_ascii_alphanumeric() {
+                out.add(b);
+            }
+        }
+        out
+    }
+
+    fn ascii() -> Self {
+        Self::of_range(0, 0x7f)
+    }
+
+    fn high() -> Self {
+        Self::of_range(0x80, 0xff)
+    }
+
+    fn printable() -> Self {
+        Self::of_range(0x20, 0x7e)
+    }
 }
 
 #[derive(Clone, Debug)]
 enum Node {
     Empty,
+    Gap,
     Literal(Vec<u8>, bool),
     Class(ByteSet),
     Seq(Vec<Node>),
     Alt(Vec<Node>),
     Repeat(Box<Node>, u32),
+    Assertion(Box<Node>),
 }
 
 struct Parser<'a> {
     pat: &'a [u8],
     pos: usize,
     ci: bool,
+    x: bool,
 }
 
 impl<'a> Parser<'a> {
     fn new(pat: &'a [u8], ci: bool) -> Self {
-        Self { pat, pos: 0, ci }
+        Self {
+            pat,
+            pos: 0,
+            ci,
+            x: false,
+        }
+    }
+
+    fn skip_extended(&mut self) {
+        if !self.x {
+            return;
+        }
+        loop {
+            while let Some(b) = self.peek() {
+                if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+            if self.peek() == Some(b'#') {
+                self.pos += 1;
+                while let Some(b) = self.peek() {
+                    self.pos += 1;
+                    if b == b'\n' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+    }
+
+    fn take_utf8_char(&mut self) -> Result<(u32, Vec<u8>), ()> {
+        let b = self.peek().ok_or(())?;
+        let len = if b < 0x80 {
+            1
+        } else if (0xc2..=0xdf).contains(&b) {
+            2
+        } else if (0xe0..=0xef).contains(&b) {
+            3
+        } else if (0xf0..=0xf4).contains(&b) {
+            4
+        } else {
+            return Err(());
+        };
+        if self.pos + len > self.pat.len() {
+            return Err(());
+        }
+        let bytes = &self.pat[self.pos..self.pos + len];
+        let text = std::str::from_utf8(bytes).map_err(|_| ())?;
+        let mut chars = text.chars();
+        let ch = chars.next().ok_or(())?;
+        if chars.next().is_some() {
+            return Err(());
+        }
+        self.pos += len;
+        Ok((ch as u32, bytes.to_vec()))
     }
 
     fn peek(&self) -> Option<u8> {
@@ -203,6 +329,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_alt(&mut self) -> Result<Node, ()> {
+        self.skip_extended();
         let mut branches = vec![self.parse_seq()?];
         while self.peek() == Some(b'|') {
             self.pos += 1;
@@ -218,6 +345,7 @@ impl<'a> Parser<'a> {
     fn parse_seq(&mut self) -> Result<Node, ()> {
         let mut items: Vec<Node> = Vec::new();
         loop {
+            self.skip_extended();
             match self.peek() {
                 None | Some(b')') | Some(b'|') => break,
                 Some(b'*') | Some(b'+') | Some(b'?') => return Err(()),
@@ -255,6 +383,10 @@ impl<'a> Parser<'a> {
             }
             b'\\' => Ok(Some(self.parse_escape_outside()?)),
             b')' | b'*' | b'+' | b'?' => Err(()),
+            _ if b >= 0x80 => {
+                let (_, bytes) = self.take_utf8_char()?;
+                Ok(Some(Node::Literal(bytes, self.ci)))
+            }
             _ => {
                 self.pos += 1;
                 Ok(Some(Node::Literal(vec![b], self.ci)))
@@ -269,16 +401,122 @@ impl<'a> Parser<'a> {
             match self.peek() {
                 Some(b':') => {
                     self.pos += 1;
-                    let saved = self.ci;
-                    let node = self.parse_alt()?;
-                    self.expect(b')')?;
-                    self.ci = saved;
-                    return Ok(Some(node));
+                    return Ok(Some(self.parse_group_body()?));
                 }
-                Some(b'=') | Some(b'!') | Some(b'<') | Some(b'>') | Some(b'#') | Some(b'|')
-                | Some(b'(') | Some(b'{') => return Err(()),
+                Some(b'=') => {
+                    self.pos += 1;
+                    let inner = self.parse_group_body()?;
+                    return Ok(Some(Node::Assertion(Box::new(inner))));
+                }
+                Some(b'!') => {
+                    self.pos += 1;
+                    let _ = self.parse_group_body()?;
+                    return Ok(Some(Node::Empty));
+                }
+                Some(b'<') => match self.peek_at(1) {
+                    Some(b'=') => {
+                        self.pos += 2;
+                        let inner = self.parse_group_body()?;
+                        return Ok(Some(Node::Assertion(Box::new(inner))));
+                    }
+                    Some(b'!') => {
+                        self.pos += 2;
+                        let _ = self.parse_group_body()?;
+                        return Ok(Some(Node::Empty));
+                    }
+                    _ => {
+                        self.pos += 1;
+                        self.consume_name_until(b'>')?;
+                        return Ok(Some(self.parse_group_body()?));
+                    }
+                },
+                Some(b'>') => {
+                    self.pos += 1;
+                    return Ok(Some(self.parse_group_body()?));
+                }
+                Some(b'|') => {
+                    self.pos += 1;
+                    return Ok(Some(self.parse_group_body()?));
+                }
+                Some(b'#') => {
+                    self.pos += 1;
+                    while let Some(c) = self.peek() {
+                        self.pos += 1;
+                        if c == b'\\' && self.peek().is_some() {
+                            self.pos += 1;
+                            continue;
+                        }
+                        if c == b')' {
+                            break;
+                        }
+                    }
+                    return Ok(Some(Node::Empty));
+                }
+                Some(b'\'') => {
+                    self.pos += 1;
+                    self.consume_name_until(b'\'')?;
+                    return Ok(Some(self.parse_group_body()?));
+                }
+                Some(b'P') => {
+                    if self.peek_at(1) == Some(b'<') {
+                        self.pos += 2;
+                        self.consume_name_until(b'>')?;
+                        return Ok(Some(self.parse_group_body()?));
+                    }
+                    if self.peek_at(1) == Some(b'>') {
+                        self.pos += 2;
+                        self.consume_name_until(b')')?;
+                        return Ok(Some(Node::Gap));
+                    }
+                    if self.peek_at(1) == Some(b'=') {
+                        self.pos += 2;
+                        self.consume_name_until(b')')?;
+                        return Ok(Some(Node::Gap));
+                    }
+                    return Err(());
+                }
+                Some(b'R') => {
+                    self.pos += 1;
+                    if self.peek() != Some(b')') {
+                        return Err(());
+                    }
+                    self.pos += 1;
+                    return Ok(Some(Node::Gap));
+                }
+                Some(b'&') => {
+                    self.pos += 1;
+                    self.consume_name_until(b')')?;
+                    return Ok(Some(Node::Gap));
+                }
+                Some(b'(') => return self.parse_conditional(),
+                Some(b'+') | Some(b'-') if self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) => {
+                    self.pos += 1;
+                    if !matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                        return Err(());
+                    }
+                    while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                        self.pos += 1;
+                    }
+                    if self.peek() != Some(b')') {
+                        return Err(());
+                    }
+                    self.pos += 1;
+                    return Ok(Some(Node::Gap));
+                }
+                Some(c) if c.is_ascii_digit() => {
+                    while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                        self.pos += 1;
+                    }
+                    if self.peek() != Some(b')') {
+                        return Err(());
+                    }
+                    self.pos += 1;
+                    return Ok(Some(Node::Gap));
+                }
+                Some(b'{') => return Err(()),
                 _ => {
                     let mut new_ci = self.ci;
+                    let mut new_x = self.x;
                     let mut neg = false;
                     let mut saw = false;
                     loop {
@@ -299,28 +537,22 @@ impl<'a> Parser<'a> {
                                 self.pos += 1;
                                 if closer == b')' {
                                     self.ci = new_ci;
+                                    self.x = new_x;
                                     return Ok(None);
                                 }
-                                let saved = self.ci;
-                                self.ci = new_ci;
-                                let node = self.parse_alt()?;
-                                self.expect(b')')?;
-                                self.ci = saved;
-                                return Ok(Some(node));
+                                return Ok(Some(self.parse_group_body_with(new_ci, new_x)?));
                             }
                             b'i' => {
                                 new_ci = !neg;
                                 saw = true;
                                 self.pos += 1;
                             }
-                            b'm' | b's' | b'a' | b'd' | b'u' | b'n' => {
+                            b'x' => {
+                                new_x = !neg;
                                 saw = true;
                                 self.pos += 1;
                             }
-                            b'x' => {
-                                if !neg {
-                                    return Err(());
-                                }
+                            b'm' | b's' | b'a' | b'd' | b'u' | b'n' => {
                                 saw = true;
                                 self.pos += 1;
                             }
@@ -330,14 +562,117 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        let saved = self.ci;
+        Ok(Some(self.parse_group_body()?))
+    }
+
+    fn parse_group_body(&mut self) -> Result<Node, ()> {
+        let saved_ci = self.ci;
+        let saved_x = self.x;
         let node = self.parse_alt()?;
         self.expect(b')')?;
-        self.ci = saved;
-        Ok(Some(node))
+        self.ci = saved_ci;
+        self.x = saved_x;
+        Ok(node)
+    }
+
+    fn parse_group_body_with(&mut self, new_ci: bool, new_x: bool) -> Result<Node, ()> {
+        let saved_ci = self.ci;
+        let saved_x = self.x;
+        self.ci = new_ci;
+        self.x = new_x;
+        let node = self.parse_alt()?;
+        self.expect(b')')?;
+        self.ci = saved_ci;
+        self.x = saved_x;
+        Ok(node)
+    }
+
+    fn consume_name_until(&mut self, end: u8) -> Result<Vec<u8>, ()> {
+        let start = self.pos;
+        while let Some(c) = self.peek() {
+            if c == end {
+                if self.pos == start {
+                    return Err(());
+                }
+                let name = self.pat[start..self.pos].to_vec();
+                self.pos += 1;
+                return Ok(name);
+            }
+            if c < 0x21 || c == b'\\' {
+                return Err(());
+            }
+            self.pos += 1;
+        }
+        Err(())
+    }
+
+    fn parse_conditional(&mut self) -> Result<Option<Node>, ()> {
+        self.pos += 1; // '(' after '?'
+        let mut define = false;
+        if self.peek() == Some(b'?') {
+            self.pos += 1;
+            match self.peek() {
+                Some(b'=') | Some(b'!') => {
+                    self.pos += 1;
+                    let _ = self.parse_alt()?;
+                    self.expect(b')')?;
+                }
+                Some(b'<') => {
+                    if matches!(self.peek_at(1), Some(b'=') | Some(b'!')) {
+                        self.pos += 2;
+                        let _ = self.parse_alt()?;
+                        self.expect(b')')?;
+                    } else {
+                        return Err(());
+                    }
+                }
+                _ => return Err(()),
+            }
+        } else {
+            let start = self.pos;
+            while let Some(c) = self.peek() {
+                if c == b')' {
+                    break;
+                }
+                self.pos += 1;
+            }
+            if self.peek() != Some(b')') {
+                return Err(());
+            }
+            define = &self.pat[start..self.pos] == b"DEFINE";
+            self.pos += 1;
+        }
+        if define {
+            let saved_ci = self.ci;
+            let saved_x = self.x;
+            let _ = self.parse_alt()?;
+            self.expect(b')')?;
+            self.ci = saved_ci;
+            self.x = saved_x;
+            return Ok(Some(Node::Empty));
+        }
+        let saved_ci = self.ci;
+        let saved_x = self.x;
+        let yes = self.parse_seq()?;
+        let has_no = self.peek() == Some(b'|');
+        let no = if has_no {
+            self.pos += 1;
+            Some(self.parse_seq()?)
+        } else {
+            None
+        };
+        self.expect(b')')?;
+        self.ci = saved_ci;
+        self.x = saved_x;
+        match no {
+            Some(no) => Ok(Some(Node::Alt(vec![yes, no]))),
+            // Without an else branch a false condition matches the empty string.
+            None => Ok(Some(Node::Gap)),
+        }
     }
 
     fn parse_quantifier(&mut self, node: Node) -> Result<Node, ()> {
+        self.skip_extended();
         let min = match self.peek() {
             Some(b'*') => {
                 self.pos += 1;
@@ -428,7 +763,19 @@ impl<'a> Parser<'a> {
             b'W' => Ok(Node::Class(ByteSet::word().complement())),
             b's' => Ok(Node::Class(ByteSet::space())),
             b'S' => Ok(Node::Class(ByteSet::space().complement())),
-            b'b' | b'B' | b'A' | b'z' | b'Z' | b'G' => Ok(Node::Empty),
+            b'h' => Ok(Node::Class(ByteSet::hspace())),
+            b'H' => Ok(Node::Class(ByteSet::hspace().complement())),
+            b'v' => Ok(Node::Class(ByteSet::vspace())),
+            b'V' => Ok(Node::Class(ByteSet::vspace().complement())),
+            b'R' => {
+                let mut set = ByteSet::empty();
+                for x in [0x0au8, 0x0b, 0x0c, 0x0d] {
+                    set.add(x);
+                }
+                Ok(Node::Class(set))
+            }
+            b'X' | b'C' => Ok(Node::Class(ByteSet::full())),
+            b'b' | b'B' | b'A' | b'z' | b'Z' | b'G' | b'K' => Ok(Node::Empty),
             b'n' => Ok(Node::Literal(vec![b'\n'], ci)),
             b'r' => Ok(Node::Literal(vec![b'\r'], ci)),
             b't' => Ok(Node::Literal(vec![b'\t'], ci)),
@@ -436,24 +783,71 @@ impl<'a> Parser<'a> {
             b'a' => Ok(Node::Literal(vec![0x07], ci)),
             b'e' => Ok(Node::Literal(vec![0x1b], ci)),
             b'x' => {
-                let v = self.parse_hex_escape()?;
-                Ok(Node::Literal(vec![v], ci))
+                let cp = self.parse_hex_codepoint()?;
+                let (bytes, _) = codepoint_bytes(cp)?;
+                Ok(Node::Literal(bytes, ci))
+            }
+            b'o' => {
+                let cp = self.parse_octal_codepoint()?;
+                let (bytes, _) = codepoint_bytes(cp)?;
+                Ok(Node::Literal(bytes, ci))
+            }
+            b'N' => {
+                let cp = self.parse_named_codepoint()?;
+                let (bytes, _) = codepoint_bytes(cp)?;
+                Ok(Node::Literal(bytes, ci))
+            }
+            b'p' | b'P' => {
+                let (name, inner_neg) = self.parse_property_name()?;
+                let negated = (b == b'P') ^ inner_neg;
+                let (set, _) = unicode_property_set(&name, negated);
+                Ok(Node::Class(set))
             }
             // qr/$pattern/ does not expand \Q/\E from an interpolated pattern
-            // variable; the regex engine treats them as ordinary escapes.
-            // Refuse instead of guessing their meaning.
-            b'Q' | b'E' => Err(()),
-            b'0'..=b'9' => Err(()),
-            b'g' | b'k' | b'p' | b'P' | b'X' | b'C' | b'R' | b'N' | b'h' | b'H' | b'v' | b'V'
-            | b'K' | b'c' | b'o' => Err(()),
+            // variable; the regex engine treats them as ordinary letters.
+            b'Q' => Ok(Node::Literal(vec![b'Q'], ci)),
+            b'E' => Ok(Node::Literal(vec![b'E'], ci)),
+            b'0'..=b'9' => {
+                if matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                    return Err(());
+                }
+                Ok(Node::Gap)
+            }
+            b'g' | b'k' => {
+                self.consume_backref_syntax(b)?;
+                Ok(Node::Gap)
+            }
+            b'c' => {
+                let c = self.bump().ok_or(())?;
+                if c >= 0x80 {
+                    return Err(());
+                }
+                let code = if c == b'?' {
+                    0x7f
+                } else {
+                    c.to_ascii_uppercase() & 0x1f
+                };
+                Ok(Node::Literal(vec![code], ci))
+            }
             _ if b.is_ascii_alphabetic() => Err(()),
             _ => Ok(Node::Literal(vec![b], ci)),
         }
     }
 
-    fn parse_hex_escape(&mut self) -> Result<u8, ()> {
+    fn parse_hex_codepoint(&mut self) -> Result<u32, ()> {
         if self.peek() == Some(b'{') {
-            return Err(());
+            self.pos += 1;
+            let start = self.pos;
+            while matches!(self.peek(), Some(c) if c.is_ascii_hexdigit()) {
+                self.pos += 1;
+            }
+            if self.pos == start || self.peek() != Some(b'}') {
+                return Err(());
+            }
+            let raw = std::str::from_utf8(&self.pat[start..self.pos]).map_err(|_| ())?;
+            let val = u32::from_str_radix(raw, 16).map_err(|_| ())?;
+            self.pos += 1;
+            return Ok(val);
         }
         let start = self.pos;
         let mut count = 0;
@@ -470,11 +864,141 @@ impl<'a> Parser<'a> {
             return Err(());
         }
         let raw = std::str::from_utf8(&self.pat[start..self.pos]).map_err(|_| ())?;
-        let val = u32::from_str_radix(raw, 16).map_err(|_| ())?;
-        if val > 0x7f {
+        u32::from_str_radix(raw, 16).map_err(|_| ())
+    }
+
+    fn parse_octal_codepoint(&mut self) -> Result<u32, ()> {
+        if self.bump() != Some(b'{') {
             return Err(());
         }
-        Ok(val as u8)
+        let start = self.pos;
+        while matches!(self.peek(), Some(c) if (b'0'..=b'7').contains(&c)) {
+            self.pos += 1;
+        }
+        if self.pos == start || self.peek() != Some(b'}') {
+            return Err(());
+        }
+        let raw = std::str::from_utf8(&self.pat[start..self.pos]).map_err(|_| ())?;
+        let val = u32::from_str_radix(raw, 8).map_err(|_| ())?;
+        self.pos += 1;
+        Ok(val)
+    }
+
+    fn parse_named_codepoint(&mut self) -> Result<u32, ()> {
+        if self.bump() != Some(b'{') {
+            return Err(());
+        }
+        let start = self.pos;
+        while let Some(c) = self.peek() {
+            if c == b'}' {
+                break;
+            }
+            self.pos += 1;
+        }
+        if self.peek() != Some(b'}') {
+            return Err(());
+        }
+        let raw = &self.pat[start..self.pos];
+        let text = std::str::from_utf8(raw).map_err(|_| ())?;
+        if !text.starts_with("U+") && !text.starts_with("u+") {
+            return Err(());
+        }
+        let val = u32::from_str_radix(&text[2..], 16).map_err(|_| ())?;
+        self.pos += 1;
+        Ok(val)
+    }
+
+    fn parse_property_name(&mut self) -> Result<(String, bool), ()> {
+        let raw = if self.peek() == Some(b'{') {
+            self.pos += 1;
+            let start = self.pos;
+            while let Some(c) = self.peek() {
+                if c == b'}' {
+                    break;
+                }
+                self.pos += 1;
+            }
+            if self.peek() != Some(b'}') || self.pos == start {
+                return Err(());
+            }
+            let bytes = self.pat[start..self.pos].to_vec();
+            self.pos += 1;
+            bytes
+        } else {
+            let c = self.peek().ok_or(())?;
+            if !c.is_ascii_alphanumeric() {
+                return Err(());
+            }
+            self.pos += 1;
+            vec![c]
+        };
+        let text = std::str::from_utf8(&raw).map_err(|_| ())?.to_string();
+        let (neg, name) = if let Some(rest) = text.strip_prefix('^') {
+            (true, rest.to_string())
+        } else {
+            (false, text)
+        };
+        if name.is_empty() {
+            return Err(());
+        }
+        Ok((name, neg))
+    }
+
+    fn consume_backref_syntax(&mut self, first: u8) -> Result<(), ()> {
+        if first == b'g' {
+            match self.peek() {
+                Some(b'{') => {
+                    self.pos += 1;
+                    self.consume_name_until(b'}')?;
+                    return Ok(());
+                }
+                Some(b'<') => {
+                    self.pos += 1;
+                    self.consume_name_until(b'>')?;
+                    return Ok(());
+                }
+                Some(b'\'') => {
+                    self.pos += 1;
+                    self.consume_name_until(b'\'')?;
+                    return Ok(());
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    if !matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                        return Err(());
+                    }
+                    while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                        self.pos += 1;
+                    }
+                    return Ok(());
+                }
+                Some(c) if c.is_ascii_digit() => {
+                    while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                        self.pos += 1;
+                    }
+                    return Ok(());
+                }
+                _ => return Err(()),
+            }
+        }
+        match self.peek() {
+            Some(b'<') => {
+                self.pos += 1;
+                self.consume_name_until(b'>')?;
+                Ok(())
+            }
+            Some(b'\'') => {
+                self.pos += 1;
+                self.consume_name_until(b'\'')?;
+                Ok(())
+            }
+            Some(b'{') => {
+                self.pos += 1;
+                self.consume_name_until(b'}')?;
+                Ok(())
+            }
+            _ => Err(()),
+        }
     }
 
     fn parse_class(&mut self) -> Result<Node, ()> {
@@ -487,6 +1011,7 @@ impl<'a> Parser<'a> {
         };
         let mut set = ByteSet::empty();
         let mut items = 0usize;
+        let mut wildcard = false;
         loop {
             match self.peek() {
                 None => return Err(()),
@@ -497,28 +1022,47 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 }
-                Some(b'[') => return Err(()),
                 _ => {}
             }
-            let (unit_set, single) = self.parse_class_unit()?;
+            let unit = self.parse_class_unit()?;
+            wildcard |= unit.wildcard;
             items += 1;
             if self.peek() == Some(b'-')
                 && self.peek_at(1).is_some()
                 && self.peek_at(1) != Some(b']')
             {
                 self.pos += 1; // '-'
-                let (_, end_single) = self.parse_class_unit()?;
-                let lo = single.ok_or(())?;
-                let hi = end_single.ok_or(())?;
-                if lo > hi {
+                let end = self.parse_class_unit()?;
+                wildcard |= end.wildcard;
+                if let (Some(lo), Some(hi)) = (unit.single, end.single) {
+                    if lo > hi {
+                        return Err(());
+                    }
+                    for b in lo..=hi {
+                        set.add(b);
+                    }
+                } else if let (Some(lo), Some(hi)) = (unit.scalar, end.scalar) {
+                    if lo > hi {
+                        return Err(());
+                    }
+                    if lo < 128 {
+                        let upto = hi.min(127) as u8;
+                        for b in lo as u8..=upto {
+                            set.add(b);
+                        }
+                    }
+                    if hi >= 128 {
+                        set.union(&ByteSet::high());
+                    }
+                } else {
                     return Err(());
                 }
-                for b in lo..=hi {
-                    set.add(b);
-                }
             } else {
-                set.union(&unit_set);
+                set.union(&unit.set);
             }
+        }
+        if wildcard {
+            return Ok(Node::Class(ByteSet::full()));
         }
         if self.ci {
             set.expand_ascii_ci();
@@ -529,40 +1073,113 @@ impl<'a> Parser<'a> {
         Ok(Node::Class(set))
     }
 
-    fn parse_class_unit(&mut self) -> Result<(ByteSet, Option<u8>), ()> {
-        let b = self.bump().ok_or(())?;
-        match b {
-            b'\\' => self.parse_class_escape(),
-            b']' => Err(()),
-            _ => Ok((ByteSet::of_byte(b), Some(b))),
+    fn parse_class_unit(&mut self) -> Result<ClassUnit, ()> {
+        let b = self.peek().ok_or(())?;
+        if b == b'[' && self.peek_at(1) == Some(b':') {
+            self.pos += 2;
+            let start = self.pos;
+            while let Some(c) = self.peek() {
+                if c == b':' && self.peek_at(1) == Some(b']') {
+                    break;
+                }
+                if c < 0x21 {
+                    return Err(());
+                }
+                self.pos += 1;
+            }
+            if self.peek() != Some(b':') || self.peek_at(1) != Some(b']') {
+                return Err(());
+            }
+            let bytes = self.pat[start..self.pos].to_vec();
+            self.pos += 2;
+            let text = std::str::from_utf8(&bytes).map_err(|_| ())?;
+            let set = posix_class_set(text).ok_or(())?;
+            return Ok(ClassUnit {
+                set,
+                single: None,
+                scalar: None,
+                wildcard: false,
+            });
         }
+        if b == b'[' && matches!(self.peek_at(1), Some(b'.') | Some(b'=')) {
+            return Err(());
+        }
+        if b == b'\\' {
+            self.pos += 1;
+            return self.parse_class_escape();
+        }
+        if b >= 0x80 {
+            let (scalar, _) = self.take_utf8_char()?;
+            return Ok(class_unit_codepoint(scalar));
+        }
+        self.pos += 1;
+        if b == b']' {
+            return Err(());
+        }
+        Ok(class_unit_byte(b))
     }
 
-    fn parse_class_escape(&mut self) -> Result<(ByteSet, Option<u8>), ()> {
+    fn parse_class_escape(&mut self) -> Result<ClassUnit, ()> {
         let b = self.bump().ok_or(())?;
         match b {
-            b'd' => Ok((ByteSet::digits(), None)),
-            b'D' => Ok((ByteSet::digits().complement(), None)),
-            b'w' => Ok((ByteSet::word(), None)),
-            b'W' => Ok((ByteSet::word().complement(), None)),
-            b's' => Ok((ByteSet::space(), None)),
-            b'S' => Ok((ByteSet::space().complement(), None)),
-            b'n' => Ok((ByteSet::of_byte(b'\n'), Some(b'\n'))),
-            b'r' => Ok((ByteSet::of_byte(b'\r'), Some(b'\r'))),
-            b't' => Ok((ByteSet::of_byte(b'\t'), Some(b'\t'))),
-            b'f' => Ok((ByteSet::of_byte(0x0c), Some(0x0c))),
-            b'a' => Ok((ByteSet::of_byte(0x07), Some(0x07))),
-            b'e' => Ok((ByteSet::of_byte(0x1b), Some(0x1b))),
-            b'b' => Ok((ByteSet::of_byte(0x08), Some(0x08))),
+            b'd' => Ok(class_unit_set(ByteSet::digits())),
+            b'D' => Ok(class_unit_set(ByteSet::digits().complement())),
+            b'w' => Ok(class_unit_set(ByteSet::word())),
+            b'W' => Ok(class_unit_set(ByteSet::word().complement())),
+            b's' => Ok(class_unit_set(ByteSet::space())),
+            b'S' => Ok(class_unit_set(ByteSet::space().complement())),
+            b'h' => Ok(class_unit_set(ByteSet::hspace())),
+            b'H' => Ok(class_unit_set(ByteSet::hspace().complement())),
+            b'v' => Ok(class_unit_set(ByteSet::vspace())),
+            b'V' => Ok(class_unit_set(ByteSet::vspace().complement())),
+            b'n' => Ok(class_unit_byte(b'\n')),
+            b'r' => Ok(class_unit_byte(b'\r')),
+            b't' => Ok(class_unit_byte(b'\t')),
+            b'f' => Ok(class_unit_byte(0x0c)),
+            b'a' => Ok(class_unit_byte(0x07)),
+            b'e' => Ok(class_unit_byte(0x1b)),
+            b'b' => Ok(class_unit_byte(0x08)),
             b'x' => {
-                let v = self.parse_hex_escape()?;
-                Ok((ByteSet::of_byte(v), Some(v)))
+                let cp = self.parse_hex_codepoint()?;
+                Ok(class_unit_codepoint(cp))
             }
+            b'o' => {
+                let cp = self.parse_octal_codepoint()?;
+                Ok(class_unit_codepoint(cp))
+            }
+            b'N' => {
+                let cp = self.parse_named_codepoint()?;
+                Ok(class_unit_codepoint(cp))
+            }
+            b'p' | b'P' => {
+                let (name, inner_neg) = self.parse_property_name()?;
+                let negated = (b == b'P') ^ inner_neg;
+                let (set, wild) = unicode_property_set(&name, negated);
+                Ok(ClassUnit {
+                    set,
+                    single: None,
+                    scalar: None,
+                    wildcard: wild,
+                })
+            }
+            b'Q' => Ok(class_unit_byte(b'Q')),
+            b'E' => Ok(class_unit_byte(b'E')),
             b'0'..=b'9' => Err(()),
-            b'Q' | b'E' | b'g' | b'k' | b'p' | b'P' | b'X' | b'C' | b'R' | b'N' | b'h' | b'H'
-            | b'v' | b'V' | b'K' | b'c' | b'o' => Err(()),
+            b'c' => {
+                let c = self.bump().ok_or(())?;
+                if c >= 0x80 {
+                    return Err(());
+                }
+                let code = if c == b'?' {
+                    0x7f
+                } else {
+                    c.to_ascii_uppercase() & 0x1f
+                };
+                Ok(class_unit_byte(code))
+            }
+            b'g' | b'k' | b'X' | b'C' | b'R' | b'K' => Err(()),
             _ if b.is_ascii_alphabetic() => Err(()),
-            _ => Ok((ByteSet::of_byte(b), Some(b))),
+            _ => Ok(class_unit_byte(b)),
         }
     }
 }
@@ -572,9 +1189,127 @@ fn parse_u32(raw: &[u8]) -> Result<u32, ()> {
     text.parse::<u32>().map_err(|_| ())
 }
 
+struct ClassUnit {
+    set: ByteSet,
+    single: Option<u8>,
+    scalar: Option<u32>,
+    wildcard: bool,
+}
+
+fn class_unit_set(set: ByteSet) -> ClassUnit {
+    ClassUnit {
+        set,
+        single: None,
+        scalar: None,
+        wildcard: false,
+    }
+}
+
+fn class_unit_byte(b: u8) -> ClassUnit {
+    ClassUnit {
+        set: ByteSet::of_byte(b),
+        single: Some(b),
+        scalar: Some(b as u32),
+        wildcard: false,
+    }
+}
+
+fn class_unit_codepoint(cp: u32) -> ClassUnit {
+    if cp < 128 {
+        class_unit_byte(cp as u8)
+    } else {
+        ClassUnit {
+            set: ByteSet::high(),
+            single: None,
+            scalar: Some(cp),
+            wildcard: false,
+        }
+    }
+}
+
+fn codepoint_bytes(cp: u32) -> Result<(Vec<u8>, u32), ()> {
+    let ch = char::from_u32(cp).ok_or(())?;
+    let mut buf = [0u8; 4];
+    let text = ch.encode_utf8(&mut buf);
+    Ok((text.as_bytes().to_vec(), cp))
+}
+
+fn posix_class_set(name: &str) -> Option<ByteSet> {
+    match name {
+        "alpha" => Some(ByteSet::alpha()),
+        "alnum" => Some(ByteSet::alnum()),
+        "ascii" => Some(ByteSet::ascii()),
+        "blank" => Some(ByteSet::hspace()),
+        "cntrl" => {
+            let mut set = ByteSet::of_range(0, 0x1f);
+            set.add(0x7f);
+            Some(set)
+        }
+        "digit" => Some(ByteSet::digits()),
+        "graph" => Some(ByteSet::of_range(0x21, 0x7e)),
+        "lower" => Some(ByteSet::lower()),
+        "print" => Some(ByteSet::printable()),
+        "punct" => Some(ByteSet::punct()),
+        "space" => Some(ByteSet::space()),
+        "upper" => Some(ByteSet::upper()),
+        "word" => Some(ByteSet::word()),
+        "xdigit" => Some(ByteSet::xdigit()),
+        _ => None,
+    }
+}
+
+fn unicode_property_set(name: &str, negated: bool) -> (ByteSet, bool) {
+    let norm: String = name
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-' | ' '))
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    let base = match norm.as_str() {
+        "l" | "letter" | "alpha" | "alphabetic" => Some(ByteSet::alpha()),
+        "lu" | "uppercaseletter" | "uppercase" => Some(ByteSet::upper()),
+        "ll" | "lowercaseletter" | "lowercase" => Some(ByteSet::lower()),
+        "lt" | "titlecaseletter" | "lm" | "modifierletter" | "lo" | "otherletter" => {
+            Some(ByteSet::empty())
+        }
+        "n" | "number" | "nd" | "decimalnumber" | "digit" => Some(ByteSet::digits()),
+        "nl" | "letternumber" | "no" | "othernumber" => Some(ByteSet::empty()),
+        "alnum" => Some(ByteSet::alnum()),
+        "word" => Some(ByteSet::word()),
+        "space" | "whitespace" => Some(ByteSet::space()),
+        "z" | "separator" | "zs" | "spaceseparator" => Some(ByteSet::of_byte(0x20)),
+        "zl" | "lineseparator" | "zp" | "paragraphseparator" => Some(ByteSet::empty()),
+        "c" | "other" | "cc" | "control" => {
+            let mut set = ByteSet::of_range(0, 0x1f);
+            set.add(0x7f);
+            Some(set)
+        }
+        "p" | "punctuation" | "punct" => Some(ByteSet::punct()),
+        "s" | "symbol" | "sm" | "sc" | "sk" | "so" => None,
+        "xdigit" | "hexdigit" | "asciihexdigit" => Some(ByteSet::xdigit()),
+        "blank" => Some(ByteSet::hspace()),
+        "graph" => Some(ByteSet::of_range(0x21, 0x7e)),
+        "print" => Some(ByteSet::printable()),
+        "ascii" => Some(ByteSet::ascii()),
+        "any" => Some(ByteSet::full()),
+        _ => None,
+    };
+    match base {
+        Some(set) => {
+            if negated {
+                (set.complement(), false)
+            } else {
+                (set, false)
+            }
+        }
+        None => (ByteSet::full(), true),
+    }
+}
+
 fn push_node(items: &mut Vec<Node>, node: Node) {
     match node {
         Node::Empty => {}
+        Node::Gap => items.push(Node::Gap),
+        Node::Assertion(inner) => items.push(Node::Assertion(inner)),
         Node::Literal(bytes, ci) if !bytes.is_empty() => {
             if let Some(Node::Literal(prev, prev_ci)) = items.last_mut() {
                 if *prev_ci == ci {
@@ -598,7 +1333,8 @@ enum Cond {
 
 fn node_cond(node: &Node) -> Cond {
     match node {
-        Node::Empty => Cond::None,
+        Node::Empty | Node::Gap => Cond::None,
+        Node::Assertion(inner) => node_cond(inner),
         Node::Literal(bytes, ci) => {
             if bytes.is_empty() {
                 Cond::None
@@ -717,6 +1453,7 @@ fn add_literal_bytes(set: &mut ByteSet, parts: &[Vec<u8>], ci: bool) {
 }
 
 enum MatcherKind {
+    All,
     Lit {
         parts: Vec<Vec<u8>>,
         finders: Vec<Finder<'static>>,
@@ -728,27 +1465,55 @@ enum MatcherKind {
 struct Matcher {
     kind: MatcherKind,
     passthrough_non_ascii: bool,
+    bypass_invalid_utf8: bool,
 }
 
 impl Matcher {
     fn from_cond(cond: Cond) -> Self {
         match cond {
             Cond::Lit { parts, ci } => {
+                if ci && parts.iter().any(|p| p.iter().any(|&b| b >= 0x80)) {
+                    let mut set = ByteSet::empty();
+                    for part in &parts {
+                        if part.iter().any(|&b| b >= 0x80) {
+                            set.union(&ByteSet::high());
+                        } else {
+                            for &b in part {
+                                set.add(b);
+                                if b.is_ascii_alphabetic() {
+                                    set.add(b ^ 32);
+                                }
+                            }
+                        }
+                    }
+                    return Self {
+                        kind: MatcherKind::Class(set),
+                        passthrough_non_ascii: true,
+                        bypass_invalid_utf8: false,
+                    };
+                }
                 let finders = if ci {
                     Vec::new()
                 } else {
                     parts.iter().map(|p| Finder::new(p).into_owned()).collect()
                 };
+                let bypass_invalid_utf8 = !ci && parts.iter().any(|p| p.iter().any(|&b| b >= 0x80));
                 Self {
                     kind: MatcherKind::Lit { parts, finders, ci },
                     passthrough_non_ascii: ci,
+                    bypass_invalid_utf8,
                 }
             }
             Cond::Class(set) => Self {
                 kind: MatcherKind::Class(set),
                 passthrough_non_ascii: true,
+                bypass_invalid_utf8: false,
             },
-            Cond::None => unreachable!(),
+            Cond::None => Self {
+                kind: MatcherKind::All,
+                passthrough_non_ascii: false,
+                bypass_invalid_utf8: false,
+            },
         }
     }
 
@@ -761,6 +1526,7 @@ impl Matcher {
             return true;
         }
         match &self.kind {
+            MatcherKind::All => true,
             MatcherKind::Lit { parts, finders, ci } => {
                 if *ci {
                     parts.iter().any(|p| find_ascii_ci(line, p))
@@ -962,15 +1728,11 @@ fn include_match(path: &[u8], include: &[u8]) -> bool {
 }
 
 fn parse_condition(pattern: &[u8], ignore_case: bool) -> Result<Cond, ()> {
-    if pattern.is_empty() || pattern.len() > 500 || !pattern.iter().all(|&b| b < 0x80) {
+    if pattern.is_empty() || pattern.len() > 500 || std::str::from_utf8(pattern).is_err() {
         return Err(());
     }
     let ast = Parser::new(pattern, ignore_case).parse()?;
-    let cond = node_cond(&ast);
-    if matches!(cond, Cond::None) {
-        return Err(());
-    }
-    Ok(cond)
+    Ok(node_cond(&ast))
 }
 
 fn git_files(root: &Path, target: &OsStr) -> Result<Vec<Vec<u8>>, String> {
@@ -1031,7 +1793,8 @@ fn scan_stream(file: &mut File, rel: &[u8], matcher: &Matcher) -> Option<Vec<u8>
         while let Some(idx) = memchr::memchr(b'\n', &pending[start..]) {
             let end = start + idx;
             let line = &pending[start..end];
-            if matcher.is_candidate(line, false) {
+            let force = matcher.bypass_invalid_utf8 && std::str::from_utf8(line).is_err();
+            if force || matcher.is_candidate(line, false) {
                 emit_line(&mut out, rel, lineno, line);
             }
             lineno += 1;
@@ -1041,8 +1804,11 @@ fn scan_stream(file: &mut File, rel: &[u8], matcher: &Matcher) -> Option<Vec<u8>
             pending.drain(..start);
         }
     }
-    if !pending.is_empty() && matcher.is_candidate(&pending, false) {
-        emit_line(&mut out, rel, lineno, &pending);
+    if !pending.is_empty() {
+        let force = matcher.bypass_invalid_utf8 && std::str::from_utf8(&pending).is_err();
+        if force || matcher.is_candidate(&pending, false) {
+            emit_line(&mut out, rel, lineno, &pending);
+        }
     }
     Some(out)
 }
@@ -1099,9 +1865,12 @@ fn scan_file(path: &Path, rel: &[u8], matcher: &Matcher) -> Vec<u8> {
     // buffer first so a rare pattern avoids a per-line scan and newline walk.
     // A non-ASCII file under a case-insensitive/class condition must be walked
     // because its non-ASCII lines are always candidates.
-    let must_walk = matcher.needs_passthrough() && !file_ascii;
-    if !must_walk && !matcher.is_candidate(buf, true) {
-        return Vec::new();
+    let bypass_invalid = matcher.bypass_invalid_utf8 && std::str::from_utf8(buf).is_err();
+    if !bypass_invalid {
+        let must_walk = matcher.needs_passthrough() && !file_ascii;
+        if !must_walk && !matcher.is_candidate(buf, true) {
+            return Vec::new();
+        }
     }
     let mut out = Vec::new();
     let mut start = 0usize;
@@ -1116,7 +1885,8 @@ fn scan_file(path: &Path, rel: &[u8], matcher: &Matcher) -> Vec<u8> {
             None => (len, len),
         };
         let line = &buf[start..line_end];
-        if matcher.is_candidate(line, file_ascii) {
+        let force = bypass_invalid && std::str::from_utf8(line).is_err();
+        if force || matcher.is_candidate(line, file_ascii) {
             emit_line(&mut out, rel, lineno, line);
         }
         lineno += 1;
@@ -1219,21 +1989,20 @@ mod tests {
     fn optional_pieces_are_not_required() {
         let c = cond(r"(?:foo)?bar", false);
         assert_eq!(lit_parts(&c), vec!["bar"]);
-        assert!(parse_condition(b"a*", false).is_err());
-        assert!(parse_condition(b"^$", false).is_err());
+        for pattern in ["a*", "^$", "(?!foo)", "(?R)"] {
+            assert!(matches!(cond(pattern, false), Cond::None));
+        }
+        let all = Matcher::from_cond(Cond::None);
+        assert!(all.is_candidate(b"", true));
+        assert!(all.is_candidate(b"anything", true));
     }
 
     #[test]
     fn class_and_escaped_classes_produce_byte_sets() {
         for pattern in ["[0-9]+", r"\d+", "[[:digit:]]"] {
-            let parsed = parse_condition(pattern.as_bytes(), false);
-            if pattern.contains("[:") {
-                assert!(parsed.is_err(), "POSIX class must fall back");
-            } else {
-                match parsed.expect("class supported") {
-                    Cond::Class(set) => assert_eq!(set.count(), 10),
-                    other => panic!("not a class: {other:?}"),
-                }
+            match parse_condition(pattern.as_bytes(), false).expect("class supported") {
+                Cond::Class(set) => assert_eq!(set.count(), 10),
+                other => panic!("not a class: {other:?}"),
             }
         }
         match cond(r"[a-z]+", true) {
@@ -1244,20 +2013,48 @@ mod tests {
 
     #[test]
     fn unsupported_constructs_refuse_instead_of_guessing() {
-        for pattern in [
-            r"(?=foo)bar",
-            r"(?<=foo)bar",
-            r"(a)\1",
-            r"\x{263A}",
-            r"\x80",
-            r"\p{L}",
-            r"(?x)foo bar",
-            "caf\u{00e9}",
-        ] {
+        for pattern in [r"\10", r"\N{LATIN SMALL LETTER A}", "[[:bogus:]]"] {
             assert!(
                 parse_condition(pattern.as_bytes(), false).is_err(),
                 "expected fallback for {pattern}"
             );
+        }
+    }
+
+    #[test]
+    fn lookarounds_backrefs_groups_and_extended_mode_are_supported() {
+        assert_eq!(lit_parts(&cond("foo(?=bar)", false)), vec!["foo"]);
+        assert_eq!(lit_parts(&cond("(?<=foo)bar", false)), vec!["foo"]);
+        assert_eq!(lit_parts(&cond(r"(a)\1", false)), vec!["a"]);
+        assert_eq!(lit_parts(&cond(r"(x)foo\1bar", false)), vec!["xfoo"]);
+        assert_eq!(lit_parts(&cond(r"foo(?(1)xxx)bar", false)), vec!["foo"]);
+        assert_eq!(lit_parts(&cond(r"(?<x>foo)\k<x>", false)), vec!["foo"]);
+        assert_eq!(
+            lit_parts(&cond(
+                r"(?x) foo  bar # note
+ baz",
+                false
+            )),
+            vec!["foobarbaz"]
+        );
+        assert_eq!(lit_parts(&cond(r"(a)(?(1)b|c)", false)), vec!["a"]);
+        assert_eq!(lit_parts(&cond(r"(?:\Qfoo.bar\E)", false)), vec!["Qfoo"]);
+    }
+
+    #[test]
+    fn unicode_literals_and_properties_are_supported() {
+        let exact = Matcher::from_cond(cond("caf\u{00e9}", false));
+        assert!(exact.is_candidate("caf\u{00e9}".as_bytes(), true));
+        assert!(!exact.is_candidate(b"cafe", true));
+        let ci = Matcher::from_cond(cond("caf\u{00e9}", true));
+        assert!(ci.is_candidate("CAF\u{00c9}".as_bytes(), false));
+        match cond(r"\p{L}+", false) {
+            Cond::Class(set) => assert_eq!(set.count(), 52),
+            other => panic!("not a class: {other:?}"),
+        }
+        match cond(r"[\x{263A}]", false) {
+            Cond::Class(set) => assert!(set.contains(0x80)),
+            other => panic!("not a class: {other:?}"),
         }
     }
 
