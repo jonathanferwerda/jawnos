@@ -56,6 +56,7 @@ SITE_SOURCE = "browser"
 MIN_SPAN_MS = 1000
 MAX_SPAN_MS = 12 * 60 * 60 * 1000
 FLUSH_SECONDS = 30
+JSON_REPLY_LIMIT = 2 * 1024 * 1024
 MAX_PENDING = 1000
 SITE_PROBE_TTL_MS = 60_000
 X11_POLL_SECONDS = 1.0
@@ -675,7 +676,7 @@ class ManagerClient:
         for attempt in (0, 1):
             raw, status = self._fetch(path, body,
                                       "application/x-www-form-urlencoded",
-                                      timeout=timeout)
+                                      limit=JSON_REPLY_LIMIT, timeout=timeout)
             value, ok = self._decode_json(raw)
             if ok:
                 return value
@@ -717,7 +718,8 @@ class ManagerClient:
         poll can try again.
         """
         for attempt in (0, 1):
-            raw, status = self._fetch(path, None, None, timeout=timeout)
+            raw, status = self._fetch(path, None, None,
+                                      limit=JSON_REPLY_LIMIT, timeout=timeout)
             value, ok = self._decode_json(raw)
             if ok:
                 return value

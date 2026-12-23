@@ -356,6 +356,22 @@ class ManagerClientRetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(resets, [1])
 
+    def test_json_requests_read_the_large_lock_reply(self):
+        client = self.client()
+        seen = []
+
+        def fetch(path, body=None, content_type=None, limit=65536, timeout=None):
+            seen.append(limit)
+            return b'{"ok": 1}', 200
+
+        client._fetch = fetch
+        self.assertEqual(client.post_form("/manager/lock_session", {"scope": "all"}),
+                         {"ok": 1})
+        self.assertEqual(client.get_json("/manager/security/padlock_state"),
+                         {"ok": 1})
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(limit >= usage.JSON_REPLY_LIMIT for limit in seen))
+
     def test_no_answer_returns_none_without_resetting(self):
         client = self.client()
         resets = []

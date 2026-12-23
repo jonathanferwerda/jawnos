@@ -227,7 +227,9 @@ The whole-house (`--scope all`) peer relay runs in a background subprocessor,
 so an unreachable peer's timeout never holds up the lock reply or the driver's
 prompt. `ManagerClient` drops a stale session that answers with HTML or an
 unauthorized status (401/403/423) and retries once,
-so a manager restart during a lock does not stall the unlock poll. A local
+so a manager restart during a lock does not stall the unlock poll. JSON
+replies are read up to 2 MB (`JSON_REPLY_LIMIT`), because the lock reply
+carries the rendered locked screen (~350 KB with the padlock art). A local
 `swaylock` also works with the protocol but has no house handshake.
 
 `jawnos-idle --source auto` picks the compositor when its socket exists and
