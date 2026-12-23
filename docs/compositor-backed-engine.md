@@ -337,9 +337,23 @@ with no GPU.
   `perl scripts/engine_clock_bridge.pl`; the native screen spawns no web-engine
   process (the session's Qt WebEngine belongs to the separately running desktop
   app).
-- Measure CPU/PSS on the laptop and phone, touch/keyboard/IME and lifecycle on
-  the phone, and confirm zero idle frames and no web-engine process when only
-  the native screen is open (table done above).
+- **Phone idle measurement (2026-12-23, SM-S721W, Android 17, app
+  0.118.546 / build 1544, native Clock activity):** with the app force-stopped
+  and only `JawnNativeClockActivity` launched (1080x2340 surface),
+  `dumpsys meminfo` reported **TOTAL PSS 127,868 kB → 102,716 kB** and **TOTAL
+  RSS 197,949 kB → 164,817 kB** across startup and settled reads, with
+  **WebViews: 0** (no web-engine process in the app). Steady idle CPU was
+  **~122 clock ticks / 30 s (~4.1% of one core)**, the same as a paused 30 s
+  sample (123 ticks), so the native activity's 1 s tick and 15 s state fetch
+  add no measurable CPU above the app-process baseline; the first 31 s
+  warm-up sample used 300 ticks (~9.7%) while the initial 401 cookie remint
+  settled. A Refresh tap (`input tap` on the bottom-right button) re-fetched
+  state (`setState=1 present=0`, unchanged); HOME paused the activity and
+  relaunching it re-attached the 1080x2340 surface and re-read the state. The
+  Clock screen has no text field, so no IME path was exercised.
+- Remaining: measure the Clock screen on the laptop, finish the slice 0
+  baselines (phone background/active/battery, table probes), and run the
+  time-boxed Servo spike.
 
 **Exit:** B checkpoint signed off: a native screen reaches parity on all three
 machines and beats the current idle cost. After this, effort moves to A.
@@ -512,7 +526,6 @@ runnable host, the Android adapter and the first native Clock screen
 (`src/clock.rs` and `examples/clock.rs`). The Clock screen is verified on the
 table and on the phone (SM-S721W, build 1544 / 0.118.546); the laptop stays on
 XFCE/X11 with only the headless compositor run measured. Next is measuring the
-Clock screen's CPU/PSS on the laptop and phone, phone input/IME and lifecycle,
-the laptop check, the remaining slice 0 baselines (phone
+Clock screen's CPU/PSS on the laptop, the remaining slice 0 baselines (phone
 background/active/battery, table probes), and the time-boxed Servo spike so
 A's foundation is decided by measurement.
