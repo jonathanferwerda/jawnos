@@ -224,8 +224,8 @@ impl Page {
         RouteBridge::new(transport).install(runtime)
     }
 
-    /// Install storage/cookies for `url` and the route bridge, then evaluate
-    /// the page's scripts.
+    /// Install storage/cookies/fetch host functions for `url` and the route
+    /// bridge, then evaluate the page's scripts.
     pub fn run_scripts_with_routes<T: RouteTransport + Send + 'static>(
         &self,
         url: &str,
@@ -233,6 +233,7 @@ impl Page {
         transport: T,
     ) -> Result<(), JsError> {
         self.install_storage_host_functions(url, runtime)?;
+        self.install_network_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -443,8 +444,9 @@ mod tests {
         page.run_scripts_with_routes("https://example.com/app", &mut runtime, Echo)
             .unwrap();
         assert!(runtime.evals[0].contains("globalThis.localStorage"));
-        assert_eq!(runtime.evals[1], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[2], "first()");
+        assert!(runtime.evals[1].contains("globalThis.fetch"));
+        assert_eq!(runtime.evals[2], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[3], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

@@ -713,9 +713,13 @@ channel) remain.
   `jawnos.route(name, params)` over the host function;
   `SpiderMonkeyRuntime::with_route_bridge`/`with_default_route_bridge` (and
   `install_route_bridge`) hand the bridge to the SpiderMonkey backend, and
-  `Page::install_route_bridge`/`run_scripts_with_routes` install storage and
-  routes before page script. Tests: the crate's route tests (including
-  SpiderMonkey evaluating `jawnos.route`), `t/2109-engine-route-bridge.t` and
+  `Page::install_route_bridge`/`run_scripts_with_routes` install storage,
+  cookies, fetch and routes before page script. `examples/route_page.rs`
+  (feature `spidermonkey`) is the engine host proof: it builds the runtime with
+  `with_default_route_bridge()`, runs a page with `Page::run_scripts_for_url`
+  and prints the route result (`--resolve` uses the bridge's resolve mode for
+  offline smoke tests). Tests: the crate's route tests (including SpiderMonkey
+  evaluating `jawnos.route`), `t/2109-engine-route-bridge.t` and
   `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (widget/role set,
   per-window solo/coordinator switch, app ports), hardening the SpiderMonkey

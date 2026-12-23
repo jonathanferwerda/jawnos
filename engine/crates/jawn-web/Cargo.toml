@@ -13,6 +13,12 @@ path = "src/lib.rs"
 [dependencies]
 jawn-ui = { path = "../jawn-ui" }
 
+[[example]]
+# Runs a real page with the typed route bridge installed on SpiderMonkey.
+name = "route_page"
+path = "examples/route_page.rs"
+required-features = ["spidermonkey"]
+
 [features]
 default = []
 # Present the page in a Wayland toplevel through the jawn-ui host adapter.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6958 - engine: wire a route-bridge page host example on SpiderMonkey
 - v0.1.6957 - compositor: keep an X11 window close from segfaulting the session
 - v0.1.6956 - engines: stage jawn-web/jawn-ui hosts and rebuild whisper vulkan on change
 - v0.1.6955 - engine: jawn-web WebSocket RFC 6455 client and XMLHttpRequest
