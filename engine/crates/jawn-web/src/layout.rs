@@ -6,10 +6,10 @@
 //! containers (`flex-direction` row/column and their reverses, `justify-content`,
 //! `align-items`, `gap`, `flex-grow`/`flex-shrink`/`flex-basis`) and inline text
 //! runs with simple whitespace collapsing and word wrapping; an inline element
-//! paints its own background/border/padding box behind its run on each line.
-//! Backgrounds and borders become scene fills and text becomes scene text
-//! nodes, so the same damage/idle/host machinery in `jawn-ui` presents
-//! `jawn-web` output.
+//! paints its own background/border/padding box behind its run on each line
+//! and an `inline-block` element is an atomic box on a line. Backgrounds and
+//! borders become scene fills and text becomes scene text nodes, so the same
+//! damage/idle/host machinery in `jawn-ui` presents `jawn-web` output.
 
 use jawn_ui::{text_size, Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
@@ -210,6 +210,10 @@ impl<'a> Layout<'a> {
                             width,
                             out,
                         );
+                    } else if style.display == Display::InlineBlock {
+                        let atomic =
+                            self.inline_block_atomic(element, ancestors, &style, width);
+                        inline.push(InlineItem::Atomic(atomic));
                     } else {
                         self.collect_inline(
                             element,
@@ -218,6 +222,7 @@ impl<'a> Layout<'a> {
                             &mut inline,
                             &mut spans,
                             None,
+                            width,
                         );
                     }
                 }
@@ -323,6 +328,41 @@ impl<'a> Layout<'a> {
         );
         out.extend(children);
         margin.top + box_height + margin.bottom
+    }
+
+    /// Lay out an `inline-block` element at the origin: shrink-to-fit or its
+    /// declared width (clamped to the line), with its own block box painted.
+    fn inline_block_atomic(
+        &mut self,
+        element: &Element,
+        ancestors: &[&Element],
+        style: &ComputedStyle,
+        basis: i32,
+    ) -> InlineAtomic {
+        let intrinsic = self.intrinsic_content_width(element, style, ancestors, basis);
+        let mut content_width = match style.width {
+            Some(width) => resolve_length(width, basis),
+            None => intrinsic,
+        };
+        if let Some(min_width) = style.min_width {
+            content_width = content_width.max(resolve_length(min_width, basis));
+        }
+        if let Some(max_width) = style.max_width {
+            content_width = content_width.min(resolve_length(max_width, basis));
+        }
+        let fit = (basis - outer_horizontal(style)).max(0);
+        let content_width = content_width.min(fit);
+        let mut sized = *style;
+        sized.width = Some(Length::Px(content_width));
+        let mut next = ancestors.to_vec();
+        next.push(element);
+        let mut nodes = Vec::new();
+        let outer_height = self.layout_block(element, &sized, &next, 0, 0, basis, &mut nodes);
+        InlineAtomic {
+            width: content_width + outer_horizontal(style),
+            height: outer_height,
+            nodes,
+        }
     }
 
     fn layout_flex_children(
@@ -804,13 +844,14 @@ impl<'a> Layout<'a> {
     }
 
     fn collect_inline(
-        &self,
+        &mut self,
         element: &Element,
         ancestors: &[&Element],
         style: &ComputedStyle,
         out: &mut Vec<InlineItem>,
         spans: &mut Vec<InlineSpan>,
         parent: Option<usize>,
+        basis: i32,
     ) {
         if element.tag == "br" {
             out.push(InlineItem::Break);
@@ -841,6 +882,16 @@ impl<'a> Layout<'a> {
                     if child_style.display == Display::None {
                         continue;
                     }
+                    if child_style.display == Display::InlineBlock {
+                        let atomic = self.inline_block_atomic(
+                            child_element,
+                            &next,
+                            &child_style,
+                            basis,
+                        );
+                        out.push(InlineItem::Atomic(atomic));
+                        continue;
+                    }
                     self.collect_inline(
                         child_element,
                         &next,
@@ -848,6 +899,7 @@ impl<'a> Layout<'a> {
                         out,
                         spans,
                         Some(span),
+                        basis,
                     );
                 }
             }
@@ -858,6 +910,14 @@ impl<'a> Layout<'a> {
 enum InlineItem {
     Text(String, Color, i32, Option<usize>),
     Break,
+    Atomic(InlineAtomic),
+}
+
+/// One `inline-block` fragment laid out at the origin and offset onto its line.
+struct InlineAtomic {
+    width: i32,
+    height: i32,
+    nodes: Vec<Node>,
 }
 
 struct InlineSpan {
@@ -875,6 +935,10 @@ struct Piece {
     scale: i32,
     width: i32,
     span: Option<usize>,
+    /// The inline-block fragment's outer height (0 for a text piece).
+    height: i32,
+    /// Scene nodes for an atomic inline-block piece.
+    nodes: Option<Vec<Node>>,
 }
 
 struct LineState {
@@ -905,6 +969,8 @@ impl LineState {
                 scale,
                 width: space_width,
                 span: self.pending_span.or(span),
+                height: 0,
+                nodes: None,
             });
             self.width += space_width;
         }
@@ -917,6 +983,8 @@ impl LineState {
             scale,
             width,
             span,
+            height: 0,
+            nodes: None,
         });
         self.width += width;
         self.max_scale = self.max_scale.max(scale);
@@ -931,7 +999,6 @@ impl LineState {
         spans: &[InlineSpan],
         out: &mut Vec<Node>,
     ) -> i32 {
-        let line_height = self.max_scale * (GLYPH_HEIGHT + 1);
         let offset = match align {
             TextAlign::Left => 0,
             TextAlign::Center => (available - self.width) / 2,
@@ -945,13 +1012,19 @@ impl LineState {
             cursor += piece.width;
             placed.push((start, piece));
         }
+        let line_height = placed
+            .iter()
+            .map(|(_, piece)| piece.height)
+            .fold(self.max_scale * (GLYPH_HEIGHT + 1), |height, piece_height| {
+                height.max(piece_height)
+            });
         // Each inline element paints one box around its run on this line;
         // a nested span's run also extends its ancestors' runs.
         let mut extents: Vec<(usize, i32, i32)> = Vec::new();
         for (start, piece) in &placed {
             let mut span = match piece.span {
-                Some(span) => span,
-                None => continue,
+                Some(span) if piece.nodes.is_none() => span,
+                _ => continue,
             };
             loop {
                 let end = *start + piece.width;
@@ -990,7 +1063,16 @@ impl LineState {
             let border_color = inline.border_color.unwrap_or(inline.color);
             paint_border(box_x, box_y, box_width, box_height, border, border_color, out);
         }
-        for (start, piece) in placed {
+        for (start, mut piece) in placed {
+            if let Some(nodes) = piece.nodes.take() {
+                for mut node in nodes {
+                    let bounds = node.bounds;
+                    node.bounds =
+                        Rect::new(bounds.x + start, bounds.y + y, bounds.width, bounds.height);
+                    out.push(node);
+                }
+                continue;
+            }
             if piece.text.trim().is_empty() {
                 continue;
             }
@@ -1066,6 +1148,18 @@ fn layout_inline(
             InlineItem::Text(text, color, scale, span) => {
                 feed_text(text, *color, *scale, *span, width, &mut current, &mut lines);
             }
+            InlineItem::Atomic(atomic) => {
+                emit_atomic(
+                    InlineAtomic {
+                        width: atomic.width,
+                        height: atomic.height,
+                        nodes: atomic.nodes.clone(),
+                    },
+                    width,
+                    &mut current,
+                    &mut lines,
+                );
+            }
         }
     }
     if !current.pieces.is_empty() || lines.is_empty() {
@@ -1076,6 +1170,47 @@ fn layout_inline(
         cursor += line.finish(x, y + cursor, width, align, spans, out);
     }
     cursor
+}
+
+fn emit_atomic(
+    atomic: InlineAtomic,
+    width: i32,
+    current: &mut LineState,
+    lines: &mut Vec<LineState>,
+) {
+    let space_width = if current.pending_space && !current.pieces.is_empty() {
+        text_size(" ", 1).0
+    } else {
+        0
+    };
+    if !current.pieces.is_empty() && current.width + space_width + atomic.width > width {
+        lines.push(std::mem::replace(current, LineState::new()));
+    }
+    if current.pending_space && !current.pieces.is_empty() {
+        let space_width = text_size(" ", 1).0;
+        current.pieces.push(Piece {
+            text: " ".into(),
+            color: Color::BLACK,
+            scale: 1,
+            width: space_width,
+            span: current.pending_span,
+            height: 0,
+            nodes: None,
+        });
+        current.width += space_width;
+    }
+    current.pending_space = false;
+    current.pending_span = None;
+    current.width += atomic.width;
+    current.pieces.push(Piece {
+        text: String::new(),
+        color: Color::BLACK,
+        scale: 1,
+        width: atomic.width,
+        span: None,
+        height: atomic.height,
+        nodes: Some(atomic.nodes),
+    });
 }
 
 fn feed_text(
@@ -1528,5 +1663,34 @@ mod tests {
         assert_eq!(frame.pixel(a, 7), Color::rgba(0, 255, 0, 255), "inner over outer");
         assert_eq!(frame.pixel(a + b + 1, 7), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(a + b + 2, 7), Color::WHITE);
+    }
+
+    #[test]
+    fn inline_block_sits_on_the_line_as_an_atomic_box() {
+        let document = parse("<p>a<span class=\"b\">B</span>c</p>");
+        let sheet = StyleSheet::parse(
+            ".b { display: inline-block; padding: 1px; border: 1px solid #0000ff; background: #ff0000; }",
+        );
+        let scene = render_scene(&document, &sheet, 60, 20);
+        let frame = render_frame(&document, &sheet, 60, 20);
+        let a = jawn_ui::text_size("a", 1).0;
+        let b = jawn_ui::text_size("B", 1).0;
+        let block_width = b + 4;
+        assert_eq!(frame.pixel(a, 0), Color::rgba(0, 0, 255, 255), "box border");
+        assert_eq!(frame.pixel(a + 1, 1), Color::rgba(255, 0, 0, 255), "box background");
+        let texts = scene_text_nodes(&scene);
+        let c = texts.iter().find(|(_, text, ..)| text == "c").expect("c drawn");
+        assert_eq!(c.0.x, a + block_width, "text after the atomic box");
+    }
+
+    #[test]
+    fn inline_block_uses_declared_width_and_clamps_to_the_line() {
+        let document = parse("<p><span class=\"b\"></span></p>");
+        let sheet = StyleSheet::parse(
+            ".b { display: inline-block; width: 20px; height: 6px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::WHITE);
     }
 }

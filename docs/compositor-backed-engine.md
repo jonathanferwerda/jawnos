@@ -518,17 +518,21 @@ channel) remain.
   `src/layout.rs` resolves percentages against the containing block's content
   width, clamps with the min/max widths, centres a declared width between auto
   margins, sizes the border box from the content width, paints the four border
-  strips inside the margin and outside the padding, and paints each inline
+  strips inside the margin and outside the padding, paints each inline
   element's background/border/padding box around its run on each line (nested
-  spans extend their ancestors and paint outer first). Tests: the crate's
-  border/width/margin/inline tests (`parses_percent_and_min_max_widths`,
+  spans extend their ancestors and paint outer first), and lays out a
+  `display: inline-block` element as an atomic box on the line (shrink-to-fit
+  or its declared width, clamped to the line, with its own block box painted).
+  Tests: the crate's border/width/margin/inline tests (`parses_percent_and_min_max_widths`,
   `percentage_width_resolves_against_the_containing_block`,
   `min_and_max_width_clamp_the_resolved_width`, `parses_auto_horizontal_margins`,
   `auto_horizontal_margins_center_a_declared_width`,
   `inline_span_paints_background_border_and_padding`,
-  `nested_inline_spans_paint_outer_first_and_padding_extends_the_box`) and
-  `t/2105-jawn-web-engine.t`. Inline-block, floats, percentage padding/margins
-  and the text stack remain.
+  `nested_inline_spans_paint_outer_first_and_padding_extends_the_box`,
+  `inline_block_sits_on_the_line_as_an_atomic_box`,
+  `inline_block_uses_declared_width_and_clamps_to_the_line`) and
+  `t/2105-jawn-web-engine.t`. Floats, percentage padding/margins and the text
+  stack remain.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),
@@ -549,7 +553,7 @@ channel) remain.
   `flex_text_children_become_anonymous_items`,
   `parses_flex_display_direction_alignment_and_gap`,
   `parses_flex_grow_shrink_basis_and_shorthand`) and `t/2105-jawn-web-engine.t`.
-  Flex wrap, grid, floats and inline-block remain.
+  Flex wrap, grid and floats remain.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -585,8 +589,7 @@ channel) remain.
   tests (feature build) and `t/2105-jawn-web-engine.t`.
   per-window solo/coordinator switch, app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth (inline-block, floats, flex wrap, grid, percentage padding/margins,
-  text stack),
+  breadth (floats, flex wrap, grid, percentage padding/margins, text stack),
   images/replaced elements, form control layout/focus/IME,
   networking/fetch/WebSocket, storage/cookies, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.

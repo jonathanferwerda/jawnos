@@ -18,6 +18,8 @@ use crate::html::Element;
 pub enum Display {
     Block,
     Inline,
+    /// An inline-level block box laid out as an atomic item on a line.
+    InlineBlock,
     None,
     /// A block-level flex container (`flex` and `inline-flex` share this).
     Flex,
@@ -213,7 +215,8 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
     match property {
         "display" => match value.to_ascii_lowercase().as_str() {
             "block" | "flow-root" => style.display = Display::Block,
-            "inline" | "inline-block" => style.display = Display::Inline,
+            "inline" => style.display = Display::Inline,
+            "inline-block" => style.display = Display::InlineBlock,
             "none" => style.display = Display::None,
             "flex" | "inline-flex" => style.display = Display::Flex,
             _ => {}
@@ -843,6 +846,9 @@ mod tests {
         assert_eq!(default_display("div"), Display::Block);
         assert_eq!(default_display("span"), Display::Inline);
         assert_eq!(default_display("style"), Display::None);
+        let sheet = StyleSheet::parse("span { display: inline-block }");
+        let style = compute_style(&el("span", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.display, Display::InlineBlock);
     }
 
     #[test]
