@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-23
 
+- v0.1.6913 - downloads: the app release names 0.118.547 (jawnos-app-1545-0.118.547.apk)
 - v0.1.6912 - docs: record the phone native Clock measurement
 - v0.1.6911 - compositor: content views, solo mode, occlusion and Guide page readback
 - v0.1.6910 - agent-write-mcp: lex shell commands for the run grep bounce
