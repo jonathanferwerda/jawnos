@@ -54,7 +54,8 @@ registry/stack interleaving, the first window chrome/animations slice, and the
 page content-surface binding (app_id prefix, placement/stacking/focus and
 per-window page capture), then output layout config (mode/position/scale), the
 `outputs`/`output` IPC and `jawnos-display` on the compositor session, and the
-clean-exit fixes (XWayland seat setter and the shutdown guard).
+clean-exit fixes (XWayland seat setter and the shutdown guard) and the X11
+close crash fix (scene-tree guards and animation reset).
 
 ## Build and run
 
@@ -338,7 +339,10 @@ ssh table 'sudo systemctl restart --no-block lightdm'
 
 Do **not** use `swaymsg`/`sway` in the compositor session; use the IPC socket
 or `desktop_x11.pl`. If the session fails, capture process list and
-`journalctl` output before restoring.
+`journalctl` output before restoring. When restoring the AccountsService
+file, refresh its cached value (restart `accounts-daemon` or set `XSession`
+over D-Bus) before restarting LightDM; copying the file alone can leave
+LightDM relaunching the compositor.
 
 Test run 2026-12-22: the compositor session started under LightDM with
 compositor, services, polkit, wallpaper, shell, idle, desktop; layer-shell bar
@@ -366,6 +370,23 @@ rows; `jawnos-display --list`/`--once`/`--cycle` used the IPC pair (cycle
 Found and fixed here: clean exit segfaulted in `wlr_xwayland_destroy` (from a
 direct `xwayland->seat` write) and in `output_destroy` after the scene was
 freed; `jawnos-compositor-ctl status` printed nothing.
+
+Live compositor session 2026-12-23 (table, v0.1.6947, LightDM): the compositor,
+services, polkit, wallpaper, shell, idle, usage and desktop started;
+`/run/user/1000/jawnos-compositor.sock` appeared; output DP-3 ran at 1366x768
+(configured) with `usable [0,30,1366,738]`; `jawnos-compositor-ctl status` /
+`outputs` and `desktop_x11.pl --status`/`--windows` (`backend: jawnos`)
+worked; a live `foot` mapped as focused native id 2. XWayland was lazy on
+`:0`; a ctypes Xlib probe window (`xprobe`) mapped as focused native id 3.
+Closing that X11 window segfaulted the compositor at `x11_surface_dissociate`
+-> `apply_wm` -> `restack_windows` (NULL `scene_tree` after `x11_clear_scene`)
+and orphaned the session's helpers; fixed here and verified headless (the X11
+probe maps and closes, the compositor stays alive, `SIGTERM` exits 0 and
+removes the socket). The selection files were then restored and LightDM
+started Sway again, but restore needs the AccountsService value refreshed: a
+bare file copy left `accounts-daemon` serving the old `XSession` and LightDM
+relaunched the compositor. The first session's orphaned wallpaper/idle helpers
+were killed by hand after the crash.
 
 Test run 2026-12-22 (live compositor session under LightDM): after rebuilding
 the stale compositor binary (`jawnos-compositor-session` builds only when the

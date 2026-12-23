@@ -334,7 +334,10 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   carries `user-session=jawnos` (a drop-in does not override that key), and the
   per-user choice is in AccountsService (`/var/lib/AccountsService/users/jawn`
   `XSession=jawnos`) and `~/.dmrc` (`Session=jawnos`); without those the greeter
-  still runs `startxfce4`.
+  still runs `startxfce4`. Switching the AccountsService file back from the
+  compositor also needs its cached value refreshed (restart `accounts-daemon`
+  or set `XSession` over D-Bus) before restarting LightDM; copying the file
+  alone can leave LightDM relaunching the compositor.
 - **Autologin needs the `autologin` group.** `/etc/pam.d/lightdm-autologin`
   requires the user in group `autologin` (`pam_succeed_if.so user ingroup
   autologin`); the table had no such group. `jawn` is now in `autologin` and

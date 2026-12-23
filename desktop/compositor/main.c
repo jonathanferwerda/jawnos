@@ -609,6 +609,11 @@ static int anim_tick(void *data) {
 		if (!toplevel->animating) {
 			continue;
 		}
+		if (toplevel->scene_tree == NULL) {
+			toplevel->animating = false;
+			toplevel->anim_open = false;
+			continue;
+		}
 		int64_t elapsed = now - toplevel->anim_start_ms;
 		double p = toplevel->anim_ms > 0
 			? (double)elapsed / (double)toplevel->anim_ms : 1.0;
@@ -641,6 +646,11 @@ static void start_move_anim(struct jw_toplevel *toplevel,
 		int from_x, int from_y, int to_x, int to_y, int ms,
 		bool opening) {
 	struct jw_server *server = toplevel->server;
+	if (toplevel->scene_tree == NULL) {
+		toplevel->animating = false;
+		toplevel->anim_open = false;
+		return;
+	}
 	if (!server->animate) {
 		toplevel->animating = false;
 		toplevel->anim_open = false;
@@ -782,7 +792,7 @@ static void restack_windows(struct jw_server *server) {
 		} else {
 			toplevel = toplevel_by_wm(server, rows[i].window->id);
 		}
-		if (toplevel != NULL) {
+		if (toplevel != NULL && toplevel->scene_tree != NULL) {
 			wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
 			if (toplevel->is_x11 && toplevel->x11_surface != NULL) {
 				wlr_xwayland_surface_restack(toplevel->x11_surface,
@@ -4032,6 +4042,8 @@ static void x11_clear_scene(struct jw_toplevel *toplevel) {
 		wlr_scene_node_destroy(&toplevel->scene_tree->node);
 		toplevel->scene_tree = NULL;
 	}
+	toplevel->animating = false;
+	toplevel->anim_open = false;
 	toplevel->scene_surface = NULL;
 	toplevel->frame_tree = NULL;
 	toplevel->frame_top = NULL;

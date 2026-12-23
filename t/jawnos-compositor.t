@@ -228,6 +228,12 @@ like($main_c, qr/wlr_xwayland_surface_configure\(toplevel->x11_surface,/,
 	'with geometry pushed back through XWM');
 like($main_c, qr/x11_surface_destroy/,
 	'and X11 window teardown removing the model row');
+like($main_c, qr/if \(toplevel != NULL && toplevel->scene_tree != NULL\) \{/,
+	'restack skips a dissociated X11 toplevel with no scene tree');
+like($main_c, qr/toplevel->animating = false;\n\ttoplevel->anim_open = false;\n\ttoplevel->scene_surface = NULL;/,
+	'X11 scene teardown clears the open/move animation state');
+like($main_c, qr/if \(toplevel->scene_tree == NULL\) \{\n\t\ttoplevel->animating = false;/,
+	'and the animation timer skips a toplevel without a scene tree');
 like($build, qr/"\$HERE\/input_config\.c"/,
 	'and the build compiles input_config.c');
 like($main_c, qr/wlr_scene_buffer_set_opacity\(ghost->buffer,/, 'closing ghosts fade out');
