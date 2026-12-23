@@ -160,6 +160,11 @@ is green; their builds are comparisons, not the base.
    included); `Dom::to_document` bakes form state for layout, and default
    control boxes, labels, selected options and check marks paint in
    `src/style.rs`/`src/layout.rs`.
+   **A2 cascade and form extras started 2026-12-23:** `Selector::matches_tree`
+   resolves sibling combinators and sibling pseudo-classes for the stylesheet
+   cascade; forms add `pattern` validation, `<select multiple>` values and
+   multi-pair `form_data`; multi-select labels join in layout and radio marks
+   paint as inset dots.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

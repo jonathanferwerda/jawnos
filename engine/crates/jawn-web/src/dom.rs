@@ -1285,8 +1285,10 @@ impl Dom {
             }
             "select" => {
                 if let Some(state) = self.form_state.get(&node) {
-                    if let Some(value) = &state.value {
-                        apply_selected_option(element, value);
+                    if let Some(values) = &state.values {
+                        apply_selected_values(element, values);
+                    } else if let Some(value) = &state.value {
+                        apply_selected_values(element, std::slice::from_ref(value));
                     }
                 }
             }
@@ -1437,12 +1439,18 @@ fn set_snapshot_attr(element: &mut Element, name: &str, value: Option<&str>) {
     }
 }
 
-fn apply_selected_option(element: &mut Element, wanted: &str) {
+fn apply_selected_values(element: &mut Element, wanted: &[String]) {
     let mut matched = false;
-    apply_selected_children(&mut element.children, wanted, &mut matched);
+    let single = wanted.len() <= 1;
+    apply_selected_children(&mut element.children, wanted, &mut matched, single);
 }
 
-fn apply_selected_children(nodes: &mut [HtmlNode], wanted: &str, matched: &mut bool) {
+fn apply_selected_children(
+    nodes: &mut [HtmlNode],
+    wanted: &[String],
+    matched: &mut bool,
+    single: bool,
+) {
     for node in nodes {
         if let HtmlNode::Element(child) = node {
             if child.tag == "option" {
@@ -1450,14 +1458,18 @@ fn apply_selected_children(nodes: &mut [HtmlNode], wanted: &str, matched: &mut b
                     .attr("value")
                     .map(|value| value.to_string())
                     .unwrap_or_else(|| child.text_content());
-                if !*matched && value == wanted {
+                let is_wanted =
+                    wanted.iter().any(|want| want == &value) && (!single || !*matched);
+                if is_wanted {
                     set_snapshot_attr(child, "selected", Some(""));
-                    *matched = true;
+                    if single {
+                        *matched = true;
+                    }
                 } else {
                     set_snapshot_attr(child, "selected", None);
                 }
             } else {
-                apply_selected_children(&mut child.children, wanted, matched);
+                apply_selected_children(&mut child.children, wanted, matched, single);
             }
         }
     }

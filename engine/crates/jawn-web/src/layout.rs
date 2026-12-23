@@ -100,14 +100,28 @@ fn collect_options<'a>(nodes: &'a [HtmlNode], out: &mut Vec<&'a Element>) {
     }
 }
 
-fn selected_option_text(select: &Element) -> Option<String> {
+fn select_label(select: &Element) -> Option<String> {
     let mut options = Vec::new();
     collect_options(&select.children, &mut options);
-    let chosen = options
+    let multiple = select.attr("multiple").is_some();
+    let chosen: Vec<&Element> = options
         .iter()
-        .find(|option| option.attr("selected").is_some())
-        .or_else(|| options.first())?;
-    Some(chosen.text_content())
+        .copied()
+        .filter(|option| option.attr("selected").is_some())
+        .collect();
+    if chosen.is_empty() {
+        if multiple {
+            return Some(String::new());
+        }
+        return options.first().map(|option| option.text_content());
+    }
+    Some(
+        chosen
+            .iter()
+            .map(|option| option.text_content())
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 /// The text a form control paints inside its box (input value/label, select
@@ -128,7 +142,7 @@ fn control_label(element: &Element) -> Option<String> {
                 _ => value.unwrap_or("").to_string(),
             })
         }
-        "select" => selected_option_text(element),
+        "select" => select_label(element),
         _ => None,
     }
 }
@@ -394,7 +408,7 @@ impl<'a> Layout<'a> {
             out,
         );
         if is_checkable_control(element) && element.attr("checked").is_some() {
-            let inset = 2;
+            let inset = if input_kind(element) == "radio" { 3 } else { 2 };
             let inner_width = (content_width - inset * 2).max(0);
             let inner_height = (content_height - inset * 2).max(0);
             if inner_width > 0 && inner_height > 0 {
@@ -1827,5 +1841,34 @@ mod tests {
         let hidden_doc = parse("<input type=\"hidden\" value=\"secret\">");
         let scene = render_scene(&hidden_doc, &sheet, 40, 20);
         assert!(scene_text_nodes(&scene).is_empty());
+    }
+
+    #[test]
+    fn cascade_matches_sibling_combinators_and_pseudo_classes() {
+        let document = parse("<div class=\"row\"><p>One</p><p>Two</p></div>");
+        let sheet = StyleSheet::parse(
+            ".row p:first-child { background: #ff0000; height: 8px; }\n\
+             .row p + p { background: #00ff00; height: 8px; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(30, 2), Color::rgba(255, 0, 0, 255), "first p red");
+        assert_eq!(frame.pixel(30, 10), Color::rgba(0, 255, 0, 255), "second p green");
+    }
+
+    #[test]
+    fn radio_check_marks_and_multiple_select_paint() {
+        let sheet = StyleSheet::parse("");
+        let radio_doc = parse("<input type=\"radio\" checked>");
+        let frame = render_frame(&radio_doc, &sheet, 20, 20);
+        assert_eq!(frame.pixel(3, 3), Color::WHITE, "radio dot is inset");
+        assert_eq!(frame.pixel(5, 5), Color::BLACK, "radio dot");
+
+        let multiple_doc = parse(
+            "<select multiple><option value=\"a\" selected>Alpha</option><option value=\"b\">Beta</option><option value=\"c\" selected>Gamma</option></select>",
+        );
+        let scene = render_scene(&multiple_doc, &sheet, 160, 24);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Alpha, Gamma");
     }
 }

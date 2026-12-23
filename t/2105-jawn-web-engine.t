@@ -148,6 +148,14 @@ like(read_file("$crate/src/net.rs"), qr/pub struct NativeTlsTransport/,
 	'the HTTPS transport is present');
 like(read_file("$crate/src/websocket.rs"), qr/pub fn connect_tls/,
 	'and WebSocket has a wss connection');
+like(read_file("$crate/src/css.rs"), qr/pub fn matches_tree/,
+	'selector matching resolves siblings in the parsed tree');
+like(read_file("$crate/src/forms.rs"), qr/pub fn selected_values/,
+	'multiple selects expose all selected values');
+like(read_file("$crate/src/forms.rs"), qr/fn matches_pattern/,
+	'pattern constraints validate text inputs');
+like(read_file("$crate/src/layout.rs"), qr/fn select_label/,
+	'and multiple select labels join');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -165,6 +173,8 @@ like($doc, qr/A2 selectors and observers started 2026-12-23/,
 	'and the selector/observer slice');
 like($doc, qr/A2 pseudo-classes and form-control painting started 2026-12-23/,
 	'and the pseudo-class/control painting slice');
+like($doc, qr/A2 cascade and form extras started 2026-12-23/,
+	'and the cascade/form extras slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -199,6 +209,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 pseudo-classes and form-control painting started 2026-12-23/,
 	'and its pseudo-class/control painting slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 cascade and form extras started 2026-12-23/,
+	'and its cascade/form extras slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -219,7 +232,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 24 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 29 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -254,6 +267,14 @@ SKIP: {
 		'the form control painting test ran');
 	like($out, qr/live_form_state_reaches_the_painted_frame/,
 		'the live form painting test ran');
+	like($out, qr/matches_tree_resolves_sibling_combinators_and_pseudo_classes/,
+		'the tree selector matching test ran');
+	like($out, qr/multiple_select_and_pattern_validate_and_collect_values/,
+		'the multiple-select/pattern test ran');
+	like($out, qr/cascade_matches_sibling_combinators_and_pseudo_classes/,
+		'the cascade sibling test ran');
+	like($out, qr/radio_check_marks_and_multiple_select_paint/,
+		'the radio/multiple-select painting test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/tcp_transport_fetches_a_plain_http_response/,

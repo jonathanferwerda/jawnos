@@ -11,7 +11,7 @@
 //! `Dom::matches`) resolves sibling combinators, sibling pseudo-classes, live
 //! form state and focus.
 
-use crate::html::Element;
+use crate::html::{Element, Node as HtmlNode};
 
 /// One `property: value` declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -316,6 +316,155 @@ impl Selector {
             }
             Combinator::AdjacentSibling | Combinator::GeneralSibling => false,
         }
+    }
+
+    /// True when the selector matches `element` in a parsed tree, with
+    /// `ancestors` ordered root to parent. Unlike [`Selector::matches`] this
+    /// resolves sibling combinators and sibling pseudo-classes from the
+    /// ancestor's children list, so the stylesheet cascade sees them too.
+    pub fn matches_tree(&self, element: &Element, ancestors: &[&Element]) -> bool {
+        if self.parts.is_empty() || self.combinators.len() + 1 != self.parts.len() {
+            return false;
+        }
+        self.match_tree_part(self.parts.len() - 1, element, ancestors)
+    }
+
+    fn match_tree_part(
+        &self,
+        index: usize,
+        element: &Element,
+        ancestors: &[&Element],
+    ) -> bool {
+        let target = ElementTreeTarget {
+            element,
+            ancestors,
+        };
+        if !self.parts[index].matches(&target) {
+            return false;
+        }
+        if index == 0 {
+            return true;
+        }
+        match self.combinators[index - 1] {
+            Combinator::Child => {
+                let Some((parent, above)) = ancestors.split_last() else {
+                    return false;
+                };
+                self.match_tree_part(index - 1, *parent, above)
+            }
+            Combinator::Descendant => {
+                for candidate_index in (0..ancestors.len()).rev() {
+                    let candidate = ancestors[candidate_index];
+                    if self.match_tree_part(index - 1, candidate, &ancestors[..candidate_index]) {
+                        return true;
+                    }
+                }
+                false
+            }
+            Combinator::AdjacentSibling => {
+                let Some(previous) = previous_element_sibling(element, ancestors) else {
+                    return false;
+                };
+                self.match_tree_part(index - 1, previous, ancestors)
+            }
+            Combinator::GeneralSibling => {
+                let mut previous = previous_element_sibling(element, ancestors);
+                while let Some(sibling) = previous {
+                    if self.match_tree_part(index - 1, sibling, ancestors) {
+                        return true;
+                    }
+                    previous = previous_element_sibling(sibling, ancestors);
+                }
+                false
+            }
+        }
+    }
+}
+
+/// A parsed HTML element viewed through `SelectorTarget` with its tree
+/// context: ancestors and their children give sibling pseudo-classes.
+struct ElementTreeTarget<'a> {
+    element: &'a Element,
+    ancestors: &'a [&'a Element],
+}
+
+impl SelectorTarget for ElementTreeTarget<'_> {
+    fn tag_name(&self) -> &str {
+        &self.element.tag
+    }
+
+    fn element_id(&self) -> Option<&str> {
+        self.element.id()
+    }
+
+    fn has_name_class(&self, class: &str) -> bool {
+        self.element.has_class(class)
+    }
+
+    fn attribute(&self, name: &str) -> Option<&str> {
+        self.element.attr(name)
+    }
+
+    fn is_checked(&self) -> bool {
+        self.element.attr("checked").is_some()
+            || (self.element.tag == "option" && self.element.attr("selected").is_some())
+    }
+
+    fn is_disabled(&self) -> bool {
+        self.element.attr("disabled").is_some()
+            || self
+                .ancestors
+                .iter()
+                .any(|ancestor| ancestor.tag == "fieldset" && ancestor.attr("disabled").is_some())
+    }
+
+    fn is_first_child(&self) -> bool {
+        let Some(parent) = self.ancestors.last() else {
+            return false;
+        };
+        element_children(parent)
+            .first()
+            .map_or(false, |first| std::ptr::eq(*first, self.element))
+    }
+
+    fn is_last_child(&self) -> bool {
+        let Some(parent) = self.ancestors.last() else {
+            return false;
+        };
+        element_children(parent)
+            .last()
+            .map_or(false, |last| std::ptr::eq(*last, self.element))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.element.children.is_empty()
+    }
+}
+
+fn element_children(parent: &Element) -> Vec<&Element> {
+    parent
+        .children
+        .iter()
+        .filter_map(|child| match child {
+            HtmlNode::Element(element) => Some(element),
+            _ => None,
+        })
+        .collect()
+}
+
+fn previous_element_sibling<'a>(
+    element: &'a Element,
+    ancestors: &[&'a Element],
+) -> Option<&'a Element> {
+    let parent = *ancestors.last()?;
+    let siblings = element_children(parent);
+    let index = siblings
+        .iter()
+        .position(|candidate| std::ptr::eq(*candidate, element))?;
+    if index == 0 {
+        None
+    } else {
+        Some(siblings[index - 1])
     }
 }
 
@@ -863,6 +1012,62 @@ mod tests {
         assert!(Selector::parse(":bogus").is_none());
         assert!(Selector::parse(":not()").is_none());
         assert!(Selector::parse(":not(div > p)").is_none());
+    }
+
+    #[test]
+    fn matches_tree_resolves_sibling_combinators_and_pseudo_classes() {
+        let mut div = el("div", &[]);
+        div.children.push(HtmlNode::Element(el("p", &[("class", "one")])));
+        div.children.push(HtmlNode::Element(el("p", &[])));
+        div.children.push(HtmlNode::Element(el("span", &[])));
+        let p1 = match &div.children[0] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        let p2 = match &div.children[1] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        let span = match &div.children[2] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        let ancestors = [&div];
+        assert!(Selector::parse("p:first-child")
+            .unwrap()
+            .matches_tree(p1, &ancestors));
+        assert!(!Selector::parse("p:first-child")
+            .unwrap()
+            .matches_tree(p2, &ancestors));
+        assert!(Selector::parse("p + p")
+            .unwrap()
+            .matches_tree(p2, &ancestors));
+        assert!(!Selector::parse("p + p")
+            .unwrap()
+            .matches_tree(p1, &ancestors));
+        assert!(Selector::parse("p ~ span")
+            .unwrap()
+            .matches_tree(span, &ancestors));
+        assert!(Selector::parse("span:last-child")
+            .unwrap()
+            .matches_tree(span, &ancestors));
+        assert!(Selector::parse("div > p:not(.one)")
+            .unwrap()
+            .matches_tree(p2, &ancestors));
+        assert!(!Selector::parse("div > p:not(.one)")
+            .unwrap()
+            .matches_tree(p1, &ancestors));
+        let mut fieldset = el("fieldset", &[("disabled", "")]);
+        fieldset
+            .children
+            .push(HtmlNode::Element(el("input", &[])));
+        let input = match &fieldset.children[0] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        assert!(Selector::parse("input:disabled")
+            .unwrap()
+            .matches_tree(input, &[&fieldset]));
     }
 
     #[test]

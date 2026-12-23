@@ -1,12 +1,12 @@
 //! Forms basics for `jawn-web` (A2).
 //!
-//! Form controls keep a small amount of live state (an edited value and a
-//! checked flag) over their attributes and text. `form_data` collects a form's
-//! named successful controls, `validate_form` checks the basic constraints
-//! (`required`, `email`), `submit_form` and `reset_form` dispatch cancelable
-//! events first, and `click` applies the default actions for checkboxes,
-//! radios, submit and reset buttons. Layout of the controls themselves grows
-//! in the forms/focus slice.
+//! Form controls keep a small amount of live state (an edited value, checked
+//! flag, or a multiple-select value list) over their attributes and text.
+//! `form_data` collects a form's named successful controls, `validate_form`
+//! checks the basic constraints (`required`, `email`, `pattern`,
+//! `minlength`/`maxlength`, number `min`/`max`), `submit_form` and `reset_form`
+//! dispatch cancelable events first, and `click` applies the default actions
+//! for checkboxes, radios, labels, submit and reset buttons.
 
 use crate::dom::{Dom, NodeId};
 use crate::events::Event;
@@ -19,6 +19,8 @@ pub const FORM_CONTROL_TAGS: &[&str] = &["input", "textarea", "select", "button"
 pub struct ElementState {
     pub value: Option<String>,
     pub checked: Option<bool>,
+    /// Selected option values for a `<select multiple>`.
+    pub values: Option<Vec<String>>,
 }
 
 /// The data a successful submit would send.
@@ -62,6 +64,11 @@ impl Dom {
     /// The current value of a form control (edited state, else markup default).
     pub fn value(&self, node: NodeId) -> Option<String> {
         if let Some(state) = self.form_state.get(&node) {
+            if let Some(values) = &state.values {
+                if let Some(first) = values.first() {
+                    return Some(first.clone());
+                }
+            }
             if let Some(value) = &state.value {
                 return Some(value.clone());
             }
@@ -76,15 +83,7 @@ impl Dom {
                 }
             }
             "textarea" => Some(self.text_content(node)),
-            "select" => {
-                let options = self.select_options(node);
-                for &option in &options {
-                    if self.attr(option, "selected").is_some() {
-                        return Some(self.option_value(option));
-                    }
-                }
-                options.first().map(|&option| self.option_value(option))
-            }
+            "select" => self.selected_values(node).into_iter().next(),
             "option" => Some(self.option_value(node)),
             "button" => Some(
                 self.attr(node, "value")
@@ -93,6 +92,62 @@ impl Dom {
             ),
             _ => None,
         }
+    }
+
+    pub fn is_multiple_select(&self, node: NodeId) -> bool {
+        self.tag(node) == Some("select") && self.has_attr(node, "multiple")
+    }
+
+    /// All selected option values of a select (one for a single select).
+    pub fn selected_values(&self, select: NodeId) -> Vec<String> {
+        if self.tag(select) != Some("select") {
+            return Vec::new();
+        }
+        if let Some(state) = self.form_state.get(&select) {
+            if let Some(values) = &state.values {
+                return values.clone();
+            }
+            if let Some(value) = &state.value {
+                return vec![value.clone()];
+            }
+        }
+        let multiple = self.is_multiple_select(select);
+        let options = self.select_options(select);
+        let mut out = Vec::new();
+        for &option in &options {
+            if self.attr(option, "selected").is_some() {
+                out.push(self.option_value(option));
+            }
+        }
+        if !multiple && out.is_empty() {
+            if let Some(&first) = options.first() {
+                out.push(self.option_value(first));
+            }
+        }
+        out
+    }
+
+    /// Set the selected option values of a select; markup attributes stay untouched.
+    pub fn set_selected_values(&mut self, select: NodeId, values: &[&str]) -> bool {
+        if self.tag(select) != Some("select") {
+            return false;
+        }
+        let multiple = self.is_multiple_select(select);
+        let before = self.selected_values(select);
+        let wanted: Vec<String> = values.iter().map(|value| value.to_string()).collect();
+        let changed = before != wanted;
+        let state = self.form_state.entry(select).or_default();
+        if multiple {
+            state.values = Some(wanted);
+            state.value = None;
+        } else {
+            state.value = wanted.into_iter().next();
+            state.values = None;
+        }
+        if changed {
+            self.invalidate_layout();
+        }
+        changed
     }
 
     pub fn option_value(&self, option: NodeId) -> String {
@@ -110,10 +165,23 @@ impl Dom {
 
     /// Set a control's edited value; markup attributes stay untouched.
     pub fn set_value(&mut self, node: NodeId, value: impl Into<String>) -> bool {
-        if self.value(node).is_none() {
+        if !self.is_form_control(node) && self.tag(node) != Some("option") {
             return false;
         }
         let value = value.into();
+        if self.tag(node) == Some("select") {
+            if self.is_multiple_select(node) {
+                return self.set_selected_values(node, &[value.as_str()]);
+            }
+            let changed = self.value(node).as_deref() != Some(value.as_str());
+            let state = self.form_state.entry(node).or_default();
+            state.value = Some(value);
+            state.values = None;
+            if changed {
+                self.invalidate_layout();
+            }
+            return changed;
+        }
         let changed = self.value(node).as_deref() != Some(value.as_str());
         self.form_state.entry(node).or_default().value = Some(value);
         if changed {
@@ -230,6 +298,12 @@ impl Dom {
             {
                 continue;
             }
+            if tag == "select" && self.is_multiple_select(control) {
+                for value in self.selected_values(control) {
+                    out.push((name.to_string(), value));
+                }
+                continue;
+            }
             if let Some(value) = self.value(control) {
                 out.push((name.to_string(), value));
             }
@@ -273,6 +347,18 @@ impl Dom {
         }
         if tag == "input" && kind == "email" && !value.trim().is_empty() {
             return value.contains('@');
+        }
+        if tag == "input"
+            && matches!(
+                kind.as_str(),
+                "text" | "search" | "url" | "tel" | "email" | "password"
+            )
+        {
+            if let Some(pattern) = self.attr(control, "pattern") {
+                if !pattern.is_empty() && !matches_pattern(pattern, &value) {
+                    return false;
+                }
+            }
         }
         if tag == "input" || tag == "textarea" {
             if !value.is_empty() {
@@ -504,6 +590,221 @@ impl Dom {
                 .with_cancelable(false),
         );
         true
+    }
+}
+
+#[derive(Clone, Debug)]
+enum PatternAtomKind {
+    Literal(char),
+    Any,
+    Digit,
+    Word,
+    Space,
+    Class {
+        negated: bool,
+        items: Vec<PatternClassItem>,
+    },
+}
+
+#[derive(Clone, Debug)]
+enum PatternClassItem {
+    Char(char),
+    Range(char, char),
+    Digit,
+    Word,
+    Space,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PatternQuantifier {
+    One,
+    ZeroOrOne,
+    ZeroOrMore,
+    OneOrMore,
+}
+
+struct PatternAtom {
+    kind: PatternAtomKind,
+    quantifier: PatternQuantifier,
+}
+
+impl PatternAtomKind {
+    fn matches(&self, ch: char) -> bool {
+        match self {
+            PatternAtomKind::Literal(expected) => ch == *expected,
+            PatternAtomKind::Any => ch != '\n',
+            PatternAtomKind::Digit => ch.is_ascii_digit(),
+            PatternAtomKind::Word => ch.is_ascii_alphanumeric() || ch == '_',
+            PatternAtomKind::Space => ch.is_whitespace(),
+            PatternAtomKind::Class { negated, items } => {
+                let hit = items.iter().any(|item| item.matches(ch));
+                if *negated {
+                    !hit
+                } else {
+                    hit
+                }
+            }
+        }
+    }
+}
+
+impl PatternClassItem {
+    fn matches(&self, ch: char) -> bool {
+        match self {
+            PatternClassItem::Char(expected) => ch == *expected,
+            PatternClassItem::Range(start, end) => ch >= *start && ch <= *end,
+            PatternClassItem::Digit => ch.is_ascii_digit(),
+            PatternClassItem::Word => ch.is_ascii_alphanumeric() || ch == '_',
+            PatternClassItem::Space => ch.is_whitespace(),
+        }
+    }
+}
+
+/// Match an HTML `pattern` attribute value: an anchored regex subset with
+/// literals, `.`, classes (`[a-z]`, `[^…]`, `\d`/`\w`/`\s`) and `* + ?`.
+fn matches_pattern(pattern: &str, value: &str) -> bool {
+    let mut pattern = pattern.trim();
+    if let Some(rest) = pattern.strip_prefix('^') {
+        pattern = rest;
+    }
+    if let Some(rest) = pattern.strip_suffix('$') {
+        pattern = rest;
+    }
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut atoms = Vec::new();
+    let mut index = 0usize;
+    while index < chars.len() {
+        let Some((kind, next)) = parse_pattern_atom(&chars, index) else {
+            return false;
+        };
+        index = next;
+        let quantifier = match chars.get(index) {
+            Some('*') => {
+                index += 1;
+                PatternQuantifier::ZeroOrMore
+            }
+            Some('+') => {
+                index += 1;
+                PatternQuantifier::OneOrMore
+            }
+            Some('?') => {
+                index += 1;
+                PatternQuantifier::ZeroOrOne
+            }
+            _ => PatternQuantifier::One,
+        };
+        atoms.push(PatternAtom { kind, quantifier });
+    }
+    let value_chars: Vec<char> = value.chars().collect();
+    match_pattern_atoms(&atoms, &value_chars)
+}
+
+fn parse_pattern_atom(chars: &[char], index: usize) -> Option<(PatternAtomKind, usize)> {
+    let ch = *chars.get(index)?;
+    match ch {
+        '.' => Some((PatternAtomKind::Any, index + 1)),
+        '\\' => {
+            let escaped = *chars.get(index + 1)?;
+            let kind = match escaped {
+                'd' => PatternAtomKind::Digit,
+                'w' => PatternAtomKind::Word,
+                's' => PatternAtomKind::Space,
+                other => PatternAtomKind::Literal(other),
+            };
+            Some((kind, index + 2))
+        }
+        '[' => {
+            let mut cursor = index + 1;
+            let negated = chars.get(cursor) == Some(&'^');
+            if negated {
+                cursor += 1;
+            }
+            let mut items = Vec::new();
+            let mut first = true;
+            while cursor < chars.len() {
+                if chars[cursor] == ']' && !first {
+                    return Some((PatternAtomKind::Class { negated, items }, cursor + 1));
+                }
+                first = false;
+                let (item, next) = parse_class_item(chars, cursor)?;
+                cursor = next;
+                if let PatternClassItem::Char(start) = item {
+                    if chars.get(cursor) == Some(&'-')
+                        && chars
+                            .get(cursor + 1)
+                            .map_or(false, |&end| end != ']')
+                    {
+                        let end = *chars.get(cursor + 1)?;
+                        if start <= end {
+                            items.push(PatternClassItem::Range(start, end));
+                            cursor += 2;
+                            continue;
+                        }
+                    }
+                    items.push(PatternClassItem::Char(start));
+                } else {
+                    items.push(item);
+                }
+            }
+            None
+        }
+        _ => Some((PatternAtomKind::Literal(ch), index + 1)),
+    }
+}
+
+fn parse_class_item(chars: &[char], index: usize) -> Option<(PatternClassItem, usize)> {
+    let ch = *chars.get(index)?;
+    if ch == '\\' {
+        let escaped = *chars.get(index + 1)?;
+        let item = match escaped {
+            'd' => PatternClassItem::Digit,
+            'w' => PatternClassItem::Word,
+            's' => PatternClassItem::Space,
+            other => PatternClassItem::Char(other),
+        };
+        Some((item, index + 2))
+    } else {
+        Some((PatternClassItem::Char(ch), index + 1))
+    }
+}
+
+fn match_pattern_atoms(atoms: &[PatternAtom], text: &[char]) -> bool {
+    let Some((atom, rest)) = atoms.split_first() else {
+        return text.is_empty();
+    };
+    match atom.quantifier {
+        PatternQuantifier::One => {
+            !text.is_empty()
+                && atom.kind.matches(text[0])
+                && match_pattern_atoms(rest, &text[1..])
+        }
+        PatternQuantifier::ZeroOrOne => {
+            if !text.is_empty()
+                && atom.kind.matches(text[0])
+                && match_pattern_atoms(rest, &text[1..])
+            {
+                return true;
+            }
+            match_pattern_atoms(rest, text)
+        }
+        PatternQuantifier::ZeroOrMore | PatternQuantifier::OneOrMore => {
+            let minimum = usize::from(matches!(atom.quantifier, PatternQuantifier::OneOrMore));
+            let mut ends = Vec::new();
+            if minimum == 0 {
+                ends.push(0);
+            }
+            let mut position = 0usize;
+            while position < text.len() && atom.kind.matches(text[position]) {
+                position += 1;
+                ends.push(position);
+            }
+            for &end in ends.iter().rev() {
+                if match_pattern_atoms(rest, &text[end..]) {
+                    return true;
+                }
+            }
+            false
+        }
     }
 }
 
@@ -756,5 +1057,41 @@ mod tests {
         assert!(dom.validate_form(form).is_empty());
         dom.set_value(n, "abc");
         assert_eq!(dom.validate_form(form), vec![n]);
+    }
+
+    #[test]
+    fn multiple_select_and_pattern_validate_and_collect_values() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><select id=\"s\" name=\"s\" multiple><option value=\"a\">A</option><option value=\"b\" selected>B</option><option value=\"c\">C</option></select><input id=\"code\" name=\"code\" pattern=\"[a-z]+\" required></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let select = dom.get_element_by_id("s").unwrap();
+        let code = dom.get_element_by_id("code").unwrap();
+        assert!(dom.is_multiple_select(select));
+        assert_eq!(dom.selected_values(select), vec!["b".to_string()]);
+        assert_eq!(dom.value(select), Some("b".to_string()));
+        let data = dom.form_data(form);
+        assert!(data.contains(&("s".to_string(), "b".to_string())));
+
+        dom.set_selected_values(select, &["a", "c"]);
+        assert_eq!(
+            dom.selected_values(select),
+            vec!["a".to_string(), "c".to_string()]
+        );
+        let data = dom.form_data(form);
+        assert!(data.contains(&("s".to_string(), "a".to_string())));
+        assert!(data.contains(&("s".to_string(), "c".to_string())));
+        assert!(!data.contains(&("s".to_string(), "b".to_string())));
+
+        dom.set_value(code, "abc");
+        assert!(dom.validate_form(form).is_empty());
+        dom.set_value(code, "ABC");
+        assert_eq!(dom.validate_form(form), vec![code]);
+        assert!(matches_pattern("a+b?", "aab"));
+        assert!(matches_pattern("^[a-z]+$", "abc"));
+        assert!(!matches_pattern("[a-z][a-z][a-z]", "ab"));
+        assert!(matches_pattern("\\d+", "123"));
+        assert!(matches_pattern("[^0-9]+", "abc"));
+        assert!(matches_pattern("\\w+@\\w+\\.\\w+", "a@b.c"));
     }
 }

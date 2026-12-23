@@ -187,7 +187,7 @@ pub fn compute_style(
     for (order, rule) in sheet.rules.iter().enumerate() {
         let mut specificity: Option<u32> = None;
         for selector in &rule.selectors {
-            if selector.matches(element, ancestors) {
+            if selector.matches_tree(element, ancestors) {
                 let value = selector.specificity();
                 specificity = Some(specificity.map_or(value, |current| current.max(value)));
             }

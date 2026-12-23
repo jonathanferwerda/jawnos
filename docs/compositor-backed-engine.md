@@ -678,8 +678,8 @@ channel) remain.
   form-control layout and IME, and the JS DOM bindings, remain.
 - **A2 selectors and observers started 2026-12-23:** `src/css.rs` adds
   attribute selectors (`[attr]`, `=`, `~=`, `^=`, `$=`, `*=`) and `>`, `+`,
-  `~` combinators beside the descendant combinator (the stylesheet path
-  resolves descendant/child/attributes; the live DOM resolves all four);
+  `~` combinators beside the descendant combinator (both the stylesheet
+  path via `Selector::matches_tree` and the live DOM resolve all four);
   `src/dom.rs` adds the `MutationObserver` registry (`MutationObserverInit`,
   `add_mutation_observer`, `flush_mutation_observers`,
   `remove_mutation_observer`), filtering by scope, kind and attribute name,
@@ -703,6 +703,21 @@ channel) remain.
   `form_controls_get_ua_box_defaults`,
   `form_controls_paint_boxes_labels_and_check_marks`,
   `live_form_state_reaches_the_painted_frame`) and
+  `t/2105-jawn-web-engine.t`.
+- **A2 cascade and form extras started 2026-12-23:** `Selector::matches_tree`
+  resolves sibling combinators and `:first-child`/`:last-child` (and
+  fieldset-disabled state) from the parsed ancestor children list, and
+  `compute_style` uses it so stylesheet rules match like DOM queries;
+  `src/forms.rs` adds `pattern` validation (anchored regex subset with
+  classes/ranges and `* + ?`), `<select multiple>` selected values
+  (`selected_values`, `set_selected_values`) and repeated `form_data`
+  pairs; `Dom::to_document` bakes multi-select state, `src/layout.rs` joins
+  the selected option labels and insets radio check marks as dots. Tests:
+  the crate's css/forms/layout tests
+  (`matches_tree_resolves_sibling_combinators_and_pseudo_classes`,
+  `multiple_select_and_pattern_validate_and_collect_values`,
+  `cascade_matches_sibling_combinators_and_pseudo_classes`,
+  `radio_check_marks_and_multiple_select_paint`) and
   `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET

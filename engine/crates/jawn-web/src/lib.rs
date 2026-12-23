@@ -589,5 +589,16 @@ mod tests {
         assert!(scene_text_contains(&scene, "New"));
         assert!(scene_text_contains(&scene, "Beta"));
         assert!(!scene_text_contains(&scene, "Old"));
+
+        let mut page = Page::parse(
+            "<select id=\"m\" multiple><option value=\"a\">Alpha</option><option value=\"b\" selected>Beta</option><option value=\"c\">Gamma</option></select>",
+        );
+        let multiple = page.dom.get_element_by_id("m").unwrap();
+        let scene = page.scene(200, 30);
+        assert!(scene_text_contains(&scene, "Beta"));
+        page.dom.set_selected_values(multiple, &["a", "c"]);
+        let scene = page.scene(200, 30);
+        assert!(scene_text_contains(&scene, "Alpha, Gamma"));
+        assert!(!scene_text_contains(&scene, "Beta"));
     }
 }
