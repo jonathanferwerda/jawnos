@@ -308,6 +308,16 @@ that answers with HTML and retries once. `jawnos-lock` now locks this screen by
 default (the table, not the whole house) using the local device id. Backups
 from the run remain under `/tmp/jawnos-compositor-test-*`.
 
+Follow-up live check 2026-12-22 (v0.1.6885): the whole-house `jawnos-lock
+--scope all` path was re-tested with those fixes. The lock reply returned in
+~1.5 s instead of waiting on the peer relay (~30 s before the relay moved to a
+background subprocessor), the driver log stayed empty (no warning), the
+phone's fingerprint unlocked the house and the lock surface exited cleanly,
+capture came back, and the table was restored to Sway. The lock reply carries
+the rendered locked screen (~350 KB with the padlock art), so `ManagerClient`
+reads JSON replies up to 2 MB (`JSON_REPLY_LIMIT`), and a stale session
+answering HTML or 401/403/423 resets and retries once.
+
 Test commands:
 
 ```sh
