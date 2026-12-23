@@ -1819,8 +1819,38 @@ sub action_44023 {
 # The Studio camera picker's native V4L2 devices, read from the video engine.
 # A missing engine is its usual {ok:0,error} sentence; the page falls back to
 # the browser camera path when the list is unavailable.
+#
+# A controller naming another machine (`target`) relays the read over the signed
+# peer rail, so the picker can offer that machine's engine cameras as remote
+# sources. The target's answer is its own `remoted=yes` read, proved by the
+# caller's pinned peer signature, never by the browser's session; a relayed
+# request answers with the target's cameras and never relays again.
 sub action_44047 {
 	my $c = shift;
+	my $body = &studio_remote_body($c);
+	my $target = &studio_remote_value($c, $body, 'target');
+	my $remoted = (($c->param('remoted') || '') eq 'yes') ? 1 : 0;
+	if ($remoted) {
+		if (!&studio_remote_peer_ok($c)) {
+			$c->render(json => { ok => 0, error => 'a relayed request must come from a linked machine' }, status => 403);
+			return;
+		}
+	}
+	elsif (($c->session('authentication') || '') ne 'approved') {
+		$c->render(json => { ok => 0, error => 'sign in to read this machine\'s cameras' }, status => 403);
+		return;
+	}
+	if (!$remoted && defined $target && !ref $target && length $target && $target ne 'local') {
+		my $peer = &studio_remote_peer($target);
+		unless ($peer) {
+			$c->render(json => { ok => 0, error => 'that machine is not reachable' }, status => 409);
+			return;
+		}
+		$c->req->query_params->append(target => $target) unless defined $c->param('target');
+		$c->param('remote_uuid' => $peer->{'uuid'});
+		$c->render(json => &studio_remote_relay($c));
+		return;
+	}
 	require JawnOS::Video::Engine;
 	my $answer = eval { &JawnOS::Video::Engine::video_engine_cameras() };
 	$answer = { ok => 0, error => ($@ ? "$@" : 'the video engine did not answer') }

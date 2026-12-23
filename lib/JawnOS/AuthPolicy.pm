@@ -151,7 +151,11 @@ our @TABLE = (
 	_rows('the Studio remote rail', { session => 1 },
 		'/manager/studio/remote_state', '/manager/studio/remote_command',
 		'/manager/studio/remote_devices', '/manager/studio/remote_device',
-		'/manager/studio/monitor_stream'),
+		'/manager/studio/monitor_stream',
+		# The camera share rail: the page socket checks the browser session,
+		# the peer socket proves a pinned peer signature, and the camera list
+		# answers a signed peer read for its own machine's V4L2 devices.
+		'/manager/studio/camera', '/manager/studio/cameras'),
 	_rows('the utility schedule handed to a peer', { session => 1 },
 		'/manager/configure/utility_controller/peer'),
 	_rows('signed peer rails that verify the caller themselves', { session => 1 },

@@ -973,6 +973,23 @@ absent on the house box. The remaining unmeasured items are listed there.
   capture as a `camera` program source directly, so the preview needs no
   browser publish round trip; with a preview camera the publish sinks still
   carry both cameras for an in-place switch.
+- **Cameras across machines:** the same camera watch and signed
+  peer rail carry a camera from the machine that owns it to another. The
+  provider's `/manager/studio/camera` also accepts a peer request
+  (`peer=1&signatorial=…`, verified against `remote_machines.pubkey`) and
+  starts one engine camera watch on the shared hub, so a local Studio or vision
+  subscriber shares the same physical capture. The consumer's
+  `/manager/studio/camera` accepts `target` (a peer uuid) beside the device and
+  mode, dials the provider's signed websocket and relays the same JVID frames
+  and refusal sentences (including the busy sentence) to the page. `GET
+  /manager/studio/cameras?target=<uuid>` relays the provider's engine camera
+  list, and the channel input picker lists every active peer's cameras beside
+  the browser cameras; choosing one saves the peer and device on the plug. The
+  page paints the frames into the same canvas MediaStream as a local engine
+  camera. A remote camera has no direct local engine camera source, so when it
+  is the program the existing publish sink carries it to the engine. A peer
+  that is down or has no engine shows its sentence and never falls back to
+  this machine's own camera.
 - `src/vision.rs` — `VisionWorker`: the always-on vision subscriber on the
   camera hub. Its first stage is a 32×24 luma frame-difference gate, measured
   through `video` actions `vision_start` / `vision_stop` / `vision_status`

@@ -46,6 +46,13 @@ var studioVideoEngineCamerasPending = null;
 if (typeof studioVideoEngineCameraDevice === 'undefined') {
 	var studioVideoEngineCameraDevice = '';
 }
+// Another active machine's engine cameras, read over the signed peer rail for
+// the channel input picker. Cached briefly so reopening a jack does not query
+// every peer again; an unreachable peer simply contributes no rows.
+var studioRemoteCameras = [];
+var studioRemoteCamerasAt = 0;
+var studioRemoteCamerasPromise = null;
+var studioRemoteCamerasTtl = 30000;
 
 function studioVideoCameraLabel(ch) {
 	ch = String(ch);
@@ -210,6 +217,95 @@ function studioVideoEngineCamerasReady() {
 	});
 }
 
+// ---- cameras on other machines ---------------------------------------------
+// A linked machine's engine cameras are offered in the channel input picker
+// beside this machine's browser cameras. Choosing one opens the same manager
+// camera socket with the peer's uuid, so the peer's engine captures and the
+// signed peer rail carries JVID frames here. This is the camera counterpart of
+// routing an audio device between machines; a peer that is down or has no
+// engine contributes nothing.
+function studioRemoteCamerasLoad(force) {
+	if (!force && studioRemoteCamerasAt && Date.now() - studioRemoteCamerasAt < studioRemoteCamerasTtl) {
+		return Promise.resolve(studioRemoteCameras || []);
+	}
+	if (studioRemoteCamerasPromise && !force) { return studioRemoteCamerasPromise; }
+	var promise = new Promise(function (resolve) {
+		$.ajax({ url: '/manager/studio/remote_machines', type: 'GET', dataType: 'json', timeout: 3500 })
+			.done(function (reply) {
+				var machines = (reply && reply.ok && $.isArray(reply.machines)) ? reply.machines : [];
+				var wait = [];
+				$.each(machines, function (_, machine) {
+					if (!machine || !machine.uuid) { return; }
+					var uuid = String(machine.uuid);
+					var label = String(machine.label || machine.hostname || uuid);
+					wait.push(new Promise(function (done) {
+						$.ajax({ url: '/manager/studio/cameras', type: 'GET', dataType: 'json', timeout: 3500, data: { target: uuid } })
+							.done(function (answer) {
+								var list = (answer && answer.ok && $.isArray(answer.cameras)) ? answer.cameras : [];
+								var rows = [];
+								$.each(list, function (_, cam) {
+									if (!cam || !cam.path) { return; }
+									rows.push({
+										machine: uuid, machine_label: label,
+										path: String(cam.path), name: String(cam.name || '')
+									});
+								});
+								done(rows);
+							})
+							.fail(function () { done([]); });
+					}));
+				});
+				Promise.all(wait).then(function (lists) {
+					var flat = [];
+					$.each(lists, function (_, rows) { flat = flat.concat(rows || []); });
+					studioRemoteCameras = flat;
+					studioRemoteCamerasAt = Date.now();
+					resolve(flat);
+				});
+			})
+			.fail(function () { resolve(studioRemoteCameras || []); });
+	});
+	studioRemoteCamerasPromise = promise;
+	promise.then(function () { studioRemoteCamerasPromise = null; });
+	return promise;
+}
+
+// Append the remote camera rows to an open plug picker. The rows carry the
+// same class and data the browser camera rows do, plus the peer machine and
+// device path, so the click handler saves one plug shape for both.
+function studioRemoteCamerasFill(panel) {
+	if (!panel || !panel.length) { return; }
+	var table = panel.find('tbody').first();
+	if (!table.length) { return; }
+	var rows = studioRemoteCameras || [];
+	if (!rows.length) { return; }
+	var icon = panel.find('.studio_plug_selection[type="usermedia"] img').first().attr('src') || '';
+	var channel = panel.attr('channel') || '';
+	var word = (typeof jawnosT === 'function') ? jawnosT('Use this machine\'s camera on the channel') : 'Use this machine\'s camera on the channel';
+	$.each(rows, function (_, cam) {
+		if (!cam || !cam.path || !cam.machine) { return; }
+		var label = (cam.machine_label ? cam.machine_label + ' \u00b7 ' : '') + (cam.name || cam.path);
+		var row = $('<tr class="studio_plug_selection hover studio_plug_remote_camera"></tr>').attr({
+			channel: channel,
+			direction: 'input',
+			type: 'usermedia',
+			hint: word,
+			sid: '',
+			av: 'v',
+			app: '',
+			'data-machine': cam.machine,
+			'data-machine-label': cam.machine_label || '',
+			'data-device': cam.path
+		});
+		var cell = $('<td></td>');
+		if (icon) { cell.append($('<img class="little_thumb"></img>').attr('src', icon).attr('alt', '')); }
+		else { cell.text('\u25cf'); }
+		row.append(cell);
+		row.append($('<td style="font-size:20px;vertical-align:top;"></td>').text(label));
+		table.append(row);
+	});
+}
+
 // ---- engine camera channel stream ------------------------------------------
 // A channel's camera is captured by the engine when it can open the device: the
 // engine camera hub forks one capture between Studio and vision, and this page
@@ -315,10 +411,14 @@ function studioCameraEngineStatus(text) {
 	if (typeof studioVideoSwitcherStatus === 'function') { studioVideoSwitcherStatus(text || ''); }
 }
 
-// The camera source for an engine-backed channel, once its watch is live.
+// The camera source for an engine-backed channel, once its watch is live. A
+// camera on another machine is not a local device, so it has no direct engine
+// camera source: the program reaches the engine through the page publisher
+// (the same fallback path a browser camera uses).
 function studioCameraEngineChannelSource(ch) {
 	var state = studioCameraEngineStreams && studioCameraEngineStreams[String(ch)];
 	if (!state || !state.stream) { return null; }
+	if (state.remote) { return null; }
 	var cam = state.camera || { device: state.device, width: state.mode.width, height: state.mode.height, fps: state.mode.fps };
 	if (!cam || !cam.device) { return null; }
 	return {
@@ -369,11 +469,20 @@ function studioCameraEngineOpen(ch, plug) {
 	studioCameraEngineStop(ch);
 	studioCameraEngineBusy = '';
 	if (typeof WebSocket !== 'function' || !navigator.mediaDevices) { return Promise.resolve(null); }
-	return studioVideoEngineCamerasReady().then(function () {
-		return studioCameraEngineBrowserLabel(plug);
-	}).then(function (label) {
-		var device = studioCameraEngineDeviceMatch(label);
-		if (!device) { return null; }
+	var remote = (plug && plug['machine']) ? String(plug['machine']) : '';
+	var chosen = (plug && plug['device']) ? String(plug['device']) : '';
+	if (chosen && !/^\/dev\//.test(chosen)) { chosen = ''; }
+	var ready = (remote && chosen) ? Promise.resolve({ device: chosen, target: remote })
+		: studioVideoEngineCamerasReady().then(function () {
+			return studioCameraEngineBrowserLabel(plug);
+		}).then(function (label) {
+			var device = studioCameraEngineDeviceMatch(label);
+			return device ? { device: device, target: '' } : null;
+		});
+	return ready.then(function (found) {
+		if (!found || !found.device) { return null; }
+		var device = found.device;
+		var target = found.target || '';
 		return new Promise(function (resolve, reject) {
 			var mode = studioCameraEngineMode();
 			var proto = (window.location.protocol === 'https:') ? 'wss://' : 'ws://';
@@ -381,7 +490,7 @@ function studioCameraEngineOpen(ch, plug) {
 			try { socket = new WebSocket(proto + window.location.host + '/manager/studio/camera'); }
 			catch (e) { reject(null); return; }
 			socket.binaryType = 'arraybuffer';
-			var state = { socket: socket, ch: ch, device: device, mode: mode, canvas: null, ctx: null, stream: null, track: null };
+			var state = { socket: socket, ch: ch, device: device, mode: mode, remote: target, canvas: null, ctx: null, stream: null, track: null };
 			studioCameraEngineStreams[ch] = state;
 			var done = function (value) {
 				if (state.timer) { clearTimeout(state.timer); state.timer = null; }
@@ -400,10 +509,12 @@ function studioCameraEngineOpen(ch, plug) {
 			state.timer = setTimeout(function () { fail('the engine camera did not answer'); }, 5000);
 			socket.onopen = function () {
 				try {
-					socket.send(JSON.stringify({
+					var start = {
 						action: 'start', id: 'cam' + ch, device: device,
 						width: mode.width, height: mode.height, fps: mode.fps
-					}));
+					};
+					if (target) { start.target = target; }
+					socket.send(JSON.stringify(start));
 				} catch (e) { fail('the engine camera could not be asked'); }
 			};
 			socket.onmessage = function (event) {
@@ -422,6 +533,7 @@ function studioCameraEngineOpen(ch, plug) {
 								height: parseInt(reply.camera.height, 10) || mode.height,
 								fps: parseInt(reply.camera.fps, 10) || mode.fps
 							};
+							if (reply.camera.machine) { state.camera.machine = String(reply.camera.machine); }
 						}
 						return;
 					}

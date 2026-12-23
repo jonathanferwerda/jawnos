@@ -238,12 +238,21 @@ function studioPlugSelectHighlight(panel, information) {
 	else if (type === 'screen_share') {
 		chosen = rows.filter('[type="screen_share"]');
 	}
+	else if (information['machine']) {
+		var machine = String(information['machine']);
+		var device = String(information['device'] || '');
+		chosen = rows.filter(function () {
+			var row = $(this);
+			return row.attr('data-machine') === machine && String(row.attr('data-device') || '') === device;
+		}).first();
+	}
 	else if (type === 'usermedia') {
 		var id = information['id'] || '';
 		var av = information['av'] || 'a';
 		chosen = rows.filter(function () {
 			var row = $(this);
 			if (row.attr('type') !== 'usermedia' || String(row.attr('av')) !== String(av)) { return false; }
+			if (row.attr('data-machine')) { return false; }
 			if (!id) { return true; }
 			return String(row.attr('sid')) === String(id);
 		}).first();
@@ -358,6 +367,13 @@ async function channelSelect(channel,direction,at) {
 		var y = (at && isFinite(at.y)) ? at.y : m.y;
 
 		var constraints = await constraintMaker({ video: true, audio: true });
+		// A camera on another linked machine is offered in the input picker too;
+		// read the peers before the panel is drawn so its rows are part of the
+		// first layout and the panel's clamp sees their height. A peer that is
+		// down contributes no rows.
+		if (direction === 'input' && typeof studioRemoteCamerasLoad === 'function') {
+			try { await studioRemoteCamerasLoad(); } catch (e) {}
+		}
 		var options = { 'surfaceSwitching': 'include', 'audio': true, 'video': { 'displaySurface': 'monitor' }};
 		var screenShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 		console.log(screenShare);
@@ -404,6 +420,9 @@ async function channelSelect(channel,direction,at) {
 				// The screen-share row is part of the panel's height: add it
 				// before measuring so the clamp sees the box that is drawn.
 				studioScreenSourceFill(sis, information);
+				if (direction === 'input' && typeof studioRemoteCamerasFill === 'function') {
+					studioRemoteCamerasFill(sis);
+				}
 				// The jack reopens on the row it was left on, not an unmarked list.
 				studioPlugSelectHighlight(sis, information);
 				studioPlugClamp(sis, x, y);
@@ -486,6 +505,8 @@ $(document).on('click', '.studio_plug_selection', function() {
 	var app = sis.attr('app');
 	var screen = (type == 'screen_share')
 		? studioScreenSourceValue(sis.closest('#studio_plug_select')) : { id: '', name: '' };
+	var machine = String(sis.attr('data-machine') || '');
+	var device = String(sis.attr('data-device') || '');
 	studioDom('.studio_plug_selection[direction="' + direction + '"][channel="' + channel + '"]').removeClass('studio_plug_active active_background');
 	// A channel row is one edge between two channels, not a device plug. The
 	// output picker names the destination; the input picker names the source.
@@ -528,6 +549,7 @@ $(document).on('click', '.studio_plug_selection', function() {
 		app: app
 	}
 	if (direction == 'input' && type == 'usermedia' && av == 'a') { data.input = input; }
+	if (machine) { data.machine = machine; data.device = device; data.machine_label = String(sis.attr('data-machine-label') || ''); }
 	if (screen.id) { data.screen = screen.id; }
 	if (screen.name) { data.screen_name = screen.name; }
 	var jinfo = JSON.stringify(data);
@@ -767,10 +789,24 @@ async function studioInputStreamGrabber(channel,state) {
 	// missing engine or device falls through to getUserMedia.
 	var engine_error = '';
 	var engine_stream = null;
+	var remote_camera = !!(plug['machine'] && plug['device']);
 	if (video && !screen_share && plug['type'] == 'usermedia'
 		&& typeof studioCameraEngineOpen === 'function') {
 		try { engine_stream = await studioCameraEngineOpen(ch, plug); }
 		catch (e) { engine_error = (e && e.message) ? String(e.message) : String(e || ''); engine_stream = null; }
+	}
+	if (remote_camera && !engine_stream) {
+		// A named remote camera has no local browser device to fall back to:
+		// opening this machine's own camera instead would be the wrong device
+		// silently. Show the peer's sentence (unreachable, busy) and stop.
+		var remote_why = (typeof studioCameraBusyText === 'function' && studioCameraBusyText(engine_error))
+			|| engine_error
+			|| ((typeof studioCameraEngineText === 'function')
+				? studioCameraEngineText('The camera on that machine is not available.')
+				: 'The camera on that machine is not available.');
+		if (typeof studioCameraEngineStatus === 'function') { studioCameraEngineStatus(remote_why); }
+		mixer[ch].media.active = false;
+		return;
 	}
 	if (engine_stream) {
 		stream = new MediaStream();

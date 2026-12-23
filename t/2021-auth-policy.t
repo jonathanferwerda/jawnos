@@ -108,6 +108,8 @@ sub ref_session_exempt {
 		$path eq '/manager/studio/remote_devices' ||
 		$path eq '/manager/studio/remote_device' ||
 		$path eq '/manager/studio/monitor_stream' ||
+		$path eq '/manager/studio/camera' ||
+		$path eq '/manager/studio/cameras' ||
 		$path eq '/manager/configure/remote_machine/tunnel/request' ||
 		$path eq '/manager/configure/remote_machine/tunnel/confirm' ||
 		$path eq '/manager/configure/remote_machine/tunnel/close' ||
@@ -230,7 +232,8 @@ my @probes = qw(
 	/file_open /device/ws /manager/device_ws /manager/music/stream
 	/manager/music/video /manager/music/video/mse /manager/studio/remote_state
 	/manager/studio/remote_command /manager/studio/remote_devices
-	/manager/studio/remote_device /manager/studio/monitor_stream /payment
+	/manager/studio/remote_device /manager/studio/monitor_stream
+	/manager/studio/camera /manager/studio/cameras /payment
 	/box_office/ticket_request /js/device.js
 	/manager/security/padlock_challenge /manager/security/padlock_unlock
 	/manager/security/biometric_challenge /manager/security/biometric_unlock
