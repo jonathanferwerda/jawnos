@@ -1317,6 +1317,19 @@ channel) remain.
   collapses note whitespace, marks completed notes `(done)`, scrolls with wheel
   and keys and refreshes with `notes.refresh`; it is loaded by `UiProtocol` and
   mapped in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Engine, Power, Vacation, Climate and Network protocol screens landed 2026-12-24:**
+  five more read-only protocol screens join the first ports. `lib/JawnOS/Domain/UiEngines.pm`
+  reads `engine_status_report()` and lists the Audio/Video supervisors with
+  running/stale state, pid and restarts (`engines.refresh`). `UiPower.pm` reads
+  `power_battery_read()` and shows the battery percentage, charging state, AC,
+  voltage, temperature and ETA (`power.refresh`). `UiVacation.pm` reads
+  `vacation_status()` and lists the active state and each stored period with its
+  range and state (`vacation.refresh`). `UiClimate.pm` reads the `room_climate`
+  document (and `sensor_house_room_read()`) and lists each room's temperature
+  and humidity (`climate.refresh`). `UiNetwork.pm` reads
+  `network_takeover_state()` and lists the managed dhcpcd/connman units with
+  their enabled state (`network.refresh`). All five register through `UiProtocol`
+  and map in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

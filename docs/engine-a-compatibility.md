@@ -631,7 +631,9 @@ is green; their builds are comparisons, not the base.
    (ScreenMode/WindowProfile, page-window app_id binding, unified runner), and
    Music, Weather and Store are ported to protocol screens;
    Activity is ported to a protocol screen (`UiActivity.pm`) and Notes is
-   ported to a protocol screen (`UiNotes.pm`); see
+   ported to a protocol screen (`UiNotes.pm`); Engine, Power, Vacation, Climate
+   and Network are ported to protocol screens (`UiEngines.pm`, `UiPower.pm`,
+   `UiVacation.pm`, `UiClimate.pm`, `UiNetwork.pm`); see
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); the remaining A4 items

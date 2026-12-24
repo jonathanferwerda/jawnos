@@ -397,4 +397,14 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiStore' for qw(_ui_protocol_store_view _u
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiActivity' for qw(_ui_protocol_activity_view _ui_protocol_activity_ago _ui_protocol_activity_source _ui_protocol_activity_screen _ui_protocol_activity_scroll _ui_protocol_activity_action);
 # UiNotes: the Notes app's protocol screen.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiNotes' for qw(_ui_protocol_notes_view _ui_protocol_notes_clean _ui_protocol_notes_source _ui_protocol_notes_screen _ui_protocol_notes_scroll _ui_protocol_notes_cycle_category _ui_protocol_notes_action);
+# UiEngines: the engine supervisors' protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiEngines' for qw(_ui_protocol_engines_view _ui_protocol_engines_source _ui_protocol_engines_line _ui_protocol_engines_screen _ui_protocol_engines_scroll _ui_protocol_engines_action);
+# UiPower: the power and battery protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiPower' for qw(_ui_protocol_power_source _ui_protocol_power_state_text _ui_protocol_power_eta _ui_protocol_power_screen _ui_protocol_power_action);
+# UiVacation: the vacation mode protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiVacation' for qw(_ui_protocol_vacation_view _ui_protocol_vacation_date _ui_protocol_vacation_period _ui_protocol_vacation_source _ui_protocol_vacation_range _ui_protocol_vacation_screen _ui_protocol_vacation_scroll _ui_protocol_vacation_action);
+# UiClimate: the room-climate protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiClimate' for qw(_ui_protocol_climate_view _ui_protocol_climate_label _ui_protocol_climate_source _ui_protocol_climate_line _ui_protocol_climate_screen _ui_protocol_climate_scroll _ui_protocol_climate_action);
+# UiNetwork: the network takeover protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiNetwork' for qw(_ui_protocol_network_view _ui_protocol_network_source _ui_protocol_network_line _ui_protocol_network_screen _ui_protocol_network_scroll _ui_protocol_network_action);
 1;
