@@ -1056,7 +1056,7 @@ engineering ranges, not commitments.
 | A1 Protocol screen platform | generic Manager `UiState` stream route + transport, widget/role set (input/IME, list/scroll, image, focus), per-window solo/coordinator switch, port 2–3 real apps | 1–2 | 4–5 weeks |
 | A2 DOM + events | DOM tree/mutation/query, event dispatch, style/layout invalidation, forms basics | 1–2 | 5–6 weeks |
 | A3 CSS/layout + Rust text stack | box model, borders/backgrounds, inline boxes, floats, flex/grid, replaced elements; shaping/fonts/line-break/bidi, IME (text seam landed, UI bitmap metrics) | 1 | 5–6 weeks |
-| A4 JS runtime integration | neutral `JsRuntime` seam, embed V8 or SpiderMonkey, DOM/event-loop/host-callback/network bindings, promises/async, modules; `jawnjs` stays a parallel long-term track | 1–2 | 4–6 weeks |
+| A4 JS runtime integration | per the A4 breakdown below: runtime seam/backend contract, script lifecycle, event loop + idle, DOM/window bindings, house policy (cookies/CSS/timers/capabilities), hardening; `jawnjs` stays a parallel long-term track | 1–2 | 4–6 weeks |
 | A5 Networking + storage | fetch/XHR, WebSocket, cookies/cache/TLS/trust, origin/profile, localStorage/IndexedDB, service-worker guard, downloads | 1 | 5–6 weeks |
 | A6 Process + security | multiprocess host/renderer split, sandbox, IPC, site isolation, crash recovery, permission broker, update cadence | 1–2 | 5–7 weeks |
 | A7 Media + canvas | canvas 2D + image decode, `jawn-video`/`jawn-audio` JS shims, video/audio elements, non-DOS WebGL probe | 1 | 4–5 weeks |
@@ -1089,6 +1089,213 @@ Quarter sketch:
 - **Months 13–16:** security hardening, remaining apps, A11 seam/cutover and
   measured targets.
 
+#### A4 breakdown — JS runtime integration (2026-12-23)
+
+A4 is not a standards-purity project. `jawn-web` runs the script JawnOS's own
+pages and the compatibility matrix actually need, exposes the surface we
+choose, and gates it per origin and per capability. The runtime marches to the
+house's drum: sites do not get their CSS as designed, most cookies and storage
+are refused or filtered by house policy, timers and animation are throttled to
+the visible/idle contract, and untrusted script never sees the trusted
+`jawnos.*` route bridge or the Python bridge. Web-standard behavior is a
+compatibility convenience where the matrix needs it, not the default or the
+goal. `jawnjs` is built from the start to this contract rather than to a
+browser spec.
+
+Landed baseline: `JsRuntime` seam (`src/runtime.rs`), SpiderMonkey 128 backend
+(`src/spidermonkey.rs`, `c/spidermonkey_shim.cpp`), DOM bindings
+(`src/dom_bindings.rs`), storage/cookies/fetch/XHR/WebSocket host shims and the
+trusted-first-party typed route bridge. The slices below are the gap from that
+baseline to A4's exit.
+
+##### A4.0 — Runtime seam and backend contract
+
+Goal: one neutral contract that the embedded VM and `jawnjs` both implement,
+with no API change when the backend swaps.
+
+- Landed: object-safe `JsRuntime` (`eval`, `define_host_function`,
+  `call_global`, `drain_jobs`), `JsValue`/`JsError`/`HostFunction`,
+  dependency-free `NullRuntime`, the SpiderMonkey feature backend and promise
+  job draining via `js::RunJobs`.
+- Extend the seam additively for what the bindings need (arrays/objects as
+  values, `define_global`/`get_property`/`set_property`, calls with a receiver,
+  exceptions with name/stack), keeping the default build dependency-free.
+- Add a runtime capability report (`name`/`version`/features) for diagnostics
+  and the `engine.py` seam.
+- Backend selection policy: SpiderMonkey when the feature is built, V8 measured
+  as the alternative, `jawnjs` swapped only at the A4.6 gate, and `NullRuntime`
+  reporting a clean unavailable error on offline builds.
+- One conformance script corpus run against every backend (`RecordingRuntime`
+  for host-call plumbing, SpiderMonkey, later V8 and `jawnjs`); backend parity
+  is compared, not assumed.
+- Tests: runtime seam, backend parity and `t/2105-jawn-web-engine.t`.
+
+##### A4.1 — Script discovery, loading and lifecycle
+
+- Inline and external `<script>` handling in document order (inline landed;
+  external fetch pending), `defer`/`async` scheduling, `type` handling (classic,
+  module, non-executable data blocks) and `noscript`.
+- External scripts through `Network` with house policy: allowed origins/types,
+  response caps, no credentials to foreign origins, optional SRI, refusal of
+  blocked/mixed content, and no library download into the engine tree.
+- Event hooks: `DOMContentLoaded` and `load` fire after parse/deferred scripts;
+  document/script ordering stays deterministic.
+- ES modules: module resolution over the same fetch policy, static
+  `import`/`export`, dynamic `import()`, and a house policy that can deny remote
+  module graphs; import maps only if the matrix needs them.
+- Inline handler attributes (`onclick` and friends) gated by the same script
+  policy as external script; default deny for untrusted content.
+- Error containment: a parse or runtime error is captured per script with
+  source/line, reported to the house console, and never aborts the page render
+  or the host. No uncaught exception leaves the engine.
+- Script watchdog: instruction/time and stack budgets per script and per turn,
+  interrupt and report a killed script, and always return control to the host
+  event loop so input and frames stay live.
+- Tests: script ordering/defer/module cases, fetch-policy denials, error
+  containment and watchdog under a deliberately endless script.
+
+##### A4.2 — Event loop, timers and idle contract
+
+- One host-loop turn owned by `Page::pump_async`: due timers, async XHR chunks,
+  WebSocket events and promise/microtask jobs in a defined order; the loop
+  sleeps on a deadline with zero frames when nothing is due.
+- `setTimeout`/`setInterval`/`clear*` on a monotonic clock behind host
+  functions and a thin shim; no busy ticking, coalesced deadlines, a minimum
+  resolution, and a cap on nested/short timers.
+- Visibility and idle policy: timers, rAF and jobs are suspended or throttled
+  while the view is hidden/occluded (from the real compositor scene stack, not
+  a DOM blur); an idle page produces no wakeups and no frames.
+- `requestAnimationFrame` tied to the frame/damage loop and visibility, never a
+  free-running ticker; `cancelAnimationFrame`.
+- Microtasks: `Promise`/`queueMicrotask` drain after each script/event turn;
+  unhandled rejections reported to the console once per rejection.
+- House clock surface: a deterministic/fake clock for tests and a clamped wall
+  clock for pages that probe `Date`/performance now; no page-controlled busy
+  loop can defeat the idle target.
+- Tests: timer ordering/clamp/suspend, promise/microtask ordering, fake-clock
+  determinism, and an idle measurement with zero frames and no timed wakeups.
+
+##### A4.3 — DOM, form, event and window bindings
+
+- Landed: live `document`/node/element wrappers, query/mutation/attributes,
+  `innerHTML`/`textContent`, `window.location`, `Event`/`CustomEvent`,
+  capture/target/bubble listeners and the `MutationObserver` host registry.
+- Finish the bindings: control state (`value`/`checked`/`selected`/`files`/
+  validity/selection/caret/IME preedit) and `input`/`change`/`beforeinput`/
+  composition events reach JS; focus/blur and `activeElement` mirror the
+  engine's focus.
+- Bidirectional event bridge: compositor/Android pointer, key, touch and IME
+  events become DOM dispatch, JS listeners run, and JS-created/cancelled events
+  feed default actions (forms, links, navigation) back into the engine.
+- Layout-visible API: `getBoundingClientRect`, `clientWidth`/`clientHeight`
+  and `getComputedStyle` report the box and style `jawn-web` actually laid out
+  — the house CSS subset/overrides, not a browser's expected answer.
+- Minimal curated `window`/`navigator`/`screen`/`console`: house device and
+  capability facts, no standard-everything surface; `console` goes to the
+  house log with rate limits.
+- The `jawnos.*` namespace stays the explicit house surface (capabilities,
+  trusted route bridge for first-party only), separate from web globals.
+- Async binding correctness: `fetch`/XHR/WebSocket reset points, minimal
+  `Response`/`Headers` objects, storage/cookies through policy, and no host
+  function leaking a raw pointer past its script turn.
+- Tests: form/IME/focus bindings, event round-trip, computed-style/box values
+  and DOM mutation observers from real SpiderMonkey script.
+
+##### A4.4 — House policy: march to our own drum
+
+This slice makes A4 JawnOS's runtime rather than a browser-spec tax. Policies
+are engine-side, per-origin and per-profile, and are visible to JS only as the
+answer (not as a standards-shaped promise).
+
+- Cookie policy: page script sees only house-accepted cookies; third-party,
+  tracker and over-quota cookies are refused; `document.cookie` reads/writes go
+  through the same policy, `HttpOnly` stays hidden and non-HTTP writes cannot
+  overwrite it; `Set-Cookie` is never readable from response headers. The
+  existing jar hardening (`CookieJar`, reject single-label `Domain`) is the
+  base.
+- Storage policy: per-origin localStorage/sessionStorage quotas, eviction and
+  ephemeral/allowlist profiles; IndexedDB is omitted for v1 unless the matrix
+  names a row, and then only a small policy-bound store rather than a browser
+  database.
+- Script policy: first-party Manager pages may install the trusted route
+  bridge and `jawnos.*`; arbitrary web content gets DOM/network/storage only and
+  default-deny for bridge, media, capture, permissions and routes. Capability
+  checks happen at the host-function boundary, not in shim JS.
+- CSS/display policy: a house user stylesheet and UA defaults may override or
+  cap site CSS (tracking pixels, fixed overlays, scroll-jacking, font-size
+  floors), and `getComputedStyle` reports our result; the goal is a readable,
+  house-consistent page, not pixel parity.
+- Resource policy: caps on script bytes, response bodies, DOM nodes, storage,
+  timers, jobs and per-page CPU time; over-budget scripts are stopped and
+  reported, never allowed to burn the roadmap idle budget.
+- Privacy: no fingerprintable surface beyond what a house capability explicitly
+  grants; page errors/console go through the privacy filter before the log.
+- Tests: one test per refusal (third-party cookie, over-quota storage, blocked
+  route, clamped timer, refused bridge from untrusted script, network cap).
+
+##### A4.5 — Hardening and parity measurements
+
+- Host-function boundary: validate every `__jawn_*` argument (types, sizes,
+  control characters, null bytes), cap recursion/reentrancy, and keep the shims
+  thin so policy lives in Rust.
+- Global/house-object integrity: install house globals non-configurable/frozen
+  where possible; prevent page script from rewriting host shims, prototypes or
+  hooks to regain refused authority.
+- Value/lifetime safety: values copied across the seam, handle lifetime bounded
+  to the turn, no dangling host pointers after script/event dispatch (the
+  existing DOM-borrow guard stays the model), and re-entrancy tested (script
+  mutates DOM during dispatch, host call inside eval, job drain inside a job).
+- Crash containment: a VM panic/OOM/abort cannot take down the host or
+  compositor; a crashed script view reports and can reload (designed with the
+  A6 process split).
+- Measurements on box/laptop/phone: SpiderMonkey startup, idle and active CPU,
+  RSS/PSS and frames; V8 comparison if buildable; record the per-machine result
+  before choosing the default backend.
+- Fuzz/soak corpus: malformed HTML+script, hostile host calls, fuzzed shims and
+  a long-running page that must stay idle at rest.
+
+##### A4.6 — `jawnjs` own runtime (parallel, not on v1 critical path)
+
+Built behind the same `JsRuntime` seam in `engine/crates/jawnjs`; it swaps in
+only after conformance, security, footprint and idle measurements. Slices are
+ordered so the seam stays usable from day one:
+
+- Parser and AST for the house-required JavaScript subset (ES2017+ core needed
+  by the matrix corpus), with clear errors and a resource-bounded parse.
+- Bytecode/interpreter baseline (no JIT until profiling names a hot loop), then
+  an optional optimizing tier if measurements justify it.
+- Object model, prototypes, classes, closures and property semantics; built-ins
+  for Object/Array/String/Number/Math/JSON/RegExp core, Map/Set, Promise/async
+  and modules, adding typed arrays only where the matrix requires them.
+- Garbage collection and heap budgets designed in from the start; the runtime
+  reports and enforces memory/CPU budgets as a first-class house feature.
+- Host ABI matching `JsRuntime` (host functions, globals, exceptions, job
+  draining) with no C shim; clean degradation while incomplete.
+- Shared conformance corpus (the same one A4.0 runs), security review, and
+  startup/idle/RSS/PSS measurements before the backend flag may select it.
+- Each slice keeps its own checklist and exit criteria; the track never blocks
+  a `jawn-web` slice or the v1 cutover.
+
+##### A4.7 — Integration, harness and A4 exit
+
+- Wire backend selection and capability reporting through the `jawn-web` host
+  binaries and the `engine.py` seam; `spidermonkey`/`v8`/`jawnjs`/`none`
+  degrade per `webengine-interface.md` §4.
+- Compatibility harness JS rows (DOM/forms/events, fetch/XHR/WebSocket,
+  storage/cookies, promises/timers/modules, error containment) marked
+  PASS/FAIL/SHIM-NEEDED per backend and machine.
+- Real-page check: a first-party Manager page with trusted bindings and an
+  untrusted test page with default-deny policy; measure startup, idle/active
+  CPU/PSS and frames with `scripts/webui_audit.pl`.
+- Tests and docs: extend `t/2105-jawn-web-engine.t` (and the JS-runtime test
+  file), and keep `docs/engine-a-compatibility.md` and this slice current.
+
+**A4 exit:** every JS matrix row passes or has a recorded shim/policy decision;
+untrusted script cannot reach routes, bridge, media or permissions; an idle
+page costs no frames and no wakeups; the house policy decisions above are
+enforced at the host boundary; `jawnjs` can run the shared corpus behind the
+same seam (it need not be the default yet).
+
 ## 5. Measurements and targets
 
 Baseline to fill in during slice 0 (the 2026-12-22 desktop values above are the
@@ -1117,11 +1324,14 @@ judging the focus-gated path.
 - **Own-engine breadth.** DOM, CSS, a JS runtime, networking, media, security,
   accessibility and platform bridges are all still to grow. Use the
   compatibility matrix and the existing engines as measured oracles.
-- **JS runtime.** `jawn-web` has no script execution yet. **Locked 2026-12-23:**
-  embed a maintained runtime (V8 or SpiderMonkey) behind a neutral `JsRuntime`
-  seam during the build; the own Rust runtime `jawnjs` is the long-term goal on
-  a parallel track, not on the cutover critical path (§3). Rust stays the
-  engine/host language; the embedded VM is the measured C/C++ exception.
+- **JS runtime.** The neutral `JsRuntime` seam, the SpiderMonkey 128 backend
+  and the first DOM/storage/network/route shims are landed; script lifecycle,
+  the event loop/idle contract, full bindings and the house policy layer are
+  the A4 slices above. **Locked 2026-12-23:** embed a maintained runtime (V8 or
+  SpiderMonkey) behind the seam during the build; the own Rust runtime `jawnjs`
+  is the long-term goal on a parallel track, not on the cutover critical path
+  (§3). Rust stays the engine/host language; the embedded VM is the measured
+  C/C++ exception.
 - **Security and process model.** **Locked 2026-12-23:** multi-process with
   sandboxed content processes, IPC and a security-update cadence designed with
   the engine before untrusted content is exposed (§3).
@@ -1170,8 +1380,8 @@ is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
 Next is switching the Qt shell coordinator onto the native coordinator screen,
 measuring the Clock screen's CPU/PSS on the laptop, the remaining slice 0
 baselines (phone background/active/battery, table probes), and the next
-`jawn-web` slices (house UI protocol screens, an embedded
-V8/SpiderMonkey backend behind the landed `JsRuntime` seam, CSS breadth,
-network) so A grows against the
+`jawn-web` slices (house UI protocol screens, the A4 slices — script lifecycle,
+event loop/idle, DOM/window bindings, house policy and hardening — CSS
+breadth, network) so A grows against the
 compatibility matrix while the legacy engines stay the fallback. `jawnjs` (own
 Rust runtime) runs as a parallel long-term track behind the same seam.
