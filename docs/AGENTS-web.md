@@ -78,4 +78,6 @@ Read this when a change is visible in the WebUI.
   (`qa/ui/webkit_probe.py`), headless Chromium probe, and `screen` as the last resort. The QA UI probes share one judge
   (`qa/lib/Oracle.pm`, jawn-oracle), and the jawn-web probe
   (`engine/crates/jawn-web/examples/oracle_probe.rs`) emits the same report;
-  `qa/ui/NOTES.md` lists the keys.
+  `qa/ui/NOTES.md` lists the keys. Cross-engine parity is
+  `qa/ui/oracle_parity.pl` (the same fixture in jawn-web, Chromium and Qt
+  WebEngine, one verdict).

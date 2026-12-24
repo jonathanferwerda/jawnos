@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7232 - oracle: cross-engine parity fixture (jawn-web, Chromium, Qt WebEngine)
 - v0.1.7231 - office: five slices — hidden rows/columns, cell hyperlinks, XLSX chart/pivot report, Writer float wrap, worker-side parsing
 - v0.1.7230 - engine: jawn-web A5 next five slices (content-encoding gzip/deflate, fetch binary bodies, fetch options + sendBeacon, Cache Storage persistence, windows-1252/UTF-16 TextDecoder)
 - v0.1.7229 - engine: jawn-web A4.8.3 native jQuery Ajax and Deferred

@@ -2071,6 +2071,14 @@ channel) remain.
   `qa/run.pl` l3 applies it to both the Chromium page report and the Qt
   WebEngine report, so a new engine joins the oracle by emitting the same
   report. Tests: `t/2154-jawn-oracle.t` and `t/64-qa-layers.t`.
+- **jawn-oracle cross-engine parity landed 2026-12-24:**
+  `qa/ui/oracle_parity.pl` renders the same fixture page in every available
+  engine (`oracle_probe`, Chromium via `Ui->probe`, Qt WebEngine via
+  `Ui->qtwebengine`) and requires one `Oracle::judge` verdict from all of them:
+  the clean fixture has no findings and the dirty fixture yields overflow,
+  unlabelled controls/inputs, missing alt text and small targets in all three
+  engines on the box (3 available engines agree). Tests:
+  `t/2156-jawn-oracle-parity.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (per-machine measurements), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS breadth,

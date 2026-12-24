@@ -148,3 +148,18 @@ cargo run --offline -p jawn-web --example oracle_probe -- --state state.json
 `--state` reads one Manager protocol `UiState` line, so the protocol screens
 are judged by the same rules without a browser. `perl qa/run.pl --layers l3`
 reports the composite verdict.
+
+## Cross-engine parity
+
+`qa/ui/oracle_parity.pl` renders the same fixture page in every available
+engine (`jawnweb` via `oracle_probe`, `chromium` via `Ui->probe`, `qtwebengine`
+via `Ui->qtwebengine`) and requires one `Oracle::judge` verdict from all of
+them. `--fixture clean` must have no findings; `--fixture dirty` must yield
+`overflow`, `unlabeled_controls`, `unlabeled_inputs`, `image_alt` and
+`small_targets`. A missing engine is reported as unavailable and skipped; exit
+1 on a disagreement or an engine error.
+
+```sh
+perl qa/ui/oracle_parity.pl --fixture dirty --json \
+  --expect overflow,unlabeled_controls,unlabeled_inputs,image_alt,small_targets
+```
