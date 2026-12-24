@@ -382,6 +382,32 @@ my $_claim_run = sub {
 	return (ref $raw eq 'HASH') ? $raw : undef;
 };
 
+my $_job_run = sub {
+	my ($repo) = @_;
+	my $script = "$repo->{'root'}/scripts/agent_jobs.pl";
+	return undef unless -f $script;
+	my $err = gensym;
+	my ($in, $out);
+	my $pid;
+	{
+		local %ENV = %ENV;
+		delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+		$ENV{'GIT_DIR'} = $repo->{'common'};
+		$ENV{'GIT_WORK_TREE'} = $repo->{'root'};
+		$pid = eval { open3($in, $out, $err, $^X, $script, 'list', '--json') };
+	}
+	return undef unless $pid;
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	my $raw = eval { decode_json($stdout) };
+	return (ref $raw eq 'HASH') ? $raw : undef;
+};
+
 # --- the claim board's remote copy ------------------------------------------
 # A machine without the checkout (a laptop or phone) shows the board the machine
 # with the claim files relayed to it. The snapshot lives in this machine's own
@@ -512,6 +538,22 @@ my $_claim_view = sub {
 			task => $_claim_text->($w->{'task'}),
 		};
 	}
+	my @jobs;
+	for my $j ( @{ (ref $raw->{'jobs'} eq 'ARRAY') ? $raw->{'jobs'} : [] } ) {
+		next unless ref $j eq 'HASH';
+		my @labels = grep { defined && !ref } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] };
+		my $status = $_claim_text->($j->{'status'});
+		$status = 'open' unless length $status;
+		push @jobs, {
+			id => $_claim_text->($j->{'id'}),
+			title => $_claim_text->($j->{'title'}),
+			status => $status,
+			labels => [ map { $_claim_text->($_) } @labels ],
+			parent_id => $_claim_text->($j->{'parent_id'}),
+			claim_id => $_claim_text->($j->{'claim_id'}),
+			claimed_by => $_claim_text->($j->{'claimed_by'}),
+		};
+	}
 	my $unclaimed = scalar grep { !length ($_->{'claim'} // '') } @worktrees;
 	my $hard = scalar grep { $_->{'kind'} eq 'hard' } @overlaps;
 	my $strip = sub {
@@ -526,6 +568,7 @@ my $_claim_view = sub {
 		stale => [ map { $strip->($_) } @stale ],
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
+		jobs => \@jobs,
 	}));
 	my $ok = (exists $raw->{'ok'} && !$raw->{'ok'}) ? 0 : 1;
 	return {
@@ -537,6 +580,7 @@ my $_claim_view = sub {
 		stale => \@stale,
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
+		jobs => \@jobs,
 		counts => {
 			active => scalar @active, stale => scalar @stale,
 			overlaps => scalar @overlaps, hard => $hard,
@@ -668,6 +712,10 @@ sub intelligence_claim_board {
 			else {
 				$raw = $_claim_run->($repo, $ttl);
 				$raw = { ok => 0, error => 'The claim board could not be read.' } unless ref $raw eq 'HASH';
+				if (ref $raw eq 'HASH') {
+					my $jobs_raw = $_job_run->($repo);
+					$raw->{'jobs'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'jobs'} eq 'ARRAY') ? $jobs_raw->{'jobs'} : [];
+				}
 				my $expires = $now + 60;
 				my @wts;
 				for my $c ( @{ (ref $raw->{'claims'} eq 'ARRAY') ? $raw->{'claims'} : [] } ) {

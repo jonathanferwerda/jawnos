@@ -163,10 +163,11 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   jobs sharing paths are returned as `related_open` and printed as warnings. File overlap is not
   proof a risk is fixed, so path-related caveats are never auto-closed. `complete --json` returns
   `auto_closed`, `open_children` and `related_open` for future MCP/UI surfaces.
-- **Current surface:** agents can run the companion through `jawnos_run` or a plain shell
-  (`perl scripts/agent_jobs.pl ...`). The dedicated `jawnos_claim` / `jawnos_claims` MCP actions
-  still cover claims, messages, check, prune and inbox; job files are ignored by claim list, prune
-  and release.
+- **Current surface:** agents can use the `jawnos_jobs` MCP tool (`list`, `post`, `take`,
+  `complete`), `jawnos_run`, or a plain shell (`perl scripts/agent_jobs.pl ...`).
+  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox; the Agents
+  claim board also lists open and claimed jobs. Job files are ignored by claim list, prune and
+  release.
 
 ## The changelog is written by the lander
 

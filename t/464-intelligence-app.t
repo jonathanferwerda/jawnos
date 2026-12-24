@@ -78,6 +78,9 @@ subs::preload($_) for qw(
 		overlaps => [
 			{ kind => 'hard', a => '00000001', b => '00000002', paths => [ 'a.js' ], tasks => [] },
 		],
+		jobs => [
+			{ id => '00000007', title => 'fix caveat', status => 'open', labels => [ 'bug', 'caveat' ], parent_id => '00000001', claim_id => undef, claimed_by => undef },
+		],
 	};
 	my $board = &subs::intelligence_claim_board(raw => $raw, now => $now, ttl => 12 * 3600);
 	is(ref $board->{'active'}, 'ARRAY', 'the claim board returns active rows');
@@ -91,6 +94,12 @@ subs::preload($_) for qw(
 	is($board->{'stale'}->[0]->{'stale_kind'}, 'ttl', 'a claim past the TTL is named overdue');
 	is(scalar @{ $board->{'overlaps'} }, 1, 'the overlap is carried');
 	is($board->{'overlaps'}->[0]->{'kind'}, 'hard', 'a hard overlap keeps its kind');
+	is(scalar @{ $board->{'jobs'} }, 1, 'persistent jobs are carried');
+	is($board->{'jobs'}->[0]{'id'}, '00000007', 'job id is carried');
+	is($board->{'jobs'}->[0]{'title'}, 'fix caveat', 'job title is carried');
+	is($board->{'jobs'}->[0]{'status'}, 'open', 'job status is carried');
+	is_deeply($board->{'jobs'}->[0]{'labels'}, [ 'bug', 'caveat' ], 'job labels are carried');
+	is($board->{'jobs'}->[0]{'parent_id'}, '00000001', 'job parent link is carried');
 	is($board->{'overlaps'}->[0]->{'a_agent'}, 'zed', 'the overlap labels its first claim');
 	is($board->{'counts'}->{'active'}, 2, 'the active count is carried');
 	is($board->{'counts'}->{'unclaimed'}, 1, 'a worktree with no claim is counted');
@@ -109,6 +118,7 @@ subs::preload($_) for qw(
 
 	my $empty = &subs::intelligence_claim_board(raw => { ttl => 100 }, now => $now, ttl => 100);
 	is(scalar @{ $empty->{'active'} }, 0, 'an empty board has no active claims');
+	is(scalar @{ $empty->{'jobs'} }, 0, 'an empty board has no jobs');
 	is($empty->{'counts'}->{'active'}, 0, 'and its count is zero');
 }
 
@@ -610,10 +620,13 @@ subs::preload($_) for qw(
 	like $partial, qr/claim_bar.*width:/, 'each claim draws its age bar';
 	like $partial, qr/Overlap/, 'an overlapping claim is called out';
 	like $partial, qr/Stale claims/, 'stale claims are listed apart';
+	like $partial, qr/Agent jobs/, 'persistent jobs are listed on the board';
+	like $partial, qr/claim_job_status/, 'job rows carry status classes';
 	like $partial, qr/refreshed.*expires/s, 'the bars name their axis';
 	my $domain = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Intelligence.pm");
 	like $domain, qr/sub intelligence_claim_board/, 'the domain defines the claim board reader';
 	like $domain, qr/agent_claim\.pl.*list.*--json/s, 'it reads the claim script\'s JSON answer';
+	like $domain, qr/agent_jobs\.pl.*list.*--json/s, 'it reads the persistent job board JSON';
 	like $domain, qr/\$_claim_token/, 'and digests the claim files as a cheap change signal';
 	my $loader = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Loader.pm");
 	like $loader, qr/\bintelligence_claim_board\b/, 'the loader maps the claim board reader';

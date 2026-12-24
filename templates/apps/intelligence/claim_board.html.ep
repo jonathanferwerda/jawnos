@@ -8,6 +8,7 @@
 <% my $stale = (ref $b->{'stale'} eq 'ARRAY') ? $b->{'stale'} : []; %>
 <% my $overlaps = (ref $b->{'overlaps'} eq 'ARRAY') ? $b->{'overlaps'} : []; %>
 <% my $worktrees = (ref $b->{'worktrees'} eq 'ARRAY') ? $b->{'worktrees'} : []; %>
+<% my $jobs = (ref $b->{'jobs'} eq 'ARRAY') ? $b->{'jobs'} : []; %>
 <% my $counts = (ref $b->{'counts'} eq 'HASH') ? $b->{'counts'} : {}; %>
 <% my $ttl = (defined $b->{'ttl'} && $b->{'ttl'} =~ /^\d+$/) ? int($b->{'ttl'}) : 12 * 3600; %>
 <% my $dur = sub {
@@ -49,6 +50,23 @@
 			<span><%= $o->{'a_agent'} %> <%= $o->{'a_task'} %> ~ <%= $o->{'b_agent'} %> <%= $o->{'b_task'} %><% if (length $why) { %>: <%= $why %><% } %></span>
 		</div>
 		<% } %>
+	</div>
+	<% } %>
+	<% if (@{$jobs}) { %>
+	<div class='claim_stale claim_jobs'>
+		<div class='intelligence_sub'><%= &subs::ui('Agent jobs') %></div>
+		<ul class='intelligence_list'>
+			<% foreach my $j (@{$jobs}) { %>
+			<li>
+				<span class='intelligence_name'><%= $j->{'id'} %> · <%= $j->{'title'} %></span>
+				<span class='claim_job_status claim_job_status_<%= $j->{'status'} %>'><%= $j->{'status'} %></span>
+				<% if (ref $j->{'labels'} eq 'ARRAY' && @{ $j->{'labels'} }) { %>
+				<div class='claim_paths'><% foreach my $l (@{ $j->{'labels'} }) { %><span class='claim_path'><%= $l %></span><% } %></div>
+				<% } %>
+				<% if (length($j->{'parent_id'} // '')) { %><div class='claim_meta'><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
+			</li>
+			<% } %>
+		</ul>
 	</div>
 	<% } %>
 	<% if (!@{$active}) { %>
