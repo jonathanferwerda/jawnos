@@ -217,6 +217,10 @@ is green; their builds are comparisons, not the base.
    `Event` gains `key`/`modifiers` (`Modifiers`, `with_key`/`with_modifiers`),
    `key_down` applies caret/editing/focus/commit defaults after a cancelable
    `keydown`, and `key_up` dispatches `keyup`.
+   **A2 validity state and invalid events started 2026-12-23:**
+   `ValidityState`/`validity` report per-control flags (url, multiple email,
+   range and step checks), `set_custom_validity` stores a custom error, and
+   `check_validity`/`report_validity` dispatch non-bubbling `invalid` events.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

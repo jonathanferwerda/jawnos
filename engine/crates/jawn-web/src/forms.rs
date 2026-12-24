@@ -10,7 +10,11 @@
 //! keep a selection/caret and an IME preedit buffer: `insert_text`,
 //! `delete_backward`/`delete_forward` and the `composition_*` calls dispatch
 //! `beforeinput`/`input` and `compositionstart`/`compositionupdate`/
-//! `compositionend` like a host text field.
+//! `compositionend` like a host text field. `key_down`/`key_up` carry key
+//! and modifier fields and apply caret, edit, commit and Tab-focus defaults.
+//! Constraint validation reports a `ValidityState` (`validity`, step/range/
+//! url/email checks, `set_custom_validity`) and `check_validity`/
+//! `report_validity` dispatch non-bubbling `invalid` events.
 
 use crate::dom::{Dom, NodeId};
 use crate::events::{Event, Modifiers};
@@ -50,6 +54,36 @@ impl Selection {
     }
 }
 
+/// Per-control constraint validation flags (the DOM `ValidityState`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ValidityState {
+    pub value_missing: bool,
+    pub type_mismatch: bool,
+    pub pattern_mismatch: bool,
+    pub too_long: bool,
+    pub too_short: bool,
+    pub range_underflow: bool,
+    pub range_overflow: bool,
+    pub step_mismatch: bool,
+    pub bad_input: bool,
+    pub custom_error: bool,
+}
+
+impl ValidityState {
+    pub fn valid(&self) -> bool {
+        !(self.value_missing
+            || self.type_mismatch
+            || self.pattern_mismatch
+            || self.too_long
+            || self.too_short
+            || self.range_underflow
+            || self.range_overflow
+            || self.step_mismatch
+            || self.bad_input
+            || self.custom_error)
+    }
+}
+
 /// Live state overriding an element's markup defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ElementState {
@@ -65,6 +99,8 @@ pub struct ElementState {
     pub selection: Option<Selection>,
     /// Pending IME preedit text while a composition is active.
     pub composition: Option<String>,
+    /// The message supplied by `set_custom_validity` (cleared on reset).
+    pub custom_validity: Option<String>,
 }
 
 /// The data a successful submit would send.
@@ -819,9 +855,8 @@ impl Dom {
         out
     }
 
-    /// Controls that fail the basic constraints (`required`, `email`,
-    /// `pattern`, `minlength`/`maxlength`, number `min`/`max`). Disabled and
-    /// readonly controls are barred from constraint validation.
+    /// Controls that fail constraint validation. Disabled and readonly
+    /// controls are barred from constraint validation.
     pub fn validate_form(&self, form: NodeId) -> Vec<NodeId> {
         let mut invalid = Vec::new();
         for control in self.form_elements(form) {
@@ -832,9 +867,7 @@ impl Dom {
         invalid
     }
 
-    /// Constraint validation state of a control: `None` when the element is
-    /// not a validated control (disabled, readonly, button, hidden input, ...).
-    pub fn control_validity(&self, control: NodeId) -> Option<bool> {
+    fn live_validity_state(&self, control: NodeId) -> Option<ValidityState> {
         let tag = self.tag(control)?;
         if !matches!(tag, "input" | "textarea" | "select") {
             return None;
@@ -850,7 +883,31 @@ impl Dom {
         {
             return None;
         }
-        Some(self.control_is_valid(control))
+        let kind = self.input_type(control);
+        let value = self.value(control).unwrap_or_default();
+        let checked = self.checked(control);
+        let mut state = control_validity_flags(tag, &kind, &value, checked, |name| {
+            self.attr(control, name).map(|value| value.to_string())
+        });
+        state.custom_error = self
+            .form_state
+            .get(&control)
+            .and_then(|state| state.custom_validity.as_deref())
+            .map_or(false, |message| !message.is_empty());
+        Some(state)
+    }
+
+    /// The full `ValidityState` of a validated control, `None` when the
+    /// element is barred from constraint validation or is not a control.
+    pub fn validity(&self, control: NodeId) -> Option<ValidityState> {
+        self.live_validity_state(control)
+    }
+
+    /// Constraint validation state of a control: `None` when the element is
+    /// not a validated control (disabled, readonly, button, hidden input, ...).
+    pub fn control_validity(&self, control: NodeId) -> Option<bool> {
+        self.live_validity_state(control)
+            .map(|state| state.valid())
     }
 
     /// Constraint validation state of a form; a form with no controls is valid.
@@ -861,14 +918,66 @@ impl Dom {
         Some(self.validate_form(form).is_empty())
     }
 
-    fn control_is_valid(&self, control: NodeId) -> bool {
-        let tag = self.tag(control).unwrap_or("");
-        let kind = self.input_type(control);
-        let value = self.value(control).unwrap_or_default();
-        let checked = self.checked(control);
-        control_value_valid(tag, &kind, &value, checked, |name| {
-            self.attr(control, name).map(|value| value.to_string())
-        })
+    /// Set (or clear with an empty message) a control's custom validity error.
+    /// Returns whether the stored message changed and marks the page dirty.
+    pub fn set_custom_validity(&mut self, node: NodeId, message: &str) -> bool {
+        if !self.is_form_control(node) {
+            return false;
+        }
+        let wanted = if message.is_empty() {
+            None
+        } else {
+            Some(message.to_string())
+        };
+        let state = self.form_state.entry(node).or_default();
+        let changed = state.custom_validity != wanted;
+        state.custom_validity = wanted;
+        if changed {
+            self.invalidate_layout();
+        }
+        changed
+    }
+
+    fn dispatch_invalid(&mut self, control: NodeId) {
+        self.dispatch_event(
+            control,
+            Event::new("invalid")
+                .with_bubbles(false)
+                .with_cancelable(true),
+        );
+    }
+
+    /// `checkValidity`: a control checks itself; a form checks every control.
+    /// Each invalid control receives a non-bubbling cancelable `invalid` event.
+    pub fn check_validity(&mut self, node: NodeId) -> bool {
+        if self.tag(node) == Some("form") {
+            let invalid = self.validate_form(node);
+            let valid = invalid.is_empty();
+            for control in invalid {
+                self.dispatch_invalid(control);
+            }
+            return valid;
+        }
+        match self.control_validity(node) {
+            Some(false) => {
+                self.dispatch_invalid(node);
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// `reportValidity`: like [`Dom::check_validity`] but a form reports only
+    /// its first invalid control.
+    pub fn report_validity(&mut self, node: NodeId) -> bool {
+        if self.tag(node) == Some("form") {
+            if let Some(control) = self.validate_form(node).into_iter().next() {
+                self.dispatch_invalid(control);
+                return false;
+            }
+            return true;
+        }
+        self.check_validity(node)
     }
 
     /// Submit a form: validate, dispatch a cancelable `submit`, then return
@@ -1375,16 +1484,18 @@ fn match_pattern_atoms(atoms: &[PatternAtom], text: &[char]) -> bool {
     }
 }
 
-/// Shared constraint validation for a live control or a parsed-tree snapshot.
-pub(crate) fn control_value_valid(
+/// Shared constraint validation flags for a live control or a parsed-tree
+/// snapshot.
+pub(crate) fn control_validity_flags(
     tag: &str,
     kind: &str,
     value: &str,
     checked: bool,
     attr: impl Fn(&str) -> Option<String>,
-) -> bool {
+) -> ValidityState {
+    let mut state = ValidityState::default();
     if tag == "button" {
-        return true;
+        return state;
     }
     if attr("required").is_some() {
         let empty = if tag == "input" && (kind == "checkbox" || kind == "radio") {
@@ -1393,11 +1504,24 @@ pub(crate) fn control_value_valid(
             value.trim().is_empty()
         };
         if empty {
-            return false;
+            state.value_missing = true;
         }
     }
-    if tag == "input" && kind == "email" && !value.trim().is_empty() && !value.contains('@') {
-        return false;
+    if tag == "input" && kind == "email" && !value.trim().is_empty() {
+        let valid = if attr("multiple").is_some() {
+            value.split(',').all(|part| {
+                let part = part.trim();
+                part.is_empty() || valid_email(part)
+            })
+        } else {
+            valid_email(value.trim())
+        };
+        if !valid {
+            state.type_mismatch = true;
+        }
+    }
+    if tag == "input" && kind == "url" && !value.trim().is_empty() && !valid_url(value.trim()) {
+        state.type_mismatch = true;
     }
     if tag == "input"
         && matches!(
@@ -1407,7 +1531,7 @@ pub(crate) fn control_value_valid(
     {
         if let Some(pattern) = attr("pattern") {
             if !pattern.is_empty() && !matches_pattern(&pattern, value) {
-                return false;
+                state.pattern_mismatch = true;
             }
         }
     }
@@ -1416,32 +1540,97 @@ pub(crate) fn control_value_valid(
             let length = value.chars().count() as i64;
             if let Some(min) = attr("minlength").and_then(|text| text.trim().parse::<i64>().ok()) {
                 if length < min {
-                    return false;
+                    state.too_short = true;
                 }
             }
             if let Some(max) = attr("maxlength").and_then(|text| text.trim().parse::<i64>().ok()) {
                 if length > max {
-                    return false;
+                    state.too_long = true;
                 }
             }
         }
     }
-    if tag == "input" && kind == "number" && !value.trim().is_empty() {
-        let Ok(number) = value.trim().parse::<f64>() else {
-            return false;
-        };
-        if let Some(min) = attr("min").and_then(|text| text.trim().parse::<f64>().ok()) {
-            if number < min {
-                return false;
+    if tag == "input" && matches!(kind, "number" | "range") && !value.trim().is_empty() {
+        match value.trim().parse::<f64>() {
+            Ok(number) => {
+                let min = attr("min").and_then(|text| text.trim().parse::<f64>().ok());
+                let max = attr("max").and_then(|text| text.trim().parse::<f64>().ok());
+                if let Some(min) = min {
+                    if number < min {
+                        state.range_underflow = true;
+                    }
+                }
+                if let Some(max) = max {
+                    if number > max {
+                        state.range_overflow = true;
+                    }
+                }
+                if !state.range_underflow && !state.range_overflow {
+                    let step = attr("step");
+                    let step = step.as_deref().map(str::trim);
+                    if step != Some("any") {
+                        let step_value = step
+                            .and_then(|text| text.parse::<f64>().ok())
+                            .unwrap_or(1.0);
+                        if step_value > 0.0 {
+                            let base = min.unwrap_or(0.0);
+                            let ratio = (number - base) / step_value;
+                            if (ratio - ratio.round()).abs() > 1e-9 {
+                                state.step_mismatch = true;
+                            }
+                        }
+                    }
+                }
             }
-        }
-        if let Some(max) = attr("max").and_then(|text| text.trim().parse::<f64>().ok()) {
-            if number > max {
-                return false;
-            }
+            Err(_) => state.bad_input = true,
         }
     }
-    true
+    state
+}
+
+/// Shared constraint validation for a live control or a parsed-tree snapshot.
+pub(crate) fn control_value_valid(
+    tag: &str,
+    kind: &str,
+    value: &str,
+    checked: bool,
+    attr: impl Fn(&str) -> Option<String>,
+) -> bool {
+    control_validity_flags(tag, kind, value, checked, attr).valid()
+}
+
+fn valid_email(value: &str) -> bool {
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && !value.chars().any(char::is_whitespace)
+}
+
+fn valid_url(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once(':') else {
+        return false;
+    };
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .next()
+            .map_or(false, |ch| ch.is_ascii_alphabetic())
+        || !scheme
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+    {
+        return false;
+    }
+    if matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+        let rest = rest.strip_prefix("//").unwrap_or("");
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        !host.is_empty()
+    } else {
+        !rest.is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -2159,5 +2348,131 @@ mod tests {
         });
         dom.key_up(input, "Enter", Modifiers::default().shift());
         assert_eq!(*up_seen.borrow(), vec!["Enter:S-".to_string()]);
+    }
+
+    #[test]
+    fn validity_state_flags_cover_email_url_pattern_range_step_and_custom() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\">\
+               <input id=\"email\" type=\"email\" value=\"a@b.c\">\
+               <input id=\"url\" type=\"url\" value=\"https://example.com/x\">\
+               <input id=\"code\" pattern=\"[a-z]+\" value=\"abc\">\
+               <input id=\"num\" type=\"number\" min=\"0\" max=\"10\" step=\"2\" value=\"4\">\
+               <input id=\"ro\" readonly required>\
+               <button id=\"btn\">B</button>\
+               <div id=\"plain\"></div>\
+             </form>",
+        );
+        let email = dom.get_element_by_id("email").unwrap();
+        let url = dom.get_element_by_id("url").unwrap();
+        let code = dom.get_element_by_id("code").unwrap();
+        let num = dom.get_element_by_id("num").unwrap();
+        let readonly = dom.get_element_by_id("ro").unwrap();
+        let button = dom.get_element_by_id("btn").unwrap();
+        let plain = dom.get_element_by_id("plain").unwrap();
+
+        assert!(dom.validity(email).unwrap().valid());
+        dom.set_value(email, "not-an-address");
+        let state = dom.validity(email).unwrap();
+        assert!(state.type_mismatch && !state.valid());
+        assert_eq!(dom.control_validity(email), Some(false));
+        dom.set_value(email, "a@b");
+        assert!(dom.validity(email).unwrap().valid());
+        dom.set_attribute(email, "multiple", "").unwrap();
+        dom.set_value(email, "a@b, bad");
+        assert!(dom.validity(email).unwrap().type_mismatch);
+        dom.set_value(email, "a@b, c@d");
+        assert!(dom.validity(email).unwrap().valid());
+
+        assert!(dom.validity(url).unwrap().valid());
+        dom.set_value(url, "not a url");
+        assert!(dom.validity(url).unwrap().type_mismatch);
+        dom.set_value(url, "http://");
+        assert!(dom.validity(url).unwrap().type_mismatch);
+        dom.set_value(url, "mailto:a@b");
+        assert!(dom.validity(url).unwrap().valid());
+
+        dom.set_value(code, "ABC");
+        assert!(dom.validity(code).unwrap().pattern_mismatch);
+        dom.set_value(code, "abc");
+        assert!(dom.validity(code).unwrap().valid());
+        assert!(dom.set_custom_validity(code, "taken"));
+        assert!(!dom.set_custom_validity(code, "taken"), "unchanged message");
+        let state = dom.validity(code).unwrap();
+        assert!(state.custom_error && !state.valid());
+        assert_eq!(dom.control_validity(code), Some(false));
+        assert!(dom.set_custom_validity(code, ""));
+        assert!(dom.validity(code).unwrap().valid());
+        assert!(!dom.set_custom_validity(plain, "nope"));
+
+        assert!(dom.validity(num).unwrap().valid(), "4 is 0 + 2*2");
+        dom.set_value(num, "5");
+        assert!(dom.validity(num).unwrap().step_mismatch);
+        dom.set_value(num, "11");
+        assert!(dom.validity(num).unwrap().range_overflow);
+        dom.set_value(num, "-1");
+        assert!(dom.validity(num).unwrap().range_underflow);
+        dom.set_value(num, "abc");
+        assert!(dom.validity(num).unwrap().bad_input);
+        dom.set_attribute(num, "step", "any").unwrap();
+        dom.set_value(num, "5");
+        assert!(dom.validity(num).unwrap().valid());
+
+        assert_eq!(dom.validity(readonly), None);
+        assert_eq!(dom.validity(button), None);
+        assert_eq!(dom.validity(plain), None);
+    }
+
+    #[test]
+    fn check_and_report_validity_dispatch_invalid_events() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"a\" name=\"a\" required><input id=\"b\" name=\"b\" required></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let invalid = Rc::new(RefCell::new(Vec::<String>::new()));
+        for (label, node) in [("a", a), ("b", b)] {
+            let sink = invalid.clone();
+            let label = label.to_string();
+            dom.add_event_listener(node, "invalid", false, move |event, _| {
+                assert!(!event.bubbles, "invalid does not bubble");
+                sink.borrow_mut().push(label.clone());
+            });
+        }
+
+        assert!(!dom.check_validity(a));
+        assert_eq!(*invalid.borrow(), vec!["a".to_string()]);
+        dom.set_value(a, "ok");
+        assert!(!dom.report_validity(form));
+        assert_eq!(
+            *invalid.borrow(),
+            vec!["a".to_string(), "b".to_string()],
+            "reportValidity fires invalid on the first invalid control"
+        );
+        assert!(!dom.check_validity(form));
+        assert_eq!(
+            *invalid.borrow(),
+            vec![
+                "a".to_string(),
+                "b".to_string(),
+                "b".to_string()
+            ],
+            "checkValidity fires invalid on every invalid control"
+        );
+        dom.set_value(b, "ok");
+        assert!(dom.check_validity(form));
+        assert!(dom.report_validity(form));
+
+        assert!(dom.set_custom_validity(b, "already taken"));
+        assert_eq!(dom.form_validity(form), Some(false));
+        assert!(!dom.check_validity(form));
+        assert_eq!(invalid.borrow().last().map(String::as_str), Some("b"));
+        assert!(dom.reset_form(form));
+        assert!(
+            !dom.validity(b).unwrap().custom_error,
+            "reset clears custom validity"
+        );
+        assert!(dom.validity(b).unwrap().value_missing);
     }
 }

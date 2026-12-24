@@ -892,6 +892,17 @@ channel) remain.
   (`key_and_modifiers_ride_the_event`,
   `key_down_edits_caret_commits_and_moves_focus`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 validity state and invalid events started 2026-12-23:** `src/forms.rs`
+  adds `ValidityState` (value missing, type/pattern mismatch, length, range
+  under/overflow, step mismatch, bad input, custom error) and `validity`,
+  widening the shared checks with URL, multiple-email and `step`/`range`
+  validation; `set_custom_validity` stores (or clears) a message cleared by
+  reset, and `check_validity`/`report_validity` dispatch non-bubbling
+  cancelable `invalid` events on every or the first invalid control. Tests:
+  the crate's forms tests
+  (`validity_state_flags_cover_email_url_pattern_range_step_and_custom`,
+  `check_and_report_validity_dispatch_invalid_events`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

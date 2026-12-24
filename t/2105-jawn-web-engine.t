@@ -256,6 +256,8 @@ like($doc, qr/A2 focus events and relatedTarget started 2026-12-23/,
 	'and the focus events/relatedTarget slice');
 like($doc, qr/A2 keyboard events and editing defaults started 2026-12-23/,
 	'and the keyboard events/editing defaults slice');
+like($doc, qr/A2 validity state and invalid events started 2026-12-23/,
+	'and the validity state/invalid events slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -338,6 +340,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 keyboard events and editing defaults started 2026-12-23/,
 	'and its keyboard events/editing defaults slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 validity state and invalid events started 2026-12-23/,
+	'and its validity state/invalid events slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -376,7 +381,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 45 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 47 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -455,6 +460,10 @@ SKIP: {
 		'the keyboard event fields test ran');
 	like($out, qr/key_down_edits_caret_commits_and_moves_focus/,
 		'the keyboard editing/default-action test ran');
+	like($out, qr/validity_state_flags_cover_email_url_pattern_range_step_and_custom/,
+		'the validity-state flags test ran');
+	like($out, qr/check_and_report_validity_dispatch_invalid_events/,
+		'the invalid event dispatch test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/profile_persists_cookies_and_local_storage_and_drops_session_state/,
