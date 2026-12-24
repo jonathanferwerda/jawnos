@@ -461,6 +461,8 @@ SKIP: {
 		'the WebSocket event-loop tests ran');
 	like($out, qr/cache_persists_to_disk_and_loads_back/,
 		'the persistent cache test ran');
+	like($out, qr/grid_columns_place_items_and_fr_tracks_split_space/,
+		'the grid layout tests ran');
 }
 
 SKIP: {
@@ -490,5 +492,12 @@ SKIP: {
 	like($out, qr/globals_promises_and_objects_cross_the_seam/,
 		'the SpiderMonkey promise/object test ran');
 }
+
+# Grid layout slice: style tracks and the grid layout path.
+like($doc, qr/A3 grid layout landed 2026-12-23/,
+	'and records the grid layout slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/Grid layout landed 2026-12-23/,
+	'and records the grid slice');
 
 done_testing();

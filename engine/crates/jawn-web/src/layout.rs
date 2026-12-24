@@ -21,7 +21,7 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
-    FloatSide, JustifyContent, Length,
+    FloatSide, GridTrack, JustifyContent, Length,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -491,7 +491,7 @@ impl<'a> Layout<'a> {
                         }
                         continue;
                     }
-                    if matches!(style.display, Display::Block | Display::Flex) {
+                    if matches!(style.display, Display::Block | Display::Flex | Display::Grid) {
                         if !inline.is_empty() {
                             cursor += self.finish_inline(
                                 &inline,
@@ -618,6 +618,16 @@ impl<'a> Layout<'a> {
                 ancestors,
                 &mut children,
             )
+        } else if style.display == Display::Grid {
+            self.layout_grid_children(
+                &element.children,
+                content_x,
+                content_y,
+                content_width,
+                style,
+                ancestors,
+                &mut children,
+            )
         } else {
             self.layout_children(
                 &element.children,
@@ -706,6 +716,248 @@ impl<'a> Layout<'a> {
             height: outer_height,
             nodes,
         }
+    }
+
+    /// Lay out a grid container: explicit `grid-template-columns`/`-rows`
+    /// tracks (px, %, `fr` or auto), implicit row-major placement of items,
+    /// `column-gap`/`row-gap`, `justify-content` for leftover track space and
+    /// `align-items` stretch/alignment per row. Spans and named areas remain.
+    fn layout_grid_children(
+        &mut self,
+        children: &[HtmlNode],
+        x: i32,
+        y: i32,
+        width: i32,
+        container: &ComputedStyle,
+        ancestors: &[&Element],
+        out: &mut Vec<Node>,
+    ) -> i32 {
+        let mut items: Vec<FlexItem> = Vec::new();
+        for (index, child) in children.iter().enumerate() {
+            match child {
+                HtmlNode::Text(text) => {
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    items.push(FlexItem {
+                        index,
+                        style: ComputedStyle::for_tag("span", container),
+                    });
+                }
+                HtmlNode::Element(element) => {
+                    let style = compute_style(element, ancestors, container, self.sheet);
+                    if style.display == Display::None {
+                        continue;
+                    }
+                    items.push(FlexItem { index, style });
+                }
+            }
+        }
+        if items.is_empty() {
+            return 0;
+        }
+        let columns = container.grid_columns.tracks();
+        let column_count = columns.len().max(1);
+        let column_gap = container.column_gap.max(0);
+        let row_gap = container.row_gap.max(0);
+        let width = width.max(0);
+
+        // 1. Resolve fixed/percentage tracks, then auto tracks from the widest
+        //    item in each column, and give `fr` tracks the remaining space.
+        let gap_total = column_gap.saturating_mul((column_count as i32 - 1).max(0));
+        let mut col_widths: Vec<i32> = vec![0; column_count];
+        let mut fr_weight: Vec<i32> = vec![0; column_count];
+        let mut fr_total = 0i32;
+        let mut auto_cols: Vec<usize> = Vec::new();
+        for (c, track) in (0..column_count).map(|c| (c, columns.get(c).copied())) {
+            match track {
+                Some(GridTrack::Px(px)) => col_widths[c] = px.max(0),
+                Some(GridTrack::Percent(pct)) => {
+                    col_widths[c] = ((width as i64 * pct as i64) / 100).max(0) as i32;
+                }
+                Some(GridTrack::Fr(weight)) => {
+                    fr_weight[c] = weight.max(1);
+                    fr_total += fr_weight[c];
+                }
+                Some(GridTrack::Auto) | None => auto_cols.push(c),
+            }
+        }
+        for (i, item) in items.iter().enumerate() {
+            let c = i % column_count;
+            if !auto_cols.contains(&c) {
+                continue;
+            }
+            let wanted = match &children[item.index] {
+                HtmlNode::Text(text) => collapsed_text_width(text, item.style.font_scale),
+                HtmlNode::Element(element) => {
+                    self.intrinsic_content_width(element, &item.style, ancestors, width)
+                }
+            } + outer_horizontal(&item.style, width);
+            col_widths[c] = col_widths[c].max(wanted);
+        }
+        let resolved_total: i32 = col_widths.iter().sum();
+        let remaining = (width - gap_total - resolved_total).max(0);
+        if fr_total > 0 {
+            let last_fr = (0..column_count).rev().find(|&c| fr_weight[c] > 0);
+            let mut given = 0i32;
+            for c in 0..column_count {
+                if fr_weight[c] == 0 {
+                    continue;
+                }
+                let share = if Some(c) == last_fr {
+                    (remaining - given).max(0)
+                } else {
+                    ((remaining as i64 * fr_weight[c] as i64) / fr_total as i64) as i32
+                };
+                col_widths[c] = share.max(0);
+                given += share;
+            }
+        }
+        let total_tracks: i32 = col_widths.iter().sum();
+        let leftover = (width - gap_total - total_tracks).max(0);
+        let (start_offset, extra_gap) = if fr_total > 0 {
+            (0, 0)
+        } else {
+            justify_offsets(container.justify_content, leftover, column_count)
+        };
+
+        // 2. Measure every item in its column; row heights are the tallest item
+        //    unless `grid-template-rows` declares the track.
+        let row_count = (items.len() + column_count - 1) / column_count;
+        let mut item_widths: Vec<i32> = vec![0; items.len()];
+        let mut item_heights: Vec<i32> = vec![0; items.len()];
+        let mut row_heights: Vec<i32> = vec![0; row_count];
+        for (i, item) in items.iter().enumerate() {
+            let c = i % column_count;
+            let style = &item.style;
+            let cell = col_widths[c];
+            let margins = resolve_edges(style.margin, style.margin_percent, cell);
+            let outer_fixed = margins.left
+                + margins.right
+                + style.border.left
+                + style.border.right
+                + style.padding.left
+                + style.padding.right;
+            let fit = (cell - outer_fixed).max(0);
+            let mut content = match &children[item.index] {
+                HtmlNode::Text(_) => fit,
+                HtmlNode::Element(_) => match style.width {
+                    Some(declared) => resolve_length(declared, cell).min(fit),
+                    None => fit,
+                },
+            };
+            content = self.clamp_flex_width(style, content, cell).min(fit);
+            item_widths[i] = content;
+            let mut sized = *style;
+            sized.width = Some(Length::Px(content));
+            let height = match &children[item.index] {
+                HtmlNode::Text(text) => {
+                    let mut scratch = Vec::new();
+                    layout_inline(
+                        &[InlineItem::Text(
+                            text.clone(),
+                            sized.color,
+                            sized.font_scale,
+                            None,
+                        )],
+                        0,
+                        0,
+                        content.max(1),
+                        sized.text_align,
+                        &[],
+                        None,
+                        &mut scratch,
+                    )
+                }
+                HtmlNode::Element(element) => {
+                    let mut next = ancestors.to_vec();
+                    next.push(element);
+                    let mut scratch = Vec::new();
+                    self.layout_block(element, &sized, &next, 0, 0, cell, &mut scratch)
+                }
+            };
+            item_heights[i] = height;
+            let r = i / column_count;
+            row_heights[r] = row_heights[r].max(height);
+        }
+        for (r, track) in container.grid_rows.tracks().iter().enumerate().take(row_count) {
+            match track {
+                GridTrack::Px(px) => row_heights[r] = (*px).max(0),
+                GridTrack::Percent(pct) => {
+                    let basis = container.height.unwrap_or(0).max(0);
+                    if basis > 0 {
+                        row_heights[r] = ((basis as i64 * *pct as i64) / 100).max(0) as i32;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // 3. Place and paint each item in its row-major cell.
+        let mut col_offsets: Vec<i32> = Vec::with_capacity(column_count);
+        let mut cursor = x + start_offset;
+        for c in 0..column_count {
+            col_offsets.push(cursor);
+            cursor += col_widths[c] + column_gap + extra_gap;
+        }
+        let mut row_offsets: Vec<i32> = Vec::with_capacity(row_count);
+        let mut cursor = y;
+        for r in 0..row_count {
+            row_offsets.push(cursor);
+            cursor += row_heights[r] + row_gap;
+        }
+        let total_height = (cursor - y - row_gap).max(0);
+        for (i, item) in items.iter().enumerate() {
+            let c = i % column_count;
+            let r = i / column_count;
+            let cell_x = col_offsets[c];
+            let cell_y = row_offsets[r];
+            let cell_w = col_widths[c];
+            let cell_h = row_heights[r];
+            let item_h = item_heights[i];
+            let stretched = container.align_items == AlignItems::Stretch
+                && matches!(&children[item.index], HtmlNode::Element(_))
+                && item.style.height.is_none();
+            let mut sized = item.style;
+            sized.width = Some(Length::Px(item_widths[i]));
+            let y_pos = match container.align_items {
+                AlignItems::Stretch if stretched => {
+                    let target = (cell_h - outer_vertical(&item.style, cell_w)).max(0);
+                    sized.height = Some(target);
+                    cell_y
+                }
+                AlignItems::Stretch | AlignItems::FlexStart => cell_y,
+                AlignItems::FlexEnd => cell_y + cell_h - item_h,
+                AlignItems::Center => cell_y + (cell_h - item_h) / 2,
+            };
+            match &children[item.index] {
+                HtmlNode::Text(text) => {
+                    let mut scratch = Vec::new();
+                    layout_inline(
+                        &[InlineItem::Text(
+                            text.clone(),
+                            item.style.color,
+                            item.style.font_scale,
+                            None,
+                        )],
+                        cell_x,
+                        y_pos,
+                        item_widths[i].max(1),
+                        item.style.text_align,
+                        &[],
+                        None,
+                        &mut scratch,
+                    );
+                    out.extend(scratch);
+                }
+                HtmlNode::Element(element) => {
+                    let mut next = ancestors.to_vec();
+                    next.push(element);
+                    self.layout_block(element, &sized, &next, cell_x, y_pos, cell_w, out);
+                }
+            }
+        }
+        total_height
     }
 
     fn layout_flex_children(
@@ -2519,5 +2771,107 @@ mod tests {
         let texts = scene_text_nodes(&scene);
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].1, "report.pdf");
+    }
+
+    #[test]
+    fn grid_columns_place_items_and_fr_tracks_split_space() {
+        let document = parse(
+            "<div class=\"grid\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 1fr 2fr; column-gap: 5px; } \
+             .a { height: 8px; background: #ff0000; } \
+             .b { height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 50, 30);
+        // 50px grid - 5px gap = 45px: 1fr = 15px, 2fr = 30px.
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(14, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(15, 0), Color::WHITE, "column gap");
+        assert_eq!(frame.pixel(20, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(49, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(document_height(&document, &sheet, 50), 8);
+    }
+
+    #[test]
+    fn grid_wraps_items_into_rows_with_row_gap_and_template_rows() {
+        let document = parse(
+            "<div class=\"grid\"><div class=\"a\"></div><div class=\"b\"></div><div class=\"c\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 10px 10px; \
+             grid-template-rows: 12px; row-gap: 3px; } \
+             .a { height: 8px; background: #ff0000; } \
+             .b { height: 8px; background: #00ff00; } \
+             .c { height: 8px; background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 0), Color::rgba(0, 255, 0, 255));
+        // The first row is 12px tall, then a 3px gap before the second row.
+        assert_eq!(frame.pixel(0, 11), Color::WHITE);
+        assert_eq!(frame.pixel(0, 15), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(0, 23), Color::WHITE);
+        assert_eq!(document_height(&document, &sheet, 40), 12 + 3 + 8);
+    }
+
+    #[test]
+    fn grid_auto_columns_size_to_their_content() {
+        let document = parse(
+            "<div class=\"grid\"><div class=\"a\"></div><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: auto auto; } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .b { width: 20px; height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 60, 30);
+        assert_eq!(frame.pixel(9, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(29, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(30, 0), Color::WHITE);
+    }
+
+    #[test]
+    fn grid_stretch_and_center_align_items_within_their_row() {
+        let document = parse(
+            "<div class=\"s\"><div class=\"a\"></div></div>\
+             <div class=\"c\"><div class=\"b\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".s { display: grid; grid-template-columns: 20px; grid-template-rows: 20px; } \
+             .c { display: grid; grid-template-columns: 20px; grid-template-rows: 20px; \
+             align-items: center; } \
+             .a { background: #ff0000; } \
+             .b { height: 8px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 60);
+        // The stretched grid item fills its 20px row.
+        assert_eq!(frame.pixel(0, 19), Color::rgba(255, 0, 0, 255));
+        // The centred item starts at (20 - 8) / 2 = 6px inside the second row.
+        assert_eq!(frame.pixel(0, 20), Color::WHITE);
+        assert_eq!(frame.pixel(0, 26), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 33), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 34), Color::WHITE);
+    }
+
+    #[test]
+    fn grid_justify_content_offsets_fixed_tracks_and_text_becomes_an_item() {
+        let document = parse("<div class=\"grid\">Hi<div class=\"a\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 10px 10px; \
+             justify-content: center; column-gap: 4px; } \
+             .a { height: 8px; background: #ff0000; }",
+        );
+        // 40px wide: 10 + 4 + 10 = 24px of tracks, 16px left over, centred at 8px.
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(7, 0), Color::WHITE);
+        assert_eq!(frame.pixel(21, 0), Color::WHITE);
+        assert_eq!(frame.pixel(22, 0), Color::rgba(255, 0, 0, 255));
+        let scene = render_scene(&document, &sheet, 40, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Hi");
+        assert_eq!(texts[0].0.x, 8);
     }
 }

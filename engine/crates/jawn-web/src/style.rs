@@ -23,6 +23,8 @@ pub enum Display {
     None,
     /// A block-level flex container (`flex` and `inline-flex` share this).
     Flex,
+    /// A block-level grid container (`grid` and `inline-grid` share this).
+    Grid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +93,127 @@ pub enum Length {
     Percent(i32),
 }
 
+/// One track of a `grid-template-*` list: a fixed length, a percentage of the
+/// grid's content box, a flexible share (`fr`, stored in hundredths) or an
+/// automatic track sized from its items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridTrack {
+    Auto,
+    Px(i32),
+    Percent(i32),
+    Fr(i32),
+}
+
+impl Default for GridTrack {
+    fn default() -> GridTrack {
+        GridTrack::Auto
+    }
+}
+
+/// Most explicit grid tracks one template keeps; deeper templates are cut so
+/// `ComputedStyle` stays a small `Copy` value.
+pub const MAX_GRID_TRACKS: usize = 8;
+
+/// A parsed `grid-template-columns` / `grid-template-rows` list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridTemplate {
+    tracks: [GridTrack; MAX_GRID_TRACKS],
+    count: usize,
+}
+
+impl Default for GridTemplate {
+    fn default() -> GridTemplate {
+        GridTemplate {
+            tracks: [GridTrack::Auto; MAX_GRID_TRACKS],
+            count: 0,
+        }
+    }
+}
+
+impl GridTemplate {
+    pub fn from_tracks(tracks: &[GridTrack]) -> GridTemplate {
+        let mut template = GridTemplate::default();
+        for track in tracks.iter().take(MAX_GRID_TRACKS) {
+            template.tracks[template.count] = *track;
+            template.count += 1;
+        }
+        template
+    }
+
+    pub fn tracks(&self) -> &[GridTrack] {
+        &self.tracks[..self.count]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+/// Parse a `grid-template-columns`/`grid-template-rows` value into tracks,
+/// expanding `repeat(N, <track>)` and cutting at `MAX_GRID_TRACKS`. `none`
+/// clears the template; an unknown track makes the whole value unknown.
+pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.eq_ignore_ascii_case("none") {
+        return Some(GridTemplate::default());
+    }
+    let mut tokens: Vec<String> = Vec::new();
+    let lower = value.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(start) = rest.find("repeat(") {
+        let prefix = rest[..start].split_whitespace();
+        tokens.extend(prefix.map(str::to_string));
+        let after = &rest[start + "repeat(".len()..];
+        let end = after.find(')')?;
+        let inside = &after[..end];
+        let (count_text, track_text) = inside.split_once(',')?;
+        let count: usize = count_text.trim().parse().ok()?;
+        let track = track_text.trim();
+        if count == 0 || count > MAX_GRID_TRACKS {
+            return None;
+        }
+        for _ in 0..count {
+            tokens.push(track.to_string());
+        }
+        rest = &after[end + 1..];
+        if tokens.len() > MAX_GRID_TRACKS * 4 {
+            break;
+        }
+    }
+    tokens.extend(rest.split_whitespace().map(str::to_string));
+    let mut tracks: Vec<GridTrack> = Vec::new();
+    for token in tokens {
+        if tracks.len() >= MAX_GRID_TRACKS {
+            break;
+        }
+        let track = match token.as_str() {
+            "auto" => GridTrack::Auto,
+            _ => {
+                if let Some(fr) = token.strip_suffix("fr") {
+                    let factor = fr.trim().parse::<f32>().ok()?;
+                    if !factor.is_finite() || factor <= 0.0 {
+                        return None;
+                    }
+                    GridTrack::Fr((factor * 100.0).round() as i32)
+                } else {
+                    match parse_length_unit(&token)? {
+                        Length::Px(px) => GridTrack::Px(px),
+                        Length::Percent(pct) => GridTrack::Percent(pct),
+                    }
+                }
+            }
+        };
+        tracks.push(track);
+    }
+    if tracks.is_empty() {
+        return None;
+    }
+    Some(GridTemplate::from_tracks(&tracks))
+}
+
 /// The resolved style for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
@@ -141,6 +264,11 @@ pub struct ComputedStyle {
     pub float: FloatSide,
     /// Move the box below floats on the named side(s).
     pub clear: Clear,
+    /// Explicit grid column tracks (`grid-template-columns`); empty means one
+    /// implicit auto column.
+    pub grid_columns: GridTemplate,
+    /// Explicit grid row tracks (`grid-template-rows`); missing rows are auto.
+    pub grid_rows: GridTemplate,
 }
 
 impl Default for ComputedStyle {
@@ -180,6 +308,8 @@ impl ComputedStyle {
             flex_basis: None,
             float: FloatSide::None,
             clear: Clear::None,
+            grid_columns: GridTemplate::default(),
+            grid_rows: GridTemplate::default(),
         }
     }
 
@@ -214,6 +344,8 @@ impl ComputedStyle {
             flex_basis: None,
             float: FloatSide::None,
             clear: Clear::None,
+            grid_columns: GridTemplate::default(),
+            grid_rows: GridTemplate::default(),
         }
     }
 }
@@ -354,6 +486,7 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "inline-block" => style.display = Display::InlineBlock,
             "none" => style.display = Display::None,
             "flex" | "inline-flex" => style.display = Display::Flex,
+            "grid" | "inline-grid" => style.display = Display::Grid,
             _ => {}
         },
         "float" => match value.to_ascii_lowercase().as_str() {
@@ -369,6 +502,16 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "none" => style.clear = Clear::None,
             _ => {}
         },
+        "grid-template-columns" => {
+            if let Some(template) = parse_grid_template(value) {
+                style.grid_columns = template;
+            }
+        }
+        "grid-template-rows" => {
+            if let Some(template) = parse_grid_template(value) {
+                style.grid_rows = template;
+            }
+        }
         "flex-direction" => match value.to_ascii_lowercase().as_str() {
             "row" => style.flex_direction = FlexDirection::Row,
             "row-reverse" => style.flex_direction = FlexDirection::RowReverse,
@@ -1227,5 +1370,38 @@ mod tests {
         assert_eq!(em.flex_grow, 0);
         assert_eq!(em.flex_shrink, 0);
         assert_eq!(em.flex_basis, None);
+    }
+
+    #[test]
+    fn parses_grid_display_and_templates() {
+        let sheet = StyleSheet::parse(
+            "div { display: grid; grid-template-columns: 100px 1fr 2fr; \
+             grid-template-rows: 40px auto 50%; }\n\
+             span { display: inline-grid; grid-template-columns: repeat(3, 1fr); }\n\
+             p { grid-template-columns: none; }"
+        );
+        let div = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(div.display, Display::Grid);
+        assert_eq!(
+            div.grid_columns.tracks(),
+            &[GridTrack::Px(100), GridTrack::Fr(100), GridTrack::Fr(200)]
+        );
+        assert_eq!(
+            div.grid_rows.tracks(),
+            &[GridTrack::Px(40), GridTrack::Auto, GridTrack::Percent(50)]
+        );
+
+        let span = compute_style(&el("span", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(span.display, Display::Grid);
+        assert_eq!(span.grid_columns.tracks(), &[GridTrack::Fr(100); 3]);
+        assert!(span.grid_rows.is_empty());
+
+        let p = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert!(p.grid_columns.is_empty());
+        assert!(parse_grid_template("10px bogus").is_none());
+        assert_eq!(
+            parse_grid_template("repeat(2, 50px)").unwrap().tracks(),
+            &[GridTrack::Px(50), GridTrack::Px(50)]
+        );
     }
 }

@@ -548,7 +548,7 @@ channel) remain.
   `parses_percentage_margin_and_padding`, `auto_margins_clear_percentage_sides`,
   `percentage_padding_insets_the_content`, `percentage_margin_shifts_the_box`)
   and `t/2105-jawn-web-engine.t`. Percentage margin and padding resolve against
-  the containing block's content width. Floats remain.
+  the containing block's content width.
 - **Text-stack seam started 2026-12-23:** `src/text.rs` adds the dependency-free
   `TextEngine` trait and `UiTextEngine` default: layout measures widths and
   splits text into runs through `width`/`space_width`/`collapse`/`pieces`, and
@@ -606,7 +606,23 @@ channel) remain.
   `flex_wrap_centers_items_within_their_line`,
   `parses_flex_display_direction_alignment_and_gap`,
   `parses_flex_wrap`, `parses_flex_grow_shrink_basis_and_shorthand`) and
-  `t/2105-jawn-web-engine.t`. Grid and floats remain.
+  `t/2105-jawn-web-engine.t`.
+- **A3 grid layout landed 2026-12-23:** `src/style.rs` resolves `display: grid`/
+  `inline-grid` and `grid-template-columns`/`grid-template-rows` tracks (px,
+  percent, `fr`, `auto` and `repeat(N, track)`, cut at eight tracks into a
+  `Copy` `GridTemplate`); `src/layout.rs` lays out grid containers
+  (`layout_grid_children`): auto columns size to their items' max-content
+  width, `fr` tracks share the leftover space, items place row-major, an
+  explicit `grid-template-rows` track overrides the auto row height,
+  `column-gap`/`row-gap` separate tracks and `justify-content` offsets the
+  leftover track space (with `align-items` stretch/flex-start/center/flex-end
+  per row). Track spans and named areas remain. Tests: the crate's grid tests
+  (`grid_columns_place_items_and_fr_tracks_split_space`,
+  `grid_wraps_items_into_rows_with_row_gap_and_template_rows`,
+  `grid_auto_columns_size_to_their_content`,
+  `grid_stretch_and_center_align_items_within_their_row`,
+  `grid_justify_content_offsets_fixed_tracks_and_text_becomes_an_item`,
+  `parses_grid_display_and_templates`) and `t/2105-jawn-web-engine.t`.
 - **A5 origin storage landed 2026-12-23:** `src/storage.rs` parses absolute
   URLs into origins (`parse_origin`/`origin_of`/`url_path`), owns a shareable
   `CookieJar` (host-only/domain, path, `Secure`, `HttpOnly`, `SameSite` and
@@ -1006,7 +1022,7 @@ channel) remain.
   `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth (grid),
+  breadth,
   images/replaced elements, form control layout/focus/IME,
   WebSocket host transports/cookies, IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.

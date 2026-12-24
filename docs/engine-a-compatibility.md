@@ -155,6 +155,11 @@ is green; their builds are comparisons, not the base.
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;
    `src/layout.rs` lays out row/column flex and wraps row items onto stacked
    flex lines.
+   **Grid layout landed 2026-12-23:** `display: grid`/`inline-grid`,
+   `grid-template-columns`/`grid-template-rows` (px, percent, `fr`, `auto`,
+   `repeat(N, track)`), implicit row-major placement, `column-gap`/`row-gap`,
+   `justify-content` and `align-items` resolve in `src/style.rs` and lay out in
+   `src/layout.rs` (`layout_grid_children`).
    **DOM/events/forms basics started 2026-12-23:** `src/dom.rs` is a live
    arena DOM (mutation, id/tag/selector queries, style/layout invalidation,
    snapshot back to the layout tree), `src/events.rs` dispatches
@@ -291,7 +296,7 @@ is green; their builds are comparisons, not the base.
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
-   breadth (grid);
+   breadth,
    images/replaced elements; form control layout/focus/IME; WebSocket host transports/cookies;
    IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
