@@ -9,7 +9,9 @@ This slice covers:
   usable area, native windows float by default, desks, focus/stack order,
   hit testing, fullscreen/floating restore, the usable area left by the
   session bar (floating windows clamp inside it when it changes) and the
-  floating resize-edge hit test (`jw_wm_resize_at`).
+  floating resize-edge hit test (`jw_wm_resize_at`); the edge belongs to the
+  topmost window under the pointer, so a higher floating window's interior
+  occludes a lower edge and never starts a hidden resize.
 - `config.c` / `config.h` — the pure per-machine output config parser:
   `output NAME mode WxH`, `output NAME position X Y` and `output NAME scale S`
   from `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor`

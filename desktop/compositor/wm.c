@@ -536,6 +536,46 @@ jw_window *jw_wm_at(jw_wm *wm, int x, int y) {
 	return best;
 }
 
+static bool resize_eligible(jw_window *win, uint32_t active_desk) {
+	return visible_on(win, active_desk) && win->floating
+		&& !win->fullscreen && !jw_is_page_app(win->app_id);
+}
+
+/* Resize edge flags for point (x,y) around r, with the nearest-edge tie-break
+ * when a tiny window's opposite zones overlap. NONE in the interior or well
+ * outside the border margin. */
+static uint32_t resize_edges_at(const struct jw_rect *r, int x, int y,
+		int border) {
+	bool left = x >= r->x - border && x < r->x + border;
+	bool right = x >= r->x + r->width - border
+		&& x < r->x + r->width + border;
+	if (left && right) {
+		left = (x - r->x) <= ((r->x + r->width) - x);
+		right = !left;
+	}
+	bool top = y >= r->y - border && y < r->y + border;
+	bool bottom = y >= r->y + r->height - border
+		&& y < r->y + r->height + border;
+	if (top && bottom) {
+		top = (y - r->y) <= ((r->y + r->height) - y);
+		bottom = !top;
+	}
+	uint32_t e = JW_EDGE_NONE;
+	if (left) {
+		e |= JW_EDGE_LEFT;
+	}
+	if (right) {
+		e |= JW_EDGE_RIGHT;
+	}
+	if (top) {
+		e |= JW_EDGE_TOP;
+	}
+	if (bottom) {
+		e |= JW_EDGE_BOTTOM;
+	}
+	return e;
+}
+
 jw_window *jw_wm_resize_at(jw_wm *wm, int x, int y, int border,
 		uint32_t *edges) {
 	if (edges != NULL) {
@@ -544,12 +584,44 @@ jw_window *jw_wm_resize_at(jw_wm *wm, int x, int y, int border,
 	if (wm == NULL || border < 1) {
 		return NULL;
 	}
+	/* The topmost eligible window whose content rect contains the point is
+	 * the only window the pointer can reach there. Its interior occludes a
+	 * lower window's edge underneath, so a hidden edge must not start a
+	 * resize or raise that lower window over the one being interacted with. */
+	jw_window *cover = NULL;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		if (!resize_eligible(win, wm->active_desk)) {
+			continue;
+		}
+		struct jw_rect r = win->geometry;
+		if (r.width <= 0 || r.height <= 0) {
+			continue;
+		}
+		if (x >= r.x && y >= r.y && x < r.x + r.width
+				&& y < r.y + r.height
+				&& (cover == NULL || win->stack > cover->stack)) {
+			cover = win;
+		}
+	}
+	if (cover != NULL) {
+		struct jw_rect cr = cover->geometry;
+		uint32_t e = resize_edges_at(&cr, x, y, border);
+		if (e != JW_EDGE_NONE) {
+			if (edges != NULL) {
+				*edges = e;
+			}
+			return cover;
+		}
+		return NULL;
+	}
+	/* Outside every window rect the expanded border margin can still grab
+	 * the nearest visible edge (e.g. just beyond a window's right side). */
 	jw_window *best = NULL;
 	uint32_t best_edges = JW_EDGE_NONE;
 	for (size_t i = 0; i < wm->count; i++) {
 		jw_window *win = &wm->windows[i];
-		if (!visible_on(win, wm->active_desk) || !win->floating
-				|| win->fullscreen || jw_is_page_app(win->app_id)) {
+		if (!resize_eligible(win, wm->active_desk)) {
 			continue;
 		}
 		struct jw_rect r = win->geometry;
@@ -561,33 +633,7 @@ jw_window *jw_wm_resize_at(jw_wm *wm, int x, int y, int border,
 				|| y >= r.y + r.height + border) {
 			continue;
 		}
-		bool left = x >= r.x - border && x < r.x + border;
-		bool right = x >= r.x + r.width - border
-			&& x < r.x + r.width + border;
-		if (left && right) {
-			left = (x - r.x) <= ((r.x + r.width) - x);
-			right = !left;
-		}
-		bool top = y >= r.y - border && y < r.y + border;
-		bool bottom = y >= r.y + r.height - border
-			&& y < r.y + r.height + border;
-		if (top && bottom) {
-			top = (y - r.y) <= ((r.y + r.height) - y);
-			bottom = !top;
-		}
-		uint32_t e = JW_EDGE_NONE;
-		if (left) {
-			e |= JW_EDGE_LEFT;
-		}
-		if (right) {
-			e |= JW_EDGE_RIGHT;
-		}
-		if (top) {
-			e |= JW_EDGE_TOP;
-		}
-		if (bottom) {
-			e |= JW_EDGE_BOTTOM;
-		}
+		uint32_t e = resize_edges_at(&r, x, y, border);
 		if (e == JW_EDGE_NONE) {
 			continue;
 		}

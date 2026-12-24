@@ -420,6 +420,34 @@ static void test_floating_resize_edges(void) {
 	(void)page;
 }
 
+static void test_floating_resize_occlusion(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	jw_window *low = jw_wm_add(&wm, 2, "foot", "Terminal");
+	jw_window *high = jw_wm_add(&wm, 3, "kitty", "Kitty");
+	jw_wm_set_mapped(&wm, 2, true);
+	jw_wm_set_mapped(&wm, 3, true);
+	jw_wm_set_geometry(&wm, 2, (struct jw_rect){100, 100, 300, 200});
+	jw_wm_set_geometry(&wm, 3, (struct jw_rect){300, 150, 400, 300});
+	/* The higher window is topmost over the covered point. */
+	CHECK(jw_wm_at(&wm, 397, 250) == high);
+	/* L's right edge (x ~400) is hidden under high's interior: the click
+	 * belongs to high, so no lower-window resize may start there. */
+	uint32_t edges = JW_EDGE_NONE;
+	CHECK(jw_wm_resize_at(&wm, 397, 250, 6, &edges) == NULL);
+	CHECK(edges == JW_EDGE_NONE);
+	/* Where L's edge is not covered, it still grabs. */
+	CHECK(jw_wm_resize_at(&wm, 397, 120, 6, &edges) == low);
+	CHECK(edges == JW_EDGE_RIGHT);
+	/* The just-outside margin grab works when no window covers it. */
+	CHECK(jw_wm_resize_at(&wm, 403, 120, 6, &edges) == low);
+	CHECK(edges == JW_EDGE_RIGHT);
+	/* The top window's own visible edge grabs the top window. */
+	CHECK(jw_wm_resize_at(&wm, 697, 250, 6, &edges) == high);
+	CHECK(edges == JW_EDGE_RIGHT);
+}
+
 static void test_background_helpers(void) {
 	uint8_t rgb[3];
 	CHECK(jw_parse_colour("#2e3440", rgb));
@@ -1087,6 +1115,7 @@ int main(void) {
 	test_usable_area_change_relayouts();
 	test_floating_clamps_to_usable();
 	test_floating_resize_edges();
+	test_floating_resize_occlusion();
 	test_background_helpers();
 	test_page_window_registry_and_stack_rows();
 	test_page_surface_app_id();
