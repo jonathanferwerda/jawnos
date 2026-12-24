@@ -1236,6 +1236,23 @@ pub fn ellipsize(text: &str, style: &TextStyle, max_width: i32) -> String {
     out
 }
 
+/// Measure `text` wrapped to `max_width` under `style`: the widest wrapped
+/// line and the block height using the style's line step.
+pub fn wrap_text_size(text: &str, style: &TextStyle, max_width: i32) -> (i32, i32) {
+    let lines = wrap_text(text, style, max_width);
+    if lines.is_empty() {
+        return (0, 0);
+    }
+    let scale = style.scale.max(1);
+    let width = lines
+        .iter()
+        .map(|line| text_size_styled(line, style).0)
+        .max()
+        .unwrap_or(0);
+    let height = ((lines.len() as i32 - 1) * line_step(style) + GLYPH_HEIGHT) * scale;
+    (width, height)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1441,6 +1458,24 @@ mod tests {
         assert_eq!(frame.pixel(0, 13), Color::WHITE);
         let scaled = TextStyle::mono(2).with_line_height(12);
         assert_eq!(text_size_styled("A\nB", &scaled).1, (12 + 7) * 2);
+    }
+
+    #[test]
+    fn wrap_text_size_measures_the_wrapped_block() {
+        let style = TextStyle::mono(1);
+        assert_eq!(wrap_text_size("", &style, 50), (0, 0));
+        let (width, height) = wrap_text_size("one two three", &style, 50);
+        assert_eq!(width, text_size_styled("one two", &style).0);
+        assert_eq!(height, LINE_STEP + GLYPH_HEIGHT);
+        assert_eq!(
+            wrap_text_size("a\n\nb", &style, 50).1,
+            2 * LINE_STEP + GLYPH_HEIGHT
+        );
+        let tall = style.with_line_height(12);
+        assert_eq!(wrap_text_size("one two three", &tall, 50).1, 12 + GLYPH_HEIGHT);
+        let broken = wrap_text_size("abcdefgh", &style, 20);
+        assert_eq!(broken.0, text_size_styled("abc", &style).0);
+        assert_eq!(broken.1, 2 * LINE_STEP + GLYPH_HEIGHT);
     }
 
     #[test]

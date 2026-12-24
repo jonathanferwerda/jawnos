@@ -181,6 +181,9 @@ is green; their builds are comparisons, not the base.
    ό ύ ώ ϊ ϋ ΐ ΰ`).
    **A3 text underline styling landed 2026-12-23:** `TextStyle::underline`
    and `with_underline` paint an underline under each shaped line.
+   **A3 text wrapped block measurement landed 2026-12-23:** `jawn-ui`
+   `wrap_text_size` returns the width and line-stepped height of text wrapped
+   to a width.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

@@ -648,6 +648,12 @@ channel) remain.
   `with_underline(bool)`; `draw_text_styled` paints a `scale`-thick line under
   each shaped line at its alignment offset, clipped to the bounds. Tests:
   `underline_draws_a_line_under_the_text` and `t/2101-jawn-ui-engine.t`.
+- **A3 text wrapped block measurement landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` adds `wrap_text_size(text, style,
+  max_width)` (exported from the crate root): it wraps with `wrap_text` and
+  returns the widest line's width and the block height using the style's line
+  step. Tests: `wrap_text_size_measures_the_wrapped_block` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

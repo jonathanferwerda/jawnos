@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7057 - engine: jawn-web text wrapped block measurement
 - v0.1.7056 - packages: pip PEP 668 friendly refusal
 - v0.1.7055 - engine: jawn-web Activity protocol screen
 - v0.1.7054 - engine: jawn-web text underline styling
