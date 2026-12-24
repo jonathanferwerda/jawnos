@@ -479,16 +479,109 @@ sub action_4940 {
 	my $timestamp = $c->param('timestamp');
 	my $contents = $c->render_to_string(
 		template => 'monitor/monitor',
-		timestamp => $timestamp
+		timestamp => $timestamp,
+		monitor_machines => &process_monitor_remote_machines(),
+		monitor_target => &process_monitor_remote_target()
 	);
 	my $window = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'process_monitor', contents => $contents }, $timestamp);
 	$c->render(json => { window => $window });
+}
+
+# POST /manager/process_monitor/remote_target
+# Remember which machine the Monitor is watching. An empty target or `local`
+# clears it; any other value has to name an active peer. The saved target is
+# also the machine work will be outsourced to when this box is too busy.
+sub action_4951 {
+	my $c = shift;
+	my $target = $c->param('target');
+	$target = '' unless defined $target && !ref $target;
+	$target =~ s/\A\s+|\s+\z//g;
+	$target = '' if $target eq 'local';
+	if (length $target && !&process_monitor_remote_peer($target)) {
+		$c->render(json => { ok => 0, error => 'that machine is not reachable' }, status => 409);
+		return;
+	}
+	&subs::setting_setter({ app => 'process_monitor', setting => 'remote_target', value => $target });
+	$c->render(json => { ok => 1, target => $target });
+}
+
+# The machines Process Monitor may watch: every active peer but this one,
+# deduped by uuid. Unlike Studio, the server is a valid target here: it has
+# processes and load like any other box.
+sub process_monitor_remote_machines {
+	my $rows = &subs::remote_machine_lister({ self => 'no' }) || [];
+	my $me = &subs::signatorial_designer();
+	my (@out, %seen);
+	foreach my $rm ( @{$rows} ) {
+		next if (($rm->{'hostname'} || '') eq 'me' && ($rm->{'ip'} || '') eq '127.0.0.1');
+		next if $me && (($rm->{'signatorial'} || '') eq $me);
+		next unless (($rm->{'connection'} || '') eq 'active');
+		my $uuid = $rm->{'uuid'} || '';
+		next unless length $uuid && !$seen{$uuid}++;
+		push @out, {
+			uuid => $uuid,
+			label => &subs::device_hostname_better($rm->{'hostname'}, '', $rm->{'fqdn'}) || $rm->{'hostname'} || $uuid,
+			hostname => ($rm->{'hostname'} || ''),
+			device => ($rm->{'device'} || '')
+		};
+	}
+	return \@out;
+}
+
+# One active peer the Monitor can watch, re-checked before every relay so a
+# target that went offline is not dialled.
+sub process_monitor_remote_peer($uuid) {
+	return unless defined $uuid && length $uuid && $uuid ne 'local';
+	my $rows = &subs::remote_machine_lister({ self => 'no', connection => 'active' }) || [];
+	my ($peer) = grep {
+		(($_->{'uuid'} || '') eq $uuid || ($_->{'signatorial'} || '') eq $uuid)
+			&& ($_->{'connection'} || '') eq 'active'
+	} @{$rows};
+	return $peer;
+}
+
+# The machine this Monitor last watched, remembered in its app settings.
+sub process_monitor_remote_target {
+	my $target = &subs::setting_grabber({ app => 'process_monitor', setting => 'remote_target' }) || '';
+	$target = '' if $target eq 'local';
+	return $target;
 }
 
 # GET /manager/process_monitor/data
 sub action_4950 {
 	my $c = shift;
 	my $clk = 100;   # CLK_TCK
+
+	# Watching another machine: a relayed copy is already at its target, so
+	# this branch only answers a signed peer. Otherwise a chosen target is
+	# proxied over the signed peer rail and never read as local data.
+	my $remoted = (($c->param('remoted') || '') eq 'yes') ? 1 : 0;
+	my $target = $c->param('target');
+	$target = '' unless defined $target && !ref $target;
+	$target =~ s/\A\s+|\s+\z//g;
+	$target = '' if $target eq 'local';
+	if ($remoted) {
+		unless (&Manager::peer_action_gate($c, 'view')) {
+			$c->render(json => { ok => 0, error => 'a relayed request must come from a linked machine' }, status => 403);
+			return;
+		}
+	}
+	elsif (length $target) {
+		my $peer = &process_monitor_remote_peer($target);
+		unless ($peer) {
+			$c->render(json => { ok => 0, error => 'that machine is not reachable', target => $target });
+			return;
+		}
+		$c->param('remote_uuid' => $peer->{'uuid'});
+		my $body = &Manager::remote_relay_request($c);
+		my $data = eval { decode_json($body || '') };
+		unless (ref $data eq 'HASH') {
+			$c->render(json => { ok => 0, error => 'that machine did not answer', target => $target });
+			return;
+		}
+		$c->render(json => $data);
+		return;
+	}
 
 	# memory (KB)
 	my $mem = JawnOS::Platform::Process::meminfo();

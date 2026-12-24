@@ -20,6 +20,7 @@ sub routes {
 	[3186, 'post', '/manager/measures/delete', 'action_3186'],
 	[4940, 'get', '/manager/process_monitor', 'action_4940'],
 	[4950, 'get', '/manager/process_monitor/data', 'action_4950'],
+	[4951, 'post', '/manager/process_monitor/remote_target', 'action_4951'],
 	[5391, 'get', '/manager/warehouse', 'action_5391'],
 	[5419, 'get', '/manager/warehouse/listing', 'action_5419'],
 	[5455, 'post', '/manager/warehouse/stock_in', 'action_5455'],

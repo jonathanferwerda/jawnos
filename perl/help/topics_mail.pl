@@ -109,16 +109,18 @@ $topic{'mailbox'} = {
 $topic{'process_monitor'} = {
 		title => 'Process Monitor', category => 'apps', app => 'process_monitor',
 		templates => [ 'templates/monitor/monitor.html.ep', 'public/js/manager/monitor.js' ],
-		controls => [ 'Sort by CPU to find what is busy', 'Sort by memory to find what is busy' ],
+		controls => [ 'Sort by CPU to find what is busy', 'Sort by memory to find what is busy', 'Choose the machine this Process Monitor watches' ],
 		verified => '2026-12-07',
 		summary => 'Live CPU, memory and battery health, per-core graphs and a process list.',
 		body => [
 			'Process Monitor is the system\'s own dashboard: live CPU and memory readings, per-core graphs and a sortable process list. It is how you see what JawnOS — and everything else on the machine — is actually doing.',
+			'Choose a machine in the Machine picker at the top to watch this machine or another active machine in the house. The choice is remembered across openings, so Process Monitor returns to the machine you were looking at, and it is the peer work is outsourced to when this box is too busy. A machine that goes offline shows as offline and the list says it is unreachable until it answers again.',
 			'The health strip along the top says how many processes jawn is running (including the master), the machine\'s load average and uptime, how many sync jobs are running and how many peers are linked, and the database and write-ahead-log sizes. On a machine with a battery it also shows charge, charging state, temperature, voltage, current and battery health. PPH is the battery\'s percent-per-hour draw, measured as a robust slope over the discharging samples in the last three hours, and only once the pack has moved at least two percent across twenty minutes; on a desktop, where every process is visible, it is scaled by jawn\'s share of the CPU so it reads as jawn\'s own rate, while a phone hides other apps and therefore shows the device rate. When the slope is too flat or too noisy to measure, the strip says so rather than inventing a number. Hover the strip for the measurement window and the last sync job\'s note.',
 			'The main server adds a worker while every worker is inside a request and retires the extra one when they have been quiet for half a minute, so a burst of slow requests - a language model answer, a mail fetch - does not leave the rest of the interface queued behind them. That is why the process count can rise for a while and settle back on its own. The resting count and that ceiling are set per server under Configure -> Sys -> Workers; config.json\'s `main_workers` (0 keeps the automatic choice for the device) and `main_workers_max` remain the fallback for a headless machine.',
 		],
 		steps => [
 			'Open Process Monitor.',
+			'Pick a machine from the Machine list to watch it; the choice is remembered.',
 			'Read the health strip for jawn\'s process count, load, sync, the battery\'s temperature and voltage, and PPH (jawn\'s percent-per-hour draw).',
 			'Read the headline CPU and memory figures under it.',
 			'Sort the process list by CPU or memory to find what is busy.'

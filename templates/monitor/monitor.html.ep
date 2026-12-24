@@ -1,5 +1,9 @@
 <style>
 #monitor { flex: 1 1 auto; min-width: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; font-size: 20px; }
+#monitor .monitor_remote { flex: 0 0 auto; padding: 6px 12px; border-bottom: solid 1px rgba(0,0,0,0.25); font-size: 16px; line-height: 1.6; }
+#monitor .monitor_remote label { opacity: 0.55; margin-right: 6px; }
+#monitor .monitor_remote select { font-size: 15px; max-width: 240px; }
+#monitor .monitor_remote_status { margin-left: 10px; opacity: 0.75; }
 #monitor .monitor_health { flex: 0 0 auto; padding: 6px 12px; border-bottom: solid 1px rgba(0,0,0,0.25); font-size: 16px; line-height: 1.6; }
 #monitor .monitor_health .monitor_health_item { display: inline-block; margin-right: 14px; white-space: nowrap; }
 #monitor .monitor_health b { opacity: 0.55; font-weight: normal; margin-right: 4px; }
@@ -21,6 +25,20 @@
 #monitor tr:nth-child(even) td { background: rgba(0,0,0,0.04); }
 </style>
 <div id="monitor" app="process_monitor">
+	<% my $monitor_machines_list = $monitor_machines || []; my $monitor_chosen = defined $monitor_target ? $monitor_target : ''; my %monitor_listed; %>
+	<div class="monitor_remote" id="monitor_remote">
+		<label for="monitor_remote_machine"><%= &subs::ui('Machine') %></label>
+		<select id="monitor_remote_machine" hint="<%= &subs::ui('Choose the machine this Process Monitor watches') %>">
+			<option value=""><%= &subs::ui('This machine') %></option>
+			<% foreach my $rm ( @{$monitor_machines_list} ) { my $uuid = $rm->{'uuid'} || ''; next unless length $uuid; $monitor_listed{$uuid} = 1; my $label = $rm->{'label'} || $rm->{'hostname'} || $uuid; %>
+				<option value="<%= $uuid %>"<%= ($uuid eq $monitor_chosen) ? ' selected' : '' %>><%= $label %></option>
+			<% } %>
+			<% if (length $monitor_chosen && !$monitor_listed{$monitor_chosen}) { my $offline = &subs::db_query('select hostname,fqdn from remote_machines where uuid=?', $monitor_chosen)->hashes->[0]; my $label = ($offline && ($offline->{'hostname'} || $offline->{'fqdn'})) ? ($offline->{'hostname'} || $offline->{'fqdn'}) : $monitor_chosen; %>
+				<option value="<%= $monitor_chosen %>" selected><%= $label %> (<%= &subs::ui('offline') %>)</option>
+			<% } %>
+		</select>
+		<span id="monitor_remote_status" class="monitor_remote_status" role="status" aria-live="polite"></span>
+	</div>
 	<div class="monitor_health" id="monitor_health">
 		<span class="monitor_health_item"><b>jawn</b><span data-h="processes">&mdash;</span></span>
 		<span class="monitor_health_item"><b>battery</b><span data-h="battery">&mdash;</span></span>

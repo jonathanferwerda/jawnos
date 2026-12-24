@@ -14,6 +14,8 @@ var monitorSort = { key: 'cpu', dir: -1 };
 var monitorCores = [];          // [{ canvas, ctx, label, hist:[] }]
 var monitorCpuMode = null;      // 'cores' | 'aggregate'
 var monitorMemHist = [];
+var monitorTarget = '';         // chosen remote machine uuid, '' for this machine
+var monitorPolling = false;
 
 $(document).on('click', '.process_monitor_toggle', function() {
 	monitorOpener();
@@ -33,13 +35,9 @@ function monitorOpener() {
 }
 
 function monitorStart() {
-	monitorPrev = null;
-	monitorRows = [];
+	monitorTarget = String($('#monitor_remote_machine').val() || '');
 	monitorSort = { key: 'cpu', dir: -1 };
-	monitorCores = [];
-	monitorCpuMode = null;
-	monitorMemHist = [];
-	$('#monitor_cores').empty();
+	monitorResetData();
 	monitorMarkHeaders();
 	monitorPoll();
 	if (monitorInterval) { clearInterval(monitorInterval); }
@@ -53,12 +51,46 @@ function monitorStart() {
 	}, 2000);
 }
 
+function monitorResetData() {
+	monitorPrev = null;
+	monitorRows = [];
+	monitorCores = [];
+	monitorCpuMode = null;
+	monitorMemHist = [];
+	$('#monitor_cores').empty();
+}
+
+function monitorRemoteText(text) {
+	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
+}
+
+function monitorRemoteStatus(text) {
+	$('#monitor_remote_status').text(text || '');
+}
+
+function monitorRemoteError(message) {
+	var text = monitorRemoteText(message || 'that machine did not answer');
+	monitorPrev = null;
+	monitorRemoteStatus(text);
+	$('#monitor_body').html('<tr><td colspan="5">' + $('<div>').text(text).html() + '</td></tr>');
+}
+
 function monitorPoll() {
+	if (monitorPolling) { return; }
+	monitorPolling = true;
+	var asked = monitorTarget;
 	$.ajax({
 		url: '/manager/process_monitor/data',
 		type: 'GET',
 		cache: false,
+		data: monitorTarget ? { target: monitorTarget } : {},
 		success: function(d) {
+			if (asked !== monitorTarget) { return; }
+			if (!d || d.error) {
+				monitorRemoteError((d && d.error) || 'that machine did not answer');
+				return;
+			}
+			monitorRemoteStatus('');
 			// ---- processes (also gives the aggregate-CPU fallback) ----
 			var cur = {};
 			var rows = [];
@@ -128,7 +160,8 @@ function monitorPoll() {
 			monitorPrev = { at: d.at, map: cur, cpus: d.cpus };
 			monitorRenderHealth(d.health || {}, jawnShare);
 			monitorRender();
-		}
+		},
+		complete: function() { monitorPolling = false; }
 	});
 }
 
@@ -283,6 +316,34 @@ function monitorMarkHeaders() {
 		th.text(base + (monitorSort.key === th.attr('data-key') ? (monitorSort.dir > 0 ? ' ▲' : ' ▼') : ''));
 	});
 }
+
+$(document).on('change', '#monitor_remote_machine', function() {
+	var select = $(this);
+	var previous = monitorTarget;
+	var target = String(select.val() || '');
+	$.ajax({
+		url: '/manager/process_monitor/remote_target',
+		type: 'POST',
+		dataType: 'json',
+		cache: false,
+		data: { target: target },
+		success: function(reply) {
+			if (!reply || !reply.ok) {
+				select.val(previous);
+				monitorRemoteStatus((reply && reply.error) || monitorRemoteText('that machine is not reachable'));
+				return;
+			}
+			monitorTarget = String(reply.target || '');
+			monitorResetData();
+			monitorRemoteStatus('');
+			monitorPoll();
+		},
+		error: function() {
+			select.val(previous);
+			monitorRemoteStatus(monitorRemoteText('that machine is not reachable'));
+		}
+	});
+});
 
 $(document).on('click', '#monitor thead th.monitor_sort', function() {
 	var key = $(this).attr('data-key');
