@@ -3471,3 +3471,33 @@ compiled for Android.
   `parses_and_matches_has_focus_within_and_placeholder_shown`,
   `focus_within_and_has_follow_the_live_dom` and
   `t/2145-jawn-web-next-five.t`.
+
+### A6 seventh five slices landed 2026-12-24
+
+- **A6 host IPC intake landed 2026-12-24:** `ProcessHost::ingest_message`
+  enforces window ownership, answers `ping` with a `Pong` reply, validates and
+  records `crash` notices (a mismatched claimed process id is
+  `ProcessError::CrashSenderMismatch`) through the supervisor, and releases a
+  cleanly shut-down process, returning `HostMessageOutcome`. Tests: crate
+  `process` tests and `t/2152-jawn-web-a6-slices-7.t`.
+- **A6 crash reports and due restarts landed 2026-12-24:**
+  `ProcessHost::crash_reports` returns `ProcessCrashReport` records (site,
+  sandbox, views, state, crashes, last crash time/reason, next restart and
+  running-since) and `due_restarts` lists crashed processes whose backoff has
+  elapsed. Tests: crate `process` tests and `t/2152-jawn-web-a6-slices-7.t`.
+- **A6 trusted-origin sandbox profiles landed 2026-12-24:**
+  `ProcessPolicy::trusted_origins` with `trust_origin`/`is_trusted_origin` and
+  `sandbox_for_origin` give trusted origins the first-party sandbox and a
+  dedicated process key even in shared mode, so house capabilities are never
+  shared with untrusted pages. Tests: crate `process` tests and
+  `t/2152-jawn-web-a6-slices-7.t`.
+- **A6 idle process reaping landed 2026-12-24:**
+  `ProcessHost::close_view_if_idle` closes a view and releases/terminates its
+  process when that was its last view, and `reap_idle_processes` releases
+  every unviewed process. Tests: crate `process` tests and
+  `t/2152-jawn-web-a6-slices-7.t`.
+- **A6 content-process document text and site guard landed 2026-12-24:**
+  `ContentProcessSession` records collapsed document text (`document_text`)
+  and refuses a cross-site `Navigate` URL with a `Crash` reply
+  (`refused_navigations`) while same-site and relative URLs load. Tests: crate
+  `content_process` tests and `t/2152-jawn-web-a6-slices-7.t`.

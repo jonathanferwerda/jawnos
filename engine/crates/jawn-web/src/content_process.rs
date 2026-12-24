@@ -297,6 +297,7 @@ pub struct SurfaceInfo {
 #[derive(Clone, Debug)]
 struct DocumentState {
     url: String,
+    text: String,
     width: u32,
     height: u32,
     node_count: usize,
@@ -314,6 +315,7 @@ pub struct ContentProcessSession {
     documents: BTreeMap<u64, DocumentState>,
     inputs: u64,
     actions: u64,
+    refused_navigations: u64,
 }
 
 impl ContentProcessSession {
@@ -328,6 +330,7 @@ impl ContentProcessSession {
             documents: BTreeMap::new(),
             inputs: 0,
             actions: 0,
+            refused_navigations: 0,
         }
     }
 
@@ -371,6 +374,16 @@ impl ContentProcessSession {
     /// The URL of the document loaded into a window through `Navigate`.
     pub fn document_url(&self, window_id: u64) -> Option<&str> {
         self.documents.get(&window_id).map(|doc| doc.url.as_str())
+    }
+
+    /// The collapsed text content of the document loaded into a window.
+    pub fn document_text(&self, window_id: u64) -> Option<&str> {
+        self.documents.get(&window_id).map(|doc| doc.text.as_str())
+    }
+
+    /// Cross-site navigations refused by the site-isolation guard.
+    pub fn refused_navigations(&self) -> u64 {
+        self.refused_navigations
     }
 
     /// Metrics of the rendered document for a window:
@@ -436,6 +449,19 @@ impl ContentProcessSession {
                 html,
             } => {
                 let window_id = *window_id;
+                if let Some(target) = SiteKey::from_url(url, &self.site.profile) {
+                    if target.origin != self.site.origin {
+                        self.refused_navigations += 1;
+                        self.handled.push(message);
+                        return Some(IpcMessage::Crash {
+                            process_id: self.process_id.unwrap_or(0),
+                            reason: format!(
+                                "site isolation: content process for {} refused navigation to {}",
+                                self.site.origin, target.origin
+                            ),
+                        });
+                    }
+                }
                 let (width, height) = self
                     .surfaces
                     .get(&window_id)
@@ -453,10 +479,12 @@ impl ContentProcessSession {
                         }
                     }
                 }
+                let text = document_text_from(&page.document().children);
                 self.documents.insert(
                     window_id,
                     DocumentState {
                         url: url.clone(),
+                        text,
                         width,
                         height,
                         node_count: page.dom.node_count(),
@@ -533,6 +561,23 @@ pub fn run_content_process_stdio(
     let mut channel = IpcChannel::new(StdioStream::new());
     let mut session = ContentProcessSession::new(config.site.clone());
     session.run(&mut channel)
+}
+
+fn document_text_from(nodes: &[crate::html::Node]) -> String {
+    fn collect(nodes: &[crate::html::Node], out: &mut String) {
+        for node in nodes {
+            match node {
+                crate::html::Node::Text(text) => out.push_str(text),
+                crate::html::Node::Element(element) => {
+                    out.push(' ');
+                    collect(&element.children, out);
+                }
+            }
+        }
+    }
+    let mut raw = String::new();
+    collect(nodes, &mut raw);
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -791,6 +836,7 @@ mod tests {
             })
         );
         assert_eq!(session.document_url(7), Some("https://example.test/"));
+        assert_eq!(session.document_text(7), Some("hello"));
         let (width, height, nodes, nonwhite) = session.document_metrics(7).unwrap();
         assert_eq!((width, height), (160, 90));
         assert!(nodes > 0);
@@ -813,6 +859,54 @@ mod tests {
         );
         let metrics = session.document_metrics(8).unwrap();
         assert_eq!((metrics.0, metrics.1), (480, 320));
+    }
+
+    #[test]
+    fn navigate_refuses_a_cross_site_document() {
+        let mut session = ContentProcessSession::new(SiteKey::new(
+            "https://example.test",
+            "default",
+        ));
+        session.process_id = Some(11);
+        let cross_site = IpcMessage::Navigate {
+            window_id: 3,
+            url: "https://other.test/page".to_string(),
+            html: "<p>secret</p>".to_string(),
+        };
+        let reply = session.handle(cross_site.clone()).unwrap();
+        match reply {
+            IpcMessage::Crash {
+                process_id,
+                reason,
+            } => {
+                assert_eq!(process_id, 11);
+                assert!(reason.contains("site isolation"), "{reason}");
+            }
+            other => panic!("expected a crash reply, got {other:?}"),
+        }
+        assert_eq!(session.refused_navigations(), 1);
+        assert!(session.document_url(3).is_none());
+        assert_eq!(session.handled(), &[cross_site]);
+
+        // A same-site URL or a relative URL still loads.
+        assert!(matches!(
+            session.handle(IpcMessage::Navigate {
+                window_id: 3,
+                url: "https://example.test/page".to_string(),
+                html: "<p>ok</p>".to_string(),
+            }),
+            Some(IpcMessage::Frame { window_id: 3, .. })
+        ));
+        assert_eq!(session.document_text(3), Some("ok"));
+        assert!(matches!(
+            session.handle(IpcMessage::Navigate {
+                window_id: 4,
+                url: "/relative".to_string(),
+                html: "<p>rel</p>".to_string(),
+            }),
+            Some(IpcMessage::Frame { window_id: 4, .. })
+        ));
+        assert_eq!(session.refused_navigations(), 1);
     }
 
     #[test]

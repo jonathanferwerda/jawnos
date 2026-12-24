@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7205 - engine: jawn-web A6 seventh five slices (host IPC intake, crash reports, trusted origins, idle reaping, document text/guard)
 - v0.1.7204 - ide: use the cursor set for the roadmap card detail cursor
 - ide: use the cursor set for disabled claim controls
 - transaction: themed autocomplete dropdown and wider non-private search

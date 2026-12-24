@@ -303,6 +303,9 @@ pub struct ProcessPolicy {
     /// Origins that always get a dedicated content process even when sites are
     /// shared (for example a bank or a password vault).
     pub isolated_origins: Vec<String>,
+    /// Origins trusted with the first-party sandbox profile (and a dedicated
+    /// process so its capabilities are never shared with untrusted content).
+    pub trusted_origins: Vec<String>,
 }
 
 impl Default for ProcessPolicy {
@@ -313,6 +316,7 @@ impl Default for ProcessPolicy {
             max_processes: 16,
             sandbox: SandboxProfile::untrusted(),
             isolated_origins: Vec::new(),
+            trusted_origins: Vec::new(),
         }
     }
 }
@@ -334,6 +338,34 @@ impl ProcessPolicy {
         self.isolated_origins
             .iter()
             .any(|isolated| isolated.eq_ignore_ascii_case(origin))
+    }
+
+    /// Trust an origin with the first-party sandbox (case-insensitively deduped).
+    pub fn trust_origin(&mut self, origin: impl Into<String>) {
+        let origin = origin.into();
+        if !self
+            .trusted_origins
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&origin))
+        {
+            self.trusted_origins.push(origin);
+        }
+    }
+
+    pub fn is_trusted_origin(&self, origin: &str) -> bool {
+        self.trusted_origins
+            .iter()
+            .any(|trusted| trusted.eq_ignore_ascii_case(origin))
+    }
+
+    /// The sandbox profile a process for `origin` receives: first-party for a
+    /// trusted origin, otherwise the policy's default sandbox.
+    pub fn sandbox_for_origin(&self, origin: &str) -> SandboxProfile {
+        if self.is_trusted_origin(origin) {
+            SandboxProfile::first_party()
+        } else {
+            self.sandbox.clone()
+        }
     }
 }
 
@@ -363,6 +395,7 @@ pub enum ProcessError {
     SandboxEnforcement(String),
     LaunchFailed(String),
     WaitFailed(String),
+    CrashSenderMismatch { sender: ProcessId, claimed: u64 },
     UnroutedWindow { window_id: u64 },
     WindowOwnership {
         window_id: u64,
@@ -417,6 +450,11 @@ impl fmt::Display for ProcessError {
             ProcessError::WaitFailed(message) => {
                 write!(f, "content process wait failed: {message}")
             }
+            ProcessError::CrashSenderMismatch { sender, claimed } => write!(
+                f,
+                "process {} reported a crash for process {claimed}",
+                sender.0
+            ),
             ProcessError::UnroutedWindow { window_id } => {
                 write!(f, "window {window_id} is not routed to a content process")
             }
@@ -451,7 +489,10 @@ impl ProcessTable {
 
     fn key_for(site: &SiteKey, policy: &ProcessPolicy) -> SiteKey {
         SiteKey {
-            origin: if policy.isolate_sites || policy.is_isolated_origin(&site.origin) {
+            origin: if policy.isolate_sites
+                || policy.is_isolated_origin(&site.origin)
+                || policy.is_trusted_origin(&site.origin)
+            {
                 site.origin.clone()
             } else {
                 "*".to_string()
@@ -481,12 +522,13 @@ impl ProcessTable {
         }
         let id = ProcessId(self.next_id + 1);
         self.next_id += 1;
+        let sandbox = policy.sandbox_for_origin(&site.origin);
         self.specs.insert(
             id,
             ProcessSpec {
                 id,
                 site: key.clone(),
-                sandbox: policy.sandbox.clone(),
+                sandbox,
             },
         );
         self.by_site.insert(key, id);
@@ -1200,6 +1242,38 @@ pub enum ChildHealth {
     },
 }
 
+/// What the host did with one inbound content-process message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostMessageOutcome {
+    /// The message passed ownership checks and carried no host action.
+    Accepted,
+    /// The host must answer the process's `ping`.
+    Reply(crate::ipc::IpcMessage),
+    /// The process reported a crash; the crash is recorded with its reason
+    /// and the next allowed restart time (`None` once the budget is spent).
+    Crash {
+        reason: String,
+        next_restart_ms: Option<u64>,
+    },
+    /// The process announced a clean shutdown and was released.
+    Shutdown { reason: String },
+}
+
+/// One content process's health record for the host's crash/status UI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessCrashReport {
+    pub process: ProcessId,
+    pub site: SiteKey,
+    pub sandbox: String,
+    pub views: Vec<u64>,
+    pub state: ProcessState,
+    pub crashes: usize,
+    pub last_crash_ms: Option<u64>,
+    pub last_crash_reason: Option<String>,
+    pub next_restart_ms: Option<u64>,
+    pub running_since_ms: Option<u64>,
+}
+
 /// Host-side coordinator for the content-process split: owns the view/process
 /// table, the isolation policy and the crash/restart supervisor so the host
 /// opens views, routes IPC, observes crashes and cleans up terminated
@@ -1344,6 +1418,44 @@ impl ProcessHost {
         self.table.check_ipc_sender(sender, message)
     }
 
+    /// Consume one IPC message from a content process: enforce window
+    /// ownership, answer pings, record crash notices (with backoff) and
+    /// release cleanly shut-down processes.
+    pub fn ingest_message(
+        &mut self,
+        sender: ProcessId,
+        message: &crate::ipc::IpcMessage,
+        now_ms: u64,
+    ) -> Result<HostMessageOutcome, ProcessError> {
+        use crate::ipc::IpcMessage;
+        self.route_message(sender, message)?;
+        Ok(match message {
+            IpcMessage::Crash { process_id, reason } => {
+                if *process_id != sender.0 {
+                    return Err(ProcessError::CrashSenderMismatch {
+                        sender,
+                        claimed: *process_id,
+                    });
+                }
+                let next_restart_ms = self.process_crashed(sender, now_ms, reason);
+                HostMessageOutcome::Crash {
+                    reason: reason.clone(),
+                    next_restart_ms,
+                }
+            }
+            IpcMessage::Shutdown { reason } => {
+                self.release_process(sender);
+                HostMessageOutcome::Shutdown {
+                    reason: reason.clone(),
+                }
+            }
+            IpcMessage::Ping { id } => {
+                HostMessageOutcome::Reply(IpcMessage::Pong { id: *id })
+            }
+            _ => HostMessageOutcome::Accepted,
+        })
+    }
+
     /// Record a content-process crash and return the next allowed restart
     /// time. Once the restart budget is spent the process is released from
     /// the view table.
@@ -1442,6 +1554,73 @@ impl ProcessHost {
             reason,
             next_restart_ms,
         })
+    }
+
+    /// The health report of every live content process, by process id.
+    pub fn crash_reports(&self) -> Vec<ProcessCrashReport> {
+        self.table
+            .processes()
+            .into_iter()
+            .map(|spec| ProcessCrashReport {
+                process: spec.id,
+                site: spec.site.clone(),
+                sandbox: spec.sandbox.name.clone(),
+                views: self.table.views_for(spec.id),
+                state: self
+                    .supervisor
+                    .state(spec.id)
+                    .unwrap_or(ProcessState::Starting),
+                crashes: self.supervisor.crashes(spec.id),
+                last_crash_ms: self.supervisor.last_crash_ms(spec.id),
+                last_crash_reason: self
+                    .supervisor
+                    .last_crash_reason(spec.id)
+                    .map(|reason| reason.to_string()),
+                next_restart_ms: self.supervisor.next_restart_ms(spec.id),
+                running_since_ms: self.supervisor.running_since_ms(spec.id),
+            })
+            .collect()
+    }
+
+    /// Crashed processes whose backoff cooldown has elapsed at `now_ms`.
+    pub fn due_restarts(&self, now_ms: u64) -> Vec<ProcessId> {
+        self.table
+            .processes()
+            .into_iter()
+            .filter(|spec| self.supervisor.restart_due(spec.id, now_ms))
+            .map(|spec| spec.id)
+            .collect()
+    }
+
+    /// Close a view's routing binding; when it was its process's last view,
+    /// release and terminate that process too. Returns `(closed, released)`.
+    pub fn close_view_if_idle(&mut self, window_id: u64) -> (Option<ProcessId>, Option<ProcessId>) {
+        let Some(process) = self.close_view(window_id) else {
+            return (None, None);
+        };
+        if self.table.views_for(process).is_empty() && self.release_process(process) {
+            (Some(process), Some(process))
+        } else {
+            (Some(process), None)
+        }
+    }
+
+    /// Release and terminate every content process with no window views.
+    pub fn reap_idle_processes(&mut self) -> Vec<ProcessId> {
+        let idle: Vec<ProcessId> = self
+            .table
+            .processes()
+            .into_iter()
+            .filter(|spec| self.table.views_for(spec.id).is_empty())
+            .map(|spec| spec.id)
+            .collect();
+        let mut reaped = Vec::new();
+        for id in idle {
+            if self.release_process(id) {
+                reaped.push(id);
+            }
+        }
+        reaped
     }
 
     /// Terminate and remove a content process and all its view bindings.
@@ -2070,6 +2249,43 @@ mod tests {
     }
 
     #[test]
+    fn trusted_origins_get_a_first_party_sandbox_and_own_process() {
+        let mut policy = ProcessPolicy {
+            isolate_sites: false,
+            isolate_profiles: false,
+            ..ProcessPolicy::default()
+        };
+        policy.trust_origin("https://house.test");
+        policy.trust_origin("HTTPS://HOUSE.TEST");
+        assert_eq!(policy.trusted_origins.len(), 1);
+        assert!(policy.is_trusted_origin("https://house.test"));
+        assert!(!policy.is_trusted_origin("https://other.test"));
+
+        let mut routes = ProcessTable::new();
+        let untrusted = routes
+            .acquire(SiteKey::new("https://a.test", "default"), &policy)
+            .unwrap();
+        let trusted = routes
+            .acquire(SiteKey::new("https://house.test", "default"), &policy)
+            .unwrap();
+        let other = routes
+            .acquire(SiteKey::new("https://b.test", "default"), &policy)
+            .unwrap();
+        assert_ne!(trusted, untrusted);
+        assert_eq!(other, untrusted);
+        assert_eq!(
+            routes.spec(untrusted).unwrap().sandbox,
+            SandboxProfile::untrusted()
+        );
+        assert_eq!(
+            routes.spec(trusted).unwrap().sandbox,
+            SandboxProfile::first_party()
+        );
+        assert!(routes.spec(trusted).unwrap().sandbox.allows_route_bridge());
+        assert!(!routes.spec(untrusted).unwrap().sandbox.allows_route_bridge());
+    }
+
+    #[test]
     fn isolated_origins_get_a_dedicated_process_in_shared_mode() {
         let mut policy = ProcessPolicy {
             isolate_sites: false,
@@ -2164,6 +2380,152 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn host_ingests_messages_records_crashes_and_reports_health() {
+        use crate::ipc::IpcMessage;
+
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(2, 100, 500),
+        );
+        let id = host
+            .open_view(7, "https://a.test/", "default", 100)
+            .unwrap();
+        let other = host
+            .open_view(8, "https://b.test/", "default", 100)
+            .unwrap();
+        assert_ne!(id, other);
+
+        assert_eq!(
+            host.ingest_message(id, &IpcMessage::Ping { id: 9 }, 200).unwrap(),
+            HostMessageOutcome::Reply(IpcMessage::Pong { id: 9 })
+        );
+        assert_eq!(
+            host.ingest_message(
+                id,
+                &IpcMessage::Surface {
+                    window_id: 7,
+                    width: 10,
+                    height: 10,
+                    format: "rgba8".to_string(),
+                },
+                200,
+            )
+            .unwrap(),
+            HostMessageOutcome::Accepted
+        );
+        assert!(matches!(
+            host.ingest_message(
+                id,
+                &IpcMessage::Frame {
+                    window_id: 8,
+                    sequence: 1,
+                    damage: None,
+                },
+                200,
+            ),
+            Err(ProcessError::WindowOwnership { .. })
+        ));
+        assert!(matches!(
+            host.ingest_message(
+                id,
+                &IpcMessage::Crash {
+                    process_id: other.0,
+                    reason: "spoof".to_string(),
+                },
+                300,
+            ),
+            Err(ProcessError::CrashSenderMismatch { .. })
+        ));
+        assert_eq!(host.supervisor.state(id), Some(ProcessState::Running));
+        assert_eq!(
+            host.ingest_message(
+                id,
+                &IpcMessage::Crash {
+                    process_id: id.0,
+                    reason: "oom".to_string(),
+                },
+                300,
+            )
+            .unwrap(),
+            HostMessageOutcome::Crash {
+                reason: "oom".to_string(),
+                next_restart_ms: Some(400),
+            }
+        );
+
+        let reports = host.crash_reports();
+        let report = reports.iter().find(|report| report.process == id).unwrap();
+        assert_eq!(report.site, SiteKey::new("https://a.test", "default"));
+        assert_eq!(report.sandbox, "untrusted");
+        assert_eq!(report.views, vec![7]);
+        assert_eq!(report.state, ProcessState::Crashed);
+        assert_eq!(report.crashes, 1);
+        assert_eq!(report.last_crash_ms, Some(300));
+        assert_eq!(report.last_crash_reason.as_deref(), Some("oom"));
+        assert_eq!(report.next_restart_ms, Some(400));
+        let other_report = reports
+            .iter()
+            .find(|report| report.process == other)
+            .unwrap();
+        assert_eq!(other_report.state, ProcessState::Running);
+        assert_eq!(other_report.crashes, 0);
+        assert!(host.due_restarts(399).is_empty());
+        assert_eq!(host.due_restarts(400), vec![id]);
+
+        let shutdown = host
+            .ingest_message(
+                other,
+                &IpcMessage::Shutdown {
+                    reason: "done".to_string(),
+                },
+                500,
+            )
+            .unwrap();
+        assert_eq!(
+            shutdown,
+            HostMessageOutcome::Shutdown {
+                reason: "done".to_string()
+            }
+        );
+        assert_eq!(host.view_process(8), None);
+        assert!(host
+            .crash_reports()
+            .iter()
+            .all(|report| report.process != other));
+    }
+
+    #[test]
+    fn closing_views_reaps_idle_processes() {
+        let mut host = ProcessHost::new(ProcessPolicy::default(), ProcessSupervisor::new(2));
+        let a = host
+            .open_view(7, "https://a.test/one", "default", 100)
+            .unwrap();
+        let b = host
+            .open_view(8, "https://b.test/", "default", 100)
+            .unwrap();
+        let a2 = host
+            .open_view(9, "https://a.test/two", "default", 100)
+            .unwrap();
+        assert_eq!(a, a2);
+        assert_ne!(a, b);
+        assert!(host.reap_idle_processes().is_empty());
+
+        assert_eq!(host.close_view_if_idle(7), (Some(a), None));
+        assert_eq!(host.view_process(9), Some(a));
+        assert_eq!(host.close_view_if_idle(9), (Some(a), Some(a)));
+        assert_eq!(host.supervisor.state(a), Some(ProcessState::Terminated));
+        assert!(host
+            .crash_reports()
+            .iter()
+            .all(|report| report.process != a));
+
+        assert_eq!(host.close_view(8), Some(b));
+        assert_eq!(host.reap_idle_processes(), vec![b]);
+        assert!(host.reap_idle_processes().is_empty());
+        assert_eq!(host.close_view_if_idle(99), (None, None));
     }
 
     #[cfg(unix)]
