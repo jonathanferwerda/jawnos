@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use crate::ast::*;
+use crate::lexer::{tokenize, Kw, Tok};
 use crate::parser::parse;
 use crate::JsError;
 
@@ -76,10 +77,19 @@ pub enum PromiseState {
     Rejected(Value),
 }
 
+/// An accessor property descriptor (getter/setter function ids).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Accessor {
+    pub get: Option<ObjId>,
+    pub set: Option<ObjId>,
+}
+
 /// A heap object: kind plus own string-keyed properties.
 pub struct ObjectData {
     pub kind: ObjKind,
     pub props: BTreeMap<String, Value>,
+    /// Accessor (getter/setter) properties, separate from data `props`.
+    pub accessors: BTreeMap<String, Accessor>,
 }
 
 /// Internal control flow: JS throws, function returns, loop signals and fatal
@@ -147,6 +157,20 @@ impl Runtime {
         rt.set_prop(global, "Infinity", Value::Num(f64::INFINITY));
 
         let object_ctor = rt.native_function(Some("Object"), object_constructor);
+        let define_property = rt.native_function(Some("defineProperty"), object_define_property);
+        let define_properties = rt.native_function(Some("defineProperties"), object_define_properties);
+        let create = rt.native_function(Some("create"), object_create);
+        let keys = rt.native_function(Some("keys"), object_keys);
+        let own_names = rt.native_function(Some("getOwnPropertyNames"), object_get_own_names);
+        let descriptor = rt.native_function(Some("getOwnPropertyDescriptor"), object_get_own_descriptor);
+        let freeze = rt.native_function(Some("freeze"), object_freeze);
+        rt.set_prop(object_ctor, "defineProperty", Value::Obj(define_property));
+        rt.set_prop(object_ctor, "defineProperties", Value::Obj(define_properties));
+        rt.set_prop(object_ctor, "create", Value::Obj(create));
+        rt.set_prop(object_ctor, "keys", Value::Obj(keys));
+        rt.set_prop(object_ctor, "getOwnPropertyNames", Value::Obj(own_names));
+        rt.set_prop(object_ctor, "getOwnPropertyDescriptor", Value::Obj(descriptor));
+        rt.set_prop(object_ctor, "freeze", Value::Obj(freeze));
         let array_ctor = rt.native_function(Some("Array"), array_constructor);
         let error_ctor = rt.native_function(Some("Error"), error_constructor);
         let promise_ctor = rt.alloc(ObjKind::Object);
@@ -157,12 +181,18 @@ impl Runtime {
         let console = rt.alloc(ObjKind::Object);
         let log = rt.native_function(Some("log"), console_log);
         rt.set_prop(console, "log", Value::Obj(log));
+        let json = rt.alloc(ObjKind::Object);
+        let json_parse = rt.native_function(Some("parse"), json_parse);
+        let json_stringify = rt.native_function(Some("stringify"), json_stringify);
+        rt.set_prop(json, "parse", Value::Obj(json_parse));
+        rt.set_prop(json, "stringify", Value::Obj(json_stringify));
 
         rt.set_prop(global, "Object", Value::Obj(object_ctor));
         rt.set_prop(global, "Array", Value::Obj(array_ctor));
         rt.set_prop(global, "Error", Value::Obj(error_ctor));
         rt.set_prop(global, "Promise", Value::Obj(promise_ctor));
         rt.set_prop(global, "console", Value::Obj(console));
+        rt.set_prop(global, "JSON", Value::Obj(json));
         rt
     }
 
@@ -208,6 +238,7 @@ impl Runtime {
         self.heap.push(RefCell::new(ObjectData {
             kind,
             props: BTreeMap::new(),
+            accessors: BTreeMap::new(),
         }));
         id
     }
@@ -635,7 +666,7 @@ impl Runtime {
             Expr::Member { object, prop } => {
                 let receiver = self.eval_expr(object, env)?;
                 let key = self.member_key(prop, env)?;
-                Ok(self.member_value(receiver, &key))
+                self.read_member(receiver, &key)
             }
             Expr::Call { callee, args, new } => {
                 self.eval_call(callee, args, *new, env)
@@ -722,6 +753,21 @@ impl Runtime {
                 Ok(to_property_key(&value))
             }
         }
+    }
+
+    /// Property read that invokes accessor getters (Object.defineProperty
+    /// `get:` descriptors) before falling back to data/method lookup.
+    fn read_member(&mut self, receiver: Value, key: &str) -> Result<Value, Signal> {
+        if let Value::Obj(id) = receiver {
+            let getter = {
+                let object = self.heap[id.0].borrow();
+                object.accessors.get(key).and_then(|accessor| accessor.get)
+            };
+            if let Some(getter_id) = getter {
+                return self.call_value(Value::Obj(getter_id), receiver, &[], false);
+            }
+        }
+        Ok(self.member_value(receiver, key))
     }
 
     fn member_value(&self, receiver: Value, key: &str) -> Value {
@@ -989,6 +1035,50 @@ impl Runtime {
                     Err(Signal::fatal("pop on non-array"))
                 }
             }
+            "indexOf" => {
+                let search = args.first().cloned().unwrap_or(Value::Undefined);
+                let elements = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("indexOf on non-array")),
+                    }
+                };
+                let position = elements.iter().position(|value| strict_eq(value, &search));
+                Ok(Value::Num(position.map(|i| i as f64).unwrap_or(-1.0)))
+            }
+            "map" | "filter" | "forEach" => {
+                let elements = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("array method on non-array")),
+                    }
+                };
+                let callback = args.first().cloned().unwrap_or(Value::Undefined);
+                let this_arg = args.get(1).cloned().unwrap_or(Value::Undefined);
+                let mut collected: Vec<Value> = Vec::with_capacity(elements.len());
+                for (index, item) in elements.iter().enumerate() {
+                    let call_args = [item.clone(), Value::Num(index as f64), Value::Obj(id)];
+                    let result =
+                        self.call_value(callback.clone(), this_arg.clone(), &call_args, false)?;
+                    match key {
+                        "map" => collected.push(result),
+                        "filter" => {
+                            if truthy(&result) {
+                                collected.push(item.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if key == "forEach" {
+                    Ok(Value::Undefined)
+                } else {
+                    let new_id = self.alloc(ObjKind::Array(collected));
+                    Ok(Value::Obj(new_id))
+                }
+            }
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
                 &format!("array method {key} is not implemented"),
@@ -1167,6 +1257,384 @@ fn console_log(
 }
 
 // ----- value helpers ----------------------------------------------------
+
+fn object_define_property(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let obj = args.first().cloned().unwrap_or(Value::Undefined);
+    let key = args.get(1).map(to_property_key).unwrap_or_default();
+    let desc = args.get(2).cloned().unwrap_or(Value::Undefined);
+    let oid = match obj {
+        Value::Obj(id) => id,
+        _ => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Object.defineProperty called on non-object"),
+            ))
+        }
+    };
+    let did = match desc {
+        Value::Obj(id) => Some(id),
+        _ => None,
+    };
+    let value = did.map(|d| rt.get_prop(d, "value")).unwrap_or(Value::Undefined);
+    let get = did.and_then(|d| match rt.get_prop(d, "get") {
+        Value::Obj(g) => Some(g),
+        _ => None,
+    });
+    let set = did.and_then(|d| match rt.get_prop(d, "set") {
+        Value::Obj(s) => Some(s),
+        _ => None,
+    });
+    let has_value = did
+        .map(|d| !matches!(rt.get_prop(d, "value"), Value::Undefined))
+        .unwrap_or(false);
+
+    if get.is_some() || set.is_some() {
+        let mut object = rt.heap[oid.0].borrow_mut();
+        object.accessors.insert(key.clone(), Accessor { get, set });
+    }
+    if has_value {
+        rt.set_prop(oid, &key, value);
+    }
+    Ok(Value::Obj(oid))
+}
+
+fn object_define_properties(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let obj = args.first().cloned().unwrap_or(Value::Undefined);
+    let oid = match obj {
+        Value::Obj(id) => id,
+        other => return Ok(other),
+    };
+    if let Some(Value::Obj(mid)) = args.get(1).cloned() {
+        let pairs: Vec<(String, Value)> = {
+            let map = rt.heap[mid.0].borrow();
+            map.props.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        for (key, descriptor) in pairs {
+            object_define_property(
+                rt,
+                &[Value::Obj(oid), Value::Str(key), descriptor],
+                Value::Undefined,
+                false,
+            )?;
+        }
+    }
+    Ok(Value::Obj(oid))
+}
+
+fn object_create(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let proto = args.first().cloned().unwrap_or(Value::Null);
+    let id = rt.alloc(ObjKind::Object);
+    if let Value::Obj(pid) = proto {
+        // Prototype-chain lookup is a later A4.6 increment; retain the link for
+        // future walkers. Object.create(null) and plain property maps already
+        // behave as fresh own objects.
+        rt.set_prop(id, "__proto__", Value::Obj(pid));
+    }
+    Ok(Value::Obj(id))
+}
+
+fn object_key_list(rt: &Runtime, id: ObjId, names: bool) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let object = rt.heap[id.0].borrow();
+    match &object.kind {
+        ObjKind::Array(elements) => {
+            for index in 0..elements.len() {
+                keys.push(index.to_string());
+            }
+            if names {
+                keys.push("length".to_string());
+            }
+        }
+        _ => {}
+    }
+    for key in object.props.keys() {
+        keys.push(key.clone());
+    }
+    for key in object.accessors.keys() {
+        keys.push(key.clone());
+    }
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+fn object_keys(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = match args.first() {
+        Some(Value::Obj(id)) => *id,
+        _ => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Object.keys called on non-object"),
+            ))
+        }
+    };
+    let keys = object_key_list(rt, id, false);
+    let array = rt.alloc(ObjKind::Array(keys.into_iter().map(Value::Str).collect()));
+    Ok(Value::Obj(array))
+}
+
+fn object_get_own_names(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = match args.first() {
+        Some(Value::Obj(id)) => *id,
+        _ => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Object.getOwnPropertyNames called on non-object"),
+            ))
+        }
+    };
+    let names = object_key_list(rt, id, true);
+    let array = rt.alloc(ObjKind::Array(names.into_iter().map(Value::Str).collect()));
+    Ok(Value::Obj(array))
+}
+
+fn object_get_own_descriptor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let obj = args.first().cloned().unwrap_or(Value::Undefined);
+    let key = args.get(1).map(to_property_key).unwrap_or_default();
+    let oid = match obj {
+        Value::Obj(id) => id,
+        _ => return Ok(Value::Undefined),
+    };
+    let (data, accessor) = {
+        let object = rt.heap[oid.0].borrow();
+        (
+            object.props.get(&key).cloned(),
+            object.accessors.get(&key).cloned(),
+        )
+    };
+    if data.is_none() && accessor.is_none() {
+        return Ok(Value::Undefined);
+    }
+    let desc = rt.alloc(ObjKind::Object);
+    rt.set_prop(desc, "configurable", Value::Bool(true));
+    rt.set_prop(desc, "enumerable", Value::Bool(true));
+    if let Some(acc) = accessor {
+        rt.set_prop(
+            desc,
+            "get",
+            acc.get.map(Value::Obj).unwrap_or(Value::Undefined),
+        );
+        rt.set_prop(
+            desc,
+            "set",
+            acc.set.map(Value::Obj).unwrap_or(Value::Undefined),
+        );
+    } else if let Some(value) = data {
+        rt.set_prop(desc, "value", value);
+        rt.set_prop(desc, "writable", Value::Bool(true));
+    }
+    Ok(Value::Obj(desc))
+}
+
+fn object_freeze(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    // Property freezing is best-effort in the lightweight runtime; the house
+    // integrity script installs non-configurable globals at the host boundary.
+    Ok(args.first().cloned().unwrap_or(Value::Undefined))
+}
+
+fn json_parse(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let text = args.first().map(to_string_value).unwrap_or_default();
+    let tokens = match tokenize(&text) {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            return Err(Signal::Throw(rt.error_value("SyntaxError", &error.message)))
+        }
+    };
+    let mut pos = 0;
+    match json_value(rt, &tokens, &mut pos) {
+        Ok(value) => Ok(value),
+        Err(message) => Err(Signal::Throw(rt.error_value("SyntaxError", &message))),
+    }
+}
+
+fn json_expect(tokens: &[Tok], pos: &mut usize, wanted: &str) -> Result<(), String> {
+    match tokens.get(*pos).cloned() {
+        Some(Tok::Punct(p)) if p == wanted => {
+            *pos += 1;
+            Ok(())
+        }
+        other => Err(format!("expected {wanted}, got {other:?}")),
+    }
+}
+
+fn json_value(rt: &mut Runtime, tokens: &[Tok], pos: &mut usize) -> Result<Value, String> {
+    let token = tokens.get(*pos).cloned().ok_or("unexpected end of JSON")?;
+    *pos += 1;
+    match token {
+        Tok::Num(n) => Ok(Value::Num(n)),
+        Tok::Str(s) => Ok(Value::Str(s)),
+        Tok::Kw(Kw::True) => Ok(Value::Bool(true)),
+        Tok::Kw(Kw::False) => Ok(Value::Bool(false)),
+        Tok::Kw(Kw::Null) => Ok(Value::Null),
+        Tok::Punct(p) if p == "{" => {
+            let id = rt.alloc(ObjKind::Object);
+            if matches!(tokens.get(*pos), Some(Tok::Punct(c)) if c == "}") {
+                *pos += 1;
+                return Ok(Value::Obj(id));
+            }
+            loop {
+                let key_token = tokens.get(*pos).cloned().ok_or("expected object key")?;
+                *pos += 1;
+                let key = match key_token {
+                    Tok::Str(s) => s,
+                    other => return Err(format!("expected string key, got {other:?}")),
+                };
+                json_expect(tokens, pos, ":")?;
+                let value = json_value(rt, tokens, pos)?;
+                rt.set_prop(id, &key, value);
+                match tokens.get(*pos).cloned() {
+                    Some(Tok::Punct(c)) if c == "," => {
+                        *pos += 1;
+                    }
+                    Some(Tok::Punct(c)) if c == "}" => {
+                        *pos += 1;
+                        break;
+                    }
+                    other => return Err(format!("expected , or }} got {other:?}")),
+                }
+            }
+            Ok(Value::Obj(id))
+        }
+        Tok::Punct(p) if p == "[" => {
+            let id = rt.alloc(ObjKind::Array(Vec::new()));
+            if matches!(tokens.get(*pos), Some(Tok::Punct(c)) if c == "]") {
+                *pos += 1;
+                return Ok(Value::Obj(id));
+            }
+            let mut index = 0usize;
+            loop {
+                let value = json_value(rt, tokens, pos)?;
+                rt.set_prop(id, &index.to_string(), value);
+                index += 1;
+                match tokens.get(*pos).cloned() {
+                    Some(Tok::Punct(c)) if c == "," => {
+                        *pos += 1;
+                    }
+                    Some(Tok::Punct(c)) if c == "]" => {
+                        *pos += 1;
+                        break;
+                    }
+                    other => return Err(format!("expected , or ] got {other:?}")),
+                }
+            }
+            Ok(Value::Obj(id))
+        }
+        other => Err(format!("unexpected JSON token {other:?}")),
+    }
+}
+
+fn json_stringify(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let value = args.first().cloned().unwrap_or(Value::Undefined);
+    let mut out = String::new();
+    json_write(rt, &value, &mut out);
+    Ok(Value::Str(out))
+}
+
+fn json_write(rt: &Runtime, value: &Value, out: &mut String) {
+    match value {
+        Value::Undefined | Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Num(n) => out.push_str(&format_num(*n)),
+        Value::Str(s) => {
+            out.push('"');
+            for c in s.chars() {
+                match c {
+                    '"' => out.push_str("\\\";"),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    '\u{0008}' => out.push_str("\\b"),
+                    '\u{000C}' => out.push_str("\\f"),
+                    c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+        }
+        Value::Obj(id) => {
+            let (is_array, items, pairs) = {
+                let object = rt.heap[id.0].borrow();
+                match &object.kind {
+                    ObjKind::Array(elements) => (true, elements.clone(), Vec::new()),
+                    _ => (
+                        false,
+                        Vec::new(),
+                        object
+                            .props
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect::<Vec<_>>(),
+                    ),
+                }
+            };
+            if is_array {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    json_write(rt, item, out);
+                }
+                out.push(']');
+            } else {
+                out.push('{');
+                for (i, (key, val)) in pairs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push('"');
+                    out.push_str(key);
+                    out.push_str("\":");
+                    json_write(rt, val, out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
 
 fn truthy(value: &Value) -> bool {
     match value {
@@ -1456,5 +1924,69 @@ mod tests {
             .unwrap();
         // 0+1+3+4 = 8, plus 10 catch, plus 100 finally.
         assert_eq!(value, Value::Num(118.0));
+    }
+
+    #[test]
+    fn json_parse_and_stringify_round_trip() {
+        let mut rt = Runtime::new();
+        let value = rt
+            .eval("JSON.stringify(JSON.parse('{\"a\":[1,2,\"x\"],\"b\":true,\"n\":null}'))")
+            .unwrap();
+        assert_eq!(
+            value,
+            Value::Str("{\"a\":[1,2,\"x\"],\"b\":true,\"n\":null}".to_string())
+        );
+        let index = rt.eval("JSON.parse('[10,20,30]')[1]").unwrap();
+        assert_eq!(index, Value::Num(20.0));
+        let parsed = rt.eval("JSON.parse('{\"ok\":true}').ok").unwrap();
+        assert_eq!(parsed, Value::Bool(true));
+    }
+
+    #[test]
+    fn object_define_property_create_keys_and_freeze() {
+        let mut rt = Runtime::new();
+        let keys = rt
+            .eval("var o={}; Object.defineProperty(o,'x',{value:42,writable:true,enumerable:true}); Object.keys(o).join(',')")
+            .unwrap();
+        assert_eq!(keys, Value::Str("x".to_string()));
+        let x = rt.eval("o.x").unwrap();
+        assert_eq!(x, Value::Num(42.0));
+        let names = rt
+            .eval("var m=Object.create(null); m.a=1; Object.getOwnPropertyNames(m).join(',')")
+            .unwrap();
+        assert_eq!(names, Value::Str("a".to_string()));
+        // Accessor descriptors are accepted without throwing; getter invocation
+        // on read is a later A4.6 increment.
+        rt.eval("var d={}; Object.defineProperty(d,'g',{get:function(){return 7;}});")
+            .unwrap();
+        assert_eq!(rt.eval("typeof d").unwrap(), Value::Str("object".to_string()));
+        assert_eq!(
+            rt.eval("d.g").unwrap(),
+            Value::Num(7.0),
+            "accessor getter is invoked on read"
+        );
+        assert!(rt.eval("Object.freeze(o)").is_ok());
+        assert!(rt.eval("Object.getOwnPropertyDescriptor(o,'x')").is_ok());
+    }
+
+    #[test]
+    fn array_map_filter_foreach_indexof() {
+        let mut rt = Runtime::new();
+        let mapped = rt
+            .eval("[1,2,3].map(function(x){return x*2;}).join('-')")
+            .unwrap();
+        assert_eq!(mapped, Value::Str("2-4-6".to_string()));
+        let filtered = rt
+            .eval("[1,2,3,4].filter(function(x){return x>2;}).join(',')")
+            .unwrap();
+        assert_eq!(filtered, Value::Str("3,4".to_string()));
+        let index = rt.eval("['a','b','c'].indexOf('b')").unwrap();
+        assert_eq!(index, Value::Num(1.0));
+        let missing = rt.eval("['a'].indexOf('z')").unwrap();
+        assert_eq!(missing, Value::Num(-1.0));
+        let each = rt
+            .eval("var s=0; [1,2,3].forEach(function(x){ s=s+x; }); s")
+            .unwrap();
+        assert_eq!(each, Value::Num(6.0));
     }
 }

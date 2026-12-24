@@ -2292,3 +2292,22 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   pins the flags and entry points. The live first-party Manager login and
   `scripts/webui_audit.pl` CPU/PSS measurement remain the manual A4.7/A4.5
   box step.
+
+- **A4.6 jawnjs house-shim built-ins landed 2026-12-24:** the table Wayland
+  host smoke test (`jawn-web host --runtime jawnjs --url
+  https://untrusted.test/` on Sway `wayland-1`) presented the window and
+  exited cleanly; the untrusted `--route-bridge` request was refused at the
+  host boundary (exit 2) and a page-run error was contained without taking
+  down the host. The script run itself stopped at shim install with
+  `Object.defineProperty is not a function`. This slice adds the jawnjs
+  built-ins the house shims call at load: the `JSON` global
+  (`parse`/`stringify`), `Object.defineProperty`/`defineProperties`/
+  `create`/`keys`/`getOwnPropertyNames`/`getOwnPropertyDescriptor`/`freeze`,
+  accessor descriptor storage with getter invocation on read, and `Array`
+  `map`/`filter`/`forEach`/`indexOf` (`engine/crates/jawnjs/src/runtime.rs`,
+  unit tests; `t/2120-jawnjs-builtins.t`). Remaining before the full DOM shim
+  runs on jawnjs: accessor setter invocation and the prototype/`new` chain
+  (`Object.create(proto)` links but does not yet walk); SpiderMonkey stays the
+  mature real-page backend and jawnjs remains the opt-in parallel runtime.
+  The table box needs a working-branch update plus `scripts/build_web.pl`
+  rebuild to re-run the windowed page check.

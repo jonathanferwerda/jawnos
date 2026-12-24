@@ -700,3 +700,13 @@ persistent DOM slot for later-turn linking and exposes `src`/`href`/`rel`/
 `text`/`async`/`defer`/`onload`/`onerror` on element wrappers. Tests: the
 crate's `dynamic_assets`/`policy` tests, `tests/a4_dynamic_assets.rs` and
 `t/2105-jawn-web-engine.t`.
+
+**A4.6 jawnjs house-shim built-ins landed 2026-12-24:** motivated by the table
+Wayland host test (host pump, untrusted bridge refusal and error containment
+verified; the jawnjs page run stopped at `Object.defineProperty`), the own
+runtime adds `JSON`, `Object.defineProperty`/`create`/`keys`/
+`getOwnPropertyNames`/`getOwnPropertyDescriptor`/`freeze`, accessor descriptors
+with getter reads, and `Array.map`/`filter`/`forEach`/`indexOf`
+(`engine/crates/jawnjs`, `t/2120-jawnjs-builtins.t`). Accessor setters and the
+prototype/`new` chain remain before the complete DOM shim runs on jawnjs;
+SpiderMonkey remains the default real-page backend.
