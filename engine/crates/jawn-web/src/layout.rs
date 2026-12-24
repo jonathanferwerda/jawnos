@@ -24,7 +24,7 @@ use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
     FlexDirection, FlexWrap, FloatSide, GridLine, GridTrack, JustifyContent, Length, LineHeight,
     ListStyle, MAX_GRID_TRACKS, Overflow, Position, TextDecoration, TextTransform, VerticalAlign,
-    WhiteSpace, WordBreak,
+    Visibility, WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -815,6 +815,7 @@ impl<'a> Layout<'a> {
                         parent_style.white_space,
                         line_height_px(parent_style),
                         parent_style.word_break,
+                        parent_style.visibility == Visibility::Visible,
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -1021,6 +1022,7 @@ impl<'a> Layout<'a> {
     ) -> i32 {
         let marker = self.pending_marker.take();
         let node_start = out.len();
+        let paints = style.visibility == Visibility::Visible;
         let margin = resolve_edges(style.margin, style.margin_percent, available_width);
         let padding = resolve_edges(style.padding, style.padding_percent, available_width);
         let border = style.border;
@@ -1065,13 +1067,15 @@ impl<'a> Layout<'a> {
             let mut height = 0;
             if !label.is_empty() {
                 let scale = style.font_scale;
-                let width = text::engine().width(&label, scale).min(content_width).max(1);
-                children.push(Node::text(
-                    Rect::new(content_x, content_y, width, scale * GLYPH_HEIGHT),
-                    &label,
-                    style.color,
-                    scale,
-                ));
+                if paints {
+                    let width = text::engine().width(&label, scale).min(content_width).max(1);
+                    children.push(Node::text(
+                        Rect::new(content_x, content_y, width, scale * GLYPH_HEIGHT),
+                        &label,
+                        style.color,
+                        scale,
+                    ));
+                }
                 height = scale * (GLYPH_HEIGHT + 1);
             }
             height
@@ -1150,7 +1154,9 @@ impl<'a> Layout<'a> {
         let border_color = style.border_color.unwrap_or(style.color);
         let has_border = border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0;
         let radius = style.border_radius.max(0);
-        if radius > 0 && (style.background.is_some() || !has_border) {
+        if !paints {
+            // visibility: hidden keeps the box in layout but paints nothing.
+        } else if radius > 0 && (style.background.is_some() || !has_border) {
             if border_width > 0 && box_height > 0 {
                 if has_border {
                     out.push(Node::rounded(
@@ -1206,7 +1212,7 @@ impl<'a> Layout<'a> {
                 out,
             );
         }
-        if is_checkable_control(element) && element.attr("checked").is_some() {
+        if paints && is_checkable_control(element) && element.attr("checked").is_some() {
             let inset = if input_kind(element) == "radio" { 3 } else { 2 };
             let inner_width = (content_width - inset * 2).max(0);
             let inner_height = (content_height - inset * 2).max(0);
@@ -1223,18 +1229,20 @@ impl<'a> Layout<'a> {
             }
         }
         if let Some(marker) = marker {
-            let scale = style.font_scale.max(1);
-            let width = text::engine().width(&marker, scale).max(1);
-            let marker_x = (content_x - width - 4).max(0);
-            children.push(Node::text(
-                Rect::new(marker_x, content_y, width, scale * GLYPH_HEIGHT),
-                &marker,
-                style.color,
-                scale,
-            ));
+            if paints {
+                let scale = style.font_scale.max(1);
+                let width = text::engine().width(&marker, scale).max(1);
+                let marker_x = (content_x - width - 4).max(0);
+                children.push(Node::text(
+                    Rect::new(marker_x, content_y, width, scale * GLYPH_HEIGHT),
+                    &marker,
+                    style.color,
+                    scale,
+                ));
+            }
         }
         out.extend(children);
-        if matches!(style.overflow, Overflow::Scroll | Overflow::Auto) {
+        if paints && matches!(style.overflow, Overflow::Scroll | Overflow::Auto) {
             let inner_x = box_x + border.left;
             let inner_y = box_y + border.top;
             let inner_width = (border_width - border.left - border.right).max(0);
@@ -1510,6 +1518,7 @@ impl<'a> Layout<'a> {
                             sized.white_space,
                             line_height_px(&sized),
                             sized.word_break,
+                            sized.visibility == Visibility::Visible,
                         )],
                         0,
                         0,
@@ -1620,6 +1629,7 @@ impl<'a> Layout<'a> {
                             item.style.white_space,
                             line_height_px(&item.style),
                             item.style.word_break,
+                            item.style.visibility == Visibility::Visible,
                         )],
                         cell_x,
                         y_pos,
@@ -1976,6 +1986,7 @@ impl<'a> Layout<'a> {
                             sized.white_space,
                             line_height_px(&sized),
                             sized.word_break,
+                            sized.visibility == Visibility::Visible,
                         )],
                         0,
                         0,
@@ -2048,6 +2059,7 @@ impl<'a> Layout<'a> {
                                 item.style.white_space,
                                 line_height_px(&item.style),
                                 item.style.word_break,
+                                item.style.visibility == Visibility::Visible,
                             )],
                             positions[i],
                             y_pos,
@@ -2128,6 +2140,7 @@ impl<'a> Layout<'a> {
                             item_style.white_space,
                             line_height_px(&item_style),
                             item_style.word_break,
+                            item_style.visibility == Visibility::Visible,
                         )],
                         0,
                         0,
@@ -2262,6 +2275,7 @@ impl<'a> Layout<'a> {
                             item.style.white_space,
                             line_height_px(&item.style),
                             item.style.word_break,
+                            item.style.visibility == Visibility::Visible,
                         )],
                         x_pos,
                         positions[i],
@@ -2307,6 +2321,7 @@ impl<'a> Layout<'a> {
             border_style: style.border_style,
             padding: resolve_edges(style.padding, style.padding_percent, basis),
             color: style.color,
+            visible: style.visibility == Visibility::Visible,
             parent,
         });
         let mut next = ancestors.to_vec();
@@ -2322,6 +2337,7 @@ impl<'a> Layout<'a> {
                     style.white_space,
                     line_height_px(style),
                     style.word_break,
+                    style.visibility == Visibility::Visible,
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style =
@@ -2355,7 +2371,17 @@ impl<'a> Layout<'a> {
 }
 
 enum InlineItem {
-    Text(String, Color, i32, Option<usize>, TextDecoration, WhiteSpace, i32, WordBreak),
+    Text(
+        String,
+        Color,
+        i32,
+        Option<usize>,
+        TextDecoration,
+        WhiteSpace,
+        i32,
+        WordBreak,
+        bool,
+    ),
     Break,
     Atomic(InlineAtomic),
 }
@@ -2376,6 +2402,7 @@ struct InlineSpan {
     border_style: BorderStyle,
     padding: Edges,
     color: Color,
+    visible: bool,
     parent: Option<usize>,
 }
 
@@ -2393,6 +2420,8 @@ struct Piece {
     line_height: i32,
     /// Scene nodes for an atomic inline-block piece.
     nodes: Option<Vec<Node>>,
+    /// Whether the text paints (`visibility: hidden` keeps its width).
+    visible: bool,
     /// Element boxes recorded for an atomic inline-block fragment (shifted onto
     /// the line when placed).
     boxes: Option<Vec<(usize, Rect)>>,
@@ -2406,6 +2435,7 @@ struct LineState {
     pending_span: Option<usize>,
     pending_decoration: Option<TextDecoration>,
     pending_line_height: i32,
+    pending_visible: Option<bool>,
 }
 
 impl LineState {
@@ -2418,6 +2448,7 @@ impl LineState {
             pending_span: None,
             pending_decoration: None,
             pending_line_height: 0,
+            pending_visible: None,
         }
     }
 
@@ -2429,6 +2460,7 @@ impl LineState {
         span: Option<usize>,
         decoration: TextDecoration,
         line_height: i32,
+        visible: bool,
     ) {
         if self.pending_space && !self.pieces.is_empty() {
             let space_width = text::engine().space_width(scale);
@@ -2443,6 +2475,7 @@ impl LineState {
                 height: 0,
                 line_height: self.pending_line_height,
                 nodes: None,
+                visible: self.pending_visible.unwrap_or(visible),
                 boxes: None,
             });
             self.width += space_width;
@@ -2451,6 +2484,7 @@ impl LineState {
         self.pending_span = None;
         self.pending_decoration = None;
         self.pending_line_height = 0;
+        self.pending_visible = None;
         let width = text::engine().width(&word, scale);
         self.pieces.push(Piece {
             text: word,
@@ -2463,6 +2497,7 @@ impl LineState {
             height: 0,
             line_height,
             nodes: None,
+            visible,
             boxes: None,
         });
         self.width += width;
@@ -2549,6 +2584,9 @@ impl LineState {
         extents.sort_by_key(|(span, _, _)| span_depth(spans, *span));
         for (span, min_x, max_x) in extents {
             let inline = &spans[span];
+            if !inline.visible {
+                continue;
+            }
             let padding = inline.padding;
             let border = inline.border;
             let box_x = min_x - padding.left - border.left;
@@ -2602,6 +2640,9 @@ impl LineState {
                 continue;
             }
             if piece.text.trim().is_empty() {
+                continue;
+            }
+            if !piece.visible {
                 continue;
             }
             let bounds = Rect::new(start, y, piece.width.max(1), piece.scale * GLYPH_HEIGHT);
@@ -2796,6 +2837,7 @@ fn layout_inline(
                 white_space,
                 line_height,
                 word_break,
+                visible,
             ) => {
                 let white_space = *white_space;
                 let wrap_width = if matches!(white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
@@ -2823,6 +2865,7 @@ fn layout_inline(
                                 *span,
                                 *decoration,
                                 *line_height,
+                                *visible,
                                 wrap_width,
                                 &mut current,
                                 &mut finished,
@@ -2845,6 +2888,7 @@ fn layout_inline(
                                     current.pending_span = *span;
                                     current.pending_decoration = Some(*decoration);
                                     current.pending_line_height = *line_height;
+                                    current.pending_visible = Some(*visible);
                                 }
                                 TextPiece::Word(word) => emit_word(
                                     &word,
@@ -2854,6 +2898,7 @@ fn layout_inline(
                                     *decoration,
                                     *line_height,
                                     *word_break,
+                                    *visible,
                                     wrap_width,
                                     &mut current,
                                     &mut finished,
@@ -3012,6 +3057,7 @@ fn emit_preserved(
     span: Option<usize>,
     decoration: TextDecoration,
     line_height: i32,
+    visible: bool,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -3024,6 +3070,7 @@ fn emit_preserved(
     current.pending_span = None;
     current.pending_decoration = None;
     current.pending_line_height = 0;
+    current.pending_visible = None;
     current.pieces.push(Piece {
         text,
         color,
@@ -3035,6 +3082,7 @@ fn emit_preserved(
         height: 0,
         line_height,
         nodes: None,
+        visible,
         boxes: None,
     });
     current.width += chunk_width;
@@ -3068,6 +3116,7 @@ fn emit_atomic(
             height: 0,
             line_height: current.pending_line_height,
             nodes: None,
+            visible: current.pending_visible.unwrap_or(true),
             boxes: None,
         });
         current.width += space_width;
@@ -3076,6 +3125,7 @@ fn emit_atomic(
     current.pending_span = None;
     current.pending_decoration = None;
     current.pending_line_height = 0;
+    current.pending_visible = None;
     current.width += atomic.width;
     current.pieces.push(Piece {
         text: String::new(),
@@ -3088,6 +3138,7 @@ fn emit_atomic(
         height: atomic.height,
         line_height: 0,
         nodes: Some(atomic.nodes),
+        visible: true,
         boxes: Some(atomic.boxes),
     });
 }
@@ -3100,6 +3151,7 @@ fn emit_word(
     decoration: TextDecoration,
     line_height: i32,
     word_break: WordBreak,
+    visible: bool,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -3120,6 +3172,7 @@ fn emit_word(
                 span,
                 decoration,
                 line_height,
+                visible,
                 width,
                 current,
                 lines,
@@ -3137,6 +3190,7 @@ fn emit_word(
                 span,
                 decoration,
                 line_height,
+                visible,
                 width,
                 current,
                 lines,
@@ -3150,7 +3204,7 @@ fn emit_word(
     }
     if current.pieces.is_empty() && word_width > width {
         if let Some((head, tail)) = engine.split_to_fit(word, scale, width) {
-            current.push_word(head, color, scale, span, decoration, line_height);
+            current.push_word(head, color, scale, span, decoration, line_height, visible);
             lines.push(std::mem::replace(current, LineState::new()));
             emit_word(
                 &tail,
@@ -3160,6 +3214,7 @@ fn emit_word(
                 decoration,
                 line_height,
                 word_break,
+                visible,
                 width,
                 current,
                 lines,
@@ -3167,7 +3222,7 @@ fn emit_word(
             return;
         }
     }
-    current.push_word(word.to_string(), color, scale, span, decoration, line_height);
+    current.push_word(word.to_string(), color, scale, span, decoration, line_height, visible);
 }
 
 /// Break a word between characters to fill the current line: `word-break:
@@ -3180,6 +3235,7 @@ fn emit_broken_word(
     span: Option<usize>,
     decoration: TextDecoration,
     line_height: i32,
+    visible: bool,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -3198,7 +3254,7 @@ fn emit_broken_word(
             (width - current.width - space_width).max(0)
         };
         if engine.width(&rest, scale) <= available {
-            current.push_word(rest, color, scale, span, decoration, line_height);
+            current.push_word(rest, color, scale, span, decoration, line_height, visible);
             return;
         }
         if !current.pieces.is_empty() {
@@ -3224,7 +3280,7 @@ fn emit_broken_word(
             head = rest.chars().take(1).collect();
         }
         rest = rest.chars().skip(consumed).collect();
-        current.push_word(head, color, scale, span, decoration, line_height);
+        current.push_word(head, color, scale, span, decoration, line_height, visible);
         if !rest.is_empty() {
             lines.push(std::mem::replace(current, LineState::new()));
         }
@@ -4533,6 +4589,45 @@ mod tests {
         for (rect, _, _, _) in wrapped {
             assert!(rect.width <= 40);
         }
+    }
+
+    #[test]
+    fn visibility_hidden_keeps_layout_space_but_paints_nothing() {
+        let document = parse(
+            "<div class=\"wrap\"><div class=\"h\">Hi</div><div class=\"v\">Yo</div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".h { visibility: hidden; height: 10px; background: #ff0000; } \
+             .v { height: 10px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 30);
+        // The hidden box paints no background and no text, but keeps its height.
+        assert_eq!(frame.pixel(0, 0), Color::WHITE);
+        assert_eq!(frame.pixel(0, 5), Color::WHITE);
+        assert_eq!(frame.pixel(0, 10), Color::rgba(0, 255, 0, 255));
+        assert_eq!(document_height(&document, &sheet, 30), 20);
+        let scene = render_scene(&document, &sheet, 30, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Yo");
+    }
+
+    #[test]
+    fn visibility_hidden_child_can_override_to_visible() {
+        let document = parse(
+            "<div class=\"h\"><span class=\"v\">Shown</span> <span class=\"x\">Gone</span></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".h { visibility: hidden; background: #ff0000; } \
+             .v { visibility: visible; } ",
+        );
+        let frame = render_frame(&document, &sheet, 80, 20);
+        // The hidden parent's background is not painted.
+        assert_eq!(frame.pixel(70, 0), Color::WHITE);
+        let scene = render_scene(&document, &sheet, 80, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Shown");
     }
 
     #[test]

@@ -973,3 +973,12 @@ crate's `parses_word_break_and_overflow_wrap_and_inherits`,
 `word_break_break_all_wraps_inside_words`,
 `overflow_wrap_break_word_breaks_only_overlong_words` and
 `t/2105-jawn-web-engine.t`.
+
+**A3 visibility hidden landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs`
+parses `visibility` (`visible`/`hidden`/`collapse`, inherited) and
+`src/layout.rs` keeps hidden boxes and text in layout while skipping their
+painting; a descendant with `visibility: visible` paints normally. Tests: the
+crate's `parses_visibility_and_inherits_with_override`,
+`visibility_hidden_keeps_layout_space_but_paints_nothing`,
+`visibility_hidden_child_can_override_to_visible` and
+`t/2105-jawn-web-engine.t`.

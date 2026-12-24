@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7173 - engine: jawn-web CSS visibility hidden
+- engine: jawn-web CSS word-break and overflow-wrap
+- engine: jawn-web CSS text-align justify
+- engine: jawn-web CSS flex and grid align-self and order
+- engine: jawn-web CSS grid track spans and explicit placement
 - v0.1.7172 - clothesline: subwaves inside the five main waves and a capped running start
 - v0.1.7171 - engine: jawn-web A4.7/A4.5 exit checks (per-backend harness, real-page check, measurement)
 - v0.1.7170 - engine: jawn-web A1 engine, power, vacation, climate and network protocol screens

@@ -2749,3 +2749,14 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `word_break_break_all_wraps_inside_words`,
   `overflow_wrap_break_word_breaks_only_overlong_words` and
   `t/2105-jawn-web-engine.t`.
+
+- **A3 visibility hidden landed 2026-12-24:** `src/style.rs` parses
+  `visibility` (`visible`/`hidden`/`collapse`, inherited); `src/layout.rs`
+  keeps a hidden box's layout width/height and text runs in place but skips
+  its background, border, form-control marks, list markers, scrollbars and
+  text/decoration painting (and an inline span's box), while a descendant that
+  sets `visibility: visible` paints normally. Tests: the crate's
+  `parses_visibility_and_inherits_with_override`,
+  `visibility_hidden_keeps_layout_space_but_paints_nothing`,
+  `visibility_hidden_child_can_override_to_visible` and
+  `t/2105-jawn-web-engine.t`.

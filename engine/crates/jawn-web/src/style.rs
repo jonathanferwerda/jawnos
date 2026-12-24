@@ -91,6 +91,14 @@ pub enum WhiteSpace {
     PreLine,
 }
 
+/// `visibility`: the box keeps its layout space but is not painted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Visibility {
+    #[default]
+    Visible,
+    Hidden,
+}
+
 /// How words may break inside a line: `normal`, `overflow-wrap: break-word`
 /// (break an overlong word) or `word-break: break-all`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -409,6 +417,8 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     /// Word breaking (`word-break`/`overflow-wrap`), inherited.
     pub word_break: WordBreak,
+    /// `visibility: hidden` keeps layout space but skips painting (inherited).
+    pub visibility: Visibility,
     /// Line box height override (inherited).
     pub line_height: LineHeight,
     /// List item marker style (inherited).
@@ -510,6 +520,7 @@ impl ComputedStyle {
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
             word_break: WordBreak::Normal,
+            visibility: Visibility::Visible,
             line_height: LineHeight::Normal,
             list_style: ListStyle::Disc,
             opacity: 100,
@@ -569,6 +580,7 @@ impl ComputedStyle {
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
             word_break: inherited.word_break,
+            visibility: inherited.visibility,
             line_height: inherited.line_height,
             list_style: inherited.list_style,
             opacity: 100,
@@ -1035,6 +1047,11 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "pre" => style.white_space = WhiteSpace::Pre,
             "pre-wrap" => style.white_space = WhiteSpace::PreWrap,
             "pre-line" => style.white_space = WhiteSpace::PreLine,
+            _ => {}
+        },
+        "visibility" => match value.to_ascii_lowercase().as_str() {
+            "visible" => style.visibility = Visibility::Visible,
+            "hidden" | "collapse" => style.visibility = Visibility::Hidden,
             _ => {}
         },
         "word-break" => match value.to_ascii_lowercase().as_str() {
@@ -2586,6 +2603,30 @@ mod tests {
             &StyleSheet::parse(""),
         );
         assert_eq!(child.word_break, WordBreak::BreakAll);
+    }
+
+    #[test]
+    fn parses_visibility_and_inherits_with_override() {
+        let sheet = StyleSheet::parse(
+            "p { visibility: hidden; } .c { visibility: visible; } \
+             .k { visibility: collapse; }",
+        );
+        let hidden = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(hidden.visibility, Visibility::Hidden);
+        let child = compute_style(
+            &el("span", &[("class", "c")]),
+            &[],
+            &hidden,
+            &sheet,
+        );
+        assert_eq!(child.visibility, Visibility::Visible);
+        let collapsed = compute_style(
+            &el("div", &[("class", "k")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(collapsed.visibility, Visibility::Hidden);
     }
 
     #[test]

@@ -1744,5 +1744,16 @@ like($doc, qr/A3 word-break and overflow-wrap landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 word-break and overflow-wrap landed 2026-12-24/,
 	'and the acceptance plan records word breaking');
+# A3 visibility hidden slice.
+like(read_file("$crate/src/style.rs"), qr/pub enum Visibility/,
+	'visibility is modelled in computed style');
+like(read_file("$crate/src/layout.rs"),
+	qr/visibility_hidden_keeps_layout_space_but_paints_nothing/,
+	'and hidden boxes keep layout space without painting');
+like($doc, qr/A3 visibility hidden landed 2026-12-24/,
+	'and the design note records visibility hidden');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 visibility hidden landed 2026-12-24/,
+	'and the acceptance plan records visibility hidden');
 
  done_testing();
