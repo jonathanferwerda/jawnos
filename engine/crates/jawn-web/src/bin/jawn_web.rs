@@ -1,22 +1,32 @@
 //! `jawn-web`: render an HTML/CSS document with JawnOS's own web engine.
 //!
-//!   jawn-web render [--width N] [--height N] [--out FILE] [FILE]
-//!   jawn-web host   [--width N] [--height N] [--seconds N] [--title TEXT] [FILE]
+//!   jawn-web render [--width N] [--height N] [--out FILE] [--url URL] [--runtime NAME] [FILE]
+//!   jawn-web host   [--width N] [--height N] [--seconds N] [--title TEXT] [--url URL]
+//!                   [--runtime NAME] [--first-party] [--route-bridge] [FILE]
 //!
 //! `render` writes a binary PPM (to stdout without `--out`). `host` presents the
 //! page in one Wayland toplevel through `jawn-ui`'s Wayland adapter and stays
 //! until the window closes or `--seconds` runs out. A missing FILE (or `-`)
 //! reads the HTML from stdin.
+//!
+//! Scripts run only when `--runtime` selects a real backend (`jawnjs` or
+//! `spidermonkey`) and `--url` supplies the page origin. The standalone host
+//! defaults to the untrusted web-content policy; `--first-party` opts into the
+//! trusted Manager policy and `--route-bridge` (first-party only) installs the
+//! typed `jawnos.route` bridge through the house Perl transport. The Wayland
+//! event loop pumps due timers, XHR/WebSocket events and animation frames,
+//! sleeping to the next wakeup (zero frames when the page is idle).
 
 use std::io::{self, Read, Write};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jawn_ui::Color;
 
 fn usage() {
     println!(
         "usage: jawn-web [render|host] [--width N] [--height N] [--out FILE] \
-         [--seconds N] [--title TEXT] [FILE]"
+         [--seconds N] [--title TEXT] [--runtime NAME] [--url URL] \
+         [--first-party] [--route-bridge] [FILE]"
     );
 }
 
@@ -28,6 +38,13 @@ fn parse_dim(flag: &str, value: &str) -> u32 {
             std::process::exit(2);
         }
     }
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn read_html(file: Option<&str>) -> io::Result<String> {
@@ -66,6 +83,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut file: Option<String> = None;
     let mut runtime_name: Option<String> = None;
     let mut capabilities = false;
+    let mut url_arg: Option<String> = None;
+    let mut first_party = false;
+    let mut route_bridge = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -94,6 +114,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--runtime" => {
                 runtime_name = Some(args.next().ok_or("--runtime wants a name")?);
+            }
+            "--url" => {
+                url_arg = Some(args.next().ok_or("--url wants a URL")?);
+            }
+            "--first-party" | "--trusted" => {
+                first_party = true;
+            }
+            "--route-bridge" => {
+                route_bridge = true;
             }
             "--capabilities" => {
                 capabilities = true;
@@ -124,9 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Select and construct the requested JS backend, degrading with a clean
     // message and exit code 2 instead of panicking on an unavailable name.
-    // The Wayland viewer pumps layout/input; page-script host wiring is the
-    // remaining A4.7 real-page step, so the backend is held for the process.
-    let _js_runtime: Option<Box<dyn jawn_web::JsRuntime>> = match runtime_name.as_deref() {
+    let mut js_runtime: Option<Box<dyn jawn_web::JsRuntime>> = match runtime_name.as_deref() {
         Some(name) => match jawn_web::select_runtime(Some(name)) {
             Ok(runtime) => {
                 eprintln!("jawn-web: JS runtime {} ready", runtime.name());
@@ -141,7 +168,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let html = read_html(file.as_deref())?;
-    let page = jawn_web::Page::parse(&html);
+    let mut page = jawn_web::Page::parse(&html);
+
+    // Run page scripts once under the house trust policy. A `none`/missing
+    // backend or a missing origin leaves the viewer static (render/host still
+    // work); only an explicit, scriptable runtime + URL executes page JS.
+    let scriptable = js_runtime
+        .as_ref()
+        .map(|runtime| runtime.name() != "none")
+        .unwrap_or(false);
+    if scriptable {
+        if let Some(url) = url_arg.as_deref() {
+            let policy = jawn_web::host_page_policy(first_party);
+            let now_ms = unix_ms();
+
+            if route_bridge {
+                if !first_party {
+                    eprintln!("jawn-web: --route-bridge is refused for untrusted content; pass --first-party for a Manager page");
+                    std::process::exit(2);
+                }
+                let rt = js_runtime.as_mut().expect("scriptable runtime present");
+                let transport = match jawn_web::LineRouteTransport::spawn_default() {
+                    Ok(transport) => transport,
+                    Err(error) => {
+                        eprintln!("jawn-web: route bridge transport: {error}");
+                        std::process::exit(2);
+                    }
+                };
+                if let Err(error) =
+                    page.install_route_bridge_with_policy(&mut **rt, &policy, transport)
+                {
+                    eprintln!("jawn-web: {error}");
+                    std::process::exit(2);
+                }
+            }
+
+            let rt = js_runtime.as_mut().expect("scriptable runtime present");
+            match page.run_page(url, &mut **rt, &policy, now_ms) {
+                Ok(report) => {
+                    eprintln!(
+                        "jawn-web: page scripts: {} executed, {} skipped, {} failures",
+                        report.executed,
+                        report.skipped,
+                        report.failures.len()
+                    );
+                    for failure in &report.failures {
+                        eprintln!(
+                            "  [{}] {}: {}",
+                            failure.phase, failure.source, failure.message
+                        );
+                    }
+                }
+                Err(error) => eprintln!("jawn-web: page run error: {error}"),
+            }
+        } else {
+            eprintln!("jawn-web: --runtime selected but no --url; rendering statically (pass --url to run page scripts)");
+        }
+    }
 
     if mode == "render" {
         let frame = page.frame(width as i32, height as i32);
@@ -165,7 +248,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let _ = window.take_input();
-        let timeout = match deadline {
+
+        let mut timeout = match deadline {
             Some(deadline) => {
                 let now = Instant::now();
                 if now >= deadline {
@@ -175,7 +259,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             None => None,
         };
+
+        // Sleep to the next timer/rAF/XHR wakeup; None means the page is idle
+        // and the host blocks on input with zero timed frames.
+        if scriptable {
+            if let Some(wake_ms) = page.next_wakeup_ms() {
+                let wait = Duration::from_millis(wake_ms.saturating_sub(unix_ms()));
+                timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+            }
+        }
+
         window.poll(timeout)?;
+
+        if scriptable {
+            if let Some(rt) = js_runtime.as_mut() {
+                let now_ms = unix_ms();
+                if let Err(error) = page.pump_async_at(&mut **rt, 1024, now_ms) {
+                    // A throwing timer/job is contained per turn; the host and
+                    // compositor keep running (A4.1 watchdog/error containment).
+                    eprintln!("jawn-web: pump: {error}");
+                }
+                if page.is_dirty() {
+                    let (w, h) = (window.width(), window.height());
+                    frame = page.frame(w as i32, h as i32);
+                    let _ = window.present(&frame);
+                }
+            }
+        }
     }
     println!("presented {}x{} page in {:?}", window.width(), window.height(), title);
     Ok(())

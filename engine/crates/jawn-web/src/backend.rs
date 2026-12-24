@@ -140,6 +140,18 @@ pub fn runtime_capabilities_json() -> String {
     out
 }
 
+/// The host viewer's trust choice for a loaded page. The standalone
+/// `jawn-web` host defaults to arbitrary web content; a first-party Manager
+/// page opts into the trusted storage/cookie/DOM/timer policy and may
+/// additionally install the typed route bridge.
+pub fn host_page_policy(first_party: bool) -> crate::PagePolicy {
+    if first_party {
+        crate::PagePolicy::first_party()
+    } else {
+        crate::PagePolicy::untrusted()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +193,18 @@ mod tests {
         assert!(json.contains("\"auto\""));
         assert!(json.contains("\"none\""));
         assert!(json.contains("v8"));
+    }
+
+    #[test]
+    fn host_policy_defaults_to_untrusted_and_opts_into_first_party() {
+        let untrusted = host_page_policy(false);
+        assert_eq!(untrusted.trust, crate::PageTrust::Untrusted);
+        assert!(!untrusted.allow_route_bridge);
+        assert!(untrusted.house_stylesheet);
+
+        let trusted = host_page_policy(true);
+        assert_eq!(trusted.trust, crate::PageTrust::FirstParty);
+        assert!(trusted.allow_route_bridge);
+        assert!(!trusted.house_stylesheet);
     }
 }

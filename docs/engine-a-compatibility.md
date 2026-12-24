@@ -628,3 +628,13 @@ budget is spent; the SpiderMonkey shim interrupts a running
 `jawnjs` adapter forwards the step cap to the interpreter budget. Tests: the
 crate's `watchdog`/`scripts` unit tests, `tests/a4_watchdog.rs` and
 `t/2105-jawn-web-engine.t`.
+
+**A4.7 host pump landed 2026-12-24:** the `jawn-web` Wayland/PPM host runs page
+scripts behind `--runtime` under `PagePolicy`: untrusted house policy by
+default, `--first-party` for the trusted Manager surface, `--route-bridge`
+(first-party only) for the typed route bridge. The event loop pumps timers,
+XHR/WebSocket and microtasks with an idle sleep to `next_wakeup_ms` and
+damage redraw; `host_page_policy` is the tested trust mapping and
+`t/2119-jawn-web-host-pump.t` pins the bin flags and library entry points.
+The real first-party/untrusted page login and per-machine `webui_audit.pl`
+measurement remain the manual A4.7/A4.5 box step.

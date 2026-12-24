@@ -2112,3 +2112,19 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `jawnjs` is opt-in and not yet the default, and the Wayland host's real
   first-party/trusted vs untrusted page pump plus per-machine CPU/PSS remain
   the A4.7/A4.5 exit checks.
+
+- **A4.7 host script pump landed 2026-12-24:** the `jawn-web` host binary now
+  executes page scripts through the selected `--runtime`. `Page::run_page`
+  applies the house `PagePolicy` (untrusted by default; `--first-party` opts
+  into the trusted Manager policy), installs storage/network/timers/DOM
+  bindings and contains per-script failures; `--route-bridge` (first-party
+  only) spawns the typed `LineRouteTransport` and installs the trusted
+  `jawnos.route` bridge, with `install_route_bridge_with_policy` refusing it
+  for untrusted content. The Wayland loop sleeps to `next_wakeup_ms` (zero
+  timed wakeups when idle), pumps `pump_async_at` (timers/XHR/jobs) per turn,
+  contains pump errors and redraws on DOM damage. `--url` sets the page origin;
+  without it or a scriptable backend the viewer stays static. `host_page_policy`
+  maps the bin trust flag and is unit-tested; `t/2119-jawn-web-host-pump.t`
+  pins the flags and entry points. The live first-party Manager login and
+  `scripts/webui_audit.pl` CPU/PSS measurement remain the manual A4.7/A4.5
+  box step.
