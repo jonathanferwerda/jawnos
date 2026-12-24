@@ -1,0 +1,547 @@
+#!/usr/bin/perl
+# agent_jobs.pl - persistent agent job/issues whiteboard on the claim board.
+#
+# Jobs are the backlog layer beside ephemeral worktree claims. A claim answers
+# "who is editing this checkout right now"; a job answers "what needs doing,
+# what label does it carry, and is it open, claimed or done". Jobs persist in
+# <git-common-dir>/agent-claims/jobs/ and are never removed by claim release or
+# TTL pruning. Agents post bugs, risks, gaps, caveats and future work, take a
+# job when they start it, link it to the active claim, and mark it completed
+# after the work lands.
+#
+#   perl scripts/agent_jobs.pl post --title "camera shutter leaves the lens open" \
+#        --body "The timeout path does not stop the preview." \
+#        --label bug,critical --paths public/js/manager/camera.js
+#   perl scripts/agent_jobs.pl list
+#   perl scripts/agent_jobs.pl jobs --status open --label bug
+#   perl scripts/agent_jobs.pl take --id 1
+#   perl scripts/agent_jobs.pl complete --id 1
+#
+# Exit: 0 ok - 1 not found, refused or already done - 2 usage or not in git.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use Fcntl qw(:flock);
+use File::Basename qw(basename);
+use File::Path qw(make_path);
+use Getopt::Long qw(GetOptions);
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Symbol qw(gensym);
+use Sys::Hostname qw(hostname);
+
+my $DIR_NAME      = 'agent-claims';
+my $JOBS_DIR_NAME = 'jobs';
+my $LOCK_NAME     = '.lock';
+
+my $JSON     = JSON::PP->new->utf8->canonical->pretty;
+my $JSON_ONE = JSON::PP->new->utf8->canonical;
+
+my $cmd = 'list';
+if (@ARGV && $ARGV[0] !~ /^-/) {
+	$cmd = shift @ARGV;
+}
+
+my %opt = (
+	agent  => undef,
+	title  => undef,
+	body   => undef,
+	note   => undef,
+	label  => [],
+	paths  => [],
+	status => undef,
+	id     => undef,
+	claim  => undef,
+	task   => undef,
+	all    => 0,
+	json   => 0,
+	help   => 0,
+);
+GetOptions(
+	'agent=s'       => \$opt{'agent'},
+	'title=s'       => \$opt{'title'},
+	'body=s'        => \$opt{'body'},
+	'note=s'        => \$opt{'note'},
+	'label=s@'      => \$opt{'label'},
+	'paths|path=s@' => \$opt{'paths'},
+	'status=s'      => \$opt{'status'},
+	'id=s'          => \$opt{'id'},
+	'claim=s'       => \$opt{'claim'},
+	'task=s'        => \$opt{'task'},
+	'all'           => \$opt{'all'},
+	'json'          => \$opt{'json'},
+	'help|h'        => \$opt{'help'},
+) or usage(2);
+
+usage(0) if $opt{'help'};
+
+my ($root, $common) = repo();
+if    ($cmd eq 'post')               { cmd_post($root, $common) }
+elsif ($cmd eq 'list' || $cmd eq 'jobs') { cmd_list($root, $common) }
+elsif ($cmd eq 'take')               { cmd_take($root, $common) }
+elsif ($cmd eq 'complete' || $cmd eq 'done') { cmd_complete($root, $common) }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take or complete)") }
+
+sub usage {
+	my ($code) = @_;
+	my $fh = $code ? \*STDERR : \*STDOUT;
+	print {$fh} <<'USAGE';
+agent_jobs.pl - persistent jobs/issues on the shared claim board
+
+  perl scripts/agent_jobs.pl post --title "TEXT" [--body "TEXT"] [--note "TEXT"]
+                                    [--label bug,critical] [--label gap]
+                                    [--paths a,b,c] [--task slug] [--agent ID]
+                                    [--json]
+  perl scripts/agent_jobs.pl list [--status active|open|claimed|done|all]
+                                    [--label NAME] [--id N] [--all] [--json]
+  perl scripts/agent_jobs.pl jobs [same filters as list]
+  perl scripts/agent_jobs.pl take --id N [--claim CLAIM_ID] [--agent ID] [--json]
+  perl scripts/agent_jobs.pl complete --id N [--agent ID] [--json]
+
+Jobs are stored in <git-common-dir>/agent-claims/jobs/, beside the ephemeral
+claim files. Claims still answer who is editing which paths; jobs answer what
+needs doing, what it is labelled, and whether it is open, claimed or done.
+Labels are free-form. Common labels: bug, critical, risk, gap, caveat, job,
+roadmap, follow-up. list defaults to active jobs (open and claimed); --all or
+--status all includes completed jobs. take links a job to this worktree's
+active claim, or to --claim ID; complete marks it done without releasing the
+claim, so the normal landing/release flow still owns claim cleanup.
+USAGE
+	exit $code;
+}
+
+sub fail {
+	my ($code, $msg) = @_;
+	$msg =~ s/\n$//;
+	print STDERR "agent_jobs: $msg\n";
+	exit $code;
+}
+
+sub git_run {
+	my @args = @_;
+	my $err = gensym;
+	my ($in, $out);
+	my $pid = eval { open3($in, $out, $err, 'git', @args) };
+	return (127, '') unless $pid;
+	close $in;
+	local $/;
+	my $text = <$out> // '';
+	my $e = <$err> // '';
+	waitpid($pid, 0);
+	my $code = $? >> 8;
+	$text =~ s/\s+$//;
+	return ($code, $text, $e);
+}
+
+sub repo {
+	my ($rc, $root) = git_run('rev-parse', '--show-toplevel');
+	fail(2, 'not inside a git worktree') if $rc != 0 || !length $root;
+	my ($crc, $common) = git_run('rev-parse', '--path-format=absolute', '--git-common-dir');
+	if ($crc != 0 || $common !~ m{^/}) {
+		($crc, $common) = git_run('rev-parse', '--git-common-dir');
+		$common = abs_path($common) if $crc == 0 && defined $common && length $common && $common !~ m{^/};
+	}
+	fail(2, 'cannot find the git common dir') if $crc != 0 || !defined $common || !length $common;
+	return (abs_path($root), abs_path($common));
+}
+
+sub board_dir {
+	my ($common) = @_;
+	my $dir = "$common/$DIR_NAME";
+	make_path($dir) unless -d $dir;
+	return $dir;
+}
+
+sub jobs_dir {
+	my ($board) = @_;
+	my $dir = "$board/$JOBS_DIR_NAME";
+	make_path($dir) unless -d $dir;
+	return $dir;
+}
+
+sub with_lock {
+	my ($dir, $code) = @_;
+	open(my $fh, '>>', "$dir/$LOCK_NAME")
+		or fail(2, "cannot open $dir/$LOCK_NAME: $!");
+	flock($fh, LOCK_EX) or fail(2, "cannot lock $dir/$LOCK_NAME: $!");
+	my @result = $code->();
+	close $fh;
+	return @result;
+}
+
+sub read_jobs {
+	my ($dir) = @_;
+	opendir(my $dh, $dir) or return ();
+	my @jobs;
+	for my $name (sort readdir($dh)) {
+		next unless $name =~ /^(\d+)\.json$/;
+		my $id = $1;
+		open(my $fh, '<', "$dir/$name") or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $j = eval { $JSON_ONE->decode($text // '') };
+		next unless ref $j eq 'HASH';
+		$j->{'id'} = $id unless defined $j->{'id'} && length $j->{'id'};
+		$j->{'labels'} = [] unless ref $j->{'labels'} eq 'ARRAY';
+		$j->{'paths'} = [] unless ref $j->{'paths'} eq 'ARRAY';
+		push @jobs, $j;
+	}
+	closedir $dh;
+	return @jobs;
+}
+
+sub write_job {
+	my ($dir, $j) = @_;
+	my $path = "$dir/$j->{'id'}.json";
+	my $tmp  = "$path.$$.tmp";
+	open(my $fh, '>', $tmp) or fail(2, "cannot write $tmp: $!");
+	print $fh $JSON->encode($j);
+	close($fh) or do { unlink $tmp; fail(2, "cannot close $tmp: $!") };
+	unless (rename($tmp, $path)) {
+		unlink $tmp;
+		fail(2, "cannot rename $tmp: $!");
+	}
+	return $path;
+}
+
+sub find_worktree_claim {
+	my ($board, $root) = @_;
+	opendir(my $dh, $board) or return undef;
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		open(my $fh, '<', "$board/$name") or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $c = eval { $JSON_ONE->decode($text // '') };
+		next unless ref $c eq 'HASH';
+		return $c if norm_path($c->{'worktree'} // '') eq norm_path($root);
+	}
+	return undef;
+}
+
+sub pad_id {
+	my ($id) = @_;
+	$id = '' unless defined $id;
+	return sprintf('%08d', $id) if $id =~ /^\d+$/;
+	return $id;
+}
+
+sub next_job_id {
+	my ($jobs) = @_;
+	my $max = 0;
+	for my $j (@$jobs) {
+		my $n = $j->{'id'};
+		$max = $n if defined $n && $n =~ /^\d+$/ && $n > $max;
+	}
+	return sprintf('%08d', $max + 1);
+}
+
+sub default_agent {
+	my $env = $ENV{'JAWNOS_AGENT'};
+	return $env if defined $env && length $env;
+	my $user = $ENV{'USER'} || $ENV{'LOGNAME'} || 'agent';
+	my $host = eval { hostname() } || 'host';
+	return "$user\@$host";
+}
+
+sub current_branch {
+	my ($rc, $branch) = git_run('rev-parse', '--abbrev-ref', 'HEAD');
+	return '' if $rc != 0 || !defined $branch || $branch eq 'HEAD';
+	return $branch;
+}
+
+sub default_task {
+	my ($root, $branch) = @_;
+	my $t = defined $branch ? $branch : '';
+	$t =~ s{^agent/}{};
+	$t =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	$t =~ s{^-+|-+$}{}g;
+	return $t if length $t && $t ne 'working' && $t ne 'main' && $t ne 'testing';
+	my $b = basename($root);
+	$b =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	return length $b ? $b : 'task';
+}
+
+sub norm_path {
+	my ($p) = @_;
+	$p = '' unless defined $p;
+	$p =~ s/^\s+|\s+$//g;
+	$p =~ s{^\./}{};
+	$p =~ s{/+$}{};
+	$p =~ s{/+}{/}g;
+	return $p;
+}
+
+sub split_labels {
+	my (@raw) = @_;
+	my (@out, %seen);
+	for my $r (@raw) {
+		next unless defined $r;
+		for my $x (split /,/, $r) {
+			$x =~ s/^\s+|\s+$//g;
+			next unless length $x;
+			my $key = lc $x;
+			next if $seen{$key}++;
+			push @out, $x;
+		}
+	}
+	return @out;
+}
+
+sub split_paths {
+	my (@raw) = @_;
+	my @out;
+	for my $r (@raw) {
+		next unless defined $r;
+		for my $p (split /,/, $r) {
+			$p = norm_path($p);
+			push @out, $p if length $p;
+		}
+	}
+	my %seen;
+	return grep { !$seen{$_}++ } @out;
+}
+
+sub age_text {
+	my ($s) = @_;
+	$s = int($s || 0);
+	return "${s}s" if $s < 60;
+	my $m = int($s / 60);
+	return "${m}m" if $m < 60;
+	my $h = int($m / 60);
+	return "${h}h" if $h < 48;
+	return int($h / 24) . 'd';
+}
+
+sub job_matches {
+	my ($j, $status, $labels, $id) = @_;
+	my $s = lc($j->{'status'} // 'open');
+	if ($status eq 'active') {
+		return 0 if $s eq 'done';
+	} elsif ($status eq 'all') {
+		# every status
+	} elsif ($status eq 'completed') {
+		return 0 unless $s eq 'done';
+	} else {
+		return 0 unless $s eq $status;
+	}
+	if (defined $id && length $id) {
+		return 0 unless ($j->{'id'} // '') eq $id;
+	}
+	if (@$labels) {
+		my %have;
+		@have{ map { lc($_) } @{ $j->{'labels'} || [] } } = ();
+		for my $l (@$labels) {
+			return 0 unless exists $have{ lc $l };
+		}
+	}
+	return 1;
+}
+
+sub job_sort {
+	my %rank = (open => 0, claimed => 1, done => 2);
+	my $ra = $rank{ lc($a->{'status'} // 'open') } // 3;
+	my $rb = $rank{ lc($b->{'status'} // 'open') } // 3;
+	return $ra <=> $rb || ($a->{'id'} // '') cmp ($b->{'id'} // '');
+}
+
+sub print_job {
+	my ($j) = @_;
+	my $id     = $j->{'id'} // '?';
+	my $status = $j->{'status'} // 'open';
+	my $title  = $j->{'title'} // '';
+	my $labels = join(', ', @{ $j->{'labels'} || [] });
+	printf "  %s  %-8s  %s  %s\n", $id, $status, (length $labels ? "[$labels]" : '-'), $title;
+	if (length(my $body = $j->{'body'} // '')) {
+		for my $line (split /\n/, $body) {
+			print "    $line\n";
+		}
+	}
+	if (@{ $j->{'paths'} || [] }) {
+		print '    paths: ', join(', ', @{ $j->{'paths'} }), "\n";
+	}
+	if ($status eq 'claimed') {
+		my $who = $j->{'claimed_by'} // $j->{'created_by'} // '?';
+		my $cid = $j->{'claim_id'};
+		my $when = $j->{'claimed_at'} // $j->{'updated_at'} // time;
+		print '    claim: ', (defined $cid && length $cid ? "$cid " : ''), "by $who ", age_text(time - $when), " ago\n";
+	} elsif ($status eq 'done') {
+		my $who = $j->{'completed_by'} // $j->{'created_by'} // '?';
+		my $when = $j->{'completed_at'} // $j->{'updated_at'} // time;
+		print "    done: by $who ", age_text(time - $when), " ago\n";
+	}
+}
+
+sub cmd_post {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $title = defined $opt{'title'} ? $opt{'title'} : '';
+	$title =~ s/^\s+|\s+$//g;
+	fail(2, 'post wants --title "short summary"') unless length $title;
+	my $body = defined $opt{'body'} && length $opt{'body'} ? $opt{'body'}
+		: (defined $opt{'note'} ? $opt{'note'} : '');
+	$body =~ s/^\s+|\s+$//g;
+	my @labels = split_labels(@{ $opt{'label'} || [] });
+	my @paths  = split_paths(@{ $opt{'paths'} || [] });
+	my $branch = current_branch();
+	my $task   = defined $opt{'task'} && length $opt{'task'} ? $opt{'task'}
+		: default_task($root, $branch);
+	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
+
+	my $job;
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		my $now  = time;
+		$job = {
+			id          => next_job_id(\@jobs),
+			title       => $title,
+			body        => $body,
+			labels      => \@labels,
+			paths       => \@paths,
+			status      => 'open',
+			task        => $task,
+			created_by  => $agent,
+			created_at  => $now,
+			updated_at  => $now,
+			worktree    => $root,
+			branch      => $branch,
+			claim_id    => undef,
+			claimed_by  => undef,
+			claimed_at  => undef,
+			completed_by => undef,
+			completed_at => undef,
+			completed_claim_id => undef,
+		};
+		write_job($jdir, $job);
+	});
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job }), "\n";
+		return;
+	}
+	print "posted job $job->{'id'}\n";
+	print_job($job);
+}
+
+sub cmd_list {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my @jobs  = read_jobs($jdir);
+	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'}
+		: ($opt{'all'} ? 'all' : 'active');
+	my %allowed = map { $_ => 1 } qw(active all open claimed done completed);
+	fail(2, "unknown status '$status' (want active, open, claimed, done or all)")
+		unless $allowed{$status};
+	my @labels = split_labels(@{ $opt{'label'} || [] });
+	my $id     = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	my @selected = grep { job_matches($_, $status, \@labels, $id) } @jobs;
+	@selected = sort job_sort @selected;
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({
+			dir   => $jdir,
+			now   => time,
+			count => scalar(@selected),
+			jobs  => \@selected,
+		}), "\n";
+		return;
+	}
+
+	print "job board  $jdir\n";
+	print "status: $status" . (@labels ? '  labels: ' . join(', ', @labels) : '') . "\n";
+	if (!@selected) {
+		print "  no jobs\n";
+		return;
+	}
+	print "\n";
+	print_job($_) for @selected;
+}
+
+sub cmd_take {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'take wants --id JOB_ID') unless defined $id;
+	my $explicit_claim = defined $opt{'claim'} && length $opt{'claim'} ? pad_id($opt{'claim'}) : undef;
+	my $branch = current_branch();
+
+	my ($job, $claim_id, $found_claim);
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		if (($job->{'status'} // 'open') eq 'done') {
+			fail(1, "job $id is already completed; post a follow-up or reopen it before taking it");
+		}
+		$claim_id = $explicit_claim;
+		if (!defined $claim_id) {
+			$found_claim = find_worktree_claim($board, $root);
+			$claim_id = $found_claim->{'id'} if $found_claim;
+		}
+		my $now = time;
+		$job->{'status'}     = 'claimed';
+		$job->{'claimed_by'} = $agent;
+		$job->{'claimed_at'} = $job->{'claimed_at'} || $now;
+		$job->{'updated_at'} = $now;
+		$job->{'worktree'}   = $root;
+		$job->{'branch'}     = $branch if length $branch;
+		$job->{'claim_id'}   = $claim_id if defined $claim_id;
+		write_job($jdir, $job);
+	});
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id }), "\n";
+		return;
+	}
+	print "took job $id  ", ($job->{'title'} // ''), "\n";
+	if (defined $claim_id && length $claim_id) {
+		print "  linked claim $claim_id\n";
+	} else {
+		print "  no active claim linked; run agent_claim.pl claim --goal \"$job->{'title'}\" --paths ... before editing\n";
+	}
+}
+
+sub cmd_complete {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'complete wants --id JOB_ID') unless defined $id;
+
+	my ($job, $already);
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		$already = ($job->{'status'} // '') eq 'done';
+		return if $already;
+		my $now = time;
+		$job->{'status'}             = 'done';
+		$job->{'completed_by'}       = $agent;
+		$job->{'completed_at'}       = $now;
+		$job->{'completed_claim_id'} = $job->{'claim_id'} if defined $job->{'claim_id'};
+		$job->{'updated_at'}         = $now;
+		write_job($jdir, $job);
+	});
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, already_done => $already ? JSON::PP::true : JSON::PP::false }), "\n";
+		return;
+	}
+	print(($already ? 'already completed job ' : 'completed job '), $id, '  ', ($job->{'title'} // ''), "\n");
+	if (!$already && defined $job->{'claim_id'} && length $job->{'claim_id'}) {
+		print "  claim $job->{'claim_id'} can be released after the work lands\n";
+	}
+}

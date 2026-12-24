@@ -129,6 +129,32 @@ The board is advisory state for agents, not a gate: the pre-commit hook, the lan
 `VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes
 stale on the TTL; nothing depends on a clean release.
 
+### Persistent jobs: the agent whiteboard
+
+Claims are ephemeral and disappear when released; the job board keeps the backlog, caveats, risks,
+gaps and finished work. `perl scripts/agent_jobs.pl` stores one JSON file per job under
+`<git-common-dir>/agent-claims/jobs/`, beside claims and messages, using the same board lock, agent
+id, worktree and branch identity. Roadmaps stay the source of truth for planned product work; jobs
+are the shared playbook for what agents should build, fix, verify or watch for.
+
+- **Post work or a finding:** `post --title "short summary" [--body "detail"]
+  [--label bug,critical] [--label risk] [--paths a,b] [--task slug] [--json]`. Labels are
+  free-form; shared vocabulary includes `bug`, `critical`, `risk`, `gap`, `caveat`, `follow-up`,
+  `roadmap` and `job`. `--paths` names affected files without claiming them.
+- **Read the whiteboard:** `list` (or `jobs`) shows open and claimed jobs; `--all` includes
+  completed jobs, `--status open|claimed|done|all` filters by state, `--label NAME` narrows by
+  label, `--id N` selects one job, and `--json` returns machine form. The default active list hides
+  completed jobs; it does not delete them.
+- **Take and complete:** make the normal file claim first, then `take --id N`; the job links to
+  this worktree's active claim, or to `--claim ID`, and becomes `claimed`. After the work lands,
+  `complete --id N` marks it `done` and records the agent, time and originating claim. Repeating
+  `complete` is idempotent; a done job is not silently re-taken. Release the file claim through the
+  normal landing/release flow; job history persists.
+- **Current surface:** agents can run the companion through `jawnos_run` or a plain shell
+  (`perl scripts/agent_jobs.pl ...`). The dedicated `jawnos_claim` / `jawnos_claims` MCP actions
+  still cover claims, messages, check, prune and inbox; job files are ignored by claim list, prune
+  and release.
+
 ## The changelog is written by the lander
 
 Every landing records its commits in `docs/CHANGELOG.md`: the coordinator's
