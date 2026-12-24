@@ -377,4 +377,130 @@ is($rc, 0, 'a post after a delete succeeds');
 my $after_id = $JSON->decode($out)->{job}{id};
 isnt($after_id, $vid, 'the deleted id is not reused');
 
+# 16. Roadmap slice fields, children/tree, update, link and recursive auto-close.
+($rc, $out) = job_cmd($repo, 'post', '--json',
+	'--title', 'root roadmap', '--body', 'roadmap body',
+	'--label', 'roadmap', '--paths', 'docs/roadmap.md',
+	'--acceptance', 'done when the tree reads',
+	'--verify', 'cargo test -p jawn-web',
+	'--verify', 'perl scripts/tests_for.pl --staged --run',
+	'--source-ref', 'docs/roadmap.md#slices', '--order', '2',
+	'--generated-by', 'doc-import', '--source-hash', 'abc123',
+	'--prompt', 'do the slice', '--agent', 'agent-a');
+is($rc, 0, 'root roadmap posted with slice fields');
+my $root_job = $JSON->decode($out)->{job};
+my $root_id = $root_job->{id};
+is($root_job->{acceptance}, 'done when the tree reads', 'acceptance stored');
+is_deeply($root_job->{verify}, [ 'cargo test -p jawn-web', 'perl scripts/tests_for.pl --staged --run' ],
+	'verify commands stored');
+is($root_job->{source_ref}, 'docs/roadmap.md#slices', 'source ref stored');
+is($root_job->{order}, 2, 'order stored');
+is($root_job->{generated_by}, 'doc-import', 'generated_by stored');
+is($root_job->{source_hash}, 'abc123', 'source_hash stored');
+is($root_job->{prompt}, 'do the slice', 'prompt stored');
+
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'slice B', '--parent', $root_id,
+	'--order', '2', '--acceptance', 'b done', '--agent', 'agent-a');
+is($rc, 0, 'slice B posted');
+my $slice_b = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'slice A', '--parent', $root_id,
+	'--order', '1', '--acceptance', 'a done', '--agent', 'agent-a');
+is($rc, 0, 'slice A posted');
+my $slice_a = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'grandchild slice', '--parent', $slice_a->{id},
+	'--order', '0', '--auto-close', '--acceptance', 'grand done', '--agent', 'agent-a');
+is($rc, 0, 'grandchild slice posted');
+my $grand = $JSON->decode($out)->{job};
+
+($rc, $out) = job_cmd($repo, 'children', '--id', $root_id, '--json');
+is($rc, 0, 'children succeeds');
+my $kids = $JSON->decode($out);
+is($kids->{count}, 2, 'root has two child slices');
+is($kids->{jobs}[0]{id}, $slice_a->{id}, 'children sort by order, not id');
+is($kids->{jobs}[1]{id}, $slice_b->{id}, 'second child is slice B');
+
+($rc, $out) = job_cmd($repo, 'tree', '--id', $root_id, '--depth', '2', '--json');
+is($rc, 0, 'tree succeeds');
+my $tree = $JSON->decode($out);
+is($tree->{job}{id}, $root_id, 'tree carries the root job');
+is_deeply($tree->{ancestors}, [], 'tree of a root has no ancestors');
+is(scalar(@{ $tree->{job}{children} }), 2, 'tree carries the root children');
+is($tree->{job}{children}[0]{id}, $slice_a->{id}, 'tree keeps child order');
+is($tree->{job}{children}[0]{children}[0]{id}, $grand->{id}, 'tree carries a grandchild');
+($rc, $out) = job_cmd($repo, 'tree', '--id', $grand->{id}, '--json');
+my $grand_tree = $JSON->decode($out);
+is_deeply([ map { $_->{id} } @{ $grand_tree->{ancestors} } ], [ $root_id, $slice_a->{id} ],
+	'a nested tree names its ancestors from root to parent');
+($rc, $out) = job_cmd($repo, 'tree', '--id', $root_id, '--depth', '1', '--json');
+my $shallow = $JSON->decode($out);
+is(scalar(@{ $shallow->{job}{children}[0]{children} }), 0, 'depth 1 stops at the children');
+($rc, $out) = job_cmd($repo, 'tree', '--id', '999999', '--json');
+is($rc, 1, 'tree of a missing job is refused');
+
+($rc, $out) = job_cmd($repo, 'list', '--roots', '--json');
+my $roots = $JSON->decode($out);
+ok(!grep({ length($_->{parent_id} // '') } @{ $roots->{jobs} }), '--roots only lists root jobs');
+ok(grep({ $_->{id} eq $root_id } @{ $roots->{jobs} }), 'the root roadmap is in --roots');
+($rc, $out) = job_cmd($repo, 'list', '--parent', $root_id, '--json');
+my $only_kids = $JSON->decode($out);
+is($only_kids->{count}, 2, '--parent filters to the direct children');
+
+($rc, $out) = job_cmd($repo, 'update', '--id', $slice_b->{id}, '--json',
+	'--acceptance', 'b done better', '--verify', '', '--order', '3',
+	'--depends-on', $slice_a->{id}, '--source-ref', 'docs/roadmap.md#slice-b');
+is($rc, 0, 'update succeeds');
+my $updated_b = $JSON->decode($out)->{job};
+is($updated_b->{acceptance}, 'b done better', 'update changes acceptance');
+ok(!exists $updated_b->{verify}, 'update with an empty --verify clears verify');
+is($updated_b->{order}, 3, 'update changes order');
+is_deeply($updated_b->{depends_on}, [ $slice_a->{id} ], 'update stores depends-on');
+is($updated_b->{source_ref}, 'docs/roadmap.md#slice-b', 'update stores source ref');
+($rc, $out) = job_cmd($repo, 'update', '--id', $slice_b->{id}, '--depends-on', '999999');
+is($rc, 1, 'update refuses a missing dependency');
+($rc, $out) = job_cmd($repo, 'update', '--id', $slice_b->{id}, '--depends-on', $slice_b->{id});
+is($rc, 2, 'update refuses a self dependency');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'bad order', '--order', '-1', '--agent', 'agent-a');
+is($rc, 2, 'negative order is a usage error');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'bad depends', '--depends-on', '999999', '--agent', 'agent-a');
+is($rc, 1, 'post refuses a missing dependency');
+
+($rc, $out) = job_cmd($repo, 'link', '--id', $slice_a->{id}, '--thread', 'slice-root-a', '--host', 'local', '--json');
+is($rc, 0, 'link succeeds');
+my $linked = $JSON->decode($out)->{job};
+is($linked->{thread}, 'slice-root-a', 'link stores the thread');
+is($linked->{host}, 'local', 'link stores the host');
+ok($linked->{thread_started_at}, 'link stamps the thread start');
+($rc, $out) = job_cmd($repo, 'link', '--id', $slice_a->{id}, '--thread', 'bad name!');
+is($rc, 2, 'link refuses an unsafe thread name');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'bad thread', '--thread', 'bad name!', '--agent', 'agent-a');
+is($rc, 2, 'post refuses an unsafe thread name');
+
+# Nested auto-close: completing the root closes the auto child and its auto child.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'auto root', '--agent', 'agent-a');
+my $auto_root = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'auto child', '--parent', $auto_root->{id},
+	'--auto-close', '--agent', 'agent-a');
+my $auto_child = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'auto grandchild', '--parent', $auto_child->{id},
+	'--auto-close', '--agent', 'agent-a');
+my $auto_grand = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'complete', '--id', $auto_root->{id}, '--agent', 'agent-a', '--json');
+is($rc, 0, 'complete auto root succeeds');
+my $auto_done = $JSON->decode($out);
+is_deeply([ map { $_->{id} } @{ $auto_done->{auto_closed} } ],
+	[ $auto_child->{id}, $auto_grand->{id} ], 'nested auto-close reaches the grandchild');
+is(json_file("$jobs_dir/$auto_child->{id}.json")->{status}, 'done', 'auto child is done');
+my $grand_done = json_file("$jobs_dir/$auto_grand->{id}.json");
+is($grand_done->{status}, 'done', 'auto grandchild is done');
+is($grand_done->{auto_closed_by_job}, $auto_child->{id}, 'grandchild records its closing parent');
+
+($rc, $out) = job_cmd($repo, 'children');
+is($rc, 2, 'children without an id is a usage error');
+($rc, $out) = job_cmd($repo, 'tree');
+is($rc, 2, 'tree without an id is a usage error');
+($rc, $out) = job_cmd($repo, 'update');
+is($rc, 2, 'update without an id is a usage error');
+($rc, $out) = job_cmd($repo, 'link', '--id', $slice_a->{id});
+is($rc, 2, 'link without a thread is a usage error');
+
 done_testing;

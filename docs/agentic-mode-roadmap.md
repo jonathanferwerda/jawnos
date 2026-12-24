@@ -53,7 +53,11 @@ The visible product, using today's run API.
   building, testing) and Completed columns. Agents post discovered work automatically: the Coding
   agent's `job` verb and the `jawnos_jobs` MCP tool post, phase and complete jobs. The Claims
   pane's pills split Claims, Roadmap and Audit; each job has thumbs up/down and a double-click
-  trash can (`vote`/`delete`).
+  trash can (`vote`/`delete`). Pressing a Roadmap card opens its job and slice tree in a detail
+  drawer beside the polled board (`GET /manager/intelligence/claims/job`, action `92015`);
+  slice-labelled children stay in the tree instead of the whiteboard columns. The design and the
+  next phases (doc slicer, model decomposition, prompts, coding threads) are in
+  `docs/roadmap-slices.md`.
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

@@ -62,6 +62,18 @@ my %opt = (
 	all    => 0,
 	json   => 0,
 	help   => 0,
+	acceptance => undef,
+	verify => [],
+	source_ref => undef,
+	order => undef,
+	depends_on => [],
+	generated_by => undef,
+	source_hash => undef,
+	prompt => undef,
+	thread => undef,
+	host => undef,
+	roots => 0,
+	depth => undef,
 );
 GetOptions(
 	'agent=s'       => \$opt{'agent'},
@@ -77,6 +89,18 @@ GetOptions(
 	'parent=s'      => \$opt{'parent'},
 	'task=s'        => \$opt{'task'},
 	'auto-close!'   => \$opt{'auto_close'},
+	'acceptance=s'  => \$opt{'acceptance'},
+	'verify=s@'     => \$opt{'verify'},
+	'source-ref=s'  => \$opt{'source_ref'},
+	'order=i'       => \$opt{'order'},
+	'depends-on=s@' => \$opt{'depends_on'},
+	'generated-by=s' => \$opt{'generated_by'},
+	'source-hash=s' => \$opt{'source_hash'},
+	'prompt=s'      => \$opt{'prompt'},
+	'thread=s'      => \$opt{'thread'},
+	'host=s'        => \$opt{'host'},
+	'roots'         => \$opt{'roots'},
+	'depth=i'       => \$opt{'depth'},
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
 	'help|h'        => \$opt{'help'},
@@ -92,7 +116,11 @@ elsif ($cmd eq 'status')             { cmd_status($root, $common) }
 elsif ($cmd eq 'vote')               { cmd_vote($root, $common) }
 elsif ($cmd eq 'delete' || $cmd eq 'remove') { cmd_delete($root, $common) }
 elsif ($cmd eq 'complete' || $cmd eq 'done') { cmd_complete($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete or complete)") }
+elsif ($cmd eq 'children')            { cmd_children($root, $common) }
+elsif ($cmd eq 'tree')                { cmd_tree($root, $common) }
+elsif ($cmd eq 'update')              { cmd_update($root, $common) }
+elsif ($cmd eq 'link')                { cmd_link($root, $common) }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, update or link)") }
 
 sub usage {
 	my ($code) = @_;
@@ -104,9 +132,22 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--label bug,critical] [--label gap]
                                     [--paths a,b,c] [--task slug] [--agent ID]
                                     [--parent JOB_ID] [--auto-close] [--json]
+                                    [--acceptance "DONE WHEN"] [--verify "COMMAND"]
+                                    [--source-ref "DOC#SECTION"] [--order N]
+                                    [--depends-on JOB_ID[,JOB_ID]] [--generated-by NAME]
+                                    [--source-hash HASH] [--prompt "TEXT"]
   perl scripts/agent_jobs.pl list [--status active|open|claimed|planning|building|testing|done|all]
-                                    [--label NAME] [--id N] [--all] [--json]
+                                    [--label NAME] [--id N] [--parent JOB_ID] [--roots]
+                                    [--all] [--json]
   perl scripts/agent_jobs.pl jobs [same filters as list]
+  perl scripts/agent_jobs.pl children --id N [--json]
+  perl scripts/agent_jobs.pl tree --id N [--depth D] [--json]
+  perl scripts/agent_jobs.pl update --id N [--title TEXT] [--body TEXT]
+                                    [--acceptance TEXT] [--verify COMMAND]
+                                    [--source-ref REF] [--order N] [--depends-on IDS]
+                                    [--generated-by NAME] [--source-hash HASH]
+                                    [--prompt TEXT] [--json]
+  perl scripts/agent_jobs.pl link --id N --thread NAME [--host HOST] [--json]
   perl scripts/agent_jobs.pl take --id N [--claim CLAIM_ID] [--status planning|building|testing]
                                      [--agent ID] [--json]
   perl scripts/agent_jobs.pl complete --id N [--agent ID] [--json]
@@ -346,6 +387,75 @@ sub split_paths {
 	return grep { !$seen{$_}++ } @out;
 }
 
+sub trim_text {
+	my ($s) = @_;
+	$s = '' unless defined $s;
+	$s =~ s/^\s+|\s+$//g;
+	return $s;
+}
+
+sub split_verify {
+	my (@raw) = @_;
+	my @out;
+	for my $r (@raw) {
+		next unless defined $r;
+		for my $line (split /\r?\n/, $r) {
+			$line = trim_text($line);
+			push @out, $line if length $line;
+		}
+	}
+	my %seen;
+	return grep { !$seen{$_}++ } @out;
+}
+
+sub split_job_ids {
+	my (@raw) = @_;
+	my @out;
+	for my $r (@raw) {
+		next unless defined $r;
+		for my $x (split /[\s,]+/, $r) {
+			$x = trim_text($x);
+			next unless length $x;
+			push @out, pad_id($x);
+		}
+	}
+	my %seen;
+	return grep { !$seen{$_}++ } @out;
+}
+
+sub thread_name_ok {
+	my ($name) = @_;
+	return defined $name && $name =~ /^[A-Za-z0-9_-]{1,80}$/ ? 1 : 0;
+}
+
+sub slice_sort {
+	my $oa = (defined $a->{'order'} && $a->{'order'} =~ /^-?\d+$/) ? $a->{'order'} + 0 : 1e9;
+	my $ob = (defined $b->{'order'} && $b->{'order'} =~ /^-?\d+$/) ? $b->{'order'} + 0 : 1e9;
+	return $oa <=> $ob || ($a->{'id'} // '') cmp ($b->{'id'} // '');
+}
+
+sub child_jobs {
+	my ($jobs, $id) = @_;
+	return sort slice_sort grep { ($_->{'parent_id'} // '') eq $id } @{ $jobs || [] };
+}
+
+sub build_tree {
+	my ($jobs, $id, $depth, $seen) = @_;
+	$seen ||= {};
+	return undef if $seen->{$id}++;
+	my ($job) = grep { ($_->{'id'} // '') eq $id } @$jobs;
+	return undef unless $job;
+	my %copy = %{$job};
+	$copy{'children'} = [];
+	if ($depth > 0) {
+		for my $child (child_jobs($jobs, $id)) {
+			my $node = build_tree($jobs, $child->{'id'}, $depth - 1, $seen);
+			push @{$copy{'children'}}, $node if $node;
+		}
+	}
+	return \%copy;
+}
+
 sub glob_to_re {
 	my ($g) = @_;
 	my $re = join '', map {
@@ -441,6 +551,18 @@ sub print_job {
 	if (@{ $j->{'paths'} || [] }) {
 		print '    paths: ', join(', ', @{ $j->{'paths'} }), "\n";
 	}
+	if (length(my $acc = $j->{'acceptance'} // '')) { print "    acceptance: $acc\n"; }
+	if (ref $j->{'verify'} eq 'ARRAY' && @{ $j->{'verify'} }) {
+		print '    verify: ', join(' ; ', @{ $j->{'verify'} }), "\n";
+	}
+	if (defined $j->{'order'}) { print "    order: $j->{'order'}\n"; }
+	if (ref $j->{'depends_on'} eq 'ARRAY' && @{ $j->{'depends_on'} }) {
+		print '    depends on: ', join(', ', @{ $j->{'depends_on'} }), "\n";
+	}
+	if (length($j->{'source_ref'} // '')) { print "    source: $j->{'source_ref'}\n"; }
+	if (length($j->{'thread'} // '')) {
+		print "    thread: $j->{'thread'}", (length($j->{'host'} // '') ? " on $j->{'host'}" : ''), "\n";
+	}
 	if (defined $j->{'vote'} && length $j->{'vote'}) { print "    vote: $j->{'vote'}\n"; }
 	if (defined $j->{'parent_id'} && length $j->{'parent_id'}) {
 		print '    parent: ' . $j->{'parent_id'};
@@ -482,6 +604,19 @@ sub cmd_post {
 	my $parent = defined $opt{'parent'} && length $opt{'parent'} ? pad_id($opt{'parent'}) : undef;
 	my $auto_close = $opt{'auto_close'} ? 1 : 0;
 	fail(2, '--auto-close requires --parent JOB_ID') if $auto_close && !defined $parent;
+	my $acceptance = defined $opt{'acceptance'} ? trim_text($opt{'acceptance'}) : '';
+	my @verify = split_verify(@{ $opt{'verify'} || [] });
+	my $source_ref = defined $opt{'source_ref'} ? trim_text($opt{'source_ref'}) : '';
+	my $order = defined $opt{'order'} ? int($opt{'order'}) : undef;
+	fail(2, '--order must be zero or more') if defined $order && $order < 0;
+	my @depends = split_job_ids(@{ $opt{'depends_on'} || [] });
+	for my $dep (@depends) { fail(2, "depends-on '$dep' is not a job id") unless $dep =~ /^\d+$/; }
+	my $generated_by = defined $opt{'generated_by'} ? trim_text($opt{'generated_by'}) : '';
+	my $source_hash = defined $opt{'source_hash'} ? trim_text($opt{'source_hash'}) : '';
+	my $prompt = defined $opt{'prompt'} ? trim_text($opt{'prompt'}) : '';
+	my $thread = defined $opt{'thread'} ? trim_text($opt{'thread'}) : '';
+	fail(2, "thread name '$thread' must use letters, digits, _ or -") unless !length($thread) || thread_name_ok($thread);
+	my $host = defined $opt{'host'} ? trim_text($opt{'host'}) : '';
 
 	my $job;
 	with_lock($board, sub {
@@ -490,9 +625,14 @@ sub cmd_post {
 			my ($parent_job) = grep { ($_->{'id'} // '') eq $parent } @jobs;
 			fail(1, "no parent job $parent") unless $parent_job;
 		}
+		my $my_id = next_job_id(\@jobs, $jdir);
+		for my $dep (@depends) {
+			fail(1, "no job $dep for depends-on") unless grep { ($_->{'id'} // '') eq $dep } @jobs;
+			fail(2, "job $my_id cannot depend on itself") if $dep eq $my_id;
+		}
 		my $now  = time;
 		$job = {
-			id          => next_job_id(\@jobs, $jdir),
+			id          => $my_id,
 			title       => $title,
 			body        => $body,
 			labels      => \@labels,
@@ -512,6 +652,16 @@ sub cmd_post {
 			completed_by => undef,
 			completed_at => undef,
 			completed_claim_id => undef,
+			( length $acceptance ? ( acceptance => $acceptance ) : () ),
+			( @verify ? ( verify => \@verify ) : () ),
+			( length $source_ref ? ( source_ref => $source_ref ) : () ),
+			( defined $order ? ( order => $order ) : () ),
+			( @depends ? ( depends_on => \@depends ) : () ),
+			( length $generated_by ? ( generated_by => $generated_by ) : () ),
+			( length $source_hash ? ( source_hash => $source_hash ) : () ),
+			( length $prompt ? ( prompt => $prompt ) : () ),
+			( length $thread ? ( thread => $thread ) : () ),
+			( length $host ? ( host => $host ) : () ),
 		};
 		write_job($jdir, $job);
 	});
@@ -536,7 +686,13 @@ sub cmd_list {
 		unless $allowed{$status};
 	my @labels = split_labels(@{ $opt{'label'} || [] });
 	my $id     = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
-	my @selected = grep { job_matches($_, $status, \@labels, $id) } @jobs;
+	my $parent = defined $opt{'parent'} && length $opt{'parent'} ? pad_id($opt{'parent'}) : undef;
+	my $roots = $opt{'roots'} ? 1 : 0;
+	my @selected = grep {
+		job_matches($_, $status, \@labels, $id)
+			&& (!defined $parent || ($_->{'parent_id'} // '') eq $parent)
+			&& (!$roots || !length($_->{'parent_id'} // ''))
+	} @jobs;
 	@selected = sort job_sort @selected;
 
 	if ($opt{'json'}) {
@@ -690,19 +846,32 @@ sub cmd_complete {
 		my @open = grep { ($_->{'status'} // 'open') ne 'done' && ($_->{'id'} // '') ne $id } @jobs;
 		my @children = grep { ($_->{'parent_id'} // '') eq $id } @open;
 		for my $child (@children) {
-			if ($child->{'auto_close_with_parent'}) {
+			push @open_children, $child unless $child->{'auto_close_with_parent'};
+		}
+		my %closed = ($id => 1);
+		my $auto_close_kids;
+		$auto_close_kids = sub {
+			my ($parent_id) = @_;
+			return if scalar(keys %closed) > 500;
+			for my $child (sort { ($a->{'id'} // '') cmp ($b->{'id'} // '') } grep {
+				($_->{'parent_id'} // '') eq $parent_id
+					&& ($_->{'status'} // 'open') ne 'done'
+					&& $_->{'auto_close_with_parent'}
+					&& !$closed{$_->{'id'} // ''}
+			} @open) {
+				$closed{$child->{'id'}} = 1;
 				$child->{'status'} = 'done';
 				$child->{'completed_by'} = $agent;
 				$child->{'completed_at'} = $now;
 				$child->{'completed_claim_id'} = defined $child->{'claim_id'} ? $child->{'claim_id'} : $job->{'claim_id'};
-				$child->{'auto_closed_by_job'} = $id;
+				$child->{'auto_closed_by_job'} = $parent_id;
 				$child->{'updated_at'} = $now;
 				write_job($jdir, $child);
 				push @auto_closed, $child;
-			} else {
-				push @open_children, $child;
+				$auto_close_kids->($child->{'id'});
 			}
-		}
+		};
+		$auto_close_kids->($id);
 		my %child_id;
 		$child_id{$_->{'id'} // ''} = 1 for @children;
 		my @caveat_labels = qw(caveat risk gap bug critical follow-up);
@@ -734,6 +903,165 @@ sub cmd_complete {
 	if (!$already && defined $job->{'claim_id'} && length $job->{'claim_id'}) {
 		print "  claim $job->{'claim_id'} can be released after the work lands\n";
 	}
+}
+
+sub cmd_children {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'children wants --id JOB_ID') unless defined $id;
+	my @jobs = read_jobs($jdir);
+	my ($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+	fail(1, "no job $id") unless $job;
+	my @kids = child_jobs(\@jobs, $id);
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, parent => $id, count => scalar(@kids), jobs => \@kids }), "\n";
+		return;
+	}
+	print "children of $id  ", ($job->{'title'} // ''), "\n";
+	if (!@kids) { print "  no child jobs\n"; return; }
+	print_job($_) for @kids;
+}
+
+sub cmd_tree {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'tree wants --id JOB_ID') unless defined $id;
+	my $depth = defined $opt{'depth'} ? int($opt{'depth'}) : 4;
+	$depth = 0 if $depth < 0;
+	$depth = 8 if $depth > 8;
+	my @jobs = read_jobs($jdir);
+	my $node = build_tree(\@jobs, $id, $depth, {});
+	fail(1, "no job $id") unless $node;
+	my %by_id = map { ($_->{'id'} // '') => $_ } @jobs;
+	my (@ancestors, %anc_seen);
+	my $cur = $node->{'parent_id'};
+	while (defined $cur && length $cur && !$anc_seen{$cur}++) {
+		my $p = $by_id{$cur};
+		last unless $p;
+		unshift @ancestors, {
+			id => ($p->{'id'} // ''),
+			title => ($p->{'title'} // ''),
+			status => ($p->{'status'} // 'open'),
+			parent_id => ($p->{'parent_id'} // ''),
+		};
+		$cur = $p->{'parent_id'};
+	}
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, id => $id, depth => $depth,
+			ancestors => \@ancestors, job => $node }), "\n";
+		return;
+	}
+	my $print_tree;
+	$print_tree = sub {
+		my ($n, $indent) = @_;
+		my $pad = '  ' x $indent;
+		my $labels = join(', ', @{ $n->{'labels'} || [] });
+		print $pad, $n->{'id'}, '  ', ($n->{'status'} // 'open'), '  ',
+			(length $labels ? "[$labels]  " : ''), ($n->{'title'} // ''), "\n";
+		$print_tree->($_, $indent + 1) for @{ $n->{'children'} || [] };
+	};
+	$print_tree->($node, 0);
+}
+
+sub cmd_update {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'update wants --id JOB_ID') unless defined $id;
+	if (defined $opt{'thread'} && length trim_text($opt{'thread'})) {
+		my $t = trim_text($opt{'thread'});
+		fail(2, "thread name '$t' must use letters, digits, _ or -") unless thread_name_ok($t);
+	}
+	if (defined $opt{'order'} && int($opt{'order'}) < 0) {
+		fail(2, '--order must be zero or more');
+	}
+	my $job;
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		my $now = time;
+		my $changed = 0;
+		if (defined $opt{'title'}) {
+			my $title = trim_text($opt{'title'});
+			fail(2, 'update cannot clear --title') unless length $title;
+			$job->{'title'} = $title;
+			$changed = 1;
+		}
+		if (defined $opt{'body'}) {
+			my $body = trim_text($opt{'body'});
+			if (length $body) { $job->{'body'} = $body; } else { delete $job->{'body'}; }
+			$changed = 1;
+		}
+		for my $key (qw(acceptance source_ref generated_by source_hash prompt thread host)) {
+			next unless defined $opt{$key};
+			my $v = trim_text($opt{$key});
+			if (length $v) { $job->{$key} = $v; } else { delete $job->{$key}; }
+			$changed = 1;
+		}
+		if (defined $opt{'order'}) {
+			$job->{'order'} = int($opt{'order'});
+			$changed = 1;
+		}
+		if (@{ $opt{'verify'} || [] }) {
+			my @v = split_verify(@{ $opt{'verify'} });
+			if (@v) { $job->{'verify'} = \@v; } else { delete $job->{'verify'}; }
+			$changed = 1;
+		}
+		if (@{ $opt{'depends_on'} || [] }) {
+			my @d = split_job_ids(@{ $opt{'depends_on'} });
+			for my $dep (@d) {
+				fail(2, "depends-on '$dep' is not a job id") unless $dep =~ /^\d+$/;
+				fail(1, "no job $dep for depends-on") unless grep { ($_->{'id'} // '') eq $dep } @jobs;
+				fail(2, "job $id cannot depend on itself") if $dep eq $id;
+			}
+			if (@d) { $job->{'depends_on'} = \@d; } else { delete $job->{'depends_on'}; }
+			$changed = 1;
+		}
+		if ($changed) {
+			$job->{'updated_at'} = $now;
+			write_job($jdir, $job);
+		}
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job }), "\n";
+		return;
+	}
+	print "updated job $id  ", ($job->{'title'} // ''), "\n";
+	print_job($job);
+}
+
+sub cmd_link {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	my $thread = defined $opt{'thread'} ? trim_text($opt{'thread'}) : '';
+	fail(2, 'link wants --id JOB_ID and --thread NAME') unless defined $id && length $thread;
+	fail(2, "thread name '$thread' must use letters, digits, _ or -") unless thread_name_ok($thread);
+	my $host = defined $opt{'host'} ? trim_text($opt{'host'}) : '';
+	my $job;
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		my $now = time;
+		$job->{'thread'} = $thread;
+		$job->{'host'} = length $host ? $host : ($job->{'host'} // 'local');
+		$job->{'thread_started_at'} = $now;
+		$job->{'updated_at'} = $now;
+		write_job($jdir, $job);
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job }), "\n";
+		return;
+	}
+	print "linked job $id to thread $thread", (length($job->{'host'} // '') ? " on $job->{'host'}" : ''), "\n";
 }
 
 sub cmd_vote {

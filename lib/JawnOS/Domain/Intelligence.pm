@@ -312,6 +312,21 @@ my $_claim_text = sub {
 	return $t;
 };
 
+# A multi-line field for the job detail drawer: keep paragraph breaks, drop
+# control bytes and bound the text so one giant prompt cannot bloat a response.
+my $_claim_block = sub {
+	my ($v, $max) = @_;
+	return '' unless defined $v && !ref $v;
+	my $t = "$v";
+	$t =~ s/\r\n?/\n/g;
+	$t =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]//g;
+	$t =~ s/[ \t]+\n/\n/g;
+	$t =~ s/^\s+|\s+$//g;
+	$max = 12000 unless defined $max && $max =~ /^\d+$/ && $max > 0;
+	$t = substr($t, 0, $max) . "\n..." if length($t) > $max;
+	return $t;
+};
+
 # The checkout this manager runs from and its shared agent-claims directory.
 my $_claim_repo = sub {
 	return $_claim_repo_memo if defined $_claim_repo_memo;
@@ -566,8 +581,11 @@ my $_claim_view = sub {
 	for my $j ( @{ (ref $raw->{'jobs'} eq 'ARRAY') ? $raw->{'jobs'} : [] } ) {
 		next unless ref $j eq 'HASH';
 		my @labels = grep { defined && !ref } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] };
+		my @verify = grep { defined && !ref } @{ (ref $j->{'verify'} eq 'ARRAY') ? $j->{'verify'} : [] };
+		my @depends = grep { defined && !ref } @{ (ref $j->{'depends_on'} eq 'ARRAY') ? $j->{'depends_on'} : [] };
 		my $status = $_claim_text->($j->{'status'});
 		$status = 'open' unless length $status;
+		my $order = (defined $j->{'order'} && $j->{'order'} =~ /^-?\d+$/) ? int($j->{'order'}) : undef;
 		push @jobs, {
 			id => $_claim_text->($j->{'id'}),
 			title => $_claim_text->($j->{'title'}),
@@ -580,6 +598,16 @@ my $_claim_view = sub {
 			vote => $_claim_text->($j->{'vote'}),
 			body => substr($_claim_text->($j->{'body'}), 0, 800),
 			paths => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $j->{'paths'} eq 'ARRAY') ? $j->{'paths'} : [] } ],
+			acceptance => substr($_claim_text->($j->{'acceptance'}), 0, 400),
+			verify => [ map { $_claim_text->($_) } @verify ],
+			source_ref => $_claim_text->($j->{'source_ref'}),
+			(defined $order ? (order => $order) : ()),
+			depends_on => [ map { $_claim_text->($_) } @depends ],
+			generated_by => $_claim_text->($j->{'generated_by'}),
+			source_hash => $_claim_text->($j->{'source_hash'}),
+			thread => $_claim_text->($j->{'thread'}),
+			host => $_claim_text->($j->{'host'}),
+			has_prompt => (length($j->{'prompt'} // '') ? 1 : 0),
 		};
 	}
 	# The whiteboard shows every active job and the newest completed ones; an
@@ -709,6 +737,78 @@ my $_claim_live = sub {
 		if $remote_has || !$local->{'ok'};
 	return $local;
 };
+
+# Read one job and its slice tree for the IDE Roadmap detail drawer. The job
+# script owns the tree walk; this shapes the answer and keeps every field a
+# plain value. Jobs stay in the shared common dir, so this is read-only.
+sub intelligence_claim_job {
+	my ($id) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $repo = $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my ($rc, $out, $err) = $_job_exec->($repo, 'tree', '--id', $id, '--depth', '6', '--json');
+	my $ans = eval { decode_json($out) };
+	if ($rc != 0 || ref $ans ne 'HASH' || !$ans->{'ok'}) {
+		$err =~ s/\s+$// if defined $err;
+		return { ok => 0, error => (length($err // '') ? $err : (length($out // '') ? $out : 'could not read the job')) };
+	}
+	my $shape;
+	$shape = sub {
+		my ($n) = @_;
+		return undef unless ref $n eq 'HASH';
+		my @labels = grep { defined && !ref } @{ (ref $n->{'labels'} eq 'ARRAY') ? $n->{'labels'} : [] };
+		my @paths = grep { defined && !ref } @{ (ref $n->{'paths'} eq 'ARRAY') ? $n->{'paths'} : [] };
+		my @verify = grep { defined && !ref } @{ (ref $n->{'verify'} eq 'ARRAY') ? $n->{'verify'} : [] };
+		my @depends = grep { defined && !ref } @{ (ref $n->{'depends_on'} eq 'ARRAY') ? $n->{'depends_on'} : [] };
+		my $status = $_claim_text->($n->{'status'});
+		$status = 'open' unless length $status;
+		my $order = (defined $n->{'order'} && $n->{'order'} =~ /^-?\d+$/) ? int($n->{'order'}) : undef;
+		my $started = (defined $n->{'thread_started_at'} && $n->{'thread_started_at'} =~ /^\d+$/) ? int($n->{'thread_started_at'}) : undef;
+		my @children = map { $shape->($_) } grep { ref $_ eq 'HASH' } @{ (ref $n->{'children'} eq 'ARRAY') ? $n->{'children'} : [] };
+		return {
+			id => $_claim_text->($n->{'id'}),
+			title => $_claim_text->($n->{'title'}),
+			status => $status,
+			labels => [ map { $_claim_text->($_) } @labels ],
+			body => $_claim_block->($n->{'body'}, 4000),
+			paths => [ map { $_claim_text->($_) } @paths ],
+			parent_id => $_claim_text->($n->{'parent_id'}),
+			claim_id => $_claim_text->($n->{'claim_id'}),
+			claimed_by => $_claim_text->($n->{'claimed_by'}),
+			created_by => $_claim_text->($n->{'created_by'}),
+			completed_by => $_claim_text->($n->{'completed_by'}),
+			vote => $_claim_text->($n->{'vote'}),
+			task => $_claim_text->($n->{'task'}),
+			acceptance => $_claim_block->($n->{'acceptance'}, 2000),
+			verify => [ map { $_claim_text->($_) } @verify ],
+			source_ref => $_claim_text->($n->{'source_ref'}),
+			(defined $order ? (order => $order) : ()),
+			depends_on => [ map { $_claim_text->($_) } @depends ],
+			generated_by => $_claim_text->($n->{'generated_by'}),
+			source_hash => $_claim_text->($n->{'source_hash'}),
+			prompt => $_claim_block->($n->{'prompt'}, 16000),
+			thread => $_claim_text->($n->{'thread'}),
+			host => $_claim_text->($n->{'host'}),
+			(defined $started ? (thread_started_at => $started) : ()),
+			children => \@children,
+		};
+	};
+	my @ancestors;
+	for my $a ( @{ (ref $ans->{'ancestors'} eq 'ARRAY') ? $ans->{'ancestors'} : [] } ) {
+		next unless ref $a eq 'HASH';
+		push @ancestors, {
+			id => $_claim_text->($a->{'id'}),
+			title => $_claim_text->($a->{'title'}),
+			status => $_claim_text->($a->{'status'}),
+			parent_id => $_claim_text->($a->{'parent_id'}),
+		};
+	}
+	my $job = $shape->($ans->{'job'});
+	return { ok => 0, error => 'The job could not be read.' } unless $job;
+	return { ok => 1, id => $id, job => $job, ancestors => \@ancestors, depth => ($ans->{'depth'} // 0) };
+}
 
 # A house-side thumb on a job: up or down (none clears it). The job board stays
 # the owner of the file and lock; this only runs its vote command.

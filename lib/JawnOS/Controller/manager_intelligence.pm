@@ -199,6 +199,33 @@ sub action_92010 {
 	});
 }
 
+# GET /manager/intelligence/claims/job
+#
+# One Roadmap job and its slice tree, for the IDE Claims detail drawer. Read
+# only: the job script owns the files and lock. The answer is the rendered
+# partial plus the id, so the drawer can keep its selection across a poll.
+sub action_92015 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $detail = eval { &subs::intelligence_claim_job($id) }
+		|| { ok => 0, error => 'The job could not be read.' };
+	my $html = '';
+	if ($detail->{'ok'}) {
+		$html = eval { $c->render_to_string(
+			template => 'apps/intelligence/claim_job',
+			job => $detail->{'job'},
+			ancestors => ($detail->{'ancestors'} || []),
+			depth => $detail->{'depth'},
+		) } || '';
+	}
+	$c->render(json => {
+		ok => ($detail->{'ok'} ? 1 : 0),
+		id => ($detail->{'id'} // $id),
+		html => $html,
+		($detail->{'error'} ? (error => $detail->{'error'}) : ()),
+	}, status => ($detail->{'ok'} ? 200 : 400));
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

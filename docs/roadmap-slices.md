@@ -1,0 +1,146 @@
+# Roadmap slices, prompts and coding threads
+
+**Status:** active — Phases 1–2 landed 2026-12-24 (job slice fields and the IDE
+Roadmap detail drawer). Phases 3–6 are the plan below.
+**Single home:** the IDE Claims → Roadmap tree, its slice records and the path
+from a slice to a coding thread.
+
+## The goal
+
+From the IDE's Claims → Roadmap panel, click a roadmap item, read it, break it
+into slices, break a slice into further slices, turn a slice into a reviewable
+prompt and start a coding-agent thread for it. The job board already carries
+roadmap items seeded from `docs/roadmap.md` by `scripts/roadmap_jobs_seed.pl`
+and the Coding agent already has a `job` tool for the same board. This design
+keeps one store and one writer rather than adding a second planning system.
+
+## Shape
+
+A **slice is a child job** (`parent_id`), optionally labelled `slice`. The job
+script remains the only writer of `<git-common-dir>/agent-claims/jobs/`; routes
+and the domain call it with `--json`, as the vote and delete actions already do
+(`lib/JawnOS/Domain/Intelligence.pm`, `intelligence_claim_job_vote` /
+`intelligence_claim_job_delete`).
+
+The Roadmap whiteboard shows root jobs (and caveats/risks); jobs labelled
+`slice` stay in their parent's tree and carry a `Slices: N` count on the parent
+card.
+
+### Slice fields (optional, backward-compatible)
+
+| Field | Meaning |
+| --- | --- |
+| `acceptance` | "Done when" text |
+| `verify` | array of commands or checks |
+| `source_ref` | document section, e.g. `docs/compositor-backed-engine.md#slice-4` |
+| `order` | sibling sort order (lower first) |
+| `depends_on` | array of job ids that must finish first |
+| `generated_by` | `doc-import` or the model/decomposer name |
+| `source_hash` | digest used for idempotent re-slicing |
+| `prompt` | the built prompt, editable and cached |
+| `thread`, `host`, `thread_started_at` | linked coding conversation |
+
+Old job files keep reading; the board view carries the fields (bounded) and the
+detail route carries full bodies, prompts and the nested tree.
+
+### Job script commands
+
+`scripts/agent_jobs.pl` gained:
+
+- `post` accepts the slice fields; `--depends-on` validates that each job
+  exists and the new job cannot depend on itself.
+- `update --id N` changes title/body and the slice fields; an empty `--verify` or
+  `--depends-on` clears that list.
+- `children --id N` and `tree --id N [--depth D]` read direct children and the
+  nested tree (with ancestors) for the drawer.
+- `link --id N --thread NAME [--host H]` records the coding thread link.
+- `list --parent ID` / `--roots` filter the board read.
+- `complete` now walks auto-close children recursively (with a cycle guard), so
+  completing a root can close a flagged slice tree.
+
+Job ids remain eight-digit strings; thread names are limited to letters, digits,
+`_` and `-`.
+
+## The Roadmap detail drawer (Phase 2)
+
+- Clicking a Roadmap card asks `GET /manager/intelligence/claims/job?id=N`
+  (`action_92015`, `lib/JawnOS/Controller/manager_intelligence.pm`), which calls
+  `intelligence_claim_job` (`lib/JawnOS/Domain/Intelligence.pm`) and renders
+  `templates/apps/intelligence/claim_job.html.ep` plus the self-recursive
+  `claim_job_node.html.ep`.
+- The drawer lives beside `#ide_claims` in `templates/ide.html.ep`, not inside
+  the 3-second board poll target (`public/js/manager/ide_agent.js`,
+  `ideClaimsRefresh`), so a board swap never wipes an open job or its slice tree.
+- A node shows its ancestors, full body, acceptance, verify commands, paths,
+  source, order, dependencies, thread link and prompt (collapsed). Any child or
+  ancestor opens its own detail; Close clears the drawer.
+- The board payload stays bounded: `intelligence_claim_board` returns at most
+  800 characters of body and no prompt text; the detail route is the only place
+  that returns full text and a depth-bounded tree.
+
+## The rest of the system
+
+### Phase 3 — Doc slicer
+
+A deterministic reader for a roadmap job whose body names a source doc
+(`Source: docs/...` in the seeded job): parse `### Slice N — title` sections,
+mark bullets that say **landed**/**started** as landed, turn "Remaining:" and
+"Exit:" into open work and acceptance, attach `source_ref` and create children
+with `agent_jobs.pl post --parent ... --label slice`. Re-running is idempotent by
+task slug or `source_hash`; nothing is replaced while a child is claimed.
+
+The compositor roadmap (`docs/compositor-backed-engine.md` §4) is the first
+example: Slice 0–4 become children of job `00000005`. Because the doc mixes
+landed evidence with future plans, the slicer produces the skeleton and hands
+the open slice to Phase 4.
+
+### Phase 4 — Model decomposition
+
+A bounded `ai_chat_role('coding_assistant', ...)` call (or an evaluation role)
+reads the parent job, its ancestor chain, the source doc section, locked
+decisions, a compact crate/file outline and existing children. It returns a
+strict JSON list of slices (`key`, `title`, `goal`, `paths`, `acceptance`,
+`verify`, `depends_on`), bounded in count and never proposing already-landed
+work. The browser shows a preview; only Accept posts the children. "Break
+further" repeats the call with a child as the parent and a depth budget. Never
+execute model output; store it only through `agent_jobs.pl`.
+
+### Phase 5 — Prompt builder and thread start
+
+- The prompt is built server-side from the job (`acceptance`, `paths`, `verify`,
+  source section, ancestor chain, job id) plus the repo's standing rules
+  (worktree, tests and docs in the same commit, use `agent_write`/locators, do
+  not land directly). An optional model pass tightens the goal prose; harness
+  and verification text stay deterministic. The person sees and edits the prompt
+  before starting.
+- `POST /manager/ide/claims/thread` validates the job, reuses the existing
+  `/manager/coding/heal` path (`coding_run_enqueue`, host resolution, registry
+  note) under a conversation name like `slice-<jobid>`, records `link --thread`,
+  sets the job's phase, broadcasts `agent_claims changed`, and returns the
+  conversation and host for the IDE to open in Agent mode. One live thread per
+  slice; the Coding agent takes and completes the job with its own `job` tool.
+
+### Phase 6 — Scheduling
+
+Slices with `depends_on` and overlapping `paths` do not start together; the
+board's existing path-overlap check gates parallel starts. A "Start ready
+slices" action may start leaves whose dependencies are done after the person
+reviews the prompts. Completion stays explicit (a run marks the slice done), and
+the parent's slice count reflects the tree.
+
+## First example
+
+`00000005` (`Roadmap: compositor-backed-engine (active)`) is the first roadmap
+used in IDE → Claims → Roadmap. Its source doc lists Slice 0–4, with Slice 4
+covering `jawn-web` and Slice 1 the `jawn-ui` spine. The first slice tree under
+that root is the roadmap-slices work itself: phases from this document, with
+`paths`, `acceptance` and `verify` filled so each can become a coding prompt.
+
+## Verification
+
+- Job script fields, tree/children/update/link and recursive auto-close:
+  `t/2120-agent-jobs-board.t`.
+- Board view fields, detail route, templates and drawer wiring:
+  `t/464-intelligence-app.t`, `t/1194-ide-agent-mode.t`,
+  `t/2144-roadmap-slices.t`.
+- Help topic: `perl/help/topics_apps.pl` (topic `ide`), `t/11-help.t`.

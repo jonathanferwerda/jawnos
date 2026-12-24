@@ -1,0 +1,69 @@
+<%# One Roadmap job and its slice tree, drawn in the IDE Claims detail drawer.
+   The drawer is a sibling of the polled claim board, so a board refresh never
+   replaces it. Clicking a child or ancestor asks for that node's own detail. %>
+<% my $j = (ref $job eq 'HASH') ? $job : {}; %>
+<% my $anc = (ref $ancestors eq 'ARRAY') ? $ancestors : []; %>
+<% my @labels = grep { defined && !ref } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] }; %>
+<% my @paths  = grep { defined && !ref } @{ (ref $j->{'paths'} eq 'ARRAY') ? $j->{'paths'} : [] }; %>
+<% my @verify = grep { defined && !ref } @{ (ref $j->{'verify'} eq 'ARRAY') ? $j->{'verify'} : [] }; %>
+<% my @depends = grep { defined && !ref } @{ (ref $j->{'depends_on'} eq 'ARRAY') ? $j->{'depends_on'} : [] }; %>
+<% my @kids = grep { ref $_ eq 'HASH' } @{ (ref $j->{'children'} eq 'ARRAY') ? $j->{'children'} : [] }; %>
+<% my $status = $j->{'status'} // 'open'; %>
+<div class="claim_job_detail_inner" data-job-id="<%= $j->{'id'} %>">
+	<div class="claim_job_detail_head">
+		<div class="claim_job_detail_ids">
+			<span class="wb_id"><%= $j->{'id'} %></span>
+			<span class="claim_job_status claim_job_status_<%= $status %>"><%= $status %></span>
+			<% foreach my $l (@labels) { %><span class="claim_path"><%= $l %></span><% } %>
+		</div>
+		<button type="button" class="claim_job_close hover" hint="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">✕</button>
+	</div>
+	<h4 class="claim_job_title"><%= $j->{'title'} %></h4>
+	<% if (@{$anc}) { %>
+	<nav class="claim_job_ancestors" aria-label="<%= &subs::ui('Roadmap path') %>">
+		<% foreach my $a (@{$anc}) { %>
+		<button type="button" class="claim_job_ancestor" data-job-id="<%= $a->{'id'} %>" hint="<%= &subs::ui('Open this job') %>"><%= $a->{'title'} %></button>
+		<span class="claim_job_ancestor_sep" aria-hidden="true">›</span>
+		<% } %>
+		<span class="claim_job_ancestor_current"><%= $j->{'title'} %></span>
+	</nav>
+	<% } %>
+	<% if (length($j->{'body'} // '')) { %><div class="claim_job_body"><%= $j->{'body'} %></div><% } %>
+	<div class="claim_job_fields">
+		<% if (length($j->{'acceptance'} // '')) { %>
+		<div class="claim_job_field"><b><%= &subs::ui('Done when') %></b><span><%= $j->{'acceptance'} %></span></div>
+		<% } %>
+		<% if (@verify) { %>
+		<div class="claim_job_field"><b><%= &subs::ui('Verify') %></b>
+			<ul class="claim_job_verify"><% foreach my $v (@verify) { %><li><code><%= $v %></code></li><% } %></ul>
+		</div>
+		<% } %>
+		<% if (@paths) { %>
+		<div class="claim_job_field"><b><%= &subs::ui('Paths') %></b>
+			<div class="claim_paths"><% foreach my $p (@paths) { %><span class="claim_path"><%= $p %></span><% } %></div>
+		</div>
+		<% } %>
+		<% if (length($j->{'source_ref'} // '')) { %><div class="claim_meta"><%= &subs::ui('Source') %>: <%= $j->{'source_ref'} %></div><% } %>
+		<% if (defined $j->{'order'}) { %><div class="claim_meta"><%= &subs::ui('Order') %>: <%= $j->{'order'} %></div><% } %>
+		<% if (@depends) { %><div class="claim_meta"><%= &subs::ui('Depends on') %>: <%= join(', ', @depends) %></div><% } %>
+		<% if (length($j->{'generated_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('Sliced by') %>: <%= $j->{'generated_by'} %></div><% } %>
+		<% if (length($j->{'thread'} // '')) { %>
+		<div class="claim_meta"><%= &subs::ui('Thread') %>: <%= $j->{'thread'} %><% if (length($j->{'host'} // '')) { %> (<%= $j->{'host'} %>)<% } %></div>
+		<% } %>
+		<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
+		<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
+	</div>
+	<% if (length($j->{'prompt'} // '')) { %>
+	<details class="claim_job_prompt"><summary><%= &subs::ui('Prompt') %></summary><pre><%= $j->{'prompt'} %></pre></details>
+	<% } %>
+	<% if (@kids) { %>
+	<div class="claim_job_slices">
+		<div class="intelligence_sub"><%= &subs::ui('Slices') %> (<%= scalar @kids %>)</div>
+		<ul class="claim_slice_tree">
+			<% foreach my $k (@kids) { %><%= include 'apps/intelligence/claim_job_node', node => $k %><% } %>
+		</ul>
+	</div>
+	<% } else { %>
+	<div class="claim_job_no_slices intelligence_sub"><%= &subs::ui('No slices yet') %></div>
+	<% } %>
+</div>

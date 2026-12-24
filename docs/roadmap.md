@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-23 on the tree at v0.1.6915 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-24 on the tree at v0.1.7195 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -96,6 +96,7 @@ this file; an existing task slug is skipped.
 | Desktop session (Sway), native apps and windows | `docs/desktop-wayland.md` | `desktop/wayland/README.md` is the setup guide; `docs/workspace-per-window-apps.md` owns in-page windows |
 | Compositor-backed engine (B spine, A web engine) | `docs/compositor-backed-engine.md` | `docs/jawnos-compositor-handoff.md` owns compositor contracts; `docs/webengine-interface.md` owns the capability seam |
 | Page refreshes after a code update | `docs/refresh-roadmap.md` | `docs/AGENTS-restart.md` owns when a landing restarts the tree; this file owns how few landings still make a refresh |
+| Roadmap slices, prompts and coding threads | `docs/roadmap-slices.md` | the IDE Claims → Roadmap detail tree, slice fields and the prompt-to-thread path |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 
 ## Documents, by status
@@ -103,6 +104,7 @@ this file; an existing task slug is skipped.
 | Doc | Status | Read it for |
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows native install (current work); macOS deferred (D10) |
+| `docs/roadmap-slices.md` | **active** | IDE Roadmap detail, slice tree, prompts and coding threads: Phases 1–2 landed, doc slicer and model decomposition next |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
 | `docs/compositor-backed-engine.md` | **active** | A web-engine destination, B checkpoint, Rust engine spine, per-window surfaces, slices and CPU targets |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |

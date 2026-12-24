@@ -1,0 +1,18 @@
+<%# One node in the Roadmap detail slice tree. Self-includes for children so a
+   deep job tree renders server-side without shipping the whole board. %>
+<% my $n = (ref $node eq 'HASH') ? $node : {}; %>
+<% my @kids = grep { ref $_ eq 'HASH' } @{ (ref $n->{'children'} eq 'ARRAY') ? $n->{'children'} : [] }; %>
+<% my $status = $n->{'status'} // 'open'; %>
+<li class="claim_slice" data-job-id="<%= $n->{'id'} %>">
+	<button type="button" class="claim_slice_open" data-job-id="<%= $n->{'id'} %>" hint="<%= &subs::ui('Open this slice') %>">
+		<span class="wb_id"><%= $n->{'id'} %></span>
+		<span class="claim_job_status claim_job_status_<%= $status %>"><%= $status %></span>
+		<span class="claim_slice_title"><%= $n->{'title'} %></span>
+		<% if (@kids) { %><span class="claim_slice_count"><%= scalar @kids %></span><% } %>
+	</button>
+	<% if (@kids) { %>
+	<ul class="claim_slice_children">
+		<% foreach my $k (@kids) { %><%= include 'apps/intelligence/claim_job_node', node => $k %><% } %>
+	</ul>
+	<% } %>
+</li>

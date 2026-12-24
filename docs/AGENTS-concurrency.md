@@ -159,9 +159,24 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `roadmap` and `job`. `--paths` names affected files without claiming them.
 - **Read the whiteboard:** `list` (or `jobs`) shows active jobs (open and the in-progress phases); `--all` includes
   completed jobs, `--status open|claimed|planning|building|testing|done|all` filters by state, `--label NAME` narrows by
-  label, `--id N` selects one job, and `--json` returns machine form. The default active list hides
+  label, `--id N` selects one job, `--parent ID` selects direct children, `--roots` keeps only
+  jobs with no parent, and `--json` returns machine form. The default active list hides
   completed jobs; it does not delete them. The IDE's Claims pane renders them as a whiteboard:
   **To do** (open), **Ongoing** (planning, building, testing and claimed) and **Completed** (done).
+  Pressing a Roadmap card opens `GET /manager/intelligence/claims/job` (action `92015`) in a
+  detail drawer beside the polled board; the drawer shows the full body, `acceptance`, `verify`
+  commands, `paths`, `source_ref`, `order`, `depends_on`, linked `thread` and the nested slice
+  tree (`children --id N` / `tree --id N [--depth D]`). Jobs labelled `slice` stay inside their
+  parent's tree instead of the whiteboard columns; the parent card counts them. The detail reader
+  is `intelligence_claim_job` in `lib/JawnOS/Domain/Intelligence.pm`; its templates are
+  `templates/apps/intelligence/claim_job.html.ep` and `claim_job_node.html.ep`.
+- **Slice fields on a job:** `post` accepts `--acceptance "done when"`, `--verify COMMAND`
+  (repeatable), `--source-ref DOC#SECTION`, `--order N`, `--depends-on JOB_ID[,JOB_ID]`,
+  `--generated-by NAME`, `--source-hash HASH`, `--prompt TEXT` and `--thread NAME [--host H]`;
+  `update --id N` changes or clears them, and `link --id N --thread NAME [--host H]` records the
+  coding conversation. The fields are optional, so old job files keep reading. `complete` now
+  walks `--auto-close` children recursively (cycle-guarded), so completing a root can close a
+  flagged slice tree. The Roadmap slice/prompt/thread design is `docs/roadmap-slices.md`.
 - **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
   this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take --status
   planning|building|testing` starts it in that phase, and `status --id N --status

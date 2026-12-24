@@ -1619,6 +1619,81 @@ function ideClaimsPushed(signature) {
 	ideClaimsRefresh(w);
 }
 
+// ---- Roadmap job detail drawer ---------------------------------------------
+// The drawer sits beside #ide_claims, not inside it, so the board's own poll
+// never wipes an open job or a nested slice tree. Every node opens its own
+// detail; ancestors come from the server, not from the board payload.
+var ideClaimDetailId = '';
+var ideClaimDetailSeq = 0;
+
+function ideClaimDetailBox(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	var box = w.find('#ide_claim_detail');
+	return box.length ? box : $('#ide_claim_detail');
+}
+
+function ideClaimDetailClose(win) {
+	ideClaimDetailId = '';
+	ideClaimDetailSeq++;
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	box.attr('hidden', true).empty().removeAttr('data-job-id');
+}
+
+function ideClaimDetailOpen(id, win) {
+	id = String(id || '');
+	if (!id) { return; }
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	var seq = ++ideClaimDetailSeq;
+	ideClaimDetailId = id;
+	box.removeAttr('hidden').attr('data-job-id', id);
+	if (!box.find('.claim_job_detail_inner').length) {
+		box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(ideAgentT('Reading the roadmap item…')));
+	}
+	$.ajax({
+		url: '/manager/intelligence/claims/job',
+		type: 'GET',
+		dataType: 'json',
+		cache: false,
+		data: { id: id },
+		success: function (r) {
+			if (seq !== ideClaimDetailSeq || ideClaimDetailId !== id) { return; }
+			if (r && r.ok && typeof r.html === 'string') {
+				box.html(r.html).removeAttr('hidden');
+			} else {
+				box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text((r && r.error) || ideAgentT('The job could not be read.')));
+			}
+		},
+		error: function () {
+			if (seq !== ideClaimDetailSeq || ideClaimDetailId !== id) { return; }
+			box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(ideAgentT('The job could not be read.')));
+		}
+	});
+}
+
+$(document).on('click', '.wb_card[data-job-detail]', function (e) {
+	if ($(e.target).closest('button, a, input, select, textarea').length) { return; }
+	e.preventDefault();
+	ideClaimDetailOpen($(this).attr('data-job-detail'), $(this).closest('.wind'));
+});
+$(document).on('keydown', '.wb_card[data-job-detail]', function (e) {
+	if (e.key !== 'Enter' && e.key !== ' ') { return; }
+	e.preventDefault();
+	ideClaimDetailOpen($(this).attr('data-job-detail'), $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_job_close', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimDetailClose($(this).closest('.wind'));
+});
+$(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimDetailOpen($(this).attr('data-job-id'), $(this).closest('.wind'));
+});
+
 $(document).on('click', '.ide_claim_pill', function (e) {
 	e.preventDefault();
 	ideClaimsPanelSet($(this).attr('data-claim-pill') || 'claims', $(this).closest('.wind'));
@@ -1665,7 +1740,10 @@ $(document).on('dblclick', '.ide_claim_trash', function (e) {
 		dataType: 'json',
 		data: { id: id },
 		success: function (r) {
-			if (r && r.ok) { ideClaimsNudge(btn.closest('.wind')); }
+			if (r && r.ok) {
+				if (ideClaimDetailId === id) { ideClaimDetailClose(btn.closest('.wind')); }
+				ideClaimsNudge(btn.closest('.wind'));
+			}
 		},
 		complete: function () {
 			btn.data('ide_claim_busy', 0).prop('disabled', false);

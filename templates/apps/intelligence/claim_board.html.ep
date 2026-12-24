@@ -118,9 +118,16 @@
 	</div>
 
 	<div class="claim_panel" data-claim-panel="roadmap" role="tabpanel">
-		<% my @jobs_todo = grep { (($_->{'status'} // 'open') eq 'open') } @{$jobs};
-		my @jobs_ongoing = grep { my $s = $_->{'status'} // 'open'; $s ne 'open' && $s ne 'done' } @{$jobs};
-		my @jobs_done = grep { (($_->{'status'} // '') eq 'done') } @{$jobs};
+		<% my %slice_children;
+		my @wb_jobs = grep { !grep { lc($_ // '') eq 'slice' } @{ $_->{'labels'} || [] } } @{$jobs};
+		foreach my $j (@{$jobs}) {
+			next unless grep { lc($_ // '') eq 'slice' } @{ $j->{'labels'} || [] };
+			my $pid = $j->{'parent_id'} // '';
+			$slice_children{$pid}++ if length $pid;
+		}
+		my @jobs_todo = grep { (($_->{'status'} // 'open') eq 'open') } @wb_jobs;
+		my @jobs_ongoing = grep { my $s = $_->{'status'} // 'open'; $s ne 'open' && $s ne 'done' } @wb_jobs;
+		my @jobs_done = grep { (($_->{'status'} // '') eq 'done') } @wb_jobs;
 		my @cols = (
 			{ key => 'todo',    label => &subs::ui('To do'),     jobs => \@jobs_todo },
 			{ key => 'ongoing', label => &subs::ui('Ongoing'),   jobs => \@jobs_ongoing },
@@ -135,7 +142,7 @@
 				<% } %>
 				<% foreach my $j (@{$col->{'jobs'}}) { %>
 				<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
-				<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-status="<%= $st %>" data-vote="<%= $v %>">
+				<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-job-detail="<%= $j->{'id'} %>" data-status="<%= $st %>" data-vote="<%= $v %>" role="button" tabindex="0">
 					<div class="wb_card_head">
 						<span class="wb_id"><%= $j->{'id'} %></span>
 						<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
@@ -149,6 +156,7 @@
 					<% if (ref $j->{'labels'} eq 'ARRAY' && @{ $j->{'labels'} }) { %>
 					<div class="claim_paths"><% foreach my $l (@{ $j->{'labels'} }) { %><span class="claim_path"><%= $l %></span><% } %></div>
 					<% } %>
+					<% if ($slice_children{$j->{'id'}} // 0) { %><div class="claim_meta"><%= &subs::ui('Slices') %>: <%= $slice_children{$j->{'id'}} %></div><% } %>
 					<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
 					<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
 					<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
