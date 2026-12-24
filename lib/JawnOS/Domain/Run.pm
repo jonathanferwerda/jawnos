@@ -561,8 +561,38 @@ sub restart_request {
 	$reason =~ s/\s+/ /g;
 	$reason =~ s/^\s+|\s+$//g;
 	$reason = substr($reason, 0, 400) if length $reason > 400;
+
+	# A peer pull, tree merge or remote deploy holds the remote_upgrade marker
+	# while it copies rows; restarting underneath it is what left a stale
+	# "running:" marker and made peers skip this machine's newer rows (see the
+	# note in Sync.pm by remote_upgrade_marker_reapable). Give a short bounded
+	# grace for a merge that is just finishing, polling the same busy signal
+	# every other pull caller uses. Never wait long enough to strand an update,
+	# and fail OPEN to the restart: an unreadable lock state (a half-seeded DB)
+	# or an overrunning bound must not hold a restart that was asked for. Long
+	# merges are backstopped by the marker's age/reap and the boot-time clear.
+	my $grace_s = $ENV{'JAWNOS_RESTART_GRACE_S'};
+	$grace_s = 8 unless defined $grace_s && $grace_s =~ /^\d+$/;
+	my $grace_waited = 0;
+	while ($grace_waited < $grace_s) {
+		my $pull_busy = 0;
+		eval {
+			my $up = &subs::remote_upgrade_lock_state();
+			$pull_busy = ($up && ref $up eq 'HASH' && $up->{'busy'}) ? 1 : 0;
+		};
+		last if $@;              # lock state unreadable: do not hold the restart
+		last unless $pull_busy;  # the pull/merge reached a safe point
+		sleep 1;
+		$grace_waited++;
+	}
+
 	my $line = 'restart' . (length $reason ? ': ' . $reason : '');
-	write_file(&subs::home('~/.president/status'), $line);
+	# JAWNOS_RESTART_STATUS_FILE is a test/ops seam so a unit run can never
+	# write a restart request at the live president status path.
+	my $status_path = $ENV{'JAWNOS_RESTART_STATUS_FILE'};
+	$status_path = &subs::home('~/.president/status')
+		unless defined $status_path && length $status_path;
+	write_file($status_path, $line);
 	return $line;
 }
 
