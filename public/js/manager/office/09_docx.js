@@ -873,6 +873,32 @@ async function officeDocxImpLoadImage(relId, drawingNode, ctx) {
 	return { type: 'image', src: dataUrl, alt: alt };
 }
 
+// Word stores a floating picture's side in wp:anchor's positionH align or the
+// wrap element's wrapText; the house model keeps that as left/right/center on
+// the image block instead of silently centring every picture.
+function officeDocxImpImageAlign(node, floating) {
+	var anchor = officeDocxFindFirst(node, 'anchor');
+	if (!anchor && !floating) { return ''; }
+	var scope = anchor || node;
+	var alignNode = officeDocxFindFirst(scope, 'align');
+	var value = alignNode ? String(officeDocxTextContent(alignNode) || '').trim().toLowerCase() : '';
+	if (value === 'left' || value === 'right' || value === 'center') { return value; }
+	var wrapNode = officeDocxFindFirst(scope, 'wrapSquare')
+		|| officeDocxFindFirst(scope, 'wrapTight')
+		|| officeDocxFindFirst(scope, 'wrapThrough');
+	var wrapText = wrapNode ? String(officeDocxAttr(wrapNode, 'wrapText') || '').trim().toLowerCase() : '';
+	if (wrapText === 'left') { return 'right'; }
+	if (wrapText === 'right') { return 'left'; }
+	if (wrapText === 'largest' || wrapText === 'bothsides') { return 'center'; }
+	var posH = officeDocxFindFirst(scope, 'positionH');
+	if (posH) {
+		var off = officeDocxFindFirst(posH, 'posOffset');
+		var text = off ? String(officeDocxTextContent(off) || '').trim() : '';
+		if (/^-?\d+$/.test(text)) { return Number(text) < 0 ? 'left' : 'right'; }
+	}
+	return 'left';
+}
+
 async function officeDocxImpParagraph(pNode, ctx, inHeader, depth) {
 	var pPr = officeDocxChildByLocal(pNode, 'pPr');
 	var styleId = '';
@@ -1055,10 +1081,13 @@ async function officeDocxImpParagraph(pNode, ctx, inHeader, depth) {
 				} });
 				return;
 			}
+			var imageAlign = '';
 			if (floating || officeDocxFindFirst(node, 'anchor')) {
 				officeDocxImpInc(ctx.converted, 'floatingImages');
+				imageAlign = officeDocxImpImageAlign(node, floating);
 			}
 			var imageBlock = await officeDocxImpLoadImage(relId, node, ctx);
+			if (imageAlign) { imageBlock.align = imageAlign; }
 			events.push({ block: imageBlock });
 			return;
 		}
@@ -1883,7 +1912,10 @@ function officeDocxExpImageParaXml(block, ctx) {
 	var mediaName = officeDocxBaseName(entry.path);
 	var nameAttr = alt || mediaName || filename;
 	var descrAttr = alt || nameAttr;
-	var drawing = '<w:p><w:r><w:drawing><wp:inline>' +
+	var align = block && typeof block.align === 'string' ? block.align.toLowerCase() : '';
+	var alignPr = (align === 'left' || align === 'center' || align === 'right')
+		? '<w:pPr><w:jc w:val="' + align + '"/></w:pPr>' : '';
+	var drawing = '<w:p>' + alignPr + '<w:r><w:drawing><wp:inline>' +
 		'<wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
 		'<wp:docPr id="' + ctx.picCounter + '" name="' + officeDocxEscapeXmlAttr(nameAttr) +
 			'" descr="' + officeDocxEscapeXmlAttr(descrAttr) + '"/>' +

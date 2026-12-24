@@ -680,7 +680,10 @@ width) and downloads it or attaches it to a composed email through the generalis
 caps beside the sheet caps); nothing is evaluated. `t/office-writer.t` drives the importer
 and exporter against a hand-built fixture workbook in a bare node vm; opening the export in
 real Word/LibreOffice remains a manual check (none on this box). Still open in Phase 3:
-worker-side parsing and the remaining fidelity edges (floating images stay inline).
+worker-side parsing and full text wrapping around a floating image.
+**Writer image alignment (2026-12-23):** a floating picture's Word anchor keeps its left, centre or
+right alignment in the model (`officeDocxImpImageAlign`), renders with CSS float or centring in the
+Writer page, positions in PDF export and emits `<w:jc>` on the picture paragraph in DOCX export.
 **Writer notes (2026-12-23):** imported comments and footnotes are shown read-only through the
 Writer toolbar's **Notes** panel (kind, author and text from `model.notes`; nothing is rewritten).
 
@@ -832,8 +835,8 @@ schema-correct with caches and embedded workbook); the PDF surface pages offline
 PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy with marks and
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
-asset-backed image uploads are in the tree, and Writer comments/footnotes display read-only in the
-Notes panel; remaining named work lives in Phase 5
+asset-backed image uploads are in the tree, Writer comments/footnotes display read-only in the
+Notes panel, and floating pictures keep their Word alignment; remaining named work lives in Phase 5
 (remote reads and Guide actions' live behaviour). Document search, templates, revision retention,
 asset GC and document history with conflict review are in: the Office ribbon searches house
 documents by title and text and lists stored revisions (conflict copies marked, Restore brings one

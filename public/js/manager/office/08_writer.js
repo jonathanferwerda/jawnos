@@ -555,6 +555,13 @@ function officeWriterRenderBlock(block, editable) {
 		var imageSrc = (typeof entry.src == 'string' && entry.src)
 			? entry.src
 			: ((typeof entry.asset == 'string' && entry.asset) ? officeAssetUrl(entry.asset) : '');
+		var imageAlign = (entry.align === 'left' || entry.align === 'right' || entry.align === 'center') ? entry.align : '';
+		if (imageAlign) {
+			el.setAttribute('data-align', imageAlign);
+			if (imageAlign === 'left') { el.style.cssFloat = 'left'; el.style.margin = '0 12px 8px 0'; }
+			else if (imageAlign === 'right') { el.style.cssFloat = 'right'; el.style.margin = '0 0 8px 12px'; }
+			else { el.style.textAlign = 'center'; }
+		}
 		if (imageSrc) {
 			var img = document.createElement('img');
 			img.className = 'office_writer_image';
@@ -2143,7 +2150,10 @@ async function officeWriterBuildPdfBytes(onDone) {
 									iw = embedded.width * (ih / embedded.height);
 								}
 								ensureSpace(ih + 16);
-								page.drawImage(embedded, { x: mLeft + (bodyW - iw) / 2, y: y - ih, width: iw, height: ih });
+								var imgAlign = (block.align === 'left' || block.align === 'right') ? block.align : 'center';
+								var imgX = imgAlign === 'left' ? mLeft
+									: (imgAlign === 'right' ? (mLeft + bodyW - iw) : (mLeft + (bodyW - iw) / 2));
+								page.drawImage(embedded, { x: imgX, y: y - ih, width: iw, height: ih });
 								y -= ih + 4;
 								if (block.alt) {
 									drawSegments([{ text: resolve(String(block.alt)), font: 'italic' }], 9, mLeft, bodyW, grey);
