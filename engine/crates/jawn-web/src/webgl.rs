@@ -42,6 +42,25 @@ pub const GL_TEXTURE_WRAP_T: u32 = 0x2803;
 pub const GL_DEPTH_TEST: u32 = 0x0b71;
 pub const GL_BLEND: u32 = 0x0be2;
 pub const GL_CULL_FACE: u32 = 0x0b44;
+pub const GL_NEVER: u32 = 0x0200;
+pub const GL_LESS: u32 = 0x0201;
+pub const GL_EQUAL: u32 = 0x0202;
+pub const GL_LEQUAL: u32 = 0x0203;
+pub const GL_GREATER: u32 = 0x0204;
+pub const GL_NOTEQUAL: u32 = 0x0205;
+pub const GL_GEQUAL: u32 = 0x0206;
+pub const GL_ALWAYS: u32 = 0x0207;
+pub const GL_ZERO: u32 = 0;
+pub const GL_ONE: u32 = 1;
+pub const GL_SRC_ALPHA: u32 = 0x0302;
+pub const GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
+pub const GL_DST_ALPHA: u32 = 0x0304;
+pub const GL_ONE_MINUS_DST_ALPHA: u32 = 0x0305;
+pub const GL_FRONT: u32 = 0x0404;
+pub const GL_BACK: u32 = 0x0405;
+pub const GL_FRONT_AND_BACK: u32 = 0x0408;
+pub const GL_CW: u32 = 0x0900;
+pub const GL_CCW: u32 = 0x0901;
 pub const MAX_WEBGL_BUFFER_FLOATS: usize = 65_536;
 pub const MAX_WEBGL_DRAW_VERTICES: usize = 16_384;
 pub const MAX_WEBGL_DIMENSION: u32 = 4096;
@@ -204,6 +223,7 @@ impl Texture {
 struct Vertex {
     x: f64,
     y: f64,
+    z: f64,
     color: [f32; 4],
     uv: Option<(f64, f64)>,
 }
@@ -217,8 +237,16 @@ pub struct WebGlContext {
     clear_color: [f32; 4],
     viewport: Option<(i32, i32, i32, i32)>,
     depth_test: bool,
+    depth_func: u32,
+    depth_mask: bool,
+    clear_depth: f32,
+    depth_buffer: Vec<f32>,
     blend: bool,
+    blend_src: u32,
+    blend_dst: u32,
     cull_face: bool,
+    cull_mode: u32,
+    front_face_ccw: bool,
     next_shader: u32,
     next_program: u32,
     next_buffer: u32,
@@ -250,8 +278,16 @@ impl WebGlContext {
             clear_color: [0.0, 0.0, 0.0, 1.0],
             viewport: None,
             depth_test: false,
+            depth_func: GL_LESS,
+            depth_mask: true,
+            clear_depth: 1.0,
+            depth_buffer: vec![1.0; (width * height) as usize],
             blend: false,
+            blend_src: GL_ONE,
+            blend_dst: GL_ZERO,
             cull_face: false,
+            cull_mode: GL_BACK,
+            front_face_ccw: true,
             next_shader: 1,
             next_program: 1,
             next_buffer: 1,
@@ -327,6 +363,10 @@ impl WebGlContext {
                 ),
             );
         }
+        if mask & GL_DEPTH_BUFFER_BIT != 0 {
+            let depth = self.clear_depth;
+            self.depth_buffer.fill(depth);
+        }
     }
 
     pub fn viewport(&mut self, x: i32, y: i32, width: i32, height: i32) {
@@ -365,6 +405,90 @@ impl WebGlContext {
             GL_BLEND => self.blend,
             GL_CULL_FACE => self.cull_face,
             _ => false,
+        }
+    }
+
+    pub fn set_depth_function(&mut self, func: u32) -> bool {
+        if !is_depth_function(func) {
+            return false;
+        }
+        self.depth_func = func;
+        true
+    }
+
+    pub fn depth_function(&self) -> u32 {
+        self.depth_func
+    }
+
+    pub fn set_depth_mask(&mut self, mask: bool) {
+        self.depth_mask = mask;
+    }
+
+    pub fn depth_mask(&self) -> bool {
+        self.depth_mask
+    }
+
+    pub fn set_clear_depth(&mut self, depth: f32) {
+        self.clear_depth = clamp_unit(depth);
+    }
+
+    pub fn clear_depth_value(&self) -> f32 {
+        self.clear_depth
+    }
+
+    pub fn depth_at(&self, x: u32, y: u32) -> Option<f32> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        self.depth_buffer
+            .get((y * self.width + x) as usize)
+            .copied()
+    }
+
+    pub fn set_blend_function(&mut self, src: u32, dst: u32) -> bool {
+        if !is_blend_factor(src) || !is_blend_factor(dst) {
+            return false;
+        }
+        self.blend_src = src;
+        self.blend_dst = dst;
+        true
+    }
+
+    pub fn blend_function(&self) -> (u32, u32) {
+        (self.blend_src, self.blend_dst)
+    }
+
+    pub fn set_cull_face_mode(&mut self, mode: u32) -> bool {
+        if !matches!(mode, GL_FRONT | GL_BACK | GL_FRONT_AND_BACK) {
+            return false;
+        }
+        self.cull_mode = mode;
+        true
+    }
+
+    pub fn cull_face_mode(&self) -> u32 {
+        self.cull_mode
+    }
+
+    pub fn set_front_face(&mut self, face: u32) -> bool {
+        match face {
+            GL_CW => {
+                self.front_face_ccw = false;
+                true
+            }
+            GL_CCW => {
+                self.front_face_ccw = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn front_face(&self) -> u32 {
+        if self.front_face_ccw {
+            GL_CCW
+        } else {
+            GL_CW
         }
     }
 
@@ -940,6 +1064,7 @@ impl WebGlContext {
             vertices.push(Vertex {
                 x: position[0] as f64,
                 y: position[1] as f64,
+                z: position.get(2).copied().unwrap_or(0.0) as f64,
                 color,
                 uv,
             });
@@ -966,6 +1091,16 @@ impl WebGlContext {
             .and_then(|id| self.textures.get(&id).cloned());
         let triangles = triangles_for_mode(mode, count as usize)?;
         let (vx, vy, vw, vh) = self.effective_viewport();
+        let raster = RasterState {
+            depth_test: self.depth_test,
+            depth_func: self.depth_func,
+            depth_mask: self.depth_mask,
+            blend: if self.blend {
+                Some((self.blend_src, self.blend_dst))
+            } else {
+                None
+            },
+        };
         let mut drawn = 0usize;
         for (i0, i1, i2) in triangles {
             let a = &vertices[i0];
@@ -974,14 +1109,22 @@ impl WebGlContext {
             let (ax, ay) = to_screen(a.x, a.y, vx, vy, vw, vh);
             let (bx, by) = to_screen(b.x, b.y, vx, vy, vw, vh);
             let (cx, cy) = to_screen(c.x, c.y, vx, vy, vw, vh);
-            if self.cull_face && signed_area(ax, ay, bx, by, cx, cy) < 0.0 {
+            if self.cull_face
+                && culled(
+                    self.cull_mode,
+                    self.front_face_ccw,
+                    signed_area(ax, ay, bx, by, cx, cy),
+                )
+            {
                 continue;
             }
             rasterize_triangle(
                 &mut self.canvas,
-                (ax, ay, a.color, a.uv),
-                (bx, by, b.color, b.uv),
-                (cx, cy, c.color, c.uv),
+                &mut self.depth_buffer,
+                &raster,
+                RasterVertex { x: ax, y: ay, z: a.z, color: a.color, uv: a.uv },
+                RasterVertex { x: bx, y: by, z: b.z, color: b.color, uv: b.uv },
+                RasterVertex { x: cx, y: cy, z: c.z, color: c.color, uv: c.uv },
                 texture.as_ref(),
             );
             drawn += 1;
@@ -1131,26 +1274,129 @@ fn edge(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
     (px - ax) * (by - ay) - (py - ay) * (bx - ax)
 }
 
+fn culled(mode: u32, front_face_ccw: bool, signed: f64) -> bool {
+    if signed == 0.0 {
+        return mode == GL_FRONT_AND_BACK;
+    }
+    let ccw = signed > 0.0;
+    let front = if front_face_ccw { ccw } else { !ccw };
+    match mode {
+        GL_FRONT => front,
+        GL_BACK => !front,
+        GL_FRONT_AND_BACK => true,
+        _ => false,
+    }
+}
+
+fn is_depth_function(func: u32) -> bool {
+    matches!(
+        func,
+        GL_NEVER
+            | GL_LESS
+            | GL_EQUAL
+            | GL_LEQUAL
+            | GL_GREATER
+            | GL_NOTEQUAL
+            | GL_GEQUAL
+            | GL_ALWAYS
+    )
+}
+
+fn is_blend_factor(factor: u32) -> bool {
+    matches!(
+        factor,
+        GL_ZERO
+            | GL_ONE
+            | GL_SRC_ALPHA
+            | GL_ONE_MINUS_SRC_ALPHA
+            | GL_DST_ALPHA
+            | GL_ONE_MINUS_DST_ALPHA
+    )
+}
+
+fn depth_compare(func: u32, incoming: f32, stored: f32) -> bool {
+    match func {
+        GL_NEVER => false,
+        GL_LESS => incoming < stored,
+        GL_EQUAL => incoming == stored,
+        GL_LEQUAL => incoming <= stored,
+        GL_GREATER => incoming > stored,
+        GL_NOTEQUAL => incoming != stored,
+        GL_GEQUAL => incoming >= stored,
+        _ => true,
+    }
+}
+
+fn blend_factor_value(factor: u32, src_alpha: f32, dst_alpha: f32) -> f32 {
+    match factor {
+        GL_ZERO => 0.0,
+        GL_ONE => 1.0,
+        GL_SRC_ALPHA => src_alpha,
+        GL_ONE_MINUS_SRC_ALPHA => 1.0 - src_alpha,
+        GL_DST_ALPHA => dst_alpha,
+        GL_ONE_MINUS_DST_ALPHA => 1.0 - dst_alpha,
+        _ => 1.0,
+    }
+}
+
+fn blend_pixel(src: Color, dst: Color, src_factor: u32, dst_factor: u32) -> Color {
+    let s = [
+        src.r as f32 / 255.0,
+        src.g as f32 / 255.0,
+        src.b as f32 / 255.0,
+        src.a as f32 / 255.0,
+    ];
+    let d = [
+        dst.r as f32 / 255.0,
+        dst.g as f32 / 255.0,
+        dst.b as f32 / 255.0,
+        dst.a as f32 / 255.0,
+    ];
+    let sf = blend_factor_value(src_factor, s[3], d[3]);
+    let df = blend_factor_value(dst_factor, s[3], d[3]);
+    let channel = |index: usize| -> u8 {
+        unit_to_u8((s[index] * sf + d[index] * df).clamp(0.0, 1.0))
+    };
+    Color::rgba(channel(0), channel(1), channel(2), channel(3))
+}
+
+struct RasterState {
+    depth_test: bool,
+    depth_func: u32,
+    depth_mask: bool,
+    blend: Option<(u32, u32)>,
+}
+
+struct RasterVertex {
+    x: f64,
+    y: f64,
+    z: f64,
+    color: [f32; 4],
+    uv: Option<(f64, f64)>,
+}
+
 fn rasterize_triangle(
     canvas: &mut Canvas,
-    a: (f64, f64, [f32; 4], Option<(f64, f64)>),
-    b: (f64, f64, [f32; 4], Option<(f64, f64)>),
-    c: (f64, f64, [f32; 4], Option<(f64, f64)>),
+    depth_buffer: &mut [f32],
+    state: &RasterState,
+    a: RasterVertex,
+    b: RasterVertex,
+    c: RasterVertex,
     texture: Option<&Texture>,
 ) {
-    let area = signed_area(a.0, a.1, b.0, b.1, c.0, c.1);
+    let area = signed_area(a.x, a.y, b.x, b.y, c.x, c.y);
     if area.abs() < 1e-9 {
         return;
     }
     let sign = if area > 0.0 { 1.0 } else { -1.0 };
-    let min_x = a.0.min(b.0).min(c.0).floor() as i32;
-    let max_x = a.0.max(b.0).max(c.0).ceil() as i32;
-    let min_y = a.1.min(b.1).min(c.1).floor() as i32;
-    let max_y = a.1.max(b.1).max(c.1).ceil() as i32;
-    let width = canvas.width() as i32;
+    let min_x = a.x.min(b.x).min(c.x).floor() as i32;
+    let max_x = a.x.max(b.x).max(c.x).ceil() as i32;
+    let min_y = a.y.min(b.y).min(c.y).floor() as i32;
+    let max_y = a.y.max(b.y).max(c.y).ceil() as i32;
+    let canvas_width = canvas.width() as i32;
     let height = canvas.height() as i32;
     let start_x = min_x.max(0);
-    let end_x = max_x.min(width);
+    let end_x = max_x.min(canvas_width);
     let start_y = min_y.max(0);
     let end_y = max_y.min(height);
     if start_x >= end_x || start_y >= end_y {
@@ -1160,9 +1406,9 @@ fn rasterize_triangle(
         for x in start_x..end_x {
             let px = x as f64 + 0.5;
             let py = y as f64 + 0.5;
-            let w0 = edge(b.0, b.1, c.0, c.1, px, py) * sign;
-            let w1 = edge(c.0, c.1, a.0, a.1, px, py) * sign;
-            let w2 = edge(a.0, a.1, b.0, b.1, px, py) * sign;
+            let w0 = edge(b.x, b.y, c.x, c.y, px, py) * sign;
+            let w1 = edge(c.x, c.y, a.x, a.y, px, py) * sign;
+            let w2 = edge(a.x, a.y, b.x, b.y, px, py) * sign;
             if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
                 continue;
             }
@@ -1170,8 +1416,17 @@ fn rasterize_triangle(
             let l0 = w0 / total;
             let l1 = w1 / total;
             let l2 = w2 / total;
+            let z = l0 * a.z + l1 * b.z + l2 * c.z;
+            let fragment_depth = ((z + 1.0) * 0.5).clamp(0.0, 1.0) as f32;
+            let index = (y as u32 * canvas.width() + x as u32) as usize;
+            if state.depth_test {
+                let stored = depth_buffer.get(index).copied().unwrap_or(1.0);
+                if !depth_compare(state.depth_func, fragment_depth, stored) {
+                    continue;
+                }
+            }
             let texel = texture.map(|texture| {
-                let uv = match (a.3, b.3, c.3) {
+                let uv = match (a.uv, b.uv, c.uv) {
                     (Some(ua), Some(ub), Some(uc)) => (
                         l0 * ua.0 + l1 * ub.0 + l2 * uc.0,
                         l0 * ua.1 + l1 * ub.1 + l2 * uc.1,
@@ -1181,9 +1436,9 @@ fn rasterize_triangle(
                 texture.sample(uv.0, uv.1, texture.mag_filter == GL_LINEAR)
             });
             let channel = |index: usize| -> u8 {
-                let base = l0 * a.2[index] as f64
-                    + l1 * b.2[index] as f64
-                    + l2 * c.2[index] as f64;
+                let base = l0 * a.color[index] as f64
+                    + l1 * b.color[index] as f64
+                    + l2 * c.color[index] as f64;
                 let value = match texel {
                     Some(texel) => {
                         let component = match index {
@@ -1199,8 +1454,23 @@ fn rasterize_triangle(
                 unit_to_u8(value as f32)
             };
             let color = Color::rgba(channel(0), channel(1), channel(2), channel(3));
-            if color.a > 0 {
-                canvas.fill_rect(x, y, 1, 1, color);
+            if color.a == 0 {
+                continue;
+            }
+            let written = match state.blend {
+                Some((src_factor, dst_factor)) => {
+                    let dst = canvas
+                        .pixel(x as u32, y as u32)
+                        .unwrap_or(Color::TRANSPARENT);
+                    blend_pixel(color, dst, src_factor, dst_factor)
+                }
+                None => color,
+            };
+            canvas.put_image_region(x, y, 1, 1, &[written]);
+            if state.depth_test && state.depth_mask {
+                if let Some(slot) = depth_buffer.get_mut(index) {
+                    *slot = fragment_depth;
+                }
             }
         }
     }
@@ -1361,6 +1631,73 @@ impl WebGlHub {
                     Ok(())
                 })?;
                 Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_depth_function",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let func = u32_arg(args.get(1), "depth function")?;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_depth_function(func)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_depth_mask",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let mask = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
+                hub.with_context(id, |ctx| {
+                    ctx.set_depth_mask(mask);
+                    Ok(())
+                })?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_clear_depth",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let depth = number_arg(args.get(1), "clear depth")? as f32;
+                hub.with_context(id, |ctx| {
+                    ctx.set_clear_depth(depth);
+                    Ok(())
+                })?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_blend_func",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let src = u32_arg(args.get(1), "blend source factor")?;
+                let dst = u32_arg(args.get(2), "blend destination factor")?;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_blend_function(src, dst)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_cull_face_mode",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let mode = u32_arg(args.get(1), "cull face mode")?;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_cull_face_mode(mode)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_front_face",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let face = u32_arg(args.get(1), "front face")?;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_front_face(face)))?;
+                Ok(JsValue::Bool(ok))
             }),
         )?;
         let hub = self.clone();
@@ -1786,6 +2123,25 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
     DEPTH_TEST: 0x0b71,
     BLEND: 0x0be2,
     CULL_FACE: 0x0b44,
+    NEVER: 0x0200,
+    LESS: 0x0201,
+    EQUAL: 0x0202,
+    LEQUAL: 0x0203,
+    GREATER: 0x0204,
+    NOTEQUAL: 0x0205,
+    GEQUAL: 0x0206,
+    ALWAYS: 0x0207,
+    ZERO: 0,
+    ONE: 1,
+    SRC_ALPHA: 0x0302,
+    ONE_MINUS_SRC_ALPHA: 0x0303,
+    DST_ALPHA: 0x0304,
+    ONE_MINUS_DST_ALPHA: 0x0305,
+    FRONT: 0x0404,
+    BACK: 0x0405,
+    FRONT_AND_BACK: 0x0408,
+    CW: 0x0900,
+    CCW: 0x0901,
     NO_ERROR: 0
   };
   function base64FromBytes(bytes) {
@@ -1823,6 +2179,26 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
       },
       enable: function (cap) { __jawn_webgl_enable(this._id, Number(cap) || 0); },
       disable: function (cap) { __jawn_webgl_disable(this._id, Number(cap) || 0); },
+      depthFunc: function (func) {
+        return !!__jawn_webgl_depth_function(this._id, Number(func) || 0);
+      },
+      depthMask: function (flag) {
+        return __jawn_webgl_depth_mask(this._id, !!flag);
+      },
+      clearDepth: function (depth) {
+        return __jawn_webgl_clear_depth(this._id, Number(depth));
+      },
+      blendFunc: function (src, dst) {
+        return !!__jawn_webgl_blend_func(
+          this._id, Number(src) || 0, Number(dst) || 0
+        );
+      },
+      cullFace: function (mode) {
+        return !!__jawn_webgl_cull_face_mode(this._id, Number(mode) || 0);
+      },
+      frontFace: function (face) {
+        return !!__jawn_webgl_front_face(this._id, Number(face) || 0);
+      },
       createShader: function (kind) {
         return __jawn_webgl_create_shader(this._id, Number(kind) || 0);
       },
@@ -2308,6 +2684,234 @@ mod tests {
             );
         assert!(store.is_err());
         assert_eq!(hub.context(ctx as u32).unwrap().bound_texture(), Some(texture as u32));
+    }
+
+    fn depth_program(ctx: &mut WebGlContext) -> u32 {
+        let vertex = ctx.create_shader(GL_VERTEX_SHADER).unwrap();
+        ctx.shader_source(
+            vertex,
+            "attribute vec3 aPosition;\nuniform vec4 uColor;\nvoid main() { gl_Position = vec4(aPosition, 1.0); }",
+        )
+        .unwrap();
+        assert!(ctx.compile_shader(vertex).unwrap());
+        let fragment = ctx.create_shader(GL_FRAGMENT_SHADER).unwrap();
+        ctx.shader_source(fragment, FRAGMENT).unwrap();
+        assert!(ctx.compile_shader(fragment).unwrap());
+        let program = ctx.create_program();
+        ctx.attach_shader(program, vertex).unwrap();
+        ctx.attach_shader(program, fragment).unwrap();
+        assert!(ctx.link_program(program).unwrap());
+        ctx.use_program(program).unwrap();
+        program
+    }
+
+    #[test]
+    fn webgl_depth_blend_and_cull_state_shape_drawing() {
+        let mut ctx = WebGlContext::new(1, 4, 4);
+        assert_eq!(ctx.depth_function(), GL_LESS);
+        assert!(ctx.depth_mask());
+        assert_eq!(ctx.clear_depth_value(), 1.0);
+        assert!(!ctx.set_depth_function(1234));
+        assert!(ctx.set_depth_function(GL_LESS));
+        let depth_program_id = depth_program(&mut ctx);
+        let uniform = ctx.get_uniform_location(depth_program_id, "uColor").unwrap();
+        let buffer = ctx.create_buffer();
+        ctx.bind_buffer(buffer).unwrap();
+        ctx.enable_vertex_attrib_array(0);
+        ctx.vertex_attrib_pointer(0, 3, 0, 0);
+        ctx.enable(GL_DEPTH_TEST);
+
+        ctx.uniform4f(uniform, 1.0, 0.0, 0.0, 1.0).unwrap();
+        ctx.buffer_data(&[-1.0, -1.0, 0.5, 3.0, -1.0, 0.5, -1.0, 3.0, 0.5])
+            .unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::rgba(255, 0, 0, 255)));
+        assert!((ctx.depth_at(2, 2).unwrap() - 0.75).abs() < 1e-6);
+
+        ctx.uniform4f(uniform, 0.0, 1.0, 0.0, 1.0).unwrap();
+        ctx.buffer_data(&[-1.0, -1.0, -0.5, 3.0, -1.0, -0.5, -1.0, 3.0, -0.5])
+            .unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::rgba(0, 255, 0, 255)));
+        assert!((ctx.depth_at(2, 2).unwrap() - 0.25).abs() < 1e-6);
+
+        ctx.uniform4f(uniform, 1.0, 0.0, 0.0, 1.0).unwrap();
+        ctx.buffer_data(&[-1.0, -1.0, 0.5, 3.0, -1.0, 0.5, -1.0, 3.0, 0.5])
+            .unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::rgba(0, 255, 0, 255)));
+
+        ctx.set_depth_mask(false);
+        assert!(!ctx.depth_mask());
+        ctx.uniform4f(uniform, 0.0, 0.0, 1.0, 1.0).unwrap();
+        ctx.buffer_data(&[-1.0, -1.0, -1.0, 3.0, -1.0, -1.0, -1.0, 3.0, -1.0])
+            .unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::rgba(0, 0, 255, 255)));
+        assert!((ctx.depth_at(2, 2).unwrap() - 0.25).abs() < 1e-6);
+        ctx.set_depth_mask(true);
+
+        ctx.set_clear_depth(0.5);
+        assert_eq!(ctx.clear_depth_value(), 0.5);
+        ctx.clear(GL_DEPTH_BUFFER_BIT);
+        assert!((ctx.depth_at(2, 2).unwrap() - 0.5).abs() < 1e-6);
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT);
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::rgba(0, 0, 0, 255)));
+
+        let mut ctx = WebGlContext::new(1, 4, 4);
+        assert_eq!(ctx.blend_function(), (GL_ONE, GL_ZERO));
+        assert!(!ctx.set_blend_function(GL_ONE, 1234));
+        assert!(!ctx.set_blend_function(1234, GL_ZERO));
+        assert!(ctx.set_blend_function(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+        assert_eq!(
+            ctx.blend_function(),
+            (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        );
+        ctx.set_clear_color(0.0, 0.0, 1.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT);
+        let blend_program = program(&mut ctx);
+        let uniform = ctx.get_uniform_location(blend_program, "uColor").unwrap();
+        let buffer = ctx.create_buffer();
+        ctx.bind_buffer(buffer).unwrap();
+        ctx.buffer_data(&[-1.0, -1.0, 3.0, -1.0, -1.0, 3.0]).unwrap();
+        ctx.enable_vertex_attrib_array(0);
+        ctx.vertex_attrib_pointer(0, 2, 0, 0);
+        ctx.enable(GL_BLEND);
+        ctx.uniform4f(uniform, 1.0, 0.0, 0.0, 0.5).unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        let blended = ctx.canvas().pixel(2, 2).unwrap();
+        assert!((126..=129).contains(&blended.r), "{blended:?}");
+        assert_eq!(blended.g, 0);
+        assert!((126..=129).contains(&blended.b), "{blended:?}");
+        assert!((190..=192).contains(&blended.a), "{blended:?}");
+
+        assert!(ctx.set_blend_function(GL_ONE, GL_ONE));
+        ctx.set_clear_color(0.0, 0.0, 1.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT);
+        ctx.uniform4f(uniform, 1.0, 0.0, 0.0, 1.0).unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::rgba(255, 0, 255, 255)));
+
+        let mut ctx = WebGlContext::new(1, 4, 4);
+        assert_eq!(ctx.cull_face_mode(), GL_BACK);
+        assert_eq!(ctx.front_face(), GL_CCW);
+        assert!(!ctx.set_cull_face_mode(1234));
+        assert!(!ctx.set_front_face(GL_LESS));
+        assert!(ctx.set_cull_face_mode(GL_BACK));
+        let cull_program = program(&mut ctx);
+        let uniform = ctx.get_uniform_location(cull_program, "uColor").unwrap();
+        let buffer = ctx.create_buffer();
+        ctx.bind_buffer(buffer).unwrap();
+        ctx.enable_vertex_attrib_array(0);
+        ctx.vertex_attrib_pointer(0, 2, 0, 0);
+        ctx.enable(GL_CULL_FACE);
+        ctx.uniform4f(uniform, 1.0, 0.0, 0.0, 1.0).unwrap();
+        ctx.buffer_data(&[0.0, 0.0, 0.5, 0.0, 0.0, 0.5]).unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        ctx.buffer_data(&[0.0, 0.0, 0.0, 0.5, 0.5, 0.0]).unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 0);
+        assert!(ctx.set_cull_face_mode(GL_FRONT));
+        ctx.buffer_data(&[0.0, 0.0, 0.5, 0.0, 0.0, 0.5]).unwrap();
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 0);
+        assert!(ctx.set_front_face(GL_CW));
+        assert_eq!(ctx.front_face(), GL_CW);
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        assert!(ctx.set_cull_face_mode(GL_FRONT_AND_BACK));
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 0);
+
+        let hub = WebGlHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("depthFunc"))
+            .expect("the WebGL state shim is installed");
+        for needle in [
+            "depthMask",
+            "clearDepth",
+            "blendFunc",
+            "cullFace",
+            "frontFace",
+            "ONE_MINUS_SRC_ALPHA",
+            "FRONT_AND_BACK",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the WebGL shim");
+        }
+        let id = runtime
+            .call_global("__jawn_webgl_create", &[4.0.into(), 4.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_depth_function",
+                    &[id.into(), (GL_LEQUAL as f64).into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_webgl_depth_function", &[id.into(), 1234.0.into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_webgl_depth_mask", &[id.into(), false.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_webgl_clear_depth", &[id.into(), 0.25.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_blend_func",
+                    &[
+                        id.into(),
+                        (GL_SRC_ALPHA as f64).into(),
+                        (GL_ONE_MINUS_SRC_ALPHA as f64).into(),
+                    ],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_cull_face_mode",
+                    &[id.into(), (GL_FRONT as f64).into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_front_face",
+                    &[id.into(), (GL_CW as f64).into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let ctx = hub.context(id as u32).unwrap();
+        assert_eq!(ctx.depth_function(), GL_LEQUAL);
+        assert!(!ctx.depth_mask());
+        assert_eq!(ctx.clear_depth_value(), 0.25);
+        assert_eq!(
+            ctx.blend_function(),
+            (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        );
+        assert_eq!(ctx.cull_face_mode(), GL_FRONT);
+        assert_eq!(ctx.front_face(), GL_CW);
     }
 
     #[test]

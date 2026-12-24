@@ -288,6 +288,150 @@ impl Automation {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct AnalyserState {
+    fft_size: usize,
+    smoothing: f64,
+    samples: Vec<f32>,
+    write_pos: usize,
+    smoothed: Vec<f64>,
+}
+
+impl AnalyserState {
+    fn new() -> AnalyserState {
+        AnalyserState::with_size(1024)
+    }
+
+    fn with_size(fft_size: usize) -> AnalyserState {
+        AnalyserState {
+            fft_size,
+            smoothing: 0.8,
+            samples: vec![0.0; fft_size],
+            write_pos: 0,
+            smoothed: vec![0.0; (fft_size / 2).max(1)],
+        }
+    }
+
+    fn set_fft_size(&mut self, fft_size: usize) -> bool {
+        if !(8..=32_768).contains(&fft_size) || !fft_size.is_power_of_two() {
+            return false;
+        }
+        *self = AnalyserState {
+            fft_size,
+            smoothing: self.smoothing,
+            ..AnalyserState::with_size(fft_size)
+        };
+        true
+    }
+
+    fn push(&mut self, sample: f32) {
+        let length = self.samples.len();
+        if length == 0 {
+            return;
+        }
+        self.samples[self.write_pos] = sample;
+        self.write_pos = (self.write_pos + 1) % length;
+    }
+
+    fn time_domain(&self) -> Vec<f32> {
+        let length = self.samples.len();
+        let mut out = Vec::with_capacity(length);
+        for index in 0..length {
+            out.push(self.samples[(self.write_pos + index) % length]);
+        }
+        out
+    }
+
+    fn frequency(&mut self) -> Vec<f32> {
+        let samples = self.time_domain();
+        let magnitudes = fft_magnitudes(&samples);
+        for (bin, magnitude) in magnitudes.iter().enumerate() {
+            if bin < self.smoothed.len() {
+                self.smoothed[bin] =
+                    self.smoothing * self.smoothed[bin] + (1.0 - self.smoothing) * magnitude;
+            }
+        }
+        self.smoothed.iter().map(|value| *value as f32).collect()
+    }
+}
+
+fn fft_magnitudes(samples: &[f32]) -> Vec<f64> {
+    let length = samples.len();
+    if length == 0 {
+        return Vec::new();
+    }
+    let mut real: Vec<f64> = samples.iter().map(|sample| *sample as f64).collect();
+    let mut imag = vec![0.0f64; length];
+    let mut j = 0usize;
+    for i in 0..length {
+        if i < j {
+            real.swap(i, j);
+            imag.swap(i, j);
+        }
+        let mut bit = length >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+    }
+    let mut span = 2usize;
+    while span <= length {
+        let angle = -2.0 * std::f64::consts::PI / span as f64;
+        let (step_real, step_imag) = (angle.cos(), angle.sin());
+        let mut start = 0usize;
+        while start < length {
+            let mut cur_real = 1.0f64;
+            let mut cur_imag = 0.0f64;
+            for offset in 0..span / 2 {
+                let u_real = real[start + offset];
+                let u_imag = imag[start + offset];
+                let v_real = real[start + offset + span / 2] * cur_real
+                    - imag[start + offset + span / 2] * cur_imag;
+                let v_imag = real[start + offset + span / 2] * cur_imag
+                    + imag[start + offset + span / 2] * cur_real;
+                real[start + offset] = u_real + v_real;
+                imag[start + offset] = u_imag + v_imag;
+                real[start + offset + span / 2] = u_real - v_real;
+                imag[start + offset + span / 2] = u_imag - v_imag;
+                let next_real = cur_real * step_real - cur_imag * step_imag;
+                cur_imag = cur_real * step_imag + cur_imag * step_real;
+                cur_real = next_real;
+            }
+            start += span;
+        }
+        span <<= 1;
+    }
+    let bins = (length / 2).max(1);
+    let mut magnitudes = Vec::with_capacity(bins);
+    for bin in 0..bins {
+        let scale = if bin == 0 {
+            1.0 / length as f64
+        } else {
+            2.0 / length as f64
+        };
+        magnitudes.push(real[bin].hypot(imag[bin]) * scale);
+    }
+    magnitudes
+}
+
+fn shape_curve(curve: &[f32], input: f64) -> f64 {
+    if curve.is_empty() {
+        return input;
+    }
+    if curve.len() == 1 {
+        return curve[0] as f64;
+    }
+    let x = input.clamp(-1.0, 1.0);
+    let position = (x + 1.0) * 0.5 * (curve.len() - 1) as f64;
+    let lower = position.floor() as usize;
+    let upper = (lower + 1).min(curve.len() - 1);
+    let fraction = position - lower as f64;
+    let a = curve[lower] as f64;
+    let b = curve[upper] as f64;
+    a * (1.0 - fraction) + b * fraction
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum NodeKind {
     Oscillator {
         waveform: Waveform,
@@ -314,6 +458,12 @@ enum NodeKind {
         loop_playback: bool,
         offset_seconds: f64,
         playback_rate: f64,
+    },
+    Analyser {
+        analyser_state: RefCell<AnalyserState>,
+    },
+    WaveShaper {
+        curve: Vec<f32>,
     },
     Destination,
 }
@@ -735,6 +885,117 @@ impl AudioContext {
         self.start(id)
     }
 
+    pub fn create_analyser(&self) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::Analyser {
+                analyser_state: RefCell::new(AnalyserState::new()),
+            },
+        )
+    }
+
+    pub fn set_analyser_fft_size(&self, id: u32, fft_size: usize) -> bool {
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::Analyser { analyser_state } => {
+                    analyser_state.borrow_mut().set_fft_size(fft_size)
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn analyser_fft_size(&self, id: u32) -> Option<usize> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::Analyser { analyser_state } => {
+                Some(analyser_state.borrow().fft_size)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn set_analyser_smoothing(&self, id: u32, smoothing: f64) -> bool {
+        if !smoothing.is_finite() {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::Analyser { analyser_state } => {
+                    analyser_state.borrow_mut().smoothing = smoothing.clamp(0.0, 1.0);
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn analyser_smoothing(&self, id: u32) -> Option<f64> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::Analyser { analyser_state } => {
+                Some(analyser_state.borrow().smoothing)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn analyser_time_domain_data(&self, id: u32) -> Option<Vec<f32>> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::Analyser { analyser_state } => {
+                Some(analyser_state.borrow().time_domain())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn analyser_frequency_data(&self, id: u32) -> Option<Vec<f32>> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::Analyser { analyser_state } => {
+                Some(analyser_state.borrow_mut().frequency())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn create_wave_shaper(&self) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::WaveShaper { curve: Vec::new() },
+        )
+    }
+
+    pub fn set_wave_shaper_curve(&self, id: u32, curve: &[f32]) -> bool {
+        if curve.is_empty() || curve.len() > 4096 || !curve.iter().all(|value| value.is_finite()) {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::WaveShaper { curve: current } => {
+                    *current = curve.to_vec();
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn wave_shaper_curve(&self, id: u32) -> Option<Vec<f32>> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::WaveShaper { curve } => Some(curve.clone()),
+            _ => None,
+        }
+    }
+
     fn schedule(&self, id: u32, event: AutomationEvent) -> bool {
         if !event.time().is_finite() || event.time() < 0.0 {
             return false;
@@ -809,6 +1070,8 @@ impl AudioContext {
             NodeKind::BiquadFilter { .. }
             | NodeKind::Delay { .. }
             | NodeKind::BufferSource { .. }
+            | NodeKind::Analyser { .. }
+            | NodeKind::WaveShaper { .. }
             | NodeKind::Destination => return None,
         })
     }
@@ -1276,6 +1539,102 @@ impl AudioContext {
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
+            "__jawn_audio_create_analyser",
+            Box::new(move |_args| Ok(JsValue::Number(ctx.create_analyser() as f64))),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_set_analyser_fft_size",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let size = number_arg(args.get(1), "analyser fft size")?;
+                if size < 0.0 || size.fract() != 0.0 || size > 32_768.0 {
+                    return Ok(JsValue::Bool(false));
+                }
+                Ok(JsValue::Bool(ctx.set_analyser_fft_size(id, size as usize)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_analyser_fft_size",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                match ctx.analyser_fft_size(id) {
+                    Some(size) => Ok(JsValue::Number(size as f64)),
+                    None => Ok(JsValue::Null),
+                }
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_set_analyser_smoothing",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let smoothing = number_arg(args.get(1), "analyser smoothing")?;
+                Ok(JsValue::Bool(ctx.set_analyser_smoothing(id, smoothing)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_analyser_smoothing",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                match ctx.analyser_smoothing(id) {
+                    Some(smoothing) => Ok(JsValue::Number(smoothing)),
+                    None => Ok(JsValue::Null),
+                }
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_analyser_time_domain",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                match ctx.analyser_time_domain_data(id) {
+                    Some(samples) => Ok(JsValue::String(samples_json(&samples))),
+                    None => Ok(JsValue::Null),
+                }
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_analyser_frequency",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                match ctx.analyser_frequency_data(id) {
+                    Some(bins) => Ok(JsValue::String(samples_json(&bins))),
+                    None => Ok(JsValue::Null),
+                }
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_wave_shaper",
+            Box::new(move |_args| Ok(JsValue::Number(ctx.create_wave_shaper() as f64))),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_wave_shaper_set_curve",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let text = string_arg(args.get(1), "wave shaper curve")?;
+                let curve = parse_sample_list(&text)?;
+                Ok(JsValue::Bool(ctx.set_wave_shaper_curve(id, &curve)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_wave_shaper_curve",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                match ctx.wave_shaper_curve(id) {
+                    Some(curve) => Ok(JsValue::String(samples_json(&curve))),
+                    None => Ok(JsValue::Null),
+                }
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
             "__jawn_audio_set_gain",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1603,6 +1962,27 @@ fn sample_node(
             let next = audio_buffer.mono_sample(next_index);
             current * (1.0 - fraction) + next * fraction
         }
+        NodeKind::Analyser { analyser_state } => {
+            visiting.push(id);
+            let input: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            analyser_state.borrow_mut().push(input as f32);
+            input
+        }
+        NodeKind::WaveShaper { curve } => {
+            visiting.push(id);
+            let input: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            shape_curve(curve, input)
+        }
         NodeKind::Destination => {
             visiting.push(id);
             let sum: f64 = node
@@ -1623,6 +2003,8 @@ fn node_automation_mut(node: &mut AudioNode) -> Option<&mut Automation> {
         NodeKind::BiquadFilter { .. }
         | NodeKind::Delay { .. }
         | NodeKind::BufferSource { .. }
+        | NodeKind::Analyser { .. }
+        | NodeKind::WaveShaper { .. }
         | NodeKind::Destination => None,
     }
 }
@@ -1824,6 +2206,57 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
           };
           return node;
         },
+        createAnalyser: function () {
+          var node = makeNode(__jawn_audio_create_analyser(), "analyser");
+          node.getFloatTimeDomainData = function (array) {
+            var data = JSON.parse(String(__jawn_audio_analyser_time_domain(node.id)));
+            var count = Math.min(array.length, data.length);
+            for (var i = 0; i < count; i += 1) { array[i] = data[i]; }
+            return array;
+          };
+          node.getFloatFrequencyData = function (array) {
+            var data = JSON.parse(String(__jawn_audio_analyser_frequency(node.id)));
+            var count = Math.min(array.length, data.length);
+            for (var i = 0; i < count; i += 1) { array[i] = data[i]; }
+            return array;
+          };
+          Object.defineProperty(node, "fftSize", {
+            get: function () { return __jawn_audio_analyser_fft_size(node.id); },
+            set: function (value) {
+              __jawn_audio_set_analyser_fft_size(node.id, Number(value));
+            }
+          });
+          Object.defineProperty(node, "frequencyBinCount", {
+            get: function () { return __jawn_audio_analyser_fft_size(node.id) / 2; }
+          });
+          Object.defineProperty(node, "smoothingTimeConstant", {
+            get: function () { return __jawn_audio_analyser_smoothing(node.id); },
+            set: function (value) {
+              __jawn_audio_set_analyser_smoothing(node.id, Number(value));
+            }
+          });
+          return node;
+        },
+        createWaveShaper: function () {
+          var node = makeNode(__jawn_audio_create_wave_shaper(), "waveshaper");
+          node.curve = null;
+          node.setCurve = function (curve) {
+            if (curve === null || curve === undefined) {
+              node.curve = null;
+              return false;
+            }
+            var values = [];
+            for (var i = 0; i < curve.length; i += 1) {
+              values.push(Number(curve[i]));
+            }
+            if (__jawn_audio_wave_shaper_set_curve(node.id, JSON.stringify(values))) {
+              node.curve = JSON.parse(String(__jawn_audio_wave_shaper_curve(node.id)));
+              return true;
+            }
+            return false;
+          };
+          return node;
+        },
         render: function (frames) {
           return JSON.parse(String(__jawn_audio_render(Number(frames) || 0)));
         },
@@ -1845,6 +2278,7 @@ fn samples_json(samples: &[f32]) -> String {
 }
 
 fn parse_sample_list(text: &str) -> Result<Vec<f32>, JsError> {
+    let text = text.trim().trim_start_matches('[').trim_end_matches(']');
     let mut samples = Vec::new();
     for part in text.split(|ch: char| ch == ',' || ch.is_whitespace()) {
         let part = part.trim();
@@ -2438,6 +2872,185 @@ mod tests {
                 )
                 .unwrap(),
             JsValue::Bool(true)
+        );
+    }
+
+    #[test]
+    fn audio_analyser_measures_time_and_frequency_and_passes_through() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 125.0));
+        let analyser = context.create_analyser();
+        assert_eq!(context.analyser_fft_size(analyser), Some(1024));
+        assert_eq!(context.analyser_smoothing(analyser), Some(0.8));
+        assert!(context.set_analyser_fft_size(analyser, 8));
+        assert_eq!(context.analyser_fft_size(analyser), Some(8));
+        assert!(!context.set_analyser_fft_size(analyser, 7));
+        assert!(!context.set_analyser_fft_size(analyser, 4));
+        assert_eq!(context.analyser_fft_size(analyser), Some(8));
+        assert!(context.set_analyser_smoothing(analyser, 0.0));
+        assert_eq!(context.analyser_smoothing(analyser), Some(0.0));
+        assert!(context.set_analyser_smoothing(analyser, 5.0));
+        assert_eq!(context.analyser_smoothing(analyser), Some(1.0));
+        assert!(context.set_analyser_smoothing(analyser, 0.0));
+        assert!(!context.set_analyser_smoothing(analyser, f64::NAN));
+
+        context.connect(oscillator, analyser).unwrap();
+        context.connect(analyser, destination).unwrap();
+        context.start(oscillator);
+        let samples = context.render(16);
+        assert!(
+            samples.iter().any(|sample| sample.abs() > 0.1),
+            "the analyser passes its input through: {samples:?}"
+        );
+        let time_domain = context.analyser_time_domain_data(analyser).unwrap();
+        assert_eq!(time_domain.len(), 8);
+        assert!(time_domain.iter().any(|sample| sample.abs() > 0.1));
+        assert!((time_domain[7] - samples[15]).abs() < 1e-6);
+        let bins = context.analyser_frequency_data(analyser).unwrap();
+        assert_eq!(bins.len(), 4);
+        let peak = bins
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap()
+            .0;
+        assert_eq!(peak, 1, "bins {bins:?}");
+        assert!(bins[1] > 0.5, "bins {bins:?}");
+        assert!(context.set_analyser_smoothing(analyser, 1.0));
+        let frozen = context.analyser_frequency_data(analyser).unwrap();
+        assert!((frozen[1] - bins[1]).abs() < 1e-5, "frozen {frozen:?} vs {bins:?}");
+        assert!(context.analyser_frequency_data(destination).is_none());
+        assert!(!context.set_analyser_fft_size(destination, 8));
+    }
+
+    #[test]
+    fn audio_wave_shaper_curve_identity_interpolates_and_host_seam() {
+        assert_eq!(shape_curve(&[], 0.3), 0.3);
+        assert_eq!(shape_curve(&[0.25], -0.7), 0.25);
+        assert!((shape_curve(&[-1.0, 0.0, 1.0], -0.5) - (-0.5)).abs() < 1e-6);
+        assert!((shape_curve(&[-1.0, 0.0, 1.0], 0.25) - 0.25).abs() < 1e-6);
+        assert!((shape_curve(&[-1.0, 0.0, 1.0], 2.0) - 1.0).abs() < 1e-6);
+        assert!((shape_curve(&[-1.0, 1.0], 0.0) - 0.0).abs() < 1e-6);
+
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 125.0));
+        let shaper = context.create_wave_shaper();
+        assert_eq!(context.wave_shaper_curve(shaper), Some(Vec::new()));
+        context.connect(oscillator, shaper).unwrap();
+        context.connect(shaper, destination).unwrap();
+        context.start(oscillator);
+        let identity = context.render(4);
+        assert!(identity.iter().any(|sample| sample.abs() > 0.1), "identity curve {identity:?}");
+        assert!(context.set_wave_shaper_curve(shaper, &[0.5, 0.5, 0.5]));
+        let flat = context.render(4);
+        for sample in &flat {
+            assert!((sample - 0.5).abs() < 1e-6, "flat curve {flat:?}");
+        }
+        assert!(!context.set_wave_shaper_curve(shaper, &[]));
+        assert!(!context.set_wave_shaper_curve(shaper, &[f32::NAN]));
+        assert_eq!(context.wave_shaper_curve(shaper), Some(vec![0.5, 0.5, 0.5]));
+        assert!(context.wave_shaper_curve(destination).is_none());
+        assert!(!context.set_wave_shaper_curve(destination, &[1.0]));
+
+        let context = AudioContext::new(1000);
+        let mut runtime = RecordingRuntime::new();
+        context.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("createAnalyser"))
+            .expect("the analyser shim is installed");
+        for needle in [
+            "createWaveShaper",
+            "getFloatTimeDomainData",
+            "getFloatFrequencyData",
+            "smoothingTimeConstant",
+            "setCurve",
+            "frequencyBinCount",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the audio shim");
+        }
+        let analyser = runtime
+            .call_global("__jawn_audio_create_analyser", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_audio_analyser_fft_size", &[analyser.into()])
+                .unwrap(),
+            JsValue::Number(1024.0)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_set_analyser_fft_size",
+                    &[analyser.into(), 8.0.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_set_analyser_fft_size",
+                    &[analyser.into(), 7.0.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_set_analyser_smoothing",
+                    &[analyser.into(), 0.0.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let time_domain = runtime
+            .call_global("__jawn_audio_analyser_time_domain", &[analyser.into()])
+            .unwrap();
+        let time_text = time_domain.as_str().unwrap();
+        assert!(time_text.starts_with("[0.000000,"), "time domain {time_text}");
+        let frequency = runtime
+            .call_global("__jawn_audio_analyser_frequency", &[analyser.into()])
+            .unwrap();
+        let frequency_text = frequency.as_str().unwrap();
+        assert_eq!(frequency_text.split(',').count(), 4, "frequency {frequency_text}");
+
+        let shaper = runtime
+            .call_global("__jawn_audio_create_wave_shaper", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_wave_shaper_set_curve",
+                    &[shaper.into(), "[0,0.5,1]".into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_audio_wave_shaper_curve", &[shaper.into()])
+                .unwrap(),
+            JsValue::String("[0.000000,0.500000,1.000000]".to_string())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_wave_shaper_set_curve",
+                    &[shaper.into(), "[]".into()],
+                )
+                .unwrap(),
+            JsValue::Bool(false)
         );
     }
 

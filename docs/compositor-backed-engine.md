@@ -4089,3 +4089,49 @@ compiled for Android.
   `word_spacing_widens_spaces_in_measure_and_draw` and
   `t/2155-jawn-web-five-slices-6.t`.
 
+### A7 third five slices landed 2026-12-24
+
+- **A7 WebGL depth blend and cull state landed 2026-12-24:** `src/webgl.rs`
+  adds `depth_function`/`depth_mask`/`clear_depth_value`/`depth_at` with a
+  per-pixel depth buffer and comparison functions, `blend_function` with
+  `GL_ZERO`/`GL_ONE`/`GL_SRC_ALPHA`/`GL_ONE_MINUS_SRC_ALPHA` and destination
+  alpha factors applied in the rasterizer, `cull_face_mode`
+  (`GL_FRONT`/`GL_BACK`/`GL_FRONT_AND_BACK`) and `front_face`
+  (`GL_CW`/`GL_CCW`), plus `__jawn_webgl_*` host functions and shim
+  `depthFunc`/`depthMask`/`clearDepth`/`blendFunc`/`cullFace`/`frontFace`.
+  Tests: `webgl_depth_blend_and_cull_state_shape_drawing` and
+  `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 WebAudio analyser and wave shaper landed 2026-12-24:**
+  `src/audio.rs` adds `Analyser` nodes (fft size 8..=32768, smoothing,
+  time-domain ring and radix-2 FFT frequency bins) and `WaveShaper` nodes
+  (linear-interpolated curve lookup, identity when empty), with host/shim
+  `createAnalyser`/`createWaveShaper`/`getFloatTimeDomainData`/
+  `getFloatFrequencyData`/`setCurve`. Tests:
+  `audio_analyser_measures_time_and_frequency_and_passes_through`,
+  `audio_wave_shaper_curve_identity_interpolates_and_host_seam` and
+  `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 JPEG baseline decode landed 2026-12-24:** `src/image_decode.rs` adds
+  `ImageFormat::Jpeg` and a baseline sequential JPEG decoder (SOF0/SOF1,
+  DQT, DHT, DRI restart markers, SOS, Huffman DC/AC, zigzag dequantisation,
+  separable 8x8 IDCT, 4:4:4/4:2:0 chroma upsampling and YCbCr to RGB) with
+  progressive scans rejected. Tests:
+  `jpeg_baseline_decodes_gray_blocks_and_rejects_progressive` and
+  `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 MediaSource and SourceBuffer shim landed 2026-12-24:**
+  `src/media.rs` adds `MediaSource`/`SourceBuffer`/`MediaSourceHub` with
+  `addSourceBuffer`, `removeSourceBuffer`, `duration`, `readyState`,
+  `endOfStream`, `appendBuffer`, `remove` buffered ranges, `abort` and
+  `mode`, coalescing and subtracting buffered ranges, plus host functions and
+  a `jawnosMediaSource`/global `MediaSource` shim over the seam. Tests:
+  `media_source_shim_appends_removes_and_ends` and
+  `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 RTC binary data channels landed 2026-12-24:** `src/rtc.rs` adds
+  binary send/receive queues on `RtcDataChannel` (capped at
+  `MAX_DATA_CHANNEL_MESSAGE_BYTES` and counted in buffered amount, stats and
+  channel state), hub wrappers, `__jawn_rtc_send_binary`/
+  `__jawn_rtc_receive_binary`/`__jawn_rtc_take_binary_messages` host
+  functions and shim `binaryType`/`send` binary handling with
+  base64/byte conversion. Tests:
+  `rtc_binary_data_channels_queue_cap_and_host_seam` and
+  `t/2152-jawn-web-a7-slices-3.t`.
+

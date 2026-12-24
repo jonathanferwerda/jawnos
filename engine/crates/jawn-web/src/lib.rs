@@ -139,8 +139,10 @@ pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LI
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
     DecodedTrackKind, MediaDecoder, MediaElement, MediaError, MediaEvent, MediaFrame, MediaHub,
-    MediaKind, MediaProbe, MediaState, MediaTrackInfo, SeamMediaDecoder, TextTrack,
-    TextTrackCue, TextTrackKind, TextTrackMode, JAWNOS_MEDIA_SHIM_JS, MAX_MEDIA_FRAME_PIXELS,
+    MediaKind, MediaProbe, MediaSource, MediaSourceHub, MediaState, MediaTrackInfo,
+    SeamMediaDecoder, SourceBuffer, TextTrack, TextTrackCue, TextTrackKind, TextTrackMode,
+    JAWNOS_MEDIA_SHIM_JS, MAX_MEDIA_FRAME_PIXELS, MAX_SOURCE_BUFFERS, MAX_SOURCE_BUFFER_BYTES,
+    MAX_SOURCE_BUFFER_RANGES, SOURCE_BUFFER_BYTES_PER_SECOND,
 };
 pub use modules::{
     run_entry_module, static_imports, transform_module, ModuleFailure, ModuleReport,
@@ -187,15 +189,18 @@ pub use rtc::{
     CaptureConstraints, CaptureFrame, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
     DescriptionKind, IceCandidate, IceCandidatePair, IceState, RtcConnection, RtcDataChannel,
     RtcError, RtcHub, RtcStats, SessionDescription, SignalingState, TrackKind,
-    JAWNOS_RTC_SHIM_JS, MAX_CAPTURE_FRAME_PIXELS,
+    JAWNOS_RTC_SHIM_JS, MAX_CAPTURE_FRAME_PIXELS, MAX_DATA_CHANNEL_MESSAGE_BYTES,
 };
 pub use encoding::{
     atob, base64_decode, base64_encode, btoa, text_decode, text_encode, EncodingError,
     ENCODING_SHIM_JS,
 };
 pub use webgl::{
-    WebGlContext, WebGlError, WebGlHub, JAWNOS_WEBGL_SHIM_JS, GL_CLAMP_TO_EDGE, GL_LINEAR,
-    GL_NEAREST, GL_REPEAT, GL_TEXTURE_2D,
+    WebGlContext, WebGlError, WebGlHub, JAWNOS_WEBGL_SHIM_JS, GL_ALWAYS, GL_BACK, GL_BLEND,
+    GL_CLAMP_TO_EDGE, GL_CCW, GL_CULL_FACE, GL_CW, GL_DEPTH_BUFFER_BIT, GL_DEPTH_TEST,
+    GL_DST_ALPHA, GL_EQUAL, GL_FRONT, GL_FRONT_AND_BACK, GL_GEQUAL, GL_GREATER, GL_LEQUAL,
+    GL_LESS, GL_LINEAR, GL_NEAREST, GL_NEVER, GL_NOTEQUAL, GL_ONE, GL_ONE_MINUS_DST_ALPHA,
+    GL_ONE_MINUS_SRC_ALPHA, GL_REPEAT, GL_SRC_ALPHA, GL_TEXTURE_2D, GL_ZERO,
 };
 pub use url_api::{
     percent_decode_component, percent_encode_component, Url, UrlError, UrlSearchParams,

@@ -2046,3 +2046,33 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `word_spacing_widens_spaces_in_measure_and_draw` and
   `t/2155-jawn-web-five-slices-6.t`.
 
+## 36. A7 third five slices landed 2026-12-24
+
+- **A7 WebGL depth blend and cull state landed 2026-12-24:** `webgl.rs` adds
+  a per-pixel depth buffer with `GL_LESS`-style comparison functions,
+  depth mask and clear depth, blend factors (`GL_SRC_ALPHA`,
+  `GL_ONE_MINUS_SRC_ALPHA`, `GL_ONE`, `GL_ZERO`, destination alpha),
+  cull face mode and front face winding, with host functions and shim
+  `depthFunc`/`depthMask`/`clearDepth`/`blendFunc`/`cullFace`/`frontFace`.
+  Tests: crate `webgl` tests and `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 WebAudio analyser and wave shaper landed 2026-12-24:** `audio.rs`
+  adds `Analyser` (fft size, smoothing, time-domain ring, FFT frequency
+  bins) and `WaveShaper` (interpolated curve) nodes with host/shim
+  `createAnalyser`/`createWaveShaper`. Tests: crate `audio` tests and
+  `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 JPEG baseline decode landed 2026-12-24:** `image_decode.rs` adds
+  `ImageFormat::Jpeg` and a baseline sequential JPEG decoder (DQT/DHT/SOF0/
+  SOS, Huffman DC/AC, zigzag, IDCT, YCbCr) rejecting progressive scans.
+  Tests: crate `image_decode` tests and `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 MediaSource and SourceBuffer shim landed 2026-12-24:** `media.rs`
+  adds `MediaSource`/`SourceBuffer`/`MediaSourceHub` with buffered range
+  coalescing/subtraction, `appendBuffer`, `remove`, `abort`, `mode`,
+  `endOfStream`, `duration`/`readyState`, host functions and a
+  `jawnosMediaSource`/`MediaSource` shim. Tests: crate `media` tests and
+  `t/2152-jawn-web-a7-slices-3.t`.
+- **A7 RTC binary data channels landed 2026-12-24:** `rtc.rs` adds binary
+  message queues, size caps, byte/message stats and channel state counts,
+  host functions `__jawn_rtc_send_binary`/`__jawn_rtc_receive_binary`/
+  `__jawn_rtc_take_binary_messages` and shim `binaryType`/binary `send`.
+  Tests: crate `rtc` tests and `t/2152-jawn-web-a7-slices-3.t`.
+

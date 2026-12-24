@@ -700,6 +700,440 @@ struct MediaHubState {
     last_frame: Option<SinkFrame>,
 }
 
+/// Bytes of appended media that the shim counts as one second of buffered
+/// time. A real demuxer belongs to the decoder seam; this keeps
+/// `SourceBuffer.buffered` ranges deterministic and testable.
+pub const SOURCE_BUFFER_BYTES_PER_SECOND: f64 = 1000.0;
+/// Largest accepted byte count across one source buffer's appends.
+pub const MAX_SOURCE_BUFFER_BYTES: usize = 64 * 1024 * 1024;
+/// Most disjoint ranges one source buffer keeps before appends are refused.
+pub const MAX_SOURCE_BUFFER_RANGES: usize = 64;
+/// Most source buffers one MediaSource holds.
+pub const MAX_SOURCE_BUFFERS: usize = 16;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceBuffer {
+    id: u32,
+    mime: String,
+    mode: String,
+    bytes: usize,
+    ranges: Vec<(f64, f64)>,
+}
+
+impl SourceBuffer {
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    pub fn mime_type(&self) -> &str {
+        &self.mime
+    }
+
+    pub fn mode(&self) -> &str {
+        &self.mode
+    }
+
+    pub fn byte_count(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn updating(&self) -> bool {
+        false
+    }
+
+    pub fn buffered(&self) -> &[(f64, f64)] {
+        &self.ranges
+    }
+
+    fn append(&mut self, byte_count: usize) -> Result<(), String> {
+        let next_total = self.bytes.saturating_add(byte_count);
+        if next_total > MAX_SOURCE_BUFFER_BYTES {
+            return Err(format!(
+                "source buffer exceeds the {MAX_SOURCE_BUFFER_BYTES}-byte cap"
+            ));
+        }
+        if byte_count == 0 {
+            return Ok(());
+        }
+        let start = self.ranges.last().map(|(_, end)| *end).unwrap_or(0.0);
+        let end = start + byte_count as f64 / SOURCE_BUFFER_BYTES_PER_SECOND;
+        merge_source_range(&mut self.ranges, start, end, MAX_SOURCE_BUFFER_RANGES)?;
+        self.bytes = next_total;
+        Ok(())
+    }
+
+    fn remove_range(&mut self, start: f64, end: f64) -> Result<(), String> {
+        if !start.is_finite() || !end.is_finite() || start < 0.0 || end < start {
+            return Err("source buffer range is invalid".to_string());
+        }
+        subtract_source_range(&mut self.ranges, start, end);
+        Ok(())
+    }
+
+    fn abort(&mut self) {
+        self.ranges.clear();
+        self.bytes = 0;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MediaSource {
+    id: u32,
+    duration: Option<f64>,
+    ready_state: String,
+    end_error: Option<String>,
+    next_buffer: u32,
+    source_buffers: Vec<SourceBuffer>,
+}
+
+impl MediaSource {
+    pub fn new(id: u32) -> MediaSource {
+        MediaSource {
+            id,
+            duration: None,
+            ready_state: "closed".to_string(),
+            end_error: None,
+            next_buffer: 1,
+            source_buffers: Vec::new(),
+        }
+    }
+
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    pub fn duration(&self) -> Option<f64> {
+        self.duration
+    }
+
+    pub fn ready_state(&self) -> &str {
+        &self.ready_state
+    }
+
+    pub fn end_error(&self) -> Option<&str> {
+        self.end_error.as_deref()
+    }
+
+    pub fn source_buffer_count(&self) -> usize {
+        self.source_buffers.len()
+    }
+
+    pub fn source_buffer(&self, id: u32) -> Option<&SourceBuffer> {
+        self.source_buffers.iter().find(|buffer| buffer.id == id)
+    }
+
+    fn source_buffer_mut(&mut self, id: u32) -> Option<&mut SourceBuffer> {
+        self.source_buffers
+            .iter_mut()
+            .find(|buffer| buffer.id == id)
+    }
+
+    pub fn set_duration(&mut self, seconds: f64) -> bool {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return false;
+        }
+        self.duration = Some(seconds);
+        true
+    }
+
+    pub fn add_source_buffer(&mut self, mime: &str) -> Result<u32, String> {
+        if self.ready_state == "ended" {
+            return Err("media source has ended".to_string());
+        }
+        let mime = mime.trim();
+        if mime.is_empty() {
+            return Err("source buffer MIME type is empty".to_string());
+        }
+        if self.source_buffers.len() >= MAX_SOURCE_BUFFERS {
+            return Err(format!(
+                "media source exceeds the {MAX_SOURCE_BUFFERS}-source-buffer cap"
+            ));
+        }
+        let id = self.next_buffer.max(1);
+        self.next_buffer = id.wrapping_add(1).max(1);
+        self.source_buffers.push(SourceBuffer {
+            id,
+            mime: mime.to_string(),
+            mode: "segments".to_string(),
+            bytes: 0,
+            ranges: Vec::new(),
+        });
+        if self.ready_state == "closed" {
+            self.ready_state = "open".to_string();
+        }
+        Ok(id)
+    }
+
+    pub fn remove_source_buffer(&mut self, id: u32) -> bool {
+        let before = self.source_buffers.len();
+        self.source_buffers.retain(|buffer| buffer.id != id);
+        self.source_buffers.len() != before
+    }
+
+    pub fn end_of_stream(&mut self) -> bool {
+        if self.ready_state != "open" {
+            return false;
+        }
+        self.ready_state = "ended".to_string();
+        true
+    }
+
+    pub fn end_of_stream_with_error(&mut self, error: &str) -> bool {
+        if self.ready_state != "open" || !matches!(error, "network" | "decode") {
+            return false;
+        }
+        self.ready_state = "closed".to_string();
+        self.end_error = Some(error.to_string());
+        true
+    }
+
+    pub fn append_buffer(&mut self, id: u32, byte_count: usize) -> Result<(), String> {
+        if self.ready_state == "ended" {
+            return Err("media source has ended".to_string());
+        }
+        let buffer = self
+            .source_buffer_mut(id)
+            .ok_or_else(|| format!("unknown source buffer {id}"))?;
+        buffer.append(byte_count)
+    }
+
+    pub fn remove_buffer_range(
+        &mut self,
+        id: u32,
+        start: f64,
+        end: f64,
+    ) -> Result<(), String> {
+        let buffer = self
+            .source_buffer_mut(id)
+            .ok_or_else(|| format!("unknown source buffer {id}"))?;
+        buffer.remove_range(start, end)
+    }
+
+    pub fn abort_buffer(&mut self, id: u32) -> bool {
+        match self.source_buffer_mut(id) {
+            Some(buffer) => {
+                buffer.abort();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn set_source_buffer_mode(&mut self, id: u32, mode: &str) -> bool {
+        if !matches!(mode, "segments" | "sequence") {
+            return false;
+        }
+        match self.source_buffer_mut(id) {
+            Some(buffer) => {
+                buffer.mode = mode.to_string();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn buffered(&self, id: u32) -> Option<&[(f64, f64)]> {
+        self.source_buffer(id).map(|buffer| buffer.buffered())
+    }
+}
+
+fn merge_source_range(
+    ranges: &mut Vec<(f64, f64)>,
+    start: f64,
+    end: f64,
+    cap: usize,
+) -> Result<(), String> {
+    if !start.is_finite() || !end.is_finite() || start < 0.0 || end < start {
+        return Err("source buffer range is invalid".to_string());
+    }
+    if end == start {
+        return Ok(());
+    }
+    let mut combined = ranges.clone();
+    combined.push((start, end));
+    combined.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(combined.len());
+    for (s, e) in combined {
+        if let Some(last) = merged.last_mut() {
+            if s <= last.1 + 1e-9 {
+                if e > last.1 {
+                    last.1 = e;
+                }
+                continue;
+            }
+        }
+        merged.push((s, e));
+    }
+    if merged.len() > cap {
+        return Err("source buffer has too many buffered ranges".to_string());
+    }
+    *ranges = merged;
+    Ok(())
+}
+
+fn subtract_source_range(ranges: &mut Vec<(f64, f64)>, start: f64, end: f64) {
+    if end <= start {
+        return;
+    }
+    let mut kept = Vec::with_capacity(ranges.len() + 1);
+    for (s, e) in ranges.iter().copied() {
+        if end <= s || start >= e {
+            kept.push((s, e));
+            continue;
+        }
+        if start > s {
+            kept.push((s, start));
+        }
+        if end < e {
+            kept.push((end, e));
+        }
+    }
+    *ranges = kept;
+}
+
+fn source_ranges_json(ranges: &[(f64, f64)]) -> String {
+    let parts: Vec<String> = ranges
+        .iter()
+        .map(|(start, end)| format!("[{start},{end}]"))
+        .collect();
+    format!("[{}]", parts.join(","))
+}
+
+fn source_buffer_json(buffer: &SourceBuffer) -> String {
+    format!(
+        "{{\"mimeType\":\"{}\",\"mode\":\"{}\",\"bytes\":{},\"updating\":{},\"buffered\":{}}}",
+        buffer.mime.replace('"', "\\\""),
+        buffer.mode,
+        buffer.bytes,
+        buffer.updating(),
+        source_ranges_json(buffer.buffered())
+    )
+}
+
+#[derive(Debug, Default)]
+struct MediaSourceHubState {
+    next_id: u32,
+    sources: BTreeMap<u32, MediaSource>,
+}
+
+/// Per-page MediaSource/SourceBuffer shim state; clones share the same state.
+#[derive(Clone, Debug, Default)]
+pub struct MediaSourceHub {
+    inner: Arc<Mutex<MediaSourceHubState>>,
+}
+
+impl MediaSourceHub {
+    pub fn new() -> MediaSourceHub {
+        MediaSourceHub::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, MediaSourceHubState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn create(&self) -> u32 {
+        let mut state = self.lock();
+        let id = state.next_id.max(1);
+        state.next_id = id.wrapping_add(1).max(1);
+        state.sources.insert(id, MediaSource::new(id));
+        id
+    }
+
+    pub fn source(&self, id: u32) -> Option<MediaSource> {
+        self.lock().sources.get(&id).cloned()
+    }
+
+    pub fn remove(&self, id: u32) -> bool {
+        self.lock().sources.remove(&id).is_some()
+    }
+
+    fn with_source<F, R>(&self, id: u32, f: F) -> Result<R, String>
+    where
+        F: FnOnce(&mut MediaSource) -> R,
+    {
+        let mut state = self.lock();
+        let source = state
+            .sources
+            .get_mut(&id)
+            .ok_or_else(|| format!("unknown media source {id}"))?;
+        Ok(f(source))
+    }
+
+    pub fn duration(&self, id: u32) -> Option<f64> {
+        self.source(id).and_then(|source| source.duration())
+    }
+
+    pub fn set_duration(&self, id: u32, seconds: f64) -> bool {
+        self.with_source(id, |source| source.set_duration(seconds))
+            .unwrap_or(false)
+    }
+
+    pub fn ready_state(&self, id: u32) -> Option<String> {
+        self.source(id)
+            .map(|source| source.ready_state().to_string())
+    }
+
+    pub fn add_source_buffer(&self, id: u32, mime: &str) -> Result<u32, String> {
+        self.with_source(id, |source| source.add_source_buffer(mime))?
+    }
+
+    pub fn remove_source_buffer(&self, id: u32, buffer: u32) -> bool {
+        self.with_source(id, |source| source.remove_source_buffer(buffer))
+            .unwrap_or(false)
+    }
+
+    pub fn end_of_stream(&self, id: u32, error: Option<&str>) -> bool {
+        self.with_source(id, |source| match error {
+            None => source.end_of_stream(),
+            Some(name) => source.end_of_stream_with_error(name),
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn append_buffer(&self, id: u32, buffer: u32, byte_count: usize) -> Result<(), String> {
+        self.with_source(id, |source| {
+            source.append_buffer(buffer, byte_count)
+        })?
+    }
+
+    pub fn remove_buffer_range(
+        &self,
+        id: u32,
+        buffer: u32,
+        start: f64,
+        end: f64,
+    ) -> Result<(), String> {
+        self.with_source(id, |source| {
+            source.remove_buffer_range(buffer, start, end)
+        })?
+    }
+
+    pub fn abort_buffer(&self, id: u32, buffer: u32) -> bool {
+        self.with_source(id, |source| source.abort_buffer(buffer))
+            .unwrap_or(false)
+    }
+
+    pub fn set_source_buffer_mode(&self, id: u32, buffer: u32, mode: &str) -> bool {
+        self.with_source(id, |source| source.set_source_buffer_mode(buffer, mode))
+            .unwrap_or(false)
+    }
+
+    pub fn buffered(&self, id: u32, buffer: u32) -> Option<String> {
+        self.source(id)
+            .and_then(|source| source.buffered(buffer).map(source_ranges_json))
+    }
+
+    pub fn source_buffer_json(&self, id: u32, buffer: u32) -> Option<String> {
+        self.source(id).and_then(|source| {
+            source
+                .source_buffer(buffer)
+                .map(source_buffer_json)
+        })
+    }
+}
+
 /// Per-page media elements; clones share the same state.
 #[derive(Clone, Debug, Default)]
 pub struct MediaHub {
@@ -1218,6 +1652,162 @@ impl MediaHub {
                 )))
             }),
         )?;
+        let sources = MediaSourceHub::new();
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_create",
+            Box::new(move |_args| Ok(JsValue::Number(sources_handle.create() as f64))),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_duration",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(match sources_handle.duration(id) {
+                    Some(seconds) => JsValue::Number(seconds),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_set_duration",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let seconds = number_arg(args.get(1), "media source duration")?;
+                Ok(JsValue::Bool(sources_handle.set_duration(id, seconds)))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_ready_state",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(match sources_handle.ready_state(id) {
+                    Some(state) => JsValue::String(state),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_add_buffer",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let mime = string_arg(args.get(1), "source buffer MIME type")?;
+                let buffer = sources_handle
+                    .add_source_buffer(id, &mime)
+                    .map_err(|error| JsError::new(error))?;
+                Ok(JsValue::Number(buffer as f64))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_remove_buffer",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                Ok(JsValue::Bool(sources_handle.remove_source_buffer(id, buffer)))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_end_of_stream",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let error = args
+                    .get(1)
+                    .and_then(JsValue::as_str)
+                    .unwrap_or("");
+                let error = if error.is_empty() { None } else { Some(error) };
+                Ok(JsValue::Bool(sources_handle.end_of_stream(id, error)))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_append",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                let byte_count = number_arg(args.get(2), "source buffer append size")?;
+                if byte_count < 0.0 || byte_count.fract() != 0.0 {
+                    return Err(JsError::new(
+                        "source buffer append size must be a non-negative integer",
+                    ));
+                }
+                sources_handle
+                    .append_buffer(id, buffer, byte_count as usize)
+                    .map_err(|error| JsError::new(error))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_remove_range",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                let start = number_arg(args.get(2), "source buffer range start")?;
+                let end = number_arg(args.get(3), "source buffer range end")?;
+                sources_handle
+                    .remove_buffer_range(id, buffer, start, end)
+                    .map_err(|error| JsError::new(error))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_abort",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                Ok(JsValue::Bool(sources_handle.abort_buffer(id, buffer)))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_buffer_mode",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                let mode = string_arg(args.get(2), "source buffer mode")?;
+                Ok(JsValue::Bool(
+                    sources_handle.set_source_buffer_mode(id, buffer, &mode),
+                ))
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_buffered",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                Ok(match sources_handle.buffered(id, buffer) {
+                    Some(text) => JsValue::String(text),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_buffer_info",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                Ok(match sources_handle.source_buffer_json(id, buffer) {
+                    Some(text) => JsValue::String(text),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let sources_handle = sources.clone();
+        runtime.define_host_function(
+            "__jawn_media_source_remove",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(JsValue::Bool(sources_handle.remove(id)))
+            }),
+        )?;
         runtime.eval(JAWNOS_MEDIA_SHIM_JS)?;
         Ok(())
     }
@@ -1428,6 +2018,106 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
   globalThis.jawnosAudio = {
     create: function () { return globalThis.jawnosMedia.create("audio"); }
   };
+  function sourceBuffered(text) {
+    var ranges = (text === null || text === undefined)
+      ? []
+      : JSON.parse(String(text));
+    return {
+      length: ranges.length,
+      start: function (index) { return ranges[index][0]; },
+      end: function (index) { return ranges[index][1]; }
+    };
+  }
+  globalThis.jawnosMediaSource = {
+    create: function () {
+      var id = Number(__jawn_media_source_create());
+      var source = {
+        _id: id,
+        _buffers: [],
+        addSourceBuffer: function (mime) {
+          var mimeText = String(mime);
+          var bufferId = Number(__jawn_media_source_add_buffer(source._id, mimeText));
+          var buffer = {
+            id: bufferId,
+            mimeType: mimeText,
+            appendBuffer: function (data) {
+              var length = 0;
+              if (data && typeof data.byteLength === "number") { length = data.byteLength; }
+              else if (data && typeof data.length === "number") { length = data.length; }
+              return __jawn_media_source_append(source._id, bufferId, Number(length) || 0);
+            },
+            remove: function (start, end) {
+              return __jawn_media_source_remove_range(
+                source._id, bufferId, Number(start) || 0, Number(end) || 0
+              );
+            },
+            abort: function () {
+              return __jawn_media_source_abort(source._id, bufferId);
+            }
+          };
+          Object.defineProperty(buffer, "buffered", {
+            get: function () {
+              return sourceBuffered(__jawn_media_source_buffered(source._id, bufferId));
+            }
+          });
+          Object.defineProperty(buffer, "updating", {
+            get: function () {
+              var info = __jawn_media_source_buffer_info(source._id, bufferId);
+              return info === null ? false : !!JSON.parse(String(info)).updating;
+            }
+          });
+          Object.defineProperty(buffer, "mode", {
+            get: function () {
+              var info = __jawn_media_source_buffer_info(source._id, bufferId);
+              return info === null ? "segments" : String(JSON.parse(String(info)).mode);
+            },
+            set: function (value) {
+              __jawn_media_source_buffer_mode(source._id, bufferId, String(value));
+            }
+          });
+          source._buffers.push(buffer);
+          return buffer;
+        },
+        removeSourceBuffer: function (buffer) {
+          var bufferId = buffer && buffer.id !== undefined ? buffer.id : Number(buffer);
+          var removed = !!__jawn_media_source_remove_buffer(source._id, bufferId);
+          if (removed) {
+            for (var i = source._buffers.length - 1; i >= 0; i -= 1) {
+              if (source._buffers[i].id === bufferId) { source._buffers.splice(i, 1); }
+            }
+          }
+          return removed;
+        },
+        endOfStream: function (error) {
+          var name = error === undefined || error === null ? "" : String(error);
+          return !!__jawn_media_source_end_of_stream(source._id, name);
+        },
+        remove: function () { return __jawn_media_source_remove(source._id); }
+      };
+      Object.defineProperty(source, "sourceBuffers", {
+        get: function () { return source._buffers.slice(); }
+      });
+      Object.defineProperty(source, "readyState", {
+        get: function () {
+          var state = __jawn_media_source_ready_state(source._id);
+          return state === null ? "closed" : String(state);
+        }
+      });
+      Object.defineProperty(source, "duration", {
+        get: function () {
+          var value = __jawn_media_source_duration(source._id);
+          return value === null || value === undefined ? NaN : Number(value);
+        },
+        set: function (value) {
+          __jawn_media_source_set_duration(source._id, Number(value));
+        }
+      });
+      return source;
+    }
+  };
+  if (!globalThis.MediaSource) {
+    globalThis.MediaSource = globalThis.jawnosMediaSource;
+  }
 })();
 "#;
 
@@ -2035,6 +2725,221 @@ mod tests {
                 &[id.into(), 2000.0.into(), 2000.0.into(), 0.0.into()],
             )
             .is_err());
+    }
+
+    #[test]
+    fn media_source_shim_appends_removes_and_ends() {
+        let mut source = MediaSource::new(1);
+        assert_eq!(source.ready_state(), "closed");
+        assert_eq!(source.duration(), None);
+        assert!(!source.end_of_stream(), "a closed source cannot end");
+        assert!(!source.set_duration(-1.0));
+        assert!(source.set_duration(12.5));
+        assert_eq!(source.duration(), Some(12.5));
+        assert!(source.add_source_buffer("  ").is_err());
+        let buffer = source.add_source_buffer("video/mp4").unwrap();
+        assert_eq!(buffer, 1);
+        assert_eq!(source.ready_state(), "open");
+        let audio = source.add_source_buffer("audio/mp4").unwrap();
+        assert_eq!(audio, 2);
+        assert_eq!(source.source_buffer_count(), 2);
+        assert!(source.remove_source_buffer(audio));
+        assert!(!source.remove_source_buffer(audio));
+        assert_eq!(source.source_buffer_count(), 1);
+        assert_eq!(source.source_buffer(buffer).unwrap().mime_type(), "video/mp4");
+        assert_eq!(source.source_buffer(buffer).unwrap().mode(), "segments");
+        assert!(source.set_source_buffer_mode(buffer, "sequence"));
+        assert_eq!(source.source_buffer(buffer).unwrap().mode(), "sequence");
+        assert!(!source.set_source_buffer_mode(buffer, "weird"));
+        assert_eq!(source.buffered(buffer), Some(&[][..]));
+        assert!(source.append_buffer(buffer, 1000).is_ok());
+        assert_eq!(source.buffered(buffer), Some(&[(0.0, 1.0)][..]));
+        assert!(source.append_buffer(buffer, 500).is_ok());
+        assert_eq!(source.buffered(buffer), Some(&[(0.0, 1.5)][..]));
+        assert!(source.append_buffer(buffer, 1500).is_ok());
+        assert_eq!(source.buffered(buffer), Some(&[(0.0, 3.0)][..]));
+        assert_eq!(source.source_buffer(buffer).unwrap().byte_count(), 3000);
+        assert!(source.remove_buffer_range(buffer, 0.5, 1.5).is_ok());
+        assert_eq!(
+            source.buffered(buffer),
+            Some(&[(0.0, 0.5), (1.5, 3.0)][..])
+        );
+        assert!(source.remove_buffer_range(buffer, -1.0, 1.0).is_err());
+        assert!(source.remove_buffer_range(buffer, 2.0, 1.0).is_err());
+        assert!(source.remove_buffer_range(buffer, 100.0, 200.0).is_ok());
+        assert_eq!(
+            source.buffered(buffer),
+            Some(&[(0.0, 0.5), (1.5, 3.0)][..])
+        );
+        assert!(source.abort_buffer(buffer));
+        assert_eq!(source.buffered(buffer), Some(&[][..]));
+        assert_eq!(source.source_buffer(buffer).unwrap().byte_count(), 0);
+        assert!(!source.abort_buffer(99));
+        assert!(source.append_buffer(buffer, 2000).is_ok());
+        assert_eq!(source.buffered(buffer), Some(&[(0.0, 2.0)][..]));
+        assert!(source.end_of_stream());
+        assert_eq!(source.ready_state(), "ended");
+        assert!(!source.end_of_stream());
+        assert!(source.append_buffer(buffer, 10).is_err());
+        assert!(source.add_source_buffer("video/webm").is_err());
+
+        let mut failed = MediaSource::new(2);
+        let buffer = failed.add_source_buffer("video/mp4").unwrap();
+        assert!(!failed.end_of_stream_with_error("unknown"));
+        assert!(failed.end_of_stream_with_error("network"));
+        assert_eq!(failed.ready_state(), "closed");
+        assert_eq!(failed.end_error(), Some("network"));
+        assert!(failed.remove_source_buffer(buffer));
+        assert_eq!(failed.source_buffer_count(), 0);
+
+        let hub = MediaHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("addSourceBuffer"))
+            .expect("the MediaSource shim is installed");
+        for needle in [
+            "jawnosMediaSource",
+            "appendBuffer",
+            "endOfStream",
+            "removeSourceBuffer",
+            "sourceBuffers",
+            "readyState",
+            "__jawn_media_source_buffered",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the media shim");
+        }
+        let source = runtime
+            .call_global("__jawn_media_source_create", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_media_source_ready_state", &[source.into()])
+                .unwrap(),
+            JsValue::String("closed".to_string())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_source_set_duration",
+                    &[source.into(), 30.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_media_source_duration", &[source.into()])
+                .unwrap(),
+            JsValue::Number(30.0)
+        );
+        let buffer = runtime
+            .call_global(
+                "__jawn_media_source_add_buffer",
+                &[source.into(), "video/mp4".into()],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_media_source_ready_state", &[source.into()])
+                .unwrap(),
+            JsValue::String("open".to_string())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_source_append",
+                    &[source.into(), buffer.into(), 1000.0.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let buffered = runtime
+            .call_global(
+                "__jawn_media_source_buffered",
+                &[source.into(), buffer.into()],
+            )
+            .unwrap();
+        assert_eq!(buffered.as_str().unwrap(), "[[0,1]]");
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_source_remove_range",
+                    &[source.into(), buffer.into(), 0.25.into(), 0.75.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let buffered = runtime
+            .call_global(
+                "__jawn_media_source_buffered",
+                &[source.into(), buffer.into()],
+            )
+            .unwrap();
+        assert_eq!(buffered.as_str().unwrap(), "[[0,0.25],[0.75,1]]");
+        let info = runtime
+            .call_global(
+                "__jawn_media_source_buffer_info",
+                &[source.into(), buffer.into()],
+            )
+            .unwrap();
+        let info = info.as_str().unwrap();
+        assert!(info.contains("\"mimeType\":\"video/mp4\""), "{info}");
+        assert!(info.contains("\"bytes\":1000"), "{info}");
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_source_buffer_mode",
+                    &[source.into(), buffer.into(), "sequence".into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_source_end_of_stream",
+                    &[source.into(), "".into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_media_source_ready_state", &[source.into()])
+                .unwrap(),
+            JsValue::String("ended".to_string())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_source_remove_buffer",
+                    &[source.into(), buffer.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_media_source_remove", &[source.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_source_buffered",
+                    &[source.into(), buffer.into()],
+                )
+                .unwrap(),
+            JsValue::Null
+        );
     }
 
     #[test]

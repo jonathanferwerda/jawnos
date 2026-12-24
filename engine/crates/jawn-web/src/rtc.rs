@@ -191,6 +191,8 @@ pub struct RtcDataChannel {
     pub state: DataChannelState,
     pub messages: Vec<String>,
     pub received: Vec<String>,
+    pub binary_messages: Vec<Vec<u8>>,
+    pub received_binary: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -604,6 +606,8 @@ impl RtcConnection {
                 state,
                 messages: Vec::new(),
                 received: Vec::new(),
+                binary_messages: Vec::new(),
+                received_binary: Vec::new(),
             },
         );
         Ok(id)
@@ -653,6 +657,70 @@ impl RtcConnection {
         Ok(())
     }
 
+    /// Queue a binary message on an open data channel.
+    pub fn send_data_channel_binary(
+        &mut self,
+        channel_id: u32,
+        payload: &[u8],
+    ) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        if payload.len() > MAX_DATA_CHANNEL_MESSAGE_BYTES {
+            return Err(RtcError::MessageTooLarge(payload.len()));
+        }
+        let channel = self
+            .data_channels
+            .get_mut(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        if channel.state != DataChannelState::Open {
+            return Err(RtcError::InvalidState(format!(
+                "data channel is {}",
+                channel.state.as_str()
+            )));
+        }
+        channel.binary_messages.push(payload.to_vec());
+        self.messages_sent += 1;
+        self.bytes_sent += payload.len() as u64;
+        Ok(())
+    }
+
+    /// Deliver a binary message into an open data channel's receive queue.
+    pub fn receive_data_channel_binary(
+        &mut self,
+        channel_id: u32,
+        payload: &[u8],
+    ) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        if payload.len() > MAX_DATA_CHANNEL_MESSAGE_BYTES {
+            return Err(RtcError::MessageTooLarge(payload.len()));
+        }
+        let channel = self
+            .data_channels
+            .get_mut(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        if channel.state != DataChannelState::Open {
+            return Err(RtcError::InvalidState(format!(
+                "data channel is {}",
+                channel.state.as_str()
+            )));
+        }
+        channel.received_binary.push(payload.to_vec());
+        self.messages_received += 1;
+        self.bytes_received += payload.len() as u64;
+        Ok(())
+    }
+
+    /// Drain the pending received binary messages for a data channel.
+    pub fn take_data_channel_binary_messages(
+        &mut self,
+        channel_id: u32,
+    ) -> Result<Vec<Vec<u8>>, RtcError> {
+        let channel = self
+            .data_channels
+            .get_mut(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        Ok(std::mem::take(&mut channel.received_binary))
+    }
+
     /// Drain the pending received messages for a data channel.
     pub fn take_data_channel_messages(&mut self, channel_id: u32) -> Result<Vec<String>, RtcError> {
         let channel = self
@@ -668,7 +736,13 @@ impl RtcConnection {
             .data_channels
             .get(&channel_id)
             .ok_or(RtcError::UnknownDataChannel(channel_id))?;
-        Ok(channel.messages.iter().map(|message| message.len()).sum())
+        let text: usize = channel.messages.iter().map(|message| message.len()).sum();
+        let binary: usize = channel
+            .binary_messages
+            .iter()
+            .map(|payload| payload.len())
+            .sum();
+        Ok(text + binary)
     }
 
     fn channel_state_json(&self, channel_id: u32) -> Result<String, RtcError> {
@@ -678,13 +752,23 @@ impl RtcConnection {
             .ok_or(RtcError::UnknownDataChannel(channel_id))?;
         Ok(format!(
             "{{\"id\":{},\"label\":{},\"ordered\":{},\"readyState\":\"{}\",\
-             \"bufferedAmount\":{},\"received\":{}}}",
+             \"bufferedAmount\":{},\"received\":{},\"receivedBinary\":{}}}",
             channel.id,
             json_quote(&channel.label),
             channel.ordered,
             channel.state.as_str(),
-            channel.messages.iter().map(|message| message.len()).sum::<usize>(),
-            channel.received.len()
+            channel
+                .messages
+                .iter()
+                .map(|message| message.len())
+                .sum::<usize>()
+                + channel
+                    .binary_messages
+                    .iter()
+                    .map(|payload| payload.len())
+                    .sum::<usize>(),
+            channel.received.len(),
+            channel.received_binary.len()
         ))
     }
 
@@ -1014,6 +1098,38 @@ impl RtcHub {
     ) -> Result<(), RtcError> {
         self.with_connection(id, |connection| {
             connection.receive_data_channel(channel_id, message)
+        })
+    }
+
+    pub fn send_data_channel_binary(
+        &self,
+        id: u32,
+        channel_id: u32,
+        payload: &[u8],
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.send_data_channel_binary(channel_id, payload)
+        })
+    }
+
+    pub fn receive_data_channel_binary(
+        &self,
+        id: u32,
+        channel_id: u32,
+        payload: &[u8],
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.receive_data_channel_binary(channel_id, payload)
+        })
+    }
+
+    pub fn take_data_channel_binary_messages(
+        &self,
+        id: u32,
+        channel_id: u32,
+    ) -> Result<Vec<Vec<u8>>, RtcError> {
+        self.with_connection(id, |connection| {
+            connection.take_data_channel_binary_messages(channel_id)
         })
     }
 
@@ -1458,6 +1574,46 @@ impl RtcHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_rtc_send_binary",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let channel = u32_arg(args.get(1), "data channel id")?;
+                let text = string_arg(args.get(2), "binary data channel payload")?;
+                let payload = crate::pins::decode_base64(&text)
+                    .ok_or_else(|| JsError::new("binary data channel payload is not base64"))?;
+                hub.send_data_channel_binary(id, channel, &payload)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_receive_binary",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let channel = u32_arg(args.get(1), "data channel id")?;
+                let text = string_arg(args.get(2), "binary data channel payload")?;
+                let payload = crate::pins::decode_base64(&text)
+                    .ok_or_else(|| JsError::new("binary data channel payload is not base64"))?;
+                hub.receive_data_channel_binary(id, channel, &payload)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_take_binary_messages",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let channel = u32_arg(args.get(1), "data channel id")?;
+                let messages = hub
+                    .take_data_channel_binary_messages(id, channel)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(binary_messages_json(&messages)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_rtc_capture_frame",
             Box::new(move |args| {
                 let track = u32_arg(args.first(), "capture track id")?;
@@ -1518,6 +1674,58 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
   function promise(fn) {
     try { return Promise.resolve(fn()); }
     catch (error) { return Promise.reject(error); }
+  }
+  function base64FromBytes(bytes) {
+    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var out = "";
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 255;
+      var b1 = i + 1 < bytes.length ? (bytes[i + 1] & 255) : 0;
+      var b2 = i + 2 < bytes.length ? (bytes[i + 2] & 255) : 0;
+      out += alphabet.charAt(b0 >> 2);
+      out += alphabet.charAt(((b0 & 3) << 4) | (b1 >> 4));
+      out += i + 1 < bytes.length
+        ? alphabet.charAt(((b1 & 15) << 2) | (b2 >> 6)) : "=";
+      out += i + 2 < bytes.length ? alphabet.charAt(b2 & 63) : "=";
+    }
+    return out;
+  }
+  function base64FromData(data) {
+    if (data === null || data === undefined) { return ""; }
+    if (typeof data === "string") { return data; }
+    if (typeof Uint8Array !== "undefined") {
+      if (typeof data.byteLength === "number" && typeof data.length !== "number") {
+        return base64FromBytes(new Uint8Array(data));
+      }
+      if (data instanceof Uint8Array) { return base64FromBytes(data); }
+    }
+    return base64FromBytes(data);
+  }
+  function bytesFromBase64(text) {
+    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var lookup = {};
+    for (var index = 0; index < alphabet.length; index += 1) {
+      lookup[alphabet.charAt(index)] = index;
+    }
+    var clean = String(text);
+    while (clean.length > 0 && clean.charAt(clean.length - 1) === "=") {
+      clean = clean.substring(0, clean.length - 1);
+    }
+    var bytes = [];
+    var value = 0;
+    var bits = 0;
+    for (var i = 0; i < clean.length; i += 1) {
+      var digit = lookup[clean.charAt(i)];
+      if (digit === undefined) { continue; }
+      value = (value << 6) | digit;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        bytes.push((value >> bits) & 255);
+      }
+    }
+    if (typeof Uint8Array !== "undefined") { return new Uint8Array(bytes); }
+    return bytes;
   }
   function listen(target, type, fn, options) {
     if (typeof fn !== "function") { return; }
@@ -1647,14 +1855,28 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
         id: id,
         label: String(label),
         ordered: ordered,
+        binaryType: "arraybuffer",
         readyState: "open",
         _listeners: {},
         onmessage: null,
         onopen: null,
         onclose: null,
-        send: function (data) { __jawn_rtc_send_data(self._id, id, String(data)); },
+        send: function (data) {
+          if (typeof data === "string") {
+            __jawn_rtc_send_data(self._id, id, data);
+          } else {
+            __jawn_rtc_send_binary(self._id, id, base64FromData(data));
+          }
+        },
+        sendBinary: function (data) {
+          return !!__jawn_rtc_send_binary(self._id, id, base64FromData(data));
+        },
         receive: function (message) {
-          __jawn_rtc_receive_data(self._id, id, String(message));
+          if (typeof message === "string") {
+            __jawn_rtc_receive_data(self._id, id, message);
+          } else {
+            __jawn_rtc_receive_binary(self._id, id, base64FromData(message));
+          }
           return this.dispatchMessages();
         },
         dispatchMessages: function () {
@@ -1665,7 +1887,14 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
             var list = (this._listeners.message || []).slice();
             for (var j = 0; j < list.length; j++) { list[j].call(this, event); }
           }
-          return raw.length;
+          var binary = JSON.parse(String(__jawn_rtc_take_binary_messages(self._id, id)));
+          for (var k = 0; k < binary.length; k++) {
+            var bevent = { type: "message", data: bytesFromBase64(binary[k]), target: this, currentTarget: this };
+            if (typeof this.onmessage === "function") { this.onmessage.call(this, bevent); }
+            var blist = (this._listeners.message || []).slice();
+            for (var m = 0; m < blist.length; m++) { blist[m].call(this, bevent); }
+          }
+          return raw.length + binary.length;
         },
         state: function () {
           return JSON.parse(String(__jawn_rtc_channel_state(self._id, id)));
@@ -1819,6 +2048,20 @@ fn messages_json(messages: &[String]) -> String {
             out.push(',');
         }
         out.push_str(&json_quote(message));
+    }
+    out.push(']');
+    out
+}
+
+fn binary_messages_json(messages: &[Vec<u8>]) -> String {
+    let mut out = String::from("[");
+    for (index, message) in messages.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        out.push_str(&crate::pins::base64_encode(message));
+        out.push('"');
     }
     out.push(']');
     out
@@ -2146,6 +2389,152 @@ mod tests {
             hub.take_data_channel_messages(caller, channel + 9),
             Err(RtcError::UnknownDataChannel(_))
         ));
+    }
+
+    #[test]
+    fn rtc_binary_data_channels_queue_cap_and_host_seam() {
+        let hub = RtcHub::new();
+        let caller = hub.create_connection();
+        let callee = hub.create_connection();
+        let offer = hub.create_offer(caller).unwrap();
+        let answer = answer_for(&hub, callee, &offer.sdp);
+        hub.set_remote_description(caller, DescriptionKind::Answer, &answer)
+            .unwrap();
+        let channel = hub.create_data_channel(caller, "binary", true).unwrap();
+        hub.send_data_channel_binary(caller, channel, &[1, 2, 3, 4])
+            .unwrap();
+        hub.send_data_channel(caller, channel, "hi").unwrap();
+        assert_eq!(hub.buffered_amount(caller, channel).unwrap(), 6);
+        hub.receive_data_channel_binary(caller, channel, &[9, 8, 7])
+            .unwrap();
+        hub.receive_data_channel(caller, channel, "text").unwrap();
+        assert_eq!(
+            hub.take_data_channel_binary_messages(caller, channel)
+                .unwrap(),
+            vec![vec![9, 8, 7]]
+        );
+        assert!(hub
+            .take_data_channel_binary_messages(caller, channel)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            hub.take_data_channel_messages(caller, channel).unwrap(),
+            vec!["text"]
+        );
+        assert!(matches!(
+            hub.send_data_channel_binary(
+                caller,
+                channel,
+                &vec![0u8; MAX_DATA_CHANNEL_MESSAGE_BYTES + 1]
+            ),
+            Err(RtcError::MessageTooLarge(_))
+        ));
+        let state = hub.channel_state(caller, channel).unwrap();
+        assert!(state.contains("\"receivedBinary\":0"), "{state}");
+        let stats = hub.stats(caller).unwrap();
+        assert_eq!(stats.messages_sent, 2);
+        assert_eq!(stats.messages_received, 2);
+        assert_eq!(stats.bytes_sent, 6);
+        assert_eq!(stats.bytes_received, 7);
+
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("createDataChannel"))
+            .expect("the RTC shim is installed");
+        for needle in [
+            "__jawn_rtc_send_binary",
+            "__jawn_rtc_receive_binary",
+            "__jawn_rtc_take_binary_messages",
+            "bytesFromBase64",
+            "base64FromData",
+            "binaryType",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the RTC shim");
+        }
+        let connection = runtime
+            .call_global("__jawn_rtc_create", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let callee = runtime
+            .call_global("__jawn_rtc_create", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let offer = runtime
+            .call_global("__jawn_rtc_create_offer", &[connection.into()])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        runtime
+            .call_global(
+                "__jawn_rtc_set_remote_description",
+                &[callee.into(), "offer".into(), offer.into()],
+            )
+            .unwrap();
+        let answer = runtime
+            .call_global("__jawn_rtc_create_answer", &[callee.into()])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        runtime
+            .call_global(
+                "__jawn_rtc_set_remote_description",
+                &[connection.into(), "answer".into(), answer.into()],
+            )
+            .unwrap();
+        let channel = runtime
+            .call_global(
+                "__jawn_rtc_create_data_channel",
+                &[connection.into(), "pipe".into(), true.into()],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let payload = crate::pins::base64_encode(&[1u8, 2, 3, 4]);
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_rtc_send_binary",
+                    &[connection.into(), channel.into(), payload.clone().into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_rtc_receive_binary",
+                    &[connection.into(), channel.into(), payload.clone().into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let taken = runtime
+            .call_global(
+                "__jawn_rtc_take_binary_messages",
+                &[connection.into(), channel.into()],
+            )
+            .unwrap();
+        assert_eq!(taken.as_str().unwrap(), "[\"AQIDBA==\"]");
+        let empty = runtime
+            .call_global(
+                "__jawn_rtc_take_binary_messages",
+                &[connection.into(), channel.into()],
+            )
+            .unwrap();
+        assert_eq!(empty.as_str().unwrap(), "[]");
+        assert!(runtime
+            .call_global(
+                "__jawn_rtc_send_binary",
+                &[connection.into(), channel.into(), "!!!".into()],
+            )
+            .is_err());
     }
 
     #[test]
