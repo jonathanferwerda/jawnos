@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7126 - engine: jawn-web CSS vertical margin collapsing
 - v0.1.7125 - office: formula functions IFERROR COUNTIF COUNTIFS AVERAGEIF AVERAGEIFS
 - v0.1.7124 - engine: jawn-web accessibility describedby and landmark roles
 - v0.1.7123 - office: guard private documents on read, save, revision, restore, export and list routes

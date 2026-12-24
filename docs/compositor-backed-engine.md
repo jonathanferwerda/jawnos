@@ -1501,6 +1501,12 @@ channel) remain.
   (`ua_typography_sets_heading_sizes_margins_and_list_indent`,
   `ua_typography_renders_heading_hr_and_list_indent`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 vertical margin collapsing landed 2026-12-23:** `src/layout.rs`
+  collapses adjacent block siblings' vertical margins to the larger of the
+  previous bottom margin and the next top margin, while inline content resets
+  the adjacent margin chain. Tests:
+  `adjacent_block_margins_collapse_to_the_larger` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

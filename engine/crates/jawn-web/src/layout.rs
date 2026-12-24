@@ -448,6 +448,7 @@ impl<'a> Layout<'a> {
         let mut cursor = 0i32;
         let mut inline: Vec<InlineItem> = Vec::new();
         let mut spans: Vec<InlineSpan> = Vec::new();
+        let mut prev_margin_bottom = 0i32;
         for child in children {
             match child {
                 HtmlNode::Text(text) => {
@@ -511,6 +512,7 @@ impl<'a> Layout<'a> {
                                 out,
                             );
                             inline.clear();
+                            prev_margin_bottom = 0;
                         }
                         if style.clear != Clear::None {
                             let cleared = self.floats.borrow().clear_y(style.clear, y + cursor);
@@ -550,10 +552,16 @@ impl<'a> Layout<'a> {
                                 out,
                             );
                             inline.clear();
+                            prev_margin_bottom = 0;
                         }
                         if style.clear != Clear::None {
                             let cleared = self.floats.borrow().clear_y(style.clear, y + cursor);
                             cursor = cursor.max(cleared - y);
+                        }
+                        let margin_top =
+                            resolve_edges(style.margin, style.margin_percent, width).top;
+                        if prev_margin_bottom > 0 && margin_top > 0 {
+                            cursor -= prev_margin_bottom.min(margin_top);
                         }
                         let mut next = ancestors.to_vec();
                         next.push(element);
@@ -589,6 +597,8 @@ impl<'a> Layout<'a> {
                                 }
                             }
                         }
+                        prev_margin_bottom =
+                            resolve_edges(style.margin, style.margin_percent, width).bottom;
                         cursor += moved;
                     } else if style.display == Display::InlineBlock {
                         let atomic =
@@ -3105,6 +3115,20 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn adjacent_block_margins_collapse_to_the_larger() {
+        let document = parse("<div class=\"a\"></div><div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".a { height: 4px; margin-bottom: 6px; background: #ff0000; } \
+             .b { height: 4px; margin-top: 10px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 20, 30);
+        assert_eq!(frame.pixel(1, 3), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(1, 13), Color::WHITE);
+        assert_eq!(frame.pixel(1, 14), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(1, 20), Color::WHITE);
     }
 
     #[test]
