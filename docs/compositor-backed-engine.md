@@ -1386,6 +1386,15 @@ channel) remain.
   `matches_tree_resolves_nth_child_and_of_type`,
   `selector_nth_and_type_pseudo_classes_follow_live_dom`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 selector :lang and attribute flags landed 2026-12-23:** `src/css.rs`
+  parses the attribute selector `i`/`s` case flags (`[type="text" i]` compares
+  ASCII case-insensitively across `=`, `~=`, `^=`, `$=`, `*=`) and `:lang(en,
+  fr)`; `SelectorTarget::language` resolves the nearest `lang` attribute for
+  the parsed tree (`ElementTreeTarget` walks its ancestors) and the live DOM
+  (`DomTarget` walks ancestors). Tests: the crate's
+  `parses_and_matches_attribute_flags_and_lang`,
+  `selector_lang_and_attribute_flags_follow_the_live_dom` and
+  `t/2105-jawn-web-engine.t`.
 - **A9 accessibility tree landed 2026-12-23:** `src/accessibility.rs` builds an
   `AccessibilityNode` tree (`Role`, `name`, `description`, `level`, `value`,
   `checked`, `selected`, `expanded`, `disabled`/`required`/`readonly`,

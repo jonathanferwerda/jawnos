@@ -421,6 +421,9 @@ is green; their builds are comparisons, not the base.
    `:first-of-type`/`:last-of-type`/`:only-of-type`, `:only-child`, `:root`
    and `:is()`/`:where()` pseudo-classes with specificity; parsed-tree and live
    DOM targets resolve child/type positions.
+   **A2 selector :lang and attribute flags landed 2026-12-23:** attribute
+   selectors accept the `i` (case-insensitive) and `s` flags, and `:lang()`
+   resolves the nearest `lang` attribute on both selector targets.
    **A9 accessibility tree landed 2026-12-23:** `src/accessibility.rs` derives
    roles, accessible names, states and focus from the live DOM
    (`build_accessibility_tree`, `Page::accessibility_tree`), omitting hidden

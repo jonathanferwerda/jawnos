@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7140 - engine: jawn-web CSS :lang and attribute selector flags
 - v0.1.7139 - office: on-disk CSV/TSV export for unsealed documents
 - v0.1.7138 - compositor: opt-in native coordinator bar launch and host staging
 - v0.1.7137 - intelligence: claim board reads from the coding agent host

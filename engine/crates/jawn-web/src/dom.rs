@@ -1511,6 +1511,15 @@ impl SelectorTarget for DomTarget<'_> {
         Some((index + 1, siblings.len()))
     }
 
+    fn language(&self) -> Option<String> {
+        for id in std::iter::once(self.node).chain(self.dom.ancestors(self.node)) {
+            if let Some(lang) = self.dom.attr(id, "lang") {
+                return Some(lang.to_string());
+            }
+        }
+        None
+    }
+
     fn is_empty(&self) -> bool {
         self.dom.children(self.node).iter().all(|&child| {
             matches!(self.dom.kind(child), Some(NodeKind::Comment(_)))
@@ -2062,5 +2071,25 @@ mod tests {
         assert_eq!(dom.next_sibling(before), Some(before2));
         assert_eq!(dom.next_sibling(before2), Some(a));
         assert_eq!(dom.previous_sibling(a), Some(before2));
+    }
+
+    #[test]
+    fn selector_lang_and_attribute_flags_follow_the_live_dom() {
+        let dom = Dom::parse(
+            "<html lang=\"en-GB\"><body>\
+             <p id=\"a\" lang=\"fr\">x</p><p id=\"b\">y</p>\
+             <input id=\"c\" type=\"TEXT\"></body></html>",
+        );
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        assert!(dom.matches(a, "p:lang(fr)"));
+        assert!(!dom.matches(a, "p:lang(en)"));
+        assert!(!dom.matches(b, "p:lang(fr)"));
+        assert!(dom.matches(b, "p:lang(en)"));
+        assert_eq!(dom.query_selector("input[type=\"text\" i]"), Some(c));
+        assert!(!dom.matches(c, "input[type=\"text\"]"));
+        assert!(dom.matches(c, "input[type=\"text\" i]"));
+        assert_eq!(dom.query_selector("p:lang(fr)"), Some(a));
     }
 }

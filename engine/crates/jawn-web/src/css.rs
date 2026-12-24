@@ -68,6 +68,11 @@ pub trait SelectorTarget {
         None
     }
 
+    /// `:lang()`: the nearest `lang` attribute value for this element.
+    fn language(&self) -> Option<String> {
+        None
+    }
+
     /// `:required`: an input, select or textarea with the `required` attribute.
     fn is_required(&self) -> bool {
         false
@@ -127,6 +132,10 @@ impl SelectorTarget for Element {
 
     fn attribute(&self, name: &str) -> Option<&str> {
         self.attr(name)
+    }
+
+    fn language(&self) -> Option<String> {
+        self.attr("lang").map(str::to_string)
     }
 
     fn is_checked(&self) -> bool {
@@ -198,6 +207,8 @@ pub struct AttributeSelector {
     pub name: String,
     pub operator: AttributeOperator,
     pub value: Option<String>,
+    /// The `i` flag: ASCII case-insensitive value comparison.
+    pub case_insensitive: bool,
 }
 
 impl AttributeSelector {
@@ -208,6 +219,12 @@ impl AttributeSelector {
         let Some(expected) = &self.value else {
             return true;
         };
+        let (actual_cmp, expected_cmp): (String, String) = if self.case_insensitive {
+            (actual.to_ascii_lowercase(), expected.to_ascii_lowercase())
+        } else {
+            (actual.to_string(), expected.clone())
+        };
+        let (actual, expected) = (actual_cmp.as_str(), expected_cmp.as_str());
         match self.operator {
             AttributeOperator::Exists => true,
             AttributeOperator::Equals => actual == expected,
@@ -218,7 +235,7 @@ impl AttributeSelector {
             AttributeOperator::Prefix => actual.starts_with(expected),
             AttributeOperator::Suffix => actual.ends_with(expected),
             AttributeOperator::Substring => {
-                !expected.is_empty() && actual.contains(expected.as_str())
+                !expected.is_empty() && actual.contains(expected)
             }
         }
     }
@@ -309,6 +326,7 @@ pub enum PseudoClass {
     Not(Box<CompoundSelector>),
     Is(Vec<CompoundSelector>),
     Where(Vec<CompoundSelector>),
+    Lang(Vec<String>),
 }
 
 impl PseudoClass {
@@ -358,6 +376,12 @@ impl PseudoClass {
             PseudoClass::Is(list) | PseudoClass::Where(list) => {
                 list.iter().any(|compound| compound.matches(element))
             }
+            PseudoClass::Lang(languages) => element.language().map_or(false, |tag| {
+                let lower = tag.trim().to_ascii_lowercase();
+                languages
+                    .iter()
+                    .any(|want| lower == *want || lower.starts_with(&format!("{want}-")))
+            }),
         }
     }
 
@@ -668,6 +692,17 @@ impl SelectorTarget for ElementTreeTarget<'_> {
             .iter()
             .position(|child| std::ptr::eq(*child, self.element))?;
         Some((index + 1, siblings.len()))
+    }
+
+    fn language(&self) -> Option<String> {
+        if let Some(lang) = self.element.attr("lang") {
+            return Some(lang.to_string());
+        }
+        self.ancestors
+            .iter()
+            .rev()
+            .find_map(|ancestor| ancestor.attr("lang"))
+            .map(str::to_string)
     }
 
     fn is_empty(&self) -> bool {
@@ -1418,6 +1453,21 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
                     PseudoClass::Where(list)
                 });
                 index = close + 1;
+            } else if name == "lang" {
+                if index >= bytes.len() || bytes[index] != b'(' {
+                    return None;
+                }
+                let close = find_matching_paren(word, index)?;
+                let languages: Vec<String> = word[index + 1..close]
+                    .split(',')
+                    .map(|part| part.trim().to_ascii_lowercase())
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                if languages.is_empty() {
+                    return None;
+                }
+                selector.pseudos.push(PseudoClass::Lang(languages));
+                index = close + 1;
             } else if matches!(
                 name.as_str(),
                 "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type"
@@ -1575,6 +1625,7 @@ fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
             name,
             operator: AttributeOperator::Exists,
             value: None,
+            case_insensitive: false,
         });
     }
     let (operator, raw_value) = if let Some(value) = rest.strip_prefix("~=") {
@@ -1591,18 +1642,27 @@ fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
         return None;
     };
     let raw_value = raw_value.trim();
-    let value = if raw_value.len() >= 2
-        && ((raw_value.starts_with('"') && raw_value.ends_with('"'))
-            || (raw_value.starts_with('\'') && raw_value.ends_with('\'')))
-    {
-        &raw_value[1..raw_value.len() - 1]
+    let (value, flag) = if raw_value.starts_with('"') || raw_value.starts_with('\'') {
+        let quote = raw_value.as_bytes()[0] as char;
+        let rest = &raw_value[1..];
+        let close = rest.find(quote)?;
+        (&rest[..close], rest[close + 1..].trim())
     } else {
-        raw_value
+        let mut parts = raw_value.splitn(2, char::is_whitespace);
+        let value = parts.next().unwrap_or("");
+        let flag = parts.next().unwrap_or("").trim();
+        (value, flag)
+    };
+    let case_insensitive = match flag.to_ascii_lowercase().as_str() {
+        "" | "s" => false,
+        "i" => true,
+        _ => return None,
     };
     Some(AttributeSelector {
         name,
         operator,
         value: Some(crate::html::decode_entities(value)),
+        case_insensitive,
     })
 }
 
@@ -2010,5 +2070,79 @@ mod tests {
         let unbounded = el("input", &[("type", "number"), ("value", "5")]);
         assert!(!in_range.matches(&unbounded, &[]));
         assert!(!out_of_range.matches(&unbounded, &[]));
+    }
+
+    #[test]
+    fn parses_and_matches_attribute_flags_and_lang() {
+        let insensitive = Selector::parse("input[type=\"Text\" i]").unwrap();
+        assert!(insensitive.matches(&el("input", &[("type", "TEXT")]), &[]));
+        assert!(insensitive.matches(&el("input", &[("type", "text")]), &[]));
+        let sensitive = Selector::parse("input[type=Text]").unwrap();
+        assert!(sensitive.matches(&el("input", &[("type", "Text")]), &[]));
+        assert!(!sensitive.matches(&el("input", &[("type", "text")]), &[]));
+        let explicit = Selector::parse("[data-x=Value s]").unwrap();
+        assert!(explicit.matches(&el("div", &[("data-x", "Value")]), &[]));
+        assert!(!explicit.matches(&el("div", &[("data-x", "value")]), &[]));
+        assert!(Selector::parse("div[data-x~=\"Foo\" i]")
+            .unwrap()
+            .matches(&el("div", &[("data-x", "bar foo BAZ")]), &[]));
+        assert!(Selector::parse("a[href^=\"HTTP\" i]")
+            .unwrap()
+            .matches(&el("a", &[("href", "http://x")]), &[]));
+        assert!(Selector::parse("a[href$=\".PDF\" i]")
+            .unwrap()
+            .matches(&el("a", &[("href", "a.pdf")]), &[]));
+        assert!(Selector::parse("a[href*=\"OK\" i]")
+            .unwrap()
+            .matches(&el("a", &[("href", "token")]), &[]));
+        assert!(!Selector::parse("a[href*=\"OK\" i]")
+            .unwrap()
+            .matches(&el("a", &[("href", "nope")]), &[]));
+        assert!(Selector::parse("[data-x=value q]").is_none());
+        assert!(Selector::parse("[data-x=\"unterminated i]").is_none());
+
+        assert!(Selector::parse("p:lang(fr)")
+            .unwrap()
+            .matches(&el("p", &[("lang", "FR")]), &[]));
+        assert!(Selector::parse("p:lang(fr)")
+            .unwrap()
+            .matches(&el("p", &[("lang", "fr-CA")]), &[]));
+        assert!(!Selector::parse("p:lang(fr)")
+            .unwrap()
+            .matches(&el("p", &[("lang", "en")]), &[]));
+        assert!(Selector::parse("p:lang(en, fr)")
+            .unwrap()
+            .matches(&el("p", &[("lang", "fr")]), &[]));
+        assert!(Selector::parse(":lang()").is_none());
+        assert!(Selector::parse(":lang(en").is_none());
+
+        let mut html_el = el("html", &[("lang", "en-GB")]);
+        let mut div = el("div", &[]);
+        div.children
+            .push(HtmlNode::Element(el("p", &[("lang", "fr")])));
+        div.children.push(HtmlNode::Element(el("p", &[])));
+        html_el.children.push(HtmlNode::Element(div));
+        let div_ref = match &html_el.children[0] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        let fr = match &div_ref.children[0] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        let inherited = match &div_ref.children[1] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        let ancestors = [&html_el, div_ref];
+        assert!(Selector::parse("p:lang(fr)")
+            .unwrap()
+            .matches_tree(fr, &ancestors));
+        assert!(Selector::parse("p:lang(en)")
+            .unwrap()
+            .matches_tree(inherited, &ancestors));
+        assert!(!Selector::parse("p:lang(fr)")
+            .unwrap()
+            .matches_tree(inherited, &ancestors));
     }
 }
