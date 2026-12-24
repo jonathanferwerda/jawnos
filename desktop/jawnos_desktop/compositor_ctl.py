@@ -39,6 +39,32 @@ def output_enable(name, enabled, path=None):
     return compositor_ipc.output_enable(name, enabled, path=path)
 
 
+def window_action(con_id, name, path=None):
+    """Run one window action, including compositor minimize and restore."""
+    try:
+        cid = int(con_id)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad window"}
+    if cid <= 0:
+        return {"ok": False, "error": "bad window"}
+    action = str(name or "").strip().lower()
+    if action in ("minimize", "restore"):
+        command = "minimize %d" % cid
+        if action == "restore":
+            command += " 0"
+        res = compositor_ipc.request(command, path=path)
+        if not res.get("ok"):
+            return {"ok": False,
+                    "error": res.get("error") or "could not reach the window"}
+        if action == "restore":
+            compositor_ipc.request("focus %d" % cid, path=path)
+        return {"ok": True, "id": cid, "action": action}
+    answer = compositor_ipc.action(cid, action, path=path)
+    if answer.get("ok"):
+        answer.setdefault("action", action)
+    return answer
+
+
 def parse_mode(text):
     """Parse a WxH mode string; returns (width, height) or None."""
     value = str(text or "").strip().lower()
@@ -96,6 +122,34 @@ def main(argv=None):
     out.add_argument("value", nargs="?", help="mode as WxH or scale as a number, e.g. 1366x768 or 1.5")
     out.add_argument("--socket", default=None,
                      help="compositor IPC socket path")
+    win = sub.add_parser("window", help="run an action on one window")
+    win.add_argument("id", help="native window id")
+    win.add_argument("action", choices=("focus", "close", "fullscreen",
+                                       "floating", "minimize", "restore"))
+    win.add_argument("--socket", default=None,
+                     help="compositor IPC socket path")
+    desk = sub.add_parser("desk", help="switch to a JawnOS desk")
+    desk.add_argument("desk", help="desk number")
+    desk.add_argument("--socket", default=None,
+                      help="compositor IPC socket path")
+    cycle = sub.add_parser("cycle", help="cycle the focused window")
+    cycle.add_argument("direction", nargs="?", default="1",
+                       choices=("1", "-1"))
+    cycle.add_argument("--socket", default=None,
+                       help="compositor IPC socket path")
+    snap = sub.add_parser("snapshot", help="capture one window as a PPM")
+    snap.add_argument("id", help="native window id")
+    snap.add_argument("path", help="destination PPM path")
+    snap.add_argument("scale", nargs="?", type=int, default=1,
+                      help="pixel scale 1..4 (default 1)")
+    snap.add_argument("--socket", default=None,
+                      help="compositor IPC socket path")
+    shot = sub.add_parser("screenshot", help="capture one output as a PPM")
+    shot.add_argument("path", help="destination PPM path")
+    shot.add_argument("output", nargs="?", default=None,
+                      help="output name (default the first output)")
+    shot.add_argument("--socket", default=None,
+                      help="compositor IPC socket path")
     args = parser.parse_args(argv)
 
     if args.command == "outputs":
@@ -146,6 +200,18 @@ def main(argv=None):
         else:
             answer = output_enable(args.name, args.setting == "enable",
                                    path=args.socket)
+    elif args.command == "window":
+        answer = window_action(args.id, args.action, path=args.socket)
+    elif args.command == "desk":
+        answer = compositor_ipc.switch_desk(args.desk, path=args.socket)
+    elif args.command == "cycle":
+        answer = compositor_ipc.cycle(int(args.direction), path=args.socket)
+    elif args.command == "snapshot":
+        answer = compositor_ipc.snapshot(args.id, args.path, scale=args.scale,
+                                         ipc_path=args.socket)
+    elif args.command == "screenshot":
+        answer = compositor_ipc.screenshot(args.path, output=args.output,
+                                           ipc_path=args.socket)
     else:
         answer = compositor_ipc.status(path=args.socket)
 
@@ -165,6 +231,13 @@ def main(argv=None):
             sys.stdout.write("%s %s\n" % (
                 answer.get("name", args.name),
                 "enabled" if answer.get("enabled") else "disabled"))
-    elif args.command == "status":
+    elif args.command == "window":
+        sys.stdout.write("%s %s\n" % (args.action,
+                                       answer.get("id", args.id)))
+    elif args.command == "desk":
+        sys.stdout.write("desk %s\n" % answer.get("desk", args.desk))
+    elif args.command == "cycle":
+        sys.stdout.write("cycled %s\n" % args.direction)
+    elif args.command in ("snapshot", "screenshot", "status"):
         sys.stdout.write(json.dumps(answer) + "\n")
     return 0

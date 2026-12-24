@@ -519,7 +519,10 @@ render/effect layer; it is not a Sway fork.
   <name> scale <S>`/`output <name> enable|disable` wrap them.
   `jawnos-display` detects the compositor socket and uses that pair for
   `--once`/`--list`/`--cycle`/`--watch` at session start and from the key
-  binding (Sway keeps `swaymsg`, X11 keeps `xrandr`). Tests:
+  binding (Sway keeps `swaymsg`, X11 keeps `xrandr`). `jawnos-compositor-ctl`
+  also drives windows (`window <id> focus|close|fullscreen|floating|minimize|restore`),
+  `desk <n>`, `cycle [1|-1]`, `snapshot <id> <path> [scale]` and
+  `screenshot <path> [output]` over the same socket. Tests:
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
   `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_jawnos_display.py`.
 - **Next slices:** retiring the coordinator WebEngine page (the engine

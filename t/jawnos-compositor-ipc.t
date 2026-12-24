@@ -204,6 +204,15 @@ like($client, qr/^def output_scale\(name, scale, path=None, timeout=2\.0\):/m,
 like($ctl_py, qr/sub\.add_parser\("outputs"/, 'compositor-ctl prints outputs');
 like($ctl_py, qr/sub\.add_parser\("output"/, 'and sets an output mode');
 like($ctl_py, qr/def parse_scale\(text\):/, 'and parses a scale factor');
+like($ctl_py, qr/^def window_action\(con_id, name, path=None\):/m,
+	'and runs one window action');
+like($ctl_py, qr/sub\.add_parser\("window"/, 'with the window subcommand');
+like($ctl_py, qr/sub\.add_parser\("desk"/, 'a desk subcommand');
+like($ctl_py, qr/sub\.add_parser\("cycle"/, 'a cycle subcommand');
+like($ctl_py, qr/sub\.add_parser\("snapshot"/, 'a per-window snapshot subcommand');
+like($ctl_py, qr/sub\.add_parser\("screenshot"/, 'and a whole-output screenshot subcommand');
+like($ctl_py, qr/compositor_ipc\.switch_desk\(/, 'desk switches go through the client');
+like($ctl_py, qr/compositor_ipc\.snapshot\(/, 'snapshots go through the client');
 like($display, qr/COMPOSITOR_SOCKET=/, 'jawnos-display finds the compositor socket');
 like($display, qr/^compositor_once\(\) \{/m, 'and configures outputs through the compositor');
 like($display, qr/^compositor_enable_output\(\) \{/m,

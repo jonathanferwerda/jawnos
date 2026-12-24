@@ -703,5 +703,88 @@ class OutputTests(unittest.TestCase):
             fake.close()
 
 
+class CtlWindowActionTests(unittest.TestCase):
+    def test_ctl_window_focus_and_minimize_and_restore(self):
+        fake = FakeCompositor([{"ok": True, "id": 7}])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "window", "7", "focus", "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, ["focus 7"])
+            self.assertIn("focus 7", out.getvalue())
+        finally:
+            fake.close()
+        fake = FakeCompositor([{"ok": True}])
+        try:
+            self.assertEqual(compositor_ctl.main([
+                "window", "7", "minimize", "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, ["minimize 7"])
+        finally:
+            fake.close()
+        fake = FakeCompositor([{"ok": True}, {"ok": True}])
+        try:
+            self.assertEqual(compositor_ctl.main([
+                "window", "7", "restore", "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, ["minimize 7 0", "focus 7"])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ctl.window_action(0, "focus")["error"],
+                         "bad window")
+        self.assertEqual(compositor_ctl.window_action("x", "focus")["error"],
+                         "bad window")
+
+    def test_ctl_desk_and_cycle(self):
+        fake = FakeCompositor([{"ok": True, "desk": 3}, {"ok": True}])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "desk", "3", "--socket", fake.path]), 0)
+                self.assertEqual(compositor_ctl.main([
+                    "cycle", "-1", "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, ["desk 3", "cycle -1"])
+            self.assertIn("desk 3", out.getvalue())
+            self.assertIn("cycled -1", out.getvalue())
+        finally:
+            fake.close()
+
+    def test_ctl_snapshot_and_screenshot(self):
+        snap = {"ok": True, "id": 7, "path": "/tmp/a.ppm", "width": 800,
+                "height": 600, "x": 0, "y": 30, "scale": 2}
+        shot = {"ok": True, "path": "/tmp/s.ppm", "width": 1280,
+                "height": 720, "x": 0, "y": 0}
+        fake = FakeCompositor([snap, shot])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "snapshot", "7", "/tmp/a.ppm", "2", "--socket",
+                    fake.path]), 0)
+                self.assertEqual(compositor_ctl.main([
+                    "screenshot", "/tmp/s.ppm", "HDMI-1", "--socket",
+                    fake.path]), 0)
+            self.assertEqual(fake.requests, [
+                "snapshot 7 /tmp/a.ppm 2",
+                "screenshot /tmp/s.ppm HDMI-1",
+            ])
+            lines = [json.loads(line) for line in out.getvalue().splitlines()]
+            self.assertEqual(lines[0]["width"], 800)
+            self.assertEqual(lines[1]["path"], "/tmp/s.ppm")
+        finally:
+            fake.close()
+
+    def test_ctl_window_failure_is_reported(self):
+        fake = FakeCompositor([{"ok": False, "error": "no such window"}])
+        err = io.StringIO()
+        try:
+            with mock.patch("sys.stderr", err):
+                self.assertEqual(compositor_ctl.main([
+                    "window", "7", "close", "--socket", fake.path]), 1)
+            self.assertIn("no such window", err.getvalue())
+        finally:
+            fake.close()
+
+
 if __name__ == "__main__":
     unittest.main()
