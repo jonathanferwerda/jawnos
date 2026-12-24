@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7237 - ide: use the cursor set for the disabled claim controls (fixes t/217 on the trunk)
+- companion: anchor the speech bubble to the soft keyboard/IME on android and webui
 - v0.1.7236 - roadmap slices: dependency and path scheduling, start ready slices
 - v0.1.7235 - engine: jawn-web A4.8.3b native jQuery effects, wrapping, queue and load
 - v0.1.7234 - mcp: survey rows in Configure -> Plat -> Coding and a repeat-answer breaker
