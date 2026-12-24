@@ -771,4 +771,13 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-transform landed 2026-12-23/,
 	'and the acceptance plan records text-transform');
 
+like(read_file("$crate/src/cache.rs"),
+	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,
+	'the cache derives heuristic freshness from Last-Modified');
+like($doc, qr/A5 cache heuristic freshness landed 2026-12-23/,
+	'and the design note records cache heuristic freshness');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 cache heuristic freshness landed 2026-12-23/,
+	'and the acceptance plan records cache heuristic freshness');
+
 done_testing();

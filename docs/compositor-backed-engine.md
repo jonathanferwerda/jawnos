@@ -1276,6 +1276,14 @@ channel) remain.
   (`parses_text_transform_and_inherits_it`,
   `text_transform_changes_painted_text_and_inherits`) and
   `t/2105-jawn-web-engine.t`.
+- **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
+  response with `Last-Modified` and no explicit freshness a heuristic lifetime
+  of 10% of its age at store time (capped at one day); `Cache-Control`
+  `max-age`/`Expires` still win and a future `Last-Modified` yields no
+  heuristic (stored only for revalidation). Tests: the crate's cache tests
+  (`heuristic_freshness_uses_ten_percent_of_last_modified_age`,
+  `explicit_freshness_overrides_heuristic_and_future_last_modified_is_not_fresh`)
+  and `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,

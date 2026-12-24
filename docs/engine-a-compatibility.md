@@ -386,6 +386,9 @@ is green; their builds are comparisons, not the base.
    `max-height` clamp content heights.
    **A3 text-transform landed 2026-12-23:** `text-transform` is parsed and
    inherited and applied to block, inline, flex and grid text.
+   **A5 cache heuristic freshness landed 2026-12-23:** a response without
+   explicit freshness gets 10% of its `Last-Modified` age (capped at one day)
+   as a heuristic lifetime; explicit headers still override it.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

@@ -252,6 +252,19 @@ impl HttpCache {
             .and_then(parse_http_date)
         {
             Some(expires)
+        } else if let Some(last_modified) = last_modified.as_deref().and_then(parse_http_date) {
+            // Heuristic freshness: 10% of the time since Last-Modified,
+            // capped at one day.
+            if last_modified < now {
+                let heuristic = ((now - last_modified) / 10).min(86_400);
+                if heuristic > 0 {
+                    Some(now.saturating_add(heuristic))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -847,6 +860,63 @@ mod tests {
         assert_eq!(cached.text(), "body v1");
         assert!(cached.from_cache);
         assert_eq!(requests.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn heuristic_freshness_uses_ten_percent_of_last_modified_age() {
+        let lm_text = "Sun, 06 Nov 1994 08:49:37 GMT";
+        let lm = parse_http_date(lm_text).unwrap();
+        let now = lm + 1000;
+        let url = "https://example.com/heuristic";
+        let cache = HttpCache::new();
+        let resp = response(200, &[("last-modified", lm_text)], "heuristic body");
+        cache.store(&request(url, &[]), &resp, now);
+        match cache.lookup("GET", url, &HeaderMap::new(), now + 50) {
+            CacheLookup::Fresh(response) => assert_eq!(response.text(), "heuristic body"),
+            other => panic!("expected heuristic fresh hit, got {other:?}"),
+        }
+        match cache.lookup("GET", url, &HeaderMap::new(), now + 101) {
+            CacheLookup::Revalidate { last_modified, .. } => {
+                assert_eq!(last_modified.as_deref(), Some(lm_text))
+            }
+            other => panic!("expected revalidate after heuristic, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn explicit_freshness_overrides_heuristic_and_future_last_modified_is_not_fresh() {
+        let lm_text = "Sun, 06 Nov 1994 08:49:37 GMT";
+        let lm = parse_http_date(lm_text).unwrap();
+        let now = lm + 1000;
+        let url = "https://example.com/explicit";
+        let cache = HttpCache::new();
+        let resp = response(
+            200,
+            &[
+                ("last-modified", lm_text),
+                ("cache-control", "max-age=5"),
+            ],
+            "body",
+        );
+        cache.store(&request(url, &[]), &resp, now);
+        match cache.lookup("GET", url, &HeaderMap::new(), now + 4) {
+            CacheLookup::Fresh(_) => {}
+            other => panic!("expected fresh within max-age, got {other:?}"),
+        }
+        match cache.lookup("GET", url, &HeaderMap::new(), now + 6) {
+            CacheLookup::Revalidate { .. } => {}
+            other => panic!("expected revalidate after max-age, got {other:?}"),
+        }
+
+        let future = "Sun, 06 Nov 1994 09:20:37 GMT";
+        let cache = HttpCache::new();
+        let url = "https://example.com/future";
+        let resp = response(200, &[("last-modified", future)], "body");
+        cache.store(&request(url, &[]), &resp, now);
+        match cache.lookup("GET", url, &HeaderMap::new(), now + 1) {
+            CacheLookup::Revalidate { .. } => {}
+            other => panic!("expected revalidate for future Last-Modified, got {other:?}"),
+        }
     }
 
     #[test]
