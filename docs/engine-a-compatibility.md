@@ -255,6 +255,9 @@ is green; their builds are comparisons, not the base.
    the first legend of a disabled fieldset stays enabled, disabled optgroups
    disable options, and single selects expose `selected_index`/
    `set_selected_index` and explicit clearing.
+   **A2 form reset breadth started 2026-12-23:** `reset_form` clears all
+   live state of form-owned controls, including `form="..."` controls
+   outside the form.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

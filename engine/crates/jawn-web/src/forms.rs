@@ -1373,7 +1373,9 @@ impl Dom {
     }
 
     /// Reset a form's controls: dispatch a cancelable `reset`, then drop the
-    /// edited state back to the markup defaults.
+    /// edited state (value, checked/file state, selection, IME preedit and
+    /// custom validity) of every form-owned control — including controls
+    /// associated by `form="..."` outside the form — back to markup defaults.
     pub fn reset_form(&mut self, form: NodeId) -> bool {
         if self.tag(form) != Some("form") {
             return false;
@@ -1385,10 +1387,10 @@ impl Dom {
         if event.default_prevented {
             return false;
         }
-        let subtree = self.descendants(form);
+        let controls = self.form_elements(form);
         let mut changed = false;
-        for node in subtree {
-            if self.form_state.remove(&node).is_some() {
+        for control in controls {
+            if self.form_state.remove(&control).is_some() {
                 changed = true;
             }
         }
@@ -3084,5 +3086,68 @@ mod tests {
         assert!(data.contains(&("l2".to_string(), String::new())));
         assert!(!data.iter().any(|(name, _)| name == "in" || name == "before"));
         assert!(data.contains(&("s".to_string(), "2".to_string())));
+    }
+
+    #[test]
+    fn reset_form_clears_associated_outside_controls_and_all_state() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"a\" name=\"a\" value=\"orig\"><input id=\"c\" type=\"checkbox\" name=\"c\" checked><input id=\"file\" name=\"doc\" type=\"file\"><textarea id=\"t\" name=\"t\">txt</textarea></form>\
+             <input id=\"out\" name=\"out\" form=\"f\" value=\"ext\"><input id=\"other\" name=\"other\" value=\"keep\">",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let a = dom.get_element_by_id("a").unwrap();
+        let checkbox = dom.get_element_by_id("c").unwrap();
+        let file = dom.get_element_by_id("file").unwrap();
+        let textarea = dom.get_element_by_id("t").unwrap();
+        let out = dom.get_element_by_id("out").unwrap();
+        let other = dom.get_element_by_id("other").unwrap();
+
+        dom.set_value(a, "changed");
+        dom.set_checked(checkbox, false);
+        dom.set_files(file, &["p.pdf"]);
+        dom.set_selection(textarea, 0, 2);
+        dom.composition_start(textarea);
+        dom.composition_update(textarea, "か");
+        dom.set_custom_validity(a, "taken");
+        dom.set_value(out, "changed-out");
+        dom.set_value(other, "changed-other");
+        dom.focus(a);
+        dom.edit_value(a, "dirty");
+        assert_eq!(dom.composition_text(textarea), Some("か".to_string()));
+        assert_eq!(dom.value(out), Some("changed-out".to_string()));
+
+        let change_seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = change_seen.clone();
+        dom.add_event_listener(form, "change", false, move |event, _| {
+            sink.borrow_mut().push(event.detail.clone().unwrap_or_default());
+        });
+        assert!(dom.reset_form(form));
+        assert_eq!(dom.value(a), Some("orig".to_string()));
+        assert!(dom.checked(checkbox));
+        assert!(dom.files(file).is_empty());
+        assert_eq!(dom.value(file), Some(String::new()));
+        assert_eq!(dom.value(textarea), Some("txt".to_string()));
+        assert_eq!(dom.composition_text(textarea), None);
+        assert_eq!(dom.selection(textarea), Some(Selection::caret(3)));
+        assert!(dom.validity(a).unwrap().valid(), "custom validity cleared");
+        assert_eq!(dom.value(out), Some("ext".to_string()), "form= control outside resets");
+        assert_eq!(
+            dom.value(other),
+            Some("changed-other".to_string()),
+            "an unrelated control keeps its state"
+        );
+        dom.blur();
+        assert!(change_seen.borrow().is_empty(), "reset cleared the dirty flag");
+
+        let blocked = Rc::new(RefCell::new(false));
+        let flag = blocked.clone();
+        dom.add_event_listener(form, "reset", false, move |event, _| {
+            *flag.borrow_mut() = true;
+            event.prevent_default();
+        });
+        dom.set_value(out, "blocked");
+        assert!(!dom.reset_form(form));
+        assert!(*blocked.borrow());
+        assert_eq!(dom.value(out), Some("blocked".to_string()));
     }
 }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7039 - engine: jawn-web A2 form reset covers associated controls and full state
 - v0.1.7038 - engine: jawn-web text line-height support
 - v0.1.7037 - engine: jawn-web WebSocket subprotocols and close reason
 - v0.1.7036 - stage: delete runs and configurable run retention

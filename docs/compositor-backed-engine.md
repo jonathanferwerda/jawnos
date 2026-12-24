@@ -995,6 +995,14 @@ channel) remain.
   an empty list clears a single select. Tests: the crate's forms test
   (`fieldset_legend_stays_enabled_and_optgroups_disable_options`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 form reset breadth started 2026-12-23:** `Dom::reset_form` clears the
+  full live state (value, checked/file state, selection, IME preedit, custom
+  validity and the dirty flag) of every form-owned control, including
+  controls associated through `form="..."` outside the form, while leaving
+  unrelated controls untouched; a cancelable `reset` event still runs first.
+  Tests: the crate's forms test
+  (`reset_form_clears_associated_outside_controls_and_all_state`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
