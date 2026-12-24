@@ -926,6 +926,15 @@ channel) remain.
   (`submitter_name_value_enctype_target_choose_the_submission`,
   `submission_encodes_urlencoded_multipart_and_text_plain_bodies`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 input event payloads started 2026-12-23:** `Event` gains
+  `input_type`/`data` (`with_input_type`/`with_data`); `beforeinput` and
+  `input` from `insert_text`, `delete_*`, printable `key_down` and IME
+  commits carry `InputEvent.inputType` (`insertText`,
+  `deleteContentBackward`, `deleteContentForward`, `insertCompositionText`)
+  and the inserted data, while `detail` stays the new value. Tests: the
+  crate's events/forms tests (`input_event_fields_ride_the_event`,
+  `beforeinput_and_input_carry_input_type_and_data`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

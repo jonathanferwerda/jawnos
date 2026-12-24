@@ -16,7 +16,8 @@
 //! url/email checks, `set_custom_validity`) and `check_validity`/
 //! `report_validity` dispatch non-bubbling `invalid` events. `submit_form_with`
 //! honours submitter overrides and `enctype`/`target`, and `FormSubmission`
-//! encodes urlencoded, multipart and text/plain request bodies.
+//! encodes urlencoded, multipart and text/plain request bodies. Input edits
+//! carry `InputEvent.inputType`/`data` on their `beforeinput`/`input` events.
 
 use crate::dom::{Dom, NodeId};
 use crate::events::{Event, Modifiers};
@@ -429,12 +430,32 @@ impl Dom {
         if self.tag(node) == Some("input") && self.input_type(node) == "file" {
             return false;
         }
+        self.apply_user_value(node, value, None, None)
+    }
+
+    fn apply_user_value(
+        &mut self,
+        node: NodeId,
+        value: String,
+        input_type: Option<&str>,
+        data: Option<&str>,
+    ) -> bool {
         let changed = self.set_value(node, value.clone());
         if changed {
             if let Some(state) = self.form_state.get_mut(&node) {
                 state.dirty = true;
             }
-            self.dispatch_value_event(node, "input", &value);
+            let mut event = Event::new("input")
+                .with_bubbles(true)
+                .with_cancelable(false)
+                .with_detail(value);
+            if let Some(input_type) = input_type {
+                event = event.with_input_type(input_type);
+            }
+            if let Some(data) = data {
+                event = event.with_data(data);
+            }
+            self.dispatch_event(node, event);
         }
         changed
     }
@@ -533,13 +554,19 @@ impl Dom {
     /// a cancelable `beforeinput`, update the value, dispatch `input` and move
     /// the caret after the inserted text.
     pub fn insert_text(&mut self, node: NodeId, text: &str) -> bool {
+        self.insert_text_with(node, text, "insertText")
+    }
+
+    fn insert_text_with(&mut self, node: NodeId, text: &str, input_type: &str) -> bool {
         if !self.is_text_editable(node) || text.is_empty() {
             return false;
         }
         let before = Event::new("beforeinput")
             .with_bubbles(true)
             .with_cancelable(true)
-            .with_detail("insertText");
+            .with_detail(input_type)
+            .with_input_type(input_type)
+            .with_data(text);
         if self.dispatch_event(node, before).default_prevented {
             return false;
         }
@@ -550,7 +577,7 @@ impl Dom {
         next.push_str(text);
         next.extend(chars[selection.end..].iter());
         let caret = selection.start + text.chars().count();
-        let changed = self.edit_value(node, next);
+        let changed = self.apply_user_value(node, next, Some(input_type), Some(text));
         if let Some(state) = self.form_state.get_mut(&node) {
             state.selection = Some(Selection::caret(caret));
         }
@@ -590,13 +617,14 @@ impl Dom {
         let before = Event::new("beforeinput")
             .with_bubbles(true)
             .with_cancelable(true)
-            .with_detail(input_type);
+            .with_detail(input_type)
+            .with_input_type(input_type);
         if self.dispatch_event(node, before).default_prevented {
             return false;
         }
         let mut next: String = chars[..start].iter().collect();
         next.extend(chars[end..].iter());
-        let changed = self.edit_value(node, next);
+        let changed = self.apply_user_value(node, next, Some(input_type), None);
         if let Some(state) = self.form_state.get_mut(&node) {
             state.selection = Some(Selection::caret(caret));
         }
@@ -662,7 +690,7 @@ impl Dom {
                 .with_detail(text.to_string()),
         );
         if !text.is_empty() {
-            self.insert_text(node, text);
+            self.insert_text_with(node, text, "insertCompositionText");
         }
         true
     }
@@ -2730,5 +2758,46 @@ mod tests {
              --BOUND--\r\n"
         );
         assert_eq!(multipart.encode("BOUND"), multipart.to_multipart("BOUND"));
+    }
+
+    #[test]
+    fn beforeinput_and_input_carry_input_type_and_data() {
+        let mut dom = Dom::parse("<form id=\"f\"><input id=\"t\" name=\"t\" value=\"ab\"></form>");
+        let form = dom.get_element_by_id("f").unwrap();
+        let input = dom.get_element_by_id("t").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        for kind in ["beforeinput", "input"] {
+            let sink = events.clone();
+            dom.add_event_listener(form, kind, false, move |event, _| {
+                sink.borrow_mut().push(format!(
+                    "{}:{}:{:?}:{:?}:{:?}",
+                    event.kind,
+                    event.detail.clone().unwrap_or_default(),
+                    event.input_type,
+                    event.data,
+                    event.target
+                ));
+            });
+        }
+        assert!(dom.set_selection(input, 1, 1));
+        assert!(dom.insert_text(input, "XY"));
+        assert!(dom.delete_backward(input));
+        assert!(dom.composition_start(input));
+        assert!(dom.composition_update(input, "日"));
+        assert!(dom.composition_commit(input, "日"));
+        let target = format!("Some({input})");
+        assert_eq!(dom.value(input), Some("aX日b".to_string()));
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                format!("beforeinput:insertText:Some(\"insertText\"):Some(\"XY\"):{target}"),
+                format!("input:aXYb:Some(\"insertText\"):Some(\"XY\"):{target}"),
+                format!("beforeinput:deleteContentBackward:Some(\"deleteContentBackward\"):None:{target}"),
+                format!("input:aXb:Some(\"deleteContentBackward\"):None:{target}"),
+                format!("beforeinput:insertCompositionText:Some(\"insertCompositionText\"):Some(\"日\"):{target}"),
+                format!("input:aX日b:Some(\"insertCompositionText\"):Some(\"日\"):{target}"),
+            ],
+            "input events carry inputType and data and keep the original target"
+        );
     }
 }

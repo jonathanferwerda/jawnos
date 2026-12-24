@@ -232,6 +232,8 @@ is green; their builds are comparisons, not the base.
    `FormSubmission` carries `enctype`/`target` and encodes urlencoded,
    text/plain and multipart bodies; `submit_form_with` includes the submitter
    name/value and attribute overrides.
+   **A2 input event payloads started 2026-12-23:** `Event` gains
+   `input_type`/`data`; `beforeinput`/`input` carry `inputType` and data.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

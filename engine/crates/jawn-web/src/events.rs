@@ -86,6 +86,10 @@ pub struct Event {
     pub key: Option<String>,
     /// Keyboard modifiers for key events.
     pub modifiers: Modifiers,
+    /// `InputEvent.inputType` for `beforeinput`/`input` events.
+    pub input_type: Option<String>,
+    /// `InputEvent.data` (inserted/deleted text) for input events.
+    pub data: Option<String>,
 }
 
 impl Event {
@@ -106,6 +110,8 @@ impl Event {
             detail: None,
             key: None,
             modifiers: Modifiers::default(),
+            input_type: None,
+            data: None,
         }
     }
 
@@ -136,6 +142,16 @@ impl Event {
 
     pub fn with_modifiers(mut self, modifiers: Modifiers) -> Event {
         self.modifiers = modifiers;
+        self
+    }
+
+    pub fn with_input_type(mut self, input_type: impl Into<String>) -> Event {
+        self.input_type = Some(input_type.into());
+        self
+    }
+
+    pub fn with_data(mut self, data: impl Into<String>) -> Event {
+        self.data = Some(data.into());
         self
     }
 
@@ -592,5 +608,31 @@ mod tests {
         assert_eq!(event.modifiers, modifiers);
         assert_eq!(*seen.borrow(), vec!["keydown:a:CS".to_string()]);
         assert_eq!(Modifiers::new(), Modifiers::default());
+    }
+
+    #[test]
+    fn input_event_fields_ride_the_event() {
+        let mut dom = Dom::parse("<input id=\"field\">");
+        let field = dom.get_element_by_id("field").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = seen.clone();
+        dom.add_event_listener(field, "beforeinput", false, move |event, _| {
+            sink.borrow_mut().push(format!(
+                "{}:{:?}:{:?}",
+                event.kind, event.input_type, event.data
+            ));
+        });
+        let event = dom.dispatch_event(
+            field,
+            Event::new("beforeinput")
+                .with_input_type("insertText")
+                .with_data("ab"),
+        );
+        assert_eq!(event.input_type.as_deref(), Some("insertText"));
+        assert_eq!(event.data.as_deref(), Some("ab"));
+        assert_eq!(
+            *seen.borrow(),
+            vec!["beforeinput:Some(\"insertText\"):Some(\"ab\")".to_string()]
+        );
     }
 }
