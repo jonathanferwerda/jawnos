@@ -359,6 +359,10 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthInitiative' for qw(health_initiative
 # state, shared by scripts/agent_write_mcp.pl and the Coding agent's run loop.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Coding' for qw(coding_claim_agent coding_claim_messages_note);
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::ClaimMessages' for qw(claim_message_priority claim_message_is_piggyback claim_message_matches_agent claim_message_age_text claim_message_messages_dir claim_message_delivered_dir claim_message_delivered_path claim_message_delivered_read claim_message_delivered_save claim_message_suffix claim_message_unread claim_message_take claim_message_common_dir claim_message_git);
+# The MCP server's survey budget: read turns and minutes per thread scope
+# before a write is required, required directly by scripts/agent_write_mcp.pl
+# like Domain/PrivacyFilter.pm.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::McpSurvey' for qw(mcp_survey_num mcp_survey_limits mcp_survey_tool_kind mcp_survey_intent mcp_survey_step mcp_survey_turns_used mcp_survey_minutes_used mcp_survey_verdict mcp_survey_note mcp_survey_refusal);
 
 our $AUTOLOAD;
 sub AUTOLOAD {

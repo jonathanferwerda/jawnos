@@ -51,6 +51,11 @@ $CLAIM_MESSAGE_MODULE = $ENV{'JAWNOS_CLAIM_MESSAGE_MODULE'} if defined $ENV{'JAW
 # redirect - without booting the house. Fails closed when it cannot load.
 my $URL_GUARD_MODULE = "$REPO/lib/JawnOS/Domain/UrlPublic.pm";
 $URL_GUARD_MODULE = $ENV{'JAWNOS_URL_GUARD_MODULE'} if defined $ENV{'JAWNOS_URL_GUARD_MODULE'} && length $ENV{'JAWNOS_URL_GUARD_MODULE'};
+# The survey budget rules (pure core Perl, Domain/McpSurvey.pm), required
+# directly like PrivacyFilter so the server never boots the house. Missing or
+# broken fails open: a budget problem must not take every tool down.
+my $MCP_SURVEY_MODULE = "$REPO/lib/JawnOS/Domain/McpSurvey.pm";
+$MCP_SURVEY_MODULE = $ENV{'JAWNOS_MCP_SURVEY_MODULE'} if defined $ENV{'JAWNOS_MCP_SURVEY_MODULE'} && length $ENV{'JAWNOS_MCP_SURVEY_MODULE'};
 # jawnos_fetch runs in a child process (this script's --fetch-json mode), so
 # Mojo::UserAgent and its process-global IOLoop never live in the server and
 # concurrent fetches do not serialize on a lock.
@@ -71,6 +76,11 @@ my %WHERE_LOOKED :shared;
 my %GREP_BOUNCED :shared;
 my %RUN_GREP_BOUNCED :shared;
 my $LOOKUP_LOCK :shared;
+# Per-scope survey budget state (read/run turns and minutes since the last
+# write, patch or claim), shared by the worker threads and keyed by the
+# thread's privacy scope; an empty key is a call without a scope.
+my %MCP_SURVEY :shared;
+my $MCP_SURVEY_LOCK :shared;
 # Tool rows are built on the worker thread and handed to one writer thread, so
 # a busy live database never lengthens a tool response and one SQLite
 # connection serves every row. The queue holds encoded row strings.
@@ -1154,11 +1164,12 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_privacy_scope',
-			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes.',
+			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch or claim); intent research declares a question-only thread that is counted but never refused.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					id => { type => 'string', description => 'A unique id for this agent thread (4-120 chars of letters, digits, . _ : -); omit to mint a random one' },
+					intent => { type => 'string', description => 'build (default): read/run tools are refused after the survey budget is spent until a write, patch or claim; research: a question-only thread with no build asked for, reads are never refused but still counted' },
 				},
 				additionalProperties => JSON::PP::false(),
 			},
@@ -4365,11 +4376,15 @@ sub mcp_time_snapshot {
 
 sub call_privacy_scope_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(id));
+	my $e = check_keys($args, qw(id intent));
 	return _bad_arg($e) if defined $e;
 	my $id = $args->{id};
 	if (defined $id && (!is_str($id) || !length $id)) {
 		return _bad_arg('id must be a non-empty string');
+	}
+	my $intent = $args->{intent};
+	if (defined $intent && (!is_str($intent) || ($intent ne 'build' && $intent ne 'research'))) {
+		return _bad_arg('intent must be "build" or "research"');
 	}
 	my $scope = defined $id ? privacy_scope_valid($id) : privacy_scope_mint();
 	unless (defined $scope) {
@@ -4379,6 +4394,7 @@ sub call_privacy_scope_tool {
 		lock($PRIVACY_LOCK);
 		$PRIVACY_SCOPE = $scope;
 	}
+	mcp_survey_declare($scope, $intent);
 	my $state = privacy_state($scope);
 	my $status = eval { subs::privacy_vault_status($scope) } || {};
 	my $vault = (ref $status eq 'HASH' && $status->{'enabled'}) ? 'on' : 'off';
@@ -4396,6 +4412,8 @@ sub call_privacy_scope_tool {
 	if (ref $time eq 'HASH' && $time->{'ok'}) {
 		$text .= "\nHouse time context:\n" . $time->{'line'} . "\n";
 	}
+	my $survey = mcp_survey_scope_line($scope);
+	$text .= "\n$survey\n" if length $survey;
 	return (tool_result($text, 0), undef);
 }
 
@@ -4936,7 +4954,153 @@ sub call_jobs_tool {
 	return job_run($root, $scope, @argv);
 }
 
+sub mcp_survey_module_loaded {
+	return 1 if defined &subs::mcp_survey_limits;
+	return 0 unless defined $MCP_SURVEY_MODULE && length $MCP_SURVEY_MODULE && -f $MCP_SURVEY_MODULE;
+	return eval { require $MCP_SURVEY_MODULE; 1 } ? 1 : 0;
+}
+
+# The clamped limits, each tunable by environment for tests or a machine:
+# JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD and JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD.
+sub mcp_survey_limits {
+	return undef unless mcp_survey_module_loaded();
+	my $l = eval {
+		subs::mcp_survey_limits({
+			turns_soft => $ENV{'JAWNOS_MCP_SURVEY_TURNS_SOFT'},
+			turns_hard => $ENV{'JAWNOS_MCP_SURVEY_TURNS_HARD'},
+			minutes_soft => $ENV{'JAWNOS_MCP_SURVEY_MINUTES_SOFT'},
+			minutes_hard => $ENV{'JAWNOS_MCP_SURVEY_MINUTES_HARD'},
+		})
+	};
+	return ref $l eq 'HASH' ? $l : undef;
+}
+
+sub mcp_survey_key {
+	my ($args) = @_;
+	my $scope = privacy_scope_arg($args);
+	return defined $scope ? $scope : '';
+}
+
+sub mcp_survey_state_get {
+	my ($key) = @_;
+	lock($MCP_SURVEY_LOCK);
+	my $raw = $MCP_SURVEY{$key};
+	return { turns => 0, started => 0, last => 0, intent => 'build' }
+		unless defined $raw && length $raw;
+	my ($t, $s, $l, $i) = split /\|/, $raw, 4;
+	return {
+		turns => (defined $t && $t =~ /^\d+$/) ? $t + 0 : 0,
+		started => (defined $s && $s =~ /^\d+(?:\.\d+)?$/) ? $s + 0 : 0,
+		last => (defined $l && $l =~ /^\d+(?:\.\d+)?$/) ? $l + 0 : 0,
+		intent => (defined $i && $i eq 'research') ? 'research' : 'build',
+	};
+}
+
+sub mcp_survey_state_put {
+	my ($key, $st) = @_;
+	return unless ref $st eq 'HASH';
+	my $turns = ($st->{'turns'} && $st->{'turns'} > 0) ? int($st->{'turns'}) : 0;
+	my $started = ($st->{'started'} && $st->{'started'} > 0) ? 0 + $st->{'started'} : 0;
+	my $last = ($st->{'last'} && $st->{'last'} > 0) ? 0 + $st->{'last'} : 0;
+	my $intent = (($st->{'intent'} // '') eq 'research') ? 'research' : 'build';
+	lock($MCP_SURVEY_LOCK);
+	if ($intent eq 'build' && !$turns && !$started) {
+		delete $MCP_SURVEY{$key};
+		return;
+	}
+	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent;
+}
+
+# Declare the intent of a thread scope (from jawnos_privacy_scope): research
+# keeps reads open after the hard limit; build (or no declaration) applies the
+# full budget. An omitted intent leaves an existing declaration alone.
+sub mcp_survey_declare {
+	my ($scope, $intent) = @_;
+	return unless mcp_survey_module_loaded() && defined $intent && length $intent;
+	my $key = defined $scope ? $scope : '';
+	my $st = mcp_survey_state_get($key);
+	$st->{'intent'} = $intent eq 'research' ? 'research' : 'build';
+	mcp_survey_state_put($key, $st);
+	return;
+}
+
+# The line jawnos_privacy_scope adds so a thread starts knowing its budget and
+# how to declare a question-only thread.
+sub mcp_survey_scope_line {
+	my ($scope) = @_;
+	my $limits = mcp_survey_limits();
+	return '' unless defined $limits;
+	my $key = defined $scope ? $scope : '';
+	my $st = mcp_survey_state_get($key);
+	my $intent = eval { subs::mcp_survey_intent($st) } // 'build';
+	$intent = 'build' unless defined $intent && length $intent;
+	return 'survey: ' . $limits->{'turns_hard'} . ' turns and ' . $limits->{'minutes_hard'}
+		. ' min of read/run time before a write is required (a write, patch or claim resets it);'
+		. ' intent: ' . $intent
+		. ($intent eq 'research' ? ' (no write required)'
+			: ' (pass intent "research" for a question-only thread that should not be refused a read)');
+}
+
+# Advance the budget for one tool call. Returns a hashref: kind, and either
+# refused (the read-side budget is spent: the caller shows this instead of the
+# tool answer) or note (the line appended to a read/run answer).
+sub mcp_survey_begin {
+	my ($name, $args) = @_;
+	return { kind => 'none' } unless mcp_survey_module_loaded();
+	my $kind = eval { subs::mcp_survey_tool_kind($name, $args) };
+	return { kind => 'none' } unless defined $kind && length $kind && $kind ne 'none';
+	my $limits = mcp_survey_limits();
+	return { kind => 'none' } unless defined $limits;
+	my $now = Time::HiRes::time();
+	my $key = mcp_survey_key($args);
+	my $st = mcp_survey_state_get($key);
+	if ($kind eq 'progress') {
+		my $new = eval { subs::mcp_survey_step($st, 'progress', $now) };
+		mcp_survey_state_put($key, $new) if ref $new eq 'HASH';
+		return { kind => 'progress' };
+	}
+	my $refusal = eval { subs::mcp_survey_refusal($st, $limits, $now) };
+	if (defined $refusal && length $refusal) {
+		return { kind => 'read', refused => $refusal };
+	}
+	my $new = eval { subs::mcp_survey_step($st, 'read', $now, $ENV{'JAWNOS_MCP_SURVEY_TURN_GAP'}) };
+	$new = $st unless ref $new eq 'HASH';
+	mcp_survey_state_put($key, $new);
+	my $note = eval { subs::mcp_survey_note($new, $limits, $now) };
+	return { kind => 'read', note => (defined $note ? $note : '') };
+}
+
+# Append the survey line to a read/run answer. The scope tool builds its own
+# line and a write/patch answer stays the exact JSON agent_write.pl printed.
+sub mcp_survey_annotate {
+	my ($result, $name, $survey) = @_;
+	return $result unless ref $result eq 'HASH'
+		&& ref $result->{'content'} eq 'ARRAY'
+		&& ref $result->{'content'}[0] eq 'HASH';
+	return $result if $name eq 'jawnos_privacy_scope';
+	return $result unless ref $survey eq 'HASH';
+	my $note = $survey->{'note'};
+	return $result unless defined $note && !ref $note && length $note;
+	my $text = $result->{'content'}[0]{'text'};
+	$text = '' unless defined $text && !ref $text;
+	$text .= "\n" if length $text && $text !~ /\n$/;
+	$result->{'content'}[0]{'text'} = $text . $note . "\n";
+	return $result;
+}
+
 sub call_tool {
+	my ($name, $args) = @_;
+	my $survey = mcp_survey_begin($name, $args);
+	if (ref $survey eq 'HASH' && defined $survey->{'refused'} && length $survey->{'refused'}) {
+		my $scope = privacy_scope_arg($args);
+		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);
+	}
+	my ($result, $error) = call_tool_direct($name, $args);
+	return ($result, $error) if defined $error;
+	return (mcp_survey_annotate($result, $name, $survey), undef);
+}
+
+sub call_tool_direct {
 	my ($name, $args) = @_;
 	if (ref $args eq 'HASH' && exists $args->{'scope'} && !defined privacy_scope_valid($args->{'scope'})) {
 		return (undef, { code => -32602, message => 'scope must be 4-120 characters of letters, digits, . _ : -' });
@@ -5712,7 +5876,11 @@ sub handle_line {
 					. 'the scope id in every subagent brief so the child inherits this thread\'s sealed '
 					. 'placeholder vault. The same jawnos_privacy_scope answer carries the authoritative house time and zone; call jawnos_time when a date/time matters. Stored timestamps are epoch milliseconds/UTC; never infer the zone from the model host, browser or provider location. Do not invoke scripts/where.pl or scripts/code_index.pl through '
 					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '
-					. 'the agent caller.',
+					. 'the agent caller. Every read/run answer ends with the survey budget left (turns '
+					. 'and minutes) before a write is required; past it, read-only and run tools are '
+					. 'refused until you write, patch or claim, so write with what you have. For a '
+					. 'question-only thread with no build asked for, call jawnos_privacy_scope with '
+					. 'intent "research" so reads are never refused.',
 			},
 		});
 		prewarm_workers_async();

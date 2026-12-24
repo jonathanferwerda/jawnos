@@ -301,12 +301,14 @@ Tools:
   it at thread start or whenever a date/time matters. `jawnos_privacy_scope` also
   appends the same line to its answer, so a thread that starts with that call already
   has the house time.
-- `jawnos_privacy_scope` — arguments `id` (optional; omit to mint a random one).
-  Sets the active scope for this MCP process and returns the id, vault state and
-  expiry. Call it once at the start of each agent thread with a unique id, then
-  pass that `scope` on every tool call and in every subagent brief. The answer
-  also carries the authoritative house time context (`jawnos_time`'s line), so the
-  thread starts with the current house clock and zone.
+- `jawnos_privacy_scope` — arguments `id` (optional; omit to mint a random one) and
+  `intent` (optional; `build` by default or `research`).
+  Sets the active scope for this MCP process and returns the id, vault state,
+  expiry and the survey budget line. Call it once at the start of each agent
+  thread with a unique id, then pass that `scope` on every tool call and in every
+  subagent brief. The answer also carries the authoritative house time context
+  (`jawnos_time`'s line), so the thread starts with the current house clock and
+  zone.
 
 All read-side output comes from a `PrivacyFilter` state keyed by the thread's
 `scope` (the active one set by `jawnos_privacy_scope`, or the `scope` argument
@@ -344,6 +346,42 @@ raw term. The same restore runs on a `jawnos_run` command before it executes.
 Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `files` (with `path`, `display`, `rel`, `sha256`, `hunks`), `tests`,
 `help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text.
+
+## Survey budget
+
+A thread that only reads can survey for an hour without writing. Every
+read/run tool call on a scope advances a survey budget (`lib/JawnOS/Domain/McpSurvey.pm`,
+the pure rules the server requires like `Domain/PrivacyFilter.pm`), tracked as
+two axes:
+
+- **turns** — read calls; a call within `JAWNOS_MCP_SURVEY_TURN_GAP` seconds
+  (default 5) of the previous one is the same turn, so one parallel batch is
+  one turn;
+- **minutes** — wall time since the first read after the last write.
+
+Every read/run answer ends with the line `Survey: N turns and M min left before
+a write is required (a write, patch or claim resets it).`; at the soft limit
+(default 12 turns or 10 min) it becomes `Survey low: … write with what you have
+now (or say what is still missing)`. At the hard limit (default 30 turns or
+25 min) read-only and run tools (`jawnos_read`, `jawnos_grep`, `jawnos_where`,
+`jawnos_semantic`, `jawnos_focus`, `jawnos_help`, `jawnos_fetch`, `jawnos_tests`,
+`jawnos_run`, `jawnos_claims`, and a read-scope `spawn_agent`) are refused with
+`refused: survey budget spent (N turns and M min without a write)` until a
+`jawnos_write`, `jawnos_patch`, `jawnos_claim` (action `claim`; `release` and
+`message` are reads) or write-scope `spawn_agent` resets the budget. The
+refusal is a plain tool result (not a protocol error) and is instant, so looping
+stops paying. A thread declared `intent: "research"` on `jawnos_privacy_scope`
+is told `Survey (research): N turns and M min surveyed; no write is required`
+and is never refused, so a question-only thread keeps its budget from blocking
+it; the refusal names that declaration. `jawnos_privacy_scope` and `jawnos_time`
+are neutral (neither counted nor resetting). Limits are
+`JAWNOS_MCP_SURVEY_TURNS_SOFT` (12), `JAWNOS_MCP_SURVEY_TURNS_HARD` (30),
+`JAWNOS_MCP_SURVEY_MINUTES_SOFT` (10), `JAWNOS_MCP_SURVEY_MINUTES_HARD` (25);
+a bad value falls back to the default and the ends are clamped (soft turns
+1–60, hard turns 2–300, soft minutes 1–60, hard minutes 2–180; hard is always
+above soft). The state is per scope in the server process and clears when the
+server restarts; subagents inherit the parent thread's scope, so their reads
+count against it too.
 `warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
 claim board's `warn` answer for every other worktree's active claim on the
 written file (its claim id, agent, task and goal, with the `jawnos_claim
