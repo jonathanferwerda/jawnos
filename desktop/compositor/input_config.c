@@ -158,6 +158,47 @@ static bool apply_setting(jw_input_rule *rule, const char *line) {
 		}
 		return false;
 	}
+	if (strcmp(key, "click_method") == 0) {
+		if (strcmp(value, "none") == 0) {
+			rule->click_method_set = true;
+			rule->click_method = JW_CLICK_NONE;
+			return true;
+		}
+		if (strcmp(value, "button_areas") == 0) {
+			rule->click_method_set = true;
+			rule->click_method = JW_CLICK_BUTTON_AREAS;
+			return true;
+		}
+		if (strcmp(value, "clickfinger") == 0) {
+			rule->click_method_set = true;
+			rule->click_method = JW_CLICK_CLICKFINGER;
+			return true;
+		}
+		return false;
+	}
+	if (strcmp(key, "scroll_method") == 0) {
+		if (strcmp(value, "none") == 0) {
+			rule->scroll_method_set = true;
+			rule->scroll_method = JW_SCROLL_NONE;
+			return true;
+		}
+		if (strcmp(value, "two_finger") == 0) {
+			rule->scroll_method_set = true;
+			rule->scroll_method = JW_SCROLL_TWO_FINGER;
+			return true;
+		}
+		if (strcmp(value, "edge") == 0) {
+			rule->scroll_method_set = true;
+			rule->scroll_method = JW_SCROLL_EDGE;
+			return true;
+		}
+		if (strcmp(value, "on_button_down") == 0) {
+			rule->scroll_method_set = true;
+			rule->scroll_method = JW_SCROLL_ON_BUTTON_DOWN;
+			return true;
+		}
+		return false;
+	}
 	if (strcmp(key, "pointer_accel") == 0) {
 		char *end = NULL;
 		double speed = strtod(value, &end);
@@ -382,6 +423,14 @@ static void merge_rule(jw_input_rule *dst, const jw_input_rule *src) {
 	if (src->accel_profile_set) {
 		dst->accel_profile_set = true;
 		dst->accel_profile = src->accel_profile;
+	}
+	if (src->click_method_set) {
+		dst->click_method_set = true;
+		dst->click_method = src->click_method;
+	}
+	if (src->scroll_method_set) {
+		dst->scroll_method_set = true;
+		dst->scroll_method = src->scroll_method;
 	}
 	if (src->pointer_accel_set) {
 		dst->pointer_accel_set = true;

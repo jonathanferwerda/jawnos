@@ -226,6 +226,18 @@ like($input_config_h, qr/^size_t jw_input_config_parse_text\(/m,
 	'compositor input settings come from the Sway config');
 like($input_config_c, qr/"type:", 5/,
 	'with type selectors alongside device names and the wildcard');
+like($input_config_h, qr/\tbool click_method_set;/,
+	'touchpad click_method is part of the input rule');
+like($input_config_h, qr/JW_SCROLL_ON_BUTTON_DOWN/,
+	'and scroll_method with its Sway values');
+like($input_config_c, qr/strcmp\(key, "click_method"\) == 0/,
+	'parsed from the Sway input block');
+like($input_config_c, qr/strcmp\(key, "scroll_method"\) == 0/,
+	'and the scroll method line');
+like($main_c, qr/libinput_device_config_click_set_method\(li, method\)/,
+	'applied through libinput');
+like($main_c, qr/libinput_device_config_scroll_set_method\(li, method\)/,
+	'for both click and scroll methods');
 like($main_c, qr/jw_input_config_load\(&server\.input_config\)/,
 	'loaded once at startup');
 like($main_c, qr/server_configure_pointer\(server, device\)/,

@@ -22,6 +22,21 @@ typedef enum jw_accel_profile {
 	JW_ACCEL_FLAT,
 } jw_accel_profile;
 
+typedef enum jw_click_method {
+	JW_CLICK_UNSET = 0,
+	JW_CLICK_NONE,
+	JW_CLICK_BUTTON_AREAS,
+	JW_CLICK_CLICKFINGER,
+} jw_click_method;
+
+typedef enum jw_scroll_method {
+	JW_SCROLL_UNSET = 0,
+	JW_SCROLL_NONE,
+	JW_SCROLL_TWO_FINGER,
+	JW_SCROLL_EDGE,
+	JW_SCROLL_ON_BUTTON_DOWN,
+} jw_scroll_method;
+
 typedef struct jw_input_rule {
 	char selector[JW_INPUT_TEXT_MAX];
 	bool xkb_layout_set;
@@ -42,6 +57,10 @@ typedef struct jw_input_rule {
 	bool middle_emulation;
 	bool accel_profile_set;
 	jw_accel_profile accel_profile;
+	bool click_method_set;
+	jw_click_method click_method;
+	bool scroll_method_set;
+	jw_scroll_method scroll_method;
 	bool pointer_accel_set;
 	double pointer_accel;
 } jw_input_rule;

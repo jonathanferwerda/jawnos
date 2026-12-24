@@ -20,7 +20,8 @@ This slice covers:
 - `input_config.c` / `input_config.h` — the pure parser and matcher for the
   Sway `input "<selector>" { ... }` blocks (keyboard `xkb_layout`/
   `xkb_variant`/`xkb_options`, pointer/touchpad `tap`, `natural_scroll`,
-  `left_handed`, `dwt`, `middle_emulation`, `accel_profile`, `pointer_accel`),
+  `left_handed`, `dwt`, `middle_emulation`, `accel_profile`, `pointer_accel`,
+  `click_method` and `scroll_method`),
   read from `$JAWNOS_SWAY_CONFIG` or `~/.config/sway/config` and its
   `config.d/` so the Sway fallback and the compositor share one per-machine
   input config.

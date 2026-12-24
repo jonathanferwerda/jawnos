@@ -728,6 +728,8 @@ static void test_input_config_parse_and_match(void) {
 		"    tap enabled\n"
 		"    natural_scroll disabled\n"
 		"    dwt disabled\n"
+		"    click_method clickfinger\n"
+		"    scroll_method two_finger\n"
 		"}\n"
 		"input \"type:pointer\" {\n"
 		"    accel_profile flat\n"
@@ -750,6 +752,10 @@ static void test_input_config_parse_and_match(void) {
 	CHECK(pad.tap_set && pad.tap);
 	CHECK(pad.natural_scroll_set && !pad.natural_scroll);
 	CHECK(pad.dwt_set && !pad.dwt);
+	CHECK(pad.click_method_set
+		&& pad.click_method == JW_CLICK_CLICKFINGER);
+	CHECK(pad.scroll_method_set
+		&& pad.scroll_method == JW_SCROLL_TWO_FINGER);
 	CHECK(!pad.pointer_accel_set);
 
 	jw_input_rule ptr;
@@ -765,6 +771,26 @@ static void test_input_config_parse_and_match(void) {
 	CHECK(named.tap_set && !named.tap);
 	CHECK(jw_input_selector_matches("type:pointer", "x", "pointer"));
 	CHECK(!jw_input_selector_matches("type:touchpad", "x", "pointer"));
+
+	jw_input_config bad;
+	jw_input_config_init(&bad);
+	CHECK(jw_input_config_parse_text(&bad,
+		"input \"*\" click_method bogus\n"
+		"input \"*\" scroll_method bogus\n") == 2);
+	jw_input_rule empty;
+	jw_input_config_match(&bad, "touchpad0", "touchpad", &empty);
+	CHECK(!empty.click_method_set && !empty.scroll_method_set);
+	jw_input_config good;
+	jw_input_config_init(&good);
+	CHECK(jw_input_config_parse_text(&good,
+		"input \"*\" click_method button_areas\n"
+		"input \"*\" scroll_method edge\n") == 2);
+	jw_input_rule methods;
+	jw_input_config_match(&good, "touchpad0", "touchpad", &methods);
+	CHECK(methods.click_method_set
+		&& methods.click_method == JW_CLICK_BUTTON_AREAS);
+	CHECK(methods.scroll_method_set
+		&& methods.scroll_method == JW_SCROLL_EDGE);
 
 	char path[] = "/tmp/jw-input-cfg-XXXXXX";
 	int fd = mkstemp(path);

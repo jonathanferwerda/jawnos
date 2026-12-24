@@ -3043,6 +3043,28 @@ static void server_configure_pointer(struct jw_server *server,
 			? LIBINPUT_CONFIG_TAP_ENABLED
 			: LIBINPUT_CONFIG_TAP_DISABLED);
 	}
+	if (rule.click_method_set && touchpad) {
+		enum libinput_config_click_method method =
+			LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS;
+		if (rule.click_method == JW_CLICK_NONE) {
+			method = LIBINPUT_CONFIG_CLICK_METHOD_NONE;
+		} else if (rule.click_method == JW_CLICK_CLICKFINGER) {
+			method = LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER;
+		}
+		libinput_device_config_click_set_method(li, method);
+	}
+	if (rule.scroll_method_set && touchpad) {
+		enum libinput_config_scroll_method method =
+			LIBINPUT_CONFIG_SCROLL_NO_SCROLL;
+		if (rule.scroll_method == JW_SCROLL_TWO_FINGER) {
+			method = LIBINPUT_CONFIG_SCROLL_2FG;
+		} else if (rule.scroll_method == JW_SCROLL_EDGE) {
+			method = LIBINPUT_CONFIG_SCROLL_EDGE;
+		} else if (rule.scroll_method == JW_SCROLL_ON_BUTTON_DOWN) {
+			method = LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN;
+		}
+		libinput_device_config_scroll_set_method(li, method);
+	}
 	if (rule.natural_scroll_set
 			&& libinput_device_config_scroll_has_natural_scroll(li)) {
 		libinput_device_config_scroll_set_natural_scroll_enabled(li,
