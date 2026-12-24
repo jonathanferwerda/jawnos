@@ -1417,6 +1417,13 @@ channel) remain.
   (`parses_border_style_and_shorthand`,
   `border_style_draws_dashed_and_dotted_borders`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 text-decoration landed 2026-12-23:** `src/style.rs` parses and inherits
+  `text-decoration` (`underline`, `line-through`, `overline`, `none`; combined
+  keywords supported); `src/layout.rs` carries it on inline text runs and
+  paints scaled rules under, through or over each text piece. Tests: the
+  crate's decoration tests (`parses_text_decoration_and_inherits`,
+  `text_decoration_paints_underline_line_through_and_overline`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

@@ -437,6 +437,8 @@ is green; their builds are comparisons, not the base.
    background and (with a set background) a rounded border colour.
    **A3 border-style landed 2026-12-23:** `border-style` parses
    `solid`/`dashed`/`dotted`/`none` and dashed/dotted strips paint.
+   **A3 text-decoration landed 2026-12-23:** `text-decoration` underline,
+   line-through and overline rules paint with collected text.
    **A5 cache heuristic freshness landed 2026-12-23:** a response without
    explicit freshness gets 10% of its `Last-Modified` age (capped at one day)
    as a heuristic lifetime; explicit headers still override it.

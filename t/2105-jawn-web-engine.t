@@ -727,6 +727,8 @@ SKIP: {
 		'the border-radius test ran');
 	like($out, qr/border_style_draws_dashed_and_dotted_borders/,
 		'the border-style test ran');
+	like($out, qr/text_decoration_paints_underline_line_through_and_overline/,
+		'the text-decoration test ran');
 	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
 		'the tab-order focus test ran');
 	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
@@ -1089,6 +1091,17 @@ like($doc, qr/A3 border-style landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 border-style landed 2026-12-23/,
 	'and the acceptance plan records border-style');
+
+like(read_file("$crate/src/style.rs"), qr/pub struct TextDecoration/,
+	'text-decoration is modelled');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn text_decoration_paints_underline_line_through_and_overline/,
+	'and decoration rules paint with text');
+like($doc, qr/A3 text-decoration landed 2026-12-23/,
+	'and the design note records text-decoration');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text-decoration landed 2026-12-23/,
+	'and the acceptance plan records text-decoration');
 
 like(read_file("$crate/src/cache.rs"),
 	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,

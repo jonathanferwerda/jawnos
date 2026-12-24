@@ -22,7 +22,7 @@ use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
     FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, Overflow, Position,
-    TextTransform,
+    TextDecoration, TextTransform,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -452,6 +452,7 @@ impl<'a> Layout<'a> {
                         parent_style.color,
                         parent_style.font_scale,
                         None,
+                        parent_style.text_decoration,
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -1012,6 +1013,7 @@ impl<'a> Layout<'a> {
                             sized.color,
                             sized.font_scale,
                             None,
+                            sized.text_decoration,
                         )],
                         0,
                         0,
@@ -1092,6 +1094,7 @@ impl<'a> Layout<'a> {
                             item.style.color,
                             item.style.font_scale,
                             None,
+                            item.style.text_decoration,
                         )],
                         cell_x,
                         y_pos,
@@ -1440,6 +1443,7 @@ impl<'a> Layout<'a> {
                             sized.color,
                             sized.font_scale,
                             None,
+                            sized.text_decoration,
                         )],
                         0,
                         0,
@@ -1505,6 +1509,7 @@ impl<'a> Layout<'a> {
                                 item.style.color,
                                 item.style.font_scale,
                                 None,
+                                item.style.text_decoration,
                             )],
                             positions[i],
                             y_pos,
@@ -1579,6 +1584,7 @@ impl<'a> Layout<'a> {
                             item_style.color,
                             item_style.font_scale,
                             None,
+                            item_style.text_decoration,
                         )],
                         0,
                         0,
@@ -1706,6 +1712,7 @@ impl<'a> Layout<'a> {
                             item.style.color,
                             item.style.font_scale,
                             None,
+                            item.style.text_decoration,
                         )],
                         x_pos,
                         positions[i],
@@ -1760,6 +1767,7 @@ impl<'a> Layout<'a> {
                     style.color,
                     style.font_scale,
                     Some(span),
+                    style.text_decoration,
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style =
@@ -1793,7 +1801,7 @@ impl<'a> Layout<'a> {
 }
 
 enum InlineItem {
-    Text(String, Color, i32, Option<usize>),
+    Text(String, Color, i32, Option<usize>, TextDecoration),
     Break,
     Atomic(InlineAtomic),
 }
@@ -1821,6 +1829,7 @@ struct Piece {
     scale: i32,
     width: i32,
     span: Option<usize>,
+    decoration: TextDecoration,
     /// The inline-block fragment's outer height (0 for a text piece).
     height: i32,
     /// Scene nodes for an atomic inline-block piece.
@@ -1833,6 +1842,7 @@ struct LineState {
     max_scale: i32,
     pending_space: bool,
     pending_span: Option<usize>,
+    pending_decoration: Option<TextDecoration>,
 }
 
 impl LineState {
@@ -1843,10 +1853,18 @@ impl LineState {
             max_scale: 1,
             pending_space: false,
             pending_span: None,
+            pending_decoration: None,
         }
     }
 
-    fn push_word(&mut self, word: String, color: Color, scale: i32, span: Option<usize>) {
+    fn push_word(
+        &mut self,
+        word: String,
+        color: Color,
+        scale: i32,
+        span: Option<usize>,
+        decoration: TextDecoration,
+    ) {
         if self.pending_space && !self.pieces.is_empty() {
             let space_width = text::engine().space_width(scale);
             self.pieces.push(Piece {
@@ -1855,6 +1873,7 @@ impl LineState {
                 scale,
                 width: space_width,
                 span: self.pending_span.or(span),
+                decoration: self.pending_decoration.unwrap_or(decoration),
                 height: 0,
                 nodes: None,
             });
@@ -1862,6 +1881,7 @@ impl LineState {
         }
         self.pending_space = false;
         self.pending_span = None;
+        self.pending_decoration = None;
         let width = text::engine().width(&word, scale);
         self.pieces.push(Piece {
             text: word,
@@ -1869,6 +1889,7 @@ impl LineState {
             scale,
             width,
             span,
+            decoration,
             height: 0,
             nodes: None,
         });
@@ -1973,6 +1994,23 @@ impl LineState {
             }
             let bounds = Rect::new(start, y, piece.width.max(1), piece.scale * GLYPH_HEIGHT);
             out.push(Node::text(bounds, &piece.text, piece.color, piece.scale));
+            let scale = piece.scale.max(1);
+            let width = piece.width.max(1);
+            if piece.decoration.underline {
+                out.push(Node::fill(
+                    Rect::new(start, y + GLYPH_HEIGHT * scale, width, scale),
+                    piece.color,
+                ));
+            }
+            if piece.decoration.line_through {
+                out.push(Node::fill(
+                    Rect::new(start, y + (GLYPH_HEIGHT / 2) * scale, width, scale),
+                    piece.color,
+                ));
+            }
+            if piece.decoration.overline {
+                out.push(Node::fill(Rect::new(start, y, width, scale), piece.color));
+            }
         }
         line_height
     }
@@ -2130,18 +2168,20 @@ fn layout_inline(
             InlineItem::Break => {
                 finished.push(std::mem::replace(&mut current, LineState::new()));
             }
-            InlineItem::Text(text, color, scale, span) => {
+            InlineItem::Text(text, color, scale, span, decoration) => {
                 for piece in text::engine().pieces(text) {
                     match piece {
                         TextPiece::Space => {
                             current.pending_space = true;
                             current.pending_span = *span;
+                            current.pending_decoration = Some(*decoration);
                         }
                         TextPiece::Word(word) => emit_word(
                             &word,
                             *color,
                             *scale,
                             *span,
+                            *decoration,
                             line_width,
                             &mut current,
                             &mut finished,
@@ -2241,6 +2281,7 @@ fn emit_atomic(
             scale: 1,
             width: space_width,
             span: current.pending_span,
+            decoration: current.pending_decoration.unwrap_or_default(),
             height: 0,
             nodes: None,
         });
@@ -2248,6 +2289,7 @@ fn emit_atomic(
     }
     current.pending_space = false;
     current.pending_span = None;
+    current.pending_decoration = None;
     current.width += atomic.width;
     current.pieces.push(Piece {
         text: String::new(),
@@ -2255,6 +2297,7 @@ fn emit_atomic(
         scale: 1,
         width: atomic.width,
         span: None,
+        decoration: TextDecoration::default(),
         height: atomic.height,
         nodes: Some(atomic.nodes),
     });
@@ -2265,6 +2308,7 @@ fn emit_word(
     color: Color,
     scale: i32,
     span: Option<usize>,
+    decoration: TextDecoration,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -2281,13 +2325,13 @@ fn emit_word(
     }
     if current.pieces.is_empty() && word_width > width {
         if let Some((head, tail)) = engine.split_to_fit(word, scale, width) {
-            current.push_word(head, color, scale, span);
+            current.push_word(head, color, scale, span, decoration);
             lines.push(std::mem::replace(current, LineState::new()));
-            emit_word(&tail, color, scale, span, width, current, lines);
+            emit_word(&tail, color, scale, span, decoration, width, current, lines);
             return;
         }
     }
-    current.push_word(word.to_string(), color, scale, span);
+    current.push_word(word.to_string(), color, scale, span, decoration);
 }
 
 #[cfg(test)]
@@ -3013,6 +3057,20 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn text_decoration_paints_underline_line_through_and_overline() {
+        let document = parse("<div class=\"u\"><span>O</span></div>");
+        let sheet = StyleSheet::parse(".u { text-decoration: underline; }");
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(2, 7), Color::BLACK);
+        let sheet = StyleSheet::parse(".u { text-decoration: line-through; }");
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(1, 3), Color::BLACK);
+        let sheet = StyleSheet::parse(".u { text-decoration: overline; }");
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(0, 0), Color::BLACK);
     }
 
     #[test]

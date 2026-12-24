@@ -70,6 +70,13 @@ pub enum TextTransform {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextDecoration {
+    pub underline: bool,
+    pub line_through: bool,
+    pub overline: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BoxSizing {
     #[default]
     ContentBox,
@@ -266,6 +273,8 @@ pub struct ComputedStyle {
     pub text_align: TextAlign,
     /// `text-transform` applied when text is collected for layout (inherited).
     pub text_transform: TextTransform,
+    /// Decoration lines painted with collected text (inherited).
+    pub text_decoration: TextDecoration,
     pub margin: Edges,
     /// Percentage halves of the `margin` sides, resolved against the containing
     /// block's content width; `0` means the side names no percentage.
@@ -348,6 +357,7 @@ impl ComputedStyle {
             font_scale: 1,
             text_align: TextAlign::Left,
             text_transform: TextTransform::None,
+            text_decoration: TextDecoration::default(),
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -396,6 +406,7 @@ impl ComputedStyle {
             font_scale: inherited.font_scale,
             text_align: inherited.text_align,
             text_transform: inherited.text_transform,
+            text_decoration: inherited.text_decoration,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -760,6 +771,9 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "none" => style.text_transform = TextTransform::None,
             _ => {}
         },
+        "text-decoration" | "text-decoration-line" => {
+            style.text_decoration = parse_text_decoration(value);
+        }
         "margin" => {
             if let Some((edges, percent, left_auto, right_auto)) = parse_margin(value) {
                 style.margin = edges;
@@ -1135,6 +1149,20 @@ fn parse_border(value: &str) -> Option<(i32, Option<Color>, Option<BorderStyle>)
         }
     }
     Some((width?, color, border_style))
+}
+
+fn parse_text_decoration(value: &str) -> TextDecoration {
+    let mut decoration = TextDecoration::default();
+    for token in value.split_whitespace() {
+        match token.to_ascii_lowercase().as_str() {
+            "underline" => decoration.underline = true,
+            "line-through" => decoration.line_through = true,
+            "overline" => decoration.overline = true,
+            "none" => return TextDecoration::default(),
+            _ => {}
+        }
+    }
+    decoration
 }
 
 fn apply_border_side(
@@ -1592,6 +1620,44 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn parses_text_decoration_and_inherits() {
+        let sheet = StyleSheet::parse(
+            ".u { text-decoration: underline } .t { text-decoration: underline line-through overline } .n { text-decoration: none }",
+        );
+        let underline = compute_style(
+            &el("div", &[("class", "u")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert!(underline.text_decoration.underline);
+        assert!(!underline.text_decoration.line_through);
+        let child = compute_style(
+            &el("span", &[]),
+            &[],
+            &underline,
+            &sheet,
+        );
+        assert!(child.text_decoration.underline);
+        let all = compute_style(
+            &el("div", &[("class", "t")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert!(all.text_decoration.underline);
+        assert!(all.text_decoration.line_through);
+        assert!(all.text_decoration.overline);
+        let none = compute_style(
+            &el("div", &[("class", "n")]),
+            &[],
+            &all,
+            &sheet,
+        );
+        assert!(!none.text_decoration.underline);
     }
 
     #[test]
