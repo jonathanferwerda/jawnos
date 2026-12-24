@@ -7,18 +7,18 @@ on **2026-11-13** (git `c68a4b2`, tag `v0.1.13`), not against the upstream
 README's defaults.
 
 Host `cloud` (`vps-7c120a57`, OVH VPS, Debian 13, `198.51.100.10`), reached
-with `ssh cloud` as `admin` with passwordless sudo. The service runs as `svc`.
+with `ssh cloud` as `admin` with passwordless sudo. The service runs as `jg` (uid/gid 1001, tree and data owned `jg:jg`; the pre-reimage account was `svc`). The runbook's deploy and rollback examples use the verified `jg -H` form.
 
 ## 1. What runs where
 
 | Piece | Location |
 | --- | --- |
-| App tree | `/opt/junderground`, owned `svc:svc`, git `origin` = `https://github.com/jonathanferwerda/junderground`, branch `master` |
+| App tree | `/opt/junderground`, owned `jg:jg`, git `origin` = `https://github.com/jonathanferwerda/junderground`, branch `master` |
 | Release | `/opt/junderground/_build/prod/rel/junderground` (27 MB under `_build`; `deps` is 1.9 MB more) |
 | Unit | `/etc/systemd/system/junderground.service` |
 | Drop-in | `/etc/systemd/system/junderground.service.d/admin.conf` |
 | Drop-in (media) | `/etc/systemd/system/junderground.service.d/turn.conf` (`EnvironmentFile` + `JG_TURN_URLS`) |
-| Data | `/var/lib/junderground`, mode `700`, `svc:svc` |
+| Data | `/var/lib/junderground`, mode `700`, `jg:jg` |
 | Backup | `/usr/local/sbin/junderground-backup.sh`; `junderground-backup.{service,timer}`, 03:20 UTC |
 | Off-box copy | `vivotop` pulls nightly to `~/jawnos-backups/junderground`, 04:20 local |
 | Front door | `/etc/caddy/Caddyfile`, Caddy 2.6.2, ports 80/443 |
@@ -31,7 +31,7 @@ with `ssh cloud` as `admin` with passwordless sudo. The service runs as `svc`.
 | SFU path | Caddy `handle_path /sfu/*` → `127.0.0.1:7880`; public base `wss://thejunderground.com/sfu` |
 | SFU ports | `7881/tcp` and `50000–60000/udp` public; `7880/tcp` only behind Caddy |
 
-The unit is `Type=simple`, `User=svc`, `Group=svc`,
+The unit is `Type=simple`, `User=jg`, `Group=jg`,
 `WorkingDirectory=/opt/junderground`, and starts the release in the foreground:
 
 ```
@@ -226,14 +226,14 @@ existing grants name it.
 
 ## 2. Deploy and upgrade
 
-The release is built on the host, as `svc`, from `master`. There is no container
+The release is built on the host, as `jg`, from `master`. There is no container
 and no image: `/opt` is the deployment.
 
 First record the rollback point and look at the tree:
 
 ```
-sudo -u svc -H git -C /opt/junderground rev-parse HEAD
-sudo -u svc -H git -C /opt/junderground status --short --branch
+sudo -u jg -H git -C /opt/junderground rev-parse HEAD
+sudo -u jg -H git -C /opt/junderground status --short --branch
 ```
 
 The tree is expected to show `M mix.lock`: `mix deps.get` moves bandit from
@@ -242,10 +242,10 @@ The tree is expected to show `M mix.lock`: `mix deps.get` moves bandit from
 Fetch master and build:
 
 ```
-sudo -u svc -H git -C /opt/junderground fetch origin
-sudo -u svc -H git -C /opt/junderground reset --hard origin/master
-sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
-sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
+sudo -u jg -H git -C /opt/junderground fetch origin
+sudo -u jg -H git -C /opt/junderground reset --hard origin/master
+sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
+sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
 sudo systemctl restart junderground
 ```
 
@@ -256,9 +256,9 @@ the task that built `_build/prod/rel/junderground/releases/0.1.0`. `MIX_ENV=prod
 is required for the path the unit starts, and `mix release` compiles, so no
 separate `mix compile` is needed.
 
-Run the build as `svc`, not root: the tree, `deps` and `_build` belong to `svc`,
-and `-H` gives Mix svc's own home (`/home/svc`) for its caches. A root build leaves
-root-owned files that the next `svc` build cannot overwrite.
+Run the build as `jg`, not root: the tree, `deps` and `_build` belong to `jg`,
+and `-H` gives Mix jg's own home (`/home/svc`) for its caches. A root build leaves
+root-owned files that the next `jg` build cannot overwrite.
 
 Verify:
 
@@ -277,9 +277,9 @@ The unit starts a fixed path, so rollback is a rebuild, not a symlink flip:
 
 ```
 sudo systemctl stop junderground
-sudo -u svc -H git -C /opt/junderground reset --hard <previous-sha>
-sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
-sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
+sudo -u jg -H git -C /opt/junderground reset --hard <previous-sha>
+sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
+sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
 sudo systemctl start junderground
 ```
 
@@ -520,7 +520,7 @@ old directory until the new one verifies:
 sudo systemctl stop junderground
 sudo mv /var/lib/junderground /var/lib/junderground.before-restore-$(date +%F-%H%M)
 sudo tar -C /var/lib -xzf /var/backups/junderground/<archive>.tar.gz
-sudo chown -R svc:svc /var/lib/junderground
+sudo chown -R jg:jg /var/lib/junderground
 sudo chmod 700 /var/lib/junderground
 sudo chmod 600 /var/lib/junderground/server.key
 sudo find /var/lib/junderground -name '*.dets' -exec chmod 600 {} +
@@ -637,12 +637,8 @@ and TCP.
 - **Edge UFW rate limit added 2026-12-23** (`ufw limit 443/tcp`, new-connection throttle; see the firewall section). The upstream README still notes "TLS, rate limiting, metrics —
   not yet (run behind a proxy)". Caddy terminates TLS and routes, but this
   Caddyfile has no rate limit; signatures and nonces stop forgery and replay, not
-  volume. The UFW edge limit is the first throttle; a per-request app/Caddy limit and the debug log level below remain the deeper fix.
-- **Debug request logging.** `lib/junderground/router.ex:23` is
-  `plug(Plug.Logger, log: :debug)`. Every path and status goes to the journal;
-  bodies and signatures do not. Paths include handles and admin routes. Lower it
-  in source and redeploy if the volume or visibility matters; there is no
-  environment switch.
+  volume. The UFW edge limit is the L3/L4 throttle; the per-request app-layer limit and the log-level fix below shipped in junderground `92dffcc` (deployed 2026-12-24).
+- **Request logging lowered to info (`92dffcc`, deployed 2026-12-24).** `lib/junderground/router.ex` now runs `plug(Plug.Logger, log: :info)` (was `:debug`); the per-request lines are `[info]` in the journal after the `92dffcc` release restart. Bodies and signatures were never logged; there is no runtime log-level switch, so a future level change still goes through a release.
 - **Loopback by unit, not by bind.** Bandit binds `0.0.0.0:4100`; the wall is
   `IPAddressDeny=any` plus the two loopback `IPAddressAllow` lines. Do not remove
   them without a host firewall. Caddy is the intended door; verify external 4100

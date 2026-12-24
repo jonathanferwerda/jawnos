@@ -25,13 +25,13 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   in Beauharnois); the SYS-1 was costed and rejected (more expensive at equal memory, and the
   extra cores buy seconds). The P5 cutover is **done** (2026-11-02; the control URL moved on
   2026-11-13) with `/var/lib/headscale/` copied and every node re-pointed while devices were in
-  reach. What remains is P6's outside-the-house check and P7's rate limiting. Two constraints:
+  reach. What remains is P6's outside-the-house check; P7's rate limiting shipped 2026-12-24 (edge UFW `limit 443/tcp` plus the app-layer per-IP plug, junderground `92dffcc`). Two constraints:
   the embedded devices are hardwired to a **LAN** manager (`198.51.100.3` in the Pico 2 W,
   `192.0.2.3:45547` on the ESP32s), so firmware is **compiled on the KS-5 and staged/uploaded on
   the laptop** (USB flashing may also happen from the table); and the wildcard renews on the
   `house` container (`jawnos-tls.timer`, expires 2027-02-01). The VPS's mail stack is not a mail
   server — IMAP/SMTP go straight to Gmail; rspamd and valkey are unreferenced. The switch's coturn
-  relay, LiveKit SFU and nightly off-box backups are live; rate limiting remains. Its runbook is
+  relay, LiveKit SFU and nightly off-box backups are live; rate limiting shipped 2026-12-24 (junderground `92dffcc`: UFW edge limit + app-layer plug). Its runbook is
   `docs/junderground-vps.md`. Phases, measured baseline and open questions:
   `docs/infrastructure-roadmap.md`.
 - **Web UI CSP hardening — phase 3 left**: the policy is a real one, not a placeholder
