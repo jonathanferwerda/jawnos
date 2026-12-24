@@ -554,6 +554,18 @@ channel) remain.
   `ui_engine_offers_space_hyphen_and_cjk_break_opportunities`,
   `ui_engine_splits_text_into_words_and_collapsed_spaces`,
   `long_cjk_words_break_between_ideographs`) and `t/2105-jawn-web-engine.t`.
+- **A3 text line-break and whitespace classes landed 2026-12-23:**
+  `src/text.rs` keeps CSS-collapsible whitespace (space, tab, CR/LF, form feed)
+  apart from a no-break space, treats zero-width space/word-joiner (U+200B,
+  U+FEFF) and soft hyphen (U+00AD) as zero-width break points that split runs
+  without a space, and applies line-break classes in `break_before` (no break
+  before closing brackets, sentence punctuation or CJK closing marks, no break
+  after opening brackets, break after `-` and `/`, between CJK ideographs, and
+  with a visible `-` when a soft hyphen is chosen in `split_to_fit`). Tests:
+  the crate's text tests
+  (`line_break_respects_punctuation_nbsp_and_zero_width_controls`,
+  `soft_hyphen_breaks_with_a_visible_hyphen`, updated
+  `ui_engine_collapses_runs_of_whitespace`) and `t/2105-jawn-web-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

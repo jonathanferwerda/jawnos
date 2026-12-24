@@ -200,6 +200,8 @@ like($doc, qr/A3 flexbox landed 2026-12-23/,
 	'and records the single-line flexbox slice');
 like($doc, qr/A3 floats and clear landed 2026-12-23/,
 	'and records the float/clear slice');
+like($doc, qr/A3 text line-break and whitespace classes landed 2026-12-23/,
+	'and records the text line-break slice');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
 like($doc, qr/A2 selectors and observers started 2026-12-23/,
@@ -241,6 +243,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Single-line flexbox landed 2026-12-23/,
 	'and records the flexbox slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text line-break and whitespace classes landed 2026-12-23/,
+	'and records the text line-break slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up');
@@ -304,6 +309,10 @@ SKIP: {
 		'the flex layout tests ran');
 	like($out, qr/float_left_pushes_following_text_to_the_right/,
 		'the float layout tests ran');
+	like($out, qr/line_break_respects_punctuation_nbsp_and_zero_width_controls/,
+		'the text line-break tests ran');
+	like($out, qr/soft_hyphen_breaks_with_a_visible_hyphen/,
+		'the soft-hyphen test ran');
 	like($out, qr/mutation_records_cover_child_attributes_and_character_data/,
 		'the mutation record test ran');
 	like($out, qr/focus_and_blur_track_the_active_element/,

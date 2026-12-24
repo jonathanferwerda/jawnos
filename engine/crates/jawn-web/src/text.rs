@@ -68,7 +68,16 @@ pub trait TextEngine {
             if !self.break_before(chars[index - 1], chars[index]) {
                 continue;
             }
-            let head: String = chars[..index].iter().collect();
+            let mut end = index;
+            let mut hyphen = false;
+            if chars[index - 1] == '\u{00ad}' {
+                end = index - 1;
+                hyphen = true;
+            }
+            let mut head: String = chars[..end].iter().collect();
+            if hyphen {
+                head.push('-');
+            }
             if self.width(&head, scale) > width {
                 break;
             }
@@ -77,14 +86,58 @@ pub trait TextEngine {
         if best == 0 {
             return None;
         }
-        Some((
-            chars[..best].iter().collect(),
-            chars[best..].iter().collect(),
-        ))
+        let mut head: String = chars[..best].iter().collect();
+        if head.ends_with('\u{00ad}') {
+            head.pop();
+            head.push('-');
+        }
+        Some((head, chars[best..].iter().collect()))
     }
 }
 
 impl UiTextEngine {
+    /// CSS-collapsible whitespace: space, tab, line feed, carriage return and
+    /// form feed. Other Unicode spaces (NBSP, ideographic space) stay text.
+    fn is_collapsible_space(ch: char) -> bool {
+        matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{000c}')
+    }
+
+    /// Visible text for measurement: zero-width controls drop out and a
+    /// no-break space measures as a space glyph.
+    fn measure_text(text: &str) -> String {
+        if !text
+            .chars()
+            .any(|ch| matches!(ch, '\u{200b}' | '\u{00ad}' | '\u{feff}' | '\u{00a0}'))
+        {
+            return text.to_string();
+        }
+        text.chars()
+            .filter(|ch| !matches!(ch, '\u{200b}' | '\u{00ad}' | '\u{feff}'))
+            .map(|ch| if ch == '\u{00a0}' { ' ' } else { ch })
+            .collect()
+    }
+
+    /// Punctuation that must stay with the run before it (closing brackets,
+    /// sentence punctuation and the CJK closing marks).
+    fn is_closing_punctuation(ch: char) -> bool {
+        matches!(
+            ch,
+            ')' | ']' | '}' | '.' | ',' | ';' | ':' | '!' | '?' | '%' | '\u{3001}' | '\u{3002}'
+                | '\u{300d}' | '\u{300f}' | '\u{3011}' | '\u{3015}' | '\u{ff09}' | '\u{ff3d}'
+                | '\u{ff5d}'
+        )
+    }
+
+    /// Punctuation that sticks to the run after it (opening brackets and the
+    /// CJK opening marks).
+    fn is_opening_punctuation(ch: char) -> bool {
+        matches!(
+            ch,
+            '(' | '[' | '{' | '\u{300c}' | '\u{300e}' | '\u{3010}' | '\u{3014}' | '\u{ff08}'
+                | '\u{ff3b}' | '\u{ff5b}'
+        )
+    }
+
     /// A CJK-ish character: ideographs (U+4E00..=U+9FFF and the extension
     /// planes), CJK radicals and symbols, Hiragana, Katakana, Bopomofo and the
     /// Halfwidth/Fullwidth Forms blocks.
@@ -105,28 +158,50 @@ impl UiTextEngine {
 }
 
 impl TextEngine for UiTextEngine {
-    fn width(&self, text: &str, scale: i32) -> i32 {
-        jawn_ui::text_size(text, scale).0
-    }
-
     fn space_width(&self, scale: i32) -> i32 {
         jawn_ui::text_size(" ", scale).0
     }
 
+    fn width(&self, text: &str, scale: i32) -> i32 {
+        let cleaned = Self::measure_text(text);
+        jawn_ui::text_size(&cleaned, scale).0
+    }
+
     fn collapse(&self, text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+        // CSS collapses spaces, tabs, newlines and form feeds; a no-break
+        // space is ordinary text and survives the collapse.
+        let mut out = String::new();
+        let mut pending_space = false;
+        for ch in text.chars() {
+            if Self::is_collapsible_space(ch) {
+                pending_space = !out.is_empty();
+            } else {
+                if pending_space {
+                    out.push(' ');
+                    pending_space = false;
+                }
+                out.push(ch);
+            }
+        }
+        out
     }
 
     fn pieces(&self, text: &str) -> Vec<TextPiece> {
         let mut pieces: Vec<TextPiece> = Vec::new();
         let mut word = String::new();
         for ch in text.chars() {
-            if ch.is_whitespace() {
+            if Self::is_collapsible_space(ch) {
                 if !word.is_empty() {
                     pieces.push(TextPiece::Word(std::mem::take(&mut word)));
                 }
                 if pieces.last() != Some(&TextPiece::Space) {
                     pieces.push(TextPiece::Space);
+                }
+            } else if ch == '\u{200b}' || ch == '\u{00ad}' || ch == '\u{feff}' {
+                // Zero-width break opportunities split the run without
+                // adding a space; the control itself is never painted.
+                if !word.is_empty() {
+                    pieces.push(TextPiece::Word(std::mem::take(&mut word)));
                 }
             } else {
                 word.push(ch);
@@ -139,9 +214,19 @@ impl TextEngine for UiTextEngine {
     }
 
     fn break_before(&self, previous: char, next: char) -> bool {
-        previous.is_whitespace()
-            || previous == '-'
-            || (Self::is_cjk(previous) && Self::is_cjk(next))
+        if matches!(previous, '\u{200b}' | '\u{00ad}') || matches!(next, '\u{200b}' | '\u{00ad}') {
+            return true;
+        }
+        if previous == '\u{00a0}' || next == '\u{00a0}' || previous == '\u{feff}' || next == '\u{feff}' {
+            return false;
+        }
+        if Self::is_collapsible_space(previous) {
+            return true;
+        }
+        if Self::is_closing_punctuation(next) || Self::is_opening_punctuation(previous) {
+            return false;
+        }
+        previous == '-' || previous == '/' || (Self::is_cjk(previous) && Self::is_cjk(next))
     }
 }
 
@@ -159,6 +244,44 @@ mod tests {
         let engine = engine();
         assert_eq!(engine.collapse("  a \t\n b  "), "a b");
         assert_eq!(engine.collapse("   "), "");
+        assert_eq!(engine.collapse(" a\u{00a0}b "), "a\u{00a0}b");
+        assert_eq!(
+            engine.pieces("a\u{00a0}b"),
+            vec![TextPiece::Word("a\u{00a0}b".into())]
+        );
+    }
+
+    #[test]
+    fn line_break_respects_punctuation_nbsp_and_zero_width_controls() {
+        let engine = engine();
+        assert!(!engine.break_before('a', ','), "no break before a comma");
+        assert!(!engine.break_before('(', 'a'), "no break after an open paren");
+        assert!(engine.break_before('-', 'a'), "break after a hyphen");
+        assert!(engine.break_before('/', 'a'), "break after a slash");
+        assert!(!engine.break_before('a', '\u{00a0}'), "no break before NBSP");
+        assert!(!engine.break_before('\u{00a0}', 'b'), "no break after NBSP");
+        assert!(engine.break_before('\u{200b}', 'a'), "ZWSP is a break");
+        assert!(engine.break_before('a', '\u{200b}'), "ZWSP is a break");
+        assert_eq!(engine.width("a\u{200b}b", 1), engine.width("ab", 1));
+        assert_eq!(engine.width("a\u{00a0}b", 1), engine.width("a b", 1));
+        assert_eq!(
+            engine.pieces("foo\u{200b}bar\u{00ad}baz"),
+            vec![
+                TextPiece::Word("foo".into()),
+                TextPiece::Word("bar".into()),
+                TextPiece::Word("baz".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn soft_hyphen_breaks_with_a_visible_hyphen() {
+        let engine = engine();
+        let width = engine.width("foo-", 1);
+        assert_eq!(
+            engine.split_to_fit("foo\u{00ad}bar", 1, width),
+            Some(("foo-".to_string(), "bar".to_string()))
+        );
     }
 
     #[test]

@@ -138,6 +138,11 @@ is green; their builds are comparisons, not the base.
    `UiTextEngine` default) measures and splits text for layout, with breaks at
    whitespace, after `-` and between CJK ideographs; fonts/shaping/bidi plug in
    behind the trait.
+   **A3 text line-break and whitespace classes landed 2026-12-23:**
+   CSS-collapsible whitespace stays distinct from NBSP, ZWSP/word-joiner and
+   soft hyphen are zero-width break points, and break classes keep closing
+   punctuation with the preceding run and opening punctuation with the next
+   (soft hyphens display a `-` when split).
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;
