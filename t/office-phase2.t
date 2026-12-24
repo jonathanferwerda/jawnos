@@ -874,6 +874,25 @@ like( read_file("$root/perl/help/topics_apps.pl"), qr/'Attach to email'/,
 	my $bad_visibility = office_call(99974, { uuid => $linked_uuid, visibility => 'secret' });
 	is( $bad_visibility->{'status'}, 400, 'an unknown visibility is refused' );
 
+	# The private grant is closed here: every read/save/revision/restore/list
+	# path hides the document, and the plain export refuses it (sealed only).
+	my $hidden_read = office_call(99963, { uuid => $linked_uuid });
+	is( $hidden_read->{'status'}, 403, 'a private document is not readable while locked' );
+	is( $hidden_read->{'json'}->{'status'}, 'denied', 'with the denied status' );
+	my $hidden_save = office_call(99964, {
+		uuid => $linked_uuid, version => 1, model => office_model([ [ 'a', 'b' ] ]),
+	});
+	is( $hidden_save->{'status'}, 403, 'and cannot be saved while locked' );
+	my $hidden_revision = office_call(99965, { uuid => $linked_uuid, version => 1 });
+	is( $hidden_revision->{'status'}, 403, 'a revision of a private document is not readable' );
+	my $hidden_restore = office_call(99966, { uuid => $linked_uuid, version => 1, expected_version => 1 });
+	is( $hidden_restore->{'status'}, 403, 'and it cannot be restored while locked' );
+	my $hidden_export = office_call(99968, { uuid => $linked_uuid, format => 'csv' });
+	is( $hidden_export->{'status'}, 400, 'a private document exports sealed, not plain' );
+	my $hidden_list = office_call(99969, {});
+	ok( !(grep { ($_->{'uuid'} // '') eq $linked_uuid } @{ $hidden_list->{'json'}->{'documents'} || [] }),
+		'and stays out of the saved-documents list while locked' );
+
 	local *subs::session_suds = sub { return 'test-house-key'; };
 	my $sealed = office_call(99975, { uuid => $linked_uuid, format => 'csv' });
 	is( $sealed->{'json'}->{'status'}, 'ok', 'a private document exports sealed' );
@@ -883,6 +902,8 @@ like( read_file("$root/perl/help/topics_apps.pl"), qr/'Attach to email'/,
 	unlink $sealed->{'json'}->{'file'} if $sealed->{'json'}->{'file'};
 	my $public_again = office_call(99974, { uuid => $linked_uuid, visibility => 'public' });
 	is( $public_again->{'json'}->{'status'}, 'ok', 'a document becomes public again' );
+	my $read_again = office_call(99963, { uuid => $linked_uuid });
+	is( $read_again->{'status'}, 200, 'and is readable again when public' );
 	my $not_private = office_call(99975, { uuid => $linked_uuid, format => 'csv' });
 	is( $not_private->{'status'}, 400, 'a public document cannot use the sealed export' );
 }

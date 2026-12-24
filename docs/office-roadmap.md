@@ -706,7 +706,10 @@ seconds and asks for the second press.
 **Phase 5 privacy slice (2026-12-10).** `POST /manager/office_app/privacy` (99974) marks a
 document private/public in its envelope; the window clears the remembered private document and
 the variables route refuses its model while the private grant is closed (reusing the house’s
-`app_private_now`/`private_revealed`/`private_reachable_now` rules). `POST /manager/office_app/
+`app_private_now`/`private_revealed`/`private_reachable_now` rules). **Private guard landed
+(2026-12-23):** `$office_private_locked` covers the document read, save, revision read, restore,
+plain export and replace-attachment routes (403/400) and hides private documents from the
+saved-documents list while the grant is closed; assets and variables already used the same rule. `POST /manager/office_app/
 sealed_export` (99975) writes a private document’s CSV/TSV under `document_location/Office`
 through a server-chosen path and temp file, sealed with `seal_file` and the session suds
 (the house key, no second path). The ribbon Private button arms for five seconds to confirm.

@@ -83,6 +83,11 @@ my $office_asset_private = sub {
 	return 1;
 };
 
+# One rule for a private document while the padlock grant is closed: the read,
+# save, revision, restore, export and list routes refuse or hide it, not only
+# the variables and asset routes.
+my $office_private_locked = $office_asset_private;
+
 my $office_asset_dir = sub {
 	my ($document_uuid) = @_;
 	my $base = &subs::setting_grabber({ app => 'misc', setting => 'document_location' });
@@ -423,6 +428,10 @@ sub action_99963 {
 		$office_fail->($c, 404, 'not_found', 'no such document');
 		return;
 	}
+	if ($office_private_locked->($doc)) {
+		$office_fail->($c, 403, 'denied', 'this document is private');
+		return;
+	}
 	my %document = %{ $doc };
 	my $model = delete $document{'model'};
 	$c->render(json => {
@@ -492,6 +501,10 @@ sub action_99964 {
 		return;
 	}
 	my $stored = length $uuid ? JawnOS::Office::Store::office_document_get($uuid) : undef;
+	if ($stored && $office_private_locked->($stored)) {
+		$office_fail->($c, 403, 'denied', 'this document is private');
+		return;
+	}
 	my $effective_kind = (!ref $kind && length $kind) ? $kind : ($stored ? $stored->{'kind'} : '');
 	if ($effective_kind eq 'sheet' && ref $model->{'sheets'} ne 'ARRAY') {
 		$office_fail->($c, 400, 'invalid', 'a spreadsheet model needs a sheets list');
@@ -1376,8 +1389,13 @@ sub action_99965 {
 		$office_fail->($c, 400, 'invalid', 'a document uuid and version are required');
 		return;
 	}
-	unless (JawnOS::Office::Store::office_document_get($uuid)) {
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
 		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	if ($office_private_locked->($doc)) {
+		$office_fail->($c, 403, 'denied', 'this document is private');
 		return;
 	}
 	my $rev = JawnOS::Office::Store::office_revision_get($uuid, 0 + $version);
@@ -1412,6 +1430,15 @@ sub action_99966 {
 	unless (!ref $uuid && length $uuid && !ref $expected && $expected =~ /^\d+$/ && 0 + $expected > 0
 		&& (($by_revision) || (!ref $version && $version =~ /^\d+$/))) {
 		$office_fail->($c, 400, 'invalid', 'a document uuid, a revision or version, and the expected head version are required');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	if ($office_private_locked->($doc)) {
+		$office_fail->($c, 403, 'denied', 'this document is private');
 		return;
 	}
 	my $result = $by_revision
@@ -1546,6 +1573,10 @@ sub action_99968 {
 		$office_fail->($c, 404, 'not_found', 'no such document');
 		return;
 	}
+	if (($doc->{'visibility'} // '') eq 'private') {
+		$office_fail->($c, 400, 'invalid', 'a private document exports sealed');
+		return;
+	}
 	my $model = $doc->{'model'};
 	my $version_used = 0 + $doc->{'version'};
 	my $want_version = $c->param('version') // '';
@@ -1642,6 +1673,10 @@ sub action_99969 {
 		return;
 	}
 	my $documents = JawnOS::Office::Store::office_document_list(length $kind ? { kind => $kind } : {});
+	my $locked = !(eval { &subs::private_revealed() } && eval { &subs::private_reachable_now() });
+	if ($locked) {
+		$documents = [ grep { ($_->{'visibility'} // '') ne 'private' } @{$documents} ];
+	}
 	$c->render(json => { status => 'ok', documents => $documents });
 }
 
@@ -1934,6 +1969,10 @@ sub action_99973 {
 	my $doc = JawnOS::Office::Store::office_document_get($uuid);
 	unless ($doc) {
 		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	if ($office_private_locked->($doc)) {
+		$office_fail->($c, 403, 'denied', 'this document is private');
 		return;
 	}
 	if (0 + ($doc->{'version'} || 0) != 0 + $expected) {
