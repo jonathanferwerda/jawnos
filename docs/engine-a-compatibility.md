@@ -179,6 +179,8 @@ is green; their builds are comparisons, not the base.
    **A3 text accented Greek glyphs landed 2026-12-23:** accent composition
    works on any base glyph and composes tonic/diaeresis Greek vowels (`ά έ ή ί
    ό ύ ώ ϊ ϋ ΐ ΰ`).
+   **A3 text underline styling landed 2026-12-23:** `TextStyle::underline`
+   and `with_underline` paint an underline under each shaped line.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

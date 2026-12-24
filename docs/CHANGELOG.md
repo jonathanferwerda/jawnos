@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7054 - engine: jawn-web text underline styling
 - v0.1.7053 - affect: draw coding readings in their own Mood chart lane
 - v0.1.7052 - agents: --no-warn escape and standalone worktree_delta command
 - v0.1.7051 - compositor: page-surface title-bar controls and page action channel

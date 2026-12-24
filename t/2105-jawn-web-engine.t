@@ -294,6 +294,8 @@ like($doc, qr/A3 text arrows and math glyphs landed 2026-12-23/,
 	'and records arrow/math glyphs');
 like($doc, qr/A3 text accented Greek glyphs landed 2026-12-23/,
 	'and records accented Greek glyphs');
+like($doc, qr/A3 text underline styling landed 2026-12-23/,
+	'and records underline styling');
 like($doc, qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');
 like($doc, qr/A5 durable profile store landed 2026-12-23/,
@@ -437,6 +439,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text accented Greek glyphs landed 2026-12-23/,
 	'and records accented Greek glyphs');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text underline styling landed 2026-12-23/,
+	'and records underline styling');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');

@@ -60,6 +60,8 @@ pub struct TextStyle {
     pub tracking: i32,
     /// Baseline-to-baseline step at scale 1; 0 keeps the default `LINE_STEP`.
     pub line_height: i32,
+    /// Draw a line under each shaped line.
+    pub underline: bool,
 }
 
 impl Default for TextStyle {
@@ -76,6 +78,7 @@ impl TextStyle {
             align: TextAlign::Left,
             tracking: 0,
             line_height: 0,
+            underline: false,
         }
     }
 
@@ -86,6 +89,7 @@ impl TextStyle {
             align: TextAlign::Left,
             tracking: 0,
             line_height: 0,
+            underline: false,
         }
     }
 
@@ -101,6 +105,11 @@ impl TextStyle {
 
     pub fn with_line_height(mut self, line_height: i32) -> TextStyle {
         self.line_height = line_height.max(0);
+        self
+    }
+
+    pub fn with_underline(mut self, underline: bool) -> TextStyle {
+        self.underline = underline;
         self
     }
 }
@@ -1062,6 +1071,18 @@ pub fn draw_text_styled<R: RenderTarget + ?Sized>(
                 }
             }
         }
+        if style.underline && line_px > 0 {
+            let rect = Rect::new(
+                origin_x,
+                base_y + GLYPH_HEIGHT * scale,
+                line_px,
+                scale,
+            )
+            .intersect(bounds);
+            if !rect.is_empty() {
+                target.fill_rect(rect, color);
+            }
+        }
         base_y += line_step(style) * scale;
     }
 }
@@ -1387,6 +1408,25 @@ mod tests {
         assert_ne!(glyph_rows('\u{201c}'), glyph_rows('"'));
         let prop = TextStyle::proportional(1);
         assert!(text_size_styled("\u{20ac}10", &prop).0 > text_size_styled("10", &prop).0);
+    }
+
+    #[test]
+    fn underline_draws_a_line_under_the_text() {
+        let plain = TextStyle::mono(1);
+        let underline = plain.with_underline(true);
+        let mut frame = FrameBuffer::new(8, 12);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 12), "A", &plain, Color::WHITE);
+        assert_eq!(frame.pixel(4, 7), Color::TRANSPARENT);
+        let mut frame = FrameBuffer::new(8, 12);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 12), "A", &underline, Color::WHITE);
+        assert_eq!(frame.pixel(0, 7), Color::WHITE);
+        assert_eq!(frame.pixel(4, 7), Color::WHITE);
+        assert_eq!(frame.pixel(7, 7), Color::TRANSPARENT);
+        let scaled = TextStyle::mono(2).with_underline(true);
+        let mut frame = FrameBuffer::new(16, 20);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 16, 20), "A", &scaled, Color::WHITE);
+        assert_eq!(frame.pixel(0, 14), Color::WHITE);
+        assert_eq!(frame.pixel(0, 15), Color::WHITE);
     }
 
     #[test]
