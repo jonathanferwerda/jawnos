@@ -539,7 +539,9 @@ render/effect layer; it is not a Sway fork.
   `jawnos-display` detects the compositor socket and uses `--once`/`--list`/
   `--cycle`/`--watch`, `--scale S`, `--transform T` and `--output NAME` at session start and
   from the key binding (Sway keeps `swaymsg`, X11 keeps `xrandr`); `--list`
-  prints scale and transform. `jawnos-compositor-ctl`
+  prints scale and transform. `jawnos-compositor-ctl outputs` text rows print
+  each output's name, mode, layout box, scale and transform; `--json` keeps the
+  full rows. `jawnos-compositor-ctl`
   also drives windows (`window <id> focus|close|fullscreen|floating|minimize|restore`),
   `desk <n>`, `cycle [1|-1]`, `snapshot <id> <path> [scale]`,
   `screenshot <path> [output]`, `pages [--json]` and

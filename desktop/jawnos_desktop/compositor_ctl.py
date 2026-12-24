@@ -189,9 +189,10 @@ def main(argv=None):
             sys.stderr.write("jawnos-compositor-ctl: no outputs reported\n")
             return 1
         for row in rows:
-            sys.stdout.write("%s %s %dx%d\n" % (
+            sys.stdout.write("%s %s %dx%d scale %g transform %s\n" % (
                 row["name"], row["mode"] or "-",
-                row["width"], row["height"]))
+                row["width"], row["height"],
+                row["scale"], row["transform"]))
         return 0
 
     if args.command == "pages":

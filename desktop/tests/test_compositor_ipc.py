@@ -807,6 +807,33 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(compositor_ctl.parse_mode("1366x768"), (1366, 768))
         self.assertIsNone(compositor_ctl.parse_mode("1366"))
 
+    def test_compositor_ctl_outputs_text_shows_scale_and_transform(self):
+        fake = FakeCompositor([{
+            "ok": True,
+            "outputs": [
+                {"name": "eDP-1", "x": 0, "y": 0, "w": 1366,
+                 "h": 768, "mode_width": 1366, "mode_height": 768,
+                 "scale": 1.0, "transform": "normal", "enabled": True,
+                 "modes": ["1366x768"]},
+                {"name": "HDMI-1", "x": 1366, "y": 0, "w": 960,
+                 "h": 540, "mode_width": 1920, "mode_height": 1080,
+                 "scale": 2.0, "transform": "flipped-90", "enabled": True,
+                 "modes": ["1920x1080"]},
+            ],
+        }])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "outputs", "--socket", fake.path]), 0)
+            lines = out.getvalue().splitlines()
+            self.assertEqual(lines, [
+                "eDP-1 1366x768 1366x768 scale 1 transform normal",
+                "HDMI-1 1920x1080 960x540 scale 2 transform flipped-90",
+            ])
+        finally:
+            fake.close()
+
     def test_compositor_ctl_status_prints_the_window_list(self):
         fake = FakeCompositor([{
             "ok": True, "backend": "jawnos-compositor",

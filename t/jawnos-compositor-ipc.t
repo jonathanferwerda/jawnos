@@ -235,6 +235,7 @@ like($client, qr/^OUTPUT_TRANSFORMS = \(/m, 'the client knows the transform name
 like($client, qr/^def output_transform\(name, transform, path=None, timeout=2\.0\):/m,
 	'and sets an output transform');
 like($ctl_py, qr/def parse_transform\(text\):/, 'compositor-ctl parses a transform');
+like($ctl_py, qr/scale %g transform %s/, 'outputs text rows show scale and transform');
 like($ctl_py, qr/compositor_ipc\.output_transform\(/, 'and sends transform through the client');
 like($display, qr/^compositor_transform\(\) \{/m, 'jawnos-display can set a compositor transform');
 like($client, qr/"transform": str\(row\.get\("transform"\)/, 'and reads the output transform');

@@ -173,7 +173,8 @@ and input resets idle.
   `--output NAME`
   (`jawnos-compositor-ctl outputs [--json]` / `output <name> mode <WxH>` /
   `output <name> scale <S>` / `output <name> transform <T>` /
-  `output <name> enable|disable`).
+  `output <name> enable|disable`); `outputs` text rows print the name, mode,
+  layout box, scale and transform, and `--json` prints the full rows.
 - `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets
   the compositor's background layer; `jawnos-wallpaper` feeds it on the
   compositor session (Sway keeps `swaybg`). The main page sees
