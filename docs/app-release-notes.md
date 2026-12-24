@@ -5,6 +5,22 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-24 — the speech bubble anchors to the soft keyboard
+
+- **With the soft keyboard up, the companion's speech bubble rides the keys.**
+  On the Android Desktop overlay surface the native bubble now takes the same
+  fixed strip the WebUI's lifted search row uses: full width between 10dp side
+  margins, its foot on the keyboard top edge and no tail, so it no longer
+  flashes while the keyed container resizes. When the keyboard closes it
+  returns to its 300dp panel beside his face. Build 1547 / 0.118.549.
+- **The WebUI and page bubble anchor the same way.** The shared page code lifts
+  `.thejawn_bubble` above the in-app dock's `--soft_kb_h` or a native keyboard
+  that shrank the visual viewport, and restores its regular size when the keys
+  go (build v0.1.7237).
+- **The geometry is pure and tested.** `JawnCompanionBubble.bubbleAnchoredWidth`
+  and `bubbleAnchoredTop` pin the strip and its keyboard foot;
+  `scripts/t/companion-voice.t` and `JawnCompanionBubbleTest` cover it.
+
 ## 2026-12-23 — the native Clock screen pilot
 
 - **The first native Manager screen runs on the phone and the table.**

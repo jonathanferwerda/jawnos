@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7244 - docs: app release notes for the keyboard-anchored speech bubble
 - v0.1.7243 - Stage: Guide show actions, follow-transport cues, console decks and cross-machine runs
 - Stage: cross-machine call fact through the gateway live status
 - v0.1.7242 - engine: jawn-web A4 five slices (script error locations, multi-name exports, form JS bindings, report-only CSP, document/window surface)
