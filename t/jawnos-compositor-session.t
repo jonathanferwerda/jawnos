@@ -123,6 +123,8 @@ my $cdry = `JAWNOS_COMPOSITOR_SESSION_DRY_RUN=1 JAWNOS_NATIVE_COORDINATOR=1 sh '
 is($? >> 8, 0, 'the services dry-run with the coordinator flag is ok') or diag($cdry);
 like($cdry, qr/jawn-ui-coordinator/, 'the flagged dry-run names the coordinator host');
 like($cdry, qr/engine_coordinator_bridge\.pl/, 'and the bridge command');
+like($services_src, qr/^export JAWNOS_ROOT$/m, 'the services export JAWNOS_ROOT for the installed desktop app');
+like($session_src, qr/^export JAWNOS_ROOT$/m, 'and the session wrapper exports it too');
 
 like($entry_src, qr/^\[Desktop Entry\]$/m, 'the session entry has a Desktop Entry');
 like($entry_src, qr/^Name=JawnOS Compositor$/m, 'with the compositor name');

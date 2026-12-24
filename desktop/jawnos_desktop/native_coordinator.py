@@ -45,8 +45,16 @@ BRIDGE_REL = ("scripts", "engine_coordinator_bridge.pl")
 TRUTHY = ("1", "true", "yes", "on")
 
 
-def repo_root(start_file=__file__):
-    """The checkout root: desktop/jawnos_desktop/<this file> is two levels down."""
+def repo_root(start_file=__file__, env=None):
+    """The checkout root: JAWNOS_ROOT when the session exports it, so the
+    installed desktop app (~/.local/share/jawnos/desktop) still finds the
+    checkout's scripts/engine_coordinator_bridge.pl and
+    perl/ui/jawn-ui-coordinator; otherwise desktop/jawnos_desktop/<this file>
+    two levels down."""
+    env = os.environ if env is None else env
+    root = str(env.get("JAWNOS_ROOT", "")).strip()
+    if root:
+        return os.path.abspath(root)
     return os.path.abspath(os.path.join(os.path.dirname(start_file), "..", ".."))
 
 
@@ -155,7 +163,7 @@ def evaluate(env, *, root=None, compositor_available=False, page_surfaces=False,
     page-surfaces-unsupported, bridge-missing, host-missing.
     """
     env = env or {}
-    root = root or repo_root()
+    root = root or repo_root(env=env)
     exists = exists or os.path.exists
     executable = executable or os.access
 
@@ -214,7 +222,7 @@ def main(argv=None):
     import sys
 
     args = list(sys.argv[1:] if argv is None else argv)
-    root = repo_root()
+    root = repo_root(env=os.environ)
     comp_ok, surfaces = _real_probes()
     plan = evaluate(
         os.environ,

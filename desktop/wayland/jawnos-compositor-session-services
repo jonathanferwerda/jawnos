@@ -9,6 +9,8 @@ set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 JAWNOS_ROOT=${JAWNOS_ROOT:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
+# The installed desktop app resolves the checkout bridge/host from it.
+export JAWNOS_ROOT
 DRY_RUN=${JAWNOS_COMPOSITOR_SESSION_DRY_RUN:-0}
 
 DISPLAY_BIN=$(command -v jawnos-display 2>/dev/null || true)

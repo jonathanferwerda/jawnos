@@ -9,6 +9,7 @@ set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 JAWNOS_ROOT=${JAWNOS_ROOT:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
+export JAWNOS_ROOT
 COMPOSITOR=${JAWNOS_COMPOSITOR:-$JAWNOS_ROOT/desktop/compositor/build/jawnos-compositor}
 LOCK_UI=${JAWNOS_LOCK_UI:-$JAWNOS_ROOT/desktop/compositor/build/jawnos-lock-ui}
 SERVICES=${JAWNOS_COMPOSITOR_SERVICES:-$HERE/jawnos-compositor-session-services}

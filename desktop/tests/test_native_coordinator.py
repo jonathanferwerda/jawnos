@@ -141,6 +141,21 @@ class PathLayoutTests(unittest.TestCase):
             os.path.join("perl", "ui", "jawn-ui-coordinator")))
 
 
+class RepoRootEnvTests(unittest.TestCase):
+    def test_jawnos_root_env_wins(self):
+        self.assertEqual(nc.repo_root(env={"JAWNOS_ROOT": "/opt/jawn"}),
+                         os.path.abspath("/opt/jawn"))
+        self.assertEqual(nc.repo_root(env={"JAWNOS_ROOT": "   "}),
+                         nc.repo_root(env={}))
+
+    def test_evaluate_resolves_bridge_and_host_under_jawnos_root(self):
+        plan = nc.evaluate(base_env(JAWNOS_ROOT="/opt/jawn"), **base_kwargs())
+        self.assertTrue(plan["enabled"])
+        root = os.path.abspath("/opt/jawn")
+        self.assertTrue(plan["bridge"].startswith(root + os.sep))
+        self.assertTrue(plan["host"].startswith(root + os.sep))
+
+
 class HandoffMarkerTests(unittest.TestCase):
     def test_marker_sets_property_and_class(self):
         js = nc.HOST_MARKER_JS
