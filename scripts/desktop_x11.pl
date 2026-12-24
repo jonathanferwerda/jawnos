@@ -325,6 +325,7 @@ sub parse_compositor_windows {
 			pid => 0,
 			active => $focused,
 			minimized => $minimized,
+			fullscreen => $w->{'fullscreen'} ? 1 : 0,
 			floating => $w->{'floating'} ? 1 : 0,
 			window => {
 				id => $id, left => $l, top => $t, width => $ww, height => $hh,
@@ -338,7 +339,7 @@ sub parse_compositor_windows {
 }
 
 sub compositor_action_command {
-	my ($act, $wid, $minimized, $kind) = @_;
+	my ($act, $wid, $minimized, $kind, $fullscreen) = @_;
 	$kind ||= 'native';
 	if ($kind eq 'page') {
 		my $id = trim($wid // '');
@@ -353,7 +354,8 @@ sub compositor_action_command {
 	return "close $id" if $act eq 'close_window';
 	return "minimize $id" if $act eq 'minimize';
 	return $minimized ? "minimize $id 0" : "focus $id" if $act eq 'restore';
-	return "fullscreen $id" if $act eq 'maximize' || $act eq 'unmaximize';
+	return $fullscreen ? '' : "fullscreen $id" if $act eq 'maximize';
+	return $fullscreen ? "fullscreen $id" : '' if $act eq 'unmaximize';
 	return undef;
 }
 
@@ -994,10 +996,14 @@ sub do_act_compositor {
 	my $win = $picked->{'window'};
 	my $command = compositor_action_command($act,
 		$win->{'kind'} eq 'page' ? $win->{'id'} : int($win->{'id'}),
-		$win->{'minimized'}, $win->{'kind'});
+		$win->{'minimized'}, $win->{'kind'}, $win->{'fullscreen'});
 	unless (defined $command) {
 		return { ok => 0, backend => 'jawnos', action => $act, target => $target,
 			window => $win, error => 'I do not know that window action.' };
+	}
+	if (!length $command) {
+		return { ok => 1, backend => 'jawnos', action => $act, target => $target,
+			window => $win, commands => [], ran => 0 };
 	}
 	my $run = compositor_request($command, $timeout);
 	if (!$run->{'ok'} || !($run->{'data'}->{'ok'} // 0)) {
@@ -1525,17 +1531,23 @@ sub run_selftest {
 			  mapped => JSON::PP::true, desk => 1 },
 			{ id => 204, app => 'zed', name => 'jawnos', x => 50, y => 60, w => 600, h => 400,
 			  focused => JSON::PP::false, floating => JSON::PP::true, minimized => JSON::PP::false,
-			  mapped => JSON::PP::true, desk => 2 },
+			  fullscreen => JSON::PP::true, mapped => JSON::PP::true, desk => 2 },
 		],
 	});
 	$check->('Compositor windows parse', scalar(@{$cwin}) == 3 && $cwin->[1]{'id'} == 202
 		&& $cwin->[1]{'app'} eq 'foot' && $cwin->[1]{'floating'} == 1);
 	$check->('Compositor off-desk window is minimized', $cwin->[2]{'id'} == 204 && $cwin->[2]{'minimized'} == 1);
+	$check->('Compositor fullscreen state is parsed', $cwin->[2]{'fullscreen'} == 1 && $cwin->[1]{'fullscreen'} == 0);
 	$check->('Compositor actions map to IPC commands',
 		compositor_action_command('minimize', 202, 0) eq 'minimize 202'
 			&& compositor_action_command('restore', 204, 1) eq 'minimize 204 0'
 			&& compositor_action_command('activate', 202, 0) eq 'focus 202'
 			&& compositor_action_command('close_window', 202, 0) eq 'close 202');
+	$check->('Compositor maximize and unmaximize are idempotent',
+		compositor_action_command('maximize', 202, 0, 'native', 0) eq 'fullscreen 202'
+			&& compositor_action_command('maximize', 202, 0, 'native', 1) eq ''
+			&& compositor_action_command('unmaximize', 202, 0, 'native', 1) eq 'fullscreen 202'
+			&& compositor_action_command('unmaximize', 202, 0, 'native', 0) eq '');
 
 	my $tsv = join("\n",
 		"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",

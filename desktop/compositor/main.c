@@ -1280,16 +1280,12 @@ static void background_update_layout(struct jw_server *server) {
 		int iw = server->background_image_width;
 		int ih = server->background_image_height;
 		struct wlr_fbox src = {0, 0, iw, ih};
-		double box_ar = (double)box.width / (double)box.height;
-		double img_ar = (double)iw / (double)ih;
-		if (img_ar > box_ar) {
-			double sw = ih * box_ar;
-			src.x = (iw - sw) / 2.0;
-			src.width = sw;
-		} else if (img_ar < box_ar) {
-			double sh = iw / box_ar;
-			src.y = (ih - sh) / 2.0;
-			src.height = sh;
+		double cover[4] = {0, 0, iw, ih};
+		if (jw_cover_source(iw, ih, box.width, box.height, cover)) {
+			src.x = cover[0];
+			src.y = cover[1];
+			src.width = cover[2];
+			src.height = cover[3];
 		}
 		wlr_scene_buffer_set_source_box(server->background_image, &src);
 		wlr_scene_buffer_set_dest_size(server->background_image,
@@ -3094,7 +3090,11 @@ static void server_new_keyboard(struct jw_server *server,
 	wlr_keyboard_set_keymap(wlr_keyboard, keymap);
 	xkb_keymap_unref(keymap);
 	xkb_context_unref(context);
-	wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
+	int repeat_rate = server->input_config.repeat_rate_set
+		? server->input_config.repeat_rate : 25;
+	int repeat_delay = server->input_config.repeat_delay_set
+		? server->input_config.repeat_delay : 600;
+	wlr_keyboard_set_repeat_info(wlr_keyboard, repeat_rate, repeat_delay);
 
 	keyboard->modifiers.notify = keyboard_handle_modifiers;
 	wl_signal_add(&wlr_keyboard->events.modifiers, &keyboard->modifiers);

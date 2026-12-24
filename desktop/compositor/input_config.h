@@ -68,11 +68,16 @@ typedef struct jw_input_rule {
 typedef struct jw_input_config {
 	jw_input_rule rules[JW_INPUT_MAX_RULES];
 	size_t count;
+	bool repeat_rate_set;
+	int repeat_rate;
+	bool repeat_delay_set;
+	int repeat_delay;
 } jw_input_config;
 
 void jw_input_config_init(jw_input_config *cfg);
 
-/* Parse the sway `input ...` statements from config text. Returns the number
+/* Parse the sway `input ...` statements and the top-level repeat_rate /
+ * repeat_delay commands from config text. Returns the number
  * of rules added; existing rules are kept and new ones appended. */
 size_t jw_input_config_parse_text(jw_input_config *cfg, const char *text);
 
@@ -84,7 +89,8 @@ bool jw_input_config_load(jw_input_config *cfg);
 bool jw_input_selector_matches(const char *selector, const char *name,
 	const char *type);
 
-/* Merge every matching rule (in file order) into out. */
+/* Merge every matching rule (in file order) into out. Sway's type:pointer
+ * selector also matches a touchpad (both are pointer devices). */
 void jw_input_config_match(const jw_input_config *cfg, const char *name,
 	const char *type, jw_input_rule *out);
 

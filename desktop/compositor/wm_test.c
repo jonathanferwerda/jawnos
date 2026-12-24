@@ -829,7 +829,8 @@ static void test_input_config_parse_and_match(void) {
 		&& pad.click_method == JW_CLICK_CLICKFINGER);
 	CHECK(pad.scroll_method_set
 		&& pad.scroll_method == JW_SCROLL_TWO_FINGER);
-	CHECK(!pad.pointer_accel_set);
+	/* type:pointer also selects touchpads, like Sway. */
+	CHECK(pad.pointer_accel_set && pad.pointer_accel == -0.25);
 
 	jw_input_rule ptr;
 	jw_input_config_match(&cfg, "mouse0", "pointer", &ptr);
@@ -843,6 +844,7 @@ static void test_input_config_parse_and_match(void) {
 	CHECK(named.left_handed_set && named.left_handed);
 	CHECK(named.tap_set && !named.tap);
 	CHECK(jw_input_selector_matches("type:pointer", "x", "pointer"));
+	CHECK(jw_input_selector_matches("type:pointer", "x", "touchpad"));
 	CHECK(!jw_input_selector_matches("type:touchpad", "x", "pointer"));
 
 	jw_input_config bad;
@@ -885,9 +887,45 @@ static void test_input_config_parse_and_match(void) {
 	}
 }
 
+static void test_input_config_repeat_and_pointer_selector(void) {
+	jw_input_config cfg;
+	jw_input_config_init(&cfg);
+	const char *text =
+		"repeat_rate 40\n"
+		"repeat_delay 450\n"
+		"input \"type:pointer\" pointer_accel 0.1\n";
+	CHECK(jw_input_config_parse_text(&cfg, text) == 1);
+	CHECK(cfg.count == 1);
+	CHECK(cfg.repeat_rate_set && cfg.repeat_rate == 40);
+	CHECK(cfg.repeat_delay_set && cfg.repeat_delay == 450);
+	jw_input_rule pad;
+	jw_input_config_match(&cfg, "touchpad0", "touchpad", &pad);
+	CHECK(pad.pointer_accel_set && pad.pointer_accel > 0.09
+		&& pad.pointer_accel < 0.11);
+	CHECK(jw_input_selector_matches("type:pointer", "x", "touchpad"));
+	CHECK(jw_input_selector_matches("type:pointer", "x", "pointer"));
+	CHECK(!jw_input_selector_matches("type:touchpad", "x", "pointer"));
+
+	jw_input_config bad;
+	jw_input_config_init(&bad);
+	CHECK(jw_input_config_parse_text(&bad,
+		"repeat_rate -1\n"
+		"repeat_rate 5000\n"
+		"repeat_delay fast\n") == 0);
+	CHECK(!bad.repeat_rate_set && !bad.repeat_delay_set);
+	jw_input_config zero;
+	jw_input_config_init(&zero);
+	CHECK(jw_input_config_parse_text(&zero,
+		"repeat_rate 0\n"
+		"repeat_delay 0\n") == 0);
+	CHECK(zero.repeat_rate_set && zero.repeat_rate == 0);
+	CHECK(zero.repeat_delay_set && zero.repeat_delay == 0);
+}
+
 int main(void) {
 	test_titlebar_helpers();
 	test_input_config_parse_and_match();
+	test_input_config_repeat_and_pointer_selector();
 	test_page_fills_usable_and_native_floats();
 	test_app_id_update_makes_page();
 	test_stack_focus_and_hit_test();

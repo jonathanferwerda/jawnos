@@ -242,6 +242,18 @@ like($input_config_c, qr/strcmp\(key, "click_method"\) == 0/,
 	'parsed from the Sway input block');
 like($input_config_c, qr/strcmp\(key, "scroll_method"\) == 0/,
 	'and the scroll method line');
+like($input_config_h, qr/\tbool repeat_rate_set;/,
+	'repeat_rate and repeat_delay live on the input config');
+like($input_config_c, qr/strncmp\(s, "repeat_rate", 11\) == 0/,
+	'parsed from the top-level Sway commands');
+like($input_config_c, qr/strncmp\(s, "repeat_delay", 12\) == 0/,
+	'and repeat_delay');
+like($input_config_c, qr/strcmp\(want, "pointer"\) == 0/,
+	'type:pointer also selects touchpads');
+like($main_c, qr/server->input_config\.repeat_rate_set/,
+	'keyboards take the configured repeat rate');
+like($main_c, qr/wlr_keyboard_set_repeat_info\(wlr_keyboard, repeat_rate,/,
+	'and repeat delay');
 like($main_c, qr/libinput_device_config_click_set_method\(li, method\)/,
 	'applied through libinput');
 like($main_c, qr/libinput_device_config_scroll_set_method\(li, method\)/,

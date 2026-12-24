@@ -102,6 +102,31 @@ static const uint8_t GLYPHS[95][7] = {
 	{ 0x0a, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* ~ */
 };
 
+static int next_codepoint(const unsigned char **cursor) {
+	const unsigned char *p = *cursor;
+	unsigned char c = p[0];
+	int cp = '?';
+	size_t n = 1;
+	if (c < 0x80) {
+		cp = c;
+	} else if ((c & 0xe0) == 0xc0 && (p[1] & 0xc0) == 0x80) {
+		cp = ((c & 0x1f) << 6) | (p[1] & 0x3f);
+		n = 2;
+	} else if ((c & 0xf0) == 0xe0 && (p[1] & 0xc0) == 0x80
+			&& (p[2] & 0xc0) == 0x80) {
+		cp = ((c & 0x0f) << 12) | ((p[1] & 0x3f) << 6)
+			| (p[2] & 0x3f);
+		n = 3;
+	} else if ((c & 0xf8) == 0xf0 && (p[1] & 0xc0) == 0x80
+			&& (p[2] & 0xc0) == 0x80 && (p[3] & 0xc0) == 0x80) {
+		cp = ((c & 0x07) << 18) | ((p[1] & 0x3f) << 12)
+			| ((p[2] & 0x3f) << 6) | (p[3] & 0x3f);
+		n = 4;
+	}
+	*cursor = p + n;
+	return cp;
+}
+
 bool jw_titlebar_colour(bool focused, uint8_t bg[3], uint8_t ink[3],
 		uint8_t line[3]) {
 	if (bg == NULL || ink == NULL || line == NULL) {
@@ -188,7 +213,9 @@ int jw_titlebar_text_width(const char *text) {
 		return 0;
 	}
 	int count = 0;
-	for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+	const unsigned char *p = (const unsigned char *)text;
+	while (*p != '\0') {
+		next_codepoint(&p);
 		count++;
 	}
 	return count * (JW_TITLEBAR_GLYPH_W + JW_TITLEBAR_GLYPH_GAP)
@@ -238,6 +265,23 @@ static bool title_matches_app(const char *app, const char *title) {
 	return true;
 }
 
+static void copy_prefix(const char *src, char *dst, size_t maxbytes) {
+	size_t used = 0;
+	const unsigned char *p = (const unsigned char *)src;
+	while (*p != '\0') {
+		const unsigned char *next = p;
+		next_codepoint(&next);
+		size_t bytes = (size_t)(next - p);
+		if (used + bytes > maxbytes) {
+			break;
+		}
+		memcpy(dst + used, p, bytes);
+		used += bytes;
+		p = next;
+	}
+	dst[used] = '\0';
+}
+
 bool jw_titlebar_label(const char *app_id, const char *title, int bar_width,
 		bool controls, char *out, size_t outlen) {
 	if (out == NULL || outlen == 0) {
@@ -266,8 +310,7 @@ bool jw_titlebar_label(const char *app_id, const char *title, int bar_width,
 	size_t maxlen = outlen - 1;
 	if (jw_titlebar_text_width(label) <= available) {
 		if (strlen(label) > maxlen) {
-			memcpy(out, label, maxlen);
-			out[maxlen] = '\0';
+			copy_prefix(label, out, maxlen);
 		} else {
 			snprintf(out, outlen, "%s", label);
 		}
@@ -281,14 +324,23 @@ bool jw_titlebar_label(const char *app_id, const char *title, int bar_width,
 	}
 	char clipped[JW_TITLEBAR_LABEL_MAX * 2];
 	size_t n = 0;
-	for (size_t i = 0; label[i] != '\0' && n + 1 < sizeof(clipped); i++) {
-		clipped[n] = label[i];
-		clipped[n + 1] = '\0';
+	const unsigned char *p = (const unsigned char *)label;
+	while (*p != '\0' && n + 1 < sizeof(clipped)) {
+		const unsigned char *next = p;
+		next_codepoint(&next);
+		size_t bytes = (size_t)(next - p);
+		if (n + bytes + 1 >= sizeof(clipped)) {
+			break;
+		}
+		memcpy(clipped + n, p, bytes);
+		n += bytes;
+		clipped[n] = '\0';
 		if (jw_titlebar_text_width(clipped) + dot_w > available) {
+			n -= bytes;
 			clipped[n] = '\0';
 			break;
 		}
-		n++;
+		p = next;
 	}
 	snprintf(out, outlen, "%s%s", clipped, dots);
 	return true;
@@ -436,8 +488,10 @@ bool jw_titlebar_render(uint8_t *pixels, int width, int height, int stride,
 		origin_y = 0;
 	}
 	int x = origin_x;
-	for (const unsigned char *p = (const unsigned char *)label; *p; p++) {
-		const uint8_t *rows = jw_titlebar_glyph((int)*p);
+	const unsigned char *p = (const unsigned char *)label;
+	while (*p != '\0') {
+		int cp = next_codepoint(&p);
+		const uint8_t *rows = jw_titlebar_glyph(cp);
 		for (int gy = 0; gy < JW_TITLEBAR_GLYPH_H; gy++) {
 			uint8_t bits = rows[gy];
 			for (int gx = 0; gx < JW_TITLEBAR_GLYPH_W; gx++) {

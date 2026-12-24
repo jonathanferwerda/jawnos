@@ -267,6 +267,20 @@ static bool parse_selector(char **cursor, char *out, size_t outlen) {
 	return out[0] != '\0';
 }
 
+static bool parse_bounded_int(const char *text, int min, int max,
+		int *out) {
+	if (text == NULL || *text == '\0' || out == NULL) {
+		return false;
+	}
+	char *end = NULL;
+	long value = strtol(text, &end, 10);
+	if (end == text || *end != '\0' || value < min || value > max) {
+		return false;
+	}
+	*out = (int)value;
+	return true;
+}
+
 static jw_input_rule *append_rule(jw_input_config *cfg, const char *selector) {
 	if (cfg->count >= JW_INPUT_MAX_RULES) {
 		return NULL;
@@ -315,6 +329,24 @@ size_t jw_input_config_parse_text(jw_input_config *cfg, const char *text) {
 			if (closes) {
 				in_block = false;
 				active = NULL;
+			}
+			continue;
+		}
+		if (strncmp(s, "repeat_rate", 11) == 0
+				&& (s[11] == '\0' || isspace((unsigned char)s[11]))) {
+			int rate = 0;
+			if (parse_bounded_int(skip_ws(s + 11), 0, 1000, &rate)) {
+				cfg->repeat_rate_set = true;
+				cfg->repeat_rate = rate;
+			}
+			continue;
+		}
+		if (strncmp(s, "repeat_delay", 12) == 0
+				&& (s[12] == '\0' || isspace((unsigned char)s[12]))) {
+			int delay = 0;
+			if (parse_bounded_int(skip_ws(s + 12), 0, 10000, &delay)) {
+				cfg->repeat_delay_set = true;
+				cfg->repeat_delay = delay;
 			}
 			continue;
 		}
@@ -379,7 +411,16 @@ bool jw_input_selector_matches(const char *selector, const char *name,
 		return true;
 	}
 	if (strncmp(selector, "type:", 5) == 0) {
-		return type != NULL && strcmp(selector + 5, type) == 0;
+		if (type == NULL) {
+			return false;
+		}
+		const char *want = selector + 5;
+		if (strcmp(want, type) == 0) {
+			return true;
+		}
+		/* Sway's type:pointer selects touchpads on the pointer device too. */
+		return strcmp(want, "pointer") == 0
+			&& strcmp(type, "touchpad") == 0;
 	}
 	return name != NULL && strcmp(selector, name) == 0;
 }

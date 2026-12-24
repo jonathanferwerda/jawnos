@@ -77,7 +77,8 @@ jw_titlebar_button jw_titlebar_button_at(int bar_width, int x, int y);
  * pixel (bit 4..bit 0). Non-printable input falls back to '?'. */
 const uint8_t *jw_titlebar_glyph(int ch);
 
-/* Pixel width of `text` in this font, 0 for empty/NULL text. */
+/* Pixel width of `text` in this font, 0 for empty/NULL text. Each UTF-8 code
+ * point counts as one glyph (non-ASCII renders the '?' fallback). */
 int jw_titlebar_text_width(const char *text);
 
 /* Compose the bar label from the app id and the window title and copy it into

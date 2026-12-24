@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7007 - compositor: PPM P3 backgrounds, cover-fit crop, UTF-8 title bars, Guide no-op maximize and Sway repeat/pointer input
 - v0.1.7006 - engine: jawn-web replaced elements
 - v0.1.7005 - engine: jawn-web text punctuation and currency glyphs
 - v0.1.7004 - engine: jawn-web A2 validity state and invalid events

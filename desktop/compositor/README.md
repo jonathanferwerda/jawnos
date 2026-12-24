@@ -16,19 +16,22 @@ This slice covers:
   containing origin 0,0 is primary and supplies the WM usable area; output
   removal destroys its scene output and layout entry and re-arranges.
 - `background.c` / `background.h` — the pure background helpers: `#RRGGBB`
-  parsing and the 8-bit PPM P6 loader.
+  parsing, the 8-bit PPM P6 or ASCII P3 loader into BGRA pixels, and the
+  cover-fit source crop shared with `main.c`'s background layout.
 - `input_config.c` / `input_config.h` — the pure parser and matcher for the
   Sway `input "<selector>" { ... }` blocks (keyboard `xkb_layout`/
   `xkb_variant`/`xkb_options`, pointer/touchpad `tap`, `natural_scroll`,
   `left_handed`, `dwt`, `middle_emulation`, `accel_profile`, `pointer_accel`,
-  `click_method` and `scroll_method`),
-  read from `$JAWNOS_SWAY_CONFIG` or `~/.config/sway/config` and its
+  `click_method` and `scroll_method`), plus the top-level
+  `repeat_rate`/`repeat_delay` keyboard commands; read from
+  `$JAWNOS_SWAY_CONFIG` or `~/.config/sway/config` and its
   `config.d/` so the Sway fallback and the compositor share one per-machine
   input config.
 - `titlebar.c` / `titlebar.h` — pure dependency-free title-bar rendering: a
   5x7 bitmap font, focus-aware palette, label composition/truncation, bar
   geometry and the minimize/fullscreen/close control buttons with their
-  hit-test. The bar sits above the window content (22px high, outside the
+  hit-test. Titles are decoded as UTF-8 code points, with one fallback '?'
+  glyph for any non-ASCII character. The bar sits above the window content (22px high, outside the
   content rect) and is excluded from per-window capture; the model/list
   geometry still describes the content rect.
 - `main.c` — wlroots 0.20 glue: one seat, outputs, named scene trees

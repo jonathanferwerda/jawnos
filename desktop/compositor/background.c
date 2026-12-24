@@ -67,6 +67,9 @@ static bool ppm_token(FILE *fh, char *buf, size_t len, int *delim) {
 		c = fgetc(fh);
 	}
 	buf[used] = '\0';
+	if (c == '#') {
+		ungetc(c, fh);
+	}
 	if (delim != NULL) {
 		*delim = c;
 	}
@@ -88,6 +91,48 @@ static bool parse_positive(const char *text, int max, int *out) {
 	return true;
 }
 
+static bool parse_sample(const char *text, unsigned char *out) {
+	if (text == NULL || *text == '\0' || out == NULL) {
+		return false;
+	}
+	char *end = NULL;
+	errno = 0;
+	long value = strtol(text, &end, 10);
+	if (errno != 0 || end == text || *end != '\0' || value < 0
+			|| value > 255) {
+		return false;
+	}
+	*out = (unsigned char)value;
+	return true;
+}
+
+static bool read_ascii_row(FILE *fh, unsigned char *row, int w) {
+	for (int x = 0; x < w; x++) {
+		for (int c = 0; c < 3; c++) {
+			char tok[16];
+			if (!ppm_token(fh, tok, sizeof(tok), NULL)
+					|| !parse_sample(tok, &row[x * 3 + c])) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+static void store_row(unsigned char *out, int y, int w,
+		const unsigned char *row) {
+	unsigned char *dst = out + (size_t)y * (size_t)w * 4;
+	for (int x = 0; x < w; x++) {
+		const unsigned char *src = row + x * 3;
+		unsigned char *p = dst + x * 4;
+		/* ARGB8888 little-endian bytes are B, G, R, A. */
+		p[0] = src[2];
+		p[1] = src[1];
+		p[2] = src[0];
+		p[3] = 0xff;
+	}
+}
+
 bool jw_load_ppm(const char *path, int *width, int *height,
 		unsigned char **pixels, char *err, size_t errlen) {
 	if (path == NULL || width == NULL || height == NULL
@@ -103,11 +148,13 @@ bool jw_load_ppm(const char *path, int *width, int *height,
 	char magic[8], wtext[32], htext[32], mtext[32];
 	int delim = 0;
 	if (!ppm_token(fh, magic, sizeof(magic), &delim)
-			|| strcmp(magic, "P6") != 0) {
-		snprintf(err, errlen, "%s is not a binary PPM P6 image", path);
+			|| (strcmp(magic, "P6") != 0
+				&& strcmp(magic, "P3") != 0)) {
+		snprintf(err, errlen, "%s is not a PPM P3 or P6 image", path);
 		fclose(fh);
 		return false;
 	}
+	bool ascii = strcmp(magic, "P3") == 0;
 	if (!ppm_token(fh, wtext, sizeof(wtext), &delim)
 			|| !ppm_token(fh, htext, sizeof(htext), &delim)
 			|| !ppm_token(fh, mtext, sizeof(mtext), &delim)) {
@@ -146,20 +193,16 @@ bool jw_load_ppm(const char *path, int *width, int *height,
 	}
 	bool ok = true;
 	for (int y = 0; ok && y < h; y++) {
-		if (fread(row, 1, (size_t)w * 3, fh) != (size_t)w * 3) {
+		if (ascii) {
+			ok = read_ascii_row(fh, row, w);
+		} else if (fread(row, 1, (size_t)w * 3, fh)
+				!= (size_t)w * 3) {
 			ok = false;
+		}
+		if (!ok) {
 			break;
 		}
-		unsigned char *dst = out + (size_t)y * (size_t)w * 4;
-		for (int x = 0; x < w; x++) {
-			const unsigned char *src = row + x * 3;
-			unsigned char *p = dst + x * 4;
-			/* ARGB8888 little-endian bytes are B, G, R, A. */
-			p[0] = src[2];
-			p[1] = src[1];
-			p[2] = src[0];
-			p[3] = 0xff;
-		}
+		store_row(out, y, w, row);
 	}
 	free(row);
 	fclose(fh);
@@ -171,5 +214,30 @@ bool jw_load_ppm(const char *path, int *width, int *height,
 	*width = w;
 	*height = h;
 	*pixels = out;
+	return true;
+}
+
+bool jw_cover_source(int image_width, int image_height, int box_width,
+		int box_height, double out[4]) {
+	if (image_width < 1 || image_height < 1 || box_width < 1
+			|| box_height < 1 || out == NULL) {
+		return false;
+	}
+	double iw = (double)image_width;
+	double ih = (double)image_height;
+	double box_ar = (double)box_width / (double)box_height;
+	double img_ar = iw / ih;
+	double x = 0.0, y = 0.0, width = iw, height = ih;
+	if (img_ar > box_ar) {
+		width = ih * box_ar;
+		x = (iw - width) / 2.0;
+	} else if (img_ar < box_ar) {
+		height = iw / box_ar;
+		y = (ih - height) / 2.0;
+	}
+	out[0] = x;
+	out[1] = y;
+	out[2] = width;
+	out[3] = height;
 	return true;
 }
