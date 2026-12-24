@@ -790,3 +790,9 @@ crashed view while keeping the session alive. `src/measure.rs` adds
 record for the box/laptop/phone runs. Tests: the crate's `containment`/
 `measure` unit tests, `tests/a4_containment.rs` and
 `t/2105-jawn-web-engine.t`.
+**A4.6 jawnjs prototype/new chain and accessor setters landed 2026-12-24:** member
+writes invoke accessor setters, `Object.create`/`new F()` link the prototype
+chain, functions get a lazy default `prototype`, and method calls resolve through
+it (`engine/crates/jawnjs`, `t/2121-jawnjs-proto.t`). The remaining blocker to the
+complete DOM shim on jawnjs is lexer support for the regex/template literals the
+shims contain; SpiderMonkey stays the default real-page backend.

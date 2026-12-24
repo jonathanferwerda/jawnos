@@ -2471,3 +2471,17 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   mature real-page backend and jawnjs remains the opt-in parallel runtime.
   The table box needs a working-branch update plus `scripts/build_web.pl`
   rebuild to re-run the windowed page check.
+
+- **A4.6 jawnjs prototype/new chain and accessor setters landed 2026-12-24:**
+  follow-up to the house-shim built-ins from the table host test. Member writes
+  now invoke accessor setters (`write_member`; getter-only accessors are sloppy
+  no-ops), objects carry a non-enumerable prototype link, `Object.create(proto)`
+  and `new F()` wire the instance prototype to `F.prototype`, every function gets
+  a lazy default `prototype` with a `constructor` back-reference, and method
+  calls resolve through the prototype/accessor chain (`read_member`). Covered by
+  jawnjs unit tests (accessor get/set, prototype methods, `new`, `Object.create`;
+  `t/2121-jawnjs-proto.t`). The full DOM shim still does not parse on jawnjs: the
+  house shims contain regex/template literals the lightweight lexer does not yet
+  scan ("unterminated string" at shim load); that lexer/regex slice is the next
+  A4.6 increment before the headless `run_page` timer reproduction goes green.
+  SpiderMonkey remains the mature real-page backend.

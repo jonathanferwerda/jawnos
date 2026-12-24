@@ -90,6 +90,8 @@ pub struct ObjectData {
     pub props: BTreeMap<String, Value>,
     /// Accessor (getter/setter) properties, separate from data `props`.
     pub accessors: BTreeMap<String, Accessor>,
+    /// Prototype object for property/method lookup (`new`/`Object.create`).
+    pub prototype: Option<ObjId>,
 }
 
 /// Internal control flow: JS throws, function returns, loop signals and fatal
@@ -239,6 +241,7 @@ impl Runtime {
             kind,
             props: BTreeMap::new(),
             accessors: BTreeMap::new(),
+            prototype: None,
         }));
         id
     }
@@ -756,18 +759,100 @@ impl Runtime {
     }
 
     /// Property read that invokes accessor getters (Object.defineProperty
-    /// `get:` descriptors) before falling back to data/method lookup.
+    /// `get:` descriptors), walking the prototype chain, before data lookup.
     fn read_member(&mut self, receiver: Value, key: &str) -> Result<Value, Signal> {
-        if let Value::Obj(id) = receiver {
-            let getter = {
-                let object = self.heap[id.0].borrow();
-                object.accessors.get(key).and_then(|accessor| accessor.get)
-            };
-            if let Some(getter_id) = getter {
-                return self.call_value(Value::Obj(getter_id), receiver, &[], false);
+        // Every function has a default `.prototype` object (the JS constructor
+        // prototype). Materialize it lazily so shim/prototype setup and method
+        // assignments work without allocating it at every function creation.
+        if key == "prototype" {
+            if let Value::Obj(fid) = receiver {
+                let (is_function, has_prototype) = {
+                    let object = self.heap[fid.0].borrow();
+                    let is_function = matches!(object.kind, ObjKind::Function { .. });
+                    let has_prototype = object.props.contains_key("prototype")
+                        || object.accessors.contains_key("prototype");
+                    (is_function, has_prototype)
+                };
+                if is_function && !has_prototype {
+                    let pid = self.alloc(ObjKind::Object);
+                    self.set_prop(pid, "constructor", Value::Obj(fid));
+                    self.set_prop(fid, "prototype", Value::Obj(pid));
+                    return Ok(Value::Obj(pid));
+                }
+            }
+        }
+        if let Value::Obj(start) = receiver {
+            let mut current = Some(start);
+            while let Some(id) = current {
+                let getter = {
+                    let object = self.heap[id.0].borrow();
+                    object.accessors.get(key).and_then(|accessor| accessor.get)
+                };
+                if let Some(getter_id) = getter {
+                    return self.call_value(Value::Obj(getter_id), receiver, &[], false);
+                }
+                let data = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => {
+                            if key == "length" {
+                                Some(Value::Num(elements.len() as f64))
+                            } else if let Ok(index) = key.parse::<usize>() {
+                                elements.get(index).cloned()
+                            } else {
+                                object.props.get(key).cloned()
+                            }
+                        }
+                        _ => object.props.get(key).cloned(),
+                    }
+                };
+                if let Some(value) = data {
+                    return Ok(value);
+                }
+                current = self.heap[id.0].borrow().prototype;
             }
         }
         Ok(self.member_value(receiver, key))
+    }
+
+    /// Property write: invoke an inherited/own accessor setter, otherwise
+    /// create/update an own data property on the receiver object.
+    fn write_member(&mut self, receiver: Value, key: &str, value: Value) -> Result<(), Signal> {
+        let start = match receiver {
+            Value::Obj(id) => id,
+            other => {
+                let kind = match other {
+                    Value::Undefined => "undefined",
+                    Value::Null => "null",
+                    Value::Bool(_) => "boolean",
+                    Value::Num(_) => "number",
+                    Value::Str(_) => "string",
+                    Value::Obj(_) => "object",
+                };
+                return Err(Signal::Throw(self.error_value(
+                    "TypeError",
+                    &format!("cannot set property '{key}' on {kind}"),
+                )));
+            }
+        };
+        let mut current = Some(start);
+        while let Some(id) = current {
+            let accessor = {
+                let object = self.heap[id.0].borrow();
+                object.accessors.get(key).cloned()
+            };
+            if let Some(accessor) = accessor {
+                if let Some(setter_id) = accessor.set {
+                    self.call_value(Value::Obj(setter_id), Value::Obj(start), &[value], false)?;
+                }
+                // Getter-only accessor: sloppy-mode set is a no-op; do not
+                // create a shadowing data property.
+                return Ok(());
+            }
+            current = self.heap[id.0].borrow().prototype;
+        }
+        self.set_prop(start, key, value);
+        Ok(())
     }
 
     fn member_value(&self, receiver: Value, key: &str) -> Value {
@@ -805,15 +890,7 @@ impl Runtime {
             Expr::Member { object, prop } => {
                 let receiver = self.eval_expr(object, env)?;
                 let key = self.member_key(prop, env)?;
-                if let Value::Obj(id) = receiver {
-                    self.set_prop(id, &key, value);
-                    Ok(())
-                } else {
-                    Err(Signal::Throw(self.error_value(
-                        "TypeError",
-                        "cannot set property on a primitive",
-                    )))
-                }
+                self.write_member(receiver, &key, value)
             }
             _ => Err(Signal::fatal("invalid assignment target")),
         }
@@ -888,7 +965,7 @@ impl Runtime {
             }
 
             if let Value::Obj(id) = receiver {
-                let own = self.get_prop(id, &key);
+                let own = self.read_member(Value::Obj(id), &key)?;
                 if self.is_function(&own) {
                     return self.call_value(own, receiver, &values, is_new);
                 }
@@ -965,6 +1042,10 @@ impl Runtime {
                 }
                 let this_value = if is_new {
                     let object = self.alloc(ObjKind::Object);
+                    let proto = self.get_prop(id, "prototype");
+                    if let Value::Obj(pid) = proto {
+                        self.heap[object.0].borrow_mut().prototype = Some(pid);
+                    }
                     Value::Obj(object)
                 } else if matches!(this, Value::Undefined | Value::Null) {
                     Value::Obj(self.global_obj)
@@ -1339,10 +1420,7 @@ fn object_create(
     let proto = args.first().cloned().unwrap_or(Value::Null);
     let id = rt.alloc(ObjKind::Object);
     if let Value::Obj(pid) = proto {
-        // Prototype-chain lookup is a later A4.6 increment; retain the link for
-        // future walkers. Object.create(null) and plain property maps already
-        // behave as fresh own objects.
-        rt.set_prop(id, "__proto__", Value::Obj(pid));
+        rt.heap[id.0].borrow_mut().prototype = Some(pid);
     }
     Ok(Value::Obj(id))
 }
@@ -1988,5 +2066,27 @@ mod tests {
             .eval("var s=0; [1,2,3].forEach(function(x){ s=s+x; }); s")
             .unwrap();
         assert_eq!(each, Value::Num(6.0));
+    }
+
+    #[test]
+    fn accessor_setter_and_getter_invoke_descriptors() {
+        let mut rt = Runtime::new();
+        rt.eval("var got=0; var o={}; Object.defineProperty(o,'p',{get:function(){ return got+1; }, set:function(x){ got=x; }});").unwrap();
+        rt.eval("o.p=41;").unwrap();
+        assert_eq!(rt.eval("got").unwrap(), Value::Num(41.0));
+        assert_eq!(rt.eval("o.p").unwrap(), Value::Num(42.0));
+    }
+
+    #[test]
+    fn prototype_chain_methods_and_new_constructors() {
+        let mut rt = Runtime::new();
+        rt.eval("function Animal(){} Animal.prototype.speak=function(){ return 'ok'; }; var a=new Animal();").unwrap();
+        let spoken = rt.eval("a.speak()").unwrap();
+        assert_eq!(spoken, Value::Str("ok".to_string()));
+        let created = rt.eval("var b=Object.create(Animal.prototype); b.speak()").unwrap();
+        assert_eq!(created, Value::Str("ok".to_string()));
+        // The default function prototype carries a constructor back-reference.
+        let ctor = rt.eval("Animal.prototype.constructor === Animal").unwrap();
+        assert_eq!(ctor, Value::Bool(true));
     }
 }
