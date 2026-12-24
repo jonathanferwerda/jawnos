@@ -354,7 +354,7 @@
 	color: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
 }
 </style>
-<div id="intelligence" app="intelligence">
+<div id="intelligence" app="intelligence" data-workspace-section="<%= $active %>">
 	<div class="intelligence_tabs" role="tablist" aria-label="<%= &subs::ui('Intelligence sections') %>">
 		<button type="button" class="intelligence_section_pill<%= $active eq 'overview' ? ' is-active' : '' %>" role="tab" data-section="overview" aria-selected="<%= $active eq 'overview' ? 'true' : 'false' %>" aria-controls="intelligence_section_overview" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Overview') %></button>
 		<button type="button" class="intelligence_section_pill<%= $active eq 'agents' ? ' is-active' : '' %>" role="tab" data-section="agents" aria-selected="<%= $active eq 'agents' ? 'true' : 'false' %>" aria-controls="intelligence_section_agents" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Agents') %></button>

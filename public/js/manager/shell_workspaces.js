@@ -359,6 +359,22 @@ function jawnosWorkspaceDeskHostName(ws) {
 	return (m && m.hostname) ? m.hostname : '';
 }
 
+// The sub-screen an app window is on, for viewers that only care about one
+// view (the claim board listens on Intelligence -> Agents). An app marks its
+// current view with data-workspace-section on its root or a descendant, or
+// exposes jawnosWindowSection(app, win) when it needs code to decide.
+function jawnosWorkspaceWindowSection(win, app) {
+	var section = String(win.attr('data-workspace-section') || '');
+	if (!section) {
+		var marked = win.find('[data-workspace-section]').first();
+		if (marked.length) { section = String(marked.attr('data-workspace-section') || ''); }
+	}
+	if (!section && typeof window.jawnosWindowSection === 'function') {
+		try { section = String(window.jawnosWindowSection(app, win) || ''); } catch (e) { section = ''; }
+	}
+	return section.slice(0, 40);
+}
+
 // What is open on a desk, as the host can name it without its screen.
 // The roster is house-wide, so a private app is never written into it: the same
 // rule the preview store uses, checked here before a title, icon or id is read.
@@ -402,7 +418,8 @@ function jawnosWorkspaceRoster(deskId) {
 			icon: icon,
 			visible: win.hasClass('jawnos_ws_away') ? (win.attr('ws_visible') || 'no') : (win.is(':visible') ? 'yes' : 'no'),
 			size: (win.attr('view') == 'max' || win.find('.restore_button').is(':visible')) ? 'max' : 'normal',
-			activity: win.attr('data-activity') || ''
+			activity: win.attr('data-activity') || '',
+			section: jawnosWorkspaceWindowSection(win, app)
 		};
 		// A window this machine is beaming carries its live-view invite, so a
 		// guest's remote tile can open the picture instead of this machine's Manager.

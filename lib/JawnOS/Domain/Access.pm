@@ -72,7 +72,7 @@ our %ACCESS_CORE = map { $_ => 1 } qw(
 	self_deploy setting_deleter setting_grabber setting_setter settings settings_grabber
 	share silence snapshot_save sound_status start_menu sync_buckets
 	sync_history sync_rows sync_tombstones thejawn torch translate update_database
-	upload_file usage version voice_download voice_release volume_control
+	upload_file usage ui version voice_download voice_release volume_control
 	webui_diag window_closer window_maker window_retriever window_share windows_update ws ws_close
 );
 

@@ -1644,6 +1644,17 @@ sub action_45305 {
 	# to every machine, and it needs no windows.
 	my $remove = $c->param('remove');
 	my $removed = (defined $remove && !ref $remove && $remove) ? 1 : 0;
+	my $relayed = (($c->param('relayed') || '') eq 'yes'
+		|| ($c->param('dissemination') || '') eq 'yes'
+		|| ($c->param('relay_id') || '') ne '') ? 1 : 0;
+	if ($relayed) {
+		my $peer_sig = $c->param('source_signatorial') || $c->param('signatorial') || '';
+		my $peer_rm = $peer_sig ? &subs::db_select('remote_machines', undef, { signatorial => $peer_sig })->hash : undef;
+		unless (($peer_rm && $peer_rm->{'pubkey'} && &subs::peer_verify($c, $peer_rm)) || &app_peer_ok($c)) {
+			$c->render(json => { ok => 0, error => 'peer signature required' }, status => 403);
+			return;
+		}
+	}
 
 	my $clip = sub {
 		my ($v, $limit) = @_;
@@ -1666,7 +1677,7 @@ sub action_45305 {
 			my $app = $clip->($w->{'app'}, 80);
 			next unless defined $app && length $app;
 			my %keep = ( app => $app );
-			foreach my $field ( qw/key terminal_id window_id title icon visible size share share_url activity/ ) {
+			foreach my $field ( qw/key terminal_id window_id title icon visible size section share share_url activity/ ) {
 				my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;
 				my $v = $clip->($w->{$field}, $limit);
 				$keep{$field} = $v if defined $v;
@@ -1712,6 +1723,41 @@ sub action_45305 {
 			removed     => $removed,
 		});
 	};
+	if ($relayed) {
+		# A machine just told the house where its screens are; wake the claim
+		# board watcher now on the machine that holds the checkout.
+		eval { &subs::subprocessor(sub {
+			eval { &subs::intelligence_claim_watch_tick() };
+		}, { name => 'claim board roster nudge', fork => 1 }); };
+	}
+	# Hand the roster to the other machines now, so a machine watching which
+	# sub-screens are open sees the change without waiting for the house sync.
+	if (!$relayed) {
+		my $self = &subs::signatorial_designer() || '';
+		my $relay_id = &subs::random_string_creator(30);
+		eval { &subs::relay_fresh($relay_id) };
+		my %relay = (
+			desk => "$desk",
+			signatorial => "$signatorial",
+			host_name => $host_name,
+			windows => encode_json($removed ? [] : \@clean),
+			remove => ($removed ? 1 : 0),
+			dissemination => 'yes',
+			source_signatorial => $self,
+			relay_from => $self,
+			relay_id => $relay_id,
+		);
+		eval { &subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			&subs::remote_relay_request($c, {
+				override => 'manual',
+				url => '/manager/shell/workspace_roster',
+				type => 'post',
+				dissemination => 'yes',
+				params => \%relay,
+			});
+		}, { name => 'workspace roster relay', fork => 1 }); };
+	}
 }
 
 # GET /manager/shell/workspace_status

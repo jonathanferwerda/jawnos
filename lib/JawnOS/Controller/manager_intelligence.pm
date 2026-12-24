@@ -111,7 +111,7 @@ sub _intelligence_section_data {
 	if ($section eq 'agents') {
 		return {
 			agents => eval { &subs::intelligence_agents() } || [],
-			claim_board => eval { &subs::intelligence_claim_board() }
+			claim_board => eval { &subs::intelligence_claim_board(live => 1) }
 				|| { ok => 0, error => 'The claim board could not be read.' },
 		};
 	}
@@ -186,7 +186,7 @@ sub action_92001 {
 # changed one replaces the chart in place with no scroll or tab jump.
 sub action_92010 {
 	my $c = shift;
-	my $board = eval { &subs::intelligence_claim_board() }
+	my $board = eval { &subs::intelligence_claim_board(live => 1) }
 		|| { ok => 0, error => 'The claim board could not be read.' };
 	my $html = $c->render_to_string(
 		template => 'apps/intelligence/claim_board',
@@ -196,6 +196,37 @@ sub action_92010 {
 		ok => ($board->{'ok'} ? 1 : 0),
 		signature => ($board->{'signature'} || ''),
 		html => $html,
+	});
+}
+
+# POST /manager/intelligence/claims_peer
+#
+# A machine with the claim checkout relays its current board to a machine whose
+# Agents pill is open. Authenticated by the signed peer rail; the payload is
+# stored locally for this machine's claim route and every open page is nudged
+# to refresh in place.
+sub action_92013 {
+	my $c = shift;
+	my $peer_sig = $c->param('signatorial') || $c->param('source_signatorial') || '';
+	my $peer_rm = $peer_sig ? &subs::db_select('remote_machines', undef, { signatorial => $peer_sig })->hash : undef;
+	unless (($peer_rm && $peer_rm->{'pubkey'} && &subs::peer_verify($c, $peer_rm)) || &app_peer_ok($c)) {
+		$c->render(json => { ok => 0, error => 'peer signature required' }, status => 403);
+		return;
+	}
+	my $board = eval { decode_json($c->param('board') // '') };
+	unless (ref $board eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'no board' });
+		return;
+	}
+	my $result = eval { &subs::intelligence_claim_board_accept($board, $peer_sig) }
+		|| { ok => 0, error => 'could not store the claim board' };
+	if ($result->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed', signature => ($board->{'signature'} // '') }) };
+	}
+	$c->render(json => {
+		ok => ($result->{'ok'} ? 1 : 0),
+		signature => ($result->{'signature'} // ($board->{'signature'} // '')),
+		($result->{'error'} ? (error => $result->{'error'}) : ()),
 	});
 }
 

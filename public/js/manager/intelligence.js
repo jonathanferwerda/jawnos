@@ -62,6 +62,8 @@ function intelligenceSectionShow(name, remember) {
 	if (remember) {
 		try { localStorage.setItem(intelligenceSectionKey, name); } catch (e) {}
 	}
+	$('#intelligence').attr('data-workspace-section', name);
+	if (typeof jawnosWorkspaceRosterSync === 'function') { jawnosWorkspaceRosterSync(); }
 	intelligenceClaimBoardWatch(name);
 }
 
@@ -219,6 +221,13 @@ function intelligenceClaimBoardWatch(name) {
 	if (name !== 'agents') { intelligenceClaimBoardStop(); return; }
 	if (intelligenceClaimBoardTimer) { return; }
 	intelligenceClaimBoardTimer = setInterval(intelligenceClaimBoardRefresh, intelligenceClaimBoardInterval);
+}
+
+function intelligenceClaimBoardPushed(signature) {
+	if (intelligenceClaimBoardBusy) { setTimeout(intelligenceClaimBoardRefresh, 400); return; }
+	var box = $('#intelligence_claim_board');
+	if (signature && box.length && (box.attr('data-signature') || '') === signature) { return; }
+	intelligenceClaimBoardRefresh();
 }
 
 function intelligenceClaimBoardRefresh() {

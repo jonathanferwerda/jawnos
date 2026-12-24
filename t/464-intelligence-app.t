@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/shell_workspaces.js lib/JawnOS/Controller/manager_misc13.pm public/js/manager/configure/03_platform_misc.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
 # covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
@@ -13,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
 use Mojo::JSON qw(encode_json);
 use Mojo::Collection;
 use Mojo::Template;
@@ -23,7 +24,8 @@ use RepoSource;
 # The domain layer is lazy: load the real definitions before the local *subs::
 # stubs below, or a later module load would replace a stub mid-test.
 subs::preload($_) for qw(
-	intelligence_summary intelligence_agents intelligence_claim_board intelligence_evaluations intelligence_spread
+	intelligence_summary intelligence_agents intelligence_claim_board intelligence_claim_board_targets
+	intelligence_claim_board_accept intelligence_claim_watch_tick intelligence_evaluations intelligence_spread
 	intelligence_providers intelligence_history intelligence_recent
 );
 
@@ -371,7 +373,10 @@ subs::preload($_) for qw(
 	like($routes, qr/\[\s*92010\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/claims'\s*,\s*'action_92010'\s*\]/,
 		'the claim board live refresh is 92010 GET /manager/intelligence/claims');
 	like($controller, qr/sub\s+action_92010\b/, 'the controller defines the claim board refresh action');
-	like($controller, qr/intelligence_claim_board\(\)/, 'the Agents pill reads the claim board');
+	like($controller, qr/intelligence_claim_board\(live => 1\)/, 'the Agents pill reads the live claim board');
+	like($routes, qr/\[\s*92013\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims_peer'\s*,\s*'action_92013'\s*\]/,
+		'the remote claim board push is 92013 POST /manager/intelligence/claims_peer');
+	like($controller, qr/sub\s+action_92013\b/, 'the controller defines the claim board peer push action');
 	like($controller, qr/apps\/intelligence\/claim_board/, 'the refresh action renders the claim board partial');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
 	like($controller, qr/evaluation_cadence_apply\(\$app, \$cadence\)/, 'the cadence action uses the schedule arranger');
@@ -607,6 +612,129 @@ subs::preload($_) for qw(
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
 	like $tpl, qr/\.claim_board_head/, 'the chart has its styles';
 	like $tpl, qr/\.claim_bar > span/, 'including the bar fill';
+	like $tpl, qr/data-workspace-section=/, 'the window carries its current sub-screen for the workspace roster';
+}
+
+# ---- the claim board reaches remote machines with Agents open ----------------
+# The board's machine finds screens from the workspace rosters, relays the
+# shaped board to them, and the remote route stores it and nudges its pages.
+{
+	my $now_ms = 1800000000000;
+	my $house = { workspaces => [
+		{ id => 'desk-1', rosters => [
+			{ signatorial => 'sig-server', name => 'server', updated => $now_ms - 1000, windows => [ { app => 'intelligence', section => 'agents' } ] },
+			{ signatorial => 'sig-laptop', name => 'laptop', updated => $now_ms - 1000, windows => [ { app => 'intelligence', section => 'agents' } ] },
+			{ signatorial => 'sig-phone',  name => 'phone',  updated => $now_ms - 1000, windows => [ { app => 'intelligence', section => 'cost' } ] },
+			{ signatorial => 'sig-old',    name => 'old',    updated => $now_ms - 20 * 60 * 1000, windows => [ { app => 'intelligence', section => 'agents' } ] },
+			{ signatorial => 'sig-self',   name => 'self',   updated => $now_ms - 1000, windows => [ { app => 'intelligence', section => 'agents' } ] },
+		] },
+	] };
+	my $targets = &subs::intelligence_claim_board_targets(house => $house, self => 'sig-self', now => $now_ms);
+	is_deeply($targets, [ 'sig-laptop', 'sig-server' ],
+		'only fresh remote rosters with Intelligence on Agents are relay targets');
+
+	my $dir = tempdir(CLEANUP => 1);
+	my $now = 1800000000;
+	my $local = $dir;
+	my $remote_board = &subs::intelligence_claim_board(
+		raw => { ttl => 3600, claims => [ { id => '00000010', agent => 'zed', task => 'remote', goal => 'from server', worktree => $local, updated => $now - 60 } ] },
+		now => $now, ttl => 3600);
+	my $remote_path = "$dir/claim_board.json";
+	my $acc = &subs::intelligence_claim_board_accept($remote_board, 'sig-server', $remote_path);
+	is($acc->{'ok'}, 1, 'a relayed board is stored locally');
+	is($acc->{'signature'}, $remote_board->{'signature'}, 'with its signature');
+	my $bad = &subs::intelligence_claim_board_accept({ nope => 1 }, 'sig-server', $remote_path);
+	is($bad->{'ok'}, 0, 'a payload that is not a board is refused');
+	my $live = &subs::intelligence_claim_board(live => 1, remote_path => $remote_path, raw => { ttl => 3600 }, now => $now, ttl => 3600);
+	is($live->{'active'}->[0]->{'id'}, '00000010', 'an empty checkout shows the relayed board');
+	is($live->{'remote'}, 1, 'and marks it as remote');
+	is($live->{'source'}, 'sig-server', 'with the source machine');
+	my $local_board = &subs::intelligence_claim_board(
+		live => 1, remote_path => $remote_path,
+		raw => { ttl => 3600, claims => [ { id => '00000011', agent => 'local', task => 'mine', worktree => $local, updated => $now - 60 } ] },
+		now => $now, ttl => 3600);
+	is($local_board->{'active'}->[0]->{'id'}, '00000011', 'a checkout with its own claims keeps showing its own board');
+
+	my $state_path = "$dir/watch.json";
+	my (@sent, @notes);
+	my $send = sub { my ($target, $params) = @_; push @sent, [ $target, $params ]; return 1; };
+	my $notify = sub { push @notes, $_[0]; return 1; };
+	my $board1 = { ok => 1, active => [ { id => '00000020' } ], stale => [], signature => 'sig-one' };
+	my $line = &subs::intelligence_claim_watch_tick(
+		board => $board1, targets => [ 'sig-laptop' ], send => $send, notify => $notify,
+		state_path => $state_path, self => 'sig-server');
+	is(scalar @sent, 1, 'a board change is relayed to a machine with Agents open');
+	is($sent[0]->[0], 'sig-laptop', 'to the machine whose roster shows Agents');
+	like($sent[0]->[1]->{'board'}, qr/sig-one/, 'with the board JSON');
+	is(scalar @notes, 1, 'and this machine nudges its own screens');
+	like($line, qr/changed/, 'the tick reports the change');
+
+	@sent = (); @notes = ();
+	&subs::intelligence_claim_watch_tick(
+		board => $board1, targets => [ 'sig-laptop' ], send => $send, notify => $notify,
+		state_path => $state_path, self => 'sig-server');
+	is(scalar @sent, 0, 'an unchanged board is not relayed again');
+
+	&subs::intelligence_claim_watch_tick(
+		board => $board1, targets => [ 'sig-laptop', 'sig-phone' ], send => $send, notify => $notify,
+		state_path => $state_path, self => 'sig-server');
+	is(scalar @sent, 1, 'a screen that opens Agents later receives the current board');
+	is($sent[0]->[0], 'sig-phone', 'the new target is the one sent to');
+
+	my $empty = { ok => 1, active => [], stale => [], signature => 'sig-empty' };
+	@sent = ();
+	&subs::intelligence_claim_watch_tick(
+		board => $empty, targets => [ 'sig-laptop' ], send => $send, notify => $notify,
+		state_path => $state_path, self => 'sig-server');
+	is(scalar @sent, 1, 'releasing the last claim relays the empty board');
+
+	@sent = ();
+	&subs::intelligence_claim_watch_tick(
+		board => $empty, targets => [ 'sig-fresh' ], send => $send, notify => $notify,
+		state_path => "$dir/fresh.json", self => 'sig-server');
+	is(scalar @sent, 0, 'a machine that never held claims never relays an empty board');
+	is(&subs::intelligence_claim_board_targets(house => { workspaces => [] }, self => 'sig-self', now => $now_ms)->[0], undef,
+		'an empty house has no relay targets');
+
+	my (@accepted, @ws_pushed);
+	local *Manager::app_peer_ok = sub { 1 };
+	local *subs::intelligence_claim_board_accept = sub {
+		my ($board, $source) = @_;
+		push @accepted, [ $board, $source ];
+		return { ok => 1, signature => ($board->{'signature'} // '') };
+	};
+	local *Websocket::send = sub { push @ws_pushed, $_[1]; return 1 };
+	my $c_peer = FakeSourceController->new({
+		board => encode_json({ signature => 'sig-peer', active => [], stale => [] }),
+	});
+	Manager::action_92013($c_peer);
+	is($c_peer->{'json'}{'ok'}, 1, 'the peer push action accepts a relayed board');
+	is($c_peer->{'json'}{'signature'}, 'sig-peer', 'and answers its signature');
+	is($accepted[0]->[0]->{'signature'}, 'sig-peer', 'the relayed board is stored');
+	ok((grep { ($_->{'agent_claims'} // '') eq 'changed' } @ws_pushed), 'and open pages are nudged to refresh');
+
+	my $js = read_file("$FindBin::Bin/../public/js/manager/intelligence.js");
+	like $js, qr/data-workspace-section/, 'the Intelligence window reports its sub-screen';
+	like $js, qr/jawnosWorkspaceRosterSync\(/, 'switching pills refreshes the roster';
+	like $js, qr/function intelligenceClaimBoardPushed/, 'a relay push refreshes the open Agents pill';
+	my $ws = read_file("$FindBin::Bin/../public/js/manager/websocket/01_message_handler.js");
+	like $ws, qr/data\['agent_claims'\]/, 'the socket dispatcher recognises a claim board push';
+	like $ws, qr/intelligenceClaimBoardPushed\(/, 'and hands it to the Intelligence app';
+	my $space = read_file("$FindBin::Bin/../public/js/manager/shell_workspaces.js");
+	like $space, qr/function jawnosWorkspaceWindowSection/, 'a window reports its current sub-screen';
+	like $space, qr/section: jawnosWorkspaceWindowSection\(win, app\)/, 'and the roster carries it';
+	my $ctrl13 = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_misc13.pm");
+	like $ctrl13, qr/key terminal_id window_id title icon visible size section share share_url activity/, 'the roster route clips the section field';
+	like $ctrl13, qr{url => '/manager/shell/workspace_roster'}, 'the roster is relayed to the other machines';
+	my $domain = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Intelligence.pm");
+	like $domain, qr/sub intelligence_claim_board_targets/, 'the domain finds the Agents screens from rosters';
+	like $domain, qr/sub intelligence_claim_board_accept/, 'the domain stores a relayed board';
+	like $domain, qr/sub intelligence_claim_watch_tick/, 'the domain watches and relays changes';
+	like $domain, qr/peer_hop_call\(\$rm/, 'with a hop fallback when the peer has no direct route';
+	my $gb = read_file("$FindBin::Bin/../perl/gb/01_state_and_defaults.pl");
+	like $gb, qr/'intelligence_claim_watch' =>/, 'the claim board watcher is a utility job';
+	my $util = read_file("$FindBin::Bin/../perl/utility_jobs.pl");
+	like $util, qr/intelligence_claim_watch_tick/, 'and the utility runner attaches it';
 }
 
 done_testing();

@@ -93,7 +93,15 @@ worktree and paths the way `jawnos_write` names them:
   claims (never committed, no TTL), for heads-up about edits on shared files.
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
-  chart refreshing in place while the pill is open. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every
+  chart refreshing in place while the pill is open. A screen on another machine (a laptop or phone) is kept live too:
+  the machine with the claim files relays each change to machines whose workspace roster shows Intelligence → Agents
+  open, and that machine stores the board and nudges its own open pages. The board reader and relay are in
+   `lib/JawnOS/Domain/Intelligence.pm`; the routes are `lib/JawnOS/Controller/manager_intelligence.pm` and
+   `lib/JawnOS/Routes/manager_intelligence.pm`; the watcher is the `intelligence_claim_watch` slot in
+   `perl/gb/01_state_and_defaults.pl` attached by `perl/utility_jobs.pl`; the browser poll and push handling
+   are `public/js/manager/intelligence.js` and `public/js/manager/websocket/01_message_handler.js`; the
+   Agents help topic is `perl/help/topics_apps.pl`; the permission map in `lib/JawnOS/Domain/Access.pm` keeps the
+   claims routes under intelligence and the shared UI protocol rails under core. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every
   worktree with its claim or `(no active claim)`, and the overlaps between live claims. `--json`
   gives the same as one object. `check --paths a,b` (or `--task slug`) is the read-only question
   before touching a file; it exits 1 when a live claim overlaps a non-hot, non-prose path, and

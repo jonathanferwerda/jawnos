@@ -745,6 +745,13 @@ sub utility_functions() {
 			return eval { &subs::land_queue_watch_tick() } // 'land queue: no answer';
 		};
 
+		# The claim board watcher: on the machine with the checkout it nudges
+		# the screens there and relays changes to machines whose roster has
+		# the Agents pill open; elsewhere it stays idle.
+		$gb::timeouts->{'intelligence_claim_watch'}->{'subroutine'} = sub {
+			return eval { &subs::intelligence_claim_watch_tick() } // 'claim board: no answer';
+		};
+
 		$gb::timeouts->{'headless_browser'}->{'subroutine'} = sub {
 			eval { &subs::headless_browser(); };
 		};

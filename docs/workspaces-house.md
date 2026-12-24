@@ -108,11 +108,18 @@ out for itself.
 - `size` is `normal` or `max` - the semantic placement, not a rectangle. The machine turns it into
   pixels on its own screen.
 
+- `section` is the app's current sub-screen when it reports one. Intelligence marks its active pill
+  (`data-workspace-section`) and asks the roster to sync on a pill change, so a house-wide live view
+  can tell which machines have a particular screen open - the claim board watches for `agents`.
+
 The machine builds each roster from the windows whose own desk is that one (`jawnosWorkspaceRoster`),
 and `jawnosWorkspaceRosterPush` posts one roster per desk to
 `POST /manager/shell/workspace_roster` with `desk`, `signatorial`, `host_name` and `windows`. The
 payload is deduped per desk in `jawnosWorkspaceRosterSent`; the push never claims a desk and never
-writes the desk's `windows`. A `remove=1` post (a machine leaving a desk, or the person forgetting it)
+writes the desk's `windows`. The route also relays the write to the other active machines through
+`remote_relay_request` (a relayed copy carries the signed peer and is never relayed again), so every
+machine's house read carries the new roster and sub-screen at once; the relayed copy wakes the claim
+board watcher on the machine that holds the checkout. A `remove=1` post (a machine leaving a desk, or the person forgetting it)
 writes a tombstone in the same row - `{desk, signatorial, host_name, removed, updated}` - instead of
 deleting it, so the removal syncs; `workspace_house_read` skips a roster whose `removed` is set, so it
 pools no windows and cannot stand in for the desk host's legacy `windows`. A successful write or remove

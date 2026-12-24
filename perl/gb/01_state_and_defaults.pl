@@ -147,6 +147,9 @@ our $timeouts = {
 	# The landing queue view: read the queue on the QA nightly machine every
 	# thirty seconds, keep a small snapshot and nudge this machine's screens.
 	'land_queue_watch' => { interval => 30, toggle => 'on', timeout => 45 },
+	# The claim board: watch the checkout's claims and relay changes to the
+	# machines whose workspace roster has the Agents pill open.
+	'intelligence_claim_watch' => { interval => 4, toggle => 'on', timeout => 20 },
 	'htop' => { interval => 40, toggle => 'off', timeout => 360, group => 'fast' },
 	'git_sync' => { interval => 30 * 60, toggle => 'on', timeout => 180, group => 'slow' },
 	# Agent worktrees are scratch once their work is on the trunk; nothing else

@@ -189,8 +189,13 @@ ok(has($ctrl13, q!unless (ref $windows eq 'ARRAY')!),
 	'windows must be a JSON array; an empty array is accepted');
 
 # --- each roster window is clipped and whitelisted --------------------------
-ok(has($ctrl13, q!qw/key terminal_id window_id title icon visible size share share_url activity/!),
-	'only the roster window fields are kept, including the generic activity');
+ok(has($ctrl13, q!qw/key terminal_id window_id title icon visible size section share share_url activity/!),
+	'only the roster window fields are kept, including the generic activity and section');
+like($ctrl13, qr{url => '/manager/shell/workspace_roster',\s*type => 'post',\s*dissemination => 'yes'},
+	'the roster write relays the roster to the other machines at once');
+ok(has($ctrl13, q{unless (($peer_rm && $peer_rm->{'pubkey'} && &subs::peer_verify($c, $peer_rm)) || &app_peer_ok($c))}),
+	'and a relayed roster must prove the signed peer caller');
+
 ok(has($ctrl13, q!my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;!),
 	'share and share_url keep 500 characters, the rest 80');
 ok(has($ctrl13, q!last if @clean >= 100;!), 'at most 100 roster windows are kept');

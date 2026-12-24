@@ -110,8 +110,10 @@ ok($private_at >= 0 && $entry_at > $private_at,
 	'the privacy check runs before the app, ids, title and icon are read');
 ok(has($roster, q!activity: win.attr('data-activity') || ''!),
 	'a roster entry carries the generic data-activity field');
-ok(has($ctrl13, q!qw/key terminal_id window_id title icon visible size share share_url activity/!),
-	'and the roster write keeps activity beside the other window fields');
+ok(has($roster, q!section: jawnosWorkspaceWindowSection(win, app)!),
+	'and the current sub-screen so a region live view can find its screen');
+ok(has($ctrl13, q!qw/key terminal_id window_id title icon visible size section share share_url activity/!),
+	'and the roster write keeps activity and section beside the other window fields');
 ok(has($helper, q!uuid        => ($rm->{'uuid'} || ''),!), 'a machine row keeps the peer uuid the Manager press needs');
 ok(has($helper, q!manager     => ($rm->{'manager'} || ''),!), 'and the Manager address');
 

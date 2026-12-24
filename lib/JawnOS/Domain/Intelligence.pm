@@ -23,6 +23,7 @@ use utf8;
 
 use Cwd qw(abs_path);
 use Digest::MD5 qw(md5_hex);
+use File::Path qw(make_path);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Mojo::JSON qw(decode_json);
@@ -381,6 +382,48 @@ my $_claim_run = sub {
 	return (ref $raw eq 'HASH') ? $raw : undef;
 };
 
+# --- the claim board's remote copy ------------------------------------------
+# A machine without the checkout (a laptop or phone) shows the board the machine
+# with the claim files relayed to it. The snapshot lives in this machine's own
+# ~/.president, never a synced row, so one machine's board cannot overwrite
+# another machine's checkout.
+my $_claim_remote_path = sub {
+	my ($path) = @_;
+	return $path if defined $path && length $path;
+	return &subs::home('~/.president/intelligence_claim_board.json');
+};
+
+my $_claim_remote_read = sub {
+	my ($path) = @_;
+	$path = $_claim_remote_path->($path);
+	open(my $fh, '<:raw', $path) or return undef;
+	local $/;
+	my $raw = <$fh> // '';
+	close $fh;
+	my $data = eval { decode_json($raw) };
+	return (ref $data eq 'HASH' && ref $data->{'board'} eq 'HASH') ? $data : undef;
+};
+
+my $_claim_remote_write = sub {
+	my ($board, $source, $path) = @_;
+	return 0 unless ref $board eq 'HASH';
+	$path = $_claim_remote_path->($path);
+	my ($dir) = $path =~ m{^(.*)/[^/]+$};
+	eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
+	my $data = {
+		board => $board,
+		source => (defined $source ? $_claim_text->($source) : ''),
+		at => time,
+	};
+	my $json = eval { JSON::PP->new->utf8->canonical->encode($data) };
+	return 0 unless defined $json;
+	my $tmp = "$path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh $json;
+	close($fh) or do { unlink $tmp; return 0 };
+	return rename($tmp, $path) ? 1 : 0;
+};
+
 # Shape one board answer for the chart. Ages and percentages are recomputed
 # from the claim's own timestamps against the current clock, so the cached
 # board still reads correctly between changes.
@@ -504,52 +547,243 @@ my $_claim_view = sub {
 	};
 };
 
+# Prefer the local checkout when it has claims; otherwise show the board the
+# machine with the checkout relayed here. That keeps a laptop or phone current
+# without asking it to carry the repo.
+my $_claim_live = sub {
+	my ($local, $path) = @_;
+	return $local unless ref $local eq 'HASH';
+	my $local_has = ($local->{'ok'}
+		&& ((ref $local->{'active'} eq 'ARRAY' && @{ $local->{'active'} })
+			|| (ref $local->{'stale'} eq 'ARRAY' && @{ $local->{'stale'} }))) ? 1 : 0;
+	return $local if $local_has;
+	my $remote = $_claim_remote_read->($path);
+	my $board = $remote ? $remote->{'board'} : undef;
+	return $local unless ref $board eq 'HASH';
+	my $remote_has = ((ref $board->{'active'} eq 'ARRAY' && @{ $board->{'active'} })
+		|| (ref $board->{'stale'} eq 'ARRAY' && @{ $board->{'stale'} })) ? 1 : 0;
+	return { %{$board}, remote => 1, source => ($remote->{'source'} // '') }
+		if $remote_has || !$local->{'ok'};
+	return $local;
+};
+
 # The Agents pill's claim board, read live. raw is a test seam; a normal call
 # reuses the last script answer while the claim files are unchanged and no
-# claim has crossed its TTL or lost its worktree.
+# claim has crossed its TTL or lost its worktree. live => 1 also considers the
+# relayed snapshot when this machine has no checkout of its own.
 sub intelligence_claim_board {
 	my (%opts) = @_;
 	my $now = (defined $opts{'now'} && $opts{'now'} =~ /^\d+$/) ? int($opts{'now'}) : time;
 	my $ttl = $_claim_ttl->($opts{'ttl'});
-	return $_claim_view->($opts{'raw'}, $now, $ttl) if ref $opts{'raw'} eq 'HASH';
-	my $repo = $_claim_repo->();
-	return $_claim_view->({ ok => 0, error => 'The claim board is not in a git checkout.' }, $now, $ttl)
-		unless $repo;
-	my $dir = (defined $opts{'dir'} && length $opts{'dir'}) ? $opts{'dir'} : $repo->{'dir'};
-	my $token = (defined $dir && -d $dir) ? $_claim_token->($dir) : 'no-dir';
-	my $entry = $_claim_cache{$dir};
-	my $use_cache = 0;
-	if (ref $entry eq 'HASH' && ($entry->{'token'} // '') eq $token && ($entry->{'ttl'} // -1) == $ttl) {
-		my $expires = $entry->{'expires'} // 0;
-		my $wt_ok = 1;
-		for my $w ( @{ $entry->{'worktrees'} || [] } ) {
-			if (!length $w || !-d $w) { $wt_ok = 0; last; }
-		}
-		$use_cache = 1 if $now < $expires && $wt_ok;
-	}
-	my $raw;
-	if ($use_cache) {
-		$raw = $entry->{'raw'};
+	my $board;
+	if (ref $opts{'raw'} eq 'HASH') {
+		$board = $_claim_view->($opts{'raw'}, $now, $ttl);
 	}
 	else {
-		$raw = $_claim_run->($repo, $ttl);
-		$raw = { ok => 0, error => 'The claim board could not be read.' } unless ref $raw eq 'HASH';
-		my $expires = $now + 60;
-		my @wts;
-		for my $c ( @{ (ref $raw->{'claims'} eq 'ARRAY') ? $raw->{'claims'} : [] } ) {
-			next unless ref $c eq 'HASH';
-			my $u = int($c->{'updated'} // $c->{'started'} // 0);
-			my $e = $u + $ttl;
-			$expires = $e if $e < $expires;
-			my $w = $_claim_text->($c->{'worktree'});
-			push @wts, $w if length $w;
+		my $repo = $_claim_repo->();
+		if (!$repo) {
+			$board = $_claim_view->({ ok => 0, error => 'The claim board is not in a git checkout.' }, $now, $ttl);
 		}
-		$_claim_cache{$dir} = {
-			token => $token, ttl => $ttl, raw => $raw,
-			expires => $expires, worktrees => \@wts,
-		};
+		else {
+			my $dir = (defined $opts{'dir'} && length $opts{'dir'}) ? $opts{'dir'} : $repo->{'dir'};
+			my $token = (defined $dir && -d $dir) ? $_claim_token->($dir) : 'no-dir';
+			my $entry = $_claim_cache{$dir};
+			my $use_cache = 0;
+			if (ref $entry eq 'HASH' && ($entry->{'token'} // '') eq $token && ($entry->{'ttl'} // -1) == $ttl) {
+				my $expires = $entry->{'expires'} // 0;
+				my $wt_ok = 1;
+				for my $w ( @{ $entry->{'worktrees'} || [] } ) {
+					if (!length $w || !-d $w) { $wt_ok = 0; last; }
+				}
+				$use_cache = 1 if $now < $expires && $wt_ok;
+			}
+			my $raw;
+			if ($use_cache) {
+				$raw = $entry->{'raw'};
+			}
+			else {
+				$raw = $_claim_run->($repo, $ttl);
+				$raw = { ok => 0, error => 'The claim board could not be read.' } unless ref $raw eq 'HASH';
+				my $expires = $now + 60;
+				my @wts;
+				for my $c ( @{ (ref $raw->{'claims'} eq 'ARRAY') ? $raw->{'claims'} : [] } ) {
+					next unless ref $c eq 'HASH';
+					my $u = int($c->{'updated'} // $c->{'started'} // 0);
+					my $e = $u + $ttl;
+					$expires = $e if $e < $expires;
+					my $w = $_claim_text->($c->{'worktree'});
+					push @wts, $w if length $w;
+				}
+				$_claim_cache{$dir} = {
+					token => $token, ttl => $ttl, raw => $raw,
+					expires => $expires, worktrees => \@wts,
+				};
+			}
+			$board = $_claim_view->($raw, $now, $ttl);
+		}
 	}
-	return $_claim_view->($raw, $now, $ttl);
+	return $_claim_live->($board, $opts{'remote_path'}) if $opts{'live'};
+	return $board;
+}
+
+# Which machines have the Agents pill open? Each machine's workspace roster
+# carries its current sub-screen, so this reads the house rosters and returns
+# the signatorials with an intelligence window on agents.
+sub intelligence_claim_board_targets {
+	my (%opts) = @_;
+	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
+	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
+	my $now = (defined $opts{'now'} && $opts{'now'} =~ /^\d+$/) ? int($opts{'now'}) : (eval { &subs::rightNow() } || time * 1000);
+	my $stale_cut = $now - 15 * 60 * 1000;
+	my $has_agents = sub {
+		my ($windows) = @_;
+		return 0 unless ref $windows eq 'ARRAY';
+		for my $w ( @{$windows} ) {
+			next unless ref $w eq 'HASH';
+			next unless (($w->{'app'} // '') eq 'intelligence');
+			return 1 if lc($w->{'section'} // '') eq 'agents';
+		}
+		return 0;
+	};
+	my %seen;
+	for my $desk ( @{ (ref $house->{'workspaces'} eq 'ARRAY') ? $house->{'workspaces'} : [] } ) {
+		next unless ref $desk eq 'HASH';
+		my $rosters = ref $desk->{'rosters'} eq 'ARRAY' ? $desk->{'rosters'} : [];
+		if (@{$rosters}) {
+			for my $r ( @{$rosters} ) {
+				next unless ref $r eq 'HASH';
+				my $sig = $_claim_text->($r->{'signatorial'});
+				next unless length $sig && $sig ne $self;
+				my $updated = $r->{'updated'} // 0;
+				next if $updated && $updated =~ /^\d+$/ && $updated < $stale_cut;
+				$seen{$sig} = 1 if $has_agents->($r->{'windows'});
+			}
+		}
+		else {
+			my $host = $_claim_text->($desk->{'host'});
+			next unless length $host && $host ne $self;
+			$seen{$host} = 1 if $has_agents->($desk->{'windows'});
+		}
+	}
+	return [ sort keys %seen ];
+}
+
+# Store a board another machine relayed here for this machine's open Agents
+# pills. The payload is the shaped board, so a screen without the checkout can
+# draw it without fetching anything from the source machine.
+sub intelligence_claim_board_accept {
+	my ($board, $source, $path) = @_;
+	return { ok => 0, error => 'no claim board' } unless ref $board eq 'HASH';
+	return { ok => 0, error => 'not a claim board' }
+		unless ref $board->{'active'} eq 'ARRAY' && ref $board->{'stale'} eq 'ARRAY';
+	my $src = defined $source ? $_claim_text->($source) : '';
+	my $saved = $_claim_remote_write->($board, $src, $path);
+	return { ok => 0, error => 'could not store the claim board' } unless $saved;
+	return { ok => 1, signature => ($board->{'signature'} // ''), source => $src };
+}
+
+my %_claim_watch_sent;
+
+# Signed POST to one machine's claims_peer route, the same rail remote_relay
+# uses for its manual deliveries.
+my $_claim_peer_post = sub {
+	my ($sig, $params) = @_;
+	return 0 unless defined $sig && length $sig;
+	my $rows = eval { &subs::remote_machine_lister({ signatorial => $sig }) } || [];
+	$rows = [ $rows ] if ref $rows eq 'HASH';
+	my ($rm) = grep { ref $_ eq 'HASH' && (($_->{'signatorial'} // '') eq $sig) } @{$rows};
+	return 0 unless $rm;
+	my $peer = eval { &subs::remote_useragent_maker({ rm => $rm, signatorial => $sig }) };
+	return 0 unless ref $peer eq 'HASH' && $peer->{'ua'} && $peer->{'manager'};
+	my $res = eval {
+		$peer->{'ua'}->inactivity_timeout(5)->post(
+			$peer->{'manager'} . '/manager/intelligence/claims_peer' => form => $params
+		)->result
+	};
+	my $answer = ($res && eval { $res->is_success }) ? eval { decode_json($res->body || '') } : undef;
+	return 1 if ref $answer eq 'HASH' && $answer->{'ok'};
+	# No direct route answered; let another house machine carry the board over
+	# the hop rail, which is the same fallback remote_relay uses.
+	my ($hres) = eval {
+		&subs::peer_hop_call($rm, {
+			method => 'POST',
+			path => '/manager/intelligence/claims_peer',
+			params => $params,
+			timeout => 8,
+		})
+	};
+	$answer = ($hres && eval { $hres->is_success }) ? eval { decode_json($hres->body || '') } : undef;
+	return (ref $answer eq 'HASH' && $answer->{'ok'}) ? 1 : 0;
+};
+
+# The watcher state says whether this machine has ever been the board's source,
+# so a laptop with an empty checkout never pushes an empty board over the real one.
+my $_claim_watch_state_read = sub {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path) or return {};
+	local $/;
+	my $raw = <$fh> // '';
+	close $fh;
+	my $data = eval { decode_json($raw) };
+	return ref $data eq 'HASH' ? $data : {};
+};
+
+my $_claim_watch_state_write = sub {
+	my ($path, $state) = @_;
+	my ($dir) = $path =~ m{^(.*)/[^/]+$};
+	eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
+	my $json = eval { JSON::PP->new->utf8->canonical->encode($state || {}) };
+	return 0 unless defined $json;
+	my $tmp = "$path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh $json;
+	close($fh) or do { unlink $tmp; return 0 };
+	return rename($tmp, $path) ? 1 : 0;
+};
+
+# The five-second utility tick: watch the board on the machine with the checkout
+# and relay a change only to machines whose workspace roster shows the Agents
+# pill open. A target that opens the pill later receives the current board on
+# the next tick. A local websocket nudge refreshes this machine's own screens.
+sub intelligence_claim_watch_tick {
+	my (%opts) = @_;
+	my $board = ref $opts{'board'} eq 'HASH' ? $opts{'board'} : (eval { intelligence_claim_board() } || { ok => 0 });
+	return 'claim board: not a checkout' unless $board->{'ok'};
+	my $state_path = (defined $opts{'state_path'} && length $opts{'state_path'})
+		? $opts{'state_path'} : &subs::home('~/.president/intelligence_claim_watch.json');
+	my $state = $_claim_watch_state_read->($state_path);
+	my $has = ((ref $board->{'active'} eq 'ARRAY' && @{ $board->{'active'} })
+		|| (ref $board->{'stale'} eq 'ARRAY' && @{ $board->{'stale'} })) ? 1 : 0;
+	my $source = ($has || $state->{'source'}) ? 1 : 0;
+	return 'claim board: idle' unless $source;
+	my $sig = $board->{'signature'} // '';
+	my $changed = (($state->{'signature'} // '') ne $sig) ? 1 : 0;
+	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
+	my $targets = ref $opts{'targets'} eq 'ARRAY' ? $opts{'targets'} : intelligence_claim_board_targets(self => $self);
+	my %is_target = map { ($_ => 1) } grep { defined && length } @{$targets};
+	delete $_claim_watch_sent{$_} for grep { !$is_target{$_} } keys %_claim_watch_sent;
+	my $send = ref $opts{'send'} eq 'CODE' ? $opts{'send'} : $_claim_peer_post;
+	my $notify = ref $opts{'notify'} eq 'CODE' ? $opts{'notify'} : sub {
+		eval { &Websocket::send('server', { agent_claims => 'changed', signature => $_[0] }) };
+		return 1;
+	};
+	my $board_json = JSON::PP->new->utf8->canonical->encode($board);
+	my @sent;
+	for my $target ( sort keys %is_target ) {
+		next if exists $_claim_watch_sent{$target} && $_claim_watch_sent{$target} eq $sig;
+		my $ok = $send->($target, {
+			signatorial => $self,
+			source_signatorial => $self,
+			board => $board_json,
+			signature => $sig,
+		});
+		if ($ok) { $_claim_watch_sent{$target} = $sig; push @sent, $target; }
+	}
+	if ($changed || @sent) { $notify->($sig); }
+	$_claim_watch_state_write->($state_path, { source => 1, signature => $sig, updated => time });
+	return 'claim board: ' . scalar(@{ $board->{'active'} || [] }) . ' active, '
+		. ($changed ? 'changed' : 'unchanged')
+		. (@sent ? ', sent to ' . scalar(@sent) : '');
 }
 
 # The Evaluations panel: one row per app that carries any evaluation setting
