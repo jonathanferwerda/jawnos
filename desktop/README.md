@@ -843,11 +843,13 @@ shown in a dialog.
 
 `desktop/jawnos-usage` records the focused app as `kind=app` usage and, when a
 browser is focused, the address-bar site as `kind=site`. Under Sway it
-subscribes to Sway's IPC; under X11 it reads `_NET_ACTIVE_WINDOW`, `WM_CLASS`
-and the window title with `xprop` (the `xorg-xprop` / `x11-utils` /
-`xorg-x11-utils` package) and polls once a second. `--source auto` prefers Sway
-when its socket is present and otherwise X11; `--source sway` or `--source x11`
-forces one. Other Wayland compositors have no generic focus API, so auto leaves
+subscribes to Sway's IPC; on the JawnOS compositor it polls the compositor's
+`list` IPC and ignores hidden, minimized or unmapped rows; under X11 it reads
+`_NET_ACTIVE_WINDOW`, `WM_CLASS` and the window title with `xprop` (the
+`xorg-xprop` / `x11-utils` / `xorg-x11-utils` package) and polls once a second.
+`--source auto` prefers the compositor or Sway when its socket is present and
+otherwise X11; `--source compositor`, `--source sway` or `--source x11` forces
+one. Other Wayland compositors have no generic focus API, so auto leaves
 them alone rather than recording only their XWayland windows. A Sway session
 starts it in `desktop/wayland/sway.conf`; on X11, `jawnosctl autostart enable`
 writes an XDG autostart entry for it (the entry is skipped under Sway, where

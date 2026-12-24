@@ -239,10 +239,18 @@ def focused_detail_from_tree(tree):
     return container_app_key(node), str(title).strip(), True
 
 
-def focused_detail_from_compositor():
-    """(key, title, ok): the focused window from the JawnOS compositor IPC."""
-    res = compositor_ipc.request("list")
-    if not res.get("ok"):
+def focused_row_visible(row):
+    """True when a focused compositor row is actually on screen."""
+    if not isinstance(row, dict):
+        return False
+    if str(row.get("kind") or "") == "page":
+        return bool(row.get("visible", True)) and bool(row.get("mapped", True))
+    return bool(row.get("mapped", True)) and not bool(row.get("minimized"))
+
+
+def focused_detail_from_list(res):
+    """(key, title, ok): the focused row in one compositor ``list`` answer."""
+    if not isinstance(res, dict) or not res.get("ok"):
         return None, "", False
     try:
         active = int(res.get("active_desk") or 0)
@@ -257,7 +265,7 @@ def focused_detail_from_compositor():
             desk = active
         if active and desk and desk != active:
             continue
-        if not row.get("focused"):
+        if not row.get("focused") or not focused_row_visible(row):
             continue
         app = str(row.get("app") or "").strip()
         title = str(row.get("title") or row.get("name") or "").strip()
@@ -265,6 +273,11 @@ def focused_detail_from_compositor():
             return "", "", True
         return app, title, True
     return "", "", True
+
+
+def focused_detail_from_compositor():
+    """(key, title, ok): the focused window from the JawnOS compositor IPC."""
+    return focused_detail_from_list(compositor_ipc.request("list"))
 
 
 def focused_key_from_tree(tree):

@@ -83,9 +83,11 @@ Sway window's `app_id` while the session is active. Do not count background
 tabs or audio-only playback as active time.
 
 **Outside browsers.** The watcher records every focused app: Sway's IPC under
-Sway, or the X server's `_NET_ACTIVE_WINDOW` plus the focused window's
-`WM_CLASS` and title read with `xprop` under X11. `--source auto` prefers Sway
-when its socket is present and otherwise uses X11. When the focused app is a
+Sway, the JawnOS compositor's `list` IPC on its session, or the X server's
+`_NET_ACTIVE_WINDOW` plus the focused window's `WM_CLASS` and title read with
+`xprop` under X11. `--source auto` prefers the compositor or Sway when their
+socket is present and otherwise uses X11. A focused compositor row that is
+hidden, minimized or unmapped is not counted. When the focused app is a
 browser, it also asks `scripts/accessibility_linux.pl --active` for the
 address-bar URL (the same AT-SPI2 reader the Configure pill uses) and queues a
 second row with `kind='site'` and `source='browser'`. The watcher keeps one site

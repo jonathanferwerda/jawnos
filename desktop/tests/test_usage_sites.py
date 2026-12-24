@@ -160,6 +160,69 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertIsNone(watcher._current_site)
 
 
+class CompositorFocusTests(unittest.TestCase):
+    def test_focused_native_and_page_rows(self):
+        res = {"ok": True, "active_desk": 1, "windows": [
+            {"kind": "native", "id": 1, "app": "foot", "title": "shell",
+             "focused": True, "mapped": True, "minimized": False,
+             "desk": 1},
+            {"kind": "page", "id": "window_9", "app": "mail",
+             "title": "Inbox", "focused": False, "visible": True,
+             "mapped": True, "desk": 1},
+        ]}
+        self.assertEqual(usage.focused_detail_from_list(res),
+                         ("foot", "shell", True))
+        res["windows"][0]["focused"] = False
+        res["windows"][1]["focused"] = True
+        self.assertEqual(usage.focused_detail_from_list(res),
+                         ("mail", "Inbox", True))
+
+    def test_hidden_minimized_and_unmapped_rows_are_ignored(self):
+        cases = [
+            {"kind": "page", "id": "window_1", "app": "mail",
+             "focused": True, "visible": False, "mapped": True},
+            {"kind": "page", "id": "window_1", "app": "mail",
+             "focused": True, "visible": True, "mapped": False},
+            {"kind": "native", "id": 4, "app": "foot",
+             "focused": True, "mapped": True, "minimized": True},
+            {"kind": "native", "id": 4, "app": "foot",
+             "focused": True, "mapped": False, "minimized": False},
+        ]
+        for row in cases:
+            res = {"ok": True, "active_desk": 1, "windows": [row]}
+            self.assertEqual(usage.focused_detail_from_list(res),
+                             ("", "", True), row)
+
+    def test_off_desk_and_private_rows(self):
+        res = {"ok": True, "active_desk": 1, "windows": [
+            {"kind": "native", "id": 1, "app": "foot", "focused": True,
+             "mapped": True, "desk": 2},
+        ]}
+        self.assertEqual(usage.focused_detail_from_list(res),
+                         ("", "", True))
+        res["windows"][0]["desk"] = 1
+        res["windows"][0]["title"] = "Private Browsing - Firefox"
+        res["windows"][0]["app"] = "firefox"
+        self.assertEqual(usage.focused_detail_from_list(res),
+                         ("", "", True))
+
+    def test_failed_response_and_request_wrapper(self):
+        self.assertEqual(usage.focused_detail_from_list({"ok": False}),
+                         (None, "", False))
+        with mock.patch.object(usage.compositor_ipc, "request",
+                               return_value={"ok": True, "active_desk": 1,
+                                             "windows": [
+                                                 {"kind": "native", "id": 1,
+                                                  "app": "zed",
+                                                  "title": "jawnos",
+                                                  "focused": True,
+                                                  "mapped": True,
+                                                  "desk": 1}]}) as req:
+            self.assertEqual(usage.focused_detail_from_compositor(),
+                             ("zed", "jawnos", True))
+            req.assert_called_once_with("list")
+
+
 class ProbeActiveSiteTests(unittest.TestCase):
     def _done(self, payload, returncode=0):
         return subprocess.CompletedProcess(

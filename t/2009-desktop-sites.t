@@ -56,6 +56,11 @@ like($usage, qr/xprop/, 'using xprop');
 like($usage, qr/^def resolve_source/m, 'it chooses the compositor, Sway or X11');
 like($usage, qr/^def focused_detail_from_compositor/m,
 	'and reads the focused window from the JawnOS compositor');
+like($usage, qr/^def focused_row_visible\(row\):/m,
+	'ignoring hidden, minimized and unmapped rows');
+like($usage, qr/^def focused_detail_from_list\(res\):/m,
+	'through a pure list-response helper');
+like($usage, qr/focused_row_visible\(row\)/, 'that filters focused rows');
 like($usage, qr/^    def _run_compositor\(self\):/m,
 	'with a compositor polling loop');
 like($usage, qr/choices=\("auto", "sway", "x11", "compositor"\)/,
