@@ -1483,6 +1483,14 @@ channel) remain.
   Tests: the crate's vertical-align tests (`parses_vertical_align`,
   `vertical_align_positions_inline_blocks_on_the_line`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 UA typography defaults landed 2026-12-23:** `src/style.rs` gives
+  headings `h1`/`h2` a 2x font scale and vertical margins (and smaller margins
+  for `h3`—`h6`), `hr` vertical margins and a 1px top border, `ul`/`ol` a 14px
+  left padding and `blockquote` side/top margins; stylesheet rules and inline
+  styles override them. Tests: the crate's UA typography tests
+  (`ua_typography_sets_heading_sizes_margins_and_list_indent`,
+  `ua_typography_renders_heading_hr_and_list_indent`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

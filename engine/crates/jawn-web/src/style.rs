@@ -424,7 +424,7 @@ impl ComputedStyle {
 
     /// UA defaults for one element, inheriting color, font scale and alignment.
     pub fn for_tag(tag: &str, inherited: &ComputedStyle) -> ComputedStyle {
-        ComputedStyle {
+        let mut style = ComputedStyle {
             display: default_display(tag),
             color: inherited.color,
             background: None,
@@ -471,7 +471,45 @@ impl ComputedStyle {
             right: None,
             bottom: None,
             left: None,
+        };
+        apply_ua_typography(tag, &mut style);
+        style
+    }
+}
+
+/// UA defaults for common typography tags: heading sizes and margins, the
+/// horizontal rule, list indentation and blockquote margins. Stylesheet rules
+/// and inline styles override these because they apply after.
+fn apply_ua_typography(tag: &str, style: &mut ComputedStyle) {
+    match tag {
+        "h1" | "h2" => {
+            style.font_scale = style.font_scale.max(2);
+            style.margin.top = 7;
+            style.margin.bottom = 7;
         }
+        "h3" => {
+            style.margin.top = 4;
+            style.margin.bottom = 4;
+        }
+        "h4" | "h5" | "h6" => {
+            style.margin.top = 3;
+            style.margin.bottom = 3;
+        }
+        "hr" => {
+            style.margin.top = 4;
+            style.margin.bottom = 4;
+            style.border.top = 1;
+        }
+        "ul" | "ol" => {
+            style.padding.left = 14;
+        }
+        "blockquote" => {
+            style.margin.top = 7;
+            style.margin.bottom = 7;
+            style.margin.left = 14;
+            style.margin.right = 14;
+        }
+        _ => {}
     }
 }
 
@@ -1671,6 +1709,28 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn ua_typography_sets_heading_sizes_margins_and_list_indent() {
+        let sheet = StyleSheet::default();
+        let initial = ComputedStyle::initial();
+        let h1 = compute_style(&el("h1", &[]), &[], &initial, &sheet);
+        assert_eq!(h1.font_scale, 2);
+        assert_eq!(h1.margin.top, 7);
+        let h3 = compute_style(&el("h3", &[]), &[], &initial, &sheet);
+        assert_eq!(h3.font_scale, 1);
+        assert_eq!(h3.margin.top, 4);
+        let ul = compute_style(&el("ul", &[]), &[], &initial, &sheet);
+        assert_eq!(ul.padding.left, 14);
+        let quote = compute_style(&el("blockquote", &[]), &[], &initial, &sheet);
+        assert_eq!(quote.margin.left, 14);
+        let hr = compute_style(&el("hr", &[]), &[], &initial, &sheet);
+        assert_eq!(hr.border.top, 1);
+        let overridden = StyleSheet::parse("h1 { font-size: 7px; margin: 0 }");
+        let h1 = compute_style(&el("h1", &[]), &[], &initial, &overridden);
+        assert_eq!(h1.font_scale, 1);
+        assert_eq!(h1.margin.top, 0);
     }
 
     #[test]

@@ -3108,6 +3108,24 @@ mod tests {
     }
 
     #[test]
+    fn ua_typography_renders_heading_hr_and_list_indent() {
+        let sheet = StyleSheet::default();
+        let document = parse("<h1>Hi</h1>");
+        let scene = render_scene(&document, &sheet, 60, 40);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts[0].3, 2);
+        assert_eq!(texts[0].0.y, 7);
+        let document = parse("<hr>");
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(1, 4), Color::BLACK);
+        let document = parse("<ul><li><div class=\"b\"></div></li></ul>");
+        let sheet = StyleSheet::parse(".b { width: 8px; height: 4px; background: #ff0000; }");
+        let frame = render_frame(&document, &sheet, 20, 10);
+        assert_eq!(frame.pixel(14, 1), Color::rgba(255, 0, 0, 255));
+        assert_ne!(frame.pixel(1, 1), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
     fn vertical_align_positions_inline_blocks_on_the_line() {
         let document = parse(
             "<div class=\"line\"><span class=\"tall\"></span><span class=\"short\"></span></div>",
