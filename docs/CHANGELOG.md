@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7185 - docs: record the live native coordinator handoff verification
 - v0.1.7184 - engine: jawn-web A4 five slices (SRI, frame pacer, focus/key bridge, DOM node cap, jawnjs shim built-ins)
 - v0.1.7183 - engine: jawn-web A6 second five slices (content-process session, IPC window ownership, sandbox paths, crash stability, update cadence)
 - v0.1.7182 - compositor: five slices (runtime output transform, display --transform, page focus)
