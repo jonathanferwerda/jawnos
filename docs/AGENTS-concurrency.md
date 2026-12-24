@@ -419,7 +419,9 @@ it up to origin and writes a ticket in `<git-common-dir>/land-queue/`. Its prefl
 coordinator before integrating a ticket) runs `scripts/docs_gate.pl` over the branch's commit
 range: a changed source path that a tracked doc names needs one of those docs updated in the same
 branch, or a one-line accepted reason in `scripts/docs_gate_accepted.json`; a refusal names the
-changed path and the docs that mention it. `agent_land.pl` runs the same gate before its suite. With `--authority <host>` the
+changed path and the docs that mention it. The gate reads the accepted map from the branch tip
+(`--rev`), like the docs, so a reason added on the branch is honored before it reaches the primary.
+`agent_land.pl` runs the same gate before its suite. With `--authority <host>` the
 ticket is written
 by the authority's copy over ssh instead, so a worker box never owns a second queue. The coordinator
 (`scripts/land_coordinator.pl`) drains the queue in **waves** on the box that owns the primary

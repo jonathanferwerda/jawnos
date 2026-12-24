@@ -215,6 +215,35 @@ subtest '--rev reads the docs from that revision, not the working tree' => sub {
 	is($wrc, 0, 'without --rev the working tree doc is used') or diag($wout);
 };
 
+subtest '--rev reads the accepted map from that revision, not the working tree' => sub {
+	my $dir = fixture();
+	write_text("$dir/src/cache.rs", "fn cache() {}\n");
+	write_text("$dir/scripts/docs_gate_accepted.json", JSON::PP->new->canonical->encode({
+		'src/cache.rs' => 'cache internals; the owning doc is not changed by this slice',
+	}) . "\n");
+	commit($dir, 'cache change with an accepted reason');
+	my (undef, $base) = git($dir, 'rev-parse', 'HEAD~1');
+	my (undef, $head) = git($dir, 'rev-parse', 'HEAD');
+
+	# The working tree's accepted map lacks the reason (as the authority's
+	# primary checkout does); the revision has it.
+	unlink("$dir/scripts/docs_gate_accepted.json") or die "unlink: $!";
+	my ($rc, $out) = run_gate($dir, '--range', "$base..$head", '--rev', $head);
+	is($rc, 0, '--rev reads the accepted reason from that revision') or diag($out);
+	like($out, qr/1 accepted/, 'and counts it as accepted');
+
+	my ($wrc2, $wout2) = run_gate($dir, '--range', "$base..$head");
+	is($wrc2, 1, 'without --rev the working-tree map is used') or diag($wout2);
+	like($wout2, qr{src/cache\.rs}, 'so the path still needs a doc update');
+
+	# An explicit --allow still wins over the revision's map.
+	my $empty = "$dir/empty.json";
+	write_text($empty, "{}\n");
+	my ($erc, $eout) = run_gate($dir, '--range', "$base..$head", '--rev', $head, '--allow', $empty);
+	is($erc, 1, 'an explicit --allow wins over the revision map') or diag($eout);
+	like($eout, qr{src/cache\.rs}, 'so the path is judged against the explicit map');
+};
+
 # --- the real allowlist file ------------------------------------------------
 subtest 'the shipped allowlist is a JSON object of non-empty reasons' => sub {
 	ok(-f $real_allow, 'scripts/docs_gate_accepted.json exists');

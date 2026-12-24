@@ -73,38 +73,51 @@ my $allow_file = $allow_given ? abs_path($opt{'allow'}) : "$root/scripts/docs_ga
 $allow_file = $opt{'allow'} unless defined $allow_file && length $allow_file;
 
 # --- the accepted-reason allowlist -----------------------------------------
+# With --rev, read the accepted map at that revision too (like the docs): the
+# lander passes the authority's primary tree as --root and the branch tip as
+# --rev, so a reason added on the branch comes from the revision, not the
+# working tree. An explicit --allow still wins over both.
 my (%accepted, @errors);
-if (defined $allow_file && -f $allow_file) {
+my $allow_rev = !$allow_given && defined $opt{'rev'} && length $opt{'rev'} ? $opt{'rev'} : undef;
+my $allow_label = defined $allow_rev ? "$allow_rev:scripts/docs_gate_accepted.json"
+	: (defined $allow_file && length $allow_file ? $allow_file : 'scripts/docs_gate_accepted.json');
+my $allow_raw;
+if (defined $allow_rev) {
+	$allow_raw = git_show($allow_rev, 'scripts/docs_gate_accepted.json');
+}
+elsif (defined $allow_file && -f $allow_file) {
 	open my $fh, '<', $allow_file or do {
 		push @errors, "cannot read allowlist '$allow_file': $!";
 	};
 	if ($fh) {
 		local $/;
-		my $raw = <$fh>;
+		$allow_raw = <$fh>;
 		close $fh;
-		my $data = eval { JSON::PP::decode_json(defined $raw ? $raw : '') };
-		if ($@ || ref $data ne 'HASH') {
-			push @errors, "allowlist '$allow_file' is not a JSON object";
-		}
-		else {
-			for my $path (sort keys %{$data}) {
-				my $reason = $data->{$path};
-				my $text = '';
-				if (defined $reason && !ref $reason) {
-					$text = "$reason";
-					$text =~ s/^\s+|\s+$//g;
-				}
-				unless (length $text) {
-					push @errors, "accepted entry '$path' has no reason";
-					next;
-				}
-				$accepted{normalize_path($path)} = $text;
-			}
-		}
 	}
 }
 elsif ($allow_given) {
 	push @errors, "allowlist '$allow_file' does not exist";
+}
+if (defined $allow_raw) {
+	my $data = eval { JSON::PP::decode_json(defined $allow_raw ? $allow_raw : '') };
+	if ($@ || ref $data ne 'HASH') {
+		push @errors, "allowlist '$allow_label' is not a JSON object";
+	}
+	else {
+		for my $path (sort keys %{$data}) {
+			my $reason = $data->{$path};
+			my $text = '';
+			if (defined $reason && !ref $reason) {
+				$text = "$reason";
+				$text =~ s/^\s+|\s+$//g;
+			}
+			unless (length $text) {
+				push @errors, "accepted entry '$path' has no reason";
+				next;
+			}
+			$accepted{normalize_path($path)} = $text;
+		}
+	}
 }
 
 if (@errors) {
@@ -184,7 +197,7 @@ my $report = {
 	mode => $mode_label,
 	root => $root,
 	rev => defined $opt{'rev'} ? $opt{'rev'} : undef,
-	allow_file => $allow_file,
+	allow_file => $allow_label,
 	changed_count => scalar @changed,
 	source_paths => \@source_paths,
 	docs_scanned => scalar @doc_paths,
@@ -238,9 +251,9 @@ docs_gate.pl - require a doc update with a change that touches a documented path
   --range A..B  changed paths from git diff A..B
   --staged      changed paths staged for commit
   --worktree    changed and untracked paths in the working tree
-  --rev REV     read docs from git revision REV instead of the working tree
+  --rev REV     read docs and the accepted map from git revision REV instead of the working tree
   --root DIR    the git checkout to judge (default: this checkout)
-  --allow FILE  accepted reasons JSON (default: scripts/docs_gate_accepted.json)
+  --allow FILE  accepted reasons JSON (default: scripts/docs_gate_accepted.json; read at --rev when given)
   --json        machine-readable report
 
 A changed non-doc path fails when tracked docs name it and none of those docs
