@@ -844,7 +844,8 @@ shown in a dialog.
 `desktop/jawnos-usage` records the focused app as `kind=app` usage and, when a
 browser is focused, the address-bar site as `kind=site`. Under Sway it
 subscribes to Sway's IPC; on the JawnOS compositor it polls the compositor's
-`list` IPC and ignores hidden, minimized or unmapped rows; under X11 it reads
+`list` IPC and ignores hidden, minimized, unmapped, occluded or unbound
+surface rows; under X11 it reads
 `_NET_ACTIVE_WINDOW`, `WM_CLASS` and the window title with `xprop` (the
 `xorg-xprop` / `x11-utils` / `xorg-x11-utils` package) and polls once a second.
 `--source auto` prefers the compositor or Sway when its socket is present and

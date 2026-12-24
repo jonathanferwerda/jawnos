@@ -244,7 +244,10 @@ def focused_row_visible(row):
     if not isinstance(row, dict):
         return False
     if str(row.get("kind") or "") == "page":
-        return bool(row.get("visible", True)) and bool(row.get("mapped", True))
+        return (bool(row.get("visible", True))
+                and bool(row.get("mapped", True))
+                and bool(row.get("surface", False))
+                and not bool(row.get("occluded", False)))
     return bool(row.get("mapped", True)) and not bool(row.get("minimized"))
 
 

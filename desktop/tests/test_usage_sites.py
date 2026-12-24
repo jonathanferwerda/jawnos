@@ -168,7 +168,8 @@ class CompositorFocusTests(unittest.TestCase):
              "desk": 1},
             {"kind": "page", "id": "window_9", "app": "mail",
              "title": "Inbox", "focused": False, "visible": True,
-             "mapped": True, "desk": 1},
+             "mapped": True, "surface": True, "occluded": False,
+             "desk": 1},
         ]}
         self.assertEqual(usage.focused_detail_from_list(res),
                          ("foot", "shell", True))
@@ -180,9 +181,17 @@ class CompositorFocusTests(unittest.TestCase):
     def test_hidden_minimized_and_unmapped_rows_are_ignored(self):
         cases = [
             {"kind": "page", "id": "window_1", "app": "mail",
-             "focused": True, "visible": False, "mapped": True},
+             "focused": True, "visible": False, "mapped": True,
+             "surface": True},
             {"kind": "page", "id": "window_1", "app": "mail",
-             "focused": True, "visible": True, "mapped": False},
+             "focused": True, "visible": True, "mapped": False,
+             "surface": True},
+            {"kind": "page", "id": "window_1", "app": "mail",
+             "focused": True, "visible": True, "mapped": True,
+             "surface": False},
+            {"kind": "page", "id": "window_1", "app": "mail",
+             "focused": True, "visible": True, "mapped": True,
+             "surface": True, "occluded": True},
             {"kind": "native", "id": 4, "app": "foot",
              "focused": True, "mapped": True, "minimized": True},
             {"kind": "native", "id": 4, "app": "foot",
