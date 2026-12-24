@@ -494,6 +494,44 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 		sbuf_append(sb, "}\n");
 		return;
 	}
+	if (strcmp(cmd, "page-actions") == 0) {
+		if (ntok != 1) {
+			json_error(sb, "usage: page-actions");
+			return;
+		}
+		jw_page_action actions[JW_MAX_PAGE_ACTIONS];
+		size_t count = jw_wm_page_action_take(ipc->wm, actions,
+			JW_MAX_PAGE_ACTIONS);
+		sbuf_append(sb, "{\"ok\":true,\"actions\":[");
+		for (size_t i = 0; i < count; i++) {
+			if (i > 0) {
+				sbuf_append(sb, ",");
+			}
+			sbuf_append(sb, "{\"id\":");
+			sbuf_json_string(sb, actions[i].id);
+			sbuf_append(sb, ",\"action\":");
+			sbuf_json_string(sb, actions[i].action);
+			sbuf_append(sb, "}");
+		}
+		sbuf_append(sb, "]}\n");
+		return;
+	}
+	if (strcmp(cmd, "page-action") == 0) {
+		if (ntok != 3) {
+			json_error(sb, "usage: page-action <id> <close|minimize|fullscreen>");
+			return;
+		}
+		if (!jw_wm_page_action_add(ipc->wm, tokens[1], tokens[2])) {
+			json_error(sb, "could not queue the page action");
+			return;
+		}
+		sbuf_append(sb, "{\"ok\":true,\"id\":");
+		sbuf_json_string(sb, tokens[1]);
+		sbuf_append(sb, ",\"action\":");
+		sbuf_json_string(sb, tokens[2]);
+		sbuf_append(sb, "}\n");
+		return;
+	}
 	if (strcmp(cmd, "page-focus") == 0) {
 		if (ntok != 2) {
 			json_error(sb, "usage: page-focus <id>");

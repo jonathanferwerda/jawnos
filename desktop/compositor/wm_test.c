@@ -1041,6 +1041,35 @@ static void test_input_config_pointer_extras(void) {
 	CHECK(!jw_input_button_parse(NULL, &code));
 }
 
+static void test_page_action_queue(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_page_action out[4];
+	CHECK(jw_wm_page_action_take(&wm, out, 4) == 0);
+	CHECK(jw_wm_page_action_add(&wm, "window_a", "close"));
+	CHECK(jw_wm_page_action_add(&wm, "window_b", "minimize"));
+	CHECK(jw_wm_page_action_add(&wm, "window_c", "fullscreen"));
+	CHECK(!jw_wm_page_action_add(&wm, "window_d", "explode"));
+	CHECK(!jw_wm_page_action_add(&wm, "", "close"));
+	CHECK(!jw_wm_page_action_add(&wm, NULL, "close"));
+	CHECK(!jw_wm_page_action_add(&wm, "window_d", NULL));
+	CHECK(jw_wm_page_action_take(&wm, out, 2) == 2);
+	CHECK(strcmp(out[0].id, "window_a") == 0);
+	CHECK(strcmp(out[0].action, "close") == 0);
+	CHECK(strcmp(out[1].id, "window_b") == 0);
+	CHECK(strcmp(out[1].action, "minimize") == 0);
+	CHECK(jw_wm_page_action_take(&wm, out, 4) == 1);
+	CHECK(strcmp(out[0].id, "window_c") == 0);
+	CHECK(strcmp(out[0].action, "fullscreen") == 0);
+	CHECK(jw_wm_page_action_take(&wm, out, 4) == 0);
+	for (size_t i = 0; i < JW_MAX_PAGE_ACTIONS; i++) {
+		CHECK(jw_wm_page_action_add(&wm, "window_full", "close"));
+	}
+	CHECK(!jw_wm_page_action_add(&wm, "window_over", "close"));
+	CHECK(jw_wm_page_action_take(&wm, out, 1) == 1);
+	CHECK(jw_wm_page_action_take(&wm, out, 0) == 0);
+}
+
 int main(void) {
 	test_titlebar_helpers();
 	test_input_config_parse_and_match();
@@ -1065,6 +1094,7 @@ int main(void) {
 	test_page_surface_focus_cycle();
 	test_refocus_includes_bound_page_surfaces();
 	test_page_surface_title_and_occlusion();
+	test_page_action_queue();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
 		return 1;

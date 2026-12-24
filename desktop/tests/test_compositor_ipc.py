@@ -444,6 +444,9 @@ class NativeWindowsCompositorTests(unittest.TestCase):
             {"ok": True},
             {"ok": True},
             {"ok": True, "page_window": "window_10"},
+            {"ok": True, "actions": [
+                {"id": "window_10", "action": "close"},
+            ]},
         ])
         try:
             res = native_windows.report_page_windows([
@@ -452,11 +455,15 @@ class NativeWindowsCompositorTests(unittest.TestCase):
                  "z": 101, "visible": True},
                 {"id": "", "app": "skip"},
             ], active_desk=2, path=fake.path)
-            self.assertEqual(res, {"ok": True, "reported": 1})
+            self.assertEqual(res, {
+                "ok": True, "reported": 1,
+                "actions": [{"id": "window_10", "action": "close"}],
+            })
             self.assertEqual(fake.requests, [
                 "desk 2",
                 "page-windows clear",
                 "page-window window_10 mail 2 40 70 500 400 101 1 Inbox",
+                "page-actions",
             ])
         finally:
             fake.close()
@@ -784,6 +791,48 @@ class CtlWindowActionTests(unittest.TestCase):
             self.assertIn("no such window", err.getvalue())
         finally:
             fake.close()
+
+
+class PageActionTests(unittest.TestCase):
+    def test_page_actions_drains_queued_controls(self):
+        fake = FakeCompositor([{"ok": True, "actions": [
+            {"id": "window_10", "action": "close"},
+            {"id": "window 11", "action": "minimize"},
+            {"id": "window_12", "action": "fullscreen"},
+            {"id": "", "action": "close"},
+            {"id": "window_13", "action": "explode"},
+            "bad",
+        ]}])
+        try:
+            rows = compositor_ipc.page_actions(path=fake.path)
+            self.assertEqual(rows, [
+                {"id": "window_10", "action": "close"},
+                {"id": "window_11", "action": "minimize"},
+                {"id": "window_12", "action": "fullscreen"},
+            ])
+            self.assertEqual(fake.requests, ["page-actions"])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.page_actions(
+            path="/nonexistent/x.sock"), [])
+
+    def test_page_action_queues_one_control(self):
+        fake = FakeCompositor([
+            {"ok": True, "id": "window_10", "action": "close"},
+        ])
+        try:
+            res = compositor_ipc.page_action("window_10", "close",
+                                            path=fake.path)
+            self.assertEqual(res, {"ok": True, "id": "window_10",
+                                   "action": "close"})
+            self.assertEqual(fake.requests,
+                             ["page-action window_10 close"])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.page_action("", "close")["error"],
+                         "bad window")
+        self.assertEqual(compositor_ipc.page_action("w", "explode")["error"],
+                         "bad action")
 
 
 if __name__ == "__main__":

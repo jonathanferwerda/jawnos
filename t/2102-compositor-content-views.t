@@ -23,6 +23,7 @@ my $manager_js = read_file("$root/public/js/manager/manager.js");
 my $storage_js = read_file("$root/public/js/manager/windows/01_storage.js");
 my $ws_js = read_file("$root/public/js/manager/websocket.js");
 my $page_js = read_file("$root/public/js/manager/taskbar/03_page_windows.js");
+my $fit_js = read_file("$root/public/js/manager/windows/02_fit.js");
 my $wm_c = read_file("$root/desktop/compositor/wm.c");
 my $main_c = read_file("$root/desktop/compositor/main.c");
 my $ipc_c = read_file("$root/desktop/compositor/ipc.c");
@@ -97,6 +98,15 @@ like($storage_js, qr{if \(window\.jawnos_solo_view\) \{ return; \}},
 like($storage_js, qr/!window\.jawnos_solo_view && typeof jawnosWorkspaceRosterSync/,
 	'and it does not push the desk roster');
 like($ws_js, qr{!window\.jawnos_solo_view &&}, 'and its heartbeat ships no window blob');
+like($page_js, qr/res\.actions/, 'the page applies queued surface control actions');
+like($fit_js, qr/^function jawnosPageWindowAction\(id, action\) \{/m,
+	'through the coordinator DOM window-action helper');
+like($fit_js, qr/do_this === 'close'.*closeWindow\(ts\)/s,
+	'closing the matching DOM window');
+like($fit_js, qr/do_this === 'minimize'.*windowMinimizer\(ts/s,
+	'minimizing it');
+like($fit_js, qr/do_this === 'fullscreen'.*windowFullViewportEnter\(win\)/s,
+	'and toggling its full viewport');
 like($page_js, qr{window\.jawnosHostSurfaceSet = jawnosHostSurfaceSet;},
 	'the coordinator exposes the surface-hide hook');
 like($page_js, qr{terminal_id: String\(el\.attr\('data-terminal-id'\)},

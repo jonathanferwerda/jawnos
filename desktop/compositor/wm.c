@@ -695,6 +695,46 @@ bool jw_wm_page_focus(jw_wm *wm, const char *id) {
 	return true;
 }
 
+static bool page_action_valid(const char *action) {
+	return action != NULL
+		&& (strcmp(action, "close") == 0
+			|| strcmp(action, "minimize") == 0
+			|| strcmp(action, "fullscreen") == 0);
+}
+
+bool jw_wm_page_action_add(jw_wm *wm, const char *id, const char *action) {
+	if (wm == NULL || id == NULL || *id == '\0'
+			|| !page_action_valid(action)) {
+		return false;
+	}
+	if (wm->page_action_count >= JW_MAX_PAGE_ACTIONS) {
+		return false;
+	}
+	jw_page_action *slot = &wm->page_actions[wm->page_action_count++];
+	copy_string(slot->id, sizeof(slot->id), id);
+	copy_string(slot->action, sizeof(slot->action), action);
+	return true;
+}
+
+size_t jw_wm_page_action_take(jw_wm *wm, jw_page_action *out, size_t max) {
+	if (wm == NULL || out == NULL || max == 0
+			|| wm->page_action_count == 0) {
+		return 0;
+	}
+	size_t count = wm->page_action_count < max
+		? wm->page_action_count : max;
+	for (size_t i = 0; i < count; i++) {
+		out[i] = wm->page_actions[i];
+	}
+	size_t left = wm->page_action_count - count;
+	if (left > 0) {
+		memmove(wm->page_actions, wm->page_actions + count,
+			left * sizeof(wm->page_actions[0]));
+	}
+	wm->page_action_count = left;
+	return count;
+}
+
 size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max) {
 	if (wm == NULL || out == NULL || max == 0) {
 		return 0;

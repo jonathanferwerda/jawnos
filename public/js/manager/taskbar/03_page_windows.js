@@ -116,6 +116,14 @@ function jawnosPageWindowsSync(force) {
 	jawnosDesktopCall('page_windows', snapshot, 4000).then(function (res) {
 		jawnosPageWindowsInFlight = false;
 		if (!res || !res.ok) { jawnosPageWindowsSig = ''; }
+		var acts = (res && res.actions) || [];
+		if (acts.length && typeof jawnosPageWindowAction === 'function') {
+			for (var i = 0; i < acts.length; i++) {
+				var a = acts[i] || {};
+				jawnosPageWindowAction(a.id, a.action);
+			}
+			setTimeout(function () { jawnosPageWindowsSync(true); }, 0);
+		}
 	}, function () {
 		jawnosPageWindowsInFlight = false;
 		jawnosPageWindowsSig = '';

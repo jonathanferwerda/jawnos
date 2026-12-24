@@ -225,6 +225,37 @@ def page_window_set(window_id, app, desk, x, y, width, height, stack,
     return request(command, path=path)
 
 
+def page_action(window_id, action, path=None):
+    """Queue one close/minimize/fullscreen action for a page window."""
+    ident = _page_token(window_id)
+    verb = str(action or "").strip().lower()
+    if not ident:
+        return {"ok": False, "error": "bad window"}
+    if verb not in ("close", "minimize", "fullscreen"):
+        return {"ok": False, "error": "bad action"}
+    res = request("page-action %s %s" % (ident, verb), path=path)
+    if not res.get("ok"):
+        return {"ok": False,
+                "error": res.get("error") or "could not queue the page action"}
+    return {"ok": True, "id": ident, "action": verb}
+
+
+def page_actions(path=None):
+    """Drain the page-window control actions the compositor queued."""
+    res = request("page-actions", path=path)
+    if not res.get("ok"):
+        return []
+    out = []
+    for row in res.get("actions") or []:
+        if not isinstance(row, dict):
+            continue
+        ident = _page_token(row.get("id") or "")
+        action = str(row.get("action") or "").strip().lower()
+        if ident and action in ("close", "minimize", "fullscreen"):
+            out.append({"id": ident, "action": action})
+    return out
+
+
 def page_focus(window_id, path=None):
     """Focus the compositor surface bound to one page window."""
     ident = _page_token(window_id)

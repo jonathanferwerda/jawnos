@@ -17,6 +17,8 @@
 #define JW_APP_MAX 128
 #define JW_TITLE_MAX 256
 #define JW_PAGE_ID_MAX 64
+#define JW_MAX_PAGE_ACTIONS 32
+#define JW_PAGE_ACTION_MAX 24
 
 /* A content surface for one page-reported window sets this app_id prefix
  * followed by the page window id. The compositor binds the toplevel to that
@@ -65,11 +67,20 @@ typedef struct jw_stack_row {
 	bool occluded; /* a higher visible row covers this rect completely */
 } jw_stack_row;
 
+/* One window-control action a page-surface title bar asked the page to run.
+ * The page drains these over IPC and applies them to its DOM windows. */
+typedef struct jw_page_action {
+	char id[JW_PAGE_ID_MAX];
+	char action[JW_PAGE_ACTION_MAX];
+} jw_page_action;
+
 typedef struct jw_wm {
 	jw_window windows[JW_MAX_WINDOWS];
 	size_t count;
 	jw_page_window page_windows[JW_MAX_PAGE_WINDOWS];
 	size_t page_count;
+	jw_page_action page_actions[JW_MAX_PAGE_ACTIONS];
+	size_t page_action_count;
 	uint32_t next_id;
 	uint64_t next_stack;
 	uint32_t active_desk;
@@ -136,6 +147,11 @@ bool jw_wm_page_is_visible(const jw_wm *wm, const jw_page_window *row);
 bool jw_wm_page_set_surface(jw_wm *wm, const char *id, bool bound);
 /* Focus one page window (clearing native focus); id NULL clears page focus. */
 bool jw_wm_page_focus(jw_wm *wm, const char *id);
+
+/* Queue a close/minimize/fullscreen action from a page-surface title bar.
+ * take copies the pending actions FIFO (up to max) and removes them. */
+bool jw_wm_page_action_add(jw_wm *wm, const char *id, const char *action);
+size_t jw_wm_page_action_take(jw_wm *wm, jw_page_action *out, size_t max);
 
 /* Every native and page window, bottom to top by stack. */
 size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max);

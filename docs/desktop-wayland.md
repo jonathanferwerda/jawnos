@@ -481,9 +481,10 @@ render/effect layer; it is not a Sway fork.
   excluded from snapshots) on the compositor timer, with a 200ms open slide,
   160ms move/resize/pile animation and a 160ms closing ghost that outlives the
   client's immediate unmap (`JAWNOS_COMPOSITOR_ANIMATIONS=0` disables motion;
-  title bars remain). Native title bars draw minimize/fullscreen/close
-  buttons: a left press focuses the window, hits a button (close, minimize
-  and fullscreen via the `wm.c` model) or drags the window by the bar. The
+  title bars remain). Native and page title bars draw minimize/fullscreen/close
+  buttons: a left press focuses the window, hits a button (native close,
+  minimize and fullscreen via the `wm.c` model; page hits queue the action for
+  the page's `page-actions` drain) or drags a native window by the bar. The
   compositor advertises `zxdg_decoration_manager_v1` and forces server-side
   decoration so clients leave decoration to that frame/title bar. On the
   compositor session `JawnDesktop.hostWindows` makes
@@ -532,7 +533,7 @@ render/effect layer; it is not a Sway fork.
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
   `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_jawnos_display.py`.
 - **Next slices:** retiring the coordinator WebEngine page (the engine
-  spine), page-surface window controls (which need a page channel), and input/
+  spine), and input/
   desktop conventions (screen capture protocols, xdg-output and
   `jawnos-portals.conf` portal routing are in for portal screenshot/screencast;
   per-output enable rules and hotplug are in; xdg-decoration server-side

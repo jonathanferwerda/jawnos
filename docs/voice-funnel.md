@@ -551,7 +551,9 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   and `/manager/help/media`.
 - `perl/help/topics_features.pl`, `perl/help/topics_business.pl`,
   `perl/help/topics_functions.pl`, `perl/help/topics_devices.pl` — the Voice,
-  Store, Appointments and Help topics name the new answers and the card.
+  Store, Appointments and Help topics name the new answers and the card. The
+  Features topic also names the JawnOS compositor title-bar controls for
+  native and page windows.
 - `t/483-voice-funnel.t`, `t/484-app-action-bridge.t`, `t/487-store-actions.t`,
   `t/572-voice-recall.t`, `t/576-voice-travel.t`, `t/577-voice-media.t`, `t/578-voice-daily.t`,
   `t/488-history-visit.t`, `t/489-pending-card.t`, `t/490-guide-parity.t`,

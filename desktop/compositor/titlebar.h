@@ -52,8 +52,8 @@ bool jw_titlebar_colour(bool focused, uint8_t bg[3], uint8_t ink[3],
 	uint8_t line[3]);
 
 /* Window-control buttons drawn at the right end of the bar. Native toplevels
- * show them; page-surface rows have no close/minimize channel back to the
- * page yet, so the caller renders them without controls. */
+ * act on them in main.c; page-surface rows queue the action for the page
+ * over the compositor IPC page-actions channel. */
 typedef enum jw_titlebar_button {
 	JW_TITLEBAR_BUTTON_NONE = 0,
 	JW_TITLEBAR_BUTTON_MINIMIZE,

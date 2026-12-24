@@ -44,8 +44,9 @@ This slice covers:
   rendering, plus a JawnOS frame around native toplevels and open/move
   animations on the compositor event loop (`JAWNOS_COMPOSITOR_ANIMATIONS=0`
   disables motion). Native and page surfaces wear the compositor-drawn title
-  bar; native bars draw minimize/fullscreen/close buttons, and a title-bar
-  press focuses the window, hits the button or starts a drag-move. Closing a
+  bar; native bars draw minimize/fullscreen/close buttons and page bars queue
+  the same controls to the page over the `page-actions` IPC channel, and a
+  title-bar press focuses the window, hits the button or starts a drag-move. Closing a
   window leaves a short fading ghost so the close is animated
   even though the client unmapped immediately, and page surfaces animate
   geometry/pile moves like native windows.
@@ -91,8 +92,11 @@ This slice covers:
   (Super+Tab) and refocuses the top merged row on close, minimize or desk
   switch.
   `list`/`status` carry `page_surfaces:true`; rows carry `surface`, `focused`,
-  effective `visible` and `occluded`. `compositor_ipc.supports_page_surfaces`
-  gates the Qt shell's solo content views.
+  effective `visible` and `occluded`. A page-surface title bar's window controls
+  queue `close`/`minimize`/`fullscreen` for that row; the page drains them
+  through `page-actions` and applies them to its DOM windows (page-window
+  reporting returns the queued actions to the page).
+  `compositor_ipc.supports_page_surfaces` gates the Qt shell's solo content views.
 - `wm_test.c` — unit tests for the policy and background helpers, compiled
   without wlroots.
 - `build.sh` — compiles `main.c` + `wm.c` + `background.c` into
@@ -193,8 +197,9 @@ and input resets idle.
 ## Next slices
 
 - Close/pile animations, JawnOS title bars and their window controls
-  (minimize/fullscreen/close on native windows, drag-move on the bar) are in;
-  next is the coordinator retirement and input/desktop conventions.
+  (minimize/fullscreen/close on native windows and page-surface rows, drag-move
+  on the bar) are in; next is the coordinator retirement and input/desktop
+  conventions.
 - Input/desktop conventions: screen capture protocols and xdg-output are in
   (a portal backend serves screenshots/screencasts, routed by
   `jawnos-portals.conf`); keyboard layout and pointer/touchpad settings come

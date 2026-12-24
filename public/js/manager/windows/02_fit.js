@@ -1251,6 +1251,41 @@ function jawnosGuideWindowAction(app, action) {
 	return { ok: true, app: String(win.attr('app') || app || ''), do: do_this };
 }
 
+// A page-surface title-bar button asks the compositor to close, minimize or
+// full-screen one page window; the compositor queues the action and the
+// coordinator page applies it to the DOM window here.
+function jawnosPageWindowAction(id, action) {
+	var key = String(id == null ? '' : id);
+	if (!key) { return false; }
+	var escaped = (window.CSS && typeof window.CSS.escape === 'function') ? window.CSS.escape(key) : key;
+	var win = $('#' + escaped);
+	if (!win.length) {
+		var stamp = key.replace(/^window_/, '');
+		win = stamp ? $('#window_' + stamp) : $();
+	}
+	if (!win.length) { return false; }
+	var do_this = String(action == null ? '' : action).toLowerCase();
+	var ts = win.attr('timestamp') || key.replace(/^window_/, '');
+	if (do_this === 'close') {
+		closeWindow(ts);
+		return true;
+	}
+	if (do_this === 'minimize') {
+		if (typeof windowMinimizer === 'function') { windowMinimizer(ts, win.attr('app') || ''); }
+		return true;
+	}
+	if (do_this === 'fullscreen') {
+		if (win.hasClass('window_full_viewport')) {
+			if (typeof windowFullViewportLeave === 'function') { windowFullViewportLeave(win); }
+		}
+		else if (typeof windowFullViewportEnter === 'function') {
+			windowFullViewportEnter(win);
+		}
+		return true;
+	}
+	return false;
+}
+
 function windowPhoneChecker() {
 	if (navigator.userAgent.match('Android') || navigator.userAgent.match('Mobile')) {
 		// the short side of the screen decides: a phone is still a phone in

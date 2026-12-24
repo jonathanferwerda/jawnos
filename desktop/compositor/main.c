@@ -621,7 +621,7 @@ static void refresh_frames(struct jw_server *server) {
 			frame_update(toplevel, row->geometry.width,
 				row->geometry.height, row->focused, visible,
 				row->app_id, row->title[0] != '\0'
-					? row->title : row->app_id, false);
+					? row->title : row->app_id, true);
 			continue;
 		}
 		jw_window *win = jw_wm_find(&server->wm, toplevel->wm_id);
@@ -3382,14 +3382,35 @@ static struct jw_toplevel *titlebar_toplevel_at(struct jw_server *server,
 
 static void titlebar_click(struct jw_server *server,
 		struct jw_toplevel *toplevel, int bx, int by) {
-	if (toplevel == NULL || toplevel->is_page_surface) {
+	if (toplevel == NULL) {
+		return;
+	}
+	jw_titlebar_button button = jw_titlebar_button_at(
+		toplevel->titlebar_width, bx, by);
+	if (toplevel->is_page_surface) {
+		const char *action = NULL;
+		switch (button) {
+		case JW_TITLEBAR_BUTTON_CLOSE:
+			action = "close";
+			break;
+		case JW_TITLEBAR_BUTTON_MINIMIZE:
+			action = "minimize";
+			break;
+		case JW_TITLEBAR_BUTTON_FULLSCREEN:
+			action = "fullscreen";
+			break;
+		default:
+			break;
+		}
+		if (action != NULL) {
+			jw_wm_page_action_add(&server->wm,
+				toplevel->page_id, action);
+		}
 		return;
 	}
 	if (toplevel->xdg_toplevel == NULL && toplevel->x11_surface == NULL) {
 		return;
 	}
-	jw_titlebar_button button = jw_titlebar_button_at(
-		toplevel->titlebar_width, bx, by);
 	switch (button) {
 	case JW_TITLEBAR_BUTTON_CLOSE:
 		if (toplevel->xdg_toplevel != NULL) {
@@ -3431,10 +3452,9 @@ static bool titlebar_press(struct jw_server *server, uint32_t button,
 		return false;
 	}
 	focus_toplevel(server, bar);
-	bool on_button = !bar->is_page_surface
-		&& jw_titlebar_button_at(bar->titlebar_width, bx, by)
+	bool on_button = jw_titlebar_button_at(bar->titlebar_width, bx, by)
 			!= JW_TITLEBAR_BUTTON_NONE;
-	if (on_button || allow_drag) {
+	if (on_button || (allow_drag && !bar->is_page_surface)) {
 		titlebar_click(server, bar, bx, by);
 	}
 	return true;
@@ -3454,12 +3474,12 @@ static bool titlebar_touch_press(struct jw_server *server, double lx,
 		return false;
 	}
 	focus_toplevel(server, bar);
-	if (bar->is_page_surface) {
-		return true;
-	}
 	if (jw_titlebar_button_at(bar->titlebar_width, bx, by)
 			!= JW_TITLEBAR_BUTTON_NONE) {
 		titlebar_click(server, bar, bx, by);
+		return true;
+	}
+	if (bar->is_page_surface) {
 		return true;
 	}
 	if ((bar->xdg_toplevel != NULL || bar->x11_surface != NULL)
@@ -3657,9 +3677,8 @@ static void process_cursor_motion(struct jw_server *server, uint32_t time) {
 			int bx = 0, by = 0;
 			struct jw_toplevel *bar = titlebar_toplevel_at(server,
 				server->cursor->x, server->cursor->y, &bx, &by);
-			if (bar != NULL && !bar->is_page_surface
-					&& jw_titlebar_button_at(bar->titlebar_width,
-						bx, by) != JW_TITLEBAR_BUTTON_NONE) {
+			if (bar != NULL && jw_titlebar_button_at(bar->titlebar_width,
+					bx, by) != JW_TITLEBAR_BUTTON_NONE) {
 				cursor_name = "pointer";
 			}
 		}

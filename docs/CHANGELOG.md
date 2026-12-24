@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7051 - compositor: page-surface title-bar controls and page action channel
 - v0.1.7050 - engine: jawn-web A2 form state pseudo-classes
 - v0.1.7049 - engine: jawn-web text accented Greek glyphs
 - v0.1.7048 - office: search across documents and their text

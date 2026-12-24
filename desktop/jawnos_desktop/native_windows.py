@@ -142,7 +142,8 @@ def report_page_windows(windows, active_desk=None, path=None):
             return {"ok": False,
                     "error": answer.get("error") or "could not report page window"}
         reported += 1
-    return {"ok": True, "reported": reported}
+    return {"ok": True, "reported": reported,
+            "actions": compositor_ipc.page_actions(path=path)}
 
 
 def windows(runner=None, skip_apps=TASKBAR_SKIP_APPS + PAGE_APPS):
