@@ -518,6 +518,59 @@ static void test_page_surface_binding_and_focus(void) {
 	(void)page;
 }
 
+static void test_refocus_includes_bound_page_surfaces(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	jw_page_window row = {0};
+	snprintf(row.id, sizeof(row.id), "window_a");
+	snprintf(row.app_id, sizeof(row.app_id), "mail");
+	row.geometry = (struct jw_rect){10, 40, 320, 240};
+	row.desk = 1;
+	row.visible = true;
+	row.stack = 9;
+	CHECK(jw_wm_page_set(&wm, &row));
+	CHECK(jw_wm_page_set_surface(&wm, "window_a", true));
+	jw_page_window *found = jw_wm_page_find(&wm, "window_a");
+
+	/* Minimizing the focused native window hands focus to the higher bound
+	 * page surface rather than the underlying native page window. */
+	CHECK(jw_wm_focus(&wm, 2));
+	CHECK(jw_wm_set_minimized(&wm, 2, true));
+	CHECK(found != NULL && found->focused);
+	CHECK(jw_wm_focused(&wm) == NULL);
+	CHECK(jw_wm_set_minimized(&wm, 2, false));
+	CHECK(jw_wm_focus(&wm, 2));
+	CHECK(found != NULL && !found->focused);
+
+	/* Closing the focused native window does the same. */
+	CHECK(jw_wm_remove(&wm, 2));
+	CHECK(found != NULL && found->focused);
+	CHECK(jw_wm_focused(&wm) == NULL);
+
+	/* A desk switch focuses the new desk's top bound page surface. */
+	jw_page_window other = row;
+	snprintf(other.id, sizeof(other.id), "window_b");
+	other.desk = 2;
+	other.stack = 12;
+	CHECK(jw_wm_page_set(&wm, &other));
+	CHECK(jw_wm_page_set_surface(&wm, "window_b", true));
+	CHECK(jw_wm_switch_desk(&wm, 2));
+	CHECK(jw_wm_page_find(&wm, "window_b")->focused);
+	CHECK(found != NULL && !found->focused);
+
+	/* An unbound page row never takes focus. */
+	CHECK(jw_wm_page_set_surface(&wm, "window_b", false));
+	CHECK(jw_wm_page_set_surface(&wm, "window_a", false));
+	CHECK(jw_wm_switch_desk(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == page);
+	CHECK(found != NULL && !found->focused);
+	(void)term;
+}
+
 static void test_page_surface_focus_cycle(void) {
 	jw_wm wm;
 	jw_wm_init(&wm, 1000, 700);
@@ -850,6 +903,7 @@ int main(void) {
 	test_page_surface_app_id();
 	test_page_surface_binding_and_focus();
 	test_page_surface_focus_cycle();
+	test_refocus_includes_bound_page_surfaces();
 	test_page_surface_title_and_occlusion();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);

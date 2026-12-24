@@ -141,6 +141,26 @@ static jw_window *top_visible(jw_wm *wm, uint32_t desk, uint32_t skip_id) {
 
 static void refocus(jw_wm *wm, uint32_t desk, uint32_t skip_id) {
 	jw_window *next = top_visible(wm, desk, skip_id);
+	jw_page_window *page = NULL;
+	for (size_t i = 0; i < wm->page_count; i++) {
+		jw_page_window *row = &wm->page_windows[i];
+		if (!row->surface || !row->visible || row->desk != desk) {
+			continue;
+		}
+		if (page == NULL || row->stack > page->stack) {
+			page = row;
+		}
+	}
+	if (page != NULL && (next == NULL || page->stack > next->stack)) {
+		for (size_t i = 0; i < wm->count; i++) {
+			wm->windows[i].focused = false;
+		}
+		for (size_t i = 0; i < wm->page_count; i++) {
+			wm->page_windows[i].focused = false;
+		}
+		page->focused = true;
+		return;
+	}
 	if (next != NULL) {
 		focus_window(wm, next);
 	}

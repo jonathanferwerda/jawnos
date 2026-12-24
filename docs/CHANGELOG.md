@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.6996 - compositor: page-aware refocus on close, minimize and desk switch
+- compositor: per-output transform config and outputs reporting
+- compositor: runtime output scale over IPC and jawnos-compositor-ctl
+- compositor: Sway touchpad click_method and scroll_method settings
+- compositor: cycle focus across bound page surfaces and native windows
 - v0.1.6995 - engine: jawn-web A2 focus events and relatedTarget
 - v0.1.6994 - engine: jawn-web durable profile store
 - v0.1.6993 - engine: jawn-web A2 IME composition and text editing

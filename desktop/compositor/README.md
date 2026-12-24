@@ -80,8 +80,10 @@ This slice covers:
   entering the native window table; the compositor places and sizes it at the
   row rect, follows the row's desk/visibility, interleaves it with native
   windows by the merged stack (focus restacks by row order), focuses it
-  (`page-focus`), captures it (`page-snapshot`), marks `occluded` rows and
-  cycles focus across bound page surfaces and native windows by stack (Super+Tab).
+  (`page-focus`), captures it (`page-snapshot`), marks `occluded` rows,
+  cycles focus across bound page surfaces and native windows by stack
+  (Super+Tab) and refocuses the top merged row on close, minimize or desk
+  switch.
   `list`/`status` carry `page_surfaces:true`; rows carry `surface`, `focused`,
   effective `visible` and `occluded`. `compositor_ipc.supports_page_surfaces`
   gates the Qt shell's solo content views.
