@@ -113,6 +113,9 @@ my @SCHEMA = (
 );
 
 my $SCHEMA_READY = 0;
+my $DEFAULT_RUN_KEEP = 20;
+my $MIN_RUN_KEEP = 1;
+my $MAX_RUN_KEEP = 200;
 
 sub _ensure_schema {
 	return 1 if $SCHEMA_READY;
@@ -912,6 +915,7 @@ sub _run_from_row {
 	$run->{'finished'} = $row->{'finished'} if !defined $run->{'finished'} && defined $row->{'finished'};
 	$run->{'ok'} = 0 + $row->{'ok'} if !defined $run->{'ok'} && defined $row->{'ok'};
 	$run->{'machine'} = $row->{'machine'} if !defined $run->{'machine'} && defined $row->{'machine'} && length $row->{'machine'};
+	$run->{'uuid'} = $row->{'uuid'} if !defined $run->{'uuid'} && defined $row->{'uuid'} && length $row->{'uuid'};
 	$run->{'resolved'} = _decode_hash($row->{'resolved'}) if !ref $run->{'resolved'} && defined $row->{'resolved'};
 	$run->{'steps'} = _decode_list($row->{'steps'}) if !ref $run->{'steps'} && defined $row->{'steps'};
 	return $run;
@@ -953,6 +957,10 @@ sub _backfill_runs {
 	my ($machine) = @_;
 	my $row = eval { &subs::db_query('select 1 from stage_run where machine = ? limit 1', $machine)->hashes->[0] };
 	return if $row;
+	# A deleted run stays gone: do not re-import the old settings list just
+	# because the last local row was removed.
+	my $deleted = _stage_tombstones('stage_run');
+	return if keys %{ $deleted->{'uuid'} };
 	my $legacy = _legacy_list('stage_run', $machine);
 	return unless @{ $legacy };
 	# The old list was newest first; insert it oldest first so a rowid tiebreak
@@ -962,6 +970,34 @@ sub _backfill_runs {
 		_run_insert($run, $machine);
 	}
 	return;
+}
+
+# How many runs this machine keeps (1-200, default 20). A bounded setting so a
+# typo cannot erase the history or leave it unbounded.
+sub stage_run_keep {
+	my $raw = eval { &subs::setting_grabber({ app => 'stage', setting => 'run_keep' }) };
+	return $DEFAULT_RUN_KEEP unless defined $raw && !ref $raw && $raw =~ /^\d+$/;
+	my $value = 0 + $raw;
+	return $DEFAULT_RUN_KEEP if $value < $MIN_RUN_KEEP || $value > $MAX_RUN_KEEP;
+	return $value;
+}
+
+sub stage_run_keep_set {
+	my ($value) = @_;
+	$value = '' if ref $value;
+	unless (defined $value && $value =~ /^\d+$/) {
+		return { ok => 0, error => "run retention must be a whole number from $MIN_RUN_KEEP to $MAX_RUN_KEEP" };
+	}
+	my $keep = 0 + $value;
+	if ($keep < $MIN_RUN_KEEP || $keep > $MAX_RUN_KEEP) {
+		return { ok => 0, error => "run retention must be a whole number from $MIN_RUN_KEEP to $MAX_RUN_KEEP" };
+	}
+	my $saved = eval {
+		&subs::setting_setter({ app => 'stage', setting => 'run_keep', value => "$keep" });
+		1;
+	};
+	return { ok => 0, error => 'the run retention setting could not be saved' } unless $saved;
+	return { ok => 1, value => $keep };
 }
 
 # Newest first. A run is this machine's record, so the rows are filtered by the
@@ -988,12 +1024,15 @@ sub stage_run_save {
 	my $machine = stage_store_machine();
 	my %saved = %{ $run };
 	$saved{'machine'} = $machine unless defined $saved{'machine'} && length $saved{'machine'};
+	$saved{'uuid'} = _uuid() unless defined $saved{'uuid'} && length $saved{'uuid'};
 
 	return { ok => 0, error => 'the run could not be saved' }
 		unless _run_insert(\%saved, $machine);
+	$run->{'uuid'} = $saved{'uuid'};
 
-	# Keep the newest 20 for this machine, drop the rest. The same order the read
-	# uses decides which is oldest.
+	# Keep the newest stage_run_keep() runs for this machine and drop the rest.
+	# The same order the read uses decides which is oldest.
+	my $keep = stage_run_keep();
 	my $rows = eval {
 		&subs::db_query(
 			'select uuid from stage_run where machine = ? '
@@ -1002,15 +1041,58 @@ sub stage_run_save {
 		)->hashes;
 	} || [];
 	my $count = scalar @{ $rows };
-	if ($count > 20) {
-		for my $old ( @{ $rows }[20 .. $#{ $rows }] ) {
+	if ($count > $keep) {
+		for my $old ( @{ $rows }[$keep .. $#{ $rows }] ) {
 			next unless ref $old eq 'HASH' && defined $old->{'uuid'};
 			eval { &subs::db_delete('stage_run', { uuid => $old->{'uuid'} }) };
 		}
-		$count = 20;
+		$count = $keep;
 	}
 
 	return { ok => 1, run => \%saved, count => $count };
+}
+
+# Delete one of this machine's runs with a durable tombstone, like a scene or a
+# device. A second delete answers deleted => 0.
+sub stage_run_delete {
+	my ($spec) = @_;
+	$spec = { uuid => $spec } unless ref $spec eq 'HASH';
+	my $uuid = _text($spec->{'uuid'});
+	return { ok => 0, error => 'a run delete needs a uuid' } unless length $uuid;
+
+	_ensure_schema();
+	my $machine = stage_store_machine();
+	my $deleted = _stage_tombstones('stage_run');
+	my $row = eval {
+		&subs::db_query(
+			'select uuid, scene, room from stage_run where uuid = ? and machine = ? limit 1',
+			$uuid, $machine,
+		)->hash;
+	};
+	unless ($row) {
+		return {
+			ok => 1, deleted => 0, already => 1, table => 'stage_run',
+			uuid => $uuid, count => _run_count($machine),
+		} if $deleted->{'uuid'}{$uuid};
+		my $other = eval { &subs::db_query('select 1 from stage_run where uuid = ? limit 1', $uuid)->hash };
+		return { ok => 0, error => 'that run belongs to another machine' } if $other;
+		return { ok => 0, error => 'no stored run has that uuid' };
+	}
+
+	return { ok => 0, error => 'the delete could not be recorded for sync' }
+		unless _stage_tombstone('stage_run', $uuid, _text($row->{'scene'}));
+	my $removed = eval { &subs::db_delete('stage_run', { uuid => $uuid }) };
+	return { ok => 0, error => 'the run could not be deleted' } unless $removed;
+	return {
+		ok => 1, deleted => 1, table => 'stage_run', uuid => $uuid,
+		count => _run_count($machine),
+	};
+}
+
+sub _run_count {
+	my ($machine) = @_;
+	my $row = eval { &subs::db_query('select count(*) as c from stage_run where machine = ?', $machine)->hash } || {};
+	return 0 + ($row->{'c'} // 0);
 }
 
 1;

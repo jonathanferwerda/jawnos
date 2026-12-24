@@ -44,6 +44,15 @@ function stageShowRun(response, win) {
 	}
 	var st = stageWindowFor(win);
 	if (st) { st.lastRun = response || null; }
+	var run = response && response.run;
+	if (run && run.uuid) {
+		box.append($('<button>', {
+			type: 'button',
+			'class': 'hover stage_run_delete',
+			'data-uuid': run.uuid,
+			text: (typeof jawnosT === 'function') ? jawnosT('Delete run') : 'Delete run'
+		}));
+	}
 	stageNote(response && response.ok ? stageT('Last run finished.') : stageT('Last run did not finish.'));
 }
 
@@ -125,4 +134,32 @@ function stageDelete(kind, name, room, win) {
 		});
 	});
 }
+
+// Last run's Delete run: one run, tombstoned like a scene or a device.
+$(document).on('click', '.stage_run_delete', function() {
+	var w = stageWindowBind(this);
+	var uuid = String($(this).attr('data-uuid') || '');
+	if (!uuid) { return; }
+	jawnosConfirm(stageT('Delete this run?'), function() {
+		$.ajax({
+			url: '/manager/stage/delete',
+			type: 'POST',
+			dataType: 'json',
+			data: { kind: 'run', uuid: uuid, timestamp: Date.now() }
+		}).done(function(response) {
+			stageWindowBind(w);
+			if (response && response.ok) {
+				stageScope(w).find('.stage_result').empty().attr('hidden', 'hidden');
+				stageNote(stageT('Deleted.'));
+				stageLoad(w);
+			}
+			else {
+				stageNote((response && response.error) || stageT('The run could not be deleted.'));
+			}
+		}).fail(function() {
+			stageWindowBind(w);
+			stageNote(stageT('The run could not be deleted.'));
+		});
+	});
+});
 

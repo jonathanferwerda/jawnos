@@ -217,10 +217,14 @@ sub action_53107 {
 		require JawnOS::Stage::Devices;
 		$c->render(json => JawnOS::Stage::Devices::stage_device_delete($spec));
 	}
+	elsif ($kind eq 'run') {
+		require JawnOS::Stage::Store;
+		$c->render(json => JawnOS::Stage::Store::stage_run_delete($spec));
+	}
 	else {
 		$c->render(json => {
 			ok    => 0,
-			error => "unknown kind '$kind' (scene, mode or device)",
+			error => "unknown kind '$kind' (scene, mode, device or run)",
 		});
 	}
 }

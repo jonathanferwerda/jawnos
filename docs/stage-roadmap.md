@@ -1217,8 +1217,12 @@ The remaining work, in order (check an item when it lands):
 - [ ] **4. Cross-machine call fact.** The local gateway status file is landed, but a gateway on
   another machine needs a peer or TCP read. The alarm comes from the clock ring file and the
   padlock from the security row.
-- [ ] **5. Run delete/retention.** Add it if the console needs it; scenes, modes and devices
-  already delete with a tombstone.
+- [x] **5. Run delete/retention (2026-12-23).** A finished run offers Delete run
+  (`kind => 'run'` on `/manager/stage/delete`); `JawnOS::Stage::Store::stage_run_delete`
+  writes a durable `single` tombstone for `stage_run` before removing the row, keeps a
+  second delete idempotent and refuses a run belonging to another machine. Retention is
+  the `stage` setting `run_keep` (1–200, default 20; `stage_run_keep`/`stage_run_keep_set`),
+  and a tombstoned run is not resurrected by the legacy settings backfill.
 - [ ] **6. Audio/Video console decks and the show cue list.**
 - [ ] **7. Retire the legacy Stage settings rows** once no peer carries the pre-table build; the
   cross-version window is in `docs/stage-tables.md`.
