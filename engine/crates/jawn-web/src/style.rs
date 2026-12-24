@@ -139,6 +139,10 @@ pub enum Overflow {
     #[default]
     Visible,
     Hidden,
+    /// Clip content and always show a scrollbar.
+    Scroll,
+    /// Clip content and show a scrollbar only when content overflows.
+    Auto,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1017,7 +1021,9 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "overflow" | "overflow-x" | "overflow-y" => {
             match value.to_ascii_lowercase().as_str() {
                 "visible" => style.overflow = Overflow::Visible,
-                "hidden" | "scroll" | "auto" | "clip" => style.overflow = Overflow::Hidden,
+                "hidden" | "clip" => style.overflow = Overflow::Hidden,
+                "scroll" => style.overflow = Overflow::Scroll,
+                "auto" => style.overflow = Overflow::Auto,
                 _ => {}
             }
         }
@@ -2078,7 +2084,7 @@ mod tests {
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(scroll.overflow, Overflow::Hidden);
+        assert_eq!(scroll.overflow, Overflow::Scroll);
         let visible = compute_style(
             &el("div", &[("class", "v")]),
             &[],
@@ -2092,7 +2098,7 @@ mod tests {
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(auto.overflow, Overflow::Hidden);
+        assert_eq!(auto.overflow, Overflow::Auto);
     }
 
     #[test]

@@ -1575,6 +1575,13 @@ channel) remain.
   (`parses_list_style_and_inherits`,
   `list_items_paint_bullet_and_decimal_markers`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 overflow scrollbars landed 2026-12-23:** `src/style.rs` distinguishes
+  `overflow: scroll` and `auto` from `hidden`; `src/layout.rs` clamps a
+  scrolling box to its declared height, clips content, and paints a vertical
+  scrollbar track and proportional thumb (`auto` only when content overflows,
+  `scroll` always). Tests: the crate's
+  `overflow_auto_paints_a_vertical_scrollbar_when_content_overflows` test and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

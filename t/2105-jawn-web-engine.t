@@ -773,7 +773,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 194 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 195 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -856,6 +856,8 @@ SKIP: {
 		'the line-height test ran');
 	like($out, qr/list_items_paint_bullet_and_decimal_markers/,
 		'the list markers test ran');
+	like($out, qr/overflow_auto_paints_a_vertical_scrollbar_when_content_overflows/,
+		'the overflow scrollbar test ran');
 	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
 		'the tab-order focus test ran');
 	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
@@ -1410,6 +1412,15 @@ like($doc, qr/A3 list markers landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 list markers landed 2026-12-23/,
 	'and the acceptance plan records list markers');
+
+like(read_file("$crate/src/layout.rs"),
+	qr/fn overflow_auto_paints_a_vertical_scrollbar_when_content_overflows/,
+	'and overflow auto paints a scrollbar');
+like($doc, qr/A3 overflow scrollbars landed 2026-12-23/,
+	'and the design note records overflow scrollbars');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 overflow scrollbars landed 2026-12-23/,
+	'and the acceptance plan records overflow scrollbars');
 
 like(read_file("$crate/src/cache.rs"),
 	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,

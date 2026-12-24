@@ -772,7 +772,13 @@ impl<'a> Layout<'a> {
                 &mut children,
             )
         };
-        let mut content_height = content_height.max(style.height.unwrap_or(0));
+        let natural_content_height = content_height;
+        let scrolls = matches!(style.overflow, Overflow::Scroll | Overflow::Auto);
+        let mut content_height = if scrolls {
+            style.height.unwrap_or(content_height)
+        } else {
+            content_height.max(style.height.unwrap_or(0))
+        };
         if let Some(min_height) = style.min_height {
             content_height = content_height.max(min_height);
         }
@@ -780,7 +786,7 @@ impl<'a> Layout<'a> {
             content_height = content_height.min(max_height);
         }
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
-        if style.overflow == Overflow::Hidden {
+        if matches!(style.overflow, Overflow::Hidden | Overflow::Scroll | Overflow::Auto) {
             let clip = Rect::new(
                 box_x + border.left,
                 box_y + border.top,
@@ -881,6 +887,34 @@ impl<'a> Layout<'a> {
             ));
         }
         out.extend(children);
+        if matches!(style.overflow, Overflow::Scroll | Overflow::Auto) {
+            let inner_x = box_x + border.left;
+            let inner_y = box_y + border.top;
+            let inner_width = (border_width - border.left - border.right).max(0);
+            let inner_height = (box_height - border.top - border.bottom).max(0);
+            if inner_width >= 4 && inner_height > 0 {
+                let overflowing = natural_content_height > content_height;
+                if overflowing || style.overflow == Overflow::Scroll {
+                    let track_x = inner_x + inner_width - 4;
+                    out.push(Node::fill(
+                        Rect::new(track_x, inner_y, 4, inner_height),
+                        Color::rgba(192, 192, 192, 255),
+                    ));
+                    let thumb_height = if overflowing {
+                        (((inner_height as i64) * (content_height as i64))
+                            / (natural_content_height.max(1) as i64))
+                            .max(4)
+                            .min(inner_height as i64) as i32
+                    } else {
+                        inner_height
+                    };
+                    out.push(Node::fill(
+                        Rect::new(track_x, inner_y, 4, thumb_height),
+                        Color::rgba(128, 128, 128, 255),
+                    ));
+                }
+            }
+        }
         margin.top + box_height + margin.bottom
     }
 
@@ -3794,5 +3828,29 @@ mod tests {
         let scene = render_scene(&document, &sheet, 60, 30);
         let texts = scene_text_nodes(&scene);
         assert!(texts.iter().any(|(_, text, _, _)| text == "\u{2022}"));
+    }
+
+    #[test]
+    fn overflow_auto_paints_a_vertical_scrollbar_when_content_overflows() {
+        let document = parse("<div class=\"sc\"><div class=\"big\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".sc { width: 20px; height: 10px; overflow: auto; } \
+             .big { width: 10px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 24, 16);
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(2, 12), Color::WHITE, "content clipped to the box");
+        assert_eq!(frame.pixel(17, 0), Color::rgba(128, 128, 128, 255), "thumb at the top");
+        assert_eq!(frame.pixel(17, 8), Color::rgba(192, 192, 192, 255), "track below the thumb");
+        let sheet = StyleSheet::parse(
+            ".sc { width: 20px; height: 10px; overflow: hidden; } \
+             .big { width: 10px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 24, 16);
+        assert_eq!(frame.pixel(17, 2), Color::WHITE, "hidden draws no scrollbar");
+        let document = parse("<div class=\"sc\"></div>");
+        let sheet = StyleSheet::parse(".sc { width: 20px; height: 10px; overflow: scroll; }");
+        let frame = render_frame(&document, &sheet, 24, 16);
+        assert_ne!(frame.pixel(17, 2), Color::WHITE, "scroll always shows a bar");
     }
 }

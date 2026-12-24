@@ -486,6 +486,8 @@ is green; their builds are comparisons, not the base.
    px) sets the line box height lines advance by.
    **A3 list markers landed 2026-12-23:** `<ul>` bullets and `<ol>` decimal
    markers paint before `<li>` content; `list-style` can switch or hide them.
+   **A3 overflow scrollbars landed 2026-12-23:** `overflow: auto`/`scroll`
+   clamps to the box and paints a vertical scrollbar track and thumb.
    **A5 cache heuristic freshness landed 2026-12-23:** a response without
    explicit freshness gets 10% of its `Last-Modified` age (capped at one day)
    as a heuristic lifetime; explicit headers still override it.
