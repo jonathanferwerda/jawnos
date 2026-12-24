@@ -269,8 +269,9 @@ Two devices saving the same revision is a real case. The rule:
   **reload** or **keep my copy as a separate conflict revision**.
 - The losing model is never discarded. It becomes a `.conflict-<uuid>` revision, the same spirit
   as CloudSync’s `.conflict` file.
-- Retention keeps the last 50 revisions by default, with an older revision kept when it is named
-  by an export or an appointment attachment.
+- Retention keeps the last `revision_retain` revisions per document (50 by default; the Office
+  window's **Revisions kept** field under Files sets 5–500), with an older revision kept when it is
+  named by an export or an appointment attachment and every conflict copy kept as well.
 
 ## 6. Import, export and the fidelity contract
 
@@ -827,7 +828,8 @@ PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy wi
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
 asset-backed image uploads are in the tree; remaining named work lives in Phase 5
-(sync/conflict review, search/templates and asset GC).
+(sync/conflict review, search/templates and asset GC), and revision retention is configurable
+from the Office window (5–500, default 50).
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
@@ -844,8 +846,10 @@ close-out note above.)*
   five `office_app` app actions — `documents`, `variables`, `create`, `import`, `export` — with
   a blank model for a create that names only a kind, declared in jawncode and pinned by the
   registry tests.)*
-- Revision retention settings. *(Asset GC landed 2026-12-10 as the dry-run script
-  `scripts/office_asset_gc.pl`; the 50-revision retain count is still the fixed default.)*
+- Revision retention settings. *(Landed: `JawnOS::Office::Store::office_revision_retain` reads the
+  `office_app` setting `revision_retain` (5–500, default 50) on every prune, and
+  `POST /manager/office_app/retention` saves it from the Office window's **Revisions kept** field
+  under Files. Asset GC landed 2026-12-10 as the dry-run script `scripts/office_asset_gc.pl`.)*
 
 **Done when:** a private document is invisible while locked and sealed at rest; two devices
 produce a conflict revision instead of losing one; the Guide creates a document without ever

@@ -71,7 +71,9 @@ my @SCHEMA = (
 );
 
 my $SCHEMA_READY = 0;
-my $RETAIN_REVISIONS = 50;
+my $DEFAULT_RETAIN_REVISIONS = 50;
+my $MIN_RETAIN_REVISIONS = 5;
+my $MAX_RETAIN_REVISIONS = 500;
 
 sub _ensure_schema {
 	return 1 if $SCHEMA_READY;
@@ -152,13 +154,44 @@ sub _revision_insert {
 	return $ok ? { ok => 1, uuid => $rev_uuid, version => 0 + $version } : { ok => 0, error => 'the revision could not be written' };
 }
 
-# Retention (§5.4): keep the newest 50 revisions per document. A revision an
-# export or an appointment attachment names (export_path set) and every
-# conflict copy are kept beyond that count.
+# How many revisions each document keeps (§5.4). The setting is bounded so a
+# typo cannot set retention to 0 (which would delete every old revision on the
+# next save) or turn the table into an unbounded history.
+sub office_revision_retain {
+	my $raw = eval { &subs::setting_grabber({ app => 'office_app', setting => 'revision_retain' }) };
+	return $DEFAULT_RETAIN_REVISIONS unless defined $raw && !ref $raw && $raw =~ /^\d+$/;
+	my $value = 0 + $raw;
+	return $DEFAULT_RETAIN_REVISIONS
+		if $value < $MIN_RETAIN_REVISIONS || $value > $MAX_RETAIN_REVISIONS;
+	return $value;
+}
+
+sub office_revision_retain_set {
+	my ($value) = @_;
+	$value = '' if ref $value;
+	unless (defined $value && $value =~ /^\d+$/) {
+		return { ok => 0, error => "revision retention must be a whole number from $MIN_RETAIN_REVISIONS to $MAX_RETAIN_REVISIONS" };
+	}
+	my $retain = 0 + $value;
+	if ($retain < $MIN_RETAIN_REVISIONS || $retain > $MAX_RETAIN_REVISIONS) {
+		return { ok => 0, error => "revision retention must be a whole number from $MIN_RETAIN_REVISIONS to $MAX_RETAIN_REVISIONS" };
+	}
+	my $saved = eval {
+		&subs::setting_setter({ app => 'office_app', setting => 'revision_retain', value => "$retain" });
+		1;
+	};
+	return { ok => 0, error => 'the retention setting could not be saved' } unless $saved;
+	return { ok => 1, value => $retain };
+}
+
+# Retention (§5.4): keep the newest office_revision_retain() revisions per
+# document (default 50). A revision an export or an appointment attachment
+# names (export_path set) and every conflict copy are kept beyond that count.
 sub _revision_prune {
 	my ($document_uuid) = @_;
 	my $rows = eval { &subs::db_query('select uuid, summary, export_path from office_revision where document_uuid = ? order by rowid desc', $document_uuid)->hashes } || [];
-	for (my $i = $RETAIN_REVISIONS; $i < scalar @{ $rows }; $i++) {
+	my $retain = office_revision_retain();
+	for (my $i = $retain; $i < scalar @{ $rows }; $i++) {
 		my $row = $rows->[$i];
 		next if defined $row->{'export_path'} && length $row->{'export_path'};
 		next if ($row->{'summary'} // '') =~ /^conflict/;

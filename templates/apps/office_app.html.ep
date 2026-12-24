@@ -290,6 +290,9 @@
 		box-shadow: 0 6px 22px rgba(0,0,0,.28); padding: 10px;
 	}
 	#office .office_folder { font-size: 12px; opacity: .72; padding: 2px 0 4px; }
+	#office .office_retention { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 0 0 4px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+	#office .office_retention input { width: 4.5em; box-sizing: border-box; font: inherit; color: var(--ink); background: var(--panel-2, var(--panel)); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+	#office .office_retention span { opacity: .72; }
 	#office #office_files { display: flex; flex-direction: column; gap: 3px; }
 	#office .office_file_row { text-align: left; display: flex; flex-direction: column; gap: 1px; }
 	#office .office_file_name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -346,6 +349,11 @@
 			</div>
 		</div>
 		<div class="office_side">
+			<label class="office_retention" hint="<%= &subs::ui('How many revisions each document keeps; exports and conflict copies are always kept') %>">
+				<%= &subs::ui('Revisions kept') %>
+				<input id="office_retention" type="number" min="5" max="500" step="1" value="<%= $retention || 50 %>" aria-label="<%= &subs::ui('Revisions kept per document') %>">
+				<span><%= &subs::ui('per document') %></span>
+			</label>
 			<div class="office_folder"><%= &subs::ui('Files in') %> <%= $folder_name %></div>
 			<div id="office_files">
 				<% for my $f ( @{ $files || [] } ) { %>

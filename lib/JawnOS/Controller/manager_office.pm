@@ -242,6 +242,7 @@ sub action_99960 {
 			start_surface => $start_surface,
 			last_document => $last_document,
 			last_kind => $last_kind,
+			retention => eval { require JawnOS::Office::Store; JawnOS::Office::Store::office_revision_retain() } || 50,
 		);
 		&window_maker({
 			user_agent => $c->param('user_agent'),
@@ -2297,6 +2298,25 @@ sub action_99976 {
 # the document that names it. The same private-document guard as the model
 # routes applies; a sealed name is never served, and the path must stay inside
 # the house roots. No listing, no guessing: only a row that exists.
+# POST /manager/office_app/retention
+#
+# How many revisions each document keeps (5-500, default 50). Older revisions
+# named by an export or an appointment attachment, and conflict copies, are
+# still kept beyond that count.
+sub action_99984 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $result = JawnOS::Office::Store::office_revision_retain_set($c->param('value'));
+	if ($result->{'ok'}) {
+		$c->render(json => { status => 'ok', value => $result->{'value'} });
+		return;
+	}
+	$office_fail->($c, 400, 'invalid', $result->{'error'} || 'the retention setting is not valid');
+}
+
 sub action_99977 {
 	my $c = shift;
 	unless (eval { require JawnOS::Office::Store; 1 }) {

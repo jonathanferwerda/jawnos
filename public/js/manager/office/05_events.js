@@ -24,6 +24,30 @@ $(document).on('click', '#office_files_toggle', function() {
 	$(this).attr('aria-expanded', open ? 'true' : 'false');
 });
 
+// How many revisions each document keeps. The store bounds it to 5-500; a bad
+// value is refused and the field is put back where it was.
+$(document).on('change', '#office_retention', function() {
+	var win = officeWindowBind(this);
+	var input = $(this);
+	var value = String(input.val() || '').trim();
+	$.ajax({
+		url: '/manager/office_app/retention',
+		type: 'POST',
+		dataType: 'json',
+		data: { value: value },
+		success: function(response) {
+			var ok = response && response.status === 'ok';
+			if (ok && response.value) { input.val(response.value); }
+			officeStatus(ok ? jawnosT('Revisions kept updated.')
+				: ((response && response.error) || jawnosT('The retention setting could not be saved.')), !ok, win);
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The retention setting could not be saved.');
+			officeStatus(message, true, win);
+		}
+	});
+});
+
 // Phase 3/5: Replace attachment is a confirmed second press; the export
 // route first writes the new file as a revision of this document, then this
 // route re-reads the appointment and swaps only the named descriptor.
