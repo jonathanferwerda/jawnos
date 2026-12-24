@@ -693,6 +693,12 @@ channel) remain.
   `tls_websocket_builds_a_wss_request_and_reports_unreachable_handshake`) plus
   `t/2105-jawn-web-engine.t`. Host-level event-loop scheduling, WebSocket
   cookies/Origin headers and IndexedDB remain.
+- **A5 request Cache-Control landed 2026-12-23:** `HttpCache::lookup` and
+  `store_response` honour request `Cache-Control`: `no-store` skips cache reuse
+  and storage, `no-cache` and `max-age=0` force revalidation, and `max-age=N`
+  caps entry freshness by age. Tests: the crate's
+  `request_cache_control_directives_bypass_or_revalidate` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 WebSocket event loop, async XHR host loop and persistent cache landed
   2026-12-23:** `WebSocketHub` owns per-page `WebSocket` clients, polls them
   non-blockingly (`WebSocket::poll_message`, `WebSocketStream::poll_read`/

@@ -226,6 +226,8 @@ is green; their builds are comparisons, not the base.
    `WebSocket` client over a `WebSocketStream` seam (plain `ws://`
    `connect_tcp`); `src/xhr.rs` is the `XmlHttpRequest` state machine and
    `XhrHub` with `__jawn_xhr_*`/`XHR_SHIM_JS`; `Page` owns `xhr`.
+   **A5 request Cache-Control landed 2026-12-23:** request `no-store`,
+   `no-cache` and `max-age` gate `HttpCache::lookup`/`store_response`.
    **A5 cache, async XHR and TLS landed 2026-12-23:** `src/cache.rs` caches
    GET responses (`Vary`, `Cache-Control`, `Expires`, validators and `304`
    revalidation) behind `Network::fetch`; `XhrHub::pump` streams async XHR

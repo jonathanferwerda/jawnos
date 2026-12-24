@@ -189,6 +189,8 @@ like(read_file("$crate/src/html.rs"), qr/fn textarea_and_title_are_rcdata_and_de
 	'textarea and title parse as RCDATA with a test');
 like(read_file("$crate/src/xhr.rs"), qr/fn set_response_type/,
 	'XHR supports responseType');
+like(read_file("$crate/src/cache.rs"), qr/fn request_cache_control_directives_bypass_or_revalidate/,
+	'the cache honours request Cache-Control with a test');
 like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
 	'the page has an async host-loop pump');
 like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
@@ -254,6 +256,8 @@ like($doc, qr/A5 WebSocket event loop, async XHR host loop and persistent cache 
 	'and records the event-loop/persistence slice');
 like($doc, qr/A5 XHR responseType landed 2026-12-23/,
 	'and records the XHR responseType slice');
+like($doc, qr/A5 request Cache-Control landed 2026-12-23/,
+	'and records request Cache-Control');
 like($doc, qr/A5 WebSocket Origin and cookies landed 2026-12-23/,
 	'and records the WebSocket Origin/cookie slice');
 like($doc, qr/A2 JS form state and focus bindings landed 2026-12-23/,
@@ -330,6 +334,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 XHR responseType landed 2026-12-23/,
 	'and records the XHR responseType slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 request Cache-Control landed 2026-12-23/,
+	'and records request Cache-Control');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 WebSocket Origin and cookies landed 2026-12-23/,
 	'and records the WebSocket Origin/cookie slice');

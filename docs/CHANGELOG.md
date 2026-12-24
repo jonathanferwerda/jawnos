@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.6998 - engine: jawn-web cache honours request Cache-Control directives
+- engine: jawn-web XHR responseType and JSON response
+- engine: jawn-web HTML RCDATA textarea and title parsing
+- engine: jawn-web JS form state and focus DOM bindings
+- engine: jawn-web WebSocket Origin and cookie handshake headers
 - v0.1.6997 - engine: jawn-web text Latin-1 glyph coverage
 - v0.1.6996 - compositor: page-aware refocus on close, minimize and desk switch
 - compositor: per-output transform config and outputs reporting

@@ -158,6 +158,10 @@ impl HttpCache {
         if !method.eq_ignore_ascii_case("GET") {
             return CacheLookup::Miss;
         }
+        let request_directives = CacheDirectives::parse(request_headers);
+        if request_directives.no_store {
+            return CacheLookup::Miss;
+        }
         let key = format!("GET {url}");
         let mut state = self.lock();
         let Some(entries) = state.entries.get_mut(&key) else {
@@ -169,9 +173,15 @@ impl HttpCache {
         else {
             return CacheLookup::Miss;
         };
+        let age = now.saturating_sub(entries[index].stored_at);
+        let request_fresh = request_directives
+            .max_age
+            .map_or(true, |limit| limit > 0 && age < limit);
         let fresh = entries[index]
             .fresh_until
-            .map_or(false, |until| now < until);
+            .map_or(false, |until| now < until)
+            && request_fresh
+            && !request_directives.no_cache;
         if fresh {
             return CacheLookup::Fresh(entries[index].to_response(true));
         }
@@ -182,6 +192,9 @@ impl HttpCache {
                 etag,
                 last_modified,
             };
+        }
+        if request_directives.no_cache || request_directives.max_age == Some(0) {
+            return CacheLookup::Miss;
         }
         entries.remove(index);
         if entries.is_empty() {
@@ -211,6 +224,9 @@ impl HttpCache {
         now: u64,
     ) {
         if !method.eq_ignore_ascii_case("GET") {
+            return;
+        }
+        if CacheDirectives::parse(request_headers).no_store {
             return;
         }
         if !matches!(response.status, 200 | 203 | 204) {
@@ -972,6 +988,66 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(cache.len(), 1, "a failed load keeps existing entries");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn request_cache_control_directives_bypass_or_revalidate() {
+        let cache = HttpCache::new();
+        let url = "https://example.com/data";
+        cache.store(
+            &request(url, &[]),
+            &response(
+                200,
+                &[("cache-control", "max-age=60"), ("etag", "\"v1\"")],
+                "body",
+            ),
+            100,
+        );
+        assert!(matches!(
+            cache.lookup("GET", url, &HeaderMap::new(), 110),
+            CacheLookup::Fresh(_)
+        ));
+
+        let no_cache = request(url, &[("cache-control", "no-cache")]);
+        assert_eq!(
+            cache.lookup("GET", url, &no_cache.headers, 110),
+            CacheLookup::Revalidate {
+                etag: Some("\"v1\"".to_string()),
+                last_modified: None,
+            }
+        );
+        let max_age_zero = request(url, &[("cache-control", "max-age=0")]);
+        assert!(matches!(
+            cache.lookup("GET", url, &max_age_zero.headers, 110),
+            CacheLookup::Revalidate { .. }
+        ));
+        let short = request(url, &[("cache-control", "max-age=5")]);
+        assert!(matches!(
+            cache.lookup("GET", url, &short.headers, 110),
+            CacheLookup::Revalidate { .. }
+        ));
+        let long = request(url, &[("cache-control", "max-age=30")]);
+        assert!(matches!(
+            cache.lookup("GET", url, &long.headers, 110),
+            CacheLookup::Fresh(_)
+        ));
+        let no_store = request(url, &[("cache-control", "no-store")]);
+        assert!(matches!(
+            cache.lookup("GET", url, &no_store.headers, 110),
+            CacheLookup::Miss
+        ));
+
+        let other = "https://example.com/other";
+        let no_store_request = request(other, &[("cache-control", "no-store")]);
+        cache.store(
+            &no_store_request,
+            &response(200, &[("cache-control", "max-age=60")], "body"),
+            100,
+        );
+        assert!(matches!(
+            cache.lookup("GET", other, &HeaderMap::new(), 101),
+            CacheLookup::Miss
+        ));
     }
 
     #[test]
