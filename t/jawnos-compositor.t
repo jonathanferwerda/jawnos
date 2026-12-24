@@ -90,6 +90,12 @@ like($config_c, qr/strcmp\(option, "position"\) == 0/,
 	'including position');
 like($config_c, qr/strcmp\(option, "scale"\) == 0/,
 	'and scale');
+like($config_h, qr/\tbool has_transform;/,
+	'plus a per-output transform');
+like($config_c, qr/strcmp\(option, "transform"\) == 0/,
+	'parsed from the Sway transform line');
+like($main_c, qr/wlr_output_state_set_transform\(&state,/,
+	'implemented by the output state builder');
 like($config_c, qr/qsort\(names, count, sizeof\(names\[0\]\), compare_names\)/,
 	'and config.d files apply in sorted name order');
 like($main_c, qr/jw_config_for_output\(wlr_output->name, &cfg\)/,

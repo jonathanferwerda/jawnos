@@ -345,6 +345,8 @@ def output_rows(response):
             "mode": ("%dx%d" % (mode_w, mode_h)
                      if mode_w > 0 and mode_h > 0 else ""),
             "scale": _float(row.get("scale"), 1.0),
+            "transform": str(row.get("transform") or "normal").strip()
+            or "normal",
             "enabled": _bool(row.get("enabled", True)),
             "modes": modes,
         })

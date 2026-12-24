@@ -261,9 +261,12 @@ static void json_outputs(struct jw_ipc *ipc, struct sbuf *sb) {
 		sbuf_appendf(sb,
 			",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
 			"\"mode_width\":%d,\"mode_height\":%d,"
-			"\"scale\":%.2f,\"enabled\":%s,\"modes\":[",
+			"\"scale\":%.2f,\"transform\":",
 			rows[i].x, rows[i].y, rows[i].width, rows[i].height,
-			rows[i].mode_width, rows[i].mode_height, rows[i].scale,
+			rows[i].mode_width, rows[i].mode_height, rows[i].scale);
+		sbuf_json_string(sb, rows[i].transform[0] != '\0'
+			? rows[i].transform : "normal");
+		sbuf_appendf(sb, ",\"enabled\":%s,\"modes\":[",
 			rows[i].enabled ? "true" : "false");
 		char modes[JW_IPC_OUTPUT_MODES_MAX];
 		snprintf(modes, sizeof(modes), "%s", rows[i].modes);

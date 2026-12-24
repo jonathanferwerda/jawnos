@@ -258,6 +258,24 @@ static void test_output_layout_config(void) {
 	CHECK(cfg.has_enabled && !cfg.enabled);
 	CHECK(!jw_parse_output_line("output HDMI-1 enable junk", name,
 		sizeof(name), &cfg));
+	memset(&cfg, 0, sizeof(cfg));
+	CHECK(jw_parse_output_line("output DP-1 transform 90\n", name,
+		sizeof(name), &cfg));
+	CHECK(cfg.has_transform && cfg.transform == JW_TRANSFORM_90);
+	CHECK(strcmp(jw_output_transform_name(cfg.transform), "90") == 0);
+	CHECK(!jw_parse_output_line("output DP-1 transform spin", name,
+		sizeof(name), &cfg));
+	CHECK(!jw_parse_output_line("output DP-1 transform 90 junk", name,
+		sizeof(name), &cfg));
+	jw_output_transform transform = JW_TRANSFORM_UNSET;
+	CHECK(jw_output_transform_from_string("flipped-270", &transform));
+	CHECK(transform == JW_TRANSFORM_FLIPPED_270);
+	CHECK(strcmp(jw_output_transform_name(transform), "flipped-270") == 0);
+	CHECK(!jw_output_transform_from_string("spin", &transform));
+	CHECK(jw_output_transform_from_string("normal", &transform));
+	CHECK(transform == JW_TRANSFORM_NORMAL);
+	CHECK(strcmp(jw_output_transform_name(JW_TRANSFORM_UNSET), "normal")
+		== 0);
 
 	char dir[] = "/tmp/jw-output-cfg-XXXXXX";
 	CHECK(mkdtemp(dir) != NULL);
@@ -272,7 +290,8 @@ static void test_output_layout_config(void) {
 	if (fh != NULL) {
 		fputs("output HDMI-1 position 1366 0\n"
 			"output HDMI-1 mode 1920x1080\n"
-			"output HDMI-1 scale 1.5\n", fh);
+			"output HDMI-1 scale 1.5\n"
+			"output HDMI-1 transform flipped-90\n", fh);
 		fclose(fh);
 	}
 	fh = fopen(second, "w");
@@ -286,6 +305,7 @@ static void test_output_layout_config(void) {
 	CHECK(cfg.has_mode && cfg.width == 1280 && cfg.height == 720);
 	CHECK(cfg.has_position && cfg.x == 1366 && cfg.y == 0);
 	CHECK(cfg.has_scale && cfg.scale > 1.49 && cfg.scale < 1.51);
+	CHECK(cfg.has_transform && cfg.transform == JW_TRANSFORM_FLIPPED_90);
 	CHECK(!jw_config_for_output("DP-3", &cfg));
 	CHECK(cfg.has_mode == false);
 	CHECK(!jw_config_mode_for_output("DP-3", &cfg.width, &cfg.height));

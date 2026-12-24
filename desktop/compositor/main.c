@@ -2350,6 +2350,52 @@ static bool output_mode_list_has(const char *list, const char *item) {
 	return false;
 }
 
+static enum wl_output_transform output_transform_from_config(
+		jw_output_transform transform) {
+	switch (transform) {
+	case JW_TRANSFORM_90:
+		return WL_OUTPUT_TRANSFORM_90;
+	case JW_TRANSFORM_180:
+		return WL_OUTPUT_TRANSFORM_180;
+	case JW_TRANSFORM_270:
+		return WL_OUTPUT_TRANSFORM_270;
+	case JW_TRANSFORM_FLIPPED:
+		return WL_OUTPUT_TRANSFORM_FLIPPED;
+	case JW_TRANSFORM_FLIPPED_90:
+		return WL_OUTPUT_TRANSFORM_FLIPPED_90;
+	case JW_TRANSFORM_FLIPPED_180:
+		return WL_OUTPUT_TRANSFORM_FLIPPED_180;
+	case JW_TRANSFORM_FLIPPED_270:
+		return WL_OUTPUT_TRANSFORM_FLIPPED_270;
+	case JW_TRANSFORM_NORMAL:
+	default:
+		return WL_OUTPUT_TRANSFORM_NORMAL;
+	}
+}
+
+static jw_output_transform output_transform_from_wl(
+		enum wl_output_transform transform) {
+	switch (transform) {
+	case WL_OUTPUT_TRANSFORM_90:
+		return JW_TRANSFORM_90;
+	case WL_OUTPUT_TRANSFORM_180:
+		return JW_TRANSFORM_180;
+	case WL_OUTPUT_TRANSFORM_270:
+		return JW_TRANSFORM_270;
+	case WL_OUTPUT_TRANSFORM_FLIPPED:
+		return JW_TRANSFORM_FLIPPED;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+		return JW_TRANSFORM_FLIPPED_90;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+		return JW_TRANSFORM_FLIPPED_180;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+		return JW_TRANSFORM_FLIPPED_270;
+	case WL_OUTPUT_TRANSFORM_NORMAL:
+	default:
+		return JW_TRANSFORM_NORMAL;
+	}
+}
+
 static bool ipc_outputs_cb(void *data, struct jw_output_row *rows, size_t max,
 		size_t *count) {
 	struct jw_server *server = data;
@@ -2378,6 +2424,9 @@ static bool ipc_outputs_cb(void *data, struct jw_output_row *rows, size_t max,
 			row->height = box.height;
 		}
 		row->scale = wlr_output->scale;
+		snprintf(row->transform, sizeof(row->transform), "%s",
+			jw_output_transform_name(output_transform_from_wl(
+				wlr_output->transform)));
 		if (wlr_output->current_mode != NULL) {
 			row->mode_width = wlr_output->current_mode->width;
 			row->mode_height = wlr_output->current_mode->height;
@@ -4398,6 +4447,10 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	if (have_cfg && cfg.has_scale) {
 		wlr_output_state_set_scale(&state, cfg.scale);
 	}
+	if (have_cfg && cfg.has_transform) {
+		wlr_output_state_set_transform(&state,
+			output_transform_from_config(cfg.transform));
+	}
 	if (!wlr_output_commit_state(wlr_output, &state)) {
 		wlr_log(WLR_ERROR, "could not %s output %s",
 			enabled ? "enable" : "configure", wlr_output->name);
@@ -4419,6 +4472,10 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	if (have_cfg && cfg.has_scale) {
 		wlr_log(WLR_INFO, "output %s scale %.2f", wlr_output->name,
 			cfg.scale);
+	}
+	if (have_cfg && cfg.has_transform) {
+		wlr_log(WLR_INFO, "output %s transform %s", wlr_output->name,
+			jw_output_transform_name(cfg.transform));
 	}
 	if (enabled) {
 		if (!output_attach_layout_scene(server, output, &cfg,

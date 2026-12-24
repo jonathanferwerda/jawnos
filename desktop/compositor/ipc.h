@@ -25,6 +25,7 @@ struct jw_output_row {
 	int x, y, width, height;
 	int mode_width, mode_height;
 	double scale;
+	char transform[24];
 	bool enabled;
 	char modes[JW_IPC_OUTPUT_MODES_MAX];
 };

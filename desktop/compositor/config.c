@@ -96,7 +96,70 @@ bool jw_parse_output_line(const char *line, char *name, size_t name_len,
 		out->scale = scale;
 		return true;
 	}
+	if (strcmp(option, "transform") == 0) {
+		char value[32];
+		int used = 0;
+		jw_output_transform transform = JW_TRANSFORM_UNSET;
+		if (sscanf(rest, " %31s%n", value, &used) != 1
+				|| !rest_is_blank(rest + used)
+				|| !jw_output_transform_from_string(value, &transform)) {
+			return false;
+		}
+		snprintf(name, name_len, "%s", token);
+		out->has_transform = true;
+		out->transform = transform;
+		return true;
+	}
 	return false;
+}
+
+bool jw_output_transform_from_string(const char *text,
+		jw_output_transform *out) {
+	if (text == NULL || out == NULL) {
+		return false;
+	}
+	if (strcmp(text, "normal") == 0) {
+		*out = JW_TRANSFORM_NORMAL;
+	} else if (strcmp(text, "90") == 0) {
+		*out = JW_TRANSFORM_90;
+	} else if (strcmp(text, "180") == 0) {
+		*out = JW_TRANSFORM_180;
+	} else if (strcmp(text, "270") == 0) {
+		*out = JW_TRANSFORM_270;
+	} else if (strcmp(text, "flipped") == 0) {
+		*out = JW_TRANSFORM_FLIPPED;
+	} else if (strcmp(text, "flipped-90") == 0) {
+		*out = JW_TRANSFORM_FLIPPED_90;
+	} else if (strcmp(text, "flipped-180") == 0) {
+		*out = JW_TRANSFORM_FLIPPED_180;
+	} else if (strcmp(text, "flipped-270") == 0) {
+		*out = JW_TRANSFORM_FLIPPED_270;
+	} else {
+		return false;
+	}
+	return true;
+}
+
+const char *jw_output_transform_name(jw_output_transform transform) {
+	switch (transform) {
+	case JW_TRANSFORM_90:
+		return "90";
+	case JW_TRANSFORM_180:
+		return "180";
+	case JW_TRANSFORM_270:
+		return "270";
+	case JW_TRANSFORM_FLIPPED:
+		return "flipped";
+	case JW_TRANSFORM_FLIPPED_90:
+		return "flipped-90";
+	case JW_TRANSFORM_FLIPPED_180:
+		return "flipped-180";
+	case JW_TRANSFORM_FLIPPED_270:
+		return "flipped-270";
+	case JW_TRANSFORM_NORMAL:
+	default:
+		return "normal";
+	}
 }
 
 void jw_config_dir(char *buf, size_t len) {

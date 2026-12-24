@@ -539,11 +539,11 @@ class OutputTests(unittest.TestCase):
             "outputs": [
                 {"name": "eDP-1", "x": 0, "y": 0, "w": 1366,
                  "h": 768, "mode_width": 1366, "mode_height": 768,
-                 "scale": 1.0, "enabled": True,
+                 "scale": 1.0, "transform": "normal", "enabled": True,
                  "modes": ["1366x768", "1280x720", "1366x768"]},
                 {"name": "HDMI-1", "x": 1366, "y": 0, "w": 1920,
                  "h": 1080, "mode_width": 1920, "mode_height": 1080,
-                 "scale": 1.5, "enabled": True,
+                 "scale": 1.5, "transform": "flipped-90", "enabled": True,
                  "modes": ["1920x1080"]},
             ],
         }])
@@ -556,6 +556,8 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(rows[0]["modes"], ["1366x768", "1280x720"])
             self.assertEqual(rows[1]["x"], 1366)
             self.assertAlmostEqual(rows[1]["scale"], 1.5)
+            self.assertEqual(rows[0]["transform"], "normal")
+            self.assertEqual(rows[1]["transform"], "flipped-90")
             self.assertTrue(rows[0]["enabled"])
         finally:
             fake.close()

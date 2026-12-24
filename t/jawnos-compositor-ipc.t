@@ -178,6 +178,8 @@ like($ipc_c, qr/bad scale \(want 0\.5\.\.4\)/, 'with a 0.5..4 range check');
 like($ipc_c, qr/parse_mode_wh\(tokens\[3\], &w, &h\)/, 'and validates the WxH mode');
 like($ipc_c, qr/\\"mode_width\\":%d/, 'outputs reports the current mode');
 like($ipc_c, qr/\\"modes\\":\[/, 'and the offered modes');
+like($main_c, qr/snprintf\(row->transform, sizeof\(row->transform\)/,
+	'main fills the output transform name');
 like($main_c, qr/static bool ipc_outputs_cb\(/, 'main lists outputs');
 like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name, int width,/,
 	'and sets one output mode');
@@ -191,6 +193,7 @@ like($main_c, qr/\.outputs = ipc_outputs_cb,/, 'the outputs callback is register
 like($main_c, qr/\.output_mode = ipc_output_mode_cb,/, 'and the output-mode callback');
 like($main_c, qr/\.output_enable = ipc_output_enable_cb,/, 'and the output-enable callback');
 like($main_c, qr/\.output_scale = ipc_output_scale_cb,/, 'and the output-scale callback');
+like($client, qr/"transform": str\(row\.get\("transform"\)/, 'and reads the output transform');
 like($client, qr/^def outputs\(path=None\):/m, 'the client lists outputs');
 like($client, qr/^def output_mode\(name, width, height, path=None, timeout=2\.0\):/m,
 	'and sets an output mode');
