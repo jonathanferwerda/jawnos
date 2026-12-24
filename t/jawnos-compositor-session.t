@@ -104,6 +104,15 @@ for my $name (qw(jawnos-session jawnos-wallpaper jawnos-shell jawnos-usage jawno
 	like($sdry, qr/\Q$name\E/, "the services dry-run names $name");
 }
 like($sdry, qr/polkit-gnome/, 'the services dry-run names the polkit agent');
+like($services_src, qr/^DISPLAY_BIN=\$\(command -v jawnos-display 2>\/dev\/null \|\| true\)$/m,
+	'it finds jawnos-display on PATH');
+like($services_src, qr/desktop\/mkosi\/mkosi\.extra\/usr\/local\/bin\/jawnos-display/,
+	'falling back to the checkout copy');
+like($services_src, qr/run_bg "\$DISPLAY_BIN" --once/,
+	'and runs the display pass in the background');
+unlike($services_src, qr/if \[ -x \/usr\/local\/bin\/jawnos-display \]/,
+	'without the hardcoded /usr/local/bin check');
+like($sdry, qr/jawnos-display --once/, 'the services dry-run names jawnos-display');
 
 like($entry_src, qr/^\[Desktop Entry\]$/m, 'the session entry has a Desktop Entry');
 like($entry_src, qr/^Name=JawnOS Compositor$/m, 'with the compositor name');

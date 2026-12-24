@@ -95,6 +95,64 @@ static bool parse_bool(const char *value, bool *out) {
 	return false;
 }
 
+static bool name_equals(const char *a, const char *b) {
+	while (*a != '\0' && *b != '\0') {
+		unsigned char ca = (unsigned char)*a++;
+		unsigned char cb = (unsigned char)*b++;
+		if (ca >= 'A' && ca <= 'Z') {
+			ca = (unsigned char)(ca + 32);
+		}
+		if (cb >= 'A' && cb <= 'Z') {
+			cb = (unsigned char)(cb + 32);
+		}
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return *a == '\0' && *b == '\0';
+}
+
+bool jw_input_button_parse(const char *text, uint32_t *code) {
+	if (text == NULL || code == NULL) {
+		return false;
+	}
+	static const struct {
+		const char *name;
+		uint32_t code;
+	} buttons[] = {
+		{"BTN_LEFT", 0x110},
+		{"BTN_RIGHT", 0x111},
+		{"BTN_MIDDLE", 0x112},
+		{"BTN_SIDE", 0x113},
+		{"BTN_EXTRA", 0x114},
+		{"BTN_FORWARD", 0x115},
+		{"BTN_BACK", 0x116},
+		{"BTN_TASK", 0x117},
+	};
+	char value[64];
+	copy_value(value, sizeof(value), text);
+	if (value[0] == '\0') {
+		return false;
+	}
+	if (name_equals(value, "disabled") || name_equals(value, "none")) {
+		*code = 0;
+		return true;
+	}
+	for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+		if (name_equals(value, buttons[i].name)) {
+			*code = buttons[i].code;
+			return true;
+		}
+	}
+	char *end = NULL;
+	long number = strtol(value, &end, 0);
+	if (end == value || *end != '\0' || number < 0 || number > 0xffff) {
+		return false;
+	}
+	*code = (uint32_t)number;
+	return true;
+}
+
 static bool apply_setting(jw_input_rule *rule, const char *line) {
 	if (rule == NULL || line == NULL) {
 		return false;
@@ -195,6 +253,38 @@ static bool apply_setting(jw_input_rule *rule, const char *line) {
 		if (strcmp(value, "on_button_down") == 0) {
 			rule->scroll_method_set = true;
 			rule->scroll_method = JW_SCROLL_ON_BUTTON_DOWN;
+			return true;
+		}
+		return false;
+	}
+	if (strcmp(key, "tap_button_map") == 0) {
+		if (strcmp(value, "lrm") == 0) {
+			rule->tap_button_map_set = true;
+			rule->tap_button_map = JW_TAP_MAP_LRM;
+			return true;
+		}
+		if (strcmp(value, "lmr") == 0) {
+			rule->tap_button_map_set = true;
+			rule->tap_button_map = JW_TAP_MAP_LMR;
+			return true;
+		}
+		return false;
+	}
+	if (strcmp(key, "drag") == 0 && parse_bool(value, &flag)) {
+		rule->drag_set = true;
+		rule->drag = flag;
+		return true;
+	}
+	if (strcmp(key, "drag_lock") == 0 && parse_bool(value, &flag)) {
+		rule->drag_lock_set = true;
+		rule->drag_lock = flag;
+		return true;
+	}
+	if (strcmp(key, "scroll_button") == 0) {
+		uint32_t code = 0;
+		if (jw_input_button_parse(value, &code)) {
+			rule->scroll_button_set = true;
+			rule->scroll_button = code;
 			return true;
 		}
 		return false;
@@ -472,6 +562,22 @@ static void merge_rule(jw_input_rule *dst, const jw_input_rule *src) {
 	if (src->scroll_method_set) {
 		dst->scroll_method_set = true;
 		dst->scroll_method = src->scroll_method;
+	}
+	if (src->tap_button_map_set) {
+		dst->tap_button_map_set = true;
+		dst->tap_button_map = src->tap_button_map;
+	}
+	if (src->drag_set) {
+		dst->drag_set = true;
+		dst->drag = src->drag;
+	}
+	if (src->drag_lock_set) {
+		dst->drag_lock_set = true;
+		dst->drag_lock = src->drag_lock;
+	}
+	if (src->scroll_button_set) {
+		dst->scroll_button_set = true;
+		dst->scroll_button = src->scroll_button;
 	}
 	if (src->pointer_accel_set) {
 		dst->pointer_accel_set = true;

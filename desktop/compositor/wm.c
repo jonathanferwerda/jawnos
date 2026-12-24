@@ -74,6 +74,40 @@ void jw_wm_init(jw_wm *wm, int width, int height) {
 	wm->next_stack = 1;
 }
 
+static void clamp_floating_windows(jw_wm *wm) {
+	struct jw_rect usable = wm->usable;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		if (jw_is_page_app(win->app_id) || !win->floating
+				|| win->fullscreen) {
+			continue;
+		}
+		if (win->geometry.width <= 0 || win->geometry.height <= 0) {
+			continue;
+		}
+		int max_x = usable.x + usable.width - win->geometry.width;
+		int max_y = usable.y + usable.height - win->geometry.height;
+		if (max_x < usable.x) {
+			max_x = usable.x;
+		}
+		if (max_y < usable.y) {
+			max_y = usable.y;
+		}
+		if (win->geometry.x > max_x) {
+			win->geometry.x = max_x;
+		}
+		if (win->geometry.x < usable.x) {
+			win->geometry.x = usable.x;
+		}
+		if (win->geometry.y > max_y) {
+			win->geometry.y = max_y;
+		}
+		if (win->geometry.y < usable.y) {
+			win->geometry.y = usable.y;
+		}
+	}
+}
+
 void jw_wm_set_usable(jw_wm *wm, struct jw_rect usable) {
 	if (usable.width < 1) {
 		usable.width = 1;
@@ -82,6 +116,7 @@ void jw_wm_set_usable(jw_wm *wm, struct jw_rect usable) {
 		usable.height = 1;
 	}
 	wm->usable = usable;
+	clamp_floating_windows(wm);
 	jw_wm_layout(wm);
 }
 
@@ -497,6 +532,72 @@ jw_window *jw_wm_at(jw_wm *wm, int x, int y) {
 		if (best == NULL || win->stack > best->stack) {
 			best = win;
 		}
+	}
+	return best;
+}
+
+jw_window *jw_wm_resize_at(jw_wm *wm, int x, int y, int border,
+		uint32_t *edges) {
+	if (edges != NULL) {
+		*edges = JW_EDGE_NONE;
+	}
+	if (wm == NULL || border < 1) {
+		return NULL;
+	}
+	jw_window *best = NULL;
+	uint32_t best_edges = JW_EDGE_NONE;
+	for (size_t i = 0; i < wm->count; i++) {
+		jw_window *win = &wm->windows[i];
+		if (!visible_on(win, wm->active_desk) || !win->floating
+				|| win->fullscreen || jw_is_page_app(win->app_id)) {
+			continue;
+		}
+		struct jw_rect r = win->geometry;
+		if (r.width <= 0 || r.height <= 0) {
+			continue;
+		}
+		if (x < r.x - border || y < r.y - border
+				|| x >= r.x + r.width + border
+				|| y >= r.y + r.height + border) {
+			continue;
+		}
+		bool left = x >= r.x - border && x < r.x + border;
+		bool right = x >= r.x + r.width - border
+			&& x < r.x + r.width + border;
+		if (left && right) {
+			left = (x - r.x) <= ((r.x + r.width) - x);
+			right = !left;
+		}
+		bool top = y >= r.y - border && y < r.y + border;
+		bool bottom = y >= r.y + r.height - border
+			&& y < r.y + r.height + border;
+		if (top && bottom) {
+			top = (y - r.y) <= ((r.y + r.height) - y);
+			bottom = !top;
+		}
+		uint32_t e = JW_EDGE_NONE;
+		if (left) {
+			e |= JW_EDGE_LEFT;
+		}
+		if (right) {
+			e |= JW_EDGE_RIGHT;
+		}
+		if (top) {
+			e |= JW_EDGE_TOP;
+		}
+		if (bottom) {
+			e |= JW_EDGE_BOTTOM;
+		}
+		if (e == JW_EDGE_NONE) {
+			continue;
+		}
+		if (best == NULL || win->stack > best->stack) {
+			best = win;
+			best_edges = e;
+		}
+	}
+	if (best != NULL && edges != NULL) {
+		*edges = best_edges;
 	}
 	return best;
 }

@@ -11,6 +11,11 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 JAWNOS_ROOT=${JAWNOS_ROOT:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
 DRY_RUN=${JAWNOS_COMPOSITOR_SESSION_DRY_RUN:-0}
 
+DISPLAY_BIN=$(command -v jawnos-display 2>/dev/null || true)
+if [ -z "$DISPLAY_BIN" ] && [ -x "$JAWNOS_ROOT/desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display" ]; then
+	DISPLAY_BIN="$JAWNOS_ROOT/desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display"
+fi
+
 POLKIT=/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 
 export XCURSOR_THEME=${XCURSOR_THEME:-breeze-cursors-snow}
@@ -26,7 +31,7 @@ if [ "$DRY_RUN" = 1 ]; then
 	echo "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
 	echo "$JAWNOS_ROOT/desktop/jawnos-shell"
 	echo "$JAWNOS_ROOT/desktop/jawnos-usage"
-	echo "/usr/local/bin/jawnos-display --once"
+	echo "${DISPLAY_BIN:-jawnos-display} --once"
 	echo "$JAWNOS_ROOT/desktop/jawnos-idle"
 	exit 0
 fi
@@ -60,8 +65,8 @@ run_bg_unless_no() {
 if [ -x "$POLKIT" ]; then
 	run_bg "$POLKIT"
 fi
-if [ -x /usr/local/bin/jawnos-display ]; then
-	/usr/local/bin/jawnos-display --once >/dev/null 2>&1 || true
+if [ -n "$DISPLAY_BIN" ]; then
+	run_bg "$DISPLAY_BIN" --once
 fi
 
 run_usage() {

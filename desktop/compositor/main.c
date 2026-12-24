@@ -3125,6 +3125,23 @@ static void server_configure_pointer(struct jw_server *server,
 			? LIBINPUT_CONFIG_TAP_ENABLED
 			: LIBINPUT_CONFIG_TAP_DISABLED);
 	}
+	if (rule.tap_button_map_set && touchpad) {
+		libinput_device_config_tap_set_button_map(li,
+			rule.tap_button_map == JW_TAP_MAP_LMR
+				? LIBINPUT_CONFIG_TAP_MAP_LMR
+				: LIBINPUT_CONFIG_TAP_MAP_LRM);
+	}
+	if (rule.drag_set && touchpad) {
+		libinput_device_config_tap_set_drag_enabled(li, rule.drag
+			? LIBINPUT_CONFIG_DRAG_ENABLED
+			: LIBINPUT_CONFIG_DRAG_DISABLED);
+	}
+	if (rule.drag_lock_set && touchpad) {
+		libinput_device_config_tap_set_drag_lock_enabled(li,
+			rule.drag_lock
+				? LIBINPUT_CONFIG_DRAG_LOCK_ENABLED
+				: LIBINPUT_CONFIG_DRAG_LOCK_DISABLED);
+	}
 	if (rule.click_method_set && touchpad) {
 		enum libinput_config_click_method method =
 			LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS;
@@ -3146,6 +3163,12 @@ static void server_configure_pointer(struct jw_server *server,
 			method = LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN;
 		}
 		libinput_device_config_scroll_set_method(li, method);
+	}
+	if (rule.scroll_button_set
+			&& (libinput_device_config_scroll_get_methods(li)
+				& LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN)) {
+		libinput_device_config_scroll_set_button(li,
+			rule.scroll_button);
 	}
 	if (rule.natural_scroll_set
 			&& libinput_device_config_scroll_has_natural_scroll(li)) {
@@ -3552,6 +3575,48 @@ static void process_cursor_resize(struct jw_server *server) {
 	refresh_frames(server);
 }
 
+#define JW_RESIZE_BORDER 6
+
+static uint32_t wlr_resize_edges(uint32_t edges) {
+	uint32_t out = 0;
+	if (edges & JW_EDGE_TOP) {
+		out |= WLR_EDGE_TOP;
+	}
+	if (edges & JW_EDGE_BOTTOM) {
+		out |= WLR_EDGE_BOTTOM;
+	}
+	if (edges & JW_EDGE_LEFT) {
+		out |= WLR_EDGE_LEFT;
+	}
+	if (edges & JW_EDGE_RIGHT) {
+		out |= WLR_EDGE_RIGHT;
+	}
+	return out;
+}
+
+static const char *resize_cursor_name(uint32_t edges) {
+	switch (edges) {
+	case JW_EDGE_TOP:
+		return "n-resize";
+	case JW_EDGE_BOTTOM:
+		return "s-resize";
+	case JW_EDGE_LEFT:
+		return "w-resize";
+	case JW_EDGE_RIGHT:
+		return "e-resize";
+	case JW_EDGE_TOP | JW_EDGE_LEFT:
+		return "nw-resize";
+	case JW_EDGE_TOP | JW_EDGE_RIGHT:
+		return "ne-resize";
+	case JW_EDGE_BOTTOM | JW_EDGE_LEFT:
+		return "sw-resize";
+	case JW_EDGE_BOTTOM | JW_EDGE_RIGHT:
+		return "se-resize";
+	default:
+		return "default";
+	}
+}
+
 static void process_cursor_motion(struct jw_server *server, uint32_t time) {
 	if (server->locked) {
 		double sx, sy;
@@ -3583,13 +3648,20 @@ static void process_cursor_motion(struct jw_server *server, uint32_t time) {
 	(void)toplevel;
 	if (surface == NULL) {
 		const char *cursor_name = "default";
-		int bx = 0, by = 0;
-		struct jw_toplevel *bar = titlebar_toplevel_at(server,
-			server->cursor->x, server->cursor->y, &bx, &by);
-		if (bar != NULL && !bar->is_page_surface
-				&& jw_titlebar_button_at(bar->titlebar_width,
-					bx, by) != JW_TITLEBAR_BUTTON_NONE) {
-			cursor_name = "pointer";
+		uint32_t edge_flags = JW_EDGE_NONE;
+		if (jw_wm_resize_at(&server->wm, (int)server->cursor->x,
+				(int)server->cursor->y, JW_RESIZE_BORDER,
+				&edge_flags) != NULL) {
+			cursor_name = resize_cursor_name(edge_flags);
+		} else {
+			int bx = 0, by = 0;
+			struct jw_toplevel *bar = titlebar_toplevel_at(server,
+				server->cursor->x, server->cursor->y, &bx, &by);
+			if (bar != NULL && !bar->is_page_surface
+					&& jw_titlebar_button_at(bar->titlebar_width,
+						bx, by) != JW_TITLEBAR_BUTTON_NONE) {
+				cursor_name = "pointer";
+			}
 		}
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
 			cursor_name);
@@ -3645,6 +3717,20 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	}
 	if (titlebar_press(server, event->button, true)) {
 		return;
+	}
+	uint32_t edge_flags = JW_EDGE_NONE;
+	jw_window *edge_win = jw_wm_resize_at(&server->wm,
+		(int)server->cursor->x, (int)server->cursor->y,
+		JW_RESIZE_BORDER, &edge_flags);
+	if (edge_win != NULL) {
+		struct jw_toplevel *edge_toplevel = toplevel_by_wm(server,
+			edge_win->id);
+		if (edge_toplevel != NULL && edge_toplevel->scene_tree != NULL) {
+			focus_toplevel(server, edge_toplevel);
+			begin_interactive(edge_toplevel, JW_CURSOR_RESIZE,
+				wlr_resize_edges(edge_flags));
+			return;
+		}
 	}
 	double sx, sy;
 	struct wlr_surface *surface = NULL;

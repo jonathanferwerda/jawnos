@@ -27,6 +27,11 @@ if (!length $cc) {
 like($bg_h, qr/^bool jw_load_ppm\(const char \*path, int \*width, int \*height,/m,
 	'the pure PPM loader is declared');
 like($bg_h, qr/ASCII P3/, 'the loader contract names ASCII P3 beside P6');
+like($bg_h, qr/maxval 1\.\.65535/, 'and any PPM maxval scaled to 8 bits');
+like($bg_c, qr/^static unsigned char scale_sample\(/m,
+	'samples scale from the file maxval');
+like($bg_c, qr/^static void decode_binary_row\(/m,
+	'binary rows handle 8- and 16-bit samples');
 like($bg_c, qr/strcmp\(magic, "P3"\)/, 'the loader recognises the P3 magic');
 like($bg_c, qr/strcmp\(magic, "P6"\)/, 'and keeps the P6 magic');
 like($bg_h, qr/^bool jw_cover_source\(int image_width, int image_height,/m,
@@ -143,6 +148,63 @@ int main(int argc, char **argv) {
 		strlen(p3_short)));
 	CHECK(!jw_load_ppm(path, &w, &h, &pixels, err, sizeof(err)));
 	CHECK(pixels == NULL);
+
+	snprintf(path, sizeof(path), "%s/p3-100.ppm", dir);
+	const char *p3_100 = "P3\n2 1\n100\n100 0 0 0 100 0\n";
+	CHECK(write_bytes(path, (const unsigned char *)p3_100, strlen(p3_100)));
+	CHECK(jw_load_ppm(path, &w, &h, &pixels, err, sizeof(err)));
+	CHECK(w == 2 && h == 1 && pixels != NULL);
+	if (pixels != NULL) {
+		check_red_green(pixels);
+		free(pixels);
+		pixels = NULL;
+	}
+
+	snprintf(path, sizeof(path), "%s/p3-1000.ppm", dir);
+	const char *p3_1000 = "P3\n1 1\n1000\n500 0 0\n";
+	CHECK(write_bytes(path, (const unsigned char *)p3_1000,
+		strlen(p3_1000)));
+	CHECK(jw_load_ppm(path, &w, &h, &pixels, err, sizeof(err)));
+	CHECK(w == 1 && h == 1 && pixels != NULL);
+	if (pixels != NULL) {
+		CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 128);
+		CHECK(pixels[3] == 255);
+		free(pixels);
+		pixels = NULL;
+	}
+
+	snprintf(path, sizeof(path), "%s/p3-over.ppm", dir);
+	const char *p3_over = "P3\n1 1\n100\n101 0 0\n";
+	CHECK(write_bytes(path, (const unsigned char *)p3_over,
+		strlen(p3_over)));
+	CHECK(!jw_load_ppm(path, &w, &h, &pixels, err, sizeof(err)));
+	CHECK(pixels == NULL);
+
+	static const unsigned char p6_100[] =
+		"P6\n2 1\n100\n" "\x64\x00\x00" "\x00\x64\x00";
+	snprintf(path, sizeof(path), "%s/p6-100.ppm", dir);
+	CHECK(write_bytes(path, p6_100, sizeof(p6_100) - 1));
+	CHECK(jw_load_ppm(path, &w, &h, &pixels, err, sizeof(err)));
+	CHECK(w == 2 && h == 1 && pixels != NULL);
+	if (pixels != NULL) {
+		check_red_green(pixels);
+		free(pixels);
+		pixels = NULL;
+	}
+
+	static const unsigned char p6_16[] =
+		"P6\n2 1\n65535\n"
+		"\xff\xff" "\x00\x00" "\x00\x00"
+		"\x00\x00" "\xff\xff" "\x00\x00";
+	snprintf(path, sizeof(path), "%s/p6-16.ppm", dir);
+	CHECK(write_bytes(path, p6_16, sizeof(p6_16) - 1));
+	CHECK(jw_load_ppm(path, &w, &h, &pixels, err, sizeof(err)));
+	CHECK(w == 2 && h == 1 && pixels != NULL);
+	if (pixels != NULL) {
+		check_red_green(pixels);
+		free(pixels);
+		pixels = NULL;
+	}
 
 	double cover[4] = {0, 0, 0, 0};
 	/* A 16:9 image in a 4:3 box crops the sides, centred. */

@@ -7,8 +7,9 @@ This slice covers:
 
 - `wm.c` / `wm.h` — the pure window-manager model: the JawnOS page fills the
   usable area, native windows float by default, desks, focus/stack order,
-  hit testing, fullscreen/floating restore and the usable area left by the
-  session bar.
+  hit testing, fullscreen/floating restore, the usable area left by the
+  session bar (floating windows clamp inside it when it changes) and the
+  floating resize-edge hit test (`jw_wm_resize_at`).
 - `config.c` / `config.h` — the pure per-machine output config parser:
   `output NAME mode WxH`, `output NAME position X Y` and `output NAME scale S`
   from `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor`
@@ -16,13 +17,15 @@ This slice covers:
   containing origin 0,0 is primary and supplies the WM usable area; output
   removal destroys its scene output and layout entry and re-arranges.
 - `background.c` / `background.h` — the pure background helpers: `#RRGGBB`
-  parsing, the 8-bit PPM P6 or ASCII P3 loader into BGRA pixels, and the
-  cover-fit source crop shared with `main.c`'s background layout.
+  parsing, the PPM P6 or ASCII P3 loader into BGRA pixels (samples scale from
+  any maxval 1..65535 to 8 bits), and the cover-fit source crop shared with
+  `main.c`'s background layout.
 - `input_config.c` / `input_config.h` — the pure parser and matcher for the
   Sway `input "<selector>" { ... }` blocks (keyboard `xkb_layout`/
   `xkb_variant`/`xkb_options`, pointer/touchpad `tap`, `natural_scroll`,
   `left_handed`, `dwt`, `middle_emulation`, `accel_profile`, `pointer_accel`,
-  `click_method` and `scroll_method`), plus the top-level
+  `click_method` and `scroll_method`, `tap_button_map`, `drag`, `drag_lock`
+  and `scroll_button`), plus the top-level
   `repeat_rate`/`repeat_delay` keyboard commands; read from
   `$JAWNOS_SWAY_CONFIG` or `~/.config/sway/config` and its
   `config.d/` so the Sway fallback and the compositor share one per-machine

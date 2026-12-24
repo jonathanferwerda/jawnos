@@ -59,6 +59,15 @@ like($wm_c, qr/^bool jw_wm_switch_desk\(jw_wm \*wm, uint32_t desk\) \{$/m,
 	'desks are part of the model');
 like($wm_c, qr/^void jw_wm_layout\(jw_wm \*wm\) \{$/m,
 	'and a single layout pass');
+like($wm_c, qr/^static void clamp_floating_windows\(jw_wm \*wm\) \{$/m,
+	'floating windows are clamped into the usable area');
+like($wm_c, qr/^jw_window \*jw_wm_resize_at\(jw_wm \*wm, int x, int y, int border,/m,
+	'floating windows expose pure resize-edge hit-testing');
+like($wm_h, qr/#define JW_EDGE_TOP/, 'with edge bits in the header');
+like($main_c, qr/jw_wm_resize_at\(&server->wm,/,
+	'pointer presses start a floating resize from the edges');
+like($main_c, qr/begin_interactive\(edge_toplevel, JW_CURSOR_RESIZE,/,
+	'through the compositor resize grab');
 
 like($main_c, qr/wlr_backend_autocreate\(/, 'the compositor creates a wlroots backend');
 like($main_c, qr/wlr_xdg_shell_create\(/, 'and an xdg-shell');
@@ -254,6 +263,21 @@ like($main_c, qr/server->input_config\.repeat_rate_set/,
 	'keyboards take the configured repeat rate');
 like($main_c, qr/wlr_keyboard_set_repeat_info\(wlr_keyboard, repeat_rate,/,
 	'and repeat delay');
+like($input_config_h, qr/typedef enum jw_tap_button_map/,
+	'tap_button_map is part of the input rule');
+like($input_config_h, qr/\tbool drag_lock_set;/, 'with drag and drag_lock');
+like($input_config_h, qr/^bool jw_input_button_parse\(/m,
+	'and a scroll_button parser');
+like($input_config_c, qr/strcmp\(key, "tap_button_map"\) == 0/,
+	'parsed from the Sway input block');
+like($input_config_c, qr/strcmp\(key, "scroll_button"\) == 0/,
+	'including scroll_button');
+like($main_c, qr/libinput_device_config_tap_set_button_map\(li,/,
+	'libinput takes the tap button map');
+like($main_c, qr/libinput_device_config_tap_set_drag_enabled\(li,/,
+	'drag and drag lock');
+like($main_c, qr/libinput_device_config_scroll_set_button\(li,/,
+	'and the on-button-down scroll button');
 like($main_c, qr/libinput_device_config_click_set_method\(li, method\)/,
 	'applied through libinput');
 like($main_c, qr/libinput_device_config_scroll_set_method\(li, method\)/,

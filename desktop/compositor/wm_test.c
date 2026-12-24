@@ -347,6 +347,79 @@ static void test_usable_area_change_relayouts(void) {
 	CHECK(term->geometry.y == 141);
 }
 
+static void test_floating_clamps_to_usable(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){950, 690, 300, 200}));
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	CHECK(term->geometry.x == 700 && term->geometry.y == 500);
+	/* Negative positions clamp to the usable origin. */
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){-50, -10, 300, 200}));
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	CHECK(term->geometry.x == 0 && term->geometry.y == 30);
+	/* A window larger than the usable area keeps its size at the origin. */
+	CHECK(jw_wm_set_geometry(&wm, 2,
+		(struct jw_rect){200, 100, 1200, 800}));
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	CHECK(term->geometry.x == 0 && term->geometry.y == 30);
+	CHECK(term->geometry.width == 1200 && term->geometry.height == 800);
+	/* A shrinking usable area brings the window back inside. */
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){600, 350, 200, 150}));
+	jw_wm_set_usable(&wm, (struct jw_rect){10, 40, 700, 400});
+	CHECK(term->geometry.x == 510 && term->geometry.y == 290);
+	/* A fullscreen window is not moved by the clamp. */
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){400, 300, 200, 150}));
+	CHECK(jw_wm_toggle_fullscreen(&wm, 2));
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	CHECK(rect_eq(term->geometry, (struct jw_rect){0, 30, 1000, 670}));
+}
+
+static void test_floating_resize_edges(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){100, 100, 300, 200}));
+	uint32_t edges = 0;
+	CHECK(jw_wm_resize_at(&wm, 500, 200, 6, &edges) == NULL);
+	CHECK(edges == JW_EDGE_NONE);
+	CHECK(jw_wm_resize_at(&wm, 102, 200, 6, &edges) == term);
+	CHECK(edges == JW_EDGE_LEFT);
+	CHECK(jw_wm_resize_at(&wm, 399, 200, 6, &edges) == term);
+	CHECK(edges == JW_EDGE_RIGHT);
+	CHECK(jw_wm_resize_at(&wm, 200, 101, 6, &edges) == term);
+	CHECK(edges == JW_EDGE_TOP);
+	CHECK(jw_wm_resize_at(&wm, 200, 299, 6, &edges) == term);
+	CHECK(edges == JW_EDGE_BOTTOM);
+	CHECK(jw_wm_resize_at(&wm, 101, 101, 6, &edges) == term);
+	CHECK(edges == (JW_EDGE_LEFT | JW_EDGE_TOP));
+	CHECK(jw_wm_resize_at(&wm, 399, 299, 6, &edges) == term);
+	CHECK(edges == (JW_EDGE_RIGHT | JW_EDGE_BOTTOM));
+	/* Just outside the edge still starts a resize. */
+	CHECK(jw_wm_resize_at(&wm, 98, 200, 6, &edges) == term);
+	CHECK(edges == JW_EDGE_LEFT);
+	/* A tiny window picks the nearer edge when the zones overlap. */
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){100, 100, 8, 200}));
+	CHECK(jw_wm_resize_at(&wm, 101, 200, 6, &edges) == term);
+	CHECK(edges == JW_EDGE_LEFT);
+	CHECK(jw_wm_resize_at(&wm, 107, 200, 6, &edges) == term);
+	CHECK(edges == JW_EDGE_RIGHT);
+	/* The non-floating page app and fullscreen windows are skipped. */
+	CHECK(jw_wm_resize_at(&wm, 2, 40, 12, &edges) == NULL);
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){100, 100, 300, 200}));
+	CHECK(jw_wm_toggle_fullscreen(&wm, 2));
+	CHECK(jw_wm_resize_at(&wm, 102, 200, 6, &edges) == NULL);
+	CHECK(!jw_wm_resize_at(NULL, 102, 200, 6, &edges));
+	CHECK(jw_wm_set_geometry(&wm, 2, (struct jw_rect){100, 100, 300, 200}));
+	CHECK(jw_wm_resize_at(&wm, 102, 200, 6, NULL) == term);
+	(void)page;
+}
+
 static void test_background_helpers(void) {
 	uint8_t rgb[3];
 	CHECK(jw_parse_colour("#2e3440", rgb));
@@ -922,10 +995,57 @@ static void test_input_config_repeat_and_pointer_selector(void) {
 	CHECK(zero.repeat_delay_set && zero.repeat_delay == 0);
 }
 
+static void test_input_config_pointer_extras(void) {
+	jw_input_config cfg;
+	jw_input_config_init(&cfg);
+	const char *text =
+		"input \"type:touchpad\" {\n"
+		"    tap_button_map lmr\n"
+		"    drag enabled\n"
+		"    drag_lock disabled\n"
+		"    scroll_button BTN_SIDE\n"
+		"}\n"
+		"input \"*\" scroll_button disabled\n"
+		"input \"type:touchpad\" tap_button_map bogus\n"
+		"input \"type:touchpad\" scroll_button BTN_NOPE\n";
+	CHECK(jw_input_config_parse_text(&cfg, text) == 4);
+	jw_input_rule pad;
+	jw_input_config_match(&cfg, "touchpad0", "touchpad", &pad);
+	CHECK(pad.tap_button_map_set && pad.tap_button_map == JW_TAP_MAP_LMR);
+	CHECK(pad.drag_set && pad.drag);
+	CHECK(pad.drag_lock_set && !pad.drag_lock);
+	CHECK(pad.scroll_button_set && pad.scroll_button == 0);
+
+	jw_input_config side;
+	jw_input_config_init(&side);
+	CHECK(jw_input_config_parse_text(&side,
+		"input \"*\" tap_button_map lrm\n"
+		"input \"*\" drag disabled\n"
+		"input \"*\" drag_lock enabled\n"
+		"input \"*\" scroll_button btn_middle\n") == 4);
+	jw_input_rule mouse;
+	jw_input_config_match(&side, "mouse0", "pointer", &mouse);
+	CHECK(mouse.tap_button_map_set && mouse.tap_button_map == JW_TAP_MAP_LRM);
+	CHECK(mouse.drag_set && !mouse.drag);
+	CHECK(mouse.drag_lock_set && mouse.drag_lock);
+	CHECK(mouse.scroll_button_set && mouse.scroll_button == 0x112);
+
+	uint32_t code = 0;
+	CHECK(jw_input_button_parse("BTN_LEFT", &code) && code == 0x110);
+	CHECK(jw_input_button_parse("BTN_SIDE", &code) && code == 0x113);
+	CHECK(jw_input_button_parse("274", &code) && code == 274);
+	CHECK(jw_input_button_parse("disabled", &code) && code == 0);
+	CHECK(jw_input_button_parse("none", &code) && code == 0);
+	CHECK(!jw_input_button_parse("BTN_BOGUS", &code));
+	CHECK(!jw_input_button_parse("", &code));
+	CHECK(!jw_input_button_parse(NULL, &code));
+}
+
 int main(void) {
 	test_titlebar_helpers();
 	test_input_config_parse_and_match();
 	test_input_config_repeat_and_pointer_selector();
+	test_input_config_pointer_extras();
 	test_page_fills_usable_and_native_floats();
 	test_app_id_update_makes_page();
 	test_stack_focus_and_hit_test();
@@ -936,6 +1056,8 @@ int main(void) {
 	test_output_mode_config();
 	test_output_layout_config();
 	test_usable_area_change_relayouts();
+	test_floating_clamps_to_usable();
+	test_floating_resize_edges();
 	test_background_helpers();
 	test_page_window_registry_and_stack_rows();
 	test_page_surface_app_id();

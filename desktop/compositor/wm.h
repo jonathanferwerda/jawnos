@@ -111,6 +111,18 @@ bool jw_wm_switch_desk(jw_wm *wm, uint32_t desk);
 void jw_wm_layout(jw_wm *wm);
 jw_window *jw_wm_at(jw_wm *wm, int x, int y);
 
+/* Resize edges returned by jw_wm_resize_at (same bit positions as wlroots). */
+#define JW_EDGE_NONE 0u
+#define JW_EDGE_TOP (1u << 0)
+#define JW_EDGE_BOTTOM (1u << 1)
+#define JW_EDGE_LEFT (1u << 2)
+#define JW_EDGE_RIGHT (1u << 3)
+
+/* The topmost visible floating native window whose edge is within border
+ * pixels of (x, y), with the matching resize edges in *edges. */
+jw_window *jw_wm_resize_at(jw_wm *wm, int x, int y, int border,
+	uint32_t *edges);
+
 /* Visible windows on the active desk, bottom to top. Returns the count. */
 size_t jw_wm_stack_order(const jw_wm *wm, jw_window **out, size_t max);
 

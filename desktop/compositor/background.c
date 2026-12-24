@@ -91,7 +91,17 @@ static bool parse_positive(const char *text, int max, int *out) {
 	return true;
 }
 
-static bool parse_sample(const char *text, unsigned char *out) {
+static unsigned char scale_sample(unsigned int value, unsigned int maxval) {
+	if (maxval == 255) {
+		return (unsigned char)(value > 255 ? 255 : value);
+	}
+	unsigned long long scaled = ((unsigned long long)value * 255ULL
+		+ (unsigned long long)maxval / 2ULL)
+		/ (unsigned long long)maxval;
+	return (unsigned char)(scaled > 255ULL ? 255ULL : scaled);
+}
+
+static bool parse_sample(const char *text, int maxval, unsigned char *out) {
 	if (text == NULL || *text == '\0' || out == NULL) {
 		return false;
 	}
@@ -99,24 +109,41 @@ static bool parse_sample(const char *text, unsigned char *out) {
 	errno = 0;
 	long value = strtol(text, &end, 10);
 	if (errno != 0 || end == text || *end != '\0' || value < 0
-			|| value > 255) {
+			|| value > maxval) {
 		return false;
 	}
-	*out = (unsigned char)value;
+	*out = scale_sample((unsigned int)value, (unsigned int)maxval);
 	return true;
 }
 
-static bool read_ascii_row(FILE *fh, unsigned char *row, int w) {
+static bool read_ascii_row(FILE *fh, unsigned char *row, int w, int maxval) {
 	for (int x = 0; x < w; x++) {
 		for (int c = 0; c < 3; c++) {
 			char tok[16];
 			if (!ppm_token(fh, tok, sizeof(tok), NULL)
-					|| !parse_sample(tok, &row[x * 3 + c])) {
+					|| !parse_sample(tok, maxval, &row[x * 3 + c])) {
 				return false;
 			}
 		}
 	}
 	return true;
+}
+
+static void decode_binary_row(unsigned char *row, const unsigned char *raw,
+		int w, int maxval) {
+	for (int x = 0; x < w; x++) {
+		for (int c = 0; c < 3; c++) {
+			unsigned int value;
+			if (maxval > 255) {
+				size_t idx = ((size_t)x * 3 + (size_t)c) * 2;
+				value = ((unsigned int)raw[idx] << 8) | raw[idx + 1];
+			} else {
+				value = raw[(size_t)x * 3 + (size_t)c];
+			}
+			row[x * 3 + c] = scale_sample(value,
+				(unsigned int)maxval);
+		}
+	}
 }
 
 static void store_row(unsigned char *out, int y, int w,
@@ -165,8 +192,7 @@ bool jw_load_ppm(const char *path, int *width, int *height,
 	int w = 0, h = 0, maxval = 0;
 	if (!parse_positive(wtext, 16384, &w)
 			|| !parse_positive(htext, 16384, &h)
-			|| !parse_positive(mtext, 65535, &maxval)
-			|| maxval != 255) {
+			|| !parse_positive(mtext, 65535, &maxval)) {
 		snprintf(err, errlen, "%s has an unsupported PPM header", path);
 		fclose(fh);
 		return false;
@@ -184,26 +210,36 @@ bool jw_load_ppm(const char *path, int *width, int *height,
 	}
 	unsigned char *row = malloc((size_t)w * 3);
 	unsigned char *out = malloc((size_t)w * (size_t)h * 4);
-	if (row == NULL || out == NULL) {
+	unsigned char *raw = NULL;
+	size_t raw_bytes = 0;
+	if (!ascii) {
+		size_t sample_bytes = maxval > 255 ? 2u : 1u;
+		raw_bytes = (size_t)w * 3u * sample_bytes;
+		raw = malloc(raw_bytes);
+	}
+	if (row == NULL || out == NULL || (!ascii && raw == NULL)) {
 		snprintf(err, errlen, "out of memory for the background image");
 		free(row);
 		free(out);
+		free(raw);
 		fclose(fh);
 		return false;
 	}
 	bool ok = true;
 	for (int y = 0; ok && y < h; y++) {
 		if (ascii) {
-			ok = read_ascii_row(fh, row, w);
-		} else if (fread(row, 1, (size_t)w * 3, fh)
-				!= (size_t)w * 3) {
+			ok = read_ascii_row(fh, row, w, maxval);
+		} else if (fread(raw, 1, raw_bytes, fh) != raw_bytes) {
 			ok = false;
+		} else {
+			decode_binary_row(row, raw, w, maxval);
 		}
 		if (!ok) {
 			break;
 		}
 		store_row(out, y, w, row);
 	}
+	free(raw);
 	free(row);
 	fclose(fh);
 	if (!ok) {
