@@ -55,7 +55,9 @@ my %opt = (
 	status => undef,
 	id     => undef,
 	claim  => undef,
+	parent => undef,
 	task   => undef,
+	auto_close => 0,
 	all    => 0,
 	json   => 0,
 	help   => 0,
@@ -70,7 +72,9 @@ GetOptions(
 	'status=s'      => \$opt{'status'},
 	'id=s'          => \$opt{'id'},
 	'claim=s'       => \$opt{'claim'},
+	'parent=s'      => \$opt{'parent'},
 	'task=s'        => \$opt{'task'},
+	'auto-close!'   => \$opt{'auto_close'},
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
 	'help|h'        => \$opt{'help'},
@@ -94,7 +98,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl post --title "TEXT" [--body "TEXT"] [--note "TEXT"]
                                     [--label bug,critical] [--label gap]
                                     [--paths a,b,c] [--task slug] [--agent ID]
-                                    [--json]
+                                    [--parent JOB_ID] [--auto-close] [--json]
   perl scripts/agent_jobs.pl list [--status active|open|claimed|done|all]
                                     [--label NAME] [--id N] [--all] [--json]
   perl scripts/agent_jobs.pl jobs [same filters as list]
@@ -108,7 +112,7 @@ Labels are free-form. Common labels: bug, critical, risk, gap, caveat, job,
 roadmap, follow-up. list defaults to active jobs (open and claimed); --all or
 --status all includes completed jobs. take links a job to this worktree's
 active claim, or to --claim ID; complete marks it done without releasing the
-claim, so the normal landing/release flow still owns claim cleanup.
+claim, so the normal landing/release flow still owns claim cleanup. --parent links a caveat/risk/gap/sub-job to its owning job; --auto-close marks an explicit child to close with that parent. Completion reports unresolved linked and path-overlapping caveats; only auto-close children are closed automatically.
 USAGE
 	exit $code;
 }
@@ -308,6 +312,43 @@ sub split_paths {
 	return grep { !$seen{$_}++ } @out;
 }
 
+sub glob_to_re {
+	my ($g) = @_;
+	my $re = join '', map {
+		$_ eq '*' ? '.*' : $_ eq '?' ? '.' : quotemeta($_)
+	} split //, $g;
+	return qr/^$re$/;
+}
+
+sub job_path_matches {
+	my ($a, $b) = @_;
+	$a = norm_path($a);
+	$b = norm_path($b);
+	return 0 unless length $a && length $b;
+	return 1 if $a eq $b;
+	my $re_a = $a =~ /[*?]/ ? glob_to_re($a) : undef;
+	my $re_b = $b =~ /[*?]/ ? glob_to_re($b) : undef;
+	return 1 if $re_a && $b =~ $re_a;
+	return 1 if $re_b && $a =~ $re_b;
+	if (!defined $re_a && !defined $re_b) {
+		return 1 if index($b, $a . '/') == 0;
+		return 1 if index($a, $b . '/') == 0;
+	}
+	return 0;
+}
+
+sub jobs_path_overlap {
+	my ($x, $y) = @_;
+	my @px = @{ $x->{'paths'} || [] };
+	my @py = @{ $y->{'paths'} || [] };
+	for my $a (@px) {
+		for my $b (@py) {
+			return 1 if job_path_matches($a, $b);
+		}
+	}
+	return 0;
+}
+
 sub age_text {
 	my ($s) = @_;
 	$s = int($s || 0);
@@ -366,6 +407,11 @@ sub print_job {
 	if (@{ $j->{'paths'} || [] }) {
 		print '    paths: ', join(', ', @{ $j->{'paths'} }), "\n";
 	}
+	if (defined $j->{'parent_id'} && length $j->{'parent_id'}) {
+		print '    parent: ' . $j->{'parent_id'};
+		print ' (auto-close with parent)' if $j->{'auto_close_with_parent'};
+		print "\n";
+	}
 	if ($status eq 'claimed') {
 		my $who = $j->{'claimed_by'} // $j->{'created_by'} // '?';
 		my $cid = $j->{'claim_id'};
@@ -375,6 +421,9 @@ sub print_job {
 		my $who = $j->{'completed_by'} // $j->{'created_by'} // '?';
 		my $when = $j->{'completed_at'} // $j->{'updated_at'} // time;
 		print "    done: by $who ", age_text(time - $when), " ago\n";
+		if (defined $j->{'auto_closed_by_job'} && length $j->{'auto_closed_by_job'}) {
+			print "    auto-closed with parent job $j->{'auto_closed_by_job'}\n";
+		}
 	}
 }
 
@@ -395,10 +444,17 @@ sub cmd_post {
 	my $task   = defined $opt{'task'} && length $opt{'task'} ? $opt{'task'}
 		: default_task($root, $branch);
 	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	my $parent = defined $opt{'parent'} && length $opt{'parent'} ? pad_id($opt{'parent'}) : undef;
+	my $auto_close = $opt{'auto_close'} ? 1 : 0;
+	fail(2, '--auto-close requires --parent JOB_ID') if $auto_close && !defined $parent;
 
 	my $job;
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
+		if (defined $parent) {
+			my ($parent_job) = grep { ($_->{'id'} // '') eq $parent } @jobs;
+			fail(1, "no parent job $parent") unless $parent_job;
+		}
 		my $now  = time;
 		$job = {
 			id          => next_job_id(\@jobs),
@@ -407,6 +463,8 @@ sub cmd_post {
 			labels      => \@labels,
 			paths       => \@paths,
 			status      => 'open',
+			parent_id   => $parent,
+			auto_close_with_parent => $auto_close,
 			task        => $task,
 			created_by  => $agent,
 			created_at  => $now,
@@ -520,7 +578,7 @@ sub cmd_complete {
 	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
 	fail(2, 'complete wants --id JOB_ID') unless defined $id;
 
-	my ($job, $already);
+	my ($job, $already, @auto_closed, @open_children, @related_open);
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
 		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
@@ -534,13 +592,51 @@ sub cmd_complete {
 		$job->{'completed_claim_id'} = $job->{'claim_id'} if defined $job->{'claim_id'};
 		$job->{'updated_at'}         = $now;
 		write_job($jdir, $job);
+
+		my @open = grep { ($_->{'status'} // 'open') ne 'done' && ($_->{'id'} // '') ne $id } @jobs;
+		my @children = grep { ($_->{'parent_id'} // '') eq $id } @open;
+		for my $child (@children) {
+			if ($child->{'auto_close_with_parent'}) {
+				$child->{'status'} = 'done';
+				$child->{'completed_by'} = $agent;
+				$child->{'completed_at'} = $now;
+				$child->{'completed_claim_id'} = defined $child->{'claim_id'} ? $child->{'claim_id'} : $job->{'claim_id'};
+				$child->{'auto_closed_by_job'} = $id;
+				$child->{'updated_at'} = $now;
+				write_job($jdir, $child);
+				push @auto_closed, $child;
+			} else {
+				push @open_children, $child;
+			}
+		}
+		my %child_id;
+		$child_id{$_->{'id'} // ''} = 1 for @children;
+		my @caveat_labels = qw(caveat risk gap bug critical follow-up);
+		for my $other (@open) {
+			my $oid = $other->{'id'} // '';
+			next if $oid eq '' || $child_id{$oid};
+			next unless jobs_path_overlap($job, $other);
+			my %labels;
+			$labels{lc($_)} = 1 for @{ $other->{'labels'} || [] };
+			next unless grep { $labels{lc($_)} } @caveat_labels;
+			push @related_open, $other;
+		}
 	});
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, already_done => $already ? JSON::PP::true : JSON::PP::false }), "\n";
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, already_done => $already ? JSON::PP::true : JSON::PP::false,
+			auto_closed => \@auto_closed,
+			open_children => \@open_children,
+			related_open => \@related_open,
+		}), "\n";
 		return;
 	}
 	print(($already ? 'already completed job ' : 'completed job '), $id, '  ', ($job->{'title'} // ''), "\n");
+	if (!$already) {
+		if (@auto_closed) { print "  auto-closed linked job(s): " . join(', ', map { $_->{'id'} } @auto_closed) . "\n"; }
+		for my $c (@open_children) { print '  open linked caveat/job ' . $c->{'id'} . ': ' . $c->{'title'} . "\n"; }
+		for my $r (@related_open) { print '  path-entangled open caveat ' . $r->{'id'} . ': ' . $r->{'title'} . ' (not auto-closed)' . "\n"; }
+	}
 	if (!$already && defined $job->{'claim_id'} && length $job->{'claim_id'}) {
 		print "  claim $job->{'claim_id'} can be released after the work lands\n";
 	}

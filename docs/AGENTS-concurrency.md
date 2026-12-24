@@ -150,6 +150,13 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `complete --id N` marks it `done` and records the agent, time and originating claim. Repeating
   `complete` is idempotent; a done job is not silently re-taken. Release the file claim through the
   normal landing/release flow; job history persists.
+- **Entanglement is explicit and safe.** Posting accepts `--parent JOB_ID` to link a caveat, risk,
+  gap or sub-job to its owning feature job, and `--auto-close` to mark that child as resolved with
+  the parent. Completing the parent automatically closes only auto-close children; linked caveats
+  without that flag stay open and are returned as `open_children`, while open caveat/risk/gap/bug
+  jobs sharing paths are returned as `related_open` and printed as warnings. File overlap is not
+  proof a risk is fixed, so path-related caveats are never auto-closed. `complete --json` returns
+  `auto_closed`, `open_children` and `related_open` for future MCP/UI surfaces.
 - **Current surface:** agents can run the companion through `jawnos_run` or a plain shell
   (`perl scripts/agent_jobs.pl ...`). The dedicated `jawnos_claim` / `jawnos_claims` MCP actions
   still cover claims, messages, check, prune and inbox; job files are ignored by claim list, prune

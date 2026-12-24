@@ -216,4 +216,69 @@ like($out, qr/take wants --id/, 'take usage names --id');
 is($rc, 2, 'complete without id is usage error');
 like($out, qr/complete wants --id/, 'complete usage names --id');
 
+# 12. Entanglement: linked caveats, explicit auto-close, and path overlap.
+($rc, $out) = job_cmd($repo, 'post', '--json',
+	'--title', 'entangled feature', '--paths', 'lib/Entangle.pm', '--agent', 'agent-a');
+is($rc, 0, 'entanglement parent posted');
+my $parent_job = $JSON->decode($out)->{job};
+my $pid = $parent_job->{id};
+
+($rc, $out) = job_cmd($repo, 'post', '--json',
+	'--title', 'linked caveat stays open', '--label', 'caveat',
+	'--parent', $pid, '--body', 'timeout path still needs a decision', '--agent', 'agent-a');
+is($rc, 0, 'caveat child posted');
+my $caveat_job = $JSON->decode($out)->{job};
+my $cid = $caveat_job->{id};
+is($caveat_job->{parent_id}, $pid, 'caveat linked to parent');
+is($caveat_job->{auto_close_with_parent}, 0, 'caveat does not auto-close by default');
+
+($rc, $out) = job_cmd($repo, 'post', '--json',
+	'--title', 'clear timer on success', '--label', 'follow-up',
+	'--parent', $pid, '--auto-close', '--agent', 'agent-a');
+is($rc, 0, 'auto-close child posted');
+my $auto_job = $JSON->decode($out)->{job};
+my $aid = $auto_job->{id};
+is($auto_job->{parent_id}, $pid, 'auto child linked');
+is($auto_job->{auto_close_with_parent}, 1, 'auto child marked');
+
+($rc, $out) = job_cmd($repo, 'post', '--json',
+	'--title', 'same-file risk', '--label', 'risk',
+	'--paths', 'lib/Entangle.pm', '--agent', 'agent-b');
+is($rc, 0, 'path risk posted');
+my $risk_job = $JSON->decode($out)->{job};
+my $rid = $risk_job->{id};
+
+($rc, $out) = job_cmd($repo, 'post', '--json',
+	'--title', 'unrelated risk', '--label', 'risk',
+	'--paths', 'lib/Other.pm', '--agent', 'agent-b');
+is($rc, 0, 'unrelated risk posted');
+my $other_job = $JSON->decode($out)->{job};
+my $oid = $other_job->{id};
+
+($rc, $out) = job_cmd($repo, 'complete', '--id', $pid, '--agent', 'agent-a', '--json');
+is($rc, 0, 'complete entangled parent');
+my $done = $JSON->decode($out);
+is($done->{job}{status}, 'done', 'parent done');
+is_deeply([map { $_->{id} } @{ $done->{auto_closed} }], [$aid], 'only auto-close child closed');
+is_deeply([map { $_->{id} } @{ $done->{open_children} }], [$cid], 'caveat child reported open');
+is_deeply([map { $_->{id} } @{ $done->{related_open} }], [$rid], 'path risk reported, unrelated omitted');
+
+my $auto_done = json_file("$jobs_dir/$aid.json");
+is($auto_done->{status}, 'done', 'auto child completed');
+is($auto_done->{auto_closed_by_job}, $pid, 'auto child records parent');
+my $caveat_open = json_file("$jobs_dir/$cid.json");
+is($caveat_open->{status}, 'open', 'non-auto caveat remains open');
+my $risk_open = json_file("$jobs_dir/$rid.json");
+is($risk_open->{status}, 'open', 'path risk is not auto-closed');
+my $other_open = json_file("$jobs_dir/$oid.json");
+is($other_open->{status}, 'open', 'unrelated job untouched');
+
+($rc, $out) = job_cmd($repo, 'post', '--title', 'bad auto close', '--auto-close', '--agent', 'agent-a');
+is($rc, 2, 'auto-close without parent usage error');
+like($out, qr/--auto-close requires --parent/, 'usage names parent requirement');
+
+($rc, $out) = job_cmd($repo, 'post', '--title', 'missing parent', '--parent', '999999', '--agent', 'agent-a');
+is($rc, 1, 'missing parent refused');
+like($out, qr/no parent job/, 'missing parent named');
+
 done_testing;
