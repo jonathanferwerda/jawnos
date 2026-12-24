@@ -1554,6 +1554,12 @@ channel) remain.
   `white_space_pre_wrap_wraps_while_preserving_spaces`,
   `white_space_pre_line_keeps_newlines_but_collapses_spaces` and
   `t/2105-jawn-web-engine.t`.
+- **A3 line-height landed 2026-12-23:** `src/style.rs` parses and inherits
+  `line-height: normal`, a unitless multiplier or a pixel length;
+  `src/layout.rs` advances a line by the largest resolved line height on it
+  (at least the natural glyph box). Tests: the crate's line-height tests
+  (`parses_line_height_and_inherits`, `line_height_advances_wrapped_lines`)
+  and `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

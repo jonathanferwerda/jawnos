@@ -773,7 +773,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 184 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 185 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -852,6 +852,8 @@ SKIP: {
 		'the pre-wrap whitespace test ran');
 	like($out, qr/white_space_pre_line_keeps_newlines_but_collapses_spaces/,
 		'the pre-line whitespace test ran');
+	like($out, qr/line_height_advances_wrapped_lines/,
+		'the line-height test ran');
 	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
 		'the tab-order focus test ran');
 	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
@@ -1364,6 +1366,15 @@ like($doc, qr/A3 white-space pre modes landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 white-space pre modes landed 2026-12-23/,
 	'and the acceptance plan records pre whitespace modes');
+
+like(read_file("$crate/src/layout.rs"),
+	qr/fn line_height_advances_wrapped_lines/,
+	'and line-height advances wrapped lines');
+like($doc, qr/A3 line-height landed 2026-12-23/,
+	'and the design note records line-height');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 line-height landed 2026-12-23/,
+	'and the acceptance plan records line-height');
 
 like(read_file("$crate/src/cache.rs"),
 	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,

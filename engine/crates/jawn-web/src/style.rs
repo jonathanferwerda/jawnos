@@ -91,6 +91,17 @@ pub enum WhiteSpace {
     PreLine,
 }
 
+/// The `line-height` property: `normal`, a unitless multiplier or a length.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineHeight {
+    #[default]
+    Normal,
+    /// Unitless multiplier in hundredths (150 = 1.5).
+    Factor(i32),
+    /// Absolute length in pixels.
+    Px(i32),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextDecoration {
     pub underline: bool,
@@ -299,6 +310,8 @@ pub struct ComputedStyle {
     pub text_decoration: TextDecoration,
     /// Whether text wraps at the containing block width (inherited).
     pub white_space: WhiteSpace,
+    /// Line box height override (inherited).
+    pub line_height: LineHeight,
     /// First-line indent in pixels (inherited).
     pub text_indent: i32,
     /// Inline-level vertical alignment (inline-block boxes).
@@ -387,6 +400,7 @@ impl ComputedStyle {
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
+            line_height: LineHeight::Normal,
             text_indent: 0,
             vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
@@ -439,6 +453,7 @@ impl ComputedStyle {
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
+            line_height: inherited.line_height,
             text_indent: inherited.text_indent,
             vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
@@ -860,6 +875,11 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "pre-line" => style.white_space = WhiteSpace::PreLine,
             _ => {}
         },
+        "line-height" => {
+            if let Some(line_height) = parse_line_height(value) {
+                style.line_height = line_height;
+            }
+        }
         "text-indent" => {
             if let Some(px) = parse_length(value) {
                 style.text_indent = px.max(0);
@@ -1085,6 +1105,25 @@ fn parse_flex_basis(value: &str) -> Option<Option<Length>> {
         return Some(None);
     }
     parse_length_unit(value).map(Some)
+}
+
+/// Parse `line-height`: `normal`, a unitless multiplier or a `px` length.
+fn parse_line_height(value: &str) -> Option<LineHeight> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("normal") {
+        return Some(LineHeight::Normal);
+    }
+    if value.ends_with("px") {
+        return parse_length(value).map(|px| LineHeight::Px(px.max(0)));
+    }
+    if value == "0" {
+        return Some(LineHeight::Px(0));
+    }
+    let factor = value.parse::<f32>().ok()?;
+    if !factor.is_finite() || factor < 0.0 {
+        return None;
+    }
+    Some(LineHeight::Factor((factor * 100.0).round() as i32))
 }
 
 fn parse_gap(value: &str) -> Option<(i32, i32)> {
@@ -1824,6 +1863,36 @@ mod tests {
             let child = compute_style(&el("span", &[]), &[], &styled, &sheet);
             assert_eq!(child.white_space, mode);
         }
+    }
+
+    #[test]
+    fn parses_line_height_and_inherits() {
+        let sheet = StyleSheet::parse(
+            ".f { line-height: 1.5 } .p { line-height: 18px } .n { line-height: normal }",
+        );
+        let factor = compute_style(
+            &el("div", &[("class", "f")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(factor.line_height, LineHeight::Factor(150));
+        let child = compute_style(&el("span", &[]), &[], &factor, &sheet);
+        assert_eq!(child.line_height, LineHeight::Factor(150));
+        let px = compute_style(
+            &el("div", &[("class", "p")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(px.line_height, LineHeight::Px(18));
+        let normal = compute_style(
+            &el("div", &[("class", "n")]),
+            &[],
+            &px,
+            &sheet,
+        );
+        assert_eq!(normal.line_height, LineHeight::Normal);
     }
 
     #[test]

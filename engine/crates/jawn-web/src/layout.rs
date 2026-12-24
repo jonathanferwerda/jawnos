@@ -21,8 +21,8 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
-    FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, Overflow, Position,
-    TextDecoration, TextTransform, VerticalAlign, WhiteSpace,
+    FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, LineHeight, Overflow,
+    Position, TextDecoration, TextTransform, VerticalAlign, WhiteSpace,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -325,6 +325,19 @@ impl FloatContext {
 }
 
 /// Resolve a declared length against the containing block's content width.
+/// Resolved `line-height` in pixels for one style; `0` means the natural
+/// glyph line box.
+fn line_height_px(style: &ComputedStyle) -> i32 {
+    match style.line_height {
+        LineHeight::Normal => 0,
+        LineHeight::Px(px) => px.max(0),
+        LineHeight::Factor(factor) => {
+            let base = style.font_scale.max(1) * GLYPH_HEIGHT;
+            (base * factor + 50) / 100
+        }
+    }
+}
+
 fn resolve_length(length: Length, basis: i32) -> i32 {
     match length {
         Length::Px(px) => px.max(0),
@@ -459,6 +472,7 @@ impl<'a> Layout<'a> {
                         None,
                         parent_style.text_decoration,
                         parent_style.white_space,
+                        line_height_px(parent_style),
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -1034,6 +1048,7 @@ impl<'a> Layout<'a> {
                             None,
                             sized.text_decoration,
                             sized.white_space,
+                            line_height_px(&sized),
                         )],
                         0,
                         0,
@@ -1117,6 +1132,7 @@ impl<'a> Layout<'a> {
                             None,
                             item.style.text_decoration,
                             item.style.white_space,
+                            line_height_px(&item.style),
                         )],
                         cell_x,
                         y_pos,
@@ -1468,6 +1484,7 @@ impl<'a> Layout<'a> {
                             None,
                             sized.text_decoration,
                             sized.white_space,
+                            line_height_px(&sized),
                         )],
                         0,
                         0,
@@ -1536,6 +1553,7 @@ impl<'a> Layout<'a> {
                                 None,
                                 item.style.text_decoration,
                                 item.style.white_space,
+                                line_height_px(&item.style),
                             )],
                             positions[i],
                             y_pos,
@@ -1613,6 +1631,7 @@ impl<'a> Layout<'a> {
                             None,
                             item_style.text_decoration,
                             item_style.white_space,
+                            line_height_px(&item_style),
                         )],
                         0,
                         0,
@@ -1743,6 +1762,7 @@ impl<'a> Layout<'a> {
                             None,
                             item.style.text_decoration,
                             item.style.white_space,
+                            line_height_px(&item.style),
                         )],
                         x_pos,
                         positions[i],
@@ -1800,6 +1820,7 @@ impl<'a> Layout<'a> {
                     Some(span),
                     style.text_decoration,
                     style.white_space,
+                    line_height_px(style),
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style =
@@ -1833,7 +1854,7 @@ impl<'a> Layout<'a> {
 }
 
 enum InlineItem {
-    Text(String, Color, i32, Option<usize>, TextDecoration, WhiteSpace),
+    Text(String, Color, i32, Option<usize>, TextDecoration, WhiteSpace, i32),
     Break,
     Atomic(InlineAtomic),
 }
@@ -1866,6 +1887,8 @@ struct Piece {
     vertical_align: VerticalAlign,
     /// The inline-block fragment's outer height (0 for a text piece).
     height: i32,
+    /// Resolved `line-height` override in pixels (0 = natural line box).
+    line_height: i32,
     /// Scene nodes for an atomic inline-block piece.
     nodes: Option<Vec<Node>>,
 }
@@ -1877,6 +1900,7 @@ struct LineState {
     pending_space: bool,
     pending_span: Option<usize>,
     pending_decoration: Option<TextDecoration>,
+    pending_line_height: i32,
 }
 
 impl LineState {
@@ -1888,6 +1912,7 @@ impl LineState {
             pending_space: false,
             pending_span: None,
             pending_decoration: None,
+            pending_line_height: 0,
         }
     }
 
@@ -1898,6 +1923,7 @@ impl LineState {
         scale: i32,
         span: Option<usize>,
         decoration: TextDecoration,
+        line_height: i32,
     ) {
         if self.pending_space && !self.pieces.is_empty() {
             let space_width = text::engine().space_width(scale);
@@ -1910,6 +1936,7 @@ impl LineState {
                 decoration: self.pending_decoration.unwrap_or(decoration),
                 vertical_align: VerticalAlign::Baseline,
                 height: 0,
+                line_height: self.pending_line_height,
                 nodes: None,
             });
             self.width += space_width;
@@ -1917,6 +1944,7 @@ impl LineState {
         self.pending_space = false;
         self.pending_span = None;
         self.pending_decoration = None;
+        self.pending_line_height = 0;
         let width = text::engine().width(&word, scale);
         self.pieces.push(Piece {
             text: word,
@@ -1927,6 +1955,7 @@ impl LineState {
             decoration,
             vertical_align: VerticalAlign::Baseline,
             height: 0,
+            line_height,
             nodes: None,
         });
         self.width += width;
@@ -1955,12 +1984,10 @@ impl LineState {
             cursor += piece.width;
             placed.push((start, piece));
         }
-        let line_height = placed
-            .iter()
-            .map(|(_, piece)| piece.height)
-            .fold(self.max_scale * (GLYPH_HEIGHT + 1), |height, piece_height| {
-                height.max(piece_height)
-            });
+        let line_height = placed.iter().fold(
+            self.max_scale * (GLYPH_HEIGHT + 1),
+            |height, (_, piece)| height.max(piece.height).max(piece.line_height),
+        );
         // Each inline element paints one box around its run on this line;
         // a nested span's run also extends its ancestors' runs.
         let mut extents: Vec<(usize, i32, i32)> = Vec::new();
@@ -2219,7 +2246,7 @@ fn layout_inline(
             InlineItem::Break => {
                 finished.push(std::mem::replace(&mut current, LineState::new()));
             }
-            InlineItem::Text(text, color, scale, span, decoration, white_space) => {
+            InlineItem::Text(text, color, scale, span, decoration, white_space, line_height) => {
                 let white_space = *white_space;
                 let wrap_width = if matches!(white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
                     i32::MAX / 4
@@ -2245,6 +2272,7 @@ fn layout_inline(
                                 *scale,
                                 *span,
                                 *decoration,
+                                *line_height,
                                 wrap_width,
                                 &mut current,
                                 &mut finished,
@@ -2266,6 +2294,7 @@ fn layout_inline(
                                     current.pending_space = true;
                                     current.pending_span = *span;
                                     current.pending_decoration = Some(*decoration);
+                                    current.pending_line_height = *line_height;
                                 }
                                 TextPiece::Word(word) => emit_word(
                                     &word,
@@ -2273,6 +2302,7 @@ fn layout_inline(
                                     *scale,
                                     *span,
                                     *decoration,
+                                    *line_height,
                                     wrap_width,
                                     &mut current,
                                     &mut finished,
@@ -2407,6 +2437,7 @@ fn emit_preserved(
     scale: i32,
     span: Option<usize>,
     decoration: TextDecoration,
+    line_height: i32,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -2418,6 +2449,7 @@ fn emit_preserved(
     current.pending_space = false;
     current.pending_span = None;
     current.pending_decoration = None;
+    current.pending_line_height = 0;
     current.pieces.push(Piece {
         text,
         color,
@@ -2427,6 +2459,7 @@ fn emit_preserved(
         decoration,
         vertical_align: VerticalAlign::Baseline,
         height: 0,
+        line_height,
         nodes: None,
     });
     current.width += chunk_width;
@@ -2458,6 +2491,7 @@ fn emit_atomic(
             decoration: current.pending_decoration.unwrap_or_default(),
             vertical_align: VerticalAlign::Baseline,
             height: 0,
+            line_height: current.pending_line_height,
             nodes: None,
         });
         current.width += space_width;
@@ -2465,6 +2499,7 @@ fn emit_atomic(
     current.pending_space = false;
     current.pending_span = None;
     current.pending_decoration = None;
+    current.pending_line_height = 0;
     current.width += atomic.width;
     current.pieces.push(Piece {
         text: String::new(),
@@ -2475,6 +2510,7 @@ fn emit_atomic(
         decoration: TextDecoration::default(),
         vertical_align: atomic.vertical_align,
         height: atomic.height,
+        line_height: 0,
         nodes: Some(atomic.nodes),
     });
 }
@@ -2485,6 +2521,7 @@ fn emit_word(
     scale: i32,
     span: Option<usize>,
     decoration: TextDecoration,
+    line_height: i32,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -2501,13 +2538,13 @@ fn emit_word(
     }
     if current.pieces.is_empty() && word_width > width {
         if let Some((head, tail)) = engine.split_to_fit(word, scale, width) {
-            current.push_word(head, color, scale, span, decoration);
+            current.push_word(head, color, scale, span, decoration, line_height);
             lines.push(std::mem::replace(current, LineState::new()));
-            emit_word(&tail, color, scale, span, decoration, width, current, lines);
+            emit_word(&tail, color, scale, span, decoration, line_height, width, current, lines);
             return;
         }
     }
-    current.push_word(word.to_string(), color, scale, span, decoration);
+    current.push_word(word.to_string(), color, scale, span, decoration, line_height);
 }
 
 #[cfg(test)]
@@ -3678,5 +3715,18 @@ mod tests {
             scene_text_nodes(&narrow)[0].2,
             Color::rgba(255, 0, 0, 255)
         );
+    }
+
+    #[test]
+    fn line_height_advances_wrapped_lines() {
+        let document = parse("<p class=\"h\">one two three</p>");
+        let sheet = StyleSheet::parse(".h { width: 30px; line-height: 20px; }");
+        let scene = render_scene(&document, &sheet, 40, 60);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().any(|(rect, _, _, _)| rect.y == 20));
+        let sheet = StyleSheet::parse(".h { width: 30px; line-height: 1.5; }");
+        let scene = render_scene(&document, &sheet, 40, 60);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().any(|(rect, _, _, _)| rect.y == 11));
     }
 }
