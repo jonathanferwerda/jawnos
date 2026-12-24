@@ -372,6 +372,17 @@ sub compositor_action_command {
 	return undef;
 }
 
+sub compositor_reply {
+	my ($line) = @_;
+	my $data = eval { JSON::PP->new->utf8->decode($line) };
+	return { ok => 0, error => 'The JawnOS compositor returned invalid JSON.' }
+		unless ref $data eq 'HASH';
+	return { ok => 0, error => trim($data->{'error'} // '')
+			|| 'The JawnOS compositor refused the request.' }
+		unless ($data->{'ok'} // 0);
+	return { ok => 1, data => $data };
+}
+
 sub compositor_request {
 	my ($command, $timeout) = @_;
 	my $path = resolve_compositor_socket();
@@ -388,10 +399,7 @@ sub compositor_request {
 	close $sock;
 	return { ok => 0, error => 'The JawnOS compositor did not answer.' }
 		unless length $line;
-	my $data = eval { JSON::PP->new->utf8->decode($line) };
-	return { ok => 0, error => 'The JawnOS compositor returned invalid JSON.' }
-		unless ref $data eq 'HASH';
-	return { ok => 1, data => $data };
+	return compositor_reply($line);
 }
 
 sub run_capture {
@@ -1622,6 +1630,12 @@ sub run_selftest {
 			&& join(',', @{ $status_fields{'usable'} || [] }) eq '0,30,1366,738'
 			&& ($status_fields{'window_count'} // 0) == 2
 			&& ($status_fields{'page_windows'} // 0) == 1);
+	my $reply_err = compositor_reply('{"ok":false,"error":"session is locked"}');
+	$check->('Compositor JSON error replies stay errors',
+		!$reply_err->{'ok'} && ($reply_err->{'error'} // '') eq 'session is locked');
+	my $reply_ok = compositor_reply('{"ok":true,"active_desk":1}');
+	$check->('Compositor JSON success replies parse',
+		$reply_ok->{'ok'} && ref($reply_ok->{'data'}) eq 'HASH');
 
 	my $tsv = join("\n",
 		"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",

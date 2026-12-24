@@ -171,6 +171,9 @@ like($bridge_py, qr/window\.JawnDesktop\.hostWindows = true;/,
 # --- the Python client and native_windows routing --------------------------
 like($client, qr/^def socket_path\(/m, 'the client resolves the socket path');
 like($client, qr/^def available\(/m, 'and reports availability');
+like($client, qr/stat\.S_ISSOCK\(/, 'available requires a real Unix socket');
+like($client, qr/^def page_rows_from_response\(/m,
+	'and normalizes a list reply into page rows');
 like($client, qr/^def request\(command, timeout=2\.0, path=None\)/m,
 	'and sends one request');
 like($client, qr/^def windows\(active_only=True, path=None\)/m,
@@ -236,7 +239,8 @@ like($ctl_py, qr/sub\.add_parser\("snapshot"/, 'a per-window snapshot subcommand
 like($ctl_py, qr/sub\.add_parser\("screenshot"/, 'and a whole-output screenshot subcommand');
 like($ctl_py, qr/sub\.add_parser\("pages"/, 'a pages listing subcommand');
 like($ctl_py, qr/sub\.add_parser\("page"/, 'and a page control action subcommand');
-like($ctl_py, qr/compositor_ipc\.page_rows\(path=args\.socket\)/, 'pages reads the page rows');
+like($ctl_py, qr/compositor_ipc\.request\("list", path=args\.socket\)/, 'pages checks the list reply');
+like($ctl_py, qr/compositor_ipc\.page_rows_from_response\(res\)/, 'and reads the page rows from it');
 like($ctl_py, qr/compositor_ipc\.page_action\(args\.id, args\.action,/, 'page queues the control action');
 like($ctl_py, qr/compositor_ipc\.switch_desk\(/, 'desk switches go through the client');
 like($ctl_py, qr/compositor_ipc\.snapshot\(/, 'snapshots go through the client');

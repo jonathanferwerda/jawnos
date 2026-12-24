@@ -140,10 +140,13 @@ and input resets idle.
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
   `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
   `screenshot`, `dpms`, `outputs`, `output <name> mode <WxH>`, `output <name> scale <S>`, `background`,
-  `page-windows clear`, `page-window`, `page-focus` and `page-snapshot` as
-  one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared
-  client; `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it
-  when the socket exists.
+  `page-windows clear`, `page-window`, `page-window-fullscreen`, `page-focus`,
+  `page-snapshot`, `page-action` and `page-actions` as one-line JSON.
+  `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
+  `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it when the
+  socket is a live Unix socket. `available()` checks for a socket, `cycle`
+  validates its direction, `pages` surfaces list errors, and compositor JSON
+  `ok:false` replies remain errors in the Guide.
 - Outputs: `output NAME mode WxH`, `output NAME position X Y`, `output NAME scale S`,
   `output NAME transform <normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270>`
   and `output NAME enable|disable` (with `output * ...` wildcard rules, later

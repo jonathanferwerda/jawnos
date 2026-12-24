@@ -17,6 +17,7 @@ import json
 import os
 import re
 import socket
+import stat
 
 BACKEND = "jawnos-compositor"
 
@@ -43,7 +44,10 @@ def socket_path():
 
 
 def available(path=None):
-    return os.path.exists(path or socket_path())
+    try:
+        return stat.S_ISSOCK(os.stat(path or socket_path()).st_mode)
+    except OSError:
+        return False
 
 
 def _failure(message):
@@ -144,14 +148,13 @@ def windows(active_only=True, path=None):
     return out
 
 
-def page_rows(active_only=True, path=None):
-    """The page-reported window rows from the compositor's stack list."""
-    res = request("list", path=path)
-    if not res.get("ok"):
+def page_rows_from_response(response, active_only=True):
+    """Normalize one list response into page-reported window rows."""
+    if not isinstance(response, dict) or not response.get("ok"):
         return []
-    active = _int(res.get("active_desk"), 0)
+    active = _int(response.get("active_desk"), 0)
     out = []
-    for row in res.get("windows") or []:
+    for row in response.get("windows") or []:
         if not isinstance(row, dict):
             continue
         if str(row.get("kind") or "") != "page":
@@ -177,6 +180,12 @@ def page_rows(active_only=True, path=None):
             "occluded": _bool(row.get("occluded")),
         })
     return out
+
+
+def page_rows(active_only=True, path=None):
+    """The page-reported window rows from the compositor's stack list."""
+    return page_rows_from_response(request("list", path=path),
+                                   active_only=active_only)
 
 
 def _page_token(value):
@@ -505,7 +514,11 @@ def switch_desk(desk_id, path=None):
 
 
 def cycle(direction=1, path=None):
-    direction = 1 if int(direction) >= 0 else -1
+    try:
+        value = int(direction)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad direction"}
+    direction = 1 if value >= 0 else -1
     return request("cycle %d" % direction, path=path)
 
 

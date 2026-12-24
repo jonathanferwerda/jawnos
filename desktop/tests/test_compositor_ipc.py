@@ -118,6 +118,22 @@ class SocketPathTests(unittest.TestCase):
                              "/tmp/jawnos-compositor-%d.sock" % os.getuid())
 
 
+class AvailabilityTests(unittest.TestCase):
+    def test_available_requires_a_unix_socket(self):
+        fake = FakeCompositor([])
+        try:
+            self.assertTrue(compositor_ipc.available(fake.path))
+        finally:
+            fake.close()
+        with tempfile.TemporaryDirectory() as tmp:
+            regular = os.path.join(tmp, "jawnos-compositor.sock")
+            with open(regular, "w", encoding="utf-8") as handle:
+                handle.write("not a socket")
+            self.assertFalse(compositor_ipc.available(regular))
+            self.assertFalse(compositor_ipc.available(tmp))
+        self.assertFalse(compositor_ipc.available("/nonexistent/x.sock"))
+
+
 class RequestTests(unittest.TestCase):
     def test_request_round_trip(self):
         fake = FakeCompositor([{"ok": True, "windows": []}])
@@ -174,6 +190,11 @@ class WindowsTests(unittest.TestCase):
 
     def test_windows_returns_empty_on_failure(self):
         self.assertEqual(compositor_ipc.windows(path="/nonexistent/x.sock"), [])
+
+    def test_page_rows_from_response_ignores_failures(self):
+        self.assertEqual(compositor_ipc.page_rows_from_response({"ok": False}), [])
+        rows = compositor_ipc.page_rows_from_response(list_response())
+        self.assertEqual([r["id"] for r in rows], ["window_10"])
 
     def test_page_rows_are_separate_from_native_windows(self):
         fake = FakeCompositor([list_response()])
@@ -324,6 +345,17 @@ class ActionTests(unittest.TestCase):
         res = compositor_ipc.switch_desk("main", path="/nonexistent/x.sock")
         self.assertFalse(res["ok"])
         self.assertEqual(res["error"], "bad desk")
+
+    def test_cycle_direction_is_validated(self):
+        fake = FakeCompositor([{"ok": True}, {"ok": True}])
+        try:
+            self.assertTrue(compositor_ipc.cycle(path=fake.path)["ok"])
+            self.assertTrue(compositor_ipc.cycle(-1, path=fake.path)["ok"])
+            self.assertEqual(fake.requests, ["cycle 1", "cycle -1"])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.cycle("next")["error"], "bad direction")
+        self.assertEqual(compositor_ipc.cycle(None)["error"], "bad direction")
 
 
 class SnapshotTests(unittest.TestCase):
@@ -489,6 +521,19 @@ class NativeWindowsCompositorTests(unittest.TestCase):
                 "page-window-fullscreen window_10 1",
                 "page-actions",
             ])
+        finally:
+            fake.close()
+
+    def test_report_page_windows_stops_on_desk_error(self):
+        fake = FakeCompositor([{"ok": False, "error": "no such desk"}])
+        try:
+            res = native_windows.report_page_windows([
+                {"id": "window_10", "app": "mail", "title": "Inbox",
+                 "desk": 2, "x": 40, "y": 70, "w": 500, "h": 400,
+                 "z": 101, "visible": True},
+            ], active_desk=2, path=fake.path)
+            self.assertEqual(res, {"ok": False, "error": "no such desk"})
+            self.assertEqual(fake.requests, ["desk 2"])
         finally:
             fake.close()
 
@@ -867,6 +912,23 @@ class CtlPageTests(unittest.TestCase):
                           text)
         finally:
             fake.close()
+
+    def test_ctl_pages_reports_list_errors(self):
+        fake = FakeCompositor([{"ok": False, "error": "list refused"}])
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+                self.assertEqual(compositor_ctl.main([
+                    "pages", "--json", "--socket", fake.path]), 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("list refused", err.getvalue())
+        finally:
+            fake.close()
+        err2 = io.StringIO()
+        with mock.patch("sys.stderr", err2):
+            self.assertEqual(compositor_ctl.main([
+                "pages", "--socket", "/nonexistent/x.sock"]), 1)
+        self.assertIn("unavailable", err2.getvalue())
 
 
 class PageActionTests(unittest.TestCase):

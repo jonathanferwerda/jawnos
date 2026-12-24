@@ -443,8 +443,12 @@ render/effect layer; it is not a Sway fork.
   shared client; `native_windows.py` prefers it over `swaymsg` when the socket
   exists, and `scripts/desktop_x11.pl` has a `jawnos` backend for
   `--status`/`--windows`/`--window`/`--act`/`--read`; `--status` includes the
-  active desk, usable area, window/page counts and `page_surfaces`. Tests:
-  `t/jawnos-compositor-ipc.t`, `desktop/tests/test_compositor_ipc.py`.
+  active desk, usable area, window/page counts and `page_surfaces`.
+  `compositor_ipc.available()` requires a real Unix socket; `cycle()` validates
+  its direction; `compositor-ctl pages` surfaces list errors; the Guide keeps
+  JSON `ok:false` replies as errors; page-window reporting stops on a failed
+  desk switch. Tests: `t/jawnos-compositor-ipc.t`,
+  `desktop/tests/test_compositor_ipc.py`.
 - **Per-window and output capture:** the IPC `snapshot <id> <path> [scale]`
   command composites the toplevel's scene subtree (subsurfaces and popups
   included), honours transform, source box, destination size and opacity, and

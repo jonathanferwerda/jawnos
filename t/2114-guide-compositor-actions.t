@@ -30,6 +30,10 @@ like($desktop, qr/return \$fullscreen \? "page-action \$id fullscreen" : ''/,
 	'and page unmaximize only toggles when full screen');
 like($desktop, qr/\$minimized \? "page-action \$id minimize" : "page-focus \$id"/,
 	'page restore brings a minimized row back');
+like($desktop, qr/^sub compositor_reply \{$/m,
+	'compositor JSON replies have a pure parser');
+like($desktop, qr/return compositor_reply\(\$line\);/,
+	'and compositor_request surfaces JSON error replies');
 
 my $out = `perl '$root/scripts/desktop_x11.pl' --selftest 2>&1`;
 is($? >> 8, 0, 'desktop_x11.pl --selftest passes') or diag($out);

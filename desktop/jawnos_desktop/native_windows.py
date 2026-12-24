@@ -128,7 +128,10 @@ def report_page_windows(windows, active_desk=None, path=None):
     except (TypeError, ValueError):
         desk = 0
     if desk > 0:
-        compositor_ipc.request("desk %d" % desk, path=path)
+        switched = compositor_ipc.request("desk %d" % desk, path=path)
+        if not switched.get("ok"):
+            return {"ok": False,
+                    "error": switched.get("error") or "could not switch desk"}
     cleared = compositor_ipc.page_windows_clear(path=path)
     if not cleared.get("ok"):
         return {"ok": False,

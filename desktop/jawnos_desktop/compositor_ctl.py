@@ -182,7 +182,12 @@ def main(argv=None):
         return 0
 
     if args.command == "pages":
-        rows = compositor_ipc.page_rows(path=args.socket)
+        res = compositor_ipc.request("list", path=args.socket)
+        if not res.get("ok"):
+            sys.stderr.write("jawnos-compositor-ctl: %s\n" % (
+                res.get("error") or "the compositor did not answer"))
+            return 1
+        rows = compositor_ipc.page_rows_from_response(res)
         if args.json:
             sys.stdout.write(json.dumps(rows) + "\n")
             return 0

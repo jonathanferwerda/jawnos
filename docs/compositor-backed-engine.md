@@ -430,7 +430,11 @@ machines and beats the current idle cost. After this, effort moves to A.
   `page-window` rows to the compositor. `wm.c` has a bounded page-window
   registry and `jw_wm_stack_rows` merges page and native rows by stack;
   `ipc.c` `list` exposes `kind:page`/`kind:native` rows, and
-  `compositor_ipc.py` splits `windows()` (native) from `page_rows()`. The
+  `compositor_ipc.py` splits `windows()` (native) from `page_rows()` and
+  `page_rows_from_response()`, requires a live Unix socket in `available()`,
+  and validates `cycle()` direction. `native_windows.report_page_windows`
+  stops on a failed desk switch, `compositor-ctl pages` errors on a failed
+  list, and the Guide preserves compositor JSON error replies. The
   compositor session marks `JawnDesktop.hostWindows`; Sway/plain pages do no
   reporting work. Tests: `t/jawnos-compositor.t`,
   `t/jawnos-compositor-ipc.t`, `desktop/tests/test_compositor_ipc.py`.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7169 - compositor: five IPC/CLI/Guide hardening slices
 - v0.1.7168 - ai: add jawnos_time MCP house clock
 - v0.1.7167 - compositor: native coordinator Qt-shell chrome handoff
 - v0.1.7166 - claim board: allow the relayed board push in the shell allowlist
