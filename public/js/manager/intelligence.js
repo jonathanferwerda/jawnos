@@ -64,7 +64,7 @@ function intelligenceSectionShow(name, remember) {
 	}
 	$('#intelligence').attr('data-workspace-section', name);
 	if (typeof jawnosWorkspaceRosterSync === 'function') { jawnosWorkspaceRosterSync(); }
-	intelligenceClaimBoardWatch(name);
+	
 }
 
 function intelligenceSectionRestore() {
@@ -201,61 +201,15 @@ function intelligenceBalancePushed(at) {
 	});
 }
 
-// --- the claim board, live while Agents is open -------------------------------
-// The board lives in the checkout's own files, written by agents outside this
-// server, so the open Agents pill polls its small signature route every couple
-// of seconds and swaps the chart only when the signature changed. A closed
-// window or another pill stops the timer; opening Agents starts it again.
-var intelligenceClaimBoardTimer = null;
-var intelligenceClaimBoardBusy = false;
-var intelligenceClaimBoardInterval = 2000;
 
-function intelligenceClaimBoardStop() {
-	if (intelligenceClaimBoardTimer) {
-		clearInterval(intelligenceClaimBoardTimer);
-		intelligenceClaimBoardTimer = null;
-	}
-}
 
-function intelligenceClaimBoardWatch(name) {
-	if (name !== 'agents') { intelligenceClaimBoardStop(); return; }
-	if (intelligenceClaimBoardTimer) { return; }
-	intelligenceClaimBoardTimer = setInterval(intelligenceClaimBoardRefresh, intelligenceClaimBoardInterval);
-}
 
-function intelligenceClaimBoardPushed(signature) {
-	if (intelligenceClaimBoardBusy) { setTimeout(intelligenceClaimBoardRefresh, 400); return; }
-	var box = $('#intelligence_claim_board');
-	if (signature && box.length && (box.attr('data-signature') || '') === signature) { return; }
-	intelligenceClaimBoardRefresh();
-}
 
-function intelligenceClaimBoardRefresh() {
-	if (intelligenceClaimBoardBusy || document.hidden) { return; }
-	var win = $('#intelligence');
-	if (!win.length) { intelligenceClaimBoardStop(); return; }
-	var box = $('#intelligence_claim_board');
-	if (!box.length || !win.is(':visible')) { return; }
-	intelligenceClaimBoardBusy = true;
-	$.ajax({
-		url: '/manager/intelligence/claims',
-		type: 'GET',
-		dataType: 'json',
-		cache: false,
-		success: function(response) {
-			box = $('#intelligence_claim_board');
-			if (!box.length || !response || !response.ok) { return; }
-			var signature = response.signature || '';
-			if (!signature || signature === (box.attr('data-signature') || '')) { return; }
-			if (typeof response.html !== 'string') { return; }
-			box.html(response.html);
-			box.attr('data-signature', signature);
-		},
-		complete: function() {
-			intelligenceClaimBoardBusy = false;
-		}
-	});
-}
+
+
+
+
+
 
 // --- the History ranges ------------------------------------------------------
 function intelligenceHistoryNames() {

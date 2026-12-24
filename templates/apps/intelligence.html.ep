@@ -49,36 +49,7 @@
 #intelligence .intelligence_list li:last-child { border-bottom: 0; }
 #intelligence .intelligence_list .intelligence_name { min-width: 0; overflow-wrap: anywhere; }
 #intelligence .intelligence_agent_grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-/* The Agents pill's claim board: one bar per live claim, filled as the claim
-   ages toward its TTL. Hard overlaps take the warning edge so they stand out
-   from a shared hot path. */
-#intelligence .claim_board_head { display:flex; gap:10px; align-items:baseline; justify-content:space-between; flex-wrap:wrap; }
-#intelligence .claim_board_head h4 { margin:0; }
-#intelligence .claim_board_counts { margin:8px 0; }
-#intelligence .claim_overlaps { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
-#intelligence .claim_overlap { font-size:12.5px; padding:4px 8px; border-radius:calc(var(--jawnos-corner, 12px) * .4); border:1px solid var(--line); background:var(--panel); overflow-wrap:anywhere; }
-#intelligence .claim_overlap b { margin-right:6px; }
-#intelligence .claim_overlap_hard { border-color:var(--danger, #c53030); }
-#intelligence .claim_overlap_hot { border-style:dashed; }
-#intelligence .claim_chart { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
-#intelligence .claim_axis { display:flex; justify-content:space-between; font-size:12px; opacity:.65; border-bottom:1px solid var(--line); padding-bottom:2px; }
-#intelligence .claim_row { display:flex; flex-direction:column; gap:5px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .5); background:var(--panel); min-width:0; }
-#intelligence .claim_row.is_overlap { border-left-color:var(--danger, #c53030); }
-#intelligence .claim_row_head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:13px; }
-#intelligence .claim_agent { font-weight:600; overflow-wrap:anywhere; }
-#intelligence .claim_task { font-family:monospace; opacity:.85; overflow-wrap:anywhere; }
-#intelligence .claim_badge { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel-2, var(--panel)); }
-#intelligence .claim_badge_hard { border-color:var(--danger, #c53030); color:var(--danger, #c53030); }
-#intelligence .claim_meta_right { margin-left:auto; font-variant-numeric:tabular-nums; opacity:.75; white-space:nowrap; }
-#intelligence .claim_bar { height:10px; border-radius:999px; background:var(--line); overflow:hidden; }
-#intelligence .claim_bar > span { display:block; height:100%; border-radius:999px; background:var(--accent, #3b7ddd); }
-#intelligence .claim_row.is_overlap .claim_bar > span { background:var(--danger, #c53030); }
-#intelligence .claim_goal { font-size:14px; overflow-wrap:anywhere; }
-#intelligence .claim_paths { display:flex; flex-wrap:wrap; gap:4px; }
-#intelligence .claim_path { font-family:monospace; font-size:11.5px; padding:1px 6px; border-radius:999px; border:1px solid var(--line); background:var(--panel-2, var(--panel)); overflow-wrap:anywhere; }
-#intelligence .claim_meta { font-size:12px; opacity:.72; overflow-wrap:anywhere; }
-#intelligence .claim_stale { margin-top:8px; }
-#intelligence .claim_stale .intelligence_sub { margin-bottom:4px; }
+
 #intelligence .intelligence_metric_row { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; }
 #intelligence .intelligence_metric { display: flex; flex-direction: column; }
 #intelligence .intelligence_metric b { font-size: 18px; font-variant-numeric: tabular-nums; }

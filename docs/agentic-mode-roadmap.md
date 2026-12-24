@@ -45,8 +45,11 @@ working with no proxy in the path.
 
 The visible product, using today's run API.
 
-- `[x]` `ide.mode` setting (`files` | `agent`) and a mode switch in the IDE
+- `[x]` `ide.mode` setting (`files` | `agent` | `claims`) and a mode switch in the IDE
   navbar.
+- `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
+  the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
+  pane (`ideClaimsPushed`).
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

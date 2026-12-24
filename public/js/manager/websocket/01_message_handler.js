@@ -324,11 +324,11 @@ function wsMessageDispatch(raw) {
 		if (data['ai_balance_at'] && typeof intelligenceBalancePushed === 'function') {
 			intelligenceBalancePushed(data['ai_balance_at']);
 		}
-		// A claim board relayed from the machine that holds the checkout: the
-		// open Agents pill refreshes in place at once instead of waiting for
+		// A claim board relayed from the machine that holds the checkout: an open
+		// IDE Claims pane refreshes in place at once instead of waiting for
 		// its next poll.
-		if (data['agent_claims'] && typeof intelligenceClaimBoardPushed === 'function') {
-			intelligenceClaimBoardPushed(data['signature']);
+		if (data['agent_claims'] && typeof ideClaimsPushed === 'function') {
+			ideClaimsPushed(data['signature']);
 		}
 		// The reception's live transcript: the sentence being recognised, then the
 		// finished line. Pushed on the phone's channel, so only the Phone pane

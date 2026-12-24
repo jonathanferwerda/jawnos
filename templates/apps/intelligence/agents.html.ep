@@ -1,8 +1,5 @@
 	<% my $d = (ref $intel eq 'HASH') ? $intel : {}; %>
-	<% my $claim_board = (ref $d->{'claim_board'} eq 'HASH') ? $d->{'claim_board'} : { ok => 0 }; %>
-	<div id="intelligence_claim_board" data-signature="<%= $claim_board->{'signature'} // '' %>">
-		<%== include 'apps/intelligence/claim_board', board => $claim_board %>
-	</div>
+	
 		<p class="intelligence_sub"><%= &subs::ui('These are the token counts JawnOS recorded. Spend on the same provider account from another tool - an editor, a script, a second machine - has no JawnOS token row; it appears under Providers as Outside JawnOS (inferred).') %></p>
 		<div class="intelligence_agent_grid">
 		<% my $agents = (ref $d->{'agents'} eq 'ARRAY') ? $d->{'agents'} : []; %>

@@ -34,6 +34,10 @@ feature, the same doc, or the same file. The shared claim board answers "who is 
 before the first edit, where the land queue only sees work after it is committed and
 `.shots/AGENT-CHECKPOINT.md` stays inside one worktree.
 
+The board is shown in the IDE as the third Files | Agent | Claims mode; it was removed from the
+Intelligence app, which no longer embeds it (its controller still hosts the shared live read
+route and the relay). A relayed board nudges an open IDE Claims pane (`ideClaimsPushed`).
+
 Claims live in `<git-common-dir>/agent-claims/` — untracked, never committed, shared by the primary
 checkout and every linked worktree on the box, beside `land-queue/`. One JSON file per claim. The
 script is `scripts/agent_claim.pl`; Zed agents use the MCP tools `jawnos_claim` (claim / release /
@@ -165,8 +169,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `auto_closed`, `open_children` and `related_open` for future MCP/UI surfaces.
 - **Current surface:** agents can use the `jawnos_jobs` MCP tool (`list`, `post`, `take`,
   `complete`), `jawnos_run`, or a plain shell (`perl scripts/agent_jobs.pl ...`).
-  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox; the Agents
-  claim board also lists open and claimed jobs. Job files are ignored by claim list, prune and
+  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox; the IDE's Claims pane also lists open and claimed jobs. Job files are ignored by claim list, prune and
   release.
 
 ## The changelog is written by the lander

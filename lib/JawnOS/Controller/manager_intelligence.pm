@@ -111,8 +111,8 @@ sub _intelligence_section_data {
 	if ($section eq 'agents') {
 		return {
 			agents => eval { &subs::intelligence_agents() } || [],
-			claim_board => eval { &subs::intelligence_claim_board(live => 1) }
-				|| { ok => 0, error => 'The claim board could not be read.' },
+			
+				
 		};
 	}
 

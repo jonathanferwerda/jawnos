@@ -460,12 +460,12 @@ subs::preload($_) for qw(
 	like($js, qr/cache:\s*false/, 'a reload is not answered from the browser cache');
 	like($js, qr/section: section/, 'the opener names the pill a person left open');
 	like($js, qr/intelligenceSectionLoad\(name\)/, 'pressing the pill already open reloads it');
-	like($js, qr{url: '/manager/intelligence/claims'}, 'the open Agents pill polls the claim board route');
-	like($js, qr/function intelligenceClaimBoardWatch/, 'the claim board poll starts on Agents and stops elsewhere');
-	like($js, qr/function intelligenceClaimBoardRefresh/, 'the poll asks for the board when the pill is open');
-	like($js, qr/data-signature/, 'an unchanged signature leaves the chart untouched');
-	like($js, qr/box\.html\(response\.html\)/, 'a changed signature swaps the chart in place');
-	like($js, qr/intelligenceClaimBoardWatch\(name\)/, 'switching pills controls the claim board poll');
+	unlike($js, qr{/manager/intelligence/claims}, 'the Intelligence app no longer polls the claim board route');
+	unlike($js, qr/function intelligenceClaimBoardWatch/, 'the claim board poll is removed from Intelligence');
+	unlike($js, qr/function intelligenceClaimBoardRefresh/, 'the board refresh is removed from Intelligence');
+	unlike($js, qr/data-signature/, 'the signature swap is removed from Intelligence');
+	unlike($js, qr/box\.html\(response\.html\)/, 'the in-place chart swap is removed from Intelligence');
+	unlike($js, qr/intelligenceClaimBoardWatch\(name\)/, 'switching pills no longer controls a claim board poll');
 	like($js, qr/function intelligenceBalancePushed/, 'a fresh balance push redraws an open Cost pill');
 	like($js, qr/intelligenceSectionActive\(\) !== 'cost'/, 'but only when Cost is the section on screen');
 	like($js, qr/function intelligenceBalanceView/, 'and remembers the currency and period it replaced');
@@ -609,11 +609,11 @@ subs::preload($_) for qw(
 # ---- the claim board in Agents ----------------------------------------------
 # The Agents pill carries the shared claim board as a live chart. The script
 # stays the owner of the board's rules; the domain shapes its JSON, the pill
-# renders the bars, and the page polls a signature route while the pill is open.
+# renders the bars (the board is now reused by the IDE's Claims mode).
 {
 	my $agents = read_file("$FindBin::Bin/../templates/apps/intelligence/agents.html.ep");
-	like $agents, qr/include 'apps\/intelligence\/claim_board'/, 'Agents includes the claim board partial';
-	like $agents, qr/id="intelligence_claim_board" data-signature=/, 'the board carries the signature the poll compares';
+	unlike $agents, qr/claim_board/, 'Agents no longer includes the claim board partial';
+	unlike $agents, qr/intelligence_claim_board/, 'the board container is gone from Agents';
 	my $partial = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_board.html.ep");
 	like $partial, qr/Claim board/, 'the chart is named';
 	like $partial, qr/claim_chart/, 'the chart body exists';
@@ -631,8 +631,8 @@ subs::preload($_) for qw(
 	my $loader = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Loader.pm");
 	like $loader, qr/\bintelligence_claim_board\b/, 'the loader maps the claim board reader';
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
-	like $tpl, qr/\.claim_board_head/, 'the chart has its styles';
-	like $tpl, qr/\.claim_bar > span/, 'including the bar fill';
+	unlike $tpl, qr/\.claim_board_head/, 'the claim board styles are gone from Intelligence';
+	unlike $tpl, qr/\.claim_bar > span/, 'the bar fill is gone from Intelligence (now the IDE)';
 	like $tpl, qr/data-workspace-section=/, 'the window carries its current sub-screen for the workspace roster';
 }
 
@@ -774,10 +774,10 @@ subs::preload($_) for qw(
 	my $js = read_file("$FindBin::Bin/../public/js/manager/intelligence.js");
 	like $js, qr/data-workspace-section/, 'the Intelligence window reports its sub-screen';
 	like $js, qr/jawnosWorkspaceRosterSync\(/, 'switching pills refreshes the roster';
-	like $js, qr/function intelligenceClaimBoardPushed/, 'a relay push refreshes the open Agents pill';
+	unlike $js, qr/function intelligenceClaimBoardPushed/, 'the relay push no longer refreshes Intelligence';
 	my $ws = read_file("$FindBin::Bin/../public/js/manager/websocket/01_message_handler.js");
 	like $ws, qr/data\['agent_claims'\]/, 'the socket dispatcher recognises a claim board push';
-	like $ws, qr/intelligenceClaimBoardPushed\(/, 'and hands it to the Intelligence app';
+	like $ws, qr/ideClaimsPushed\(/, 'and hands it to the IDE claims pane';
 	my $space = read_file("$FindBin::Bin/../public/js/manager/shell_workspaces.js");
 	like $space, qr/function jawnosWorkspaceWindowSection/, 'a window reports its current sub-screen';
 	like $space, qr/section: jawnosWorkspaceWindowSection\(win, app\)/, 'and the roster carries it';

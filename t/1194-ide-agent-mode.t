@@ -29,7 +29,9 @@ sub sub_body {
 my $part24 = source('lib/JawnOS/Manager/Part24.pm');
 my $opener = sub_body($part24, 'ide_opener');
 like($opener, qr/\$settings->\{'mode'\}/, 'ide_opener reads the mode setting');
-like($opener, qr/eq 'agent'/, 'agent is the only non-default mode');
+like($opener, qr/eq 'agent'/, 'agent is an accepted non-default mode');
+like($opener, qr/eq 'claims'/, 'claims is an accepted non-default mode');
+like($opener, qr/intelligence_claim_board/, 'claims mode reads the shared claim board');
 like($opener, qr/mode\s*=>\s*\$mode/, 'the template is handed the mode');
 
 # --- the mode route ----------------------------------------------------------
@@ -37,7 +39,8 @@ my $controller = source('lib/JawnOS/Controller/manager_misc9.pm');
 my $action = sub_body($controller, 'action_30891');
 like($action, qr/setting_setter/, 'the action saves the mode');
 like($action, qr/app => 'ide', setting => 'mode'/, 'it saves ide.mode');
-like($action, qr/\$mode eq 'files' \|\| \$mode eq 'agent'/, 'only files and agent are accepted');
+like($action, qr/\$mode eq 'files' \|\| \$mode eq 'agent' \|\| \$mode eq 'claims'/, 'files, agent and claims are accepted');
+like($action, qr/mode must be files, agent or claims/, 'the closed-set error names all three modes');
 like($action, qr/ok => 1, mode => \$mode/, 'it answers with the saved mode');
 
 require JawnOS::Routes::manager_misc9;
@@ -64,6 +67,11 @@ like($coding_core, qr{/js/manager/coding\.js}, 'coding.js stays in the core bund
 my $ide = source('templates/ide.html.ep');
 like($ide, qr/data-mode="files"/, 'the switch has a Files button');
 like($ide, qr/data-mode="agent"/, 'the switch has an Agent button');
+like($ide, qr/data-mode="claims"/, 'the switch has a Claims button');
+like($ide, qr/id="ide_claims"/, 'claims mode renders a claims pane');
+like($ide, qr{include 'apps/intelligence/claim_board'}, 'the claims pane reuses the shared board partial');
+like($ide, qr/data-signature=/, 'the pane carries the board signature for a no-flash first poll');
+like($ide, qr/ideClaimsBoot/, 'the template boots the claims poll in claims mode');
 like($ide, qr/data-ide-mode=/, 'the window carries the current mode');
 like($ide, qr/data-ide-folder=/, 'the current folder rides the switch, so the tree is not reset');
 like($ide, qr/hint="Files"/, 'the Files control keeps its on-screen word');
@@ -112,6 +120,11 @@ like($js, qr{/manager/coding/heal}, 'send goes through the coding run route');
 like($js, qr{/manager/coding/cancel}, 'stop goes through the cancel route');
 like($js, qr{/manager/coding/forget}, 'forget goes through the forget route');
 like($js, qr{/manager/ide/mode}, 'the mode switch posts its own route');
+like($js, qr/mode !== 'claims'/, 'the mode switch accepts claims as a mode');
+like($js, qr/function ideClaimsBoot/, 'claims mode boots a board poller');
+like($js, qr/function ideClaimsPushed/, 'a relayed board nudge refreshes an open claims pane');
+like($js, qr{/manager/intelligence/claims}, 'the claims poller reads the shared board route');
+like($js, qr/mode === 'claims'/, 'the post-redraw boot wait handles claims mode');
 like($js, qr/host: host/, 'send carries the host');
 like($js, qr/ideAgentHostsShow/, 'the rail fills the machine picker from the roster');
 like($js, qr/change\.ide_agent.*ide_agent_host_pick/, 'changing the picker keeps the chosen host');
@@ -306,6 +319,8 @@ like($help, qr/app => 'ide_agent'/, 'the topic resolves the app page');
 like($help, qr/Files and Agent switch/, 'the IDE topic explains the switch');
 like($help, qr/conversation rail/, 'the IDE topic names the rail');
 like($help, qr/'Files', 'Agent'/, 'the controls list the switch labels');
+like($help, qr/'Files', 'Agent', 'Claims'/, 'the controls list the Claims tab');
+like($help, qr/claim board/i, 'the IDE topic describes the Claims board');
 like($help, qr/The machine this agent runs on/, 'the controls list the machine picker');
 
 done_testing();

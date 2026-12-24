@@ -1026,8 +1026,8 @@ sub action_30875 {
 sub action_30891 {
 	my $c = shift;
 	my $mode = $c->param('mode') // '';
-	unless ($mode eq 'files' || $mode eq 'agent') {
-		$c->render(json => { ok => 0, error => 'mode must be files or agent' }, status => 400);
+	unless ($mode eq 'files' || $mode eq 'agent' || $mode eq 'claims') {
+		$c->render(json => { ok => 0, error => 'mode must be files, agent or claims' }, status => 400);
 		return;
 	}
 	&subs::setting_setter({ app => 'ide', setting => 'mode', value => $mode });

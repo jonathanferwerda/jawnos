@@ -583,7 +583,15 @@ sub ide_opener($data) {
 	# Files is the editor and its project tree; agent is the conversation rail and
 	# the inline chat that replace them. Anything that is not the new mode is the
 	# old one, so a person who never touched the switch opens the IDE as before.
-	my $mode = (($settings->{'mode'} // '') eq 'agent') ? 'agent' : 'files';
+	my $saved_mode = $settings->{'mode'} // '';
+	my $mode = ($saved_mode eq 'agent' || $saved_mode eq 'claims') ? $saved_mode : 'files';
+	# The board shells out to the claim script, so it is read only for the claims
+	# surface; files/agent opens do not pay for it.
+	my $claim_board;
+	if ($mode eq 'claims') {
+		$claim_board = eval { &subs::intelligence_claim_board(live => 1) }
+			|| { ok => 0, error => 'The claim board could not be read.' };
+	}
 	my $contents = $c->render_to_string(
 		files => $files,
 		template => 'ide',
@@ -598,6 +606,7 @@ sub ide_opener($data) {
 		open_folders_json => $open_folders_json,
 		list_scroll_json => encode_json($list_scroll),
 		editor_scroll_json => encode_json($editor_scroll),
+		claim_board => $claim_board,
 		view_json => encode_json($view)
 	);
 	my $website = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'ide', contents => $contents }, $timestamp);

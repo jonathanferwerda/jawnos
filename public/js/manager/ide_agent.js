@@ -1491,13 +1491,14 @@ function ideAgentBootWhenReady(mode) {
 	var timer = setInterval(function () {
 		tries += 1;
 		if (mode === 'agent' && $('#ide_agent').length) { clearInterval(timer); ideAgentBoot(); return; }
-		if (mode === 'files' && !$('#ide_agent').length) { clearInterval(timer); return; }
+		if (mode === 'claims' && $('#ide_claims').length) { clearInterval(timer); if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(); } return; }
+		if (mode === 'files' && !$('#ide_agent').length && !$('#ide_claims').length) { clearInterval(timer); return; }
 		if (tries > 60) { clearInterval(timer); }
 	}, 100);
 }
 
 function ideAgentModeSet(mode) {
-	if (mode !== 'agent' && mode !== 'files') { return; }
+	if (mode !== 'agent' && mode !== 'files' && mode !== 'claims') { return; }
 	if (mode === ideAgentMode()) { return; }
 	ideAgentDefaultsClose();
 	$.ajax({
@@ -1518,6 +1519,62 @@ function ideAgentModeSet(mode) {
 		},
 		error: function () { location.reload(); }
 	});
+}
+
+// Claims mode polls the same board route the Intelligence Agents pill uses and
+// swaps the partial only when its signature changes. The IDE window redraws
+// server-side on a mode switch, so boot just starts the timer; the pane is
+// re-found each pass because that redraw replaces its contents.
+var ideClaimsTimer = null;
+var ideClaimsBusy = false;
+var ideClaimsInterval = 3000;
+
+function ideClaimsStop() {
+	if (ideClaimsTimer) { clearInterval(ideClaimsTimer); ideClaimsTimer = null; }
+}
+
+function ideClaimsRefresh(win) {
+	if (ideClaimsBusy || document.hidden) { return; }
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	if (!w.length) { return; }
+	var box = w.find('#ide_claims');
+	if (!box.length) { ideClaimsStop(); return; }
+	ideClaimsBusy = true;
+	$.ajax({
+		url: '/manager/intelligence/claims',
+		type: 'GET',
+		dataType: 'json',
+		cache: false,
+		success: function (response) {
+			var target = w.find('#ide_claims');
+			if (!target.length || !response || !response.ok || typeof response.html !== 'string') { return; }
+			var sig = response.signature || '';
+			if (sig && sig === (target.attr('data-signature') || '')) { return; }
+			target.html(response.html);
+			target.attr('data-signature', sig);
+		},
+		complete: function () { ideClaimsBusy = false; }
+	});
+}
+
+function ideClaimsBoot(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	if (!w.length || !w.find('#ide_claims').length) { return; }
+	if (ideClaimsTimer) { return; }
+	ideClaimsRefresh(w);
+	ideClaimsTimer = setInterval(function () { ideClaimsRefresh(w); }, ideClaimsInterval);
+}
+
+function ideClaimsPushed(signature) {
+	if (ideClaimsBusy) { setTimeout(function () { ideClaimsRefresh(); }, 400); return; }
+	var w = ideFrontWindow();
+	if (!w.length) { return; }
+	var box = w.find('#ide_claims');
+	if (!box.length) { return; }
+	if (signature && (box.attr('data-signature') || '') === signature) { return; }
+	ideClaimsRefresh(w);
 }
 
 function ideAgentBoot() {
