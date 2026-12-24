@@ -1,0 +1,921 @@
+//! Recursive-descent parser for the `jawnjs` house subset (A4.6).
+//!
+//! Parses the lexer's tokens into [`Program`]/[`Stmt`]/[`Expr`]. It is
+//! deliberately small: unsupported syntax is a contained parse error rather
+//! than a panic, and source/token/depth budgets bound hostile input.
+
+use crate::ast::*;
+use crate::lexer::{tokenize, Kw, Tok};
+use crate::JsError;
+
+/// Parse options bounding hostile input.
+#[derive(Clone, Debug)]
+pub struct ParseOptions {
+    pub max_source_bytes: usize,
+    pub max_tokens: usize,
+    pub max_depth: usize,
+}
+
+impl Default for ParseOptions {
+    fn default() -> ParseOptions {
+        ParseOptions {
+            max_source_bytes: 1_000_000,
+            max_tokens: 100_000,
+            max_depth: 128,
+        }
+    }
+}
+
+pub struct Parser {
+    tokens: Vec<Tok>,
+    pos: usize,
+    depth: usize,
+    max_depth: usize,
+}
+
+fn kw_name(kw: Kw) -> &'static str {
+    match kw {
+        Kw::Var => "var",
+        Kw::Let => "let",
+        Kw::Const => "const",
+        Kw::Function => "function",
+        Kw::Return => "return",
+        Kw::If => "if",
+        Kw::Else => "else",
+        Kw::While => "while",
+        Kw::For => "for",
+        Kw::Break => "break",
+        Kw::Continue => "continue",
+        Kw::Throw => "throw",
+        Kw::Try => "try",
+        Kw::Catch => "catch",
+        Kw::Finally => "finally",
+        Kw::New => "new",
+        Kw::Typeof => "typeof",
+        Kw::Void => "void",
+        Kw::Delete => "delete",
+        Kw::In => "in",
+        Kw::Instanceof => "instanceof",
+        Kw::This => "this",
+        Kw::True => "true",
+        Kw::False => "false",
+        Kw::Null => "null",
+    }
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Tok>, max_depth: usize) -> Parser {
+        Parser {
+            tokens,
+            pos: 0,
+            depth: 0,
+            max_depth,
+        }
+    }
+
+    fn peek(&self) -> &Tok {
+        self.tokens.get(self.pos).unwrap_or(&Tok::Eof)
+    }
+
+    fn peek_at(&self, at: usize) -> &Tok {
+        self.tokens.get(self.pos + at).unwrap_or(&Tok::Eof)
+    }
+
+    fn bump(&mut self) -> Tok {
+        let tok = self.tokens.get(self.pos).cloned().unwrap_or(Tok::Eof);
+        if self.pos < self.tokens.len() {
+            self.pos += 1;
+        }
+        tok
+    }
+
+    fn err<T>(&self, message: impl Into<String>) -> Result<T, JsError> {
+        Err(JsError::new(format!(
+            "parse error at token {:?}: {}",
+            self.peek(),
+            message.into()
+        )))
+    }
+
+    fn enter(&mut self) -> Result<(), JsError> {
+        self.depth += 1;
+        if self.depth > self.max_depth {
+            return Err(JsError::new("parse error: nesting depth budget exceeded"));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    fn at_punct(&self, value: &str) -> bool {
+        matches!(self.peek(), Tok::Punct(p) if p == value)
+    }
+
+    fn at_kw(&self, kw: Kw) -> bool {
+        matches!(self.peek(), Tok::Kw(k) if *k == kw)
+    }
+
+    fn eat_punct(&mut self, value: &str) -> bool {
+        if self.at_punct(value) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_punct(&mut self, value: &str) -> Result<(), JsError> {
+        if self.eat_punct(value) {
+            Ok(())
+        } else {
+            self.err(format!("expected '{value}'"))
+        }
+    }
+
+    fn expect_kw(&mut self, kw: Kw) -> Result<(), JsError> {
+        if self.at_kw(kw) {
+            self.bump();
+            Ok(())
+        } else {
+            self.err(format!("expected keyword {}", kw_name(kw)))
+        }
+    }
+
+    fn expect_ident(&mut self) -> Result<String, JsError> {
+        match self.bump() {
+            Tok::Ident(name) => Ok(name),
+            Tok::Kw(kw) => Ok(kw_name(kw).to_string()),
+            other => Err(JsError::new(format!("parse error: expected name, got {other:?}"))),
+        }
+    }
+
+    /// Property name after `.` or in an object literal: identifiers,
+    /// reserved words, strings and numbers are all valid keys.
+    fn property_name(&mut self) -> Result<String, JsError> {
+        match self.bump() {
+            Tok::Ident(name) => Ok(name),
+            Tok::Kw(kw) => Ok(kw_name(kw).to_string()),
+            Tok::Str(s) => Ok(s),
+            Tok::Num(n) => Ok(number_to_key(n)),
+            other => Err(JsError::new(format!(
+                "parse error: expected property name, got {other:?}"
+            ))),
+        }
+    }
+
+    fn skip_semicolon(&mut self) {
+        self.eat_punct(";");
+    }
+
+    pub fn parse_program(&mut self) -> Result<Program, JsError> {
+        let mut body = Vec::new();
+        while !matches!(self.peek(), Tok::Eof) {
+            body.push(self.parse_statement()?);
+        }
+        Ok(Program { body })
+    }
+
+    fn parse_block_body(&mut self) -> Result<Vec<Stmt>, JsError> {
+        self.expect_punct("{")?;
+        let mut stmts = Vec::new();
+        while !self.at_punct("}") && !matches!(self.peek(), Tok::Eof) {
+            stmts.push(self.parse_statement()?);
+        }
+        self.expect_punct("}")?;
+        Ok(stmts)
+    }
+
+    fn parse_statement(&mut self) -> Result<Stmt, JsError> {
+        self.enter()?;
+        let result = self.parse_statement_inner();
+        self.leave();
+        result
+    }
+
+    fn parse_statement_inner(&mut self) -> Result<Stmt, JsError> {
+        if matches!(self.peek(), Tok::Eof) {
+            return Ok(Stmt::Empty);
+        }
+        if self.at_punct(";") {
+            self.bump();
+            return Ok(Stmt::Empty);
+        }
+        if self.at_punct("{") {
+            return Ok(Stmt::Block(self.parse_block_body()?));
+        }
+        if self.at_kw(Kw::Var) || self.at_kw(Kw::Let) || self.at_kw(Kw::Const) {
+            return self.parse_var_decl();
+        }
+        if self.at_kw(Kw::Function) {
+            return self.parse_function_decl();
+        }
+        if self.at_kw(Kw::Return) {
+            self.bump();
+            let value = if self.at_punct(";") || self.at_punct("}") || matches!(self.peek(), Tok::Eof) {
+                None
+            } else {
+                Some(self.parse_expression()?)
+            };
+            self.skip_semicolon();
+            return Ok(Stmt::Return(value));
+        }
+        if self.at_kw(Kw::If) {
+            return self.parse_if();
+        }
+        if self.at_kw(Kw::While) {
+            self.bump();
+            self.expect_punct("(")?;
+            let test = self.parse_expression()?;
+            self.expect_punct(")")?;
+            let body = Box::new(self.parse_statement()?);
+            return Ok(Stmt::While { test, body });
+        }
+        if self.at_kw(Kw::For) {
+            return self.parse_for();
+        }
+        if self.at_kw(Kw::Break) {
+            self.bump();
+            self.skip_semicolon();
+            return Ok(Stmt::Break);
+        }
+        if self.at_kw(Kw::Continue) {
+            self.bump();
+            self.skip_semicolon();
+            return Ok(Stmt::Continue);
+        }
+        if self.at_kw(Kw::Throw) {
+            self.bump();
+            let expr = self.parse_expression()?;
+            self.skip_semicolon();
+            return Ok(Stmt::Throw(expr));
+        }
+        if self.at_kw(Kw::Try) {
+            return self.parse_try();
+        }
+
+        let expr = self.parse_expression()?;
+        self.skip_semicolon();
+        Ok(Stmt::Expr(expr))
+    }
+
+    fn parse_var_decl(&mut self) -> Result<Stmt, JsError> {
+        let kind = if self.at_kw(Kw::Var) {
+            self.bump();
+            VarKind::Var
+        } else if self.at_kw(Kw::Let) {
+            self.bump();
+            VarKind::Let
+        } else {
+            self.bump();
+            VarKind::Const
+        };
+        let mut decls = Vec::new();
+        loop {
+            let name = self.expect_ident()?;
+            let init = if self.eat_punct("=") {
+                Some(self.parse_assignment()?)
+            } else {
+                None
+            };
+            decls.push((name, init));
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.skip_semicolon();
+        Ok(Stmt::Var(kind, decls))
+    }
+
+    fn parse_function_decl(&mut self) -> Result<Stmt, JsError> {
+        self.expect_kw(Kw::Function)?;
+        let name = self.expect_ident()?;
+        let params = self.parse_params()?;
+        let body = self.parse_block_body()?;
+        Ok(Stmt::Function { name, params, body })
+    }
+
+    fn parse_params(&mut self) -> Result<Vec<String>, JsError> {
+        self.expect_punct("(")?;
+        let mut params = Vec::new();
+        while !self.at_punct(")") {
+            params.push(self.expect_ident()?);
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.expect_punct(")")?;
+        Ok(params)
+    }
+
+    fn parse_if(&mut self) -> Result<Stmt, JsError> {
+        self.expect_kw(Kw::If)?;
+        self.expect_punct("(")?;
+        let test = self.parse_expression()?;
+        self.expect_punct(")")?;
+        let then = Box::new(self.parse_statement()?);
+        let els = if self.at_kw(Kw::Else) {
+            self.bump();
+            Some(Box::new(self.parse_statement()?))
+        } else {
+            None
+        };
+        Ok(Stmt::If { test, then, els })
+    }
+
+    fn parse_for(&mut self) -> Result<Stmt, JsError> {
+        self.expect_kw(Kw::For)?;
+        self.expect_punct("(")?;
+        let init = if self.at_punct(";") {
+            None
+        } else if self.at_kw(Kw::Var) || self.at_kw(Kw::Let) || self.at_kw(Kw::Const) {
+            let kind = if self.at_kw(Kw::Var) {
+                self.bump();
+                VarKind::Var
+            } else if self.at_kw(Kw::Let) {
+                self.bump();
+                VarKind::Let
+            } else {
+                self.bump();
+                VarKind::Const
+            };
+            let mut decls = Vec::new();
+            loop {
+                let name = self.expect_ident()?;
+                let init_expr = if self.eat_punct("=") {
+                    Some(self.parse_assignment()?)
+                } else {
+                    None
+                };
+                decls.push((name, init_expr));
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            Some(ForInit::Var(kind, decls))
+        } else {
+            Some(ForInit::Expr(self.parse_expression()?))
+        };
+        self.expect_punct(";")?;
+        let test = if self.at_punct(";") {
+            None
+        } else {
+            Some(self.parse_expression()?)
+        };
+        self.expect_punct(";")?;
+        let update = if self.at_punct(")") {
+            None
+        } else {
+            Some(self.parse_expression()?)
+        };
+        self.expect_punct(")")?;
+        let body = Box::new(self.parse_statement()?);
+        Ok(Stmt::For {
+            init,
+            test,
+            update,
+            body,
+        })
+    }
+
+    fn parse_try(&mut self) -> Result<Stmt, JsError> {
+        self.expect_kw(Kw::Try)?;
+        let body = self.parse_block_body()?;
+        let mut catch = None;
+        let mut finally = None;
+        if self.at_kw(Kw::Catch) {
+            self.bump();
+            let param = if self.eat_punct("(") {
+                let name = if self.at_punct(")") {
+                    None
+                } else {
+                    Some(self.expect_ident()?)
+                };
+                self.expect_punct(")")?;
+                name
+            } else {
+                None
+            };
+            let block = self.parse_block_body()?;
+            catch = Some((param, block));
+        }
+        if self.at_kw(Kw::Finally) {
+            self.bump();
+            finally = Some(self.parse_block_body()?);
+        }
+        if catch.is_none() && finally.is_none() {
+            return self.err("try needs catch or finally");
+        }
+        Ok(Stmt::Try {
+            body,
+            catch,
+            finally,
+        })
+    }
+
+    // ----- expressions -------------------------------------------------
+
+    fn parse_expression(&mut self) -> Result<Expr, JsError> {
+        let first = self.parse_assignment()?;
+        if self.at_punct(",") {
+            let mut items = vec![first];
+            while self.eat_punct(",") {
+                if self.at_punct(";") || self.at_punct(")") || self.at_punct("]") {
+                    break;
+                }
+                items.push(self.parse_assignment()?);
+            }
+            return Ok(Expr::Sequence(items));
+        }
+        Ok(first)
+    }
+
+    fn parse_assignment(&mut self) -> Result<Expr, JsError> {
+        let left = self.parse_conditional()?;
+        let op = if self.at_punct("=") {
+            Some(AssignOp::Set)
+        } else if self.at_punct("+=") {
+            Some(AssignOp::Add)
+        } else if self.at_punct("-=") {
+            Some(AssignOp::Sub)
+        } else if self.at_punct("*=") {
+            Some(AssignOp::Mul)
+        } else if self.at_punct("/=") {
+            Some(AssignOp::Div)
+        } else if self.at_punct("%=") {
+            Some(AssignOp::Rem)
+        } else {
+            None
+        };
+        if let Some(op) = op {
+            if !matches!(left, Expr::Ident(_) | Expr::Member { .. }) {
+                return self.err("invalid assignment target");
+            }
+            self.bump();
+            let value = self.parse_assignment()?;
+            return Ok(Expr::Assign {
+                op,
+                target: Box::new(left),
+                value: Box::new(value),
+            });
+        }
+        Ok(left)
+    }
+
+    fn parse_conditional(&mut self) -> Result<Expr, JsError> {
+        let test = self.parse_or()?;
+        if self.eat_punct("?") {
+            let then = self.parse_assignment()?;
+            self.expect_punct(":")?;
+            let els = self.parse_assignment()?;
+            return Ok(Expr::Conditional {
+                test: Box::new(test),
+                then: Box::new(then),
+                els: Box::new(els),
+            });
+        }
+        Ok(test)
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_and()?;
+        loop {
+            let op = if self.at_punct("||") {
+                LogOp::Or
+            } else if self.at_punct("??") {
+                LogOp::Nullish
+            } else {
+                break;
+            };
+            self.bump();
+            let right = self.parse_and()?;
+            left = Expr::Logical {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_equality()?;
+        while self.at_punct("&&") {
+            self.bump();
+            let right = self.parse_equality()?;
+            left = Expr::Logical {
+                op: LogOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_equality(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_relational()?;
+        loop {
+            let op = if self.at_punct("===") {
+                BinOp::StrictEq
+            } else if self.at_punct("!==") {
+                BinOp::StrictNe
+            } else if self.at_punct("==") {
+                BinOp::Eq
+            } else if self.at_punct("!=") {
+                BinOp::Ne
+            } else {
+                break;
+            };
+            self.bump();
+            let right = self.parse_relational()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_relational(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_additive()?;
+        loop {
+            let op = if self.at_punct("<=") {
+                BinOp::Le
+            } else if self.at_punct(">=") {
+                BinOp::Ge
+            } else if self.at_punct("<") {
+                BinOp::Lt
+            } else if self.at_punct(">") {
+                BinOp::Gt
+            } else {
+                break;
+            };
+            self.bump();
+            let right = self.parse_additive()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_additive(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_multiplicative()?;
+        loop {
+            let op = if self.at_punct("+") {
+                BinOp::Add
+            } else if self.at_punct("-") {
+                BinOp::Sub
+            } else {
+                break;
+            };
+            self.bump();
+            let right = self.parse_multiplicative()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_multiplicative(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_unary()?;
+        loop {
+            let op = if self.at_punct("*") {
+                BinOp::Mul
+            } else if self.at_punct("/") {
+                BinOp::Div
+            } else if self.at_punct("%") {
+                BinOp::Rem
+            } else {
+                break;
+            };
+            self.bump();
+            let right = self.parse_unary()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, JsError> {
+        let prefix_update = if self.at_punct("++") {
+            Some(UpdateOp::Increment)
+        } else if self.at_punct("--") {
+            Some(UpdateOp::Decrement)
+        } else {
+            None
+        };
+        if let Some(op) = prefix_update {
+            self.bump();
+            let target = self.parse_unary()?;
+            if !matches!(target, Expr::Ident(_) | Expr::Member { .. }) {
+                return self.err("invalid update target");
+            }
+            return Ok(Expr::Update {
+                op,
+                target: Box::new(target),
+                prefix: true,
+            });
+        }
+        if self.at_punct("!") {
+            self.bump();
+            return Ok(Expr::Unary {
+                op: UnaryOp::Not,
+                expr: Box::new(self.parse_unary()?),
+                prefix: true,
+            });
+        }
+        if self.at_punct("-") {
+            self.bump();
+            return Ok(Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: Box::new(self.parse_unary()?),
+                prefix: true,
+            });
+        }
+        if self.at_punct("+") {
+            self.bump();
+            return Ok(Expr::Unary {
+                op: UnaryOp::Plus,
+                expr: Box::new(self.parse_unary()?),
+                prefix: true,
+            });
+        }
+        if self.at_punct("~") {
+            self.bump();
+            return Ok(Expr::Unary {
+                op: UnaryOp::BitNot,
+                expr: Box::new(self.parse_unary()?),
+                prefix: true,
+            });
+        }
+        if self.at_kw(Kw::Typeof) {
+            self.bump();
+            return Ok(Expr::Unary {
+                op: UnaryOp::Typeof,
+                expr: Box::new(self.parse_unary()?),
+                prefix: true,
+            });
+        }
+        if self.at_kw(Kw::Void) {
+            self.bump();
+            return Ok(Expr::Unary {
+                op: UnaryOp::Void,
+                expr: Box::new(self.parse_unary()?),
+                prefix: true,
+            });
+        }
+        if self.at_kw(Kw::Delete) {
+            self.bump();
+            return Ok(Expr::Unary {
+                op: UnaryOp::Delete,
+                expr: Box::new(self.parse_unary()?),
+                prefix: true,
+            });
+        }
+        if self.at_kw(Kw::New) {
+            self.bump();
+            let callee = self.parse_member_path()?;
+            let args = if self.at_punct("(") {
+                self.parse_args()?
+            } else {
+                Vec::new()
+            };
+            return Ok(Expr::Call {
+                callee: Box::new(callee),
+                args,
+                new: true,
+            });
+        }
+        self.parse_postfix()
+    }
+
+    /// Member/call chain after a primary or `new` callee.
+    fn parse_postfix(&mut self) -> Result<Expr, JsError> {
+        let mut expr = self.parse_primary()?;
+        loop {
+            if self.at_punct(".") {
+                self.bump();
+                let name = self.property_name()?;
+                expr = Expr::Member {
+                    object: Box::new(expr),
+                    prop: MemberProp::Named(name),
+                };
+            } else if self.at_punct("[") {
+                self.bump();
+                let index = self.parse_expression()?;
+                self.expect_punct("]")?;
+                expr = Expr::Member {
+                    object: Box::new(expr),
+                    prop: MemberProp::Computed(Box::new(index)),
+                };
+            } else if self.at_punct("(") {
+                let args = self.parse_args()?;
+                expr = Expr::Call {
+                    callee: Box::new(expr),
+                    args,
+                    new: false,
+                };
+            } else {
+                break;
+            }
+        }
+        if self.at_punct("++") || self.at_punct("--") {
+            let op = if self.at_punct("++") {
+                UpdateOp::Increment
+            } else {
+                UpdateOp::Decrement
+            };
+            self.bump();
+            if !matches!(expr, Expr::Ident(_) | Expr::Member { .. }) {
+                return self.err("invalid update target");
+            }
+            return Ok(Expr::Update {
+                op,
+                target: Box::new(expr),
+                prefix: false,
+            });
+        }
+        Ok(expr)
+    }
+
+    /// A dotted/bracketed member path without calls (the `new` callee).
+    fn parse_member_path(&mut self) -> Result<Expr, JsError> {
+        let mut expr = self.parse_primary()?;
+        loop {
+            if self.at_punct(".") {
+                self.bump();
+                let name = self.property_name()?;
+                expr = Expr::Member {
+                    object: Box::new(expr),
+                    prop: MemberProp::Named(name),
+                };
+            } else if self.at_punct("[") {
+                self.bump();
+                let index = self.parse_expression()?;
+                self.expect_punct("]")?;
+                expr = Expr::Member {
+                    object: Box::new(expr),
+                    prop: MemberProp::Computed(Box::new(index)),
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(expr)
+    }
+
+    fn parse_args(&mut self) -> Result<Vec<Expr>, JsError> {
+        self.expect_punct("(")?;
+        let mut args = Vec::new();
+        while !self.at_punct(")") {
+            args.push(self.parse_assignment()?);
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.expect_punct(")")?;
+        Ok(args)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, JsError> {
+        let tok = self.peek().clone();
+        match tok {
+            Tok::Num(n) => {
+                self.bump();
+                Ok(Expr::Lit(Lit::Num(n)))
+            }
+            Tok::Str(s) => {
+                self.bump();
+                Ok(Expr::Lit(Lit::Str(s)))
+            }
+            Tok::Kw(Kw::True) => {
+                self.bump();
+                Ok(Expr::Lit(Lit::Bool(true)))
+            }
+            Tok::Kw(Kw::False) => {
+                self.bump();
+                Ok(Expr::Lit(Lit::Bool(false)))
+            }
+            Tok::Kw(Kw::Null) => {
+                self.bump();
+                Ok(Expr::Lit(Lit::Null))
+            }
+            Tok::Kw(Kw::This) => {
+                self.bump();
+                Ok(Expr::This)
+            }
+            Tok::Ident(name) => {
+                self.bump();
+                Ok(Expr::Ident(name))
+            }
+            Tok::Punct(p) if p == "(" => {
+                self.bump();
+                if self.at_punct("{") {
+                    let object = self.parse_object()?;
+                    self.expect_punct(")")?;
+                    return Ok(object);
+                }
+                let expr = self.parse_expression()?;
+                self.expect_punct(")")?;
+                Ok(expr)
+            }
+            Tok::Punct(p) if p == "[" => self.parse_array(),
+            Tok::Punct(p) if p == "{" => self.parse_object(),
+            Tok::Kw(Kw::Function) => {
+                self.bump();
+                let name = if let Tok::Ident(n) = self.peek().clone() {
+                    self.bump();
+                    Some(n)
+                } else {
+                    None
+                };
+                let params = self.parse_params()?;
+                let body = self.parse_block_body()?;
+                Ok(Expr::Function { name, params, body })
+            }
+            other => self.err(format!("unexpected token {other:?}")),
+        }
+    }
+
+    fn parse_array(&mut self) -> Result<Expr, JsError> {
+        self.expect_punct("[")?;
+        let mut items = Vec::new();
+        while !self.at_punct("]") {
+            if self.eat_punct(",") {
+                items.push(Expr::Lit(Lit::Null));
+                continue;
+            }
+            items.push(self.parse_assignment()?);
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.expect_punct("]")?;
+        Ok(Expr::Array(items))
+    }
+
+    fn parse_object(&mut self) -> Result<Expr, JsError> {
+        self.expect_punct("{")?;
+        let mut entries = Vec::new();
+        while !self.at_punct("}") {
+            let key = self.property_name()?;
+            let value = if self.eat_punct(":") {
+                self.parse_assignment()?
+            } else {
+                // Shorthand `{ answer }` or method; treat as the name reference.
+                Expr::Ident(key.clone())
+            };
+            entries.push((key, value));
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.expect_punct("}")?;
+        Ok(Expr::Object(entries))
+    }
+}
+
+fn number_to_key(n: f64) -> String {
+    if n.fract() == 0.0 && n.is_finite() {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+/// Parse source into a program under the default resource bounds.
+pub fn parse(source: &str) -> Result<Program, JsError> {
+    parse_with_options(source, &ParseOptions::default())
+}
+
+/// Parse source with explicit resource bounds.
+pub fn parse_with_options(source: &str, options: &ParseOptions) -> Result<Program, JsError> {
+    if source.len() > options.max_source_bytes {
+        return Err(JsError::new(format!(
+            "parse error: source is {} bytes, limit {}",
+            source.len(),
+            options.max_source_bytes
+        )));
+    }
+    let tokens = tokenize(source)?;
+    if tokens.len() > options.max_tokens {
+        return Err(JsError::new(format!(
+            "parse error: {} tokens, limit {}",
+            tokens.len(),
+            options.max_tokens
+        )));
+    }
+    let mut parser = Parser::new(tokens, options.max_depth);
+    parser.parse_program()
+}

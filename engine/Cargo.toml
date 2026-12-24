@@ -70,4 +70,4 @@ jawn-drums = { path = "crates/jawn-drums" }
 # `cargo test --workspace` covers them and the engine binary links the voices
 # when they are wired.
 [workspace]
-members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-ui", "crates/jawn-web"]
+members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-ui", "crates/jawn-web", "crates/jawnjs"]

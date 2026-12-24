@@ -500,3 +500,31 @@ patch human-authored and human-verified.
 - The runtime matrix harness (one page per row) and the phone measurement
   runbook belong in the same slice; `scripts/webui_api_inventory.pl` is the
   static half.
+
+## 5. A4 tail slices landed 2026-12-24
+
+The remaining A4 tail work landed in the `jawn-web-a4-tail` worktree (claim
+00000063), in parallel with the A4.0–A4.4 runtime/lifecycle/event-loop/
+bindings/policy slices:
+
+- **A4.5 hardening:** `engine/crates/jawn-web/src/hardening.rs` adds the shared
+  host-boundary validators (`HostArguments`, `BoundaryError`,
+  `validate_host_name`/`validate_host_string`), the re-entrancy guard and the
+  frozen-global integrity script; `engine/crates/jawn-web/tests/a4_hardening.rs`
+  is the external fuzz/soak plus boundary integration test. Unit and
+  integration test names are listed in `docs/compositor-backed-engine.md` §8.
+- **A4.6 `jawnjs`:** new dependency-free `engine/crates/jawnjs` crate with the
+  lexer/AST/parser/interpreter, host ABI, Promise microtasks, instruction
+  budgets and the shared conformance corpus (`cargo test -p jawnjs`, 7 tests).
+  It is not yet wired into `jawn-web`; the adapter and measurements are the
+  A4.6/A4.7 gate.
+- **A4.7 harness:** `scripts/jawn_web_harness.pl` reports the A4 matrix
+  (`--list`/`--json`/`--run`); `t/2117-jawn-web-a4-tail.t` pins the slice.
+
+Remaining A4 exit items: the `jawn-web` `JsRuntime` adapter for `jawnjs`,
+backend selection/capability reporting through the host binaries and
+`engine.py`, the real first-party/trusted vs untrusted page check, per-machine
+startup/idle/RSS measurements, and the leftover A4.1–A4.3 items (ES module
+loader, inline-handler execution, the embedded-backend script
+watchdog/instruction budget, unhandled-rejection console, and layout-visible
+`getBoundingClientRect`/`getComputedStyle`).

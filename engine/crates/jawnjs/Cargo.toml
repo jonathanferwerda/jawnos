@@ -1,0 +1,16 @@
+[package]
+name = "jawnjs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "JawnOS own dependency-free JavaScript runtime behind the JsRuntime seam (A4.6 parallel track)."
+publish = false
+
+[lib]
+name = "jawnjs"
+path = "src/lib.rs"
+
+# Parallel long-term track: no dependencies, no C shim, no network. It swaps
+# behind jawn-web's JsRuntime seam only after the A4.6 conformance, security,
+# footprint and idle measurements; the default jawn-web build does not use it.
+[dependencies]

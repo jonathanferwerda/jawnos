@@ -30,6 +30,7 @@ mod dom_bindings;
 mod download;
 mod events;
 mod forms;
+mod hardening;
 mod html;
 mod indexeddb;
 mod layout;
@@ -70,6 +71,11 @@ pub use download::{
 };
 pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
 pub use forms::{ElementState, FormSubmission};
+pub use hardening::{
+    host_call_depth, install_integrity, validate_host_name, validate_host_string,
+    with_host_boundary, BoundaryError, HostArguments, ReentrancyGuard,
+    INTEGRITY_JS, MAX_HOST_NAME_BYTES, MAX_HOST_REENTRANCY_DEPTH, MAX_HOST_STRING_BYTES,
+};
 pub use html::{Document, Element, Node};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use layout::{document_height, render_frame, render_scene};

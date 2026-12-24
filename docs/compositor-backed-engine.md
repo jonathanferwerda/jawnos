@@ -1834,3 +1834,58 @@ event loop/idle, DOM/window bindings, house policy and hardening — CSS
 breadth, network) so A grows against the
 compatibility matrix while the legacy engines stay the fallback. `jawnjs` (own
 Rust runtime) runs as a parallel long-term track behind the same seam.
+
+---
+
+## 8. A4 tail progress — hardening, `jawnjs`, harness (2026-12-24)
+
+A separate worktree (`jawn-web-a4-tail`, claim 00000063) took the remaining
+A4 tail slices while the A4.0–A4.4 runtime/lifecycle/event-loop/bindings/policy
+slices land in parallel (claim 00000027). Shared files stay append-only: new
+modules, minimal `lib.rs` re-exports and these doc bullets; no edits to the
+in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
+
+- **A4.5 host-boundary hardening landed 2026-12-24:** `src/hardening.rs` adds
+  `HostArguments` typed argument validation (arity, string/NUL/8 MiB cap,
+  finite numbers, booleans, optional values), `BoundaryError`,
+  `validate_host_name`/`validate_host_string`, a thread-local
+  `ReentrancyGuard` (depth 8, with a `with_host_boundary` wrapper) and the
+  `INTEGRITY_JS`/`install_integrity` step that freezes the `__jawn_*` host
+  functions, `jawnos_route` and the `jawnos` namespace as non-writable,
+  non-configurable globals after the shims install. Unit tests:
+  `host_arguments_refuse_bad_types_nul_oversize_and_non_finite_values`,
+  `host_argument_names_reject_empty_control_and_prose`,
+  `reentrancy_guard_caps_nested_calls_and_recovers`,
+  `integrity_script_locks_host_globals_and_freezes_namespaces`,
+  `with_host_boundary_maps_refusals_to_js_errors`. The external integration
+  test `tests/a4_hardening.rs` runs a malformed-HTML/script fuzz/soak corpus
+  through `Page::parse`/`scene`/`frame`/`run_scripts` with `NullRuntime` and
+  exercises the public boundary API. Process-level crash containment and the
+  per-machine startup/idle/RSS measurements remain A4.5/A6 work.
+- **A4.6 jawnjs parser/interpreter first slices landed 2026-12-24:** new
+  dependency-free crate `engine/crates/jawnjs`, a workspace member in
+  `engine/Cargo.toml` (its path-only package is recorded in `engine/Cargo.lock`),
+  with `lexer.rs`, `ast.rs`, `parser.rs`, `runtime.rs` behind the same
+  `JsRuntime` shape: values/object
+  model, environments/closures, user and native functions with the host ABI
+  (`define_host_function`/`call_global`/`eval`/`drain_jobs`), exceptions with
+  throw/catch/finally, arrays/objects/strings, `new Error`, `typeof`,
+  `Promise.resolve`/`.then` microtasks, `globalThis`, instruction and
+  call-depth budgets, and the shared `CONFORMANCE_SCRIPTS` corpus. Tests:
+  `conformance_corpus_runs_through_the_seam`,
+  `closures_objects_arrays_and_methods_work`, `host_functions_cross_the_abi`,
+  `thrown_host_errors_are_catchable`,
+  `instruction_budget_stops_an_endless_loop`,
+  `parser_depth_and_source_bounds_are_enforced`,
+  `try_finally_and_loops_complete`. Not yet: the `jawn-web` `JsRuntime`
+  adapter/feature wiring, GC/heap budgets, Map/Set/RegExp/modules/async and the
+  V8 comparison; `jawnjs` stays off the default build and the v1 critical path
+  until the A4.6 conformance/security/footprint/idle gate.
+- **A4.7 compatibility harness started 2026-12-24:**
+  `scripts/jawn_web_harness.pl` (`--list`/`--json`/`--run`) prints the A4 exit
+  matrix rows with honest PASS/SHIM-NEEDED/UNKNOWN status and runs the
+  `jawnjs` conformance cargo tests under `--run`; `t/2117-jawn-web-a4-tail.t`
+  pins the modules, harness, docs and a green `cargo test -p jawnjs`. Backend
+  selection through the host binaries/`engine.py`, the real first-party vs
+  untrusted page check and marking the DOM/fetch/storage/timer rows per backend
+  remain A4.7 exit work.

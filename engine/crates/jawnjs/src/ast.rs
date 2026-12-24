@@ -1,0 +1,201 @@
+//! The house-required JavaScript subset AST for `jawnjs` (A4.6).
+//!
+//! This is the ES2017+ core the compatibility corpus and JawnOS page scripts
+//! need: literals, functions, objects/arrays, control flow, exceptions,
+//! `new`, `typeof` and assignment. Classes, `Map`/`Set`, `RegExp`, modules,
+//! async/await and typed arrays are deliberately not parsed yet; they are
+//! added only when the compatibility matrix names a row.
+
+/// A literal value in source.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lit {
+    Num(f64),
+    Str(String),
+    Bool(bool),
+    Null,
+}
+
+/// A member access property: `obj.foo` or `obj[expr]`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MemberProp {
+    Named(String),
+    Computed(Box<Expr>),
+}
+
+/// Binary operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    StrictEq,
+    Ne,
+    StrictNe,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    UShr,
+    In,
+    InstanceOf,
+}
+
+/// Short-circuit logical operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogOp {
+    And,
+    Or,
+    Nullish,
+}
+
+/// Unary operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Neg,
+    Plus,
+    Not,
+    BitNot,
+    Typeof,
+    Void,
+    Delete,
+}
+
+/// Assignment operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignOp {
+    Set,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+
+/// `++`/`--` update operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateOp {
+    Increment,
+    Decrement,
+}
+
+/// An expression node.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Lit(Lit),
+    Ident(String),
+    This,
+    Array(Vec<Expr>),
+    Object(Vec<(String, Expr)>),
+    Function {
+        name: Option<String>,
+        params: Vec<String>,
+        body: Vec<Stmt>,
+    },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        new: bool,
+    },
+    Member {
+        object: Box<Expr>,
+        prop: MemberProp,
+    },
+    Unary {
+        op: UnaryOp,
+        expr: Box<Expr>,
+        prefix: bool,
+    },
+    Binary {
+        op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Logical {
+        op: LogOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Assign {
+        op: AssignOp,
+        target: Box<Expr>,
+        value: Box<Expr>,
+    },
+    Update {
+        op: UpdateOp,
+        target: Box<Expr>,
+        prefix: bool,
+    },
+    Conditional {
+        test: Box<Expr>,
+        then: Box<Expr>,
+        els: Box<Expr>,
+    },
+    Sequence(Vec<Expr>),
+}
+
+/// `var`/`let`/`const` declaration kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VarKind {
+    Var,
+    Let,
+    Const,
+}
+
+/// The init of a `for` loop.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ForInit {
+    Var(VarKind, Vec<(String, Option<Expr>)>),
+    Expr(Expr),
+}
+
+/// A statement node.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Empty,
+    Block(Vec<Stmt>),
+    Var(VarKind, Vec<(String, Option<Expr>)>),
+    Function {
+        name: String,
+        params: Vec<String>,
+        body: Vec<Stmt>,
+    },
+    Expr(Expr),
+    Return(Option<Expr>),
+    If {
+        test: Expr,
+        then: Box<Stmt>,
+        els: Option<Box<Stmt>>,
+    },
+    While {
+        test: Expr,
+        body: Box<Stmt>,
+    },
+    For {
+        init: Option<ForInit>,
+        test: Option<Expr>,
+        update: Option<Expr>,
+        body: Box<Stmt>,
+    },
+    Break,
+    Continue,
+    Throw(Expr),
+    Try {
+        body: Vec<Stmt>,
+        catch: Option<(Option<String>, Vec<Stmt>)>,
+        finally: Option<Vec<Stmt>>,
+    },
+}
+
+/// A parsed program.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Program {
+    pub body: Vec<Stmt>,
+}
