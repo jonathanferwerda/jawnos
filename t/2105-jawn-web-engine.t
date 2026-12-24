@@ -426,6 +426,8 @@ like($doc, qr/A2 implicit form submission on Enter started 2026-12-23/,
 	'and the implicit Enter submission slice');
 like($doc, qr/A2 keyboard activation started 2026-12-23/,
 	'and the keyboard activation slice');
+like($doc, qr/A2 radio group required validation started 2026-12-23/,
+	'and the radio group required validation slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -628,6 +630,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 keyboard activation started 2026-12-23/,
 	'and its keyboard activation slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 radio group required validation started 2026-12-23/,
+	'and its radio group required validation slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -793,6 +798,8 @@ SKIP: {
 		'the implicit Enter submission test ran');
 	like($out, qr/key_down_activates_buttons_with_enter_and_space/,
 		'the keyboard activation test ran');
+	like($out, qr/required_radio_group_needs_one_checked_radio/,
+		'the radio group required validation test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/profile_persists_cookies_and_local_storage_and_drops_session_state/,

@@ -1272,6 +1272,19 @@ impl Dom {
         let mut state = control_validity_flags(tag, &kind, &value, checked, |name| {
             self.attr(control, name).map(|value| value.to_string())
         });
+        if state.value_missing
+            && tag == "input"
+            && kind == "radio"
+            && self.has_attr(control, "required")
+        {
+            if self
+                .radio_group(control)
+                .into_iter()
+                .any(|other| self.checked(other))
+            {
+                state.value_missing = false;
+            }
+        }
         state.custom_error = self
             .form_state
             .get(&control)
@@ -3715,5 +3728,41 @@ mod tests {
             2,
             "preventDefault on keydown cancels the activation"
         );
+    }
+
+    #[test]
+    fn required_radio_group_needs_one_checked_radio() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"r1\" type=\"radio\" name=\"pick\" value=\"1\" required><input id=\"r2\" type=\"radio\" name=\"pick\" value=\"2\"><input id=\"solo\" type=\"radio\" required></form>\
+             <form id=\"g\"><input id=\"g1\" type=\"radio\" name=\"pick\" required></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let r1 = dom.get_element_by_id("r1").unwrap();
+        let r2 = dom.get_element_by_id("r2").unwrap();
+        let solo = dom.get_element_by_id("solo").unwrap();
+        let g1 = dom.get_element_by_id("g1").unwrap();
+
+        assert!(dom.validity(r1).unwrap().value_missing);
+        assert_eq!(dom.control_validity(r1), Some(false));
+        assert!(dom.validate_form(form).contains(&r1));
+        assert!(!dom.matches(r1, ":valid"));
+
+        dom.click(r2);
+        assert!(dom.checked(r2));
+        assert!(
+            !dom.validity(r1).unwrap().value_missing,
+            "a checked radio satisfies a required radio in the same group"
+        );
+        assert_eq!(dom.control_validity(r1), Some(true));
+        assert!(dom.matches(r1, ":valid"));
+        assert!(!dom.validate_form(form).contains(&r1));
+        assert!(dom.validate_form(form).contains(&solo), "an unnamed required radio is its own group");
+        assert!(dom.validity(g1).unwrap().value_missing, "another form's radio is a different group");
+        assert!(!dom.validate_form(dom.get_element_by_id("g").unwrap()).is_empty());
+
+        dom.click(solo);
+        dom.set_checked(g1, true);
+        assert_eq!(dom.form_validity(form), Some(true));
+        assert_eq!(dom.form_validity(dom.get_element_by_id("g").unwrap()), Some(true));
     }
 }

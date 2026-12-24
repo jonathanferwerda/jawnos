@@ -297,6 +297,8 @@ is green; their builds are comparisons, not the base.
    **A2 keyboard activation started 2026-12-23:** `key_down` activates
    buttons/inputs with Enter and Space through `click` (checkbox/radio on
    Space), keeping Space as text input in editable controls.
+   **A2 radio group required validation started 2026-12-23:** a required
+   radio is valid when any radio in its name/form-owner group is checked.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

@@ -1105,6 +1105,13 @@ channel) remain.
   implicitly submits. Tests: the crate's forms test
   (`key_down_activates_buttons_with_enter_and_space`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 radio group required validation started 2026-12-23:** live validity
+  checks whether any radio in the same `name`/form-owner group is checked
+  before reporting `value_missing` for a required radio, so one checked
+  radio satisfies the group (unnamed radios and other forms' radios stay
+  separate groups). Tests: the crate's forms test
+  (`required_radio_group_needs_one_checked_radio`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
