@@ -686,6 +686,11 @@ require JawnOS::Domain::UiPower;
 require JawnOS::Domain::UiVacation;
 require JawnOS::Domain::UiClimate;
 require JawnOS::Domain::UiNetwork;
+require JawnOS::Domain::UiPackages;
+require JawnOS::Domain::UiClothesline;
+require JawnOS::Domain::UiNotifications;
+require JawnOS::Domain::UiPeople;
+require JawnOS::Domain::UiTasks;
 
 ui_protocol_register(
 	app => 'clock',

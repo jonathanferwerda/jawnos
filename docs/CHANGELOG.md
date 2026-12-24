@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7202 - engine: jawn-web A1 Packages, Clothesline, Notifications, People and Tasks protocol screens
 - v0.1.7201 - roadmap slices: job slice fields and IDE Roadmap detail drawer
 - v0.1.7200 - engine: jawn-web A6 sixth five slices (crash relaunch, isolated origins, navigate rendering, permission persistence, update state)
 - v0.1.7199 - engine: jawn-web A7 five slices (image decode, WebGL shim, audio filter/delay, media text tracks, RTC capture frames)

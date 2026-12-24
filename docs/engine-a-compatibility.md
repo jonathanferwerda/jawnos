@@ -633,7 +633,10 @@ is green; their builds are comparisons, not the base.
    Activity is ported to a protocol screen (`UiActivity.pm`) and Notes is
    ported to a protocol screen (`UiNotes.pm`); Engine, Power, Vacation, Climate
    and Network are ported to protocol screens (`UiEngines.pm`, `UiPower.pm`,
-   `UiVacation.pm`, `UiClimate.pm`, `UiNetwork.pm`); see
+   `UiVacation.pm`, `UiClimate.pm`, `UiNetwork.pm`); Packages, Clothesline,
+   Notifications, People and Tasks are ported to protocol screens
+   (`UiPackages.pm`, `UiClothesline.pm`, `UiNotifications.pm`, `UiPeople.pm`,
+   `UiTasks.pm`); see
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); the remaining A4 items

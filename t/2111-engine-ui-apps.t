@@ -1,7 +1,8 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the first real Manager app ports to protocol screens: Music,
 #            Weather, Store, Activity and Notes read their live state, build
-#            their screens and dispatch their actions.
+#            their screens and dispatch their actions, and so do Packages,
+#            Clothesline, Notifications, People and Tasks.
 
 use strict;
 use warnings;
@@ -27,6 +28,11 @@ my $power = read_file("$root/lib/JawnOS/Domain/UiPower.pm");
 my $vacation = read_file("$root/lib/JawnOS/Domain/UiVacation.pm");
 my $climate = read_file("$root/lib/JawnOS/Domain/UiClimate.pm");
 my $network = read_file("$root/lib/JawnOS/Domain/UiNetwork.pm");
+my $packages = read_file("$root/lib/JawnOS/Domain/UiPackages.pm");
+my $clothesline = read_file("$root/lib/JawnOS/Domain/UiClothesline.pm");
+my $notifications = read_file("$root/lib/JawnOS/Domain/UiNotifications.pm");
+my $people = read_file("$root/lib/JawnOS/Domain/UiPeople.pm");
+my $tasks = read_file("$root/lib/JawnOS/Domain/UiTasks.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $matrix = read_file("$root/docs/engine-a-compatibility.md");
@@ -42,6 +48,11 @@ like($protocol, qr/require JawnOS::Domain::UiPower/, 'and the Power screen');
 like($protocol, qr/require JawnOS::Domain::UiVacation/, 'and the Vacation screen');
 like($protocol, qr/require JawnOS::Domain::UiClimate/, 'and the Climate screen');
 like($protocol, qr/require JawnOS::Domain::UiNetwork/, 'and the Network screen');
+like($protocol, qr/require JawnOS::Domain::UiPackages/, 'and the Packages screen');
+like($protocol, qr/require JawnOS::Domain::UiClothesline/, 'and the Clothesline screen');
+like($protocol, qr/require JawnOS::Domain::UiNotifications/, 'and the Notifications screen');
+like($protocol, qr/require JawnOS::Domain::UiPeople/, 'and the People screen');
+like($protocol, qr/require JawnOS::Domain::UiTasks/, 'and the Tasks screen');
 like($music, qr/app => 'music'/, 'Music registers its protocol screen');
 like($weather, qr/app => 'weather'/, 'Weather registers its protocol screen');
 like($store, qr/app => 'store'/, 'Store registers its protocol screen');
@@ -52,6 +63,11 @@ like($power, qr/app => 'power'/, 'Power registers its protocol screen');
 like($vacation, qr/app => 'vacation'/, 'Vacation registers its protocol screen');
 like($climate, qr/app => 'climate'/, 'Climate registers its protocol screen');
 like($network, qr/app => 'network'/, 'Network registers its protocol screen');
+like($packages, qr/app => 'packages'/, 'Packages registers its protocol screen');
+like($clothesline, qr/app => 'clothesline'/, 'Clothesline registers its protocol screen');
+like($notifications, qr/app => 'notifications'/, 'Notifications registers its protocol screen');
+like($people, qr/app => 'people'/, 'People registers its protocol screen');
+like($tasks, qr/app => 'tasks'/, 'Tasks registers its protocol screen');
 like($loader, qr/JawnOS::Domain::UiMusic/, 'the loader maps the Music helpers');
 like($loader, qr/JawnOS::Domain::UiWeather/, 'the loader maps the Weather helpers');
 like($loader, qr/JawnOS::Domain::UiStore/, 'the loader maps the Store helpers');
@@ -62,6 +78,11 @@ like($loader, qr/JawnOS::Domain::UiPower/, 'the loader maps the Power helpers');
 like($loader, qr/JawnOS::Domain::UiVacation/, 'the loader maps the Vacation helpers');
 like($loader, qr/JawnOS::Domain::UiClimate/, 'the loader maps the Climate helpers');
 like($loader, qr/JawnOS::Domain::UiNetwork/, 'the loader maps the Network helpers');
+like($loader, qr/JawnOS::Domain::UiPackages/, 'the loader maps the Packages helpers');
+like($loader, qr/JawnOS::Domain::UiClothesline/, 'the loader maps the Clothesline helpers');
+like($loader, qr/JawnOS::Domain::UiNotifications/, 'the loader maps the Notifications helpers');
+like($loader, qr/JawnOS::Domain::UiPeople/, 'the loader maps the People helpers');
+like($loader, qr/JawnOS::Domain::UiTasks/, 'the loader maps the Tasks helpers');
 
 ok(subs::ui_protocol_known('music'), 'Music is a known protocol screen');
 ok(subs::ui_protocol_known('weather'), 'Weather is a known protocol screen');
@@ -73,6 +94,11 @@ ok(subs::ui_protocol_known('power'), 'Power is a known protocol screen');
 ok(subs::ui_protocol_known('vacation'), 'Vacation is a known protocol screen');
 ok(subs::ui_protocol_known('climate'), 'Climate is a known protocol screen');
 ok(subs::ui_protocol_known('network'), 'Network is a known protocol screen');
+ok(subs::ui_protocol_known('packages'), 'Packages is a known protocol screen');
+ok(subs::ui_protocol_known('clothesline'), 'Clothesline is a known protocol screen');
+ok(subs::ui_protocol_known('notifications'), 'Notifications is a known protocol screen');
+ok(subs::ui_protocol_known('people'), 'People is a known protocol screen');
+ok(subs::ui_protocol_known('tasks'), 'Tasks is a known protocol screen');
 ok(!subs::ui_protocol_local('music'), 'Music reads the live Manager state');
 ok(!subs::ui_protocol_local('weather'), 'Weather reads the live Manager state');
 ok(!subs::ui_protocol_local('store'), 'Store reads the live Manager state');
@@ -83,6 +109,11 @@ ok(!subs::ui_protocol_local('power'), 'Power reads the live Manager state');
 ok(!subs::ui_protocol_local('vacation'), 'Vacation reads the live Manager state');
 ok(!subs::ui_protocol_local('climate'), 'Climate reads the live Manager state');
 ok(!subs::ui_protocol_local('network'), 'Network reads the live Manager state');
+ok(!subs::ui_protocol_local('packages'), 'Packages reads the live Manager state');
+ok(!subs::ui_protocol_local('clothesline'), 'Clothesline reads the live Manager state');
+ok(!subs::ui_protocol_local('notifications'), 'Notifications reads the live Manager state');
+ok(!subs::ui_protocol_local('people'), 'People reads the live Manager state');
+ok(!subs::ui_protocol_local('tasks'), 'Tasks reads the live Manager state');
 
 my $music_state = {
 	playing => 1, title => 'Song', artist => 'Band', album => 'Disc',
@@ -483,6 +514,231 @@ is($empty_network_item{'count'}{'text'}, 'No takeover units', 'an empty network 
 	is($live_item{'unit_0'}{'text'}, 'dhcpcd - enabled', 'and skips nameless units');
 }
 
+{
+	package FakePeopleRows;
+	sub hashes { return $_[0]->{'rows'} }
+}
+
+my $packages_state = {
+	ok => 1, kind => 'apt', runtime => 'computer', manager => 'apt', manager_version => '2.7.14',
+	aur => 'yay', restart_needed => 0,
+	managers => [
+		{ name => 'apt', label => 'APT', version => '2.7.14', tool => '/usr/bin/apt' },
+		{ name => 'flatpak', label => 'Flatpak', version => '1.14.4', tool => '/usr/bin/flatpak' },
+	],
+	scroll => 0,
+};
+my $packages_ui = subs::ui_protocol_state('packages', 480, 320, $packages_state, 1);
+my %packages_item = map { ($_->{'id'} // '') => $_ } @{ $packages_ui->{'items'} || [] };
+is($packages_item{'title'}{'text'}, 'Packages', 'the Packages screen has its title');
+is($packages_item{'manager'}{'text'}, 'APT 2.7.14', 'and the primary manager with its version');
+is($packages_item{'count'}{'text'}, '2 managers', 'and the manager count');
+is($packages_item{'aur'}{'text'}, 'AUR through yay', 'and the AUR helper line');
+is($packages_item{'managers'}{'role'}, 'list', 'with a scrollable manager list');
+is($packages_item{'manager_0'}{'text'}, 'APT - 2.7.14', 'and a row per manager');
+is($packages_item{'manager_1'}{'text'}, 'Flatpak - 1.14.4', 'and the second manager');
+is($packages_item{'refresh'}{'action'}, 'packages.refresh', 'Refresh re-reads the packages');
+my $packages_scroll = subs::ui_protocol_action('packages',
+	{ type => 'action', kind => 'scroll', target => 'managers', value => '24' });
+ok($packages_scroll->{'handled'}, 'scrolling the manager list is handled');
+my $packages_refresh = subs::ui_protocol_action('packages',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'packages.refresh' });
+ok($packages_refresh->{'handled'} && $packages_refresh->{'force'}, 'packages refresh asks for a fresh state');
+my $runtime_packages = subs::ui_protocol_state('packages', 480, 320, {
+	kind => 'runtime', runtime_note => 'This device runs a prebuilt runtime', runtime_binaries => 42, managers => [],
+}, 2);
+my %runtime_item = map { ($_->{'id'} // '') => $_ } @{ $runtime_packages->{'items'} || [] };
+is($runtime_item{'manager'}{'text'}, 'This runtime', 'a runtime says so on the manager line');
+is($runtime_item{'count'}{'text'}, 'Prebuilt runtime', 'and on the count line');
+is($runtime_item{'empty'}{'text'}, 'This device runs a prebuilt runtime', 'and shows the runtime note');
+my $empty_packages = subs::ui_protocol_state('packages', 480, 320, { kind => 'none', managers => [] }, 3);
+my %empty_packages_item = map { ($_->{'id'} // '') => $_ } @{ $empty_packages->{'items'} || [] };
+is($empty_packages_item{'count'}{'text'}, 'No package manager', 'a machine with no package manager says so');
+is($empty_packages_item{'empty'}{'text'}, 'No package manager', 'with a placeholder line');
+{
+	no warnings 'once';
+	my $seen = 0;
+	local *subs::packages_status = sub {
+		$seen++;
+		return { ok => 1, kind => 'pacman', manager => 'pacman', aur => 'paru',
+			backends => [ { name => 'pacman', label => 'Pacman', version => '6.0', tool => '/usr/bin/pacman' } ] };
+	};
+	my $live = subs::ui_protocol_state('packages', 480, 320, undef, 4);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'manager'}{'text'}, 'Pacman 6.0', 'the Packages source reads packages_status');
+	is($live_item{'count'}{'text'}, '1 manager', 'and counts the detected managers');
+	ok($seen > 0, 'through packages_status');
+}
+
+my $clothesline_state = {
+	ok => 1,
+	status => 'Hangs on 1 day through 2026-12-31, 3pm to 6pm',
+	hidden => 0,
+	schedules => [
+		{ index => 0, say => 'every Thursday from 3pm to 6pm', plans => 'Every Thursday', hours => '3pm to 6pm', count => 1, first => '2026-12-31', last => '2026-12-31', next => ['2026-12-31'] },
+	],
+	scroll => 0,
+};
+my $clothesline_ui = subs::ui_protocol_state('clothesline', 480, 320, $clothesline_state, 1);
+my %clothesline_item = map { ($_->{'id'} // '') => $_ } @{ $clothesline_ui->{'items'} || [] };
+is($clothesline_item{'title'}{'text'}, 'Clothesline', 'the Clothesline screen has its title');
+is($clothesline_item{'count'}{'text'}, '1 schedule', 'and the schedule count');
+is($clothesline_item{'visibility'}{'text'}, 'Shown on the clothesline', 'and its visibility');
+is($clothesline_item{'status'}{'text'}, 'Hangs on 1 day through 2026-12-31, 3pm to 6pm', 'and the schedule status');
+is($clothesline_item{'schedules'}{'role'}, 'list', 'with a scrollable schedule list');
+like($clothesline_item{'schedule_0'}{'text'}, qr/^every Thursday from 3pm to 6pm - Every Thursday - 2026-12-31$/, 'and a row per schedule');
+is($clothesline_item{'refresh'}{'action'}, 'clothesline.refresh', 'Refresh re-reads the clothesline');
+my $clothesline_scroll = subs::ui_protocol_action('clothesline',
+	{ type => 'action', kind => 'scroll', target => 'schedules', value => '24' });
+ok($clothesline_scroll->{'handled'}, 'scrolling the schedule list is handled');
+my $clothesline_refresh = subs::ui_protocol_action('clothesline',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'clothesline.refresh' });
+ok($clothesline_refresh->{'handled'} && $clothesline_refresh->{'force'}, 'clothesline refresh asks for a fresh state');
+my $hidden_clothesline = subs::ui_protocol_state('clothesline', 480, 320, { hidden => 1, schedules => [] }, 2);
+my %hidden_clothesline_item = map { ($_->{'id'} // '') => $_ } @{ $hidden_clothesline->{'items'} || [] };
+is($hidden_clothesline_item{'visibility'}{'text'}, 'Hidden from the clothesline', 'a hidden hang says so');
+is($hidden_clothesline_item{'count'}{'text'}, 'No schedules', 'and an empty clothesline has no schedules');
+is($hidden_clothesline_item{'empty'}{'text'}, 'No schedules', 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::clothesline_app_setting = sub { return '{"hidden":1,"anticipatory":"exclude"}'; };
+	local *subs::clothesline_schedule_status = sub { return 'Hangs on 1 day'; };
+	local *subs::clothesline_schedule_cards = sub {
+		return [ { index => 0, text => 'every Friday', plans => 'Every Friday', next => ['2026-12-25'] } ];
+	};
+	%subs::UI_PROTOCOL_CLOTHESLINE_VIEW = (scroll => 0, scroll_max => 0);
+	my $live = subs::ui_protocol_state('clothesline', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 schedule', 'the Clothesline source reads its stored schedules');
+	is($live_item{'visibility'}{'text'}, 'Hidden from the clothesline', 'and the hidden setting');
+	is($live_item{'status'}{'text'}, 'Hangs on 1 day', 'and the schedule status');
+	like($live_item{'schedule_0'}{'text'}, qr/^every Friday - Every Friday - 2026-12-25$/, 'and formats a schedule row');
+}
+
+my $notifications_state = {
+	now => 1798142000000,
+	notifications => [
+		{ title => 'Music', message => 'Now playing Song', app => 'music', timestamp => 1798140000000 },
+		{ title => 'Door', message => 'Front door opened', app => 'house', timestamp => 1798141960000 },
+	],
+	scroll => 0,
+};
+my $notifications_ui = subs::ui_protocol_state('notifications', 480, 320, $notifications_state, 1);
+my %notifications_item = map { ($_->{'id'} // '') => $_ } @{ $notifications_ui->{'items'} || [] };
+is($notifications_item{'title'}{'text'}, 'Notifications', 'the Notifications screen has its title');
+is($notifications_item{'count'}{'text'}, '2 notifications', 'and the notification count');
+is($notifications_item{'notifications'}{'role'}, 'list', 'with a scrollable notification list');
+is($notifications_item{'notification_0'}{'text'}, 'Music - Now playing Song - 33 min ago', 'and a row per notice with a relative time');
+is($notifications_item{'notification_1'}{'text'}, 'Door - Front door opened - just now', 'and a recent notice says just now');
+is($notifications_item{'refresh'}{'action'}, 'notifications.refresh', 'Refresh re-reads the notices');
+my $notifications_scroll = subs::ui_protocol_action('notifications',
+	{ type => 'action', kind => 'scroll', target => 'notifications', value => '24' });
+ok($notifications_scroll->{'handled'}, 'scrolling the notification list is handled');
+my $notifications_refresh = subs::ui_protocol_action('notifications',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'notifications.refresh' });
+ok($notifications_refresh->{'handled'} && $notifications_refresh->{'force'}, 'notifications refresh asks for a fresh state');
+my $empty_notifications = subs::ui_protocol_state('notifications', 480, 320, { notifications => [] }, 2);
+my %empty_notifications_item = map { ($_->{'id'} // '') => $_ } @{ $empty_notifications->{'items'} || [] };
+is($empty_notifications_item{'count'}{'text'}, 'No notifications', 'an empty notification list says so');
+is($empty_notifications_item{'empty'}{'text'}, 'No notifications', 'with a placeholder line');
+{
+	no warnings 'once';
+	local *Manager::notification_grabber = sub {
+		return { list => [ { title => 'Call', message => 'Missed call', app => 'phone', timestamp => '0' } ] };
+	};
+	my $live = subs::ui_protocol_state('notifications', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 notification', 'the Notifications source reads notification_grabber');
+	is($live_item{'notification_0'}{'text'}, 'Call - Missed call', 'and shows a notice without a timestamp');
+}
+
+my $people_state = {
+	people => [
+		{ uuid => 'p1', app => 'ada_lovelace', name => 'Ada Lovelace', relationship => 'friend' },
+		{ uuid => 'p2', app => 'bob', name => 'Bob', relationship => '' },
+	],
+	scroll => 0,
+};
+my $people_ui = subs::ui_protocol_state('people', 480, 320, $people_state, 1);
+my %people_item = map { ($_->{'id'} // '') => $_ } @{ $people_ui->{'items'} || [] };
+is($people_item{'title'}{'text'}, 'People', 'the People screen has its title');
+is($people_item{'count'}{'text'}, '2 people', 'and the people count');
+is($people_item{'people'}{'role'}, 'list', 'with a scrollable people list');
+is($people_item{'person_0'}{'text'}, 'Ada Lovelace - friend', 'and a person row with their relationship');
+is($people_item{'person_1'}{'text'}, 'Bob', 'and a person with no relationship');
+is($people_item{'refresh'}{'action'}, 'people.refresh', 'Refresh re-reads the people');
+my $people_scroll = subs::ui_protocol_action('people',
+	{ type => 'action', kind => 'scroll', target => 'people', value => '24' });
+ok($people_scroll->{'handled'}, 'scrolling the people list is handled');
+my $people_refresh = subs::ui_protocol_action('people',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'people.refresh' });
+ok($people_refresh->{'handled'} && $people_refresh->{'force'}, 'people refresh asks for a fresh state');
+my $empty_people = subs::ui_protocol_state('people', 480, 320, { people => [] }, 2);
+my %empty_people_item = map { ($_->{'id'} // '') => $_ } @{ $empty_people->{'items'} || [] };
+is($empty_people_item{'count'}{'text'}, 'No people', 'an empty people list says so');
+is($empty_people_item{'empty'}{'text'}, 'No people', 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::people_index = sub { return { person_apps => ['ada_lovelace', 'bob', 'house_hold'] } };
+	local *subs::db_select = sub {
+		return bless { rows => [
+			{ app => 'ada_lovelace', name => 'Ada Lovelace' },
+			{ app => 'bob', name => '' },
+			{ app => 'house_hold', name => 'House Hold' },
+			{ app => 'other', name => 'Other' },
+		] }, 'FakePeopleRows';
+	};
+	local *subs::self_identity = sub { return { app => 'me', aliases => ['House Hold'] } };
+	local *subs::format_name = sub { return 'Formatted Bob'; };
+	local *subs::person_relationship_value = sub { return $_[0] eq 'ada_lovelace' ? 'friend' : '' };
+	my $live = subs::ui_protocol_state('people', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '2 people', 'the People source reads people_index and active rows');
+	is($live_item{'person_0'}{'text'}, 'Ada Lovelace - friend', 'and skips non-person and self-alias rows');
+	is($live_item{'person_1'}{'text'}, 'Formatted Bob', 'and formats a nameless person by app');
+}
+
+my $tasks_state = {
+	tasks => [
+		{ uuid => 't1', name => 'Buy milk', status => 'off' },
+		{ uuid => 't2', name => 'Pay rent', status => 'on' },
+		{ uuid => 't3', name => 'Call plumber', status => 'expired' },
+	],
+	scroll => 0,
+};
+my $tasks_ui = subs::ui_protocol_state('tasks', 480, 320, $tasks_state, 1);
+my %tasks_item = map { ($_->{'id'} // '') => $_ } @{ $tasks_ui->{'items'} || [] };
+is($tasks_item{'title'}{'text'}, 'Tasks', 'the Tasks screen has its title');
+is($tasks_item{'count'}{'text'}, '3 tasks', 'and the task count');
+is($tasks_item{'tasks'}{'role'}, 'list', 'with a scrollable task list');
+is($tasks_item{'task_0'}{'text'}, 'Buy milk', 'and an open task row');
+is($tasks_item{'task_1'}{'text'}, 'Pay rent (done)', 'and a done task row');
+is($tasks_item{'task_2'}{'text'}, 'Call plumber (expired)', 'and an expired task row');
+is($tasks_item{'refresh'}{'action'}, 'tasks.refresh', 'Refresh re-reads the tasks');
+my $tasks_scroll = subs::ui_protocol_action('tasks',
+	{ type => 'action', kind => 'scroll', target => 'tasks', value => '24' });
+ok($tasks_scroll->{'handled'}, 'scrolling the task list is handled');
+my $tasks_refresh = subs::ui_protocol_action('tasks',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'tasks.refresh' });
+ok($tasks_refresh->{'handled'} && $tasks_refresh->{'force'}, 'tasks refresh asks for a fresh state');
+my $empty_tasks = subs::ui_protocol_state('tasks', 480, 320, { tasks => [] }, 2);
+my %empty_tasks_item = map { ($_->{'id'} // '') => $_ } @{ $empty_tasks->{'items'} || [] };
+is($empty_tasks_item{'count'}{'text'}, 'No tasks', 'an empty task list says so');
+is($empty_tasks_item{'empty'}{'text'}, 'No tasks', 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::setting_grabber = sub {
+		return '[{"uuid":"r1","task":"buy milk","completed":"off"},{"uuid":"new","task":"New task","completed":"off"},{"uuid":"r2","task":"pay_rent","completed":"on"},{"uuid":"r3","task":"expired_task","expired":1}]';
+	};
+	local *subs::format_name = sub { my $name = shift; $name =~ s/_/ /g; return $name; };
+	my $live = subs::ui_protocol_state('tasks', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '3 tasks', 'the Tasks source reads settings.tasks');
+	is($live_item{'task_0'}{'text'}, 'buy milk', 'and skips the new placeholder row');
+	is($live_item{'task_1'}{'text'}, 'pay rent (done)', 'and marks a done task');
+	is($live_item{'task_2'}{'text'}, 'expired task (expired)', 'and marks an expired task');
+}
+
 my $dir = tempdir(CLEANUP => 1);
 my $json = JSON::PP->new->canonical;
 my %fixtures = (
@@ -496,6 +752,11 @@ my %fixtures = (
 	vacation => $vacation_state,
 	climate => $climate_state,
 	network => $network_state,
+	packages => $packages_state,
+	clothesline => $clothesline_state,
+	notifications => $notifications_state,
+	people => $people_state,
+	tasks => $tasks_state,
 );
 foreach my $app (sort keys %fixtures) {
 	my $file = "$dir/$app.json";
@@ -516,5 +777,8 @@ like($matrix, qr/Notes is\s+ported to a protocol screen/, 'and the acceptance pl
 like($design, qr/A1 Engine, Power, Vacation, Climate and Network protocol screens landed/, 'the design note records the five new screens');
 like($design, qr/UiEngines\.pm[\s\S]*UiPower\.pm[\s\S]*UiVacation\.pm[\s\S]*UiClimate\.pm[\s\S]*UiNetwork\.pm/, 'naming the five new screens');
 like($matrix, qr/Engine, Power, Vacation, Climate\s+and Network are ported/, 'and the acceptance plan names them');
+like($design, qr/A1 Packages, Clothesline, Notifications, People and Tasks protocol screens landed/, 'the design note records the five new screens');
+like($design, qr/UiPackages\.pm[\s\S]*UiClothesline\.pm[\s\S]*UiNotifications\.pm[\s\S]*UiPeople\.pm[\s\S]*UiTasks\.pm/, 'naming the five new screens');
+like($matrix, qr/Packages, Clothesline,\s+Notifications, People\s+and Tasks are ported/, 'and the acceptance plan names them');
 
 done_testing();

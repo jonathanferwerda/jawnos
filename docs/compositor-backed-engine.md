@@ -1330,6 +1330,18 @@ channel) remain.
   `network_takeover_state()` and lists the managed dhcpcd/connman units with
   their enabled state (`network.refresh`). All five register through `UiProtocol`
   and map in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Packages, Clothesline, Notifications, People and Tasks protocol screens landed 2026-12-24:**
+  five more read-only protocol screens join the app ports. `lib/JawnOS/Domain/UiPackages.pm`
+  reads `packages_status()` and lists the detected package managers with their versions
+  (`packages.refresh`). `UiClothesline.pm` reads `clothesline_app_setting()` and lists each
+  clothesline schedule with its plan, next date and visibility (`clothesline.refresh`).
+  `UiNotifications.pm` reads `Manager::notification_grabber({})` and lists recent notices
+  with their message and relative time (`notifications.refresh`). `UiPeople.pm` reads
+  `people_index()` and the active `people` rows and lists each person with their
+  relationship (`people.refresh`). `UiTasks.pm` reads the app's `settings.tasks` checklist
+  and lists each task with its open, done or expired state (`tasks.refresh`). All five
+  register through `UiProtocol` and map in `Domain/Loader.pm`. Tests:
+  `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

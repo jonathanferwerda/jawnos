@@ -407,4 +407,14 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiVacation' for qw(_ui_protocol_vacation_v
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiClimate' for qw(_ui_protocol_climate_view _ui_protocol_climate_label _ui_protocol_climate_source _ui_protocol_climate_line _ui_protocol_climate_screen _ui_protocol_climate_scroll _ui_protocol_climate_action);
 # UiNetwork: the network takeover protocol screen.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiNetwork' for qw(_ui_protocol_network_view _ui_protocol_network_source _ui_protocol_network_line _ui_protocol_network_screen _ui_protocol_network_scroll _ui_protocol_network_action);
+# UiPackages: the Packages app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiPackages' for qw(_ui_protocol_packages_view _ui_protocol_packages_source _ui_protocol_packages_line _ui_protocol_packages_screen _ui_protocol_packages_scroll _ui_protocol_packages_action);
+# UiClothesline: the Clothesline app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiClothesline' for qw(_ui_protocol_clothesline_view _ui_protocol_clothesline_source _ui_protocol_clothesline_line _ui_protocol_clothesline_screen _ui_protocol_clothesline_scroll _ui_protocol_clothesline_action);
+# UiNotifications: the Notifications app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiNotifications' for qw(_ui_protocol_notifications_view _ui_protocol_notifications_clean _ui_protocol_notifications_ago _ui_protocol_notifications_source _ui_protocol_notifications_line _ui_protocol_notifications_screen _ui_protocol_notifications_scroll _ui_protocol_notifications_action);
+# UiPeople: the People app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiPeople' for qw(_ui_protocol_people_view _ui_protocol_people_clean _ui_protocol_people_alias_key _ui_protocol_people_source _ui_protocol_people_line _ui_protocol_people_screen _ui_protocol_people_scroll _ui_protocol_people_action);
+# UiTasks: the Tasks app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiTasks' for qw(_ui_protocol_tasks_view _ui_protocol_tasks_clean _ui_protocol_tasks_source _ui_protocol_tasks_line _ui_protocol_tasks_screen _ui_protocol_tasks_scroll _ui_protocol_tasks_action);
 1;
