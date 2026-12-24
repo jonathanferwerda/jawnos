@@ -677,7 +677,7 @@ channel) remain.
   (`native_tls_transport_builds_and_reports_unreachable_https`,
   `tls_websocket_builds_a_wss_request_and_reports_unreachable_handshake`) plus
   `t/2105-jawn-web-engine.t`. Host-level event-loop scheduling, WebSocket
-  cookies/Origin headers and a durable profile store remain.
+  cookies/Origin headers and IndexedDB remain.
 - **A5 WebSocket event loop, async XHR host loop and persistent cache landed
   2026-12-23:** `WebSocketHub` owns per-page `WebSocket` clients, polls them
   non-blockingly (`WebSocket::poll_message`, `WebSocketStream::poll_read`/
@@ -921,11 +921,24 @@ channel) remain.
   `two_left_floats_sit_side_by_side_and_wrap_onto_a_new_line`,
   `clear_both_moves_the_next_block_below_the_float`, `parses_float_and_clear`)
   and `t/2105-jawn-web-engine.t`.
+- **A5 durable profile store landed 2026-12-23:** `src/storage.rs` adds
+  `Profile` (persistent cookies plus per-origin `localStorage`),
+  `Profile::capture`/`apply`, atomic `save_to_path`/`load_from_path` in a
+  versioned length-prefixed binary format, `save_profile`/`load_profile`, and
+  `CookieJar::all_cookies`/`replace_cookies` plus `Storage::local_origins`/
+  `replace_local`. Session cookies and `sessionStorage` are dropped on load and
+  expired cookies are pruned on capture/apply; malformed or truncated files are
+  refused without touching the current jar or storage. Tests: the crate's
+  profile tests
+  (`profile_persists_cookies_and_local_storage_and_drops_session_state`,
+  `profile_drops_expired_cookies_on_load`,
+  `corrupt_profile_files_are_rejected_without_touching_state`) and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth (grid),
   images/replaced elements, form control layout/focus/IME,
-  WebSocket host transports/cookies, profiles/IndexedDB, media/canvas/WebAudio,
+  WebSocket host transports/cookies, IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their

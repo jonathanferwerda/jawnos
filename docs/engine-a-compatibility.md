@@ -249,6 +249,9 @@ is green; their builds are comparisons, not the base.
    **A3 floats and clear landed 2026-12-23:** `float`/`clear` resolve in
    `src/style.rs`; `src/layout.rs` places shrink-to-fit floats at the container
    edge, wraps inline lines beside them and clears boxes below them.
+   **A5 durable profile store landed 2026-12-23:** `src/storage.rs` adds
+   `Profile` with atomic save/load of persistent cookies and per-origin
+   localStorage (session state dropped); malformed files are refused.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -261,7 +264,7 @@ is green; their builds are comparisons, not the base.
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth (grid);
    images/replaced elements; form control layout/focus/IME; WebSocket host transports/cookies;
-   profiles/IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
+   IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build

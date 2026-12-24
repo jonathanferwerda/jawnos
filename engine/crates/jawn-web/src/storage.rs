@@ -8,10 +8,15 @@
 //! a per-origin key/value map with a quota. Host functions
 //! (`__jawn_storage_*`, `__jawn_cookie_*`) expose the state to page script
 //! through the `JsRuntime` seam and `STORAGE_SHIM_JS` installs the
-//! `localStorage`/`sessionStorage` globals on top of them.
+//! `localStorage`/`sessionStorage` globals on top of them. A durable `Profile`
+//! persists persistent cookies and per-origin `localStorage` to disk and
+//! restores them into a fresh jar/storage (session cookies and
+//! `sessionStorage` drop on load, like a browser restart).
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -235,6 +240,16 @@ impl CookieJar {
 
     pub fn len(&self) -> usize {
         self.lock().len()
+    }
+
+    /// A snapshot of every stored cookie (including expired entries).
+    pub fn all_cookies(&self) -> Vec<Cookie> {
+        self.lock().clone()
+    }
+
+    /// Replace the whole jar, e.g. when restoring a saved profile.
+    pub fn replace_cookies(&self, cookies: Vec<Cookie>) {
+        *self.lock() = cookies;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -667,6 +682,32 @@ impl Storage {
         });
     }
 
+    /// A snapshot of every origin's `localStorage` entries.
+    pub fn local_origins(&self) -> BTreeMap<String, BTreeMap<String, String>> {
+        let state = self.lock();
+        state
+            .origins
+            .iter()
+            .filter(|(_, buckets)| !buckets.local.is_empty())
+            .map(|(origin, buckets)| (origin.clone(), buckets.local.clone()))
+            .collect()
+    }
+
+    /// Replace all origins' `localStorage` entries (clearing session storage
+    /// and any previous local entries).
+    pub fn replace_local(&self, origins: BTreeMap<String, BTreeMap<String, String>>) {
+        let mut state = self.lock();
+        state.origins.clear();
+        for (origin, local) in origins {
+            if local.is_empty() {
+                continue;
+            }
+            let mut buckets = OriginBuckets::default();
+            buckets.local = local;
+            state.origins.insert(origin, buckets);
+        }
+    }
+
     /// Clear all local and session storage for every origin.
     pub fn clear_all(&self) {
         self.lock().origins.clear();
@@ -809,6 +850,273 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
         .and_then(JsValue::as_str)
         .map(|text| text.to_string())
         .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+}
+
+const PROFILE_MAGIC: &[u8] = b"JWPROFILE1";
+const MAX_PROFILE_FILE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PROFILE_ITEMS: usize = 1_000_000;
+const MAX_PROFILE_STRING_BYTES: usize = 16 * 1024 * 1024;
+
+/// A saved browser profile: persistent cookies and per-origin `localStorage`.
+/// Session cookies and `sessionStorage` are not persisted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Profile {
+    pub cookies: Vec<Cookie>,
+    pub local: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl Profile {
+    /// Capture the persistent part of a jar and storage at `now`.
+    pub fn capture(cookies: &CookieJar, storage: &Storage, now: u64) -> Profile {
+        let kept = cookies
+            .all_cookies()
+            .into_iter()
+            .filter(|cookie| cookie.expires_at.map_or(false, |expires| expires > now))
+            .collect();
+        Profile {
+            cookies: kept,
+            local: storage.local_origins(),
+        }
+    }
+
+    /// Apply this profile to a jar and storage at `now`: drop expired
+    /// cookies, replace the jar and local storage, clear session storage.
+    pub fn apply(&self, cookies: &CookieJar, storage: &Storage, now: u64) {
+        let kept = self
+            .cookies
+            .iter()
+            .filter(|cookie| cookie.expires_at.map_or(false, |expires| expires > now))
+            .cloned()
+            .collect();
+        cookies.replace_cookies(kept);
+        storage.replace_local(self.local.clone());
+        storage.clear_session();
+    }
+
+    /// Persist the profile to `path` atomically (temp file + rename).
+    pub fn save_to_path(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
+        let mut out = Vec::new();
+        out.extend_from_slice(PROFILE_MAGIC);
+        out.extend_from_slice(&(self.cookies.len() as u32).to_le_bytes());
+        for cookie in &self.cookies {
+            put_profile_str(&mut out, &cookie.name);
+            put_profile_str(&mut out, &cookie.value);
+            put_profile_str(&mut out, &cookie.domain);
+            put_profile_str(&mut out, &cookie.path);
+            out.push(cookie.host_only as u8);
+            out.push(cookie.secure as u8);
+            out.push(cookie.http_only as u8);
+            out.push(match cookie.same_site {
+                SameSite::Strict => 0,
+                SameSite::Lax => 1,
+                SameSite::None => 2,
+            });
+            match cookie.expires_at {
+                Some(expires) => {
+                    out.push(1);
+                    out.extend_from_slice(&expires.to_le_bytes());
+                }
+                None => out.push(0),
+            }
+        }
+        out.extend_from_slice(&(self.local.len() as u32).to_le_bytes());
+        for (origin, entries) in &self.local {
+            put_profile_str(&mut out, origin);
+            out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+            for (key, value) in entries {
+                put_profile_str(&mut out, key);
+                put_profile_str(&mut out, value);
+            }
+        }
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "profile".to_string());
+        let temp = path.with_file_name(format!(
+            ".{file_name}.{}.{nanos}.tmp",
+            std::process::id()
+        ));
+        if let Err(error) = fs::write(&temp, &out) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&temp, path) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Load a profile from `path`; a malformed file returns `InvalidData`.
+    pub fn load_from_path(path: impl AsRef<Path>) -> std::io::Result<Profile> {
+        let bytes = fs::read(path)?;
+        if bytes.len() > MAX_PROFILE_FILE_BYTES {
+            return Err(profile_invalid("profile file is too large"));
+        }
+        if !bytes.starts_with(PROFILE_MAGIC) {
+            return Err(profile_invalid("profile file has the wrong magic"));
+        }
+        let mut cursor = ProfileCursor {
+            bytes: &bytes[PROFILE_MAGIC.len()..],
+            pos: 0,
+        };
+        let cookie_count = cursor.u32()? as usize;
+        if cookie_count > MAX_PROFILE_ITEMS {
+            return Err(profile_invalid("profile cookie count is implausible"));
+        }
+        let mut cookies = Vec::with_capacity(cookie_count.min(1024));
+        for _ in 0..cookie_count {
+            let name = cursor.string()?;
+            let value = cursor.string()?;
+            let domain = cursor.string()?;
+            let path = cursor.string()?;
+            if name.is_empty() || domain.is_empty() || path.is_empty() {
+                return Err(profile_invalid("profile cookie is missing a field"));
+            }
+            let host_only = cursor.flag()?;
+            let secure = cursor.flag()?;
+            let http_only = cursor.flag()?;
+            let same_site = match cursor.byte()? {
+                0 => SameSite::Strict,
+                1 => SameSite::Lax,
+                2 => SameSite::None,
+                _ => return Err(profile_invalid("profile cookie has an unknown SameSite")),
+            };
+            let expires_at = if cursor.flag()? {
+                Some(cursor.u64()?)
+            } else {
+                None
+            };
+            cookies.push(Cookie {
+                name,
+                value,
+                domain,
+                path,
+                host_only,
+                secure,
+                http_only,
+                same_site,
+                expires_at,
+            });
+        }
+        let origin_count = cursor.u32()? as usize;
+        if origin_count > MAX_PROFILE_ITEMS {
+            return Err(profile_invalid("profile origin count is implausible"));
+        }
+        let mut local = BTreeMap::new();
+        for _ in 0..origin_count {
+            let origin = cursor.string()?;
+            if origin.is_empty() || local.contains_key(&origin) {
+                return Err(profile_invalid("profile origin is empty or duplicated"));
+            }
+            let entry_count = cursor.u32()? as usize;
+            if entry_count > MAX_PROFILE_ITEMS {
+                return Err(profile_invalid("profile entry count is implausible"));
+            }
+            let mut entries = BTreeMap::new();
+            for _ in 0..entry_count {
+                let key = cursor.string()?;
+                let value = cursor.string()?;
+                entries.insert(key, value);
+            }
+            local.insert(origin, entries);
+        }
+        if cursor.pos != cursor.bytes.len() {
+            return Err(profile_invalid("profile file has trailing bytes"));
+        }
+        Ok(Profile { cookies, local })
+    }
+}
+
+/// Save the persistent part of `cookies`/`storage` at `now` to `path`.
+pub fn save_profile(
+    path: impl AsRef<Path>,
+    cookies: &CookieJar,
+    storage: &Storage,
+    now: u64,
+) -> std::io::Result<()> {
+    Profile::capture(cookies, storage, now).save_to_path(path)
+}
+
+/// Load the profile at `path` and apply it to `cookies`/`storage` at `now`.
+/// A malformed file is refused without changing either.
+pub fn load_profile(
+    path: impl AsRef<Path>,
+    cookies: &CookieJar,
+    storage: &Storage,
+    now: u64,
+) -> std::io::Result<()> {
+    let profile = Profile::load_from_path(path)?;
+    profile.apply(cookies, storage, now);
+    Ok(())
+}
+
+fn profile_invalid(message: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message)
+}
+
+fn put_profile_str(out: &mut Vec<u8>, value: &str) {
+    out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+    out.extend_from_slice(value.as_bytes());
+}
+
+struct ProfileCursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> ProfileCursor<'a> {
+    fn take(&mut self, len: usize) -> std::io::Result<&'a [u8]> {
+        if len > self.bytes.len().saturating_sub(self.pos) {
+            return Err(profile_invalid("profile file is truncated"));
+        }
+        let slice = &self.bytes[self.pos..self.pos + len];
+        self.pos += len;
+        Ok(slice)
+    }
+
+    fn byte(&mut self) -> std::io::Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn flag(&mut self) -> std::io::Result<bool> {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(profile_invalid("profile flag is not 0 or 1")),
+        }
+    }
+
+    fn u32(&mut self) -> std::io::Result<u32> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn u64(&mut self) -> std::io::Result<u64> {
+        let bytes = self.take(8)?;
+        let mut array = [0u8; 8];
+        array.copy_from_slice(bytes);
+        Ok(u64::from_le_bytes(array))
+    }
+
+    fn string(&mut self) -> std::io::Result<String> {
+        let len = self.u32()? as usize;
+        if len > MAX_PROFILE_STRING_BYTES {
+            return Err(profile_invalid("profile string is too long"));
+        }
+        let bytes = self.take(len)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| profile_invalid("profile string is not UTF-8"))
+    }
 }
 
 #[cfg(test)]
@@ -1090,5 +1398,118 @@ mod tests {
         // The parent domain itself is still allowed.
         jar.store_set_cookie("https://example.com/", "x=1; Domain=example.com", 0)
             .unwrap();
+    }
+
+    fn profile_test_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "jawn-web-profile-{name}-{}-{}.bin",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    #[test]
+    fn profile_persists_cookies_and_local_storage_and_drops_session_state() {
+        let path = profile_test_path("roundtrip");
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            "https://example.com/",
+            "sid=abc; Path=/; Max-Age=3600; HttpOnly",
+            100,
+        )
+        .unwrap();
+        jar.store_set_cookie("https://example.com/", "session=1; Path=/", 100)
+            .unwrap();
+        let storage = Storage::new();
+        storage
+            .set_item("https://example.com", StorageArea::Local, "theme", "dark")
+            .unwrap();
+        storage
+            .set_item("https://example.com", StorageArea::Session, "tab", "3")
+            .unwrap();
+        save_profile(&path, &jar, &storage, 100).unwrap();
+
+        let restored_jar = CookieJar::new();
+        restored_jar
+            .store_set_cookie("https://stale.test/", "old=1; Max-Age=3600", 100)
+            .unwrap();
+        let restored = Storage::new();
+        restored
+            .set_item("https://stale.test", StorageArea::Local, "old", "1")
+            .unwrap();
+        load_profile(&path, &restored_jar, &restored, 200).unwrap();
+
+        assert_eq!(restored_jar.len(), 1, "session cookies are not persisted");
+        assert!(restored_jar
+            .header_for("https://example.com/", 200)
+            .contains("sid=abc"));
+        assert!(!restored_jar
+            .header_for("https://example.com/", 200)
+            .contains("session="));
+        assert!(!restored_jar
+            .header_for("https://stale.test/", 200)
+            .contains("old="));
+        assert_eq!(
+            restored.get_item("https://example.com", StorageArea::Local, "theme"),
+            Some("dark".to_string())
+        );
+        assert_eq!(
+            restored.get_item("https://example.com", StorageArea::Session, "tab"),
+            None
+        );
+        assert_eq!(
+            restored.get_item("https://stale.test", StorageArea::Local, "old"),
+            None
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn profile_drops_expired_cookies_on_load() {
+        let path = profile_test_path("expiry");
+        let jar = CookieJar::new();
+        jar.store_set_cookie("https://example.com/", "gone=1; Max-Age=10", 100)
+            .unwrap();
+        let storage = Storage::new();
+        save_profile(&path, &jar, &storage, 100).unwrap();
+        let restored_jar = CookieJar::new();
+        let restored = Storage::new();
+        load_profile(&path, &restored_jar, &restored, 200).unwrap();
+        assert!(restored_jar.is_empty());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn corrupt_profile_files_are_rejected_without_touching_state() {
+        let path = profile_test_path("corrupt");
+        fs::write(&path, b"not a profile").unwrap();
+        let jar = CookieJar::new();
+        jar.store_set_cookie("https://example.com/", "keep=1; Max-Age=3600", 100)
+            .unwrap();
+        let storage = Storage::new();
+        storage
+            .set_item("https://example.com", StorageArea::Local, "k", "v")
+            .unwrap();
+        assert!(load_profile(&path, &jar, &storage, 100).is_err());
+        assert_eq!(jar.len(), 1);
+        assert_eq!(
+            storage.get_item("https://example.com", StorageArea::Local, "k"),
+            Some("v".to_string())
+        );
+
+        let good = Profile {
+            cookies: Vec::new(),
+            local: BTreeMap::new(),
+        };
+        good.save_to_path(&path).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.truncate(bytes.len() - 1);
+        fs::write(&path, &bytes).unwrap();
+        assert!(load_profile(&path, &jar, &storage, 100).is_err());
+        assert_eq!(jar.len(), 1);
+        let _ = fs::remove_file(&path);
     }
 }
