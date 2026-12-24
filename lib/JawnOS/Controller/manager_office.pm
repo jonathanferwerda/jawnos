@@ -706,6 +706,37 @@ sub action_99964 {
 					}
 				}
 			}
+			if (exists $sheet->{'comments'}) {
+				my $comments = $sheet->{'comments'};
+				unless (ref $comments eq 'ARRAY') {
+					$office_fail->($c, 400, 'invalid', 'sheet comments must be a list');
+					return;
+				}
+				if (scalar @{ $comments } > 1000) {
+					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+					return;
+				}
+				for my $comment (@{ $comments }) {
+					my $bad_comment = 0;
+					if (ref $comment ne 'HASH') {
+						$bad_comment = 1;
+					}
+					else {
+						my @keys = sort keys %{ $comment };
+						$bad_comment = 1 if join(',', @keys) ne 'c,r,text';
+						unless ($bad_comment) {
+							my ($r, $c, $text) = @{ $comment }{qw(r c text)};
+							$bad_comment = 1 unless defined $r && !ref $r && $r =~ /^\d+$/ && $r <= 49999;
+							$bad_comment = 1 unless defined $c && !ref $c && $c =~ /^\d+$/ && $c <= 499;
+							$bad_comment = 1 unless defined $text && !ref $text && length $text <= 2000;
+						}
+					}
+					if ($bad_comment) {
+						$office_fail->($c, 400, 'invalid', 'a cell comment needs r, c and text');
+						return;
+					}
+				}
+			}
 			if (exists $sheet->{'freeze'}) {
 				my $freeze = $sheet->{'freeze'};
 				my $bad_freeze = 0;

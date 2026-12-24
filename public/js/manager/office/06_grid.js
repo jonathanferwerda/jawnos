@@ -204,6 +204,121 @@ function officeGridSanitizeMerges(sheet) {
 	return clean;
 }
 
+// Cell comments live on the sheet as a bounded list of {r,c,text}; the grid
+// marks the cell and the Comments panel lists them (context menu add/edit/
+// remove). The server shape-checks the same fields.
+function officeGridSanitizeComments(sheet) {
+	if (!sheet || typeof sheet !== 'object') { return []; }
+	if (!Array.isArray(sheet.comments)) {
+		if ('comments' in sheet) { delete sheet.comments; }
+		return [];
+	}
+	var clean = [];
+	var seen = {};
+	for (var i = 0; i < sheet.comments.length; i++) {
+		if (clean.length >= 1000) { break; }
+		var entry = sheet.comments[i];
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) { continue; }
+		var r = Math.trunc(Number(entry.r));
+		var c = Math.trunc(Number(entry.c));
+		if (!isFinite(r) || !isFinite(c) || r < 0 || c < 0 || r > 49999 || c > 499) { continue; }
+		if (typeof entry.text !== 'string' || !entry.text.trim()) { continue; }
+		var key = r + ',' + c;
+		if (seen[key] !== undefined) { clean[seen[key]] = { r: r, c: c, text: entry.text.slice(0, 2000) }; continue; }
+		seen[key] = clean.length;
+		clean.push({ r: r, c: c, text: entry.text.slice(0, 2000) });
+	}
+	if (clean.length) { sheet.comments = clean; }
+	else if ('comments' in sheet) { delete sheet.comments; }
+	return clean;
+}
+
+function officeGridCommentsOf(sheet) {
+	if (!sheet || !Array.isArray(sheet.comments)) { return []; }
+	return sheet.comments;
+}
+
+function officeGridCommentAt(sheet, r, c) {
+	var list = officeGridCommentsOf(sheet);
+	for (var i = 0; i < list.length; i++) {
+		var entry = list[i];
+		if (entry && entry.r === r && entry.c === c) { return String(entry.text || ''); }
+	}
+	return '';
+}
+
+function officeGridCellAddress(r, c) {
+	var n = Number(c) + 1;
+	var letters = '';
+	while (n > 0) {
+		var m = (n - 1) % 26;
+		letters = String.fromCharCode(65 + m) + letters;
+		n = Math.floor((n - 1) / 26);
+	}
+	return letters + (Number(r) + 1);
+}
+
+function officeGridCommentsPopulate() {
+	var panel = officePick('.office_sheet_comments_panel').first();
+	if (!panel.length) { return; }
+	panel.empty();
+	var sheet = officeGridActiveSheet();
+	var list = officeGridCommentsOf(sheet);
+	list.forEach(function(entry) {
+		if (!entry) { return; }
+		var row = $('<button>', {
+			type: 'button',
+			'class': 'office_sheet_comment_row office_sheet_variable_chip hover',
+			'data-r': String(entry.r),
+			'data-c': String(entry.c)
+		});
+		row.append($('<strong>', { text: officeGridCellAddress(entry.r, entry.c) + ': ' }));
+		row.append($('<span>', { text: String(entry.text || '') }));
+		panel.append(row);
+	});
+	if (!list.length) {
+		panel.append($('<p>', { 'class': 'office_note', text: jawnosT('No comments in this sheet.') }));
+	}
+}
+
+function officeGridCommentSet(r, c, text) {
+	var state = officeSheetEdit;
+	var sheet = officeGridActiveSheet();
+	if (!state || !sheet) { return; }
+	if (typeof officeGridCommitActive == 'function') { officeGridCommitActive(); }
+	state = officeSheetEdit;
+	sheet = officeGridActiveSheet();
+	if (!state || !sheet) { return; }
+	var clean = String(text === undefined || text === null ? '' : text).replace(/^\s+|\s+$/g, '').slice(0, 2000);
+	var list = officeGridCommentsOf(sheet).filter(function(entry) {
+		return !(entry && entry.r === r && entry.c === c);
+	}).map(function(entry) { return { r: entry.r, c: entry.c, text: entry.text }; });
+	if (clean) { list.push({ r: r, c: c, text: clean }); }
+	if (list.length) { sheet.comments = list; }
+	else if ('comments' in sheet) { delete sheet.comments; }
+	officeGridMarkDirty();
+	officeGridRenderPanes();
+	officeGridCommentsPopulate();
+	officeStatus(clean ? jawnosT('Comment saved.') : jawnosT('Comment removed.'), false);
+}
+
+function officeGridCommentPrompt(r, c) {
+	var sheet = officeGridActiveSheet();
+	if (!sheet) { return; }
+	var current = officeGridCommentAt(sheet, r, c);
+	jawnosPrompt(jawnosT('Comment for ') + officeGridCellAddress(r, c), current, function(text) {
+		officeGridCommentSet(r, c, text);
+	});
+}
+
+$(document).on('click', '.office_sheet_comment_row', function() {
+	var r = Number($(this).attr('data-r'));
+	var c = Number($(this).attr('data-c'));
+	if (isFinite(r) && isFinite(c) && typeof officeGridSelect == 'function') {
+		officeGridSelect(r, c);
+	}
+});
+
 function officeGridMergeAt(sheet, r, c) {
 	if (!sheet || !Array.isArray(sheet.merges)) { return null; }
 	var rr = Number(r);
@@ -220,6 +335,7 @@ function officeGridSanitizeSheet(sheet) {
 	officeGridSanitizeColWidths(sheet);
 	officeGridSanitizeFreeze(sheet);
 	officeGridSanitizeMerges(sheet);
+	officeGridSanitizeComments(sheet);
 	if (Array.isArray(sheet.rows)) {
 		sheet.rows.forEach(function(row, r) {
 			if (!Array.isArray(row)) { return; }
@@ -1229,6 +1345,8 @@ function officeGridRenderCellsInto(paneEl, r1, r2, c1, c2, prefix) {
 						height: ((ir2 - ir1 + 1) * officeGridRowH) + 'px'
 					});
 				officeGridApplyCellStyleCss(placeholder, anchorRaw);
+				var anchorComment = officeGridCommentAt(sheet, slaveMerge.r1, slaveMerge.c1);
+				if (anchorComment) { placeholder.addClass('office_grid_has_comment').attr('title', anchorComment); }
 				$pane.append(placeholder);
 				continue;
 			}
@@ -1258,6 +1376,8 @@ function officeGridRenderCellsInto(paneEl, r1, r2, c1, c2, prefix) {
 					height: cellHeight + 'px'
 				});
 			officeGridApplyCellStyleCss(cell, rawCell);
+			var cellComment = officeGridCommentAt(sheet, rr, cc);
+			if (cellComment) { cell.addClass('office_grid_has_comment').attr('title', cellComment); }
 			$pane.append(cell);
 		}
 	}
@@ -2439,6 +2559,7 @@ function officeGridOpenContextMenu(r, c, clientX, clientY) {
 	var activeSheetNow = officeGridActiveSheet();
 	var activeMerge = officeGridMergeAt(activeSheetNow, r, c);
 	var isMergeSlave = !!(activeMerge && !(r === activeMerge.r1 && c === activeMerge.c1));
+	var currentComment = officeGridCommentAt(activeSheetNow, r, c);
 	var currentStyle = (raw && typeof raw === 'object' && raw.style && typeof raw.style === 'object' && !Array.isArray(raw.style)) ? raw.style : {};
 	var freezeNow = officeGridFreezeOf(activeSheetNow);
 	var colorInputValue = function(value) {
@@ -2491,6 +2612,13 @@ function officeGridOpenContextMenu(r, c, clientX, clientY) {
 		{ label: jawnosT('Copy'), pick: function() { officeGridCopyAction(false); } },
 		{ label: jawnosT('Cut'), disabled: isMergeSlave, pick: function() { officeGridCopyAction(true); } },
 		{ label: jawnosT('Paste'), disabled: pasteDisabled, pick: function() { officeGridPasteAction(); } },
+		{
+			label: jawnosT('Comment'),
+			children: [
+				{ label: currentComment ? jawnosT('Edit comment') : jawnosT('Add comment'), pick: function() { officeGridCommentPrompt(r, c); } },
+				{ label: jawnosT('Remove comment'), disabled: !currentComment, pick: function() { officeGridCommentSet(r, c, ''); } }
+			]
+		},
 		{ sep: true },
 		{
 			label: jawnosT('Format'),

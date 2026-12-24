@@ -649,7 +649,11 @@ cross a freeze line) render as sticky overlays in the single scroller, and colum
 pitch the window maths was built on. Styles and freeze panes deliberately do not travel
 into XLSX files (the vendored writer emits neither; the export status says so). Server
 validation caps merges at 256/sheet with blank-slave and overlap checks. Still open:
-charts/pivots, hidden rows/columns, comments, and on-disk Office exports.
+charts/pivots, hidden rows/columns, and on-disk Office exports.
+**Spreadsheet comments (2026-12-23):** a sheet carries a bounded `comments` list
+`[{r,c,text}]` (validated server-side, 1000/sheet, 2000 chars each); the cell menu Comment
+adds, edits or removes one, a red corner marks the cell, and the sheet bar Comments panel lists
+them and selects the cell.
 
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
@@ -841,7 +845,8 @@ PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy wi
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
 asset-backed image uploads are in the tree, Writer comments/footnotes display read-only in the
-Notes panel, and floating pictures keep their Word alignment; remaining named work lives in Phase 5
+Notes panel, floating pictures keep their Word alignment, and sheet cell comments have their menu
+and Comments panel; remaining named work lives in Phase 5
 (remote reads and Guide actions' live behaviour). Document search, templates, revision retention,
 asset GC and document history with conflict review are in: the Office ribbon searches house
 documents by title and text and lists stored revisions (conflict copies marked, Restore brings one

@@ -660,6 +660,11 @@ function officeSheetBlankOpen(uuid, onDone) {
 		.attr('hint', jawnosT('Variables'))
 		.prop('disabled', true)
 		.appendTo(tabs);
+	var commentsButton = $('<button class="hover office_sheet_comments"></button>')
+		.text(jawnosT('Comments'))
+		.attr('hint', jawnosT('Comments'))
+		.prop('disabled', true)
+		.appendTo(tabs);
 	var reloadButton = $('<button class="hover office_sheet_reload"></button>')
 		.text(jawnosT('Reload'))
 		.attr('hint', jawnosT('Reload'))
@@ -683,6 +688,7 @@ function officeSheetBlankOpen(uuid, onDone) {
 		.on('click', function() { officeSheetPrint(); })
 		.appendTo(tabs);
 	var variablesPanel = $('<div class="office_sheet_variables_panel"></div>').hide().appendTo(tabs);
+	var commentsPanel = $('<div class="office_sheet_comments_panel office_sheet_variables_panel"></div>').hide().appendTo(tabs);
 	variablesButton.on('mousedown', function(e) { e.preventDefault(); });
 	variablesButton.on('click', function() {
 		if (!officeSheetEdit) { return; }
@@ -694,10 +700,17 @@ function officeSheetBlankOpen(uuid, onDone) {
 			officeGridFetchVariables(officeSheetEdit.uuid);
 		}
 	});
+	commentsButton.on('click', function() {
+		if (!officeSheetEdit) { return; }
+		if (commentsPanel.is(':visible')) { commentsPanel.hide(); return; }
+		if (typeof officeGridCommentsPopulate == 'function') { officeGridCommentsPopulate(); }
+		commentsPanel.show();
+	});
 	var setButtons = function(enabled) {
 		saveButton.prop('disabled', !enabled);
 		recalculateButton.prop('disabled', !enabled);
 		variablesButton.prop('disabled', !enabled);
+		commentsButton.prop('disabled', !enabled);
 		xlsxExportButton.prop('disabled', !enabled);
 		xlsxAttachButton.prop('disabled', !enabled);
 		printButton.prop('disabled', !enabled);
@@ -870,6 +883,11 @@ function officeSheetPreview(file, win) {
 					.text(jawnosT('Variables'))
 					.prop('disabled', true)
 					.appendTo(tabs);
+				var commentsButton = $('<button class="hover office_sheet_comments"></button>')
+					.text(jawnosT('Comments'))
+					.attr('hint', jawnosT('Comments'))
+					.prop('disabled', true)
+					.appendTo(tabs);
 				var reloadButton = $('<button class="hover office_sheet_reload"></button>')
 					.text(jawnosT('Reload'))
 					.hide()
@@ -927,6 +945,9 @@ function officeSheetPreview(file, win) {
 				var variablesPanel = $('<div class="office_sheet_variables_panel"></div>')
 					.hide()
 					.appendTo(tabs);
+				var commentsPanel = $('<div class="office_sheet_comments_panel office_sheet_variables_panel"></div>')
+					.hide()
+					.appendTo(tabs);
 				variablesButton.on('mousedown', function(e) { e.preventDefault(); });
 				variablesButton.on('click', function() {
 					if (!officeSheetEdit) { return; }
@@ -941,6 +962,12 @@ function officeSheetPreview(file, win) {
 						officeGridFetchVariables(officeSheetEdit.uuid);
 					}
 				});
+				commentsButton.on('click', function() {
+					if (!officeSheetEdit) { return; }
+					if (commentsPanel.is(':visible')) { commentsPanel.hide(); return; }
+					if (typeof officeGridCommentsPopulate == 'function') { officeGridCommentsPopulate(); }
+					commentsPanel.show();
+				});
 				var renderPreview = function() {
 					officeWindowBind(w);
 					officeSheetMode = 'preview';
@@ -951,8 +978,10 @@ function officeSheetPreview(file, win) {
 					saveButton.prop('disabled', true);
 					recalculateButton.prop('disabled', true);
 					variablesButton.prop('disabled', true);
+					commentsButton.prop('disabled', true);
 					setXlsxButtonsEnabled(!!officeSheetEdit);
 					variablesPanel.hide();
+					commentsPanel.hide();
 					if (officeSheetEdit && officeSheetEdit.conflict) { reloadButton.show(); } else { reloadButton.hide(); }
 					officePreviewBody().empty().append(tabs).append(scroll);
 					show(currentSheet);
@@ -967,6 +996,7 @@ function officeSheetPreview(file, win) {
 					saveButton.prop('disabled', false);
 					recalculateButton.prop('disabled', false);
 					variablesButton.prop('disabled', false);
+					commentsButton.prop('disabled', false);
 					setXlsxButtonsEnabled(true);
 					if (officeSheetEdit.conflict) { reloadButton.show(); } else { reloadButton.hide(); }
 					var mount = $('<div id="office_grid_mount"></div>');
