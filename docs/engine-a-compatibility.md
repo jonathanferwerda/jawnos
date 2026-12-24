@@ -356,6 +356,9 @@ is green; their builds are comparisons, not the base.
    **A5 trust policy landed 2026-12-23:** `src/trust.rs` records HSTS and
    upgrades HTTP targets, blocks mixed content from a secure context and
    answers secure-context checks; `Network` applies it to `fetch`.
+   **A5 CORS preflight landed 2026-12-23:** `Network::fetch` preflights
+   cross-origin non-simple requests with `OPTIONS` and enforces the CORS allow
+   headers before sending the request.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls

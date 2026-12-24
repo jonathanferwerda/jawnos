@@ -347,6 +347,7 @@ pub enum NetError {
     SameOriginViolation { from: String, to: String },
     CorsBlocked { origin: String, url: String },
     MixedContent { page: String, target: String },
+    PreflightBlocked { origin: String, url: String, reason: String },
     Redirect(String),
     TooManyRedirects(String),
     Transport(String),
@@ -369,6 +370,11 @@ impl fmt::Display for NetError {
             NetError::MixedContent { page, target } => {
                 write!(f, "mixed content blocked: {page} loaded {target} insecurely")
             }
+            NetError::PreflightBlocked {
+                origin,
+                url,
+                reason,
+            } => write!(f, "CORS preflight blocked {url} for origin {origin}: {reason}"),
             NetError::Redirect(url) => write!(f, "redirect refused for {url}"),
             NetError::TooManyRedirects(url) => {
                 write!(f, "more than {MAX_REDIRECTS} redirects fetching {url}")
@@ -696,6 +702,20 @@ impl Network {
             if !same_origin && !matches!(method.as_str(), "GET" | "HEAD") {
                 headers.insert("origin", &page_origin.as_string());
             }
+            if !same_origin && init.mode == RequestMode::Cors {
+                let simple_method = matches!(method.as_str(), "GET" | "HEAD" | "POST");
+                let requested_headers = preflight_headers(&init.headers);
+                if !simple_method || !requested_headers.is_empty() {
+                    self.preflight(
+                        &url,
+                        page_origin,
+                        &method,
+                        &requested_headers,
+                        init.credentials,
+                        now,
+                    )?;
+                }
+            }
             let mut conditional_revalidate = false;
             if method == "GET" {
                 match self.cache.lookup("GET", &url, &headers, now) {
@@ -786,6 +806,96 @@ impl Network {
             self.remember(&response);
             return Ok(response);
         }
+    }
+
+    /// Send a CORS preflight (`OPTIONS`) and check the response allows
+    /// `method` and `requested_headers` for `page_origin`.
+    fn preflight(
+        &self,
+        url: &str,
+        page_origin: &Origin,
+        method: &str,
+        requested_headers: &[String],
+        credentials: Credentials,
+        now: u64,
+    ) -> Result<(), NetError> {
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", &page_origin.as_string());
+        headers.insert("access-control-request-method", method);
+        let requested = requested_headers.join(", ");
+        if !requested.is_empty() {
+            headers.insert("access-control-request-headers", &requested);
+        }
+        let request = HttpRequest {
+            method: "OPTIONS".to_string(),
+            url: url.to_string(),
+            headers,
+            body: Vec::new(),
+        };
+        let response = {
+            let mut transport = self.lock_transport();
+            transport.send(&request)?
+        };
+        self.trust.observe_response(url, &response.headers, now);
+        let block = |reason: &str| NetError::PreflightBlocked {
+            origin: page_origin.as_string(),
+            url: url.to_string(),
+            reason: reason.to_string(),
+        };
+        if !response.is_ok() {
+            return Err(block(&format!("preflight returned HTTP {}", response.status)));
+        }
+        let with_credentials = credentials == Credentials::Include;
+        let allow_origin = response
+            .headers
+            .get("access-control-allow-origin")
+            .unwrap_or("");
+        let origin_ok = (allow_origin == "*" && !with_credentials)
+            || allow_origin == page_origin.as_string();
+        if !origin_ok {
+            return Err(block("Access-Control-Allow-Origin does not allow the page"));
+        }
+        if with_credentials {
+            let allow_credentials = response
+                .headers
+                .get("access-control-allow-credentials")
+                .unwrap_or("");
+            if !allow_credentials.eq_ignore_ascii_case("true") {
+                return Err(block("Access-Control-Allow-Credentials is not true"));
+            }
+        }
+        let allow_methods = response
+            .headers
+            .get("access-control-allow-methods")
+            .unwrap_or("");
+        let method_ok = allow_methods.split(',').any(|item| {
+            let item = item.trim();
+            (item == "*" && !with_credentials) || item.eq_ignore_ascii_case(method)
+        });
+        if !method_ok {
+            return Err(block("Access-Control-Allow-Methods does not allow the method"));
+        }
+        if !requested_headers.is_empty() {
+            let allow_headers = response
+                .headers
+                .get("access-control-allow-headers")
+                .unwrap_or("");
+            let allowed: Vec<String> = allow_headers
+                .split(',')
+                .map(|item| item.trim().to_ascii_lowercase())
+                .collect();
+            let wildcard = allowed.iter().any(|item| item == "*") && !with_credentials;
+            if !wildcard {
+                for name in requested_headers {
+                    if !allowed.iter().any(|item| item == name) {
+                        return Err(block(
+                            "Access-Control-Allow-Headers does not allow a requested header",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Register the `__jawn_fetch*` host functions for `page_url` and evaluate
@@ -918,6 +1028,36 @@ fn check_cors(
         });
     }
     Ok(())
+}
+
+fn is_simple_header(name: &str, value: &str) -> bool {
+    match name {
+        "accept" | "accept-language" | "content-language" | "range" => true,
+        "content-type" => {
+            let mime = value
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            matches!(
+                mime.as_str(),
+                "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain"
+            )
+        }
+        _ => false,
+    }
+}
+
+fn preflight_headers(headers: &HeaderMap) -> Vec<String> {
+    let mut names: Vec<String> = headers
+        .iter()
+        .filter(|(name, value)| !is_simple_header(&name.to_ascii_lowercase(), value))
+        .map(|(name, _)| name.to_ascii_lowercase())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Resolve `reference` against the absolute `base` URL (RFC 3986 path merge
@@ -1546,6 +1686,116 @@ mod tests {
             .unwrap_err();
         let text = error.to_string().to_lowercase();
         assert!(text.contains("connect") || text.contains("transport"), "{text}");
+    }
+
+    #[test]
+    fn preflight_runs_for_non_simple_cross_origin_requests() {
+        let transport = ScriptedTransport::new(vec![
+            Ok(response(
+                204,
+                &[
+                    ("access-control-allow-origin", "https://app.test"),
+                    ("access-control-allow-methods", "PUT, POST"),
+                    ("access-control-allow-headers", "x-token, content-type"),
+                    ("access-control-allow-credentials", "true"),
+                ],
+                "",
+            )),
+            Ok(response(
+                200,
+                &[
+                    ("access-control-allow-origin", "https://app.test"),
+                    ("access-control-allow-credentials", "true"),
+                ],
+                "saved",
+            )),
+        ]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let mut init = RequestInit::default();
+        init.method = "PUT".to_string();
+        init.headers.insert("x-token", "abc");
+        init.credentials = Credentials::Include;
+        let response = network
+            .fetch(
+                "https://app.test/app",
+                "https://api.test/data",
+                &init,
+                &cookies,
+                100,
+            )
+            .unwrap();
+        assert_eq!(response.text(), "saved");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].method, "OPTIONS");
+        assert_eq!(requests[0].url, "https://api.test/data");
+        assert_eq!(requests[0].headers.get("origin"), Some("https://app.test"));
+        assert_eq!(
+            requests[0].headers.get("access-control-request-method"),
+            Some("PUT")
+        );
+        assert_eq!(
+            requests[0].headers.get("access-control-request-headers"),
+            Some("x-token")
+        );
+        assert_eq!(requests[1].method, "PUT");
+        assert_eq!(requests[1].headers.get("x-token"), Some("abc"));
+    }
+
+    #[test]
+    fn preflight_refusal_blocks_the_request() {
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            204,
+            &[
+                ("access-control-allow-origin", "https://app.test"),
+                ("access-control-allow-methods", "GET"),
+            ],
+            "",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let mut init = RequestInit::default();
+        init.method = "DELETE".to_string();
+        let error = network
+            .fetch(
+                "https://app.test/app",
+                "https://api.test/data",
+                &init,
+                &cookies,
+                100,
+            )
+            .unwrap_err();
+        match error {
+            NetError::PreflightBlocked { reason, .. } => {
+                assert!(reason.contains("Access-Control-Allow-Methods"), "{reason}");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(requests.lock().unwrap().len(), 1, "the request never ran");
+
+        // A simple cross-origin GET needs no preflight.
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("access-control-allow-origin", "*")],
+            "ok",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        network
+            .fetch(
+                "https://app.test/app",
+                "https://api.test/data",
+                &RequestInit::default(),
+                &cookies,
+                100,
+            )
+            .unwrap();
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
     }
 
     #[test]

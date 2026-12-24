@@ -871,6 +871,14 @@ channel) remain.
   `network_upgrades_hsts_targets_and_blocks_mixed_content`,
   `trust_host_functions_cross_the_runtime_seam`) and
   `t/2105-jawn-web-engine.t`.
+- **A5 CORS preflight landed 2026-12-23:** `Network::fetch` sends an `OPTIONS`
+  preflight for cross-origin non-simple requests (a method other than
+  GET/HEAD/POST or a non-simple header), validating
+  `Access-Control-Allow-Origin`, `-Methods`, `-Headers` and `-Credentials`
+  against `RequestInit` before the real request (`NetError::PreflightBlocked`);
+  simple requests skip it. Tests: the crate's preflight tests
+  (`preflight_runs_for_non_simple_cross_origin_requests`,
+  `preflight_refusal_blocks_the_request`) and `t/2105-jawn-web-engine.t`.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute

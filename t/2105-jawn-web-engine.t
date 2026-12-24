@@ -249,6 +249,8 @@ like(read_file("$crate/src/trust.rs"), qr/pub struct TrustPolicy/,
 	'the transport trust policy is present');
 like(read_file("$crate/src/trust.rs"), qr/pub const TRUST_SHIM_JS/,
 	'with an isSecureContext shim');
+like(read_file("$crate/src/net.rs"), qr/fn preflight\(/,
+	'the CORS preflight is present');
 like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
 	'the cache persists to disk');
 like(read_file("$crate/src/cache.rs"), qr/pub fn load_from_path/,
@@ -509,6 +511,8 @@ like($doc, qr/HTML RCDATA parsing landed 2026-12-23/,
 	'and records the HTML RCDATA slice');
 like($doc, qr/A5 trust policy landed 2026-12-23/,
 	'and records the trust policy slice');
+like($doc, qr/A5 CORS preflight landed 2026-12-23/,
+	'and records the CORS preflight slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -750,6 +754,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 trust policy landed 2026-12-23/,
 	'and records the trust policy slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 CORS preflight landed 2026-12-23/,
+	'and records the CORS preflight slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -1108,6 +1115,8 @@ SKIP: {
 		'the permission name parsing test ran');
 	like($out, qr/trust_policy_upgrades_hsts_and_blocks_mixed_content/,
 		'the trust policy tests ran');
+	like($out, qr/preflight_runs_for_non_simple_cross_origin_requests/,
+		'the CORS preflight tests ran');
 }
 
 SKIP: {
