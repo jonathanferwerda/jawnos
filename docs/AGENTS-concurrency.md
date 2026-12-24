@@ -176,7 +176,10 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `update --id N` changes or clears them, and `link --id N --thread NAME [--host H]` records the
   coding conversation. The fields are optional, so old job files keep reading. `complete` now
   walks `--auto-close` children recursively (cycle-guarded), so completing a root can close a
-  flagged slice tree. The Roadmap slice/prompt/thread design is `docs/roadmap-slices.md`.
+  flagged slice tree. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
+  unclaimed open child follows its source hash, a claimed child is left alone). The Roadmap
+  slice/prompt/thread design is `docs/roadmap-slices.md`.
 - **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
   this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take --status
   planning|building|testing` starts it in that phase, and `status --id N --status

@@ -1,7 +1,8 @@
 # Roadmap slices, prompts and coding threads
 
-**Status:** active — Phases 1–2 landed 2026-12-24 (job slice fields and the IDE
-Roadmap detail drawer). Phases 3–6 are the plan below.
+**Status:** active — Phases 1–3 landed 2026-12-24 (job slice fields, the IDE
+Roadmap detail drawer and the deterministic doc slicer). Phases 4–6 are the
+plan below.
 **Single home:** the IDE Claims → Roadmap tree, its slice records and the path
 from a slice to a coding thread.
 
@@ -80,19 +81,29 @@ Job ids remain eight-digit strings; thread names are limited to letters, digits,
 
 ## The rest of the system
 
-### Phase 3 — Doc slicer
+### Phase 3 — Doc slicer (landed)
 
-A deterministic reader for a roadmap job whose body names a source doc
-(`Source: docs/...` in the seeded job): parse `### Slice N — title` sections,
-mark bullets that say **landed**/**started** as landed, turn "Remaining:" and
-"Exit:" into open work and acceptance, attach `source_ref` and create children
-with `agent_jobs.pl post --parent ... --label slice`. Re-running is idempotent by
-task slug or `source_hash`; nothing is replaced while a child is claimed.
+`scripts/roadmap_slices.pl --job JOB_ID [--root DIR] [--doc FILE] [--agent ID]
+[--no-update] [--dry-run] [--json]` reads the roadmap job from
+`scripts/agent_jobs.pl`, takes the source doc from its `Source: docs/...` body
+line (or `--doc`), and parses `### Slice N — title` sections:
 
-The compositor roadmap (`docs/compositor-backed-engine.md` §4) is the first
-example: Slice 0–4 become children of job `00000005`. Because the doc mixes
-landed evidence with future plans, the slicer produces the skeleton and hands
-the open slice to Phase 4.
+- each section becomes a child job under the roadmap job, labelled `slice`,
+  with `task` `<parent-task>-slice-N`, `order` N, `source_ref`
+  `docs/...#slice-N`, `generated_by` `doc-slicer` and `source_hash` from the
+  section text;
+- bullets marked **landed**/**started**/**staged** are summarised as landed;
+  the remaining bullets and the `Exit:` line become the open-work body and
+  `acceptance`;
+- re-running is idempotent: a child with the same task or `source_ref` is
+  skipped, and an unclaimed open child is updated only when its source hash
+  changed; a claimed, in-progress or done child is never replaced;
+- `--dry-run` prints the plan and writes nothing.
+
+The compositor roadmap (`docs/compositor-backed-engine.md` §4) is the first real
+tree: Slice 0–6 become children of job `00000005`. Because the doc mixes landed
+evidence with future plans, the slicer produces the skeleton and hands the open
+slices to Phase 4.
 
 ### Phase 4 — Model decomposition
 
@@ -131,16 +142,19 @@ the parent's slice count reflects the tree.
 ## First example
 
 `00000005` (`Roadmap: compositor-backed-engine (active)`) is the first roadmap
-used in IDE → Claims → Roadmap. Its source doc lists Slice 0–4, with Slice 4
-covering `jawn-web` and Slice 1 the `jawn-ui` spine. The first slice tree under
-that root is the roadmap-slices work itself: phases from this document, with
-`paths`, `acceptance` and `verify` filled so each can become a coding prompt.
+used in IDE → Claims → Roadmap, sliced by `scripts/roadmap_slices.pl` into its
+Slice 0–6 children (Slice 4 covers `jawn-web`, Slice 1 the `jawn-ui` spine).
+The roadmap-slices work itself is also a slice tree under job `00000014`
+(`Roadmap: roadmap-slices (active)`): phases 1–3 landed, phases 4–6 open, with
+a nested level under Phase 3 and Phase 4.
 
 ## Verification
 
 - Job script fields, tree/children/update/link and recursive auto-close:
   `t/2120-agent-jobs-board.t`.
 - Board view fields, detail route, templates and drawer wiring:
-  `t/464-intelligence-app.t`, `t/1194-ide-agent-mode.t`,
-  `t/2144-roadmap-slices.t`.
+  `t/464-intelligence-app.t`, `t/1194-ide-agent-mode.t`.
+- Doc slicer and the roadmap-slices system: `t/2144-roadmap-slices.t`
+  (temp-repo fixture covering parsing, Exit acceptance, idempotence, claimed
+  protection and dry-run).
 - Help topic: `perl/help/topics_apps.pl` (topic `ide`), `t/11-help.t`.

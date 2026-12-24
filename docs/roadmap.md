@@ -104,7 +104,7 @@ this file; an existing task slug is skipped.
 | Doc | Status | Read it for |
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows native install (current work); macOS deferred (D10) |
-| `docs/roadmap-slices.md` | **active** | IDE Roadmap detail, slice tree, prompts and coding threads: Phases 1–2 landed, doc slicer and model decomposition next |
+| `docs/roadmap-slices.md` | **active** | IDE Roadmap detail, slice tree, prompts and coding threads: Phases 1–3 landed, model decomposition next |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
 | `docs/compositor-backed-engine.md` | **active** | A web-engine destination, B checkpoint, Rust engine spine, per-window surfaces, slices and CPU targets |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
