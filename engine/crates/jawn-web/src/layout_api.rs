@@ -102,6 +102,7 @@ fn text_align_name(align: TextAlign) -> &'static str {
         TextAlign::Left => "left",
         TextAlign::Center => "center",
         TextAlign::Right => "right",
+        TextAlign::Justify => "justify",
     }
 }
 

@@ -1722,5 +1722,17 @@ like($doc, qr/A3 flex and grid align-self and order landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 flex and grid align-self and order landed 2026-12-24/,
 	'and the acceptance plan records the align-self/order slice');
+# A3 text-align justify slice.
+like(read_file("$root/engine/crates/jawn-ui/src/text.rs"), qr/Justify,/,
+	'TextAlign models justify');
+like(read_file("$crate/src/style.rs"), qr/TextAlign::Justify/,
+	'and the stylesheet parses text-align: justify');
+like(read_file("$crate/src/layout.rs"), qr/extra_per_space/,
+	'and layout distributes free space across justified spaces');
+like($doc, qr/A3 text-align justify landed 2026-12-24/,
+	'and the design note records text-align justify');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text-align justify landed 2026-12-24/,
+	'and the acceptance plan records text-align justify');
 
  done_testing();

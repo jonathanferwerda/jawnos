@@ -42,6 +42,8 @@ pub enum TextAlign {
     Left,
     Center,
     Right,
+    /// Justified lines fill their bounds; layout distributes the extra width.
+    Justify,
 }
 
 impl Default for TextAlign {
@@ -1059,6 +1061,7 @@ pub fn draw_text_styled<R: RenderTarget + ?Sized>(
             TextAlign::Left => 0,
             TextAlign::Center => (bounds.width - line_px) / 2,
             TextAlign::Right => bounds.width - line_px,
+            TextAlign::Justify => 0,
         };
         let origin_x = bounds.x + align_offset.max(0);
         for glyph in &glyphs {
@@ -1433,6 +1436,15 @@ mod tests {
         assert_eq!(left_min, 0);
         assert_eq!(center_min, left_min + (20 - width) / 2);
         assert_eq!(right_min, left_min + 20 - width);
+        let mut justify = FrameBuffer::new(20, 10);
+        draw_text_styled(
+            &mut justify,
+            Rect::new(0, 0, 20, 10),
+            "A",
+            &style.with_align(TextAlign::Justify),
+            Color::WHITE,
+        );
+        assert_eq!(inked_columns(&justify).0, left_min);
     }
 
     #[test]

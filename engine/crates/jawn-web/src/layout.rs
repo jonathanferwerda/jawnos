@@ -2471,16 +2471,43 @@ impl LineState {
         recorder: &BoxRecorder,
         out: &mut Vec<Node>,
     ) -> i32 {
+        let mut extra_per_space = 0;
+        let mut extra_remainder = 0;
+        let mut spaces_seen = 0;
+        if align == TextAlign::Justify {
+            let spaces = self
+                .pieces
+                .iter()
+                .filter(|piece| piece.nodes.is_none() && piece.text == " ")
+                .count();
+            let extra = (available - self.width).max(0);
+            if spaces > 0 && extra > 0 {
+                extra_per_space = extra / spaces as i32;
+                extra_remainder = extra % spaces as i32;
+            }
+        }
         let offset = match align {
-            TextAlign::Left => 0,
+            TextAlign::Left | TextAlign::Justify => 0,
             TextAlign::Center => (available - self.width) / 2,
             TextAlign::Right => available - self.width,
         }
         .max(0);
         let mut cursor = x + offset;
         let mut placed: Vec<(i32, Piece)> = Vec::new();
-        for piece in self.pieces {
+        for mut piece in self.pieces {
             let start = cursor;
+            if align == TextAlign::Justify
+                && piece.nodes.is_none()
+                && piece.text == " "
+                && (extra_per_space > 0 || spaces_seen < extra_remainder)
+            {
+                let mut add = extra_per_space;
+                if spaces_seen < extra_remainder {
+                    add += 1;
+                }
+                spaces_seen += 1;
+                piece.width += add;
+            }
             cursor += piece.width;
             placed.push((start, piece));
         }
@@ -2865,7 +2892,20 @@ fn layout_inline(
         }
     }
     if !current.pieces.is_empty() || emitted == 0 {
-        cursor += current.finish(line_x, y + cursor, line_width, align, spans, recorder, out);
+        let final_align = if align == TextAlign::Justify {
+            TextAlign::Left
+        } else {
+            align
+        };
+        cursor += current.finish(
+            line_x,
+            y + cursor,
+            line_width,
+            final_align,
+            spans,
+            recorder,
+            out,
+        );
     }
     cursor
 }
@@ -4311,6 +4351,29 @@ mod tests {
         // .first sorts second into column 2 with the container's start alignment.
         assert_eq!(frame.pixel(10, 0), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(10, 12), Color::WHITE);
+    }
+
+    #[test]
+    fn text_align_justify_spreads_words_on_wrapped_lines() {
+        let document = parse("<p class=\"j\">aa bb cc dd</p>");
+        let sheet = StyleSheet::parse(".j { width: 40px; text-align: justify; }");
+        let scene = render_scene(&document, &sheet, 60, 80);
+        let texts = scene_text_nodes(&scene);
+        let rect_of = |word: &str| {
+            texts
+                .iter()
+                .find(|(_, text, _, _)| text == word)
+                .map(|(rect, _, _, _)| *rect)
+                .unwrap_or_else(|| panic!("missing word {word}"))
+        };
+        // "aa bb" fills the 40px line: the extra 13px goes into its one space.
+        let bb = rect_of("bb");
+        assert_eq!(bb.x, 29);
+        assert_eq!(bb.x + bb.width, 40);
+        // The last line ("cc dd") is not justified.
+        let dd = rect_of("dd");
+        assert_eq!(dd.x, 16);
+        assert!(dd.y > 0);
     }
 
     #[test]

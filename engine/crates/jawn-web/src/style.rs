@@ -1002,6 +1002,7 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "left" | "start" => style.text_align = TextAlign::Left,
             "center" => style.text_align = TextAlign::Center,
             "right" | "end" => style.text_align = TextAlign::Right,
+            "justify" => style.text_align = TextAlign::Justify,
             _ => {}
         },
         "text-transform" => match value.to_ascii_lowercase().as_str() {
@@ -2506,6 +2507,13 @@ mod tests {
         let child = compute_style(&el("span", &[]), &[], &a, &StyleSheet::parse(""));
         assert_eq!(child.align_self, None);
         assert_eq!(child.order, 0);
+    }
+
+    #[test]
+    fn parses_text_align_justify() {
+        let sheet = StyleSheet::parse("p { text-align: justify; }");
+        let style = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.text_align, TextAlign::Justify);
     }
 
     #[test]

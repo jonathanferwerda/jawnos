@@ -2727,3 +2727,13 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `flex_order_and_align_self_override_container_alignment`,
   `grid_order_and_align_self_override_container_alignment` and
   `t/2105-jawn-web-engine.t`.
+
+- **A3 text-align justify landed 2026-12-24:** `jawn-ui` `TextAlign` adds
+  `Justify` (single-line shaped drawing treats it as left); `src/style.rs`
+  parses `text-align: justify`; `src/layout_api.rs` reports it; `src/layout.rs`
+  distributes a wrapped line's free space across its collapsed spaces so the
+  line fills the available width, leaving the final line left-aligned. Tests:
+  `jawn-ui`'s `alignment_offsets_each_line_inside_bounds`, the crate's
+  `parses_text_align_justify`,
+  `text_align_justify_spreads_words_on_wrapped_lines` and
+  `t/2105-jawn-web-engine.t`.
