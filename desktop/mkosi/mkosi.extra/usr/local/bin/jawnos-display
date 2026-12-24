@@ -13,6 +13,7 @@
 #   jawnos-display                 # once: fix outputs with no working mode
 #   jawnos-display --list          # show outputs and the modes they offer
 #   jawnos-display --cycle         # move to the next safe mode and print it
+#   jawnos-display --scale 1.5     # set the focused output's scale factor
 #   jawnos-display --watch         # keep checking (run in a terminal)
 #
 # Safe modes are tried in this order:
@@ -49,6 +50,7 @@ fi
 
 ACTION=once
 INTERVAL=${JAWNOS_DISPLAY_INTERVAL:-5}
+SCALE=
 QUIET_NOOP=no
 
 LOG=/var/log/jawnos-display.log
@@ -66,10 +68,12 @@ fi
 usage() {
     cat >&2 <<'EOF'
 usage: jawnos-display [--once|--list|--cycle|--watch [--interval SECONDS]]
+                      [--scale S]
 
   --once       bring up outputs with no working mode (default)
   --list       print outputs and the modes they offer
   --cycle      move to the next safe mode and print it
+  --scale S    set the focused output's scale factor (0.5..4)
   --watch      keep checking; run it in a terminal, not from the Sway config
   --interval   seconds between --watch checks (default 5)
 EOF
@@ -149,8 +153,14 @@ for o in rows:
         s = str(m or "").strip()
         if s and s not in modes:
             modes.append(s)
+    try:
+        scale_number = float(o.get("scale") or 1)
+        scale = ("%g" % scale_number)
+    except (TypeError, ValueError):
+        scale = "1"
+    transform = str(o.get("transform") or "normal").strip() or "normal"
     print("\x1f".join([name, "ok" if (active and cur != "-") else "needs",
-                      cur, ",".join(modes), "0"]))
+                      cur, ",".join(modes), "0", scale, transform]))
 '
 
 wayland_outputs() {
@@ -355,7 +365,7 @@ compositor_outputs() {
 
 compositor_current_mode() {
     wanted=$1
-    compositor_outputs 2>/dev/null | while IFS="$SEP" read -r n status cur modes focused; do
+    compositor_outputs 2>/dev/null | while IFS="$SEP" read -r n status cur modes focused scale transform; do
         if [ "$n" = "$wanted" ]; then
             printf '%s\n' "$cur"
             return 0
@@ -398,7 +408,7 @@ compositor_once() {
     info=$(compositor_outputs) || return 1
     changed=0
     failed=0
-    while IFS="$SEP" read -r name status cur modes focused; do
+    while IFS="$SEP" read -r name status cur modes focused scale transform; do
         [ -n "$name" ] || continue
         if [ "$status" = needs ]; then
             log "output $name has no working mode (current: $cur); trying ${SAFE_MODES}"
@@ -424,10 +434,12 @@ EOF
 
 compositor_list() {
     info=$(compositor_outputs) || return 1
-    while IFS="$SEP" read -r name status cur modes focused; do
+    while IFS="$SEP" read -r name status cur modes focused scale transform; do
         [ -n "$name" ] || continue
         printf '%s: %s' "$name" "$cur"
         [ "$status" = needs ] && printf ' (disabled or no current mode)'
+        [ -n "$scale" ] && [ "$scale" != 1 ] && printf ' [scale %s]' "$scale"
+        [ -n "$transform" ] && [ "$transform" != normal ] && printf ' [transform %s]' "$transform"
         printf '\n'
         [ -n "$modes" ] && printf '  modes: %s\n' "$(printf '%s' "$modes" | tr ',' ' ')"
     done <<EOF
@@ -440,7 +452,7 @@ compositor_cycle() {
     info=$(compositor_outputs) || return 1
     name=
     cur=-
-    while IFS="$SEP" read -r n status c modes focused; do
+    while IFS="$SEP" read -r n status c modes focused scale transform; do
         [ -n "$n" ] || continue
         if [ -z "$name" ]; then
             name=$n
@@ -463,6 +475,63 @@ EOF
     log "cycling output $name from $cur to $mode"
     compositor_enable_output "$name" || true
     compositor_try_mode "$name" "$mode" || return 1
+    return 0
+}
+
+compositor_scale() {
+    wanted=$1
+    info=$(compositor_outputs) || return 1
+    name=
+    while IFS="$SEP" read -r n status cur modes focused scale transform; do
+        [ -n "$n" ] || continue
+        if [ -z "$name" ]; then
+            name=$n
+        fi
+        if [ "$focused" = 1 ]; then
+            name=$n
+            break
+        fi
+    done <<EOF
+$info
+EOF
+    if [ -z "$name" ]; then
+        log "no outputs reported by the compositor"
+        return 1
+    fi
+    ctl=$(compositor_ctl_path) || return 1
+    if ! "$ctl" output "$name" scale "$wanted" --socket "$COMPOSITOR_SOCKET" >/dev/null 2>&1; then
+        log "output $name: scale $wanted was refused"
+        return 1
+    fi
+    log "output $name: scale $wanted"
+    printf '%s %s\n' "$name" "$wanted"
+    return 0
+}
+
+wayland_scale() {
+    wanted=$1
+    info=$(wayland_outputs) || return 1
+    name=
+    while IFS="$SEP" read -r n status cur modes focused; do
+        [ -n "$n" ] || continue
+        [ -z "$name" ] && name=$n
+        if [ "$focused" = 1 ]; then
+            name=$n
+            break
+        fi
+    done <<EOF
+$info
+EOF
+    if [ -z "$name" ]; then
+        log "no outputs reported by Sway"
+        return 1
+    fi
+    if ! swaymsg output "$name" scale "$wanted" >/dev/null 2>&1; then
+        log "output $name: scale $wanted was refused"
+        return 1
+    fi
+    log "output $name: scale $wanted"
+    printf '%s %s\n' "$name" "$wanted"
     return 0
 }
 
@@ -535,6 +604,8 @@ while [ $# -gt 0 ]; do
         --list)        ACTION=list ;;
         --cycle)       ACTION=cycle ;;
         --watch)       ACTION=watch ;;
+        --scale)       ACTION=scale; shift; SCALE=${1:-} ;;
+        --scale=*)     ACTION=scale; SCALE=${1#--scale=} ;;
         --interval)    shift; INTERVAL=${1:-5} ;;
         --interval=*)  INTERVAL=${1#--interval=} ;;
         -h|--help)     usage; exit 0 ;;
@@ -547,6 +618,12 @@ case $INTERVAL in
     ''|*[!0-9]*) INTERVAL=5 ;;
 esac
 [ "$INTERVAL" -ge 1 ] 2>/dev/null || INTERVAL=5
+
+case $ACTION in
+    scale)
+        [ -n "$SCALE" ] || { log "--scale needs a factor"; usage; exit 2; }
+        ;;
+esac
 
 if [ -S "$COMPOSITOR_SOCKET" ]; then
     SESSION=compositor
@@ -572,6 +649,13 @@ case $ACTION in
             compositor) compositor_cycle ;;
             wayland) wayland_cycle ;;
             *) x11_cycle ;;
+        esac
+        ;;
+    scale)
+        case $SESSION in
+            compositor) compositor_scale "$SCALE" ;;
+            wayland) wayland_scale "$SCALE" ;;
+            *) log "X11: output scale is not supported"; exit 1 ;;
         esac
         ;;
     watch)

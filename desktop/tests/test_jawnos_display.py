@@ -63,6 +63,19 @@ class FakeCompositor:
                     row["mode_height"] = height
                     return {"ok": True, "name": name, "mode": mode}
             return {"ok": False, "error": "no such output"}
+        if tokens[0] == "output" and len(tokens) == 4 and tokens[2] == "scale":
+            name = tokens[1]
+            try:
+                scale = float(tokens[3])
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "bad scale (want 0.5..4)"}
+            if not (0.5 <= scale <= 4.0):
+                return {"ok": False, "error": "bad scale (want 0.5..4)"}
+            for row in self.outputs:
+                if row["name"] == name:
+                    row["scale"] = scale
+                    return {"ok": True, "name": name, "scale": scale}
+            return {"ok": False, "error": "no such output"}
         return {"ok": False, "error": "unknown command"}
 
     def _serve(self):
@@ -91,7 +104,8 @@ class FakeCompositor:
         self.dir.cleanup()
 
 
-def output_row(name, mode, modes, x=0, y=0, w=0, h=0, scale=1.0, enabled=True):
+def output_row(name, mode, modes, x=0, y=0, w=0, h=0, scale=1.0, enabled=True,
+               transform="normal"):
     try:
         mode_w, mode_h = (int(part) for part in mode.split("x", 1))
     except (AttributeError, ValueError):
@@ -100,7 +114,8 @@ def output_row(name, mode, modes, x=0, y=0, w=0, h=0, scale=1.0, enabled=True):
         "name": name, "x": x, "y": y,
         "w": w or mode_w, "h": h or mode_h,
         "mode_width": mode_w, "mode_height": mode_h,
-        "scale": scale, "enabled": enabled, "modes": modes,
+        "scale": scale, "transform": transform, "enabled": enabled,
+        "modes": modes,
     }
 
 
@@ -147,6 +162,38 @@ class DisplayCompositorTests(unittest.TestCase):
             self.assertIn("HDMI-1: 1366x768", proc.stdout)
             self.assertIn("modes: 1366x768 1280x720", proc.stdout)
             self.assertEqual(fake.requests, ["outputs"])
+        finally:
+            fake.close()
+
+    def test_list_shows_scale_and_transform(self):
+        fake = FakeCompositor([output_row(
+            "HDMI-1", "1920x1080", ["1920x1080"], scale=1.5,
+            transform="90")])
+        try:
+            proc = self.run_display(fake, "--list")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("[scale 1.5]", proc.stdout)
+            self.assertIn("[transform 90]", proc.stdout)
+        finally:
+            fake.close()
+
+    def test_scale_sets_the_focused_output(self):
+        fake = FakeCompositor([output_row(
+            "HDMI-1", "1920x1080", ["1920x1080"])])
+        try:
+            proc = self.run_display(fake, "--scale", "1.5")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "HDMI-1 1.5")
+            self.assertIn("output HDMI-1 scale 1.5", fake.requests)
+            self.assertAlmostEqual(fake.outputs[0]["scale"], 1.5)
+        finally:
+            fake.close()
+        fake = FakeCompositor([output_row(
+            "HDMI-1", "1920x1080", ["1920x1080"])])
+        try:
+            proc = self.run_display(fake, "--scale", "9")
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("was refused", self.read_log())
         finally:
             fake.close()
 
