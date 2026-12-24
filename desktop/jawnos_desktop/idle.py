@@ -140,6 +140,7 @@ class IdleRunner:
         self.which = which
         self.log = logger or LOG
         self.source = source
+        self._warned_swayidle = False
 
     def _popen(self, argv):
         return subprocess.Popen(argv, stdin=subprocess.DEVNULL,
@@ -163,8 +164,11 @@ class IdleRunner:
                 swaylock=self.which("swaylock") or "",
                 swaymsg=self.which("swaymsg") or "")
         if args and not self.which("swayidle"):
-            self.log.warning("swayidle is not installed; idle policy unchanged")
+            if not self._warned_swayidle:
+                self.log.warning("swayidle is not installed; idle policy unchanged")
+                self._warned_swayidle = True
             return None
+        self._warned_swayidle = False
         return args
 
     def _stop_proc(self, proc):

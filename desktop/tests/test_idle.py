@@ -181,6 +181,42 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("timeout", spawned[0])
         self.assertIn("300", spawned[0])
 
+    def test_missing_swayidle_warns_once_not_every_poll(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "idle.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"screen_timeout": 5, "lock_on_sleep": 0}, handle)
+
+        class Log:
+            def __init__(self):
+                self.warnings = []
+
+            def warning(self, message, *args):
+                self.warnings.append(message % args if args else message)
+
+            def info(self, *_args):
+                pass
+
+        log = Log()
+        have = {"swayidle": False}
+
+        def which(name):
+            if name == "swayidle":
+                return "/usr/bin/swayidle" if have["swayidle"] else ""
+            return "/usr/bin/" + name
+
+        runner = idle.IdleRunner(path=path, which=which, logger=log)
+        self.assertIsNone(runner._desired())
+        self.assertIsNone(runner._desired())
+        self.assertEqual(len(log.warnings), 1)
+        self.assertIn("swayidle is not installed", log.warnings[0])
+        have["swayidle"] = True
+        self.assertIsNotNone(runner._desired())
+        have["swayidle"] = False
+        self.assertIsNone(runner._desired())
+        self.assertEqual(len(log.warnings), 2)
+
     def test_compositor_runner_uses_jawnos_lock_and_ctl(self):
         import threading
         tmp = tempfile.TemporaryDirectory()

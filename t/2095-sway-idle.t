@@ -142,6 +142,7 @@ like($idle, qr/^def swayidle_args\(config, swayidle="swayidle", swaylock=None, s
 like($idle, qr/source="sway", jawnos_lock=None, compositor_ctl=None\).*$/ms,
 	'and a compositor source with the padlock lock and DPMS control');
 like($idle, qr/before-sleep/, 'a sleep lock is an swayidle event');
+like($idle, qr/_warned_swayidle/, 'a missing swayidle is reported once, not every poll');
 like($idle, qr/dpms off/, 'the screen timeout turns DPMS off');
 like($idle, qr/dpms on/, 'and resume turns it back on');
 like($idle, qr/jawnos-lock/, 'the compositor timeout locks with jawnos-lock');
