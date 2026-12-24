@@ -1060,6 +1060,16 @@ channel) remain.
   the crate's forms test
   (`click_at_carries_coordinates_and_applies_defaults`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 SubmitEvent submitter and image coordinates started 2026-12-23:**
+  `Event` gains `submitter` (`SubmitEvent.submitter`, `with_submitter`);
+  `submit_form_with` sets it on the dispatched `submit` event,
+  `submit_form_at(form, submitter, x, y)` adds `name.x`/`name.y` entries for
+  an `<input type="image">` submitter (replacing the single-pair
+  `submitter_entry`, with `0,0` when no click point is given), and `click_at`
+  on an image submits with the click coordinates. Tests: the crate's
+  events/forms tests (`submitter_rides_the_submit_event`,
+  `submit_event_carries_submitter_and_image_coordinates`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

@@ -284,6 +284,9 @@ is green; their builds are comparisons, not the base.
    `click` with `client_x`/`client_y`, `button` and a buttons bitmask,
    forwards the pointer fields through label activation and applies the same
    default actions and `preventDefault` handling as `click`.
+   **A2 SubmitEvent submitter and image coordinates started 2026-12-23:**
+   `Event.submitter` carries the submit button, `submit_form_at` adds image
+   `name.x`/`name.y` entries and `click_at` on an image uses the click point.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

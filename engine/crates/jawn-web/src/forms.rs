@@ -1195,11 +1195,18 @@ impl Dom {
 
     /// The successful controls plus the submitter's name/value pair when given.
     pub fn form_data_with(&self, form: NodeId, submitter: Option<NodeId>) -> Vec<(String, String)> {
+        self.form_data_with_point(form, submitter, None)
+    }
+
+    fn form_data_with_point(
+        &self,
+        form: NodeId,
+        submitter: Option<NodeId>,
+        image_point: Option<(i32, i32)>,
+    ) -> Vec<(String, String)> {
         let mut data = self.form_data(form);
         if let Some(button) = submitter {
-            if let Some(entry) = self.submitter_entry(button) {
-                data.push(entry);
-            }
+            data.extend(self.submitter_entries(button, image_point));
         }
         data
     }
@@ -1352,6 +1359,27 @@ impl Dom {
     /// name/value pair joins the data and its `formaction`/`formmethod`/
     /// `formenctype`/`formtarget` attributes override the form's.
     pub fn submit_form_with(&mut self, form: NodeId, submitter: Option<NodeId>) -> Option<FormSubmission> {
+        self.submit_form_point(form, submitter, None)
+    }
+
+    /// Submit a form with a submitter and an image click point; an
+    /// `<input type="image">` submitter contributes `name.x`/`name.y` entries.
+    pub fn submit_form_at(
+        &mut self,
+        form: NodeId,
+        submitter: NodeId,
+        client_x: i32,
+        client_y: i32,
+    ) -> Option<FormSubmission> {
+        self.submit_form_point(form, Some(submitter), Some((client_x, client_y)))
+    }
+
+    fn submit_form_point(
+        &mut self,
+        form: NodeId,
+        submitter: Option<NodeId>,
+        image_point: Option<(i32, i32)>,
+    ) -> Option<FormSubmission> {
         if self.tag(form) != Some("form") {
             return None;
         }
@@ -1360,10 +1388,11 @@ impl Dom {
         if !novalidate && !self.validate_form(form).is_empty() {
             return None;
         }
-        let event = self.dispatch_event(
-            form,
-            Event::new("submit").with_bubbles(true).with_cancelable(true),
-        );
+        let mut event = Event::new("submit").with_bubbles(true).with_cancelable(true);
+        if let Some(button) = submitter {
+            event = event.with_submitter(button);
+        }
+        let event = self.dispatch_event(form, event);
         if event.default_prevented {
             return None;
         }
@@ -1393,7 +1422,7 @@ impl Dom {
             .or_else(|| self.attr(form, "target"))
             .unwrap_or("")
             .to_string();
-        let data = self.form_data_with(form, submitter);
+        let data = self.form_data_with_point(form, submitter, image_point);
         Some(FormSubmission {
             action,
             method,
@@ -1403,9 +1432,18 @@ impl Dom {
         })
     }
 
-    /// The name/value pair a submit button contributes to its form's data.
-    fn submitter_entry(&self, node: NodeId) -> Option<(String, String)> {
-        let tag = self.tag(node)?;
+    /// The entries a submit button contributes to its form's data; an image
+    /// submitter contributes `name.x`/`name.y` (0 when no click point was given).
+    fn submitter_entries(
+        &self,
+        node: NodeId,
+        image_point: Option<(i32, i32)>,
+    ) -> Vec<(String, String)> {
+        let Some(tag) = self.tag(node) else {
+            return Vec::new();
+        };
+        let kind = self.input_type(node);
+        let is_image = tag == "input" && kind == "image";
         let is_submit = match tag {
             "button" => {
                 let kind = self
@@ -1414,15 +1452,24 @@ impl Dom {
                     .to_ascii_lowercase();
                 kind.is_empty() || kind == "submit"
             }
-            "input" => self.input_type(node) == "submit",
+            "input" => kind == "submit" || kind == "image",
             _ => false,
         };
         if !is_submit {
-            return None;
+            return Vec::new();
         }
-        let name = self.attr(node, "name")?;
+        let Some(name) = self.attr(node, "name") else {
+            return Vec::new();
+        };
         if name.is_empty() {
-            return None;
+            return Vec::new();
+        }
+        if is_image {
+            let (x, y) = image_point.unwrap_or((0, 0));
+            return vec![
+                (format!("{}.x", name), x.to_string()),
+                (format!("{}.y", name), y.to_string()),
+            ];
         }
         let value = if tag == "button" {
             self.attr(node, "value")
@@ -1431,7 +1478,7 @@ impl Dom {
         } else {
             self.attr(node, "value").unwrap_or("").to_string()
         };
-        Some((name.to_string(), value))
+        vec![(name.to_string(), value)]
     }
 
     /// Reset a form's controls: dispatch a cancelable `reset`, then drop the
@@ -1527,9 +1574,14 @@ impl Dom {
                             self.dispatch_value_event(node, "change", "true");
                         }
                     }
-                    "submit" | "image" => {
+                    "submit" => {
                         if let Some(form) = self.form_owner(node) {
                             self.submit_form_with(form, Some(node));
+                        }
+                    }
+                    "image" => {
+                        if let Some(form) = self.form_owner(node) {
+                            self.submit_form_at(form, node, event.client_x, event.client_y);
                         }
                     }
                     "reset" => {
@@ -3425,5 +3477,62 @@ mod tests {
         });
         dom.click_at(go, 3, 4, 0);
         assert_eq!(*submitted.borrow(), 1);
+    }
+
+    #[test]
+    fn submit_event_carries_submitter_and_image_coordinates() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/save\"><input name=\"q\" value=\"hi\"><button id=\"go\" name=\"go\" value=\"send\" type=\"submit\">Go</button><input id=\"pic\" type=\"image\" name=\"pos\"><input id=\"noname\" type=\"image\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let pic = dom.get_element_by_id("pic").unwrap();
+        let noname = dom.get_element_by_id("noname").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = events.clone();
+        dom.add_event_listener(form, "submit", false, move |event, _| {
+            sink.borrow_mut().push(format!("{:?}", event.submitter));
+        });
+
+        let submission = dom.submit_form_with(form, Some(go)).unwrap();
+        assert_eq!(
+            submission.data,
+            vec![
+                ("q".to_string(), "hi".to_string()),
+                ("go".to_string(), "send".to_string()),
+            ]
+        );
+        assert_eq!(*events.borrow(), vec![format!("Some({go})")]);
+
+        let submission = dom.submit_form_at(form, pic, 12, 34).unwrap();
+        assert_eq!(
+            submission.data,
+            vec![
+                ("q".to_string(), "hi".to_string()),
+                ("pos.x".to_string(), "12".to_string()),
+                ("pos.y".to_string(), "34".to_string()),
+            ]
+        );
+        assert_eq!(events.borrow().last(), Some(&format!("Some({pic})")));
+
+        let submission = dom.submit_form_at(form, noname, 5, 6).unwrap();
+        assert_eq!(
+            submission.data,
+            vec![("q".to_string(), "hi".to_string())],
+            "an unnamed image adds no entries"
+        );
+        assert_eq!(events.borrow().last(), Some(&format!("Some({noname})")));
+
+        events.borrow_mut().clear();
+        dom.click_at(pic, 7, 8, 0);
+        assert_eq!(events.borrow().last(), Some(&format!("Some({pic})")));
+
+        let object = dom.form_data_object_with(form, Some(pic));
+        assert_eq!(object.get("pos.x"), Some("0"), "no click point defaults to 0,0");
+        assert_eq!(object.get("pos.y"), Some("0"));
+
+        let submission = dom.submit_form(form).unwrap();
+        assert_eq!(submission.data, vec![("q".to_string(), "hi".to_string())]);
+        assert_eq!(events.borrow().last(), Some(&"None".to_string()));
     }
 }

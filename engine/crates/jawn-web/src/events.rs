@@ -110,6 +110,8 @@ pub struct Event {
     pub pointer_type: Option<String>,
     /// Whether this pointer is the primary pointer.
     pub is_primary: Option<bool>,
+    /// The submit button that triggered a `submit` event (`SubmitEvent.submitter`).
+    pub submitter: Option<NodeId>,
 }
 
 impl Event {
@@ -143,6 +145,7 @@ impl Event {
             pointer_id: None,
             pointer_type: None,
             is_primary: None,
+            submitter: None,
         }
     }
 
@@ -218,6 +221,11 @@ impl Event {
         self.pointer_id = Some(id);
         self.pointer_type = Some(kind.to_string());
         self.is_primary = Some(primary);
+        self
+    }
+
+    pub fn with_submitter(mut self, submitter: NodeId) -> Event {
+        self.submitter = Some(submitter);
         self
     }
 
@@ -748,5 +756,21 @@ mod tests {
         assert_eq!(plain.buttons, 0);
         assert_eq!(plain.pointer_id, None);
         assert_eq!(plain.is_primary, None);
+    }
+
+    #[test]
+    fn submitter_rides_the_submit_event() {
+        let mut dom = Dom::parse("<form id=\"f\"><button id=\"go\">Go</button></form>");
+        let form = dom.get_element_by_id("f").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = seen.clone();
+        dom.add_event_listener(form, "submit", false, move |event, _| {
+            sink.borrow_mut()
+                .push(format!("{}:{:?}", event.kind, event.submitter));
+        });
+        let event = dom.dispatch_event(form, Event::new("submit").with_submitter(go));
+        assert_eq!(event.submitter, Some(go));
+        assert_eq!(*seen.borrow(), vec![format!("submit:Some({go})")]);
     }
 }
