@@ -162,6 +162,21 @@ eq(val(m9,0,3,1), 50, 'SUMIF numeric comparison criteria');
 eq(val(m9,0,3,2), 30, 'SUMIFS with two criteria');
 eq(val(m9,0,3,3), 40, 'SUMIF wildcard text criteria');
 
+// COUNTIF/COUNTIFS, AVERAGEIF/AVERAGEIFS and IFERROR
+var m9b = model([sheet([
+	['apple', 10], ['banana', 20], ['apple', 30],
+	[F('=COUNTIF(A1:A3,"apple")'), F('=COUNTIF(B1:B3,">=20")'), F('=COUNTIFS(A1:A3,"apple",B1:B3,">=20")'), F('=AVERAGEIF(A1:A3,"apple",B1:B3)'), F('=AVERAGEIFS(B1:B3,A1:A3,"apple")'), F('=AVERAGEIF(A1:A3,"pear",B1:B3)'), F('=IFERROR(1/0,"safe")'), F('=IFERROR(2+2,"safe")')]
+])]);
+calc(m9b);
+eq(val(m9b,0,3,0), 2, 'COUNTIF text criteria');
+eq(val(m9b,0,3,1), 2, 'COUNTIF numeric comparison');
+eq(val(m9b,0,3,2), 1, 'COUNTIFS with two criteria');
+eq(val(m9b,0,3,3), 20, 'AVERAGEIF of the matching rows');
+eq(val(m9b,0,3,4), 20, 'AVERAGEIFS over one criterion range');
+eq(val(m9b,0,3,5), '#DIV/0!', 'AVERAGEIF with no numeric match is #DIV/0!');
+eq(val(m9b,0,3,6), 'safe', 'IFERROR replaces an error');
+eq(val(m9b,0,3,7), 4, 'IFERROR passes a non-error through');
+
 // incremental recalc from a dirty cell
 var m10 = model([sheet([[1, F('=A1+1'), F('=B1+1')]])]);
 calc(m10);

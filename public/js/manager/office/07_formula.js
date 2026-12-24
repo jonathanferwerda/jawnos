@@ -1863,6 +1863,154 @@ function officeFormulaEvalSumifs(ctx, argNodes) {
 	return officeFormulaFiniteNumber(total);
 }
 
+function officeFormulaEvalCountif(ctx, argNodes) {
+	if (argNodes.length !== 2) { return officeFormulaErrorTyped('#VALUE!'); }
+	var critRange = officeFormulaRangeArgValue(ctx, argNodes[0]);
+	if (critRange.kind === 'error') { return critRange; }
+	var critTyped = officeFormulaEvalCriteriaArg(ctx, argNodes[1]);
+	if (critTyped.kind === 'error') { return critTyped; }
+	var crit = officeFormulaParseCriteria(critTyped);
+	var height = critRange.r2 - critRange.r1 + 1;
+	var width = critRange.c2 - critRange.c1 + 1;
+	var count = 0;
+	for (var dr = 0; dr < height; dr++) {
+		for (var dc = 0; dc < width; dc++) {
+			officeFormulaStep(ctx);
+			var cell = officeFormulaReadCellTyped(ctx, critRange.sheet, critRange.r1 + dr, critRange.c1 + dc);
+			if (cell.kind === 'error') { continue; }
+			if (officeFormulaCriteriaMatch(cell, crit)) { count++; }
+		}
+	}
+	return officeFormulaFiniteNumber(count);
+}
+
+function officeFormulaEvalCountifs(ctx, argNodes) {
+	if (argNodes.length < 2 || argNodes.length % 2 !== 0) { return officeFormulaErrorTyped('#VALUE!'); }
+	var pairs = [];
+	for (var i = 0; i < argNodes.length; i += 2) {
+		var critRange = officeFormulaRangeArgValue(ctx, argNodes[i]);
+		if (critRange.kind === 'error') { return critRange; }
+		var critTyped = officeFormulaEvalCriteriaArg(ctx, argNodes[i + 1]);
+		if (critTyped.kind === 'error') { return critTyped; }
+		pairs.push({
+			range: critRange,
+			height: critRange.r2 - critRange.r1 + 1,
+			width: critRange.c2 - critRange.c1 + 1,
+			criteria: officeFormulaParseCriteria(critTyped)
+		});
+	}
+	var height = pairs[0].height;
+	var width = pairs[0].width;
+	var count = 0;
+	for (var dr = 0; dr < height; dr++) {
+		for (var dc = 0; dc < width; dc++) {
+			officeFormulaStep(ctx);
+			var matched = true;
+			for (var p = 0; p < pairs.length; p++) {
+				var pair = pairs[p];
+				var critCell = officeFormulaEmptyTyped;
+				if (dr < pair.height && dc < pair.width) {
+					critCell = officeFormulaReadCellTyped(ctx, pair.range.sheet, pair.range.r1 + dr, pair.range.c1 + dc);
+				}
+				if (critCell.kind === 'error' || !officeFormulaCriteriaMatch(critCell, pair.criteria)) { matched = false; break; }
+			}
+			if (matched) { count++; }
+		}
+	}
+	return officeFormulaFiniteNumber(count);
+}
+
+function officeFormulaEvalAverageif(ctx, argNodes) {
+	if (argNodes.length !== 2 && argNodes.length !== 3) { return officeFormulaErrorTyped('#VALUE!'); }
+	var critRange = officeFormulaRangeArgValue(ctx, argNodes[0]);
+	if (critRange.kind === 'error') { return critRange; }
+	var critTyped = officeFormulaEvalCriteriaArg(ctx, argNodes[1]);
+	if (critTyped.kind === 'error') { return critTyped; }
+	var crit = officeFormulaParseCriteria(critTyped);
+	var avgRange = critRange;
+	if (argNodes.length === 3) {
+		avgRange = officeFormulaRangeArgValue(ctx, argNodes[2]);
+		if (avgRange.kind === 'error') { return avgRange; }
+	}
+	var height = critRange.r2 - critRange.r1 + 1;
+	var width = critRange.c2 - critRange.c1 + 1;
+	var total = 0;
+	var count = 0;
+	for (var dr = 0; dr < height; dr++) {
+		for (var dc = 0; dc < width; dc++) {
+			officeFormulaStep(ctx);
+			var critCell = officeFormulaReadCellTyped(ctx, critRange.sheet, critRange.r1 + dr, critRange.c1 + dc);
+			if (critCell.kind === 'error') { continue; }
+			if (!officeFormulaCriteriaMatch(critCell, crit)) { continue; }
+			var avgCell = officeFormulaReadCellTyped(ctx, avgRange.sheet, avgRange.r1 + dr, avgRange.c1 + dc);
+			if (avgCell.kind === 'error') { continue; }
+			if (avgCell.kind === 'number') {
+				total += avgCell.value;
+				count++;
+				if (!isFinite(total)) { return officeFormulaErrorTyped('#NUM!'); }
+			}
+		}
+	}
+	if (!count) { return officeFormulaErrorTyped('#DIV/0!'); }
+	return officeFormulaFiniteNumber(total / count);
+}
+
+function officeFormulaEvalAverageifs(ctx, argNodes) {
+	if (argNodes.length < 3 || argNodes.length % 2 === 0) { return officeFormulaErrorTyped('#VALUE!'); }
+	var avgRange = officeFormulaRangeArgValue(ctx, argNodes[0]);
+	if (avgRange.kind === 'error') { return avgRange; }
+	var pairs = [];
+	for (var i = 1; i < argNodes.length; i += 2) {
+		var critRange = officeFormulaRangeArgValue(ctx, argNodes[i]);
+		if (critRange.kind === 'error') { return critRange; }
+		var critTyped = officeFormulaEvalCriteriaArg(ctx, argNodes[i + 1]);
+		if (critTyped.kind === 'error') { return critTyped; }
+		pairs.push({
+			range: critRange,
+			height: critRange.r2 - critRange.r1 + 1,
+			width: critRange.c2 - critRange.c1 + 1,
+			criteria: officeFormulaParseCriteria(critTyped)
+		});
+	}
+	var height = pairs[0].height;
+	var width = pairs[0].width;
+	var total = 0;
+	var count = 0;
+	for (var dr = 0; dr < height; dr++) {
+		for (var dc = 0; dc < width; dc++) {
+			officeFormulaStep(ctx);
+			var matched = true;
+			for (var p = 0; p < pairs.length; p++) {
+				var pair = pairs[p];
+				var critCell = officeFormulaEmptyTyped;
+				if (dr < pair.height && dc < pair.width) {
+					critCell = officeFormulaReadCellTyped(ctx, pair.range.sheet, pair.range.r1 + dr, pair.range.c1 + dc);
+				}
+				if (critCell.kind === 'error' || !officeFormulaCriteriaMatch(critCell, pair.criteria)) { matched = false; break; }
+			}
+			if (!matched) { continue; }
+			var avgCell = officeFormulaReadCellTyped(ctx, avgRange.sheet, avgRange.r1 + dr, avgRange.c1 + dc);
+			if (avgCell.kind === 'error') { continue; }
+			if (avgCell.kind === 'number') {
+				total += avgCell.value;
+				count++;
+				if (!isFinite(total)) { return officeFormulaErrorTyped('#NUM!'); }
+			}
+		}
+	}
+	if (!count) { return officeFormulaErrorTyped('#DIV/0!'); }
+	return officeFormulaFiniteNumber(total / count);
+}
+
+function officeFormulaEvalIferror(ctx, argNodes) {
+	if (argNodes.length !== 2) { return officeFormulaErrorTyped('#VALUE!'); }
+	var first = officeFormulaEvalNode(ctx, argNodes[0]);
+	if (first && first.kind === 'error') { return officeFormulaEvalNode(ctx, argNodes[1]); }
+	var scalarErr = officeFormulaScalarError(first);
+	if (scalarErr) { return officeFormulaEvalNode(ctx, argNodes[1]); }
+	return first;
+}
+
 // CONCAT and CONCATENATE share this one path in this house engine (a
 // documented deviation from legacy Excel, where CONCATENATE took no ranges).
 // Ranges iterate row-major over their stored bounds; the first error in
@@ -1960,6 +2108,11 @@ function officeFormulaEvalCall(ctx, node) {
 	}
 	if (name === 'SUMIF') { return officeFormulaEvalSumif(ctx, args); }
 	if (name === 'SUMIFS') { return officeFormulaEvalSumifs(ctx, args); }
+	if (name === 'COUNTIF') { return officeFormulaEvalCountif(ctx, args); }
+	if (name === 'COUNTIFS') { return officeFormulaEvalCountifs(ctx, args); }
+	if (name === 'AVERAGEIF') { return officeFormulaEvalAverageif(ctx, args); }
+	if (name === 'AVERAGEIFS') { return officeFormulaEvalAverageifs(ctx, args); }
+	if (name === 'IFERROR') { return officeFormulaEvalIferror(ctx, args); }
 	if (name === 'VLOOKUP') { return officeFormulaEvalVlookup(ctx, args); }
 	if (name === 'INDEX') { return officeFormulaEvalIndex(ctx, args); }
 	if (name === 'MATCH') { return officeFormulaEvalMatch(ctx, args); }

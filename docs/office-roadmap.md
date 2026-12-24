@@ -359,7 +359,8 @@ The sheet is a calculator, not a grid of saved text.
 - Operators, A1 references, ranges, absolute/relative references, cross-sheet references.
 - v1 functions: `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `IF`, `AND`, `OR`, `NOT`,
   `ROUND`, `ABS`, `INT`, `MOD`, `POWER`, `SQRT`, `LEN`, `LEFT`, `RIGHT`, `MID`, `CONCAT`,
-  `CONCATENATE`, `UPPER`, `LOWER`, `TRIM`, `TODAY`, `NOW`, `DATE`, `VLOOKUP`, `INDEX`, `MATCH`.
+  `CONCATENATE`, `UPPER`, `LOWER`, `TRIM`, `TODAY`, `NOW`, `DATE`, `VLOOKUP`, `INDEX`, `MATCH`,
+  plus `SUMIF`, `SUMIFS`, `COUNTIF`, `COUNTIFS`, `AVERAGEIF`, `AVERAGEIFS` and `IFERROR`.
   The list is closed and tested; adding a function is a deliberate change.
 - Excel date serials (1900 and 1904), number formats and error values (`#DIV/0!`, `#VALUE!`,
   `#REF!`, `#NAME?`, `#N/A`).
@@ -981,7 +982,8 @@ t/office-revisions.t                     version checks and conflicts
    text/date, lookups), number formats, cell menu, XLSX import/export and grid features
    (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).
    Writer's remaining Phase 3 edges (Replace attachment, asset-backed images) have landed;
-   charts/pivots remain open. Phase 4's deck editor, `.pptx` import/export, and tables/charts/PDF
+   charts/pivots remain open. Formula breadth gained `COUNTIF`, `COUNTIFS`, `AVERAGEIF`,
+   `AVERAGEIFS` and `IFERROR` on the closed engine. Phase 4's deck editor, `.pptx` import/export, and tables/charts/PDF
    slices (above) are also in the tree, with chart-data editing and free shape placement on top.
    Phase 4 is closed out (see the Phase 4 close-out note): Writer PDF export, true full-screen
    Present mode, and nested groups verified. Asset GC landed as a dry-run script
