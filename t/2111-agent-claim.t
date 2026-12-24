@@ -324,4 +324,51 @@ like($out, qr/stop and coordinate/, 'inbox shows the high-priority text');
 is($rc, 2, 'unknown priority is refused');
 like($out, qr/priority must be normal or high/, 'refusal names the choices');
 
+# 16. Doc/prose paths are shared like hot files: overlap is reported, never refused.
+my $doc_a = "$repo/.worktrees/doc-a";
+my $doc_b = "$repo/.worktrees/doc-b";
+($rc) = git($repo, 'worktree', 'add', '-q', $doc_a, '-b', 'agent/doc-a');
+is($rc, 0, 'fixture worktree doc-a');
+($rc) = git($repo, 'worktree', 'add', '-q', $doc_b, '-b', 'agent/doc-b');
+is($rc, 0, 'fixture worktree doc-b');
+($rc, $out) = claim_cmd($doc_a, 'claim',
+	'--goal', 'doc edit a', '--paths', 'docs/AGENTS-concurrency.md,AGENTS.md', '--agent', 'agent-a');
+is($rc, 0, 'doc claim succeeds');
+like($out, qr/claimed 00000003/, 'doc claim id');
+($rc, $out) = claim_cmd($doc_b, 'claim',
+	'--goal', 'doc edit b', '--paths', 'docs/*', '--agent', 'agent-b');
+is($rc, 0, 'doc overlap is allowed');
+like($out, qr/shares doc path/, 'doc overlap is reported');
+like($out, qr/AGENTS-concurrency\.md/, 'doc overlap names the shared doc');
+like($out, qr/00000003/, 'doc overlap names the holder');
+ok(-f "$claims/00000004.json", 'doc overlap claim written');
+($rc, $out) = claim_cmd($repo, 'list');
+like($out, qr/^  DOC\s+00000003/m, 'list reports the doc overlap as DOC');
+unlike($out, qr/^  HARD\s+0000000[34]/m, 'doc overlap is not listed as HARD');
+($rc, $out) = claim_cmd($doc_a, 'check', '--paths', 'AGENTS.md');
+is($rc, 0, 'check allows a doc-only overlap');
+like($out, qr/shares doc path/, 'check reports the doc share');
+like($out, qr/doc: prose overlap/, 'check prints the doc summary');
+($rc, $out) = claim_cmd($repo, 'check', '--paths', 'AGENTS.md', '--json');
+is($rc, 0, 'check --json exits 0 on a doc overlap');
+my $doc_json = $JSON->decode($out);
+is(scalar(@{ $doc_json->{'conflicts'} }), 0, 'json conflicts empty for a doc overlap');
+ok(scalar(@{ $doc_json->{'doc'} }) >= 1, 'json doc overlaps listed');
+($rc, $out) = claim_cmd($doc_a, 'warn', '--paths', 'docs/notes.md', '--json');
+my $doc_warn = $JSON->decode($out);
+is($doc_warn->{'warnings'}[0]{'kind'}, 'doc', 'warn reports the doc kind');
+like(join(' ', @{ $doc_warn->{'warnings'}[0]{'paths'} }), qr/docs\/notes\.md/, 'warn still names the doc');
+($rc, $out) = claim_cmd($doc_b, 'claim',
+	'--goal', 'doc plus code', '--paths', 'docs/notes.md,lib/Foo.pm', '--agent', 'agent-b');
+is($rc, 0, 'claim with a doc and a free code path succeeds');
+($rc, $out) = claim_cmd($doc_a, 'claim',
+	'--goal', 'doc plus code b', '--paths', 'docs/notes.md,lib/Foo.pm', '--agent', 'agent-a');
+is($rc, 1, 'a code overlap beside a doc still refuses');
+like($out, qr/refused:/, 'mixed refusal is named');
+like($out, qr/lib\/Foo\.pm/, 'mixed refusal names the code path');
+like($out, qr/shares doc path/, 'mixed refusal still reports the doc share');
+($rc, $out) = claim_cmd($repo, 'check', '--paths', 'docs/notes.md,lib/Foo.pm');
+is($rc, 1, 'check refuses a mixed doc and code overlap');
+like($out, qr/lib\/Foo\.pm/, 'mixed check names the code path');
+
 done_testing;

@@ -31,7 +31,10 @@
 # fields passed. A claim is refused when its paths overlap a live claim of
 # another agent on a path that is not one of the hot files named in
 # docs/AGENTS-concurrency.md ("Hot files"); an overlap on only hot paths is
-# reported as hot and allowed. A claim may mark its paths shared (--shared):
+# reported as hot and allowed. Doc and prose paths (docs/, *.md, AGENTS.md,
+# .agents/, LICENSE) are reported as doc and allowed too: the docs gate makes
+# many agents edit the same tracked doc in the same commit. A claim may mark
+# its paths shared (--shared):
 # when both claims opted in, an overlap is reported as a shared co-edit and
 # allowed; one-sided --shared does not admit an overlap. --force claims over a
 # conflict and records the claim ids it overrode. Agents can leave each other a
@@ -85,6 +88,13 @@ my @HOT_TEST = (
 	qr{^t/11(?:[-.]|$)},
 	qr{^t/99(?:[-.]|$)},
 );
+
+# Doc/prose paths are shared like hot files: the docs gate makes many agents
+# edit the same tracked doc in one commit, and prose rebases cheaply, so an
+# overlap on only prose is reported ("shares doc path"), never refused.
+# Mirrors prose_rel in scripts/agent_write.pl.
+my @PROSE_PREFIX = ('docs/', '.agents/', '.shots/');
+my @PROSE_EXACT  = ('docs', '.agents', '.shots', 'LICENSE');
 
 my $cmd = 'list';
 if (@ARGV && $ARGV[0] !~ /^-/) {
@@ -170,9 +180,10 @@ A claim is live for --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL) and while
 its worktree exists. claim refreshes the claim of the worktree it runs in.
 --paths takes repo-relative files, directories or * globs; overlapping paths
 conflict unless they are only the hot files listed in
-docs/AGENTS-concurrency.md, or both claims mark their paths --shared (a
-recognized shared co-edit, reported as a shared overlap). One-sided --shared
-does not admit overlap. release with no selector removes this worktree's
+docs/AGENTS-concurrency.md, or only doc/prose paths (docs/, *.md, AGENTS.md,
+.agents/, LICENSE; reported as a doc overlap and allowed), or both claims mark
+their paths --shared (a recognized shared co-edit, reported as a shared
+overlap). One-sided --shared does not admit overlap. release with no selector removes this worktree's
 claim; --worktree PATH removes the claim of that worktree (the path the lander
 and worktree_gc use); prune removes stale ones. message leaves a note for a
 claim id, task or agent; --priority high (default normal) also makes the MCP
@@ -416,6 +427,15 @@ sub glob_to_re {
 	return qr/^$re$/;
 }
 
+sub is_prose {
+	my ($p) = @_;
+	$p = norm_path($p);
+	return 1 if $p =~ /\.md$/;
+	for my $e (@PROSE_EXACT) { return 1 if $p eq $e }
+	for my $pre (@PROSE_PREFIX) { return 1 if index($p, $pre) == 0 }
+	return 0;
+}
+
 sub path_hit {
 	my ($a, $b) = @_;
 	$a = norm_path($a);
@@ -440,7 +460,7 @@ sub claim_is_shared {
 
 sub claim_overlaps {
 	my ($a, $b) = @_;
-	my (@hard, @hot, @shared, @task);
+	my (@hard, @hot, @shared, @task, @doc);
 	my @ap = @{ $a->{'paths'} || [] };
 	my @bp = @{ $b->{'paths'} || [] };
 	my $both_shared = claim_is_shared($a) && claim_is_shared($b);
@@ -452,6 +472,8 @@ sub claim_overlaps {
 			next if $seen{$label}++;
 			if ($both_shared) {
 				push @shared, $label;
+			} elsif (is_prose($p) && is_prose($q)) {
+				push @doc, $label;
 			} elsif (is_hot($p) && is_hot($q)) {
 				push @hot, $label;
 			} else {
@@ -472,7 +494,7 @@ sub claim_overlaps {
 			}
 		}
 	}
-	return (\@hard, \@hot, \@shared, \@task);
+	return (\@hard, \@hot, \@shared, \@task, \@doc);
 }
 
 sub pad_id {
@@ -514,7 +536,7 @@ sub cmd_claim {
 	my $paths_given = (defined $opt{'paths'} && @{ $opt{'paths'} }) ? 1 : 0;
 	my @paths = split_paths(@{ $opt{'paths'} || [] });
 
-	my ($status, $claim, $hard, $hot, $shared);
+	my ($status, $claim, $hard, $hot, $shared, $doc);
 	with_lock($dir, sub {
 		my @claims = read_claims($dir);
 		my $mine;
@@ -558,23 +580,24 @@ sub cmd_claim {
 
 		fail(2, 'claim needs a non-empty --goal') if !length($c{'goal'} // '');
 
-		my (@hard, @hot, @shared);
+		my (@hard, @hot, @shared, @doc);
 		for my $other (@claims) {
 			next if ($other->{'id'} // '') eq $id;
 			next if stale_reason($other, $ttl);
-			my ($h, $w, $s, $t) = claim_overlaps(\%c, $other);
+			my ($h, $w, $s, $t, $d) = claim_overlaps(\%c, $other);
 			push @hard, { claim => $other, paths => $h, tasks => $t } if @$h || @$t;
 			push @hot,  { claim => $other, paths => $w } if @$w;
 			push @shared, { claim => $other, paths => $s } if @$s;
+			push @doc, { claim => $other, paths => $d } if @$d;
 		}
 		if (@hard && !$opt{'force'}) {
-			($status, $claim, $hard, $hot, $shared) = ('refused', \%c, \@hard, \@hot, \@shared);
+			($status, $claim, $hard, $hot, $shared, $doc) = ('refused', \%c, \@hard, \@hot, \@shared, \@doc);
 			return;
 		}
 		delete $c{'override'};
 		$c{'override'} = [ map { $_->{'claim'}{'id'} } @hard ] if @hard;
 		write_claim($dir, \%c);
-		($status, $claim, $hard, $hot, $shared) = ('ok', \%c, \@hard, \@hot, \@shared);
+		($status, $claim, $hard, $hot, $shared, $doc) = ('ok', \%c, \@hard, \@hot, \@shared, \@doc);
 	});
 
 	if ($opt{'json'}) {
@@ -582,6 +605,7 @@ sub cmd_claim {
 			ok     => $status eq 'ok' ? JSON::PP::true : JSON::PP::false,
 			claim  => $claim,
 			hot    => $hot,
+			doc    => $doc,
 			shared => $shared,
 			hard   => $hard,
 		}), "\n";
@@ -592,6 +616,7 @@ sub cmd_claim {
 		print "refused: this claim overlaps an active claim\n";
 		print_conflict($_, 'overlaps') for @$hard;
 		print_conflict($_, 'shares hot path') for @$hot;
+		print_conflict($_, 'shares doc path') for @$doc;
 		print_conflict($_, 'shares shared path') for @$shared;
 		print "  Coordinate with that claim's agent, narrow --paths, or pass --force to claim anyway.\n";
 		if (grep { $_->{'claim'}{'shared'} } @$hard) {
@@ -605,6 +630,7 @@ sub cmd_claim {
 	print "  shared: yes (co-edit opt-in)\n" if $claim->{'shared'};
 	print '  paths: ', join(', ', @{ $claim->{'paths'} || [] }), "\n" if @{ $claim->{'paths'} || [] };
 	print_conflict($_, 'shares hot path') for @$hot;
+	print_conflict($_, 'shares doc path') for @$doc;
 	print_conflict($_, 'shares shared path') for @$shared;
 	print '  override: claimed over ', join(', ', map { $_->{'claim'}{'id'} } @$hard), "\n" if @$hard;
 	exit 0;
@@ -638,12 +664,15 @@ sub compute_overlaps {
 	my @out;
 	for my $i (0 .. $#$claims) {
 		for my $j ($i + 1 .. $#$claims) {
-			my ($h, $w, $s, $t) = claim_overlaps($claims->[$i], $claims->[$j]);
+			my ($h, $w, $s, $t, $d) = claim_overlaps($claims->[$i], $claims->[$j]);
 			if (@$h || @$t) {
 				push @out, { kind => 'hard', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $h, tasks => $t };
 			}
 			if (@$w) {
 				push @out, { kind => 'hot', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $w };
+			}
+			if (@$d) {
+				push @out, { kind => 'doc', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $d };
 			}
 			if (@$s) {
 				push @out, { kind => 'shared', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $s };
@@ -722,7 +751,7 @@ sub cmd_list {
 			my $a = $by{ $o->{'a'} } || {};
 			my $b = $by{ $o->{'b'} } || {};
 			my @why = (@{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] });
-			my $label = $o->{'kind'} eq 'hard' ? 'HARD  ' : $o->{'kind'} eq 'shared' ? 'SHARED' : 'hot   ';
+			my $label = $o->{'kind'} eq 'hard' ? 'HARD  ' : $o->{'kind'} eq 'shared' ? 'SHARED' : $o->{'kind'} eq 'doc' ? 'DOC   ' : 'hot   ';
 			print "  $label  $o->{'a'} (" . ($a->{'agent'} // '?') . ' ' . ($a->{'task'} // '?') . ")"
 				. " ~ $o->{'b'} (" . ($b->{'agent'} // '?') . ' ' . ($b->{'task'} // '?') . "): "
 				. join(', ', @why) . "\n";
@@ -739,13 +768,14 @@ sub cmd_check {
 	fail(2, 'check wants --paths a,b or --task slug') unless @paths || defined $task;
 
 	my %probe = ( id => '', task => $task // '', paths => \@paths, worktree => $root, shared => $opt{'shared'} ? 1 : 0 );
-	my (@hard, @hot, @shared);
+	my (@hard, @hot, @shared, @doc);
 	for my $other (read_claims($dir)) {
 		next if stale_reason($other, $ttl);
-		my ($h, $w, $s, $t) = claim_overlaps(\%probe, $other);
+		my ($h, $w, $s, $t, $d) = claim_overlaps(\%probe, $other);
 		push @hard, { claim => $other, paths => $h, tasks => $t } if @$h || @$t;
 		push @hot,  { claim => $other, paths => $w } if @$w;
 		push @shared, { claim => $other, paths => $s } if @$s;
+		push @doc, { claim => $other, paths => $d } if @$d;
 	}
 
 	if ($opt{'json'}) {
@@ -753,6 +783,7 @@ sub cmd_check {
 			ok        => @hard ? JSON::PP::false : JSON::PP::true,
 			conflicts => \@hard,
 			hot       => \@hot,
+			doc       => \@doc,
 			shared    => \@shared,
 		}), "\n";
 		exit(@hard ? 1 : 0);
@@ -761,6 +792,7 @@ sub cmd_check {
 		print 'check: ' . scalar(@hard) . " active claim(s) overlap these paths\n";
 		print_conflict($_, 'overlaps') for @hard;
 		print_conflict($_, 'shares hot path') for @hot;
+		print_conflict($_, 'shares doc path') for @doc;
 		print_conflict($_, 'shares shared path') for @shared;
 		if (grep { $_->{'claim'}{'shared'} } @hard) {
 			print "  A holder marks its paths shared; pass --shared to co-edit if you both agree.\n";
@@ -768,9 +800,12 @@ sub cmd_check {
 		exit 1;
 	}
 	print_conflict($_, 'shares hot path') for @hot;
+	print_conflict($_, 'shares doc path') for @doc;
 	print_conflict($_, 'shares shared path') for @shared;
 	if (@shared) {
 		print 'shared: co-editing ' . join(', ', map { $_->{'claim'}{'id'} } @shared) . " active claim(s)\n";
+	} elsif (@doc) {
+		print 'doc: prose overlap with ' . join(', ', map { $_->{'claim'}{'id'} } @doc) . " active claim(s) (reported, allowed)\n";
 	} else {
 		print 'clear: no active claim on ' . join(', ', @paths) . "\n";
 	}
@@ -792,11 +827,11 @@ sub cmd_warn {
 	for my $other (read_claims($dir)) {
 		next if stale_reason($other, $ttl);
 		next if norm_path($other->{'worktree'} // '') eq $wt;
-		my ($h, $w, $s, $t) = claim_overlaps(\%self, $other);
-		my @why = (@$h, @$w, @$s, @$t);
+		my ($h, $w, $s, $t, $d) = claim_overlaps(\%self, $other);
+		my @why = (@$h, @$w, @$s, @$d, @$t);
 		next unless @why;
-		my $kind = (@$h || @$t) ? 'hard' : @$s ? 'shared' : 'hot';
-		my @paths_hit = (@$h, @$w, @$s);
+		my $kind = (@$h || @$t) ? 'hard' : @$s ? 'shared' : @$d ? 'doc' : 'hot';
+		my @paths_hit = (@$h, @$w, @$s, @$d);
 		my @tasks_hit = @$t;
 		push @warnings, {
 			id => $other->{'id'} // '',

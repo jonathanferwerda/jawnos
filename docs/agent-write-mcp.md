@@ -169,10 +169,10 @@ Tools:
   tool result) and writes a note for the other agent's inbox. Wraps
   `scripts/agent_claim.pl`; a claim is keyed to the worktree, so pass
   `worktree`, `cwd` or worktree-prefixed paths when working in a worktree, or
-  it lands on the primary checkout. A non-hot path overlap with another live
+  it lands on the primary checkout. A non-hot, non-prose path overlap with another live
   claim is refused (error result) and names the holder unless both claims pass
-  `shared` (recognized as a shared co-edit and allowed); a hot-file overlap is
-  reported as shared and allowed. Re-running `claim` in the same worktree
+  `shared` (recognized as a shared co-edit and allowed); a hot-file or doc/prose
+  overlap is reported and allowed. Re-running `claim` in the same worktree
   refreshes it.
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
   `inbox`), `paths` (array; for check, and worktree-prefixed paths pick the
@@ -181,7 +181,8 @@ Tools:
   prints the shared board (active and stale claims, every worktree with its
   claim or `(no active claim)`, and the overlaps, including `SHARED`); `check`
   is the read-only question before touching a file and returns an error result
-  when a live claim overlaps a non-hot path (unless both sides are shared);
+  when a live claim overlaps a non-hot, non-prose path (unless both sides are
+  shared); hot-file and doc/prose overlaps are reported and allowed;
   `prune` removes stale claims; `inbox` prints messages addressed to this agent
   or this worktree's claims, and a high-priority unread note is also appended
   once to this agent's next jawnos tool result. Wraps `scripts/agent_claim.pl`

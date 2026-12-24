@@ -60,7 +60,7 @@ worktree and paths the way `jawnos_write` names them:
   scope, so two threads are not one agent; CLI: `JAWNOS_AGENT`, else `user@host`), and prints its
   id. Re-running `claim` in the same worktree refreshes that claim and updates the fields passed.
 - **A conflict refuses.** `claim` refuses (exit 1, nothing written) when a live claim of another
-  agent overlaps a non-hot path or claims the same task name. It names the other claim, its agent,
+  agent overlaps a non-hot, non-prose path or claims the same task name. It names the other claim, its agent,
   goal and worktree. Coordinate through the board, narrow `--paths`, use `--shared` when both
   agents are co-editing (below), leave the holder a `message`, or use `--force` — which claims
   anyway and records `override` with the ids it overrode. One claim per worktree: another agent
@@ -70,6 +70,10 @@ worktree and paths the way `jawnos_write` names them:
   `perl/help/topics_*` and the `t/54`, `t/58`, `t/91`, `t/11`, `t/99` pins) is reported as
   `shares hot path` and allowed: nearly every task touches them, and the wave rule already
   serializes them.
+- **Docs are shared too.** An overlap on only doc/prose paths (`docs/`, `*.md`, `AGENTS.md`,
+  `.agents/`, `LICENSE`) is reported as `shares doc path` and allowed, never refused: the docs
+  gate makes many agents update the same tracked doc in one commit, and prose rebases cheaply.
+  `list` shows it as `DOC`. A claim that also overlaps a code path still refuses on that path.
 - **Shared co-editing is opt-in.** A claim with `--shared` marks its paths for concurrent work;
   another claim may overlap only when both sides carry `--shared` (the second claim passes it too).
   `list` reports that overlap as `SHARED`, `check --shared` exits 0 with `shares shared path`, and
@@ -92,8 +96,8 @@ worktree and paths the way `jawnos_write` names them:
   chart refreshing in place while the pill is open. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every
   worktree with its claim or `(no active claim)`, and the overlaps between live claims. `--json`
   gives the same as one object. `check --paths a,b` (or `--task slug`) is the read-only question
-  before touching a file; it exits 1 when a live claim overlaps a non-hot path, and reports a hot
-  share without refusing.
+  before touching a file; it exits 1 when a live claim overlaps a non-hot, non-prose path, and
+  reports a hot or doc share without refusing.
 - **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
   default 12h) or its worktree no longer exists (a landed worktree removed by the lander makes it
   stale at once). Stale claims never block a claim or a `check`, are listed apart, and `prune`
@@ -538,6 +542,9 @@ rebase immediately before running the gate:
 - `lib/JawnOS/Domain/Loader.pm`, `lib/JawnOS/Routes/`
 - `perl/language.pl`, `perl/help/topics_*`
 - shared `.ep` partials, and the `t/54` / `t/58` / `t/91` / `t/11` / `t/99` pins
+
+Doc and prose paths (`docs/`, `*.md`, `AGENTS.md`, `.agents/`, `LICENSE`) are shared without
+being listed here: an overlap on only prose is reported as `shares doc path` and allowed.
 
 ## In a worktree
 
