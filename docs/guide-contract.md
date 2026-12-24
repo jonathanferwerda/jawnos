@@ -559,3 +559,14 @@ Koho is money out; `+$` is money in), while `accounting_query` reads the
 house's own accounts and payables. The prompt tells the Guide to use those
 reads for unknown account names, dates, fees or Pay Later amounts, and never to
 invent an advance or fee amount from memory.
+
+When the phone's accessibility check is holding waiting reconcile lines, the Guide
+prompt lists them (account, date, timestamp, signed amount, movement, description
+and any suggested app or vendor) and offers the budget `record_spend` action
+even when no budget window is in front. A person can then name what a waiting
+line is in the speech bubble (for example "it's artificial intelligence, and
+vercel is another vendor"): the Guide records that line with the named category
+as `app`, the named vendor as `vendor`, the line's timestamp and a signed total.
+The record route settles the matching `record_line` suggestion card once the row
+is written, so the panel does not offer the same move twice, and the recorded
+`app`/`vendor` feeds the merchant memory for later lines.

@@ -305,4 +305,26 @@ like($body, qr/not saved in the Guide/, 'and says the screen text is not saved')
 like($body, qr/phone app and its accessibility bridge/, 'and names the phone/bridge requirement');
 like($body, qr/proposed for your confirmation/, 'and that screen actions wait for confirmation');
 
+# The speech bubble can name a waiting reconcile line's app and vendor.
+{
+	no warnings 'redefine';
+	local *subs::accessibility_suggestions_read = sub {
+		return {
+			count => 1,
+			suggestions => [ {
+				id => 'rec:vercel', kind => 'record_line', account => 'koho',
+				date => 'Dec 24, 2026', amount => -8.44, movement => 'expense',
+				line => { timestamp => 1798142400000, description => 'VERCEL 1234', amount => -8.44, movement => 'expense', app_default => 'koho' },
+			} ],
+		};
+	};
+	my $block = Manager::_guide_reconcile_block();
+	like($block, qr/RECONCILE LINES WAITING/, 'the prompt lists waiting reconcile lines');
+	like($block, qr/account koho/, 'with the line account');
+	like($block, qr/VERCEL 1234/, 'and its description');
+	like($block, qr/-8\.44/, 'and its signed amount');
+	like($block, qr/record_spend/, 'and tells the Guide to record it with record_spend');
+	like($block, qr/named vendor as "vendor"/, 'with the named vendor');
+}
+
 done_testing();

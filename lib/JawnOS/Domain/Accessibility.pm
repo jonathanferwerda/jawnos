@@ -1028,6 +1028,42 @@ sub accessibility_suggestions_write($data) {
 	return $ok;
 }
 
+# A recorded money line settles the matching reconcile card. The browser and the
+# Guide both record a waiting line into the ledger, so that write drops the
+# record_line suggestion the phone's check made for the same account, instant
+# and amount. Returns how many cards were removed.
+sub accessibility_suggestions_settle($arg = undef) {
+	$arg = {} unless ref $arg eq 'HASH';
+	my $account = (defined $arg->{'account'} && !ref $arg->{'account'}) ? "$arg->{'account'}" : '';
+	my $timestamp = (defined $arg->{'timestamp'} && !ref $arg->{'timestamp'} && "$arg->{'timestamp'}" =~ /^\d+$/) ? $arg->{'timestamp'} + 0 : 0;
+	my $amount = (defined $arg->{'amount'} && !ref $arg->{'amount'} && "$arg->{'amount'}" =~ /^-?\d+(?:\.\d+)?$/) ? $arg->{'amount'} + 0 : undef;
+	return 0 unless length $account && defined $amount;
+	my $payload = &accessibility_suggestions_read();
+	return 0 unless ref $payload eq 'HASH' && ref $payload->{'suggestions'} eq 'ARRAY';
+	my $before = scalar @{ $payload->{'suggestions'} };
+	my @keep;
+	foreach my $s (@{ $payload->{'suggestions'} }) {
+		next unless ref $s eq 'HASH';
+		if (($s->{'kind'} || '') eq 'record_line') {
+			my $line = ref $s->{'line'} eq 'HASH' ? $s->{'line'} : {};
+			my $s_account = defined $s->{'account'} && !ref $s->{'account'} ? "$s->{'account'}" : '';
+			my $s_ts = (defined $line->{'timestamp'} && "$line->{'timestamp'}" =~ /^\d+$/) ? $line->{'timestamp'} + 0 : (($s->{'timestamp'} || 0) + 0);
+			my $s_amount = defined $line->{'amount'} ? $line->{'amount'} + 0 : (($s->{'amount'} || 0) + 0);
+			my $same_account = !length $s_account || $s_account eq $account;
+			my $same_amount = abs($s_amount - $amount) < 0.005;
+			my $same_when = !$timestamp || !$s_ts || abs($s_ts - $timestamp) <= 2 * 86400000;
+			next if $same_account && $same_amount && $same_when;
+		}
+		push @keep, $s;
+	}
+	return 0 if scalar @keep == $before;
+	$payload->{'suggestions'} = \@keep;
+	$payload->{'count'} = scalar @keep;
+	$payload->{'at'} = eval { &subs::rightNow() } || ($payload->{'at'} || 0);
+	&accessibility_suggestions_write($payload);
+	return $before - scalar @keep;
+}
+
 # --- Generic accessibility snapshot -> rows ----------------------------------
 # The general screen reader beside the Libro-specific parser: common bank and
 # receipt screens print a dated heading (or an inline date) above rows that

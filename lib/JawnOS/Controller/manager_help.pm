@@ -821,6 +821,51 @@ sub _guide_memory_prompt {
 	return $block;
 }
 
+# The phone's bank check parks waiting lines as companion suggestions. While any
+# are waiting, tell the Guide what each one is so the person can name its app and
+# vendor in the speech bubble ("it's artificial intelligence, and vercel is
+# another vendor") and the Guide records it with the ordinary record_spend
+# action. Returns the prompt block, or '' when nothing waits.
+sub _guide_reconcile_block {
+	my $payload = eval { &subs::accessibility_suggestions_read() };
+	return '' unless ref $payload eq 'HASH' && ref $payload->{'suggestions'} eq 'ARRAY';
+	my $clean = sub {
+		my ($v, $max) = @_;
+		return '' unless defined $v && !ref $v;
+		my $s = "$v";
+		$s =~ s/[\r\n\t]+/ /g;
+		$s =~ s/^\s+|\s+$//g;
+		$s =~ s/\s+/ /g;
+		$s = substr($s, 0, $max) . '…' if defined $max && length($s) > $max;
+		return $s;
+	};
+	my @lines;
+	foreach my $s (@{ $payload->{'suggestions'} }) {
+		next unless ref $s eq 'HASH';
+		next unless (($s->{'kind'} // '') eq 'record_line');
+		my $line = ref $s->{'line'} eq 'HASH' ? $s->{'line'} : {};
+		my $account = $clean->($s->{'account'} || $line->{'app_default'}, 80);
+		my $when = $clean->($s->{'date'} || '', 40);
+		my $ts = (defined $line->{'timestamp'} && "$line->{'timestamp'}" =~ /^\d+$/) ? $line->{'timestamp'} + 0 : (($s->{'timestamp'} || 0) + 0);
+		my $amount = defined $line->{'amount'} ? $line->{'amount'} + 0 : ($s->{'amount'} || 0) + 0;
+		my $movement = $clean->($line->{'movement'} || $s->{'movement'} || ($amount < 0 ? 'expense' : 'income'), 20);
+		my $desc = $clean->($line->{'description'} || $s->{'title'} || '', 160);
+		my $app = $clean->($line->{'suggested_app'} || $line->{'app_default'} || '', 60);
+		my $vendor = $clean->($line->{'suggested_vendor'} || '', 60);
+		my $txt = '- account ' . ($account || '?') . ' | date ' . ($when || '?') . ' | timestamp ' . $ts
+			. ' | amount ' . sprintf('%+.2f', $amount) . ' (' . $movement . ')'
+			. ' | description "' . $desc . '"';
+		$txt .= ' | suggested app ' . $app if length $app;
+		$txt .= ' | suggested vendor ' . $vendor if length $vendor;
+		push @lines, $txt;
+		last if @lines >= 8;
+	}
+	return '' unless @lines;
+	return "RECONCILE LINES WAITING - the phone's bank check found these lines not yet in the ledger:\n"
+		. join("\n", @lines) . "\n"
+		. "When the person tells you what a waiting line is (for example \"it's artificial intelligence\" or \"vercel is another vendor\"), record that line with the budget record_spend action: use the line's account and timestamp, the signed total (negative for an expense, positive for an income), the named category as \"app\", the named vendor as \"vendor\", and the description as \"item\" unless they name one. Record each waiting line once.\n";
+}
+
 # One turn of the acting guide: the model picks the next action, the browser runs
 # it. The vocabulary is closed - anything the model returns outside it becomes a
 # plain reply, so a model can never reach past the client's fixed verbs.
@@ -2254,6 +2299,10 @@ sub action_34818 {
 			context_app => ($context->{'app'} // ''),
 			semantic => $contract,
 		});
+		my $reconcile_block = &_guide_reconcile_block();
+		if (length $reconcile_block && !grep { $_ eq 'budget' } @{$action_apps}) {
+			push @{$action_apps}, 'budget';
+		}
 		my $here = eval { &subs::device_setter() } || '';
 		my $allow = sub { &subs::target_device_applies($here, $_[0]{applies}) };
 		&help::append_action_lines(\$system, $action_apps, {
@@ -2267,6 +2316,7 @@ sub action_34818 {
 			my $ledger_hint = &help::ledger_prompt_block($question);
 			$system .= $ledger_hint if length $ledger_hint;
 		}
+		$system .= $reconcile_block if length $reconcile_block;
 	}
 	# The player's own state, so a plain "play music" resumes instead of searching
 	# the library again. Only a Music turn reads it; the helper's eval keeps a

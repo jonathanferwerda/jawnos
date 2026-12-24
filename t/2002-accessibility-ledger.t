@@ -160,6 +160,31 @@ my @written;
 	like($s->{'detail'}, qr/1\.50 fee/, 'and the fee');
 }
 
+# --- a recorded line settles its waiting card --------------------------------
+{
+	my $store = {
+		account => 'koho', count => 3,
+		suggestions => [
+			{ id => 'rec:vercel', kind => 'record_line', account => 'koho', amount => -8.44, timestamp => 1798142400000,
+			  line => { timestamp => 1798142400000, amount => -8.44, description => 'VERCEL' } },
+			{ id => 'rec:other', kind => 'record_line', account => 'koho', amount => -12, timestamp => 1798142400000,
+			  line => { timestamp => 1798142400000, amount => -12, description => 'COFFEE' } },
+			{ id => 'led:1', kind => 'ledger_only', account => 'koho', fingerprint => 'f1' },
+		],
+	};
+	no warnings 'redefine';
+	local *subs::accessibility_suggestions_read = sub { return decode_json(encode_json($store)) };
+	local *subs::accessibility_suggestions_write = sub { $store = $_[0]; return 1 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	my $n = subs::accessibility_suggestions_settle({ account => 'koho', timestamp => 1798142400000, amount => -8.44 });
+	is($n, 1, 'recording a waiting line settles one matching card');
+	my @left = map { $_->{'id'} } @{ $store->{'suggestions'} || [] };
+	is_deeply(\@left, [ 'rec:other', 'led:1' ], 'the matching record_line card is gone and the others stay');
+	is($store->{'count'}, 2, 'the count follows the remaining cards');
+	my $none = subs::accessibility_suggestions_settle({ account => 'koho', timestamp => 1798142400000, amount => -99 });
+	is($none, 0, 'a different amount settles nothing');
+}
+
 # --- suggestion actions -------------------------------------------------------
 {
 	my $store = {

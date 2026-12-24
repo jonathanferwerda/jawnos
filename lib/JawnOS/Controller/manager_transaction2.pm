@@ -803,6 +803,20 @@ sub action_16986 {
 	# here because the branches above rewrite the local $type
 	&subs::appointment_theme_push() if (($c->param('type') // '') =~ /^(?:start|stop|record|cancel|resume|pause|delay)$/);
 
+	# A waiting reconcile line recorded here (from the speech bubble or the
+	# browser) settles its companion card, so the panel does not offer the same
+	# move twice.
+	eval {
+		my $written = &subs::db_query('select account, movement, total, timestamp from appointments where uuid=?', $uuid)->hashes->[0];
+		if (ref $written eq 'HASH' && ($written->{'movement'} // '') =~ /^(?:expense|income|transfer)$/) {
+			&subs::accessibility_suggestions_settle({
+				account => $written->{'account'} || '',
+				timestamp => $written->{'timestamp'} || 0,
+				amount => ($written->{'total'} || 0) + 0,
+			});
+		}
+	};
+
 	$c->render(json => $returner);
 }
 

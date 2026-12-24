@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7228 - guide: record a waiting reconcile line from the speech bubble with named app and vendor
 - v0.1.7227 - roadmap slices: prompt builder and coding thread start
 - v0.1.7226 - oracle: shared UI judge and jawn-web probe
 - v0.1.7225 - mcp: survey budget - turns and minutes per thread scope, told on every read/run
