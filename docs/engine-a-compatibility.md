@@ -184,6 +184,8 @@ is green; their builds are comparisons, not the base.
    **A3 text wrapped block measurement landed 2026-12-23:** `jawn-ui`
    `wrap_text_size` returns the width and line-stepped height of text wrapped
    to a width.
+   **A3 text wrapped drawing helper landed 2026-12-23:** `jawn-ui`
+   `draw_text_wrapped` wraps text to the bounds width and paints each line.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

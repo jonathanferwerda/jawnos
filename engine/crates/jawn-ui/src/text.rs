@@ -1087,6 +1087,36 @@ pub fn draw_text_styled<R: RenderTarget + ?Sized>(
     }
 }
 
+/// Wrap `text` to `bounds.width` under `style` and draw each line inside
+/// `bounds`, stepping by the style's line height and clipping to the bounds.
+pub fn draw_text_wrapped<R: RenderTarget + ?Sized>(
+    target: &mut R,
+    bounds: Rect,
+    text: &str,
+    style: &TextStyle,
+    color: Color,
+) {
+    if color.a == 0 || bounds.is_empty() || text.is_empty() {
+        return;
+    }
+    let scale = style.scale.max(1);
+    let step = line_step(style) * scale;
+    let lines = wrap_text(text, style, bounds.width);
+    for (index, line) in lines.iter().enumerate() {
+        let top = bounds.y + index as i32 * step;
+        if top >= bounds.y + bounds.height {
+            break;
+        }
+        let line_bounds = Rect::new(
+            bounds.x,
+            top,
+            bounds.width,
+            bounds.height - (top - bounds.y),
+        );
+        draw_text_styled(target, line_bounds, line, style, color);
+    }
+}
+
 /// True for a CJK ideograph or similar character where a line may break
 /// between neighbouring characters.
 fn is_cjk_char(ch: char) -> bool {
@@ -1458,6 +1488,19 @@ mod tests {
         assert_eq!(frame.pixel(0, 13), Color::WHITE);
         let scaled = TextStyle::mono(2).with_line_height(12);
         assert_eq!(text_size_styled("A\nB", &scaled).1, (12 + 7) * 2);
+    }
+
+    #[test]
+    fn draw_text_wrapped_paints_lines_and_clips_to_bounds() {
+        let style = TextStyle::mono(1);
+        let mut frame = FrameBuffer::new(40, 20);
+        draw_text_wrapped(&mut frame, Rect::new(0, 0, 30, 16), "one two", &style, Color::WHITE);
+        assert_eq!(frame.pixel(1, 2), Color::WHITE);
+        assert_eq!(frame.pixel(1, 9), Color::WHITE);
+        let mut clipped = FrameBuffer::new(40, 20);
+        draw_text_wrapped(&mut clipped, Rect::new(0, 0, 30, 8), "one two", &style, Color::WHITE);
+        assert_eq!(clipped.pixel(1, 2), Color::WHITE);
+        assert_eq!(clipped.pixel(1, 9), Color::TRANSPARENT);
     }
 
     #[test]

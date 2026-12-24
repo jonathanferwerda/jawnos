@@ -62,8 +62,8 @@ pub use screen_mode::{
 };
 pub use text::{text_size, GLYPH_HEIGHT, GLYPH_WIDTH};
 pub use text::{
-    draw_text_styled, ellipsize, text_size_styled, wrap_text, wrap_text_size, FontFamily,
-    TextAlign, TextStyle,
+    draw_text_styled, draw_text_wrapped, ellipsize, text_size_styled, wrap_text, wrap_text_size,
+    FontFamily, TextAlign, TextStyle,
 };
 pub use wayland_buffer::{argb_word, clip_damage, ShmBuffer};
 

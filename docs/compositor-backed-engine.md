@@ -654,6 +654,12 @@ channel) remain.
   returns the widest line's width and the block height using the style's line
   step. Tests: `wrap_text_size_measures_the_wrapped_block` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text wrapped drawing helper landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` adds `draw_text_wrapped(target, bounds,
+  text, style, color)` (exported from the crate root): it wraps to
+  `bounds.width` and paints each line at the style's line step, clipping to
+  the bounds. Tests: `draw_text_wrapped_paints_lines_and_clips_to_bounds` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),
