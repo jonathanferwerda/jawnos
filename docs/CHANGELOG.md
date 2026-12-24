@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7122 - engine: jawn-web A5 navigator.credentials WebAuthn shim
 - v0.1.7121 - engine: jawn-web CSS UA typography defaults
 - v0.1.7120 - engine: jawn-web A2 select event and set_range_text
 - v0.1.7119 - engine: jawn-web dynamic first-party scripts and stylesheets

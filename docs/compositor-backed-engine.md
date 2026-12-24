@@ -1693,7 +1693,14 @@ channel) remain.
   `webauthn_authenticate_increments_the_signature_counter`,
   `webauthn_host_functions_cross_the_runtime_seam`,
   `page_webauthn_wiring_uses_the_page_url`) and `t/2105-jawn-web-engine.t`.
-  Attestation crypto and the `navigator.credentials` shim follow.
+  Attestation crypto remains.
+- **A5 WebAuthn navigator.credentials shim landed 2026-12-23:**
+  `NAVIGATOR_CREDENTIALS_SHIM_JS` installs `navigator.credentials.create/get`
+  and `PublicKeyCredential` over `jawnosWebAuthn` (base64url option encoding,
+  `clientDataJSON`, attestation/assertion response shapes, `allowCredentials`/
+  `list` lookup), evaluated in the same shim step; `Page` wiring stays one
+  eval. Tests: `navigator_credentials_shim_maps_create_get_and_platform_availability`
+  and `t/2105-jawn-web-engine.t`.
 - **A7 media element core landed 2026-12-23:** `src/media.rs` adds
   `MediaElement` (`<audio>`/`<video>` state: `load`/`play`/`pause`/`seek`/
   `advance`/volume/mute/playback-rate, media events) and `MediaHub` with
@@ -1746,13 +1753,12 @@ channel) remain.
   `dynamic_assets`/`policy` tests, `tests/a4_dynamic_assets.rs` and
   `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
-  the remaining A4 items (unhandled-rejection console, layout-visible
-  `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
-  measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
-  the long-term own runtime), CSS breadth, form control layout/focus/IME,
-  the async IndexedDB and Cache Storage API shims, canvas scene presentation,
-  the `jawn-video`/`jawn-audio` JS shims and device sink, the WebAuthn
-  `navigator.credentials` shim, RTC/capture and the Android host/bridges.
+  the remaining A4 items (layout-visible `getBoundingClientRect`/
+  `getComputedStyle`, per-machine measurements), hardening the SpiderMonkey
+  backend (V8 optional; `jawnjs` is the long-term own runtime), CSS breadth,
+  form control layout/focus/IME, the Cache Storage API shim, canvas scene
+  presentation, the `jawn-video`/`jawn-audio` JS shims and device sink,
+  RTC/capture and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.

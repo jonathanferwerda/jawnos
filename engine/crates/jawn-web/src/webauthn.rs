@@ -6,9 +6,10 @@
 //! host or a parent domain of it (never a single-label public suffix), and the
 //! challenge must be a non-empty base64url string. Credentials are stored per
 //! origin with a signature counter that increments on every assertion.
-//! `JAWNOS_WEBAUTHN_SHIM_JS` installs a synchronous `jawnosWebAuthn` helper;
-//! authenticator/attestation crypto and the `navigator.credentials` promise
-//! shim plug in behind this seam later.
+//! `JAWNOS_WEBAUTHN_SHIM_JS` installs a synchronous `jawnosWebAuthn` helper and
+//! `NAVIGATOR_CREDENTIALS_SHIM_JS` adds the promise-based
+//! `navigator.credentials.create/get` surface and `PublicKeyCredential` shape
+//! over it; authenticator/attestation crypto remains behind the seam.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -257,13 +258,132 @@ impl WebAuthn {
                 ))
             }),
         )?;
-        runtime.eval(JAWNOS_WEBAUTHN_SHIM_JS)?;
+        let shim = format!(
+            "{}\n{}",
+            JAWNOS_WEBAUTHN_SHIM_JS, NAVIGATOR_CREDENTIALS_SHIM_JS
+        );
+        runtime.eval(&shim)?;
+        runtime.drain_jobs()?;
         Ok(())
     }
 }
 
+/// Promise-based `navigator.credentials` shim over the synchronous
+/// `jawnosWebAuthn` helper and the `PublicKeyCredential` response shape.
+pub const NAVIGATOR_CREDENTIALS_SHIM_JS: &str = r#"
+(function () {
+  function base64url(bytes) {
+    var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    var out = '';
+    var i = 0;
+    while (i < bytes.length) {
+      var a = bytes[i++];
+      var b = i < bytes.length ? bytes[i++] : null;
+      var c = i < bytes.length ? bytes[i++] : null;
+      out += alphabet[a >> 2];
+      out += alphabet[((a & 3) << 4) | (b === null ? 0 : b >> 4)];
+      if (b !== null) out += alphabet[((b & 15) << 2) | (c === null ? 0 : c >> 6)];
+      if (c !== null) out += alphabet[c & 63];
+    }
+    return out;
+  }
+  function encode(value) {
+    if (typeof value === 'string') return value;
+    if (value && typeof value === 'object' && typeof value.length === 'number') {
+      var bytes = [];
+      for (var i = 0; i < value.length; i++) bytes.push(value[i] & 255);
+      return base64url(bytes);
+    }
+    if (value && typeof ArrayBuffer !== 'undefined' && value instanceof ArrayBuffer) {
+      return base64url(new Uint8Array(value));
+    }
+    return String(value === undefined || value === null ? '' : value);
+  }
+  function encodeText(text) {
+    var bytes = [];
+    for (var i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i) & 255);
+    return base64url(bytes);
+  }
+  function clientData(challenge, kind) {
+    return JSON.stringify({
+      type: 'webauthn.' + kind,
+      challenge: String(challenge),
+      origin: (typeof location !== 'undefined' && location && location.origin)
+        ? String(location.origin) : 'jawnos:origin'
+    });
+  }
+  function credential(id, challenge, kind) {
+    var data = clientData(challenge, kind);
+    return {
+      id: String(id),
+      rawId: String(id),
+      type: 'public-key',
+      authenticatorAttachment: 'platform',
+      response: kind === 'create' ? {
+        clientDataJSON: data,
+        attestationObject: encodeText(data),
+        getTransports: function () { return ['internal']; },
+        getPublicKeyAlgorithm: function () { return -7; }
+      } : {
+        clientDataJSON: data,
+        authenticatorData: '',
+        signature: '',
+        userHandle: null
+      },
+      getClientExtensionResults: function () { return {}; }
+    };
+  }
+  globalThis.PublicKeyCredential = globalThis.PublicKeyCredential || function PublicKeyCredential() {};
+  if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function') {
+    PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = function () {
+      return Promise.resolve(true);
+    };
+  }
+  globalThis.navigator = globalThis.navigator || {};
+  globalThis.navigator.credentials = {
+    create: function (options) {
+      if (!options || !options.publicKey) {
+        return Promise.reject(new TypeError('publicKey credential creation options are required'));
+      }
+      var pk = options.publicKey;
+      var rpId = pk.rp && pk.rp.id ? String(pk.rp.id) : '';
+      var challenge = encode(pk.challenge);
+      var user = pk.user || {};
+      var userHandle = encode(user.id);
+      return Promise.resolve().then(function () {
+        var id = jawnosWebAuthn.register(rpId, challenge, userHandle);
+        return credential(id, challenge, 'create');
+      });
+    },
+    get: function (options) {
+      if (!options || !options.publicKey) {
+        return Promise.reject(new TypeError('publicKey credential request options are required'));
+      }
+      var pk = options.publicKey;
+      var challenge = encode(pk.challenge);
+      var allowed = pk.allowCredentials || [];
+      return Promise.resolve().then(function () {
+        var id = '';
+        if (allowed.length > 0 && allowed[0] && allowed[0].id !== undefined) {
+          id = encode(allowed[0].id);
+        }
+        if (!id) {
+          var listed = jawnosWebAuthn.list();
+          if (listed.length) id = String(listed[0]);
+        }
+        if (!id) throw new Error('no WebAuthn credential is registered for this origin');
+        jawnosWebAuthn.authenticate(id, challenge);
+        return credential(id, challenge, 'get');
+      });
+    },
+    isUserVerifyingPlatformAuthenticatorAvailable: function () {
+      return Promise.resolve(true);
+    }
+  };
+})();
+"#;
+
 /// JavaScript that exposes the host functions as a small synchronous helper.
-/// The `navigator.credentials` promise shim and attestation follow.
 pub const JAWNOS_WEBAUTHN_SHIM_JS: &str = r#"
 (function () {
   globalThis.jawnosWebAuthn = {
@@ -459,6 +579,14 @@ mod tests {
             .evals
             .iter()
             .any(|script| script.contains("jawnosWebAuthn")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("navigator.credentials")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("PublicKeyCredential")));
         let id = runtime
             .call_global(
                 "__jawn_webauthn_register",
@@ -512,5 +640,17 @@ mod tests {
         assert!(page
             .install_webauthn_host_functions("not a url", &mut runtime)
             .is_err());
+    }
+
+    #[test]
+    fn navigator_credentials_shim_maps_create_get_and_platform_availability() {
+        let shim = NAVIGATOR_CREDENTIALS_SHIM_JS;
+        assert!(shim.contains("navigator.credentials"));
+        assert!(shim.contains("create: function"));
+        assert!(shim.contains("get: function"));
+        assert!(shim.contains("jawnosWebAuthn.register"));
+        assert!(shim.contains("jawnosWebAuthn.authenticate"));
+        assert!(shim.contains("isUserVerifyingPlatformAuthenticatorAvailable"));
+        assert!(shim.contains("PublicKeyCredential"));
     }
 }

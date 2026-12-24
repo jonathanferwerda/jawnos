@@ -158,6 +158,7 @@ pub use timers::{
 };
 pub use webauthn::{
     Assertion, Credential, WebAuthn, WebAuthnError, JAWNOS_WEBAUTHN_SHIM_JS,
+    NAVIGATOR_CREDENTIALS_SHIM_JS,
 };
 pub use watchdog::{ScriptWatchdog, WatchdogBudget, WatchdogLimits, WatchdogStop};
 pub use websocket::{

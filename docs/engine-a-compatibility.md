@@ -533,6 +533,9 @@ is green; their builds are comparisons, not the base.
    **A5 WebAuthn core landed 2026-12-23:** `src/webauthn.rs` stores origin-
    scoped credentials after secure-context, effective-domain rp_id and
    base64url challenge checks and increments a signature counter on assertions.
+   **A5 WebAuthn navigator.credentials shim landed 2026-12-23:**
+   `NAVIGATOR_CREDENTIALS_SHIM_JS` installs `navigator.credentials.create/get`,
+   `PublicKeyCredential` and the response shape over `jawnosWebAuthn`.
    **A7 media element core landed 2026-12-23:** `src/media.rs` models audio/
    video playback state and events with `MediaHub` host functions
    (`jawnosMedia`).
@@ -553,14 +556,13 @@ is green; their builds are comparisons, not the base.
    ported to a protocol screen (`UiNotes.pm`); see
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
-   `jawnjs` long-term, locked 2026-12-23); the remaining A4 items (module
-   loader, script watchdog, unhandled rejections, layout-visible APIs, hardening
-   and measurements); CSS
+   `jawnjs` long-term, locked 2026-12-23); the remaining A4 items
+   (layout-visible APIs, per-machine measurements); CSS
    breadth,
    form control layout/focus/IME;
-   the async IndexedDB and Cache Storage API shims; canvas scene presentation;
-   the `jawn-video`/`jawn-audio` JS shims and device sink; the WebAuthn
-   `navigator.credentials` shim; RTC/capture; Android host and bridges.
+   the Cache Storage API shim; canvas scene presentation;
+   the `jawn-video`/`jawn-audio` JS shims and device sink; RTC/capture; Android
+   host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
    time, OS packages and binary size.

@@ -396,6 +396,8 @@ like($doc, qr/A3 CSS media queries landed 2026-12-23/,
 	'and records the CSS media query slice');
 like($doc, qr/A5 WebAuthn core landed 2026-12-23/,
 	'and records the WebAuthn core slice');
+like($doc, qr/A5 WebAuthn navigator.credentials shim landed 2026-12-23/,
+	'and records the navigator.credentials shim');
 like($doc, qr/A7 media element core landed 2026-12-23/,
 	'and records the media element core slice');
 like($doc, qr/A7 WebAudio graph core landed 2026-12-23/,
@@ -533,6 +535,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 WebAuthn core landed 2026-12-23/,
 	'and its WebAuthn core slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 WebAuthn navigator.credentials shim landed 2026-12-23/,
+	'and the acceptance plan records the navigator.credentials shim');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 media element core landed 2026-12-23/,
 	'and its media element core slice');
@@ -935,6 +940,8 @@ SKIP: {
 		'the WebAuthn assertion test ran');
 	like($out, qr/webauthn_host_functions_cross_the_runtime_seam/,
 		'the WebAuthn host test ran');
+	like($out, qr/navigator_credentials_shim_maps_create_get_and_platform_availability/,
+		'the navigator.credentials shim test ran');
 	like($out, qr/page_webauthn_wiring_uses_the_page_url/,
 		'the page WebAuthn test ran');
 	like($out, qr/media_element_load_play_advance_and_end/,
