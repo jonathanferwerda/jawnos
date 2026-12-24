@@ -41,8 +41,11 @@ vendor matches the name the House already keeps (`market_vendor_resolve`).
 
 ## Left to do, in the order I would take it
 
-1. **Close the peer render.** It was going to draw on a computer for the phone; the engine now
-   draws on the phone and subsetting has landed, so the peer path is no longer needed.
+1. **Close the peer render — closed 2026-12-23.** No peer paper-render path remains: papers draw
+   on-box through `JawnOS::PDF::Store` (`store_invoice_paper` / `store_payment_receipt` in
+   `lib/JawnOS/Manager/Part08.pm`); the surviving `peer` code is request auth
+   (`peer_verify`/`peer_allows`), code sync and remote command, not rendering. The old
+   draw-on-a-computer route went with the weasyprint/engine-only removal; nothing to delete.
 2. **Packages refinements.** Snap and flatpak column parsing should be checked on a real host
    (the parsers are heuristics); **done:** pip PEP 668 refusals are recognised
    (`packages_pep668_refused`) and answered with the externally-managed message that names the
@@ -64,9 +67,11 @@ vendor matches the name the House already keeps (`market_vendor_resolve`).
   `computer_repair` if that is where the stapled papers belong.
 - Partial payments write a receipt with the remaining balance (implemented). Confirm the
   wording on the sheet once you see one.
-- Turning `receipt_paper` off suppresses the payment's whole render, including the revised
-  invoice sheet normally stapled to the receipt. Split them if the invoice paper should keep
-  refreshing independently.
+- **Done 2026-12-23 — receipt and invoice are separate documents.** Turning `receipt_paper` off
+  now skips only the receipt's own printer/PDF and its stapled packet; the revised invoice still
+  renders through `store_invoice_paper` and files on the invoice appointment, and the receipt row
+  is written either way. `store_payment_receipt` in `lib/JawnOS/Manager/Part08.pm`; the split is
+  pinned by `t/304-store-receipt-paper.t`.
 
 ## Verification
 

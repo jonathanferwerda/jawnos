@@ -929,9 +929,12 @@ sub store_payment_receipt($data) {
 		file => '[]',
 	});
 	# Configure - Store can turn the receipt paper off. The row above is the
-	# record either way, so the journal still shows the payment; only the drawing
-	# and its file rows are skipped, and no render is started.
-	return $receipt_uuid unless &store_receipt_paper_enabled();
+	# record either way, so the journal still shows the payment; only the
+	# receipt's own drawing is skipped. The invoice sheet is a separate document
+	# and still renders after a payment, so receipt off no longer suppresses the
+	# revised invoice paper; the render draws the invoice either way and returns
+	# before the receipt packet when this switch is off.
+	my $receipt_paper_on = &store_receipt_paper_enabled();
 
 	# The receipt row is the record and the caller needs its uuid now. Rendering
 	# the two papers is the slow part, so it runs where the invoice's own paper
@@ -942,6 +945,9 @@ sub store_payment_receipt($data) {
 		# paper is the one the receipt refers to.
 		my $invoice_row = &store_invoice_paper({ app => $app, uuid => $uuid, customer_app => $app, type => $type });
 		push @files, $invoice_row if ref $invoice_row eq 'HASH';
+		# Receipt paper off: the independent invoice sheet is already drawn above;
+		# skip the receipt's own printer/PDF and its stapled packet.
+		return unless $receipt_paper_on;
 		my $paper = &store_printer({ type => 'receipt', uuid => $receipt_uuid, customer_app => $app, query_app => $paper_app });
 		# The engine is the one renderer here too; a phone draws the receipt itself.
 		my ($pdf, $error);

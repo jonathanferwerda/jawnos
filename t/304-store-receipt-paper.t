@@ -55,8 +55,18 @@ cmp_ok($gate, '>=', 0, 'the paper asks the switch');
 cmp_ok($render, '>=', 0, 'the render is still there');
 cmp_ok($insert, '<', $gate, 'the row is the record, written before the switch');
 cmp_ok($gate, '<', $render, 'and the switch is read before any render starts');
-like($receipt, qr/return \$receipt_uuid unless &store_receipt_paper_enabled\(\)/,
-	'off keeps the receipt uuid and starts no render');
+unlike($receipt, qr/return \$receipt_uuid unless &store_receipt_paper_enabled/,
+	'receipt off no longer returns before the invoice render (the invoice is independent)');
+like($receipt, qr/my \$receipt_paper_on = &store_receipt_paper_enabled\(\);/,
+	'the receipt switch is captured once before the render');
+my $invoice_at = index($receipt, 'store_invoice_paper');
+my $skip_at = index($receipt, 'return unless $receipt_paper_on');
+my $printer_at = index($receipt, 'store_printer');
+cmp_ok($invoice_at, '>=', 0, 'the invoice paper is still rendered after a payment');
+cmp_ok($skip_at, '>', $invoice_at, 'the receipt-only skip comes after the invoice draw');
+cmp_ok($printer_at, '>', $skip_at, 'and the receipt printer sits behind that skip');
+like($receipt, qr/return \$receipt_uuid;/,
+	'the payment still answers with the receipt uuid');
 
 # --- Configure - Store draws it as the invoice paper's checkbox --------------
 my $cfg = source('templates/configure/store_setting_list.html.ep');
