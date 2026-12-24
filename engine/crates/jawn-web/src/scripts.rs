@@ -154,7 +154,15 @@ impl ScriptReport {
             .count()
     }
 
-    fn fail(&mut self, source: impl Into<String>, phase: &'static str, message: impl Into<String>) {
+    /// Merge another script run's counts and failures (for example scripts
+    /// loaded dynamically during the turn).
+    pub fn absorb(&mut self, other: ScriptReport) {
+        self.executed += other.executed;
+        self.skipped += other.skipped;
+        self.failures.extend(other.failures);
+    }
+
+    pub(crate) fn fail(&mut self, source: impl Into<String>, phase: &'static str, message: impl Into<String>) {
         self.failures.push(ScriptFailure {
             source: source.into(),
             phase,
@@ -163,14 +171,14 @@ impl ScriptReport {
     }
 }
 
-struct LoadedScript {
-    source: String,
-    code: String,
-    defer: bool,
-    async_: bool,
-    module: bool,
-    base_url: String,
-    module_id: String,
+pub(crate) struct LoadedScript {
+    pub(crate) source: String,
+    pub(crate) code: String,
+    pub(crate) defer: bool,
+    pub(crate) async_: bool,
+    pub(crate) module: bool,
+    pub(crate) base_url: String,
+    pub(crate) module_id: String,
 }
 
 fn max_scripts_failure(report: &mut ScriptReport, limit: usize, skipped: usize) {
@@ -369,7 +377,7 @@ fn load_script(
     }
 }
 
-fn evaluate_script(
+pub(crate) fn evaluate_script(
     page: &Page,
     page_url: &str,
     runtime: &mut dyn JsRuntime,

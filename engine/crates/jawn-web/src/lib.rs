@@ -32,6 +32,7 @@ mod css;
 mod dom;
 mod dom_bindings;
 mod download;
+mod dynamic_assets;
 mod events;
 mod forms;
 mod hardening;
@@ -82,6 +83,9 @@ pub use dom::{
 pub use download::{
     content_disposition_filename, is_attachment_response, sanitize_filename, suggested_filename,
     Download, DownloadId, DownloadManager,
+};
+pub use dynamic_assets::{
+    AssetFailure, DynamicAssetReport, MAX_DYNAMIC_PASSES, MAX_DYNAMIC_STYLE_BYTES,
 };
 pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
 pub use forms::{ElementState, FormSubmission};
@@ -186,6 +190,8 @@ pub struct Page {
     pub media: MediaHub,
     pub audio: AudioContext,
     pub canvases: CanvasHub,
+    dynamic_assets: dynamic_assets::DynamicAssetState,
+    dom_slot: Option<dom_bindings::DomSlot>,
 }
 
 impl Default for Page {
@@ -209,6 +215,8 @@ impl Default for Page {
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
+            dynamic_assets: dynamic_assets::DynamicAssetState::default(),
+            dom_slot: None,
         }
     }
 }
@@ -237,6 +245,8 @@ impl Page {
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
+            dynamic_assets: dynamic_assets::DynamicAssetState::default(),
+            dom_slot: None,
         }
     }
 
@@ -263,7 +273,12 @@ impl Page {
     /// Re-read `<style>` elements after DOM mutation (drops the old sheet),
     /// reapplying the house user stylesheet when the page policy enabled it.
     pub fn refresh_styles(&mut self) {
-        let mut sheet = StyleSheet::parse(&self.dom.style_text());
+        let mut css = self.dom.style_text();
+        for fragment in self.dynamic_assets.linked_css() {
+            css.push_str(fragment);
+            css.push('\n');
+        }
+        let mut sheet = StyleSheet::parse(&css);
         if self.house_stylesheet {
             sheet.apply_house_sheet();
         }
@@ -632,21 +647,34 @@ impl Page {
         now: u64,
     ) -> Result<ScriptReport, JsError> {
         self.apply_policy(policy);
+        self.mark_initial_dynamic_assets();
+        let style_report = self.load_dynamic_styles(url, &policy.scripts, now);
         self.install_storage_host_functions(url, runtime)?;
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
         self.install_timer_host_functions(runtime, now)?;
         self.install_rejection_host_functions(runtime)?;
-        let report = {
-            let _dom = dom_bindings::install_dom_host_functions_with_policy(
+        let (mut report, slot) = {
+            let dom_guard = dom_bindings::install_dom_host_functions_with_policy(
                 &mut self.dom,
                 url,
                 runtime,
                 policy.scripts.allow_inline_handlers,
             )?;
-            crate::scripts::run_document_scripts(self, url, runtime, &policy.scripts, now)
+            let report =
+                crate::scripts::run_document_scripts(self, url, runtime, &policy.scripts, now);
+            (report, dom_guard.slot())
         };
+        self.dom_slot = Some(slot);
+        for failure in style_report.failures {
+            report.fail(failure.source, failure.phase, failure.message);
+        }
+        let dynamic = self.pump_dynamic_assets(runtime, url, &policy.scripts, now)?;
+        for failure in dynamic.failures {
+            report.fail(failure.source, failure.phase, failure.message);
+        }
+        report.absorb(dynamic.scripts);
         Ok(report)
     }
 

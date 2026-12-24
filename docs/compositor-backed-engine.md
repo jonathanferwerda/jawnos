@@ -1712,6 +1712,23 @@ channel) remain.
   (`canvas_hub_host_functions_cross_the_runtime_seam`,
   `page_canvas_wiring_exposes_the_hub`) and `t/2105-jawn-web-engine.t`. Scene
   presentation of a canvas element follows.
+- **A4.1/A4.3 dynamic first-party scripts and stylesheets landed 2026-12-24:**
+  `src/dynamic_assets.rs` (`DynamicAssetState`, `DynamicAssetReport`,
+  `AssetFailure`, `MAX_DYNAMIC_PASSES`, `MAX_DYNAMIC_STYLE_BYTES`) scans the
+  live DOM for `<script>`, `<link rel="stylesheet">` and `<style>` elements on
+  `Page::pump_dynamic_assets` (and after `Page::run_page`), so a page can add
+  or switch its own scripts and stylesheets without reloading. Requests fetch
+  through `Network` under `ScriptPolicy::allows_dynamic_asset`: the page's own
+  origin (JawnOS) or an explicitly allowed origin only, with outsider origins
+  refused; dynamic scripts run through the script watchdog/containment and
+  dispatch `load`/`error`; fetched links merge into `Page::refresh_styles`
+  and switched/removed links replace or drop their rules.
+  `Page::pump_page` drives async work and the dynamic asset pass together.
+  `dom_bindings.rs` keeps a persistent DOM slot for later-turn linking (without
+  re-installing the shim/listeners) and exposes `src`/`href`/`rel`/`text`/
+  `async`/`defer`/`onload`/`onerror` on element wrappers. Tests: the crate's
+  `dynamic_assets`/`policy` tests, `tests/a4_dynamic_assets.rs` and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (unhandled-rejection console, layout-visible
   `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine

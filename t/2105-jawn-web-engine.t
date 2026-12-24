@@ -1317,5 +1317,20 @@ like($doc, qr/A9 accessibility ARIA breadth landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A9 accessibility ARIA breadth landed 2026-12-23/,
 	'and records the accessibility ARIA breadth slice');
+# Dynamic first-party scripts and stylesheets slice.
+like(read_file("$crate/src/dynamic_assets.rs"), qr/pub struct DynamicAssetReport/,
+	'the dynamic asset pump reports scripts and styles');
+like(read_file("$crate/src/dynamic_assets.rs"), qr/pub fn pump_dynamic_assets/,
+	'and Page can pump dynamic assets');
+like(read_file("$crate/src/policy.rs"), qr/fn allows_dynamic_asset/,
+	'policy limits dynamic assets to the house origin');
+like(read_file("$crate/src/dom_bindings.rs"), qr/pub\(crate\) struct DomSlot/,
+	'and the DOM slot can be relinked for later turns');
+ok(-f "$crate/tests/a4_dynamic_assets.rs", 'the dynamic assets integration test exists');
+like($doc, qr/A4\.1\/A4\.3 dynamic first-party scripts and stylesheets landed 2026-12-24/,
+	'and the design note records dynamic first-party assets');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.1\/A4\.3 dynamic first-party scripts and stylesheets landed 2026-12-24/,
+	'and the acceptance plan records dynamic first-party assets');
 
  done_testing();

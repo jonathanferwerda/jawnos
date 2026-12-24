@@ -73,6 +73,42 @@ pub const DOM_SHIM_JS: &str = r#"
       get style() { return styleFor(id); },
       get textContent() { return String(__jawn_dom_text_content(id)); },
       set textContent(value) { __jawn_dom_set_text_content(id, String(value)); },
+      get text() { return String(__jawn_dom_text_content(id)); },
+      set text(value) { __jawn_dom_set_text_content(id, String(value)); },
+      get src() {
+        var value = __jawn_dom_get_attr(id, 'src');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set src(value) { __jawn_dom_set_attr(id, 'src', String(value)); },
+      get href() {
+        var value = __jawn_dom_get_attr(id, 'href');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set href(value) { __jawn_dom_set_attr(id, 'href', String(value)); },
+      get rel() {
+        var value = __jawn_dom_get_attr(id, 'rel');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set rel(value) { __jawn_dom_set_attr(id, 'rel', String(value)); },
+      get media() {
+        var value = __jawn_dom_get_attr(id, 'media');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set media(value) { __jawn_dom_set_attr(id, 'media', String(value)); },
+      get async() { return !!__jawn_dom_has_attr(id, 'async'); },
+      set async(value) {
+        if (value) __jawn_dom_set_attr(id, 'async', '');
+        else __jawn_dom_remove_attr(id, 'async');
+      },
+      get defer() { return !!__jawn_dom_has_attr(id, 'defer'); },
+      set defer(value) {
+        if (value) __jawn_dom_set_attr(id, 'defer', '');
+        else __jawn_dom_remove_attr(id, 'defer');
+      },
+      get onload() { return handlerFor(id, 'load'); },
+      set onload(fn) { setHandler(id, 'load', fn); },
+      get onerror() { return handlerFor(id, 'error'); },
+      set onerror(fn) { setHandler(id, 'error', fn); },
       get innerHTML() { return String(__jawn_dom_inner_html(id)); },
       set innerHTML(value) { __jawn_dom_set_inner_html(id, String(value)); },
       get outerHTML() { return String(__jawn_dom_outer_html(id)); },
@@ -353,6 +389,20 @@ pub const DOM_SHIM_JS: &str = r#"
     };
     wrappers[id] = node;
     return node;
+  }
+
+  function handlerFor(id, type) {
+    var list = listeners[id + ':' + type];
+    return list && list.length ? list[0].fn : null;
+  }
+
+  function setHandler(id, type, fn) {
+    var key = id + ':' + type;
+    if (typeof fn !== 'function') {
+      delete listeners[key];
+      return;
+    }
+    listeners[key] = [{ fn: fn, capture: false, once: false }];
   }
 
   function expandNodes(items) {
@@ -744,7 +794,7 @@ pub const DOM_SHIM_JS: &str = r#"
 
 /// Links host functions to a live `Dom` for the duration of a script turn.
 #[derive(Clone)]
-struct DomSlot {
+pub(crate) struct DomSlot {
     pointer: Arc<Mutex<Option<usize>>>,
 }
 
@@ -759,6 +809,15 @@ impl DomSlot {
         if let Ok(mut pointer) = self.pointer.lock() {
             *pointer = None;
         }
+    }
+
+    /// Re-link an existing slot (whose host functions and shim are already
+    /// installed) to the live DOM for one later turn (dynamic scripts/events).
+    pub(crate) fn link(&self, dom: &mut Dom) -> DomLink {
+        if let Ok(mut pointer) = self.pointer.lock() {
+            *pointer = Some((dom as *mut Dom) as usize);
+        }
+        DomLink { slot: self.clone() }
     }
 
     fn with_dom<R>(
@@ -781,11 +840,29 @@ impl DomSlot {
     }
 }
 
+/// Clears the DOM link when a later-turn link ends.
+pub(crate) struct DomLink {
+    slot: DomSlot,
+}
+
+impl Drop for DomLink {
+    fn drop(&mut self) {
+        self.slot.clear();
+    }
+}
+
 /// Clears the DOM link when the script turn ends (including on an error).
 pub(crate) struct DomBindingGuard {
     slot: DomSlot,
 }
 
+impl DomBindingGuard {
+    /// The slot the installed host functions and shim use, so a later turn can
+    /// re-link it without re-installing the shim (which would reset listeners).
+    pub(crate) fn slot(&self) -> DomSlot {
+        self.slot.clone()
+    }
+}
 impl Drop for DomBindingGuard {
     fn drop(&mut self) {
         self.slot.clear();

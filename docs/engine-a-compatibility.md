@@ -671,3 +671,20 @@ damage redraw; `host_page_policy` is the tested trust mapping and
 `t/2119-jawn-web-host-pump.t` pins the bin flags and library entry points.
 The real first-party/untrusted page login and per-machine `webui_audit.pl`
 measurement remain the manual A4.7/A4.5 box step.
+
+## 7. A4.1/A4.3 dynamic first-party scripts and stylesheets landed 2026-12-24
+
+`engine/crates/jawn-web/src/dynamic_assets.rs` adds `DynamicAssetState`,
+`DynamicAssetReport`, `AssetFailure`, `MAX_DYNAMIC_PASSES` and
+`MAX_DYNAMIC_STYLE_BYTES`. `Page::pump_dynamic_assets` (also run by
+`Page::run_page` and `Page::pump_page`) scans the live DOM for `<script>`,
+`<link rel="stylesheet">` and `<style>` elements, fetches new/changed assets
+through `Network`, and runs scripts through the script watchdog; stylesheet
+links merge into `Page::refresh_styles`, so a page can add, switch or remove
+its own JavaScript and CSS with no reload. `ScriptPolicy::allows_dynamic_asset`
+limits dynamic assets to the page's own origin (JawnOS) or an explicitly
+allowed origin, refusing outsider websites. `dom_bindings.rs` keeps a
+persistent DOM slot for later-turn linking and exposes `src`/`href`/`rel`/
+`text`/`async`/`defer`/`onload`/`onerror` on element wrappers. Tests: the
+crate's `dynamic_assets`/`policy` tests, `tests/a4_dynamic_assets.rs` and
+`t/2105-jawn-web-engine.t`.

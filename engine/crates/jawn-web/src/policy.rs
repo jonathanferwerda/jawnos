@@ -117,6 +117,47 @@ impl ScriptPolicy {
         }
     }
 
+    /// Whether a runtime-added asset (script or stylesheet) may load for
+    /// `page_url`. Dynamic assets come from the page's own origin (JawnOS's own
+    /// scripts and CSS) or an explicitly allowed origin; an empty allowlist
+    /// does not admit arbitrary http(s) origins, so outsider websites stay
+    /// refused even where static page scripts are permissive.
+    pub fn allows_dynamic_asset(&self, page_url: &str, target_url: &str) -> bool {
+        if let Some(colon) = target_url.find(':') {
+            let before = &target_url[..colon];
+            let is_scheme = before
+                .chars()
+                .next()
+                .map_or(false, |ch| ch.is_ascii_alphabetic())
+                && before
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'));
+            if is_scheme {
+                let scheme = before.to_ascii_lowercase();
+                if scheme != "http" && scheme != "https" {
+                    return false;
+                }
+            }
+        }
+        let resolved = crate::net::resolve_url(page_url, target_url)
+            .unwrap_or_else(|| target_url.to_string());
+        let Some(target) = parse_origin(&resolved) else {
+            return false;
+        };
+        if target.scheme != "http" && target.scheme != "https" {
+            return false;
+        }
+        if let Some(page) = parse_origin(page_url) {
+            if page == target {
+                return true;
+            }
+        }
+        let origin = target.as_string();
+        self.allowed_origins
+            .iter()
+            .any(|allowed| allowed == "*" || allowed == &origin)
+    }
+
     /// Whether a script URL may be fetched for `page_url`.
     pub fn allows_origin(&self, page_url: &str, target_url: &str) -> bool {
         let resolved = crate::net::resolve_url(page_url, target_url)
@@ -201,6 +242,34 @@ impl PagePolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_assets_are_same_origin_or_explicitly_allowed() {
+        let house = ScriptPolicy::house();
+        assert!(house.allows_dynamic_asset(
+            "https://jawnos.test/manager",
+            "/js/manager/app.js"
+        ));
+        assert!(!house.allows_dynamic_asset(
+            "https://jawnos.test/manager",
+            "https://outsider.test/app.js"
+        ));
+        assert!(!house.allows_dynamic_asset(
+            "https://jawnos.test/manager",
+            "https://cdn.outsider.test/style.css?v=1"
+        ));
+        let allowed = ScriptPolicy::house().allow_origin("https://cdn.example.test");
+        assert!(allowed.allows_dynamic_asset(
+            "https://jawnos.test/manager",
+            "https://cdn.example.test/lib.js"
+        ));
+        assert!(ScriptPolicy::strict().allows_dynamic_asset(
+            "https://jawnos.test/manager",
+            "/js/manager/app.js"
+        ));
+        assert!(!house.allows_dynamic_asset("https://jawnos.test/", "file:///etc/passwd"));
+        assert!(!house.allows_dynamic_asset("https://jawnos.test/", "data:text/css,p{}"));
+    }
 
     #[test]
     fn script_policy_checks_origin_allowlists_and_caps() {
