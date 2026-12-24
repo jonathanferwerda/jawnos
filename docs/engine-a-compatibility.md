@@ -551,6 +551,8 @@ is green; their builds are comparisons, not the base.
    `RejectionLog`/`Rejection` (dedupe, counts, caps), `__jawn_promise_reject`
    and `Page.rejections`/`install_rejection_host_functions`/`take_rejections`.
    Automatic VM rejection tracking remains.
+   **A4 performance.now and timeOrigin landed 2026-12-23:** the timer shim adds
+   `performance.now()` (monotonic elapsed ms) and `performance.timeOrigin`.
    **A3 CSS media queries landed 2026-12-23:** `@media` rules parse into
    `MediaQuery` guards (`min-width`/`max-width`/`width`, media types, `not`,
    lists) and `StyleSheet::for_viewport` selects them for the layout viewport.

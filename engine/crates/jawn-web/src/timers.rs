@@ -7,6 +7,7 @@
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::runtime::{JsError, JsRuntime, JsValue};
 
@@ -324,6 +325,13 @@ pub const TIMER_SHIM_JS: &str = r#"
       Promise.resolve().then(function () { handler(); });
     };
   }
+  var performanceApi = {
+    now: function () { return Number(__jawn_perf_now()); },
+    timeOrigin: Number(__jawn_perf_origin())
+  };
+  if (typeof globalThis.performance !== 'object' || globalThis.performance === null) {
+    globalThis.performance = performanceApi;
+  }
 })();
 "#;
 
@@ -398,6 +406,19 @@ pub fn install_host_functions(
             let id = timer_id_arg(args, 0)?;
             Ok(JsValue::Bool(timers.cancel_animation_frame(id)))
         }),
+    )?;
+    let origin_epoch_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0);
+    let start = Instant::now();
+    runtime.define_host_function(
+        "__jawn_perf_now",
+        Box::new(move |_args| Ok(JsValue::Number(start.elapsed().as_secs_f64() * 1000.0))),
+    )?;
+    runtime.define_host_function(
+        "__jawn_perf_origin",
+        Box::new(move |_args| Ok(JsValue::Number(origin_epoch_ms))),
     )?;
     runtime.eval(TIMER_SHIM_JS)?;
     runtime.drain_jobs()?;
@@ -501,5 +522,33 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_timer_set", &[0.0.into(), 10.0.into(), 0.0.into()])
             .is_err());
+    }
+
+    #[test]
+    fn performance_now_and_time_origin_cross_the_timer_shim() {
+        let queue = TimerQueue::new();
+        let mut runtime = RecordingRuntime::new();
+        install_host_functions(&queue, &mut runtime).unwrap();
+        let shim = runtime.evals[0].clone();
+        assert!(shim.contains("globalThis.performance"));
+        assert!(shim.contains("timeOrigin"));
+        let origin = runtime
+            .call_global("__jawn_perf_origin", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert!(origin > 1_600_000_000_000.0, "epoch ms: {origin}");
+        let first = runtime
+            .call_global("__jawn_perf_now", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert!(first >= 0.0, "elapsed ms: {first}");
+        let second = runtime
+            .call_global("__jawn_perf_now", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert!(second >= first, "monotonic: {first} then {second}");
     }
 }

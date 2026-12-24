@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7144 - engine: jawn-web performance.now and timeOrigin
 - v0.1.7143 - engine: jawn-web CSS line-height
 - v0.1.7142 - engine: jawn-web A4.5 crash containment and measurement helpers
 - v0.1.7141 - claim board: MCP actions for persistent job board

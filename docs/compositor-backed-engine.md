@@ -1738,6 +1738,12 @@ channel) remain.
   `install_rejection_host_functions`/`take_rejections` wired into `run_page`.
   Automatic VM promise-rejection tracking (SpiderMonkey/V8/`jawnjs` tracker
   hook) remains.
+- **A4 performance.now and timeOrigin landed 2026-12-23:** `src/timers.rs`
+  registers `__jawn_perf_now`/`__jawn_perf_origin` (monotonic elapsed ms from
+  an `Instant` and the epoch ms start time) and `TIMER_SHIM_JS` installs
+  `globalThis.performance` with `now()` and `timeOrigin`. Tests: the crate's
+  `performance_now_and_time_origin_cross_the_timer_shim` and
+  `t/2105-jawn-web-engine.t`.
 - **A4.1 script watchdog landed 2026-12-24:** `src/watchdog.rs`
   (`ScriptWatchdog`, `WatchdogBudget`, `WatchdogLimits`, `WatchdogStop`)
   enforces per-script instruction/time and per-turn wall-clock budgets;

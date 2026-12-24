@@ -1138,6 +1138,8 @@ SKIP: {
 		'the cookie Expires/SameSite test ran');
 	like($out, qr/parses_and_matches_attribute_flags_and_lang/,
 		'the selector :lang/attribute-flag test ran');
+	like($out, qr/performance_now_and_time_origin_cross_the_timer_shim/,
+		'the performance.now/timeOrigin test ran');
 }
 
 SKIP: {
@@ -1554,5 +1556,11 @@ like($doc, qr/A4\.5 crash containment and measurement helpers landed 2026-12-24/
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.5 crash containment and measurement helpers landed 2026-12-24/,
 	'and the acceptance plan records crash containment');
+# performance.now and timeOrigin slice.
+like($doc, qr/performance\.now and timeOrigin landed 2026-12-23/,
+	'and records the performance.now slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/performance\.now and timeOrigin landed 2026-12-23/,
+	'and records the performance.now slice');
 
  done_testing();
