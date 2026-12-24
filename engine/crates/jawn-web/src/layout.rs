@@ -205,6 +205,10 @@ pub struct ElementBox {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Scrollable content width (`scrollWidth`) for a scroll container.
+    pub scroll_width: i32,
+    /// Scrollable content height (`scrollHeight`) for a scroll container.
+    pub scroll_height: i32,
 }
 
 /// Records the border box layout actually placed for every element.
@@ -213,6 +217,7 @@ pub(crate) struct BoxRecorder {
     enabled: bool,
     boxes: RefCell<HashMap<usize, Rect>>,
     scopes: RefCell<Vec<Vec<(usize, Rect)>>>,
+    scrolls: RefCell<HashMap<usize, (i32, i32)>>,
 }
 
 impl BoxRecorder {
@@ -225,6 +230,7 @@ impl BoxRecorder {
             enabled: true,
             boxes: RefCell::new(HashMap::new()),
             scopes: RefCell::new(Vec::new()),
+            scrolls: RefCell::new(HashMap::new()),
         }
     }
 
@@ -288,6 +294,20 @@ impl BoxRecorder {
     pub(crate) fn finish(&self) -> HashMap<usize, Rect> {
         self.boxes.borrow().clone()
     }
+
+    pub(crate) fn record_scroll(&self, element: &Element, width: i32, height: i32) {
+        if !self.enabled {
+            return;
+        }
+        let key = element as *const Element as usize;
+        self.scrolls
+            .borrow_mut()
+            .insert(key, (width.max(0), height.max(0)));
+    }
+
+    pub(crate) fn finish_scrolls(&self) -> HashMap<usize, (i32, i32)> {
+        self.scrolls.borrow().clone()
+    }
 }
 
 fn collect_element_paths(
@@ -340,15 +360,22 @@ pub fn layout_element_boxes(
         &mut nodes,
     );
     let boxes = layout.recorder.finish();
+    let scrolls = layout.recorder.finish_scrolls();
     let mut out = Vec::new();
     for (pointer, rect) in boxes {
         if let Some(path) = paths.get(&pointer) {
+            let (scroll_width, scroll_height) = scrolls
+                .get(&pointer)
+                .copied()
+                .unwrap_or((rect.width, rect.height));
             out.push(ElementBox {
                 path: path.clone(),
                 x: rect.x,
                 y: rect.y,
                 width: rect.width,
                 height: rect.height,
+                scroll_width,
+                scroll_height,
             });
         }
     }
@@ -1058,6 +1085,7 @@ impl<'a> Layout<'a> {
     ) -> i32 {
         let marker = self.pending_marker.take();
         let node_start = out.len();
+        self.recorder.begin_scope();
         let paints = style.visibility == Visibility::Visible;
         let margin = resolve_edges(style.margin, style.margin_percent, available_width);
         let padding = resolve_edges(style.padding, style.padding_percent, available_width);
@@ -1183,7 +1211,7 @@ impl<'a> Layout<'a> {
         let natural_content_height = content_height;
         let clips_y = matches!(
             style.overflow_y,
-            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+            Overflow::Clip | Overflow::Hidden | Overflow::Scroll | Overflow::Auto
         );
         let mut content_height = if clips_y {
             declared_height.unwrap_or(content_height)
@@ -1197,32 +1225,11 @@ impl<'a> Layout<'a> {
             content_height = content_height.min(max_height);
         }
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
-        self.recorder
-            .record(element, Rect::new(box_x, box_y, border_width, box_height));
-        let clip_x = matches!(
-            style.overflow_x,
-            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
-        );
-        let clip_y = matches!(
-            style.overflow_y,
-            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
-        );
-        if clip_x || clip_y {
-            let clip = clip_rect(
-                box_x + border.left,
-                box_y + border.top,
-                (border_width - border.left - border.right).max(0),
-                (box_height - border.top - border.bottom).max(0),
-                clip_x,
-                clip_y,
-            );
-            for node in &mut children {
-                node.clip = Some(match node.clip {
-                    Some(existing) => existing.intersect(clip),
-                    None => clip,
-                });
-            }
-        }
+        let mut child_boxes = self.recorder.end_scope();
+        let inner_x = box_x + border.left;
+        let inner_y = box_y + border.top;
+        let inner_width = (border_width - border.left - border.right).max(0);
+        let inner_height = (box_height - border.top - border.bottom).max(0);
         let border_color = style.border_color.unwrap_or(style.color);
         let has_border = border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0;
         let radii = [
@@ -1340,26 +1347,103 @@ impl<'a> Layout<'a> {
                 ));
             }
         }
-        let children_right = children
-            .iter()
-            .map(|node| node.bounds.x + node.bounds.width)
-            .max()
-            .unwrap_or(content_x);
+        let mut children_right = content_x;
+        let mut children_bottom = content_y;
+        for node in &children {
+            children_right = children_right.max(node.bounds.x + node.bounds.width);
+            children_bottom = children_bottom.max(node.bounds.y + node.bounds.height);
+        }
+        for (_, rect) in &child_boxes {
+            children_right = children_right.max(rect.x + rect.width);
+            children_bottom = children_bottom.max(rect.y + rect.height);
+        }
+        let scrollable_x = matches!(
+            style.overflow_x,
+            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+        );
+        let scrollable_y = matches!(
+            style.overflow_y,
+            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+        );
+        let scroll_width = if scrollable_x {
+            inner_width.max(children_right - inner_x)
+        } else {
+            inner_width
+        };
+        let scroll_height = if scrollable_y {
+            inner_height.max(children_bottom - inner_y)
+        } else {
+            inner_height
+        };
+        let max_scroll_x = (scroll_width - inner_width).max(0);
+        let max_scroll_y = (scroll_height - inner_height).max(0);
+        let scroll_x = if scrollable_x {
+            element.scroll_left.clamp(0, max_scroll_x)
+        } else {
+            0
+        };
+        let scroll_y = if scrollable_y {
+            element.scroll_top.clamp(0, max_scroll_y)
+        } else {
+            0
+        };
+        if scroll_x != 0 || scroll_y != 0 {
+            let dx = -scroll_x;
+            let dy = -scroll_y;
+            for node in &mut children {
+                let bounds = node.bounds;
+                node.bounds = Rect::new(
+                    bounds.x + dx,
+                    bounds.y + dy,
+                    bounds.width,
+                    bounds.height,
+                );
+                if let Some(clip) = node.clip {
+                    node.clip = Some(Rect::new(
+                        clip.x + dx,
+                        clip.y + dy,
+                        clip.width,
+                        clip.height,
+                    ));
+                }
+            }
+            for (_, rect) in &mut child_boxes {
+                *rect = Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height);
+            }
+        }
+        let overflowing_x = children_right > inner_x + inner_width;
+        let overflowing_y = natural_content_height > content_height;
+        self.recorder.record_scroll(element, scroll_width, scroll_height);
+        self.recorder
+            .record(element, Rect::new(box_x, box_y, border_width, box_height));
+        self.recorder.merge(child_boxes);
+        let clip_x = matches!(
+            style.overflow_x,
+            Overflow::Clip | Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+        );
+        let clip_y = matches!(
+            style.overflow_y,
+            Overflow::Clip | Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+        );
+        if clip_x || clip_y {
+            let clip = clip_rect(inner_x, inner_y, inner_width, inner_height, clip_x, clip_y);
+            for node in &mut children {
+                node.clip = Some(match node.clip {
+                    Some(existing) => existing.intersect(clip),
+                    None => clip,
+                });
+            }
+        }
         out.extend(children);
         if paints && matches!(style.overflow_y, Overflow::Scroll | Overflow::Auto) {
-            let inner_x = box_x + border.left;
-            let inner_y = box_y + border.top;
-            let inner_width = (border_width - border.left - border.right).max(0);
-            let inner_height = (box_height - border.top - border.bottom).max(0);
             if inner_width >= 4 && inner_height > 0 {
-                let overflowing = natural_content_height > content_height;
-                if overflowing || style.overflow_y == Overflow::Scroll {
+                if overflowing_y || style.overflow_y == Overflow::Scroll {
                     let track_x = inner_x + inner_width - 4;
                     out.push(Node::fill(
                         Rect::new(track_x, inner_y, 4, inner_height),
                         Color::rgba(192, 192, 192, 255),
                     ));
-                    let thumb_height = if overflowing {
+                    let thumb_height = if overflowing_y {
                         (((inner_height as i64) * (content_height as i64))
                             / (natural_content_height.max(1) as i64))
                             .max(4)
@@ -1375,19 +1459,14 @@ impl<'a> Layout<'a> {
             }
         }
         if paints && matches!(style.overflow_x, Overflow::Scroll | Overflow::Auto) {
-            let inner_x = box_x + border.left;
-            let inner_y = box_y + border.top;
-            let inner_width = (border_width - border.left - border.right).max(0);
-            let inner_height = (box_height - border.top - border.bottom).max(0);
             if inner_width > 0 && inner_height >= 4 {
-                let overflowing = children_right > content_x + content_width;
-                if overflowing || style.overflow_x == Overflow::Scroll {
+                if overflowing_x || style.overflow_x == Overflow::Scroll {
                     let track_y = inner_y + inner_height - 4;
                     out.push(Node::fill(
                         Rect::new(inner_x, track_y, inner_width, 4),
                         Color::rgba(192, 192, 192, 255),
                     ));
-                    let thumb_width = if overflowing {
+                    let thumb_width = if overflowing_x {
                         let natural_width = (children_right - content_x).max(1);
                         (((inner_width as i64) * (inner_width as i64))
                             / (natural_width as i64))
@@ -3575,6 +3654,15 @@ mod tests {
         out
     }
 
+    fn first_element_mut(nodes: &mut [crate::html::Node]) -> &mut crate::html::Element {
+        for node in nodes {
+            if let crate::html::Node::Element(element) = node {
+                return element;
+            }
+        }
+        panic!("no element in the document");
+    }
+
     #[test]
     fn block_background_padding_and_text_paint() {
         let document = parse("<div class=\"box\">Hi</div>");
@@ -3908,6 +3996,77 @@ mod tests {
             "horizontal track after the thumb"
         );
         assert_eq!(frame.pixel(17, 5), Color::WHITE, "no vertical scrollbar");
+    }
+
+    #[test]
+    fn scroll_offset_shifts_clipped_children_and_clamps() {
+        let mut document = parse(
+            "<div class=\"sc\"><div class=\"big\"><div class=\"a\"></div><div class=\"b\"></div></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".sc { width: 10px; height: 8px; overflow: hidden; } \
+             .big { display: flex; width: 30px; height: 8px; } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .b { width: 20px; height: 8px; background: #0000ff; }",
+        );
+        let red = Color::rgba(255, 0, 0, 255);
+        let blue = Color::rgba(0, 0, 255, 255);
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(2, 2), red);
+        assert_eq!(frame.pixel(15, 2), Color::WHITE, "content is clipped at 10px");
+
+        first_element_mut(&mut document.children).scroll_left = 10;
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(2, 2), blue, "scrollLeft moved the flex row left");
+
+        first_element_mut(&mut document.children).scroll_left = 999;
+        let boxes = layout_element_boxes(&document, &sheet, 20, 20);
+        let sc_box = boxes.iter().find(|b| b.path == vec![0]).unwrap();
+        assert_eq!(sc_box.scroll_width, 30);
+        assert_eq!(sc_box.scroll_height, 8);
+        let big = boxes.iter().find(|b| b.path == vec![0, 0]).unwrap();
+        assert_eq!(big.x, -20, "clamped to scrollWidth - clientWidth");
+
+        let mut document = parse(
+            "<div class=\"sc\"><div class=\"top\"></div><div class=\"bot\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".sc { width: 10px; height: 8px; overflow-x: hidden; overflow-y: auto; } \
+             .top { width: 10px; height: 8px; background: #ff0000; } \
+             .bot { width: 10px; height: 8px; background: #0000ff; }",
+        );
+        first_element_mut(&mut document.children).scroll_top = 8;
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(2, 2), blue, "scrollTop moved the second row up");
+        assert_eq!(frame.pixel(2, 6), blue);
+    }
+
+    #[test]
+    fn overflow_clip_clips_without_scrolling_and_hidden_scrolls() {
+        let red = Color::rgba(255, 0, 0, 255);
+        let mut document = parse("<div class=\"sc\"><div class=\"big\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".sc { width: 10px; height: 8px; overflow: clip; } \
+             .big { width: 30px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(2, 2), red);
+        assert_eq!(frame.pixel(20, 2), Color::WHITE, "clip clips x");
+        assert_eq!(frame.pixel(2, 20), Color::WHITE, "clip clips y");
+        first_element_mut(&mut document.children).scroll_left = 5;
+        let boxes = layout_element_boxes(&document, &sheet, 40, 40);
+        let big = boxes.iter().find(|b| b.path == vec![0, 0]).unwrap();
+        assert_eq!(big.x, 0, "overflow: clip is not a scroll container");
+
+        let mut document = parse("<div class=\"sc\"><div class=\"big\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".sc { width: 10px; height: 8px; overflow: hidden; } \
+             .big { width: 30px; height: 30px; background: #ff0000; }",
+        );
+        first_element_mut(&mut document.children).scroll_left = 5;
+        let boxes = layout_element_boxes(&document, &sheet, 40, 40);
+        let big = boxes.iter().find(|b| b.path == vec![0, 0]).unwrap();
+        assert_eq!(big.x, -5, "overflow: hidden scrolls programmatically");
     }
 
     #[test]

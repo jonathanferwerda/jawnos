@@ -128,6 +128,39 @@ pub const DOM_SHIM_JS: &str = r#"
       get clientHeight() {
         return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).height);
       },
+      get scrollLeft() {
+        return Number(JSON.parse(String(__jawn_dom_scroll(id))).left);
+      },
+      set scrollLeft(value) {
+        __jawn_dom_set_scroll(id, Number(value), this.scrollTop);
+      },
+      get scrollTop() {
+        return Number(JSON.parse(String(__jawn_dom_scroll(id))).top);
+      },
+      set scrollTop(value) {
+        __jawn_dom_set_scroll(id, this.scrollLeft, Number(value));
+      },
+      get scrollWidth() {
+        return Number(JSON.parse(String(__jawn_dom_scroll_metrics(id))).width);
+      },
+      get scrollHeight() {
+        return Number(JSON.parse(String(__jawn_dom_scroll_metrics(id))).height);
+      },
+      scrollTo: function (left, top) {
+        if (left && typeof left === 'object') {
+          top = left.top;
+          left = left.left;
+        }
+        __jawn_dom_set_scroll(id, Number(left) || 0, Number(top) || 0);
+      },
+      scrollBy: function (dx, dy) {
+        if (dx && typeof dx === 'object') {
+          dy = dx.top;
+          dx = dx.left;
+        }
+        __jawn_dom_set_scroll(
+          id, this.scrollLeft + (Number(dx) || 0), this.scrollTop + (Number(dy) || 0));
+      },
       get parentNode() { return wrap(__jawn_dom_parent(id)); },
       get parentElement() {
         var parent = Number(__jawn_dom_parent(id));
@@ -996,6 +1029,15 @@ fn arg_id(args: &[JsValue], index: usize, what: &str) -> Result<NodeId, JsError>
     Ok(number as NodeId)
 }
 
+fn arg_scroll(args: &[JsValue], index: usize) -> i32 {
+    let number = args
+        .get(index)
+        .and_then(JsValue::as_f64)
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
+    number.round().clamp(0.0, i32::MAX as f64) as i32
+}
+
 fn arg_optional_id(args: &[JsValue], index: usize, what: &str) -> Result<Option<NodeId>, JsError> {
     match args.get(index) {
         None | Some(JsValue::Null) | Some(JsValue::Undefined) => Ok(None),
@@ -1783,6 +1825,37 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
                 Some(context) => crate::layout_api::client_metrics_json(dom, context, node),
                 None => "{\"width\":0,\"height\":0}".to_string(),
             }))
+        });
+    }
+    dom_host!(runtime, slot, "__jawn_dom_scroll", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let (left, top) = dom.scroll_offset(node);
+        Ok(JsValue::String(format!("{{\"left\":{},\"top\":{}}}", left, top)))
+    });
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_dom_scroll_metrics", |dom, args| {
+            let node = arg_id(args, 0, "node")?;
+            Ok(JsValue::String(match layout_context.as_ref() {
+                Some(context) => crate::layout_api::scroll_metrics_json(dom, context, node),
+                None => "{\"width\":0,\"height\":0}".to_string(),
+            }))
+        });
+    }
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_dom_set_scroll", |dom, args| {
+            let node = arg_id(args, 0, "node")?;
+            let left = arg_scroll(args, 1);
+            let top = arg_scroll(args, 2);
+            let (left, top) = match layout_context.as_ref() {
+                Some(context) => {
+                    crate::layout_api::clamped_scroll(dom, context, node, left, top)
+                }
+                None => (left.max(0), top.max(0)),
+            };
+            dom.set_scroll_offset(node, left, top);
+            Ok(JsValue::Undefined)
         });
     }
     {
@@ -2713,5 +2786,55 @@ mod tests {
         calls.lock().unwrap().clear();
         assert!(page.blur_active(&mut runtime));
         assert!(kinds(&calls).contains(&"blur".to_string()));
+    }
+
+    #[test]
+    fn scroll_host_functions_update_and_clamp_the_dom() {
+        let mut dom = Dom::parse("<div id=\"sc\"><div id=\"big\"></div></div>");
+        let sheet = crate::css::StyleSheet::parse(
+            "#sc { width: 10px; height: 8px; overflow: hidden; } \
+             #big { width: 30px; height: 20px; }",
+        );
+        let layout = LayoutBindings::new(
+            std::sync::Arc::new(std::sync::Mutex::new(sheet)),
+            std::sync::Arc::new(std::sync::Mutex::new((40, 40))),
+        );
+        let mut runtime = RecordingRuntime::new();
+        let guard = install_dom_host_functions_with_policy_and_console(
+            &mut dom,
+            "https://example.test/scroll",
+            &mut runtime,
+            false,
+            None,
+            Some(layout),
+        )
+        .unwrap();
+        let shim = &runtime.evals[0];
+        assert!(shim.contains("get scrollLeft()"));
+        assert!(shim.contains("get scrollTop()"));
+        assert!(shim.contains("get scrollWidth()"));
+        assert!(shim.contains("scrollTo: function"));
+        assert!(shim.contains("scrollBy: function"));
+        let sc = dom.get_element_by_id("sc").unwrap();
+        runtime
+            .call_global(
+                "__jawn_dom_set_scroll",
+                &[(sc as f64).into(), 999.0.into(), 4.0.into()],
+            )
+            .unwrap();
+        assert_eq!(dom.scroll_offset(sc), (20, 4), "clamped to the extent");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_scroll", &[(sc as f64).into()])
+                .unwrap(),
+            JsValue::String("{\"left\":20,\"top\":4}".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_scroll_metrics", &[(sc as f64).into()])
+                .unwrap(),
+            JsValue::String("{\"width\":30,\"height\":20}".into())
+        );
+        drop(guard);
     }
 }

@@ -304,6 +304,8 @@ pub struct Dom {
     pub(crate) observers: HashMap<MutationObserverId, MutationObserver>,
     pub(crate) next_observer_id: u64,
     pub(crate) form_state: HashMap<NodeId, ElementState>,
+    /// Stored `(scrollLeft, scrollTop)` per element, non-negative pixels.
+    pub(crate) scroll_state: HashMap<NodeId, (i32, i32)>,
     pub(crate) active_element: Option<NodeId>,
     pub(crate) mutations: Vec<MutationRecord>,
     pub(crate) revision: u64,
@@ -332,6 +334,7 @@ impl Dom {
             observers: HashMap::new(),
             next_observer_id: 1,
             form_state: HashMap::new(),
+            scroll_state: HashMap::new(),
             active_element: None,
             mutations: Vec::new(),
             revision: 0,
@@ -432,6 +435,26 @@ impl Dom {
     /// Monotonic mutation counter (0 until the first mutation).
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The stored `(scrollLeft, scrollTop)` pixels for an element (0, 0 until set).
+    pub fn scroll_offset(&self, node: NodeId) -> (i32, i32) {
+        self.scroll_state.get(&node).copied().unwrap_or((0, 0))
+    }
+
+    /// Set an element's scroll offset, clamped to non-negative pixels. Layout
+    /// clamps it again to the scrollable extent and ignores it unless the
+    /// element is a scroll container. Invalidates layout when it changes.
+    pub fn set_scroll_offset(&mut self, node: NodeId, left: i32, top: i32) -> (i32, i32) {
+        if !self.is_element(node) {
+            return self.scroll_offset(node);
+        }
+        let next = (left.max(0), top.max(0));
+        if self.scroll_offset(node) != next {
+            self.scroll_state.insert(node, next);
+            self.invalidate_layout();
+        }
+        next
     }
 
     /// Start recording dispatched events so a host can forward engine-side
@@ -1450,6 +1473,9 @@ impl Dom {
                     let mut element = Element::new(&dom_element.tag);
                     element.attrs = dom_element.attrs.clone();
                     element.children = self.to_html_children(child);
+                    let (scroll_left, scroll_top) = self.scroll_offset(child);
+                    element.scroll_left = scroll_left;
+                    element.scroll_top = scroll_top;
                     self.bake_control_state(child, &mut element);
                     out.push(HtmlNode::Element(element));
                 }
@@ -2241,5 +2267,32 @@ mod tests {
         assert!(before > 5);
         assert!(dom.node_count() <= 5, "trimmed count {}", dom.node_count());
         assert!(dom.get_element_by_id("d").is_none());
+    }
+
+    #[test]
+    fn scroll_offset_is_stored_and_baked_into_layout_snapshots() {
+        let mut dom = Dom::parse("<div id=\"sc\"></div>");
+        let sc = dom.get_element_by_id("sc").unwrap();
+        assert_eq!(dom.scroll_offset(sc), (0, 0));
+        let revision = dom.revision();
+        assert_eq!(dom.set_scroll_offset(sc, 12, 7), (12, 7));
+        assert_eq!(dom.scroll_offset(sc), (12, 7));
+        assert!(dom.revision() > revision, "scroll change invalidates");
+        assert!(dom.invalidation().layout);
+        assert_eq!(dom.set_scroll_offset(sc, -4, -1), (0, 0));
+        assert_eq!(dom.scroll_offset(sc), (0, 0));
+        dom.set_scroll_offset(sc, 3, 4);
+        let document = dom.to_document();
+        let element = match &document.children[0] {
+            HtmlNode::Element(element) => element,
+            _ => panic!("expected an element snapshot"),
+        };
+        assert_eq!(element.scroll_left, 3);
+        assert_eq!(element.scroll_top, 4);
+        assert_eq!(
+            dom.set_scroll_offset(DOCUMENT, 5, 5),
+            (0, 0),
+            "the document node is not an element"
+        );
     }
 }

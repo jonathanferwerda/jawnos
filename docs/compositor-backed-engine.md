@@ -2830,6 +2830,31 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   crate's `parses_overflow`, `overflow_axes_clip_and_scroll_independently` and
   `t/2132-jawn-web-a3-five-slices-2.t`.
 
+- **A3 scroll offsets and scroll metrics landed 2026-12-24:** `src/dom.rs`
+  stores per-element `(scrollLeft, scrollTop)` (`scroll_offset`/
+  `set_scroll_offset`, invalidating layout) and `to_document` bakes it into the
+  snapshot `Element`; `src/layout.rs` shifts a scroll container's clipped
+  children by the offset clamped to the scrollable extent, shifts recorded
+  child boxes with them, and records `scrollWidth`/`scrollHeight` on
+  `ElementBox`; `src/layout_api.rs` adds `scroll_metrics_json` and
+  `clamped_scroll`; the DOM shim adds `scrollLeft`, `scrollTop`, `scrollWidth`,
+  `scrollHeight`, `scrollTo` and `scrollBy`. Tests: the crate's
+  `scroll_offset_shifts_clipped_children_and_clamps`,
+  `scroll_offset_is_stored_and_baked_into_layout_snapshots`,
+  `scroll_metrics_and_clamping_follow_layout`,
+  `bounding_rect_follows_scroll_offset_and_overflow_names_clip`,
+  `scroll_host_functions_update_and_clamp_the_dom` and
+  `t/2133-jawn-web-a3-scroll.t`.
+
+- **A3 `overflow: clip` and two-value shorthand landed 2026-12-24:**
+  `src/style.rs` adds `Overflow::Clip` (clips without becoming a scroll
+  container) distinct from `Hidden` (a scroll container with no scrollbar) and
+  parses `overflow: <x> <y>`; `src/layout.rs` clips `Clip` axes, ignores
+  scroll offsets there, still scrolls `Hidden` programmatically, and
+  `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
+  `overflow_clip_clips_without_scrolling_and_hidden_scrolls` and
+  `t/2133-jawn-web-a3-scroll.t`.
+
 - **A4.3 DOM event fields cross the JS bridge landed 2026-12-24:** the DOM
   shim's `Event` carries `key`, modifier booleans, `inputType`/`data`, pointer
   coordinates/button/buttons, wheel deltas, `pointerId`/`pointerType`/

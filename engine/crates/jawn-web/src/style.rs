@@ -166,7 +166,10 @@ pub enum Position {
 pub enum Overflow {
     #[default]
     Visible,
+    /// Clip content; scrollable programmatically with no scrollbar.
     Hidden,
+    /// Clip content without establishing a scroll container.
+    Clip,
     /// Clip content and always show a scrollbar.
     Scroll,
     /// Clip content and show a scrollbar only when content overflows.
@@ -1312,9 +1315,21 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             }
         }
         "overflow" => {
-            if let Some(overflow) = parse_overflow(value) {
-                style.overflow_x = overflow;
-                style.overflow_y = overflow;
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            match parts.as_slice() {
+                [one] => {
+                    if let Some(overflow) = parse_overflow(one) {
+                        style.overflow_x = overflow;
+                        style.overflow_y = overflow;
+                    }
+                }
+                [x, y] => {
+                    if let (Some(x), Some(y)) = (parse_overflow(x), parse_overflow(y)) {
+                        style.overflow_x = x;
+                        style.overflow_y = y;
+                    }
+                }
+                _ => {}
             }
         }
         "overflow-x" => {
@@ -1769,7 +1784,8 @@ fn parse_font_scale(value: &str, parent_scale: i32) -> Option<i32> {
 fn parse_overflow(value: &str) -> Option<Overflow> {
     match value.trim().to_ascii_lowercase().as_str() {
         "visible" => Some(Overflow::Visible),
-        "hidden" | "clip" => Some(Overflow::Hidden),
+        "hidden" => Some(Overflow::Hidden),
+        "clip" => Some(Overflow::Clip),
         "scroll" => Some(Overflow::Scroll),
         "auto" => Some(Overflow::Auto),
         _ => None,
@@ -2793,7 +2809,8 @@ mod tests {
     fn parses_overflow() {
         let sheet = StyleSheet::parse(
             ".h { overflow: hidden } .s { overflow: scroll } .v { overflow: visible } \
-             .x { overflow-x: auto } .b { overflow-x: hidden; overflow-y: scroll }",
+             .x { overflow-x: auto } .b { overflow-x: hidden; overflow-y: scroll } \
+             .c { overflow: clip } .t { overflow: hidden scroll } .y { overflow: clip visible }",
         );
         let hidden = compute_style(
             &el("div", &[("class", "h")]),
@@ -2835,6 +2852,30 @@ mod tests {
         );
         assert_eq!(both.overflow_x, Overflow::Hidden);
         assert_eq!(both.overflow_y, Overflow::Scroll);
+        let clip = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(clip.overflow_x, Overflow::Clip);
+        assert_eq!(clip.overflow_y, Overflow::Clip);
+        let two = compute_style(
+            &el("div", &[("class", "t")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(two.overflow_x, Overflow::Hidden);
+        assert_eq!(two.overflow_y, Overflow::Scroll);
+        let clip_x = compute_style(
+            &el("div", &[("class", "y")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(clip_x.overflow_x, Overflow::Clip);
+        assert_eq!(clip_x.overflow_y, Overflow::Visible);
     }
 
     #[test]

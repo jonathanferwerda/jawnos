@@ -134,6 +134,8 @@ fn node_element(dom: &Dom, node: NodeId) -> Element {
         tag: dom.tag(node).unwrap_or("").to_string(),
         attrs: dom.attrs(node).to_vec(),
         children: Vec::new(),
+        scroll_left: 0,
+        scroll_top: 0,
     }
 }
 

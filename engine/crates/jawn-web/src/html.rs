@@ -26,6 +26,9 @@ pub struct Element {
     pub tag: String,
     pub attrs: Vec<(String, String)>,
     pub children: Vec<Node>,
+    /// Live scroll offset baked into layout snapshots by `Dom::to_document`.
+    pub scroll_left: i32,
+    pub scroll_top: i32,
 }
 
 impl Element {
@@ -34,6 +37,8 @@ impl Element {
             tag: tag.to_ascii_lowercase(),
             attrs: Vec::new(),
             children: Vec::new(),
+            scroll_left: 0,
+            scroll_top: 0,
         }
     }
 

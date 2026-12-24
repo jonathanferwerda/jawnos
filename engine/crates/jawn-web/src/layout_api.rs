@@ -14,7 +14,7 @@ use jawn_ui::{Color, TextAlign};
 use crate::css::StyleSheet;
 use crate::dom::{Dom, NodeId, DOCUMENT};
 use crate::html::{Document, Element, Node as HtmlNode};
-use crate::layout::layout_element_boxes;
+use crate::layout::{layout_element_boxes, ElementBox};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, ComputedStyle, Display, FlexDirection,
     FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, WhiteSpace,
@@ -92,6 +92,7 @@ fn overflow_name(overflow: Overflow) -> &'static str {
     match overflow {
         Overflow::Visible => "visible",
         Overflow::Hidden => "hidden",
+        Overflow::Clip => "clip",
         Overflow::Scroll => "scroll",
         Overflow::Auto => "auto",
     }
@@ -331,23 +332,40 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
     )
 }
 
-fn bounding_rect_parts(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> (i32, i32, i32, i32) {
+fn element_box_for(
+    dom: &Dom,
+    layout: &LayoutBindings,
+    node: NodeId,
+) -> Option<ElementBox> {
     let (viewport_width, viewport_height) = lock_viewport(layout);
-    let Some(path) = dom_node_path(dom, node) else {
-        return (0, 0, 0, 0);
-    };
+    let path = dom_node_path(dom, node)?;
     if path.is_empty() {
-        return (0, 0, viewport_width, viewport_height);
+        return Some(ElementBox {
+            path: Vec::new(),
+            x: 0,
+            y: 0,
+            width: viewport_width,
+            height: viewport_height,
+            scroll_width: viewport_width,
+            scroll_height: viewport_height,
+        });
     }
     let document = dom.to_document();
     let sheet = lock_style(layout);
     let boxes = layout_element_boxes(&document, &sheet, viewport_width, viewport_height);
-    for element_box in boxes {
-        if element_box.path == path {
-            return (element_box.x, element_box.y, element_box.width, element_box.height);
-        }
+    boxes.into_iter().find(|element_box| element_box.path == path)
+}
+
+fn bounding_rect_parts(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> (i32, i32, i32, i32) {
+    match element_box_for(dom, layout, node) {
+        Some(element_box) => (
+            element_box.x,
+            element_box.y,
+            element_box.width,
+            element_box.height,
+        ),
+        None => (0, 0, 0, 0),
     }
-    (0, 0, 0, 0)
 }
 
 /// `element.getBoundingClientRect()` as JSON (border box laid out by jawn-web).
@@ -382,4 +400,105 @@ pub(crate) fn client_metrics_json(dom: &Dom, layout: &LayoutBindings, node: Node
 pub(crate) fn viewport_json(layout: &LayoutBindings) -> String {
     let (width, height) = lock_viewport(layout);
     format!("{{\"width\":{},\"height\":{}}}", width, height)
+}
+
+/// `element.scrollWidth`/`scrollHeight` as JSON (scrollable content extent).
+pub(crate) fn scroll_metrics_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+    let (width, height) = match element_box_for(dom, layout, node) {
+        Some(element_box) => (element_box.scroll_width, element_box.scroll_height),
+        None => (0, 0),
+    };
+    format!("{{\"width\":{},\"height\":{}}}", width, height)
+}
+
+/// Clamp a requested scroll offset to the element's scrollable extent.
+pub(crate) fn clamped_scroll(
+    dom: &Dom,
+    layout: &LayoutBindings,
+    node: NodeId,
+    left: i32,
+    top: i32,
+) -> (i32, i32) {
+    let Some(element_box) = element_box_for(dom, layout, node) else {
+        return (left.max(0), top.max(0));
+    };
+    let border = computed_style_for(dom, layout, node)
+        .map(|style| style.border)
+        .unwrap_or_default();
+    let client_width = (element_box.width - border.left - border.right).max(0);
+    let client_height = (element_box.height - border.top - border.bottom).max(0);
+    let max_left = (element_box.scroll_width - client_width).max(0);
+    let max_top = (element_box.scroll_height - client_height).max(0);
+    (left.clamp(0, max_left), top.clamp(0, max_top))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bindings(sheet: &str, width: i32, height: i32) -> LayoutBindings {
+        LayoutBindings::new(
+            Arc::new(Mutex::new(StyleSheet::parse(sheet))),
+            Arc::new(Mutex::new((width, height))),
+        )
+    }
+
+    #[test]
+    fn scroll_metrics_and_clamping_follow_layout() {
+        let dom = Dom::parse("<div id=\"sc\"><div id=\"big\"></div></div>");
+        let sc = dom.get_element_by_id("sc").unwrap();
+        let layout = bindings(
+            "#sc { width: 10px; height: 8px; overflow: hidden; } \
+             #big { width: 30px; height: 20px; }",
+            40,
+            40,
+        );
+        assert_eq!(
+            scroll_metrics_json(&dom, &layout, sc),
+            "{\"width\":30,\"height\":20}"
+        );
+        assert_eq!(clamped_scroll(&dom, &layout, sc, 999, 999), (20, 12));
+        assert_eq!(clamped_scroll(&dom, &layout, sc, -5, 4), (0, 4));
+        assert_eq!(
+            client_metrics_json(&dom, &layout, sc),
+            "{\"width\":10,\"height\":8}"
+        );
+
+        let visible = bindings(
+            "#sc { width: 10px; height: 8px; overflow: visible; } \
+             #big { width: 30px; height: 20px; }",
+            40,
+            40,
+        );
+        assert_eq!(
+            scroll_metrics_json(&dom, &visible, sc),
+            "{\"width\":10,\"height\":20}",
+            "a non-scroll container reports its box, not the 30px child"
+        );
+    }
+
+    #[test]
+    fn bounding_rect_follows_scroll_offset_and_overflow_names_clip() {
+        let mut dom = Dom::parse("<div id=\"sc\"><div id=\"big\"></div></div>");
+        let sc = dom.get_element_by_id("sc").unwrap();
+        let big = dom.get_element_by_id("big").unwrap();
+        let layout = bindings(
+            "#sc { width: 10px; height: 8px; overflow: hidden; } \
+             #big { width: 30px; height: 8px; }",
+            40,
+            40,
+        );
+        assert_eq!(bounding_rect_parts(&dom, &layout, big), (0, 0, 30, 8));
+        dom.set_scroll_offset(sc, 5, 0);
+        assert_eq!(bounding_rect_parts(&dom, &layout, big), (-5, 0, 30, 8));
+
+        let clip_dom = Dom::parse("<div id=\"c\"></div>");
+        let c = clip_dom.get_element_by_id("c").unwrap();
+        let clip_layout = bindings("#c { overflow: clip hidden; }", 40, 40);
+        let computed = computed_style_json(&clip_dom, &clip_layout, c);
+        assert!(
+            computed.contains("\"overflow\":\"clip hidden\""),
+            "{computed}"
+        );
+    }
 }
