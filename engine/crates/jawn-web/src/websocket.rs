@@ -166,12 +166,16 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
   WebSocket.CLOSED = 3;
   WebSocket.prototype.send = function (data) {
     var bytes = binaryBytes(data);
+    var size = 0;
     if (bytes) {
+      size = bytes.length;
       __jawn_ws_send_binary(this._id, encodeBase64(bytes));
     } else {
+      size = String(data).length;
       __jawn_ws_send(this._id, String(data));
     }
-    this.bufferedAmount = 0;
+    // The engine owns the queue while CONNECTING; an open socket flushes at once.
+    this.bufferedAmount = Number(__jawn_ws_buffered_amount(this._id)) || 0;
   };
   WebSocket.prototype.close = function (code, reason) {
     if (this.readyState >= 2) { return; }
@@ -210,6 +214,7 @@ pub const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 pub enum WebSocketError {
     Protocol(String),
     Closed,
+    QueueFull { queued: usize, limit: usize },
     Transport(String),
 }
 
@@ -218,6 +223,10 @@ impl fmt::Display for WebSocketError {
         match self {
             WebSocketError::Protocol(message) => write!(f, "websocket protocol error: {message}"),
             WebSocketError::Closed => write!(f, "websocket connection is closed"),
+            WebSocketError::QueueFull { queued, limit } => write!(
+                f,
+                "websocket send queue is full ({queued} queued bytes, limit {limit})"
+            ),
             WebSocketError::Transport(message) => write!(f, "websocket transport error: {message}"),
         }
     }
@@ -1451,6 +1460,10 @@ fn state_code(state: WebSocketState) -> u8 {
 
 type Connector = Box<dyn FnMut(&str, &HeaderMap) -> Result<WebSocket, WebSocketError> + Send>;
 
+/// Maximum bytes a `WebSocket` may queue while still CONNECTING; sending past
+/// it raises `QueueFull` and leaves the queue untouched.
+pub const MAX_QUEUED_SEND_BYTES: usize = 4 * 1024 * 1024;
+
 struct WsConnection {
     url: String,
     socket: Option<WebSocket>,
@@ -1462,6 +1475,9 @@ struct WsConnection {
     protocols: Vec<String>,
     protocol: Option<String>,
     events: VecDeque<(String, String)>,
+    /// Text/binary messages sent before the socket opened (FLUSHED at `open`).
+    queued: VecDeque<(bool, Vec<u8>)>,
+    queued_bytes: usize,
 }
 
 struct WebSocketHubState {
@@ -1559,6 +1575,8 @@ impl WebSocketHub {
                 protocols,
                 protocol: None,
                 events: VecDeque::new(),
+                queued: VecDeque::new(),
+                queued_bytes: 0,
             },
         );
         id
@@ -1571,30 +1589,55 @@ impl WebSocketHub {
     }
 
     pub fn send(&self, id: u32, text: &str) -> Result<(), WebSocketError> {
-        let mut state = self.lock();
-        let connection = state
-            .connections
-            .get_mut(&id)
-            .ok_or_else(|| WebSocketError::Protocol(format!("unknown WebSocket id {id}")))?;
-        if connection.state != WebSocketState::Open {
-            return Err(WebSocketError::Closed);
-        }
-        let socket = connection.socket.as_mut().ok_or(WebSocketError::Closed)?;
-        socket.send_text(text)
+        self.send_payload(id, false, text.as_bytes())
     }
 
     /// Send one binary message (a `WebSocket` binary frame).
     pub fn send_binary(&self, id: u32, data: &[u8]) -> Result<(), WebSocketError> {
+        self.send_payload(id, true, data)
+    }
+
+    /// Send a text or binary message; a CONNECTING socket queues it (bounded
+    /// by `MAX_QUEUED_SEND_BYTES`) and `pump` flushes the queue once open.
+    fn send_payload(&self, id: u32, binary: bool, data: &[u8]) -> Result<(), WebSocketError> {
         let mut state = self.lock();
         let connection = state
             .connections
             .get_mut(&id)
             .ok_or_else(|| WebSocketError::Protocol(format!("unknown WebSocket id {id}")))?;
-        if connection.state != WebSocketState::Open {
-            return Err(WebSocketError::Closed);
+        match connection.state {
+            WebSocketState::Connecting => {
+                if connection.queued_bytes.saturating_add(data.len()) > MAX_QUEUED_SEND_BYTES {
+                    return Err(WebSocketError::QueueFull {
+                        queued: connection.queued_bytes,
+                        limit: MAX_QUEUED_SEND_BYTES,
+                    });
+                }
+                connection.queued_bytes += data.len();
+                connection.queued.push_back((binary, data.to_vec()));
+                Ok(())
+            }
+            WebSocketState::Open => {
+                let socket = connection.socket.as_mut().ok_or(WebSocketError::Closed)?;
+                if binary {
+                    socket.send_binary(data)
+                } else {
+                    let text = std::str::from_utf8(data)
+                        .map_err(|_| WebSocketError::Protocol("text message is not UTF-8".to_string()))?;
+                    socket.send_text(text)
+                }
+            }
+            _ => Err(WebSocketError::Closed),
         }
-        let socket = connection.socket.as_mut().ok_or(WebSocketError::Closed)?;
-        socket.send_binary(data)
+    }
+
+    /// Bytes queued (or written by the shim) for this socket while it is not
+    /// open yet — the `WebSocket.bufferedAmount` reading.
+    pub fn buffered_amount(&self, id: u32) -> usize {
+        self.lock()
+            .connections
+            .get(&id)
+            .map_or(0, |connection| connection.queued_bytes)
     }
 
     pub fn close(&self, id: u32, code: u16, reason: &str) {
@@ -1611,6 +1654,8 @@ impl WebSocketHub {
             }
             WebSocketState::Connecting => {
                 connection.state = WebSocketState::Closed;
+                connection.queued.clear();
+                connection.queued_bytes = 0;
                 connection
                     .events
                     .push_back(("close".to_string(), String::new()));
@@ -1698,6 +1743,18 @@ impl WebSocketHub {
                                 connection.protocol = socket.protocol().map(str::to_string);
                                 connection.socket = Some(socket);
                                 connection.state = WebSocketState::Open;
+                                while let Some((binary, payload)) = connection.queued.pop_front() {
+                                    connection.queued_bytes =
+                                        connection.queued_bytes.saturating_sub(payload.len());
+                                    if let Some(socket) = connection.socket.as_mut() {
+                                        if binary {
+                                            let _ = socket.send_binary(&payload);
+                                        } else if let Ok(text) = std::str::from_utf8(&payload) {
+                                            let _ = socket.send_text(text);
+                                        }
+                                    }
+                                }
+                                connection.queued_bytes = 0;
                                 connection
                                     .events
                                     .push_back(("open".to_string(), String::new()));
@@ -1878,6 +1935,17 @@ impl WebSocketHub {
                     hub.send_binary(id, &data)
                         .map_err(|error| JsError::new(error.to_string()))?;
                     Ok(JsValue::Undefined)
+                })
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_buffered_amount",
+            Box::new(move |args| {
+                with_host_boundary(args, 1, 1, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    Ok(JsValue::Number(hub.buffered_amount(id) as f64))
                 })
             }),
         )?;

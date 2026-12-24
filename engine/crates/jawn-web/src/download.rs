@@ -8,6 +8,12 @@
 //! are replaced, so `../../etc/passwd` cannot escape the download directory.
 //! `Content-Disposition: attachment` marks a response for automatic download;
 //! `inline` responses can still be recorded explicitly.
+//!
+//! Resumable downloads: `resume_range` returns the `Range` header for an
+//! incomplete download when the origin sent `Accept-Ranges: bytes`, and
+//! `append` merges a `206 Partial Content` response whose `Content-Range`
+//! starts exactly at the bytes already held (a mismatched range is refused and
+//! leaves the download untouched).
 
 use std::fs;
 use std::io;
@@ -15,14 +21,46 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::net::HttpResponse;
+use crate::net::{parse_content_range, range_header, HttpResponse};
 
-const DOWNLOAD_MAGIC: &[u8] = b"JWDL1";
+const DOWNLOAD_MAGIC: &[u8] = b"JWDL2";
+const DOWNLOAD_MAGIC_V1: &[u8] = b"JWDL1";
 const MAX_DOWNLOAD_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DOWNLOAD_COUNT: usize = 100_000;
 
 /// Identifier of one recorded download.
 pub type DownloadId = u64;
+
+/// Errors from merging a partial response into a download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadResumeError {
+    UnknownDownload(DownloadId),
+    NotPartial(u16),
+    MissingContentRange,
+    RangeMismatch { expected: u64, found: u64 },
+    AlreadyComplete,
+}
+
+impl std::fmt::Display for DownloadResumeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DownloadResumeError::UnknownDownload(id) => write!(f, "no download {id}"),
+            DownloadResumeError::NotPartial(status) => {
+                write!(f, "resume response was {status}, not 206 Partial Content")
+            }
+            DownloadResumeError::MissingContentRange => {
+                f.write_str("resume response has no Content-Range header")
+            }
+            DownloadResumeError::RangeMismatch { expected, found } => write!(
+                f,
+                "Content-Range starts at {found}, but the download holds {expected} bytes"
+            ),
+            DownloadResumeError::AlreadyComplete => f.write_str("the download is already complete"),
+        }
+    }
+}
+
+impl std::error::Error for DownloadResumeError {}
 
 /// One completed download held in memory until the host writes or discards it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +73,12 @@ pub struct Download {
     /// True when the response asked for a download (`Content-Disposition:
     /// attachment`).
     pub attachment: bool,
+    /// Total size the origin announced (`Content-Length`/`Content-Range`), if any.
+    pub total_size: Option<u64>,
+    /// True once the whole body has arrived (a 206 leaves this false).
+    pub complete: bool,
+    /// True when the origin advertised `Accept-Ranges: bytes`.
+    pub accepts_ranges: bool,
 }
 
 impl Download {
@@ -131,6 +175,24 @@ impl DownloadManager {
         let mut state = self.lock();
         let id = state.next_id;
         state.next_id += 1;
+        let accepts_ranges = response
+            .headers
+            .get("accept-ranges")
+            .map_or(false, |value| value.trim().eq_ignore_ascii_case("bytes"));
+        let content_range = response
+            .headers
+            .get("content-range")
+            .and_then(parse_content_range);
+        let complete = response.status != 206;
+        let total_size = match content_range {
+            Some((_, end, Some(total))) => Some(total.max(end + 1)),
+            Some((_, _, None)) => None,
+            None if complete => response
+                .headers
+                .get("content-length")
+                .and_then(|value| value.trim().parse::<u64>().ok()),
+            None => None,
+        };
         state.downloads.push(Download {
             id,
             url: effective_url,
@@ -138,8 +200,70 @@ impl DownloadManager {
             content_type,
             bytes: response.body.clone(),
             attachment,
+            total_size,
+            complete,
+            accepts_ranges,
         });
         id
+    }
+
+    /// The `Range` header that resumes an incomplete download, or `None` when
+    /// the download is complete or the origin did not offer byte ranges.
+    pub fn resume_range(&self, id: DownloadId) -> Option<String> {
+        let state = self.lock();
+        let download = state.downloads.iter().find(|item| item.id == id)?;
+        if download.complete || !download.accepts_ranges {
+            return None;
+        }
+        if let Some(total) = download.total_size {
+            if download.bytes.len() as u64 >= total {
+                return None;
+            }
+        }
+        Some(range_header(download.bytes.len() as u64, None))
+    }
+
+    /// Merge a `206 Partial Content` response into an incomplete download.
+    /// The `Content-Range` must start exactly at the bytes already held; on
+    /// any refusal the download keeps its previous bytes and completeness.
+    pub fn append(
+        &self,
+        id: DownloadId,
+        response: &HttpResponse,
+    ) -> Result<(), DownloadResumeError> {
+        if response.status != 206 {
+            return Err(DownloadResumeError::NotPartial(response.status));
+        }
+        let range = response
+            .headers
+            .get("content-range")
+            .and_then(parse_content_range)
+            .ok_or(DownloadResumeError::MissingContentRange)?;
+        let mut state = self.lock();
+        let download = state
+            .downloads
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or(DownloadResumeError::UnknownDownload(id))?;
+        if download.complete {
+            return Err(DownloadResumeError::AlreadyComplete);
+        }
+        let held = download.bytes.len() as u64;
+        let (start, end, total) = range;
+        if start != held {
+            return Err(DownloadResumeError::RangeMismatch {
+                expected: held,
+                found: start,
+            });
+        }
+        download.bytes.extend_from_slice(&response.body);
+        if let Some(total) = total {
+            download.total_size = Some(total);
+            download.complete = end + 1 >= total && download.bytes.len() as u64 >= total;
+        } else if !response.body.is_empty() && end + 1 == start + response.body.len() as u64 {
+            // A `*` total cannot prove completeness; leave it open.
+        }
+        Ok(())
     }
 
     /// Record a response only when it asked to be downloaded as an attachment.
@@ -243,6 +367,15 @@ fn encode_downloads(state: &DownloadState) -> (Vec<u8>, usize) {
         out.push(if download.attachment { 1 } else { 0 });
         write_u32(&mut out, download.bytes.len() as u32);
         out.extend_from_slice(&download.bytes);
+        out.push(if download.complete { 1 } else { 0 });
+        out.push(if download.accepts_ranges { 1 } else { 0 });
+        match download.total_size {
+            Some(total) => {
+                out.push(1);
+                write_u64(&mut out, total);
+            }
+            None => out.push(0),
+        }
     }
     (out, state.downloads.len())
 }
@@ -290,11 +423,16 @@ impl<'a> DownloadReader<'a> {
 }
 
 fn decode_downloads(bytes: &[u8]) -> io::Result<DownloadState> {
-    if !bytes.starts_with(DOWNLOAD_MAGIC) {
+    let v2 = bytes.starts_with(DOWNLOAD_MAGIC);
+    let magic = if v2 {
+        DOWNLOAD_MAGIC
+    } else if bytes.starts_with(DOWNLOAD_MAGIC_V1) {
+        DOWNLOAD_MAGIC_V1
+    } else {
         return Err(invalid_data("download file has the wrong magic"));
-    }
+    };
     let mut reader = DownloadReader {
-        bytes: &bytes[DOWNLOAD_MAGIC.len()..],
+        bytes: &bytes[magic.len()..],
         pos: 0,
     };
     let next_id = reader.u64()?;
@@ -316,6 +454,26 @@ fn decode_downloads(bytes: &[u8]) -> io::Result<DownloadState> {
         };
         let length = reader.u32()? as usize;
         let body = reader.take(length)?.to_vec();
+        let mut complete = true;
+        let mut accepts_ranges = false;
+        let mut total_size = None;
+        if v2 {
+            complete = match reader.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid_data("download complete flag is invalid")),
+            };
+            accepts_ranges = match reader.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid_data("download ranges flag is invalid")),
+            };
+            total_size = match reader.u8()? {
+                0 => None,
+                1 => Some(reader.u64()?),
+                _ => return Err(invalid_data("download total-size tag is invalid")),
+            };
+        }
         max_id = max_id.max(id);
         downloads.push(Download {
             id,
@@ -324,6 +482,9 @@ fn decode_downloads(bytes: &[u8]) -> io::Result<DownloadState> {
             content_type,
             bytes: body,
             attachment,
+            total_size,
+            complete,
+            accepts_ranges,
         });
     }
     if reader.pos != reader.bytes.len() {

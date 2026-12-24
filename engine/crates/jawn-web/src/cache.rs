@@ -30,6 +30,13 @@ const MAX_CACHE_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub enum CacheLookup {
     /// A fresh stored response that can be returned without the transport.
     Fresh(HttpResponse),
+    /// A stale response inside its `stale-while-revalidate` window: serve it now
+    /// and revalidate with these validators (falling back to it on failure).
+    Stale {
+        response: HttpResponse,
+        etag: Option<String>,
+        last_modified: Option<String>,
+    },
     /// A stored response that must be revalidated with these validators.
     Revalidate {
         etag: Option<String>,
@@ -215,6 +222,24 @@ impl HttpCache {
         }
         let etag = entries[index].etag.clone();
         let last_modified = entries[index].last_modified.clone();
+        if let Some(swr) = response_directives.stale_while_revalidate {
+            let request_allows_stale = !request_directives.no_cache
+                && request_directives.max_age != Some(0)
+                && !response_directives.must_revalidate;
+            let stale_until = entries[index]
+                .fresh_until
+                .map(|until| until.saturating_add(swr));
+            if request_allows_stale
+                && stale_until.map_or(false, |until| now <= until)
+                && (etag.is_some() || last_modified.is_some())
+            {
+                return CacheLookup::Stale {
+                    response: entries[index].to_response(true),
+                    etag,
+                    last_modified,
+                };
+            }
+        }
         if etag.is_some() || last_modified.is_some() {
             return CacheLookup::Revalidate {
                 etag,
@@ -229,6 +254,36 @@ impl HttpCache {
             state.entries.remove(&key);
         }
         CacheLookup::Miss
+    }
+
+    /// A stale stored response that may be served when the revalidation fails
+    /// (`stale-if-error`), returning the entry inside its rebound window.
+    pub fn stale_for_error(
+        &self,
+        method: &str,
+        url: &str,
+        request_headers: &HeaderMap,
+        now: u64,
+    ) -> Option<HttpResponse> {
+        if !method.eq_ignore_ascii_case("GET") {
+            return None;
+        }
+        let request_directives = CacheDirectives::parse(request_headers);
+        if request_directives.no_store || request_directives.no_cache {
+            return None;
+        }
+        let state = self.lock();
+        let entries = state.entries.get(&format!("GET {url}"))?;
+        let entry = entries
+            .iter()
+            .find(|entry| entry.vary_matches(request_headers))?;
+        let response_directives = CacheDirectives::parse(&entry.headers);
+        let window = response_directives.stale_if_error?;
+        let until = entry.fresh_until?.saturating_add(window);
+        if now > until {
+            return None;
+        }
+        Some(entry.to_response(true))
     }
 
     /// Store a final response against a request when it is cacheable.
@@ -660,6 +715,9 @@ struct CacheDirectives {
     /// `max-stale` with no value allows any staleness; with a value bounds it.
     max_stale: Option<Option<u64>>,
     min_fresh: Option<u64>,
+    /// `stale-while-revalidate` and `stale-if-error` rebound windows.
+    stale_while_revalidate: Option<u64>,
+    stale_if_error: Option<u64>,
 }
 
 impl CacheDirectives {
@@ -686,6 +744,14 @@ impl CacheDirectives {
                 } else if let Some(rest) = lower.strip_prefix("min-fresh=") {
                     if let Ok(seconds) = rest.trim().trim_matches('"').parse::<u64>() {
                         directives.min_fresh = Some(seconds);
+                    }
+                } else if let Some(rest) = lower.strip_prefix("stale-while-revalidate=") {
+                    if let Ok(seconds) = rest.trim().trim_matches('"').parse::<u64>() {
+                        directives.stale_while_revalidate = Some(seconds);
+                    }
+                } else if let Some(rest) = lower.strip_prefix("stale-if-error=") {
+                    if let Ok(seconds) = rest.trim().trim_matches('"').parse::<u64>() {
+                        directives.stale_if_error = Some(seconds);
                     }
                 } else if let Some(rest) = lower.strip_prefix("max-age=") {
                     let digits = rest.trim().trim_matches('"');
@@ -748,7 +814,7 @@ fn evict(state: &mut CacheState) {
 
 /// Parse an HTTP date (`Sun, 06 Nov 1994 08:49:37 GMT` or the asctime form)
 /// into Unix seconds.
-fn parse_http_date(value: &str) -> Option<u64> {
+pub(crate) fn parse_http_date(value: &str) -> Option<u64> {
     let parts: Vec<&str> = value.split_whitespace().collect();
     if parts.len() == 6 && parts[0].ends_with(',') && parts[5].eq_ignore_ascii_case("GMT") {
         let day: u32 = parts[1].parse().ok()?;
@@ -1341,5 +1407,72 @@ mod tests {
             ),
             "Cache-Control wins over Pragma"
         );
+    }
+
+    #[test]
+    fn stale_while_revalidate_serves_stale_then_revalidates() {
+        let cache = HttpCache::new();
+        let url = "https://example.com/swr";
+        let resp = response(
+            200,
+            &[
+                (
+                    "cache-control",
+                    "max-age=10, stale-while-revalidate=30",
+                ),
+                ("etag", "\"swr\""),
+            ],
+            "swr body",
+        );
+        cache.store(&request(url, &[]), &resp, 100);
+        assert!(matches!(
+            cache.lookup("GET", url, &HeaderMap::new(), 105),
+            CacheLookup::Fresh(_)
+        ));
+        match cache.lookup("GET", url, &HeaderMap::new(), 130) {
+            CacheLookup::Stale {
+                response,
+                etag,
+                last_modified,
+            } => {
+                assert_eq!(response.text(), "swr body");
+                assert_eq!(etag.as_deref(), Some("\"swr\""));
+                assert_eq!(last_modified, None);
+            }
+            other => panic!("expected a stale-while-revalidate hit, got {other:?}"),
+        }
+        assert!(matches!(
+            cache.lookup("GET", url, &HeaderMap::new(), 141),
+            CacheLookup::Revalidate { .. }
+        ));
+        // A request that forbids stale answers still revalidates.
+        let reload = request(url, &[("cache-control", "no-cache")]);
+        assert!(matches!(
+            cache.lookup("GET", url, &reload.headers, 130),
+            CacheLookup::Revalidate { .. }
+        ));
+    }
+
+    #[test]
+    fn stale_if_error_returns_a_rebound_entry_inside_its_window() {
+        let cache = HttpCache::new();
+        let url = "https://example.com/sie";
+        let resp = response(
+            200,
+            &[
+                ("cache-control", "max-age=10, stale-if-error=60"),
+                ("etag", "\"sie\""),
+            ],
+            "sie body",
+        );
+        cache.store(&request(url, &[]), &resp, 100);
+        assert!(cache.stale_for_error("GET", url, &HeaderMap::new(), 160).is_some());
+        assert!(cache.stale_for_error("GET", url, &HeaderMap::new(), 171).is_none());
+        assert!(
+            cache.stale_for_error("POST", url, &HeaderMap::new(), 160).is_none(),
+            "only GET is served stale"
+        );
+        let no_cache = request(url, &[("cache-control", "no-cache")]);
+        assert!(cache.stale_for_error("GET", url, &no_cache.headers, 160).is_none());
     }
 }

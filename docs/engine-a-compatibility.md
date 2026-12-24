@@ -2151,3 +2151,36 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `outerWidth`/`outerHeight`. Tests:
   `document_visibility_and_window_surface_reach_page_scripts` and
   `t/2155-jawn-web-a4-five-slices-5.t`.
+### A5 next five slices (2) landed 2026-12-24
+
+- **A5 Referrer-Policy and the `Referer` header landed 2026-12-24:**
+  `ReferrerPolicy` (seven tokens, `parse`/`as_str`, `referer_for`) with
+  `RequestInit.referrer`/`referrer_policy` send a policy-trimmed `Referer`
+  (origin-only cross-origin, none on an https→http downgrade) and the fetch
+  shim forwards `options.referrer`/`options.referrerPolicy`. Tests:
+  `referrer_policy_trims_and_suppresses_the_referer_header` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+- **A5 `Retry-After` cooldowns landed 2026-12-24:** `parse_retry_after` reads
+  delay-seconds or an HTTP date; a 429/503 with `Retry-After` arms an origin
+  cooldown and a later fetch is refused with `NetError::Throttled { origin,
+  until }` without a transport call. Tests:
+  `retry_after_parse_and_origin_cooldown` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+- **A5 HTTP Range partial and resumable downloads landed 2026-12-24:**
+  `range_header`/`parse_content_range`, `DownloadManager::resume_range` and
+  `append` (a `206` whose `Content-Range` starts at the held bytes; a mismatch
+  is refused) with `JWDL2` persistence that still reads `JWDL1`. Tests:
+  `range_headers_and_partial_responses_resume_a_download` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+- **A5 cache `stale-while-revalidate` and `stale-if-error` landed 2026-12-24:**
+  `CacheLookup::Stale` inside the rebound window serves the stale copy when the
+  refresh transport fails, and `HttpCache::stale_for_error` answers a failed
+  refresh or a `5xx` inside its window. Tests: the crate `cache` tests and
+  `stale_while_revalidate_and_stale_if_error_serve_stale_on_failure`.
+- **A5 WebSocket send queue and `bufferedAmount` landed 2026-12-24:** a
+  CONNECTING connection queues sends up to `MAX_QUEUED_SEND_BYTES`
+  (`WebSocketError::QueueFull` past it), `pump` flushes at `open`, and
+  `buffered_amount` backs `WebSocket.bufferedAmount`. Tests:
+  `websocket_send_queues_while_connecting_and_reports_queue_full` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+

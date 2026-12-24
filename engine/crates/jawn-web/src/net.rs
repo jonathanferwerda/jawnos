@@ -15,7 +15,7 @@
 
 mod content_encoding;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -37,6 +37,53 @@ pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 /// The `Accept-Encoding` value the engine advertises on every fetch; the
 /// encodings in this list are decoded before page script sees a body.
 pub const ACCEPT_ENCODING: &str = "gzip, deflate";
+
+/// Largest `Retry-After` cooldown the engine will honour, in seconds (a day).
+pub const MAX_RETRY_AFTER_SECONDS: u64 = 86_400;
+
+/// Parse a `Content-Range: bytes <start>-<end>/<total|*>` value into
+/// `(start, end_inclusive, total_maybe)`.
+pub fn parse_content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
+    let rest = value.trim().strip_prefix("bytes ")?.trim();
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start: u64 = start.trim().parse().ok()?;
+    let end: u64 = end.trim().parse().ok()?;
+    if end < start {
+        return None;
+    }
+    let total = match total.trim() {
+        "*" => None,
+        other => Some(other.parse::<u64>().ok()?),
+    };
+    Some((start, end, total))
+}
+
+/// Build a `Range` header value for byte offsets `start..=end` (or `start-`
+/// when `end` is `None`).
+pub fn range_header(start: u64, end: Option<u64>) -> String {
+    match end {
+        Some(end) => format!("bytes={start}-{end}"),
+        None => format!("bytes={start}-"),
+    }
+}
+
+/// Parse a `Retry-After` value (delay-seconds or an HTTP date) into Unix
+/// seconds at or after `now`. Out-of-range or malformed values return `None`.
+pub fn parse_retry_after(value: &str, now: u64) -> Option<u64> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(now.saturating_add(seconds.min(MAX_RETRY_AFTER_SECONDS)));
+    }
+    let at = crate::cache::parse_http_date(value)?;
+    if at <= now {
+        return None;
+    }
+    Some(now.saturating_add((at - now).min(MAX_RETRY_AFTER_SECONDS)))
+}
 
 /// JavaScript that installs a basic `fetch` returning an immediately resolved
 /// response object over the `__jawn_fetch*` host functions.
@@ -248,7 +295,13 @@ pub const FETCH_SHIM_JS: &str = r#"
         throw options.signal.reason || abortError();
       }
     }
-    return [ credentials, mode, redirect ];
+    var referrer = (options.referrer === undefined || options.referrer === null)
+      ? null
+      : String(options.referrer);
+    var referrerPolicy = (options.referrerPolicy === undefined || options.referrerPolicy === null)
+      ? null
+      : String(options.referrerPolicy);
+    return [ credentials, mode, redirect, referrer, referrerPolicy ];
   }
   globalThis.fetch = function (input, options) {
     options = options || {};
@@ -268,7 +321,7 @@ pub const FETCH_SHIM_JS: &str = r#"
           throw new Error("refused request header " + headers[i][0]);
         }
       }
-      var status = __jawn_fetch(method, target, body, selected[0], selected[1], selected[2]);
+      var status = __jawn_fetch(method, target, body, selected[0], selected[1], selected[2], selected[3], selected[4]);
       return Promise.resolve(responseObject(status, String(__jawn_fetch_body()), String(__jawn_fetch_url()), String(__jawn_fetch_body_b64())));
     } catch (error) {
       __jawn_fetch_clear_headers();
@@ -400,6 +453,11 @@ pub struct RequestInit {
     /// True for a top-level document navigation; a cross-site `SameSite=Lax`
     /// cookie rides only on those (and only for safe methods).
     pub top_level_navigation: bool,
+    /// Explicit referrer source; `None` means the page URL, `Some("")`
+    /// suppresses the `Referer` header.
+    pub referrer: Option<String>,
+    /// Which `Referer` value the request sends.
+    pub referrer_policy: ReferrerPolicy,
 }
 
 impl Default for RequestInit {
@@ -412,6 +470,96 @@ impl Default for RequestInit {
             mode: RequestMode::Cors,
             redirect: RedirectMode::Follow,
             top_level_navigation: false,
+            referrer: None,
+            referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        }
+    }
+}
+
+/// How much of the page URL the engine sends as `Referer`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReferrerPolicy {
+    NoReferrer,
+    NoReferrerWhenDowngrade,
+    Origin,
+    StrictOrigin,
+    OriginWhenCrossOrigin,
+    #[default]
+    StrictOriginWhenCrossOrigin,
+    UnsafeUrl,
+}
+
+impl ReferrerPolicy {
+    /// Parse a `Referrer-Policy` token; unknown tokens return `None`.
+    pub fn parse(value: &str) -> Option<ReferrerPolicy> {
+        let value = value.trim().to_ascii_lowercase();
+        Some(match value.as_str() {
+            "no-referrer" => ReferrerPolicy::NoReferrer,
+            "no-referrer-when-downgrade" => ReferrerPolicy::NoReferrerWhenDowngrade,
+            "origin" => ReferrerPolicy::Origin,
+            "strict-origin" => ReferrerPolicy::StrictOrigin,
+            "origin-when-cross-origin" => ReferrerPolicy::OriginWhenCrossOrigin,
+            "strict-origin-when-cross-origin" => ReferrerPolicy::StrictOriginWhenCrossOrigin,
+            "unsafe-url" => ReferrerPolicy::UnsafeUrl,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReferrerPolicy::NoReferrer => "no-referrer",
+            ReferrerPolicy::NoReferrerWhenDowngrade => "no-referrer-when-downgrade",
+            ReferrerPolicy::Origin => "origin",
+            ReferrerPolicy::StrictOrigin => "strict-origin",
+            ReferrerPolicy::OriginWhenCrossOrigin => "origin-when-cross-origin",
+            ReferrerPolicy::StrictOriginWhenCrossOrigin => "strict-origin-when-cross-origin",
+            ReferrerPolicy::UnsafeUrl => "unsafe-url",
+        }
+    }
+
+    /// The `Referer` value for a request from `page_url` to `target_url`
+    /// (fragments dropped), or `None` when the policy suppresses it.
+    pub fn referer_for(self, page_url: &str, target_url: &str) -> Option<String> {
+        if self == ReferrerPolicy::NoReferrer {
+            return None;
+        }
+        let page = parse_origin(page_url)?;
+        let target = parse_origin(target_url)?;
+        let downgrade = page.scheme == "https" && target.scheme == "http";
+        let cross_origin = page != target;
+        let send_origin = |policy_target: bool| {
+            if policy_target {
+                Some(strip_fragment(page_url))
+            } else {
+                Some(page.as_string())
+            }
+        };
+        match self {
+            ReferrerPolicy::NoReferrer => None,
+            ReferrerPolicy::NoReferrerWhenDowngrade => {
+                if downgrade {
+                    None
+                } else {
+                    Some(strip_fragment(page_url))
+                }
+            }
+            ReferrerPolicy::Origin => send_origin(false),
+            ReferrerPolicy::StrictOrigin => {
+                if downgrade {
+                    None
+                } else {
+                    send_origin(false)
+                }
+            }
+            ReferrerPolicy::OriginWhenCrossOrigin => send_origin(!cross_origin),
+            ReferrerPolicy::StrictOriginWhenCrossOrigin => {
+                if downgrade {
+                    None
+                } else {
+                    send_origin(!cross_origin)
+                }
+            }
+            ReferrerPolicy::UnsafeUrl => Some(strip_fragment(page_url)),
         }
     }
 }
@@ -593,6 +741,7 @@ pub enum NetError {
     Redirect(String),
     TooManyRedirects(String),
     ContentEncoding(String),
+    Throttled { origin: String, until: u64 },
     Transport(String),
     Http(String),
 }
@@ -627,6 +776,9 @@ impl fmt::Display for NetError {
             }
             NetError::ContentEncoding(message) => {
                 write!(f, "content encoding error: {message}")
+            }
+            NetError::Throttled { origin, until } => {
+                write!(f, "{origin} asked for a retry after {until} (Retry-After cooldown)")
             }
             NetError::Transport(message) => write!(f, "transport error: {message}"),
             NetError::Http(message) => write!(f, "HTTP error: {message}"),
@@ -871,6 +1023,8 @@ pub struct Network {
     csp: Arc<Mutex<ContentSecurityPolicy>>,
     max_response_bytes: Arc<Mutex<usize>>,
     pending_request_headers: Arc<Mutex<HeaderMap>>,
+    /// Origin → Unix seconds until which the origin's 429/503 cooldown applies.
+    throttled: Arc<Mutex<BTreeMap<String, u64>>>,
 }
 
 impl Default for Network {
@@ -900,7 +1054,43 @@ impl Network {
             csp: Arc::new(Mutex::new(ContentSecurityPolicy::new())),
             max_response_bytes: Arc::new(Mutex::new(MAX_RESPONSE_BYTES)),
             pending_request_headers: Arc::new(Mutex::new(HeaderMap::new())),
+            throttled: Arc::new(Mutex::new(BTreeMap::new())),
         }
+    }
+
+    /// The Unix time an origin's `Retry-After` cooldown ends, after pruning
+    /// expired entries; `None` when the origin may be contacted.
+    pub fn throttled_until(&self, origin: &str, now: u64) -> Option<u64> {
+        let mut throttled = self
+            .throttled
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        throttled.retain(|_, until| *until > now);
+        throttled.get(origin).copied()
+    }
+
+    /// Record a `Retry-After` cooldown for `origin` from a 429/503 response.
+    fn observe_retry_after(&self, origin: &str, response: &HttpResponse, now: u64) {
+        if !matches!(response.status, 429 | 503) {
+            return;
+        }
+        let Some(value) = response.headers.get("retry-after") else {
+            return;
+        };
+        if let Some(until) = parse_retry_after(value, now) {
+            self.throttled
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .insert(origin.to_string(), until);
+        }
+    }
+
+    /// Drop every recorded cooldown (a host reset or a test).
+    pub fn clear_throttle(&self) {
+        self.throttled
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clear();
     }
 
     /// Queue a page-supplied request header for the next fetch; forbidden
@@ -1096,11 +1286,12 @@ impl Network {
             .ok_or_else(|| NetError::InvalidUrl(page_url.to_string()))?;
         let resolved = resolve_url(page_url, target)
             .ok_or_else(|| NetError::InvalidUrl(target.to_string()))?;
-        self.fetch_resolved(&page_origin, &resolved, init, cookies, now)
+        self.fetch_resolved(page_url, &page_origin, &resolved, init, cookies, now)
     }
 
     fn fetch_resolved(
         &self,
+        page_url: &str,
         page_origin: &Origin,
         start_url: &str,
         init: &RequestInit,
@@ -1139,6 +1330,12 @@ impl Network {
                 .ok_or_else(|| NetError::InvalidUrl(url.clone()))?;
             if target_origin.scheme != "http" && target_origin.scheme != "https" {
                 return Err(NetError::UnsupportedScheme(target_origin.scheme.clone()));
+            }
+            if let Some(until) = self.throttled_until(&target_origin.as_string(), now) {
+                return Err(NetError::Throttled {
+                    origin: target_origin.as_string(),
+                    until,
+                });
             }
             if !self
                 .csp
@@ -1191,6 +1388,19 @@ impl Network {
             if !same_origin && !matches!(method.as_str(), "GET" | "HEAD") {
                 headers.insert("origin", &page_origin.as_string());
             }
+            let referrer_source = match init.referrer.as_deref() {
+                Some("") => None,
+                Some(explicit) => Some(
+                    resolve_url(page_url, explicit).unwrap_or_else(|| explicit.to_string()),
+                ),
+                None => Some(page_url.to_string()),
+            };
+            if let Some(referer) = referrer_source
+                .as_deref()
+                .and_then(|source| init.referrer_policy.referer_for(source, &url))
+            {
+                headers.insert("referer", &referer);
+            }
             if !same_origin && init.mode == RequestMode::Cors {
                 let simple_method = matches!(method.as_str(), "GET" | "HEAD" | "POST");
                 let requested_headers = preflight_headers(&init.headers);
@@ -1206,6 +1416,7 @@ impl Network {
                 }
             }
             let mut conditional_revalidate = false;
+            let mut stale_while_revalidate: Option<HttpResponse> = None;
             if method == "GET" {
                 match self.cache.lookup("GET", &url, &headers, now) {
                     CacheLookup::Fresh(mut cached) => {
@@ -1214,6 +1425,26 @@ impl Network {
                         self.check_response_cap(&cached)?;
                         self.remember(&cached);
                         return Ok(cached);
+                    }
+                    CacheLookup::Stale {
+                        response,
+                        etag,
+                        last_modified,
+                    } => {
+                        // Serve the stale copy now and revalidate below; the
+                        // stale response is the fallback when the refresh fails.
+                        let mut served = response;
+                        served.url = url.clone();
+                        check_cors(init, same_origin, page_origin, &target_origin, &served)?;
+                        self.check_response_cap(&served)?;
+                        stale_while_revalidate = Some(served);
+                        conditional_revalidate = true;
+                        if let Some(etag) = etag {
+                            headers.insert("if-none-match", &etag);
+                        }
+                        if let Some(last_modified) = last_modified {
+                            headers.insert("if-modified-since", &last_modified);
+                        }
                     }
                     CacheLookup::Revalidate {
                         etag,
@@ -1236,11 +1467,33 @@ impl Network {
                 headers,
                 body: body.clone().unwrap_or_default(),
             };
-            let mut response = {
+            let mut response = match {
                 let mut transport = self.lock_transport();
-                transport.send(&request)?
+                transport.send(&request)
+            } {
+                Ok(response) => response,
+                Err(error) => {
+                    // A stale-while-revalidate copy is served when the refresh
+                    // cannot reach the origin; a revalidation failure otherwise
+                    // falls back to stale-if-error, then the error.
+                    if let Some(served) = stale_while_revalidate {
+                        self.remember(&served);
+                        return Ok(served);
+                    }
+                    if let Some(served) = self.cache.stale_for_error(
+                        "GET",
+                        &url,
+                        &request.headers,
+                        now,
+                    ) {
+                        self.remember(&served);
+                        return Ok(served);
+                    }
+                    return Err(error);
+                }
             };
             self.trust.observe_response(&url, &response.headers, now);
+            self.observe_retry_after(&target_origin.as_string(), &response, now);
             if may_cookies {
                 for value in response.headers.get_all("set-cookie") {
                     let _ = cookies.store_set_cookie(&url, value, now);
@@ -1289,6 +1542,16 @@ impl Network {
                     merged.url = url.clone();
                     response = merged;
                     self.check_response_cap(&response)?;
+                }
+            } else if response.status >= 500 {
+                if let Some(served) = self.cache.stale_for_error(
+                    "GET",
+                    &url,
+                    &request.headers,
+                    now,
+                ) {
+                    self.remember(&served);
+                    return Ok(served);
                 }
             }
             if !response.is_redirect() && method != "HEAD" {
@@ -1435,6 +1698,16 @@ impl Network {
                     Some("manual") => RedirectMode::Manual,
                     _ => RedirectMode::Follow,
                 };
+                if let Some(referrer) = args.get(6).and_then(JsValue::as_str) {
+                    init.referrer = Some(referrer.to_string());
+                }
+                if let Some(policy) = args
+                    .get(7)
+                    .and_then(JsValue::as_str)
+                    .and_then(ReferrerPolicy::parse)
+                {
+                    init.referrer_policy = policy;
+                }
                 let response = network
                     .fetch(&page_url, target, &init, &jar, now_seconds())
                     .map_err(|error| JsError::new(error.to_string()))?;

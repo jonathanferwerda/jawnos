@@ -4247,3 +4247,49 @@ compiled for Android.
   `devicePixelRatio`, `outerWidth`/`outerHeight`. Tests:
   `document_visibility_and_window_surface_reach_page_scripts` and
   `t/2155-jawn-web-a4-five-slices-5.t`.
+### A5 next five slices (2) landed 2026-12-24
+
+- **A5 Referrer-Policy and the `Referer` header landed 2026-12-24:**
+  `net.rs` adds `ReferrerPolicy` (all seven tokens, `parse`/`as_str` and
+  `referer_for(page, target)` dropping the fragment, origin-only cross-origin,
+  and no referer on an https→http downgrade), `RequestInit.referrer`
+  (`Some("")` suppresses) and `referrer_policy`; `Network::fetch` sends the
+  computed `Referer` and the fetch shim forwards `options.referrer` and
+  `options.referrerPolicy`. Tests: the integration test
+  `referrer_policy_trims_and_suppresses_the_referer_header` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+- **A5 `Retry-After` cooldowns landed 2026-12-24:** `parse_retry_after` reads
+  delay-seconds or an HTTP date (capped at `MAX_RETRY_AFTER_SECONDS`); a 429 or
+  503 with `Retry-After` records an origin cooldown in `Network`, a later fetch
+  to that origin is refused with `NetError::Throttled { origin, until }`
+  without touching the transport, and `throttled_until`/`clear_throttle` expose
+  and reset it. Tests: `retry_after_parse_and_origin_cooldown` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+- **A5 HTTP Range partial and resumable downloads landed 2026-12-24:**
+  `range_header`/`parse_content_range` build and parse `Range`/`Content-Range`;
+  `Download` records `total_size`/`complete`/`accepts_ranges`,
+  `DownloadManager::resume_range` returns the next `Range` for an incomplete
+  `Accept-Ranges: bytes` download and `append` merges a `206` whose range
+  starts exactly at the held bytes (a mismatch is
+  `DownloadResumeError::RangeMismatch` and leaves the bytes untouched); the
+  download file format is `JWDL2` and still reads `JWDL1`. Tests:
+  `range_headers_and_partial_responses_resume_a_download` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+- **A5 cache `stale-while-revalidate` and `stale-if-error` landed 2026-12-24:**
+  `CacheDirectives` parses both windows, `HttpCache::lookup` returns
+  `CacheLookup::Stale { response, etag, last_modified }` inside the rebound
+  window (the stale copy is served when the refresh transport fails) and
+  `HttpCache::stale_for_error` returns the entry for a failed refresh or a
+  `5xx` while the `stale-if-error` window holds. Tests: crate `cache` tests
+  `stale_while_revalidate_serves_stale_then_revalidates`,
+  `stale_if_error_returns_a_rebound_entry_inside_its_window` and
+  `stale_while_revalidate_and_stale_if_error_serve_stale_on_failure`.
+- **A5 WebSocket send queue and `bufferedAmount` landed 2026-12-24:** a
+  CONNECTING `WebSocketHub` connection queues text/binary sends up to
+  `MAX_QUEUED_SEND_BYTES` (past it `WebSocketError::QueueFull` refuses and
+  leaves the queue untouched), `pump` flushes the queue when the socket opens,
+  `close` clears it, and `buffered_amount`/`__jawn_ws_buffered_amount` back
+  `WebSocket.bufferedAmount`. Tests:
+  `websocket_send_queues_while_connecting_and_reports_queue_full` and
+  `t/2158-jawn-web-a5-five-slices-2.t`.
+

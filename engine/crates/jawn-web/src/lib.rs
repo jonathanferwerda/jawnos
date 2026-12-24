@@ -116,7 +116,7 @@ pub use dom::{
 };
 pub use download::{
     content_disposition_filename, is_attachment_response, sanitize_filename, suggested_filename,
-    Download, DownloadId, DownloadManager,
+    Download, DownloadId, DownloadManager, DownloadResumeError,
 };
 pub use dynamic_assets::{
     AssetFailure, DynamicAssetReport, MAX_DYNAMIC_PASSES, MAX_DYNAMIC_STYLE_BYTES,
@@ -151,9 +151,10 @@ pub use modules::{
     TransformedModule, MODULE_REGISTRY_GLOBAL,
 };
 pub use net::{
-    resolve_url, Credentials, HeaderMap, HttpRequest, HttpResponse, NetError, Network,
-    OfflineTransport, RedirectMode, RequestInit, RequestMode, ScriptedTransport, TcpTransport,
-    Transport, FETCH_SHIM_JS, MAX_REDIRECTS,
+    parse_content_range, parse_retry_after, range_header, resolve_url, Credentials, HeaderMap,
+    HttpRequest, HttpResponse, NetError, Network, OfflineTransport, RedirectMode, ReferrerPolicy,
+    RequestInit, RequestMode, ScriptedTransport, TcpTransport, Transport, ACCEPT_ENCODING,
+    FETCH_SHIM_JS, MAX_REDIRECTS, MAX_RETRY_AFTER_SECONDS,
 };
 pub use pins::{sha256, CertificatePin, CertificatePins, PinError, PinKind};
 #[cfg(feature = "native-tls")]
@@ -264,6 +265,7 @@ pub use websocket::{
     handshake_request, parse_close_code, validate_handshake, Frame, MemoryStream,
     MessageAssembler, OpCode, WebSocket, WebSocketError, WebSocketHub, WebSocketMessage,
     WebSocketPoll, WebSocketState, WebSocketStream, WEBSOCKET_GUID, WEBSOCKET_SHIM_JS,
+    MAX_QUEUED_SEND_BYTES,
 };
 #[cfg(feature = "native-tls")]
 pub use websocket::connect_tls;
