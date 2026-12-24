@@ -627,6 +627,12 @@ channel) remain.
   the text overflows and returns an empty string when the width cannot hold
   the ellipsis. Tests: `ellipsize_fits_text_to_width_with_ellipsis` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text line-height support landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` adds `TextStyle::line_height` with
+  `with_line_height(px)` (0 keeps `LINE_STEP`): `text_size_styled` and
+  `draw_text_styled` step lines by the chosen height scaled by the font
+  scale. Tests: `line_height_changes_line_steps` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

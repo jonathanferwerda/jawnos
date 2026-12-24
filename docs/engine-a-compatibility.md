@@ -171,6 +171,9 @@ is green; their builds are comparisons, not the base.
    handled `\n` paragraph break.
    **A3 text ellipsize helper landed 2026-12-23:** `jawn-ui` `ellipsize` fits
    one line to a width and appends an ellipsis when it overflows.
+   **A3 text line-height support landed 2026-12-23:** `TextStyle::line_height`
+   and `with_line_height` control the scaled line step for measurement and
+   drawing.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

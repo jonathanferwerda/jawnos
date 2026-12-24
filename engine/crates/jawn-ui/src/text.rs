@@ -58,6 +58,8 @@ pub struct TextStyle {
     pub align: TextAlign,
     /// Extra pixels between glyphs at scale 1.
     pub tracking: i32,
+    /// Baseline-to-baseline step at scale 1; 0 keeps the default `LINE_STEP`.
+    pub line_height: i32,
 }
 
 impl Default for TextStyle {
@@ -73,6 +75,7 @@ impl TextStyle {
             scale: scale.max(1),
             align: TextAlign::Left,
             tracking: 0,
+            line_height: 0,
         }
     }
 
@@ -82,6 +85,7 @@ impl TextStyle {
             scale: scale.max(1),
             align: TextAlign::Left,
             tracking: 0,
+            line_height: 0,
         }
     }
 
@@ -93,6 +97,19 @@ impl TextStyle {
     pub fn with_tracking(mut self, tracking: i32) -> TextStyle {
         self.tracking = tracking;
         self
+    }
+
+    pub fn with_line_height(mut self, line_height: i32) -> TextStyle {
+        self.line_height = line_height.max(0);
+        self
+    }
+}
+
+fn line_step(style: &TextStyle) -> i32 {
+    if style.line_height > 0 {
+        style.line_height
+    } else {
+        LINE_STEP
     }
 }
 
@@ -883,7 +900,7 @@ pub fn text_size_styled(text: &str, style: &TextStyle) -> (i32, i32) {
         .map(|line| shape_line(line, style).1)
         .max()
         .unwrap_or(0);
-    let height = ((lines.len() as i32 - 1) * LINE_STEP + GLYPH_HEIGHT) * scale;
+    let height = ((lines.len() as i32 - 1) * line_step(style) + GLYPH_HEIGHT) * scale;
     (max_width * scale, height)
 }
 
@@ -949,7 +966,7 @@ pub fn draw_text_styled<R: RenderTarget + ?Sized>(
                 }
             }
         }
-        base_y += LINE_STEP * scale;
+        base_y += line_step(style) * scale;
     }
 }
 
@@ -1274,6 +1291,20 @@ mod tests {
         assert_ne!(glyph_rows('\u{201c}'), glyph_rows('"'));
         let prop = TextStyle::proportional(1);
         assert!(text_size_styled("\u{20ac}10", &prop).0 > text_size_styled("10", &prop).0);
+    }
+
+    #[test]
+    fn line_height_changes_line_steps() {
+        let style = TextStyle::mono(1).with_line_height(12);
+        assert_eq!(text_size_styled("A\nB", &style), (5, 12 + 7));
+        assert_eq!(text_size_styled("A\nB", &TextStyle::mono(1)), (5, 15));
+        let mut frame = FrameBuffer::new(8, 24);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 24), "A\nB", &style, Color::WHITE);
+        assert_eq!(frame.pixel(0, 1), Color::WHITE);
+        assert_eq!(frame.pixel(0, 7), Color::TRANSPARENT);
+        assert_eq!(frame.pixel(0, 13), Color::WHITE);
+        let scaled = TextStyle::mono(2).with_line_height(12);
+        assert_eq!(text_size_styled("A\nB", &scaled).1, (12 + 7) * 2);
     }
 
     #[test]
