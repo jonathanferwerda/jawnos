@@ -6,7 +6,8 @@
 //! context) and exposes the secure-context check service workers and other
 //! powerful APIs share. `TRUST_SHIM_JS` installs `isSecureContext` and a small
 //! `jawnTrust` helper over the `__jawn_trust_*` host functions. Certificate
-//! pins and a custom root store remain.
+//! pin sets live here too (`CertificatePins`): hosts and TLS transports can
+//! require a pinned SHA-256 peer digest; a custom root store remains.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::HeaderMap;
+use crate::pins::{CertificatePin, CertificatePins, PinError};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, Origin};
 
@@ -54,6 +56,7 @@ pub struct HstsEntry {
 struct TrustState {
     hsts: BTreeMap<String, HstsEntry>,
     block_mixed_content: bool,
+    certificate_pins: CertificatePins,
 }
 
 /// Shareable trust policy for one page's network.
@@ -74,6 +77,7 @@ impl fmt::Debug for TrustPolicy {
         f.debug_struct("TrustPolicy")
             .field("hsts", &state.hsts)
             .field("block_mixed_content", &state.block_mixed_content)
+            .field("certificate_pins", &state.certificate_pins)
             .finish()
     }
 }
@@ -84,6 +88,7 @@ impl TrustPolicy {
             inner: Arc::new(Mutex::new(TrustState {
                 hsts: BTreeMap::new(),
                 block_mixed_content: true,
+                certificate_pins: CertificatePins::new(),
             })),
         }
     }
@@ -107,6 +112,42 @@ impl TrustPolicy {
 
     pub fn set_mixed_content_blocking(&self, block: bool) {
         self.lock().block_mixed_content = block;
+    }
+
+    /// Add a certificate pin for `host` (`*.example.com` wildcards allowed).
+    pub fn add_certificate_pin(&self, host: &str, pin: CertificatePin) -> Result<(), PinError> {
+        self.lock().certificate_pins.add_pin(host, pin)
+    }
+
+    /// Replace the whole pin set.
+    pub fn set_certificate_pins(&self, pins: CertificatePins) {
+        self.lock().certificate_pins = pins;
+    }
+
+    /// Load pins from a `host pin` text file into this policy.
+    pub fn load_certificate_pins(&self, text: &str) -> Result<usize, PinError> {
+        self.lock().certificate_pins.load_from_text(text)
+    }
+
+    /// A copy of the current pin set.
+    pub fn certificate_pins(&self) -> CertificatePins {
+        self.lock().certificate_pins.clone()
+    }
+
+    pub fn has_certificate_pins(&self, host: &str) -> bool {
+        self.lock().certificate_pins.has_pins(host)
+    }
+
+    /// Verify a peer certificate against the configured pins for `host`.
+    pub fn verify_certificate(
+        &self,
+        host: &str,
+        der_certificate: &[u8],
+        der_spki: Option<&[u8]>,
+    ) -> Result<(), PinError> {
+        self.lock()
+            .certificate_pins
+            .verify(host, der_certificate, der_spki)
     }
 
     /// Record any `Strict-Transport-Security` headers on a response served over
@@ -582,6 +623,30 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_trust_hsts_upgrade", &[7.into()])
             .is_err());
+    }
+
+    #[test]
+    fn trust_policy_holds_and_checks_certificate_pins() {
+        let policy = TrustPolicy::new();
+        let cert = b"server-cert-der";
+        let pin = CertificatePin::certificate(cert);
+        assert!(!policy.has_certificate_pins("example.com"));
+        assert!(policy.verify_certificate("example.com", b"anything", None).is_ok());
+        policy.add_certificate_pin("example.com", pin).unwrap();
+        assert!(policy.has_certificate_pins("example.com"));
+        assert!(policy.verify_certificate("example.com", cert, None).is_ok());
+        assert!(matches!(
+            policy.verify_certificate("example.com", b"different", None),
+            Err(PinError::Mismatch { .. })
+        ));
+        let loaded = policy
+            .load_certificate_pins(&format!("*.example.com {}\n", pin.to_text()))
+            .unwrap();
+        assert_eq!(loaded, 1);
+        assert!(policy.has_certificate_pins("api.example.com"));
+        assert_eq!(policy.certificate_pins().pin_count(), 2);
+        policy.set_certificate_pins(CertificatePins::new());
+        assert_eq!(policy.certificate_pins().pin_count(), 0);
     }
 
     // The trust policy lives on `Network`; keep the test's fetch calls terse.

@@ -34,22 +34,105 @@ pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 /// response object over the `__jawn_fetch*` host functions.
 pub const FETCH_SHIM_JS: &str = r#"
 (function () {
-  function responseObject(status, text, url) {
-    var headers = {
-      get: function (name) {
-        var value = __jawn_fetch_header(String(name));
-        return value === null ? null : String(value);
+  function normalizeHeaders(init) {
+    var out = [];
+    if (!init) { return out; }
+    if (typeof init === "object" && !Array.isArray(init) && typeof init.forEach === "function") {
+      init.forEach(function (value, name) { out.push([String(name), String(value)]); });
+      return out;
+    }
+    if (Array.isArray(init)) {
+      for (var i = 0; i < init.length; i++) {
+        out.push([String(init[i][0]), String(init[i][1])]);
       }
-    };
+      return out;
+    }
+    if (typeof init === "object") {
+      var keys = Object.keys(init);
+      for (var k = 0; k < keys.length; k++) {
+        out.push([String(keys[k]), String(init[keys[k]])]);
+      }
+    }
+    return out;
+  }
+  function Headers(init) {
+    this._entries = [];
+    var pairs = normalizeHeaders(init);
+    for (var i = 0; i < pairs.length; i++) { this.append(pairs[i][0], pairs[i][1]); }
+  }
+  Headers.prototype._find = function (name) {
+    var lower = String(name).toLowerCase();
+    var found = [];
+    for (var i = 0; i < this._entries.length; i++) {
+      if (this._entries[i][0] === lower) { found.push(this._entries[i]); }
+    }
+    return found;
+  };
+  Headers.prototype.get = function (name) {
+    var found = this._find(name);
+    if (!found.length) { return null; }
+    var values = [];
+    for (var i = 0; i < found.length; i++) { values.push(found[i][1]); }
+    return values.join(", ");
+  };
+  Headers.prototype.has = function (name) { return this._find(name).length > 0; };
+  Headers.prototype.set = function (name, value) {
+    var lower = String(name).toLowerCase();
+    var kept = [];
+    for (var i = 0; i < this._entries.length; i++) {
+      if (this._entries[i][0] !== lower) { kept.push(this._entries[i]); }
+    }
+    kept.push([lower, String(value)]);
+    this._entries = kept;
+  };
+  Headers.prototype.append = function (name, value) {
+    this._entries.push([String(name).toLowerCase(), String(value)]);
+  };
+  Headers.prototype.delete = function (name) {
+    var lower = String(name).toLowerCase();
+    this._entries = this._entries.filter(function (pair) { return pair[0] !== lower; });
+  };
+  Headers.prototype.forEach = function (callback, thisArg) {
+    for (var i = 0; i < this._entries.length; i++) {
+      callback.call(thisArg, this._entries[i][1], this._entries[i][0], this);
+    }
+  };
+  Headers.prototype.entries = function () { return this._entries.slice(); };
+  Headers.prototype.keys = function () {
+    return this._entries.map(function (pair) { return pair[0]; });
+  };
+  Headers.prototype.values = function () {
+    return this._entries.map(function (pair) { return pair[1]; });
+  };
+  function responseHeaders() {
+    var headers = new Headers();
+    var lines = String(__jawn_fetch_header_lines() || "").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (!line) { continue; }
+      var at = line.indexOf(": ");
+      if (at > 0) { headers.append(line.substring(0, at), line.substring(at + 2)); }
+    }
+    return headers;
+  }
+  function responseObject(status, text, url) {
+    var headers = responseHeaders();
+    var used = false;
     return {
       ok: status >= 200 && status < 300,
       status: status,
+      statusText: String(__jawn_fetch_status_text() || ""),
       url: url,
+      type: "basic",
+      redirected: false,
       headers: headers,
-      text: function () { return Promise.resolve(text); },
-      json: function () { return Promise.resolve(JSON.parse(text)); }
+      get bodyUsed() { return used; },
+      text: function () { used = true; return Promise.resolve(text); },
+      json: function () { used = true; return Promise.resolve(JSON.parse(text)); },
+      clone: function () { return responseObject(status, text, url); }
     };
   }
+  globalThis.Headers = Headers;
   globalThis.fetch = function (input, options) {
     options = options || {};
     var target = (input !== null && typeof input === "object" && input.url !== undefined)
@@ -60,9 +143,17 @@ pub const FETCH_SHIM_JS: &str = r#"
       ? ""
       : String(options.body);
     try {
+      __jawn_fetch_clear_headers();
+      var headers = normalizeHeaders(options.headers);
+      for (var i = 0; i < headers.length; i++) {
+        if (!__jawn_fetch_set_header(headers[i][0], headers[i][1])) {
+          throw new Error("refused request header " + headers[i][0]);
+        }
+      }
       var status = __jawn_fetch(method, target, body);
       return Promise.resolve(responseObject(status, String(__jawn_fetch_body()), String(__jawn_fetch_url())));
     } catch (error) {
+      __jawn_fetch_clear_headers();
       return Promise.reject(error);
     }
   };
@@ -161,6 +252,9 @@ pub struct RequestInit {
     pub credentials: Credentials,
     pub mode: RequestMode,
     pub redirect: RedirectMode,
+    /// True for a top-level document navigation; a cross-site `SameSite=Lax`
+    /// cookie rides only on those (and only for safe methods).
+    pub top_level_navigation: bool,
 }
 
 impl Default for RequestInit {
@@ -172,6 +266,7 @@ impl Default for RequestInit {
             credentials: Credentials::SameOrigin,
             mode: RequestMode::Cors,
             redirect: RedirectMode::Follow,
+            top_level_navigation: false,
         }
     }
 }
@@ -471,6 +566,7 @@ impl Transport for TcpTransport {
 pub struct NativeTlsTransport {
     pub timeout: Duration,
     connector: Option<native_tls::TlsConnector>,
+    pins: Option<crate::pins::CertificatePins>,
 }
 
 #[cfg(feature = "native-tls")]
@@ -479,6 +575,7 @@ impl Default for NativeTlsTransport {
         NativeTlsTransport::new().unwrap_or_else(|_| NativeTlsTransport {
             timeout: Duration::from_secs(15),
             connector: None,
+            pins: None,
         })
     }
 }
@@ -492,6 +589,7 @@ impl NativeTlsTransport {
         Ok(NativeTlsTransport {
             timeout: Duration::from_secs(15),
             connector: Some(connector),
+            pins: None,
         })
     }
 
@@ -499,6 +597,13 @@ impl NativeTlsTransport {
         let mut transport = NativeTlsTransport::new()?;
         transport.timeout = timeout;
         Ok(transport)
+    }
+
+    /// Require a pinned SHA-256 peer certificate digest for pinned hosts after
+    /// the normal TLS chain check (unpinned hosts keep CA validation).
+    pub fn with_pins(mut self, pins: crate::pins::CertificatePins) -> NativeTlsTransport {
+        self.pins = Some(pins);
+        self
     }
 }
 
@@ -530,6 +635,25 @@ impl Transport for NativeTlsTransport {
         let mut stream = connector
             .connect(domain, stream)
             .map_err(|error| NetError::Transport(format!("TLS handshake {address}: {error}")))?;
+        if let Some(pins) = &self.pins {
+            if pins.has_pins(domain) {
+                let certificate = stream
+                    .peer_certificate()
+                    .map_err(|error| {
+                        NetError::Transport(format!("peer certificate {domain}: {error}"))
+                    })?
+                    .ok_or_else(|| {
+                        NetError::Transport(format!(
+                            "{domain}: no peer certificate for the pin check"
+                        ))
+                    })?;
+                let der = certificate.to_der().map_err(|error| {
+                    NetError::Transport(format!("peer certificate DER {domain}: {error}"))
+                })?;
+                pins.verify(domain, &der, None)
+                    .map_err(|error| NetError::Transport(error.to_string()))?;
+            }
+        }
         stream
             .write_all(&wire)
             .map_err(|error| NetError::Transport(format!("write {address}: {error}")))?;
@@ -553,6 +677,7 @@ pub struct Network {
     trust: TrustPolicy,
     csp: Arc<Mutex<ContentSecurityPolicy>>,
     max_response_bytes: Arc<Mutex<usize>>,
+    pending_request_headers: Arc<Mutex<HeaderMap>>,
 }
 
 impl Default for Network {
@@ -581,7 +706,50 @@ impl Network {
             trust: TrustPolicy::new(),
             csp: Arc::new(Mutex::new(ContentSecurityPolicy::new())),
             max_response_bytes: Arc::new(Mutex::new(MAX_RESPONSE_BYTES)),
+            pending_request_headers: Arc::new(Mutex::new(HeaderMap::new())),
         }
+    }
+
+    /// Queue a page-supplied request header for the next fetch; forbidden
+    /// names and CR/LF/NUL values are refused at the boundary.
+    pub fn queue_request_header(&self, name: &str, value: &str) -> Result<(), NetError> {
+        let name = name.trim();
+        if !is_http_token(name) || is_forbidden_request_header(name) {
+            return Err(NetError::Http(format!(
+                "forbidden request header: {name:?}"
+            )));
+        }
+        if value
+            .bytes()
+            .any(|byte| byte == 0 || byte == b'\r' || byte == b'\n')
+        {
+            return Err(NetError::Http(
+                "request header value contains control characters".to_string(),
+            ));
+        }
+        self.pending_request_headers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(name, value.trim());
+        Ok(())
+    }
+
+    /// Drop any queued request headers (called at the start of every fetch).
+    pub fn clear_request_headers(&self) {
+        self.pending_request_headers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .entries
+            .clear();
+    }
+
+    fn take_request_headers(&self) -> HeaderMap {
+        std::mem::take(
+            &mut *self
+                .pending_request_headers
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
     }
 
     /// Maximum response body bytes this network accepts (0 = no per-host cap
@@ -646,6 +814,16 @@ impl Network {
         Ok(Network::with_transport(NativeTlsTransport::new()?))
     }
 
+    /// HTTPS network whose TLS transport checks host certificate pins.
+    #[cfg(feature = "native-tls")]
+    pub fn with_native_tls_pins(
+        pins: crate::pins::CertificatePins,
+    ) -> Result<Network, NetError> {
+        Ok(Network::with_transport(
+            NativeTlsTransport::new()?.with_pins(pins),
+        ))
+    }
+
     pub fn set_transport(&self, transport: Box<dyn Transport>) {
         *self
             .transport
@@ -705,6 +883,10 @@ impl Network {
         };
         let mut body = init.body.clone();
         let mut base_headers = init.headers.clone();
+        let queued = self.take_request_headers();
+        for (name, value) in queued.iter() {
+            base_headers.insert(name, value);
+        }
         if !base_headers.contains("accept") {
             base_headers.insert("accept", "*/*");
         }
@@ -756,7 +938,14 @@ impl Network {
             };
             let mut headers = base_headers.clone();
             if may_cookies {
-                let cookie_header = cookies.header_for(&url, now);
+                let top_level = page_origin.as_string();
+                let cookie_header = cookies.header_for_request(
+                    &url,
+                    Some(&top_level),
+                    &method,
+                    init.top_level_navigation,
+                    now,
+                );
                 if !cookie_header.is_empty() {
                     headers.insert("cookie", &cookie_header);
                 }
@@ -1054,6 +1243,66 @@ impl Network {
                 })
             }),
         )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_status_text",
+            Box::new(move |_args| {
+                Ok(JsValue::String(
+                    network
+                        .last_response()
+                        .map(|response| response.status_text)
+                        .unwrap_or_default(),
+                ))
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_header_lines",
+            Box::new(move |_args| {
+                let mut out = String::new();
+                if let Some(response) = network.last_response() {
+                    for (name, value) in response.headers.iter() {
+                        if is_forbidden_response_header(name)
+                            || value.contains('\r')
+                            || value.contains('\n')
+                        {
+                            continue;
+                        }
+                        out.push_str(name);
+                        out.push_str(": ");
+                        out.push_str(value);
+                        out.push('\n');
+                    }
+                }
+                Ok(JsValue::String(out))
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_clear_headers",
+            Box::new(move |_args| {
+                network.clear_request_headers();
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_set_header",
+            Box::new(move |args| {
+                let name = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("header name must be a string"))?;
+                let value = args
+                    .get(1)
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("header value must be a string"))?;
+                network
+                    .queue_request_header(name, value)
+                    .map(|_| JsValue::Bool(true))
+                    .map_err(|error| JsError::new(error.to_string()))
+            }),
+        )?;
         runtime.eval(FETCH_SHIM_JS)?;
         Ok(())
     }
@@ -1235,6 +1484,30 @@ fn is_http_token(value: &str) -> bool {
 pub fn is_forbidden_response_header(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     lower == "set-cookie" || lower == "set-cookie2"
+}
+
+/// Request header names page script may not set; the engine owns framing,
+/// cookies, origin and proxy/auth negotiation headers.
+pub fn is_forbidden_request_header(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.starts_with("proxy-") || lower.starts_with("sec-") {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "host"
+            | "connection"
+            | "content-length"
+            | "transfer-encoding"
+            | "upgrade"
+            | "trailer"
+            | "te"
+            | "expect"
+            | "cookie"
+            | "set-cookie"
+            | "origin"
+            | "referer"
+    )
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1550,7 +1823,14 @@ mod tests {
             .store_set_cookie("https://app.test/", "sid=9; Path=/", 100)
             .unwrap();
         cookies
-            .store_set_cookie("https://api.test/", "api=1; Path=/", 100)
+            .store_set_cookie(
+                "https://api.test/",
+                "api=1; SameSite=None; Secure; Path=/",
+                100,
+            )
+            .unwrap();
+        cookies
+            .store_set_cookie("https://api.test/", "lax=1; Path=/", 100)
             .unwrap();
         let page = "https://app.test/app";
 
@@ -1630,7 +1910,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             requests.lock().unwrap()[0].headers.get("cookie"),
-            Some("api=1")
+            Some("api=1"),
+            "a cross-site fetch sends SameSite=None and drops a default Lax cookie"
         );
 
         // SameOrigin mode refuses the cross-origin hop outright.
@@ -1701,6 +1982,72 @@ mod tests {
     }
 
     #[test]
+    fn fetch_request_headers_and_response_headers_object_cross_the_seam() {
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("content-type", "text/plain"), ("x-note", "one")],
+            "ok",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let mut runtime = RecordingRuntime::new();
+        network
+            .install_host_functions("https://example.com/app", &cookies, &mut runtime)
+            .unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("globalThis.fetch"))
+            .unwrap();
+        assert!(shim.contains("globalThis.Headers"), "fetch shim installs Headers");
+        assert!(shim.contains("__jawn_fetch_header_lines"));
+
+        runtime
+            .call_global("__jawn_fetch_clear_headers", &[])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_fetch_set_header",
+                    &["X-Test".into(), "yes".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        // Framing, cookie and origin headers stay engine-owned.
+        assert!(runtime
+            .call_global("__jawn_fetch_set_header", &["Host".into(), "evil".into()])
+            .is_err());
+        assert!(runtime
+            .call_global("__jawn_fetch_set_header", &["cookie".into(), "a=1".into()])
+            .is_err());
+        assert!(runtime
+            .call_global(
+                "__jawn_fetch_set_header",
+                &["x-bad".into(), "a\r\nb".into()]
+            )
+            .is_err());
+
+        runtime
+            .call_global("__jawn_fetch", &["GET".into(), "/hello".into(), "".into()])
+            .unwrap();
+        let sent = &requests.lock().unwrap()[0];
+        assert_eq!(sent.headers.get("x-test"), Some("yes"));
+        assert_eq!(sent.headers.get("host"), None, "Host is serialized by HTTP/1.1");
+        let wire = sent.to_http1().unwrap();
+        assert!(String::from_utf8_lossy(&wire).contains("Host: example.com"));
+        assert_eq!(
+            runtime.call_global("__jawn_fetch_header_lines", &[]).unwrap(),
+            JsValue::String("content-type: text/plain\nx-note: one\n".into())
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_fetch_status_text", &[]).unwrap(),
+            JsValue::String(String::new())
+        );
+    }
+
+    #[test]
     fn fetch_header_hides_set_cookie_but_jar_stores_it() {
         let transport = ScriptedTransport::new(vec![Ok(response(
             200,
@@ -1739,6 +2086,15 @@ mod tests {
             runtime.call_global("__jawn_fetch_header", &["content-type".into()]).unwrap(),
             JsValue::String("text/plain".into())
         );
+        let lines = match runtime
+            .call_global("__jawn_fetch_header_lines", &[])
+            .unwrap()
+        {
+            JsValue::String(text) => text,
+            other => panic!("unexpected header lines: {other:?}"),
+        };
+        assert!(lines.contains("content-type: text/plain"));
+        assert!(!lines.contains("set-cookie"), "Set-Cookie stays hidden");
     }
 
     #[cfg(feature = "native-tls")]

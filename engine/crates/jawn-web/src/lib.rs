@@ -47,6 +47,7 @@ mod media;
 mod measure;
 mod modules;
 mod net;
+mod pins;
 mod policy;
 mod permissions;
 mod process;
@@ -133,6 +134,7 @@ pub use net::{
     OfflineTransport, RedirectMode, RequestInit, RequestMode, ScriptedTransport, TcpTransport,
     Transport, FETCH_SHIM_JS, MAX_REDIRECTS,
 };
+pub use pins::{sha256, CertificatePin, CertificatePins, PinError, PinKind};
 #[cfg(feature = "native-tls")]
 pub use net::NativeTlsTransport;
 pub use route_bridge::{

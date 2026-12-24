@@ -202,6 +202,38 @@ pub fn is_public_suffix(domain: &str) -> bool {
     !domain.contains('.') || PUBLIC_SUFFIXES.contains(&domain.as_str())
 }
 
+/// The registrable site used for SameSite checks: an IP address as itself,
+/// otherwise the public suffix plus one label below it.
+fn registrable_site(host: &str) -> String {
+    let host = host.trim().trim_start_matches('.').to_ascii_lowercase();
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return host;
+    }
+    let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty()).collect();
+    if labels.len() <= 2 {
+        return labels.join(".");
+    }
+    let last_two = format!(
+        "{}.{}",
+        labels[labels.len() - 2],
+        labels[labels.len() - 1]
+    );
+    if is_public_suffix(&last_two) && labels.len() >= 3 {
+        format!("{}.{}", labels[labels.len() - 3], last_two)
+    } else {
+        last_two
+    }
+}
+
+/// True when two URLs share a scheme and registrable site (schemeful
+/// same-site, RFC 6265bis).
+pub fn is_same_site(a: &str, b: &str) -> bool {
+    let (Some(a), Some(b)) = (parse_origin(a), parse_origin(b)) else {
+        return false;
+    };
+    a.scheme == b.scheme && registrable_site(&a.host) == registrable_site(&b.host)
+}
+
 fn domain_matches(host: &str, domain: &str) -> bool {
     if host == domain {
         return true;
@@ -405,6 +437,9 @@ pub struct CookiePolicy {
     pub blocked_domains: Vec<String>,
     pub max_cookies: usize,
     pub max_cookie_value_bytes: usize,
+    /// Refuse cookies for a site other than the page's own site (house
+    /// default); cross-site `SameSite=None` cookies are dropped too.
+    pub block_third_party: bool,
 }
 
 impl Default for CookiePolicy {
@@ -423,6 +458,7 @@ impl CookiePolicy {
             blocked_domains: Vec::new(),
             max_cookies: 3000,
             max_cookie_value_bytes: 4096,
+            block_third_party: false,
         }
     }
 
@@ -437,6 +473,7 @@ impl CookiePolicy {
             blocked_domains: Vec::new(),
             max_cookies: 50,
             max_cookie_value_bytes: 512,
+            block_third_party: true,
         }
     }
 
@@ -450,7 +487,14 @@ impl CookiePolicy {
             blocked_domains: Vec::new(),
             max_cookies: 0,
             max_cookie_value_bytes: 0,
+            block_third_party: true,
         }
+    }
+
+    /// Turn the third-party cookie block on or off.
+    pub fn with_third_party_blocking(mut self, block: bool) -> CookiePolicy {
+        self.block_third_party = block;
+        self
     }
 
     pub fn allow_domain(mut self, domain: &str) -> CookiePolicy {
@@ -795,6 +839,58 @@ impl CookieJar {
     /// The `Cookie` request header value for a URL.
     pub fn header_for(&self, url: &str, now: u64) -> String {
         self.cookies_for(url, now)
+            .into_iter()
+            .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// Matching cookies for a request made from `top_level_url` (RFC 6265bis
+    /// SameSite, plus the house third-party block). `method` and
+    /// `top_level_navigation` decide whether a Lax cookie rides along on a
+    /// cross-site top-level safe navigation.
+    pub fn cookies_for_request(
+        &self,
+        url: &str,
+        top_level_url: Option<&str>,
+        method: &str,
+        top_level_navigation: bool,
+        now: u64,
+    ) -> Vec<Cookie> {
+        let mut matched = self.cookies_for(url, now);
+        let Some(top) = top_level_url else {
+            return matched;
+        };
+        let same_site = is_same_site(top, url);
+        if !same_site && self.policy().block_third_party {
+            return Vec::new();
+        }
+        let safe_navigation = top_level_navigation
+            && matches!(method.trim().to_ascii_uppercase().as_str(), "GET" | "HEAD");
+        matched.retain(|cookie| {
+            if same_site {
+                return true;
+            }
+            match cookie.same_site {
+                SameSite::None => true,
+                SameSite::Strict => false,
+                SameSite::Lax => safe_navigation,
+            }
+        });
+        matched
+    }
+
+    /// The `Cookie` header value for a request made from `top_level_url`,
+    /// applying SameSite and the third-party policy to the matched cookies.
+    pub fn header_for_request(
+        &self,
+        url: &str,
+        top_level_url: Option<&str>,
+        method: &str,
+        top_level_navigation: bool,
+        now: u64,
+    ) -> String {
+        self.cookies_for_request(url, top_level_url, method, top_level_navigation, now)
             .into_iter()
             .map(|cookie| format!("{}={}", cookie.name, cookie.value))
             .collect::<Vec<_>>()
@@ -2256,5 +2352,99 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(stored.same_site, SameSite::None);
+    }
+
+    #[test]
+    fn same_site_and_third_party_policy_gate_request_cookies() {
+        assert!(is_same_site("https://a.example.com/x", "https://b.example.com/y"));
+        assert!(!is_same_site("https://app.test/", "https://api.test/"));
+        assert!(!is_same_site("http://example.com/", "https://example.com/"));
+        assert!(is_same_site("https://foo.co.uk/", "https://bar.foo.co.uk/"));
+        assert!(!is_same_site("https://foo.co.uk/", "https://other.co.uk/"));
+
+        let jar = CookieJar::new();
+        for host in ["app.test", "api.test"] {
+            let url = format!("https://{host}/");
+            jar.store_set_cookie(
+                &url,
+                "strict=1; SameSite=Strict; Secure; Path=/",
+                100,
+            )
+            .unwrap();
+            jar.store_set_cookie(&url, "lax=1; Path=/", 100).unwrap();
+            jar.store_set_cookie(
+                &url,
+                "none=1; SameSite=None; Secure; Path=/",
+                100,
+            )
+            .unwrap();
+        }
+
+        // Same-site sends every cookie.
+        let same = jar.header_for_request(
+            "https://app.test/api",
+            Some("https://app.test/page"),
+            "GET",
+            false,
+            100,
+        );
+        assert!(same.contains("strict=1") && same.contains("lax=1") && same.contains("none=1"));
+
+        // Cross-site non-navigation drops Strict and Lax, keeps None.
+        let cross = jar.header_for_request(
+            "https://api.test/data",
+            Some("https://app.test/page"),
+            "POST",
+            false,
+            100,
+        );
+        assert_eq!(cross, "none=1");
+
+        // A cross-site top-level safe navigation carries Lax too.
+        let nav = jar.header_for_request(
+            "https://api.test/landing",
+            Some("https://app.test/page"),
+            "GET",
+            true,
+            100,
+        );
+        assert!(nav.contains("lax=1") && nav.contains("none=1") && !nav.contains("strict=1"));
+        let scripted = jar.header_for_request(
+            "https://api.test/landing",
+            Some("https://app.test/page"),
+            "POST",
+            true,
+            100,
+        );
+        assert!(!scripted.contains("lax=1"));
+
+        // The house policy blocks third-party cookies outright, including None.
+        let house = CookieJar::with_policy(CookiePolicy::house());
+        house
+            .store_set_cookie(
+                "https://api.test/",
+                "none=1; SameSite=None; Secure; Path=/",
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            house.header_for_request(
+                "https://api.test/data",
+                Some("https://app.test/page"),
+                "GET",
+                false,
+                100,
+            ),
+            ""
+        );
+        assert!(house
+            .header_for_request(
+                "https://api.test/data",
+                Some("https://api.test/page"),
+                "GET",
+                false,
+                100,
+            )
+            .contains("none=1"));
     }
 }

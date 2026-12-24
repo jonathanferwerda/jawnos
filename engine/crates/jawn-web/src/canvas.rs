@@ -275,13 +275,61 @@ enum PathCommand {
     ClosePath,
 }
 
+/// A 2D affine matrix `[a c e; b d f]`, matching the Canvas 2D transform
+/// parameter order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Affine {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+}
+
+impl Affine {
+    fn identity() -> Affine {
+        Affine {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    fn apply(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.a * x + self.c * y + self.e,
+            self.b * x + self.d * y + self.f,
+        )
+    }
+
+    fn multiply(&self, other: &Affine) -> Affine {
+        Affine {
+            a: self.a * other.a + self.c * other.b,
+            b: self.b * other.a + self.d * other.b,
+            c: self.a * other.c + self.c * other.d,
+            d: self.b * other.c + self.d * other.d,
+            e: self.a * other.e + self.c * other.f + self.e,
+            f: self.b * other.e + self.d * other.f + self.f,
+        }
+    }
+
+    fn is_axis_aligned(&self) -> bool {
+        self.b == 0.0 && self.c == 0.0
+    }
+}
+
 /// Saved drawing state for `Canvas2D::save`/`restore`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Canvas2DState {
     fill_style: Color,
     stroke_style: Color,
     line_width: i32,
     global_alpha: u8,
+    transform: Affine,
 }
 
 /// A Canvas 2D drawing state over one [`Canvas`].
@@ -292,6 +340,7 @@ pub struct Canvas2D {
     stroke_style: Color,
     line_width: i32,
     global_alpha: u8,
+    transform: Affine,
     path: Vec<PathCommand>,
     saved: Vec<Canvas2DState>,
 }
@@ -304,6 +353,7 @@ impl Canvas2D {
             stroke_style: Color::BLACK,
             line_width: 1,
             global_alpha: 255,
+            transform: Affine::identity(),
             path: Vec::new(),
             saved: Vec::new(),
         }
@@ -373,6 +423,114 @@ impl Canvas2D {
         self.global_alpha = alpha;
     }
 
+    /// The current transform as `[a, b, c, d, e, f]`.
+    pub fn current_transform(&self) -> [f64; 6] {
+        [
+            self.transform.a,
+            self.transform.b,
+            self.transform.c,
+            self.transform.d,
+            self.transform.e,
+            self.transform.f,
+        ]
+    }
+
+    /// `translate(tx, ty)`.
+    pub fn translate(&mut self, tx: f64, ty: f64) {
+        if tx.is_finite() && ty.is_finite() {
+            self.transform = self.transform.multiply(&Affine {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                e: tx,
+                f: ty,
+            });
+        }
+    }
+
+    /// `scale(sx, sy)`.
+    pub fn scale(&mut self, sx: f64, sy: f64) {
+        if sx.is_finite() && sy.is_finite() {
+            self.transform = self.transform.multiply(&Affine {
+                a: sx,
+                b: 0.0,
+                c: 0.0,
+                d: sy,
+                e: 0.0,
+                f: 0.0,
+            });
+        }
+    }
+
+    /// `rotate(radians)` clockwise (canvas coordinates).
+    pub fn rotate(&mut self, radians: f64) {
+        if radians.is_finite() {
+            let (sin, cos) = radians.sin_cos();
+            self.transform = self.transform.multiply(&Affine {
+                a: cos,
+                b: sin,
+                c: -sin,
+                d: cos,
+                e: 0.0,
+                f: 0.0,
+            });
+        }
+    }
+
+    /// `transform(a, b, c, d, e, f)`: multiply the current transform.
+    pub fn transform(&mut self, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
+        if [a, b, c, d, e, f].iter().all(|value| value.is_finite()) {
+            self.transform = self.transform.multiply(&Affine { a, b, c, d, e, f });
+        }
+    }
+
+    /// `setTransform(a, b, c, d, e, f)`: replace the current transform.
+    pub fn set_transform(&mut self, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
+        if [a, b, c, d, e, f].iter().all(|value| value.is_finite()) {
+            self.transform = Affine { a, b, c, d, e, f };
+        }
+    }
+
+    /// `resetTransform()`.
+    pub fn reset_transform(&mut self) {
+        self.transform = Affine::identity();
+    }
+
+    fn point_device(&self, x: i32, y: i32) -> (i32, i32) {
+        let (px, py) = self.transform.apply(x as f64, y as f64);
+        (
+            px.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+            py.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+        )
+    }
+
+    fn push_move_device(&mut self, x: i32, y: i32) {
+        self.path.push(PathCommand::MoveTo(x, y));
+    }
+
+    fn push_line_device(&mut self, x: i32, y: i32) {
+        self.path.push(PathCommand::LineTo(x, y));
+    }
+
+    fn transformed_rect(&self, x: i32, y: i32, width: i32, height: i32) -> [(i32, i32); 4] {
+        let corners = [
+            (x as f64, y as f64),
+            ((x + width) as f64, y as f64),
+            ((x + width) as f64, (y + height) as f64),
+            (x as f64, (y + height) as f64),
+        ];
+        let mut out = [(0, 0); 4];
+        for (index, (cx, cy)) in corners.iter().enumerate() {
+            let (px, py) = self.transform.apply(*cx, *cy);
+            out[index] = (
+                px.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+                py.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+            );
+        }
+        out
+    }
+
     /// Save the current style state on the stack.
     pub fn save(&mut self) {
         self.saved.push(Canvas2DState {
@@ -380,6 +538,7 @@ impl Canvas2D {
             stroke_style: self.stroke_style,
             line_width: self.line_width,
             global_alpha: self.global_alpha,
+            transform: self.transform,
         });
     }
 
@@ -391,6 +550,7 @@ impl Canvas2D {
                 self.stroke_style = state.stroke_style;
                 self.line_width = state.line_width;
                 self.global_alpha = state.global_alpha;
+                self.transform = state.transform;
                 true
             }
             None => false,
@@ -402,18 +562,47 @@ impl Canvas2D {
     }
 
     pub fn clear_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
-        self.canvas.clear_rect(x, y, width, height);
+        let corners = self.transformed_rect(x, y, width, height);
+        let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+        let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+        let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+        let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+        self.canvas.clear_rect(min_x, min_y, max_x - min_x, max_y - min_y);
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
         let color = self.applied(self.fill_style);
-        self.canvas.fill_rect(x, y, width, height, color);
+        let corners = self.transformed_rect(x, y, width, height);
+        if self.transform.is_axis_aligned() {
+            let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+            let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+            let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+            let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+            self.canvas
+                .fill_rect(min_x, min_y, max_x - min_x, max_y - min_y, color);
+        } else {
+            self.canvas.fill_polygon(&corners, color);
+        }
     }
 
     pub fn stroke_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
         let color = self.applied(self.stroke_style);
-        self.canvas
-            .stroke_rect(x, y, width, height, color, self.line_width);
+        let corners = self.transformed_rect(x, y, width, height);
+        if self.transform.is_axis_aligned() {
+            let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+            let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+            let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+            let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+            self.canvas
+                .stroke_rect(min_x, min_y, max_x - min_x, max_y - min_y, color, self.line_width);
+        } else {
+            for index in 0..4 {
+                let from = corners[index];
+                let to = corners[(index + 1) % 4];
+                self.canvas
+                    .stroke_line(from.0, from.1, to.0, to.1, color, self.line_width);
+            }
+        }
     }
 
     pub fn begin_path(&mut self) {
@@ -421,11 +610,13 @@ impl Canvas2D {
     }
 
     pub fn move_to(&mut self, x: i32, y: i32) {
-        self.path.push(PathCommand::MoveTo(x, y));
+        let (x, y) = self.point_device(x, y);
+        self.push_move_device(x, y);
     }
 
     pub fn line_to(&mut self, x: i32, y: i32) {
-        self.path.push(PathCommand::LineTo(x, y));
+        let (x, y) = self.point_device(x, y);
+        self.push_line_device(x, y);
     }
 
     /// Close the current subpath.
@@ -438,10 +629,11 @@ impl Canvas2D {
         if width <= 0 || height <= 0 {
             return;
         }
-        self.move_to(x, y);
-        self.line_to(x + width, y);
-        self.line_to(x + width, y + height);
-        self.line_to(x, y + height);
+        let corners = self.transformed_rect(x, y, width, height);
+        self.push_move_device(corners[0].0, corners[0].1);
+        self.push_line_device(corners[1].0, corners[1].1);
+        self.push_line_device(corners[2].0, corners[2].1);
+        self.push_line_device(corners[3].0, corners[3].1);
         self.close_path();
     }
 
@@ -455,11 +647,11 @@ impl Canvas2D {
         None
     }
 
-    fn ensure_subpath(&mut self, start: (i32, i32)) -> (i32, i32) {
+    fn ensure_subpath_device(&mut self, start: (i32, i32)) -> (i32, i32) {
         match self.current_point() {
             Some(point) => point,
             None => {
-                self.move_to(start.0, start.1);
+                self.push_move_device(start.0, start.1);
                 start
             }
         }
@@ -467,14 +659,21 @@ impl Canvas2D {
 
     /// Append a quadratic Bezier curve (flattened into line segments).
     pub fn quadratic_curve_to(&mut self, cx: i32, cy: i32, x: i32, y: i32) {
-        let (x0, y0) = self.ensure_subpath((0, 0));
+        let (cx, cy) = self.point_device(cx, cy);
+        let (x, y) = self.point_device(x, y);
+        let start = self.transform.apply(0.0, 0.0);
+        let start = (
+            start.0.round() as i32,
+            start.1.round() as i32,
+        );
+        let (x0, y0) = self.ensure_subpath_device(start);
         let steps = 16;
         for step in 1..=steps {
             let t = step as f64 / steps as f64;
             let mt = 1.0 - t;
             let px = mt * mt * x0 as f64 + 2.0 * mt * t * cx as f64 + t * t * x as f64;
             let py = mt * mt * y0 as f64 + 2.0 * mt * t * cy as f64 + t * t * y as f64;
-            self.line_to(px.round() as i32, py.round() as i32);
+            self.push_line_device(px.round() as i32, py.round() as i32);
         }
     }
 
@@ -488,7 +687,15 @@ impl Canvas2D {
         x: i32,
         y: i32,
     ) {
-        let (x0, y0) = self.ensure_subpath((0, 0));
+        let (cx1, cy1) = self.point_device(cx1, cy1);
+        let (cx2, cy2) = self.point_device(cx2, cy2);
+        let (x, y) = self.point_device(x, y);
+        let start = self.transform.apply(0.0, 0.0);
+        let start = (
+            start.0.round() as i32,
+            start.1.round() as i32,
+        );
+        let (x0, y0) = self.ensure_subpath_device(start);
         let steps = 24;
         for step in 1..=steps {
             let t = step as f64 / steps as f64;
@@ -501,7 +708,7 @@ impl Canvas2D {
                 + 3.0 * mt * mt * t * cy1 as f64
                 + 3.0 * mt * t * t * cy2 as f64
                 + t * t * t * y as f64;
-            self.line_to(px.round() as i32, py.round() as i32);
+            self.push_line_device(px.round() as i32, py.round() as i32);
         }
     }
 
@@ -537,20 +744,26 @@ impl Canvas2D {
                 delta += tau;
             }
         }
-        let start_x = (cx + radius * start_angle.cos()).round() as i32;
-        let start_y = (cy + radius * start_angle.sin()).round() as i32;
+        let local_start = (
+            cx + radius * start_angle.cos(),
+            cy + radius * start_angle.sin(),
+        );
+        let (start_x, start_y) = self.transform.apply(local_start.0, local_start.1);
+        let start_x = start_x.round() as i32;
+        let start_y = start_y.round() as i32;
         if self.current_point().is_none() {
-            self.move_to(start_x, start_y);
+            self.push_move_device(start_x, start_y);
         } else {
-            self.line_to(start_x, start_y);
+            self.push_line_device(start_x, start_y);
         }
         let segments = ((delta.abs() / (std::f64::consts::PI / 24.0)).ceil() as usize)
             .clamp(2, 256);
         for step in 1..=segments {
             let angle = start_angle + delta * step as f64 / segments as f64;
-            let px = (cx + radius * angle.cos()).round() as i32;
-            let py = (cy + radius * angle.sin()).round() as i32;
-            self.line_to(px, py);
+            let (px, py) = self
+                .transform
+                .apply(cx + radius * angle.cos(), cy + radius * angle.sin());
+            self.push_line_device(px.round() as i32, py.round() as i32);
         }
     }
 
@@ -773,6 +986,89 @@ impl CanvasHub {
                 let alpha = i32_arg(args.get(1), "canvas globalAlpha")?.clamp(0, 255) as u8;
                 hub.with_context(id, |ctx| ctx.set_global_alpha(alpha))?;
                 Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_translate",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let tx = number_arg(args.get(1), "canvas translate x")?;
+                let ty = number_arg(args.get(2), "canvas translate y")?;
+                hub.with_context(id, |ctx| ctx.translate(tx, ty))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_scale",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let sx = number_arg(args.get(1), "canvas scale x")?;
+                let sy = number_arg(args.get(2), "canvas scale y")?;
+                hub.with_context(id, |ctx| ctx.scale(sx, sy))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_rotate",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let radians = number_arg(args.get(1), "canvas rotate angle")?;
+                hub.with_context(id, |ctx| ctx.rotate(radians))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_transform",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let a = number_arg(args.get(1), "canvas transform a")?;
+                let b = number_arg(args.get(2), "canvas transform b")?;
+                let c = number_arg(args.get(3), "canvas transform c")?;
+                let d = number_arg(args.get(4), "canvas transform d")?;
+                let e = number_arg(args.get(5), "canvas transform e")?;
+                let f = number_arg(args.get(6), "canvas transform f")?;
+                hub.with_context(id, |ctx| ctx.transform(a, b, c, d, e, f))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_set_transform",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let a = number_arg(args.get(1), "canvas setTransform a")?;
+                let b = number_arg(args.get(2), "canvas setTransform b")?;
+                let c = number_arg(args.get(3), "canvas setTransform c")?;
+                let d = number_arg(args.get(4), "canvas setTransform d")?;
+                let e = number_arg(args.get(5), "canvas setTransform e")?;
+                let f = number_arg(args.get(6), "canvas setTransform f")?;
+                hub.with_context(id, |ctx| ctx.set_transform(a, b, c, d, e, f))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_reset_transform",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                hub.with_context(id, |ctx| ctx.reset_transform())?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_current_transform",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let matrix = hub.with_context(id, |ctx| ctx.current_transform())?;
+                Ok(JsValue::String(format!(
+                    "[{},{},{},{},{},{}]",
+                    matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]
+                )))
             }),
         )?;
         let hub = self.clone();
@@ -1030,6 +1326,30 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       },
       save: function () { __jawn_canvas_save(this._id); },
       restore: function () { return !!__jawn_canvas_restore(this._id); },
+      translate: function (x, y) {
+        __jawn_canvas_translate(this._id, Number(x), Number(y));
+      },
+      scale: function (x, y) {
+        __jawn_canvas_scale(this._id, Number(x), Number(y));
+      },
+      rotate: function (radians) {
+        __jawn_canvas_rotate(this._id, Number(radians));
+      },
+      transform: function (a, b, c, d, e, f) {
+        __jawn_canvas_transform(
+          this._id, Number(a), Number(b), Number(c), Number(d), Number(e), Number(f)
+        );
+      },
+      setTransform: function (a, b, c, d, e, f) {
+        __jawn_canvas_set_transform(
+          this._id, Number(a), Number(b), Number(c), Number(d), Number(e), Number(f)
+        );
+      },
+      resetTransform: function () { __jawn_canvas_reset_transform(this._id); },
+      getTransform: function () {
+        var m = JSON.parse(String(__jawn_canvas_current_transform(this._id)));
+        return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
+      },
       fill: function () { __jawn_canvas_fill(this._id); },
       stroke: function () { __jawn_canvas_stroke(this._id); },
       getPixel: function (x, y) {
@@ -1197,6 +1517,120 @@ mod tests {
         circle.begin_path();
         circle.arc(1.0, 1.0, 0.0, 0.0, 1.0, false);
         circle.arc(1.0, 1.0, -1.0, 0.0, 1.0, false);
+    }
+
+    #[test]
+    fn canvas2d_affine_transforms_move_rects_paths_and_restore() {
+        let mut shifted = Canvas2D::new(24, 24);
+        shifted.set_fill_style("red");
+        shifted.translate(8.0, 4.0);
+        shifted.fill_rect(0, 0, 4, 4);
+        assert_eq!(shifted.canvas().pixel(10, 6), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(shifted.canvas().pixel(1, 1), Some(Color::TRANSPARENT));
+
+        let mut scaled = Canvas2D::new(24, 24);
+        scaled.set_fill_style("lime");
+        scaled.scale(2.0, 2.0);
+        scaled.fill_rect(1, 1, 2, 2);
+        assert_eq!(scaled.canvas().pixel(3, 3), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(scaled.canvas().pixel(1, 1), Some(Color::TRANSPARENT));
+
+        let mut turned = Canvas2D::new(32, 32);
+        turned.set_fill_style("blue");
+        turned.translate(16.0, 16.0);
+        turned.rotate(std::f64::consts::FRAC_PI_2);
+        turned.fill_rect(0, -4, 8, 4);
+        // The quarter turn maps the rect to x 16..20, y 16..24.
+        assert_eq!(turned.canvas().pixel(18, 20), Some(Color::rgba(0, 0, 255, 255)));
+        assert_eq!(turned.canvas().pixel(14, 20), Some(Color::TRANSPARENT));
+
+        let mut saved = Canvas2D::new(16, 16);
+        saved.translate(4.0, 4.0);
+        saved.save();
+        saved.translate(4.0, 4.0);
+        assert_eq!(saved.current_transform()[4], 8.0);
+        assert!(saved.restore());
+        assert_eq!(saved.current_transform()[4], 4.0);
+        saved.set_transform(2.0, 0.0, 0.0, 3.0, 1.0, 1.0);
+        assert_eq!(saved.current_transform(), [2.0, 0.0, 0.0, 3.0, 1.0, 1.0]);
+        saved.reset_transform();
+        assert_eq!(saved.current_transform(), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
+        // A transformed path point is device-space by the time it is filled.
+        let mut path = Canvas2D::new(16, 16);
+        path.set_fill_style("red");
+        path.translate(6.0, 6.0);
+        path.begin_path();
+        path.rect(0, 0, 4, 4);
+        path.fill();
+        assert_eq!(path.canvas().pixel(7, 7), Some(Color::rgba(255, 0, 0, 255)));
+    }
+
+    #[test]
+    fn canvas_transform_host_functions_cross_the_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosCanvas"))
+            .unwrap();
+        for needle in [
+            "translate: function",
+            "scale: function",
+            "rotate: function",
+            "setTransform: function",
+            "resetTransform: function",
+            "getTransform: function",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the canvas shim");
+        }
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[16.0.into(), 16.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_translate",
+                &[id.into(), 5.0.into(), 6.0.into()],
+            )
+            .unwrap();
+        let matrix = runtime
+            .call_global("__jawn_canvas_current_transform", &[id.into()])
+            .unwrap();
+        assert_eq!(matrix, JsValue::String("[1,0,0,1,5,6]".into()));
+        runtime
+            .call_global(
+                "__jawn_canvas_set_transform",
+                &[
+                    id.into(),
+                    2.0.into(),
+                    0.0.into(),
+                    0.0.into(),
+                    3.0.into(),
+                    1.0.into(),
+                    1.0.into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_current_transform", &[id.into()])
+                .unwrap(),
+            JsValue::String("[2,0,0,3,1,1]".into())
+        );
+        runtime
+            .call_global("__jawn_canvas_reset_transform", &[id.into()])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_current_transform", &[id.into()])
+                .unwrap(),
+            JsValue::String("[1,0,0,1,0,0]".into())
+        );
     }
 
     #[test]

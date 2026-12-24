@@ -4,8 +4,10 @@
 //! `globalThis.__jawn_modules` and evaluated in dependency order. Dependencies
 //! resolve and fetch through the same `Network` + `ScriptPolicy` as classic
 //! scripts; cycles, depth/size limits and unsupported syntax are reported as
-//! contained failures rather than aborting the page. Dynamic `import()` and
-//! live bindings are not part of this first slice.
+//! contained failures rather than aborting the page. Dynamic `import()` is
+//! lowered to a preloaded promise (`__jawn_import`); specifiers must be string
+//! literals so the graph can fetch them under policy, and a runtime specifier
+//! returns a rejected promise. Live bindings are not part of this slice.
 
 use std::collections::{HashMap, HashSet};
 
@@ -90,6 +92,9 @@ pub fn transform_module(code: &str) -> Result<TransformedModule, String> {
         out.push('\n');
         index += 1;
     }
+    let (rewritten, dynamic_deps) = lower_dynamic_imports(&out);
+    out = rewritten;
+    deps.extend(dynamic_deps);
     for name in exports {
         out.push_str("__exports.");
         out.push_str(&name);
@@ -101,6 +106,135 @@ pub fn transform_module(code: &str) -> Result<TransformedModule, String> {
         deps,
         body: out,
     })
+}
+
+/// Lower `import("literal")` calls to `__jawn_import("literal")` and collect
+/// the literal specifiers as graph dependencies. Strings and comments are
+/// copied untouched; a non-literal call is still lowered and rejected by the
+/// module prelude at runtime.
+fn lower_dynamic_imports(source: &str) -> (String, Vec<String>) {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut deps = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let start = i;
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        if b == b'\'' || b == b'"' || b == b'`' {
+            let start = i;
+            let quote = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            i = i.min(bytes.len());
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        if b == b'i' && source[i..].starts_with("import") {
+            let prev = if i == 0 {
+                None
+            } else {
+                source[..i].chars().last()
+            };
+            let next = source[i + 6..].chars().next();
+            let is_boundary = |ch: Option<char>| match ch {
+                None => true,
+                Some(ch) => !(ch.is_alphanumeric() || ch == '_' || ch == '$' || ch == '.'),
+            };
+            if is_boundary(prev) && is_boundary(next) {
+                let mut k = i + 6;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if bytes.get(k) == Some(&b'(') {
+                    let mut m = k + 1;
+                    while m < bytes.len() && bytes[m].is_ascii_whitespace() {
+                        m += 1;
+                    }
+                    let quote = bytes.get(m).copied();
+                    if quote == Some(b'\'') || quote == Some(b'"') {
+                        let quote = quote.unwrap();
+                        let mut p = m + 1;
+                        let mut spec = String::new();
+                        let mut closed = false;
+                        while p < bytes.len() {
+                            let c = bytes[p];
+                            if c == b'\\' && p + 1 < bytes.len() {
+                                let esc = bytes[p + 1];
+                                spec.push(match esc {
+                                    b'n' => '\n',
+                                    b'r' => '\r',
+                                    b't' => '\t',
+                                    b'0' => '\0',
+                                    other => other as char,
+                                });
+                                p += 2;
+                                continue;
+                            }
+                            if c == quote {
+                                closed = true;
+                                p += 1;
+                                break;
+                            }
+                            if c == b'\n' {
+                                break;
+                            }
+                            let ch = source[p..].chars().next().unwrap();
+                            spec.push(ch);
+                            p += ch.len_utf8();
+                        }
+                        if closed {
+                            let mut q = p;
+                            while q < bytes.len() && bytes[q].is_ascii_whitespace() {
+                                q += 1;
+                            }
+                            if bytes.get(q) == Some(&b')') {
+                                deps.push(spec.clone());
+                                out.push_str("__jawn_import(");
+                                out.push_str(&js_string(&spec));
+                                out.push(')');
+                                i = q + 1;
+                                continue;
+                            }
+                        }
+                    }
+                    out.push_str("__jawn_import(");
+                    i = k + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    (out, deps)
 }
 
 /// The dependency specifiers a module statically imports (including re-exports).
@@ -467,20 +601,30 @@ fn js_string(value: &str) -> String {
     out
 }
 
-fn module_prelude(id: &str) -> String {
+fn module_prelude(id: &str, resolved_deps: &[(String, String)]) -> String {
+    let mut map = String::new();
+    for (spec, resolved) in resolved_deps {
+        map.push_str(&js_string(spec));
+        map.push(':');
+        map.push_str(&js_string(resolved));
+        map.push(',');
+    }
     format!(
-        "(function () {{\nvar __exports = (globalThis.{MODULE_REGISTRY_GLOBAL} = globalThis.{MODULE_REGISTRY_GLOBAL} || {{}})[{id}] = (globalThis.{MODULE_REGISTRY_GLOBAL}[{id}] || {{}});\nfunction __jawn_module(id) {{ return globalThis.{MODULE_REGISTRY_GLOBAL}[id] || {{}}; }}\n",
+        "(function () {{\nvar __exports = (globalThis.{MODULE_REGISTRY_GLOBAL} = globalThis.{MODULE_REGISTRY_GLOBAL} || {{}})[{id}] = (globalThis.{MODULE_REGISTRY_GLOBAL}[{id}] || {{}});\nvar __JAWN_DEPS__ = {{{map}}};\nfunction __jawn_module(id) {{ return globalThis.{MODULE_REGISTRY_GLOBAL}[id] || {{}}; }}\nfunction __jawn_import(spec) {{ var id = __JAWN_DEPS__[String(spec)]; if (!id) {{ return Promise.reject(new Error(\"dynamic import specifier is not preloaded: \" + String(spec))); }} return Promise.resolve(__jawn_module(id)); }}\n",
         id = js_string(id)
     )
 }
 
-fn module_source(id: &str, code: &str) -> Result<String, String> {
-    let transformed = transform_module(code)?;
-    Ok(format!(
+fn module_source(
+    id: &str,
+    body: &str,
+    resolved_deps: &[(String, String)],
+) -> String {
+    format!(
         "{}{}\n}})();\n",
-        module_prelude(id),
-        transformed.body
-    ))
+        module_prelude(id, resolved_deps),
+        body
+    )
 }
 
 struct Graph<'a> {
@@ -520,6 +664,7 @@ impl<'a> Graph<'a> {
             None => self.fetch_module(id)?,
         };
         let transformed = transform_module(&code)?;
+        let mut resolved_deps = Vec::new();
         for dep in &transformed.deps {
             let resolved = resolve_url(base_url, dep)
                 .ok_or_else(|| format!("invalid module specifier {dep:?} in {id}"))?;
@@ -529,10 +674,11 @@ impl<'a> Graph<'a> {
                     self.page_url
                 ));
             }
+            resolved_deps.push((dep.clone(), resolved.clone()));
             let dep_id = resolved.clone();
             self.visit(&dep_id, &resolved, None, depth + 1)?;
         }
-        let script = module_source(id, &code)?;
+        let script = module_source(id, &transformed.body, &resolved_deps);
         self.runtime
             .eval(&script)
             .and_then(|_| self.runtime.drain_jobs())
@@ -651,6 +797,56 @@ mod tests {
             static_imports("import \"/a.js\";\nexport * from \"/b.js\";").unwrap(),
             vec!["/a.js".to_string(), "/b.js".to_string()]
         );
+    }
+
+    #[test]
+    fn lowers_literal_dynamic_imports_and_rejects_runtime_specifiers() {
+        let transformed = transform_module(
+            "const lazy = import(\"/lazy.js\");\n\
+             const other = import('./other.js');\n\
+             const text = \"import(\\\"/not-a-dep.js\\\")\";\n\
+             const comment = 1; // import(\"/comment.js\")\n\
+             const runtime = import(name);\n",
+        )
+        .unwrap();
+        assert_eq!(
+            transformed.deps,
+            vec!["/lazy.js".to_string(), "./other.js".to_string()]
+        );
+        assert!(transformed.body.contains("__jawn_import(\"/lazy.js\")"));
+        assert!(transformed.body.contains("__jawn_import(\"./other.js\")"));
+        assert!(transformed.body.contains("__jawn_import(name)"));
+        assert!(transformed
+            .body
+            .contains("\"import(\\\"/not-a-dep.js\\\")\""));
+        assert!(transformed.body.contains("// import(\"/comment.js\")"));
+    }
+
+    #[test]
+    fn evaluates_dynamic_import_dependencies_before_the_entry() {
+        let mut page = Page::parse("<div></div>");
+        page.network = Network::with_transport(ScriptedTransport::new(vec![Ok(response(
+            200,
+            b"export const lazy = 7;",
+        ))]));
+        let mut runtime = RecordingRuntime::new();
+        let report = run_entry_module(
+            &page,
+            "https://example.test/index.html",
+            "https://example.test/index.html#inline-module-0",
+            "https://example.test/index.html",
+            "const value = import(\"/lazy.js\");\nexport const total = value;\n",
+            &ScriptPolicy::house().allow_origin("https://example.test"),
+            0,
+            &mut runtime,
+        );
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert_eq!(report.evaluated, 2);
+        assert!(runtime.evals[0].contains("const lazy = 7;"));
+        let entry = runtime.evals.last().unwrap();
+        assert!(entry.contains("__jawn_import(\"/lazy.js\")"));
+        assert!(entry.contains("__JAWN_DEPS__"));
+        assert!(entry.contains("https://example.test/lazy.js"));
     }
 
     #[test]

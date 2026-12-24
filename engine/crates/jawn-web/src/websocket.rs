@@ -1358,7 +1358,7 @@ fn handshake_extra_headers(
     }
     if let Some(cookies) = cookies {
         if let Some(url) = cookie_lookup_url(ws_url) {
-            let cookie = cookies.header_for(&url, now);
+            let cookie = cookies.header_for_request(&url, page_url, "GET", false, now);
             if !cookie.is_empty() {
                 headers.insert("Cookie", &cookie);
             }
@@ -2166,10 +2166,12 @@ mod tests {
         let jar = CookieJar::new();
         jar.store_set_cookie(
             "https://api.test/",
-            "sid=secret; Path=/; HttpOnly; Secure",
+            "sid=secret; Path=/; HttpOnly; Secure; SameSite=None",
             100,
         )
         .unwrap();
+        jar.store_set_cookie("https://api.test/", "lax=1; Path=/", 100)
+            .unwrap();
         jar.store_set_cookie("https://other.test/", "foreign=1; Path=/", 100)
             .unwrap();
         let seen: Arc<Mutex<Vec<(String, Option<String>, Option<String>)>>> =
@@ -2194,6 +2196,10 @@ mod tests {
         assert!(
             seen[0].2.as_deref().unwrap_or("").contains("sid=secret"),
             "{seen:?}"
+        );
+        assert!(
+            !seen[0].2.as_deref().unwrap_or("").contains("lax=1"),
+            "a cross-site WebSocket drops a default Lax cookie: {seen:?}"
         );
         assert!(
             !seen[0].2.as_deref().unwrap_or("").contains("foreign"),

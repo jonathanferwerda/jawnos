@@ -2622,3 +2622,43 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   bullet named. SpiderMonkey stays the default real-page backend and `jawnjs`
   stays opt-in; running the shims under the host pump (not just parsing them)
   is the next A4.6 increment.
+
+- **A5 SameSite and third-party cookie policy landed 2026-12-24:**
+  `CookiePolicy` gains `block_third_party` (`house()`/`strict()` on,
+  `permissive()` off) with `with_third_party_blocking`;
+  `CookieJar::cookies_for_request`/`header_for_request` enforce schemeful
+  same-site `Strict`/`Lax`/`None` rules (`Lax` rides a cross-site top-level
+  safe `GET`/`HEAD` navigation) and drop third-party cookies under the house
+  policy. `Network::fetch` and `WebSocket` handshakes pass the page context.
+  Tests: the crate's `storage`/`net`/`websocket` tests and
+  `t/2128-jawn-web-five-slices.t`.
+- **A4.3/A5 fetch `Headers` and request headers landed 2026-12-24:**
+  `FETCH_SHIM_JS` installs `globalThis.Headers`
+  (`get`/`set`/`append`/`delete`/`has`/`forEach`/`entries`/`keys`/`values`),
+  a `Response`-shaped object with `statusText`/`type`/`clone`/`bodyUsed` and
+  iterable headers, and applies `options.headers` through
+  `__jawn_fetch_set_header` (forbidden framing/cookie/origin headers refused at
+  the boundary); `__jawn_fetch_header_lines`/`__jawn_fetch_status_text` feed
+  the shim while `Set-Cookie` stays hidden. Tests: crate `net` tests and
+  `t/2128-jawn-web-five-slices.t`.
+- **A7 Canvas 2D affine transforms landed 2026-12-24:** `Canvas2D` carries a
+  `[a,b,c,d,e,f]` affine matrix with `translate`/`scale`/`rotate`/`transform`/
+  `set_transform`/`reset_transform`/`current_transform`, applied to rects,
+  paths, curves and arcs and saved/restored with the state stack, exposed
+  through `__jawn_canvas_*` host functions and the shim (`translate`, `scale`,
+  `rotate`, `transform`, `setTransform`, `resetTransform`, `getTransform`).
+  Tests: crate `canvas` tests and `t/2128-jawn-web-five-slices.t`.
+- **A4.1 dynamic `import()` landed 2026-12-24:** `modules.rs` lowers
+  `import("literal")` to `__jawn_import("literal")`, adds the specifier to the
+  graph dependencies and maps it to its resolved URL in the module prelude; a
+  runtime specifier is lowered and returns a rejected promise. Tests: crate
+  `modules` tests and `t/2128-jawn-web-five-slices.t`.
+- **A5 certificate pins landed 2026-12-24:** `src/pins.rs` adds dependency-free
+  SHA-256, `CertificatePin` (DER certificate or SPKI base64/hex),
+  `CertificatePins` (exact hosts plus `*.example.com` wildcards, pin-file
+  loader/writer) and `PinError`; `TrustPolicy` holds the pin set
+  (`add_certificate_pin`/`set_certificate_pins`/`load_certificate_pins`/
+  `verify_certificate`), and the `native-tls` `NativeTlsTransport::with_pins` /
+  `Network::with_native_tls_pins` verify the peer certificate after the chain
+  check. A custom root store remains. Tests: crate `pins`/`trust` tests and
+  `t/2128-jawn-web-five-slices.t`.
