@@ -1379,6 +1379,16 @@ channel) remain.
   scope=row`), `Tab`, `TabPanel`, `Toolbar` and `MenuItem`, with
   `aria-valuenow`/`value` exposed on slider/progress values. Tests: the
   crate's `aria_states_and_roles_follow_the_dom` and `t/2105-jawn-web-engine.t`.
+- **A9 accessibility descriptions and landmark roles landed 2026-12-23:**
+  `src/accessibility.rs` takes `description` from `aria-describedby` before
+  `aria-description`/`title`, gives `alert`/`status` their implicit
+  `assertive`/`polite` `aria-live` defaults, and maps the `Alert`, `Status`,
+  `Note`, `Article`, `Complementary`, `Search`, `TabList`, `Menu`, `MenuBar`,
+  `Tooltip`, `Tree`, `TreeItem` and `RowGroup` roles (plus `menu`/`article`/
+  `search`/`tbody`/`thead`/`tfoot` tags); `treeitem` names come from its
+  contents. Tests: the crate's
+  `aria_describedby_landmark_roles_and_live_defaults` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 downloads landed 2026-12-23:** `src/download.rs` adds `DownloadManager`
   and `Download` with `is_attachment_response`/`record_if_attachment`,
   `Content-Disposition` `filename`/`filename*` parsing,

@@ -421,6 +421,9 @@ is green; their builds are comparisons, not the base.
    `invalid`, `current`, `live`, `multiselectable` states, `aria-checked`/
    `aria-selected` handling and slider/progressbar/switch/rowheader/tab/
    menuitem roles.
+   **A9 accessibility descriptions and landmark roles landed 2026-12-23:**
+   `aria-describedby` descriptions, implicit `alert`/`status` live defaults and
+   alert/status/article/complementary/search/menu/tablist/tree/rowgroup roles.
    **A5 downloads landed 2026-12-23:** `src/download.rs` records completed
    responses in a `DownloadManager` (`Content-Disposition` attachment
    detection, `filename`/`filename*` parsing, sanitized filenames and safe

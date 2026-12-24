@@ -51,6 +51,19 @@ pub enum Role {
     TabPanel,
     Toolbar,
     MenuItem,
+    Alert,
+    Status,
+    Note,
+    Article,
+    Complementary,
+    Search,
+    TabList,
+    Menu,
+    MenuBar,
+    Tooltip,
+    Tree,
+    TreeItem,
+    RowGroup,
     Generic,
     Text,
 }
@@ -200,10 +213,9 @@ fn push_node(
     }
     let role = element_role(dom, id);
     let name = accessible_name(dom, id, role);
-    let description = dom
-        .attr(id, "aria-description")
-        .or_else(|| dom.attr(id, "title"))
-        .map(collapse_whitespace)
+    let description = described_by_text(dom, id)
+        .or_else(|| dom.attr(id, "aria-description").map(collapse_whitespace))
+        .or_else(|| dom.attr(id, "title").map(collapse_whitespace))
         .unwrap_or_default();
     let mut children = Vec::new();
     for &child in dom.children(id) {
@@ -224,6 +236,7 @@ fn push_node(
             | Role::Switch
             | Role::Tab
             | Role::MenuItem
+            | Role::TreeItem
     ) {
         children.retain(|child| child.role != Role::Text);
     }
@@ -275,14 +288,21 @@ fn push_node(
             Some(lower)
         }
     });
-    let live = dom.attr(id, "aria-live").and_then(|value| {
-        let lower = value.trim().to_ascii_lowercase();
-        if lower == "polite" || lower == "assertive" {
-            Some(lower)
-        } else {
-            None
-        }
-    });
+    let live = dom
+        .attr(id, "aria-live")
+        .and_then(|value| {
+            let lower = value.trim().to_ascii_lowercase();
+            if lower == "polite" || lower == "assertive" {
+                Some(lower)
+            } else {
+                None
+            }
+        })
+        .or_else(|| match role {
+            Role::Alert => Some("assertive".to_string()),
+            Role::Status => Some("polite".to_string()),
+            _ => None,
+        });
     let multiselectable = bool_attr(dom, id, "aria-multiselectable");
     let disabled = dom.is_disabled(id) || bool_attr(dom, id, "aria-disabled");
     let required = dom.has_attr(id, "required") || bool_attr(dom, id, "aria-required");
@@ -418,7 +438,8 @@ fn element_role(dom: &Dom, id: NodeId) -> Role {
                 Role::ComboBox
             }
         }
-        "ul" | "ol" | "menu" => Role::List,
+        "ul" | "ol" => Role::List,
+        "menu" => Role::Menu,
         "li" => Role::ListItem,
         "option" => Role::Option,
         "img" | "svg" => Role::Image,
@@ -426,6 +447,9 @@ fn element_role(dom: &Dom, id: NodeId) -> Role {
         "table" => Role::Table,
         "tr" => Role::Row,
         "td" => Role::Cell,
+        "tbody" | "thead" | "tfoot" => Role::RowGroup,
+        "article" => Role::Article,
+        "search" => Role::Search,
         "th" => {
             if dom
                 .attr(id, "scope")
@@ -481,8 +505,21 @@ fn aria_role(role: &str) -> Option<Role> {
         "rowheader" => Role::RowHeader,
         "tab" => Role::Tab,
         "tabpanel" => Role::TabPanel,
+        "tablist" => Role::TabList,
         "toolbar" => Role::Toolbar,
         "menuitem" | "menuitemcheckbox" | "menuitemradio" => Role::MenuItem,
+        "menu" => Role::Menu,
+        "menubar" => Role::MenuBar,
+        "alert" => Role::Alert,
+        "status" => Role::Status,
+        "note" => Role::Note,
+        "article" => Role::Article,
+        "complementary" => Role::Complementary,
+        "search" => Role::Search,
+        "tooltip" => Role::Tooltip,
+        "tree" => Role::Tree,
+        "treeitem" => Role::TreeItem,
+        "rowgroup" => Role::RowGroup,
         "none" | "presentation" => Role::Generic,
         "generic" => Role::Generic,
         _ => return None,
@@ -506,6 +543,24 @@ fn heading_level(dom: &Dom, id: NodeId) -> Option<u8> {
         "h5" => Some(5),
         "h6" => Some(6),
         _ => None,
+    }
+}
+
+fn described_by_text(dom: &Dom, id: NodeId) -> Option<String> {
+    let ids = dom.attr(id, "aria-describedby")?;
+    let mut parts = Vec::new();
+    for token in ids.split_whitespace() {
+        if let Some(target) = dom.get_element_by_id(token) {
+            let text = collapse_whitespace(&dom.text_content(target));
+            if !text.is_empty() {
+                parts.push(text);
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" "))
     }
 }
 
@@ -615,6 +670,7 @@ fn accessible_name(dom: &Dom, id: NodeId, role: Role) -> String {
             | Role::Switch
             | Role::Tab
             | Role::MenuItem
+            | Role::TreeItem
     ) {
         let text = collapse_whitespace(&dom.text_content(id));
         if !text.is_empty() {
@@ -855,5 +911,56 @@ mod tests {
         assert_eq!(node.invalid, Some(false));
         assert_eq!(node.current, None);
         assert_eq!(node.live, None);
+    }
+
+    #[test]
+    fn aria_describedby_landmark_roles_and_live_defaults() {
+        let dom = Dom::parse(
+            "<article id=\"art\" aria-describedby=\"d1 d2\" aria-labelledby=\"lbl\">\
+               <span id=\"lbl\">News</span></article>\
+             <span id=\"d1\">first line</span><span id=\"d2\">second</span>\
+             <div role=\"alert\" id=\"alert\">Saved</div>\
+             <div role=\"status\" id=\"status\">Ready</div>\
+             <div role=\"tooltip\" id=\"tip\">Help text</div>\
+             <div role=\"tablist\" id=\"tabs\"><div role=\"tab\" id=\"tab1\">One</div></div>\
+             <div role=\"menu\" id=\"menu\" aria-live=\"off\">\
+               <div role=\"menuitem\" id=\"mi\">Open</div></div>\
+             <div role=\"tree\" id=\"tree\"><div role=\"treeitem\" id=\"treeitem\">Node</div></div>\
+             <table><tbody id=\"body\"><tr><td>c</td></tr></tbody></table>\
+             <search id=\"s\"></search>\
+             <button id=\"b\" title=\"Tip\">Go</button>\
+             <div role=\"complementary\" aria-label=\"Side\" id=\"comp\"></div>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let flat = tree.flatten();
+        let by_id = |name: &str| {
+            let id = dom.get_element_by_id(name).unwrap();
+            flat.iter()
+                .copied()
+                .find(|node| node.node == Some(id))
+                .unwrap()
+        };
+        let art = by_id("art");
+        assert_eq!(art.role, Role::Article);
+        assert_eq!(art.name, "News");
+        assert_eq!(art.description, "first line second");
+        assert_eq!(by_id("alert").role, Role::Alert);
+        assert_eq!(by_id("alert").live.as_deref(), Some("assertive"));
+        assert_eq!(by_id("status").role, Role::Status);
+        assert_eq!(by_id("status").live.as_deref(), Some("polite"));
+        assert_eq!(by_id("tip").role, Role::Tooltip);
+        assert_eq!(by_id("tabs").role, Role::TabList);
+        assert_eq!(by_id("tab1").role, Role::Tab);
+        assert_eq!(by_id("menu").role, Role::Menu);
+        assert_eq!(by_id("menu").live, None);
+        assert_eq!(by_id("mi").role, Role::MenuItem);
+        assert_eq!(by_id("mi").name, "Open");
+        assert_eq!(by_id("tree").role, Role::Tree);
+        assert_eq!(by_id("treeitem").role, Role::TreeItem);
+        assert_eq!(by_id("treeitem").name, "Node");
+        assert_eq!(by_id("body").role, Role::RowGroup);
+        assert_eq!(by_id("s").role, Role::Search);
+        assert_eq!(by_id("b").description, "Tip");
+        assert_eq!(by_id("comp").role, Role::Complementary);
     }
 }

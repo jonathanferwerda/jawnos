@@ -1070,6 +1070,8 @@ SKIP: {
 		'the HTML rawtext test ran');
 	like($out, qr/aria_states_and_roles_follow_the_dom/,
 		'the accessibility ARIA breadth test ran');
+	like($out, qr/aria_describedby_landmark_roles_and_live_defaults/,
+		'the accessibility describedby/landmark test ran');
 }
 
 SKIP: {
@@ -1359,5 +1361,11 @@ like($doc, qr/A4\.1\/A4\.3 dynamic first-party scripts and stylesheets landed 20
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.1\/A4\.3 dynamic first-party scripts and stylesheets landed 2026-12-24/,
 	'and the acceptance plan records dynamic first-party assets');
+# Accessibility describedby and landmark roles slice.
+like($doc, qr/accessibility descriptions and landmark roles landed 2026-12-23/,
+	'and records the accessibility descriptions/landmark slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/accessibility descriptions and landmark roles landed 2026-12-23/,
+	'and records the accessibility descriptions/landmark slice');
 
  done_testing();
