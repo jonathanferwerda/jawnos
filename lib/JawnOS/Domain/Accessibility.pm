@@ -1038,6 +1038,17 @@ sub accessibility_suggestions_settle($arg = undef) {
 	my $timestamp = (defined $arg->{'timestamp'} && !ref $arg->{'timestamp'} && "$arg->{'timestamp'}" =~ /^\d+$/) ? $arg->{'timestamp'} + 0 : 0;
 	my $amount = (defined $arg->{'amount'} && !ref $arg->{'amount'} && "$arg->{'amount'}" =~ /^-?\d+(?:\.\d+)?$/) ? $arg->{'amount'} + 0 : undef;
 	return 0 unless length $account && defined $amount;
+	# A recorded movement that disagrees with the waiting line must not clear
+	# its card: a wrong kind of row (an income for a transfer, say) has not
+	# settled the line. The caller may name it; otherwise read the row that
+	# was just written for this account, instant and amount.
+	my $movement = lc(defined $arg->{'movement'} && !ref $arg->{'movement'} ? "$arg->{'movement'}" : '');
+	if (!length $movement && $timestamp && eval { defined &subs::db_query }) {
+		my $rec = eval {
+			&subs::db_query("select movement from appointments where type='transaction' and account=? and abs(cast(total as real) - ?) < 0.005 and abs(cast(timestamp as integer) - ?) <= 2 * 86400000 order by cast(server_time as integer) desc limit 1", $account, $amount, $timestamp)->hashes->[0]
+		};
+		$movement = lc($rec->{'movement'} // '') if ref $rec eq 'HASH';
+	}
 	my $payload = &accessibility_suggestions_read();
 	return 0 unless ref $payload eq 'HASH' && ref $payload->{'suggestions'} eq 'ARRAY';
 	my $before = scalar @{ $payload->{'suggestions'} };
@@ -1049,10 +1060,12 @@ sub accessibility_suggestions_settle($arg = undef) {
 			my $s_account = defined $s->{'account'} && !ref $s->{'account'} ? "$s->{'account'}" : '';
 			my $s_ts = (defined $line->{'timestamp'} && "$line->{'timestamp'}" =~ /^\d+$/) ? $line->{'timestamp'} + 0 : (($s->{'timestamp'} || 0) + 0);
 			my $s_amount = defined $line->{'amount'} ? $line->{'amount'} + 0 : (($s->{'amount'} || 0) + 0);
+			my $s_movement = lc($line->{'movement'} || $s->{'movement'} || '');
 			my $same_account = !length $s_account || $s_account eq $account;
 			my $same_amount = abs($s_amount - $amount) < 0.005;
 			my $same_when = !$timestamp || !$s_ts || abs($s_ts - $timestamp) <= 2 * 86400000;
-			next if $same_account && $same_amount && $same_when;
+			my $same_movement = !length $movement || !length $s_movement || $s_movement eq $movement;
+			next if $same_account && $same_amount && $same_when && $same_movement;
 		}
 		push @keep, $s;
 	}

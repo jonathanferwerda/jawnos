@@ -561,12 +561,15 @@ reads for unknown account names, dates, fees or Pay Later amounts, and never to
 invent an advance or fee amount from memory.
 
 When the phone's accessibility check is holding waiting reconcile lines, the Guide
-prompt lists them (account, date, timestamp, signed amount, movement, description
-and any suggested app or vendor) and offers the budget `record_spend` action
-even when no budget window is in front. A person can then name what a waiting
-line is in the speech bubble (for example "it's artificial intelligence, and
-vercel is another vendor"): the Guide records that line with the named category
-as `app`, the named vendor as `vendor`, the line's timestamp and a signed total.
-The record route settles the matching `record_line` suggestion card once the row
-is written, so the panel does not offer the same move twice, and the recorded
-`app`/`vendor` feeds the merchant memory for later lines.
+prompt lists the expense and income ones (account, date, timestamp, signed amount,
+movement, description and any suggested app or vendor) and offers the budget
+`record_spend` action even when no budget window is in front. The Guide records a
+line only when the person's message clearly refers to that line (for example naming
+a merchant in its description), so a sentence about a different, already-recorded
+transaction records nothing; a waiting transfer line is not listed and keeps its own
+card, since a transfer needs its counterpart leg rather than a category and vendor.
+For a matched line the Guide records the named category as `app`, the named vendor as
+`vendor`, the line's timestamp and a signed total. The record route settles the
+matching `record_line` card only when the written row's movement also agrees, so a
+wrong kind of row cannot clear the card; the recorded `app`/`vendor` feeds the
+merchant memory for later lines.

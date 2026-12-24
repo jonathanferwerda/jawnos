@@ -310,11 +310,15 @@ like($body, qr/proposed for your confirmation/, 'and that screen actions wait fo
 	no warnings 'redefine';
 	local *subs::accessibility_suggestions_read = sub {
 		return {
-			count => 1,
+			count => 2,
 			suggestions => [ {
 				id => 'rec:vercel', kind => 'record_line', account => 'koho',
 				date => 'Dec 24, 2026', amount => -8.44, movement => 'expense',
 				line => { timestamp => 1798142400000, description => 'VERCEL 1234', amount => -8.44, movement => 'expense', app_default => 'koho' },
+			}, {
+				id => 'rec:transfer', kind => 'record_line', account => 'koho',
+				date => 'Dec 24, 2026', amount => 4.5, movement => 'transfer',
+				line => { timestamp => 1798142400000, description => 'E-Transfer From: X', amount => 4.5, movement => 'transfer', app_default => 'libro' },
 			} ],
 		};
 	};
@@ -325,6 +329,8 @@ like($body, qr/proposed for your confirmation/, 'and that screen actions wait fo
 	like($block, qr/-8\.44/, 'and its signed amount');
 	like($block, qr/record_spend/, 'and tells the Guide to record it with record_spend');
 	like($block, qr/named vendor as "vendor"/, 'with the named vendor');
+	unlike($block, qr/E-Transfer From/, 'a waiting transfer line is not offered for app/vendor teaching');
+	like($block, qr/do not record any waiting line/, 'and the Guide is told to record nothing when the message names another merchant');
 }
 
 done_testing();

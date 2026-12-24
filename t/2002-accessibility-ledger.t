@@ -183,6 +183,17 @@ my @written;
 	is($store->{'count'}, 2, 'the count follows the remaining cards');
 	my $none = subs::accessibility_suggestions_settle({ account => 'koho', timestamp => 1798142400000, amount => -99 });
 	is($none, 0, 'a different amount settles nothing');
+	$store = {
+		account => 'koho', count => 1,
+		suggestions => [ { id => 'rec:tr', kind => 'record_line', account => 'koho', amount => 4.5, timestamp => 1798142400000,
+			line => { timestamp => 1798142400000, amount => 4.5, movement => 'transfer', description => 'E-Transfer From: X' } } ],
+	};
+	my $wrong = subs::accessibility_suggestions_settle({ account => 'koho', timestamp => 1798142400000, amount => 4.5, movement => 'income' });
+	is($wrong, 0, 'a row with the wrong movement does not clear a transfer card');
+	is($store->{'count'}, 1, 'the transfer card stays waiting after an income row');
+	my $right = subs::accessibility_suggestions_settle({ account => 'koho', timestamp => 1798142400000, amount => 4.5, movement => 'transfer' });
+	is($right, 1, 'a transfer row clears the transfer card');
+	is($store->{'count'}, 0, 'and the card is gone');
 }
 
 # --- suggestion actions -------------------------------------------------------

@@ -849,6 +849,10 @@ sub _guide_reconcile_block {
 		my $ts = (defined $line->{'timestamp'} && "$line->{'timestamp'}" =~ /^\d+$/) ? $line->{'timestamp'} + 0 : (($s->{'timestamp'} || 0) + 0);
 		my $amount = defined $line->{'amount'} ? $line->{'amount'} + 0 : ($s->{'amount'} || 0) + 0;
 		my $movement = $clean->($line->{'movement'} || $s->{'movement'} || ($amount < 0 ? 'expense' : 'income'), 20);
+		# A transfer keeps its own card (a transfer needs the counterpart leg,
+		# not a category and a vendor); only expense and income lines are taught
+		# by naming their app and vendor.
+		next if $movement eq 'transfer';
 		my $desc = $clean->($line->{'description'} || $s->{'title'} || '', 160);
 		my $app = $clean->($line->{'suggested_app'} || $line->{'app_default'} || '', 60);
 		my $vendor = $clean->($line->{'suggested_vendor'} || '', 60);
@@ -863,7 +867,7 @@ sub _guide_reconcile_block {
 	return '' unless @lines;
 	return "RECONCILE LINES WAITING - the phone's bank check found these lines not yet in the ledger:\n"
 		. join("\n", @lines) . "\n"
-		. "When the person tells you what a waiting line is (for example \"it's artificial intelligence\" or \"vercel is another vendor\"), record that line with the budget record_spend action: use the line's account and timestamp, the signed total (negative for an expense, positive for an income), the named category as \"app\", the named vendor as \"vendor\", and the description as \"item\" unless they name one. Record each waiting line once.\n";
+		. "Only act when the person's message clearly refers to a waiting line listed here: they name its description or merchant (for example \"vercel\" for a line described VERCEL) or ask to record that line. If they name a vendor or category that does not appear in a waiting line's description, do not record any waiting line - it is probably about a different, already-recorded transaction, so answer or ask instead. When a waiting line does match, record it with the budget record_spend action: use the line's account and timestamp, the signed total (negative for an expense, positive for an income), the named category as \"app\", the named vendor as \"vendor\", and the description as \"item\" unless they name one. Record each waiting line once. Waiting transfer lines are not listed here and keep their own card.\n";
 }
 
 # One turn of the acting guide: the model picks the next action, the browser runs

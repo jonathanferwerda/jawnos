@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7248 - guide: guard reconcile-line teaching against misread lines and transfers
 - v0.1.7247 - downloads: the app release names 0.118.550 (jawnos-app-1548-0.118.550.apk)
 - v0.1.7246 - engine: jawn-web A5 next five slices 2 (Referrer-Policy, Retry-After cooldowns, Range resumable downloads, cache stale windows, WebSocket send queue)
 - v0.1.7245 - docs: release notes name build 1548 for the keyboard-anchored bubble
