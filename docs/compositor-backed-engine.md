@@ -704,6 +704,17 @@ channel) remain.
   cache persistence tests (`cache_persists_to_disk_and_loads_back`,
   `corrupt_cache_files_are_rejected_without_touching_entries`) plus
   `t/2105-jawn-web-engine.t`.
+- **A5 WebSocket Origin and cookies landed 2026-12-23:** `WebSocketHub`
+  configures the page origin and shares the page `CookieJar`, so every
+  handshake sends the page `Origin` and the matching `Cookie` header (HttpOnly
+  cookies included, with `wss://` matching Secure cookies through the
+  equivalent https URL). `handshake_request_with_headers`,
+  `handshake_with_headers`, `handshake_with_key_and_headers`,
+  `connect_tcp_with_headers` and `connect_tls_with_headers` carry the headers,
+  allowing only `Origin` and `Cookie` so page-controlled values cannot replace
+  `Upgrade`, `Connection` or `Sec-WebSocket-Key`. Tests: the crate's
+  `handshake_headers_carry_page_origin_and_cookies` and
+  `t/2105-jawn-web-engine.t`.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute

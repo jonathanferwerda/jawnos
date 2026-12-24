@@ -233,6 +233,11 @@ is green; their builds are comparisons, not the base.
    WebSocket events through `Page::pump_async` (XHR chunks, WebSocket events,
    promise jobs); `HttpCache::save_to_path`/`load_from_path` persist entries
    atomically.
+   **A5 WebSocket Origin and cookies landed 2026-12-23:** `WebSocketHub`
+   shares the page `CookieJar` and configured page origin, sending the page
+   `Origin` and matching `Cookie` header (HttpOnly included; `wss://` matches
+   Secure cookies) on every handshake; extra headers allow only `Origin` and
+   `Cookie` so page values cannot replace the handshake fields.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls

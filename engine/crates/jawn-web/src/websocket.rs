@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::net::{resolve_url, HeaderMap, HttpRequest, HttpResponse, NetError};
 use crate::runtime::{JsError, JsRuntime, JsValue};
-use crate::storage::parse_origin;
+use crate::storage::{parse_origin, CookieJar};
 
 /// JavaScript that installs `globalThis.WebSocket` over the `__jawn_ws_*` host
 /// functions.
@@ -571,6 +571,18 @@ fn request_target(url: &str) -> String {
 /// request uses the equivalent `http://` or `https://` URL so the shared
 /// HTTP/1.1 serializer writes the right `Host` and target.
 pub fn handshake_request(ws_url: &str, client_key: &str) -> Result<HttpRequest, WebSocketError> {
+    handshake_request_with_headers(ws_url, client_key, &HeaderMap::new())
+}
+
+/// Build the Upgrade request with extra handshake headers (the page `Origin`
+/// and the matching `Cookie` header). Only `Origin` and `Cookie` are accepted
+/// from `extra`, so page-controlled headers cannot replace the WebSocket
+/// handshake fields (`Upgrade`, `Connection`, `Sec-WebSocket-Key`).
+pub fn handshake_request_with_headers(
+    ws_url: &str,
+    client_key: &str,
+    extra: &HeaderMap,
+) -> Result<HttpRequest, WebSocketError> {
     let origin = parse_origin(ws_url)
         .ok_or_else(|| WebSocketError::Protocol(format!("invalid websocket URL: {ws_url}")))?;
     let http_scheme = match origin.scheme.as_str() {
@@ -592,6 +604,13 @@ pub fn handshake_request(ws_url: &str, client_key: &str) -> Result<HttpRequest, 
     headers.insert("Connection", "Upgrade");
     headers.insert("Sec-WebSocket-Key", client_key);
     headers.insert("Sec-WebSocket-Version", "13");
+    for (name, value) in extra.iter() {
+        if name.eq_ignore_ascii_case("origin") {
+            headers.insert("Origin", value);
+        } else if name.eq_ignore_ascii_case("cookie") && !value.is_empty() {
+            headers.insert("Cookie", value);
+        }
+    }
     Ok(HttpRequest {
         method: "GET".to_string(),
         url: http_url,
@@ -733,17 +752,36 @@ impl WebSocket {
         stream: Box<dyn WebSocketStream>,
         url: &str,
     ) -> Result<WebSocket, WebSocketError> {
+        WebSocket::handshake_with_headers(stream, url, &HeaderMap::new())
+    }
+
+    /// The handshake with extra handshake headers (page `Origin` and `Cookie`).
+    pub fn handshake_with_headers(
+        stream: Box<dyn WebSocketStream>,
+        url: &str,
+        extra: &HeaderMap,
+    ) -> Result<WebSocket, WebSocketError> {
         let key = generate_client_key();
-        WebSocket::handshake_with_key(stream, url, &key)
+        WebSocket::handshake_with_key_and_headers(stream, url, &key, extra)
     }
 
     /// The handshake with an explicit client key (deterministic for tests).
     pub fn handshake_with_key(
-        mut stream: Box<dyn WebSocketStream>,
+        stream: Box<dyn WebSocketStream>,
         url: &str,
         key: &str,
     ) -> Result<WebSocket, WebSocketError> {
-        let request = handshake_request(url, key)?;
+        WebSocket::handshake_with_key_and_headers(stream, url, key, &HeaderMap::new())
+    }
+
+    /// The handshake with an explicit key and extra headers.
+    pub fn handshake_with_key_and_headers(
+        mut stream: Box<dyn WebSocketStream>,
+        url: &str,
+        key: &str,
+        extra: &HeaderMap,
+    ) -> Result<WebSocket, WebSocketError> {
+        let request = handshake_request_with_headers(url, key, extra)?;
         let wire = request.to_http1().map_err(WebSocketError::from)?;
         stream.write_all(&wire)?;
         stream.flush()?;
@@ -945,6 +983,14 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// Connect to a plain `ws://` URL over TCP and perform the handshake.
 pub fn connect_tcp(url: &str) -> Result<WebSocket, WebSocketError> {
+    connect_tcp_with_headers(url, &HeaderMap::new())
+}
+
+/// Connect to a plain `ws://` URL and send the extra handshake headers.
+pub fn connect_tcp_with_headers(
+    url: &str,
+    extra: &HeaderMap,
+) -> Result<WebSocket, WebSocketError> {
     let origin = parse_origin(url)
         .ok_or_else(|| WebSocketError::Protocol(format!("invalid websocket URL: {url}")))?;
     if origin.scheme != "ws" {
@@ -960,7 +1006,7 @@ pub fn connect_tcp(url: &str) -> Result<WebSocket, WebSocketError> {
     stream.set_read_timeout(Some(timeout)).ok();
     stream.set_write_timeout(Some(timeout)).ok();
     let io = TcpStreamIo::new(stream)?;
-    WebSocket::handshake(Box::new(io), url)
+    WebSocket::handshake_with_headers(Box::new(io), url, extra)
 }
 
 #[cfg(feature = "native-tls")]
@@ -1007,6 +1053,15 @@ impl WebSocketStream for TlsStreamIo {
 /// Connect to a `wss://` URL over TLS (`native-tls`) and perform the handshake.
 #[cfg(feature = "native-tls")]
 pub fn connect_tls(url: &str) -> Result<WebSocket, WebSocketError> {
+    connect_tls_with_headers(url, &HeaderMap::new())
+}
+
+/// Connect to a `wss://` URL and send the extra handshake headers.
+#[cfg(feature = "native-tls")]
+pub fn connect_tls_with_headers(
+    url: &str,
+    extra: &HeaderMap,
+) -> Result<WebSocket, WebSocketError> {
     let origin = parse_origin(url)
         .ok_or_else(|| WebSocketError::Protocol(format!("invalid websocket URL: {url}")))?;
     if origin.scheme != "wss" {
@@ -1027,31 +1082,87 @@ pub fn connect_tls(url: &str) -> Result<WebSocket, WebSocketError> {
     let stream = connector
         .connect(domain, stream)
         .map_err(|error| WebSocketError::Transport(format!("TLS handshake {address}: {error}")))?;
-    WebSocket::handshake(Box::new(TlsStreamIo { stream }), url)
+    WebSocket::handshake_with_headers(Box::new(TlsStreamIo { stream }), url, extra)
 }
 
 #[cfg(feature = "native-tls")]
-fn connect_wss(url: &str) -> Result<WebSocket, WebSocketError> {
-    connect_tls(url)
+fn connect_wss(url: &str, extra: &HeaderMap) -> Result<WebSocket, WebSocketError> {
+    connect_tls_with_headers(url, extra)
 }
 
 #[cfg(not(feature = "native-tls"))]
-fn connect_wss(_url: &str) -> Result<WebSocket, WebSocketError> {
+fn connect_wss(_url: &str, _extra: &HeaderMap) -> Result<WebSocket, WebSocketError> {
     Err(WebSocketError::Protocol(
         "wss:// needs the native-tls feature".to_string(),
     ))
 }
 
-fn default_connect(url: &str) -> Result<WebSocket, WebSocketError> {
+fn default_connect(url: &str, extra: &HeaderMap) -> Result<WebSocket, WebSocketError> {
     let origin = parse_origin(url)
         .ok_or_else(|| WebSocketError::Protocol(format!("invalid websocket URL: {url}")))?;
     match origin.scheme.as_str() {
-        "ws" => connect_tcp(url),
-        "wss" => connect_wss(url),
+        "ws" => connect_tcp_with_headers(url, extra),
+        "wss" => connect_wss(url, extra),
         other => Err(WebSocketError::Protocol(format!(
             "{other}:// is not a websocket scheme"
         ))),
     }
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+/// The `Origin` header for the page: its serialized origin with ws/wss mapped
+/// to http/https. Other schemes send no Origin.
+fn page_origin_header(page_url: Option<&str>) -> Option<String> {
+    let origin = parse_origin(page_url?)?;
+    let scheme = match origin.scheme.as_str() {
+        "http" | "ws" => "http",
+        "https" | "wss" => "https",
+        _ => return None,
+    };
+    match origin.port {
+        Some(port) => Some(format!("{scheme}://{}:{port}", origin.host)),
+        None => Some(format!("{scheme}://{}", origin.host)),
+    }
+}
+
+/// Map a ws/wss target to the equivalent http/https URL for cookie matching,
+/// so a Secure cookie is sent over wss:// as well as https://.
+fn cookie_lookup_url(ws_url: &str) -> Option<String> {
+    let origin = parse_origin(ws_url)?;
+    let scheme = match origin.scheme.as_str() {
+        "ws" => "http",
+        "wss" => "https",
+        _ => return None,
+    };
+    let rest = ws_url.trim().split_once("://").map(|(_, rest)| rest)?;
+    Some(format!("{scheme}://{rest}"))
+}
+
+fn handshake_extra_headers(
+    page_url: Option<&str>,
+    cookies: Option<&CookieJar>,
+    ws_url: &str,
+    now: u64,
+) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    if let Some(origin) = page_origin_header(page_url) {
+        headers.insert("Origin", &origin);
+    }
+    if let Some(cookies) = cookies {
+        if let Some(url) = cookie_lookup_url(ws_url) {
+            let cookie = cookies.header_for(&url, now);
+            if !cookie.is_empty() {
+                headers.insert("Cookie", &cookie);
+            }
+        }
+    }
+    headers
 }
 
 fn resolve_websocket_url(page_url: Option<&str>, target: &str) -> String {
@@ -1082,7 +1193,7 @@ fn state_code(state: WebSocketState) -> u8 {
     }
 }
 
-type Connector = Box<dyn FnMut(&str) -> Result<WebSocket, WebSocketError> + Send>;
+type Connector = Box<dyn FnMut(&str, &HeaderMap) -> Result<WebSocket, WebSocketError> + Send>;
 
 struct WsConnection {
     url: String,
@@ -1099,6 +1210,7 @@ struct WebSocketHubState {
     connections: BTreeMap<u32, WsConnection>,
     connector: Connector,
     page_url: Option<String>,
+    cookies: Option<CookieJar>,
 }
 
 /// Per-page WebSocket clients for the JS event loop. `pump` connects new
@@ -1117,11 +1229,17 @@ impl Default for WebSocketHub {
 
 impl WebSocketHub {
     pub fn new() -> WebSocketHub {
-        WebSocketHub::with_connector(default_connect)
+        WebSocketHub::with_headers_connector(default_connect)
     }
 
     pub fn with_connector(
-        connector: impl FnMut(&str) -> Result<WebSocket, WebSocketError> + Send + 'static,
+        mut connector: impl FnMut(&str) -> Result<WebSocket, WebSocketError> + Send + 'static,
+    ) -> WebSocketHub {
+        WebSocketHub::with_headers_connector(move |url, _headers| connector(url))
+    }
+
+    pub fn with_headers_connector(
+        connector: impl FnMut(&str, &HeaderMap) -> Result<WebSocket, WebSocketError> + Send + 'static,
     ) -> WebSocketHub {
         WebSocketHub {
             inner: Arc::new(Mutex::new(WebSocketHubState {
@@ -1129,8 +1247,15 @@ impl WebSocketHub {
                 connections: BTreeMap::new(),
                 connector: Box::new(connector),
                 page_url: None,
+                cookies: None,
             })),
         }
+    }
+
+    /// Share the page's cookie jar so WebSocket handshakes carry matching
+    /// cookies (including HttpOnly and Secure over wss://).
+    pub fn set_cookie_jar(&self, cookies: &CookieJar) {
+        self.lock().cookies = Some(cookies.clone());
     }
 
     fn lock(&self) -> MutexGuard<'_, WebSocketHubState> {
@@ -1253,7 +1378,13 @@ impl WebSocketHub {
                     _ => None,
                 };
                 if let Some(url) = connect_url {
-                    let result = (state.connector)(&url);
+                    let extra = handshake_extra_headers(
+                        state.page_url.as_deref(),
+                        state.cookies.as_ref(),
+                        &url,
+                        now_seconds(),
+                    );
+                    let result = (state.connector)(&url, &extra);
                     if let Some(connection) = state.connections.get_mut(&id) {
                         match result {
                             Ok(mut socket) => {
@@ -1721,6 +1852,58 @@ mod tests {
         )
         .unwrap();
         assert!(validate_handshake(&bad, "key").is_err());
+    }
+
+    #[test]
+    fn handshake_headers_carry_page_origin_and_cookies() {
+        let mut extra = HeaderMap::new();
+        extra.insert("Origin", "https://app.test");
+        extra.insert("Cookie", "sid=1");
+        extra.insert("Upgrade", "evil");
+        extra.insert("Sec-WebSocket-Key", "bad");
+        let request = handshake_request_with_headers("wss://api.test/ws", "key", &extra).unwrap();
+        assert_eq!(request.headers.get("origin"), Some("https://app.test"));
+        assert_eq!(request.headers.get("cookie"), Some("sid=1"));
+        assert_eq!(request.headers.get("upgrade"), Some("websocket"));
+        assert_eq!(request.headers.get("sec-websocket-key"), Some("key"));
+
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            "https://api.test/",
+            "sid=secret; Path=/; HttpOnly; Secure",
+            100,
+        )
+        .unwrap();
+        jar.store_set_cookie("https://other.test/", "foreign=1; Path=/", 100)
+            .unwrap();
+        let seen: Arc<Mutex<Vec<(String, Option<String>, Option<String>)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let hub = WebSocketHub::with_headers_connector(move |url, headers| {
+            captured.lock().unwrap().push((
+                url.to_string(),
+                headers.get("origin").map(|value| value.to_string()),
+                headers.get("cookie").map(|value| value.to_string()),
+            ));
+            Err(WebSocketError::Transport("offline".to_string()))
+        });
+        hub.configure("https://app.test/page");
+        hub.set_cookie_jar(&jar);
+        let id = hub.create("wss://api.test/socket");
+        let mut runtime = RecordingRuntime::new();
+        hub.pump(&mut runtime, 8).unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].1.as_deref(), Some("https://app.test"));
+        assert!(
+            seen[0].2.as_deref().unwrap_or("").contains("sid=secret"),
+            "{seen:?}"
+        );
+        assert!(
+            !seen[0].2.as_deref().unwrap_or("").contains("foreign"),
+            "{seen:?}"
+        );
+        assert_eq!(hub.ready_state(id), WebSocketState::Closed);
     }
 
     #[test]

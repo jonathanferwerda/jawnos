@@ -177,6 +177,10 @@ like(read_file("$crate/src/websocket.rs"), qr/pub struct WebSocketHub/,
 	'the WebSocket event-loop hub is present');
 like(read_file("$crate/src/websocket.rs"), qr/pub fn poll_message/,
 	'with non-blocking message polling');
+like(read_file("$crate/src/websocket.rs"), qr/pub fn handshake_request_with_headers/,
+	'handshakes carry page Origin and Cookie headers');
+like(read_file("$crate/src/websocket.rs"), qr/fn handshake_headers_carry_page_origin_and_cookies/,
+	'and a test covers them');
 like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
 	'the page has an async host-loop pump');
 like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
@@ -240,6 +244,8 @@ like($doc, qr/A5 cache, async XHR streaming and TLS landed 2026-12-23/,
 	'and records the cache/async XHR/TLS slice');
 like($doc, qr/A5 WebSocket event loop, async XHR host loop and persistent cache landed/,
 	'and records the event-loop/persistence slice');
+like($doc, qr/A5 WebSocket Origin and cookies landed 2026-12-23/,
+	'and records the WebSocket Origin/cookie slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -307,6 +313,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 WebSocket event loop, host loop and persistent cache landed/,
 	'and records the event-loop/persistence slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 WebSocket Origin and cookies landed 2026-12-23/,
+	'and records the WebSocket Origin/cookie slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

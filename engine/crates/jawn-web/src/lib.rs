@@ -221,6 +221,7 @@ impl Page {
         runtime: &mut dyn JsRuntime,
     ) -> Result<(), JsError> {
         self.websockets.configure(url);
+        self.websockets.set_cookie_jar(&self.cookies);
         self.websockets.install_host_functions(runtime)
     }
 
