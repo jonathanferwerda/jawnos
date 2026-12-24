@@ -28,6 +28,7 @@ pub const XHR_SHIM_JS: &str = r#"
     this.responseText = "";
     this.response = "";
     this.responseURL = "";
+    this._responseType = "";
     this.onreadystatechange = null;
     this.onload = null;
     this.onerror = null;
@@ -41,12 +42,32 @@ pub const XHR_SHIM_JS: &str = r#"
   XMLHttpRequest.HEADERS_RECEIVED = 2;
   XMLHttpRequest.LOADING = 3;
   XMLHttpRequest.DONE = 4;
+  Object.defineProperty(XMLHttpRequest.prototype, "responseType", {
+    get: function () { return this._responseType || ""; },
+    set: function (value) {
+      var kind = String(value || "");
+      __jawn_xhr_set_response_type(this._id, kind);
+      this._responseType = kind;
+      this.response = this._computeResponse();
+    },
+    enumerable: true,
+    configurable: true
+  });
+  XMLHttpRequest.prototype._computeResponse = function () {
+    var kind = this._responseType || "";
+    if (kind === "json") {
+      if (!this.responseText) { return null; }
+      try { return JSON.parse(this.responseText); } catch (error) { return null; }
+    }
+    if (kind === "" || kind === "text") { return this.responseText; }
+    return null;
+  };
   XMLHttpRequest.prototype._sync = function () {
     this.readyState = __jawn_xhr_ready_state(this._id);
     this.status = __jawn_xhr_status(this._id);
     this.statusText = String(__jawn_xhr_status_text(this._id));
     this.responseText = String(__jawn_xhr_response_text(this._id));
-    this.response = this.responseText;
+    this.response = this._computeResponse();
     this.responseURL = String(__jawn_xhr_response_url(this._id));
   };
   XMLHttpRequest.prototype.open = function (method, url, async) {
@@ -55,6 +76,11 @@ pub const XHR_SHIM_JS: &str = r#"
     this._async = async !== false;
     __jawn_xhr_open(this._id, this._method, this._url);
     this.readyState = 1;
+    this.status = 0;
+    this.statusText = "";
+    this.responseText = "";
+    this.response = this._computeResponse();
+    this.responseURL = "";
     this._fire("readystatechange");
   };
   XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
@@ -92,7 +118,7 @@ pub const XHR_SHIM_JS: &str = r#"
       this.status = status;
       this.statusText = String(__jawn_xhr_status_text(this._id));
       this.responseText = String(__jawn_xhr_response_text(this._id));
-      this.response = this.responseText;
+      this.response = this._computeResponse();
       this.responseURL = String(__jawn_xhr_response_url(this._id));
       this._fire("readystatechange");
       this._fire("load");
@@ -178,6 +204,8 @@ pub struct XmlHttpRequest {
     response: Option<HttpResponse>,
     error: Option<String>,
     aborted: bool,
+    /// Requested response type (`""`, `text`, `json`, ...).
+    response_type: String,
     /// Bytes of the response body exposed so far (async streaming).
     received: usize,
 }
@@ -192,6 +220,7 @@ impl Default for XmlHttpRequest {
             response: None,
             error: None,
             aborted: false,
+            response_type: String::new(),
             received: 0,
         }
     }
@@ -256,6 +285,34 @@ impl XmlHttpRequest {
             .as_ref()
             .map(|response| response.url.clone())
             .unwrap_or_default()
+    }
+
+    pub fn response_type(&self) -> &str {
+        &self.response_type
+    }
+
+    /// Set `responseType` before loading starts; only the standard values are
+    /// accepted. Changing it after `Loading`/`Done` is an error.
+    pub fn set_response_type(&mut self, kind: &str) -> Result<(), NetError> {
+        if matches!(
+            self.ready_state,
+            XhrReadyState::Loading | XhrReadyState::Done
+        ) {
+            return Err(NetError::Http(
+                "responseType cannot be set after loading has started".to_string(),
+            ));
+        }
+        let kind = kind.trim();
+        let canonical = match kind {
+            "" | "text" | "json" | "arraybuffer" | "blob" | "document" => kind,
+            other => {
+                return Err(NetError::Http(format!(
+                    "unsupported responseType {other:?}"
+                )))
+            }
+        };
+        self.response_type = canonical.to_string();
+        Ok(())
     }
 
     pub fn response_header(&self, name: &str) -> Option<&str> {
@@ -455,6 +512,21 @@ impl XhrHub {
             .get_mut(&id)
             .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))?;
         request.set_request_header(name, value)
+    }
+
+    pub fn response_type(&self, id: u32) -> String {
+        self.request(id)
+            .map(|request| request.response_type().to_string())
+            .unwrap_or_default()
+    }
+
+    pub fn set_response_type(&self, id: u32, kind: &str) -> Result<(), NetError> {
+        let mut state = self.lock();
+        let request = state
+            .requests
+            .get_mut(&id)
+            .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))?;
+        request.set_response_type(kind)
     }
 
     pub fn send(&self, id: u32, body: Option<&str>, now: u64) -> Result<(), NetError> {
@@ -791,6 +863,25 @@ impl XhrHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_xhr_set_response_type",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let kind = string_arg(args.get(1), "XHR responseType")?;
+                hub.set_response_type(id, &kind)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_response_type",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(JsValue::String(hub.response_type(id)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_xhr_response_header",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1067,6 +1158,58 @@ mod tests {
             "{events:?}"
         );
         assert!(events.iter().any(|event| event == "error"), "{events:?}");
+    }
+
+    #[test]
+    fn xhr_response_type_validates_and_exposes_host_functions() {
+        let (hub, _requests, _cookies) = configured_hub(vec![
+            response(200, &[("content-type", "application/json")], "{\"ok\":true}"),
+            response(200, &[("content-type", "application/json")], "{\"ok\":true}"),
+        ]);
+        let id = hub.create();
+        hub.open(id, "GET", "/api").unwrap();
+        assert_eq!(hub.response_type(id), "");
+        assert!(hub.set_response_type(id, "bogus").is_err());
+        hub.set_response_type(id, "json").unwrap();
+        assert_eq!(hub.response_type(id), "json");
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime.evals[0].contains("_computeResponse"));
+        assert!(runtime.evals[0].contains("responseType"));
+        let host_id = runtime
+            .call_global("__jawn_xhr_create", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_open",
+                &[host_id.into(), "GET".into(), "/api".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_set_response_type",
+                &[host_id.into(), "json".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_xhr_response_type", &[host_id.into()])
+                .unwrap(),
+            JsValue::String("json".into())
+        );
+        runtime
+            .call_global("__jawn_xhr_send", &[host_id.into(), "".into()])
+            .unwrap();
+        assert!(runtime
+            .call_global(
+                "__jawn_xhr_set_response_type",
+                &[host_id.into(), "text".into()],
+            )
+            .is_err());
+        hub.send(id, None, 100).unwrap();
+        assert!(hub.set_response_type(id, "text").is_err());
     }
 
     #[test]

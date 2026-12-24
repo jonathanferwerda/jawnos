@@ -710,6 +710,14 @@ channel) remain.
   cache persistence tests (`cache_persists_to_disk_and_loads_back`,
   `corrupt_cache_files_are_rejected_without_touching_entries`) plus
   `t/2105-jawn-web-engine.t`.
+- **A5 XHR responseType landed 2026-12-23:** `XmlHttpRequest`/`XhrHub` add a
+  validated `responseType` (`""`/`text`/`json`/`arraybuffer`/`blob`/`document`,
+  refused after loading starts) with `__jawn_xhr_set_response_type`/
+  `__jawn_xhr_response_type` host functions, and `XHR_SHIM_JS` computes
+  `response` as text or parsed JSON (null on bad JSON or unsupported types) on
+  sync, async and `open()` updates. Tests: the crate's
+  `xhr_response_type_validates_and_exposes_host_functions` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 WebSocket Origin and cookies landed 2026-12-23:** `WebSocketHub`
   configures the page origin and shares the page `CookieJar`, so every
   handshake sends the page `Origin` and the matching `Cookie` header (HttpOnly

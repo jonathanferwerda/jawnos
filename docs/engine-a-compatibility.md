@@ -236,6 +236,9 @@ is green; their builds are comparisons, not the base.
    WebSocket events through `Page::pump_async` (XHR chunks, WebSocket events,
    promise jobs); `HttpCache::save_to_path`/`load_from_path` persist entries
    atomically.
+   **A5 XHR responseType landed 2026-12-23:** `responseType` is validated and
+   stored on `XmlHttpRequest`/`XhrHub`, the host functions expose it, and the
+   shim computes `response` as text or parsed JSON.
    **A5 WebSocket Origin and cookies landed 2026-12-23:** `WebSocketHub`
    shares the page `CookieJar` and configured page origin, sending the page
    `Origin` and matching `Cookie` header (HttpOnly included; `wss://` matches
