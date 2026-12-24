@@ -504,7 +504,8 @@ render/effect layer; it is not a Sway fork.
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
   `t/2102-compositor-content-views.t`, `desktop/tests/test_compositor_ipc.py`,
   `desktop/tests/test_content_views.py`. Guide `--windows`/`--act`/`--read`
-  include page rows (`page-focus`, `page-snapshot`).
+  include page rows (`page-focus`, `page-snapshot`, and `page-action` for
+  close/minimize/full-screen).
 - **Output config and display modes:** the compositor reads `output NAME mode
   WxH`, `output NAME position X Y`, `output NAME scale S`, `output NAME
   transform <normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270>` and

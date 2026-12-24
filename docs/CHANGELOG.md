@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7059 - compositor Guide: close, minimize and full-screen page windows via page-action
 - v0.1.7058 - engine: jawn-web XHR upload, mouse events, cache breadth, Cache Storage and canvas 2D
 - v0.1.7057 - engine: jawn-web text wrapped block measurement
 - v0.1.7056 - packages: pip PEP 668 friendly refusal

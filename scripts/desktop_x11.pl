@@ -350,7 +350,13 @@ sub compositor_action_command {
 		my $id = trim($wid // '');
 		return undef unless length $id;
 		return "page-focus $id"
-			if $act eq 'activate' || $act eq 'focus' || $act eq 'restore';
+			if $act eq 'activate' || $act eq 'focus';
+		return ($minimized ? "page-action $id minimize" : "page-focus $id")
+			if $act eq 'restore';
+		return "page-action $id close" if $act eq 'close_window';
+		return "page-action $id minimize" if $act eq 'minimize';
+		return "page-action $id fullscreen"
+			if $act eq 'maximize' || $act eq 'unmaximize';
 		return undef;
 	}
 	my $id = int($wid // 0);
@@ -1555,6 +1561,12 @@ sub run_selftest {
 			&& compositor_action_command('maximize', 202, 0, 'native', 1) eq ''
 			&& compositor_action_command('unmaximize', 202, 0, 'native', 1) eq 'fullscreen 202'
 			&& compositor_action_command('unmaximize', 202, 0, 'native', 0) eq '');
+	$check->('Compositor page actions queue their page controls',
+		compositor_action_command('close_window', 'window_a', 0, 'page') eq 'page-action window_a close'
+			&& compositor_action_command('minimize', 'window_a', 0, 'page') eq 'page-action window_a minimize'
+			&& compositor_action_command('maximize', 'window_a', 0, 'page') eq 'page-action window_a fullscreen'
+			&& compositor_action_command('restore', 'window_a', 1, 'page') eq 'page-action window_a minimize'
+			&& compositor_action_command('restore', 'window_a', 0, 'page') eq 'page-focus window_a');
 	my ($pwin) = parse_compositor_windows({
 		active_desk => 1, usable => [ 0, 0, 800, 600 ],
 		windows => [

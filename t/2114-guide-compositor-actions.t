@@ -20,6 +20,16 @@ like($desktop, qr/return \$fullscreen \? '' : "fullscreen \$id" if \$act eq 'max
 	'maximize skips a redundant toggle');
 like($desktop, qr/return \$fullscreen \? "fullscreen \$id" : '' if \$act eq 'unmaximize';/,
 	'and unmaximize only toggles when maximized');
+like($desktop, qr/return "page-action \$id close" if \$act eq 'close_window';/,
+	'page close queues the page close action');
+like($desktop, qr/return "page-action \$id minimize" if \$act eq 'minimize';/,
+	'page minimize queues the page minimize action');
+like($desktop, qr/return "page-action \$id fullscreen"/,
+	'and page maximize/unmaximize toggles full viewport');
+like($desktop, qr/\$act eq 'maximize' \|\| \$act eq 'unmaximize';/,
+	'for both maximize and unmaximize');
+like($desktop, qr/\$minimized \? "page-action \$id minimize" : "page-focus \$id"/,
+	'page restore brings a minimized row back');
 
 my $out = `perl '$root/scripts/desktop_x11.pl' --selftest 2>&1`;
 is($? >> 8, 0, 'desktop_x11.pl --selftest passes') or diag($out);

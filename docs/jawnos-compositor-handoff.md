@@ -290,7 +290,10 @@ the same window row shape, including page-window content surfaces (`kind =>
 `focus id` for native rows or `page-focus id` for a page surface,
 `close_window` -> `close id`, `maximize`/`unmaximize` -> `fullscreen id`
 only when the window's reported state needs to change (an already maximized or
-unmaximized window is a no-op). `--read` snapshots the focused window over IPC to a temporary
+unmaximized window is a no-op). On a page row, `close_window`, `minimize`
+and `maximize`/`unmaximize` send `page-action id close`, `minimize` or
+`fullscreen` so the page's DOM window closes, toggles minimize or full view;
+`restore` sends `page-action id minimize` when the row is minimized. `--read` snapshots the focused window over IPC to a temporary
 PPM (or `page-snapshot id` for a page surface) and runs
 `tesseract ... --psm 11 tsv`, returning nodes with screen offsets
 (the same shape as the Sway backend). PPM/PNM is accepted by the table's
