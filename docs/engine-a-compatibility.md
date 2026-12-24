@@ -72,7 +72,7 @@ skipped; counts are regex matches / files containing at least one match):
 
 | Feature | Key | Matches / files | Evidence samples | House impact / A requirement |
 | --- | --- | --- | --- | --- |
-| DOM / jQuery | `dom_jquery` | 14997 / 317 | `public/js/chunks/backgroundprinter.js`, `public/js/manager/windows.js` | The whole page DOM, events, jQuery selectors. **Locked 2026-12-23:** the house UI protocol replaces this path for the Manager's own screens (`jawn-ui/src/protocol.rs`); the DOM grows only for arbitrary page scripts in web content. |
+| DOM / jQuery | `dom_jquery` | 14997 / 317 | `public/js/chunks/backgroundprinter.js`, `public/js/manager/windows.js` | The whole page DOM, events, jQuery selectors. **Locked 2026-12-23:** the house UI protocol replaces this path for the Manager's own screens (`jawn-ui/src/protocol.rs`); the DOM grows only for arbitrary page scripts in web content. **Proposed 2026-12-24 (A4.8):** `jawnjs` exposes `$`/`jQuery` as a built-in, policy-gated surface (pinned 3.6.1 or a native compatible core); see `docs/compositor-backed-engine.md` §4 A4.8. |
 | Canvas 2D | `canvas_2d` | 145 / 65 | `backgroundprinter.js`, `timelineprinter.js`, `public/js/chunks/clockfac*.js` | Backdrop, timeline, clock, calendar, games, charts. Must be hardware/CPU-tested in the A engine. |
 | WebGL / WebGL2 | `webgl` | 8 / 4 | `public/js/dos/js-dos.js`, `public/js/manager/guide_feedback.js`, `public/js/manager/travel/03_near3d.js` | DOS is leaving the web UI (locked 2026-12-23); the non-DOS 3D preview uses are probed separately for a shim or legacy view. |
 | RTCPeerConnection | `rtc_peer_connection` | 14 / 5 | `public/js/manager/jp/01_watcher_webrtc.js`, `junderground/01_junderground_iife.js`, `remote/02_webrtc.js` | Screening, calls, remote screen. **Locked 2026-12-23:** `jawn-video`/`jawn-audio` handle it behind the seam with JS shims; no native `jawn-web` RTC stack. |
@@ -691,6 +691,11 @@ patch human-authored and human-verified.
   security, Rust text stack, Android JNI reuse, legacy engines
   (Qt/WebKit/WebView), accessibility and the engine-seam entry are settled in
   `docs/compositor-backed-engine.md` §3 (locked 2026-12-23).
+- jQuery as a first-class `jawnjs` surface is **proposed** (2026-12-24, A4.8 in
+  `docs/compositor-backed-engine.md`): `$`/`jQuery` built in with no page fetch,
+  either a pinned vendored 3.6.1 or a native compatible subset, after the ES5
+  and DOM/event/XHR gaps close; the house protocol still owns the Manager's own
+  screens.
 - Android NDK/JNI build: cross-compile the engine and call the existing Java
   bridge classes first; do not assume a documented NDK version matches the app.
 - The runtime matrix harness (one page per row) and the phone measurement

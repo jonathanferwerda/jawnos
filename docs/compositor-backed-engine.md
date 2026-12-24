@@ -2358,7 +2358,8 @@ answer (not as a standards-shaped promise).
 
 Built behind the same `JsRuntime` seam in `engine/crates/jawnjs`; it swaps in
 only after conformance, security, footprint and idle measurements. Slices are
-ordered so the seam stays usable from day one:
+ordered so the seam stays usable from day one (a proposed jQuery surface is
+A4.8 below):
 
 - Parser and AST for the house-required JavaScript subset (ES2017+ core needed
   by the matrix corpus), with clear errors and a resource-bounded parse.
@@ -2395,6 +2396,77 @@ untrusted script cannot reach routes, bridge, media or permissions; an idle
 page costs no frames and no wakeups; the house policy decisions above are
 enforced at the host boundary; `jawnjs` can run the shared corpus behind the
 same seam (it need not be the default yet).
+
+##### A4.8 — jQuery as a first-class `jawnjs` surface (proposed 2026-12-24)
+
+**Question:** can jQuery be part of the JavaScript language in `jawnjs` instead
+of an external script? **Answer:** yes as a built-in library/module, not as new
+syntax. jQuery is an ordinary JS library (the tree already vendors 3.6.1 at
+`public/js/jquery.js`, MIT, `docs/THIRD-PARTY.md` 2.9); `$`/`jQuery` stay
+identifiers and the grammar stays the house JavaScript subset — a grammar-level
+selector syntax is neither needed nor recommended. "First-class" means
+`jawnjs` provides `$`/`jQuery` (global and `jawnjs:jquery` module) with no page
+fetch, backed by the engine's DOM/event/Ajax/timer host bindings under house
+policy. The locked `dom_jquery` decision still holds: the Manager's own screens
+use the house UI protocol; this is for arbitrary page scripts and legacy web
+content.
+
+Status: proposed, not committed and not an A4 exit gate. Compatibility target:
+`docs/engine-a-compatibility.md` `dom_jquery` row (14,997 matches / 317 files).
+
+- **Option A — pinned built-in source:** embed the vendored jQuery 3.6.1 (or a
+  chosen 3.x pin) as an offline built-in resource, parsed once per process or
+  snapshotted, with its MIT notice in `docs/THIRD-PARTY.md` and a version/hash
+  pin. Fastest to full API parity; costs parse/eval startup and requires the
+  full DOM/CSSOM/event/XHR surface below.
+- **Option B — native jQuery-compatible core:** implement the measured subset
+  (`$`, selector matching, traversal/manipulation, CSS, events, data, Deferred,
+  Ajax, effects) in Rust behind `JsRuntime` host functions. Smallest footprint
+  and policy/idle-native; must keep plugin/API compatibility as a named matrix.
+- **Recommendation:** measure the matrix first, then pick; if Option A is used,
+  upstream jQuery stays the conformance oracle and hot paths can move native
+  later. No library download at build or run time either way.
+
+Prerequisites (gaps measured against today's tree):
+
+- `jawnjs` ES5 breadth: jQuery 3.6.1 needs ES5 (no classes/async/await/arrows),
+  but the runtime still lacks `arguments`, full Array/String/Object/Function
+  prototype breadth, `Date`, `Error` subclasses, `parseInt`/`parseFloat`/URI
+  functions, `bind`, `RegExp` exec/test parity, `delete` and property
+  descriptor semantics; run unminified jQuery as the probe and make each gap a
+  named test.
+- `jawn-web` DOM/CSSOM/events: `querySelectorAll`/`matches`/`:scope`,
+  fragments/clone/`parseHTML` (`createHTMLDocument`), expando properties on
+  node wrappers (`jQuery.expando`/data cache), `style`/computed style/offset/
+  scroll, `addEventListener` options/removal and event object fields,
+  `DOMContentLoaded`/`ready`, `XMLHttpRequest`/FormData/script transport and
+  `setTimeout`/rAF.
+- Policy: expose `$`/`jQuery` to page scripts by origin policy (first-party vs
+  untrusted); network stays through `Network` caps/CORS/trust policy; effects
+  and timers obey the idle/frame pacer; untrusted script still cannot reach
+  the `jawnos.*` route bridge; no `eval`/`Function` authority bypass; pages
+  must not fetch jQuery at startup.
+
+Slices:
+
+1. **Target matrix (A4.8.1):** inventory `$` call shapes in `public/js` (3.6.1
+   baseline) and record supported API rows in `docs/engine-a-compatibility.md`.
+2. **jawnjs probe (A4.8.2):** parse and run unminified jQuery under `jawnjs`;
+   close ES5 language/built-in gaps until the chosen subset runs, each gap
+   pinned by a crate test.
+3. **Host parity (A4.8.3):** make the selector/DOM/event/CSS/data/Ajax/effects
+   rows pass through `jawn-web` bindings, including expandos and `parseHTML`.
+4. **First-class surface (A4.8.4):** install `$`/`jQuery` (global and module)
+   offline with a version/capability report and origin policy; keep
+   `jawnos.*` separate; update `docs/THIRD-PARTY.md` if source is embedded.
+5. **Verification and measurements (A4.8.5):** tests (`cargo test -p jawnjs`,
+   `t/...`), real-page check, and startup/idle/RSS/PSS on box, laptop and phone
+   versus external jQuery; update this note and `docs/engine-a-compatibility.md`.
+
+**A4.8 exit:** the chosen jQuery pin loads and runs the agreed matrix on
+`jawnjs` with no network fetch; `$`/`jQuery` is available in page scripts under
+policy with the route bridge unchanged; a page with jQuery loaded produces no
+idle timers/frames; startup and footprint are measured per machine.
 
 ## 5. Measurements and targets
 
@@ -2485,7 +2557,8 @@ baselines (phone background/active/battery, table probes), and the next
 event loop/idle, DOM/window bindings, house policy and hardening — CSS
 breadth, network) so A grows against the
 compatibility matrix while the legacy engines stay the fallback. `jawnjs` (own
-Rust runtime) runs as a parallel long-term track behind the same seam.
+Rust runtime) runs as a parallel long-term track behind the same seam; A4.8
+(proposed) adds a first-class jQuery surface for page scripts on `jawnjs`.
 
 ---
 
