@@ -209,6 +209,83 @@ sub records_watch_tick {
 
 # One pass: catch what is new, record it, and hand the oldest waiting error to
 # the Coding agent to propose a fix for. Called from President's schedule.
+# ---- proactive database-corruption repair offer (sqlite log latch) ----
+# The error watch already tails the house logs. These turn a sqlite corruption
+# report into a one-click Repair offer. Best effort throughout: the watch tick
+# must never die because the offer could not be pushed.
+
+# Which corruption class a log line reports, or '' for a non-corruption line.
+# Lock contention ("database is locked") is deliberately NOT damage: the doctor
+# rebuilds indexes / salvages rows, it does not fix a busy timeout.
+sub doctor_corruption_match {
+	my ($line) = @_;
+	$line = '' unless defined $line;
+	return '' if $line =~ /database (?:table )?is locked|SQLITE_BUSY|SQLITE_LOCKED/i;
+	return 'notadb' if $line =~ /file is not a database|SQLITE_NOTADB/i;
+	return 'malformed' if $line =~ /database disk image is malformed|malformed database (?:schema|image)|malformed database/i;
+	return 'corrupt' if $line =~ /SQLITE_CORRUPT|database corruption|corrupt database|btreeInitPage|disk image is malformed/i;
+	return '';
+}
+
+# Latch state is a short pipe-delimited scalar (no JSON import on this path):
+#   state|fingerprint|snooze_until_ms|at_ms
+sub doctor_corruption_latch_read {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'doctor_corrupt_latch' }) };
+	$raw = '' unless defined $raw && !ref $raw;
+	my @p = split /\|/, $raw, 4;
+	return { state => $p[0] || '', fingerprint => $p[1] || '', snooze_until => ($p[2] || 0) + 0, at => ($p[3] || 0) + 0 };
+}
+
+sub doctor_corruption_latch_write {
+	my ($h) = @_;
+	$h ||= {};
+	my $val = join('|', ($h->{'state'} || 'offered'), ($h->{'fingerprint'} || ''), ($h->{'snooze_until'} || 0), ($h->{'at'} || &subs::rightNow()));
+	eval { &subs::setting_setter({ app => '__president', setting => 'doctor_corrupt_latch', value => $val, device => 'all' }) };
+	return;
+}
+
+# Called from the error-watch tick for each newly caught line. Dedupes and
+# snoozes so one incident offers once, then pushes the existing doctor panel
+# over the yellow/uuid channel and records a persistent notification.
+sub doctor_corruption_offer {
+	my ($line, $kind) = @_;
+	$kind ||= &doctor_corruption_match($line);
+	return unless $kind;
+	my $now = &subs::rightNow();
+	my $snippet = substr(($line =~ s/\s+/ /gr), 0, 160);
+	my $fp = $kind . ':' . substr($snippet, 0, 80);
+	$fp =~ s/[^A-Za-z0-9_.: -]//g;
+	my $latch = &doctor_corruption_latch_read();
+	# One offer per incident: while an offer is open and inside its snooze,
+	# stay quiet even if the corruption wording differs between log lines.
+	return if ($latch->{'state'} || '') eq 'offered'
+		&& ($latch->{'snooze_until'} || 0) > $now;
+
+	my $auuid = &subs::random_string_creator(20);
+	my $short = &subs::html_text($snippet);
+	my $html = '<h2>' . &subs::html_text(&subs::ui('Database needs repair')) . '</h2>'
+		. '<p>' . &subs::html_text(&subs::ui('The house database reported corruption:')) . '</p>'
+		. '<p style="color:#b00;">' . $short . '</p>'
+		. '<p>' . &subs::html_text(&subs::ui('Repair rebuilds damaged indexes, or salvages readable rows into a fresh database, keeping a copy of the original. This can take a few minutes.')) . '</p>'
+		. '<img src="/images/jbuttons/doctor.png" id="database_doctor_confirm" class="medium_thumb" alt="Repair">';
+
+	# Desk dialog over the same yellow/uuid channel repair progress uses.
+	eval { &Websocket::send('server', { yellow => $html, uuid => $auuid }); };
+	# Persistent notification + toast; the sender is forked-worker locked.
+	eval {
+		&subs::notification_sender({
+			app => 'configure', role => 3, title => 'Database needs repair',
+			message => substr($snippet, 0, 200), uuid => $auuid, image => 'doctor', words => '',
+		});
+	};
+
+	&doctor_corruption_latch_write({
+		state => 'offered', fingerprint => $fp, at => $now,
+		snooze_until => $now + (20 * 3600 * 1000),
+	});
+	return 1;
+}
+
 sub error_watch_tick {
 	# settings may have changed since this long-lived fork last read them (the
 	# setting memo lasts the process), so each pass starts from a fresh read
@@ -265,6 +342,14 @@ sub error_watch_tick {
 		foreach my $sig ( sort keys %new ) {
 			my $row = $new{$sig};
 			&staged_fix_note({ source => $row->{'source'}, sample => $row->{'sample'}, tally => $row->{'tally'} });
+		}
+		# A sqlite corruption report is a one-click Repair offer, latched so the
+		# per-minute tick does not repush it for the same incident.
+		foreach my $c ( @caught ) {
+			if (my $kind = &doctor_corruption_match($c->{'line'})) {
+				eval { &doctor_corruption_offer($c->{'line'}, $kind); 1 };
+				if ($@ && defined $log) { $log->info("doctor offer latch died: $@"); }
+			}
 		}
 	}
 	# one proposal per tick keeps a model's cost and the tree's patience bounded
