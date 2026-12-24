@@ -283,10 +283,69 @@ class DriverTests(unittest.TestCase):
         try:
             driver = lock.LockDriver(
                 "/bin/jawnos-lock-ui", client=client, poll_interval=0.02,
-                locked_timeout=1.0, popen=lambda argv: proc)
+                locked_timeout=1.0, popen=lambda argv: proc, max_relaunches=1)
             self.assertEqual(driver.run(), 1)
         finally:
             proc.close()
+
+    def test_crashed_lock_surface_is_replaced_while_locked(self):
+        client = FakeClient([
+            {"ok": 1, "device": "devA", "locked": 1},
+            {"ok": 1, "locked": 1},
+            {"ok": 1, "locked": 0},
+        ])
+        procs = []
+
+        def popen(argv):
+            proc = FakeProc(["locked"])
+            if not procs:
+                # The first surface locked, then crashed before unlock.
+                proc.rc = 1
+            procs.append(proc)
+            return proc
+
+        try:
+            driver = lock.LockDriver(
+                "/bin/jawnos-lock-ui", client=client, poll_interval=0.02,
+                locked_timeout=1.0, popen=popen, max_relaunches=2)
+            self.assertEqual(driver.run(), 0)
+            self.assertEqual(len(procs), 2)
+            self.assertEqual(driver.relaunches, 1)
+            self.assertIn("unlock", procs[1].stdin.getvalue())
+            self.assertIn("status " + lock.ASKED_STATUS,
+                          procs[1].stdin.getvalue())
+            lock_posts = [path for path, _data in client.posts
+                          if path == "/manager/lock_session"]
+            self.assertEqual(len(lock_posts), 1)
+        finally:
+            for proc in procs:
+                proc.close()
+
+    def test_repeated_lock_surface_crashes_stop_after_the_limit(self):
+        client = FakeClient([
+            {"ok": 1, "device": "devA", "locked": 1},
+            {"ok": 1, "locked": 1},
+            {"ok": 1, "locked": 1},
+            {"ok": 1, "locked": 1},
+        ])
+        procs = []
+
+        def popen(argv):
+            proc = FakeProc(["locked"])
+            proc.rc = 1
+            procs.append(proc)
+            return proc
+
+        try:
+            driver = lock.LockDriver(
+                "/bin/jawnos-lock-ui", client=client, poll_interval=0.02,
+                locked_timeout=1.0, popen=popen, max_relaunches=2)
+            self.assertEqual(driver.run(), 1)
+            self.assertEqual(len(procs), 3)
+            self.assertEqual(driver.relaunches, 2)
+        finally:
+            for proc in procs:
+                proc.close()
 
 
 class ManagerClientRetryTests(unittest.TestCase):

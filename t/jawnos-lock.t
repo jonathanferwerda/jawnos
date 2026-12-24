@@ -91,6 +91,11 @@ like($lock_py, qr/^class LockDriver:/m, 'with a driver owning the lock surface')
 like($lock_py, qr/cmd.*unlock|send\("unlock"\)|send\(.*unlock/s,
 	'and sending unlock when the state opens');
 like($lock_py, qr/^def ensure_ui\(/m, 'building the lock surface when missing');
+like($lock_py, qr/^    def _relaunch\(self\):/m,
+	'restarting a lock surface that exits before the session is unlocked');
+like($lock_py, qr/max_relaunches/, 'with a bounded relaunch limit');
+like($lock_py, qr/^    def _start_ui\(self\):/m,
+	'and a fresh surface and reader queue for each replacement');
 like($entry, qr/from jawnos_desktop\.lock import main/,
 	'jawnos-lock is the desktop entry point');
 

@@ -139,7 +139,7 @@ class LockDriver:
     def __init__(self, ui_path, client=None, scope="screen", target="",
                  title="", jawn_dir=None, device_uuid="",
                  poll_interval=1.0, locked_timeout=10.0, popen=None,
-                 stop_event=None, logger=None, now=None):
+                 stop_event=None, logger=None, now=None, max_relaunches=3):
         self.ui_path = ui_path
         self.client = client
         self.scope = "all" if (scope or "screen") == "all" else "screen"
@@ -155,6 +155,8 @@ class LockDriver:
         self.proc = None
         self.device_uuid = device_uuid or ""
         self.ui_lines = queue.Queue()
+        self.max_relaunches = max(0, int(max_relaunches or 0))
+        self.relaunches = 0
 
     def _popen(self, argv):
         return subprocess.Popen(
@@ -180,14 +182,27 @@ class LockDriver:
         except Exception:  # noqa: BLE001 - the surface went away
             return False
 
-    def _reader(self, proc):
+    def _reader(self, proc, lines=None):
+        target = lines if lines is not None else self.ui_lines
         try:
             if proc.stdout is not None:
                 for line in proc.stdout:
-                    self.ui_lines.put(line.strip())
+                    target.put(line.strip())
         except Exception:  # noqa: BLE001
             pass
-        self.ui_lines.put(None)
+        target.put(None)
+
+    def _start_ui(self):
+        """Start one lock surface and a fresh reader queue for its lines."""
+        proc = self.popen(self.ui_argv())
+        if proc is None:
+            return None
+        self.proc = proc
+        lines = queue.Queue()
+        self.ui_lines = lines
+        threading.Thread(target=self._reader, args=(proc, lines),
+                         name="jawnos-lock-ui-reader", daemon=True).start()
+        return proc
 
     def _drain(self):
         lines = []
@@ -274,13 +289,30 @@ class LockDriver:
             self._terminate()
             return None
 
+    def _relaunch(self):
+        """Take over the still-locked session with a replacement lock surface."""
+        if self.relaunches >= self.max_relaunches:
+            return False
+        self.relaunches += 1
+        self.log.warning(
+            "the lock screen exited before the session was unlocked; "
+            "starting a replacement")
+        self._terminate()
+        if self._start_ui() is None:
+            self.log.error("could not start a replacement lock screen")
+            return False
+        if not self._wait_locked():
+            self.log.error(
+                "the replacement lock screen did not lock the session")
+            self._terminate()
+            return False
+        self.send("status " + ASKED_STATUS)
+        return True
+
     def run(self):
-        self.proc = self.popen(self.ui_argv())
-        if self.proc is None:
+        if self._start_ui() is None:
             self.log.error("could not start the lock screen")
             return 1
-        threading.Thread(target=self._reader, args=(self.proc,),
-                         name="jawnos-lock-ui-reader", daemon=True).start()
         try:
             if not self._wait_locked():
                 if self.stop.is_set():
@@ -307,9 +339,11 @@ class LockDriver:
                     self._wait_exit()
                     return 0
                 if self.proc.poll() is not None:
-                    self.log.error(
-                        "the lock screen exited before the session was unlocked")
-                    return 1
+                    if not self._relaunch():
+                        self.log.error(
+                            "the lock screen exited before the session was unlocked")
+                        return 1
+                    continue
                 self.stop.wait(self.poll_interval)
             self._terminate()
             return 1

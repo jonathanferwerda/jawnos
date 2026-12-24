@@ -457,9 +457,12 @@ render/effect layer; it is not a Sway fork.
   manager's `/manager/lock_session` and `/manager/security/padlock_phone_show`,
   then unlocks when `/manager/security/padlock_state` says the house is open
   (a paired phone or laptop fingerprint, recovery code, or another device's
-  approval). `jawnos-idle` picks the compositor commands when its socket
-  exists and `jawnos-compositor-ctl` turns outputs off/on; Power reports the
-  `compositor` method. Tests: `t/jawnos-lock.t`, `t/2095-sway-idle.t`.
+  approval). If the lock surface exits before the session unlocks, the driver
+  starts a replacement lock surface (bounded relaunches) and keeps waiting,
+  because the compositor keeps the session locked and black. `jawnos-idle` picks
+  the compositor commands when its socket exists and `jawnos-compositor-ctl`
+  turns outputs off/on; Power reports the `compositor` method. Tests:
+  `t/jawnos-lock.t`, `t/2095-sway-idle.t`.
 - **Scene layers and the compositor background:** the compositor has named
   scene trees (`background_tree` < `windows_tree` < `chrome_tree` <
   `overlay_tree`). The IPC serves `background plain <#RRGGBB>` and `background
