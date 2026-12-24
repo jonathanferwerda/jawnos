@@ -1394,6 +1394,14 @@ channel) remain.
   square strips). Tests: the crate's border-radius tests
   (`parses_border_radius`, `border_radius_rounds_background_and_border`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 border-style landed 2026-12-23:** `src/style.rs` parses `border-style`
+  (`solid`/`dashed`/`dotted`/`none`) and a style keyword in the `border`
+  shorthand/sides; `src/layout.rs` paints dashed (2px on, 2px off) and dotted
+  (1px on, 1px off) strips for block and inline borders and skips `none`.
+  Tests: the crate's border-style tests
+  (`parses_border_style_and_shorthand`,
+  `border_style_draws_dashed_and_dotted_borders`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

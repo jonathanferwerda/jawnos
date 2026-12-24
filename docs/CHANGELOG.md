@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7092 - engine: jawn-web CSS border-style dashed and dotted
 - v0.1.7091 - claim board: report doc/prose overlaps instead of refusing
 - v0.1.7090 - engine: jawn-web A4.2 queueMicrotask and rejection reporting
 - v0.1.7089 - compositor: report page-window fullscreen state and make Guide maximize idempotent

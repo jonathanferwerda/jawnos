@@ -93,6 +93,15 @@ pub enum Overflow {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BorderStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FloatSide {
     #[default]
     None,
@@ -270,6 +279,8 @@ pub struct ComputedStyle {
     pub border_color: Option<Color>,
     /// Rounded corner radius in pixels (0 keeps square corners).
     pub border_radius: i32,
+    /// Border line style (`solid` by default).
+    pub border_style: BorderStyle,
     /// `margin-left: auto`: centre a block with a declared width.
     pub margin_left_auto: bool,
     /// `margin-right: auto`: centre a block with a declared width.
@@ -344,6 +355,7 @@ impl ComputedStyle {
             border: Edges::default(),
             border_color: None,
             border_radius: 0,
+            border_style: BorderStyle::Solid,
             margin_left_auto: false,
             margin_right_auto: false,
             width: None,
@@ -391,6 +403,7 @@ impl ComputedStyle {
             border: Edges::default(),
             border_color: None,
             border_radius: 0,
+            border_style: BorderStyle::Solid,
             margin_left_auto: false,
             margin_right_auto: false,
             width: None,
@@ -840,7 +853,7 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             }
         }
         "border" => {
-            if let Some((width, color)) = parse_border(value) {
+            if let Some((width, color, border_style)) = parse_border(value) {
                 style.border = Edges {
                     top: width,
                     right: width,
@@ -850,17 +863,27 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
                 if color.is_some() {
                     style.border_color = color;
                 }
+                if let Some(border_style) = border_style {
+                    style.border_style = border_style;
+                }
             }
         }
-        "border-top" => apply_border_side(&mut style.border.top, &mut style.border_color, value),
+        "border-style" => {
+            if let Some(border_style) = parse_border_style(value) {
+                style.border_style = border_style;
+            }
+        }
+        "border-top" => {
+            apply_border_side(&mut style.border.top, &mut style.border_color, &mut style.border_style, value)
+        }
         "border-right" => {
-            apply_border_side(&mut style.border.right, &mut style.border_color, value)
+            apply_border_side(&mut style.border.right, &mut style.border_color, &mut style.border_style, value)
         }
         "border-bottom" => {
-            apply_border_side(&mut style.border.bottom, &mut style.border_color, value)
+            apply_border_side(&mut style.border.bottom, &mut style.border_color, &mut style.border_style, value)
         }
         "border-left" => {
-            apply_border_side(&mut style.border.left, &mut style.border_color, value)
+            apply_border_side(&mut style.border.left, &mut style.border_color, &mut style.border_style, value)
         }
         "border-width" => {
             if let Some(edges) = parse_edges(value) {
@@ -1084,27 +1107,49 @@ pub fn parse_color(value: &str) -> Option<Color> {
 /// Parse a `border`/`border-<side>` value: a width (`0`, `4px`, or `none`),
 /// optional style keywords and an optional colour. Returns the width and the
 /// colour when the value names a width or `none`.
-fn parse_border(value: &str) -> Option<(i32, Option<Color>)> {
+fn parse_border_style(value: &str) -> Option<BorderStyle> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "solid" => Some(BorderStyle::Solid),
+        "dashed" => Some(BorderStyle::Dashed),
+        "dotted" => Some(BorderStyle::Dotted),
+        "none" | "hidden" => Some(BorderStyle::None),
+        _ => None,
+    }
+}
+
+fn parse_border(value: &str) -> Option<(i32, Option<Color>, Option<BorderStyle>)> {
     let mut width: Option<i32> = None;
     let mut color: Option<Color> = None;
+    let mut border_style: Option<BorderStyle> = None;
     for token in value.split_whitespace() {
         let lower = token.to_ascii_lowercase();
         if lower == "none" || lower == "hidden" {
             width = Some(0);
+            border_style = Some(BorderStyle::None);
         } else if let Some(px) = parse_length(token) {
             width = Some(px.max(0));
         } else if let Some(parsed) = parse_color(token) {
             color = Some(parsed);
+        } else if let Some(parsed) = parse_border_style(token) {
+            border_style = Some(parsed);
         }
     }
-    Some((width?, color))
+    Some((width?, color, border_style))
 }
 
-fn apply_border_side(side: &mut i32, border_color: &mut Option<Color>, value: &str) {
-    if let Some((width, color)) = parse_border(value) {
+fn apply_border_side(
+    side: &mut i32,
+    border_color: &mut Option<Color>,
+    border_style: &mut BorderStyle,
+    value: &str,
+) {
+    if let Some((width, color, style)) = parse_border(value) {
         *side = width;
         if color.is_some() {
             *border_color = color;
+        }
+        if let Some(style) = style {
+            *border_style = style;
         }
     }
 }
@@ -1547,6 +1592,36 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn parses_border_style_and_shorthand() {
+        let sheet = StyleSheet::parse(
+            ".d { border: 2px dashed #ff0000 } .p { border-style: dotted } .n { border-style: none }",
+        );
+        let dashed = compute_style(
+            &el("div", &[("class", "d")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(dashed.border_style, BorderStyle::Dashed);
+        assert_eq!(dashed.border.top, 2);
+        assert_eq!(dashed.border_color, Some(Color::rgba(255, 0, 0, 255)));
+        let dotted = compute_style(
+            &el("div", &[("class", "p")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(dotted.border_style, BorderStyle::Dotted);
+        let none = compute_style(
+            &el("div", &[("class", "n")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(none.border_style, BorderStyle::None);
     }
 
     #[test]

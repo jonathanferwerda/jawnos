@@ -20,8 +20,9 @@ use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_style, AlignItems, BoxSizing, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
-    FloatSide, GridTrack, JustifyContent, Length, Overflow, Position, TextTransform,
+    compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
+    FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, Overflow, Position,
+    TextTransform,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -785,6 +786,7 @@ impl<'a> Layout<'a> {
                 box_height,
                 border,
                 border_color,
+                style.border_style,
                 out,
             );
         }
@@ -1744,6 +1746,7 @@ impl<'a> Layout<'a> {
             background: style.background,
             border: style.border,
             border_color: style.border_color,
+            border_style: style.border_style,
             padding: resolve_edges(style.padding, style.padding_percent, basis),
             color: style.color,
             parent,
@@ -1806,6 +1809,7 @@ struct InlineSpan {
     background: Option<Color>,
     border: Edges,
     border_color: Option<Color>,
+    border_style: BorderStyle,
     padding: Edges,
     color: Color,
     parent: Option<usize>,
@@ -1943,7 +1947,16 @@ impl LineState {
                 }
             }
             let border_color = inline.border_color.unwrap_or(inline.color);
-            paint_border(box_x, box_y, box_width, box_height, border, border_color, out);
+            paint_border(
+                box_x,
+                box_y,
+                box_width,
+                box_height,
+                border,
+                border_color,
+                inline.border_style,
+                out,
+            );
         }
         for (start, mut piece) in placed {
             if let Some(nodes) = piece.nodes.take() {
@@ -1975,6 +1988,47 @@ fn span_depth(spans: &[InlineSpan], index: usize) -> usize {
     depth
 }
 
+fn paint_border_run(
+    out: &mut Vec<Node>,
+    x: i32,
+    y: i32,
+    length: i32,
+    thickness: i32,
+    color: Color,
+    style: BorderStyle,
+    horizontal: bool,
+) {
+    if length <= 0 || thickness <= 0 || style == BorderStyle::None {
+        return;
+    }
+    let (on, off) = match style {
+        BorderStyle::Solid => (length, 0),
+        BorderStyle::Dashed => (2, 2),
+        BorderStyle::Dotted => (1, 1),
+        BorderStyle::None => return,
+    };
+    let mut along = 0;
+    while along < length {
+        let len = if off == 0 {
+            length
+        } else {
+            on.min(length - along)
+        };
+        if len > 0 {
+            let rect = if horizontal {
+                Rect::new(x + along, y, len, thickness)
+            } else {
+                Rect::new(x, y + along, thickness, len)
+            };
+            out.push(Node::fill(rect, color));
+        }
+        if off == 0 {
+            break;
+        }
+        along += on + off;
+    }
+}
+
 fn paint_border(
     box_x: i32,
     box_y: i32,
@@ -1982,32 +2036,34 @@ fn paint_border(
     box_height: i32,
     border: Edges,
     color: Color,
+    style: BorderStyle,
     out: &mut Vec<Node>,
 ) {
-    if border.top > 0 && box_width > 0 {
-        out.push(Node::fill(
-            Rect::new(box_x, box_y, box_width, border.top),
-            color,
-        ));
+    if style == BorderStyle::None {
+        return;
     }
-    if border.bottom > 0 && box_width > 0 {
-        out.push(Node::fill(
-            Rect::new(box_x, box_y + box_height - border.bottom, box_width, border.bottom),
-            color,
-        ));
-    }
-    if border.left > 0 && box_height > 0 {
-        out.push(Node::fill(
-            Rect::new(box_x, box_y, border.left, box_height),
-            color,
-        ));
-    }
-    if border.right > 0 && box_height > 0 {
-        out.push(Node::fill(
-            Rect::new(box_x + box_width - border.right, box_y, border.right, box_height),
-            color,
-        ));
-    }
+    paint_border_run(out, box_x, box_y, box_width, border.top, color, style, true);
+    paint_border_run(
+        out,
+        box_x,
+        box_y + box_height - border.bottom,
+        box_width,
+        border.bottom,
+        color,
+        style,
+        true,
+    );
+    paint_border_run(out, box_x, box_y, box_height, border.left, color, style, false);
+    paint_border_run(
+        out,
+        box_x + box_width - border.right,
+        box_y,
+        box_height,
+        border.right,
+        color,
+        style,
+        false,
+    );
 }
 
 fn apply_text_transform(text: &str, transform: TextTransform) -> String {
@@ -2957,6 +3013,27 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn border_style_draws_dashed_and_dotted_borders() {
+        let document = parse("<div class=\"box\"></div>");
+        let sheet = StyleSheet::parse(
+            ".box { width: 8px; height: 4px; border-top: 2px dashed #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 10, 6);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(1, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(2, 0), Color::WHITE);
+        assert_eq!(frame.pixel(4, 0), Color::rgba(255, 0, 0, 255));
+        let sheet = StyleSheet::parse(
+            ".box { width: 8px; height: 4px; border-top: 1px dotted #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 10, 6);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(1, 0), Color::WHITE);
+        assert_eq!(frame.pixel(2, 0), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(3, 0), Color::WHITE);
     }
 
     #[test]
