@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7166 - claim board: allow the relayed board push in the shell allowlist
+- claim board: move into the IDE as a third mode and remove from Intelligence
 - v0.1.7165 - app_ticket: --apply stores the ticket via jawnosctl, locally or on a peer
 - v0.1.7164 - CodeIndex: self-heal a stale journal and stop reporting read errors as empty
 - v0.1.7163 - engine: jawn-web five slices from B (SameSite/third-party cookies, fetch Headers, canvas transforms, dynamic import, certificate pins)

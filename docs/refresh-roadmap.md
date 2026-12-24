@@ -148,7 +148,7 @@ app entry already has a home in `%manager_app_scripts` / `%manager_app_entry`
   the shell list for app-symbol identifiers and DOM selectors, with an explicit `%ALLOWED` map of
   existing shell responsibilities and a one-line reason each. It fails naming `file:line`; the two
   original offenders (`thejawnCompanion*` in `taskbar.js`, `.assistant_view` in `windowStacker`) are
-  fixed and not allowlisted. Tightening the grouped allowances to exact symbols is a later, optional
+  fixed and not allowlisted. The message-handler row also permits the guarded `ideClaimsPushed` pass-through now that the claim board lives in the IDE's Claims mode. Tightening the grouped allowances to exact symbols is a later, optional
   maintenance step.
 - **Rate report.** `scripts/refresh_rate.pl` prints the rolling rate and names the landings that
   counted, `--json` for the machine form. Configure → System runs it on a cadence

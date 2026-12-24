@@ -149,7 +149,7 @@ my %ALLOWED = (
 		[ qr/\Amusic(?:AppointmentWriter|_data)\z/, 'music state passes through the sync payload' ],
 	],
 	'public/js/manager/websocket/01_message_handler.js' => [
-		[ qr/\A(?:coding_run|coding_conversation|musicVolumeSet|musicVolumeSetLocal|musicVolumeApply|budgetLight)\z/, 'message handler passes feature state through (guarded)' ],
+		[ qr/\A(?:coding_run|coding_conversation|musicVolumeSet|musicVolumeSetLocal|musicVolumeApply|budgetLight|ideClaimsPushed)\z/, 'message handler passes feature state through (guarded)' ],
 		[ qr/\A#(?:network_app|music_volume)\z/, 'feature panel and volume inputs' ],
 		[ qr/\A\.budget_(?:current_information|light)\z/, 'budget colour sync anchor' ],
 	],
