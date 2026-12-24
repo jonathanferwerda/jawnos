@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7252 - docs: name the app half of the A8 Android host (native web pilot, build 1549/1550)
 - v0.1.7251 - office: Phase 5 — remote read-only machine reads and verified Guide office actions
 - v0.1.7250 - budget: refresh open Accounting windows when ledger data changes
 - v0.1.7249 - downloads: the app release names 0.118.552 (jawnos-app-1550-0.118.552.apk)

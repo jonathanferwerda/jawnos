@@ -3257,10 +3257,16 @@ compiled for Android.
   untrusted content, installs the `__jawn_android_bridge` host function and
   `jawnos.android.call(...)` shim for first-party pages, and forwards through
   a `BridgeTransport`. On Android `jawn_web_android_set_bridge` installs the
-  app shim's C callback (arguments unit-separator joined); the app-repo JNI
-  shim (`JawnNativeUiJni.cpp` pattern) is the remaining app half. Tests:
-  `jni_bridge_contract_validates_and_crosses_the_js_shim` and
-  `t/2133-jawn-web-a8-five-slices.t`.
+  app shim's C callback (arguments unit-separator joined). The app half landed
+  2026-12-24 in the app repo (build 1549 / 0.118.551, rebuilt as 1550 /
+  0.118.552): `JawnWebAndroidJni.cpp` in `libjawnaudio.so` dlopen()s
+  `libjawn_web_android.so` and exports `Java_com_jawnos_app_JawnWebEngine_*`,
+  `JawnNativeWebActivity` hosts the SurfaceView page view, `JawnWebBridgeHost`
+  maps the engine's JNI class names onto the app's existing bridge objects
+  (`JawnWebBridges`), and `JawnWebNotifyHost` posts through `JawnNotify`'s
+  contract. Tests: `jni_bridge_contract_validates_and_crosses_the_js_shim`,
+  `t/2133-jawn-web-a8-five-slices.t` and the app repo's
+  `scripts/t/native-web.t` + `JawnWebIntentTest`.
 
 ### A6 third five slices landed 2026-12-24
 

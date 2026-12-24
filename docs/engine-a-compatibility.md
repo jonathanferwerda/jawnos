@@ -1363,7 +1363,11 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   C callback installed by `jawn_web_android_set_bridge`). Tests:
   `jni_bridge_contract_validates_and_crosses_the_js_shim` and
   `t/2133-jawn-web-a8-five-slices.t`. The app-repo JNI shim matching
-  `JawnNativeUiJni.cpp` remains the app half.
+  `JawnNativeUiJni.cpp` landed 2026-12-24 (build 1549 / 0.118.551, rebuilt as
+  1550 / 0.118.552): `JawnWebAndroidJni.cpp`, `JawnWebEngine`,
+  `JawnNativeWebActivity`, `JawnWebBridgeHost`, `JawnWebNotifyHost` and
+  `JawnWebBridges`, pinned by the app repo's `scripts/t/native-web.t` and
+  `JawnWebIntentTest`.
 
 ## 20. A6 third five slices landed 2026-12-24
 

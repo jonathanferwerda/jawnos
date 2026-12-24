@@ -1447,6 +1447,17 @@ pub static ROUTES: &[RouteSpec] = &[
 		confirm: Some("I can create that Office document. Confirm it and I will."),
 	},
 	RouteSpec {
+		name: "office_app.document",
+		app: "office_app",
+		action: "document",
+		method: "get",
+		path: "/manager/office_app/document",
+		kind: RouteKind::Read,
+		params: &["uuid"],
+		required: &["uuid"],
+		confirm: None,
+	},
+	RouteSpec {
 		name: "office_app.documents",
 		app: "office_app",
 		action: "documents",

@@ -5,6 +5,25 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-24 — the native web view pilot
+
+- **The Rust web engine runs on the phone.** `JawnNativeWebActivity` hosts the
+  `jawn-web` A8 Android page view in a `SurfaceView` through
+  `libjawn_web_android.so`: it loads the house Manager page as first-party
+  content and presents frames only when the page changes. Build 1549 /
+  0.118.551 (rebuilt as build 1550 / 0.118.552).
+- **The app's own bridges back the page.** `JawnWebBridgeHost` maps the
+  engine's validated `jawnos.android.call` JNI class names onto the app's
+  existing bridge objects (`JawnWebBridges`), and `JawnWebNotifyHost` posts
+  notices through `JawnNotify`'s channel/group/icon naming and the
+  `JawnWebIntent` house-only `/manager` destination gate.
+- **Back, permissions and the file chooser.** The engine hides the soft
+  keyboard, honours `windowFullViewportBack()`, pops session history with
+  `popstate` and then exits; runtime permission prompts map to Android request
+  codes, picks fill `<input type=file>`, and `DisplayMetrics` maps physical
+  pixels to CSS with density, rotation and insets. The activity is exported
+  for the pilot; the WebUI stays the normal app.
+
 ## 2026-12-24 — the speech bubble anchors to the soft keyboard
 
 - **With the soft keyboard up, the companion's speech bubble rides the keys.**
