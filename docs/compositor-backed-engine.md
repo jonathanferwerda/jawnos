@@ -908,6 +908,17 @@ channel) remain.
   (`validity_state_flags_cover_email_url_pattern_range_step_and_custom`,
   `check_and_report_validity_dispatch_invalid_events`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 submission encoding and submitter data started 2026-12-23:**
+  `FormSubmission` gains `enctype`/`target` and `to_urlencoded`,
+  `to_text_plain`, `to_multipart(boundary)`, `encode` and `content_type`
+  (percent-encoded form bodies and escaped multipart part headers);
+  `submit_form_with` is public, reads `formenctype`/`formtarget` and the
+  submit button's `name`/`value` (appended to the data), and an unknown
+  enctype falls back to `application/x-www-form-urlencoded`. Tests: the
+  crate's forms tests
+  (`submitter_name_value_enctype_target_choose_the_submission`,
+  `submission_encodes_urlencoded_multipart_and_text_plain_bodies`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

@@ -14,7 +14,9 @@
 //! and modifier fields and apply caret, edit, commit and Tab-focus defaults.
 //! Constraint validation reports a `ValidityState` (`validity`, step/range/
 //! url/email checks, `set_custom_validity`) and `check_validity`/
-//! `report_validity` dispatch non-bubbling `invalid` events.
+//! `report_validity` dispatch non-bubbling `invalid` events. `submit_form_with`
+//! honours submitter overrides and `enctype`/`target`, and `FormSubmission`
+//! encodes urlencoded, multipart and text/plain request bodies.
 
 use crate::dom::{Dom, NodeId};
 use crate::events::{Event, Modifiers};
@@ -103,12 +105,107 @@ pub struct ElementState {
     pub custom_validity: Option<String>,
 }
 
+/// The default form submission encoding.
+pub const DEFAULT_ENCTYPE: &str = "application/x-www-form-urlencoded";
+
 /// The data a successful submit would send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormSubmission {
     pub action: String,
     pub method: String,
+    /// Lower-cased `enctype` (`application/x-www-form-urlencoded` default).
+    pub enctype: String,
+    /// `formtarget`/`target` navigation target, empty when unset.
+    pub target: String,
     pub data: Vec<(String, String)>,
+}
+
+impl FormSubmission {
+    /// The `Content-Type` for this submission, with the boundary when multipart.
+    pub fn content_type(&self, boundary: &str) -> String {
+        if self.enctype == "multipart/form-data" {
+            format!("multipart/form-data; boundary={}", boundary)
+        } else {
+            self.enctype.clone()
+        }
+    }
+
+    /// Encode the request body for the active `enctype`.
+    pub fn encode(&self, boundary: &str) -> String {
+        match self.enctype.as_str() {
+            "multipart/form-data" => self.to_multipart(boundary),
+            "text/plain" => self.to_text_plain(),
+            _ => self.to_urlencoded(),
+        }
+    }
+
+    /// `application/x-www-form-urlencoded` body.
+    pub fn to_urlencoded(&self) -> String {
+        self.data
+            .iter()
+            .map(|(name, value)| {
+                format!("{}={}", form_url_encode(name), form_url_encode(value))
+            })
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+
+    /// `text/plain` body: one `name=value` line per entry.
+    pub fn to_text_plain(&self) -> String {
+        let mut out = String::new();
+        for (name, value) in &self.data {
+            out.push_str(name);
+            out.push('=');
+            out.push_str(value);
+            out.push_str("\r\n");
+        }
+        out
+    }
+
+    /// `multipart/form-data` body with the given boundary.
+    pub fn to_multipart(&self, boundary: &str) -> String {
+        let mut out = String::new();
+        for (name, value) in &self.data {
+            out.push_str("--");
+            out.push_str(boundary);
+            out.push_str("\r\nContent-Disposition: form-data; name=\"");
+            out.push_str(&multipart_escape(name));
+            out.push_str("\"\r\n\r\n");
+            out.push_str(value);
+            out.push_str("\r\n");
+        }
+        out.push_str("--");
+        out.push_str(boundary);
+        out.push_str("--\r\n");
+        out
+    }
+}
+
+fn form_url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for &byte in text.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'*' | b'-' | b'.' | b'_') {
+            out.push(byte as char);
+        } else if byte == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{:02X}", byte));
+        }
+    }
+    out
+}
+
+fn multipart_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("%22"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// True for `input`, `textarea`, `select` and `button`.
@@ -986,7 +1083,10 @@ impl Dom {
         self.submit_form_with(form, None)
     }
 
-    fn submit_form_with(&mut self, form: NodeId, submitter: Option<NodeId>) -> Option<FormSubmission> {
+    /// Submit a form with an optional submitter control: the submitter's
+    /// name/value pair joins the data and its `formaction`/`formmethod`/
+    /// `formenctype`/`formtarget` attributes override the form's.
+    pub fn submit_form_with(&mut self, form: NodeId, submitter: Option<NodeId>) -> Option<FormSubmission> {
         if self.tag(form) != Some("form") {
             return None;
         }
@@ -1012,11 +1112,66 @@ impl Dom {
             .or_else(|| self.attr(form, "method"))
             .unwrap_or("get")
             .to_ascii_lowercase();
+        let enctype = submitter
+            .and_then(|button| self.attr(button, "formenctype"))
+            .or_else(|| self.attr(form, "enctype"))
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| {
+                matches!(
+                    value.as_str(),
+                    "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain"
+                )
+            })
+            .unwrap_or_else(|| DEFAULT_ENCTYPE.to_string());
+        let target = submitter
+            .and_then(|button| self.attr(button, "formtarget"))
+            .or_else(|| self.attr(form, "target"))
+            .unwrap_or("")
+            .to_string();
+        let mut data = self.form_data(form);
+        if let Some(button) = submitter {
+            if let Some(entry) = self.submitter_entry(button) {
+                data.push(entry);
+            }
+        }
         Some(FormSubmission {
             action,
             method,
-            data: self.form_data(form),
+            enctype,
+            target,
+            data,
         })
+    }
+
+    /// The name/value pair a submit button contributes to its form's data.
+    fn submitter_entry(&self, node: NodeId) -> Option<(String, String)> {
+        let tag = self.tag(node)?;
+        let is_submit = match tag {
+            "button" => {
+                let kind = self
+                    .attr(node, "type")
+                    .unwrap_or("submit")
+                    .to_ascii_lowercase();
+                kind.is_empty() || kind == "submit"
+            }
+            "input" => self.input_type(node) == "submit",
+            _ => false,
+        };
+        if !is_submit {
+            return None;
+        }
+        let name = self.attr(node, "name")?;
+        if name.is_empty() {
+            return None;
+        }
+        let value = if tag == "button" {
+            self.attr(node, "value")
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| self.text_content(node))
+        } else {
+            self.attr(node, "value").unwrap_or("").to_string()
+        };
+        Some((name.to_string(), value))
     }
 
     /// Reset a form's controls: dispatch a cancelable `reset`, then drop the
@@ -1708,6 +1863,8 @@ mod tests {
             FormSubmission {
                 action: "/in".to_string(),
                 method: "get".to_string(),
+                enctype: "application/x-www-form-urlencoded".to_string(),
+                target: String::new(),
                 data: vec![("email".to_string(), "a@b.c".to_string())],
             }
         );
@@ -2474,5 +2631,104 @@ mod tests {
             "reset clears custom validity"
         );
         assert!(dom.validity(b).unwrap().value_missing);
+    }
+
+    #[test]
+    fn submitter_name_value_enctype_target_choose_the_submission() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/save\" method=\"post\" enctype=\"multipart/form-data\" target=\"main\">\
+               <input name=\"title\" value=\"a b\">\
+               <button id=\"go\" name=\"go\" value=\"send\">Go</button>\
+               <input id=\"plain\" type=\"submit\" name=\"alt\" value=\"Send\" formenctype=\"text/plain\" formtarget=\"_blank\">\
+             </form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let plain = dom.get_element_by_id("plain").unwrap();
+        let submission = dom.submit_form(form).unwrap();
+        assert_eq!(submission.enctype, "multipart/form-data");
+        assert_eq!(submission.target, "main");
+        assert_eq!(
+            submission.data,
+            vec![("title".to_string(), "a b".to_string())],
+            "a plain submit has no submitter entry"
+        );
+        let submission = dom.submit_form_with(form, Some(go)).unwrap();
+        assert_eq!(submission.enctype, "multipart/form-data");
+        assert_eq!(submission.target, "main");
+        assert_eq!(
+            submission.data,
+            vec![
+                ("title".to_string(), "a b".to_string()),
+                ("go".to_string(), "send".to_string()),
+            ]
+        );
+        let submission = dom.submit_form_with(form, Some(plain)).unwrap();
+        assert_eq!(submission.enctype, "text/plain");
+        assert_eq!(submission.target, "_blank");
+        assert_eq!(
+            submission.data.last().cloned(),
+            Some(("alt".to_string(), "Send".to_string()))
+        );
+        dom.set_attribute(form, "enctype", "bogus").unwrap();
+        assert_eq!(
+            dom.submit_form(form).unwrap().enctype,
+            "application/x-www-form-urlencoded",
+            "an unknown enctype falls back to the default"
+        );
+
+        let submitted = Rc::new(RefCell::new(0usize));
+        let sink = submitted.clone();
+        dom.add_event_listener(form, "submit", false, move |_, _| {
+            *sink.borrow_mut() += 1;
+        });
+        dom.click(go);
+        assert_eq!(*submitted.borrow(), 1, "click submits with the button");
+    }
+
+    #[test]
+    fn submission_encodes_urlencoded_multipart_and_text_plain_bodies() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/save\" method=\"post\"><input name=\"title\" value=\"a b&amp;c=d\"><input name=\"empty\" value=\"\"><input name=\"u\" value=\"日本\"><button id=\"go\" name=\"go\" value=\"send\">Go</button></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let submission = dom.submit_form_with(form, Some(go)).unwrap();
+        assert_eq!(submission.enctype, "application/x-www-form-urlencoded");
+        assert_eq!(
+            submission.to_urlencoded(),
+            "title=a+b%26c%3Dd&empty=&u=%E6%97%A5%E6%9C%AC&go=send"
+        );
+        assert_eq!(submission.encode("BOUND"), submission.to_urlencoded());
+        assert_eq!(
+            submission.content_type("BOUND"),
+            "application/x-www-form-urlencoded"
+        );
+        assert_eq!(
+            submission.to_text_plain(),
+            "title=a b&c=d\r\nempty=\r\nu=日本\r\ngo=send\r\n"
+        );
+
+        let multipart = FormSubmission {
+            action: "/save".to_string(),
+            method: "post".to_string(),
+            enctype: "multipart/form-data".to_string(),
+            target: String::new(),
+            data: vec![
+                ("title".to_string(), "a b".to_string()),
+                ("a\"b".to_string(), "line1\nline2".to_string()),
+            ],
+        };
+        assert_eq!(
+            multipart.content_type("BOUND"),
+            "multipart/form-data; boundary=BOUND"
+        );
+        assert_eq!(
+            multipart.to_multipart("BOUND"),
+            "--BOUND\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\na b\r\n\
+             --BOUND\r\nContent-Disposition: form-data; name=\"a%22b\"\r\n\r\nline1\nline2\r\n\
+             --BOUND--\r\n"
+        );
+        assert_eq!(multipart.encode("BOUND"), multipart.to_multipart("BOUND"));
     }
 }
