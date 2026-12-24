@@ -49,6 +49,12 @@ use JawnOS::Stage::Facts ();
 use JawnOS::Stage::Mode ();
 use JawnOS::Stage::Store ();
 
+# Scene safety levels, lowest first: a guest scene may not cut power, black out
+# the lights or lock a door; a home scene may cut power and black out; a trusted
+# scene may also lock. The store validates the stored word; this map is the
+# rank the runner compares, and an unknown value fails closed to guest.
+my %SAFETY_RANK = ( guest => 0, home => 1, trusted => 2 );
+
 sub stage_run_scene {
 	my ($c, $scene, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -86,6 +92,7 @@ sub stage_run_scene {
 		: (_text($scene_def->{'mode'}) || 'movie');
 	my $requested = length _text($opts->{'requested'}) ? _text($opts->{'requested'}) : undef;
 	my $late_night = _truthy($opts->{'late_night'});
+	my $scene_safety = _scene_safety($scene_def->{'safety'});
 
 	# The live facts the policy gate reads. Facts fails open (quiet defaults) and
 	# marks a probe it could not read; a caller may pass `call_active`/`alarm_active`
@@ -140,7 +147,7 @@ sub stage_run_scene {
 	if ($resolution->{'ok'}) {
 		my $scene_steps = ref $scene_def->{'steps'} eq 'ARRAY' ? $scene_def->{'steps'} : [];
 		foreach my $step ( @{ $scene_steps } ) {
-			my $result = _run_step($c, $step, $opts, $resolution, $policy_stop, \%params);
+			my $result = _run_step($c, $step, $opts, $resolution, $policy_stop, \%params, $scene_safety);
 			push @steps, $result;
 			$ok = 0 unless $result->{'ok'};
 			$music = $result if ($result->{'type'} // '') eq 'music';
@@ -151,6 +158,7 @@ sub stage_run_scene {
 	# substituted steps that were handed to the executor.
 	my $resolved = {
 		mode    => $resolution->{'mode'},
+		safety  => $scene_safety,
 		volume  => $resolution->{'volume'},
 		values  => ref $resolution->{'values'} eq 'HASH' ? { %{ $resolution->{'values'} } } : {},
 		reasons => ref $resolution->{'reasons'} eq 'ARRAY' ? [ @{ $resolution->{'reasons'} } ] : [],
@@ -164,6 +172,7 @@ sub stage_run_scene {
 		ok       => $ok ? 1 : 0,
 		scene    => $name,
 		room     => $room,
+		safety   => $scene_safety,
 		mode     => $resolution,
 		steps    => \@steps,
 		resolved => $resolved,
@@ -180,6 +189,7 @@ sub stage_run_scene {
 	my $run = {
 		scene    => $name,
 		room     => $room,
+		safety   => $scene_safety,
 		mode     => $resolution,
 		steps    => \@steps,
 		resolved => $resolved,
@@ -202,7 +212,8 @@ sub stage_run_scene {
 }
 
 sub _run_step {
-	my ($c, $step, $opts, $resolution, $policy_stop, $params) = @_;
+	my ($c, $step, $opts, $resolution, $policy_stop, $params, $safety) = @_;
+	$safety = _scene_safety($safety);
 	$step = {} unless ref $step eq 'HASH';
 	$params = {} unless ref $params eq 'HASH';
 	my $type = lc _text($step->{'type'} // $step->{'do'} // '');
@@ -231,11 +242,17 @@ sub _run_step {
 	elsif ($type eq 'noop') {
 		$result = { type => 'noop', ok => 1, applied => 1, skipped => 0 };
 	}
-	elsif (($type eq 'device' || $type eq 'ir' || $type eq 'pin') && $policy_stop) {
-		$result = _policy_skip_step($type, $resolution);
-	}
 	elsif ($type eq 'device' || $type eq 'ir' || $type eq 'pin') {
-		$result = _driver_step($c, $type, $resolved_step, $opts, $resolution);
+		my $required = _required_safety($type, $resolved_step);
+		if ($required && _safety_rank($safety) < _safety_rank($required->{'level'})) {
+			$result = _safety_blocked_step($type, $resolved_step, $safety, $required);
+		}
+		elsif ($policy_stop) {
+			$result = _policy_skip_step($type, $resolution);
+		}
+		else {
+			$result = _driver_step($c, $type, $resolved_step, $opts, $resolution);
+		}
 	}
 	else {
 		$result = {
@@ -290,6 +307,78 @@ sub _policy_skip_step {
 		deferred => $resolution->{'deferred'} ? 1 : 0,
 		speech   => $speech,
 	};
+}
+
+# The safety level a scene declares, in one spelling. An absent level is home; a
+# word this map does not know fails closed to guest rather than being trusted.
+sub _scene_safety {
+	my ($value) = @_;
+	my $level = defined $value && !ref $value ? lc _text($value) : '';
+	return 'home' unless length $level;
+	return $level if $SAFETY_RANK{$level};
+	return 'guest';
+}
+
+sub _safety_rank {
+	my ($level) = @_;
+	return $SAFETY_RANK{ _scene_safety($level) } // 0;
+}
+
+sub _safe_key {
+	my ($value) = @_;
+	my $key = lc _text($value);
+	$key =~ s/[^a-z0-9]+/_/g;
+	$key =~ s/^_+|_+$//g;
+	return $key;
+}
+
+# A step that cuts power, blacks out the lights or works a lock needs a higher
+# scene safety level. Returns { level, reason } or undef. The capability is the
+# closed vocabulary in a device step's `set` hash.
+sub _required_safety {
+	my ($type, $step) = @_;
+	return undef unless ($type // '') eq 'device' || $type eq 'ir' || $type eq 'pin';
+	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
+	for my $raw ( sort keys %{ $set } ) {
+		next if ref $raw;
+		my $capability = _safe_key($raw);
+		my $value = $set->{$raw};
+		next if ref $value;
+		my $text = lc _text($value);
+		if ($capability eq 'power' || $capability eq 'state' || $capability eq 'output') {
+			return { level => 'home', reason => 'turn off a device' }
+				if $text =~ /^(?:off|standby|stand-by|false|no|0)$/;
+		}
+		if ($capability eq 'look' || $capability eq 'light') {
+			return { level => 'home', reason => 'black out the lights' }
+				if $text =~ /^(?:blackout|off)$/;
+		}
+		if ($capability eq 'lock' || $capability eq 'unlock' || $capability eq 'padlock' || $capability eq 'door') {
+			return { level => 'trusted', reason => 'work a lock' };
+		}
+	}
+	return undef;
+}
+
+sub _safety_blocked_step {
+	my ($type, $step, $safety, $required) = @_;
+	my $level = $required->{'level'};
+	my $speech = "the scene is marked $safety, below the $level level needed to $required->{'reason'}; the step did not run";
+	my %result = (
+		type             => $type,
+		ok               => 0,
+		applied          => 0,
+		skipped          => 0,
+		blocked          => 1,
+		safety_blocked   => 1,
+		safety           => $safety,
+		required_safety  => $level,
+		error            => $speech,
+		speech           => $speech,
+	);
+	my $device = _text($step->{'device'});
+	$result{'device'} = $device if length $device;
+	return \%result;
 }
 
 # One fader of the house mix, in the Sound app's own spelling. A step is

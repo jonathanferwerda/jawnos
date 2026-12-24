@@ -373,6 +373,10 @@ owning policy:
 Every step returns the policy answer (`blocked`, `deferred`, `ok`) with a sentence. A scene has a
 `safety` level — `guest`, `home`, `trusted` — and a blackout, power-off or lock step requires the
 level the owning app demands. `run_scene` checks the scene's safety, not just the generic confirm.
+**Landed 2026-12-24:** the scene record stores `safety` (default `home`); the runner refuses a
+`power off` or `look`/`light` blackout step below `home` and any `lock`/`padlock` step below
+`trusted`, marks the step `safety_blocked` with `required_safety`, and never hands it to the driver;
+an unknown word on a passed scene fails closed to `guest` (`t/stage-safety.t`).
 
 **Which facts are live in the first cut.** `JawnOS::Stage::Facts::stage_facts` reads Silence
 (`silence_active`), the house level (`sound_house_level`), the padlock
@@ -1087,7 +1091,11 @@ rather than a house remote.
     signatorial. The stale-`version` refusal is landed for scene/mode/device saves (`docs/stage-tables.md`); a cross-machine run view remains open, and run records are append-only history with no `version`.
 11. **Voice group:** settled for the first cut: `stage => house`. Per-step groups (lights/power =
     house/system, playback = media) are open.
-12. **Scene safety:** who may run a blackout, power-off or lock scene — guest, home or trusted?
+12. **Scene safety:** settled for the first cut (2026-12-24): a scene stores `safety` — `guest`,
+    `home` or `trusted` (default `home`); the runner refuses a `power off` or `light`/`look: blackout`
+    step below `home` and a `lock`/`padlock` step below `trusted`, marks the step `safety_blocked`
+    with `required_safety`, and never hands it to the driver; an unknown word fails closed to
+    `guest`. Per-room or per-step safety overrides and a guest-mode switch remain open.
 13. **Versioning:** do scenes reference a plan id, a version, or a named overlay, and who bumps it?
 14. **Video persistence:** does a show file pin `mvo` plus the engine plan, or a new stored
     programme record?
@@ -1241,6 +1249,9 @@ The remaining work, in order (check an item when it lands):
 - [ ] **6. Audio/Video console decks and the show cue list.**
 - [ ] **7. Retire the legacy Stage settings rows** once no peer carries the pre-table build; the
   cross-version window is in `docs/stage-tables.md`.
+- [x] **8. Scene safety levels (2026-12-24).** A scene stores `safety` (`guest`, `home`, `trusted`;
+  default `home`); the runner refuses a power-off or blackout look below `home` and a lock step below
+  `trusted`, naming `required_safety`, and fails closed to `guest` on an unknown word.
 
 The mode specification now runs on the shared `JawnOS::Domain::Datalog` engine, with its vocabulary
 and role map generated from `JawnOS::Stage::Mode`; that is landed work described in
@@ -1278,7 +1289,7 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js` (index; the page parts are `public/js/manager/stage/01_results.js`, `02_scene_editor.js`, `03_device_editor.js`, `04_wiring.js`), `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |
-| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-run-delete.t` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-safety.t`, `t/stage-run-delete.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),

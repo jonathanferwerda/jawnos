@@ -46,7 +46,9 @@ stage_remote_code(uuid, source_uuid, source, brand, kind, model,
 ```
 
 - `uuid` is unique. `server_time` and `ost` are on every row.
-- `stage_scene.payload` is the scene hash minus the columns above.
+- `stage_scene.payload` is the scene hash minus the columns above. A scene's `safety` (`guest`,
+  `home`, `trusted`, default `home`) is a payload field, not a column; the store validates the closed
+  set and a partial save keeps the stored level.
 - `stage_mode.values` is the mode definition as one flat JSON object. `values` is
   a SQLite keyword, so the column is quoted in every `CREATE TABLE`.
   `stage_mode.constraints` is reserved for a later split of the constraint

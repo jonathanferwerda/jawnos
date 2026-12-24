@@ -116,6 +116,7 @@ my $SCHEMA_READY = 0;
 my $DEFAULT_RUN_KEEP = 20;
 my $MIN_RUN_KEEP = 1;
 my $MAX_RUN_KEEP = 200;
+my %SCENE_SAFETY = map { $_ => 1 } qw(guest home trusted);
 
 sub _ensure_schema {
 	return 1 if $SCHEMA_READY;
@@ -334,6 +335,8 @@ sub _scene_from_row {
 	$scene->{'kind'} = 'home' unless defined $scene->{'kind'} && !ref $scene->{'kind'} && length $scene->{'kind'};
 	$scene->{'room'} = '' unless defined $scene->{'room'} && !ref $scene->{'room'};
 	$scene->{'mode'} = 'movie' unless defined $scene->{'mode'} && !ref $scene->{'mode'} && length $scene->{'mode'};
+	my $safety = defined $scene->{'safety'} && !ref $scene->{'safety'} ? lc _text($scene->{'safety'}) : '';
+	$scene->{'safety'} = $SCENE_SAFETY{$safety} ? $safety : 'home';
 	return $scene;
 }
 
@@ -550,6 +553,15 @@ sub stage_scene_save {
 	my $name = _scene_key($scene->{'name'} // '');
 	return { ok => 0, error => 'a scene needs a name' } unless length $name;
 
+	my %scene_in = %{ $scene };
+	if (exists $scene_in{'safety'}) {
+		my $raw = $scene_in{'safety'};
+		my $safety = (defined $raw && !ref $raw) ? lc _text($raw) : '';
+		return { ok => 0, error => 'the scene safety must be guest, home or trusted' }
+			unless $SCENE_SAFETY{$safety};
+		$scene_in{'safety'} = $safety;
+	}
+
 	_ensure_schema();
 	_backfill_scenes();
 
@@ -574,11 +586,13 @@ sub stage_scene_save {
 		# A save may carry the whole scene or only the fields it changes.
 		# Start from the stored row so an omitted `steps`/`modes`/`params`
 		# is kept rather than silently cleared.
-		my %merged = (%{ $row }, %{ $scene });
+		my %merged = (%{ $row }, %scene_in);
 		$merged{'name'} = $name;
 		$merged{'kind'} = 'home' unless defined $merged{'kind'} && length $merged{'kind'};
 		$merged{'room'} = '' unless defined $merged{'room'} && !ref $merged{'room'};
 		$merged{'mode'} = 'movie' unless defined $merged{'mode'} && length $merged{'mode'};
+		my $merged_safety = lc _text($merged{'safety'});
+		$merged{'safety'} = $SCENE_SAFETY{$merged_safety} ? $merged_safety : 'home';
 		$merged{'modes'} = [] unless ref $merged{'modes'} eq 'ARRAY';
 		$merged{'params'} = [] unless ref $merged{'params'} eq 'ARRAY';
 		$merged{'steps'} = [] unless ref $merged{'steps'} eq 'ARRAY';
@@ -589,11 +603,13 @@ sub stage_scene_save {
 		last;
 	}
 	unless ($saved) {
-		my %fresh = %{ $scene };
+		my %fresh = %scene_in;
 		$fresh{'name'} = $name;
 		$fresh{'kind'} = 'home' unless defined $fresh{'kind'} && length $fresh{'kind'};
 		$fresh{'room'} = '' unless defined $fresh{'room'} && !ref $fresh{'room'};
 		$fresh{'mode'} = 'movie' unless defined $fresh{'mode'} && length $fresh{'mode'};
+		my $fresh_safety = lc _text($fresh{'safety'});
+		$fresh{'safety'} = $SCENE_SAFETY{$fresh_safety} ? $fresh_safety : 'home';
 		$fresh{'modes'} = [] unless ref $fresh{'modes'} eq 'ARRAY';
 		$fresh{'params'} = [] unless ref $fresh{'params'} eq 'ARRAY';
 		$fresh{'steps'} = [] unless ref $fresh{'steps'} eq 'ARRAY';
