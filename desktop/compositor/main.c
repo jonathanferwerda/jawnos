@@ -636,6 +636,17 @@ static void refresh_frames(struct jw_server *server) {
 			}
 			continue;
 		}
+		if (jw_is_coordinator_app(win->app_id)) {
+			if (toplevel->frame_tree != NULL) {
+				wlr_scene_node_set_enabled(
+					&toplevel->frame_tree->node, false);
+			}
+			if (toplevel->titlebar != NULL) {
+				wlr_scene_node_set_enabled(
+					&toplevel->titlebar->node, false);
+			}
+			continue;
+		}
 		bool visible = win->mapped && !win->minimized
 			&& win->desk == server->wm.active_desk && !win->fullscreen;
 		frame_update(toplevel, win->geometry.width,
@@ -748,6 +759,7 @@ static void start_move_anim(struct jw_toplevel *toplevel,
 
 static void start_open_anim(struct jw_toplevel *toplevel, jw_window *win) {
 	if (win == NULL || jw_is_page_app(win->app_id)
+			|| jw_is_coordinator_app(win->app_id)
 			|| !toplevel->server->animate) {
 		return;
 	}

@@ -25,6 +25,13 @@
  * registry row instead of treating it as a native window. */
 #define JW_PAGE_SURFACE_PREFIX "jawnos-window:"
 
+/* The native jawn-ui coordinator bar sets this xdg app_id. It is a bar, not a
+ * window: the model pins it to a strip across the bottom of the usable area
+ * rather than the floating 70% default, keeps it on every desk, and leaves it
+ * out of the window list and cycle. */
+#define JW_COORDINATOR_APP "jawnos-coordinator"
+#define JW_COORDINATOR_BAR_HEIGHT 32
+
 struct jw_rect {
 	int x, y, width, height;
 };
@@ -90,6 +97,8 @@ typedef struct jw_wm {
 
 void jw_wm_init(jw_wm *wm, int width, int height);
 bool jw_is_page_app(const char *app_id);
+/* True when app_id names the native coordinator bar (JW_COORDINATOR_APP). */
+bool jw_is_coordinator_app(const char *app_id);
 
 /* Parse a page-surface app_id (JW_PAGE_SURFACE_PREFIX + page window id). */
 bool jw_page_surface_id(const char *app_id, char *out, size_t outlen);
@@ -100,6 +109,8 @@ bool jw_page_surface_title_id(const char *title, char *out, size_t outlen);
 
 void jw_wm_set_usable(jw_wm *wm, struct jw_rect usable);
 struct jw_rect jw_wm_usable_area(const jw_wm *wm);
+/* The coordinator bar's geometry: a full-width strip at the bottom of usable. */
+struct jw_rect jw_wm_coordinator_bar_rect(struct jw_rect usable);
 
 jw_window *jw_wm_add(jw_wm *wm, uint32_t id, const char *app_id,
 		const char *title);

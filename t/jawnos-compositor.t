@@ -53,6 +53,15 @@ like($wm_h, qr/^void jw_wm_init\(jw_wm \*wm, int width, int height\);$/m,
 like($wm_c, qr/^bool jw_is_page_app\(const char \*app_id\) \{$/m,
 	'the JawnOS page is recognised by app id');
 like($wm_c, qr/strcmp\(app_id, "jawnos"\) == 0/m, 'the page app id is jawnos');
+like($wm_h, qr/#define JW_COORDINATOR_APP "jawnos-coordinator"/, 'the native coordinator bar has its own app id');
+like($wm_c, qr/^bool jw_is_coordinator_app\(const char \*app_id\) \{$/m, 'the model recognises the coordinator bar');
+like($wm_h, qr/jw_wm_coordinator_bar_rect\(struct jw_rect usable\);/, 'with a pure bar-geometry helper');
+like($wm_c, qr/if \(jw_is_coordinator_app\(win->app_id\)\) \{\s+win->floating = false;\s+win->fullscreen = false;\s+win->minimized = false;\s+win->geometry = jw_wm_coordinator_bar_rect\(usable\);/, 'the layout pins the coordinator bar to the usable bottom strip and never floats it');
+like($wm_c, qr/if \(jw_is_coordinator_app\(win->app_id\)\s+\|\| !visible_on\(win, wm->active_desk\)\) \{/, 'the cycle and stack order skip the coordinator bar');
+like($wm_c, qr/\.stack = jw_is_coordinator_app\(wm->windows\[i\]\.app_id\)\s+\? UINT64_MAX/, 'the coordinator bar sorts top-most for restack and hit-testing');
+like($wm_c, qr/jw_is_page_app\(win->app_id\)\s+\|\| jw_is_coordinator_app\(win->app_id\)/, 'a desk switch keeps the coordinator bar on the active desk');
+like($main_c, qr/if \(jw_is_coordinator_app\(win->app_id\)\) \{\s+if \(toplevel->frame_tree != NULL\) \{/, 'the coordinator bar draws no frame or title bar');
+like($main_c, qr/\|\| jw_is_coordinator_app\(win->app_id\)\s+\|\| !toplevel->server->animate/, 'and skips the open animation');
 like($wm_c, qr/^bool jw_wm_focus\(jw_wm \*wm, uint32_t id\) \{$/m,
 	'the model exposes focus');
 like($wm_c, qr/^bool jw_wm_switch_desk\(jw_wm \*wm, uint32_t desk\) \{$/m,

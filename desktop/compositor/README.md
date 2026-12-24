@@ -11,7 +11,12 @@ This slice covers:
   session bar (floating windows clamp inside it when it changes) and the
   floating resize-edge hit test (`jw_wm_resize_at`); the edge belongs to the
   topmost window under the pointer, so a higher floating window's interior
-  occludes a lower edge and never starts a hidden resize.
+  occludes a lower edge and never starts a hidden resize. The native
+  jawn-ui coordinator bar (`jawnos-coordinator`) is a full-width 32px strip at
+  the bottom of the usable area (`jw_wm_coordinator_bar_rect`): never floated,
+  dragged, resized, fullscreen or minimized, kept on the active desk, sorted
+  top-most for restack and hit-testing, and omitted from the IPC list and
+  focus cycle.
 - `config.c` / `config.h` — the pure per-machine output config parser:
   `output NAME mode WxH`, `output NAME position X Y` and `output NAME scale S`
   from `$JAWNOS_COMPOSITOR_CONFIG_DIR` else `~/.config/jawnos-compositor`
@@ -52,6 +57,8 @@ This slice covers:
   window leaves a short fading ghost so the close is animated
   even though the client unmapped immediately, and page surfaces animate
   geometry/pile moves like native windows.
+  The native coordinator bar (`jawnos-coordinator`) draws no frame/title bar or
+  open animation.
 - screen capture protocols: `main.c` exposes `wlr-screencopy-unstable-v1`
   (for grim and older portals), `ext-image-copy-capture-v1` with
   `ext-output-image-capture-source-v1` (modern portal capture), `export-dmabuf`

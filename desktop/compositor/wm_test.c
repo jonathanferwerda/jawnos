@@ -1098,6 +1098,64 @@ static void test_page_action_queue(void) {
 	CHECK(jw_wm_page_action_take(&wm, out, 0) == 0);
 }
 
+static void test_coordinator_bar_placement(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	CHECK(jw_is_coordinator_app(JW_COORDINATOR_APP));
+	CHECK(!jw_is_coordinator_app("jawnos"));
+	CHECK(!jw_is_coordinator_app("foot"));
+	CHECK(!jw_is_coordinator_app(NULL));
+	struct jw_rect want = {0, 30 + 670 - JW_COORDINATOR_BAR_HEIGHT,
+		1000, JW_COORDINATOR_BAR_HEIGHT};
+	CHECK(rect_eq(jw_wm_coordinator_bar_rect(
+		(struct jw_rect){0, 30, 1000, 670}), want));
+	CHECK(jw_wm_coordinator_bar_rect(
+		(struct jw_rect){0, 0, 800, 10}).height == 10);
+
+	jw_window *bar = jw_wm_add(&wm, 10, JW_COORDINATOR_APP,
+		"JawnOS Coordinator");
+	CHECK(bar != NULL);
+	CHECK(!bar->floating);
+	CHECK(rect_eq(bar->geometry, want));
+	CHECK(!jw_wm_set_geometry(&wm, 10, (struct jw_rect){1, 2, 3, 4}));
+	CHECK(!jw_wm_toggle_floating(&wm, 10));
+	CHECK(!jw_wm_toggle_fullscreen(&wm, 10));
+	CHECK(!jw_wm_set_minimized(&wm, 10, true));
+	jw_window *order[JW_MAX_WINDOWS];
+	CHECK(jw_wm_stack_order(&wm, order, JW_MAX_WINDOWS) == 0);
+
+	jw_window *term = jw_wm_add(&wm, 11, "foot", "Terminal");
+	CHECK(term != NULL);
+	CHECK(jw_wm_set_mapped(&wm, 10, true));
+	CHECK(jw_wm_set_mapped(&wm, 11, true));
+	CHECK(jw_wm_stack_order(&wm, order, JW_MAX_WINDOWS) == 1
+		&& order[0] == term);
+	jw_stack_row rows[JW_MAX_WINDOWS + JW_MAX_PAGE_WINDOWS];
+	size_t nrows = jw_wm_stack_rows(&wm, rows,
+		sizeof(rows) / sizeof(rows[0]));
+	CHECK(nrows == 2);
+	CHECK(!rows[0].page && rows[0].window == term);
+	CHECK(!rows[1].page && rows[1].window == bar);
+
+	/* Even a window covering the strip loses the hit test to the bar. */
+	CHECK(jw_wm_set_geometry(&wm, 11, (struct jw_rect){0, 30, 1000, 670}));
+	CHECK(jw_wm_at(&wm, 500, want.y + want.height - 1) == bar);
+
+	/* A late app_id update turns a floating window into the bar. */
+	jw_window *late = jw_wm_add(&wm, 20, "", "");
+	CHECK(late != NULL && late->floating);
+	jw_wm_update(&wm, 20, JW_COORDINATOR_APP, "JawnOS Coordinator");
+	late = jw_wm_find(&wm, 20);
+	CHECK(late != NULL && !late->floating);
+	CHECK(rect_eq(late->geometry, want));
+
+	/* The bar follows the active desk on a desk switch. */
+	CHECK(jw_wm_switch_desk(&wm, 2));
+	CHECK(bar->desk == 2);
+	CHECK(late->desk == 2);
+}
+
 int main(void) {
 	test_titlebar_helpers();
 	test_input_config_parse_and_match();
@@ -1124,6 +1182,7 @@ int main(void) {
 	test_refocus_includes_bound_page_surfaces();
 	test_page_surface_title_and_occlusion();
 	test_page_action_queue();
+	test_coordinator_bar_placement();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
 		return 1;

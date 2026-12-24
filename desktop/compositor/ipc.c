@@ -231,10 +231,16 @@ static void json_list(const struct jw_ipc *ipc, struct sbuf *sb) {
 	jw_stack_row rows[JW_MAX_WINDOWS + JW_MAX_PAGE_WINDOWS];
 	size_t nrows = jw_wm_stack_rows(wm, rows,
 		sizeof(rows) / sizeof(rows[0]));
+	bool first = true;
 	for (size_t i = 0; i < nrows; i++) {
-		if (i > 0) {
+		if (!rows[i].page
+				&& jw_is_coordinator_app(rows[i].window->app_id)) {
+			continue;
+		}
+		if (!first) {
 			sbuf_append(sb, ",");
 		}
+		first = false;
 		if (rows[i].page) {
 			const jw_page_window *page = rows[i].page_window;
 			bool visible = jw_wm_page_is_visible(wm, page);

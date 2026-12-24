@@ -73,6 +73,7 @@ like($ipc_c, qr/background image <path>/, 'and its image form');
 like($ipc_c, qr/backend/, 'list names a backend');
 like($ipc_c, qr/jawnos-compositor/, 'the compositor backend is named');
 like($ipc_c, qr/sbuf_json_string/, 'window names are JSON-escaped');
+like($ipc_c, qr/if \(!rows\[i\]\.page\s+&& jw_is_coordinator_app\(rows\[i\]\.window->app_id\)\) \{/, 'the IPC list leaves the coordinator bar out');
 like($ipc_c, qr/JW_IPC_LINE_MAX/, 'requests are bounded');
 like($ipc_h, qr/bool \(\*page_clear\)\(void \*data\);/, 'page-window clear is an IPC callback');
 like($ipc_h, qr/bool \(\*page_set\)\(void \*data, const char \*id, const char \*app,/, 'and page-window set');

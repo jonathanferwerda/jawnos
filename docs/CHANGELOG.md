@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7177 - compositor: jawnos-coordinator bar placement rule
 - v0.1.7176 - docs_gate: read the accepted map from --rev so a branch-added reason lands
 - v0.1.7175 - engine: jawn-web next five slices (DOM event bridge, CSP nonces/hashes, IPC framing, permission prompts, house clock)
 - v0.1.7174 - claim board: job whiteboard with planning, building and testing phases
