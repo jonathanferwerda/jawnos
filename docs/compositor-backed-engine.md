@@ -1368,6 +1368,13 @@ channel) remain.
   relative offsets. Tests: the crate's overflow tests (`parses_overflow`,
   `overflow_hidden_clips_children_to_the_box`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 border-radius landed 2026-12-23:** `src/style.rs` parses `border-radius`
+  (pixels); `src/layout.rs` paints a rounded background (`Node::rounded`) and,
+  with a background and border set, a rounded outer border colour with the
+  rounded background inset by the border widths (a border-only box keeps
+  square strips). Tests: the crate's border-radius tests
+  (`parses_border_radius`, `border_radius_rounds_background_and_border`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

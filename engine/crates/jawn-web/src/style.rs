@@ -268,6 +268,8 @@ pub struct ComputedStyle {
     pub border: Edges,
     /// Border colour; `None` paints the text `color` (CSS currentcolor).
     pub border_color: Option<Color>,
+    /// Rounded corner radius in pixels (0 keeps square corners).
+    pub border_radius: i32,
     /// `margin-left: auto`: centre a block with a declared width.
     pub margin_left_auto: bool,
     /// `margin-right: auto`: centre a block with a declared width.
@@ -341,6 +343,7 @@ impl ComputedStyle {
             padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
+            border_radius: 0,
             margin_left_auto: false,
             margin_right_auto: false,
             width: None,
@@ -387,6 +390,7 @@ impl ComputedStyle {
             padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
+            border_radius: 0,
             margin_left_auto: false,
             margin_right_auto: false,
             width: None,
@@ -866,6 +870,11 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "border-color" => {
             if let Some(color) = parse_color(value) {
                 style.border_color = Some(color);
+            }
+        }
+        "border-radius" => {
+            if let Some(px) = parse_length(value) {
+                style.border_radius = px.max(0);
             }
         }
         _ => {}
@@ -1538,6 +1547,25 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn parses_border_radius() {
+        let sheet = StyleSheet::parse(".r { border-radius: 4px } .n { border-radius: 0 }");
+        let rounded = compute_style(
+            &el("div", &[("class", "r")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(rounded.border_radius, 4);
+        let none = compute_style(
+            &el("div", &[("class", "n")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(none.border_radius, 0);
     }
 
     #[test]

@@ -730,24 +730,64 @@ impl<'a> Layout<'a> {
                 });
             }
         }
-        if let Some(background) = style.background {
-            if border_width > 0 && box_height > 0 {
-                out.push(Node::fill(
-                    Rect::new(box_x, box_y, border_width, box_height),
-                    background,
-                ));
-            }
-        }
         let border_color = style.border_color.unwrap_or(style.color);
-        paint_border(
-            box_x,
-            box_y,
-            border_width,
-            box_height,
-            border,
-            border_color,
-            out,
-        );
+        let has_border = border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0;
+        let radius = style.border_radius.max(0);
+        if radius > 0 && (style.background.is_some() || !has_border) {
+            if border_width > 0 && box_height > 0 {
+                if has_border {
+                    out.push(Node::rounded(
+                        Rect::new(box_x, box_y, border_width, box_height),
+                        radius,
+                        border_color,
+                    ));
+                }
+                if let Some(background) = style.background {
+                    let inset_l = if has_border { border.left } else { 0 };
+                    let inset_t = if has_border { border.top } else { 0 };
+                    let inset_r = if has_border { border.right } else { 0 };
+                    let inset_b = if has_border { border.bottom } else { 0 };
+                    let inner_width = (border_width - inset_l - inset_r).max(0);
+                    let inner_height = (box_height - inset_t - inset_b).max(0);
+                    let inner_radius = if has_border {
+                        (radius
+                            - border
+                                .top
+                                .max(border.right)
+                                .max(border.bottom)
+                                .max(border.left))
+                            .max(0)
+                    } else {
+                        radius
+                    };
+                    if inner_width > 0 && inner_height > 0 {
+                        out.push(Node::rounded(
+                            Rect::new(box_x + inset_l, box_y + inset_t, inner_width, inner_height),
+                            inner_radius,
+                            background,
+                        ));
+                    }
+                }
+            }
+        } else {
+            if let Some(background) = style.background {
+                if border_width > 0 && box_height > 0 {
+                    out.push(Node::fill(
+                        Rect::new(box_x, box_y, border_width, box_height),
+                        background,
+                    ));
+                }
+            }
+            paint_border(
+                box_x,
+                box_y,
+                border_width,
+                box_height,
+                border,
+                border_color,
+                out,
+            );
+        }
         if is_checkable_control(element) && element.attr("checked").is_some() {
             let inset = if input_kind(element) == "radio" { 3 } else { 2 };
             let inner_width = (content_width - inset * 2).max(0);
@@ -2917,6 +2957,24 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn border_radius_rounds_background_and_border() {
+        let document = parse("<div class=\"box\"></div>");
+        let sheet = StyleSheet::parse(
+            ".box { width: 10px; height: 10px; background: #ff0000; border-radius: 4px; }",
+        );
+        let frame = render_frame(&document, &sheet, 12, 12);
+        assert_eq!(frame.pixel(5, 5), Color::rgba(255, 0, 0, 255));
+        assert_ne!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        let sheet = StyleSheet::parse(
+            ".box { width: 12px; height: 12px; border: 2px solid #0000ff; background: #ff0000; border-radius: 4px; }",
+        );
+        let frame = render_frame(&document, &sheet, 14, 14);
+        assert_eq!(frame.pixel(6, 6), Color::rgba(255, 0, 0, 255));
+        assert_ne!(frame.pixel(0, 0), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(6, 1), Color::rgba(0, 0, 255, 255));
     }
 
     #[test]

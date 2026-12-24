@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7082 - engine: jawn-web CSS border-radius
 - v0.1.7081 - engine: jawn-web A5 service-worker guard, IndexedDB/download persistence and PSL cookies
 - v0.1.7080 - engine: jawn-web A2 mouse move and dblclick dispatch
 - v0.1.7079 - roadmap: market due-item sweep on open and timer, merge select-non-defaults, persona associate chrome and editor placeholders
