@@ -186,6 +186,9 @@ is green; their builds are comparisons, not the base.
    to a width.
    **A3 text wrapped drawing helper landed 2026-12-23:** `jawn-ui`
    `draw_text_wrapped` wraps text to the bounds width and paints each line.
+   **A3 text strikethrough and overline styling landed 2026-12-23:**
+   `TextStyle::strikethrough`/`overline` draw rules through and above each
+   shaped line.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

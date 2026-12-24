@@ -231,6 +231,10 @@ like(read_file("$crate/src/text.rs"), qr/pub fn draw_text_wrapped/,
 	'the text stack draws wrapped text');
 like(read_file("$crate/src/lib.rs"), qr/draw_text_wrapped/,
 	'and exports the wrapped drawing helper');
+like($doc, qr/A3 text strikethrough and overline styling landed 2026-12-23/,
+	'and records strikethrough and overline styling');
+like(read_file("$crate/src/text.rs"), qr/pub fn with_strikethrough/,
+	'the text style can strike and overline lines');
 like($doc, qr/Manager-side Clock stream landed/,
 	'and the Manager-side Clock stream');
 like($doc, qr/First native Clock screen landed/,
@@ -247,7 +251,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 17 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 18 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -280,6 +284,8 @@ SKIP: {
 		'the wrapped block size test ran');
 	like($out, qr/draw_text_wrapped_paints_lines_and_clips_to_bounds/,
 		'the wrapped drawing test ran');
+	like($out, qr/strikethrough_and_overline_draw_text_lines/,
+		'the strikethrough/overline test ran');
 	my $android = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui --features android 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawn-ui --features android passes') or diag($android);
 	like($android, qr/rgba_format_premultiplies_and_honours_stride/, 'the Android conversion tests ran');

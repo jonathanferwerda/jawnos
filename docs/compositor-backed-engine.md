@@ -660,6 +660,12 @@ channel) remain.
   `bounds.width` and paints each line at the style's line step, clipping to
   the bounds. Tests: `draw_text_wrapped_paints_lines_and_clips_to_bounds` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text strikethrough and overline styling landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` adds `TextStyle::strikethrough`/
+  `overline` with `with_strikethrough`/`with_overline`; `draw_text_styled`
+  paints the rules at the middle and top of each shaped line. Tests:
+  `strikethrough_and_overline_draw_text_lines` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

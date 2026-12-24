@@ -62,6 +62,10 @@ pub struct TextStyle {
     pub line_height: i32,
     /// Draw a line under each shaped line.
     pub underline: bool,
+    /// Draw a line through the middle of each shaped line.
+    pub strikethrough: bool,
+    /// Draw a line above each shaped line.
+    pub overline: bool,
 }
 
 impl Default for TextStyle {
@@ -79,6 +83,8 @@ impl TextStyle {
             tracking: 0,
             line_height: 0,
             underline: false,
+            strikethrough: false,
+            overline: false,
         }
     }
 
@@ -90,6 +96,8 @@ impl TextStyle {
             tracking: 0,
             line_height: 0,
             underline: false,
+            strikethrough: false,
+            overline: false,
         }
     }
 
@@ -110,6 +118,16 @@ impl TextStyle {
 
     pub fn with_underline(mut self, underline: bool) -> TextStyle {
         self.underline = underline;
+        self
+    }
+
+    pub fn with_strikethrough(mut self, strikethrough: bool) -> TextStyle {
+        self.strikethrough = strikethrough;
+        self
+    }
+
+    pub fn with_overline(mut self, overline: bool) -> TextStyle {
+        self.overline = overline;
         self
     }
 }
@@ -1071,16 +1089,26 @@ pub fn draw_text_styled<R: RenderTarget + ?Sized>(
                 }
             }
         }
-        if style.underline && line_px > 0 {
-            let rect = Rect::new(
-                origin_x,
-                base_y + GLYPH_HEIGHT * scale,
-                line_px,
-                scale,
-            )
-            .intersect(bounds);
-            if !rect.is_empty() {
-                target.fill_rect(rect, color);
+        if line_px > 0 {
+            let rules = [
+                (style.overline, 0),
+                (style.strikethrough, GLYPH_HEIGHT / 2),
+                (style.underline, GLYPH_HEIGHT),
+            ];
+            for (enabled, offset) in rules {
+                if !enabled {
+                    continue;
+                }
+                let rect = Rect::new(
+                    origin_x,
+                    base_y + offset * scale,
+                    line_px,
+                    scale,
+                )
+                .intersect(bounds);
+                if !rect.is_empty() {
+                    target.fill_rect(rect, color);
+                }
             }
         }
         base_y += line_step(style) * scale;
@@ -1474,6 +1502,28 @@ mod tests {
         draw_text_styled(&mut frame, Rect::new(0, 0, 16, 20), "A", &scaled, Color::WHITE);
         assert_eq!(frame.pixel(0, 14), Color::WHITE);
         assert_eq!(frame.pixel(0, 15), Color::WHITE);
+    }
+
+    #[test]
+    fn strikethrough_and_overline_draw_text_lines() {
+        let plain = TextStyle::mono(1);
+        let mut frame = FrameBuffer::new(8, 8);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 8), "O", &plain, Color::WHITE);
+        assert_eq!(frame.pixel(1, 3), Color::TRANSPARENT);
+        assert_eq!(frame.pixel(0, 0), Color::TRANSPARENT);
+        let struck = plain.with_strikethrough(true);
+        let mut frame = FrameBuffer::new(8, 8);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 8), "O", &struck, Color::WHITE);
+        assert_eq!(frame.pixel(1, 3), Color::WHITE);
+        let overlined = plain.with_overline(true);
+        let mut frame = FrameBuffer::new(8, 8);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 8), "O", &overlined, Color::WHITE);
+        assert_eq!(frame.pixel(0, 0), Color::WHITE);
+        let scaled = TextStyle::mono(2).with_strikethrough(true);
+        let mut frame = FrameBuffer::new(16, 16);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 16, 16), "O", &scaled, Color::WHITE);
+        assert_eq!(frame.pixel(2, 6), Color::WHITE);
+        assert_eq!(frame.pixel(2, 7), Color::WHITE);
     }
 
     #[test]

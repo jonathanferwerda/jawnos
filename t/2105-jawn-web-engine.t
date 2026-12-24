@@ -318,6 +318,8 @@ like($doc, qr/A3 text wrapped block measurement landed 2026-12-23/,
 	'and records wrapped block measurement');
 like($doc, qr/A3 text wrapped drawing helper landed 2026-12-23/,
 	'and records the wrapped drawing helper');
+like($doc, qr/A3 text strikethrough and overline styling landed 2026-12-23/,
+	'and records strikethrough and overline styling');
 like($doc, qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');
 like($doc, qr/A5 durable profile store landed 2026-12-23/,
@@ -497,6 +499,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text wrapped drawing helper landed 2026-12-23/,
 	'and records the wrapped drawing helper');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text strikethrough and overline styling landed 2026-12-23/,
+	'and records strikethrough and overline styling');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');

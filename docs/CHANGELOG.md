@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7066 - engine: jawn-web text strikethrough and overline styling
 - v0.1.7065 - internet: default an empty Browse address to jawnos.ca
 - v0.1.7064 - compositor: jawnos-compositor-ctl page controls and page rows
 - v0.1.7063 - engine: jawn-web DOM insertion APIs and DocumentFragment
