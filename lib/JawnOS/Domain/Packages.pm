@@ -1277,6 +1277,15 @@ sub packages_sudo_refused {
 		? 1 : 0;
 }
 
+# PEP 668: a distribution-managed Python refuses pip installs with an
+# externally-managed-environment error. Say what it means and the two ways
+# forward instead of showing the pip traceback.
+sub packages_pep668_refused {
+	my ($text) = @_;
+	return 0 unless defined $text && length $text;
+	return $text =~ /externally-managed-environment|externally managed environment|PEP\s*668/i ? 1 : 0;
+}
+
 # A phone's runtime is a whole answer, not a missing manager: say what it is,
 # why nothing can change, and where the person can go instead.
 sub packages_runtime_refusal {
@@ -1484,6 +1493,15 @@ sub packages_finish {
 			needs_root => 1,
 			error     => 'this needs root, and sudo -n was refused (no password prompt is shown)',
 			output    => $output,
+		};
+	}
+	if (!$res->{'ok'} && &packages_pep668_refused($output)) {
+		return {
+			ok                  => 0,
+			externally_managed  => 1,
+			status              => $res->{'status'},
+			output              => $output,
+			error               => 'this Python is managed by the system package manager (PEP 668), so pip will not change it; install the distribution package instead, or use a virtual environment or pipx for a user tool',
 		};
 	}
 	if ($res->{'ok'} && $changed) {

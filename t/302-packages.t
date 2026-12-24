@@ -196,6 +196,20 @@ subs::packages_remove('requests', action_opts(\%PIP, recording_runner()));
 is_deeply($calls[0], [qw(/usr/bin/timeout 300 /usr/bin/pip3 uninstall -y requests)],
 	'pip removes without sudo');
 
+# A distribution-managed Python refuses pip under PEP 668; say so in words a person
+# can act on instead of showing pip's traceback.
+ok(subs::packages_pep668_refused("error: externally-managed-environment\n\nThis environment is externally managed"),
+	'the PEP 668 refusal text is recognised');
+ok(!subs::packages_pep668_refused("error: No matching distribution found for requests"),
+	'an ordinary pip error is not treated as PEP 668');
+my $pep = subs::packages_install('requests', action_opts(\%PIP, recording_runner(sub {
+	return { status => 1, output => "error: externally-managed-environment\n\nThis environment is externally managed\n" };
+})));
+is($pep->{'ok'}, 0, 'a PEP 668 pip refusal stays a failure');
+is($pep->{'externally_managed'}, 1, 'and is marked externally managed');
+like($pep->{'error'}, qr/PEP 668/, 'the error names PEP 668');
+like($pep->{'error'}, qr/virtual environment or pipx/, 'and offers the two ways forward');
+
 subs::packages_install('left-pad', action_opts(\%NPM, recording_runner()));
 is_deeply($calls[0], [qw(/usr/bin/timeout 300 /usr/bin/npm install -g left-pad)],
 	'npm installs globally');

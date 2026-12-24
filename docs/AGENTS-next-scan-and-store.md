@@ -44,9 +44,11 @@ vendor matches the name the House already keeps (`market_vendor_resolve`).
 1. **Close the peer render.** It was going to draw on a computer for the phone; the engine now
    draws on the phone and subsetting has landed, so the peer path is no longer needed.
 2. **Packages refinements.** Snap and flatpak column parsing should be checked on a real host
-   (the parsers are heuristics); pip may be refused by a PEP 668-managed Python and should say
-   so; the desktop window gate is client-side, while the server still relies on the approved
-   session plus `confirm=1`.
+   (the parsers are heuristics); **done:** pip PEP 668 refusals are recognised
+   (`packages_pep668_refused`) and answered with the externally-managed message that names the
+   distribution package, a virtual environment or pipx instead of pip's traceback; the desktop
+   window gate is still client-side, while the server relies on the approved session plus
+   `confirm=1`.
 3. **Scan leftovers worth a pass** (working, not yet leaned on):
    - the phone's `computer health probe` line: after a pass,
      `grep 'computer health probe' ~/manager.log` on the phone should read

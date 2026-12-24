@@ -39,7 +39,8 @@ template and script calls.
   still reaches AUTOLOAD (a forward declaration does not block it).
 - `lib/JawnOS/Domain/*.pm` — package `subs`, split by feature (~600 lines each), lazy via
   `Domain/Loader.pm`; `subs::provides($name)` asks without loading, `subs::preload($name)` loads
-  without calling.
+  without calling. A new domain helper joins that file's `qw(...)` list (t/91) — for example the
+  Packages PEP 668 refusal `packages_pep668_refused` sits beside `packages_sudo_refused`.
 
 **Lite is gone from the app.** `Music.pl` and `hooks.pl` are compiled into package `Manager`; a
 `use Mojolicious::Lite` there re-ran the import and built a second app, re-pointing
