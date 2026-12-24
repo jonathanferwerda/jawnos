@@ -1388,6 +1388,13 @@ channel) remain.
   Greek letters) in text, RCDATA and attribute values; unknown names stay
   literal. Tests: the crate's `decodes_named_entities_breadth` and
   `t/2105-jawn-web-engine.t`.
+- **HTML rawtext elements landed 2026-12-23:** `src/html.rs` parses `xmp`,
+  `iframe`, `noembed` and `noframes` content as raw text (markup kept literal,
+  entities not decoded, closing tag only on a real tag boundary) and
+  `plaintext` consumes everything after its start tag through the end of the
+  document. Tests: the crate's `rawtext_elements_keep_markup_as_text`,
+  `plaintext_consumes_the_rest_of_the_document` and
+  `t/2105-jawn-web-engine.t`.
 - **A3 box-sizing and height limits landed 2026-12-23:** `src/style.rs`
   parses `box-sizing` (`content-box`/`border-box`), `min-height` and
   `max-height`; `src/layout.rs` makes a `border-box` width include padding and

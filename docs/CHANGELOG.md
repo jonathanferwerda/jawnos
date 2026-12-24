@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7106 - engine: jawn-web HTML rawtext elements
 - v0.1.7105 - engine: jawn-web A2 radio group required validation
 - v0.1.7104 - engine: jawn-web CSS white-space nowrap
 - v0.1.7103 - engine: jawn-web A4.7 host script pump under house policy

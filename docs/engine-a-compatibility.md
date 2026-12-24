@@ -428,6 +428,9 @@ is green; their builds are comparisons, not the base.
    **HTML named entity breadth landed 2026-12-23:** `src/html.rs` decodes
    common named references (typography, currency, math, accents, Greek) in
    text, RCDATA and attribute values.
+   **HTML rawtext elements landed 2026-12-23:** `xmp`/`iframe`/`noembed`/
+   `noframes` content is raw text and `plaintext` consumes the rest of the
+   document.
    **A3 box-sizing and height limits landed 2026-12-23:** `box-sizing:
    border-box` includes padding/border in declared widths and `min-height`/
    `max-height` clamp content heights.

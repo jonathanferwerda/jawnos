@@ -133,8 +133,23 @@ pub fn parse(html: &str) -> Document {
         if name.is_empty() {
             continue;
         }
-        let raw_text_tag = name == "style" || name == "script";
+        let raw_text_tag = matches!(
+            name.as_str(),
+            "style" | "script" | "xmp" | "iframe" | "noembed" | "noframes"
+        );
         let rcdata_tag = name == "textarea" || name == "title";
+        if name == "plaintext" && !self_closing {
+            let mut element = Element::new(&name);
+            element.attrs = attrs;
+            if index < html.len() {
+                element
+                    .children
+                    .push(Node::Text(html[index..].to_string()));
+            }
+            stack.last_mut().unwrap().children.push(Node::Element(element));
+            index = html.len();
+            continue;
+        }
         if (raw_text_tag || rcdata_tag) && !self_closing {
             let mut element = Element::new(&name);
             element.attrs = attrs;
@@ -732,5 +747,47 @@ mod tests {
         assert_eq!(element(&row1.children[1]).text_content(), "b");
         let row2 = element(&table.children[1]);
         assert_eq!(element(&row2.children[0]).text_content(), "c");
+    }
+
+    #[test]
+    fn rawtext_elements_keep_markup_as_text() {
+        let document = parse(
+            "<xmp><b>raw</b> &amp;</xmp>\
+             <iframe><p>fallback</p> &amp;</iframe>\
+             <noembed><img src=x> &amp;</noembed>\
+             <noframes><p>x</p></noframes>",
+        );
+        assert_eq!(document.children.len(), 4);
+        let xmp = element(&document.children[0]);
+        assert_eq!(xmp.tag, "xmp");
+        assert_eq!(xmp.children.len(), 1);
+        assert_eq!(xmp.text_content(), "<b>raw</b> &amp;");
+        let iframe = element(&document.children[1]);
+        assert_eq!(iframe.tag, "iframe");
+        assert_eq!(iframe.text_content(), "<p>fallback</p> &amp;");
+        let noembed = element(&document.children[2]);
+        assert_eq!(noembed.text_content(), "<img src=x> &amp;");
+        let noframes = element(&document.children[3]);
+        assert_eq!(noframes.text_content(), "<p>x</p>");
+        // A closing tag inside the raw text ends it only on a real tag boundary.
+        let document = parse("<xmp>a</xmpx>b</xmp><p>after</p>");
+        assert_eq!(element(&document.children[0]).text_content(), "a</xmpx>b");
+        assert_eq!(element(&document.children[1]).tag, "p");
+    }
+
+    #[test]
+    fn plaintext_consumes_the_rest_of_the_document() {
+        let document = parse("<div>a</div><plaintext><b>raw</b> &amp;</plaintext> tail");
+        assert_eq!(document.children.len(), 2);
+        assert_eq!(element(&document.children[0]).tag, "div");
+        let plaintext = element(&document.children[1]);
+        assert_eq!(plaintext.tag, "plaintext");
+        assert_eq!(plaintext.children.len(), 1);
+        assert_eq!(
+            plaintext.text_content(),
+            "<b>raw</b> &amp;</plaintext> tail"
+        );
+        let empty = parse("<plaintext>");
+        assert_eq!(element(&empty.children[0]).text_content(), "");
     }
 }

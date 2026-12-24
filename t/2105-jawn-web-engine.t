@@ -950,6 +950,8 @@ SKIP: {
 		'the rejection host-function test ran');
 	like($out, qr/cookie_name_prefixes_require_secure_host_and_root_path/,
 		'the cookie prefix test ran');
+	like($out, qr/rawtext_elements_keep_markup_as_text/,
+		'the HTML rawtext test ran');
 }
 
 SKIP: {
@@ -1181,5 +1183,11 @@ like($doc, qr/A5 cookie name prefixes landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 cookie name prefixes landed 2026-12-23/,
 	'and records the cookie prefix slice');
+# HTML rawtext slice.
+like($doc, qr/HTML rawtext elements landed 2026-12-23/,
+	'and records the HTML rawtext slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/HTML rawtext elements landed 2026-12-23/,
+	'and records the HTML rawtext slice');
 
  done_testing();
