@@ -249,9 +249,11 @@ sub _button {
 
 # ---------------------------------------------------------------- the parsers
 
-# IRDB's CSV: functionname,protocol,device,subdevice,function. Only the NEC
-# rows are usable by the watch's frame builder; a subdevice of -1 means the
-# address is the 8-bit device alone, as every NEC1 TV row here is.
+# IRDB's CSV: functionname,protocol,device,subdevice,function. The NEC,
+# Samsung32 and Sony SIRC rows are usable by the watch's frame builder; a
+# subdevice of -1 means the address is the 8-bit device alone, as every NEC1 TV
+# row here is, and for Samsung32 it means the second address byte repeats the
+# device.
 sub _parse_irdb_csv {
 	my ($text) = @_;
 	my @buttons;
@@ -261,13 +263,22 @@ sub _parse_irdb_csv {
 		next unless scalar @field >= 5;
 		my ($raw, $protocol, $device, $subdevice, $function) = @field[0 .. 4];
 		my $sony = $protocol =~ /^Sony(12|15|20)\b/i ? $1 : '';
-		next unless $sony || $protocol =~ /^NEC/i;
+		my $samsung = $protocol =~ /^Samsung(?:32)?$/i ? 1 : 0;
+		next unless $sony || $samsung || $protocol =~ /^NEC/i;
 		next unless $device =~ /^\d+$/ && $function =~ /^\d+$/;
 		if ($sony) {
 			my $extended = (defined $subdevice && $subdevice =~ /^-?\d+$/ && $subdevice >= 0)
 				? 0 + $subdevice : 0;
 			push @buttons, _button($raw, $device, $function, 'SIRC', $extended, $sony,
 				JawnOS::Stage::Remote::stage_ir_sirc_seq($device, $function, $sony, $extended));
+			next;
+		}
+		if ($samsung) {
+			my $device_byte = (0 + $device) & 0xFF;
+			my $second = (defined $subdevice && $subdevice =~ /^\d+$/ && $subdevice <= 255)
+				? 0 + $subdevice : $device_byte;
+			push @buttons, _button($raw, $device_byte, $function, 'Samsung32', $second, 32,
+				JawnOS::Stage::Remote::stage_ir_samsung32_seq($device_byte, $function, $second, 1));
 			next;
 		}
 		my $address = 0 + $device;
@@ -280,7 +291,9 @@ sub _parse_irdb_csv {
 
 # LIRC's XML: each <code> carries a <decoding protocol="NEC" device=".."
 # subdevice=".." obc=".."> element. The `obc` is the command. A subdevice of
-# -1 is absent, so the device alone is the address.
+# -1 is absent, so the device alone is the address (and for Samsung32 the
+# second address byte repeats the device). NEC, Samsung32 and Sony SIRC rows
+# are read.
 sub _parse_lirc_xml {
 	my ($text) = @_;
 	my @buttons;
@@ -293,7 +306,8 @@ sub _parse_lirc_xml {
 		my ($protocol) = $decoding =~ /\bprotocol="([^"]*)"/;
 		next unless defined $protocol;
 		my $sony = $protocol =~ /^Sony(12|15|20)\b/i ? $1 : '';
-		next unless $sony || $protocol =~ /^NEC$/i;
+		my $samsung = $protocol =~ /^Samsung(?:32)?$/i ? 1 : 0;
+		next unless $sony || $samsung || $protocol =~ /^NEC$/i;
 		my ($device) = $decoding =~ /\bdevice="(-?\d+)"/;
 		my ($subdevice) = $decoding =~ /\bsubdevice="(-?\d+)"/;
 		my ($command) = $decoding =~ /\bobc="(-?\d+)"/;
@@ -302,6 +316,14 @@ sub _parse_lirc_xml {
 			my $extended = (defined $subdevice && $subdevice >= 0) ? 0 + $subdevice : 0;
 			push @buttons, _button($raw, $device, $command, 'SIRC', $extended, $sony,
 				JawnOS::Stage::Remote::stage_ir_sirc_seq($device, $command, $sony, $extended));
+			next;
+		}
+		if ($samsung) {
+			my $device_byte = (0 + $device) & 0xFF;
+			my $second = (defined $subdevice && $subdevice >= 0 && $subdevice <= 255)
+				? 0 + $subdevice : $device_byte;
+			push @buttons, _button($raw, $device_byte, $command, 'Samsung32', $second, 32,
+				JawnOS::Stage::Remote::stage_ir_samsung32_seq($device_byte, $command, $second, 1));
 			next;
 		}
 		my $address = 0 + $device;
@@ -616,7 +638,7 @@ sub stage_code_source {
 	unless (scalar @{$parsed}) {
 		return {
 			'ok' => 0, %{ _public_row($row) }, 'buttons' => [],
-			'error' => 'the source named no codes this watch can send (NEC or Sony SIRC)',
+			'error' => 'the source named no codes this watch can send (NEC, Samsung32 or Sony SIRC)',
 		};
 	}
 	_store_codes($row, $parsed);
@@ -743,7 +765,7 @@ sub stage_code_paste {
 
 	my $buttons = stage_code_parse($source, $text);
 	unless (scalar @{$buttons}) {
-		return { 'ok' => 0, 'error' => 'no NEC or Sony SIRC codes were found in that file' };
+		return { 'ok' => 0, 'error' => 'no NEC, Samsung32 or Sony SIRC codes were found in that file' };
 	}
 	my $row = {
 		'uuid' => 'paste_' . &subs::random_string_creator(18),

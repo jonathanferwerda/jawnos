@@ -437,6 +437,49 @@ sub stage_ir_sirc_seq {
 	return join(',', @legs);
 }
 
+# Samsung32 is a third protocol the watch's raw sender carries. A 4500/4500
+# leader, then 32 bits LSB-first in four bytes: the 8-bit device, the second
+# 8-bit address (the IRDB subdevice; the same as the device when absent), the
+# 8-bit command and the command's complement. A 0 bit is a 560us mark and a
+# 560us space, a 1 bit a 560us mark and a 1690us space; the frame ends with a
+# 560us mark. A repeat re-sends the same frame after a 45000us gap. Carrier
+# 38 kHz.
+sub _samsung32_bits {
+	my ($address, $command, $subaddress) = @_;
+	my $raw = 0 + ($address // 0);
+	my $device = $raw & 0xFF;
+	my $second = defined $subaddress
+		? ((0 + $subaddress) & 0xFF)
+		: (($raw > 0xFF) ? (($raw >> 8) & 0xFF) : $device);
+	my $code = (0 + ($command // 0)) & 0xFF;
+	my @bytes = ( $device, $second, $code, (~$code) & 0xFF );
+	my @bits;
+	for my $byte ( @bytes ) {
+		for my $i ( 0 .. 7 ) {
+			push @bits, (($byte >> $i) & 1) ? 1 : 0;
+		}
+	}
+	return @bits;
+}
+
+sub stage_ir_samsung32_seq {
+	my ($address, $command, $subaddress, $repeats) = @_;
+	$repeats = defined $repeats ? 0 + $repeats : 1;
+	$repeats = 1 if $repeats < 1;
+	$repeats = 10 if $repeats > 10;
+	my @frame = ( 4500, 4500 );
+	for my $bit ( _samsung32_bits($address, $command, $subaddress) ) {
+		push @frame, 560, ($bit ? 1690 : 560);
+	}
+	push @frame, 560;
+	my @legs = @frame;
+	for ( my $r = 1; $r < $repeats; $r++ ) {
+		push @legs, 45000;
+		push @legs, @frame;
+	}
+	return join(',', @legs);
+}
+
 # Read a NEC address/command out of the request. The converter clamps bits and
 # repeats to their ranges, but a caller here is refused for a value that is not
 # a whole number or is out of range, rather than silently corrected.
@@ -477,6 +520,58 @@ sub _nec_seq_from_data {
 	};
 }
 
+# Read a Samsung32 device/address, command and optional subaddress out of the
+# request. The word `address` is the 8-bit device or a 16-bit pair (device low,
+# the second address high); `subaddress` overrides the second byte when given.
+sub _samsung32_seq_from_data {
+	my ($data) = @_;
+	my $address = _text($data->{'address'});
+	my $command = _text($data->{'command'});
+	return { 'ok' => 0, 'error' => 'Samsung32 needs an address' } unless length $address;
+	return { 'ok' => 0, 'error' => 'Samsung32 needs a command' } unless length $command;
+	return { 'ok' => 0, 'error' => 'Samsung32 address must be a whole number' }
+		unless $address =~ /^\d+$/;
+	return { 'ok' => 0, 'error' => 'Samsung32 command must be a whole number' }
+		unless $command =~ /^\d+$/;
+	return { 'ok' => 0, 'error' => 'Samsung32 address must be 0..65535' }
+		if $address + 0 > 65535;
+	return { 'ok' => 0, 'error' => 'Samsung32 command must be 0..255' }
+		if $command + 0 > 255;
+
+	my $sub;
+	my $sub_in = _text($data->{'subaddress'});
+	if (length $sub_in) {
+		return { 'ok' => 0, 'error' => 'Samsung32 subaddress must be a whole number' }
+			unless $sub_in =~ /^\d+$/;
+		return { 'ok' => 0, 'error' => 'Samsung32 subaddress must be 0..255' }
+			if $sub_in + 0 > 255;
+		$sub = 0 + $sub_in;
+	}
+
+	my $bits_in = _text($data->{'bits'});
+	if (length $bits_in) {
+		return { 'ok' => 0, 'error' => 'Samsung32 bits must be a whole number' }
+			unless $bits_in =~ /^\d+$/;
+		return { 'ok' => 0, 'error' => 'Samsung32 is 32 bits' }
+			unless $bits_in + 0 == 32;
+	}
+
+	my $repeats_in = _text($data->{'repeats'});
+	my $repeats = 1;
+	if (length $repeats_in) {
+		return { 'ok' => 0, 'error' => 'Samsung32 repeats must be a whole number' }
+			unless $repeats_in =~ /^\d+$/;
+		$repeats = 0 + $repeats_in;
+		return { 'ok' => 0, 'error' => 'Samsung32 repeats must be 1..10' }
+			unless $repeats >= 1 && $repeats <= 10;
+	}
+
+	return {
+		'ok'  => 1,
+		'seq' => stage_ir_samsung32_seq($address, $command, $sub, $repeats),
+	};
+}
+
 # POST /manager/stage/ir/save
 #
 # The capture itself lives in the remote store already (a pending Pico capture
@@ -484,9 +579,9 @@ sub _nec_seq_from_data {
 # capture already under that name, and `from` lets the page rename a pending
 # entry in one call (the old name is dropped after the new one is stored).
 #
-# A caller may instead name a NEC address and command; the sequence is built
-# here and saved as an ordinary named remote, so the pasted-raw path and the
-# code-chart path both land in the same store.
+# A caller may instead name a NEC or Samsung32 address and command; the
+# sequence is built here and saved as an ordinary named remote, so the
+# pasted-raw path and the code-chart path both land in the same store.
 sub stage_ir_save {
 	my ($data) = @_;
 	$data = {} unless ref $data eq 'HASH';
@@ -508,17 +603,12 @@ sub stage_ir_save {
 	# is refused rather than treating its fields as a raw sequence.
 	my $protocol_text = _text($data->{'protocol'});
 	my $protocol = lc $protocol_text;
+	my $built;
 	if ($protocol eq 'nec') {
-		my $nec = _nec_seq_from_data($data);
-		unless ($nec->{'ok'}) {
-			return {
-				'ok'       => 0,
-				'error'    => $nec->{'error'},
-				'endpoint' => $endpoint->{'id'},
-				'name'     => $name,
-			};
-		}
-		$seq = $nec->{'seq'};
+		$built = _nec_seq_from_data($data);
+	}
+	elsif ($protocol eq 'samsung32' || $protocol eq 'samsung') {
+		$built = _samsung32_seq_from_data($data);
 	}
 	elsif (length $protocol) {
 		return {
@@ -527,6 +617,17 @@ sub stage_ir_save {
 			'endpoint' => $endpoint->{'id'},
 			'name'     => $name,
 		};
+	}
+	if ($built) {
+		unless ($built->{'ok'}) {
+			return {
+				'ok'       => 0,
+				'error'    => $built->{'error'},
+				'endpoint' => $endpoint->{'id'},
+				'name'     => $name,
+			};
+		}
+		$seq = $built->{'seq'};
 	}
 
 	my $pin = _number($data->{'pin'});

@@ -610,9 +610,12 @@ buttons as `Toshiba Power`, `Toshiba Volume Up` and so on, leaving the older
 `Power` and `Polaroid Power` in place (2026-12-10). The same setup of a Sony TV
 source imported 26 buttons as `Sony Power`, `Sony Volume Up`, `Sony Channel Up`
 and so on; its stored frame is `SIRC`/12 bits (`2400,600,...`), and the watch
-holds 96 remotes with the Sony, Toshiba and Polaroid sets side by side. A
-Samsung32/AC or RC5/RC6 set still needs the Pico learn bench or another protocol
-slice.
+holds 96 remotes with the Sony, Toshiba and Polaroid sets side by side. Samsung32
+is in (2026-12-24): the IRDB/LIRC parsers build its 32-bit 4500/4500 frame (the
+device, second address, command and its complement), the import stores it, and
+the manual save path builds it from a device/address and command
+(`docs/stage-samsung32.md`, `t/stage-samsung32.t`). AC, RC5/RC6 and other
+non-NEC sets still need the Pico learn bench or another protocol slice.
 The next engine-shaped changes are PWM/light cues and another vendor adapter
 behind the same contract. The `stage_device` table and its delete/tombstone path have landed; the alias
 index and the IR driver do not need to move.
