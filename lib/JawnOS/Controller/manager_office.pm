@@ -2298,6 +2298,35 @@ sub action_99976 {
 # the document that names it. The same private-document guard as the model
 # routes applies; a sealed name is never served, and the path must stay inside
 # the house roots. No listing, no guessing: only a row that exists.
+# GET /manager/office_app/search?q=...
+#
+# Search house documents by title and their model text. A private document is
+# omitted while the private grant is closed.
+sub action_99985 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $q = $c->param('q') // $c->param('term') // '';
+	$q = '' if ref $q;
+	my $kind = $c->param('kind') // '';
+	$kind = '' if ref $kind || $kind !~ /^(?:writer|sheet|slides)$/;
+	my $sealed_private = 0;
+	if (eval { &subs::app_private_now('office_app'); 1 }) {
+		$sealed_private = 1
+			unless eval { &subs::private_revealed() } && eval { &subs::private_reachable_now() };
+	}
+	my $result = JawnOS::Office::Store::office_document_search($q, {
+		kind => $kind, sealed_private => $sealed_private,
+	});
+	unless ($result->{'ok'}) {
+		$office_fail->($c, 400, 'invalid', $result->{'error'} || 'the search could not run');
+		return;
+	}
+	$c->render(json => { status => 'ok', %{$result} });
+}
+
 # POST /manager/office_app/retention
 #
 # How many revisions each document keeps (5-500, default 50). Older revisions

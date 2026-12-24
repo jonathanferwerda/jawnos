@@ -60,6 +60,13 @@
 	#office .office_ribbon_new { font-weight: 600; }
 	#office .office_ribbon_spacer { flex: 1 1 auto; }
 	#office select.office_saved_open { max-width: 16em; }
+	#office .office_search { width: 12em; max-width: 24vw; box-sizing: border-box; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: calc(var(--jawnos-corner, 12px) * .5); padding: 5px 8px; font: inherit; }
+	#office #office_search_results { position: absolute; top: 52px; right: 12px; z-index: 70; width: min(380px, 90vw); max-height: 62%; overflow: auto; display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .6); box-shadow: 0 6px 22px rgba(0,0,0,.28); }
+	#office #office_search_results[hidden] { display: none; }
+	#office .office_search_row { text-align: left; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 6px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_search_row:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_search_row span { display: block; font-size: 11px; opacity: .72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#office .office_search_empty { font-size: 12px; opacity: .72; padding: 4px; }
 	#office #office_slides_mount { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box; }
 	#office .office_slides_toolbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
 	#office .office_slides_toolbar button, #office .office_slides_toolbar select { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
@@ -307,6 +314,7 @@
 		#office .office_ribbon button { flex: 0 0 auto; font-size: 0; padding: 7px 9px; }
 		#office .office_ribbon_icon { margin-right: 0; height: 18px; width: 18px; }
 		#office select.office_saved_open { flex: 0 0 auto; max-width: 36vw; }
+		#office .office_search { flex: 0 0 auto; max-width: 32vw; }
 		#office .office_slides_body { padding: 6px; gap: 6px; flex-direction: column; }
 		#office .office_slides_rail { flex: 0 0 auto; flex-direction: row; overflow-x: auto; overflow-y: hidden; width: 100%; }
 		#office .office_slides_thumb { flex: 0 0 auto; max-width: 150px; }
@@ -324,6 +332,7 @@
 		<select id="office_saved_open" class="office_saved_open hover" aria-label="<%= &subs::ui('Saved documents') %>" hint="<%= &subs::ui('Saved documents') %>">
 			<option value=""><%= &subs::ui('Saved documents…') %></option>
 		</select>
+		<input id="office_search" class="office_search hover" type="search" placeholder="<%= &subs::ui('Search documents') %>" aria-label="<%= &subs::ui('Search documents') %>" hint="<%= &subs::ui('Search house documents by title and text') %>">
 		<button id="office_save" class="hover" hint="<%= &subs::ui('Save') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" alt=""><%= &subs::ui('Save') %></button>
 		<button id="office_files_toggle" class="hover office_files_toggle" hint="<%= &subs::ui('Files') %>" aria-expanded="false"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/folder.png') %>" alt=""><%= &subs::ui('Files') %></button>
 		<button id="office_privacy" class="hover" hint="<%= &subs::ui('Make private') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/padlock.png') %>" alt=""><%= &subs::ui('Private') %></button>
@@ -336,6 +345,7 @@
 	<% if (defined $error && length $error) { %>
 		<p class="office_error"><%= &subs::ui($error) %></p>
 	<% } %>
+	<div id="office_search_results" hidden></div>
 	<div class="office_body">
 		<div class="office_main">
 			<div class="office_selected">

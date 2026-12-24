@@ -269,6 +269,102 @@ sub office_document_list {
 # may be omitted to keep the stored ones). The conditional update is the
 # compare-and-swap: it lands only while the stored version is still the one
 # the caller read, so two prefork workers cannot both advance the head.
+# Every string a document model holds, in a stable order, for search. Image
+# sources and data URLs are skipped so a search never walks a megabyte of
+# base64, and the depth/length caps keep a hostile or huge model bounded.
+sub _model_text {
+	my ($node, $depth, $budget) = @_;
+	$depth = 0 unless defined $depth;
+	$budget = [ 200_000 ] unless ref $budget eq 'ARRAY';
+	return '' if !ref $node || $depth > 16 || $budget->[0] <= 0;
+	my @parts;
+	my $take = sub {
+		my ($text) = @_;
+		return '' unless defined $text && !ref $text;
+		return '' if $text =~ /^\s*data:/i;
+		$text = substr($text, 0, $budget->[0]);
+		$budget->[0] -= length $text;
+		return $text;
+	};
+	if (ref $node eq 'ARRAY') {
+		for my $item ( @{$node} ) {
+			last if $budget->[0] <= 0;
+			my $text = ref $item ? _model_text($item, $depth + 1, $budget) : $take->($item);
+			push @parts, $text if length $text;
+		}
+		return join ' ', @parts;
+	}
+	if (ref $node eq 'HASH') {
+		for my $key ( sort keys %{$node} ) {
+			next if $key eq 'src' || $key eq 'data' || $key eq 'image';
+			last if $budget->[0] <= 0;
+			my $value = $node->{$key};
+			my $text = ref $value ? _model_text($value, $depth + 1, $budget) : $take->($value);
+			push @parts, $text if length $text;
+		}
+	}
+	return join ' ', @parts;
+}
+
+sub _search_snippet {
+	my ($text, $needle) = @_;
+	return '' unless defined $text && length $text && defined $needle && length $needle;
+	my $at = index(lc $text, lc $needle);
+	return '' if $at < 0;
+	my $start = $at - 60;
+	$start = 0 if $start < 0;
+	my $piece = substr($text, $start, length($needle) + 120);
+	$piece =~ s/\s+/ /g;
+	$piece =~ s/^\s+|\s+$//g;
+	$piece = '...' . $piece if $start > 0;
+	$piece .= '...' if $start + length($piece) < length($text);
+	return $piece;
+}
+
+# Search house documents by title and model text. A sealed private document is
+# omitted entirely when the private grant is closed, so search cannot leak it.
+# Returns { ok, term, count, documents => [ { uuid, kind, title, version,
+# modified, visibility, snippet, in_title } ] }.
+sub office_document_search {
+	my ($term, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $q = defined $term && !ref $term ? $term : '';
+	$q =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'name the words to search for' } unless length $q;
+	return { ok => 0, error => 'the search words are too long' } if length $q > 200;
+	my $limit = $opts->{'limit'} && $opts->{'limit'} =~ /^\d+$/ ? 0 + $opts->{'limit'} : 50;
+	$limit = 50 if $limit < 1 || $limit > 200;
+	my $needle = lc $q;
+	my %filter;
+	$filter{'kind'} = $opts->{'kind'} if defined $opts->{'kind'} && !ref $opts->{'kind'} && length $opts->{'kind'};
+	my $listed = office_document_list(\%filter);
+	my @matches;
+	for my $summary ( @{$listed} ) {
+		last if @matches >= $limit;
+		next unless ref $summary eq 'HASH' && defined $summary->{'uuid'} && length $summary->{'uuid'};
+		my $sealed_private = ($summary->{'visibility'} // '') eq 'private' && $opts->{'sealed_private'};
+		next if $sealed_private;
+		my $doc = office_document_get($summary->{'uuid'});
+		next unless ref $doc eq 'HASH';
+		my $title = $doc->{'title'} // '';
+		my $in_title = index(lc $title, $needle) >= 0 ? 1 : 0;
+		my $text = _model_text($doc->{'model'});
+		my $snippet = $in_title ? '' : _search_snippet($text, $q);
+		next unless $in_title || length $snippet;
+		push @matches, {
+			uuid       => $doc->{'uuid'},
+			kind       => $doc->{'kind'} // '',
+			title      => $title,
+			version    => 0 + ($doc->{'version'} // 0),
+			modified   => $doc->{'modified'} // '',
+			visibility => $doc->{'visibility'} // '',
+			in_title   => $in_title,
+			snippet    => $snippet,
+		};
+	}
+	return { ok => 1, term => $q, count => scalar @matches, documents => \@matches };
+}
+
 sub office_document_save {
 	my ($doc, $expected_version, $opts) = @_;
 	return { ok => 0, error => 'a save needs a document object' } unless ref $doc eq 'HASH';

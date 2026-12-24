@@ -828,8 +828,9 @@ PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy wi
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
 asset-backed image uploads are in the tree; remaining named work lives in Phase 5
-(sync/conflict review, search/templates and asset GC), and revision retention is configurable
-from the Office window (5–500, default 50).
+(sync/conflict review, templates, asset GC and Guide actions' live behaviour). Document search and
+revision retention are in: the Office ribbon searches house documents by title and text, and the
+Office window keeps 5–500 revisions per document (default 50).
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
@@ -840,7 +841,10 @@ close-out note above.)*
 
 - Private and sealed documents; padlock behaviour; sealed exports.
 - Sync and remote reads; conflict review in the window.
-- Search across documents and their text; templates.
+- Search across documents and their text; templates. *(Search landed: `office_document_search` in
+  `JawnOS::Office::Store` matches title and model text, `GET /manager/office_app/search`
+  serves it, and the ribbon's **Search documents** field opens a result in the window; a private
+  document is omitted while the private grant is closed. Templates remain.)*
 - Guide/Coding capabilities: create a document, fill a template, import a file, export a copy.
   Import remains sandboxed; the agent never bypasses the trust gate. *(Landed 2026-12-10:
   five `office_app` app actions — `documents`, `variables`, `create`, `import`, `export` — with
@@ -945,7 +949,8 @@ t/office-revisions.t                     version checks and conflicts
    and the shared read-only notice are landed; `t/office-phase0.t` holds them.
 2. **Phase 1's first slice and the PDF surface are in the tree.** The Office window, the
    DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
-   landed; the PPTX preview joins Phase 4.
+   landed; the PPTX preview joins Phase 4. Document search (`GET /manager/office_app/search`)
+   and configurable revision retention are now in the Office window.
 3. **Phase 2's document core, CSV round-trip, editable grid, formula engine (Group A,
    text/date, lookups), number formats, cell menu, XLSX import/export and grid features
    (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).

@@ -48,6 +48,87 @@ $(document).on('change', '#office_retention', function() {
 	});
 });
 
+// Search across house documents by title and model text. Results open the
+// document in the current window; a private document is omitted while the
+// private grant is closed.
+var officeSearchTimer = null;
+
+function officeSearchPaint(response, win) {
+	var box = officePick('#office_search_results');
+	if (!box.length) { return; }
+	box.empty();
+	var docs = response && Array.isArray(response.documents) ? response.documents : [];
+	if (!docs.length) {
+		box.append($('<div>', { 'class': 'office_search_empty', text: jawnosT('No documents match.') }));
+		box.removeAttr('hidden');
+		officeWindowBind(win);
+		return;
+	}
+	docs.forEach(function(doc) {
+		if (!doc || !doc.uuid) { return; }
+		var row = $('<button>', {
+			type: 'button',
+			'class': 'office_search_row hover',
+			'data-uuid': doc.uuid,
+			'data-kind': doc.kind || ''
+		});
+		row.append($('<strong>', { text: doc.title || jawnosT('Untitled document') }));
+		var meta = String(doc.kind || '');
+		if (doc.snippet) { meta += (meta ? ' · ' : '') + String(doc.snippet); }
+		if (meta) { row.append($('<span>', { text: meta })); }
+		box.append(row);
+	});
+	box.removeAttr('hidden');
+	officeWindowBind(win);
+}
+
+function officeSearchRun(win) {
+	var input = officePick('#office_search');
+	var term = String(input.val() || '').trim();
+	var box = officePick('#office_search_results');
+	if (!term) {
+		box.empty().attr('hidden', 'hidden');
+		return;
+	}
+	$.ajax({
+		url: '/manager/office_app/search',
+		type: 'GET',
+		dataType: 'json',
+		data: { q: term },
+		success: function(response) {
+			if (String(officePick('#office_search').val() || '').trim() === term) {
+				officeSearchPaint(response, win);
+			}
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The search could not run.');
+			officeStatus(message, true, win);
+		}
+	});
+}
+
+$(document).on('input', '#office_search', function() {
+	var win = officeWindowBind(this);
+	if (officeSearchTimer) { clearTimeout(officeSearchTimer); }
+	officeSearchTimer = setTimeout(function() { officeSearchRun(win); }, 220);
+});
+
+$(document).on('keydown', '#office_search', function(e) {
+	if (e.key === 'Escape') {
+		officePick('#office_search_results').empty().attr('hidden', 'hidden');
+		$(this).val('');
+	}
+});
+
+$(document).on('click', '.office_search_row', function() {
+	var win = officeWindowBind(this);
+	var uuid = String($(this).attr('data-uuid') || '');
+	var kind = String($(this).attr('data-kind') || '');
+	officePick('#office_search_results').empty().attr('hidden', 'hidden');
+	officePick('#office_search').val('');
+	if (uuid) { officeOpenHouseDocument(uuid, kind, win); }
+});
+
 // Phase 3/5: Replace attachment is a confirmed second press; the export
 // route first writes the new file as a revision of this document, then this
 // route re-reads the appointment and swaps only the named descriptor.

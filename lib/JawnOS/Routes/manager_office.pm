@@ -37,6 +37,7 @@ sub routes {
 	[99976, 'post', '/manager/office_app/asset', 'action_99976'],
 	[99977, 'get', '/manager/office_app/asset', 'action_99977'],
 	[99984, 'post', '/manager/office_app/retention', 'action_99984'],
+	[99985, 'get', '/manager/office_app/search', 'action_99985'],
 	);
 }
 
