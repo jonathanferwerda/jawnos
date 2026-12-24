@@ -61,6 +61,15 @@ pub enum AlignItems {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextTransform {
+    #[default]
+    None,
+    Uppercase,
+    Lowercase,
+    Capitalize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BoxSizing {
     #[default]
     ContentBox,
@@ -239,6 +248,8 @@ pub struct ComputedStyle {
     /// Text scale for `jawn-ui`'s 7px bitmap font (font-size / 7, at least 1).
     pub font_scale: i32,
     pub text_align: TextAlign,
+    /// `text-transform` applied when text is collected for layout (inherited).
+    pub text_transform: TextTransform,
     pub margin: Edges,
     /// Percentage halves of the `margin` sides, resolved against the containing
     /// block's content width; `0` means the side names no percentage.
@@ -314,6 +325,7 @@ impl ComputedStyle {
             background: None,
             font_scale: 1,
             text_align: TextAlign::Left,
+            text_transform: TextTransform::None,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -358,6 +370,7 @@ impl ComputedStyle {
             background: None,
             font_scale: inherited.font_scale,
             text_align: inherited.text_align,
+            text_transform: inherited.text_transform,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -697,6 +710,13 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "left" | "start" => style.text_align = TextAlign::Left,
             "center" => style.text_align = TextAlign::Center,
             "right" | "end" => style.text_align = TextAlign::Right,
+            _ => {}
+        },
+        "text-transform" => match value.to_ascii_lowercase().as_str() {
+            "uppercase" => style.text_transform = TextTransform::Uppercase,
+            "lowercase" => style.text_transform = TextTransform::Lowercase,
+            "capitalize" => style.text_transform = TextTransform::Capitalize,
+            "none" => style.text_transform = TextTransform::None,
             _ => {}
         },
         "margin" => {
@@ -1426,6 +1446,43 @@ mod tests {
 
     fn style_sheet_empty() -> StyleSheet {
         StyleSheet::default()
+    }
+
+    #[test]
+    fn parses_text_transform_and_inherits_it() {
+        let sheet = StyleSheet::parse(
+            ".u { text-transform: uppercase } .l { text-transform: lowercase } .c { text-transform: capitalize } .n { text-transform: none }",
+        );
+        let upper = compute_style(
+            &el("p", &[("class", "u")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(upper.text_transform, TextTransform::Uppercase);
+        let inherited = ComputedStyle::for_tag("span", &upper);
+        assert_eq!(inherited.text_transform, TextTransform::Uppercase);
+        let lower = compute_style(
+            &el("p", &[("class", "l")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(lower.text_transform, TextTransform::Lowercase);
+        let capitalize = compute_style(
+            &el("p", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(capitalize.text_transform, TextTransform::Capitalize);
+        let none = compute_style(
+            &el("p", &[("class", "n")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(none.text_transform, TextTransform::None);
     }
 
     #[test]

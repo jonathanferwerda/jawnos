@@ -754,4 +754,14 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 box-sizing and height limits landed 2026-12-23/,
 	'and the acceptance plan records sizing');
 
+like(read_file("$crate/src/style.rs"), qr/pub enum TextTransform/,
+	'text-transform is modelled');
+like(read_file("$crate/src/layout.rs"), qr/fn apply_text_transform/,
+	'and applied to collected text');
+like($doc, qr/A3 text-transform landed 2026-12-23/,
+	'and the design note records text-transform');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text-transform landed 2026-12-23/,
+	'and the acceptance plan records text-transform');
+
 done_testing();

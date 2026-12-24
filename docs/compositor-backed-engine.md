@@ -1261,6 +1261,13 @@ channel) remain.
   crate's sizing tests (`parses_box_sizing_and_min_max_height`,
   `border_box_width_includes_padding_and_border`,
   `min_and_max_height_clamp_the_box`) and `t/2105-jawn-web-engine.t`.
+- **A3 text-transform landed 2026-12-23:** `src/style.rs` parses and inherits
+  `text-transform` (`uppercase`, `lowercase`, `capitalize`, `none`);
+  `src/layout.rs` applies it when text is collected for blocks, inline spans,
+  flex and grid items. Tests: the crate's text-transform tests
+  (`parses_text_transform_and_inherits_it`,
+  `text_transform_changes_painted_text_and_inherits`) and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,

@@ -21,7 +21,7 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BoxSizing, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
-    FloatSide, GridTrack, JustifyContent, Length, Position,
+    FloatSide, GridTrack, JustifyContent, Length, Position, TextTransform,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -447,7 +447,7 @@ impl<'a> Layout<'a> {
             match child {
                 HtmlNode::Text(text) => {
                     inline.push(InlineItem::Text(
-                        text.clone(),
+                        apply_text_transform(text, parent_style.text_transform),
                         parent_style.color,
                         parent_style.font_scale,
                         None,
@@ -936,7 +936,7 @@ impl<'a> Layout<'a> {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
-                            text.clone(),
+                            apply_text_transform(text, sized.text_transform),
                             sized.color,
                             sized.font_scale,
                             None,
@@ -1016,7 +1016,7 @@ impl<'a> Layout<'a> {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
-                            text.clone(),
+                            apply_text_transform(text, item.style.text_transform),
                             item.style.color,
                             item.style.font_scale,
                             None,
@@ -1364,7 +1364,7 @@ impl<'a> Layout<'a> {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
-                            text.clone(),
+                            apply_text_transform(text, sized.text_transform),
                             sized.color,
                             sized.font_scale,
                             None,
@@ -1429,7 +1429,7 @@ impl<'a> Layout<'a> {
                         let mut scratch = Vec::new();
                         layout_inline(
                             &[InlineItem::Text(
-                                text.clone(),
+                                apply_text_transform(text, item.style.text_transform),
                                 item.style.color,
                                 item.style.font_scale,
                                 None,
@@ -1503,7 +1503,7 @@ impl<'a> Layout<'a> {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
-                            text.clone(),
+                            apply_text_transform(text, item_style.text_transform),
                             item_style.color,
                             item_style.font_scale,
                             None,
@@ -1630,7 +1630,7 @@ impl<'a> Layout<'a> {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
-                            text.clone(),
+                            apply_text_transform(text, item.style.text_transform),
                             item.style.color,
                             item.style.font_scale,
                             None,
@@ -1683,7 +1683,7 @@ impl<'a> Layout<'a> {
         for child in &element.children {
             match child {
                 HtmlNode::Text(text) => out.push(InlineItem::Text(
-                    text.clone(),
+                    apply_text_transform(text, style.text_transform),
                     style.color,
                     style.font_scale,
                     Some(span),
@@ -1937,6 +1937,27 @@ fn paint_border(
             Rect::new(box_x + box_width - border.right, box_y, border.right, box_height),
             color,
         ));
+    }
+}
+
+fn apply_text_transform(text: &str, transform: TextTransform) -> String {
+    match transform {
+        TextTransform::None => text.to_string(),
+        TextTransform::Uppercase => text.to_uppercase(),
+        TextTransform::Lowercase => text.to_lowercase(),
+        TextTransform::Capitalize => {
+            let mut out = String::with_capacity(text.len());
+            let mut start = true;
+            for ch in text.chars() {
+                if start && ch.is_alphabetic() {
+                    out.extend(ch.to_uppercase());
+                } else {
+                    out.push(ch);
+                }
+                start = ch.is_whitespace();
+            }
+            out
+        }
     }
 }
 
@@ -2866,6 +2887,26 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn text_transform_changes_painted_text_and_inherits() {
+        let document = parse(
+            "<p class=\"u\">hello <span>world</span></p><p class=\"l\">HELLO</p><p class=\"c\">hello there</p>",
+        );
+        let sheet = StyleSheet::parse(
+            ".u { text-transform: uppercase } .l { text-transform: lowercase } .c { text-transform: capitalize }",
+        );
+        let scene = render_scene(&document, &sheet, 100, 60);
+        let texts: Vec<String> = scene_text_nodes(&scene)
+            .into_iter()
+            .map(|(_, text, ..)| text)
+            .collect();
+        assert!(texts.iter().any(|text| text == "HELLO"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "WORLD"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "hello"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "Hello"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "There"), "{texts:?}");
     }
 
     #[test]

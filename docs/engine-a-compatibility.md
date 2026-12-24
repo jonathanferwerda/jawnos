@@ -381,6 +381,8 @@ is green; their builds are comparisons, not the base.
    **A3 box-sizing and height limits landed 2026-12-23:** `box-sizing:
    border-box` includes padding/border in declared widths and `min-height`/
    `max-height` clamp content heights.
+   **A3 text-transform landed 2026-12-23:** `text-transform` is parsed and
+   inherited and applied to block, inline, flex and grid text.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
