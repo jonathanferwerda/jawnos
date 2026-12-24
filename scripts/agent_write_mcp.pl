@@ -3324,6 +3324,25 @@ sub spawn_write_ok {
 	my ($abs, $root, $rel) = resolve_read_path($path);
 	return 0 unless defined $abs && length $abs;
 	$rel = spawn_norm_path($rel);
+	# An absolute restored path keeps its checkout prefix after the leading
+	# slash is stripped, so the start-anchored $raw deny misses a primary-rooted
+	# release/runtime path. Re-check the deny entries on the resolved
+	# checkout-relative path. READ_FORBIDDEN already refused secrets, and
+	# worktree paths keep their .worktrees/<task>/ prefix so tracked source
+	# directories stay editable there.
+	my $repo_rel = $abs;
+	if (defined $PRIMARY_REAL && length $PRIMARY_REAL) {
+		if ($repo_rel eq $PRIMARY_REAL) {
+			$repo_rel = '';
+		} elsif (index($repo_rel, "$PRIMARY_REAL/") == 0) {
+			$repo_rel = substr($repo_rel, length($PRIMARY_REAL) + 1);
+		}
+	}
+	$repo_rel = spawn_norm_path($repo_rel);
+	foreach my $d (@deny) {
+		return 0 if $repo_rel eq $d || index($repo_rel, "$d/") == 0;
+	}
+	return 0 if $repo_rel eq '.shots/ticket.txt';
 	foreach my $allowed (@$paths) {
 		next unless length $allowed;
 		return 1 if $allowed eq '.';

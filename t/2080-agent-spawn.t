@@ -145,6 +145,12 @@ elsif ($mode eq 'write' || $mode eq 'write_outside' || $mode eq 'read_write') {
 		? $plain->encode({ action => 'write', path => '.worktrees/task/lib/Out.pm', content => "package Out;\n1;\n" })
 		: $plain->encode({ action => 'done', text => 'OBS:' . $last });
 }
+elsif ($mode eq 'write_absolute_denied') {
+	my $target = defined $ENV{'SPAWN_FAKE_PATH'} ? $ENV{'SPAWN_FAKE_PATH'} : '';
+	$text = $turns == 0
+		? $plain->encode({ action => 'write', path => $target, content => "package Denied;\n1;\n" })
+		: $plain->encode({ action => 'done', text => 'OBS:' . $last });
+}
 elsif ($mode eq 'run_blocked' || $mode eq 'run_git') {
 	my $cmd = $mode eq 'run_git' ? 'git commit -am x' : 'perl scripts/restart.pl';
 	$text = $turns == 0
@@ -405,6 +411,21 @@ like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restart
 	is($r->{result}{isError}, 0, 'out-of-scope write attempt still completes');
 	like($r->{result}{content}[0]{text} // '', qr/not one of this subagent's allowed paths/, 'out-of-scope write is refused');
 	ok(!-e "$wt/lib/Out.pm", 'out-of-scope write wrote nothing');
+}
+
+# --- an absolute primary path to a denied release dir is refused even in . scope
+{
+	my $denied = "$repo/desktop/mkosi/agent-deny-test.txt";
+	unlink $denied;
+	my ($c, $r) = spawn_call(50, {
+		task => 'Write the image build file.',
+		scope => 'write',
+		paths => ['.'],
+	}, 'write_absolute_denied', { SPAWN_FAKE_PATH => $denied });
+	is($r->{result}{isError}, 0, 'absolute denied write attempt still completes');
+	like($r->{result}{content}[0]{text} // '', qr/not one of this subagent's allowed paths/,
+		'absolute primary release path is canonicalized and denied in . scope');
+	ok(!-e $denied, 'denied absolute path wrote nothing');
 }
 
 # --- run refuses shipping and restarting commands ----------------------------
