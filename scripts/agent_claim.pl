@@ -43,8 +43,9 @@
 # conflict and records the claim ids it overrode. Agents can leave each other a
 # message with `message --to <claim-id|task|agent> --text TEXT` and read their
 # inbox with `inbox [--all]`; messages live beside claims in messages/. A
-# message with --priority high is also delivered once by the MCP server: an
-# unread high-priority note is appended to the recipient's next tool result.
+# message with --priority high is delivered once to its recipient (MCP or
+# Coding agent) and one with --priority emergency is broadcast to every agent
+# on its next tool result; --to may be omitted for an emergency.
 # release --worktree PATH is the system path the lander and worktree_gc use
 # after removing a worktree.
 #
@@ -178,7 +179,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--agent ID] [--force]
   perl scripts/agent_claim.pl prune [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl message --to TARGET --text TEXT
-                                    [--priority normal|high] [--agent ID]
+                                    [--priority normal|high|emergency] [--agent ID]
+                                    (--to may be omitted when priority emergency)
   perl scripts/agent_claim.pl inbox [--all] [--agent ID] [--json]
 
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
@@ -192,8 +194,10 @@ their paths --shared (a recognized shared co-edit, reported as a shared
 overlap). One-sided --shared does not admit overlap. release with no selector removes this worktree's
 claim; --worktree PATH removes the claim of that worktree (the path the lander
 and worktree_gc use); prune removes stale ones. message leaves a note for a
-claim id, task or agent; --priority high (default normal) also makes the MCP
-server append the unread note once to the recipient's next tool result. inbox
+claim id, task or agent; --priority high (default normal) appends the unread
+note once to the recipient's next tool result, and --priority emergency
+broadcasts it to every agent except the sender on its next tool result
+(--to, default all, is kept only as the note's target record). inbox
 prints messages addressed to this agent or this worktree's claims (--all shows
 every message). warn is the read-only
 heads-up a write calls: it lists every other worktree's active claim that
@@ -956,9 +960,11 @@ sub cmd_message {
 	my $text = defined $opt{'text'} ? $opt{'text'} : '';
 	my $priority = defined $opt{'priority'} && length $opt{'priority'} ? lc $opt{'priority'} : 'normal';
 	$priority =~ s/^\s+|\s+$//g;
+	fail(2, 'priority must be normal, high or emergency')
+		unless $priority eq 'normal' || $priority eq 'high' || $priority eq 'emergency';
+	$to = 'all' if $priority eq 'emergency' && !length $to;
 	fail(2, 'message wants --to <claim-id|task|agent>') unless length $to;
 	fail(2, 'message wants --text "the change"') unless length $text;
-	fail(2, 'priority must be normal or high') unless $priority eq 'normal' || $priority eq 'high';
 	my $msg;
 	with_lock($dir, sub {
 		my $ttl = ttl($opt{'ttl'});
@@ -991,12 +997,14 @@ sub cmd_message {
 		return;
 	}
 	print 'message ', $msg->{'id'}, '  ', $msg->{'from'}, ' -> ', $msg->{'to'}, "\n";
-	print '  priority: high', "\n" if $msg->{'priority'} eq 'high';
+	print '  priority: ', $msg->{'priority'}, (($msg->{'priority'} // '') eq 'emergency' ? ' (broadcast to all)' : ''), "\n"
+		if ($msg->{'priority'} // 'normal') ne 'normal';
 	print '  text: ', $msg->{'text'}, "\n";
 }
 
 sub inbox_matches {
 	my ($m, $agent, $mine_ids, $mine_tasks) = @_;
+	return 1 if ($m->{'priority'} // '') eq 'emergency';
 	my $to = $m->{'to'} // '';
 	return 1 if $to eq $agent;
 	return 1 if $mine_ids->{$to};
@@ -1045,7 +1053,8 @@ sub cmd_inbox {
 	}
 	for my $m (@selected) {
 		my $age = age_text(time - ($m->{'time'} // time));
-		my $tag = ($m->{'priority'} // '') eq 'high' ? '[high] ' : '';
+		my $prio = $m->{'priority'} // 'normal';
+		my $tag = $prio eq 'emergency' ? '[emergency] ' : ($prio eq 'high' ? '[high] ' : '');
 		print $m->{'id'}, '  ', $tag, $age, ' ago  ', ($m->{'from'} // '?'), ' -> ', ($m->{'to'} // '?'), "\n";
 		print '  ', ($m->{'text'} // ''), "\n";
 	}

@@ -165,10 +165,11 @@ Tools:
   (default: this MCP label and the thread privacy scope, so two threads on the
   box do not read as one agent), `id`, `force`, `ttl` (seconds; default 12h),
   `worktree` (a `.worktrees/<task>` name) or `cwd` (a repo folder or worktree
-  root). `action: message` takes `to` (claim id, task or agent), `text`
-  (the change being made) and `priority` (`normal`, the default, or `high`:
-  an unread high-priority note is appended once to the recipient's next jawnos
-  tool result) and writes a note for the other agent's inbox. Wraps
+  root). `action: message` takes `to` (claim id, task or agent; optional for
+  `emergency`, defaulting to `all`), `text` (the change being made) and
+  `priority` (`normal`, the default; `high` appends the unread note once to the
+  recipient's next jawnos tool result; `emergency` broadcasts it to every other
+  agent the same way) and writes a note for the other agent's inbox. Wraps
   `scripts/agent_claim.pl`; a claim is keyed to the worktree, so pass
   `worktree`, `cwd` or worktree-prefixed paths when working in a worktree, or
   it lands on the primary checkout. A non-hot, non-prose path overlap with another live
@@ -186,22 +187,25 @@ Tools:
   when a live claim overlaps a non-hot, non-prose path (unless both sides are
   shared); hot-file and doc/prose overlaps are reported and allowed;
   `prune` removes stale claims; `inbox` prints messages addressed to this agent
-  or this worktree's claims, and a high-priority unread note is also appended
-  once to this agent's next jawnos tool result. Wraps `scripts/agent_claim.pl`
-  and the output is privacy filtered.
+  or this worktree's claims, and a high-priority or emergency unread note is
+  also appended once to this agent's next jawnos tool result. Wraps
+  `scripts/agent_claim.pl` and the output is privacy filtered.
 
-  High-priority message delivery: after a tool result is built, the server
-  appends at most one compact suffix (`[claim board] unread high-priority
-  message: #id from who (age): text`, privacy filtered) for each unread
-  high-priority note addressed to the calling agent id (the MCP label and
-  thread privacy scope, matching `to` or the `to_agents` resolved when the
-  message was sent), then records the id in
+  High-priority and emergency delivery: after a tool result is built, the server
+  appends at most one compact suffix (`[claim board] ...`, privacy filtered) for
+  each unread high-priority note addressed to the calling agent id (the MCP
+  label and thread privacy scope, matching `to` or the `to_agents` resolved when
+  the message was sent) and for each emergency note, which every agent except
+  its sender receives; then it records the id in
   `<git-common-dir>/agent-claims/delivered/<sha1(agent)>.json` so a restarted
-  server does not repeat it. An `inbox` call marks the high notes it prints
-  delivered without adding the suffix. Normal messages are never appended. The
-  check is one `stat` of the messages dir per tool result; message files are
-  parsed once per process, and nothing is written or appended unless a
-  high-priority note is unread.
+  server does not repeat it. An `inbox` call marks the high/emergency notes
+  it prints delivered without adding the suffix. Normal messages are never
+  appended. The matching, suffix and delivered-state helpers live in
+  `lib/JawnOS/Domain/ClaimMessages.pm`, shared with the Coding agent. The check
+  is one `stat` of the messages dir per tool result; message files are parsed
+  once per process, and nothing is written or appended unless a note is unread;
+  the Coding agent shares the same rules and sees the note on its next
+  observation (its run identity is `coding-agent/<thread privacy scope>`).
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the

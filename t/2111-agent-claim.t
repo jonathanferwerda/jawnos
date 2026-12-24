@@ -375,7 +375,23 @@ like($out, qr/\[high\][^\n]*agent-a -> 00000002/, 'inbox marks the high-priority
 like($out, qr/stop and coordinate/, 'inbox shows the high-priority text');
 ($rc, $out) = claim_cmd($two, 'message', '--to', '00000002', '--text', 'x', '--priority', 'urgent');
 is($rc, 2, 'unknown priority is refused');
-like($out, qr/priority must be normal or high/, 'refusal names the choices');
+like($out, qr/priority must be normal, high or emergency/, 'refusal names the choices');
+
+# 16. Emergency broadcasts to every agent; --to is optional.
+($rc, $out) = claim_cmd($two, 'message', '--text', 'stop everything', '--agent', 'agent-a', '--priority', 'emergency');
+is($rc, 0, 'emergency message sends without --to');
+like($out, qr/priority: emergency \(broadcast to all\)/, 'message reports the broadcast');
+my $m_em = json_file("$claims/messages/00000004.json");
+is($m_em->{'priority'}, 'emergency', 'emergency priority stored');
+is($m_em->{'to'}, 'all', 'emergency defaults its to to all');
+($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-z');
+like($out, qr/\[emergency\][^\n]*agent-a -> all/, 'inbox shows an emergency to an unrelated agent');
+like($out, qr/stop everything/, 'inbox shows the emergency text');
+unlike($out, qr/agent note/, 'inbox still hides unrelated normal notes');
+($rc, $out) = claim_cmd($repo, 'inbox', '--all', '--json');
+my $all_em = $JSON->decode($out);
+my ($em_json) = grep { ($_->{'id'} // '') eq '00000004' } @{ $all_em->{'messages'} };
+is($em_json->{'priority'}, 'emergency', 'inbox json carries the emergency priority');
 
 # 16. Doc/prose paths are shared like hot files: overlap is reported, never refused.
 my $doc_a = "$repo/.worktrees/doc-a";

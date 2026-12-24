@@ -71,8 +71,9 @@ embedding endpoint, so a local Ollama embedding call is untouched.
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_tests` and `jawnos_run`; all output
   is filtered. `jawnos_tests` lists or runs scoped tests and `jawnos_run` is the filtered
   shell for ad-hoc audits/commands. Claim-board output (`jawnos_claim`, `jawnos_claims`) and
-  the unread high-priority message text appended to a tool result are filtered in the
-  recipient's scope.
+  the unread high-priority/emergency message text appended to a tool result are filtered in the
+  recipient's scope; the Coding agent appends the same note to its observation and the wire
+  filter covers it with the rest of the prompt.
   One filter state per MCP process lets `jawnos_write`/`jawnos_patch` restore
   placeholders before writing, so an agent can edit a filtered file without
   ever seeing the hidden term. Restored write paths are canonicalized to a

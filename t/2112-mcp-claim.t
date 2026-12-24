@@ -66,6 +66,8 @@ copy("$root/scripts/agent_claim.pl", "$repo/scripts/agent_claim.pl")
 chmod(0755, "$repo/scripts/agent_claim.pl");
 copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
 	or die "copy PrivacyFilter.pm: $!";
+copy("$root/lib/JawnOS/Domain/ClaimMessages.pm", "$repo/lib/JawnOS/Domain/ClaimMessages.pm")
+	or die "copy ClaimMessages.pm: $!";
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'claim-test@example.test');
@@ -378,7 +380,7 @@ unlike($inbox2, qr/\[claim board\]/, 'inbox that read a high message gets no suf
 my $read4 = $m5->[9]{result}{content}[0]{text} // '';
 unlike($read4, qr/urgent: stop before landing/, 'a high message read in inbox is not delivered again');
 ok($m5->[10]{error}, 'unknown priority is a JSON-RPC error');
-like($m5->[10]{error}{message} // '', qr/priority must be normal or high/, 'and names the choices');
+like($m5->[10]{error}{message} // '', qr/priority must be normal, high or emergency/, 'and names the choices');
 
 # A fresh server process does not redeliver a message already marked delivered.
 my ($rc6, $m6, $e6) = run_mcp_steps($repo,
@@ -402,5 +404,35 @@ my ($rc7, $m7, $e7) = run_mcp_steps($repo,
 is($rc7, 0, 'delivered-state session exits 0') or diag("stderr: $e7");
 my $read7 = $m7->[0]{result}{content}[0]{text} // '';
 unlike($read7, qr/\[claim board\]/, 'a later process does not redeliver a marked message');
+
+# Emergency broadcasts to every agent, even one with no claim, and is not
+# echoed back to the sender; --to is optional.
+my ($rc8, $m8, $e8) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'message', priority => 'emergency',
+		text => 'all hands: stop landing', scope => 'piggyscopeB',
+	}),
+	call(2, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+	call(3, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+	call(4, 'jawnos_read', { path => 'README', scope => 'piggyscopeB' }),
+	call(5, 'jawnos_read', { path => 'README', scope => 'piggyscopeC' }),
+	call(6, 'jawnos_claims', { action => 'inbox', scope => 'piggyscopeC' }),
+);
+is($rc8, 0, 'emergency MCP session exits 0') or diag("stderr: $e8");
+my $em_msg = $m8->[0]{result}{content}[0]{text} // '';
+is($m8->[0]{result}{isError}, 0, 'emergency message action succeeds');
+like($em_msg, qr/priority: emergency \(broadcast to all\)/, 'message reports the broadcast');
+my $em_a = $m8->[1]{result}{content}[0]{text} // '';
+like($em_a, qr/\[claim board\] EMERGENCY broadcast:/, 'an emergency rides on another agent\'s tool result');
+like($em_a, qr/\[emergency\].*all hands: stop landing/, 'with its text and marker');
+my $em_a2 = $m8->[2]{result}{content}[0]{text} // '';
+unlike($em_a2, qr/\[claim board\]/, 'delivered once to that agent');
+my $em_b = $m8->[3]{result}{content}[0]{text} // '';
+unlike($em_b, qr/all hands: stop landing/, 'the sender is not echoed its own broadcast');
+my $em_c = $m8->[4]{result}{content}[0]{text} // '';
+like($em_c, qr/all hands: stop landing/, 'an agent with no claim also receives it');
+my $em_inbox = $m8->[5]{result}{content}[0]{text} // '';
+like($em_inbox, qr/\[emergency\][^\n]*piggyscopeB -> all/, 'inbox shows the emergency to an unaddressed agent');
+unlike($em_inbox, qr/\[claim board\]/, 'inbox that read the emergency gets no suffix');
 
 done_testing;

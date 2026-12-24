@@ -3946,6 +3946,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $why = defined $what && length $what ? "$what" : 'long tool';
 		return sub { $ping->($why) };
 	};
+	# The agent id a child shell tags itself with on the claim board: the
+	# thread's own Coding identity, matching coding_run_job's message pickup.
+	my $claim_scope = (ref $opt eq 'HASH' && defined $opt->{'privacy_scope'} && !ref $opt->{'privacy_scope'})
+		? "$opt->{'privacy_scope'}" : '';
 	# The primary checkout is read-only for agents at every access level:
 	# a write there cannot be landed over and blocks other landings. The
 	# run's worktree is where writes belong; .shots/ scratch and gitignored
@@ -4453,8 +4457,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $repo = coding_repo();
 		my @args = ($^X, "$repo/scripts/where.pl", $name);
 		push @args, '--body' if $action->{'body'};
-		local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
-			? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
+		local $ENV{'JAWNOS_AGENT'} = &subs::coding_claim_agent($claim_scope);
 		my ($out) = $coding_tool_run->(\@args, 30, $repo);
 		$out = $coding_tool_cap->($out);
 		return $out =~ /\S/ ? $out : '(not found)';
@@ -4838,8 +4841,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			}
 			# where.pl names the help topic a file is covered by, when one is.
 			if (length $top_path && -f "$repo/scripts/where.pl") {
-				local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
-					? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
+				local $ENV{'JAWNOS_AGENT'} = &subs::coding_claim_agent($claim_scope);
 				my ($wout) = $coding_tool_run->(
 					[ $^X, "$repo/scripts/where.pl", $top_path ], 30, $repo);
 				my $lead;
@@ -5157,8 +5159,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# the run whitelist refuses the model adding the flag itself.
 		$cmd = &subs::coding_run_command($cmd);
 		my $repo = coding_repo();
-		local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
-			? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
+		local $ENV{'JAWNOS_AGENT'} = &subs::coding_claim_agent($claim_scope);
 		my ($out) = $coding_tool_run->([ '/bin/sh', '-c', $cmd ], 0, $repo, $ping_tick->('long run'));
 		$out = '' unless defined $out;
 		$out = &subs::coding_text_chars($out);
@@ -5226,8 +5227,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# the frame the terminal console shows and, asked to capture, hands the
 		# output back to the agent. The worktree is the working folder.
 		my $out = eval {
-			local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
-				? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
+			local $ENV{'JAWNOS_AGENT'} = &subs::coding_claim_agent($claim_scope);
 			my %run_opts = (
 				terminal => 1,
 				capture  => 1,

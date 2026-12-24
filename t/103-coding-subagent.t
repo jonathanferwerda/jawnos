@@ -384,6 +384,9 @@ sub run_fake_job {
 		};
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
+		# Keep the shared claim board out of the test run: a real /home checkout
+		# may hold messages for another thread.
+		local *subs::claim_message_common_dir = sub { '/nonexistent-claim-common' };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
@@ -682,6 +685,9 @@ sub run_fake_job {
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
+		# Keep the shared claim board out of the test run: a real /home checkout
+		# may hold messages for another thread.
+		local *subs::claim_message_common_dir = sub { '/nonexistent-claim-common' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
 			# A keep-warm ping is not a turn and must not advance the script.
@@ -787,6 +793,9 @@ sub run_fake_job {
 		};
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
+		# Keep the shared claim board out of the test run: a real /home checkout
+		# may hold messages for another thread.
+		local *subs::claim_message_common_dir = sub { '/nonexistent-claim-common' };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;

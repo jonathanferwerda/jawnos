@@ -70,7 +70,9 @@ The visible product, using today's run API.
 - `[x]` Inline guard: `codingChatArmAll` skips `.coding_chat[inline]` so the
   IDE panel is never floated.
 - Touch: `lib/JawnOS/Domain/Coding.pm`, `public/js/manager/coding/02_panels.js`,
-  `t/103-coding-subagent.t`.
+  `t/103-coding-subagent.t`. The subagent harness also isolates the shared claim
+  board (`claim_message_common_dir`), so a test run never reads another thread's
+  messages.
 
 ### Phase 3 — choose the host `[x]`
 

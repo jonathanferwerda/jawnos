@@ -1490,6 +1490,37 @@ sub coding_privacy_scope {
 	return substr(Digest::SHA::sha256_hex("jawnos-coding-scope\0" . $name), 0, 32);
 }
 
+# The agent id this Coding thread uses on the shared claim board: a run's
+# tool shells carry the same value in JAWNOS_AGENT (Manager::coding_execute),
+# and the run loop uses it to pick up unread notes on the next observation.
+# An inherited JAWNOS_AGENT wins, matching the child-tool convention.
+sub coding_claim_agent {
+	my ($scope) = @_;
+	my $env = $ENV{'JAWNOS_AGENT'};
+	return $env if defined $env && length $env;
+	$scope = defined $scope && !ref $scope ? "$scope" : '';
+	return length $scope ? "coding-agent/$scope" : 'coding-agent';
+}
+
+# Read the shared board's messages for unread high-priority or emergency notes
+# addressed to this agent (or broadcast to all) and return the compact suffix
+# to append to the turn's observation. The cache is per run, so each message
+# file is opened once; delivered ids are recorded per agent like the MCP server.
+sub coding_claim_messages_note {
+	my ($common, $agent, $cache) = @_;
+	return '' unless defined $common && length $common && defined $agent && length $agent;
+	my $msgs = eval {
+		&subs::claim_message_take({
+			messages_dir  => &subs::claim_message_messages_dir($common),
+			delivered_dir => &subs::claim_message_delivered_dir($common),
+			agent         => $agent,
+			cache         => $cache,
+		});
+	};
+	return '' unless ref $msgs eq 'ARRAY' && @$msgs;
+	return &subs::claim_message_suffix($msgs);
+}
+
 # One conversation's model, thinking and host choices. A conversation that never
 # chose any of them answers with the house's coding role, so an old thread keeps
 # behaving as it did and only a deliberate choice departs from the default.
@@ -5708,6 +5739,13 @@ sub coding_run_job {
 		# and tool calls, so the sealed placeholder vault keeps the same tokens
 		# across calls and across processes.
 		my $privacy_scope = &coding_privacy_scope($conversation);
+		my $claim_agent = &coding_claim_agent($privacy_scope);
+		my $claim_common = eval {
+			&subs::claim_message_common_dir(
+				defined $subs::coding_repo_override && length $subs::coding_repo_override
+					? $subs::coding_repo_override : &subs::coding_repo());
+		} // '';
+		my $claim_cache = {};
 		# The prior thread tells us whether this is a first ask or a follow-up. A
 		# follow-up already has the context, so the new hint is for a vague first
 		# ask; the carried window below decides if the prior hint stays.
@@ -6497,6 +6535,12 @@ sub coding_run_job {
 					}
 				}
 				}
+			}
+			# Unread high-priority or emergency claim-board notes ride on this
+			# turn's observation, so the next model call sees them once each.
+			if (length $claim_common) {
+				my $claim_note = eval { &coding_claim_messages_note($claim_common, $claim_agent, $claim_cache) } // '';
+				$obs = (defined $obs ? $obs : '') . $claim_note if length $claim_note;
 			}
 			my $tool_ms = int((Time::HiRes::time() - $tool_t0) * 1000);
 			# One step per batch item and per child, so a batch reads as the

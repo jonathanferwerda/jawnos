@@ -173,6 +173,9 @@ sub run_fake_job {
 		# The job reads the conversation folder, which expands ~ through home().
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
+		# Keep the shared claim board out of the test run: a real /home checkout
+		# may hold messages for another thread.
+		local *subs::claim_message_common_dir = sub { '/nonexistent-claim-common' };
 		local *subs::coding_run_turn_max = sub { $turn_max } if defined $turn_max;
 		local *subs::notes_status_set = sub { $note_seen = $_[0]; return 1 };
 		local *subs::ai_role_thinking_effective = sub { '' };
@@ -248,6 +251,39 @@ sub run_fake_job {
 		}
 		return ( $state{999} || {}, $job, $calls, $prompt, $note_seen, $run_seen, $pen_seen );
 	}
+
+# --- unread claim-board notes ride on the observation ------------------------
+{
+	local $ENV{'JAWNOS_AGENT'};
+	delete $ENV{'JAWNOS_AGENT'};
+	my $seen = '';
+	my $n = 0;
+	my $calls;
+	my $prompt = '';
+	{
+		no warnings 'redefine';
+		local *subs::coding_claim_messages_note = sub {
+			my ($common, $agent, $cache) = @_;
+			$seen = (defined $common ? $common : '') . '|' . (defined $agent ? $agent : '');
+			return "\n\n[claim board] unread high-priority message:\n  #00000001 from mcp:zed/x (1s ago): heads up";
+		};
+		my $thread = [];
+		my ($state, $job, $taken, $last_prompt) = run_fake_job(sub {
+			$n++;
+			return $n == 1
+				? ('{"action":"read","path":"AGENTS.md"}', undef)
+				: ('{"action":"done","text":"noted"}', undef);
+		}, undef, $thread);
+		$calls = $taken;
+		$prompt = $last_prompt;
+	}
+	like($seen, qr{^/nonexistent-claim-common\|coding-agent/\w+$},
+		'the run asks for notes as this thread\'s Coding agent id');
+	like($prompt, qr/OBSERVATION:[\s\S]*?\[claim board\] unread high-priority message:/,
+		'the note joins the tool observation the next model call sees');
+	like($prompt, qr/heads up/, 'with the message text');
+	is($calls, 2, 'the run still takes its two scripted turns');
+}
 
 # --- the room hears the run's answer ---------------------------------------
 {
