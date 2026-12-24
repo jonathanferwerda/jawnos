@@ -1206,10 +1206,17 @@ The remaining work, in order (check an item when it lands):
         device's brand/skin/remotes, and the climate face covers heat pumps, ACs and
         dehumidifiers. Sony SIRC is in (`v0.1.5085`); Samsung32/AC, RC5/RC6 and other non-NEC
         sets remain a protocol/learn follow-up.
-  - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
+  - [x] Record each device's address (IR blob/chip id or LAN host), capability set and whether
         it reports state.
-  - [ ] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a
+  - [x] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a
         manager-local device for hardware that lives on a peer.
+  - Record audit (2026-12-23, read-only store/code): every `stage_device` row carries its
+    address or chip id, capabilities and `state_scope`; the IR blasters are one-way with
+    host-scoped state and the video screen state arms through the mvo driver (send proof:
+    the 2026-12-10 entry above). The watch rows name their `relay_host` as active
+    `remote_machines` peers, and the general `devices` registry holds only the dev server,
+    so no manager-local device stands in for peer hardware. This audit performed no live
+    send and no store write.
 - [ ] **2. Lighting.** Add the PWM/light cue layer and the lighting engine (DMX/Art-Net/sACN),
   and the next vendor network adapter (Pioneer, Denon/Marantz or Sonos).
 - [ ] **3. Room matcher.** The alias index is in; room and device aliases still need the
