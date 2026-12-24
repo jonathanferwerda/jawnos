@@ -485,6 +485,11 @@ is green; their builds are comparisons, not the base.
    `DownloadManager::save_to_path`/`load_from_path` persist download history
    atomically and refuse malformed files; `Page::save_downloads`/`load_downloads`
    expose it.
+   **A4.2 microtasks and rejection reporting landed 2026-12-23:**
+   `TIMER_SHIM_JS` adds `queueMicrotask`; `src/rejections.rs` adds
+   `RejectionLog`/`Rejection` (dedupe, counts, caps), `__jawn_promise_reject`
+   and `Page.rejections`/`install_rejection_host_functions`/`take_rejections`.
+   Automatic VM rejection tracking remains.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

@@ -318,6 +318,12 @@ pub const TIMER_SHIM_JS: &str = r#"
       callback(Number(now));
     }
   };
+  if (typeof globalThis.queueMicrotask !== 'function') {
+    globalThis.queueMicrotask = function (handler) {
+      if (typeof handler !== 'function') return;
+      Promise.resolve().then(function () { handler(); });
+    };
+  }
 })();
 "#;
 
@@ -471,6 +477,7 @@ mod tests {
         install_host_functions(&queue, &mut runtime).unwrap();
         assert!(runtime.evals[0].contains("globalThis.setTimeout"));
         assert!(runtime.evals[0].contains("globalThis.requestAnimationFrame"));
+        assert!(runtime.evals[0].contains("globalThis.queueMicrotask"));
         assert_eq!(
             runtime
                 .call_global("__jawn_timer_set", &[1.0.into(), 0.0.into(), 0.0.into()])

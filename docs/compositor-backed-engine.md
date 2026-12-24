@@ -1536,9 +1536,18 @@ channel) remain.
   download tests (`downloads_persist_to_disk_and_load_back`,
   `corrupt_download_files_are_rejected_without_touching_state`) and
   `t/2105-jawn-web-engine.t`.
+- **A4.2 microtasks and rejection reporting landed 2026-12-23:**
+  `src/timers.rs` `TIMER_SHIM_JS` installs `queueMicrotask` over
+  `Promise.resolve().then`; `src/rejections.rs` adds `RejectionLog`/`Rejection`
+  (dedupe, repeat counts, 64-entry cap, 1 KiB reason cap),
+  `MICROTASK_SHIM_JS` (`__jawn_report_rejection`/`__jawn_promise_reject`) and
+  host functions; `Page` owns `rejections` with
+  `install_rejection_host_functions`/`take_rejections` wired into `run_page`.
+  Automatic VM promise-rejection tracking (SpiderMonkey/V8/`jawnjs` tracker
+  hook) remains.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (script watchdog/instruction budget,
-  unhandled-rejection console, layout-visible
+  layout-visible
   `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
   measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
   the long-term own runtime), CSS breadth, form control layout/focus/IME,

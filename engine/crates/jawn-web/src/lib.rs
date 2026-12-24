@@ -38,6 +38,7 @@ mod layout;
 mod modules;
 mod net;
 mod policy;
+mod rejections;
 mod route_bridge;
 mod routes;
 mod backend;
@@ -105,6 +106,10 @@ pub use routes::{
     RouteSpec, ROUTES,
 };
 pub use policy::{PagePolicy, PageTrust, ScriptPolicy};
+pub use rejections::{
+    install_host_functions as install_rejection_host_functions, Rejection, RejectionLog,
+    MAX_REJECTION_ENTRIES, MAX_REJECTION_REASON_BYTES, MICROTASK_SHIM_JS,
+};
 pub use runtime::{
     run_conformance_scripts, HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime,
     RuntimeCapabilities, CONFORMANCE_SCRIPTS,
@@ -162,6 +167,7 @@ pub struct Page {
     house_stylesheet: bool,
     pub cache_storage: CacheStorage,
     pub service_workers: ServiceWorkerGuard,
+    pub rejections: RejectionLog,
 }
 
 impl Default for Page {
@@ -180,6 +186,7 @@ impl Default for Page {
             house_stylesheet: false,
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
+            rejections: RejectionLog::new(),
         }
     }
 }
@@ -203,6 +210,7 @@ impl Page {
             house_stylesheet: false,
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
+            rejections: RejectionLog::new(),
         }
     }
 
@@ -455,6 +463,22 @@ impl Page {
         crate::timers::install_host_functions(&self.timers, runtime)
     }
 
+    /// Install the unhandled-rejection host function and microtask shim.
+    pub fn install_rejection_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        crate::rejections::install_host_functions(&self.rejections, runtime)
+    }
+
+    pub fn take_rejections(&self) -> Vec<Rejection> {
+        self.rejections.take()
+    }
+
+    pub fn rejection_count(&self) -> usize {
+        self.rejections.pending_count()
+    }
+
     /// Suspend/resume timers and animation frames for a hidden or occluded
     /// view (from the compositor's real scene stack).
     pub fn set_visible(&self, visible: bool) {
@@ -548,6 +572,7 @@ impl Page {
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
         self.install_timer_host_functions(runtime, now)?;
+        self.install_rejection_host_functions(runtime)?;
         let report = {
             let _dom = dom_bindings::install_dom_host_functions_with_policy(
                 &mut self.dom,
@@ -1207,6 +1232,17 @@ mod tests {
         assert!(page.house_stylesheet_enabled());
         assert!(runtime.evals.iter().any(|script| script.contains("globalThis.setTimeout")));
         assert!(runtime.evals.iter().any(|script| script.contains("globalThis.document")));
+        assert!(runtime.evals.iter().any(|script| script.contains("queueMicrotask")));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_promise_reject", &["late failure".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(page.rejection_count(), 1);
+        let rejections = page.take_rejections();
+        assert_eq!(rejections[0].reason, "late failure");
+        assert_eq!(page.rejection_count(), 0);
     }
 
     #[test]

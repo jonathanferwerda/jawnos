@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -277,6 +277,8 @@ like(read_file("$crate/src/storage.rs"), qr/pub struct StoragePolicy/,
 	'and storage policy');
 like(read_file("$crate/src/css.rs"), qr/HOUSE_STYLESHEET/,
 	'the house user stylesheet is present');
+like(read_file("$crate/src/rejections.rs"), qr/pub struct RejectionLog/,
+	'the unhandled-rejection log is present');
 like(read_file("$crate/src/modules.rs"), qr/pub fn transform_module/,
 	'the ES module loader lowers static imports and exports');
 like(read_file("$crate/src/modules.rs"), qr/pub fn run_entry_module/,
@@ -922,6 +924,10 @@ SKIP: {
 		'the download history persistence test ran');
 	like($out, qr/base64_decodes_and_rejects_invalid_input/,
 		'the WebSocket binary tests ran');
+	like($out, qr/rejection_log_dedupes_counts_caps_and_drains/,
+		'the rejection log test ran');
+	like($out, qr/rejection_host_function_and_microtask_shim_cross_the_seam/,
+		'the rejection host-function test ran');
 }
 
 SKIP: {
@@ -959,6 +965,11 @@ like($doc, qr/A4 slices 0–4 landed 2026-12-23/,
 	'and records the A4 slices landed');
 like($doc, qr/A4\.1 ES module loader and inline handlers landed 2026-12-23/,
 	'and records the ES module loader and inline handlers');
+like($doc, qr/A4\.2 microtasks and rejection reporting landed 2026-12-23/,
+	'and records the microtasks and rejection reporting');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.2 microtasks and rejection reporting landed 2026-12-23/,
+	'and the acceptance plan records microtasks and rejection reporting');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.1 ES module loader and inline handlers landed 2026-12-23/,
 	'and the acceptance plan records the module loader and inline handlers');
