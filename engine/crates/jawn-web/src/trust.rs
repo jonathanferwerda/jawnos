@@ -7,7 +7,9 @@
 //! powerful APIs share. `TRUST_SHIM_JS` installs `isSecureContext` and a small
 //! `jawnTrust` helper over the `__jawn_trust_*` host functions. Certificate
 //! pin sets live here too (`CertificatePins`): hosts and TLS transports can
-//! require a pinned SHA-256 peer digest; a custom root store remains.
+//! require a pinned SHA-256 peer digest. `RootStore` carries a host-supplied
+//! PEM/DER trust root set (additive to or replacing the system roots), which
+//! the native-tls transport installs into its connector.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -53,10 +55,150 @@ pub struct HstsEntry {
     pub include_subdomains: bool,
 }
 
+/// Failure parsing or accepting a trust root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RootError {
+    InvalidPem(String),
+    EmptyCertificate,
+}
+
+impl fmt::Display for RootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RootError::InvalidPem(message) => write!(f, "invalid root certificate PEM: {message}"),
+            RootError::EmptyCertificate => write!(f, "root certificate is empty"),
+        }
+    }
+}
+
+impl std::error::Error for RootError {}
+
+/// A host-supplied set of trusted root certificates (DER bytes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RootStore {
+    certificates: Vec<Vec<u8>>,
+    replace_system_roots: bool,
+}
+
+impl RootStore {
+    pub fn new() -> RootStore {
+        RootStore::default()
+    }
+
+    /// Replace the platform roots instead of adding to them.
+    pub fn replace_system_roots(mut self, replace: bool) -> RootStore {
+        self.replace_system_roots = replace;
+        self
+    }
+
+    pub fn replaces_system_roots(&self) -> bool {
+        self.replace_system_roots
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.certificates.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.certificates.len()
+    }
+
+    /// The stored roots as DER-encoded certificate bytes.
+    pub fn certificates(&self) -> &[Vec<u8>] {
+        &self.certificates
+    }
+
+    /// Add one DER-encoded certificate.
+    pub fn add_der(&mut self, der: &[u8]) -> Result<(), RootError> {
+        if der.is_empty() {
+            return Err(RootError::EmptyCertificate);
+        }
+        self.certificates.push(der.to_vec());
+        Ok(())
+    }
+
+    /// Parse one or more `-----BEGIN CERTIFICATE-----` PEM blocks.
+    pub fn add_pem(&mut self, pem: &str) -> Result<usize, RootError> {
+        let mut added = 0usize;
+        let mut body: Option<String> = None;
+        for line in pem.lines() {
+            let trimmed = line.trim();
+            if trimmed == "-----BEGIN CERTIFICATE-----" {
+                if body.is_some() {
+                    return Err(RootError::InvalidPem("nested BEGIN CERTIFICATE".to_string()));
+                }
+                body = Some(String::new());
+            } else if trimmed == "-----END CERTIFICATE-----" {
+                let Some(text) = body.take() else {
+                    return Err(RootError::InvalidPem("END CERTIFICATE without BEGIN".to_string()));
+                };
+                let der = decode_pem_base64(&text)?;
+                self.add_der(&der)?;
+                added += 1;
+            } else if let Some(text) = body.as_mut() {
+                text.push_str(trimmed);
+            }
+        }
+        if body.is_some() {
+            return Err(RootError::InvalidPem("unterminated CERTIFICATE block".to_string()));
+        }
+        if added == 0 {
+            return Err(RootError::InvalidPem("no CERTIFICATE block".to_string()));
+        }
+        Ok(added)
+    }
+
+    /// Merge another store's roots into this one.
+    pub fn merge(&mut self, other: &RootStore) {
+        for certificate in &other.certificates {
+            if !self.certificates.contains(certificate) {
+                self.certificates.push(certificate.clone());
+            }
+        }
+        self.replace_system_roots |= other.replace_system_roots;
+    }
+}
+
+fn decode_pem_base64(text: &str) -> Result<Vec<u8>, RootError> {
+    let mut out = Vec::new();
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => {
+                return Err(RootError::InvalidPem(format!(
+                    "invalid base64 byte {:?}",
+                    byte as char
+                )))
+            }
+        };
+        buffer = ((buffer << 6) | value as u32) & 0x00ff_ffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    if out.is_empty() {
+        return Err(RootError::EmptyCertificate);
+    }
+    Ok(out)
+}
+
 struct TrustState {
     hsts: BTreeMap<String, HstsEntry>,
     block_mixed_content: bool,
     certificate_pins: CertificatePins,
+    root_store: RootStore,
 }
 
 /// Shareable trust policy for one page's network.
@@ -78,6 +220,7 @@ impl fmt::Debug for TrustPolicy {
             .field("hsts", &state.hsts)
             .field("block_mixed_content", &state.block_mixed_content)
             .field("certificate_pins", &state.certificate_pins)
+            .field("root_store_count", &state.root_store.len())
             .finish()
     }
 }
@@ -89,6 +232,7 @@ impl TrustPolicy {
                 hsts: BTreeMap::new(),
                 block_mixed_content: true,
                 certificate_pins: CertificatePins::new(),
+                root_store: RootStore::new(),
             })),
         }
     }
@@ -148,6 +292,30 @@ impl TrustPolicy {
         self.lock()
             .certificate_pins
             .verify(host, der_certificate, der_spki)
+    }
+
+    /// Replace this policy's custom root store.
+    pub fn set_root_store(&self, store: RootStore) {
+        self.lock().root_store = store;
+    }
+
+    /// A copy of the current custom root store.
+    pub fn root_store(&self) -> RootStore {
+        self.lock().root_store.clone()
+    }
+
+    /// Add one DER root certificate to the store.
+    pub fn add_root_der(&self, der: &[u8]) -> Result<(), RootError> {
+        self.lock().root_store.add_der(der)
+    }
+
+    /// Add every `CERTIFICATE` PEM block in `pem` to the store.
+    pub fn add_root_pem(&self, pem: &str) -> Result<usize, RootError> {
+        self.lock().root_store.add_pem(pem)
+    }
+
+    pub fn has_root_store(&self) -> bool {
+        !self.lock().root_store.is_empty()
     }
 
     /// Record any `Strict-Transport-Security` headers on a response served over
@@ -415,6 +583,46 @@ mod tests {
             url: String::new(),
             from_cache: false,
         }
+    }
+
+    #[test]
+    fn root_store_parses_pem_blocks_and_reports_errors() {
+        let mut store = RootStore::new();
+        assert!(store.is_empty());
+        let pem = "comment\n-----BEGIN CERTIFICATE-----\nAQID\nBAU=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\n\nRw==\n-----END CERTIFICATE-----\n";
+        assert_eq!(store.add_pem(pem).unwrap(), 2);
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.certificates()[0], vec![1, 2, 3, 4, 5]);
+        assert_eq!(store.certificates()[1], vec![71]);
+        assert!(store.add_pem("no blocks here").is_err());
+        assert!(store
+            .add_pem("-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----")
+            .is_err());
+        assert!(store
+            .add_pem("-----BEGIN CERTIFICATE-----\nAQID")
+            .is_err());
+        assert_eq!(store.add_der(&[]), Err(RootError::EmptyCertificate));
+        let mut other = RootStore::new().replace_system_roots(true);
+        other.add_der(&[1, 2, 3, 4, 5]).unwrap();
+        other.add_der(&[9]).unwrap();
+        store.merge(&other);
+        assert_eq!(store.len(), 3, "duplicate DER is merged once");
+        assert!(store.replaces_system_roots());
+    }
+
+    #[test]
+    fn trust_policy_carries_root_store_entries() {
+        let policy = TrustPolicy::new();
+        assert!(!policy.has_root_store());
+        assert!(policy.add_root_der(&[1, 2, 3]).is_ok());
+        let pem = "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
+        assert_eq!(policy.add_root_pem(pem).unwrap(), 1);
+        assert!(policy.has_root_store());
+        assert_eq!(policy.root_store().len(), 2);
+        let replacement = RootStore::new().replace_system_roots(true);
+        policy.set_root_store(replacement);
+        assert!(!policy.has_root_store());
+        assert!(policy.root_store().replaces_system_roots());
     }
 
     #[test]

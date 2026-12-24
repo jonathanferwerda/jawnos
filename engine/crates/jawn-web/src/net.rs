@@ -567,6 +567,7 @@ pub struct NativeTlsTransport {
     pub timeout: Duration,
     connector: Option<native_tls::TlsConnector>,
     pins: Option<crate::pins::CertificatePins>,
+    root_store: Option<crate::trust::RootStore>,
 }
 
 #[cfg(feature = "native-tls")]
@@ -576,21 +577,64 @@ impl Default for NativeTlsTransport {
             timeout: Duration::from_secs(15),
             connector: None,
             pins: None,
+            root_store: None,
         })
     }
 }
 
 #[cfg(feature = "native-tls")]
 impl NativeTlsTransport {
-    pub fn new() -> Result<NativeTlsTransport, NetError> {
-        let connector = native_tls::TlsConnector::builder()
+    fn build_connector(
+        root_store: Option<&crate::trust::RootStore>,
+    ) -> Result<native_tls::TlsConnector, NetError> {
+        let mut builder = native_tls::TlsConnector::builder();
+        if let Some(store) = root_store {
+            if store.replaces_system_roots() {
+                builder.disable_built_in_roots(true);
+            }
+            for der in store.certificates() {
+                let certificate = native_tls::Certificate::from_der(der)
+                    .map_err(|error| NetError::Transport(format!("root certificate: {error}")))?;
+                builder.add_root_certificate(certificate);
+            }
+        }
+        builder
             .build()
-            .map_err(|error| NetError::Transport(format!("TLS connector: {error}")))?;
+            .map_err(|error| NetError::Transport(format!("TLS connector: {error}")))
+    }
+
+    pub fn new() -> Result<NativeTlsTransport, NetError> {
         Ok(NativeTlsTransport {
             timeout: Duration::from_secs(15),
-            connector: Some(connector),
+            connector: Some(NativeTlsTransport::build_connector(None)?),
             pins: None,
+            root_store: None,
         })
+    }
+
+    /// Trust a host-supplied root store (additive to or replacing the system
+    /// roots, per `RootStore::replaces_system_roots`).
+    pub fn with_root_store(
+        mut self,
+        root_store: crate::trust::RootStore,
+    ) -> Result<NativeTlsTransport, NetError> {
+        self.connector = Some(NativeTlsTransport::build_connector(Some(&root_store))?);
+        self.root_store = Some(root_store);
+        Ok(self)
+    }
+
+    /// The root store installed on this transport, if any.
+    pub fn root_store(&self) -> Option<&crate::trust::RootStore> {
+        self.root_store.as_ref()
+    }
+
+    /// Trust one or more PEM `CERTIFICATE` blocks from text.
+    pub fn with_root_pem(self, pem: &str) -> Result<NativeTlsTransport, NetError> {
+        let mut store = crate::trust::RootStore::new();
+        store
+            .add_pem(pem)
+            .map_err(|error| NetError::Transport(error.to_string()))?;
+        self.with_root_store(store)
     }
 
     pub fn with_timeout(timeout: Duration) -> Result<NativeTlsTransport, NetError> {
@@ -821,6 +865,24 @@ impl Network {
     ) -> Result<Network, NetError> {
         Ok(Network::with_transport(
             NativeTlsTransport::new()?.with_pins(pins),
+        ))
+    }
+
+    /// HTTPS network whose TLS transport trusts a custom root store.
+    #[cfg(feature = "native-tls")]
+    pub fn with_native_tls_root_store(
+        root_store: crate::trust::RootStore,
+    ) -> Result<Network, NetError> {
+        Ok(Network::with_transport(
+            NativeTlsTransport::new()?.with_root_store(root_store)?,
+        ))
+    }
+
+    /// HTTPS network whose TLS transport trusts PEM `CERTIFICATE` blocks.
+    #[cfg(feature = "native-tls")]
+    pub fn with_native_tls_root_pem(pem: &str) -> Result<Network, NetError> {
+        Ok(Network::with_transport(
+            NativeTlsTransport::new()?.with_root_pem(pem)?,
         ))
     }
 
@@ -2102,6 +2164,18 @@ mod tests {
     fn native_tls_transport_builds_and_reports_unreachable_https() {
         let transport = NativeTlsTransport::with_timeout(Duration::from_millis(200)).unwrap();
         assert!(Network::with_native_tls().is_ok());
+        let empty = NativeTlsTransport::new()
+            .unwrap()
+            .with_root_store(crate::trust::RootStore::new())
+            .unwrap();
+        assert_eq!(empty.root_store().unwrap().len(), 0);
+        assert!(Network::with_native_tls_root_store(crate::trust::RootStore::new()).is_ok());
+        let mut bad = crate::trust::RootStore::new();
+        bad.add_der(b"not a certificate").unwrap();
+        assert!(NativeTlsTransport::new().unwrap().with_root_store(bad).is_err());
+        let transport = NativeTlsTransport::new().unwrap();
+        assert!(transport.clone().with_root_pem("no certificate").is_err());
+        assert!(Network::with_native_tls_root_pem("no certificate").is_err());
         let network = Network::with_transport(transport);
         let cookies = CookieJar::new();
         let error = network

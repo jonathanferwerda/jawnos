@@ -8,8 +8,9 @@
 //! functions and the `jawnosCanvas` JS shim. `Canvas::image_data`/
 //! `scene_node` and `CanvasHub::present` present a canvas's pixels into the
 //! `jawn-ui` scene as a `Paint::Image` node scaled into its bounds. The path
-//! also carries quadratic/cubic curves, `arc`, `rect` and a `save`/`restore`
-//! state stack.
+//! also carries quadratic/cubic curves, `arc`, `rect`, a `save`/`restore`
+//! state stack, linear/radial fill gradients and a rectangular clip region
+//! (`clip()` from the current path's bounds).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -25,6 +26,7 @@ pub struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
+    clip: Option<(i32, i32, i32, i32)>,
 }
 
 impl Canvas {
@@ -33,7 +35,24 @@ impl Canvas {
             width,
             height,
             pixels: vec![0; width as usize * height as usize * 4],
+            clip: None,
         }
+    }
+
+    /// Restrict painting to `(x0, y0, x1, y1)` in device pixels; `None` clears
+    /// the clip. Bounds are clamped to the canvas.
+    pub fn set_clip_bounds(&mut self, bounds: Option<(i32, i32, i32, i32)>) {
+        self.clip = bounds.map(|(x0, y0, x1, y1)| {
+            let x0 = x0.clamp(0, self.width as i32);
+            let y0 = y0.clamp(0, self.height as i32);
+            let x1 = x1.clamp(0, self.width as i32).max(x0);
+            let y1 = y1.clamp(0, self.height as i32).max(y0);
+            (x0, y0, x1, y1)
+        });
+    }
+
+    pub fn clip_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        self.clip
     }
 
     pub fn width(&self) -> u32 {
@@ -86,10 +105,16 @@ impl Canvas {
         if width <= 0 || height <= 0 {
             return;
         }
-        let x0 = x.max(0);
-        let y0 = y.max(0);
-        let x1 = x.saturating_add(width).min(self.width as i32);
-        let y1 = y.saturating_add(height).min(self.height as i32);
+        let mut x0 = x.max(0);
+        let mut y0 = y.max(0);
+        let mut x1 = x.saturating_add(width).min(self.width as i32);
+        let mut y1 = y.saturating_add(height).min(self.height as i32);
+        if let Some((cx0, cy0, cx1, cy1)) = self.clip {
+            x0 = x0.max(cx0);
+            y0 = y0.max(cy0);
+            x1 = x1.min(cx1);
+            y1 = y1.min(cy1);
+        }
         for row in y0..y1 {
             for column in x0..x1 {
                 let index = ((row as u32 * self.width + column as u32) * 4) as usize;
@@ -103,12 +128,28 @@ impl Canvas {
         if width <= 0 || height <= 0 || color.a == 0 {
             return;
         }
+        self.fill_rect_paint(x, y, width, height, |_, _| color);
+    }
+
+    /// Fill a rectangle with a per-pixel colour (gradients, patterns).
+    pub fn fill_rect_paint(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        paint: impl Fn(i32, i32) -> Color,
+    ) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
         let x0 = x.max(0);
         let y0 = y.max(0);
         let x1 = x.saturating_add(width).min(self.width as i32);
         let y1 = y.saturating_add(height).min(self.height as i32);
         for row in y0..y1 {
             for column in x0..x1 {
+                let color = paint(column, row);
                 self.blend_pixel(column, row, color);
             }
         }
@@ -199,6 +240,18 @@ impl Canvas {
         if points.len() < 3 || color.a == 0 {
             return;
         }
+        self.fill_polygon_paint(points, |_, _| color);
+    }
+
+    /// Fill a polygon with a per-pixel colour (gradients).
+    pub fn fill_polygon_paint(
+        &mut self,
+        points: &[(i32, i32)],
+        paint: impl Fn(i32, i32) -> Color,
+    ) {
+        if points.len() < 3 {
+            return;
+        }
         let mut min_y = i32::MAX;
         let mut max_y = i32::MIN;
         for &(_, y) in points {
@@ -229,6 +282,7 @@ impl Canvas {
                 let start = ((left - 0.5).ceil() as i32).max(0);
                 let end = ((right - 0.5).ceil() as i32).min(self.width as i32);
                 for x in start..end {
+                    let color = paint(x, y);
                     self.blend_pixel(x, y, color);
                 }
                 pair += 2;
@@ -239,6 +293,11 @@ impl Canvas {
     fn blend_pixel(&mut self, x: i32, y: i32, src: Color) {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 || src.a == 0 {
             return;
+        }
+        if let Some((x0, y0, x1, y1)) = self.clip {
+            if x < x0 || y < y0 || x >= x1 || y >= y1 {
+                return;
+            }
         }
         let index = ((y as u32 * self.width + x as u32) * 4) as usize;
         if src.a == 255 {
@@ -322,14 +381,140 @@ impl Affine {
     }
 }
 
-/// Saved drawing state for `Canvas2D::save`/`restore`.
+/// A linear or radial gradient coordinate pair.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GradientKind {
+    Linear { x0: f64, y0: f64, x1: f64, y1: f64 },
+    Radial { x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientStop {
+    pub offset: f64,
+    pub color: Color,
+}
+
+/// A fill gradient with sorted colour stops (offsets 0..=1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    kind: GradientKind,
+    stops: Vec<GradientStop>,
+}
+
+impl Gradient {
+    pub fn linear(x0: f64, y0: f64, x1: f64, y1: f64) -> Gradient {
+        Gradient {
+            kind: GradientKind::Linear { x0, y0, x1, y1 },
+            stops: Vec::new(),
+        }
+    }
+
+    pub fn radial(x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64) -> Gradient {
+        Gradient {
+            kind: GradientKind::Radial { x0, y0, r0, x1, y1, r1 },
+            stops: Vec::new(),
+        }
+    }
+
+    pub fn kind(&self) -> GradientKind {
+        self.kind
+    }
+
+    pub fn stops(&self) -> &[GradientStop] {
+        &self.stops
+    }
+
+    /// Add a colour stop at `offset` in 0..=1; returns false when invalid.
+    pub fn add_color_stop(&mut self, offset: f64, color: Color) -> bool {
+        if !offset.is_finite() || !(0.0..=1.0).contains(&offset) {
+            return false;
+        }
+        self.stops.push(GradientStop { offset, color });
+        self.stops.sort_by(|left, right| {
+            left.offset
+                .partial_cmp(&right.offset)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        true
+    }
+
+    /// The gradient colour at a device pixel (pixel centres are sampled).
+    pub fn color_at(&self, x: i32, y: i32) -> Color {
+        self.color_at_offset(self.parameter_at(x as f64 + 0.5, y as f64 + 0.5))
+    }
+
+    fn parameter_at(&self, x: f64, y: f64) -> f64 {
+        let t = match self.kind {
+            GradientKind::Linear { x0, y0, x1, y1 } => {
+                let dx = x1 - x0;
+                let dy = y1 - y0;
+                let length_sq = dx * dx + dy * dy;
+                if length_sq <= 0.0 {
+                    0.0
+                } else {
+                    ((x - x0) * dx + (y - y0) * dy) / length_sq
+                }
+            }
+            GradientKind::Radial { r0, x1, y1, r1, .. } => {
+                let span = r1 - r0;
+                if span <= 0.0 {
+                    0.0
+                } else {
+                    let dx = x - x1;
+                    let dy = y - y1;
+                    ((dx * dx + dy * dy).sqrt() - r0) / span
+                }
+            }
+        };
+        t.clamp(0.0, 1.0)
+    }
+
+    fn color_at_offset(&self, t: f64) -> Color {
+        let Some(first) = self.stops.first() else {
+            return Color::TRANSPARENT;
+        };
+        if t <= first.offset {
+            return first.color;
+        }
+        for pair in self.stops.windows(2) {
+            let (left, right) = (pair[0], pair[1]);
+            if t <= right.offset {
+                let span = right.offset - left.offset;
+                let fraction = if span <= 0.0 {
+                    0.0
+                } else {
+                    (t - left.offset) / span
+                };
+                let lerp = |a: u8, b: u8| -> u8 {
+                    (a as f64 + (b as f64 - a as f64) * fraction)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                return Color::rgba(
+                    lerp(left.color.r, right.color.r),
+                    lerp(left.color.g, right.color.g),
+                    lerp(left.color.b, right.color.b),
+                    lerp(left.color.a, right.color.a),
+                );
+            }
+        }
+        self.stops
+            .last()
+            .map(|stop| stop.color)
+            .unwrap_or(Color::TRANSPARENT)
+    }
+}
+
+/// Saved drawing state for `Canvas2D::save`/`restore`.
+#[derive(Clone, Debug, PartialEq)]
 struct Canvas2DState {
     fill_style: Color,
+    fill_gradient: Option<Gradient>,
     stroke_style: Color,
     line_width: i32,
     global_alpha: u8,
     transform: Affine,
+    clip_bounds: Option<(i32, i32, i32, i32)>,
 }
 
 /// A Canvas 2D drawing state over one [`Canvas`].
@@ -337,10 +522,12 @@ struct Canvas2DState {
 pub struct Canvas2D {
     canvas: Canvas,
     fill_style: Color,
+    fill_gradient: Option<Gradient>,
     stroke_style: Color,
     line_width: i32,
     global_alpha: u8,
     transform: Affine,
+    clip_bounds: Option<(i32, i32, i32, i32)>,
     path: Vec<PathCommand>,
     saved: Vec<Canvas2DState>,
 }
@@ -350,10 +537,12 @@ impl Canvas2D {
         Canvas2D {
             canvas: Canvas::new(width, height),
             fill_style: Color::BLACK,
+            fill_gradient: None,
             stroke_style: Color::BLACK,
             line_width: 1,
             global_alpha: 255,
             transform: Affine::identity(),
+            clip_bounds: None,
             path: Vec::new(),
             saved: Vec::new(),
         }
@@ -383,11 +572,16 @@ impl Canvas2D {
         self.global_alpha
     }
 
+    pub fn fill_gradient(&self) -> Option<&Gradient> {
+        self.fill_gradient.as_ref()
+    }
+
     /// Set `fillStyle` from a CSS colour; returns false when unparsed.
     pub fn set_fill_style(&mut self, value: &str) -> bool {
         match parse_color(value) {
             Some(color) => {
                 self.fill_style = color;
+                self.fill_gradient = None;
                 true
             }
             None => false,
@@ -396,6 +590,77 @@ impl Canvas2D {
 
     pub fn set_fill_color(&mut self, color: Color) {
         self.fill_style = color;
+        self.fill_gradient = None;
+    }
+
+    /// Use a gradient as the fill style until a colour is set.
+    pub fn set_fill_gradient(&mut self, gradient: Gradient) {
+        self.fill_gradient = Some(gradient);
+    }
+
+    pub fn clear_fill_gradient(&mut self) {
+        self.fill_gradient = None;
+    }
+
+    pub fn clip_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        self.clip_bounds
+    }
+
+    /// Restrict painting to a device-pixel rectangle, intersecting any current
+    /// clip.
+    pub fn clip_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let corners = self.transformed_rect(x, y, width, height);
+        let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+        let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+        let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+        let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+        self.intersect_clip(min_x, min_y, max_x, max_y);
+    }
+
+    /// Clip to the bounding box of the current path (rectangular clip region).
+    pub fn clip(&mut self) {
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        for command in &self.path {
+            match *command {
+                PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => {
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                }
+                PathCommand::ClosePath => {}
+            }
+        }
+        if min_x == i32::MAX {
+            return;
+        }
+        self.intersect_clip(min_x, min_y, max_x, max_y);
+    }
+
+    fn intersect_clip(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        let canvas_width = self.canvas.width() as i32;
+        let canvas_height = self.canvas.height() as i32;
+        let mut x0 = x0.clamp(0, canvas_width);
+        let mut y0 = y0.clamp(0, canvas_height);
+        let mut x1 = x1.clamp(0, canvas_width);
+        let mut y1 = y1.clamp(0, canvas_height);
+        if let Some((cx0, cy0, cx1, cy1)) = self.clip_bounds {
+            x0 = x0.max(cx0);
+            y0 = y0.max(cy0);
+            x1 = x1.min(cx1);
+            y1 = y1.min(cy1);
+        }
+        self.clip_bounds = Some((x0, y0, x1.max(x0), y1.max(y0)));
+    }
+
+    fn apply_clip(&mut self) {
+        self.canvas.set_clip_bounds(self.clip_bounds);
     }
 
     /// Set `strokeStyle` from a CSS colour; returns false when unparsed.
@@ -535,10 +800,12 @@ impl Canvas2D {
     pub fn save(&mut self) {
         self.saved.push(Canvas2DState {
             fill_style: self.fill_style,
+            fill_gradient: self.fill_gradient.clone(),
             stroke_style: self.stroke_style,
             line_width: self.line_width,
             global_alpha: self.global_alpha,
             transform: self.transform,
+            clip_bounds: self.clip_bounds,
         });
     }
 
@@ -547,10 +814,12 @@ impl Canvas2D {
         match self.saved.pop() {
             Some(state) => {
                 self.fill_style = state.fill_style;
+                self.fill_gradient = state.fill_gradient;
                 self.stroke_style = state.stroke_style;
                 self.line_width = state.line_width;
                 self.global_alpha = state.global_alpha;
                 self.transform = state.transform;
+                self.clip_bounds = state.clip_bounds;
                 true
             }
             None => false,
@@ -567,12 +836,34 @@ impl Canvas2D {
         let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
         let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
         let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+        self.apply_clip();
         self.canvas.clear_rect(min_x, min_y, max_x - min_x, max_y - min_y);
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
-        let color = self.applied(self.fill_style);
         let corners = self.transformed_rect(x, y, width, height);
+        let gradient = self.fill_gradient.clone();
+        let alpha = self.global_alpha;
+        self.apply_clip();
+        if let Some(gradient) = gradient {
+            let paint = |px: i32, py: i32| {
+                let mut color = gradient.color_at(px, py);
+                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                color
+            };
+            if self.transform.is_axis_aligned() {
+                let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+                let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+                let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+                let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+                self.canvas
+                    .fill_rect_paint(min_x, min_y, max_x - min_x, max_y - min_y, paint);
+            } else {
+                self.canvas.fill_polygon_paint(&corners, paint);
+            }
+            return;
+        }
+        let color = self.applied(self.fill_style);
         if self.transform.is_axis_aligned() {
             let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
             let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
@@ -587,6 +878,7 @@ impl Canvas2D {
 
     pub fn stroke_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
         let color = self.applied(self.stroke_style);
+        self.apply_clip();
         let corners = self.transformed_rect(x, y, width, height);
         if self.transform.is_axis_aligned() {
             let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
@@ -769,6 +1061,19 @@ impl Canvas2D {
 
     /// Fill the current path (open subpaths close implicitly).
     pub fn fill(&mut self) {
+        self.apply_clip();
+        if let Some(gradient) = self.fill_gradient.clone() {
+            let alpha = self.global_alpha;
+            let paint = |px: i32, py: i32| {
+                let mut color = gradient.color_at(px, py);
+                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                color
+            };
+            for polygon in path_polygons(&self.path) {
+                self.canvas.fill_polygon_paint(&polygon, paint);
+            }
+            return;
+        }
         let color = self.applied(self.fill_style);
         for polygon in path_polygons(&self.path) {
             self.canvas.fill_polygon(&polygon, color);
@@ -778,6 +1083,7 @@ impl Canvas2D {
     /// Stroke the current path.
     pub fn stroke(&mut self) {
         let color = self.applied(self.stroke_style);
+        self.apply_clip();
         let mut current: Option<(i32, i32)> = None;
         let mut start: Option<(i32, i32)> = None;
         for command in &self.path {
@@ -1214,6 +1520,73 @@ impl CanvasHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_canvas_fill_linear_gradient",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x0 = number_arg(args.get(1), "canvas gradient x0")?;
+                let y0 = number_arg(args.get(2), "canvas gradient y0")?;
+                let x1 = number_arg(args.get(3), "canvas gradient x1")?;
+                let y1 = number_arg(args.get(4), "canvas gradient y1")?;
+                let stops_text = string_arg(args.get(5), "canvas gradient stops")?;
+                let stops = parse_gradient_stops(&stops_text)?;
+                hub.with_context(id, |ctx| {
+                    let mut gradient = Gradient::linear(x0, y0, x1, y1);
+                    for (offset, color) in stops {
+                        gradient.add_color_stop(offset, color);
+                    }
+                    ctx.set_fill_gradient(gradient);
+                })?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_fill_radial_gradient",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x0 = number_arg(args.get(1), "canvas gradient x0")?;
+                let y0 = number_arg(args.get(2), "canvas gradient y0")?;
+                let r0 = number_arg(args.get(3), "canvas gradient r0")?;
+                let x1 = number_arg(args.get(4), "canvas gradient x1")?;
+                let y1 = number_arg(args.get(5), "canvas gradient y1")?;
+                let r1 = number_arg(args.get(6), "canvas gradient r1")?;
+                let stops_text = string_arg(args.get(7), "canvas gradient stops")?;
+                let stops = parse_gradient_stops(&stops_text)?;
+                hub.with_context(id, |ctx| {
+                    let mut gradient = Gradient::radial(x0, y0, r0, x1, y1, r1);
+                    for (offset, color) in stops {
+                        gradient.add_color_stop(offset, color);
+                    }
+                    ctx.set_fill_gradient(gradient);
+                })?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_clip",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                hub.with_context(id, |ctx| ctx.clip())?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_clip_bounds",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let bounds = hub.with_context(id, |ctx| ctx.clip_bounds())?;
+                Ok(match bounds {
+                    Some((x0, y0, x1, y1)) => {
+                        JsValue::String(format!("[{x0},{y0},{x1},{y1}]"))
+                    }
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_canvas_save",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1279,6 +1652,24 @@ impl CanvasHub {
 /// `jawnosCanvas` helper. Scene presentation of a canvas follows.
 pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
 (function () {
+  function makeGradient(kind, coords) {
+    var stops = [];
+    return {
+      _jawnGradient: true,
+      kind: kind,
+      coords: coords,
+      addColorStop: function (offset, color) {
+        stops.push([Number(offset), String(color)]);
+      },
+      _stops: function () {
+        var out = [];
+        for (var i = 0; i < stops.length; i++) {
+          out.push(stops[i][0] + "=" + stops[i][1]);
+        }
+        return out.join(";");
+      }
+    };
+  }
   function makeContext(id, width, height) {
     var ctx = {
       canvas: { width: width, height: height },
@@ -1350,6 +1741,17 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         var m = JSON.parse(String(__jawn_canvas_current_transform(this._id)));
         return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
       },
+      createLinearGradient: function (x0, y0, x1, y1) {
+        return makeGradient("linear", [
+          Number(x0), Number(y0), Number(x1), Number(y1)
+        ]);
+      },
+      createRadialGradient: function (x0, y0, r0, x1, y1, r1) {
+        return makeGradient("radial", [
+          Number(x0), Number(y0), Number(r0), Number(x1), Number(y1), Number(r1)
+        ]);
+      },
+      clip: function () { __jawn_canvas_clip(this._id); },
       fill: function () { __jawn_canvas_fill(this._id); },
       stroke: function () { __jawn_canvas_stroke(this._id); },
       getPixel: function (x, y) {
@@ -1360,6 +1762,21 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
     Object.defineProperty(ctx, "fillStyle", {
       get: function () { return this._fillStyle; },
       set: function (value) {
+        if (value && value._jawnGradient) {
+          var stops = value._stops();
+          var c = value.coords;
+          if (value.kind === "linear") {
+            __jawn_canvas_fill_linear_gradient(
+              this._id, c[0], c[1], c[2], c[3], stops
+            );
+          } else {
+            __jawn_canvas_fill_radial_gradient(
+              this._id, c[0], c[1], c[2], c[3], c[4], c[5], stops
+            );
+          }
+          this._fillStyle = "gradient";
+          return;
+        }
         if (__jawn_canvas_fill_style(this._id, String(value))) {
           this._fillStyle = String(value);
         }
@@ -1437,6 +1854,33 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
         .and_then(JsValue::as_str)
         .map(|text| text.to_string())
         .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+}
+
+fn parse_gradient_stops(text: &str) -> Result<Vec<(f64, Color)>, JsError> {
+    let mut stops = Vec::new();
+    for part in text.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((offset, color)) = part.split_once('=') else {
+            return Err(JsError::new(format!("malformed gradient stop {part:?}")));
+        };
+        let offset: f64 = offset
+            .trim()
+            .parse()
+            .map_err(|_| JsError::new(format!("bad gradient stop offset {offset:?}")))?;
+        if !offset.is_finite() || !(0.0..=1.0).contains(&offset) {
+            return Err(JsError::new("gradient stop offset must be in 0..1"));
+        }
+        let parsed = parse_color(color.trim())
+            .ok_or_else(|| JsError::new(format!("bad gradient stop colour {color:?}")))?;
+        stops.push((offset, parsed));
+    }
+    if stops.is_empty() {
+        return Err(JsError::new("gradient needs at least one colour stop"));
+    }
+    Ok(stops)
 }
 
 fn rect_args(args: &[JsValue]) -> Result<(i32, i32, i32, i32), JsError> {
@@ -1992,5 +2436,170 @@ mod tests {
                 .unwrap(),
             JsValue::String("[4,4]".into())
         );
+    }
+
+    #[test]
+    fn canvas_gradients_paint_stops_and_radial_rings() {
+        let mut linear = Canvas2D::new(16, 16);
+        let mut gradient = Gradient::linear(0.0, 0.0, 16.0, 0.0);
+        assert!(gradient.add_color_stop(1.0, Color::rgba(0, 0, 255, 255)));
+        assert!(gradient.add_color_stop(0.0, Color::rgba(255, 0, 0, 255)));
+        assert!(!gradient.add_color_stop(1.5, Color::rgba(0, 0, 0, 255)));
+        assert_eq!(gradient.stops().len(), 2);
+        linear.set_fill_gradient(gradient);
+        linear.fill_rect(0, 0, 16, 16);
+        let left = linear.canvas().pixel(0, 0).unwrap();
+        assert!(left.r > 240 && left.b < 20, "left {left:?}");
+        let right = linear.canvas().pixel(15, 0).unwrap();
+        assert!(right.b > 240 && right.r < 20, "right {right:?}");
+        let middle = linear.canvas().pixel(7, 0).unwrap();
+        assert!(middle.r > 100 && middle.b > 100, "middle {middle:?}");
+        assert!(linear.set_fill_style("#00ff00"));
+        assert!(linear.fill_gradient().is_none(), "a colour replaces the gradient");
+
+        let mut radial = Canvas2D::new(16, 16);
+        let mut ring = Gradient::radial(8.0, 8.0, 0.0, 8.0, 8.0, 8.0);
+        ring.add_color_stop(0.0, Color::rgba(255, 255, 255, 255));
+        ring.add_color_stop(1.0, Color::rgba(0, 0, 0, 255));
+        radial.set_fill_gradient(ring);
+        radial.fill_rect(0, 0, 16, 16);
+        assert!(radial.canvas().pixel(8, 8).unwrap().r > 200);
+        assert!(radial.canvas().pixel(0, 0).unwrap().r < 60);
+    }
+
+    #[test]
+    fn canvas_clip_bounds_paths_and_restores() {
+        let mut context = Canvas2D::new(16, 16);
+        assert!(context.set_fill_style("#ff0000"));
+        context.begin_path();
+        context.rect(4, 4, 4, 4);
+        context.clip();
+        assert_eq!(context.clip_bounds(), Some((4, 4, 8, 8)));
+        context.fill_rect(0, 0, 16, 16);
+        let red = Color::rgba(255, 0, 0, 255);
+        assert_eq!(context.canvas().pixel(5, 5), Some(red));
+        assert_eq!(context.canvas().pixel(1, 1), Some(Color::TRANSPARENT));
+        assert_eq!(context.canvas().pixel(9, 9), Some(Color::TRANSPARENT));
+
+        context.save();
+        context.clip_rect(5, 5, 2, 2);
+        assert_eq!(context.clip_bounds(), Some((5, 5, 7, 7)));
+        context.clear_rect(0, 0, 16, 16);
+        assert_eq!(context.canvas().pixel(5, 5), Some(Color::TRANSPARENT));
+        assert_eq!(context.canvas().pixel(4, 4), Some(red), "outside the clip stays");
+        assert!(context.restore());
+        assert_eq!(context.clip_bounds(), Some((4, 4, 8, 8)));
+        assert!(context.set_fill_style("#00ff00"));
+        context.fill_rect(0, 0, 16, 16);
+        assert_eq!(context.canvas().pixel(4, 4), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(context.canvas().pixel(8, 8), Some(Color::TRANSPARENT));
+    }
+
+    #[test]
+    fn canvas_gradient_and_clip_host_functions_cross_the_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosCanvas"))
+            .unwrap();
+        for needle in [
+            "createLinearGradient: function",
+            "createRadialGradient: function",
+            "addColorStop: function",
+            "clip: function",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the canvas shim");
+        }
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[16.0.into(), 16.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_fill_linear_gradient",
+                    &[
+                        id.into(),
+                        0.0.into(),
+                        0.0.into(),
+                        16.0.into(),
+                        0.0.into(),
+                        "0=#ff0000;1=#0000ff".into()
+                    ]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_rect",
+                &[id.into(), 0.0.into(), 0.0.into(), 16.0.into(), 16.0.into()],
+            )
+            .unwrap();
+        let left = runtime
+            .call_global("__jawn_canvas_pixel", &[id.into(), 0.0.into(), 0.0.into()])
+            .unwrap();
+        match left {
+            JsValue::String(text) => assert!(text.starts_with("[2"), "{text}"),
+            other => panic!("unexpected pixel {other:?}"),
+        }
+        runtime
+            .call_global("__jawn_canvas_begin_path", &[id.into()])
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_rect",
+                &[id.into(), 4.0.into(), 4.0.into(), 4.0.into(), 4.0.into()],
+            )
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_clip", &[id.into()])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_clip_bounds", &[id.into()])
+                .unwrap(),
+            JsValue::String("[4,4,8,8]".into())
+        );
+        runtime
+            .call_global("__jawn_canvas_fill_style", &[id.into(), "#00ff00".into()])
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_rect",
+                &[id.into(), 0.0.into(), 0.0.into(), 16.0.into(), 16.0.into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[id.into(), 5.0.into(), 5.0.into()])
+                .unwrap(),
+            JsValue::String("[0,255,0,255]".into())
+        );
+        let outer = runtime
+            .call_global("__jawn_canvas_pixel", &[id.into(), 1.0.into(), 1.0.into()])
+            .unwrap();
+        match outer {
+            JsValue::String(text) => assert!(!text.starts_with("[0,"), "{text}"),
+            other => panic!("unexpected pixel {other:?}"),
+        }
+        assert!(runtime
+            .call_global(
+                "__jawn_canvas_fill_linear_gradient",
+                &[
+                    id.into(),
+                    0.0.into(),
+                    0.0.into(),
+                    16.0.into(),
+                    0.0.into(),
+                    "bad".into()
+                ]
+            )
+            .is_err());
     }
 }

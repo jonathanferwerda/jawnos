@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7192 - engine: jawn-web five slices (a11y focus nav, audio automation, custom root store, canvas gradients/clip, module live bindings)
 - v0.1.7191 - process_monitor: remote machine picker and remembered target
 - v0.1.7190 - claim board: roadmap seed, MCP phases and agents auto-post jobs
 - v0.1.7189 - engine: jawn-web A6 third five slices (content-process args/stdio, child IPC channel, process host, permission prompt pump)

@@ -8,8 +8,9 @@
 //! `JAWNOS_WEB_AUDIO_SHIM_JS` (`jawnosWebAudio`) expose the graph to page
 //! script. Stereo output duplicates the mono mix to two channels and
 //! `AudioSink`/`RecordingAudioSink` plus `render_to_sink`/`present` form the
-//! `jawn-audio` device boundary; scheduled automation plugs in behind this
-//! seam later.
+//! `jawn-audio` device boundary; `Automation` schedules `setValueAtTime`,
+//! linear/exponential ramps, `setTargetAtTime` and `cancelScheduledValues`
+//! over the oscillator frequency and gain parameters.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -58,10 +59,120 @@ impl Waveform {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One scheduled change to an automatable audio parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AutomationEvent {
+    SetValueAtTime { value: f64, time: f64 },
+    LinearRampToValueAtTime { value: f64, time: f64 },
+    ExponentialRampToValueAtTime { value: f64, time: f64 },
+    SetTargetAtTime { target: f64, time: f64, time_constant: f64 },
+}
+
+impl AutomationEvent {
+    fn time(&self) -> f64 {
+        match self {
+            AutomationEvent::SetValueAtTime { time, .. }
+            | AutomationEvent::LinearRampToValueAtTime { time, .. }
+            | AutomationEvent::ExponentialRampToValueAtTime { time, .. }
+            | AutomationEvent::SetTargetAtTime { time, .. } => *time,
+        }
+    }
+
+    fn ramp_target(&self) -> Option<(f64, bool)> {
+        match self {
+            AutomationEvent::LinearRampToValueAtTime { value, .. } => Some((*value, false)),
+            AutomationEvent::ExponentialRampToValueAtTime { value, .. } => Some((*value, true)),
+            _ => None,
+        }
+    }
+}
+
+/// A time-sorted automation schedule for one parameter.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Automation {
+    events: Vec<AutomationEvent>,
+}
+
+impl Automation {
+    fn insert(&mut self, event: AutomationEvent) {
+        let time = event.time();
+        let position = self
+            .events
+            .partition_point(|existing| existing.time() <= time);
+        self.events.insert(position, event);
+    }
+
+    fn cancel_from(&mut self, time: f64) {
+        self.events.retain(|event| event.time() < time);
+    }
+
+    fn value_at(&self, base: f64, time: f64) -> f64 {
+        let mut value = base;
+        let mut prev_time = 0.0;
+        let mut index = 0usize;
+        while index < self.events.len() {
+            let event = &self.events[index];
+            let event_time = event.time();
+            if event_time > time {
+                if let Some((target, exponential)) = event.ramp_target() {
+                    let span = event_time - prev_time;
+                    if span > 0.0 && time > prev_time {
+                        let fraction = (time - prev_time) / span;
+                        value = if exponential && value > 0.0 && target > 0.0 {
+                            value * (target / value).powf(fraction)
+                        } else {
+                            value + (target - value) * fraction
+                        };
+                    }
+                }
+                break;
+            }
+            match event {
+                AutomationEvent::SetValueAtTime { value: next, .. }
+                | AutomationEvent::LinearRampToValueAtTime { value: next, .. }
+                | AutomationEvent::ExponentialRampToValueAtTime { value: next, .. } => {
+                    value = *next;
+                }
+                AutomationEvent::SetTargetAtTime {
+                    target,
+                    time: start,
+                    time_constant,
+                } => {
+                    let next_time = self
+                        .events
+                        .get(index + 1)
+                        .map(|event| event.time())
+                        .unwrap_or(time);
+                    let until = time.min(next_time);
+                    let elapsed = (until - start).max(0.0);
+                    value = if *time_constant > 0.0 {
+                        target + (value - target) * (-elapsed / time_constant).exp()
+                    } else {
+                        *target
+                    };
+                    prev_time = until;
+                    index += 1;
+                    continue;
+                }
+            }
+            prev_time = event_time;
+            index += 1;
+        }
+        value
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum NodeKind {
-    Oscillator { waveform: Waveform, frequency: f64 },
-    Gain { gain: f64 },
+    Oscillator {
+        waveform: Waveform,
+        frequency: f64,
+        frequency_automation: Automation,
+    },
+    Gain {
+        gain: f64,
+        gain_automation: Automation,
+    },
     Destination,
 }
 
@@ -225,12 +336,94 @@ impl AudioContext {
             NodeKind::Oscillator {
                 waveform: Waveform::Sine,
                 frequency: 440.0,
+                frequency_automation: Automation::default(),
             },
         )
     }
 
     pub fn create_gain(&self) -> u32 {
-        allocate(&mut self.lock(), NodeKind::Gain { gain: 1.0 })
+        allocate(
+            &mut self.lock(),
+            NodeKind::Gain {
+                gain: 1.0,
+                gain_automation: Automation::default(),
+            },
+        )
+    }
+
+    fn schedule(&self, id: u32, event: AutomationEvent) -> bool {
+        if !event.time().is_finite() || event.time() < 0.0 {
+            return false;
+        }
+        let mut state = self.lock();
+        let Some(node) = state.nodes.get_mut(&id) else {
+            return false;
+        };
+        let Some(automation) = node_automation_mut(node) else {
+            return false;
+        };
+        automation.insert(event);
+        true
+    }
+
+    /// Schedule an instantaneous value change at `time` (seconds).
+    pub fn set_value_at_time(&self, id: u32, value: f64, time: f64) -> bool {
+        value.is_finite()
+            && self.schedule(id, AutomationEvent::SetValueAtTime { value, time })
+    }
+
+    /// Linearly ramp the parameter to `value` at `time`.
+    pub fn linear_ramp_to_value_at_time(&self, id: u32, value: f64, time: f64) -> bool {
+        value.is_finite()
+            && self.schedule(id, AutomationEvent::LinearRampToValueAtTime { value, time })
+    }
+
+    /// Exponentially ramp the parameter to `value` at `time`.
+    pub fn exponential_ramp_to_value_at_time(&self, id: u32, value: f64, time: f64) -> bool {
+        value.is_finite()
+            && self.schedule(id, AutomationEvent::ExponentialRampToValueAtTime { value, time })
+    }
+
+    /// Approach `target` exponentially from `time` with `time_constant`.
+    pub fn set_target_at_time(&self, id: u32, target: f64, time: f64, time_constant: f64) -> bool {
+        target.is_finite()
+            && time_constant.is_finite()
+            && time_constant >= 0.0
+            && self.schedule(id, AutomationEvent::SetTargetAtTime { target, time, time_constant })
+    }
+
+    /// Remove scheduled events at or after `time`.
+    pub fn cancel_scheduled_values(&self, id: u32, time: f64) -> bool {
+        if !time.is_finite() || time < 0.0 {
+            return false;
+        }
+        let mut state = self.lock();
+        let Some(node) = state.nodes.get_mut(&id) else {
+            return false;
+        };
+        let Some(automation) = node_automation_mut(node) else {
+            return false;
+        };
+        automation.cancel_from(time);
+        true
+    }
+
+    /// The parameter's automated value at `time` (seconds), clamped to its range.
+    pub fn parameter_value_at(&self, id: u32, time: f64) -> Option<f64> {
+        if !time.is_finite() || time < 0.0 {
+            return None;
+        }
+        let state = self.lock();
+        let node = state.nodes.get(&id)?;
+        Some(match &node.kind {
+            NodeKind::Oscillator { frequency, frequency_automation, .. } => {
+                frequency_automation.value_at(*frequency, time).clamp(0.0, 20_000.0)
+            }
+            NodeKind::Gain { gain, gain_automation } => {
+                gain_automation.value_at(*gain, time).clamp(-100.0, 100.0)
+            }
+            NodeKind::Destination => return None,
+        })
     }
 
     pub fn set_waveform(&self, id: u32, waveform: Waveform) -> bool {
@@ -275,7 +468,7 @@ impl AudioContext {
         let mut state = self.lock();
         match state.nodes.get_mut(&id) {
             Some(node) => match &mut node.kind {
-                NodeKind::Gain { gain: current } => {
+                NodeKind::Gain { gain: current, .. } => {
                     *current = gain.clamp(-100.0, 100.0);
                     true
                 }
@@ -346,7 +539,7 @@ impl AudioContext {
         let Some(node) = state.nodes.get_mut(&id) else {
             return false;
         };
-        if matches!(node.kind, NodeKind::Destination) {
+        if matches!(&node.kind, NodeKind::Destination) {
             return false;
         }
         node.started = true;
@@ -572,6 +765,68 @@ impl AudioContext {
             "__jawn_audio_current_time",
             Box::new(move |_args| Ok(JsValue::Number(ctx.current_time()))),
         )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_set_value_at_time",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = number_arg(args.get(1), "audio parameter value")?;
+                let time = number_arg(args.get(2), "audio parameter time")?;
+                Ok(JsValue::Bool(ctx.set_value_at_time(id, value, time)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_linear_ramp",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = number_arg(args.get(1), "audio parameter value")?;
+                let time = number_arg(args.get(2), "audio parameter time")?;
+                Ok(JsValue::Bool(ctx.linear_ramp_to_value_at_time(id, value, time)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_exponential_ramp",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = number_arg(args.get(1), "audio parameter value")?;
+                let time = number_arg(args.get(2), "audio parameter time")?;
+                Ok(JsValue::Bool(ctx.exponential_ramp_to_value_at_time(id, value, time)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_set_target_at_time",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let target = number_arg(args.get(1), "audio parameter target")?;
+                let time = number_arg(args.get(2), "audio parameter time")?;
+                let time_constant = number_arg(args.get(3), "audio time constant")?;
+                Ok(JsValue::Bool(ctx.set_target_at_time(id, target, time, time_constant)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_cancel_scheduled",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let time = number_arg(args.get(1), "audio parameter time")?;
+                Ok(JsValue::Bool(ctx.cancel_scheduled_values(id, time)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_param_value_at",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let time = number_arg(args.get(1), "audio parameter time")?;
+                Ok(match ctx.parameter_value_at(id, time) {
+                    Some(value) => JsValue::Number(value),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
         runtime.eval(JAWNOS_WEB_AUDIO_SHIM_JS)?;
         Ok(())
     }
@@ -604,10 +859,11 @@ fn sample_node(
     let Some(node) = state.nodes.get(&id) else {
         return 0.0;
     };
-    match node.kind {
+    match &node.kind {
         NodeKind::Oscillator {
             waveform,
             frequency,
+            frequency_automation,
         } => {
             if !node.started {
                 return 0.0;
@@ -618,10 +874,16 @@ fn sample_node(
                 }
             }
             let time = sample_index as f64 / state.sample_rate as f64;
+            let frequency = frequency_automation
+                .value_at(*frequency, time)
+                .clamp(0.0, 20_000.0);
             let phase = (frequency * time).fract();
             waveform.sample(phase)
         }
-        NodeKind::Gain { gain } => {
+        NodeKind::Gain {
+            gain,
+            gain_automation,
+        } => {
             visiting.push(id);
             let sum: f64 = node
                 .inputs
@@ -629,6 +891,8 @@ fn sample_node(
                 .map(|input| sample_node(state, *input, sample_index, visiting))
                 .sum();
             visiting.pop();
+            let time = sample_index as f64 / state.sample_rate as f64;
+            let gain = gain_automation.value_at(*gain, time).clamp(-100.0, 100.0);
             sum * gain
         }
         NodeKind::Destination => {
@@ -641,6 +905,14 @@ fn sample_node(
             visiting.pop();
             sum
         }
+    }
+}
+
+fn node_automation_mut(node: &mut AudioNode) -> Option<&mut Automation> {
+    match &mut node.kind {
+        NodeKind::Oscillator { frequency_automation, .. } => Some(frequency_automation),
+        NodeKind::Gain { gain_automation, .. } => Some(gain_automation),
+        NodeKind::Destination => None,
     }
 }
 
@@ -668,6 +940,32 @@ fn has_upstream(state: &AudioContextState, node: u32, wanted: u32) -> bool {
 /// real `AudioContext` shim over `jawnosWebAudio` shares the stereo/sink seam.
 pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
 (function () {
+  function makeParam(nodeId, initial) {
+    return {
+      value: initial,
+      setValueAtTime: function (value, time) {
+        __jawn_audio_set_value_at_time(nodeId, Number(value), Number(time) || 0);
+        this.value = Number(value);
+      },
+      linearRampToValueAtTime: function (value, time) {
+        __jawn_audio_linear_ramp(nodeId, Number(value), Number(time) || 0);
+      },
+      exponentialRampToValueAtTime: function (value, time) {
+        __jawn_audio_exponential_ramp(nodeId, Number(value), Number(time) || 0);
+      },
+      setTargetAtTime: function (target, time, timeConstant) {
+        __jawn_audio_set_target_at_time(
+          nodeId, Number(target), Number(time) || 0, Number(timeConstant) || 0
+        );
+      },
+      cancelScheduledValues: function (time) {
+        __jawn_audio_cancel_scheduled(nodeId, Number(time) || 0);
+      },
+      valueAtTime: function (time) {
+        return __jawn_audio_param_value_at(nodeId, Number(time) || 0);
+      }
+    };
+  }
   function makeNode(id, type) {
     return {
       id: id,
@@ -691,24 +989,12 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
         get currentTime() { return __jawn_audio_current_time(); },
         createGain: function () {
           var node = makeNode(__jawn_audio_create_gain(), "gain");
-          node.gain = {
-            value: 1,
-            setValueAtTime: function (value) {
-              __jawn_audio_set_gain(node.id, Number(value));
-              this.value = Number(value);
-            }
-          };
+          node.gain = makeParam(node.id, 1);
           return node;
         },
         createOscillator: function () {
           var node = makeNode(__jawn_audio_create_oscillator(), "oscillator");
-          node.frequency = {
-            value: 440,
-            setValueAtTime: function (value) {
-              __jawn_audio_set_frequency(node.id, Number(value));
-              this.value = Number(value);
-            }
-          };
+          node.frequency = makeParam(node.id, 440);
           node.type = "sine";
           node.setType = function (name) {
             if (__jawn_audio_set_waveform(node.id, String(name))) { this.type = String(name); }
@@ -964,6 +1250,89 @@ mod tests {
                 .unwrap(),
             JsValue::Number(1000.0)
         );
+    }
+
+    #[test]
+    fn scheduled_automation_ramps_targets_and_cancels() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_waveform(oscillator, Waveform::Square));
+        assert!(context.set_frequency(oscillator, 250.0));
+        let gain = context.create_gain();
+        context.connect(oscillator, gain).unwrap();
+        context.connect(gain, destination).unwrap();
+        context.start(oscillator);
+        assert!(context.set_value_at_time(gain, 0.0, 0.0));
+        assert!(context.linear_ramp_to_value_at_time(gain, 1.0, 0.003));
+        assert_close(&context.render(4), &[0.0, 1.0 / 3.0, -2.0 / 3.0, -1.0]);
+
+        let exponential = AudioContext::new(1000);
+        let gain = exponential.create_gain();
+        assert!(exponential.set_value_at_time(gain, 1.0, 0.0));
+        assert!(exponential.exponential_ramp_to_value_at_time(gain, 4.0, 0.002));
+        let value = exponential.parameter_value_at(gain, 0.001).unwrap();
+        assert!((value - 2.0).abs() < 1e-6, "mid-ramp value {value}");
+
+        let target = AudioContext::new(1000);
+        let gain = target.create_gain();
+        assert!(target.set_value_at_time(gain, 10.0, 0.0));
+        assert!(target.set_target_at_time(gain, 0.0, 0.0, 0.001));
+        let value = target.parameter_value_at(gain, 0.001).unwrap();
+        assert!((value - 10.0 * (-1.0f64).exp()).abs() < 1e-4, "target value {value}");
+
+        assert!(target.cancel_scheduled_values(gain, 0.0));
+        let value = target.parameter_value_at(gain, 0.001).unwrap();
+        assert!((value - 1.0).abs() < 1e-6, "cancelled schedule falls back to base: {value}");
+        let destination = target.destination();
+        assert!(!target.set_value_at_time(destination, 1.0, 0.0));
+        assert!(!target.set_value_at_time(gain, 1.0, -1.0));
+        assert!(!target.set_target_at_time(gain, 1.0, 0.0, -1.0));
+        assert!(target.parameter_value_at(destination, 0.0).is_none());
+    }
+
+    #[test]
+    fn automation_host_functions_and_shim_cross_the_seam() {
+        let context = AudioContext::new(1000);
+        let mut runtime = RecordingRuntime::new();
+        context.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("setTargetAtTime"))
+            .expect("the automation shim is installed");
+        for needle in [
+            "linearRampToValueAtTime",
+            "exponentialRampToValueAtTime",
+            "cancelScheduledValues",
+            "valueAtTime",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the audio shim");
+        }
+        let gain = runtime
+            .call_global("__jawn_audio_create_gain", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_audio_set_value_at_time",
+                &[gain.into(), 2.0.into(), 0.0.into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_audio_linear_ramp",
+                &[gain.into(), 4.0.into(), 0.002.into()],
+            )
+            .unwrap();
+        let value = runtime
+            .call_global(
+                "__jawn_audio_param_value_at",
+                &[gain.into(), 0.001.into()],
+            )
+            .unwrap();
+        assert_eq!(value, JsValue::Number(3.0));
     }
 
     #[test]

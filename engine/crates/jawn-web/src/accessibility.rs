@@ -100,6 +100,11 @@ pub struct AccessibilityNode {
     pub required: bool,
     pub readonly: bool,
     pub focused: bool,
+    /// Whether keyboard focus can land on this node (DOM focusable, visible).
+    pub focusable: bool,
+    /// The element's `tabindex` (0 when unset); negative values stay out of
+    /// the sequential tab order.
+    pub tab_index: i32,
     pub children: Vec<AccessibilityNode>,
 }
 
@@ -130,6 +135,47 @@ impl AccessibilityNode {
         }
         None
     }
+
+    /// Keyboard-focusable nodes in accessibility tree order (the tab
+    /// sequence minus hidden and disabled nodes).
+    pub fn focusable_nodes(&self) -> Vec<&AccessibilityNode> {
+        let mut nodes: Vec<(usize, &AccessibilityNode)> = self
+            .flatten()
+            .into_iter()
+            .filter(|node| node.focusable && node.tab_index >= 0)
+            .enumerate()
+            .collect();
+        nodes.sort_by_key(|(order, node)| {
+            (
+                if node.tab_index > 0 { 0 } else { 1 },
+                node.tab_index.max(0),
+                *order,
+            )
+        });
+        nodes.into_iter().map(|(_, node)| node).collect()
+    }
+
+    /// The next (or previous) focusable node from `current`, wrapping around;
+    /// with no current focus this starts at the first (or last) focusable.
+    pub fn next_focusable(&self, current: Option<NodeId>, forward: bool) -> Option<&AccessibilityNode> {
+        let nodes = self.focusable_nodes();
+        if nodes.is_empty() {
+            return None;
+        }
+        let position = current.and_then(|id| nodes.iter().position(|node| node.node == Some(id)));
+        let index = match (position, forward) {
+            (Some(position), true) => (position + 1) % nodes.len(),
+            (Some(position), false) => (position + nodes.len() - 1) % nodes.len(),
+            (None, true) => 0,
+            (None, false) => nodes.len() - 1,
+        };
+        nodes.get(index).copied()
+    }
+
+    /// The accessibility node that currently has DOM focus, if any.
+    pub fn focused_node(&self) -> Option<&AccessibilityNode> {
+        self.flatten().into_iter().find(|node| node.focused)
+    }
 }
 
 /// Build the accessibility tree for `dom`.
@@ -158,8 +204,36 @@ pub fn build_accessibility_tree(dom: &Dom) -> AccessibilityNode {
         required: false,
         readonly: false,
         focused: false,
+        focusable: false,
+        tab_index: 0,
         children,
     }
+}
+
+/// Move DOM focus to an accessibility node; false when it is not a visible
+/// focusable node (disabled, hidden or absent from the accessibility tree).
+pub fn focus_accessibility_node(dom: &mut Dom, node: NodeId) -> bool {
+    let reachable = build_accessibility_tree(dom)
+        .flatten()
+        .into_iter()
+        .any(|accessible| accessible.node == Some(node) && accessible.focusable);
+    reachable && dom.focus(node)
+}
+
+/// Run a node's default activation (click) action; false when the node is
+/// absent, disabled or its click was cancelled with `preventDefault()`.
+pub fn activate_accessibility_node(dom: &mut Dom, node: NodeId) -> bool {
+    let allowed = build_accessibility_tree(dom)
+        .flatten()
+        .into_iter()
+        .find(|accessible| accessible.node == Some(node))
+        .map(|accessible| !accessible.disabled)
+        .unwrap_or(false);
+    if !allowed {
+        return false;
+    }
+    let event = dom.click(node);
+    !event.default_prevented
 }
 
 fn push_node(
@@ -191,6 +265,8 @@ fn push_node(
                     required: false,
                     readonly: false,
                     focused: false,
+                    focusable: false,
+                    tab_index: 0,
                     children: Vec::new(),
                 });
             }
@@ -331,6 +407,11 @@ fn push_node(
         required,
         readonly,
         focused: focused == Some(id),
+        focusable: dom.is_focusable(id),
+        tab_index: dom
+            .attr(id, "tabindex")
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .unwrap_or(0),
         children,
     });
 }
@@ -962,5 +1043,60 @@ mod tests {
         assert_eq!(by_id("s").role, Role::Search);
         assert_eq!(by_id("b").description, "Tip");
         assert_eq!(by_id("comp").role, Role::Complementary);
+    }
+
+    #[test]
+    fn focus_navigation_follows_tab_order_and_skips_hidden_and_disabled() {
+        let mut dom = Dom::parse(
+            "<div><button id=\"first\" tabindex=\"1\">First</button>\
+             <input id=\"text\">\
+             <button id=\"disabled\" disabled>No</button>\
+             <a id=\"link\" href=\"/x\">Link</a>\
+             <div hidden><button id=\"hidden\">Hidden</button></div>\
+             <button id=\"last\" tabindex=\"2\">Last</button></div>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let names: Vec<&str> = tree
+            .focusable_nodes()
+            .into_iter()
+            .map(|node| node.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["First", "Last", "", "Link"]);
+        let first = dom.get_element_by_id("first").unwrap();
+        let last = dom.get_element_by_id("last").unwrap();
+        let text = dom.get_element_by_id("text").unwrap();
+        let link = dom.get_element_by_id("link").unwrap();
+        let disabled = dom.get_element_by_id("disabled").unwrap();
+        let hidden = dom.get_element_by_id("hidden").unwrap();
+        assert_eq!(tree.next_focusable(None, true).unwrap().node, Some(first));
+        assert_eq!(tree.next_focusable(Some(first), true).unwrap().node, Some(last));
+        assert_eq!(tree.next_focusable(Some(last), true).unwrap().node, Some(text));
+        assert_eq!(tree.next_focusable(Some(text), true).unwrap().node, Some(link));
+        assert_eq!(tree.next_focusable(Some(link), true).unwrap().node, Some(first));
+        assert_eq!(tree.next_focusable(Some(first), false).unwrap().node, Some(link));
+        assert_eq!(tree.next_focusable(None, false).unwrap().node, Some(link));
+        assert!(tree.focused_node().is_none());
+        assert!(focus_accessibility_node(&mut dom, text));
+        let tree = build_accessibility_tree(&dom);
+        assert_eq!(tree.focused_node().unwrap().node, Some(text));
+        assert!(!focus_accessibility_node(&mut dom, disabled));
+        assert!(!focus_accessibility_node(&mut dom, hidden));
+    }
+
+    #[test]
+    fn accessibility_activation_clicks_controls_and_refuses_disabled() {
+        let mut dom = Dom::parse(
+            "<label><input id=\"c\" type=\"checkbox\"> Agree</label>\
+             <button id=\"b\">Go</button>\
+             <button id=\"off\" disabled>Off</button>",
+        );
+        let checkbox = dom.get_element_by_id("c").unwrap();
+        assert!(!dom.checked(checkbox));
+        assert!(activate_accessibility_node(&mut dom, checkbox));
+        assert!(dom.checked(checkbox));
+        let button = dom.get_element_by_id("b").unwrap();
+        assert!(activate_accessibility_node(&mut dom, button));
+        let disabled = dom.get_element_by_id("off").unwrap();
+        assert!(!activate_accessibility_node(&mut dom, disabled));
     }
 }

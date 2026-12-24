@@ -7,7 +7,9 @@
 //! contained failures rather than aborting the page. Dynamic `import()` is
 //! lowered to a preloaded promise (`__jawn_import`); specifiers must be string
 //! literals so the graph can fetch them under policy, and a runtime specifier
-//! returns a rejected promise. Live bindings are not part of this slice.
+//! returns a rejected promise. Exports are live getters and imported bindings
+//! read through the module registry on every use, so a module's later
+//! reassignment is visible to its importers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -44,7 +46,7 @@ pub struct TransformedModule {
 pub fn transform_module(code: &str) -> Result<TransformedModule, String> {
     let mut deps = Vec::new();
     let mut out = String::new();
-    let mut exports: Vec<String> = Vec::new();
+    let mut bindings: Vec<(String, String)> = Vec::new();
     let lines: Vec<&str> = code.lines().collect();
     let mut index = 0usize;
     while index < lines.len() {
@@ -62,6 +64,7 @@ pub fn transform_module(code: &str) -> Result<TransformedModule, String> {
             if let Some(dep) = lowered.dep {
                 deps.push(dep);
             }
+            bindings.extend(lowered.bindings);
             for line in lowered.lines {
                 out.push_str(&line);
                 out.push('\n');
@@ -78,7 +81,7 @@ pub fn transform_module(code: &str) -> Result<TransformedModule, String> {
                 stmt.push_str(lines[index]);
                 index += 1;
             }
-            let lowered = lower_export(&stmt, &mut exports)?;
+            let lowered = lower_export(&stmt, &bindings)?;
             if let Some(dep) = lowered.dep {
                 deps.push(dep);
             }
@@ -88,20 +91,13 @@ pub fn transform_module(code: &str) -> Result<TransformedModule, String> {
             }
             continue;
         }
-        out.push_str(raw);
+        out.push_str(&rewrite_bindings(raw, &bindings));
         out.push('\n');
         index += 1;
     }
     let (rewritten, dynamic_deps) = lower_dynamic_imports(&out);
     out = rewritten;
     deps.extend(dynamic_deps);
-    for name in exports {
-        out.push_str("__exports.");
-        out.push_str(&name);
-        out.push_str(" = ");
-        out.push_str(&name);
-        out.push_str(";\n");
-    }
     Ok(TransformedModule {
         deps,
         body: out,
@@ -340,6 +336,7 @@ fn is_ident(text: &str) -> bool {
 struct Lowered {
     dep: Option<String>,
     lines: Vec<String>,
+    bindings: Vec<(String, String)>,
 }
 
 fn lower_import(stmt: &str) -> Result<Lowered, String> {
@@ -351,6 +348,7 @@ fn lower_import(stmt: &str) -> Result<Lowered, String> {
         return Ok(Lowered {
             dep: Some(dep),
             lines: Vec::new(),
+            bindings: Vec::new(),
         });
     }
     let Some(from) = find_from(trimmed) else {
@@ -361,12 +359,15 @@ fn lower_import(stmt: &str) -> Result<Lowered, String> {
     })?;
     let clause = trimmed["import".len()..from].trim();
     let mut lines = Vec::new();
+    let mut bindings = Vec::new();
     if clause.is_empty() {
         return Ok(Lowered {
             dep: Some(dep),
             lines,
+            bindings,
         });
     }
+    let spec = js_string(&dep);
     let mut rest = clause;
     if let Some(star) = rest.find('*') {
         let after = rest[star + 1..].trim();
@@ -375,10 +376,10 @@ fn lower_import(stmt: &str) -> Result<Lowered, String> {
             .map(str::trim)
             .filter(|name| is_ident(name))
             .ok_or_else(|| format!("unsupported namespace import: {trimmed}"))?;
-        lines.push(format!("var {name} = __jawn_module({});", js_string(&dep)));
+        lines.push(format!("var {name} = __jawn_module({spec});"));
         rest = rest[..star].trim().trim_end_matches(',').trim();
     }
-        if let Some(brace) = rest.find('{') {
+    if let Some(brace) = rest.find('{') {
         let close = rest.rfind('}').ok_or_else(|| {
             format!("unterminated named import: {trimmed}")
         })?;
@@ -387,18 +388,14 @@ fn lower_import(stmt: &str) -> Result<Lowered, String> {
             if !is_ident(default_part) {
                 return Err(format!("unsupported default import: {trimmed}"));
             }
-            lines.push(format!(
-                "var {default_part} = __jawn_module({}).default;",
-                js_string(&dep)
+            bindings.push((
+                default_part.to_string(),
+                format!("__jawn_module({spec}).default"),
             ));
         }
         let named = &rest[brace + 1..close];
-        let destructure = named_binding_pattern(named, &trimmed)?;
-        if !destructure.is_empty() {
-            lines.push(format!(
-                "var {{{destructure}}} = __jawn_module({});",
-                js_string(&dep)
-            ));
+        for (local, exported) in named_import_bindings(named, &trimmed)? {
+            bindings.push((local, format!("__jawn_module({spec}).{exported}")));
         }
     } else {
         let clause = rest.trim();
@@ -406,55 +403,63 @@ fn lower_import(stmt: &str) -> Result<Lowered, String> {
             if !is_ident(clause) {
                 return Err(format!("unsupported default import: {trimmed}"));
             }
-            lines.push(format!(
-                "var {clause} = __jawn_module({}).default;",
-                js_string(&dep)
+            bindings.push((
+                clause.to_string(),
+                format!("__jawn_module({spec}).default"),
             ));
         }
     }
     Ok(Lowered {
         dep: Some(dep),
         lines,
+        bindings,
     })
 }
 
-fn named_binding_pattern(named: &str, stmt: &str) -> Result<String, String> {
-    let mut parts = Vec::new();
+fn named_import_bindings(named: &str, stmt: &str) -> Result<Vec<(String, String)>, String> {
+    let mut pairs = Vec::new();
     for item in named.split(',') {
         let item = item.trim();
         if item.is_empty() {
             continue;
         }
         let mut words = item.split_whitespace();
-        let local = words.next().unwrap_or("");
-        if !is_ident(local) {
+        let exported = words.next().unwrap_or("");
+        if !is_ident(exported) {
             return Err(format!("unsupported named import {item:?} in {stmt}"));
         }
-        match words.next() {
-            None => parts.push(local.to_string()),
+        let local = match words.next() {
+            None => exported.to_string(),
             Some("as") => {
                 let alias = words.next().unwrap_or("");
                 if !is_ident(alias) || words.next().is_some() {
                     return Err(format!("unsupported named import {item:?} in {stmt}"));
                 }
-                parts.push(format!("{local}: {alias}"));
+                alias.to_string()
             }
             Some(_) => return Err(format!("unsupported named import {item:?} in {stmt}")),
-        }
+        };
+        pairs.push((local, exported.to_string()));
     }
-    Ok(parts.join(", "))
+    Ok(pairs)
+}
+
+fn getter_line(exported: &str, expression: &str) -> String {
+    format!(
+        "Object.defineProperty(__exports, {}, {{ enumerable: true, configurable: true, get: function () {{ return {}; }} }});",
+        js_string(exported),
+        expression
+    )
 }
 
 fn export_bindings(
     named: &str,
     target: Option<&str>,
     stmt: &str,
-) -> Result<(String, Vec<String>), String> {
+    bindings: &[(String, String)],
+) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
-    let mut exports = Vec::new();
-    let source = target
-        .map(|dep| format!("__jawn_module({})", js_string(dep)))
-        .unwrap_or_else(|| String::new());
+    let source = target.map(|dep| format!("__jawn_module({})", js_string(dep)));
     for item in named.split(',') {
         let item = item.trim();
         if item.is_empty() {
@@ -476,17 +481,16 @@ fn export_bindings(
             }
             Some(_) => return Err(format!("unsupported export {item:?} in {stmt}")),
         };
-        if source.is_empty() {
-            lines.push(format!("__exports.{exported} = {local};"));
-        } else {
-            lines.push(format!("__exports.{exported} = {source}.{local};"));
-        }
-        exports.push(exported);
+        let expression = match &source {
+            Some(source) => format!("{source}.{local}"),
+            None => rewrite_bindings(local, bindings),
+        };
+        lines.push(getter_line(&exported, &expression));
     }
-    Ok((lines.join("\n"), exports))
+    Ok(lines)
 }
 
-fn lower_export(stmt: &str, exports: &mut Vec<String>) -> Result<Lowered, String> {
+fn lower_export(stmt: &str, bindings: &[(String, String)]) -> Result<Lowered, String> {
     let trimmed = stmt.trim();
     let rest = trimmed["export".len()..].trim();
     let mut lines = Vec::new();
@@ -500,12 +504,13 @@ fn lower_export(stmt: &str, exports: &mut Vec<String>) -> Result<Lowered, String
             .and_then(|tail| quoted_after(tail, 0))
             .ok_or_else(|| format!("unsupported star re-export: {trimmed}"))?;
         lines.push(format!(
-            "Object.assign(__exports, __jawn_module({}));",
+            "(function (src) {{ var keys = Object.keys(src); for (var i = 0; i < keys.length; i++) {{ var key = keys[i]; if (key === \"default\") {{ continue; }} Object.defineProperty(__exports, key, {{ enumerable: true, configurable: true, get: (function (name) {{ return function () {{ return src[name]; }}; }})(key) }}); }} }})(__jawn_module({}));",
             js_string(&dep_spec)
         ));
         return Ok(Lowered {
             dep: Some(dep_spec),
             lines,
+            bindings: Vec::new(),
         });
     }
 
@@ -525,11 +530,12 @@ fn lower_export(stmt: &str, exports: &mut Vec<String>) -> Result<Lowered, String
         } else {
             return Err(format!("unsupported export tail in {trimmed}"));
         };
-        let (body, _) = export_bindings(named, target.as_deref(), trimmed)?;
-        if !body.is_empty() {
-            lines.push(body);
-        }
-        return Ok(Lowered { dep, lines });
+        lines.extend(export_bindings(named, target.as_deref(), trimmed, bindings)?);
+        return Ok(Lowered {
+            dep,
+            lines,
+            bindings: Vec::new(),
+        });
     }
 
     if let Some(default_expr) = rest.strip_prefix("default") {
@@ -537,11 +543,21 @@ fn lower_export(stmt: &str, exports: &mut Vec<String>) -> Result<Lowered, String
         if expr.trim().is_empty() || expr.trim() == ";" {
             return Err(format!("empty export default in {trimmed}"));
         }
-        lines.push(format!("__exports.default = {expr}"));
-        if !expr.trim_end().ends_with(';') {
-            lines.push(";".to_string());
+        let clean = expr.trim().trim_end_matches(';').trim();
+        if is_ident(clean) {
+            lines.push(getter_line("default", &rewrite_bindings(clean, bindings)));
+        } else {
+            let rewritten = rewrite_bindings(expr, bindings);
+            lines.push(format!("__exports.default = {rewritten}"));
+            if !rewritten.trim_end().ends_with(';') {
+                lines.push(";".to_string());
+            }
         }
-        return Ok(Lowered { dep, lines });
+        return Ok(Lowered {
+            dep,
+            lines,
+            bindings: Vec::new(),
+        });
     }
 
     for keyword in ["const", "let", "var"] {
@@ -558,9 +574,13 @@ fn lower_export(stmt: &str, exports: &mut Vec<String>) -> Result<Lowered, String
                 if decl.contains(',') && !decl.contains("= ") {
                     return Err(format!("unsupported multi-name export: {trimmed}"));
                 }
-                lines.push(format!("{keyword} {decl}"));
-                exports.push(name.to_string());
-                return Ok(Lowered { dep, lines });
+                lines.push(rewrite_bindings(&format!("{keyword} {decl}"), bindings));
+                lines.push(getter_line(name, name));
+                return Ok(Lowered {
+                    dep,
+                    lines,
+                    bindings: Vec::new(),
+                });
             }
         }
     }
@@ -576,14 +596,120 @@ fn lower_export(stmt: &str, exports: &mut Vec<String>) -> Result<Lowered, String
                 if !is_ident(name) {
                     return Err(format!("unsupported exported {keyword}: {trimmed}"));
                 }
-                lines.push(format!("{keyword} {decl}"));
-                exports.push(name.to_string());
-                return Ok(Lowered { dep, lines });
+                lines.push(rewrite_bindings(&format!("{keyword} {decl}"), bindings));
+                lines.push(getter_line(name, name));
+                return Ok(Lowered {
+                    dep,
+                    lines,
+                    bindings: Vec::new(),
+                });
             }
         }
     }
 
     Err(format!("unsupported export statement: {trimmed}"))
+}
+
+fn next_significant(code: &str, from: usize) -> Option<char> {
+    code[from..].chars().find(|ch| !ch.is_whitespace())
+}
+
+fn is_declaration_name(word: &str) -> bool {
+    matches!(word, "function" | "var" | "let" | "const" | "class")
+}
+
+fn rewrite_bindings(code: &str, bindings: &[(String, String)]) -> String {
+    if bindings.is_empty() {
+        return code.to_string();
+    }
+    let bytes = code.as_bytes();
+    let mut out = String::with_capacity(code.len());
+    let mut index = 0usize;
+    let mut last_significant = '\0';
+    let mut last_word = String::new();
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            let start = index;
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            out.push_str(&code[start..index]);
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            let start = index;
+            index += 2;
+            while index + 1 < bytes.len()
+                && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+            {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+            out.push_str(&code[start..index]);
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' || byte == b'`' {
+            let start = index;
+            let quote = byte;
+            index += 1;
+            while index < bytes.len() {
+                if bytes[index] == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if bytes[index] == quote {
+                    index += 1;
+                    break;
+                }
+                index += 1;
+            }
+            index = index.min(bytes.len());
+            out.push_str(&code[start..index]);
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$' {
+            let start = index;
+            index += 1;
+            while index < bytes.len() && is_ident_byte(bytes[index]) {
+                index += 1;
+            }
+            let word = &code[start..index];
+            let mut replacement = None;
+            if let Some((_, expression)) = bindings.iter().find(|(local, _)| local == word) {
+                let previous = last_significant;
+                let next = next_significant(code, index);
+                if previous != '.' && !is_declaration_name(&last_word) {
+                    if next == Some(':') && (previous == '{' || previous == ',') {
+                        // Object literal property key stays as written.
+                    } else if (previous == '{' || previous == ',')
+                        && (next == Some('}') || next == Some(','))
+                    {
+                        // Shorthand property: keep the key and expand the value.
+                        replacement = Some(format!("{word}: {expression}"));
+                    } else {
+                        replacement = Some(expression.clone());
+                    }
+                }
+            }
+            match replacement {
+                Some(text) => out.push_str(&text),
+                None => out.push_str(word),
+            }
+            last_word.clear();
+            last_word.push_str(word);
+            last_significant = word.chars().last().unwrap_or('\0');
+            continue;
+        }
+        let ch = code[index..].chars().next().unwrap();
+        out.push(ch);
+        index += ch.len_utf8();
+        if !ch.is_whitespace() {
+            last_significant = ch;
+            last_word.clear();
+        }
+    }
+    out
 }
 
 fn js_string(value: &str) -> String {
@@ -610,7 +736,7 @@ fn module_prelude(id: &str, resolved_deps: &[(String, String)]) -> String {
         map.push(',');
     }
     format!(
-        "(function () {{\nvar __exports = (globalThis.{MODULE_REGISTRY_GLOBAL} = globalThis.{MODULE_REGISTRY_GLOBAL} || {{}})[{id}] = (globalThis.{MODULE_REGISTRY_GLOBAL}[{id}] || {{}});\nvar __JAWN_DEPS__ = {{{map}}};\nfunction __jawn_module(id) {{ return globalThis.{MODULE_REGISTRY_GLOBAL}[id] || {{}}; }}\nfunction __jawn_import(spec) {{ var id = __JAWN_DEPS__[String(spec)]; if (!id) {{ return Promise.reject(new Error(\"dynamic import specifier is not preloaded: \" + String(spec))); }} return Promise.resolve(__jawn_module(id)); }}\n",
+        "(function () {{\nvar __exports = (globalThis.{MODULE_REGISTRY_GLOBAL} = globalThis.{MODULE_REGISTRY_GLOBAL} || {{}})[{id}] = (globalThis.{MODULE_REGISTRY_GLOBAL}[{id}] || {{}});\nvar __JAWN_DEPS__ = {{{map}}};\nfunction __jawn_module(id) {{ return globalThis.{MODULE_REGISTRY_GLOBAL}[__JAWN_DEPS__[id] || id] || {{}}; }}\nfunction __jawn_import(spec) {{ var id = __JAWN_DEPS__[String(spec)]; if (!id) {{ return Promise.reject(new Error(\"dynamic import specifier is not preloaded: \" + String(spec))); }} return Promise.resolve(__jawn_module(id)); }}\n",
         id = js_string(id)
     )
 }
@@ -772,6 +898,8 @@ mod tests {
              import label, * as all from \"https://cdn.example.test/lib.js\";\n\
              import \"/side.js\";\n\
              export const answer = add(1, 2);\n\
+             export const name = label;\n\
+             export const diff = minus(3, 1);\n\
              export { answer as total };\n",
         )
         .unwrap();
@@ -783,16 +911,27 @@ mod tests {
                 "/side.js".to_string()
             ]
         );
-        assert!(transformed.body.contains("var {add, sub: minus} = __jawn_module(\"/math.js\");"));
-        assert!(transformed
-            .body
-            .contains("var label = __jawn_module(\"https://cdn.example.test/lib.js\").default;"));
         assert!(transformed
             .body
             .contains("var all = __jawn_module(\"https://cdn.example.test/lib.js\");"));
-        assert!(transformed.body.contains("const answer = add(1, 2);"));
-        assert!(transformed.body.contains("__exports.answer = answer;"));
-        assert!(transformed.body.contains("__exports.total = answer;"));
+        assert!(!transformed.body.contains("var {add"));
+        assert!(!transformed.body.contains("var label ="));
+        assert!(transformed
+            .body
+            .contains("const answer = __jawn_module(\"/math.js\").add(1, 2);"));
+        assert!(transformed
+            .body
+            .contains("const name = __jawn_module(\"https://cdn.example.test/lib.js\").default;"));
+        assert!(transformed
+            .body
+            .contains("const diff = __jawn_module(\"/math.js\").sub(3, 1);"));
+        assert!(transformed.body.contains(
+            "Object.defineProperty(__exports, \"answer\", { enumerable: true, configurable: true, get: function () { return answer; } });"
+        ));
+        assert!(transformed.body.contains(
+            "Object.defineProperty(__exports, \"total\", { enumerable: true, configurable: true, get: function () { return answer; } });"
+        ));
+        assert!(!transformed.body.contains("__exports.answer = answer;"));
         assert_eq!(
             static_imports("import \"/a.js\";\nexport * from \"/b.js\";").unwrap(),
             vec!["/a.js".to_string(), "/b.js".to_string()]
@@ -882,8 +1021,106 @@ mod tests {
         assert_eq!(runtime.evals.len(), 3);
         assert!(runtime.evals[0].contains("const base = 40;"));
         assert!(runtime.evals[1].contains("__exports.default = 2"));
-        assert!(runtime.evals[2].contains("const total = base + two;"));
+        assert!(runtime.evals[2].contains(
+            "const total = __jawn_module(\"/base.js\").base + __jawn_module(\"/two.js\").default;"
+        ));
         assert!(runtime.evals[0].contains("globalThis.__jawn_modules"));
+    }
+
+    #[test]
+    fn exports_are_live_getters_and_imports_read_through_the_registry() {
+        let transformed = transform_module(
+            "import { count, bump as inc } from \"/counter.js\";\n\
+             export let total = count;\n\
+             export function bump() { inc(); total = count; }\n\
+             export { count as current };\n\
+             export * from \"/extra.js\";\n\
+             export { count as again } from \"/counter.js\";\n\
+             export default total;\n",
+        )
+        .unwrap();
+        let body = &transformed.body;
+        assert!(body.contains(
+            "let total = __jawn_module(\"/counter.js\").count;"
+        ));
+        assert!(body.contains(
+            "function bump() { __jawn_module(\"/counter.js\").bump(); total = __jawn_module(\"/counter.js\").count; }"
+        ));
+        assert!(body.contains(
+            "Object.defineProperty(__exports, \"total\", { enumerable: true, configurable: true, get: function () { return total; } });"
+        ));
+        assert!(body.contains(
+            "Object.defineProperty(__exports, \"bump\", { enumerable: true, configurable: true, get: function () { return bump; } });"
+        ));
+        assert!(body.contains(
+            "Object.defineProperty(__exports, \"current\", { enumerable: true, configurable: true, get: function () { return __jawn_module(\"/counter.js\").count; } });"
+        ));
+        assert!(body.contains(
+            "Object.defineProperty(__exports, \"again\", { enumerable: true, configurable: true, get: function () { return __jawn_module(\"/counter.js\").count; } });"
+        ));
+        assert!(body.contains("Object.keys(src)"), "star re-export forwards live");
+        assert!(body.contains(
+            "Object.defineProperty(__exports, \"default\", { enumerable: true, configurable: true, get: function () { return total; } });"
+        ));
+        assert!(!body.contains("__exports.total = total;"));
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn live_bindings_reflect_mutation_under_jawnjs() {
+        use crate::jawnjs_backend::JawnJsRuntime;
+        use crate::runtime::JsValue;
+        let mut page = Page::parse("<div></div>");
+        page.network = Network::with_transport(ScriptedTransport::new(vec![Ok(response(
+            200,
+            b"export let count = 0;\nexport function bump() { count = count + 1; }",
+        ))]));
+        let mut runtime = JawnJsRuntime::new().unwrap();
+        let code = "import { count, bump } from \"/counter.js\";\n\
+                    bump();\n\
+                    export const after = count;\n";
+        let report = run_entry_module(
+            &page,
+            "https://example.test/index.html",
+            "https://example.test/index.html#inline-module-0",
+            "https://example.test/index.html",
+            code,
+            &ScriptPolicy::house().allow_origin("https://example.test"),
+            0,
+            &mut runtime,
+        );
+        assert!(report.failures.is_empty(), "{report:?}");
+        let after = runtime
+            .eval(
+                "globalThis.__jawn_modules[\"https://example.test/index.html#inline-module-0\"].after",
+            )
+            .unwrap();
+        assert_eq!(after, JsValue::Number(1.0));
+        let count = runtime
+            .eval(
+                "globalThis.__jawn_modules[\"https://example.test/counter.js\"].count",
+            )
+            .unwrap();
+        assert_eq!(count, JsValue::Number(1.0));
+    }
+
+    #[test]
+    fn imported_bindings_keep_strings_comments_and_member_access_intact() {
+        let transformed = transform_module(
+            "import { value } from \"/mod.js\";\n\
+             const obj = { value: 1, nested: { value } };\n\
+             const text = \"value\";\n\
+             // value in a comment\n\
+             const other = obj.value + value;\n",
+        )
+        .unwrap();
+        let body = &transformed.body;
+        assert!(body.contains("const obj = { value: 1, nested: { value: __jawn_module(\"/mod.js\").value } };"));
+        assert!(body.contains("const text = \"value\";"));
+        assert!(body.contains("// value in a comment"));
+        assert!(body.contains(
+            "const other = obj.value + __jawn_module(\"/mod.js\").value;"
+        ));
     }
 
     #[test]

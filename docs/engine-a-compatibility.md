@@ -527,7 +527,7 @@ is green; their builds are comparisons, not the base.
    cycle/depth/size limits and contained failures, and `src/scripts.rs` routes
    module scripts through it; `src/dom_bindings.rs` adds policy-gated `on*`
    inline handlers (`__jawn_dom_inline_handler(s)`, invokeInline hook). Dynamic
-   `import()`, live bindings and full export syntax remain.
+   `import()` and live bindings landed 2026-12-24; full export syntax remains.
    **A5 service-worker guard landed 2026-12-23:** `src/service_worker.rs` adds
    a default-deny `ServiceWorkerGuard` (origin allowlist, same-origin script and
    scope, scope capped to the script directory, attempt log) with the
@@ -909,7 +909,7 @@ real-page backend; `jawnjs` remains opt-in and the next A4.6 work is running
   (`add_certificate_pin`/`set_certificate_pins`/`load_certificate_pins`/
   `verify_certificate`), and the `native-tls` `NativeTlsTransport::with_pins` /
   `Network::with_native_tls_pins` verify the peer certificate after the chain
-  check. A custom root store remains. Tests: crate `pins`/`trust` tests and
+  check. A custom root store landed 2026-12-24 below. Tests: crate `pins`/`trust` tests and
   `t/2128-jawn-web-five-slices.t`.
 ## 13. A4.7/A4.5 exit checks landed 2026-12-24
 
@@ -1259,3 +1259,54 @@ the pair in `getComputedStyle`. Tests: the crate's `parses_overflow`,
   decision, and `Page::expire_permission_prompts` /
   `Page::answer_permission_prompt` run expiry and answers on the house clock.
   Tests: crate `permissions`/`lib` tests and `t/2136-jawn-web-a6-slices-3.t`.
+
+## 21. A9/A7/A5/A4 next five slices landed 2026-12-24
+
+- **A9 accessibility keyboard focus navigation landed 2026-12-24:**
+  `engine/crates/jawn-web/src/accessibility.rs` adds `focusable`/`tab_index`
+  to `AccessibilityNode`, `focusable_nodes()` in tab order (positive tabindex
+  first, hidden/disabled/tabindex<0 excluded), `next_focusable(current,
+  forward)` wrapping, `focused_node()`, and `focus_accessibility_node`/
+  `activate_accessibility_node` (default `click` action, refused for disabled
+  or unreachable nodes). Tests:
+  `focus_navigation_follows_tab_order_and_skips_hidden_and_disabled`,
+  `accessibility_activation_clicks_controls_and_refuses_disabled` and
+  `t/2134-jawn-web-five-slices-3.t`.
+- **A7 audio scheduled automation landed 2026-12-24:** `audio.rs` adds
+  `AutomationEvent`/`Automation` and `AudioContext::set_value_at_time`,
+  `linear_ramp_to_value_at_time`, `exponential_ramp_to_value_at_time`,
+  `set_target_at_time`, `cancel_scheduled_values` and `parameter_value_at`
+  over oscillator frequency and gain, evaluated per sample by `render`;
+  `__jawn_audio_*` host functions and the `jawnosWebAudio` shim expose them.
+  Tests: `scheduled_automation_ramps_targets_and_cancels`,
+  `automation_host_functions_and_shim_cross_the_seam` and
+  `t/2134-jawn-web-five-slices-3.t`.
+- **A5 custom root store landed 2026-12-24:** `trust.rs` adds `RootStore` and
+  `RootError` (PEM `CERTIFICATE` blocks or DER, `replace_system_roots` to drop
+  platform roots) and `TrustPolicy` stores them;
+  `NativeTlsTransport::with_root_store`/`with_root_pem` and
+  `Network::with_native_tls_root_store`/`with_native_tls_root_pem` install them
+  in the native-tls connector (`disable_built_in_roots` when replacing).
+  Tests: `root_store_parses_pem_blocks_and_reports_errors`,
+  `trust_policy_carries_root_store_entries`, the native-tls transport test and
+  `t/2134-jawn-web-five-slices-3.t`.
+- **A7 canvas gradients and clipping landed 2026-12-24:** `canvas.rs` adds
+  `Gradient`/`GradientKind`/`GradientStop`, `set_fill_gradient`,
+  `fill_rect_paint`/`fill_polygon_paint`, a rectangular `clip()`/`clip_rect`
+  region saved and restored with the state stack, and
+  `__jawn_canvas_*`/`jawnosCanvas` shim support for
+  `createLinearGradient`/`createRadialGradient`/`addColorStop`/`clip`. Tests:
+  `canvas_gradients_paint_stops_and_radial_rings`,
+  `canvas_clip_bounds_paths_and_restores`,
+  `canvas_gradient_and_clip_host_functions_cross_the_seam` and
+  `t/2134-jawn-web-five-slices-3.t`.
+- **A4.1 module live bindings landed 2026-12-24:** `modules.rs` turns exports
+  into `Object.defineProperty` getters, rewrites imported bindings to registry
+  reads (`__jawn_module(spec).name`, specifiers resolved through
+  `__JAWN_DEPS__`), forwards `export *` live getters and keeps strings,
+  comments, member access and object keys intact, so an exporting module's
+  later reassignment is visible to importers. Tests:
+  `exports_are_live_getters_and_imports_read_through_the_registry`,
+  `imported_bindings_keep_strings_comments_and_member_access_intact`,
+  `live_bindings_reflect_mutation_under_jawnjs` (feature `jawnjs`) and
+  `t/2134-jawn-web-five-slices-3.t`.
