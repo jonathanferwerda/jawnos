@@ -654,43 +654,50 @@ if (window.visualViewport) {
 	window.visualViewport.addEventListener('resize', transactionAutocompleteFollow);
 }
 
-$(document).on('keyup click', '.purchase_input', function() {
+$(document).on('keyup click', '.purchase_input', function(event) {
 	var me = $(this);
-	var value = me.val();
 	var attribute = me.attr('attribute');
 	// the tax selection and its exemption ID are not names to autocomplete
 	if (attribute == 'taxes' || attribute == 'tax_exemption') { return; }
-	var ad = me.closest('.app_details');
-	var pd = me.closest('.purchase_details');
-	var app = ad.attr('app');
-	if (!me.is('select') && me.attr('type') != 'checkbox') { 
-		$.ajax({
-			url: '/manager/transaction/autocomplete',
-			type: 'GET',
-			data: { attribute: attribute, value: value, app: app },
-			success: function(response) {
-				var ac = ad.find('.transaction_autocomplete');
-				var random = Math.random();
-				var now = Date.now();
-				var html = '';
-				var shown = 0;
-				$.each(response, function(i,v) {
-					if (shown >= 10) { return false; }
-					if (v.unformatted != '') {
-						shown++;
-						html += '<div class="autocomplete_item hover" uuid="' + random + '" formatted="' + v.formatted + '" value="' + v.unformatted + '">' + v.formatted + '</div>';
-					}
-				});
-				if (!shown) { ac.html('').hide(); return; }
-				ac.html(html).css('display', 'block');
-				ac.attr('attribute', attribute);
-				ac.attr('timestamp', now);
-				ac.attr('follow_uuid', random);
-				me.attr('temp_uuid', random);
-				transactionAutocompleteSeat(me, ac);
-			}
-		});
-	}
+	var previous = me.data('transaction_autocomplete_timer');
+	if (previous) { clearTimeout(previous); }
+	// A typed surname should query once, not once per key.
+	me.data('transaction_autocomplete_timer', setTimeout(function() {
+		me.removeData('transaction_autocomplete_timer');
+		var ad = me.closest('.app_details');
+		if (!ad.length) { return; }
+		var value = me.val();
+		var pd = me.closest('.purchase_details');
+		var app = ad.attr('app');
+		if (!me.is('select') && me.attr('type') != 'checkbox') { 
+			$.ajax({
+				url: '/manager/transaction/autocomplete',
+				type: 'GET',
+				data: { attribute: attribute, value: value, app: app },
+				success: function(response) {
+					var ac = ad.find('.transaction_autocomplete');
+					var random = Math.random();
+					var now = Date.now();
+					var html = '';
+					var shown = 0;
+					$.each(response, function(i,v) {
+						if (shown >= 10) { return false; }
+						if (v.unformatted != '') {
+							shown++;
+							html += '<div class="autocomplete_item hover" uuid="' + random + '" formatted="' + v.formatted + '" value="' + v.unformatted + '">' + v.formatted + '</div>';
+						}
+					});
+					if (!shown) { ac.html('').hide(); return; }
+					ac.html(html).css('display', 'block');
+					ac.attr('attribute', attribute);
+					ac.attr('timestamp', now);
+					ac.attr('follow_uuid', random);
+					me.attr('temp_uuid', random);
+					transactionAutocompleteSeat(me, ac);
+				}
+			});
+		}
+	}, event.type === 'keyup' ? 180 : 0));
 });
 
 $(document).on('blur', '.purchase_input', function() {

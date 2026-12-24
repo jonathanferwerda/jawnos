@@ -86,18 +86,22 @@ sub action_16801 {
 		$term =~ s/\s+/ /g;
 		$term =~ s/^\s+|\s+$//g;
 		my $like = '%' . $term . '%';
-		# The names this app already used come first, newest first.
+		# The names this app already used come first, newest first. Every row is
+		# read in full so the same privacy rule applies as to the house search.
 		my $history = &subs::db_query(
-			'select app,max(' . $attribute . ') as ' . $attribute . ',max(cast(server_time as integer)) as latest from appointments where app=? and (type=? or type=?) and ' . $match_col . ' like ? and ' . $attribute . ' != \'\' group by ' . $match_col . ' order by latest desc limit 10',
+			'select * from appointments where app=? and (type=? or type=?) and ' . $match_col . ' like ? and ' . $attribute . ' != \'\' order by server_time desc limit 1000',
 			$app, 'purchase','transaction', $like
 		)->hashes;
 		my %seen;
 		foreach my $row ( @{$history} ) {
 			my $raw = $row->{$attribute};
 			next unless defined $raw && length $raw;
+			next if &subs::appointment_private_now($row);
+			next if &subs::app_hidden_now($row->{'app'});
 			my $key = &subs::unformat_name($raw);
 			next if $seen{$key}++;
 			push @list, { 'app' => $row->{'app'}, $attribute => $raw };
+			last if scalar @list >= 10;
 		}
 		# Once a name is being typed the whole house is searched, not just this
 		# app's history. A private appointment is left out so a suggestion cannot
@@ -120,8 +124,16 @@ sub action_16801 {
 		}
 	}
 	else {
-		my $query = 'select distinct(app) from appointments where app like ? order by server_time desc limit 10';
-		@list = &subs::db_query($query, '%' . $value . '%')->hashes;
+		my $query = 'select distinct(app) from appointments where app like ? order by server_time desc limit 1000';
+		my $rows = &subs::db_query($query, '%' . $value . '%')->hashes;
+		foreach my $row ( @{$rows} ) {
+			my $name = $row->{'app'};
+			next unless defined $name && length $name;
+			next if &subs::app_private_now($name);
+			next if &subs::app_hidden_now($name);
+			push @list, $row;
+			last if scalar @list >= 10;
+		}
 	}
 	if (length $attribute) {
 		foreach my $l ( @list ) {

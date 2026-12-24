@@ -55,6 +55,10 @@ unlike($js, qr/ac\.height\(30 \* shown\)/,
 	'the list sizes to its rows instead of a hard-coded height');
 unlike($js, qr/style="height:30px;"/,
 	'and each row takes its padding from the shared row face');
+like($js, qr/me\.data\('transaction_autocomplete_timer', setTimeout\(/,
+	'keystrokes share one debounced autocomplete timer');
+like($js, qr/event\.type === 'keyup' \? 180 : 0/,
+	'typing waits a short moment while a click answers at once');
 
 # --- the list wears the shared search face, above the window's contents ------
 like($univ, qr/#health_search_results,\s*\.transaction_autocomplete\s*\{/s,
@@ -78,16 +82,22 @@ unlike($tpl, qr/class="transaction_autocomplete"[^>]*style=|style="[^"]*"[^>]*cl
 like($ctl, qr/sub action_16801 \{/, 'the autocomplete action exists');
 like($ctl, qr/my \$term = &subs::unformat_name\(\$value\);/,
 	'the typed name is matched in the stored key shape');
-like($ctl, qr/my \$history = &subs::db_query\(.*?where app=\? and \(type=\? or type=\?\).*?limit 10/s,
-	"the app's own history is fetched first, ten at most");
+like($ctl, qr/my \$history = &subs::db_query\(.*?where app=\? and \(type=\? or type=\?\).*?order by server_time desc limit 1000/s,
+	"the app's own history is fetched first, newest first");
 like($ctl, qr/my \$history = .*?my \$rows = &subs::db_query\(.*?select \* from appointments/s,
 	'history comes before the whole-house matches');
 like($ctl, qr/if \(length \$term && scalar \@list < 10\)/,
 	'typing widens the search to the rest of the house');
 like($ctl, qr/select \* from appointments where ' \. \$match_col \. ' like \?/,
 	'and searches every appointment that matches');
-like($ctl, qr/next if &subs::appointment_private_now\(\$row\);/,
-	'private appointments are left out');
+my $private_checks = () = $ctl =~ /next if &subs::appointment_private_now\(\$row\);/g;
+is($private_checks, 2, 'both history and house-wide searches filter private appointments');
+my $hidden_checks = () = $ctl =~ /next if &subs::app_hidden_now\(\$row->\{'app'\}\);/g;
+is($hidden_checks, 2, 'and both filter hidden apps');
+like($ctl, qr/next if &subs::app_private_now\(\$name\);/,
+	'the app-name suggestions filter private apps too');
+like($ctl, qr/next if &subs::app_hidden_now\(\$name\);/,
+	'and hidden apps too');
 like($ctl, qr/last if scalar \@list >= 10;/,
 	'the combined list stops at ten');
 like($help, qr/typing searches every appointment in the house for a match/,
