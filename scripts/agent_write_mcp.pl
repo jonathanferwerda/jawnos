@@ -999,26 +999,33 @@ sub tool_list {
 			description => 'Claim a task in the shared claim board before the first edit, or '
 				. 'release it when the work lands or the task is dropped. The board lives in the git '
 				. 'common dir so every worktree on this box sees it; a claim that overlaps another '
-				. 'agent\'s live claim on a non-hot path is refused (exit 1, names the holder). '
-				. 'Arguments: action (claim, the default, or release), goal (what you are doing; required '
+				. 'agent\'s live claim on a non-hot path is refused (exit 1, names the holder) unless '
+				. 'both claims pass shared (recognized co-editing). '
+				. 'Arguments: action (claim, the default; release; message), goal (what you are doing; required '
 				. 'for a new claim), paths (array of repo paths, directories or * globs, relative to the '
 				. 'worktree; worktree-prefixed paths such as .worktrees/<task>/lib/Foo.pm are accepted '
 				. 'and stripped), task (slug; defaults to the branch with agent/ removed), next (the step '
-				. 'you are on), note, agent (defaults to this MCP label and thread scope), id (update a '
+				. 'you are on), note, shared (mark these paths as shared co-editing; another shared claim '
+				. 'may overlap), agent (defaults to this MCP label and thread scope), id (update a '
 				. 'claim), force (claim over a conflict and record the override), ttl (seconds; default '
-				. '12h), worktree (.worktrees/<task> name) or cwd (repo folder or worktree root). The claim '
+				. '12h), worktree (.worktrees/<task> name) or cwd (repo folder or worktree root). For '
+				. 'action message: to (claim id, task or agent) and text (the change you are making), '
+				. 'stored in the board messages dir for the other agent\'s inbox. The claim '
 				. 'is keyed to the worktree: pass worktree, cwd or worktree-prefixed paths when working in '
 				. 'a worktree, or the claim lands on the primary checkout. Re-running claim in the same '
 				. 'worktree refreshes it.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['claim', 'release'] },
+					action => { type => 'string', enum => ['claim', 'release', 'message'] },
 					goal => { type => 'string' },
 					paths => { type => 'array', items => { type => 'string' } },
 					task => { type => 'string' },
 					next => { type => 'string' },
 					note => { type => 'string' },
+					shared => { type => 'boolean', description => 'Mark the claimed paths as shared co-editing (both claims must opt in to overlap)' },
+					to => { type => 'string', description => 'Message recipient: claim id, task or agent' },
+					text => { type => 'string', description => 'Message text for the other agent' },
 					agent => { type => 'string' },
 					id => { type => 'string' },
 					force => { type => 'boolean' },
@@ -1036,16 +1043,21 @@ sub tool_list {
 				. 'unclaimed, and where live claims overlap. Arguments: action (list, the default, '
 				. 'prints active claims, stale ones, every worktree with its claim or (no active '
 				. 'claim), and the overlaps; check asks who holds overlapping paths or the same task '
-				. 'and returns an error result when a live claim overlaps a non-hot path; prune removes '
-				. 'stale claims), paths (array of repo paths or globs; worktree-prefixed paths are '
-				. 'accepted and stripped), task, ttl (seconds), worktree or cwd. Use it before touching '
-				. 'a file another agent may be on, and to see the whole board before picking a task.',
+				. 'and returns an error result when a live claim overlaps a non-hot path unless both '
+				. 'sides are shared; prune removes stale claims; inbox prints messages addressed to '
+				. 'this agent or this worktree\'s claims, --all shows every message), paths (array of '
+				. 'repo paths or globs; worktree-prefixed paths are accepted and stripped), task, '
+				. 'shared (check as a shared co-editor), all (inbox), ttl (seconds), worktree or cwd. '
+				. 'Use it before touching a file another agent may be on, and to see the whole board '
+				. 'before picking a task.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['list', 'check', 'prune'] },
+					action => { type => 'string', enum => ['list', 'check', 'prune', 'inbox'] },
 					paths => { type => 'array', items => { type => 'string' } },
 					task => { type => 'string' },
+					shared => { type => 'boolean', description => 'For check: ask as a shared co-editor' },
+					all => { type => 'boolean', description => 'For inbox: show every message' },
 					ttl => { type => 'integer' },
 					worktree => { type => 'string', description => 'Task name under .worktrees/ (for example camera-shutter)' },
 					cwd => { type => 'string', description => 'Repo folder or worktree root the query is about' },
@@ -4275,12 +4287,13 @@ sub claim_default_agent {
 sub call_claim_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action goal paths task next note agent id worktree cwd ttl force scope));
+	my $e = check_keys($args, qw(action goal paths task next note shared to text agent id worktree cwd ttl force scope));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'claim';
-	return _bad_arg('action must be claim or release')
-		unless is_str($action) && ($action eq 'claim' || $action eq 'release');
+	return _bad_arg('action must be claim, release or message')
+		unless is_str($action) && ($action eq 'claim' || $action eq 'release' || $action eq 'message');
 	return _bad_arg('force must be a boolean') if exists $args->{'force'} && !is_bool($args->{'force'});
+	return _bad_arg('shared must be a boolean') if exists $args->{'shared'} && !is_bool($args->{'shared'});
 	my ($ttl, $te) = _int_arg($args->{'ttl'}, 'ttl', 0, 7 * 86400);
 	return _bad_arg($te) if defined $te;
 
@@ -4291,6 +4304,23 @@ sub call_claim_tool {
 	$root = $proot if defined $proot && length $proot;
 	$root = real_path($REPO) || $REPO unless defined $root && length $root;
 	return _bad_arg('the target checkout is not readable') unless -d $root;
+
+	if ($action eq 'message') {
+		my ($to, $text) = ($args->{'to'}, $args->{'text'});
+		return _bad_arg('message wants to (claim id, task or agent)')
+			unless is_str($to) && length $to;
+		return _bad_arg('message wants text (the change)')
+			unless is_str($text) && length $text;
+		$to = privacy_restore_text($to, $scope);
+		$text = privacy_restore_text($text, $scope);
+		return _bad_arg('to is too long') if length $to > 400;
+		return _bad_arg('text is too long') if length $text > 4000;
+		my $agent = defined $args->{'agent'} ? $args->{'agent'} : claim_default_agent($scope);
+		return _bad_arg('agent must be a non-empty string')
+			unless is_str($agent) && length $agent;
+		$agent = privacy_restore_text($agent, $scope);
+		return claim_run($root, $scope, 'message', '--to', $to, '--text', $text, '--agent', $agent);
+	}
 
 	my @argv = ($action);
 	if ($action eq 'claim') {
@@ -4311,6 +4341,9 @@ sub call_claim_tool {
 		}
 		push @argv, '--agent', $agent;
 		push @argv, '--paths', join(',', @$paths) if @$paths;
+		if (exists $args->{'shared'} && is_bool($args->{'shared'})) {
+			push @argv, ($args->{'shared'} && "$args->{'shared'}" ne '0') ? '--shared' : '--no-shared';
+		}
 	}
 	else {
 		for my $k (qw(id task)) {
@@ -4334,11 +4367,13 @@ sub call_claim_tool {
 sub call_claims_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action paths task worktree cwd ttl scope));
+	my $e = check_keys($args, qw(action paths task shared all worktree cwd ttl scope));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
-	return _bad_arg('action must be list, check or prune')
-		unless is_str($action) && ($action eq 'list' || $action eq 'check' || $action eq 'prune');
+	return _bad_arg('action must be list, check, prune or inbox')
+		unless is_str($action) && ($action eq 'list' || $action eq 'check' || $action eq 'prune' || $action eq 'inbox');
+	return _bad_arg('shared must be a boolean') if exists $args->{'shared'} && !is_bool($args->{'shared'});
+	return _bad_arg('all must be a boolean') if exists $args->{'all'} && !is_bool($args->{'all'});
 	my ($ttl, $te) = _int_arg($args->{'ttl'}, 'ttl', 0, 7 * 86400);
 	return _bad_arg($te) if defined $te;
 
@@ -4351,12 +4386,18 @@ sub call_claims_tool {
 	return _bad_arg('the target checkout is not readable') unless -d $root;
 
 	my @argv = ($action);
+	if ($action eq 'inbox') {
+		push @argv, '--agent', claim_default_agent($scope);
+		push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+		return claim_run($root, $scope, @argv);
+	}
 	if (defined $args->{'task'}) {
 		return _bad_arg('task must be a non-empty string')
 			unless is_str($args->{'task'}) && length $args->{'task'};
 		push @argv, '--task', privacy_restore_text($args->{'task'}, $scope);
 	}
 	push @argv, '--paths', join(',', @$paths) if @$paths;
+	push @argv, '--shared' if $args->{'shared'} && "$args->{'shared'}" ne '0';
 	push @argv, '--ttl', $ttl if defined $ttl;
 	return claim_run($root, $scope, @argv);
 }

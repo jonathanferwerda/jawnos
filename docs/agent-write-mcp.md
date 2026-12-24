@@ -151,26 +151,33 @@ Tools:
   registered worktree is refused rather than falling back to the primary
   checkout. A
   long run yields with a job id; wait with `jawnos_run` and `{"job":"<id>"}`.
-- `jawnos_claim` — arguments `action` (`claim`, the default, or `release`),
+- `jawnos_claim` — arguments `action` (`claim`, the default; `release`; `message`),
   `goal` (required for a new claim), `paths` (array of repo paths, directories
   or `*` globs, relative to the worktree; worktree-prefixed paths such as
   `.worktrees/<task>/lib/Foo.pm` are accepted and stripped), `task`, `next`,
-  `note`, `agent` (default: this MCP label and the thread privacy scope, so two
-  threads on the box do not read as one agent), `id`, `force`, `ttl` (seconds;
-  default 12h), `worktree` (a `.worktrees/<task>` name) or `cwd` (a repo folder
-  or worktree root). Wraps `scripts/agent_claim.pl`; a claim is keyed to the
-  worktree, so pass `worktree`, `cwd` or worktree-prefixed paths when working in
-  a worktree, or it lands on the primary checkout. A non-hot path overlap with
-  another live claim is refused (error result) and names the holder; a hot-file
-  overlap is reported as shared and allowed. Re-running `claim` in the same
-  worktree refreshes it.
-- `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`),
-  `paths` (array; for check, and worktree-prefixed paths pick the worktree),
-  `task`, `ttl` (seconds), `worktree` or `cwd`. `list` prints the shared board
-  (active and stale claims, every worktree with its claim or `(no active
-  claim)`, and the overlaps); `check` is the read-only question before touching
-  a file and returns an error result when a live claim overlaps a non-hot path;
-  `prune` removes stale claims. Wraps `scripts/agent_claim.pl` and the output is
+  `note`, `shared` (mark the paths for opt-in shared co-editing), `agent`
+  (default: this MCP label and the thread privacy scope, so two threads on the
+  box do not read as one agent), `id`, `force`, `ttl` (seconds; default 12h),
+  `worktree` (a `.worktrees/<task>` name) or `cwd` (a repo folder or worktree
+  root). `action: message` takes `to` (claim id, task or agent) and `text`
+  (the change being made) and writes a note for the other agent's inbox. Wraps
+  `scripts/agent_claim.pl`; a claim is keyed to the worktree, so pass
+  `worktree`, `cwd` or worktree-prefixed paths when working in a worktree, or
+  it lands on the primary checkout. A non-hot path overlap with another live
+  claim is refused (error result) and names the holder unless both claims pass
+  `shared` (recognized as a shared co-edit and allowed); a hot-file overlap is
+  reported as shared and allowed. Re-running `claim` in the same worktree
+  refreshes it.
+- `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
+  `inbox`), `paths` (array; for check, and worktree-prefixed paths pick the
+  worktree), `task`, `shared` (for check, ask as a shared co-editor), `all`
+  (for inbox, show every message), `ttl` (seconds), `worktree` or `cwd`. `list`
+  prints the shared board (active and stale claims, every worktree with its
+  claim or `(no active claim)`, and the overlaps, including `SHARED`); `check`
+  is the read-only question before touching a file and returns an error result
+  when a live claim overlaps a non-hot path (unless both sides are shared);
+  `prune` removes stale claims; `inbox` prints messages addressed to this agent
+  or this worktree's claims. Wraps `scripts/agent_claim.pl` and the output is
   privacy filtered.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.

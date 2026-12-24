@@ -233,6 +233,29 @@ like($msgs->[8]{error}{message} // '', qr/unknown argument/, 'and names the argu
 ok($msgs->[9]{error}, 'paths in two checkouts are refused');
 like($msgs->[9]{error}{message} // '', qr/different checkout/, 'and name the mismatch');
 
+# Shared co-editing, messages and inbox through the MCP tools.
+my ($rc4, $m4, $e4) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', { action => 'claim', id => '1', shared => JSON::PP::true, scope => 'claimtestscope01' }),
+	call(2, 'jawnos_claims', { action => 'check', paths => [ 'lib/Camera.pm' ], shared => JSON::PP::true, scope => 'claimtestscope02' }),
+	call(3, 'jawnos_claim', { action => 'message', to => '00000001', text => 'touching Camera.pm', scope => 'claimtestscope02' }),
+	call(4, 'jawnos_claims', { action => 'inbox', scope => 'claimtestscope01' }),
+	call(5, 'jawnos_claims', { action => 'inbox', all => JSON::PP::true, scope => 'claimtestscope01' }),
+	call(6, 'jawnos_claims', { action => 'inbox', scope => 'claimtestscope03' }),
+);
+is($rc4, 0, 'shared/message MCP session exits 0') or diag("stderr: $e4");
+is($m4->[0]{result}{isError}, 0, 'shared refresh succeeds');
+like($m4->[0]{result}{content}[0]{text} // '', qr/shared: yes/, 'shared claim records opt-in');
+is($m4->[1]{result}{isError}, 0, 'check --shared allows the shared co-edit');
+like($m4->[1]{result}{content}[0]{text} // '', qr/shares shared path/, 'shared check reports the co-edit');
+is($m4->[2]{result}{isError}, 0, 'message action succeeds');
+like($m4->[2]{result}{content}[0]{text} // '', qr/message 00000001/, 'message prints its id');
+is($m4->[3]{result}{isError}, 0, 'inbox action succeeds');
+like($m4->[3]{result}{content}[0]{text} // '', qr/touching Camera\.pm/, 'inbox shows the message');
+is($m4->[4]{result}{isError}, 0, 'inbox --all succeeds');
+like($m4->[4]{result}{content}[0]{text} // '', qr/touching Camera\.pm/, 'inbox --all shows every message');
+is($m4->[5]{result}{isError}, 0, 'unrelated inbox succeeds');
+like($m4->[5]{result}{content}[0]{text} // '', qr/no messages/, 'unrelated inbox is empty');
+
 # Release and prune run in their own sessions after the file assertions, so
 # the claim files are still there when they are read above.
 my ($rc2, $m2, $e2) = run_mcp_steps($repo,

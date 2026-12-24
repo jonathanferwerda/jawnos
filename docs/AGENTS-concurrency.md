@@ -36,9 +36,9 @@ before the first edit, where the land queue only sees work after it is committed
 
 Claims live in `<git-common-dir>/agent-claims/` — untracked, never committed, shared by the primary
 checkout and every linked worktree on the box, beside `land-queue/`. One JSON file per claim. The
-script is `scripts/agent_claim.pl`; Zed agents use the MCP tools `jawnos_claim` (claim / release)
-and `jawnos_claims` (list / check / prune), which wrap the same script and pass the worktree and
-paths the way `jawnos_write` names them:
+script is `scripts/agent_claim.pl`; Zed agents use the MCP tools `jawnos_claim` (claim / release /
+message) and `jawnos_claims` (list / check / prune / inbox), which wrap the same script and pass the
+worktree and paths the way `jawnos_write` names them:
 
 - **Every agent calls the board.** Zed agents call `jawnos_claims` (list, or check --paths a,b) and
   claim through `jawnos_claim` with `worktree` or `cwd`; the Coding agent and a plain shell run
@@ -52,7 +52,8 @@ paths the way `jawnos_write` names them:
   id. Re-running `claim` in the same worktree refreshes that claim and updates the fields passed.
 - **A conflict refuses.** `claim` refuses (exit 1, nothing written) when a live claim of another
   agent overlaps a non-hot path or claims the same task name. It names the other claim, its agent,
-  goal and worktree. Coordinate through the board, narrow `--paths`, or use `--force` — which claims
+  goal and worktree. Coordinate through the board, narrow `--paths`, use `--shared` when both
+  agents are co-editing (below), leave the holder a `message`, or use `--force` — which claims
   anyway and records `override` with the ids it overrode. One claim per worktree: another agent
   naming your worktree is refused.
 - **Hot files are shared.** An overlap on only the hot files (the list under "Hot files" below:
@@ -60,6 +61,18 @@ paths the way `jawnos_write` names them:
   `perl/help/topics_*` and the `t/54`, `t/58`, `t/91`, `t/11`, `t/99` pins) is reported as
   `shares hot path` and allowed: nearly every task touches them, and the wave rule already
   serializes them.
+- **Shared co-editing is opt-in.** A claim with `--shared` marks its paths for concurrent work;
+  another claim may overlap only when both sides carry `--shared` (the second claim passes it too).
+  `list` reports that overlap as `SHARED`, `check --shared` exits 0 with `shares shared path`, and
+  one-sided `--shared` still refuses (the refusal points at `--shared`). `--no-shared` turns the
+  opt-in off on a refresh. The overlap is still printed with the other claim, so each agent sees
+  who else is changing the file.
+- **Messages between agents.** `perl scripts/agent_claim.pl message --to <claim-id|task|agent>
+  --text "what is changing"` writes a note to `<git-common-dir>/agent-claims/messages/`; `inbox`
+  prints notes addressed to this agent or this worktree's claims (`--all` shows every message,
+  `--json` for machine form). MCP: `jawnos_claim` action `message` with `to`/`text`, and
+  `jawnos_claims` action `inbox` with optional `all`. Messages are advisory like claims (never
+  committed, no TTL), for heads-up about edits on shared files.
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every

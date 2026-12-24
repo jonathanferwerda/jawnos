@@ -140,12 +140,13 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
 
 ## Many agents at once
 
-- **Claim before you edit.** MCP: `jawnos_claim` (claim / release, pass `worktree` or `cwd`) and
-  `jawnos_claims` (list / check); otherwise `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`.
+- **Claim before you edit.** MCP: `jawnos_claim` (claim / release / message, pass `worktree` or `cwd`) and
+  `jawnos_claims` (list / check / prune / inbox); otherwise `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`.
   Claims live in `<git-common-dir>/agent-claims/` (shared by every worktree); a non-hot overlap with
-  another agent's live claim is refused. `list` shows every claim, worktree and overlap; release
-  when the work lands — the land coordinator, the lander and `worktree_gc` release a landed
-  ticket's claim automatically. Doc: `docs/AGENTS-concurrency.md`, "The claim board".
+  another agent's live claim is refused unless both claims pass `--shared` (recognized shared co-editing);
+  use `message --to <claim-id|task|agent> --text "..."` and `inbox` to tell another agent what you are
+  changing; see `list` and `check`. Release when the work lands — the land coordinator, the lander and
+  `worktree_gc` release a landed ticket's claim automatically. Doc: `docs/AGENTS-concurrency.md`, "The claim board".
 - Branch from `origin/working`; queue with `scripts/land_enqueue.pl --trunk working --wait`, sole
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless
