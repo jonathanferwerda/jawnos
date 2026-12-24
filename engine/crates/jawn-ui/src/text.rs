@@ -953,6 +953,127 @@ pub fn draw_text_styled<R: RenderTarget + ?Sized>(
     }
 }
 
+/// True for a CJK ideograph or similar character where a line may break
+/// between neighbouring characters.
+fn is_cjk_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x2E80..=0x2FFF
+            | 0x3000..=0x303F
+            | 0x3040..=0x30FF
+            | 0x31C0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F
+    )
+}
+
+/// Split a paragraph into break units: whitespace collapses, a break is
+/// allowed after a hyphen or between CJK ideographs, and the flag says the
+/// unit is glued to the previous one (no space between them).
+fn wrap_units(paragraph: &str) -> Vec<(String, bool)> {
+    let mut normalized = Vec::new();
+    let mut pending_space = false;
+    for ch in paragraph.chars() {
+        if ch.is_whitespace() {
+            pending_space = !normalized.is_empty();
+        } else {
+            if pending_space {
+                normalized.push(' ');
+                pending_space = false;
+            }
+            normalized.push(ch);
+        }
+    }
+    let mut units: Vec<(String, bool)> = Vec::new();
+    let mut current = String::new();
+    let mut glue = false;
+    for (i, ch) in normalized.iter().copied().enumerate() {
+        if ch == ' ' {
+            if !current.is_empty() {
+                units.push((std::mem::take(&mut current), glue));
+            }
+            glue = false;
+            continue;
+        }
+        current.push(ch);
+        let break_after = ch == '-'
+            || normalized
+                .get(i + 1)
+                .map_or(false, |next| is_cjk_char(ch) && is_cjk_char(*next));
+        if break_after {
+            units.push((std::mem::take(&mut current), glue));
+            glue = true;
+        }
+    }
+    if !current.is_empty() {
+        units.push((current, glue));
+    }
+    units
+}
+
+fn place_wrap_unit(
+    unit: &str,
+    line: &mut String,
+    lines: &mut Vec<String>,
+    style: &TextStyle,
+    max_width: i32,
+) {
+    if max_width <= 0 || text_size_styled(unit, style).0 <= max_width {
+        line.push_str(unit);
+        return;
+    }
+    let mut chunk = String::new();
+    for ch in unit.chars() {
+        let mut trial = chunk.clone();
+        trial.push(ch);
+        if !chunk.is_empty() && text_size_styled(&trial, style).0 > max_width {
+            lines.push(std::mem::replace(&mut chunk, String::new()));
+        }
+        chunk.push(ch);
+    }
+    line.push_str(&chunk);
+}
+
+/// Wrap `text` into lines that fit `max_width` under `style`. Whitespace
+/// collapses to single spaces, explicit `\n` starts a new line, lines break
+/// at spaces, after hyphens and between CJK ideographs, and a run wider than
+/// `max_width` is hard-broken between characters.
+pub fn wrap_text(text: &str, style: &TextStyle, max_width: i32) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let units = wrap_units(paragraph);
+        if units.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for (unit, glue) in units {
+            if line.is_empty() {
+                place_wrap_unit(&unit, &mut line, &mut lines, style, max_width);
+                continue;
+            }
+            let separator = if glue { "" } else { " " };
+            let candidate = format!("{}{}{}", line, separator, unit);
+            if max_width <= 0 || text_size_styled(&candidate, style).0 <= max_width {
+                line = candidate;
+            } else {
+                lines.push(std::mem::take(&mut line));
+                place_wrap_unit(&unit, &mut line, &mut lines, style, max_width);
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1125,6 +1246,36 @@ mod tests {
         assert_ne!(glyph_rows('\u{201c}'), glyph_rows('"'));
         let prop = TextStyle::proportional(1);
         assert!(text_size_styled("\u{20ac}10", &prop).0 > text_size_styled("10", &prop).0);
+    }
+
+    #[test]
+    fn wrap_text_breaks_at_spaces_hyphens_and_cjk() {
+        let style = TextStyle::mono(1);
+        assert_eq!(wrap_text("", &style, 50), Vec::<String>::new());
+        assert_eq!(wrap_text("one two three", &style, 50), vec!["one two", "three"]);
+        assert_eq!(
+            wrap_text("co-operate", &style, 45),
+            vec!["co-", "operate"]
+        );
+        assert_eq!(wrap_text("中文字", &style, 12), vec!["中文", "字"]);
+        assert_eq!(
+            wrap_text("a\n\nb", &style, 50),
+            vec!["a", "", "b"]
+        );
+        assert_eq!(wrap_text("  a   b  ", &style, 50), vec!["a b"]);
+    }
+
+    #[test]
+    fn wrap_text_hard_breaks_long_words() {
+        let style = TextStyle::mono(1);
+        assert_eq!(
+            wrap_text("abcdefgh", &style, 20),
+            vec!["abc", "def", "gh"]
+        );
+        assert_eq!(
+            wrap_text("one abcdefgh", &style, 20),
+            vec!["one", "abc", "def", "gh"]
+        );
     }
 
     #[test]

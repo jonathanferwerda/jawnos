@@ -166,6 +166,9 @@ is green; their builds are comparisons, not the base.
    **A3 text Cyrillic glyph coverage landed 2026-12-23:** `jawn-ui` text
    shapes the Russian/Ukrainian Cyrillic alphabet (shared-shape letters reuse
    Latin glyphs, `Ё ё ї` compose a diaeresis).
+   **A3 text wrapping helper landed 2026-12-23:** `jawn-ui` `wrap_text`
+   collapses whitespace and wraps at spaces, hyphens and CJK boundaries with a
+   handled `\n` paragraph break.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

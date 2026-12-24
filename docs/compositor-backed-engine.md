@@ -614,6 +614,13 @@ channel) remain.
   the Russian/Ukrainian alphabet (`Б Г Д Ж З И Й Л П Ф Ц Ч Ш Щ Ъ Ы Ь Э Ю Я`
   and lowercase, plus `Є є І і Ґ ґ`) has its own 5x7 rows. Tests:
   `cyrillic_glyphs_have_shapes` and `t/2101-jawn-ui-engine.t`.
+- **A3 text wrapping helper landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` adds `wrap_text(text, style, max_width)`
+  (exported from the crate root): it collapses whitespace, breaks at spaces,
+  after hyphens and between CJK ideographs, hard-breaks an over-wide word
+  between characters and keeps explicit `\n` paragraphs. Tests:
+  `wrap_text_breaks_at_spaces_hyphens_and_cjk`,
+  `wrap_text_hard_breaks_long_words` and `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),
