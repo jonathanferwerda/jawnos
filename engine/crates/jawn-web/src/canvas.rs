@@ -5,13 +5,14 @@
 //! canvas bounds. `Canvas2D` holds the drawing state (`fillStyle`/
 //! `strokeStyle` from CSS colours, `lineWidth`, `globalAlpha` and a path) and
 //! paints into a `Canvas`; `CanvasHub` installs the `__jawn_canvas_*` host
-//! functions and the `jawnosCanvas` JS shim. Image presentation into the
-//! scene follows.
+//! functions and the `jawnosCanvas` JS shim. `Canvas::image_data`/
+//! `scene_node` and `CanvasHub::present` present a canvas's pixels into the
+//! `jawn-ui` scene as a `Paint::Image` node scaled into its bounds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use jawn_ui::Color;
+use jawn_ui::{Color, ImageData, Node, NodeId, Rect, Scene};
 
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::style::parse_color;
@@ -57,6 +58,25 @@ impl Canvas {
 
     pub fn clear(&mut self) {
         self.pixels.fill(0);
+    }
+
+    /// Copy the RGBA buffer into a `jawn-ui` image for scene presentation.
+    pub fn image_data(&self) -> ImageData {
+        let pixels = self
+            .pixels
+            .chunks_exact(4)
+            .map(|chunk| Color::rgba(chunk[0], chunk[1], chunk[2], chunk[3]))
+            .collect();
+        ImageData {
+            width: self.width,
+            height: self.height,
+            pixels,
+        }
+    }
+
+    /// A scene image node that paints this canvas into `bounds`.
+    pub fn scene_node(&self, bounds: Rect) -> Node {
+        Node::image(bounds, self.image_data())
     }
 
     /// Clear a rectangle to transparent (`clearRect`).
@@ -506,6 +526,27 @@ impl CanvasHub {
         self.lock().contexts.remove(&id).is_some()
     }
 
+    /// The scene node for canvas `id` scaled into `bounds`, if live.
+    pub fn scene_node(&self, id: u32, bounds: Rect) -> Option<Node> {
+        self.lock()
+            .contexts
+            .get(&id)
+            .map(|context| context.canvas().scene_node(bounds))
+    }
+
+    /// Insert canvas `id` into `scene` at `bounds`; returns the node id.
+    pub fn present(
+        &self,
+        id: u32,
+        bounds: Rect,
+        scene: &mut Scene,
+    ) -> Result<NodeId, JsError> {
+        let node = self
+            .scene_node(id, bounds)
+            .ok_or_else(|| JsError::new(format!("unknown canvas id {id}")))?;
+        Ok(scene.insert(node))
+    }
+
     fn with_context<R>(
         &self,
         id: u32,
@@ -834,6 +875,54 @@ fn rect_args(args: &[JsValue]) -> Result<(i32, i32, i32, i32), JsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canvas_scene_node_presents_rgba_pixels_into_the_scene() {
+        let mut context = Canvas2D::new(2, 1);
+        context.set_fill_style("#ff0000");
+        context.fill_rect(0, 0, 1, 1);
+        context.set_fill_style("#0000ff");
+        context.fill_rect(1, 0, 1, 1);
+        let canvas = context.into_canvas();
+        let image = canvas.image_data();
+        assert_eq!((image.width, image.height), (2, 1));
+        assert_eq!(image.pixels[0], Color::rgba(255, 0, 0, 255));
+        assert_eq!(image.pixels[1], Color::rgba(0, 0, 255, 255));
+
+        let mut scene = Scene::new();
+        let node = canvas.scene_node(Rect::new(0, 0, 4, 2));
+        scene.insert(node);
+        let mut target = jawn_ui::FrameBuffer::new(4, 2);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(target.pixel(1, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(target.pixel(2, 0), Color::rgba(0, 0, 255, 255));
+        assert_eq!(target.pixel(3, 1), Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn canvas_hub_presents_a_canvas_into_a_scene() {
+        let hub = CanvasHub::new();
+        let id = hub.create(2, 1);
+        hub.with_context(id, |context| {
+            context.set_fill_style("#00ff00");
+            context.fill_rect(0, 0, 2, 1);
+        })
+        .unwrap();
+        let bounds = Rect::new(1, 1, 4, 2);
+        let node = hub.scene_node(id, bounds).expect("live canvas");
+        assert!(matches!(node.paint, jawn_ui::Paint::Image { .. }));
+        let mut scene = Scene::new();
+        let node_id = hub.present(id, bounds, &mut scene).unwrap();
+        assert!(scene.node(node_id).is_some());
+        let mut target = jawn_ui::FrameBuffer::new(6, 4);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(2, 2), Color::rgba(0, 255, 0, 255));
+        assert_eq!(
+            hub.present(id + 100, bounds, &mut scene).unwrap_err().message,
+            format!("unknown canvas id {}", id + 100)
+        );
+    }
 
     #[test]
     fn fill_rect_blends_clips_and_clears() {

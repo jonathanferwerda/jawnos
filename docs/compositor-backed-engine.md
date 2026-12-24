@@ -1589,7 +1589,8 @@ channel) remain.
   `cache_storage_validates_urls_status_and_vary_star`,
   `cache_storage_host_functions_cross_the_runtime_seam`,
   `page_cache_storage_round_trips_through_the_page_api`) and
-  `t/2105-jawn-web-engine.t`. The asynchronous `caches` API shim remains.
+  `t/2105-jawn-web-engine.t`. The asynchronous `caches` API shim is recorded in
+  the async Cache Storage API slice below.
 - **A7 canvas 2D core landed 2026-12-23:** `src/canvas.rs` adds an RGBA
   `Canvas` (`fill_rect`, `clear_rect`, `stroke_rect`, `stroke_line`,
   `fill_polygon`, source-over alpha blending, bounds clipping) and a `Canvas2D`
@@ -1598,7 +1599,8 @@ channel) remain.
   Tests: the crate's canvas tests (`fill_rect_blends_clips_and_clears`,
   `stroke_rect_and_line_paint_once`, `fill_polygon_scanline_fills_interior`,
   `canvas2d_state_styles_paths_and_global_alpha`) and
-  `t/2105-jawn-web-engine.t`. The JS canvas shim and scene presentation follow.
+  `t/2105-jawn-web-engine.t`. The JS canvas shim is in the A7 canvas shim
+  slice and scene presentation is in the canvas scene presentation slice below.
 - **A4.1 ES module loader and inline handlers landed 2026-12-23:**
   `src/modules.rs` (`transform_module`, `static_imports`, `run_entry_module`)
   lowers top-level static `import`/`export` into `globalThis.__jawn_modules`,
@@ -1726,8 +1728,9 @@ channel) remain.
   (`media_element_load_play_advance_and_end`,
   `media_element_pause_seek_volume_and_errors`,
   `media_host_functions_cross_the_runtime_seam`,
-  `page_media_wiring_exposes_the_hub`) and `t/2105-jawn-web-engine.t`. The
-  `jawn-video`/`jawn-audio` JS shims and decoding follow.
+  `page_media_wiring_exposes_the_hub`) and `t/2105-jawn-web-engine.t`. The JS
+  element shims and device sink are in the slice below; native decoding
+  follows.
 - **A7 WebAudio graph core landed 2026-12-23:** `src/audio.rs` adds an
   `AudioContext` mono graph (`create_oscillator`/`create_gain`/`connect`/
   `disconnect`/`start`/`stop`/`render`, sine/square/sawtooth/triangle
@@ -1740,7 +1743,8 @@ channel) remain.
   `audio_context_rejects_cycles_self_and_invalid_nodes`,
   `web_audio_host_functions_cross_the_runtime_seam`,
   `page_web_audio_wiring_exposes_the_context`) and `t/2105-jawn-web-engine.t`.
-  The `jawn-audio` device sink and stereo/scheduling follow.
+  The `jawn-audio` device sink and stereo/scheduling follow; the JS element
+  shims and media device sink are in the slice below.
 - **A7 JS canvas shim landed 2026-12-23:** `src/canvas.rs` adds a `CanvasHub`
   (`create`/`context`/`remove`) with `__jawn_canvas_*` host functions
   (`fillStyle`/`strokeStyle`/`lineWidth`/`globalAlpha`, rect/path operations
@@ -1768,13 +1772,56 @@ channel) remain.
   `async`/`defer`/`onload`/`onerror` on element wrappers. Tests: the crate's
   `dynamic_assets`/`policy` tests, `tests/a4_dynamic_assets.rs` and
   `t/2105-jawn-web-engine.t`.
+- **A5 async Cache Storage API shim landed 2026-12-24:** `JAWNOS_CACHES_SHIM_JS`
+  keeps the synchronous `jawnosCaches` helper and now also installs
+  `globalThis.caches` with Promise-returning `open`/`match`/`has`/`delete`/`keys`
+  and async `Cache` `put`/`match`/`matchAll`/`keys`/`delete`/`clear` over the
+  existing `__jawn_caches_*` host functions, matching URL or `{url}` requests
+  and exposing async `Response` objects (`text`/`json`/`clone`/`headers`).
+  Tests: `cache_storage_host_functions_cross_the_runtime_seam` in
+  `src/cache_storage.rs` and `t/2105-jawn-web-engine.t`.
+- **A7 jawn-video/jawn-audio JS shims and device sink landed 2026-12-24:**
+  `JAWNOS_MEDIA_SHIM_JS` adds `jawnosVideo.create()`/`jawnosAudio.create()`
+  over the same audio/video element shim (with `tagName`/`canPlayType` and
+  `present()`), and `MediaHub::present_to_sink`/`present_playing` hand
+  `SinkFrame`s to the `MediaSink` device seam (plus a `RecordingSink` fake and
+  the `__jawn_media_present` host function). Tests:
+  `media_device_sink_records_presented_frames`,
+  `media_video_and_audio_shims_expose_the_sink_host` and
+  `t/2105-jawn-web-engine.t`.
+- **A7 canvas scene presentation landed 2026-12-24:** `Canvas::image_data` and
+  `Canvas::scene_node` convert an RGBA canvas into a `jawn-ui` `ImageData`,
+  and `CanvasHub::scene_node`/`CanvasHub::present` insert it into a `Scene` as
+  a `Paint::Image` node scaled into the canvas bounds. Tests:
+  `canvas_scene_node_presents_rgba_pixels_into_the_scene`,
+  `canvas_hub_presents_a_canvas_into_a_scene` and `t/2105-jawn-web-engine.t`.
+- **A4.2 unhandled-rejection console landed 2026-12-24:** `RejectionLog::console_lines`
+  and `Page::rejection_console_lines` expose one console line per pending
+  rejection; the microtask/rejection shim dispatches an
+  `unhandledrejection` event to `onunhandledrejection` and window listeners
+  (`preventDefault()` suppresses reporting) and prints the first occurrence
+  of a reason through `console.error`. Tests:
+  `rejection_console_lines_report_pending_entries`,
+  `rejection_host_function_and_microtask_shim_cross_the_seam` and
+  `t/2105-jawn-web-engine.t`.
+- **A7 RTC and capture core landed 2026-12-24:** `src/rtc.rs` adds `RtcHub`
+  (`RtcConnection`, signalling/ICE/connection state, local/remote SDP,
+  ICE candidates and ordered/unordered data channels) and a host-granted
+  capture seam (`get_user_media`/`get_display_media` fake camera/microphone/
+  display tracks with constraint and permission checks), exposed through
+  `__jawn_rtc_*` host functions and `JAWNOS_RTC_SHIM_JS`
+  (`RTCPeerConnection`, `navigator.mediaDevices`); `Page` owns `rtc` with
+  `install_rtc_host_functions` wired into the script runners. Tests:
+  `rtc_connection_offer_answer_and_data_channel_flow`,
+  `rtc_capture_requires_host_grant_and_produces_tracks`,
+  `rtc_host_functions_cross_the_runtime_seam`,
+  `page_rtc_wiring_exposes_the_hub` and `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (layout-visible `getBoundingClientRect`/
   `getComputedStyle`, per-machine measurements), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS breadth,
-  form control layout/focus/IME, the Cache Storage API shim, canvas scene
-  presentation, the `jawn-video`/`jawn-audio` JS shims and device sink,
-  RTC/capture and the Android host/bridges.
+  form control layout/focus/IME, the WebAuthn `navigator.credentials` shim,
+  native RTC/capture transport and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.

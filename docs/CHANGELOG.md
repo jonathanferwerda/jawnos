@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7128 - engine: jawn-web slices 4 (async caches, media sink, canvas scene, rejection console, RTC/capture)
 - v0.1.7127 - engine: jawn-web A4.6 jawnjs house-shim built-ins
 - v0.1.7126 - engine: jawn-web CSS vertical margin collapsing
 - v0.1.7125 - office: formula functions IFERROR COUNTIF COUNTIFS AVERAGEIF AVERAGEIFS

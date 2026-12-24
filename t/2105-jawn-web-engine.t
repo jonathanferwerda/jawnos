@@ -739,7 +739,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 123 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 174 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -1074,6 +1074,22 @@ SKIP: {
 		'the accessibility ARIA breadth test ran');
 	like($out, qr/aria_describedby_landmark_roles_and_live_defaults/,
 		'the accessibility describedby/landmark test ran');
+	like($out, qr/media_device_sink_records_presented_frames/,
+		'the media device sink test ran');
+	like($out, qr/media_video_and_audio_shims_expose_the_sink_host/,
+		'the media video/audio shim test ran');
+	like($out, qr/canvas_scene_node_presents_rgba_pixels_into_the_scene/,
+		'the canvas scene presentation test ran');
+	like($out, qr/canvas_hub_presents_a_canvas_into_a_scene/,
+		'the canvas hub presentation test ran');
+	like($out, qr/rejection_console_lines_report_pending_entries/,
+		'the rejection console test ran');
+	like($out, qr/rtc_connection_offer_answer_and_data_channel_flow/,
+		'the RTC connection test ran');
+	like($out, qr/rtc_capture_requires_host_grant_and_produces_tracks/,
+		'the RTC capture test ran');
+	like($out, qr/rtc_host_functions_cross_the_runtime_seam/,
+		'the RTC host-function test ran');
 }
 
 SKIP: {
@@ -1378,5 +1394,55 @@ like($doc, qr/accessibility descriptions and landmark roles landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/accessibility descriptions and landmark roles landed 2026-12-23/,
 	'and records the accessibility descriptions/landmark slice');
+# Async Cache Storage API shim slice.
+like(read_file("$crate/src/cache_storage.rs"), qr/globalThis\.caches/,
+	'the async caches API shim is installed');
+like($doc, qr/A5 async Cache Storage API shim landed 2026-12-24/,
+	'and the design note records the async Cache Storage shim');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 async Cache Storage API shim landed 2026-12-24/,
+	'and the acceptance plan records the async Cache Storage shim');
+# Media video/audio shims and device sink slice.
+like(read_file("$crate/src/media.rs"), qr/pub struct RecordingSink/,
+	'the media device sink fake is present');
+like(read_file("$crate/src/media.rs"), qr/globalThis\.jawnosVideo/,
+	'and the video/audio JS shims are installed');
+like($doc, qr/A7 jawn-video\/jawn-audio JS shims and device sink landed 2026-12-24/,
+	'and the design note records the media shims and sink');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 jawn-video\/jawn-audio JS shims and device sink landed 2026-12-24/,
+	'and the acceptance plan records the media shims and sink');
+# Canvas scene presentation slice.
+like(read_file("$crate/src/canvas.rs"), qr/pub fn image_data/,
+	'canvas pixels convert to a scene image');
+like(read_file("$crate/src/canvas.rs"), qr/pub fn present\b/,
+	'and the hub presents a canvas into a scene');
+like($doc, qr/A7 canvas scene presentation landed 2026-12-24/,
+	'and the design note records canvas scene presentation');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 canvas scene presentation landed 2026-12-24/,
+	'and the acceptance plan records canvas scene presentation');
+# Unhandled-rejection console slice.
+like(read_file("$crate/src/rejections.rs"), qr/pub fn console_lines/,
+	'pending rejections produce console lines');
+like(read_file("$crate/src/rejections.rs"), qr/unhandledrejection/,
+	'and the shim dispatches the unhandledrejection event');
+like($doc, qr/A4\.2 unhandled-rejection console landed 2026-12-24/,
+	'and the design note records the rejection console');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.2 unhandled-rejection console landed 2026-12-24/,
+	'and the acceptance plan records the rejection console');
+# RTC and capture core slice.
+like(read_file("$crate/src/rtc.rs"), qr/pub struct RtcHub/,
+	'the RTC hub is present');
+like(read_file("$crate/src/rtc.rs"), qr/pub const JAWNOS_RTC_SHIM_JS/,
+	'with RTCPeerConnection and capture shims');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_rtc_host_functions/,
+	'and page RTC wiring');
+like($doc, qr/A7 RTC and capture core landed 2026-12-24/,
+	'and the design note records the RTC/capture slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 RTC and capture core landed 2026-12-24/,
+	'and the acceptance plan records the RTC/capture slice');
 
  done_testing();

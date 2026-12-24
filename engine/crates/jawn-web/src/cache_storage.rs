@@ -5,9 +5,11 @@
 //! `Vary: *` (as the browser Cache API does), strips `Set-Cookie` before
 //! storing and replaces an existing entry at the same URL. Matching ignores
 //! the URL fragment; `match_ignore_search` also ignores the query string.
-//! Host functions (`__jawn_caches_*`) expose the store to page script and
-//! `JAWNOS_CACHES_SHIM_JS` installs a small synchronous `jawnosCaches` helper;
-//! the asynchronous `caches` API shim follows.
+//! Host functions (`__jawn_caches_*`) expose the store to page script;
+//! `JAWNOS_CACHES_SHIM_JS` installs both the small synchronous `jawnosCaches`
+//! helper and the Promise-returning asynchronous `caches` API (`open`/`has`/
+//! `delete`/`keys`/`match` with async `Cache` `put`/`match`/`matchAll`/`keys`/
+//! `delete`/`clear`).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -272,10 +274,101 @@ impl CacheStorage {
     }
 }
 
-/// JavaScript that exposes the host functions as a small synchronous helper.
-/// The full asynchronous `caches` API shim follows.
+/// JavaScript that exposes the host functions as a synchronous helper and
+/// installs the asynchronous `caches` API over the same store.
 pub const JAWNOS_CACHES_SHIM_JS: &str = r#"
 (function () {
+  function promise(fn) {
+    try { return Promise.resolve(fn()); }
+    catch (error) { return Promise.reject(error); }
+  }
+  function requestUrl(request) {
+    if (request && typeof request === 'object' && request.url !== undefined) {
+      return String(request.url);
+    }
+    return String(request);
+  }
+  function makeResponse(url, status, body, contentType) {
+    var response = {
+      url: String(url),
+      status: Number(status),
+      ok: Number(status) >= 200 && Number(status) < 300,
+      _body: body === null || body === undefined ? "" : String(body),
+      contentType: contentType === null || contentType === undefined ? null : String(contentType),
+      headers: {
+        get: function (name) {
+          return String(name).toLowerCase() === "content-type" ? this._contentType : null;
+        },
+        _contentType: contentType === null || contentType === undefined ? null : String(contentType)
+      },
+      text: function () { return Promise.resolve(this._body); },
+      json: function () {
+        try { return Promise.resolve(JSON.parse(this._body)); }
+        catch (error) { return Promise.reject(error); }
+      },
+      clone: function () { return makeResponse(url, status, this._body, this.contentType); }
+    };
+    return response;
+  }
+  function matchResponse(key, url) {
+    var status = Number(__jawn_caches_match_status(key, String(url)));
+    if (status === 0) { return null; }
+    var body = __jawn_caches_match_body(key, String(url));
+    var type = __jawn_caches_match_type(key, String(url));
+    return makeResponse(url, status, body, type);
+  }
+  function openAsyncCache(key) {
+    return {
+      name: key,
+      put: function (request, response) {
+        return promise(function () {
+          var url = requestUrl(request);
+          var status = response && response.status !== undefined ? Number(response.status) : 200;
+          var body = typeof response === 'string'
+            ? response
+            : (response && response._body !== undefined ? String(response._body) : "");
+          var type = response && response.contentType !== undefined && response.contentType !== null
+            ? String(response.contentType)
+            : (response && response.headers && typeof response.headers.get === 'function'
+              ? response.headers.get("content-type") : null);
+          __jawn_caches_put(
+            key, url, status,
+            type === null || type === undefined ? "text/plain" : String(type),
+            body
+          );
+        });
+      },
+      match: function (request) {
+        return promise(function () { return matchResponse(key, requestUrl(request)); });
+      },
+      matchAll: function () {
+        return promise(function () {
+          var urls = JSON.parse(String(__jawn_caches_keys_in(key)));
+          var out = [];
+          for (var i = 0; i < urls.length; i++) {
+            var response = matchResponse(key, urls[i]);
+            if (response) { out.push(response); }
+          }
+          return out;
+        });
+      },
+      delete: function (request) {
+        return promise(function () {
+          return __jawn_caches_delete_entry(key, requestUrl(request));
+        });
+      },
+      keys: function () {
+        return promise(function () {
+          return JSON.parse(String(__jawn_caches_keys_in(key))).map(function (url) {
+            return { url: url };
+          });
+        });
+      },
+      clear: function () {
+        return promise(function () { return __jawn_caches_clear_entries(key); });
+      }
+    };
+  }
   function openCache(name) {
     var key = String(name);
     return {
@@ -316,6 +409,35 @@ pub const JAWNOS_CACHES_SHIM_JS: &str = r#"
     has: function (name) { return __jawn_caches_has(String(name)); },
     delete: function (name) { return __jawn_caches_delete(String(name)); },
     keys: function () { return JSON.parse(String(__jawn_caches_keys())); }
+  };
+  globalThis.caches = {
+    open: function (name) {
+      return promise(function () {
+        var key = String(name);
+        __jawn_caches_open(key);
+        return openAsyncCache(key);
+      });
+    },
+    has: function (name) {
+      return promise(function () { return !!__jawn_caches_has(String(name)); });
+    },
+    delete: function (name) {
+      return promise(function () { return !!__jawn_caches_delete(String(name)); });
+    },
+    keys: function () {
+      return promise(function () { return JSON.parse(String(__jawn_caches_keys())); });
+    },
+    match: function (request) {
+      return promise(function () {
+        var url = requestUrl(request);
+        var names = JSON.parse(String(__jawn_caches_keys()));
+        for (var i = 0; i < names.length; i++) {
+          var found = matchResponse(names[i], url);
+          if (found) { return found; }
+        }
+        return null;
+      });
+    }
   };
 })();
 "#;
@@ -598,6 +720,15 @@ mod tests {
             .evals
             .iter()
             .any(|script| script.contains("jawnosCaches")));
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("globalThis.caches"))
+            .expect("the async caches API shim is installed");
+        assert!(shim.contains("Promise.resolve"), "the API returns promises");
+        assert!(shim.contains("openAsyncCache"), "named caches are async handles");
+        assert!(shim.contains("matchAll"), "Cache.matchAll is present");
+        assert!(shim.contains("requestUrl"), "Request objects and URLs both match");
 
         runtime
             .call_global("__jawn_caches_open", &["v1".into()])

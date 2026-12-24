@@ -46,6 +46,7 @@ mod policy;
 mod rejections;
 mod route_bridge;
 mod routes;
+mod rtc;
 mod backend;
 #[cfg(feature = "jawnjs")]
 mod jawnjs_backend;
@@ -124,6 +125,11 @@ pub use rejections::{
     install_host_functions as install_rejection_host_functions, Rejection, RejectionLog,
     MAX_REJECTION_ENTRIES, MAX_REJECTION_REASON_BYTES, MICROTASK_SHIM_JS,
 };
+pub use rtc::{
+    CaptureConstraints, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
+    DescriptionKind, IceCandidate, IceState, RtcConnection, RtcDataChannel, RtcError, RtcHub,
+    SessionDescription, SignalingState, TrackKind, JAWNOS_RTC_SHIM_JS,
+};
 pub use runtime::{
     run_conformance_scripts, HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime,
     RuntimeCapabilities, CONFORMANCE_SCRIPTS,
@@ -193,6 +199,7 @@ pub struct Page {
     pub canvases: CanvasHub,
     dynamic_assets: dynamic_assets::DynamicAssetState,
     dom_slot: Option<dom_bindings::DomSlot>,
+    pub rtc: RtcHub,
 }
 
 impl Default for Page {
@@ -218,6 +225,7 @@ impl Default for Page {
             canvases: CanvasHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
+            rtc: RtcHub::new(),
         }
     }
 }
@@ -248,6 +256,7 @@ impl Page {
             canvases: CanvasHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
+            rtc: RtcHub::new(),
         }
     }
 
@@ -491,6 +500,14 @@ impl Page {
         self.canvases.install_host_functions(runtime)
     }
 
+    /// Register the page's RTC and capture host functions.
+    pub fn install_rtc_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.rtc.install_host_functions(runtime)
+    }
+
     /// Drive the page's async work for one host-loop turn: stream queued XHR
     /// chunks, poll WebSocket events, fire due timers and animation frames,
     /// then drain promise jobs.
@@ -556,6 +573,11 @@ impl Page {
         self.rejections.pending_count()
     }
 
+    /// The console lines for unhandled rejections not yet drained.
+    pub fn rejection_console_lines(&self) -> Vec<String> {
+        self.rejections.console_lines()
+    }
+
     /// Suspend/resume timers and animation frames for a hidden or occluded
     /// view (from the compositor's real scene stack).
     pub fn set_visible(&self, visible: bool) {
@@ -594,6 +616,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_rtc_host_functions(runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -724,6 +747,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_rtc_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -747,6 +771,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_rtc_host_functions(runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -769,6 +794,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_rtc_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -925,7 +951,8 @@ mod tests {
         assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
-        assert_eq!(runtime.evals[11], "first()");
+        assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
+        assert_eq!(runtime.evals[12], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -987,8 +1014,9 @@ mod tests {
         assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
-        assert_eq!(runtime.evals[11], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[12], "first()");
+        assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
+        assert_eq!(runtime.evals[12], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[13], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

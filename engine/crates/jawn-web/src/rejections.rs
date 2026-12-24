@@ -3,7 +3,10 @@
 //! Page script and the runtime hooks report a rejection reason through
 //! `__jawn_promise_reject`; the log deduplicates identical reasons, counts
 //! repeats, caps entries and lets the host drain what it has not yet printed to
-//! the house log. The microtask shim also installs `queueMicrotask` when the
+//! the house log. The shim dispatches an `unhandledrejection` event on the
+//! global (`onunhandledrejection` and window listeners, with `preventDefault()`
+//! suppressing the report) and prints the first occurrence through
+//! `console.error`. The microtask shim also installs `queueMicrotask` when the
 //! backend does not provide one.
 
 use std::collections::VecDeque;
@@ -103,6 +106,15 @@ impl RejectionLog {
         self.lock().entries.len()
     }
 
+    /// One console line per pending rejection entry.
+    pub fn console_lines(&self) -> Vec<String> {
+        self.lock()
+            .entries
+            .iter()
+            .map(Rejection::console_line)
+            .collect()
+    }
+
     pub fn reported_count(&self) -> usize {
         self.lock().reported
     }
@@ -154,7 +166,8 @@ fn reason_arg(args: &[JsValue]) -> Result<String, JsError> {
     }
 }
 
-/// JavaScript shim exposing `queueMicrotask` and the rejection reporter.
+/// JavaScript shim exposing `queueMicrotask`, the rejection reporter and the
+/// `unhandledrejection` console/event path.
 pub const MICROTASK_SHIM_JS: &str = r#"
 (function () {
   if (typeof globalThis.queueMicrotask !== 'function') {
@@ -163,20 +176,61 @@ pub const MICROTASK_SHIM_JS: &str = r#"
       Promise.resolve().then(function () { handler(); });
     };
   }
-  globalThis.__jawn_report_rejection = function (reason) {
-    var text;
+  var rejectionListeners = [];
+  if (typeof globalThis.addEventListener !== 'function') {
+    globalThis.addEventListener = function (type, listener) {
+      if (String(type) !== 'unhandledrejection' || typeof listener !== 'function') {
+        return;
+      }
+      rejectionListeners.push(listener);
+    };
+    globalThis.removeEventListener = function (type, listener) {
+      if (String(type) !== 'unhandledrejection') { return; }
+      var index = rejectionListeners.indexOf(listener);
+      if (index >= 0) { rejectionListeners.splice(index, 1); }
+    };
+  }
+  function rejectionText(reason) {
     try {
       if (reason && typeof reason === 'object' && 'message' in reason) {
-        text = String(reason.message);
-      } else if (typeof reason === 'string') {
-        text = reason;
-      } else {
-        text = String(reason);
+        return String(reason.message);
       }
+      if (typeof reason === 'string') { return reason; }
+      return String(reason);
     } catch (error) {
-      text = 'unhandled rejection';
+      return 'unhandled rejection';
     }
-    try { __jawn_promise_reject(text); } catch (error) {}
+  }
+  globalThis.__jawn_report_rejection = function (reason) {
+    var event = {
+      type: 'unhandledrejection',
+      reason: reason,
+      promise: null,
+      cancelable: true,
+      defaultPrevented: false,
+      preventDefault: function () { this.defaultPrevented = true; }
+    };
+    var handler = globalThis.onunhandledrejection;
+    if (typeof handler === 'function') {
+      try { handler.call(globalThis, event); }
+      catch (error) {
+        if (typeof console !== 'undefined' && console.error) {
+          console.error('unhandledrejection listener failed: ' + String(error));
+        }
+      }
+    }
+    var snapshot = rejectionListeners.slice();
+    for (var i = 0; i < snapshot.length; i++) {
+      try { snapshot[i].call(globalThis, event); } catch (error) {}
+    }
+    if (event.defaultPrevented) { return false; }
+    var text = rejectionText(reason);
+    var first = false;
+    try { first = !!__jawn_promise_reject(text); } catch (error) {}
+    if (first && typeof console !== 'undefined' && console.error) {
+      console.error('unhandled promise rejection: ' + text);
+    }
+    return first;
   };
 })();
 "#;
@@ -230,12 +284,33 @@ mod tests {
     }
 
     #[test]
+    fn rejection_console_lines_report_pending_entries() {
+        let log = RejectionLog::new();
+        assert!(log.console_lines().is_empty());
+        log.record("boom");
+        log.record("boom");
+        log.record("bang");
+        assert_eq!(
+            log.console_lines(),
+            vec![
+                "unhandled promise rejection: boom (x2)".to_string(),
+                "unhandled promise rejection: bang".to_string()
+            ]
+        );
+        log.take();
+        assert!(log.console_lines().is_empty());
+    }
+
+    #[test]
     fn rejection_host_function_and_microtask_shim_cross_the_seam() {
         let log = RejectionLog::new();
         let mut runtime = RecordingRuntime::new();
         install_host_functions(&log, &mut runtime).unwrap();
         assert!(runtime.evals[0].contains("globalThis.queueMicrotask"));
         assert!(runtime.evals[0].contains("__jawn_report_rejection"));
+        assert!(runtime.evals[0].contains("unhandledrejection"));
+        assert!(runtime.evals[0].contains("preventDefault"));
+        assert!(runtime.evals[0].contains("console.error"));
         assert_eq!(
             runtime
                 .call_global("__jawn_promise_reject", &["boom".into()])

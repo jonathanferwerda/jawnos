@@ -5,9 +5,11 @@
 //! `loadedmetadata`, `canplay`, `play`, `playing`, `pause`, `seeking`,
 //! `seeked`, `timeupdate`, `ended`, `volumechange`, `ratechange`, `error`).
 //! `MediaHub` keeps elements per page and exposes them through the
-//! `__jawn_media_*` host functions and a synchronous `jawnosMedia` shim; the
-//! `jawn-video`/`jawn-audio` JS shims and actual decoding/presentation plug in
-//! behind this seam later.
+//! `__jawn_media_*` host functions and a synchronous `jawnosMedia` shim;
+//! `jawnosVideo`/`jawnosAudio` expose the audio/video element shims over the
+//! same seam and `MediaHub::present_to_sink` hands frames to a `MediaSink`
+//! (with a recording fake sink) for the `jawn-video`/`jawn-audio` device
+//! boundary.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -82,6 +84,49 @@ impl fmt::Display for MediaError {
 }
 
 impl std::error::Error for MediaError {}
+
+/// One frame handed from an element to the host media device sink.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SinkFrame {
+    pub element_id: u32,
+    pub kind: MediaKind,
+    pub src: String,
+    pub state: MediaState,
+    pub time_ms: u64,
+    pub duration_ms: u64,
+    pub volume_percent: u8,
+    pub muted: bool,
+    pub paused: bool,
+    pub ended: bool,
+    pub playback_rate: i32,
+}
+
+/// Host seam for the `jawn-video`/`jawn-audio` device sink.
+pub trait MediaSink {
+    fn present(&mut self, frame: &SinkFrame);
+}
+
+/// A fake media sink that records every presented frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordingSink {
+    pub frames: Vec<SinkFrame>,
+}
+
+impl RecordingSink {
+    pub fn new() -> RecordingSink {
+        RecordingSink::default()
+    }
+
+    pub fn frames(&self) -> &[SinkFrame] {
+        &self.frames
+    }
+}
+
+impl MediaSink for RecordingSink {
+    fn present(&mut self, frame: &SinkFrame) {
+        self.frames.push(frame.clone());
+    }
+}
 
 /// One `<audio>`/`<video>` element's playback state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,12 +261,31 @@ impl MediaElement {
         self.playback_rate = clamped;
         vec![MediaEvent::RateChange]
     }
+
+    /// The frame this element would hand to the media device sink.
+    pub fn sink_frame(&self, element_id: u32) -> SinkFrame {
+        SinkFrame {
+            element_id,
+            kind: self.kind,
+            src: self.src.clone(),
+            state: self.state,
+            time_ms: self.current_time_ms,
+            duration_ms: self.duration_ms,
+            volume_percent: self.volume_percent,
+            muted: self.muted,
+            paused: self.paused,
+            ended: self.ended,
+            playback_rate: self.playback_rate,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 struct MediaHubState {
     next_id: u32,
     elements: BTreeMap<u32, MediaElement>,
+    presented: usize,
+    last_frame: Option<SinkFrame>,
 }
 
 /// Per-page media elements; clones share the same state.
@@ -292,6 +356,65 @@ impl MediaHub {
 
     pub fn remove(&self, id: u32) -> bool {
         self.lock().elements.remove(&id).is_some()
+    }
+
+    /// Hand one element's current frame to the host media device sink.
+    pub fn present_to_sink(
+        &self,
+        id: u32,
+        sink: &mut dyn MediaSink,
+    ) -> Result<SinkFrame, MediaError> {
+        let frame = {
+            let mut state = self.lock();
+            let element = state
+                .elements
+                .get(&id)
+                .ok_or(MediaError::NotLoaded)?;
+            let frame = element.sink_frame(id);
+            state.presented += 1;
+            state.last_frame = Some(frame.clone());
+            frame
+        };
+        sink.present(&frame);
+        Ok(frame)
+    }
+
+    /// Present every playing element to `sink` (the host pump's media tile).
+    pub fn present_playing(&self, sink: &mut dyn MediaSink) -> Vec<SinkFrame> {
+        let ids: Vec<u32> = {
+            let state = self.lock();
+            state
+                .elements
+                .iter()
+                .filter(|(_, element)| {
+                    !element.paused
+                        && element.state == MediaState::Ready
+                        && !element.ended
+                })
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        let mut frames = Vec::new();
+        for id in ids {
+            if let Ok(frame) = self.present_to_sink(id, sink) {
+                frames.push(frame);
+            }
+        }
+        frames
+    }
+
+    /// Present one element to a throwaway sink and keep the last frame.
+    pub fn present(&self, id: u32) -> Result<SinkFrame, MediaError> {
+        let mut sink = RecordingSink::new();
+        self.present_to_sink(id, &mut sink)
+    }
+
+    pub fn presented_count(&self) -> usize {
+        self.lock().presented
+    }
+
+    pub fn last_presented(&self) -> Option<SinkFrame> {
+        self.lock().last_frame.clone()
     }
 
     /// Register the `__jawn_media_*` host functions and evaluate
@@ -442,6 +565,17 @@ impl MediaHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_media_present",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let frame = hub
+                    .present(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(frame_json(&frame)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_media_remove",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -453,8 +587,8 @@ impl MediaHub {
     }
 }
 
-/// JavaScript that exposes the host functions as a synchronous helper. The
-/// `jawn-video`/`jawn-audio` JS shims plug in here later.
+/// JavaScript that exposes the host functions as a synchronous helper plus
+/// the `jawnosVideo`/`jawnosAudio` element shims.
 pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
 (function () {
   function fire(target, csv) {
@@ -471,9 +605,14 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
   }
   globalThis.jawnosMedia = {
     create: function (kind) {
-      var id = __jawn_media_create(kind === undefined ? "audio" : String(kind));
+      var label = String(kind === undefined ? "audio" : kind).toLowerCase() === "video"
+        ? "video" : "audio";
+      var id = __jawn_media_create(label);
       var element = {
         _id: id,
+        _kind: label,
+        tagName: label.toUpperCase(),
+        nodeName: label.toUpperCase(),
         _listeners: {},
         onloadstart: null,
         onloadedmetadata: null,
@@ -505,7 +644,13 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
           var index = list.indexOf(fn);
           if (index >= 0) { list.splice(index, 1); }
         },
-        property: function () { return JSON.parse(String(__jawn_media_state(this._id))); }
+        property: function () { return JSON.parse(String(__jawn_media_state(this._id))); },
+        present: function () { return JSON.parse(String(__jawn_media_present(this._id))); },
+        canPlayType: function (type) {
+          var text = String(type === undefined ? "" : type).toLowerCase();
+          if (text === "") { return "maybe"; }
+          return text.indexOf(label + "/") === 0 ? "maybe" : "";
+        }
       };
       Object.defineProperty(element, "currentTime", {
         get: function () { return this.property().currentTime / 1000; },
@@ -539,6 +684,12 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
       return element;
     }
   };
+  globalThis.jawnosVideo = {
+    create: function () { return globalThis.jawnosMedia.create("video"); }
+  };
+  globalThis.jawnosAudio = {
+    create: function () { return globalThis.jawnosMedia.create("audio"); }
+  };
 })();
 "#;
 
@@ -557,6 +708,46 @@ fn events_string(events: &[MediaEvent]) -> String {
         .map(|event| event.as_str())
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn json_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn frame_json(frame: &SinkFrame) -> String {
+    let kind = match frame.kind {
+        MediaKind::Audio => "\"audio\"",
+        MediaKind::Video => "\"video\"",
+    };
+    format!(
+        "{{\"elementId\":{},\"kind\":{},\"src\":{},\"state\":{},\"currentTime\":{},\
+         \"duration\":{},\"volume\":{},\"muted\":{},\"paused\":{},\"ended\":{},\n         \"playbackRate\":{}}}",
+        frame.element_id,
+        kind,
+        json_quote(&frame.src),
+        state_quote(frame.state),
+        frame.time_ms,
+        frame.duration_ms,
+        frame.volume_percent,
+        frame.muted,
+        frame.paused,
+        frame.ended,
+        frame.playback_rate
+    )
 }
 
 fn id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
@@ -656,6 +847,70 @@ mod tests {
         assert_eq!(broken.load("", 1000), vec![MediaEvent::LoadStart, MediaEvent::Error]);
         assert_eq!(broken.state, MediaState::Error);
         assert!(matches!(broken.play(), Err(MediaError::Failed(_))));
+    }
+
+    #[test]
+    fn media_device_sink_records_presented_frames() {
+        let hub = MediaHub::new();
+        let id = hub.create(MediaKind::Video);
+        hub.load(id, "/clip.mp4", 5000).unwrap();
+        hub.play(id).unwrap();
+        hub.advance(id, 1500).unwrap();
+        let mut sink = RecordingSink::new();
+        let frame = hub.present_to_sink(id, &mut sink).unwrap();
+        assert_eq!(frame.element_id, id);
+        assert_eq!(frame.kind, MediaKind::Video);
+        assert_eq!(frame.src, "/clip.mp4");
+        assert_eq!(frame.time_ms, 1500);
+        assert_eq!(frame.duration_ms, 5000);
+        assert!(!frame.paused);
+        assert_eq!(sink.frames(), &[frame.clone()]);
+        assert_eq!(hub.presented_count(), 1);
+        assert_eq!(hub.last_presented(), Some(frame));
+
+        let second = hub.create(MediaKind::Audio);
+        hub.load(second, "/song.mp3", 1000).unwrap();
+        hub.play(second).unwrap();
+        let mut playing = RecordingSink::new();
+        let frames = hub.present_playing(&mut playing);
+        assert_eq!(frames.len(), 2, "both playing elements present");
+        assert_eq!(playing.frames().len(), 2);
+        assert!(hub.present_to_sink(999, &mut sink).is_err());
+    }
+
+    #[test]
+    fn media_video_and_audio_shims_expose_the_sink_host() {
+        let hub = MediaHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosVideo"))
+            .expect("the video/audio shims are installed");
+        assert!(shim.contains("jawnosAudio"));
+        assert!(shim.contains("canPlayType"));
+        assert!(shim.contains("__jawn_media_present"));
+        let id = runtime
+            .call_global("__jawn_media_create", &["video".into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_media_load",
+                &[id.into(), "/clip.mp4".into(), 2000.0.into()],
+            )
+            .unwrap();
+        runtime.call_global("__jawn_media_play", &[id.into()]).unwrap();
+        let presented = runtime
+            .call_global("__jawn_media_present", &[id.into()])
+            .unwrap();
+        let json = presented.as_str().unwrap();
+        assert!(json.contains("\"kind\":\"video\""), "{json}");
+        assert!(json.contains("\"src\":\"/clip.mp4\""), "{json}");
+        assert!(json.contains("\"paused\":false"), "{json}");
+        assert_eq!(hub.presented_count(), 1);
     }
 
     #[test]

@@ -1,0 +1,1489 @@
+//! RTC and capture core for `jawn-web` (A7).
+//!
+//! `RtcHub` models `RTCPeerConnection` signalling/ICE/connection state, local
+//! and remote session descriptions, ICE candidates and data channels, plus the
+//! capture permission seam (`getUserMedia`/`getDisplayMedia`) that hands fake
+//! camera/microphone/display tracks to page script only after the host grants
+//! capture. Host functions (`__jawn_rtc_*`) and `JAWNOS_RTC_SHIM_JS` expose
+//! `RTCPeerConnection` and `navigator.mediaDevices`; the native transport and
+//! `jawn-video`/`jawn-audio` media path plug in behind this seam later.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::runtime::{JsError, JsRuntime, JsValue};
+
+pub const MAX_DATA_CHANNEL_MESSAGE_BYTES: usize = 64 * 1024;
+pub const MAX_CAPTURE_WIDTH: u32 = 7680;
+pub const MAX_CAPTURE_HEIGHT: u32 = 4320;
+pub const MAX_CAPTURE_FRAME_RATE: u32 = 120;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RtcError {
+    UnknownConnection(u32),
+    UnknownDataChannel(u32),
+    UnknownTrack(u32),
+    InvalidDescription(String),
+    InvalidLabel,
+    InvalidState(String),
+    MessageTooLarge(usize),
+    CaptureDenied(String),
+    InvalidConstraint(String),
+}
+
+impl fmt::Display for RtcError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RtcError::UnknownConnection(id) => write!(f, "unknown RTC connection {id}"),
+            RtcError::UnknownDataChannel(id) => write!(f, "unknown data channel {id}"),
+            RtcError::UnknownTrack(id) => write!(f, "unknown capture track {id}"),
+            RtcError::InvalidDescription(reason) => {
+                write!(f, "invalid RTC session description: {reason}")
+            }
+            RtcError::InvalidLabel => f.write_str("data channel label must be non-empty"),
+            RtcError::InvalidState(reason) => write!(f, "RTC connection state: {reason}"),
+            RtcError::MessageTooLarge(size) => {
+                write!(f, "data channel message is {size} bytes, over the cap")
+            }
+            RtcError::CaptureDenied(kind) => {
+                write!(f, "{kind} capture is denied by the host")
+            }
+            RtcError::InvalidConstraint(reason) => {
+                write!(f, "invalid capture constraints: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RtcError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalingState {
+    Stable,
+    HaveLocalOffer,
+    HaveRemoteOffer,
+    Closed,
+}
+
+impl SignalingState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignalingState::Stable => "stable",
+            SignalingState::HaveLocalOffer => "have-local-offer",
+            SignalingState::HaveRemoteOffer => "have-remote-offer",
+            SignalingState::Closed => "closed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IceState {
+    New,
+    Gathering,
+    Complete,
+    Closed,
+}
+
+impl IceState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IceState::New => "new",
+            IceState::Gathering => "gathering",
+            IceState::Complete => "complete",
+            IceState::Closed => "closed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionState {
+    New,
+    Connecting,
+    Connected,
+    Closed,
+}
+
+impl ConnectionState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConnectionState::New => "new",
+            ConnectionState::Connecting => "connecting",
+            ConnectionState::Connected => "connected",
+            ConnectionState::Closed => "closed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DescriptionKind {
+    Offer,
+    Answer,
+}
+
+impl DescriptionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DescriptionKind::Offer => "offer",
+            DescriptionKind::Answer => "answer",
+        }
+    }
+
+    fn parse(text: &str) -> Result<DescriptionKind, RtcError> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "offer" => Ok(DescriptionKind::Offer),
+            "answer" => Ok(DescriptionKind::Answer),
+            other => Err(RtcError::InvalidDescription(format!(
+                "unknown description type {other:?}"
+            ))),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionDescription {
+    pub kind: DescriptionKind,
+    pub sdp: String,
+}
+
+impl SessionDescription {
+    pub fn validate(&self) -> Result<(), RtcError> {
+        if self.sdp.trim().is_empty() || !self.sdp.contains("v=0") {
+            return Err(RtcError::InvalidDescription(
+                "SDP must be non-empty and start with v=0".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IceCandidate {
+    pub candidate: String,
+    pub sdp_mid: Option<String>,
+    pub sdp_mline_index: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataChannelState {
+    Connecting,
+    Open,
+    Closing,
+    Closed,
+}
+
+impl DataChannelState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DataChannelState::Connecting => "connecting",
+            DataChannelState::Open => "open",
+            DataChannelState::Closing => "closing",
+            DataChannelState::Closed => "closed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RtcDataChannel {
+    pub id: u32,
+    pub label: String,
+    pub ordered: bool,
+    pub state: DataChannelState,
+    pub messages: Vec<String>,
+}
+
+/// One peer connection's signalling, ICE and data-channel state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RtcConnection {
+    pub id: u32,
+    pub signaling_state: SignalingState,
+    pub ice_state: IceState,
+    pub connection_state: ConnectionState,
+    pub local_description: Option<SessionDescription>,
+    pub remote_description: Option<SessionDescription>,
+    pub candidates: Vec<IceCandidate>,
+    pub data_channels: BTreeMap<u32, RtcDataChannel>,
+    next_channel: u32,
+}
+
+impl RtcConnection {
+    fn new(id: u32) -> RtcConnection {
+        RtcConnection {
+            id,
+            signaling_state: SignalingState::Stable,
+            ice_state: IceState::New,
+            connection_state: ConnectionState::New,
+            local_description: None,
+            remote_description: None,
+            candidates: Vec::new(),
+            data_channels: BTreeMap::new(),
+            next_channel: 1,
+        }
+    }
+
+    fn ensure_open(&self) -> Result<(), RtcError> {
+        if self.signaling_state == SignalingState::Closed
+            || self.connection_state == ConnectionState::Closed
+        {
+            return Err(RtcError::InvalidState("connection is closed".to_string()));
+        }
+        Ok(())
+    }
+
+    fn synthetic_sdp(&self, kind: DescriptionKind) -> String {
+        format!(
+            "v=0\r\no=- {} 2 IN IP4 127.0.0.1\r\ns=jawn-web\r\nt=0 0\r\n\
+             m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na={}\r\n",
+            self.id,
+            kind.as_str()
+        )
+    }
+
+    /// Create a local offer and enter `have-local-offer`.
+    pub fn create_offer(&mut self) -> Result<SessionDescription, RtcError> {
+        self.ensure_open()?;
+        let description = SessionDescription {
+            kind: DescriptionKind::Offer,
+            sdp: self.synthetic_sdp(DescriptionKind::Offer),
+        };
+        self.local_description = Some(description.clone());
+        self.signaling_state = SignalingState::HaveLocalOffer;
+        self.ice_state = IceState::Gathering;
+        Ok(description)
+    }
+
+    /// Create an answer to an applied remote offer.
+    pub fn create_answer(&mut self) -> Result<SessionDescription, RtcError> {
+        self.ensure_open()?;
+        let remote = self
+            .remote_description
+            .clone()
+            .ok_or_else(|| RtcError::InvalidState("no remote offer to answer".to_string()))?;
+        if remote.kind != DescriptionKind::Offer {
+            return Err(RtcError::InvalidState(
+                "remote description is not an offer".to_string(),
+            ));
+        }
+        let description = SessionDescription {
+            kind: DescriptionKind::Answer,
+            sdp: self.synthetic_sdp(DescriptionKind::Answer),
+        };
+        self.local_description = Some(description.clone());
+        self.signaling_state = SignalingState::Stable;
+        self.connection_state = ConnectionState::Connected;
+        self.ice_state = IceState::Gathering;
+        Ok(description)
+    }
+
+    pub fn set_local_description(&mut self, description: SessionDescription) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        description.validate()?;
+        match description.kind {
+            DescriptionKind::Offer => {
+                if self.signaling_state == SignalingState::Closed {
+                    return Err(RtcError::InvalidState("connection is closed".to_string()));
+                }
+                self.signaling_state = SignalingState::HaveLocalOffer;
+                self.ice_state = IceState::Gathering;
+            }
+            DescriptionKind::Answer => {
+                if self.signaling_state != SignalingState::HaveRemoteOffer
+                    && self.signaling_state != SignalingState::Stable
+                {
+                    return Err(RtcError::InvalidState(
+                        "an answer needs a remote offer".to_string(),
+                    ));
+                }
+                self.signaling_state = SignalingState::Stable;
+                self.connection_state = ConnectionState::Connected;
+            }
+        }
+        self.local_description = Some(description);
+        Ok(())
+    }
+
+    pub fn set_remote_description(
+        &mut self,
+        description: SessionDescription,
+    ) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        description.validate()?;
+        match description.kind {
+            DescriptionKind::Offer => {
+                self.signaling_state = SignalingState::HaveRemoteOffer;
+                self.connection_state = ConnectionState::Connecting;
+                self.ice_state = IceState::Gathering;
+            }
+            DescriptionKind::Answer => {
+                if self.signaling_state != SignalingState::HaveLocalOffer
+                    && self.signaling_state != SignalingState::Stable
+                {
+                    return Err(RtcError::InvalidState(
+                        "an answer needs a local offer".to_string(),
+                    ));
+                }
+                self.signaling_state = SignalingState::Stable;
+                self.connection_state = ConnectionState::Connected;
+            }
+        }
+        self.remote_description = Some(description);
+        Ok(())
+    }
+
+    /// Record a remote ICE candidate.
+    pub fn add_ice_candidate(
+        &mut self,
+        candidate: &str,
+        sdp_mid: Option<&str>,
+        sdp_mline_index: Option<u32>,
+    ) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() {
+            return Err(RtcError::InvalidDescription(
+                "ICE candidate is empty".to_string(),
+            ));
+        }
+        self.candidates.push(IceCandidate {
+            candidate: trimmed.to_string(),
+            sdp_mid: sdp_mid.map(str::to_string),
+            sdp_mline_index,
+        });
+        self.ice_state = IceState::Complete;
+        Ok(())
+    }
+
+    /// Create a data channel; it opens once the connection is negotiated.
+    pub fn create_data_channel(
+        &mut self,
+        label: &str,
+        ordered: bool,
+    ) -> Result<u32, RtcError> {
+        self.ensure_open()?;
+        let label = label.trim();
+        if label.is_empty() {
+            return Err(RtcError::InvalidLabel);
+        }
+        let id = self.next_channel;
+        self.next_channel = id.wrapping_add(1).max(1);
+        let state = if self.signaling_state == SignalingState::Stable
+            && self.local_description.is_some()
+            && self.remote_description.is_some()
+        {
+            DataChannelState::Open
+        } else {
+            DataChannelState::Connecting
+        };
+        self.data_channels.insert(
+            id,
+            RtcDataChannel {
+                id,
+                label: label.to_string(),
+                ordered,
+                state,
+                messages: Vec::new(),
+            },
+        );
+        Ok(id)
+    }
+
+    /// Queue a text message on an open data channel.
+    pub fn send_data_channel(&mut self, channel_id: u32, message: &str) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        if message.len() > MAX_DATA_CHANNEL_MESSAGE_BYTES {
+            return Err(RtcError::MessageTooLarge(message.len()));
+        }
+        let channel = self
+            .data_channels
+            .get_mut(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        if channel.state != DataChannelState::Open {
+            return Err(RtcError::InvalidState(format!(
+                "data channel is {}",
+                channel.state.as_str()
+            )));
+        }
+        channel.messages.push(message.to_string());
+        Ok(())
+    }
+
+    pub fn close_data_channel(&mut self, channel_id: u32) -> bool {
+        match self.data_channels.get_mut(&channel_id) {
+            Some(channel) => {
+                channel.state = DataChannelState::Closed;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Close the connection and every data channel it owns.
+    pub fn close(&mut self) {
+        self.signaling_state = SignalingState::Closed;
+        self.ice_state = IceState::Closed;
+        self.connection_state = ConnectionState::Closed;
+        for channel in self.data_channels.values_mut() {
+            channel.state = DataChannelState::Closed;
+        }
+    }
+
+    fn state_json(&self) -> String {
+        format!(
+            "{{\"id\":{},\"signalingState\":\"{}\",\"iceState\":\"{}\",\
+             \"connectionState\":\"{}\",\"localDescription\":{},\"remoteDescription\":{},\
+             \"candidates\":{},\"channels\":{}}}",
+            self.id,
+            self.signaling_state.as_str(),
+            self.ice_state.as_str(),
+            self.connection_state.as_str(),
+            self.local_description.is_some(),
+            self.remote_description.is_some(),
+            self.candidates.len(),
+            self.data_channels.len()
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureKind {
+    UserMedia,
+    DisplayMedia,
+}
+
+impl CaptureKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CaptureKind::UserMedia => "user",
+            CaptureKind::DisplayMedia => "display",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptureConstraints {
+    pub audio: bool,
+    pub video: bool,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate: u32,
+}
+
+impl Default for CaptureConstraints {
+    fn default() -> CaptureConstraints {
+        CaptureConstraints {
+            audio: true,
+            video: true,
+            width: 640,
+            height: 480,
+            frame_rate: 30,
+        }
+    }
+}
+
+impl CaptureConstraints {
+    pub fn audio_only() -> CaptureConstraints {
+        CaptureConstraints {
+            audio: true,
+            video: false,
+            ..CaptureConstraints::default()
+        }
+    }
+
+    pub fn video_only(width: u32, height: u32, frame_rate: u32) -> CaptureConstraints {
+        CaptureConstraints {
+            audio: false,
+            video: true,
+            width,
+            height,
+            frame_rate,
+        }
+    }
+
+    fn validate(&self) -> Result<(), RtcError> {
+        if !self.audio && !self.video {
+            return Err(RtcError::InvalidConstraint(
+                "at least audio or video is required".to_string(),
+            ));
+        }
+        if self.video {
+            if self.width == 0 || self.width > MAX_CAPTURE_WIDTH {
+                return Err(RtcError::InvalidConstraint(format!(
+                    "width must be 1..={MAX_CAPTURE_WIDTH}"
+                )));
+            }
+            if self.height == 0 || self.height > MAX_CAPTURE_HEIGHT {
+                return Err(RtcError::InvalidConstraint(format!(
+                    "height must be 1..={MAX_CAPTURE_HEIGHT}"
+                )));
+            }
+            if self.frame_rate == 0 || self.frame_rate > MAX_CAPTURE_FRAME_RATE {
+                return Err(RtcError::InvalidConstraint(format!(
+                    "frameRate must be 1..={MAX_CAPTURE_FRAME_RATE}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackKind {
+    Audio,
+    Video,
+}
+
+impl TrackKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TrackKind::Audio => "audio",
+            TrackKind::Video => "video",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaptureTrack {
+    pub id: u32,
+    pub kind: TrackKind,
+    pub label: String,
+    pub enabled: bool,
+    pub muted: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub frame_rate: Option<u32>,
+}
+
+#[derive(Debug, Default)]
+struct RtcHubState {
+    next_connection: u32,
+    connections: BTreeMap<u32, RtcConnection>,
+    next_track: u32,
+    tracks: BTreeMap<u32, CaptureTrack>,
+    capture_granted: bool,
+}
+
+/// Per-page RTC connections and capture tracks; clones share the same state.
+#[derive(Clone, Debug, Default)]
+pub struct RtcHub {
+    inner: Arc<Mutex<RtcHubState>>,
+}
+
+impl RtcHub {
+    pub fn new() -> RtcHub {
+        RtcHub::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, RtcHubState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn create_connection(&self) -> u32 {
+        let mut state = self.lock();
+        let id = state.next_connection.max(1);
+        state.next_connection = id.wrapping_add(1).max(1);
+        state.connections.insert(id, RtcConnection::new(id));
+        id
+    }
+
+    pub fn connection(&self, id: u32) -> Option<RtcConnection> {
+        self.lock().connections.get(&id).cloned()
+    }
+
+    fn with_connection<R>(
+        &self,
+        id: u32,
+        f: impl FnOnce(&mut RtcConnection) -> Result<R, RtcError>,
+    ) -> Result<R, RtcError> {
+        let mut state = self.lock();
+        let connection = state
+            .connections
+            .get_mut(&id)
+            .ok_or(RtcError::UnknownConnection(id))?;
+        f(connection)
+    }
+
+    pub fn create_offer(&self, id: u32) -> Result<SessionDescription, RtcError> {
+        self.with_connection(id, |connection| connection.create_offer())
+    }
+
+    pub fn create_answer(&self, id: u32) -> Result<SessionDescription, RtcError> {
+        self.with_connection(id, |connection| connection.create_answer())
+    }
+
+    pub fn set_local_description(
+        &self,
+        id: u32,
+        kind: DescriptionKind,
+        sdp: &str,
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.set_local_description(SessionDescription {
+                kind,
+                sdp: sdp.to_string(),
+            })
+        })
+    }
+
+    pub fn set_remote_description(
+        &self,
+        id: u32,
+        kind: DescriptionKind,
+        sdp: &str,
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.set_remote_description(SessionDescription {
+                kind,
+                sdp: sdp.to_string(),
+            })
+        })
+    }
+
+    pub fn add_ice_candidate(
+        &self,
+        id: u32,
+        candidate: &str,
+        sdp_mid: Option<&str>,
+        sdp_mline_index: Option<u32>,
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.add_ice_candidate(candidate, sdp_mid, sdp_mline_index)
+        })
+    }
+
+    pub fn create_data_channel(
+        &self,
+        id: u32,
+        label: &str,
+        ordered: bool,
+    ) -> Result<u32, RtcError> {
+        self.with_connection(id, |connection| {
+            connection.create_data_channel(label, ordered)
+        })
+    }
+
+    pub fn send_data_channel(
+        &self,
+        id: u32,
+        channel_id: u32,
+        message: &str,
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.send_data_channel(channel_id, message)
+        })
+    }
+
+    pub fn close_connection(&self, id: u32) -> bool {
+        match self.lock().connections.get_mut(&id) {
+            Some(connection) => {
+                connection.close();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Grant the host capture permission for this page.
+    pub fn allow_capture(&self) {
+        self.lock().capture_granted = true;
+    }
+
+    pub fn revoke_capture(&self) {
+        self.lock().capture_granted = false;
+    }
+
+    pub fn is_capture_allowed(&self) -> bool {
+        self.lock().capture_granted
+    }
+
+    /// Capture fake tracks after the host granted permission.
+    pub fn capture(
+        &self,
+        kind: CaptureKind,
+        constraints: &CaptureConstraints,
+    ) -> Result<Vec<CaptureTrack>, RtcError> {
+        if !self.is_capture_allowed() {
+            return Err(RtcError::CaptureDenied(kind.as_str().to_string()));
+        }
+        constraints.validate()?;
+        let mut state = self.lock();
+        let mut tracks = Vec::new();
+        let mut push = |state: &mut RtcHubState, track_kind: TrackKind, label: &str,
+                        width: Option<u32>, height: Option<u32>, frame_rate: Option<u32>| {
+            let id = state.next_track.max(1);
+            state.next_track = id.wrapping_add(1).max(1);
+            let track = CaptureTrack {
+                id,
+                kind: track_kind,
+                label: label.to_string(),
+                enabled: true,
+                muted: false,
+                width,
+                height,
+                frame_rate,
+            };
+            state.tracks.insert(id, track.clone());
+            tracks.push(track);
+        };
+        if constraints.audio {
+            let label = match kind {
+                CaptureKind::UserMedia => "fake-microphone",
+                CaptureKind::DisplayMedia => "fake-display-audio",
+            };
+            push(&mut state, TrackKind::Audio, label, None, None, None);
+        }
+        if constraints.video {
+            let label = match kind {
+                CaptureKind::UserMedia => "fake-camera",
+                CaptureKind::DisplayMedia => "fake-display",
+            };
+            push(
+                &mut state,
+                TrackKind::Video,
+                label,
+                Some(constraints.width),
+                Some(constraints.height),
+                Some(constraints.frame_rate),
+            );
+        }
+        Ok(tracks)
+    }
+
+    pub fn get_user_media(
+        &self,
+        constraints: &CaptureConstraints,
+    ) -> Result<Vec<CaptureTrack>, RtcError> {
+        self.capture(CaptureKind::UserMedia, constraints)
+    }
+
+    pub fn get_display_media(
+        &self,
+        constraints: &CaptureConstraints,
+    ) -> Result<Vec<CaptureTrack>, RtcError> {
+        self.capture(CaptureKind::DisplayMedia, constraints)
+    }
+
+    pub fn tracks(&self) -> Vec<CaptureTrack> {
+        self.lock().tracks.values().cloned().collect()
+    }
+
+    pub fn track(&self, id: u32) -> Option<CaptureTrack> {
+        self.lock().tracks.get(&id).cloned()
+    }
+
+    pub fn stop_track(&self, id: u32) -> bool {
+        self.lock().tracks.remove(&id).is_some()
+    }
+
+    /// Register the `__jawn_rtc_*` host functions and evaluate
+    /// `JAWNOS_RTC_SHIM_JS`.
+    pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_create",
+            Box::new(move |_args| Ok(JsValue::Number(hub.create_connection() as f64))),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_state",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let connection = hub
+                    .connection(id)
+                    .ok_or_else(|| JsError::new(format!("unknown RTC connection {id}")))?;
+                Ok(JsValue::String(connection.state_json()))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_create_offer",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let description = hub
+                    .create_offer(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(description.sdp))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_create_answer",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let description = hub
+                    .create_answer(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(description.sdp))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_set_local_description",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let kind = description_kind(args.get(1))?;
+                let sdp = string_arg(args.get(2), "RTC local description")?;
+                hub.set_local_description(id, kind, &sdp)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_set_remote_description",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let kind = description_kind(args.get(1))?;
+                let sdp = string_arg(args.get(2), "RTC remote description")?;
+                hub.set_remote_description(id, kind, &sdp)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_add_ice_candidate",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let candidate = string_arg(args.get(1), "ICE candidate")?;
+                let mid = args
+                    .get(2)
+                    .and_then(JsValue::as_str)
+                    .filter(|text| !text.is_empty());
+                let index = args
+                    .get(3)
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| *value >= 0.0 && *value <= u32::MAX as f64)
+                    .map(|value| value as u32);
+                hub.add_ice_candidate(id, &candidate, mid, index)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_create_data_channel",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let label = string_arg(args.get(1), "data channel label")?;
+                let ordered = args.get(2).and_then(JsValue::as_bool).unwrap_or(true);
+                let channel = hub
+                    .create_data_channel(id, &label, ordered)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(channel as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_send_data",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let channel = u32_arg(args.get(1), "data channel id")?;
+                let message = string_arg(args.get(2), "data channel message")?;
+                hub.send_data_channel(id, channel, &message)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_close",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                Ok(JsValue::Bool(hub.close_connection(id)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_capture",
+            Box::new(move |args| {
+                let kind = match string_arg(args.first(), "capture kind")?
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "display" => CaptureKind::DisplayMedia,
+                    "user" => CaptureKind::UserMedia,
+                    other => {
+                        return Err(JsError::new(format!(
+                            "unknown capture kind {other:?}"
+                        )))
+                    }
+                };
+                let audio = args.get(1).and_then(JsValue::as_bool).unwrap_or(true);
+                let video = args.get(2).and_then(JsValue::as_bool).unwrap_or(true);
+                let width = optional_u32(args.get(3)).unwrap_or(640);
+                let height = optional_u32(args.get(4)).unwrap_or(480);
+                let frame_rate = optional_u32(args.get(5)).unwrap_or(30);
+                let constraints = CaptureConstraints {
+                    audio,
+                    video,
+                    width,
+                    height,
+                    frame_rate,
+                };
+                let tracks = hub
+                    .capture(kind, &constraints)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(tracks_json(&tracks)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_stop_track",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "capture track id")?;
+                Ok(JsValue::Bool(hub.stop_track(id)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_tracks",
+            Box::new(move |_args| Ok(JsValue::String(tracks_json(&hub.tracks())))),
+        )?;
+        runtime.eval(JAWNOS_RTC_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+/// JavaScript shims for `RTCPeerConnection` and capture over `__jawn_rtc_*`.
+pub const JAWNOS_RTC_SHIM_JS: &str = r#"
+(function () {
+  function promise(fn) {
+    try { return Promise.resolve(fn()); }
+    catch (error) { return Promise.reject(error); }
+  }
+  function listen(target, type, fn, options) {
+    if (typeof fn !== "function") { return; }
+    var key = String(type).toLowerCase();
+    if (!target._listeners[key]) { target._listeners[key] = []; }
+    target._listeners[key].push({ fn: fn, once: !!(options && options.once) });
+  }
+  function unlisten(target, type, fn) {
+    var list = target._listeners[String(type).toLowerCase()];
+    if (!list) { return; }
+    target._listeners[String(type).toLowerCase()] = list.filter(function (entry) {
+      return entry.fn !== fn;
+    });
+  }
+  function emit(target, type, event) {
+    var key = String(type).toLowerCase();
+    event.type = key;
+    event.target = target;
+    var property = "on" + key;
+    if (typeof target[property] === "function") { target[property].call(target, event); }
+    var list = (target._listeners[key] || []).slice();
+    for (var i = 0; i < list.length; i++) {
+      list[i].fn.call(target, event);
+      if (list[i].once) { unlisten(target, key, list[i].fn); }
+    }
+  }
+  function RTCPeerConnection(configuration) {
+    this._id = Number(__jawn_rtc_create());
+    this._listeners = {};
+    this._channels = {};
+    this._configuration = configuration || {};
+    this.localDescription = null;
+    this.remoteDescription = null;
+    this.signalingState = "stable";
+    this.iceConnectionState = "new";
+    this.connectionState = "new";
+    this.onicecandidate = null;
+    this.ondatachannel = null;
+    this.onconnectionstatechange = null;
+    this.oniceconnectionstatechange = null;
+  }
+  RTCPeerConnection.prototype = {
+    createOffer: function () {
+      var self = this;
+      return promise(function () {
+        return { type: "offer", sdp: String(__jawn_rtc_create_offer(self._id)) };
+      });
+    },
+    createAnswer: function () {
+      var self = this;
+      return promise(function () {
+        return { type: "answer", sdp: String(__jawn_rtc_create_answer(self._id)) };
+      });
+    },
+    setLocalDescription: function (description) {
+      var self = this;
+      return promise(function () {
+        var type = String(description && description.type || "offer");
+        __jawn_rtc_set_local_description(self._id, type, String(description && description.sdp || ""));
+        self.localDescription = { type: type, sdp: String(description && description.sdp || "") };
+        self.signalingState = type === "offer" ? "have-local-offer" : "stable";
+      });
+    },
+    setRemoteDescription: function (description) {
+      var self = this;
+      return promise(function () {
+        var type = String(description && description.type || "offer");
+        __jawn_rtc_set_remote_description(self._id, type, String(description && description.sdp || ""));
+        self.remoteDescription = { type: type, sdp: String(description && description.sdp || "") };
+        if (type === "offer") {
+          self.signalingState = "have-remote-offer";
+          self.connectionState = "connecting";
+        } else {
+          self.signalingState = "stable";
+          self.connectionState = "connected";
+        }
+        emit(self, "connectionstatechange", {});
+      });
+    },
+    addIceCandidate: function (candidate) {
+      var self = this;
+      return promise(function () {
+        var text = typeof candidate === "string" ? candidate : String(candidate && candidate.candidate || "");
+        var mid = candidate && candidate.sdpMid !== undefined ? String(candidate.sdpMid) : "";
+        var index = candidate && candidate.sdpMLineIndex !== undefined ? Number(candidate.sdpMLineIndex) : 0;
+        __jawn_rtc_add_ice_candidate(self._id, text, mid, index);
+        self.iceConnectionState = "complete";
+      });
+    },
+    createDataChannel: function (label, options) {
+      var ordered = !(options && options.ordered === false);
+      var id = Number(__jawn_rtc_create_data_channel(this._id, String(label), ordered));
+      var self = this;
+      var channel = {
+        id: id,
+        label: String(label),
+        ordered: ordered,
+        readyState: "open",
+        _listeners: {},
+        onmessage: null,
+        onopen: null,
+        onclose: null,
+        send: function (data) { __jawn_rtc_send_data(self._id, id, String(data)); },
+        close: function () { this.readyState = "closed"; emit(this, "close", {}); },
+        addEventListener: function (type, fn, options) { listen(this, type, fn, options); },
+        removeEventListener: function (type, fn) { unlisten(this, type, fn); }
+      };
+      this._channels[id] = channel;
+      return channel;
+    },
+    close: function () {
+      __jawn_rtc_close(this._id);
+      this.signalingState = "closed";
+      this.iceConnectionState = "closed";
+      this.connectionState = "closed";
+      var keys = Object.keys(this._channels);
+      for (var i = 0; i < keys.length; i++) { this._channels[keys[i]].readyState = "closed"; }
+      emit(this, "connectionstatechange", {});
+    },
+    addEventListener: function (type, fn, options) { listen(this, type, fn, options); },
+    removeEventListener: function (type, fn) { unlisten(this, type, fn); }
+  };
+  globalThis.RTCPeerConnection = globalThis.RTCPeerConnection || RTCPeerConnection;
+
+  function wrapTracks(raw) {
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      (function (item) {
+        var track = {
+          id: "track-" + String(item.id),
+          kind: item.kind,
+          label: item.label,
+          enabled: !!item.enabled,
+          muted: !!item.muted,
+          _id: item.id,
+          stop: function () { __jawn_rtc_stop_track(item.id); this.enabled = false; },
+          getSettings: function () {
+            return {
+              width: Number(item.width) || undefined,
+              height: Number(item.height) || undefined,
+              frameRate: Number(item.frameRate) || undefined
+            };
+          }
+        };
+        out.push(track);
+      })(raw[i]);
+    }
+    return out;
+  }
+  function capture(kind, constraints) {
+    return promise(function () {
+      var settings = constraints || {};
+      var audio = settings.audio === undefined ? true : !!settings.audio;
+      var video = settings.video === undefined ? true : !!settings.video;
+      var videoSettings = settings.video && typeof settings.video === "object" ? settings.video : {};
+      var width = Number(videoSettings.width) || 640;
+      var height = Number(videoSettings.height) || 480;
+      var frameRate = Number(videoSettings.frameRate) || 30;
+      var raw = JSON.parse(String(__jawn_rtc_capture(kind, audio, video, width, height, frameRate)));
+      return wrapTracks(raw);
+    });
+  }
+  if (typeof globalThis.navigator === "undefined" || globalThis.navigator === null) {
+    globalThis.navigator = {};
+  }
+  var mediaDevices = globalThis.navigator.mediaDevices;
+  if (!mediaDevices) { mediaDevices = globalThis.navigator.mediaDevices = {}; }
+  if (typeof mediaDevices.getUserMedia !== "function") {
+    mediaDevices.getUserMedia = function (constraints) {
+      return capture("user", constraints);
+    };
+  }
+  if (typeof mediaDevices.getDisplayMedia !== "function") {
+    mediaDevices.getDisplayMedia = function (constraints) {
+      return capture("display", constraints);
+    };
+  }
+})();
+"#;
+
+fn u32_arg(value: Option<&JsValue>, what: &str) -> Result<u32, JsError> {
+    let number = value
+        .and_then(JsValue::as_f64)
+        .filter(|number| *number >= 0.0 && *number <= u32::MAX as f64)
+        .ok_or_else(|| JsError::new(format!("{what} must be a non-negative number")))?;
+    Ok(number as u32)
+}
+
+fn optional_u32(value: Option<&JsValue>) -> Option<u32> {
+    value
+        .and_then(JsValue::as_f64)
+        .filter(|number| *number >= 0.0 && *number <= u32::MAX as f64)
+        .map(|number| number as u32)
+}
+
+fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
+    value
+        .and_then(JsValue::as_str)
+        .map(|text| text.to_string())
+        .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+}
+
+fn description_kind(value: Option<&JsValue>) -> Result<DescriptionKind, JsError> {
+    let kind = string_arg(value, "RTC description type")?;
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "offer" => Ok(DescriptionKind::Offer),
+        "answer" => Ok(DescriptionKind::Answer),
+        other => Err(JsError::new(format!(
+            "unknown RTC description type {other:?}"
+        ))),
+    }
+}
+
+fn json_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn tracks_json(tracks: &[CaptureTrack]) -> String {
+    let mut out = String::from("[");
+    for (index, track) in tracks.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"id\":{},\"kind\":\"{}\",\"label\":{},\"enabled\":{},\"muted\":{},\
+             \"width\":{},\"height\":{},\"frameRate\":{}}}",
+            track.id,
+            track.kind.as_str(),
+            json_quote(&track.label),
+            track.enabled,
+            track.muted,
+            track.width.map_or("0".to_string(), |value| value.to_string()),
+            track.height.map_or("0".to_string(), |value| value.to_string()),
+            track
+                .frame_rate
+                .map_or("0".to_string(), |value| value.to_string())
+        ));
+    }
+    out.push(']');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::test_support::RecordingRuntime;
+    use crate::Page;
+
+    fn answer_for(hub: &RtcHub, id: u32, offer_sdp: &str) -> String {
+        hub.set_remote_description(id, DescriptionKind::Offer, offer_sdp)
+            .unwrap();
+        hub.create_answer(id).unwrap().sdp
+    }
+
+    #[test]
+    fn rtc_connection_offer_answer_and_data_channel_flow() {
+        let hub = RtcHub::new();
+        let caller = hub.create_connection();
+        let callee = hub.create_connection();
+        assert_ne!(caller, callee);
+
+        let offer = hub.create_offer(caller).unwrap();
+        assert_eq!(offer.kind, DescriptionKind::Offer);
+        assert!(offer.sdp.contains("v=0"));
+        let state = hub.connection(caller).unwrap();
+        assert_eq!(state.signaling_state, SignalingState::HaveLocalOffer);
+        assert_eq!(state.ice_state, IceState::Gathering);
+        assert_eq!(state.local_description.as_ref().unwrap().kind, DescriptionKind::Offer);
+
+        let answer_sdp = answer_for(&hub, callee, &offer.sdp);
+        let callee_state = hub.connection(callee).unwrap();
+        assert_eq!(callee_state.signaling_state, SignalingState::Stable);
+        assert_eq!(callee_state.connection_state, ConnectionState::Connected);
+        assert_eq!(
+            callee_state.local_description.as_ref().unwrap().kind,
+            DescriptionKind::Answer
+        );
+        hub.set_remote_description(caller, DescriptionKind::Answer, &answer_sdp)
+            .unwrap();
+        let caller_state = hub.connection(caller).unwrap();
+        assert_eq!(caller_state.signaling_state, SignalingState::Stable);
+        assert_eq!(caller_state.connection_state, ConnectionState::Connected);
+
+        let channel = hub.create_data_channel(caller, "control", true).unwrap();
+        let channel_state = hub
+            .connection(caller)
+            .unwrap()
+            .data_channels
+            .get(&channel)
+            .cloned()
+            .unwrap();
+        assert_eq!(channel_state.state, DataChannelState::Open);
+        assert!(channel_state.ordered);
+        hub.send_data_channel(caller, channel, "ping").unwrap();
+        hub.send_data_channel(caller, channel, "pong").unwrap();
+        let state = hub.connection(caller).unwrap();
+        let channel_state = state.data_channels.get(&channel).unwrap();
+        assert_eq!(channel_state.messages, vec!["ping", "pong"]);
+        assert!(matches!(
+            hub.send_data_channel(caller, channel + 99, "x"),
+            Err(RtcError::UnknownDataChannel(_))
+        ));
+        assert!(matches!(
+            hub.create_data_channel(caller, "   ", true),
+            Err(RtcError::InvalidLabel)
+        ));
+        assert!(matches!(
+            hub.send_data_channel(caller, channel, &"x".repeat(MAX_DATA_CHANNEL_MESSAGE_BYTES + 1)),
+            Err(RtcError::MessageTooLarge(_))
+        ));
+
+        hub.add_ice_candidate(caller, "candidate:1 1 UDP 1 127.0.0.1 9000 typ host", Some("0"), Some(0))
+            .unwrap();
+        let state = hub.connection(caller).unwrap();
+        assert_eq!(state.candidates.len(), 1);
+        assert_eq!(state.ice_state, IceState::Complete);
+        assert!(state.candidates[0].sdp_mid.as_deref() == Some("0"));
+
+        assert!(hub.close_connection(caller));
+        let closed = hub.connection(caller).unwrap();
+        assert_eq!(closed.signaling_state, SignalingState::Closed);
+        assert_eq!(
+            closed.data_channels.get(&channel).unwrap().state,
+            DataChannelState::Closed
+        );
+        assert!(matches!(
+            hub.create_offer(caller),
+            Err(RtcError::InvalidState(_))
+        ));
+        assert!(!hub.close_connection(999));
+        assert!(matches!(
+            hub.set_local_description(caller, DescriptionKind::Offer, "bad"),
+            Err(RtcError::InvalidState(_))
+        ));
+        let invalid = hub.create_connection();
+        assert!(matches!(
+            hub.set_local_description(invalid, DescriptionKind::Offer, "not sdp"),
+            Err(RtcError::InvalidDescription(_))
+        ));
+    }
+
+    #[test]
+    fn rtc_capture_requires_host_grant_and_produces_tracks() {
+        let hub = RtcHub::new();
+        assert!(!hub.is_capture_allowed());
+        assert_eq!(
+            hub.get_user_media(&CaptureConstraints::default()),
+            Err(RtcError::CaptureDenied("user".to_string()))
+        );
+        assert_eq!(
+            hub.get_display_media(&CaptureConstraints::default()),
+            Err(RtcError::CaptureDenied("display".to_string()))
+        );
+        hub.allow_capture();
+        assert!(hub.is_capture_allowed());
+
+        let tracks = hub
+            .get_user_media(&CaptureConstraints::video_only(1280, 720, 60))
+            .unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].kind, TrackKind::Video);
+        assert_eq!(tracks[0].label, "fake-camera");
+        assert_eq!(tracks[0].width, Some(1280));
+        assert_eq!(tracks[0].height, Some(720));
+        assert_eq!(tracks[0].frame_rate, Some(60));
+
+        let both = hub.get_user_media(&CaptureConstraints::default()).unwrap();
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().any(|track| track.label == "fake-microphone"));
+
+        let display = hub
+            .get_display_media(&CaptureConstraints::default())
+            .unwrap();
+        assert_eq!(display.len(), 2);
+        assert!(display.iter().any(|track| track.label == "fake-display"));
+        assert!(display.iter().any(|track| track.label == "fake-display-audio"));
+        assert_eq!(hub.tracks().len(), 5);
+        assert!(hub.stop_track(display[0].id));
+        assert!(!hub.stop_track(display[0].id));
+        assert_eq!(hub.tracks().len(), 4);
+
+        assert!(matches!(
+            hub.get_user_media(&CaptureConstraints {
+                audio: false,
+                video: false,
+                ..CaptureConstraints::default()
+            }),
+            Err(RtcError::InvalidConstraint(_))
+        ));
+        assert!(matches!(
+            hub.get_user_media(&CaptureConstraints::video_only(0, 480, 30)),
+            Err(RtcError::InvalidConstraint(_))
+        ));
+        assert!(matches!(
+            hub.get_user_media(&CaptureConstraints::video_only(640, 480, 1000)),
+            Err(RtcError::InvalidConstraint(_))
+        ));
+        hub.revoke_capture();
+        assert!(!hub.is_capture_allowed());
+    }
+
+    #[test]
+    fn rtc_host_functions_cross_the_runtime_seam() {
+        let hub = RtcHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("RTCPeerConnection"))
+            .expect("the RTC shim is installed");
+        assert!(shim.contains("getUserMedia"));
+        assert!(shim.contains("getDisplayMedia"));
+        assert!(shim.contains("mediaDevices"));
+
+        let connection = runtime.call_global("__jawn_rtc_create", &[]).unwrap();
+        let connection = connection.as_f64().unwrap();
+        let offer = runtime
+            .call_global("__jawn_rtc_create_offer", &[connection.into()])
+            .unwrap();
+        let offer = offer.as_str().unwrap();
+        assert!(offer.contains("v=0"));
+        let state = runtime
+            .call_global("__jawn_rtc_state", &[connection.into()])
+            .unwrap();
+        let state = state.as_str().unwrap();
+        assert!(state.contains("\"signalingState\":\"have-local-offer\""), "{state}");
+        assert!(state.contains("\"localDescription\":true"), "{state}");
+
+        let channel = runtime
+            .call_global(
+                "__jawn_rtc_create_data_channel",
+                &[connection.into(), "data".into(), true.into()],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert!(
+            runtime
+                .call_global(
+                    "__jawn_rtc_send_data",
+                    &[connection.into(), channel.into(), "hello".into()],
+                )
+                .is_err(),
+            "the channel is connecting until negotiation completes"
+        );
+
+        assert!(runtime
+            .call_global(
+                "__jawn_rtc_capture",
+                &[
+                    "user".into(),
+                    true.into(),
+                    false.into(),
+                    640.0.into(),
+                    480.0.into(),
+                    30.0.into(),
+                ],
+            )
+            .is_err());
+        hub.allow_capture();
+        let tracks = runtime
+            .call_global(
+                "__jawn_rtc_capture",
+                &[
+                    "user".into(),
+                    true.into(),
+                    true.into(),
+                    640.0.into(),
+                    480.0.into(),
+                    30.0.into(),
+                ],
+            )
+            .unwrap();
+        let tracks = tracks.as_str().unwrap();
+        assert!(tracks.contains("\"label\":\"fake-camera\""), "{tracks}");
+        assert!(tracks.contains("\"label\":\"fake-microphone\""), "{tracks}");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_rtc_stop_track", &[1.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_rtc_close", &[connection.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(runtime
+            .call_global("__jawn_rtc_state", &[connection.into()])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("\"connectionState\":\"closed\""));
+    }
+
+    #[test]
+    fn page_rtc_wiring_exposes_the_hub() {
+        let page = Page::parse("<p>hi</p>");
+        let id = page.rtc.create_connection();
+        assert_eq!(
+            page.rtc.connection(id).unwrap().connection_state,
+            ConnectionState::New
+        );
+        let mut runtime = RecordingRuntime::new();
+        page.install_rtc_host_functions(&mut runtime).unwrap();
+        let state = runtime
+            .call_global("__jawn_rtc_state", &[(id as f64).into()])
+            .unwrap();
+        assert!(state
+            .as_str()
+            .unwrap()
+            .contains("\"connectionState\":\"new\""));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("RTCPeerConnection")));
+    }
+}

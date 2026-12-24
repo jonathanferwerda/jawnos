@@ -550,6 +550,30 @@ is green; their builds are comparisons, not the base.
    **A7 JS canvas shim landed 2026-12-23:** `CanvasHub` exposes the 2D canvas
    through `__jawn_canvas_*` host functions and the `jawnosCanvas` shim with
    `Page::canvases`.
+   **A5 async Cache Storage API shim landed 2026-12-24:**
+   `JAWNOS_CACHES_SHIM_JS` installs `globalThis.caches` (Promise-returning
+   `open`/`match`/`has`/`delete`/`keys` and async `Cache`
+   `put`/`match`/`matchAll`/`keys`/`delete`/`clear`) over the existing
+   `__jawn_caches_*` host functions alongside the synchronous `jawnosCaches`
+   helper.
+   **A7 jawn-video/jawn-audio JS shims and device sink landed 2026-12-24:**
+   `JAWNOS_MEDIA_SHIM_JS` adds `jawnosVideo.create()`/`jawnosAudio.create()`
+   over the media element shim, and `MediaHub::present_to_sink`/
+   `present_playing` hand `SinkFrame`s to the `MediaSink` device seam
+   (`RecordingSink` fake and `__jawn_media_present` host function).
+   **A7 canvas scene presentation landed 2026-12-24:** `Canvas::image_data`,
+   `Canvas::scene_node` and `CanvasHub::present` paint a canvas's RGBA pixels
+   as a `jawn-ui` `Paint::Image` node scaled into its bounds.
+   **A4.2 unhandled-rejection console landed 2026-12-24:** `RejectionLog::console_lines`
+   and `Page::rejection_console_lines` format pending rejections; the shim
+   dispatches `unhandledrejection` to `onunhandledrejection` and window
+   listeners (`preventDefault()` suppresses reporting) and prints the first
+   occurrence through `console.error`.
+   **A7 RTC and capture core landed 2026-12-24:** `src/rtc.rs` models
+   `RTCPeerConnection` signalling/ICE/connection state, SDP, ICE candidates
+   and data channels plus a host-granted capture seam (`getUserMedia`/
+   `getDisplayMedia` fake tracks) behind `__jawn_rtc_*` host functions and
+   `JAWNOS_RTC_SHIM_JS`; `Page` owns `rtc` with `install_rtc_host_functions`.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -565,9 +589,8 @@ is green; their builds are comparisons, not the base.
    (layout-visible APIs, per-machine measurements); CSS
    breadth,
    form control layout/focus/IME;
-   the Cache Storage API shim; canvas scene presentation;
-   the `jawn-video`/`jawn-audio` JS shims and device sink; RTC/capture; Android
-   host and bridges.
+   the WebAuthn `navigator.credentials` shim; native RTC/capture transport;
+   Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
    time, OS packages and binary size.
@@ -642,9 +665,9 @@ bindings/policy slices:
 Remaining A4 exit items: the `jawn-web` `JsRuntime` adapter for `jawnjs`,
 backend selection/capability reporting through the host binaries and
 `engine.py`, the real first-party/trusted vs untrusted page check, per-machine
-startup/idle/RSS measurements, and the leftover A4.1–A4.3 items (ES module
-loader, inline-handler execution, unhandled-rejection console, and
-layout-visible `getBoundingClientRect`/`getComputedStyle`).
+startup/idle/RSS measurements, and the leftover A4.1–A4.3 items (module
+loader and inline-handler execution follow-ups, and layout-visible
+`getBoundingClientRect`/`getComputedStyle`).
 
 **A4.7 wiring landed 2026-12-24:** `jawn-web` now selects and reports its JS
 backend. `src/backend.rs` provides `select_runtime`, `available_runtime_names`,
