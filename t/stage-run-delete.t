@@ -95,10 +95,49 @@ like($foreign->{'error'} // '', qr/another machine/, 'and says why');
 my $still = subs::db_query("select 1 from stage_run where uuid = 'other-machine-run'")->hash;
 ok($still, 'the other machine row is untouched');
 
+# --- the cross-machine run view ----------------------------------------------
+{
+	my $view = JawnOS::Stage::Store::stage_run_view();
+	ok($view->{'ok'}, 'the run view answers ok');
+	is($view->{'local'}, 'stage-run-delete-machine', 'it names this machine');
+	is($view->{'machine'}, 'all', 'and lists every machine by default');
+	ok((grep { $_ eq 'another-machine' } @{ $view->{'machines'} }),
+		'a peer machine from a synced run is named');
+	is($view->{'machines'}[0], 'stage-run-delete-machine', 'this machine comes first');
+	is($view->{'counts'}{'another-machine'}, 1, 'the peer count is one');
+	is($view->{'counts'}{'stage-run-delete-machine'}, 2, 'the local count leaves the tombstoned run out');
+	is($view->{'total'}, 3, 'three runs are listed across machines');
+	ok((grep { ($_->{'scene'} // '') eq 'elsewhere' } @{ $view->{'runs'} }),
+		'the peer run is in the view');
+	is($view->{'runs'}[0]{'scene'}, 'run_4', 'the newest local run comes first');
+	is($view->{'runs'}[0]{'machine'}, 'stage-run-delete-machine', 'a run names its machine in the view');
+
+	my $peer = JawnOS::Stage::Store::stage_run_view({ machine => 'another-machine' });
+	is($peer->{'total'}, 1, 'a machine filter narrows to that machine');
+	is($peer->{'runs'}[0]{'scene'}, 'elsewhere', 'and returns its run');
+	is($peer->{'runs'}[0]{'machine'}, 'another-machine', 'still naming the machine');
+	my $local = JawnOS::Stage::Store::stage_run_view({ machine => 'stage-run-delete-machine' });
+	is($local->{'total'}, 2, 'a local machine filter returns only local runs');
+	is(scalar(grep { ($_->{'scene'} // '') eq 'elsewhere' } @{ $local->{'runs'} }), 0,
+		'and leaves the peer run out');
+	my $one = JawnOS::Stage::Store::stage_run_view({ limit => 1 });
+	is($one->{'total'}, 3, 'a limit keeps the whole total');
+	is($one->{'shown'}, 1, 'and shows only one run');
+	is($one->{'runs'}[0]{'scene'}, 'run_4', 'the newest run is shown');
+	my $capped = JawnOS::Stage::Store::stage_run_view({ limit => 500 });
+	is($capped->{'limit'}, 200, 'a limit above 200 is capped');
+}
+
 # --- the route, control and help carry it ------------------------------------
 like(slurp('lib/JawnOS/Controller/manager_stage.pm'),
 	qr/\$kind eq 'run'[\s\S]*stage_run_delete/,
 	'the stage delete route handles kind run');
+like(slurp('lib/JawnOS/Controller/manager_stage.pm'),
+	qr/sub action_53126[\s\S]*stage_run_view/,
+	'the runs route reads the cross-machine view');
+like(slurp('lib/JawnOS/Routes/manager_stage.pm'),
+	qr{53126.*'/manager/stage/runs'},
+	'and the route row names /manager/stage/runs');
 like(slurp('public/js/manager/stage/01_results.js'),
 	qr/stage_run_delete/,
 	'the result panel offers Delete run');

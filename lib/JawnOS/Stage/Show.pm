@@ -112,6 +112,67 @@ sub _set_state {
 	return _state_write($map);
 }
 
+# The seconds from the track start a cue's follow marker names. A bare number
+# or { at } / { seconds } is seconds; { bar } and { beat } are 1-based with
+# `bpm` (default 120) and `beats_per_bar` (default 4). Returns undef when the
+# cue has no follow marker.
+sub _follow_seconds {
+	my ($cue) = @_;
+	return undef unless ref $cue eq 'HASH' && exists $cue->{'follow'};
+	my $follow = $cue->{'follow'};
+	return undef unless defined $follow;
+	if (!ref $follow) {
+		return "$follow" =~ /^\d+(?:\.\d+)?$/ ? 0 + $follow : undef;
+	}
+	return undef unless ref $follow eq 'HASH';
+	for my $field (qw(at seconds)) {
+		next unless exists $follow->{$field};
+		my $value = $follow->{$field};
+		return (defined $value && !ref $value && "$value" =~ /^\d+(?:\.\d+)?$/)
+			? 0 + $value : undef;
+	}
+	my $bpm = (defined $follow->{'bpm'} && !ref $follow->{'bpm'}
+		&& "$follow->{'bpm'}" =~ /^\d+(?:\.\d+)?$/ && $follow->{'bpm'} > 0)
+		? 0 + $follow->{'bpm'} : 120;
+	my $bpb = (defined $follow->{'beats_per_bar'} && !ref $follow->{'beats_per_bar'}
+		&& "$follow->{'beats_per_bar'}" =~ /^\d+(?:\.\d+)?$/ && $follow->{'beats_per_bar'} > 0)
+		? 0 + $follow->{'beats_per_bar'} : 4;
+	my $bar = (exists $follow->{'bar'} && !ref $follow->{'bar'}
+		&& "$follow->{'bar'}" =~ /^\d+(?:\.\d+)?$/ && $follow->{'bar'} >= 1)
+		? 0 + $follow->{'bar'} : undef;
+	my $beat = (exists $follow->{'beat'} && !ref $follow->{'beat'}
+		&& "$follow->{'beat'}" =~ /^\d+(?:\.\d+)?$/ && $follow->{'beat'} >= 1)
+		? 0 + $follow->{'beat'} : undef;
+	if (defined $bar) {
+		my $within = defined $beat ? $beat : 1;
+		return (($bar - 1) * $bpb + ($within - 1)) * 60 / $bpm;
+	}
+	return defined $beat ? ($beat - 1) * 60 / $bpm : undef;
+}
+
+# The audio transport position for a follow step: the request's own `position`
+# when given, otherwise this machine's Music player cache. A missing cache is a
+# paused transport at zero, never an invented position.
+sub _follow_position {
+	my ($spec) = @_;
+	my $given = $spec->{'position'};
+	if (defined $given && !ref $given && length _text($given)) {
+		my $text = _text($given);
+		return { error => "the follow position '$text' is not a non-negative number" }
+			unless $text =~ /^\d+(?:\.\d+)?$/;
+		return { position => 0 + $text, playing => 1, explicit => 1 };
+	}
+	my $player = eval { &subs::cache_get({ app => 'music', context => 'player' }) };
+	$player = {} unless ref $player eq 'HASH';
+	my $pos = $player->{'currentTime'};
+	$pos = (defined $pos && !ref $pos && "$pos" =~ /^-?\d+(?:\.\d+)?$/) ? 0 + $pos : 0;
+	return {
+		position => ($pos < 0 ? 0 : $pos),
+		playing  => $player->{'state'} ? 1 : 0,
+		explicit => 0,
+	};
+}
+
 sub stage_show_go {
 	my ($c, $spec) = @_;
 	$spec = {} unless ref $spec eq 'HASH';
@@ -157,13 +218,13 @@ sub stage_show_go {
 		};
 	}
 
-	unless ($action eq 'go' || $action eq 'back' || $action eq 'jump') {
+	unless ($action eq 'go' || $action eq 'back' || $action eq 'jump' || $action eq 'follow') {
 		return {
 			ok     => 0,
 			show   => $stored_name,
 			action => $action,
 			total  => $total,
-			error  => "unknown show action '$action' (go, back, jump or hold)",
+			error  => "unknown show action '$action' (go, back, jump, hold or follow)",
 		};
 	}
 
@@ -179,7 +240,46 @@ sub stage_show_go {
 	}
 
 	my $index;
-	if ($action eq 'go') {
+	my $followed;
+	if ($action eq 'follow') {
+		my $next_index = $state->{'last'} + 1;
+		if ($next_index >= $total) {
+			return {
+				%base, ok => 1, done => 1, at_end => 1,
+				last   => $state->{'last'},
+				speech => $total ? 'the show is at its end' : 'the show has no cues',
+			};
+		}
+		my $next = ref $cues->[$next_index] eq 'HASH' ? $cues->[$next_index] : {};
+		my $due = _follow_seconds($next);
+		unless (defined $due) {
+			return {
+				%base, ok => 1, waiting => 1, manual => 1, next_index => $next_index,
+				speech => 'the next cue does not follow the transport',
+			};
+		}
+		my $pos = _follow_position($spec);
+		if (my $error = $pos->{'error'}) {
+			return { ok => 0, show => $stored_name, action => $action, total => $total, error => $error };
+		}
+		unless ($pos->{'explicit'} || $pos->{'playing'}) {
+			return {
+				%base, ok => 1, waiting => 1, playing => 0, next_index => $next_index,
+				due_at => $due, position => $pos->{'position'},
+				speech => 'the transport is not playing',
+			};
+		}
+		if ($due > $pos->{'position'}) {
+			return {
+				%base, ok => 1, waiting => 1, next_index => $next_index,
+				due_at => $due, position => $pos->{'position'},
+				speech => 'the next cue follows at ' . $due . ' seconds',
+			};
+		}
+		$index = $next_index;
+		$followed = $due;
+	}
+	elsif ($action eq 'go') {
 		$index = $state->{'last'} + 1;
 		if ($index >= $total) {
 			return {
@@ -285,6 +385,8 @@ sub stage_show_go {
 	my $speech;
 	if ($cue_ok) {
 		$speech = "ran $label of '$stored_name'";
+		$speech .= ' following the transport at ' . $followed . ' seconds'
+			if defined $followed;
 	}
 	elsif ($stopped) {
 		$speech = "the critical $label of '$stored_name' failed and the show stopped";
@@ -305,6 +407,8 @@ sub stage_show_go {
 		result    => $result,
 		speech    => $speech,
 	);
+	$answer{'followed'} = 1 if defined $followed;
+	$answer{'follow_at'} = $followed if defined $followed;
 	$answer{'stopped'} = 1 if $stopped;
 	return \%answer;
 }

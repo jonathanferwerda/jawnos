@@ -534,7 +534,60 @@ sub action_53124 {
 		index   => &stage_param($c, 'index'),
 		cue     => &stage_param($c, 'cue'),
 		release => $c->param('release'),
+		position => &stage_param($c, 'position'),
 	}));
+}
+
+# POST /manager/stage/show/back
+#
+# The same show runner's Back action, without asking the caller to spell the
+# action: the Guide's show_back capability and the console's Back button reach
+# the previous cue through this route.
+sub action_53125 {
+	my $c = shift;
+	require JawnOS::Stage::Show;
+	$c->render(json => JawnOS::Stage::Show::stage_show_go($c, {
+		show   => &stage_param($c, 'show'),
+		action => 'back',
+	}));
+}
+
+# GET /manager/stage/runs
+#
+# The cross-machine run view: every synced stage_run row with the machine named
+# on it, newest first, optionally narrowed by `machine`. Runs stay written and
+# retained per signatorial; this read changes no row.
+sub action_53126 {
+	my $c = shift;
+	require JawnOS::Stage::Store;
+	$c->render(json => JawnOS::Stage::Store::stage_run_view({
+		machine => &stage_param($c, 'machine'),
+		limit   => &stage_param($c, 'limit'),
+	}));
+}
+
+# GET /manager/stage/state
+#
+# The console read model: the stored rooms, devices, scenes, modes, shows and
+# recent runs across machines, plus the Audio, Video, Lights and cue decks read
+# through their owning stores. Nothing here runs a scene, probes hardware or
+# writes a row.
+sub action_53127 {
+	my $c = shift;
+	require JawnOS::Stage::Store;
+	require JawnOS::Stage::Devices;
+	require JawnOS::Stage::Decks;
+	$c->render(json => {
+		ok      => 1,
+		machine => JawnOS::Stage::Store::stage_store_machine(),
+		rooms   => JawnOS::Stage::Store::stage_room_list(),
+		devices => JawnOS::Stage::Devices::stage_device_list(),
+		scenes  => JawnOS::Stage::Store::stage_scene_list(),
+		modes   => JawnOS::Stage::Store::stage_mode_list(),
+		shows   => JawnOS::Stage::Store::stage_show_list(),
+		runs    => JawnOS::Stage::Store::stage_run_view({ limit => 20 }),
+		decks   => JawnOS::Stage::Decks::stage_deck_read(),
+	});
 }
 
 # The page's one sentence about the last run. A run is the stored record the

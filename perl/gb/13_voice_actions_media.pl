@@ -437,6 +437,62 @@ push @gb::app_actions_fallback, (
 			return $say;
 		},
 	},
+	{
+		app => 'stage', do => 'show_go', kind => 'write',
+		method => 'post', route => '/manager/stage/show/go',
+		params => {
+			show => 'the show to advance, by its name',
+		},
+		required => { show => 'the show to advance' },
+		confirm => "I can run the show's next cue. Confirm it and I will.",
+		desc => 'run the next cue of a Stage show (GO)',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $say = $d->{'speech'} // '';
+			$say =~ s/\s+$//g;
+			unless (length $say) {
+				my $show = $d->{'show'} // $p->{'show'} // '';
+				if ($d->{'ok'}) {
+					$say = length $show ? 'I ran the next cue of ' . &subs::format_name($show) : 'I ran the next cue.';
+				}
+				else {
+					$say = $d->{'error'} // 'I could not run that show.';
+				}
+			}
+			$say .= '.' unless $say =~ /[.!?]$/;
+			return $say;
+		},
+	},
+	{
+		app => 'stage', do => 'show_back', kind => 'write',
+		method => 'post', route => '/manager/stage/show/back',
+		params => {
+			show => 'the show to step back, by its name',
+		},
+		required => { show => 'the show to step back' },
+		confirm => 'I can step the show back one cue. Confirm it and I will.',
+		desc => 'step back to the previous cue of a Stage show',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $say = $d->{'speech'} // '';
+			$say =~ s/\s+$//g;
+			unless (length $say) {
+				my $show = $d->{'show'} // $p->{'show'} // '';
+				if ($d->{'ok'}) {
+					$say = length $show ? 'I stepped ' . &subs::format_name($show) . ' back one cue.' : 'I stepped the show back one cue.';
+				}
+				else {
+					$say = $d->{'error'} // 'I could not step that show back.';
+				}
+			}
+			$say .= '.' unless $say =~ /[.!?]$/;
+			return $say;
+		},
+	},
 
 	# ---- Marker ----------------------------------------------------------
 	{

@@ -11,7 +11,7 @@ no caller moved:
 | `stage_scene_seed` | the three sample scenes |
 | `stage_scene_list` / `get` / `save` / `delete` | scene catalogue, lookup, create/update, delete |
 | `stage_mode_list` / `get` / `save` / `delete` | stored mode catalogue |
-| `stage_run_list` / `save` / `delete` | this machine's run history and its durable delete |
+| `stage_run_list` / `save` / `delete` | this machine's run history, its durable delete and the cross-machine read view (`stage_run_view`, `GET /manager/stage/runs`) |
 | `stage_run_keep` / `stage_run_keep_set` | read/set the bounded per-machine retention (`run_keep`, 1–200, default 20) |
 | `stage_device_list` / `get` / `save` / `delete` | device registry, lookup, create/update, delete |
 | `stage_room_list` / `get` / `save` / `delete` | room records, lookup by name or alias, create/update, delete |
@@ -92,6 +92,14 @@ Definitions are house-wide; a run is per machine. `stage_run_list` filters
 (`coalesce(cast(started as integer), 0) desc, rowid desc`), and `stage_run_save`
 trims that machine's history to the newest 20, deleting older rows. Devices,
 rooms and shows are house-wide and ordered by `position, rowid`.
+`stage_run_view` is the cross-machine read: it lists every synced `stage_run` row
+(including a peer machine's rows) newest first, hides a tombstoned row, carries
+the row's `machine` on each returned run, reports the per-machine `counts` and
+`machines` (this machine first), takes an optional `machine` filter and a
+bounded `limit` (default 50, capped at 200). `GET /manager/stage/runs` passes
+`machine` and `limit` through. It changes no row and leaves retention per
+signatorial, so `stage_run_save`'s trim still touches only this machine's
+history.
 
 ## Sync
 

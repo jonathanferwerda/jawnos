@@ -30,6 +30,9 @@ sub routes {
 		[53122, 'get',  '/manager/stage/shows',           'action_53122'],
 		[53123, 'post', '/manager/stage/show',            'action_53123'],
 		[53124, 'post', '/manager/stage/show/go',         'action_53124'],
+		[53125, 'post', '/manager/stage/show/back',       'action_53125'],
+		[53126, 'get',  '/manager/stage/runs',            'action_53126'],
+		[53127, 'get',  '/manager/stage/state',           'action_53127'],
 	);
 }
 

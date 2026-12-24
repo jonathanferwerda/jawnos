@@ -1054,6 +1054,63 @@ sub stage_run_list {
 	return [ map { _run_from_row($_) } @{ $rows } ];
 }
 
+# The cross-machine run view: every synced stage_run row, newest first, with the
+# machine named on each run and a per-machine count. Definitions stay house-wide;
+# runs are still written and retained per signatorial (stage_run_save trims only
+# this machine's history). A machine filter narrows the view without changing
+# whose rows they are; `machine => 'all'` (or none) lists every machine.
+sub stage_run_view {
+	my ($spec) = @_;
+	$spec = {} unless ref $spec eq 'HASH';
+	_ensure_schema();
+	my $local = stage_store_machine();
+	_backfill_runs($local);
+
+	my $machine = _text($spec->{'machine'});
+	my $limit = $spec->{'limit'};
+	$limit = 50 unless defined $limit && !ref $limit && $limit =~ /^\d+$/ && $limit >= 1;
+	$limit = 200 if $limit > 200;
+
+	my $deleted = _stage_tombstones('stage_run');
+	my $rows = eval {
+		&subs::db_query(
+			'select * from stage_run '
+			. 'order by coalesce(cast(started as integer), 0) desc, rowid desc',
+		)->hashes;
+	} || [];
+
+	my (%counts, @runs);
+	for my $row ( @{ $rows } ) {
+		next unless ref $row eq 'HASH';
+		my $uuid = _text($row->{'uuid'});
+		next if length $uuid && $deleted->{'uuid'}{$uuid};
+		my $which = _text($row->{'machine'});
+		$which = $local unless length $which;
+		my $run = _run_from_row($row);
+		$run->{'machine'} = $which;
+		$counts{$which}++;
+		next if length $machine && lc $machine ne 'all' && $which ne $machine;
+		push @runs, $run;
+	}
+
+	my $total = scalar @runs;
+	@runs = @runs[0 .. ($total < $limit ? $total - 1 : $limit - 1)] if $total > $limit;
+	my @machines = sort {
+		($a eq $local ? 0 : 1) <=> ($b eq $local ? 0 : 1) || $a cmp $b
+	} keys %{ \%counts };
+	return {
+		ok       => 1,
+		local    => $local,
+		machine  => (length $machine ? $machine : 'all'),
+		machines => \@machines,
+		counts   => \%counts,
+		runs     => \@runs,
+		total    => $total,
+		shown    => scalar @runs,
+		limit    => $limit,
+	};
+}
+
 sub stage_run_save {
 	my ($run) = @_;
 	return { ok => 0, error => 'a run must be an object' } unless ref $run eq 'HASH';
@@ -1536,6 +1593,49 @@ sub stage_show_save {
 				next unless exists $cue{$field};
 				my $default = $field eq 'critical' ? 1 : 0;
 				$cue{$field} = _show_flag($cue{$field}, $default);
+			}
+			# A cue can follow the audio transport instead of waiting for
+			# a manual GO. A bare number is seconds from the track start; an
+			# object carries `at` (or `seconds`), or a 1-based `bar`/`beat`
+			# with `bpm` (default 120) and `beats_per_bar` (default 4). The
+			# show runner turns it into seconds; the store only validates
+			# the numbers so a bad marker never reaches the runner.
+			if (exists $cue{'follow'}) {
+				my $raw = $cue{'follow'};
+				if (!defined $raw) {
+					return { ok => 0, error => "cue $number follow must be a number of seconds or an object" };
+				}
+				if (!ref $raw) {
+					return { ok => 0, error => "cue $number follow '$raw' is not a non-negative number of seconds" }
+						unless "$raw" =~ /^\d+(?:\.\d+)?$/;
+					$cue{'follow'} = { at => 0 + $raw };
+				}
+				elsif (ref $raw eq 'HASH') {
+					my %follow = %{ $raw };
+					for my $field (qw(at seconds beat bar bpm beats_per_bar)) {
+						next unless exists $follow{$field};
+						return { ok => 0, error => "cue $number follow field '$field' must be a non-negative number" }
+							if ref $follow{$field} || "$follow{$field}" !~ /^\d+(?:\.\d+)?$/;
+						$follow{$field} = 0 + $follow{$field};
+					}
+					for my $field (qw(bpm beats_per_bar)) {
+						next unless exists $follow{$field};
+						return { ok => 0, error => "cue $number follow field '$field' must be greater than zero" }
+							if $follow{$field} <= 0;
+					}
+					for my $field (qw(beat bar)) {
+						next unless exists $follow{$field};
+						return { ok => 0, error => "cue $number follow field '$field' counts from 1" }
+							if $follow{$field} < 1;
+					}
+					return { ok => 0, error => "cue $number follow needs at, beat or bar" }
+						unless exists $follow{'at'} || exists $follow{'seconds'}
+							|| exists $follow{'beat'} || exists $follow{'bar'};
+					$cue{'follow'} = \%follow;
+				}
+				else {
+					return { ok => 0, error => "cue $number follow must be a number of seconds or an object" };
+				}
 			}
 			push @cues, \%cue;
 		}

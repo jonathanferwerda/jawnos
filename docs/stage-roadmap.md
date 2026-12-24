@@ -72,7 +72,7 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
 | Scenes | `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` in real tables; `JawnOS::Stage::Devices` keeps `stage_device` in a real table; both have a delete/tombstone path; `JawnOS::Stage::Runner` executes the first steps. | The lighting engine, PWM cues and a room/zone model. |
 | Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1090`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. The scene alias index is in; room and device aliases still need the inventory. |
-| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry; the pill bar (Mixer, Scenes, Devices, Remote) with the page GUI (Run/Edit/Delete, scene editor, device editor). | PWM/light cues, the full console decks, show cues, scheduled scenes. |
+| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes, the shows and `GET /manager/stage/state` and `/manager/stage/runs` reads; `stage/run_scene`, `stage/show_go`, `stage/show_back`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`, `Show`, `Decks`; help topic and start-menu entry; the pill bar (Mixer, Scenes, Devices, Remote) with the page GUI (Run/Edit/Delete, scene editor, device editor). | PWM/light and lighting-engine cues, the console deck UI, the show UI, scheduled scenes. |
 
 ### 2.1 Position against the existing apps
 
@@ -267,12 +267,16 @@ A show is an ordered cue list, each cue a scene plus timing. A cue can be recall
 
 **Landed 2026-12-24.** The show cue list backend is in the tree: `stage_show` holds a named cue
 list (each cue a scene plus its runner options and `critical`, default true);
-`JawnOS::Stage::Show::stage_show_go` runs GO/Back/Jump/Hold through the scene runner with a
-per-machine cue position in the `stage` setting `show_position`, so a reload or restart resumes at
-the same cue; `GET /manager/stage/shows`, `POST /manager/stage/show` and
-`POST /manager/stage/show/go` are live (`docs/stage-shows.md`). A failed critical cue stops the
-show where it stands; a non-critical failure is reported and the show moves on. The cue UI,
-follow-the-transport cues and show files remain open.
+`JawnOS::Stage::Show::stage_show_go` runs GO/Back/Jump/Hold and Follow through the scene runner
+with a per-machine cue position in the `stage` setting `show_position`, so a reload or restart
+resumes at the same cue; a cue carries an optional `follow` marker (`at` seconds, or a 1-based
+`bar`/`beat` with `bpm` and `beats_per_bar`) that the Follow action checks against the audio
+transport; `GET /manager/stage/shows`, `POST /manager/stage/show`,
+`POST /manager/stage/show/go`, `POST /manager/stage/show/back` and `GET /manager/stage/state` are
+live (`docs/stage-shows.md`); the Guide has confirmed `show_go`/`show_back` capabilities and
+`stage_query` reads shows. A failed critical cue stops the show where it stands; a non-critical
+failure is reported and the show moves on. The cue UI, wall-clock/timecode cues and show files
+remain open.
 
 - A **look** is the lighting half of a cue: fixture/group values with a fade time.
 - A **show file** is the whole bundle: cue list, scenes, fixtures, audio plan reference, video
@@ -641,26 +645,30 @@ while an omitted one keeps the older last-writer-wins behavior.
 | Route | Method | Purpose |
 |---|---|---|
 | `/manager/stage` | GET | the app page |
-| `/manager/stage/state` | GET | rooms, devices, scenes, current state |
+| `/manager/stage/state` | GET | rooms, devices, scenes, shows, runs and the Audio/Video/Lights/cue decks |
 | `/manager/stage/scene` | POST | create/update a scene |
 | `/manager/stage/run` | POST | run a scene (`scene`, `room`, `force`, runtime params) |
 | `/manager/stage/device` | POST | create/update a device and its credentials reference |
 | `/manager/stage/device/command` | POST | one capability write, for Setup and the console |
 | `/manager/stage/delete` | POST | delete one record (`kind`, `name` or `uuid`, optional `room`) |
 | `/manager/stage/show` | POST | create/update a show and its cue list |
-| `/manager/stage/show/go` | POST | GO / Back / Jump / Hold |
+| `/manager/stage/show/go` | POST | GO / Back / Jump / Hold / Follow |
+| `/manager/stage/show/back` | POST | the previous cue (Back without spelling the action) |
+| `/manager/stage/runs` | GET | the cross-machine run view (all machines, optional `machine`/`limit`) |
 | `/manager/stage/light` | POST | a live look or fixture/group write |
 
-In the tree today: `/manager/stage`, `/manager/stage/run`, `/manager/stage/scenes`,
+In the tree today: `/manager/stage`, `/manager/stage/state`, `/manager/stage/run`, `/manager/stage/scenes`,
 `/manager/stage/scene`, `/manager/stage/devices`, `/manager/stage/device`,
 `/manager/stage/device/command`, `/manager/stage/rooms`, `/manager/stage/room`,
-`/manager/stage/shows`, `/manager/stage/show`, `/manager/stage/show/go` and
-`/manager/stage/delete`. The state and light rows are planned.
+`/manager/stage/shows`, `/manager/stage/show`, `/manager/stage/show/go`,
+`/manager/stage/show/back`, `/manager/stage/runs` and `/manager/stage/delete`. The light row is
+still planned.
 
 The Guide gets a small capability set: `run_scene` (write, confirm for the loud ones),
-`scene_state` (read), `devices` (read), `show_go`/`show_back` (write, confirm). It should never
-assemble raw IR sequences or pin writes; it picks a scene/room and, for “play X in the kitchen”,
-passes the query as a scene parameter.
+`scene_state`/`stage_query` (read), `devices` (read), and `show_go`/`show_back` (write, confirmed;
+landed 2026-12-24 as `stage/show_go` and `stage/show_back`). It should never assemble raw IR
+sequences or pin writes; it picks a scene/room and, for “play X in the kitchen”, passes the query
+as a scene parameter.
 
 `run_scene` is asynchronous: it starts the run and returns a run id and the first step results;
 completion arrives through `stage_run` and a notification/voice card. It must not hold a voice turn
@@ -1095,7 +1103,7 @@ rather than a house remote.
 1. **Storage:** settled for the first cut: scenes, modes, runs and devices now live in
    `stage_scene`/`stage_mode`/`stage_run`/`stage_device` tables, with the old settings rows as a
    backfill. A supplied stale `version` is refused, and scene/mode/device deletes write a durable
-   tombstone. Run deletion and per-machine retention (`run_keep`, 1–200, default 20) landed on 2026-12-23; tombstone purge lifetime (when a delete is forgotten after every peer confirms) and the cross-machine run view remain open.
+   tombstone. Run deletion and per-machine retention (`run_keep`, 1–200, default 20) landed on 2026-12-23; the cross-machine run view landed on 2026-12-24 (`stage_run_view`, `GET /manager/stage/runs`), and tombstone purge lifetime (when a delete is forgotten after every peer confirms) remains open.
 2. **Rooms:** settled for the first cut (2026-12-24): a new `stage_room` record (name, aliases,
    default scene, audio zone) is the room model; reusing the embedded proxy/home-plate place
    identity is still open.
@@ -1113,7 +1121,7 @@ rather than a house remote.
    hold is less startling. Decide per venue.)
 9. **Scheduling:** Clock/appointments, or a Stage-specific schedule?
 10. **Store/state scope:** settled for the first cut: definitions house-wide in tables, runs per
-    signatorial. The stale-`version` refusal is landed for scene/mode/device saves (`docs/stage-tables.md`); a cross-machine run view remains open, and run records are append-only history with no `version`.
+    signatorial. The stale-`version` refusal is landed for scene/mode/device saves (`docs/stage-tables.md`); the cross-machine run view is landed on 2026-12-24 (`GET /manager/stage/runs` lists every machine's synced runs with its `machine` and hides tombstoned rows), and run records are append-only history with no `version`.
 11. **Voice group:** settled for the first cut: `stage => house`. Per-step groups (lights/power =
     house/system, playback = media) are open.
 12. **Scene safety:** settled for the first cut (2026-12-24): a scene stores `safety` — `guest`,
@@ -1282,10 +1290,14 @@ The remaining work, in order (check an item when it lands):
   and a tombstoned run is not resurrected by the legacy settings backfill.
 - [ ] **6. Audio/Video console decks and the show cue list.** The show cue list backend
   landed (2026-12-24): `stage_show` holds a named cue list, `JawnOS::Stage::Show` runs
-  GO/Back/Jump/Hold through the scene runner with a per-machine position, and
-  `/manager/stage/shows`, `/manager/stage/show` and `/manager/stage/show/go` are live
-  (`docs/stage-shows.md`). The console decks, the Guide `show_go`/`show_back`
-  capabilities, follow-the-transport cues and the UI remain open.
+  GO/Back/Jump/Hold and Follow through the scene runner with a per-machine position, and
+  `/manager/stage/shows`, `/manager/stage/show`, `/manager/stage/show/go`,
+  `/manager/stage/show/back` and `/manager/stage/state` are live (`docs/stage-shows.md`).
+  Follow-the-transport cues (a cue's `follow` marker is checked against the audio transport by
+  the Follow action), the Guide `show_go`/`show_back` capabilities and `stage_query` shows,
+  and the stored console deck read model (`JawnOS::Stage::Decks` through `/manager/stage/state`,
+  covering the Audio plan/Music transport, Video screen map and Lights device list) also landed
+  on 2026-12-24. The console UI, deck UI, wall-clock/timecode cues and show files remain open.
 - [ ] **7. Retire the legacy Stage settings rows** once no peer carries the pre-table build; the
   cross-version window is in `docs/stage-tables.md`.
 - [x] **8. Scene safety levels (2026-12-24).** A scene stores `safety` (`guest`, `home`, `trusted`;
@@ -1322,13 +1334,13 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Start-menu app catalogue | `lib/JawnOS/Controller/manager_misc7.pm` (`action_26091`, the built-in fallback), `lib/JawnOS/Controller/apps_misc.pm` (`/apps/start`), `public/js/manager/manager/04_search.js` (the opener), `t/773-start-menu-search.t` |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached or live call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`, `sco_status_live`), `lib/JawnOS/Sco/Client.pm` (the gateway socket/TCP status line) |
-| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_show_list/get/save/delete`, `stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `lib/JawnOS/Stage/Show.pm` (`stage_show_go`, GO/Back/Jump/Hold and per-machine cue state), `database/schema.sql`, `docs/stage-tables.md`, `docs/stage-shows.md` |
+| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_show_list/get/save/delete`, `stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_view`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `lib/JawnOS/Stage/Show.pm` (`stage_show_go`, GO/Back/Jump/Hold/Follow and per-machine cue state), `lib/JawnOS/Stage/Decks.pm` (the console deck read model), `database/schema.sql`, `docs/stage-tables.md`, `docs/stage-shows.md` |
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network, Yamaha YXC and Denon/Marantz IP control with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md`, `docs/stage-denon.md` |
 | Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC, Samsung32 and Sony SIRC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
 | Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js` (index; the page parts are `public/js/manager/stage/01_results.js`, `02_scene_editor.js`, `03_device_editor.js`, `04_wiring.js`), `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |
-| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-denon.t`, `t/stage-rooms.t`, `t/stage-safety.t`, `t/stage-samsung32.t`, `t/stage-show.t`, `t/stage-run-delete.t` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-denon.t`, `t/stage-rooms.t`, `t/stage-safety.t`, `t/stage-samsung32.t`, `t/stage-show.t`, `t/stage-decks.t`, `t/stage-run-delete.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),

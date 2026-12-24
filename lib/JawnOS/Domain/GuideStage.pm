@@ -4,13 +4,13 @@ package subs;
 # scenes it lists (name, room, kind and mode), what one scene does step by
 # step as the scene editor shows it, the device registry the panel lists
 # (name, room, kind, driver, capabilities and any stored state), the mode
-# catalogue, the newest runs kept on this machine, and counts. Read-only
-# and bounded.
+# catalogue, the show cue lists with their cues, the newest runs kept on this
+# machine, and counts. Read-only and bounded.
 #
 # Sources are the same stored sources the panel reads, read directly and
 # never through a Manager sub (t/49): the stage_scene, stage_device,
-# stage_mode and stage_run tables the Stage store and registry keep (with
-# their `single` sync tombstones honoured, and the legacy settings
+# stage_mode, stage_show and stage_run tables the Stage store and registry
+# keep (with their `single` sync tombstones honoured, and the legacy settings
 # collections - stage_scene, stage_device, stage_mode, stage_run - read
 # for any name the tables do not yet hold, exactly as the store's list
 # reads overlay them). An empty scene table reads as the store's seed and
@@ -19,7 +19,9 @@ package subs;
 # JawnOS::Stage::Store::stage_scene_seed and
 # JawnOS::Stage::Mode::stage_mode_definitions, called here only for that
 # data. Runs are this machine's own rows, keyed by
-# subs::signatorial_designer as stage_store_machine keys them.
+# subs::signatorial_designer as stage_store_machine keys them. Shows are
+# house-wide definitions, so every machine reads the same cue lists; the cue
+# position and held flag stay this machine's Show state and are not read here.
 #
 # This module never calls the store's list/save helpers (a list there
 # backfills legacy rows into the tables - this read writes nothing), the
@@ -274,6 +276,26 @@ sub _guide_stage_modes {
 		grep { !$deleted->{'name'}{ _guide_stage_key($_->{'name'} // '') } }
 			@{ _guide_stage_compiled_modes() }
 	];
+}
+
+# The stored show cue lists (house-wide), rows rebuilt as _show_from_row does,
+# minus tombstoned rows. A show with no cues is a real answer.
+sub _guide_stage_shows {
+	my $deleted = _guide_stage_tombstones('stage_show');
+	my $rows = eval { &subs::db_query('select * from stage_show order by position, rowid')->hashes } || [];
+	my @shows;
+	foreach my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		next if defined $row->{'uuid'} && $deleted->{'uuid'}{ _guide_stage_clean($row->{'uuid'}) };
+		my $show = _guide_stage_decode_hash($row->{'payload'} // '');
+		$show->{'name'} = $row->{'name'} if defined $row->{'name'} && length $row->{'name'};
+		$show->{'room'} = '' unless defined $show->{'room'} && !ref $show->{'room'};
+		$show->{'cues'} = [] unless ref $show->{'cues'} eq 'ARRAY';
+		$show->{'version'} = 0 + $row->{'version'} if defined $row->{'version'} && !ref $row->{'version'};
+		next unless length _guide_stage_key($show->{'name'} // '');
+		push @shows, $show;
+	}
+	return \@shows;
 }
 
 # This machine's runs, newest first, as _run_from_row rebuilds them.
@@ -561,6 +583,68 @@ sub _guide_stage_device_text {
 	return $text;
 }
 
+sub _guide_stage_show_line {
+	my ($show) = @_;
+	my $line = "'" . _guide_stage_pretty($show->{'name'} // '') . "'";
+	my $room = _guide_stage_pretty($show->{'room'} // '');
+	$line .= ' in the ' . $room if length $room;
+	my $cues = ref $show->{'cues'} eq 'ARRAY' ? $show->{'cues'} : [];
+	$line .= ' (' . scalar(@{$cues}) . ' cue' . (@{$cues} == 1 ? '' : 's') . ')';
+	return $line;
+}
+
+sub _guide_stage_follow_text {
+	my ($follow) = @_;
+	return '' unless ref $follow eq 'HASH';
+	my $at = _guide_stage_num($follow->{'at'} // $follow->{'seconds'});
+	return 'follows the transport at ' . $at . ' seconds' if defined $at;
+	my $bpm = _guide_stage_num($follow->{'bpm'});
+	$bpm = 120 unless defined $bpm && $bpm > 0;
+	my $beat = _guide_stage_num($follow->{'beat'});
+	my $bar = _guide_stage_num($follow->{'bar'});
+	return '' unless defined $beat || defined $bar;
+	my $bpb = _guide_stage_num($follow->{'beats_per_bar'});
+	$bpb = 4 unless defined $bpb && $bpb > 0;
+	if (defined $bar) {
+		my $within = defined $beat ? $beat : 1;
+		return 'follows the transport at bar ' . $bar . ', beat ' . $within . ' (' . $bpm . ' bpm)';
+	}
+	return 'follows the transport at beat ' . $beat . ' (' . $bpm . ' bpm)';
+}
+
+sub _guide_stage_show_text {
+	my ($show) = @_;
+	my $text = _guide_stage_show_line($show);
+	my $cues = ref $show->{'cues'} eq 'ARRAY' ? $show->{'cues'} : [];
+	unless (@{$cues}) {
+		return $text . '; no cues';
+	}
+	my @spoken;
+	my $n = 0;
+	foreach my $cue (@{$cues}) {
+		$n++;
+		next unless ref $cue eq 'HASH';
+		my $label = _guide_stage_pretty($cue->{'name'} // '');
+		$label = 'cue ' . $n unless length $label;
+		my $scene = _guide_stage_pretty($cue->{'scene'} // '');
+		$scene = 'no scene' unless length $scene;
+		my $say = $n . '. ' . $label . ' -> ' . $scene;
+		my $room = _guide_stage_pretty($cue->{'room'} // '');
+		$say .= ' in the ' . $room if length $room;
+		my $mode = _guide_stage_clean($cue->{'mode'} // '');
+		$say .= ' (' . $mode . ')' if length $mode;
+		my $follow = _guide_stage_follow_text($cue->{'follow'});
+		$say .= '; ' . $follow if length $follow;
+		if (defined $cue->{'critical'} && !ref $cue->{'critical'}
+			&& "$cue->{'critical'}" =~ /^(?:0|no|off|false)$/i) {
+			$say .= '; non-critical';
+		}
+		push @spoken, $say;
+	}
+	$text .= @spoken ? '; cues: ' . join('; ', @spoken) : '; no readable cues';
+	return $text;
+}
+
 sub _guide_stage_last_run_text {
 	my ($run) = @_;
 	return '' unless ref $run eq 'HASH';
@@ -630,11 +714,13 @@ sub guide_stage_answer {
 	$mode = 'last_run' if $mode eq 'last' || $mode eq 'latest' || $mode eq 'recent' || $mode eq 'previous_run' || $mode eq 'latest_run' || $mode eq 'recent_run';
 	$mode = 'runs' if $mode eq 'run_list' || $mode eq 'history' || $mode eq 'recent_runs';
 	$mode = 'counts' if $mode eq 'count';
+	$mode = 'shows' if $mode eq 'show_list' || $mode eq 'cue_lists';
+	$mode = 'show' if $mode eq 'one_show' || $mode eq 'cue_list';
 
 	my $dropped = _guide_stage_dropped($mode);
 	return { ok => 0, error => $dropped } if defined $dropped;
 
-	my %known = map { $_ => 1 } qw(status scenes scene devices device modes last_run runs counts);
+	my %known = map { $_ => 1 } qw(status scenes scene devices device modes shows show last_run runs counts);
 	return { ok => 0, error => 'I could not read that Stage question.' } unless $known{$mode};
 
 	my $count = _guide_stage_num($args->{'count'});
@@ -654,6 +740,40 @@ sub guide_stage_answer {
 		return { ok => 1, speech => 'Scene ' . _guide_stage_scene_text($pick) . '.' };
 	}
 
+	if ($mode eq 'show') {
+		return { ok => 0, error => 'Name a show to read.' } unless length $want && length _guide_stage_key($want);
+		my $shows = _guide_stage_shows();
+		my ($pick, $how) = _guide_stage_find_named($shows, $want, $room, 'show');
+		return { ok => 0, error => 'That name matches more than one show, so I will not guess which one you mean.' } if ($how // '') eq 'ambiguous';
+		return { ok => 1, speech => 'No show matches ' . $want . '.' } unless $pick;
+		return { ok => 1, speech => 'Show ' . _guide_stage_show_text($pick) . '.' };
+	}
+
+	if ($mode eq 'shows') {
+		my $shows = _guide_stage_shows();
+		my @pool = @{$shows};
+		if (length $room) {
+			my $room_key = _guide_stage_key($room);
+			@pool = grep { _guide_stage_room_matches(_guide_stage_key($_->{'room'} // ''), $room_key) } @pool;
+		}
+		if (length $want) {
+			my $needle = _guide_stage_key($want);
+			@pool = grep {
+				my $s = $_;
+				my @names = map { _guide_stage_key($_->{'scene'} // '') . ' ' . _guide_stage_key($_->{'name'} // '') }
+					grep { ref $_ eq 'HASH' } @{ ref $s->{'cues'} eq 'ARRAY' ? $s->{'cues'} : [] };
+				my $hay = join ' ', _guide_stage_key($s->{'name'} // ''), _guide_stage_key($s->{'room'} // ''), @names;
+				index($hay, $needle) >= 0;
+			} @pool;
+		}
+		return { ok => 1, speech => 'No show matches ' . $want . '.' } if length $want && !@pool;
+		return { ok => 1, speech => 'No Stage shows are stored.' } unless @pool;
+		my @shown = @pool[0 .. (@pool < $count ? $#pool : $count - 1)];
+		my $speech = 'Stage shows (' . scalar(@pool) . '): ' . join('; ', map { _guide_stage_show_line($_) } @shown);
+		$speech .= '; and ' . (@pool - $count) . ' more' if @pool > $count;
+		return { ok => 1, speech => $speech . '.' };
+	}
+
 	if ($mode eq 'device') {
 		return { ok => 0, error => 'Name a device to read.' } unless length $want && length _guide_stage_key($want);
 		my $devices = _guide_stage_devices();
@@ -667,10 +787,12 @@ sub guide_stage_answer {
 		my $scenes = _guide_stage_scenes();
 		my $devices = _guide_stage_devices();
 		my $modes = _guide_stage_modes();
+		my $shows = _guide_stage_shows();
 		my $runs = _guide_stage_runs();
 		my $speech = scalar(@{$scenes}) . ' scene' . (@{$scenes} == 1 ? '' : 's')
 			. ', ' . scalar(@{$devices}) . ' device' . (@{$devices} == 1 ? '' : 's')
 			. ', ' . scalar(@{$modes}) . ' mode' . (@{$modes} == 1 ? '' : 's')
+			. ', ' . scalar(@{$shows}) . ' show' . (@{$shows} == 1 ? '' : 's')
 			. ' and ' . scalar(@{$runs}) . ' run' . (@{$runs} == 1 ? '' : 's')
 			. ' on this machine.';
 		return { ok => 1, speech => $speech };
@@ -759,6 +881,7 @@ sub guide_stage_answer {
 	my $scenes = _guide_stage_scenes();
 	my $devices = _guide_stage_devices();
 	my $modes = _guide_stage_modes();
+	my $shows = _guide_stage_shows();
 	my $runs = _guide_stage_runs();
 	my @parts;
 	if (@{$scenes}) {
@@ -772,6 +895,7 @@ sub guide_stage_answer {
 	}
 	push @parts, scalar(@{$devices}) . ' device' . (@{$devices} == 1 ? '' : 's');
 	push @parts, scalar(@{$modes}) . ' mode' . (@{$modes} == 1 ? '' : 's');
+	push @parts, scalar(@{$shows}) . ' show' . (@{$shows} == 1 ? '' : 's');
 	my $last_text = @{$runs} ? _guide_stage_last_run_text($runs->[0]) : '';
 	if (length $last_text) {
 		push @parts, 'last run: ' . $last_text;

@@ -49,6 +49,7 @@ $db->query('create table stage_scene (uuid text, name text, room text, kind text
 $db->query('create table stage_device (uuid text, name text, room text, kind text, driver text, payload text, position integer, timestamp text, server_time text, ost text, single text)');
 $db->query('create table stage_mode (uuid text, name text, data text, timestamp text, server_time text, ost text, single text)');
 $db->query('create table stage_run (uuid text, scene text, room text, mode text, machine text, started text, finished text, ok text, requested text, result text, server_time text, ost text)');
+$db->query('create table stage_show (uuid text, name text, payload text, position integer, version integer, updated text, server_time text, ost text)');
 $db->query('create table settings (setting text, value text, timestamp text, id integer primary key autoincrement, app text, server_time text, device text, browser_tab_id text, uuid text, ost text, subsetting text)');
 $db->query('create table cache (timestamp text, server_time text, app text, context text, warranty text, subcontext text, device text, uuid text, ost text, data blob)');
 my @st = stat($dbfile);
@@ -86,6 +87,9 @@ sub scene_row {
 scene_row('watch_movie', 'living room', 'movie', '[]');
 scene_row('music_in_the_kitchen', 'kitchen', 'music', '[]');
 scene_row('party', 'living room', 'party', '[{"device":"lights","action":"set_colour"}]');
+$db->query('insert into stage_show (uuid,name,payload,position,version,updated,server_time,ost) values (?,?,?,?,?,?,?,?)',
+	'show-1', 'band_set', '{"room":"stage","cues":[{"name":"Open","scene":"watch_movie","room":"living room","mode":"movie"},{"name":"Close","scene":"party"}]}',
+	1, 1, $now, $now, '');
 
 sub qa {
 	my ($extra) = @_;
@@ -102,6 +106,9 @@ sub learned { my ($t)=@_; return eval { &subs::_guide_fast_params('stage_query',
 my @claimed = (
 	['What scenes do I have?', 'scenes', qr/^Stage scenes \(3\): 'Watch Movie'/],
 	['List my stage scenes.', 'scenes', qr/^Stage scenes \(3\)/],
+	['What is the band set show?', 'show', qr/^Show 'Band Set' in the Stage \(2 cues\)/],
+	['What cues are in the band set show?', 'show', qr/^Show 'Band Set'/],
+	['What shows are there?', 'shows', qr/^Stage shows \(1\): 'Band Set'/],
 	['What does the watch movie scene do?', 'scene', qr/^Scene 'Watch Movie'/],
 	['List my stage devices.', 'devices', qr/^No devices yet|Living Lights/],
 	['What is the stage status?', 'status', qr/^Stage: 3 scenes:/],

@@ -3070,6 +3070,38 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'stage',
+		do => 'show_go',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/stage/show/go',
+		desc => 'run the next cue of a Stage show (GO)',
+		params => {
+			'show' => 'the show to advance, by its name',
+		},
+		required => {
+			'show' => 'the show to advance',
+		},
+		confirm => 'I can run the show\'s next cue. Confirm it and I will.',
+		speaks => 1,
+	},
+	{
+		app => 'stage',
+		do => 'show_back',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/stage/show/back',
+		desc => 'step back to the previous cue of a Stage show',
+		params => {
+			'show' => 'the show to step back, by its name',
+		},
+		required => {
+			'show' => 'the show to step back',
+		},
+		confirm => 'I can step the show back one cue. Confirm it and I will.',
+		speaks => 1,
+	},
+	{
 		app => 'marker',
 		do => 'ai_edit',
 		kind => 'write',

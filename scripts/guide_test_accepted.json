@@ -85,6 +85,8 @@
 	"security/revoke_device": "revoking a device removes its row, leaving nothing to read",
 	"sound/set_target": "per-channel, per-app and stream targets have no read action for their level",
 	"stage/run_scene": "running a scene sets several things; no single read action proves the whole scene",
+	"stage/show_go": "advancing a show runs a cue scene and moves this machine's cue position; no read action reports that position",
+	"stage/show_back": "stepping back runs the previous cue scene and moves this machine's cue position; no read action reports that position",
 	"store/sale": "completing a sale closes the order so no order read remains",
 	"store/sell": "ringing an item changes the open order that has no read action",
 	"studio/latency": "the measurement is the response itself, not stored state",

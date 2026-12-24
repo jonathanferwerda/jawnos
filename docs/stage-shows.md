@@ -9,14 +9,25 @@ runner over stored scenes. It is the companion to `docs/stage-roadmap.md` §3.5,
 - `lib/JawnOS/Stage/Store.pm` — the `stage_show` table, `stage_show_list`,
   `stage_show_get`, `stage_show_save` and `stage_show_delete`, with the same
   version/tombstone rules as scenes and rooms.
-- `lib/JawnOS/Stage/Show.pm` — `stage_show_go`, GO/Back/Jump/Hold over a show's
-  cues, each cue an ordinary `JawnOS::Stage::Runner::stage_run_scene` call with
-  its cue options.
+- `lib/JawnOS/Stage/Show.pm` — `stage_show_go`, GO/Back/Jump/Hold and
+  Follow over a show's cues, each cue an ordinary
+  `JawnOS::Stage::Runner::stage_run_scene` call with its cue options.
+- `lib/JawnOS/Stage/Decks.pm` — the console deck read model (`stage_deck_read`):
+  the Audio deck reads the house plan/switch/uplink, Music routing map and
+  player cache transport; the Video deck reads Music's per-screen `mvo` map and
+  video producer choice; the Lights deck lists the pin/relay/pwm/light devices;
+  the cue deck reads the stored shows and this machine's positions.
 - `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm` —
   `GET /manager/stage/shows`, `POST /manager/stage/show`,
-  `POST /manager/stage/show/go`, and `POST /manager/stage/delete` with
+  `POST /manager/stage/show/go`, `POST /manager/stage/show/back`,
+  `GET /manager/stage/state`, and `POST /manager/stage/delete` with
   `kind => 'show'`.
-- `t/stage-show.t` — the store, the runner and the routes.
+- `perl/gb/app_actions.jawncode`, `perl/gb/13_voice_actions_media.pl` — the
+  Guide's staged `stage/show_go` and `stage/show_back` actions, both asking for
+  confirmation; `lib/JawnOS/Domain/GuideStage.pm` reads show cue lists through
+  `stage_query` modes `shows` and `show`.
+- `t/stage-show.t`, `t/stage-decks.t`, `t/1414-stage-query.t` — the store, the
+  runner, the follow markers, the routes, the decks and the Guide answers.
 - `database/schema.sql`, `lib/JawnOS/Domain/Migrations.pm` — the `stage_show`
   table and its name index, idempotently created; `t/748-stage-tables.t` pins
   the columns, the index and the sync discovery.
@@ -48,6 +59,16 @@ answer). The optional runtime fields are the ones the runner accepts: `room`,
 keep the person's words; the other keys are normalized by the same house
 spelling as a scene.
 
+A cue may also carry a `follow` marker for the audio transport: a bare number
+means seconds from the track start, or an object with `at` (alias `seconds`),
+or a 1-based `bar` and/or `beat` with `bpm` (default 120) and `beats_per_bar`
+(default 4). The store validates the numbers, refuses a marker with none of
+`at`/`seconds`/`beat`/`bar`, refuses a zero `bpm`/`beats_per_bar` and a bar or
+beat below 1, and normalizes a bare number to `{ at => ... }`. The runner turns
+bar/beat into seconds: bar `N`, beat `M` (1-based within the bar) is
+`((N-1)*beats_per_bar + (M-1)) * 60 / bpm`; a beat alone is
+`(M-1) * 60 / bpm`.
+
 A save may carry the whole show or just the fields it changes; omitted `cues`
 are kept, `version` moves on and `updated` is stamped. A supplied stale
 `version` is refused (`ok => 0, stale => 1`). A cue that is not an object is
@@ -58,10 +79,12 @@ delete is idempotent.
 ## Running the cues
 
 `stage_show_go($c, $spec)` takes `show`, `action` (`go` by default; `back`,
-`jump`, `hold`), `index` or `cue` for `jump`, and `release` for a hold. The stored
-definition is house-wide; the cue position and the held flag are this machine's
-own state in the `stage` setting `show_position` (keyed by show name, per
-signatorial), so a browser reload or a manager restart resumes at the same cue.
+`jump`, `hold`, `follow`), `index` or `cue` for `jump`, `release` for a hold,
+and `position` for a follow (seconds; when omitted the machine's Music player
+cache supplies `currentTime` and whether it is playing). The stored definition
+is house-wide; the cue position and the held flag are this machine's own state
+in the `stage` setting `show_position` (keyed by show name, per signatorial), so
+a browser reload or a manager restart resumes at the same cue.
 
 - **GO** runs the next cue (`last + 1`) through the scene runner: the cue's
   `scene` and its runtime options, with the cue's own options passed as the
@@ -75,6 +98,18 @@ signatorial), so a browser reload or a manager restart resumes at the same cue.
 - **Hold** sets the held flag; another `Hold` with `release => 1` clears it.
   While held, GO/Back/Jump answer `ok => 1, held => 1, skipped => 1` without
   running a cue. Another action spelling is refused.
+- **Follow** advances only the next cue (`last + 1`) when that cue has a
+  `follow` marker and the audio transport has reached it. The transport is the
+  request's `position` when given, otherwise this machine's Music player cache
+  (`currentTime` and its playing state); a non-numeric position is refused.
+  Before the marker, or while the cached transport is paused with no explicit
+  position, it answers `ok => 1, waiting => 1` with `due_at` and `position`
+  (and `playing => 0` for a paused transport). If the next cue has no `follow`
+  marker it answers `ok => 1, waiting => 1, manual => 1, next_index` and runs
+  nothing, so a manual cue is left to GO. A due cue runs like GO and also
+  carries `followed => 1` and `follow_at` (the marker in seconds); its speech
+  says it followed the transport. At the end it answers `done => 1, at_end => 1`.
+  While held it is skipped like GO/Back/Jump.
 - **Critical cue failure**: a failed cue still returns its runner result under
   `result` and `ok => 0`. If the cue is critical (the default), the show stops
   where it stands (`stopped => 1`, `advanced => 0`, `last` unchanged); a
@@ -88,12 +123,34 @@ The answer carries `show`, `action`, `total`, `cue_index`, `last`, the cue hash,
 sentence. A failed critical cue does not invent a run; the cue's own runner call
 still wrote its `stage_run` row.
 
+## Guide and the console read model
+
+The Guide carries two confirmed Stage write capabilities: `stage/show_go`
+(`POST /manager/stage/show/go`, the next cue) and `stage/show_back`
+(`POST /manager/stage/show/back`, the previous cue). Both take the show name,
+are proposed with a confirmation sentence, and return the show runner's speech.
+The read-only `stage_query` tool answers `shows` (the stored cue lists with room
+and cue count) and `show` (one named show with each cue's scene, room, mode,
+follow marker and non-critical flag); `counts` and `status` include the show
+count, and the voice parser claims "what shows are there" / "what is the band
+set show" / "what cues are in the band set show".
+
+`GET /manager/stage/state` is the console's stored read model: `rooms`,
+`devices`, `scenes`, `modes`, `shows`, the cross-machine `runs` view and
+`decks` (`audio`, `video`, `lights`, `cue`). The decks never probe an engine,
+board or speaker: the Audio deck carries the house plan, manage switch, uplink,
+Music `mao` and player-cache transport; the Video deck carries the `mvo` screen
+map with each quality cap, the `video` producer choice and its screens; the
+Lights deck lists the pin/relay/pwm/light devices and says `engine => 0`; the
+cue deck lists the shows and this machine's last cue and held flag per show.
+
 ## What remains open
 
-- The Audio/Video console decks and the show UI; the Guide's `show_go` and
-  `show_back` capabilities (registered in `app_actions.jawncode` and
-  `%CAPABILITY_POLICY`) and the staged confirmation for a loud cue.
-- Follow-the-transport (bar/beat) cues, wall-clock/timecode cues, show files
-  pinning audio/video plan versions, and a cross-machine show view.
+- The show UI and the Audio/Video console deck UI; the staged confirmation for a
+  loud cue is not split from the general show confirmation yet.
+- Wall-clock/timecode cues, show files pinning audio/video plan versions, and a
+  cross-machine show view.
 - Per-cue `delay_ms` waits; a cue currently runs its scene immediately and the
   scene's own `delay` steps are the only timing.
+- The lighting engine, PWM cues, and the Pioneer ISCP and Sonos adapters remain
+  open (`docs/stage-roadmap.md` §16 item 2).

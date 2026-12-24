@@ -31,7 +31,7 @@ my $root = root();
 subs::preload($_) for qw(
 	ui format_name unformat_name sound_house_level
 	setting_grabber setting_setter rightNow signatorial_designer access_app_for_path
-	db_query db_insert db_update db_delete random_string_creator tombstone_writer
+	db_query db_insert db_update db_delete random_string_creator tombstone_writer cache_get
 );
 
 local *subs::signatorial_designer = sub { return 'stage-show-test-machine' };
@@ -321,6 +321,118 @@ is($stale->{'version'}, 2, 'naming the stored version');
 	like($blank->{'error'}, qr/names no show/, 'naming the need');
 }
 
+# ---------------------------------------------------------- follow the transport
+{
+	my $show = JawnOS::Stage::Store::stage_show_save({
+		name => 'Follow Show',
+		cues => [
+			{ name => 'After Five', scene => 'follow_a', follow => 5 },
+			{ name => 'Second Bar', scene => 'follow_b', follow => { bar => 2, beat => 1, bpm => 120 } },
+			{ name => 'Plain', scene => 'follow_c' },
+		],
+	});
+	ok($show->{'ok'}, 'a show with follow markers saves');
+	is($show->{'show'}{'cues'}[0]{'follow'}{'at'}, 5, 'a bare follow number normalizes to seconds');
+	is($show->{'show'}{'cues'}[1]{'follow'}{'bar'}, 2, 'a follower bar marker is kept');
+	is($show->{'show'}{'cues'}[1]{'follow'}{'bpm'}, 120, 'with its bpm');
+
+	for my $case (
+		[ { follow => 'soon' }, qr/cue 1 follow 'soon' is not a non-negative number/, 'a non-number follow value' ],
+		[ { follow => {} }, qr/cue 1 follow needs at, beat or bar/, 'an empty follow object' ],
+		[ { follow => { bar => 0 } }, qr/cue 1 follow field 'bar' counts from 1/, 'bar zero' ],
+		[ { follow => { beat => 1, bpm => 0 } }, qr/cue 1 follow field 'bpm' must be greater than zero/, 'bpm zero' ],
+	) {
+		my ($follow, $pattern, $label) = @{$case};
+		my $bad = JawnOS::Stage::Store::stage_show_save({
+			name => 'Bad Follow', cues => [ { scene => 'watch_movie', %{$follow} } ],
+		});
+		ok(!$bad->{'ok'}, "a show save refuses $label");
+		like($bad->{'error'} // '', $pattern, "naming $label");
+	}
+
+	my $runs_before = scalar @runs;
+	my $early = JawnOS::Stage::Show::stage_show_go({}, { show => 'Follow Show', action => 'follow', position => '4.9' });
+	ok($early->{'ok'}, 'a follow before its marker answers ok');
+	is($early->{'waiting'}, 1, 'and waits');
+	is($early->{'due_at'}, 5, 'naming the due position');
+	is($early->{'position'}, 4.9, 'and the current position');
+	is(scalar @runs, $runs_before, 'no cue runs before the marker');
+
+	my $due = JawnOS::Stage::Show::stage_show_go({}, { show => 'Follow Show', action => 'follow', position => '5' });
+	ok($due->{'ok'}, 'a follow at its marker runs the cue');
+	is($due->{'action'}, 'follow', 'the action is follow');
+	is($due->{'cue_index'}, 0, 'on the next cue');
+	is($due->{'followed'}, 1, 'marked followed');
+	is($due->{'follow_at'}, 5, 'with the marker position');
+	is($due->{'last'}, 0, 'and the show advances');
+	is(scalar @runs, $runs_before + 1, 'one cue ran');
+	is($runs[-1]{'scene'}, 'follow_a', 'the cue scene came from the show');
+	like($due->{'speech'}, qr/following the transport at 5 seconds/, 'the speech names the follow marker');
+
+	my $bar = JawnOS::Stage::Show::stage_show_go({}, { show => 'Follow Show', action => 'follow', position => '2' });
+	ok($bar->{'ok'}, 'a bar marker at 2 seconds runs at position 2');
+	is($bar->{'cue_index'}, 1, 'on the second cue');
+	is($bar->{'follow_at'}, 2, 'bar 2 beat 1 at 120 bpm is two seconds');
+	is($runs[-1]{'scene'}, 'follow_b', 'the second cue ran');
+
+	my $plain = JawnOS::Stage::Show::stage_show_go({}, { show => 'Follow Show', action => 'follow', position => '99' });
+	ok($plain->{'ok'}, 'a follow pointing at a manual cue answers ok');
+	is($plain->{'waiting'}, 1, 'and waits');
+	is($plain->{'manual'}, 1, 'because the next cue has no follow marker');
+	is($plain->{'next_index'}, 2, 'naming the manual cue');
+	is($plain->{'last'}, 1, 'without advancing');
+
+	my $go = JawnOS::Stage::Show::stage_show_go({}, { show => 'Follow Show', action => 'go' });
+	ok($go->{'ok'}, 'a manual GO still runs the plain cue');
+	is($go->{'cue_index'}, 2, 'on cue 2');
+	my $end = JawnOS::Stage::Show::stage_show_go({}, { show => 'Follow Show', action => 'follow', position => '200' });
+	ok($end->{'ok'}, 'a follow at the end answers ok');
+	ok($end->{'at_end'}, 'and says the show is at its end');
+}
+
+{
+	JawnOS::Stage::Store::stage_show_save({
+		name => 'Beat Show',
+		cues => [ { scene => 'beat_a', follow => { beat => 3, bpm => 120 } } ],
+	});
+	my $wait = JawnOS::Stage::Show::stage_show_go({}, { show => 'Beat Show', action => 'follow', position => '0.9' });
+	is($wait->{'due_at'}, 1, 'beat 3 at 120 bpm is one second');
+	ok($wait->{'waiting'}, 'the cue waits before one second');
+	my $run = JawnOS::Stage::Show::stage_show_go({}, { show => 'Beat Show', action => 'follow', position => '1' });
+	ok($run->{'ok'} && $run->{'cue_index'} == 0, 'the beat cue runs at one second');
+}
+
+{
+	JawnOS::Stage::Store::stage_show_save({
+		name => 'Local Show',
+		cues => [ { scene => 'local_a', follow => { at => 5 } } ],
+	});
+	local *subs::cache_get = sub { return { state => 0, currentTime => 5 } };
+	my $paused = JawnOS::Stage::Show::stage_show_go({}, { show => 'Local Show', action => 'follow' });
+	ok($paused->{'ok'}, 'a follow with a paused transport answers ok');
+	is($paused->{'playing'}, 0, 'and says the transport is paused');
+	ok($paused->{'waiting'}, 'so the cue waits');
+	is($paused->{'position'}, 5, 'it reads the player cache position');
+	local *subs::cache_get = sub { return { state => 1, currentTime => 5 } };
+	my $ran = JawnOS::Stage::Show::stage_show_go({}, { show => 'Local Show', action => 'follow' });
+	ok($ran->{'ok'} && $ran->{'cue_index'} == 0, 'a playing transport at the marker runs the cue');
+	is($ran->{'followed'}, 1, 'as a followed cue');
+}
+
+{
+	JawnOS::Stage::Store::stage_show_save({
+		name => 'Held Follow', cues => [ { scene => 'held_a', follow => 1 } ],
+	});
+	JawnOS::Stage::Show::stage_show_go({}, { show => 'Held Follow', action => 'hold' });
+	my $held = JawnOS::Stage::Show::stage_show_go({}, { show => 'Held Follow', action => 'follow', position => '10' });
+	ok($held->{'ok'}, 'a held show answers ok to follow');
+	ok($held->{'held'} && $held->{'skipped'}, 'and skips the cue while held');
+	JawnOS::Stage::Show::stage_show_go({}, { show => 'Held Follow', action => 'hold', release => 1 });
+	my $bad = JawnOS::Stage::Show::stage_show_go({}, { show => 'Held Follow', action => 'follow', position => 'soon' });
+	ok(!$bad->{'ok'}, 'a non-numeric follow position is refused');
+	like($bad->{'error'} // '', qr/not a non-negative number/, 'naming the position');
+}
+
 # ------------------------------------------------------------ per machine
 JawnOS::Stage::Store::stage_show_save({
 	name => 'Tour', cues => [ { name => 'One', scene => 'tour_scene' } ],
@@ -370,6 +482,28 @@ JawnOS::Stage::Store::stage_show_save({
 	Manager::action_53124($c);
 	is($c->{'json'}{'ok'}, 1, 'the show go route runs a cue');
 	is($c->{'json'}{'cue_index'}, 0, 'on cue 0');
+	is($c->{'json'}{'show'}, 'route_show', 'for the named show');
+}
+
+{
+	my $save = FakeStageShowC->new({
+		show => encode_json({ name => 'Route Follow', cues => [ { scene => 'watch_movie', follow => { at => 5 } } ] }),
+	});
+	Manager::action_53123($save);
+	is($save->{'json'}{'ok'}, 1, 'a route show with a follow marker saves');
+	my $c = FakeStageShowC->new({ show => 'Route Follow', action => 'follow', position => '4' });
+	Manager::action_53124($c);
+	is($c->{'json'}{'ok'}, 1, 'the show go route carries a follow action');
+	is($c->{'json'}{'action'}, 'follow', 'with the follow action named');
+	is($c->{'json'}{'waiting'}, 1, 'and waits before the marker');
+	is($c->{'json'}{'due_at'}, 5, 'using the position the route passed');
+}
+
+{
+	my $c = FakeStageShowC->new({ show => 'Route Show' });
+	Manager::action_53125($c);
+	is($c->{'json'}{'ok'}, 1, 'the show back route answers ok');
+	is($c->{'json'}{'action'}, 'back', 'always asking the show runner for back');
 	is($c->{'json'}{'show'}, 'route_show', 'for the named show');
 }
 

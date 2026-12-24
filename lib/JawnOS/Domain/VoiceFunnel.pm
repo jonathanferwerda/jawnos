@@ -5646,6 +5646,29 @@ sub _voice_funnel_stage_params {
 		return { mode => 'device', name => $device_name } if length $device_name;
 	}
 
+	# One named show: its cue list.
+	my $show_name;
+	$show_name = $1 if $low =~ /\bwhat\s+(?:is|'s)\s+(?:the\s+)?(?:stage\s+)?show\s+(.+)$/;
+	$show_name = $1 if !defined $show_name && $low =~ /\bwhat\s+(?:is|'s)\s+(?:the\s+)?(?:stage\s+)?(.+?)\s+show\b/;
+	$show_name = $1 if !defined $show_name && $low =~ /\b(?:describe|tell\s+me\s+about|read)\s+(?:the\s+)?(?:stage\s+)?show\s+(.+)$/;
+	$show_name = $1 if !defined $show_name && $low =~ /\bcues?\b[^.]*\b(?:in|of|for)\s+(?:the\s+)?(?:stage\s+)?show\s+(.+)$/;
+	$show_name = $1 if !defined $show_name && $low =~ /\bcues?\b[^.]*\b(?:in|of|for)\s+(?:the\s+)?(.+?)\s+show\b/;
+	$show_name = $1 if !defined $show_name && $low =~ /\bshow\s+(.+?)\s+cues?\b/;
+	if (defined $show_name) {
+		$show_name = $clean_name->($show_name);
+		return { mode => 'show', name => $show_name } if length $show_name;
+	}
+
+	# The show cue lists.
+	if ($low =~ /\bstage\s+shows\b/
+		|| $low =~ /\bshows?\b[^.]*\bstage\b/
+		|| $low =~ /\bwhat\s+shows\b/
+		|| $low =~ /\bwhich\s+shows\b/
+		|| $low =~ /\bcue\s+lists?\b/
+		|| $low =~ /\blist\b.*\bshows?\b/) {
+		return { mode => 'shows' };
+	}
+
 	# The newest runs, before the bare status shapes.
 	if ($low =~ /\bwhat\s+(?:ran|last\s+ran)\b[^.]*\b(?:last|stage|scene)?\b/
 		|| $low =~ /\blast\s+(?:stage\s+)?run\b/
@@ -5656,8 +5679,8 @@ sub _voice_funnel_stage_params {
 		return { mode => $low =~ /\bruns\b|\brecent\b[^.]*\bruns\b/ ? 'runs' : 'last_run' };
 	}
 	# Counts, before the lists they count.
-	if ($low =~ /\bhow\s+many\s+(?:stage\s+)?(?:scenes?|devices?|modes?|runs?)\b/
-		|| $low =~ /\b(?:scenes?|devices?|modes?)\s+counts?\b/) {
+	if ($low =~ /\bhow\s+many\s+(?:stage\s+)?(?:scenes?|devices?|modes?|shows?|runs?)\b/
+		|| $low =~ /\b(?:scenes?|devices?|modes?|shows?)\s+counts?\b/) {
 		return { mode => 'counts' };
 	}
 	# The mode catalogue, with Stage context only.

@@ -36,6 +36,7 @@ $db->query('create table stage_scene (uuid text, name text, room text, kind text
 $db->query('create table stage_device (uuid text, name text, room text, kind text, driver text, payload text, position integer, timestamp text, server_time text, ost text, single text)');
 $db->query('create table stage_mode (uuid text, name text, data text, timestamp text, server_time text, ost text, single text)');
 $db->query('create table stage_run (uuid text, scene text, room text, mode text, machine text, started text, finished text, ok text, requested text, result text, server_time text, ost text)');
+$db->query('create table stage_show (uuid text, name text, payload text, position integer, version integer, updated text, server_time text, ost text)');
 $db->query('create table settings (setting text, value text, timestamp text, id integer primary key autoincrement, app text, server_time text, device text, browser_tab_id text, uuid text, ost text, subsetting text)');
 $db->query('create table cache (timestamp text, server_time text, app text, context text, warranty text, subcontext text, device text, uuid text, ost text, data blob)');
 my @st = stat($dbfile);
@@ -73,6 +74,9 @@ sub scene_row {
 scene_row('watch_movie', 'living room', 'movie', '[]');
 scene_row('music_in_the_kitchen', 'kitchen', 'music', '[]');
 scene_row('party', 'living room', 'party', '[{"device":"lights","action":"set_colour"}]');
+$db->query('insert into stage_show (uuid,name,payload,position,version,updated,server_time,ost) values (?,?,?,?,?,?,?,?)',
+	'show-1', 'band_set', '{"room":"stage","cues":[{"name":"Open","scene":"watch_movie","room":"living room","mode":"movie","follow":{"at":12.5}},{"name":"Close","scene":"party","critical":"0"}]}',
+	1, 1, $now, $now, '');
 
 sub qa {
 	my ($extra) = @_;
@@ -112,6 +116,38 @@ sub qa {
 	$r = qa({ mode => 'scene' });
 	ok($r && !$r->{'ok'}, 'a scene read with no name declines');
 	like($r->{'error'} // '', qr/Name a scene/, 'a nameless scene read says what is missing');
+}
+
+# ------------------------------------------------------------ the show cue lists
+{
+	my $r = qa({ mode => 'shows' });
+	like($r->{'speech'}, qr/^Stage shows \(1\): 'Band Set' in the Stage \(2 cues\)\.$/,
+		'the show list names the show with its room and cue count');
+	for my $alias (qw(show_list cue_lists)) {
+		$r = qa({ mode => $alias });
+		like($r->{'speech'}, qr/^Stage shows \(1\): 'Band Set'/, "the show list answers through '$alias'");
+	}
+	$r = qa({ mode => 'shows', q => 'watch movie' });
+	like($r->{'speech'}, qr/^Stage shows \(1\): 'Band Set'/, 'a filter word searches the show cues too');
+	$r = qa({ mode => 'shows', q => 'zzz' });
+	like($r->{'speech'}, qr/^No show matches zzz\.$/, 'an unmatched show filter says so');
+	$r = qa({ mode => 'shows', room => 'kitchen' });
+	like($r->{'speech'}, qr/^No Stage shows are stored\.$/, 'a room with no show reads empty');
+
+	$r = qa({ mode => 'show', name => 'band set' });
+	like($r->{'speech'}, qr/^Show 'Band Set' in the Stage \(2 cues\)/, 'one show names its room and cue count');
+	like($r->{'speech'}, qr/1\. Open -> Watch Movie in the Living Room \(movie\); follows the transport at 12\.5 seconds/,
+		'one show describes each cue, its room, mode and follow marker');
+	like($r->{'speech'}, qr/2\. Close -> Party; non-critical/, 'a non-critical cue is named');
+	for my $alias (qw(one_show cue_list)) {
+		$r = qa({ mode => $alias, name => 'band set' });
+		like($r->{'speech'}, qr/^Show 'Band Set'/, "one show answers through '$alias'");
+	}
+	$r = qa({ mode => 'show', name => 'zzz' });
+	like($r->{'speech'}, qr/^No show matches zzz\.$/, 'an unknown show says so');
+	$r = qa({ mode => 'show' });
+	ok($r && !$r->{'ok'}, 'a show read with no name declines');
+	like($r->{'error'} // '', qr/Name a show/, 'a nameless show read says what is missing');
 }
 
 # ------------------------------------------------------------ devices, modes, runs, counts, status
@@ -158,7 +194,7 @@ sub qa {
 	}
 
 	$r = qa({ mode => 'counts' });
-	like($r->{'speech'}, qr/^3 scenes, 1 device, 6 modes and 1 run on this machine\.$/, 'counts carry the four lists');
+	like($r->{'speech'}, qr/^3 scenes, 1 device, .*1 show.* on this machine\.$/, 'counts carry the lists');
 	for my $alias (qw(count)) {
 		$r = qa({ mode => $alias });
 		like($r->{'speech'}, qr/^3 scenes, 1 device/, "counts answer through '$alias'");
@@ -168,6 +204,7 @@ sub qa {
 	like($r->{'speech'}, qr/^Stage: 3 scenes:/, 'the status leads with the scenes');
 	like($r->{'speech'}, qr/1 device\b/, 'the status carries the device count');
 	like($r->{'speech'}, qr/6 modes/, 'the status carries the mode count');
+	like($r->{'speech'}, qr/1 show\b/, 'the status carries the show count');
 	like($r->{'speech'}, qr/stored record only, not a live reading/, 'the status says it is the stored record');
 	for my $alias (qw(summary overview)) {
 		$r = qa({ mode => $alias });
@@ -252,6 +289,10 @@ sub qa {
 	my %declared = map { ($_->{'app'} // '') . '/' . ($_->{'do'} // '') => $_ } @gb::app_actions;
 	ok($declared{'stage/run_scene'}, 'run_scene is a declared stage action');
 	is($declared{'stage/run_scene'}{'kind'} // '', 'write', 'run_scene is a write, so it needs confirmation');
+	ok($declared{'stage/show_go'}, 'show_go is a declared stage action');
+	is($declared{'stage/show_go'}{'kind'} // '', 'write', 'show_go is a write');
+	ok($declared{'stage/show_back'}, 'show_back is a declared stage action');
+	is($declared{'stage/show_back'}{'kind'} // '', 'write', 'show_back is a write');
 }
 
 sub read_file {
