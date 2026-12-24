@@ -595,6 +595,13 @@ channel) remain.
   (`– — ‘ ’ “ ” „ … • † ‡ ′ ″ ‹ › €`) with their own 5x7 rows instead of the
   `?` fallback. Tests: `punctuation_and_currency_glyphs_have_shapes` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text Latin Extended-A glyph coverage landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` composes Latin Extended-A letters from
+  ASCII bases with macron, breve, dot-above, double-acute and caron accents,
+  ogonek/cedilla below-marks and strokes (`Đ đ Ħ ħ Ł ł Ŧ ŧ`), and shapes
+  dotless `ı`, `Ĳ ĳ`, `Œ œ`, `Ŀ ŀ`, `Ŋ ŋ`, `ŉ`, `ſ` and `ĸ` directly. Tests:
+  `latin_extended_a_glyphs_compose_and_shape` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

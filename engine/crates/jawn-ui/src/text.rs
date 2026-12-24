@@ -231,6 +231,11 @@ enum Accent {
     Diaeresis,
     Tilde,
     Ring,
+    Macron,
+    Breve,
+    DotAbove,
+    DoubleAcute,
+    Caron,
 }
 
 fn accent_row(accent: Accent) -> u8 {
@@ -241,29 +246,61 @@ fn accent_row(accent: Accent) -> u8 {
         Accent::Diaeresis => ".#.#.",
         Accent::Tilde => ".##.#",
         Accent::Ring => ".###.",
+        Accent::Macron => "####.",
+        Accent::Breve => "#...#",
+        Accent::DotAbove => "..#..",
+        Accent::DoubleAcute => "#..#.",
+        Accent::Caron => "#.#.#",
     };
     decode_pattern(marks)[0]
 }
 
-fn compose_accent(base: char, accent: Option<Accent>, cedilla: bool) -> [u8; 7] {
+#[derive(Clone, Copy)]
+enum Below {
+    NoMark,
+    Cedilla,
+    Ogonek,
+}
+
+fn compose(base: char, accent: Option<Accent>, below: Below, stroke: bool) -> [u8; 7] {
     let mut rows = ascii_glyph(base);
     let mut out = [0u8; 7];
     if let Some(accent) = accent {
-        if rows[0] != 0 {
+        if rows[0] != 0 && rows[6] == 0 {
             out[0] = accent_row(accent);
             for i in 0..6 {
                 out[i + 1] = rows[i];
             }
+            rows = out;
+        } else if rows[0] != 0 {
+            // A descending base (j) keeps its tail; the mark replaces the dot.
+            out = rows;
+            out[0] = accent_row(accent);
+            rows = out;
         } else {
             out = rows;
             out[0] |= accent_row(accent);
+            rows = out;
         }
-        rows = out;
     }
-    if cedilla {
-        rows[6] |= 0b00100;
+    match below {
+        Below::NoMark => {}
+        Below::Cedilla => rows[6] |= 0b00100,
+        Below::Ogonek => rows[6] |= 0b00010,
+    }
+    if stroke {
+        rows[3] |= 0b11111;
     }
     rows
+}
+
+fn compose_accent(base: char, accent: Option<Accent>, cedilla: bool) -> [u8; 7] {
+    compose(
+        base,
+        accent,
+        if cedilla { Below::Cedilla } else { Below::NoMark },
+        false,
+    )
 }
 
 /// Latin-1 letters with a diacritic or ligature: base, accent, cedilla.
@@ -377,6 +414,152 @@ fn latin1_symbol(ch: char) -> Option<[u8; 7]> {
     Some(decode_pattern(pattern))
 }
 
+/// Latin Extended-A letters: base, accent, below-mark and stroke.
+fn latin_ext_a_accented(ch: char) -> Option<(char, Option<Accent>, Below, bool)> {
+    use Accent::*;
+    use Below::*;
+    Some(match ch {
+        'Ā' => ('A', Some(Macron), NoMark, false),
+        'ā' => ('a', Some(Macron), NoMark, false),
+        'Ă' => ('A', Some(Breve), NoMark, false),
+        'ă' => ('a', Some(Breve), NoMark, false),
+        'Ą' => ('A', None, Ogonek, false),
+        'ą' => ('a', None, Ogonek, false),
+        'Ć' => ('C', Some(Acute), NoMark, false),
+        'ć' => ('c', Some(Acute), NoMark, false),
+        'Ĉ' => ('C', Some(Circumflex), NoMark, false),
+        'ĉ' => ('c', Some(Circumflex), NoMark, false),
+        'Ċ' => ('C', Some(DotAbove), NoMark, false),
+        'ċ' => ('c', Some(DotAbove), NoMark, false),
+        'Č' => ('C', Some(Caron), NoMark, false),
+        'č' => ('c', Some(Caron), NoMark, false),
+        'Ď' => ('D', Some(Caron), NoMark, false),
+        'ď' => ('d', Some(Caron), NoMark, false),
+        'Đ' => ('D', None, NoMark, true),
+        'đ' => ('d', None, NoMark, true),
+        'Ē' => ('E', Some(Macron), NoMark, false),
+        'ē' => ('e', Some(Macron), NoMark, false),
+        'Ĕ' => ('E', Some(Breve), NoMark, false),
+        'ĕ' => ('e', Some(Breve), NoMark, false),
+        'Ė' => ('E', Some(DotAbove), NoMark, false),
+        'ė' => ('e', Some(DotAbove), NoMark, false),
+        'Ę' => ('E', None, Ogonek, false),
+        'ę' => ('e', None, Ogonek, false),
+        'Ě' => ('E', Some(Caron), NoMark, false),
+        'ě' => ('e', Some(Caron), NoMark, false),
+        'Ĝ' => ('G', Some(Circumflex), NoMark, false),
+        'ĝ' => ('g', Some(Circumflex), NoMark, false),
+        'Ğ' => ('G', Some(Breve), NoMark, false),
+        'ğ' => ('g', Some(Breve), NoMark, false),
+        'Ġ' => ('G', Some(DotAbove), NoMark, false),
+        'ġ' => ('g', Some(DotAbove), NoMark, false),
+        'Ģ' => ('G', None, Cedilla, false),
+        'ģ' => ('g', None, Cedilla, false),
+        'Ĥ' => ('H', Some(Circumflex), NoMark, false),
+        'ĥ' => ('h', Some(Circumflex), NoMark, false),
+        'Ħ' => ('H', None, NoMark, true),
+        'ħ' => ('h', None, NoMark, true),
+        'Ĩ' => ('I', Some(Tilde), NoMark, false),
+        'ĩ' => ('i', Some(Tilde), NoMark, false),
+        'Ī' => ('I', Some(Macron), NoMark, false),
+        'ī' => ('i', Some(Macron), NoMark, false),
+        'Ĭ' => ('I', Some(Breve), NoMark, false),
+        'ĭ' => ('i', Some(Breve), NoMark, false),
+        'Į' => ('I', None, Ogonek, false),
+        'į' => ('i', None, Ogonek, false),
+        'İ' => ('I', Some(DotAbove), NoMark, false),
+        'Ĵ' => ('J', Some(Circumflex), NoMark, false),
+        'ĵ' => ('j', Some(Circumflex), NoMark, false),
+        'Ķ' => ('K', None, Cedilla, false),
+        'ķ' => ('k', None, Cedilla, false),
+        'Ĺ' => ('L', Some(Acute), NoMark, false),
+        'ĺ' => ('l', Some(Acute), NoMark, false),
+        'Ļ' => ('L', None, Cedilla, false),
+        'ļ' => ('l', None, Cedilla, false),
+        'Ľ' => ('L', Some(Caron), NoMark, false),
+        'ľ' => ('l', Some(Caron), NoMark, false),
+        'Ł' => ('L', None, NoMark, true),
+        'ł' => ('l', None, NoMark, true),
+        'Ń' => ('N', Some(Acute), NoMark, false),
+        'ń' => ('n', Some(Acute), NoMark, false),
+        'Ņ' => ('N', None, Cedilla, false),
+        'ņ' => ('n', None, Cedilla, false),
+        'Ň' => ('N', Some(Caron), NoMark, false),
+        'ň' => ('n', Some(Caron), NoMark, false),
+        'Ŋ' => ('N', None, Ogonek, false),
+        'ŋ' => ('n', None, Ogonek, false),
+        'Ō' => ('O', Some(Macron), NoMark, false),
+        'ō' => ('o', Some(Macron), NoMark, false),
+        'Ŏ' => ('O', Some(Breve), NoMark, false),
+        'ŏ' => ('o', Some(Breve), NoMark, false),
+        'Ő' => ('O', Some(DoubleAcute), NoMark, false),
+        'ő' => ('o', Some(DoubleAcute), NoMark, false),
+        'Ŕ' => ('R', Some(Acute), NoMark, false),
+        'ŕ' => ('r', Some(Acute), NoMark, false),
+        'Ŗ' => ('R', None, Cedilla, false),
+        'ŗ' => ('r', None, Cedilla, false),
+        'Ř' => ('R', Some(Caron), NoMark, false),
+        'ř' => ('r', Some(Caron), NoMark, false),
+        'Ś' => ('S', Some(Acute), NoMark, false),
+        'ś' => ('s', Some(Acute), NoMark, false),
+        'Ŝ' => ('S', Some(Circumflex), NoMark, false),
+        'ŝ' => ('s', Some(Circumflex), NoMark, false),
+        'Ş' => ('S', None, Cedilla, false),
+        'ş' => ('s', None, Cedilla, false),
+        'Š' => ('S', Some(Caron), NoMark, false),
+        'š' => ('s', Some(Caron), NoMark, false),
+        'Ţ' => ('T', None, Cedilla, false),
+        'ţ' => ('t', None, Cedilla, false),
+        'Ť' => ('T', Some(Caron), NoMark, false),
+        'ť' => ('t', Some(Caron), NoMark, false),
+        'Ŧ' => ('T', None, NoMark, true),
+        'ŧ' => ('t', None, NoMark, true),
+        'Ũ' => ('U', Some(Tilde), NoMark, false),
+        'ũ' => ('u', Some(Tilde), NoMark, false),
+        'Ū' => ('U', Some(Macron), NoMark, false),
+        'ū' => ('u', Some(Macron), NoMark, false),
+        'Ŭ' => ('U', Some(Breve), NoMark, false),
+        'ŭ' => ('u', Some(Breve), NoMark, false),
+        'Ů' => ('U', Some(Ring), NoMark, false),
+        'ů' => ('u', Some(Ring), NoMark, false),
+        'Ű' => ('U', Some(DoubleAcute), NoMark, false),
+        'ű' => ('u', Some(DoubleAcute), NoMark, false),
+        'Ų' => ('U', None, Ogonek, false),
+        'ų' => ('u', None, Ogonek, false),
+        'Ŵ' => ('W', Some(Circumflex), NoMark, false),
+        'ŵ' => ('w', Some(Circumflex), NoMark, false),
+        'Ŷ' => ('Y', Some(Circumflex), NoMark, false),
+        'ŷ' => ('y', Some(Circumflex), NoMark, false),
+        'Ÿ' => ('Y', Some(Diaeresis), NoMark, false),
+        'Ź' => ('Z', Some(Acute), NoMark, false),
+        'ź' => ('z', Some(Acute), NoMark, false),
+        'Ż' => ('Z', Some(DotAbove), NoMark, false),
+        'ż' => ('z', Some(DotAbove), NoMark, false),
+        'Ž' => ('Z', Some(Caron), NoMark, false),
+        'ž' => ('z', Some(Caron), NoMark, false),
+        _ => return None,
+    })
+}
+
+/// Latin Extended-A letters with their own shapes (dotless i, ligatures, the
+/// middle dot L, the long s and kra).
+fn latin_ext_a_symbol(ch: char) -> Option<[u8; 7]> {
+    let pattern = match ch {
+        'ı' => "...../...../.##../..#../..#../.###./.....",
+        'Ŀ' => "...../#..../#..../#.##./#..../#####/.....",
+        'ŀ' => "...../...../#..../#.##./#..../#..../.....",
+        'Ĳ' => "...../###.#/..#.#/..#.#/..#.#/..#.#/.##.#",
+        'ĳ' => "...../...../.##.#/..#.#/..#.#/..#.#/..#.#",
+        'Œ' => "...../.####/#.#../#.###/#.#../.####/.....",
+        'œ' => "...../...../.####/#.#../#.##./.####/.....",
+        'ŉ' => ".#.../...../###../#..#./#..#./#..#./.....",
+        'ſ' => "...../...../.###./##.../..##./###../.....",
+        'ĸ' => "#..../#..../#.#../##.../#.#../#..#./.....",
+        _ => return None,
+    };
+    Some(decode_pattern(pattern))
+}
+
 /// General Punctuation and common currency signs (dashes, curly quotes,
 /// ellipsis, bullets, daggers, primes, guillemets and the euro).
 fn punctuation_symbol(ch: char) -> Option<[u8; 7]> {
@@ -410,6 +593,12 @@ fn special_rows(ch: char) -> Option<[u8; 7]> {
             return Some(compose_accent(base, accent, cedilla));
         }
         return latin1_symbol(ch);
+    }
+    if ('\u{0100}'..='\u{017f}').contains(&ch) {
+        if let Some((base, accent, below, stroke)) = latin_ext_a_accented(ch) {
+            return Some(compose(base, accent, below, stroke));
+        }
+        return latin_ext_a_symbol(ch);
     }
     punctuation_symbol(ch)
 }
@@ -768,6 +957,28 @@ mod tests {
         assert_ne!(glyph_rows('\u{201c}'), glyph_rows('"'));
         let prop = TextStyle::proportional(1);
         assert!(text_size_styled("\u{20ac}10", &prop).0 > text_size_styled("10", &prop).0);
+    }
+
+    #[test]
+    fn latin_extended_a_glyphs_compose_and_shape() {
+        for ch in [
+            'Ā', 'ā', 'Ą', 'ą', 'Č', 'č', 'Đ', 'đ', 'Ğ', 'ğ', 'Ĩ', 'ĩ', 'İ', 'ı', 'Ĳ', 'ĳ',
+            'Ł', 'ł', 'Ő', 'ő', 'Œ', 'œ', 'Ř', 'ř', 'Š', 'š', 'Ŧ', 'ŧ', 'Ű', 'ű', 'Ž', 'ž',
+            'Ŋ', 'ŋ',
+        ] {
+            assert_ne!(glyph_rows(ch), glyph_rows('?'), "{ch} has its own glyph");
+        }
+        assert_ne!(glyph_rows('č'), glyph_rows('c'));
+        assert_ne!(glyph_rows('Č'), glyph_rows('C'));
+        assert_ne!(glyph_rows('ś'), glyph_rows('š'));
+        assert_ne!(glyph_rows('ł'), glyph_rows('l'));
+        assert_ne!(glyph_rows('Đ'), glyph_rows('D'));
+        let prop = TextStyle::proportional(1);
+        assert!(text_size_styled("Łódź", &prop).0 > 0);
+        let mut frame = FrameBuffer::new(8, 8);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 8), "ž", &prop, Color::WHITE);
+        let (min, max) = inked_columns(&frame);
+        assert!(max >= min);
     }
 
     #[test]

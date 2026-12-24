@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7010 - engine: jawn-web text Latin Extended-A glyph coverage
 - v0.1.7009 - engine: jawn-web A2 submission encoding and submitter data
 - v0.1.7008 - desktop install: one command installs missing distro dependencies
 - v0.1.7007 - compositor: PPM P3 backgrounds, cover-fit crop, UTF-8 title bars, Guide no-op maximize and Sway repeat/pointer input
