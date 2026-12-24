@@ -2444,7 +2444,8 @@ runnable host, the Android adapter, the first native Clock screen
 table and on the phone (SM-S721W, build 1544 / 0.118.546); the laptop stays on
 XFCE/X11 with only the headless compositor run measured. The first slice of A
 is in `engine/crates/jawn-web` (HTML/CSS/style/layout/paint into the B scene).
-Next is switching the Qt shell coordinator onto the native coordinator screen,
+**B chrome handoff landed 2026-12-24 (default-off, `JAWNOS_NATIVE_COORDINATOR=1`):** the opt-in launch seam (`desktop/jawnos_desktop/native_coordinator.py` gate, session-services launch, staged `jawn-ui-coordinator`) is joined by the Qt-shell half: `qt_shell.py` calls `native_coordinator.evaluate()` and, when enabled, injects `native_coordinator.HOST_MARKER_JS` (marker + `host_native_coordinator` class) so `public/css/universal.css` withdraws the HTML `#taskbar`; the hidden coordinator page keeps the Manager socket, app key and `page_windows` reporting. Tests: `desktop/tests/test_native_coordinator.py`, `t/185-desktop-qt-shell.t`, `t/2102-compositor-content-views.t`; a headless smoke on the box mapped the coordinator toplevel over `engine_coordinator_bridge.pl`. Verify the handoff on the compositor session machine before enabling by default; the Slice 5/6 cutover that kills the hidden WebEngine page is later.
+Next is verifying the native coordinator handoff on the compositor session machine,
 measuring the Clock screen's CPU/PSS on the laptop, the remaining slice 0
 baselines (phone background/active/battery, table probes), and the next
 `jawn-web` slices (house UI protocol screens, the A4 slices — script lifecycle,

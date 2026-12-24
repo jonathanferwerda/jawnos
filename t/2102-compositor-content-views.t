@@ -88,6 +88,7 @@ like($controller, qr{\$solo_view \? \('', ''\) : &website_preloader\(\$c\)},
 	'and skips the normal page preload for it');
 like($controller, qr{solo_view => \$solo_view}, 'and stashes the solo config');
 like($layout, qr{var jawnos_solo_view = }, 'the layout knows it is a solo view');
+like($css, qr{^html\.host_native_coordinator #taskbar, body\.host_native_coordinator #taskbar \{$}m, 'the native coordinator handoff withdraws the Qt taskbar');
 like($layout, qr{'solo_view'}, 'and puts solo_view on the body');
 like($layout, qr{appWindowOpener\(jawnos_solo_app, timestamp, solo_v\)},
 	'the solo page opens its one window through the normal opener');

@@ -141,5 +141,18 @@ class PathLayoutTests(unittest.TestCase):
             os.path.join("perl", "ui", "jawn-ui-coordinator")))
 
 
+class HandoffMarkerTests(unittest.TestCase):
+    def test_marker_sets_property_and_class(self):
+        js = nc.HOST_MARKER_JS
+        self.assertIn("window.JawnDesktop.hostNativeCoordinator = true;", js)
+        self.assertIn("classList.add('host_native_coordinator')", js)
+        self.assertIn("DOMContentLoaded", js)
+
+    def test_handoff_js_only_when_enabled(self):
+        self.assertEqual(nc.handoff_js(False), "")
+        self.assertEqual(nc.handoff_js(True), nc.HOST_MARKER_JS)
+        self.assertEqual(nc.handoff_js(1), nc.HOST_MARKER_JS)
+
+
 if __name__ == "__main__":
     unittest.main()

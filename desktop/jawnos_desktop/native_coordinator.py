@@ -103,6 +103,42 @@ def launch_argv(host):
     return [host, "--bridge"]
 
 
+# The Qt-web coordinator page's half of the handoff: when the native jawn-ui
+# coordinator bar is running on the compositor, the Qt coordinator page
+# withdraws its own visible coordinator bar (the HTML taskbar) so the native bar
+# is the only one. The page itself stays alive for the Manager socket, app key
+# and page_windows reporting; killing the WebEngine process is the later Slice
+# 5/6 cutover. This mirrors bridge.HOST_BACKDROP_JS: a marker on
+# window.JawnDesktop and a class on <html>/<body> that the stylesheet keys off.
+HOST_MARKER_JS = """
+(function () {
+    window.JawnDesktop = window.JawnDesktop || {};
+    window.JawnDesktop.hostNativeCoordinator = true;
+    function mark() {
+        try {
+            if (document.documentElement && document.documentElement.classList) {
+                document.documentElement.classList.add('host_native_coordinator');
+            }
+            if (document.body && document.body.classList) {
+                document.body.classList.add('host_native_coordinator');
+            }
+        } catch (e) {}
+    }
+    mark();
+    try {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', mark);
+        }
+    } catch (e) {}
+})();
+"""
+
+
+def handoff_js(enabled):
+    """The page script that withdraws the Qt coordinator chrome, or ''."""
+    return HOST_MARKER_JS if enabled else ""
+
+
 def evaluate(env, *, root=None, compositor_available=False, page_surfaces=False,
              exists=None, executable=None):
     """Pure launch gate.

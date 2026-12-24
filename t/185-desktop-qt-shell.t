@@ -1026,10 +1026,14 @@ like($qt, qr/if video_native\.available\(\) and native_local:/,
 	'the native flag is injected only for a local Manager');
 like($qt, qr/native_local=bool\(manager\) and local_manager_url\(manager_override, host\)/,
 	'a Manager window derives locality from its override and the main host');
-like($qt, qr/native_local=bool\(manager\), host_backdrop=host_backdrop\)/,
+like($qt, qr/native_local=bool\(manager\), host_backdrop=host_backdrop,\s*\n\s*host_native_coordinator=host_native_coordinator\)/,
 	'the main view is the primary Manager only');
 like($qt, qr/def black_page/, 'the empty engine is painted before the page loads');
 like($qt, qr/def transparent_page/, 'and the main view can be transparent over a host backdrop');
+like($qt, qr/native_coordinator\.evaluate\(/, 'the Qt shell gates the native coordinator handoff on the launch gate');
+like($qt, qr/native_coordinator\.HOST_MARKER_JS/, 'the native coordinator handoff injects its page marker');
+like($qt, qr/host_backdrop=False, host_native_coordinator=False\):/, 'install_bridge takes the native coordinator flag');
+like($qt, qr/host_native_coordinator=host_native_coordinator\)/, 'the main view passes the native coordinator handoff flag');
 like($qt, qr/bridge\.HOST_BACKDROP_JS/, 'host_backdrop marks the page for the compositor backdrop');
 like($qt, qr/host_backdrop = \(not args\.probe\) and bool\(compositor_ipc\.available\(\)\)/,
 	'the JawnOS compositor takes the main backdrop');

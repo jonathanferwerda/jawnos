@@ -67,6 +67,12 @@ html.host_backdrop, body.host_backdrop {
 	background-color: transparent !important;
 	background-image: none !important;
 }
+/* The native jawn-ui coordinator bar replaces the Qt-web coordinator bar on the
+   compositor; the host_native_coordinator marker withdraws the HTML taskbar so
+   the native bar is the only one, while the page keeps its socket and reporting. */
+html.host_native_coordinator #taskbar, body.host_native_coordinator #taskbar {
+	display: none !important;
+}
 /* A per-window content view boots one app window for its compositor surface:
    hide the desk chrome and let that window fill the view. */
 body.solo_view { overflow: hidden !important; }

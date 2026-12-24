@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7167 - compositor: native coordinator Qt-shell chrome handoff
 - v0.1.7166 - claim board: allow the relayed board push in the shell allowlist
 - claim board: move into the IDE as a third mode and remove from Intelligence
 - v0.1.7165 - app_ticket: --apply stores the ticket via jawnosctl, locally or on a peer

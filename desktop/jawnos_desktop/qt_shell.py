@@ -49,7 +49,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, compositor_ipc, content_views, core, engine, errorpage, gps, gpu, native_apps, native_windows, single_instance, theme, trust, video_native, webauthn
+from . import bridge, companion, compositor_ipc, content_views, core, engine, errorpage, gps, gpu, native_apps, native_coordinator, native_windows, single_instance, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -2069,6 +2069,22 @@ def main(argv=None):
     view = JawnView(settings, not args.probe)
     page = JawnPage(profile, view, on_new_window=dispatch_new_window)
     host_backdrop = (not args.probe) and bool(compositor_ipc.available())
+    # The Qt-shell half of the native coordinator handoff (B1 step 3): when the
+    # compositor session will run the native coordinator bar (session-services
+    # launches it under the same native_coordinator.evaluate gate), the
+    # coordinator page withdraws its HTML taskbar so the native bar is the only
+    # coordinator chrome. The page stays alive for the socket, app key and
+    # page_windows reporting; Slice 5/6 kills the WebEngine page.
+    host_native_coordinator = False
+    if host_backdrop:
+        try:
+            host_native_coordinator = bool(native_coordinator.evaluate(
+                os.environ,
+                compositor_available=True,
+                page_surfaces=bool(compositor_ipc.supports_page_surfaces()),
+            ).get("enabled"))
+        except Exception:
+            host_native_coordinator = False
     view.setPage(page)
     black_page(page, view)
     if host_backdrop:
@@ -2633,7 +2649,7 @@ def main(argv=None):
 
     def install_bridge(page_obj, view_obj, allowed_host, manager_base,
                        extra_js="", native_origin="", native_local=False,
-                       host_backdrop=False):
+                       host_backdrop=False, host_native_coordinator=False):
         # The one local-only action (video_native) must compare the page with
         # the primary Manager's exact origin, not with the shell-wide loopback
         # allowlist. Keep that origin and the locality on the view so the
@@ -2670,6 +2686,8 @@ def main(argv=None):
                    bridge.video_host_js(True, video_embed_enabled()))
         if host_backdrop:
             source += "\n" + bridge.HOST_BACKDROP_JS
+        if host_native_coordinator:
+            source += "\n" + native_coordinator.HOST_MARKER_JS
         if video_native.available() and native_local:
             source += ("\nif (window.JawnDesktop && window.JawnDesktop.videoHost) "
                        "{ window.JawnDesktop.videoHost.native = true; "
@@ -3154,7 +3172,8 @@ def main(argv=None):
     install_bridge(page, view, host or "", manager_base,
                    desktop_js,
                    native_origin=url_origin(manager) if manager else "",
-                   native_local=bool(manager), host_backdrop=host_backdrop)
+                   native_local=bool(manager), host_backdrop=host_backdrop,
+                   host_native_coordinator=host_native_coordinator)
 
     # ---- per-window content views -----------------------------------------
     # On the compositor session the coordinator page reports its .wind rows;
