@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7113 - engine: jawn-web accessibility ARIA states and role breadth
 - v0.1.7112 - engine: jawn-web CSS text-indent
 - v0.1.7111 - engine: jawn-web A2 maxlength enforcement in text insertion
 - v0.1.7110 - engine: jawn-web CSS media queries, WebAuthn, media elements, WebAudio and canvas shim

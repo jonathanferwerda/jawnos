@@ -414,6 +414,10 @@ is green; their builds are comparisons, not the base.
    (`build_accessibility_tree`, `Page::accessibility_tree`), omitting hidden
    subtrees and unwrapping presentation roles; the AT-SPI and Android
    accessibility bridges consume it.
+   **A9 accessibility ARIA breadth landed 2026-12-23:** adds `pressed`,
+   `invalid`, `current`, `live`, `multiselectable` states, `aria-checked`/
+   `aria-selected` handling and slider/progressbar/switch/rowheader/tab/
+   menuitem roles.
    **A5 downloads landed 2026-12-23:** `src/download.rs` records completed
    responses in a `DownloadManager` (`Content-Disposition` attachment
    detection, `filename`/`filename*` parsing, sanitized filenames and safe

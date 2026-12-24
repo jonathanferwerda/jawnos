@@ -43,6 +43,14 @@ pub enum Role {
     Group,
     Separator,
     Dialog,
+    Slider,
+    ProgressBar,
+    Switch,
+    RowHeader,
+    Tab,
+    TabPanel,
+    Toolbar,
+    MenuItem,
     Generic,
     Text,
 }
@@ -65,6 +73,16 @@ pub struct AccessibilityNode {
     pub selected: Option<bool>,
     /// `aria-expanded` state.
     pub expanded: Option<bool>,
+    /// `aria-pressed` on toggle buttons (`None` when mixed or absent).
+    pub pressed: Option<bool>,
+    /// `aria-invalid` (`Some(true)` for `true`/`grammar`/`spelling`, `Some(false)` for `false`).
+    pub invalid: Option<bool>,
+    /// `aria-current` value (`page`, `step`, ...; `None` when false or absent).
+    pub current: Option<String>,
+    /// `aria-live` (`polite` or `assertive`; `None` otherwise).
+    pub live: Option<String>,
+    /// `aria-multiselectable` on lists and listboxes.
+    pub multiselectable: bool,
     pub disabled: bool,
     pub required: bool,
     pub readonly: bool,
@@ -118,6 +136,11 @@ pub fn build_accessibility_tree(dom: &Dom) -> AccessibilityNode {
         checked: None,
         selected: None,
         expanded: None,
+        pressed: None,
+        invalid: None,
+        current: None,
+        live: None,
+        multiselectable: false,
         disabled: false,
         required: false,
         readonly: false,
@@ -146,6 +169,11 @@ fn push_node(
                     checked: None,
                     selected: None,
                     expanded: None,
+                    pressed: None,
+                    invalid: None,
+                    current: None,
+                    live: None,
+                    multiselectable: false,
                     disabled: false,
                     required: false,
                     readonly: false,
@@ -192,10 +220,20 @@ fn push_node(
             | Role::Option
             | Role::Cell
             | Role::ColumnHeader
+            | Role::RowHeader
+            | Role::Switch
+            | Role::Tab
+            | Role::MenuItem
     ) {
         children.retain(|child| child.role != Role::Text);
     }
-    let value = if matches!(
+    let value = if matches!(role, Role::Slider | Role::ProgressBar) {
+        dom.attr(id, "aria-valuenow")
+            .map(|text| text.trim().to_string())
+            .or_else(|| dom.attr(id, "value").map(|text| text.trim().to_string()))
+            .filter(|text| !text.is_empty())
+            .or_else(|| dom.value(id))
+    } else if matches!(
         role,
         Role::TextBox | Role::SearchBox | Role::ComboBox | Role::ListBox | Role::Option
     ) {
@@ -203,8 +241,12 @@ fn push_node(
     } else {
         None
     };
-    let checked = if matches!(role, Role::CheckBox | Role::RadioButton) {
-        Some(dom.checked(id))
+    let checked = if matches!(role, Role::CheckBox | Role::RadioButton | Role::Switch) {
+        dom.attr(id, "aria-checked")
+            .and_then(parse_bool_attr)
+            .or(Some(dom.checked(id)))
+    } else if role == Role::Option {
+        dom.attr(id, "aria-checked").and_then(parse_bool_attr)
     } else {
         None
     };
@@ -214,6 +256,34 @@ fn push_node(
         None
     };
     let expanded = dom.attr(id, "aria-expanded").and_then(parse_bool_attr);
+    let pressed = dom.attr(id, "aria-pressed").and_then(parse_bool_attr);
+    let invalid = dom.attr(id, "aria-invalid").and_then(|value| {
+        let lower = value.trim().to_ascii_lowercase();
+        if lower == "false" {
+            Some(false)
+        } else if matches!(lower.as_str(), "true" | "grammar" | "spelling") {
+            Some(true)
+        } else {
+            None
+        }
+    });
+    let current = dom.attr(id, "aria-current").and_then(|value| {
+        let lower = value.trim().to_ascii_lowercase();
+        if lower.is_empty() || lower == "false" {
+            None
+        } else {
+            Some(lower)
+        }
+    });
+    let live = dom.attr(id, "aria-live").and_then(|value| {
+        let lower = value.trim().to_ascii_lowercase();
+        if lower == "polite" || lower == "assertive" {
+            Some(lower)
+        } else {
+            None
+        }
+    });
+    let multiselectable = bool_attr(dom, id, "aria-multiselectable");
     let disabled = dom.is_disabled(id) || bool_attr(dom, id, "aria-disabled");
     let required = dom.has_attr(id, "required") || bool_attr(dom, id, "aria-required");
     let readonly = dom.has_attr(id, "readonly") || bool_attr(dom, id, "aria-readonly");
@@ -232,6 +302,11 @@ fn push_node(
         checked,
         selected,
         expanded,
+        pressed,
+        invalid,
+        current,
+        live,
+        multiselectable,
         disabled,
         required,
         readonly,
@@ -328,6 +403,7 @@ fn element_role(dom: &Dom, id: NodeId) -> Role {
             "radio" => Role::RadioButton,
             "submit" | "reset" | "button" | "image" => Role::Button,
             "search" => Role::SearchBox,
+            "range" => Role::Slider,
             _ => Role::TextBox,
         },
         "textarea" => Role::TextBox,
@@ -350,7 +426,18 @@ fn element_role(dom: &Dom, id: NodeId) -> Role {
         "table" => Role::Table,
         "tr" => Role::Row,
         "td" => Role::Cell,
-        "th" => Role::ColumnHeader,
+        "th" => {
+            if dom
+                .attr(id, "scope")
+                .map(|scope| scope.trim().eq_ignore_ascii_case("row"))
+                .unwrap_or(false)
+            {
+                Role::RowHeader
+            } else {
+                Role::ColumnHeader
+            }
+        }
+        "progress" | "meter" => Role::ProgressBar,
         "fieldset" => Role::Group,
         "dialog" => Role::Dialog,
         "hr" => Role::Separator,
@@ -372,7 +459,8 @@ fn aria_role(role: &str) -> Option<Role> {
         "button" => Role::Button,
         "textbox" => Role::TextBox,
         "searchbox" => Role::SearchBox,
-        "checkbox" | "switch" => Role::CheckBox,
+        "checkbox" => Role::CheckBox,
+        "switch" => Role::Switch,
         "radio" => Role::RadioButton,
         "combobox" => Role::ComboBox,
         "listbox" => Role::ListBox,
@@ -388,6 +476,13 @@ fn aria_role(role: &str) -> Option<Role> {
         "group" => Role::Group,
         "separator" => Role::Separator,
         "dialog" | "alertdialog" => Role::Dialog,
+        "slider" => Role::Slider,
+        "progressbar" => Role::ProgressBar,
+        "rowheader" => Role::RowHeader,
+        "tab" => Role::Tab,
+        "tabpanel" => Role::TabPanel,
+        "toolbar" => Role::Toolbar,
+        "menuitem" | "menuitemcheckbox" | "menuitemradio" => Role::MenuItem,
         "none" | "presentation" => Role::Generic,
         "generic" => Role::Generic,
         _ => return None,
@@ -516,6 +611,10 @@ fn accessible_name(dom: &Dom, id: NodeId, role: Role) -> String {
             | Role::Option
             | Role::Cell
             | Role::ColumnHeader
+            | Role::RowHeader
+            | Role::Switch
+            | Role::Tab
+            | Role::MenuItem
     ) {
         let text = collapse_whitespace(&dom.text_content(id));
         if !text.is_empty() {
@@ -551,7 +650,9 @@ fn option_selected(dom: &Dom, id: NodeId) -> bool {
             }
         }
     }
-    dom.has_attr(id, "selected")
+    dom.attr(id, "aria-selected")
+        .and_then(parse_bool_attr)
+        .unwrap_or_else(|| dom.has_attr(id, "selected"))
 }
 
 #[cfg(test)]
@@ -679,5 +780,80 @@ mod tests {
         assert_eq!(button.description, "opens menu");
         assert_eq!(tree.find_role(Role::Image).unwrap().name, "");
         assert_eq!(tree.find_role(Role::Region).unwrap().name, "News");
+    }
+
+    #[test]
+    fn aria_states_and_roles_follow_the_dom() {
+        let dom = Dom::parse(
+            "<html><body><div id=\"root\">\
+             <button id=\"toggle\" aria-pressed=\"true\">Mute</button>\
+             <button id=\"mixed\" aria-pressed=\"mixed\">Mix</button>\
+             <input id=\"range\" type=\"range\" aria-valuenow=\"42\">\
+             <progress id=\"load\" value=\"7\" max=\"10\"></progress>\
+             <div id=\"status\" aria-live=\"polite\" aria-current=\"page\" aria-invalid=\"true\">Saved</div>\
+             <div role=\"listbox\" id=\"pick\" aria-multiselectable=\"true\">\
+               <div role=\"option\" id=\"opt\" aria-selected=\"true\" aria-checked=\"true\">A</div>\
+             </div>\
+             <div role=\"switch\" id=\"sw\" aria-checked=\"true\">Light</div>\
+             <table><tr><th id=\"head\" scope=\"row\">Row</th><th id=\"col\">Col</th></tr>\
+               <tr><td>c</td></tr></table>\
+             <div role=\"tabpanel\" id=\"panel\"><div role=\"tab\" id=\"tab\">Tab 1</div></div>\
+             <div role=\"toolbar\" id=\"bar\"><div role=\"menuitem\" id=\"item\">Cut</div></div>\
+             </div></body></html>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let flat = tree.flatten();
+        let by_id = |name: &str| {
+            let id = dom.get_element_by_id(name).unwrap();
+            flat.iter()
+                .copied()
+                .find(|node| node.node == Some(id))
+                .unwrap()
+        };
+        assert_eq!(by_id("toggle").pressed, Some(true));
+        assert_eq!(by_id("mixed").pressed, None);
+        let range = by_id("range");
+        assert_eq!(range.role, Role::Slider);
+        assert_eq!(range.value.as_deref(), Some("42"));
+        let load = by_id("load");
+        assert_eq!(load.role, Role::ProgressBar);
+        assert_eq!(load.value.as_deref(), Some("7"));
+        let status = by_id("status");
+        assert_eq!(status.live.as_deref(), Some("polite"));
+        assert_eq!(status.current.as_deref(), Some("page"));
+        assert_eq!(status.invalid, Some(true));
+        let pick = by_id("pick");
+        assert_eq!(pick.role, Role::ListBox);
+        assert!(pick.multiselectable);
+        let opt = by_id("opt");
+        assert_eq!(opt.role, Role::Option);
+        assert_eq!(opt.selected, Some(true));
+        assert_eq!(opt.checked, Some(true));
+        let sw = by_id("sw");
+        assert_eq!(sw.role, Role::Switch);
+        assert_eq!(sw.checked, Some(true));
+        assert_eq!(sw.name, "Light");
+        assert_eq!(by_id("head").role, Role::RowHeader);
+        assert_eq!(by_id("col").role, Role::ColumnHeader);
+        assert_eq!(by_id("panel").role, Role::TabPanel);
+        assert_eq!(by_id("tab").role, Role::Tab);
+        assert_eq!(by_id("bar").role, Role::Toolbar);
+        let item = by_id("item");
+        assert_eq!(item.role, Role::MenuItem);
+        assert_eq!(item.name, "Cut");
+
+        let false_dom = Dom::parse(
+            "<div aria-invalid=\"false\" aria-current=\"false\" aria-live=\"off\">x</div>",
+        );
+        let false_tree = build_accessibility_tree(&false_dom);
+        let root = false_dom.document_element();
+        let node = false_tree
+            .flatten()
+            .into_iter()
+            .find(|node| node.node == root)
+            .unwrap();
+        assert_eq!(node.invalid, Some(false));
+        assert_eq!(node.current, None);
+        assert_eq!(node.live, None);
     }
 }

@@ -1050,6 +1050,8 @@ SKIP: {
 		'the cookie prefix test ran');
 	like($out, qr/rawtext_elements_keep_markup_as_text/,
 		'the HTML rawtext test ran');
+	like($out, qr/aria_states_and_roles_follow_the_dom/,
+		'the accessibility ARIA breadth test ran');
 }
 
 SKIP: {
@@ -1296,5 +1298,11 @@ like($doc, qr/HTML rawtext elements landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/HTML rawtext elements landed 2026-12-23/,
 	'and records the HTML rawtext slice');
+# Accessibility ARIA breadth slice.
+like($doc, qr/A9 accessibility ARIA breadth landed 2026-12-23/,
+	'and records the accessibility ARIA breadth slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A9 accessibility ARIA breadth landed 2026-12-23/,
+	'and records the accessibility ARIA breadth slice');
 
  done_testing();

@@ -1361,6 +1361,16 @@ channel) remain.
   `focus_disabled_and_aria_states_follow_the_dom`,
   `names_use_labelledby_aria_label_placeholder_and_roles`) and
   `t/2105-jawn-web-engine.t`.
+- **A9 accessibility ARIA breadth landed 2026-12-23:** `src/accessibility.rs`
+  adds `pressed` (`aria-pressed`, mixed stays `None`), `invalid`
+  (`aria-invalid`), `current` (`aria-current`), `live` (`aria-live`
+  polite/assertive) and `multiselectable` states, `aria-checked` for
+  checkboxes, radios, switches and options, `aria-selected` on options, and
+  roles `Slider` (`input type=range`, `role=slider`), `ProgressBar`
+  (`progress`/`meter`, `role=progressbar`), `Switch`, `RowHeader` (`th
+  scope=row`), `Tab`, `TabPanel`, `Toolbar` and `MenuItem`, with
+  `aria-valuenow`/`value` exposed on slider/progress values. Tests: the
+  crate's `aria_states_and_roles_follow_the_dom` and `t/2105-jawn-web-engine.t`.
 - **A5 downloads landed 2026-12-23:** `src/download.rs` adds `DownloadManager`
   and `Download` with `is_attachment_response`/`record_if_attachment`,
   `Content-Disposition` `filename`/`filename*` parsing,
