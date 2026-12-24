@@ -70,18 +70,24 @@ function officeSheetImport(file, format, onDone) {
 	});
 }
 
-function officeSheetExport(format) {
+function officeSheetExport(format, onDisk) {
 	var win = officeWindowResolve();
 	if (!officeSheetDocument) { return; }
+	var payload = { uuid: officeSheetDocument, format: format };
+	if (onDisk) { payload.on_disk = 1; }
 	$.ajax({
 		url: '/manager/office_app/export',
 		type: 'POST',
 		dataType: 'json',
-		data: { uuid: officeSheetDocument, format: format },
+		data: payload,
 		success: function(response) {
 			officeWindowBind(win);
 			if (!response || response.status !== 'ok') {
 				officeStatus((response && response.error) || jawnosT('The document could not be exported.'), true);
+				return;
+			}
+			if (onDisk) {
+				officeStatus(jawnosT('Saved to Office folder: ') + (response.name || response.filename || ''));
 				return;
 			}
 			var blob = new Blob([response.data || ''], { type: format === 'tsv' ? 'text/tab-separated-values' : 'text/csv' });
@@ -1149,17 +1155,29 @@ function officeSheetPreview(file, win) {
 							else { officeSheetExport(format); }
 						})
 						.appendTo(tabs);
+					var diskButton = $('<button class="hover office_sheet_export_disk"></button>')
+						.text(jawnosT('Save to Office folder'))
+						.attr('hint', jawnosT('Save to Office folder'))
+						.prop('disabled', true)
+						.on('click', function() {
+							if (officeSheetEdit && officeSheetEdit.dirty && !officeSheetEdit.conflict && typeof officeGridSave == 'function') {
+								officeGridSave(true, function() { officeSheetExport(format, true); });
+							}
+							else { officeSheetExport(format, true); }
+						})
+						.appendTo(tabs);
 					$('<button class="hover office_sheet_import"></button>')
 						.text(format === 'tsv' ? jawnosT('Import TSV') : jawnosT('Import CSV'))
 						.on('click', function() {
 							officeSheetImport(file, format, function(result) {
 								if (result) {
 									exportButton.prop('disabled', false);
+									diskButton.prop('disabled', false);
 									setXlsxButtonsEnabled(true);
 									editButton.prop('disabled', false);
 									if (typeof officeGridLoadDocument == 'function' && result.uuid) {
 										officeGridLoadDocument(result.uuid, function(ok) {
-											if (ok) { exportButton.prop('disabled', false); setXlsxButtonsEnabled(true); editButton.prop('disabled', false); enterEdit(); }
+											if (ok) { exportButton.prop('disabled', false); diskButton.prop('disabled', false); setXlsxButtonsEnabled(true); editButton.prop('disabled', false); enterEdit(); }
 										});
 									}
 								}

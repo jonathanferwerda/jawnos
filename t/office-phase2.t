@@ -910,4 +910,28 @@ like( read_file("$root/perl/help/topics_apps.pl"), qr/'Attach to email'/,
 like( read_file("$root/lib/JawnOS/Office/Store.pm"), qr/office_document_note_revision/,
 	'the store records explicit attachment-replace revisions' );
 
+# --- plain CSV/TSV export on disk --------------------------------------------
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { return $dir; };
+	local *subs::media_path_allowed = sub { return 1; };
+	my $plain = office_call(99964, {
+		uuid => '', kind => 'sheet', title => 'Disk export',
+		model => office_model([ [ 'a', 'b' ], [ '1', '2' ] ]),
+	});
+	my $plain_uuid = $plain->{'json'}->{'uuid'} || '';
+	ok( length $plain_uuid, 'a sheet document creates for the on-disk export test' );
+	my $disk = office_call(99968, { uuid => $plain_uuid, format => 'csv', on_disk => 1 });
+	is( $disk->{'json'}->{'status'}, 'ok', 'on_disk=1 answers ok' );
+	is( $disk->{'json'}->{'on_disk'}, 1, 'and marks the answer on disk' );
+	my $file = $disk->{'json'}->{'file'} || '';
+	like( $file, qr/^\Q$dir\E\/Office\/Disk-export-v1\.csv$/, 'under document_location/Office with the versioned name' );
+	ok( -f $file, 'the plain export file exists' );
+	is( read_file($file), "a,b\n1,2\n", 'and carries the sheet rows' );
+	my $again = office_call(99968, { uuid => $plain_uuid, format => 'csv', on_disk => 1 });
+	like( $again->{'json'}->{'name'} || '', qr/^Disk-export-v1-1\.csv$/, 'a second export takes a free name' );
+	unlink $file if -f $file;
+	unlink $again->{'json'}->{'file'} if $again->{'json'}->{'file'} && -f $again->{'json'}->{'file'};
+}
+
 done_testing();

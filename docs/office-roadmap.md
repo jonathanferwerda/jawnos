@@ -249,6 +249,10 @@ mode 0600, the same rule `Note.pm:189-195` uses. A private document exports seal
 the existing `seal_file`. The export is recorded on the revision and, when the person asks, added
 to the appointment’s `file` JSON.
 
+**Plain CSV/TSV on disk (2026-12-23):** `POST /manager/office_app/export` with `on_disk=1` writes
+`<title>-v<version>.<fmt>` into that Office folder through a temp file and rename (mode 0600) and
+returns the path; the sheet bar's **Save to Office folder** button calls it.
+
 ### 5.3 Privacy
 
 Office is an app like any other for visibility: `app_private_now` and the media padlock decide
@@ -649,7 +653,8 @@ cross a freeze line) render as sticky overlays in the single scroller, and colum
 pitch the window maths was built on. Styles and freeze panes deliberately do not travel
 into XLSX files (the vendored writer emits neither; the export status says so). Server
 validation caps merges at 256/sheet with blank-slave and overlap checks. Still open:
-charts/pivots, hidden rows/columns, and on-disk Office exports.
+charts/pivots and hidden rows/columns. Plain CSV/TSV on-disk export landed through the export
+route's `on_disk=1` path and the sheet bar's Save to Office folder.
 **Spreadsheet comments (2026-12-23):** a sheet carries a bounded `comments` list
 `[{r,c,text}]` (validated server-side, 1000/sheet, 2000 chars each); the cell menu Comment
 adds, edits or removes one, a red corner marks the cell, and the sheet bar Comments panel lists
@@ -845,8 +850,9 @@ PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy wi
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
 asset-backed image uploads are in the tree, Writer comments/footnotes display read-only in the
-Notes panel, floating pictures keep their Word alignment, and sheet cell comments have their menu
-and Comments panel; remaining named work lives in Phase 5
+Notes panel, floating pictures keep their Word alignment, sheet cell comments have their menu and
+Comments panel, and CSV/TSV can be saved on disk under the Office folder; remaining named work
+lives in Phase 5
 (remote reads and Guide actions' live behaviour). Document search, templates, revision retention,
 asset GC and document history with conflict review are in: the Office ribbon searches house
 documents by title and text and lists stored revisions (conflict copies marked, Restore brings one

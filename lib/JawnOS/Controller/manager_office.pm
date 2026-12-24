@@ -1581,8 +1581,8 @@ sub action_99967 {
 }
 
 # POST /manager/office_app/export — one sheet of a house document as CSV/TSV
-# text. This slice answers JSON carrying the text; the on-disk export under
-# document_location/Office is a later slice (docs/office-roadmap.md §5.2).
+# text, or with on_disk=1 a plain file under document_location/Office
+# (docs/office-roadmap.md §5.2). A private document exports sealed instead.
 sub action_99968 {
 	my $c = shift;
 	unless (eval { require JawnOS::Office::Store; require JawnOS::Office::Csv; 1 }) {
@@ -1599,6 +1599,7 @@ sub action_99968 {
 		$office_fail->($c, 400, 'invalid', 'only csv and tsv export in this slice');
 		return;
 	}
+	my $on_disk = ($c->param('on_disk') || '') =~ /^(?:1|true|yes)$/i ? 1 : 0;
 	my $doc = JawnOS::Office::Store::office_document_get($uuid);
 	unless ($doc) {
 		$office_fail->($c, 404, 'not_found', 'no such document');
@@ -1680,6 +1681,56 @@ sub action_99968 {
 	$filename = substr($filename, 0, 200);
 	$filename = 'document' unless length $filename;
 	$filename .= '.' . $format;
+	if ($on_disk) {
+		# The plain on-disk export lives beside the sealed one under
+		# document_location/Office, with a server-chosen name and no symlink out.
+		my $base = &subs::setting_grabber({ app => 'misc', setting => 'document_location' });
+		$base = &subs::home($base || '~') . '/Office';
+		eval { require File::Path; File::Path::make_path($base) } if !-d $base;
+		unless (-d $base && &subs::media_path_allowed($base)) {
+			$office_fail->($c, 500, 'error', 'the Office export folder is not available');
+			return;
+		}
+		my $stem = $doc->{'title'} // 'document';
+		$stem =~ s/[\x00-\x1f\/\\]//g;
+		$stem =~ s/[^A-Za-z0-9._-]+/-/g;
+		$stem =~ s/^-+//;
+		$stem =~ s/-+$//;
+		$stem = substr($stem, 0, 160) || 'document';
+		my $target = sprintf('%s/%s-v%d.%s', $base, $stem, $version_used, $format);
+		my $n = 1;
+		while (-e $target && $n < 200) {
+			$target = sprintf('%s/%s-v%d-%d.%s', $base, $stem, $version_used, $n++, $format);
+		}
+		my $tmp = "$base/.export-" . &subs::random_string_creator(12) . '.' . $format;
+		my $wrote = eval {
+			open my $fh, '>:raw', $tmp or die "cannot stage export";
+			print {$fh} $data or die "cannot write export";
+			close $fh or die "cannot close export";
+			rename $tmp, $target or die "cannot place export";
+			1;
+		};
+		unlink $tmp if -e $tmp;
+		unless ($wrote && -f $target) {
+			unlink $target if -e $target;
+			$office_fail->($c, 500, 'error', 'the export could not be written');
+			return;
+		}
+		chmod 0600, $target;
+		$office_file_activity->($c, 'export', $uuid);
+		$c->render(json => {
+			status   => 'ok',
+			uuid     => $uuid,
+			version  => $version_used,
+			format   => $format,
+			filename => $filename,
+			file     => $target,
+			name     => (split '/', $target)[-1],
+			bytes    => length($data),
+			on_disk  => 1,
+		});
+		return;
+	}
 	$office_file_activity->($c, 'export', $uuid);
 	$c->render(json => {
 		status   => 'ok',
