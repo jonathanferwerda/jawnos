@@ -265,6 +265,10 @@ is green; their builds are comparisons, not the base.
    **A5 durable profile store landed 2026-12-23:** `src/storage.rs` adds
    `Profile` with atomic save/load of persistent cookies and per-origin
    localStorage (session state dropped); malformed files are refused.
+   **A2 JS form state and focus bindings landed 2026-12-23:**
+   `src/dom_bindings.rs` adds `value`/`checked`/`disabled`/`name`/`type`/
+   `form`/`elements` properties, `focus()`/`blur()`, `document.activeElement`
+   and the `__jawn_dom_*` host functions behind them.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

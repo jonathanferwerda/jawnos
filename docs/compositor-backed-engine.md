@@ -922,6 +922,14 @@ channel) remain.
   (including SpiderMonkey rendering and event dispatch),
   `t/2109-engine-route-bridge.t` and `t/2105-jawn-web-engine.t`. Full form
   state/focus/IME bindings remain.
+- **A2 JS form state and focus bindings landed 2026-12-23:**
+  `src/dom_bindings.rs` exposes `__jawn_dom_value`/`__jawn_dom_set_value`,
+  `checked`, `disabled`, `focus`/`blur`, `activeElement`, `form` and
+  `form.elements` host functions and adds element `value`/`checked`/`disabled`/
+  `name`/`type`/`form`/`elements` properties plus `focus()`/`blur()` and
+  `document.activeElement` to `DOM_SHIM_JS`. Tests: the crate's
+  `form_state_and_focus_host_functions_update_the_dom` and
+  `t/2105-jawn-web-engine.t`.
 - **A1 real app ports landed 2026-12-23:** Music
   (`lib/JawnOS/Domain/UiMusic.pm`), Weather (`UiWeather.pm`) and Store
   (`UiStore.pm`) register protocol screens beside Clock. Music shows the

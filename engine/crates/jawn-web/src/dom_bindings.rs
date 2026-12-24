@@ -141,6 +141,32 @@ pub const DOM_SHIM_JS: &str = r#"
       dispatchEvent: function (event) { return dispatch(id, event); },
       click: function () {
         return this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }));
+      },
+      get name() {
+        var value = __jawn_dom_get_attr(id, 'name');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      get type() {
+        var value = __jawn_dom_get_attr(id, 'type');
+        if (value !== null && value !== undefined) return String(value);
+        return this.tagName === 'INPUT' ? 'text' : '';
+      },
+      get value() { return String(__jawn_dom_value(id)); },
+      set value(value) { __jawn_dom_set_value(id, String(value)); },
+      get checked() { return !!__jawn_dom_checked(id); },
+      set checked(value) { __jawn_dom_set_checked(id, !!value); },
+      get disabled() { return !!__jawn_dom_disabled(id); },
+      set disabled(value) { __jawn_dom_set_disabled(id, !!value); },
+      get form() { return wrap(__jawn_dom_form_owner(id)); },
+      get elements() {
+        if (this.tagName !== 'FORM') return [];
+        return JSON.parse(String(__jawn_dom_form_elements(id))).map(wrap);
+      },
+      focus: function () {
+        if (__jawn_dom_focus(id)) this.dispatchEvent(new Event('focus'));
+      },
+      blur: function () {
+        if (__jawn_dom_blur(id)) this.dispatchEvent(new Event('blur'));
       }
     };
     wrappers[id] = node;
@@ -248,6 +274,10 @@ pub const DOM_SHIM_JS: &str = r#"
   Object.defineProperty(document, 'title', {
     get: function () { return String(__jawn_dom_title()); },
     set: function (value) { __jawn_dom_set_title(String(value)); },
+    enumerable: true
+  });
+  Object.defineProperty(document, 'activeElement', {
+    get: function () { return wrap(__jawn_dom_active_element()); },
     enumerable: true
   });
 
@@ -683,6 +713,56 @@ pub(crate) fn install_dom_host_functions(
         let found = class_nodes(dom, root, &classes);
         Ok(JsValue::String(ids_json(&found)))
     });
+    dom_host!(runtime, slot, "__jawn_dom_value", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(dom.value(node).unwrap_or_default()))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_value", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let value = arg_str(args, 1, "value")?;
+        Ok(JsValue::Bool(dom.set_value(node, value)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_checked", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.checked(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_checked", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.set_checked(node, arg_bool(args, 1))))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_disabled", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.is_disabled(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_disabled", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let disabled = arg_bool(args, 1);
+        let result = if disabled {
+            dom.set_attribute(node, "disabled", "")
+        } else {
+            dom.remove_attribute(node, "disabled")
+        };
+        result.map_err(|error| JsError::new(error.to_string()))?;
+        Ok(JsValue::Undefined)
+    });
+    dom_host!(runtime, slot, "__jawn_dom_focus", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.focus(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_blur", |dom, _args| {
+        Ok(JsValue::Bool(dom.blur()))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_active_element", |dom, _args| {
+        Ok(node_id_or_none(dom.active_element()))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_form_owner", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(node_id_or_none(dom.form_owner(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_form_elements", |dom, args| {
+        let form = arg_id(args, 0, "form")?;
+        Ok(JsValue::String(ids_json(&dom.form_elements(form))))
+    });
 
     runtime.eval(DOM_SHIM_JS)?;
     runtime.drain_jobs()?;
@@ -759,6 +839,93 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.message.contains("scope ended"), "{}", error.message);
+    }
+
+    #[test]
+    fn form_state_and_focus_host_functions_update_the_dom() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"a\" name=\"q\" value=\"start\">\
+             <input id=\"c\" type=\"checkbox\"><textarea id=\"t\">hi</textarea>\
+             <select id=\"s\"><option value=\"one\">1</option>\
+             <option value=\"two\">2</option></select>\
+             <button id=\"b\">Go</button></form>",
+        );
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/form", &mut runtime).unwrap();
+        assert!(runtime.evals[0].contains("__jawn_dom_set_value"));
+        assert!(runtime.evals[0].contains("get activeElement")
+            || runtime.evals[0].contains("document, 'activeElement'"));
+        let a = dom.get_element_by_id("a").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        let f = dom.get_element_by_id("f").unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_set_value", &[(a as f64).into(), "typed".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.value(a).as_deref(), Some("typed"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_value", &[(a as f64).into()])
+                .unwrap(),
+            JsValue::String("typed".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_set_checked", &[(c as f64).into(), true.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(dom.checked(c));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_focus", &[(a as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.active_element(), Some(a));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_active_element", &[])
+                .unwrap(),
+            JsValue::Number(a as f64)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_form_owner", &[(a as f64).into()])
+                .unwrap(),
+            JsValue::Number(f as f64)
+        );
+        let form_elements = dom.form_elements(f);
+        assert!(form_elements.contains(&a) && form_elements.contains(&c));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_form_elements", &[(f as f64).into()])
+                .unwrap(),
+            JsValue::String(ids_json(&form_elements))
+        );
+        runtime
+            .call_global("__jawn_dom_set_disabled", &[(a as f64).into(), true.into()])
+            .unwrap();
+        assert!(dom.is_disabled(a));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_disabled", &[(a as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        runtime
+            .call_global("__jawn_dom_set_disabled", &[(a as f64).into(), false.into()])
+            .unwrap();
+        assert!(!dom.is_disabled(a));
+        assert_eq!(
+            runtime.call_global("__jawn_dom_blur", &[]).unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.active_element(), None);
+        drop(guard);
     }
 
     #[cfg(feature = "spidermonkey")]
