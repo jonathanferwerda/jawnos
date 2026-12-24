@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7171 - engine: jawn-web A4.7/A4.5 exit checks (per-backend harness, real-page check, measurement)
 - v0.1.7170 - engine: jawn-web A1 engine, power, vacation, climate and network protocol screens
 - v0.1.7169 - compositor: five IPC/CLI/Guide hardening slices
 - v0.1.7168 - ai: add jawnos_time MCP house clock

@@ -3,47 +3,93 @@
 #
 # Prints the A4 exit matrix rows (DOM/forms/events, fetch/XHR/WebSocket,
 # storage/cookies, promises/timers/modules, error containment, hardening and
-# the jawnjs conformance corpus) with an honest per-backend status. The
-# dependency-free `jawnjs` rows can be executed with --run; the embedded
-# SpiderMonkey/V8 rows report SHIM-NEEDED unless that feature is built, and the
-# engine core itself is covered by t/2105-jawn-web-engine.t.
+# the jawnjs conformance / shim-parse / real-page rows) with an honest status
+# per backend (jawnjs, spidermonkey, none) and per machine. The dependency-free
+# `jawnjs` rows can be executed with --run; the embedded SpiderMonkey/V8 rows
+# report SHIM-NEEDED unless that feature is built, and the engine core itself
+# is covered by t/2105-jawn-web-engine.t.
 #
-#   perl scripts/jawn_web_harness.pl --list          # text matrix, no cargo
-#   perl scripts/jawn_web_harness.pl --json          # machine form, no cargo
-#   perl scripts/jawn_web_harness.pl --run           # also run jawnjs tests
+#   perl scripts/jawn_web_harness.pl --list [--machine NAME]
+#   perl scripts/jawn_web_harness.pl --json [--machine NAME]
+#   perl scripts/jawn_web_harness.pl --run  [--machine NAME]
 #
-# Exit 0 when no row is FAIL; SHIM-NEEDED is not a failure.
+# A status of FAIL is a failure; SHIM-NEEDED is a recorded decision, not a
+# failure. `--run` exits 1 only when a cargo test actually fails.
 use strict;
 use warnings;
 
 use Cwd qw(abs_path);
-use File::Find ();
 use File::Spec;
 use FindBin qw($Bin);
 
 my $root = abs_path(File::Spec->catdir($Bin, File::Spec->updir));
 my $manifest = File::Spec->catfile($root, 'engine', 'Cargo.toml');
 
-# id, area, how verified, default status. Status is one of PASS, FAIL,
-# SHIM-NEEDED, UNKNOWN. The jawnjs conformance row is refined by --run.
+my @BACKENDS = qw(jawnjs spidermonkey none);
+
+# id, area, how verified, and the status per backend. Status is one of PASS,
+# FAIL, SHIM-NEEDED, UNKNOWN. `--run` refines the jawnjs rows it executes.
 my @rows = (
     { id => 'runtime_seam', area => 'A4.0 JsRuntime seam, capabilities, conformance corpus',
-      verify => 'jawnjs conformance + t/2105', status => 'PASS' },
+      verify => 'jawnjs conformance + t/2105',
+      status => { jawnjs => 'PASS', spidermonkey => 'SHIM-NEEDED', none => 'PASS' } },
     { id => 'script_lifecycle', area => 'A4.1 script discovery, defer/async, containment, watchdog',
-      verify => 't/2105 run_page/script tests', status => 'SHIM-NEEDED' },
+      verify => 't/2105 script tests',
+      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'event_loop', area => 'A4.2 timers, rAF, idle/visibility, microtasks',
-      verify => 't/2105 timer/pump tests', status => 'SHIM-NEEDED' },
-    { id => 'dom_bindings', area => 'A4.3 DOM/form/event/window bindings',
-      verify => 't/2105 dom_bindings tests', status => 'SHIM-NEEDED' },
-    { id => 'house_policy', area => 'A4.4 cookie/storage/script/bridge policy',
-      verify => 't/2105 policy tests', status => 'SHIM-NEEDED' },
+      verify => 't/2105 timer/pump tests',
+      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'dom_forms_events', area => 'A4.3 DOM, forms, events and window bindings',
+      verify => 't/2105 DOM tests; a47 real-page DOM run',
+      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'fetch_xhr_websocket', area => 'A4.3 fetch, XHR and WebSocket bindings',
+      verify => 't/2105 network shim tests',
+      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'storage_cookies', area => 'A4.4 cookie/storage policy and quotas',
+      verify => 't/2105 policy tests',
+      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'promises_timers_modules', area => 'A4.2 microtasks, timers and modules',
+      verify => 'jawnjs conformance + t/2105 timer tests',
+      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'error_containment', area => 'A4.1/A4.2/A4.5 script failure containment',
+      verify => 't/2105 + a4_containment + a47 real-page untrusted failure',
+      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'house_policy', area => 'A4.4 first-party vs untrusted capability policy',
+      verify => 't/2105 policy + a47 real-page bridge refusal',
+      status => { jawnjs => 'PASS', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'hardening', area => 'A4.5 host boundary, integrity, re-entrancy, fuzz/soak',
-      verify => 'jawn-web hardening unit + tests/a4_hardening.rs', status => 'PASS' },
+      verify => 'jawn-web hardening unit + tests/a4_hardening.rs',
+      status => { jawnjs => 'PASS', spidermonkey => 'PASS', none => 'PASS' } },
     { id => 'jawnjs_runtime', area => 'A4.6 jawnjs parser/interpreter/host ABI/promises',
-      verify => 'cargo test -p jawnjs', status => 'UNKNOWN' },
-    { id => 'backend_wiring', area => 'A4.7 backend selection + engine.py seam + real-page check',
-      verify => 'jawn-web host binaries / engine.py', status => 'SHIM-NEEDED' },
+      verify => 'cargo test -p jawnjs',
+      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'shim_parse', area => 'A4.6 every house shim script parses on jawnjs',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a47_jawnjs_wiring',
+      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'real_page_check', area => 'A4.7 first-party vs untrusted real page + measurement',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a47_real_page',
+      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'backend_wiring', area => 'A4.7 backend selection + engine.py seam',
+      verify => 't/2118 + tests/a47_jawnjs_wiring',
+      status => { jawnjs => 'PASS', spidermonkey => 'SHIM-NEEDED', none => 'PASS' } },
 );
+
+sub machine_label {
+    for my $source ($ENV{JAWN_WEB_MACHINE}, do {
+        my $host = '';
+        if (open my $fh, '<', '/etc/hostname') {
+            $host = do { local $/; <$fh> } // '';
+            close $fh;
+        }
+        $host;
+    }) {
+        next unless defined $source;
+        my $trimmed = $source;
+        $trimmed =~ s/^\s+|\s+$//g;
+        return $trimmed if length $trimmed;
+    }
+    return 'local';
+}
 
 sub cargo_bin {
     my $cargo = $ENV{CARGO} || '';
@@ -55,35 +101,53 @@ sub cargo_bin {
     return '';
 }
 
-sub run_jawnjs {
-    my ($cargo) = @_;
-    return { ok => 0, output => 'no cargo toolchain' } unless length $cargo;
-    my $out = `"$cargo" test --offline --manifest-path "$manifest" -p jawnjs 2>&1`;
+sub run_cargo_test {
+    my ($cargo, @args) = @_;
+    my $cmd = join(' ', map { quotearg($_) } ($cargo, 'test', '--offline', '--manifest-path', $manifest, @args));
+    my $out = `$cmd 2>&1`;
     my $ok = ($? >> 8) == 0 && $out =~ /test result: ok/;
-    return { ok => $ok, output => $out };
+    return { ok => $ok ? 1 : 0, output => $out };
 }
 
-sub as_json {
-    my ($run) = @_;
-    my @copy = @rows;
-    if ($run) {
-        my $cargo = cargo_bin();
-        my $result = run_jawnjs($cargo);
-        for my $row (@copy) {
-            if ($row->{id} eq 'jawnjs_runtime') {
-                $row->{status} = $result->{ok} ? 'PASS' : 'FAIL';
-            }
+sub quotearg {
+    my ($value) = @_;
+    $value =~ s/'/'\\''/g;
+    return "'$value'";
+}
+
+# Run the jawnjs rows the harness can execute; returns the results and the
+# list of rows that actually failed (empty when cargo is missing).
+sub run_rows {
+    my ($cargo) = @_;
+    return { skipped => 1, results => {}, failed => [] } unless length $cargo;
+    my %results = (
+        jawnjs_runtime => run_cargo_test($cargo, '-p', 'jawnjs'),
+        shim_parse => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a47_jawnjs_wiring'
+        ),
+        real_page_check => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a47_real_page'
+        ),
+    );
+    my @failed;
+    for my $id (qw(jawnjs_runtime shim_parse real_page_check)) {
+        push @failed, $id unless $results{$id}{ok};
+    }
+    return { skipped => 0, results => \%results, failed => \@failed };
+}
+
+sub row_statuses {
+    my ($row, $run) = @_;
+    my %status = %{ $row->{status} };
+    if ($run && !$run->{skipped}) {
+        if (my $result = $run->{results}{ $row->{id} }) {
+            $status{jawnjs} = $result->{ok} ? 'PASS' : 'FAIL';
+        }
+        if ($row->{id} eq 'error_containment') {
+            $status{jawnjs} = $run->{results}{real_page_check}{ok} ? 'PASS' : 'FAIL';
         }
     }
-    my $json = '{"harness":"jawn-web-a4","rows":[';
-    my @parts;
-    for my $row (@copy) {
-        my ($id, $area, $verify, $status) =
-            map { json_escape($_) } @{$row}{qw(id area verify status)};
-        push @parts, qq({"id":"$id","area":"$area","verify":"$verify","status":"$status"});
-    }
-    $json .= join(',', @parts) . "]}";
-    return $json;
+    return \%status;
 }
 
 sub json_escape {
@@ -91,46 +155,92 @@ sub json_escape {
     $s =~ s/\\/\\\\/g;
     $s =~ s/"/\\"/g;
     $s =~ s/\n/\\n/g;
+    $s =~ s/\r/\\r/g;
+    $s =~ s/\t/\\t/g;
     return $s;
 }
 
-sub print_list {
-    my ($run) = @_;
-    my %result;
-    if ($run) {
-        my $cargo = cargo_bin();
-        $result{jawnjs} = run_jawnjs($cargo);
-    }
-    print "jawn-web A4 compatibility harness\n";
-    print "backend: jawnjs/none (embedded spidermonkey/v8 report SHIM-NEEDED until built)\n\n";
-    printf "%-18s %-12s %s\n", 'ROW', 'STATUS', 'AREA';
+sub as_json {
+    my ($machine, $run) = @_;
+    my @parts;
     for my $row (@rows) {
-        my $status = $row->{status};
-        if ($run && $row->{id} eq 'jawnjs_runtime') {
-            $status = $result{jawnjs}{ok} ? 'PASS' : 'FAIL';
-        }
-        printf "%-18s %-12s %s\n", $row->{id}, $status, $row->{area};
-        printf "%-18s %-12s verify: %s\n", '', '', $row->{verify};
+        my $statuses = row_statuses($row, $run);
+        my ($id, $area, $verify) = map { json_escape($_) } @{$row}{qw(id area verify)};
+        my $backends = join(',', map {
+            my $key = json_escape($_);
+            my $value = json_escape($statuses->{$_});
+            qq("$key":"$value")
+        } @BACKENDS);
+        my $default = json_escape($statuses->{jawnjs});
+        push @parts,
+            qq({"id":"$id","area":"$area","verify":"$verify","status":"$default",$backends});
     }
-    if ($run && !$result{jawnjs}{ok}) {
-        print "\njawnjs cargo test failed:\n";
-        print $result{jawnjs}{output};
+    my $backends = join(',', map { qq("$_") } @BACKENDS);
+    return '{"harness":"jawn-web-a4","machine":"'
+        . json_escape($machine)
+        . '","backends":[' . $backends . '],"rows":['
+        . join(',', @parts) . ']}';
+}
+
+sub print_list {
+    my ($machine, $run) = @_;
+    my @failed = $run && !$run->{skipped} ? @{ $run->{failed} } : ();
+    print "jawn-web A4 compatibility harness\n";
+    print "machine: $machine\n";
+    print "backends: @BACKENDS (spidermonkey/v8 report SHIM-NEEDED until built)\n\n";
+    my $width = length('ROW');
+    for my $row (@rows) {
+        $width = length($row->{id}) if length($row->{id}) > $width;
+    }
+    $width = 22 if $width < 22;
+    printf "%-${width}s %-12s %-12s %-12s %s\n", 'ROW', @BACKENDS, 'AREA';
+    for my $row (@rows) {
+        my $statuses = row_statuses($row, $run);
+        printf "%-${width}s %-12s %-12s %-12s %s\n",
+            $row->{id},
+            (map { $statuses->{$_} } @BACKENDS),
+            $row->{area};
+        printf "%-${width}s %-12s %-12s %-12s verify: %s\n", '', '', '', '', $row->{verify};
+    }
+    if ($run && $run->{skipped}) {
+        print "\nno cargo toolchain on this machine; --run skipped\n";
+        return 0;
+    }
+    if (@failed) {
+        print "\njawnjs rows failed: @failed\n";
+        for my $id (@failed) {
+            my $result = $run->{results}{$id};
+            next unless $result;
+            my @lines = split /\n/, $result->{output};
+            print "  [$id]\n";
+            print "    $_\n" for grep { /test result:|FAILED|error\[|failed:/ } @lines;
+        }
         return 1;
     }
     print "\nSHIM-NEEDED rows are recorded decisions, not failures.\n";
     return 0;
 }
 
-my $arg = shift @ARGV || '--list';
-if ($arg eq '--json') {
-    print as_json(0), "\n";
+my $machine = machine_label();
+my $mode = '--list';
+my @argv = @ARGV;
+while (@argv) {
+    my $next = shift @argv;
+    if ($next eq '--machine') {
+        $machine = shift(@argv) // '';
+    } elsif ($next eq '--list' || $next eq '--json' || $next eq '--run') {
+        $mode = $next;
+    } elsif ($next eq '-h' || $next eq '--help') {
+        $mode = '--list';
+    } else {
+        print STDERR "unknown argument: $next (use --list, --json or --run)\n";
+        exit 2;
+    }
+}
+
+if ($mode eq '--json') {
+    print as_json($machine, undef), "\n";
     exit 0;
 }
-if ($arg eq '--run') {
-    exit print_list(1);
-}
-if ($arg eq '--list' || $arg eq '--help' || $arg eq '-h') {
-    exit print_list(0);
-}
-print STDERR "unknown argument: $arg (use --list, --json or --run)\n";
-exit 2;
+my $run = $mode eq '--run' ? run_rows(cargo_bin()) : undef;
+exit print_list($machine, $run);

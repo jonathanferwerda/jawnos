@@ -2680,3 +2680,26 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `Network::with_native_tls_pins` verify the peer certificate after the chain
   check. A custom root store remains. Tests: crate `pins`/`trust` tests and
   `t/2128-jawn-web-five-slices.t`.
+- **A4.7 harness per-backend rows and A4.5/A4.7 exit checks landed 2026-12-24:**
+  `scripts/jawn_web_harness.pl` reports the A4 exit matrix rows
+  (dom_forms_events, fetch_xhr_websocket, storage_cookies,
+  promises_timers_modules, error_containment, house_policy, script_lifecycle,
+  event_loop, hardening, runtime_seam, jawnjs_runtime, shim_parse,
+  real_page_check, backend_wiring) with a status per backend
+  (`jawnjs`/`spidermonkey`/`none`) and a `--machine` label; `--run` executes
+  the jawnjs conformance suite, the all-shim parse test and the real-page test
+  and reports PASS/FAIL (`SHIM-NEEDED` stays a recorded decision). The A4.7
+  real-page check is `tests/a47_real_page.rs`: a first-party Manager page runs
+  the DOM shim and the trusted `jawnos.route` bridge on `jawnjs` (and starts
+  idle, `next_wakeup_ms() == None`), while an untrusted page is refused the
+  bridge at the host boundary, contains the failed route call as a script
+  failure, still applies its DOM write, renders and never crashes the host.
+  The A4.5 measurement record is reproducible via
+  `examples/measure_page.rs` and `scripts/jawn_web_measure.pl` (local or
+  `--peer <machine>`); box `dev` (debug, 480x160, 30 frames) measured
+  `jawnjs` startup 4.3-6.8 ms, frame 4.8-5.1 ms, active 143-153 ms, CPU
+  140-150 ms, RSS 8.7 MB, and `none` startup 4.8 ms, frame 5.07 ms, CPU
+  140 ms, RSS 5.3 MB. Laptop/phone numbers and the SpiderMonkey/V8 build
+  remain the manual per-machine steps; the dependency-free `jawnjs` is the
+  measured backend here. Tests: `tests/a47_real_page.rs` and
+  `t/2127-jawn-web-a4-exit.t`.

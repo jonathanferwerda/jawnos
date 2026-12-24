@@ -911,3 +911,22 @@ real-page backend; `jawnjs` remains opt-in and the next A4.6 work is running
   `Network::with_native_tls_pins` verify the peer certificate after the chain
   check. A custom root store remains. Tests: crate `pins`/`trust` tests and
   `t/2128-jawn-web-five-slices.t`.
+## 13. A4.7/A4.5 exit checks landed 2026-12-24
+
+- **Per-backend harness rows:** `scripts/jawn_web_harness.pl` lists the A4
+  matrix rows with a status per backend (`jawnjs`/`spidermonkey`/`none`) and
+  machine (`--machine`); `--run` executes the jawnjs conformance suite, the
+  all-shim parse test and the real-page test and reports PASS/FAIL while
+  SHIM-NEEDED rows stay recorded decisions.
+- **Real-page check:** `engine/crates/jawn-web/tests/a47_real_page.rs` runs a
+  first-party Manager page (DOM write, trusted `jawnos.route` bridge, idle
+  `next_wakeup_ms`) and an untrusted page (bridge install refused, route call
+  contained as a script failure, DOM write applied, renders, no host crash)
+  on `jawnjs`.
+- **Per-machine measurement:** `examples/measure_page.rs` and
+  `scripts/jawn_web_measure.pl` record the `Measurement` JSON locally or on a
+  peer. Box `dev` (debug, 480x160, 30 frames): `jawnjs` startup 4.3-6.8 ms,
+  frame 4.8-5.1 ms, active 143-153 ms, CPU 140-150 ms, RSS 8.7 MB; `none`
+  startup 4.8 ms, frame 5.07 ms, CPU 140 ms, RSS 5.3 MB. Laptop and phone
+  runs (same command through `--peer`) and SpiderMonkey/V8 measurements
+  remain the open A4.5 per-machine items beside the embedded-VM build.
