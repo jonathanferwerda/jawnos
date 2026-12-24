@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.6997 - engine: jawn-web text Latin-1 glyph coverage
 - v0.1.6996 - compositor: page-aware refocus on close, minimize and desk switch
 - compositor: per-output transform config and outputs reporting
 - compositor: runtime output scale over IPC and jawnos-compositor-ctl

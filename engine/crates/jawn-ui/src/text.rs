@@ -195,15 +195,13 @@ const FONT: [&str; 95] = [
     ".#.#./#.#../...../...../...../...../.....", // '~'
 ];
 
-/// Seven 5-bit rows for one character; unknown characters render as `?`.
-pub fn glyph_rows(ch: char) -> [u8; 7] {
-    let code = if (' '..='~').contains(&ch) {
-        ch as usize - ' ' as usize
-    } else {
-        '?' as usize - ' ' as usize
-    };
+/// Decode one `/`-separated 5x7 pattern into bit rows.
+fn decode_pattern(pattern: &str) -> [u8; 7] {
     let mut rows = [0u8; 7];
-    for (y, row) in FONT[code].split('/').enumerate() {
+    for (y, row) in pattern.split('/').enumerate() {
+        if y >= rows.len() {
+            break;
+        }
         let mut bits = 0u8;
         for (x, byte) in row.bytes().enumerate() {
             if byte == b'#' && x < GLYPH_WIDTH as usize {
@@ -213,6 +211,188 @@ pub fn glyph_rows(ch: char) -> [u8; 7] {
         rows[y] = bits;
     }
     rows
+}
+
+/// Seven 5-bit rows for an ASCII character; unknown characters use `?`.
+fn ascii_glyph(ch: char) -> [u8; 7] {
+    let code = if (' '..='~').contains(&ch) {
+        ch as usize - ' ' as usize
+    } else {
+        '?' as usize - ' ' as usize
+    };
+    decode_pattern(FONT[code])
+}
+
+#[derive(Clone, Copy)]
+enum Accent {
+    Acute,
+    Grave,
+    Circumflex,
+    Diaeresis,
+    Tilde,
+    Ring,
+}
+
+fn accent_row(accent: Accent) -> u8 {
+    let marks = match accent {
+        Accent::Acute => "...#.",
+        Accent::Grave => ".#...",
+        Accent::Circumflex => "..#..",
+        Accent::Diaeresis => ".#.#.",
+        Accent::Tilde => ".##.#",
+        Accent::Ring => ".###.",
+    };
+    decode_pattern(marks)[0]
+}
+
+fn compose_accent(base: char, accent: Option<Accent>, cedilla: bool) -> [u8; 7] {
+    let mut rows = ascii_glyph(base);
+    let mut out = [0u8; 7];
+    if let Some(accent) = accent {
+        if rows[0] != 0 {
+            out[0] = accent_row(accent);
+            for i in 0..6 {
+                out[i + 1] = rows[i];
+            }
+        } else {
+            out = rows;
+            out[0] |= accent_row(accent);
+        }
+        rows = out;
+    }
+    if cedilla {
+        rows[6] |= 0b00100;
+    }
+    rows
+}
+
+/// Latin-1 letters with a diacritic or ligature: base, accent, cedilla.
+fn latin1_accented(ch: char) -> Option<(char, Option<Accent>, bool)> {
+    use Accent::*;
+    Some(match ch {
+        'À' => ('A', Some(Grave), false),
+        'Á' => ('A', Some(Acute), false),
+        'Â' => ('A', Some(Circumflex), false),
+        'Ã' => ('A', Some(Tilde), false),
+        'Ä' => ('A', Some(Diaeresis), false),
+        'Å' => ('A', Some(Ring), false),
+        'Ç' => ('C', None, true),
+        'È' => ('E', Some(Grave), false),
+        'É' => ('E', Some(Acute), false),
+        'Ê' => ('E', Some(Circumflex), false),
+        'Ë' => ('E', Some(Diaeresis), false),
+        'Ì' => ('I', Some(Grave), false),
+        'Í' => ('I', Some(Acute), false),
+        'Î' => ('I', Some(Circumflex), false),
+        'Ï' => ('I', Some(Diaeresis), false),
+        'Ñ' => ('N', Some(Tilde), false),
+        'Ò' => ('O', Some(Grave), false),
+        'Ó' => ('O', Some(Acute), false),
+        'Ô' => ('O', Some(Circumflex), false),
+        'Õ' => ('O', Some(Tilde), false),
+        'Ö' => ('O', Some(Diaeresis), false),
+        'Ù' => ('U', Some(Grave), false),
+        'Ú' => ('U', Some(Acute), false),
+        'Û' => ('U', Some(Circumflex), false),
+        'Ü' => ('U', Some(Diaeresis), false),
+        'Ý' => ('Y', Some(Acute), false),
+        'à' => ('a', Some(Grave), false),
+        'á' => ('a', Some(Acute), false),
+        'â' => ('a', Some(Circumflex), false),
+        'ã' => ('a', Some(Tilde), false),
+        'ä' => ('a', Some(Diaeresis), false),
+        'å' => ('a', Some(Ring), false),
+        'ç' => ('c', None, true),
+        'è' => ('e', Some(Grave), false),
+        'é' => ('e', Some(Acute), false),
+        'ê' => ('e', Some(Circumflex), false),
+        'ë' => ('e', Some(Diaeresis), false),
+        'ì' => ('i', Some(Grave), false),
+        'í' => ('i', Some(Acute), false),
+        'î' => ('i', Some(Circumflex), false),
+        'ï' => ('i', Some(Diaeresis), false),
+        'ñ' => ('n', Some(Tilde), false),
+        'ò' => ('o', Some(Grave), false),
+        'ó' => ('o', Some(Acute), false),
+        'ô' => ('o', Some(Circumflex), false),
+        'õ' => ('o', Some(Tilde), false),
+        'ö' => ('o', Some(Diaeresis), false),
+        'ù' => ('u', Some(Grave), false),
+        'ú' => ('u', Some(Acute), false),
+        'û' => ('u', Some(Circumflex), false),
+        'ü' => ('u', Some(Diaeresis), false),
+        'ý' => ('y', Some(Acute), false),
+        'ÿ' => ('y', Some(Diaeresis), false),
+        _ => return None,
+    })
+}
+
+/// Latin-1 ligatures, straight letters and punctuation with their own shapes.
+fn latin1_symbol(ch: char) -> Option<[u8; 7]> {
+    let pattern = match ch {
+        '\u{00a0}' | '\u{00ad}' => return Some([0u8; 7]),
+        '¡' => "...../..#../..#../..#../..#../...../..#..",
+        '¢' => "...../..#../.###./#.#../#.#../.###./..#..",
+        '£' => "..##./.#..#/.#.../###../.#.../####./.....",
+        '¤' => "...../..#../.#.#./#...#/.#.#./..#../.....",
+        '¥' => "#...#/#...#/.#.#./#####/..#../#####/..#..",
+        '¦' => "..#../..#../..#../...../..#../..#../..#..",
+        '§' => "...../.###./#..../.###./...#./.###./.....",
+        '¨' => "...../.#.#./...../...../...../...../.....",
+        '©' => "...../.###./#...#/#.#.#/#...#/.###./.....",
+        'ª' => "...../.###./#.#../.###./...../...../.....",
+        '«' => "...../..#../.#..#/#..#./.#..#/..#../.....",
+        '¬' => "...../...../#####/....#/...../...../.....",
+        '®' => "...../.###./#.#.#/#.##./#.#.#/#...#/.###.",
+        '¯' => "...../####./...../...../...../...../.....",
+        '°' => "...../.##../#..#./.##../...../...../.....",
+        '±' => "...../..#../#####/..#../...../#####/.....",
+        '²' => "...../.###./...#./..#../.###./...../.....",
+        '³' => "...../.###./...#./.###./...#./.###./.....",
+        '´' => "...../..#../...../...../...../...../.....",
+        'µ' => "...../...../#..#./#..#./#..#./###../#....",
+        '¶' => "...../.####/##.##/.####/.##../..#../..#..",
+        '·' => "...../...../..#../...../...../...../.....",
+        '¸' => "...../...../...../...../...../..#../.#...",
+        '¹' => "...../..#../.##../..#../.###./...../.....",
+        'º' => "...../.###./#.#.#/.###./...../...../.....",
+        '»' => "...../..#../#..#./.#..#/#..#./..#../.....",
+        '¼' => "..#../.##.#/..#.#/.#..#/#..##/...#./..#.#",
+        '½' => "..#../.##.#/..#.#/.#..#/#.###/....#/..###",
+        '¾' => "..#../.##.#/..#.#/.#..#/#.###/...#./.###.",
+        '¿' => "..#../...../..#../.#.../#...#/.#.#./.....",
+        '×' => "...../#...#/.#.#./..#../.#.#./#...#/.....",
+        '÷' => "...../..#../...../#####/...../..#../.....",
+        'Æ' => "...../.####/#.#../####./#.#../#.#../.....",
+        'æ' => "...../...../.##.#/#.#../.###./#.#../.##.#",
+        'Ð' => "###../#..#./#..#./####./#..#./###../.....",
+        'ð' => "...#./...#./.###./####./#..#./.###./.....",
+        'Ø' => "...#./.##.#/#..##/#.#.#/##..#/.##../.....",
+        'ø' => "...../...../.##.#/#..##/##..#/#.##./.....",
+        'Þ' => "#..../#..../###../#..#./#..#./###../#....",
+        'þ' => "#..../#..../###../#..#./#..#./###../#....",
+        'ß' => "...../.###./#..#./###../#..#./#..#./.##..",
+        _ => return None,
+    };
+    Some(decode_pattern(pattern))
+}
+
+fn latin1_rows(ch: char) -> Option<[u8; 7]> {
+    if !('\u{00a0}'..='\u{00ff}').contains(&ch) {
+        return None;
+    }
+    if let Some((base, accent, cedilla)) = latin1_accented(ch) {
+        return Some(compose_accent(base, accent, cedilla));
+    }
+    latin1_symbol(ch)
+}
+
+/// Seven 5-bit rows for one character; unknown characters render as `?`.
+pub fn glyph_rows(ch: char) -> [u8; 7] {
+    if let Some(rows) = latin1_rows(ch) {
+        return rows;
+    }
+    ascii_glyph(ch)
 }
 
 /// (first inked column, inked width) for one glyph.
@@ -528,7 +708,32 @@ mod tests {
     #[test]
     fn unknown_characters_fall_back_to_question_mark() {
         let prop = TextStyle::proportional(1);
-        assert_eq!(text_size_styled("é", &prop), text_size_styled("?", &prop));
+        assert_eq!(text_size_styled("Ω", &prop), text_size_styled("?", &prop));
         assert_eq!(text_size_styled("é\nΩ", &prop).1, 15);
+    }
+
+    #[test]
+    fn latin1_accented_letters_compose_and_draw() {
+        assert_ne!(glyph_rows('é'), glyph_rows('?'));
+        assert_ne!(glyph_rows('é'), glyph_rows('e'));
+        assert_ne!(glyph_rows('ñ'), glyph_rows('n'));
+        assert_ne!(glyph_rows('ñ'), glyph_rows('ä'));
+        assert_ne!(glyph_rows('Ç'), glyph_rows('C'));
+        assert_eq!(glyph_rows('\u{00a0}'), [0u8; 7]);
+        assert_eq!(glyph_rows('\u{00ad}'), [0u8; 7]);
+        let prop = TextStyle::proportional(1);
+        assert!(text_size_styled("café", &prop).0 > text_size_styled("caf", &prop).0);
+        let mut frame = FrameBuffer::new(8, 8);
+        draw_text_styled(&mut frame, Rect::new(0, 0, 8, 8), "ñ", &prop, Color::WHITE);
+        let (min, max) = inked_columns(&frame);
+        assert!(max >= min);
+    }
+
+    #[test]
+    fn latin1_symbols_have_distinct_glyphs() {
+        for ch in ['¡', '£', '©', '¿', '×', '÷', 'Æ', 'æ', 'Ø', 'ø', 'Þ', 'þ', 'ß', '½'] {
+            assert_ne!(glyph_rows(ch), glyph_rows('?'), "{ch} has its own glyph");
+        }
+        assert_ne!(glyph_rows('Ø'), glyph_rows('O'));
     }
 }

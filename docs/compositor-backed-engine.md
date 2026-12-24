@@ -566,6 +566,15 @@ channel) remain.
   (`line_break_respects_punctuation_nbsp_and_zero_width_controls`,
   `soft_hyphen_breaks_with_a_visible_hyphen`, updated
   `ui_engine_collapses_runs_of_whitespace`) and `t/2105-jawn-web-engine.t`.
+- **A3 text Latin-1 glyph coverage landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` decodes the Latin-1 Supplement:
+  accented upper/lowercase letters compose from their ASCII base with
+  acute/grave/circumflex/diaeresis/tilde/ring accents and cedilla, ligatures
+  and straight letters (`Æ æ Ø ø Ð ð Þ þ ß`) and punctuation/symbols
+  (`¡ ¢ £ ¥ © ® « » ° × ÷ ¼ ½ ¾`) have their own 5x7 shapes, NBSP and soft
+  hyphen are blank, and characters outside the table still fall back to `?`.
+  Tests: `latin1_accented_letters_compose_and_draw`,
+  `latin1_symbols_have_distinct_glyphs` and `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

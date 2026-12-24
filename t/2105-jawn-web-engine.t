@@ -210,6 +210,8 @@ like($doc, qr/A3 floats and clear landed 2026-12-23/,
 	'and records the float/clear slice');
 like($doc, qr/A3 text line-break and whitespace classes landed 2026-12-23/,
 	'and records the text line-break slice');
+like($doc, qr/A3 text Latin-1 glyph coverage landed 2026-12-23/,
+	'and records the Latin-1 glyph slice');
 like($doc, qr/A5 durable profile store landed 2026-12-23/,
 	'and records the durable profile slice');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
@@ -263,6 +265,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text line-break and whitespace classes landed 2026-12-23/,
 	'and records the text line-break slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text Latin-1 glyph coverage landed 2026-12-23/,
+	'and records the Latin-1 glyph slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up');

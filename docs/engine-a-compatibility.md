@@ -143,6 +143,10 @@ is green; their builds are comparisons, not the base.
    soft hyphen are zero-width break points, and break classes keep closing
    punctuation with the preceding run and opening punctuation with the next
    (soft hyphens display a `-` when split).
+   **A3 text Latin-1 glyph coverage landed 2026-12-23:** `jawn-ui` text
+   composes accented Latin-1 letters from ASCII bases with diacritics and
+   shapes the Latin-1 ligatures/symbols; unknown characters still fall back to
+   `?`.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

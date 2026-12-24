@@ -185,6 +185,8 @@ like($doc, qr/Live line bridge landed/,
 	'and the engine-side live line bridge');
 like($doc, qr/Font selection and text shaping landed/,
 	'and records text shaping and font selection');
+like($doc, qr/A3 text Latin-1 glyph coverage landed 2026-12-23/,
+	'and records Latin-1 glyph coverage');
 like($doc, qr/Manager-side Clock stream landed/,
 	'and the Manager-side Clock stream');
 like($doc, qr/First native Clock screen landed/,
@@ -201,13 +203,15 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 4 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 5 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawn-ui passes') or diag($out);
 	like($out, qr/test result: ok\./, 'the scene model tests ran');
+	like($out, qr/latin1_accented_letters_compose_and_draw/,
+		'the Latin-1 glyph tests ran');
 	my $android = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui --features android 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawn-ui --features android passes') or diag($android);
 	like($android, qr/rgba_format_premultiplies_and_honours_stride/, 'the Android conversion tests ran');
