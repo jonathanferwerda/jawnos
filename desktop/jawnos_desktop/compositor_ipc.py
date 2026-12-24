@@ -225,6 +225,20 @@ def page_window_set(window_id, app, desk, x, y, width, height, stack,
     return request(command, path=path)
 
 
+def page_window_fullscreen(window_id, fullscreen, path=None):
+    """Set the reported fullscreen state of one page-window row."""
+    ident = _page_token(window_id)
+    if not ident:
+        return {"ok": False, "error": "bad window"}
+    state = bool(fullscreen)
+    res = request("page-window-fullscreen %s %d" % (
+        ident, 1 if state else 0), path=path)
+    if not res.get("ok"):
+        return {"ok": False,
+                "error": res.get("error") or "could not set page fullscreen"}
+    return {"ok": True, "page_window": ident, "fullscreen": state}
+
+
 def page_action(window_id, action, path=None):
     """Queue one close/minimize/fullscreen action for a page window."""
     ident = _page_token(window_id)

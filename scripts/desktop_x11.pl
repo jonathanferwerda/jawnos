@@ -355,8 +355,10 @@ sub compositor_action_command {
 			if $act eq 'restore';
 		return "page-action $id close" if $act eq 'close_window';
 		return "page-action $id minimize" if $act eq 'minimize';
-		return "page-action $id fullscreen"
-			if $act eq 'maximize' || $act eq 'unmaximize';
+		return $fullscreen ? '' : "page-action $id fullscreen"
+			if $act eq 'maximize';
+		return $fullscreen ? "page-action $id fullscreen" : ''
+			if $act eq 'unmaximize';
 		return undef;
 	}
 	my $id = int($wid // 0);
@@ -1588,7 +1590,10 @@ sub run_selftest {
 	$check->('Compositor page actions queue their page controls',
 		compositor_action_command('close_window', 'window_a', 0, 'page') eq 'page-action window_a close'
 			&& compositor_action_command('minimize', 'window_a', 0, 'page') eq 'page-action window_a minimize'
-			&& compositor_action_command('maximize', 'window_a', 0, 'page') eq 'page-action window_a fullscreen'
+			&& compositor_action_command('maximize', 'window_a', 0, 'page', 0) eq 'page-action window_a fullscreen'
+			&& compositor_action_command('maximize', 'window_a', 0, 'page', 1) eq ''
+			&& compositor_action_command('unmaximize', 'window_a', 0, 'page', 1) eq 'page-action window_a fullscreen'
+			&& compositor_action_command('unmaximize', 'window_a', 0, 'page', 0) eq ''
 			&& compositor_action_command('restore', 'window_a', 1, 'page') eq 'page-action window_a minimize'
 			&& compositor_action_command('restore', 'window_a', 0, 'page') eq 'page-focus window_a');
 	my ($pwin) = parse_compositor_windows({
@@ -1597,13 +1602,15 @@ sub run_selftest {
 			{ kind => 'page', id => 'window_9', app => 'mail', name => 'Inbox',
 			  x => 10, y => 20, w => 300, h => 200, focused => JSON::PP::true,
 			  visible => JSON::PP::true, surface => JSON::PP::true,
+			  fullscreen => JSON::PP::true,
 			  occluded => JSON::PP::false, desk => 1, stack => 5 },
 		],
 	});
 	$check->('Compositor page rows carry surface, visibility and occlusion',
 		@{$pwin} == 1 && $pwin->[0]{'id'} eq 'window_9'
 			&& $pwin->[0]{'kind'} eq 'page' && $pwin->[0]{'surface'} == 1
-			&& $pwin->[0]{'visible'} == 1 && $pwin->[0]{'occluded'} == 0);
+			&& $pwin->[0]{'visible'} == 1 && $pwin->[0]{'occluded'} == 0
+			&& $pwin->[0]{'fullscreen'} == 1);
 	my %status_fields = compositor_status_fields({
 		ok => JSON::PP::true, active_desk => 2, page_surfaces => JSON::PP::true,
 		usable => [ 0, 30, 1366, 738 ],

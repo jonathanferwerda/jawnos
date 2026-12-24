@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7089 - compositor: report page-window fullscreen state and make Guide maximize idempotent
 - v0.1.7088 - office: Writer comments and footnotes notes panel
 - v0.1.7087 - store: decouple invoice paper from receipt_paper switch
 - v0.1.7086 - engine: jawn-web A4.7 jawnjs backend wiring and selection

@@ -109,6 +109,16 @@ like($ipc_c, qr/\\"occluded\\":%s/, 'list reports occluded rows');
 like($ipc_c, qr/\\"page_surfaces\\":true/, 'and the page-surfaces capability');
 like($ipc_c, qr/strcmp\(cmd, "page-windows"\) == 0/, 'page-windows is a command');
 like($ipc_c, qr/strcmp\(cmd, "page-window"\) == 0/, 'page-window is a command');
+like($ipc_c, qr/strcmp\(cmd, "page-window-fullscreen"\) == 0/, 'page-window-fullscreen is a command');
+like($ipc_c, qr/page-window-fullscreen <id> <0\|1>/, 'and documents its grammar');
+like($ipc_c, qr/page_fullscreen_set\(ipc, tokens\[1\], fullscreen != 0\)/, 'it stores the reported state');
+like($ipc_c, qr/page_fullscreen\(ipc, page->id\)/, 'list reports the page fullscreen flag');
+like($ipc_c, qr/page_state_clear\(ipc\);/, 'and page-windows clear resets it');
+like($client, qr/^def page_window_fullscreen\(window_id, fullscreen, path=None\):/m,
+	'the client wraps page-window-fullscreen');
+like($native, qr/page_window_fullscreen\(/, 'page-window reporting sends fullscreen');
+like($native, qr/"fullscreen": bool\(row\.get\("fullscreen", False\)\)/, 'shaping the snapshot fullscreen flag');
+like($page_js, qr/fullscreen: \(el\.hasClass\('window_full_viewport'\)/, 'the page reports its full-viewport state');
 like($ipc_c, qr/page-window <id> <app> <desk> <x> <y> <w> <h> <z> <visible> \[title\]/, 'the page-window grammar is documented');
 like($ipc_c, qr/\\"kind\\":\\"page\\"/, 'list marks page rows');
 like($ipc_c, qr/\\"kind\\":\\"native\\"/, 'and native rows');

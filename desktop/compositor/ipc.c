@@ -17,6 +17,12 @@
 #include <wayland-server-core.h>
 
 #define JW_IPC_LINE_MAX 8192
+#define JW_IPC_PAGE_STATE_MAX 128
+
+struct jw_ipc_page_state {
+	char id[JW_PAGE_ID_MAX];
+	bool fullscreen;
+};
 
 struct jw_ipc {
 	struct wl_display *display;
@@ -25,6 +31,8 @@ struct jw_ipc {
 	char path[256];
 	int listen_fd;
 	struct wl_event_source *source;
+	struct jw_ipc_page_state page_state[JW_IPC_PAGE_STATE_MAX];
+	size_t page_state_count;
 };
 
 struct sbuf {
@@ -173,7 +181,47 @@ static void json_ok_id(struct sbuf *sb, uint32_t id) {
 	sbuf_appendf(sb, "{\"ok\":true,\"id\":%u}\n", (unsigned int)id);
 }
 
-static void json_list(const jw_wm *wm, struct sbuf *sb) {
+static bool page_fullscreen(const struct jw_ipc *ipc, const char *id) {
+	if (ipc == NULL || id == NULL || *id == '\0') {
+		return false;
+	}
+	for (size_t i = 0; i < ipc->page_state_count; i++) {
+		if (strcmp(ipc->page_state[i].id, id) == 0) {
+			return ipc->page_state[i].fullscreen;
+		}
+	}
+	return false;
+}
+
+static bool page_fullscreen_set(struct jw_ipc *ipc, const char *id,
+		bool fullscreen) {
+	if (ipc == NULL || id == NULL || *id == '\0') {
+		return false;
+	}
+	for (size_t i = 0; i < ipc->page_state_count; i++) {
+		if (strcmp(ipc->page_state[i].id, id) == 0) {
+			ipc->page_state[i].fullscreen = fullscreen;
+			return true;
+		}
+	}
+	if (ipc->page_state_count >= JW_IPC_PAGE_STATE_MAX) {
+		return false;
+	}
+	struct jw_ipc_page_state *slot =
+		&ipc->page_state[ipc->page_state_count++];
+	snprintf(slot->id, sizeof(slot->id), "%s", id);
+	slot->fullscreen = fullscreen;
+	return true;
+}
+
+static void page_state_clear(struct jw_ipc *ipc) {
+	if (ipc != NULL) {
+		ipc->page_state_count = 0;
+	}
+}
+
+static void json_list(const struct jw_ipc *ipc, struct sbuf *sb) {
+	const jw_wm *wm = ipc->wm;
 	sbuf_appendf(sb,
 		"{\"ok\":true,\"backend\":\"jawnos-compositor\","
 		"\"page_surfaces\":true,"
@@ -199,14 +247,16 @@ static void json_list(const jw_wm *wm, struct sbuf *sb) {
 				? page->title : page->app_id);
 			sbuf_append(sb, ",\"title\":");
 			sbuf_json_string(sb, page->title);
+			bool fullscreen = page_fullscreen(ipc, page->id);
 				sbuf_appendf(sb,
 				",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
 				"\"floating\":false,\"minimized\":false,"
-				"\"fullscreen\":false,\"focused\":%s,"
+				"\"fullscreen\":%s,\"focused\":%s,"
 				"\"mapped\":%s,\"visible\":%s,\"surface\":%s,"
 				"\"occluded\":%s,\"desk\":%u,\"stack\":%llu}",
 				page->geometry.x, page->geometry.y,
 				page->geometry.width, page->geometry.height,
+				fullscreen ? "true" : "false",
 				page->focused ? "true" : "false",
 				page->visible ? "true" : "false",
 				visible ? "true" : "false",
@@ -362,7 +412,7 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 	}
 	const char *cmd = tokens[0];
 	if (strcmp(cmd, "list") == 0 || strcmp(cmd, "status") == 0) {
-		json_list(ipc->wm, sb);
+		json_list(ipc, sb);
 		return;
 	}
 	if (strcmp(cmd, "outputs") == 0) {
@@ -447,7 +497,29 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 			json_error(sb, "could not clear page windows");
 			return;
 		}
+		page_state_clear(ipc);
 		json_ok(sb);
+		return;
+	}
+	if (strcmp(cmd, "page-window-fullscreen") == 0) {
+		int fullscreen = 0;
+		if (ntok != 3 || !parse_int(tokens[2], &fullscreen)
+				|| (fullscreen != 0 && fullscreen != 1)) {
+			json_error(sb, "usage: page-window-fullscreen <id> <0|1>");
+			return;
+		}
+		if (jw_wm_page_find(ipc->wm, tokens[1]) == NULL) {
+			json_error(sb, "no such page window");
+			return;
+		}
+		if (!page_fullscreen_set(ipc, tokens[1], fullscreen != 0)) {
+			json_error(sb, "could not set page fullscreen");
+			return;
+		}
+		sbuf_append(sb, "{\"ok\":true,\"page_window\":");
+		sbuf_json_string(sb, tokens[1]);
+		sbuf_appendf(sb, ",\"fullscreen\":%s}\n",
+			fullscreen ? "true" : "false");
 		return;
 	}
 	if (strcmp(cmd, "page-window") == 0) {

@@ -261,6 +261,28 @@ class WindowsTests(unittest.TestCase):
         finally:
             fake.close()
 
+    def test_page_window_fullscreen_sends_state(self):
+        fake = FakeCompositor([
+            {"ok": True, "page_window": "window_10", "fullscreen": True},
+            {"ok": True, "page_window": "window_10", "fullscreen": False},
+        ])
+        try:
+            res = compositor_ipc.page_window_fullscreen(
+                "window_10", True, path=fake.path)
+            self.assertEqual(res, {"ok": True, "page_window": "window_10",
+                                   "fullscreen": True})
+            res = compositor_ipc.page_window_fullscreen(
+                "window_10", False, path=fake.path)
+            self.assertFalse(res["fullscreen"])
+            self.assertEqual(fake.requests, [
+                "page-window-fullscreen window_10 1",
+                "page-window-fullscreen window_10 0",
+            ])
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.page_window_fullscreen(
+            "", True)["error"], "bad window")
+
     def test_page_window_refuses_bad_rows(self):
         self.assertEqual(compositor_ipc.page_window_set(
             "", "mail", 1, 0, 0, 10, 10, 1, True)["error"], "bad window")
@@ -444,6 +466,7 @@ class NativeWindowsCompositorTests(unittest.TestCase):
             {"ok": True},
             {"ok": True},
             {"ok": True, "page_window": "window_10"},
+            {"ok": True, "page_window": "window_10", "fullscreen": True},
             {"ok": True, "actions": [
                 {"id": "window_10", "action": "close"},
             ]},
@@ -452,7 +475,7 @@ class NativeWindowsCompositorTests(unittest.TestCase):
             res = native_windows.report_page_windows([
                 {"id": "window_10", "app": "mail", "title": "Inbox",
                  "desk": 2, "x": 40, "y": 70, "w": 500, "h": 400,
-                 "z": 101, "visible": True},
+                 "z": 101, "visible": True, "fullscreen": True},
                 {"id": "", "app": "skip"},
             ], active_desk=2, path=fake.path)
             self.assertEqual(res, {
@@ -463,6 +486,7 @@ class NativeWindowsCompositorTests(unittest.TestCase):
                 "desk 2",
                 "page-windows clear",
                 "page-window window_10 mail 2 40 70 500 400 101 1 Inbox",
+                "page-window-fullscreen window_10 1",
                 "page-actions",
             ])
         finally:

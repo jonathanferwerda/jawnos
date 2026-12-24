@@ -24,10 +24,10 @@ like($desktop, qr/return "page-action \$id close" if \$act eq 'close_window';/,
 	'page close queues the page close action');
 like($desktop, qr/return "page-action \$id minimize" if \$act eq 'minimize';/,
 	'page minimize queues the page minimize action');
-like($desktop, qr/return "page-action \$id fullscreen"/,
-	'and page maximize/unmaximize toggles full viewport');
-like($desktop, qr/\$act eq 'maximize' \|\| \$act eq 'unmaximize';/,
-	'for both maximize and unmaximize');
+like($desktop, qr/return \$fullscreen \? '' : "page-action \$id fullscreen"/,
+	'page maximize skips a redundant full-viewport toggle');
+like($desktop, qr/return \$fullscreen \? "page-action \$id fullscreen" : ''/,
+	'and page unmaximize only toggles when full screen');
 like($desktop, qr/\$minimized \? "page-action \$id minimize" : "page-focus \$id"/,
 	'page restore brings a minimized row back');
 

@@ -114,6 +114,7 @@ def page_window_rows(windows):
             "height": max(0, h),
             "stack": max(0, stack),
             "visible": bool(row.get("visible", row.get("mapped", True))),
+            "fullscreen": bool(row.get("fullscreen", False)),
         })
     return out
 
@@ -141,6 +142,12 @@ def report_page_windows(windows, active_desk=None, path=None):
         if not answer.get("ok"):
             return {"ok": False,
                     "error": answer.get("error") or "could not report page window"}
+        state = compositor_ipc.page_window_fullscreen(
+            row["id"], row["fullscreen"], path=path)
+        if not state.get("ok"):
+            return {"ok": False,
+                    "error": state.get("error")
+                    or "could not report page fullscreen"}
         reported += 1
     return {"ok": True, "reported": reported,
             "actions": compositor_ipc.page_actions(path=path)}

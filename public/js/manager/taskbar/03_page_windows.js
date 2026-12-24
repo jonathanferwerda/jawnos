@@ -98,6 +98,7 @@ function jawnosPageWindowsSnapshot() {
 			h: rect.h,
 			z: z,
 			visible: visible,
+			fullscreen: (el.hasClass('window_full_viewport') || el.hasClass('full_app_window')) ? 1 : 0,
 			stamp: String(el.attr('timestamp') || ''),
 			terminal_id: String(el.attr('data-terminal-id') || ''),
 			window_id: String(el.attr('data-window-id') || '')
