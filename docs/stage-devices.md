@@ -540,7 +540,7 @@ and runs.
 | `/manager/stage/devices` | GET | the stored device registry |
 | `/manager/stage/device` | POST | create/update one device (`device` is a JSON object) |
 | `/manager/stage/device/command` | POST | one capability write (`device`, optional `room`, `capability`, `value`) |
-| `/manager/stage/delete` | POST | delete one record (`kind` = `scene`/`mode`/`device`, `name` or `uuid`, optional `room`) |
+| `/manager/stage/delete` | POST | delete one record (`kind` = `scene`/`mode`/`device`/`run`, `name` or `uuid`, optional `room`; a run is uuid-only and this machine's) |
 | `/manager/stage/ir` | GET | the IR endpoints, their pins, reachability and stored remotes |
 | `/manager/stage/ir/learn` | POST | start a Pico learn window (`endpoint`, `pin`, `ms`) |
 | `/manager/stage/ir/save` | POST | name a capture or save a raw/NEC code (`endpoint`, `name`, `seq` or `protocol=NEC`/`address`/`command`/`bits`/`repeats`, optional `from`) |

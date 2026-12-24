@@ -11,7 +11,8 @@ no caller moved:
 | `stage_scene_seed` | the three sample scenes |
 | `stage_scene_list` / `get` / `save` / `delete` | scene catalogue, lookup, create/update, delete |
 | `stage_mode_list` / `get` / `save` / `delete` | stored mode catalogue |
-| `stage_run_list` / `save` | this machine's run history |
+| `stage_run_list` / `save` / `delete` | this machine's run history and its durable delete |
+| `stage_run_keep` / `stage_run_keep_set` | read/set the bounded per-machine retention (`run_keep`, 1–200, default 20) |
 | `stage_device_list` / `get` / `save` / `delete` | device registry, lookup, create/update, delete |
 | `stage_store_machine` | the signatorial a run belongs to |
 
@@ -107,11 +108,11 @@ runs before the boot migration still works.
 
 ## Delete and tombstones
 
-Each delete sits behind the same table-backed API: `stage_scene_delete` and
-`stage_mode_delete` in `lib/JawnOS/Stage/Store.pm`, `stage_device_delete` in
+Each delete sits behind the same table-backed API: `stage_scene_delete`,
+`stage_mode_delete` and `stage_run_delete` in `lib/JawnOS/Stage/Store.pm`, and `stage_device_delete` in
 `lib/JawnOS/Stage/Devices.pm`, reached through
-`POST /manager/stage/delete` (`kind` = `scene`/`mode`/`device`, plus `name` or
-`uuid`, and an optional `room`). The page itself is unchanged.
+`POST /manager/stage/delete` (`kind` = `scene`/`mode`/`device`/`run`, plus `name` or
+`uuid`, and an optional `room`). A run is deleted by `uuid` on this machine only. The page itself is unchanged.
 
 - The target is found by `uuid`, or by name; a room narrows a scene or device.
 - The delete writes a durable `single` tombstone into `sync_log`
@@ -127,6 +128,8 @@ Each delete sits behind the same table-backed API: `stage_scene_delete` and
   second tombstone. An unknown record with no tombstone is an error.
 - A read honours the tombstone as well: a stored row whose uuid is tombstoned is
   skipped, and a legacy settings row or seed whose name is tombstoned is skipped.
+
+Runs are history, and their delete is narrower: `stage_run_delete` takes a run `uuid`, refuses a run owned by another machine, writes the same durable `sync_log` tombstone (`tbl` = `stage_run`) before removing the row, and answers an idempotent second delete with `already => 1`. Retention is the `stage` setting `run_keep` (1–200, default 20): `stage_run_save` trims this machine's history to the newest count, and `stage_run_keep`/`stage_run_keep_set` read and validate it. The legacy run backfill is skipped once any `stage_run` tombstone exists, so deleting the last run does not re-import the old settings list (`docs/stage-roadmap.md` §16 item 5).
 
 ### The seeded scene
 
@@ -211,3 +214,4 @@ settings row except that one-time backfill.
   normalization, partial save, version and stale refusal, the drivers, the
   page/routes, and device delete by name/uuid with an idempotent second call.
 - `t/748-stage-tables.t` — schema shape, columns, indexes and sync discovery.
+- `t/stage-run-delete.t` — run delete by uuid with a durable `stage_run` tombstone, an idempotent second delete, refusal of another machine's run, the bounded `run_keep` retention setting (1–200, default 20), and the page's Delete run control, route and help topic.
