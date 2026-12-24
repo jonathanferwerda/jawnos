@@ -306,6 +306,11 @@ is green; their builds are comparisons, not the base.
    `src/dom_bindings.rs` adds `value`/`checked`/`disabled`/`name`/`type`/
    `form`/`elements` properties, `focus()`/`blur()`, `document.activeElement`
    and the `__jawn_dom_*` host functions behind them.
+   **A2 DOM classList, dataset, style and closest landed 2026-12-23:**
+   `src/dom_bindings.rs` adds the class-list host functions,
+   `__jawn_dom_closest` and `__jawn_dom_attr_names`; the shim builds element
+   `classList`, `dataset` (camelCase `data-*`), `style` (`cssText` and
+   `getPropertyValue`/`setProperty`/`removeProperty`) and `closest()`.
    **A5 XHR timeout and withCredentials landed 2026-12-23:** `src/xhr.rs` adds
    async `timeout` (fired before connect or mid-stream via `send_async_at`/
    `pump_at`) and `withCredentials` mapped to `Credentials::Include`.

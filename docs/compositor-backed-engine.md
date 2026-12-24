@@ -1030,6 +1030,18 @@ channel) remain.
   `document.activeElement` to `DOM_SHIM_JS`. Tests: the crate's
   `form_state_and_focus_host_functions_update_the_dom` and
   `t/2105-jawn-web-engine.t`.
+- **A2 DOM classList, dataset, style and closest landed 2026-12-23:**
+  `src/dom_bindings.rs` adds `__jawn_dom_attr_names`,
+  `__jawn_dom_class_list`/`has_class`/`add_class`/`remove_class`/
+  `toggle_class` and `__jawn_dom_closest` host functions; `DOM_SHIM_JS` builds
+  element `classList` (`add`/`remove`/`toggle`/`contains`/`replace`/`item` and
+  `length`/`value`), `dataset` (camelCase `data-*` attributes, a Proxy when
+  available), `style` (`cssText`, `getPropertyValue`/`setProperty`/
+  `removeProperty`, property access) and `closest()`. `classList` keeps the
+  class attribute in sync (emptying removes it) and `closest()` walks element
+  ancestors with the live selector matcher. Tests: the crate's
+  `class_list_attr_names_and_closest_host_functions_drive_the_dom` and
+  `t/2105-jawn-web-engine.t`.
 - **A1 real app ports landed 2026-12-23:** Music
   (`lib/JawnOS/Domain/UiMusic.pm`), Weather (`UiWeather.pm`) and Store
   (`UiStore.pm`) register protocol screens beside Clock. Music shows the

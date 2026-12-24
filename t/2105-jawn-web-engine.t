@@ -522,6 +522,8 @@ SKIP: {
 		'the persistent cache test ran');
 	like($out, qr/grid_columns_place_items_and_fr_tracks_split_space/,
 		'the grid layout tests ran');
+	like($out, qr/class_list_attr_names_and_closest_host_functions_drive_the_dom/,
+		'the DOM classList/dataset/closest tests ran');
 }
 
 SKIP: {
@@ -580,5 +582,12 @@ like(read_file("$root/docs/compositor-backed-engine.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 positioning landed 2026-12-23/,
 	'and the acceptance plan records positioning');
+
+# DOM classList/dataset/style/closest slice.
+like($doc, qr/DOM classList, dataset, style and closest landed 2026-12-23/,
+	'and records the DOM classList/dataset/closest slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/DOM classList, dataset, style and closest landed 2026-12-23/,
+	'and records the DOM classList/dataset/closest slice');
 
 done_testing();

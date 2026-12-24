@@ -63,6 +63,9 @@ pub const DOM_SHIM_JS: &str = r#"
         return value === null || value === undefined ? '' : String(value);
       },
       set className(value) { __jawn_dom_set_attr(id, 'class', String(value)); },
+      get classList() { return classListFor(id); },
+      get dataset() { return datasetFor(id); },
+      get style() { return styleFor(id); },
       get textContent() { return String(__jawn_dom_text_content(id)); },
       set textContent(value) { __jawn_dom_set_text_content(id, String(value)); },
       get innerHTML() { return String(__jawn_dom_inner_html(id)); },
@@ -106,6 +109,9 @@ pub const DOM_SHIM_JS: &str = r#"
       remove: function () { __jawn_dom_remove(id); },
       cloneNode: function (deep) { return wrap(__jawn_dom_clone_node(id, !!deep)); },
       matches: function (selector) { return !!__jawn_dom_matches(id, String(selector)); },
+      closest: function (selector) {
+        return wrap(__jawn_dom_closest(id, String(selector)));
+      },
       querySelector: function (selector) {
         return wrap(__jawn_dom_query_selector(id, String(selector)));
       },
@@ -171,6 +177,213 @@ pub const DOM_SHIM_JS: &str = r#"
     };
     wrappers[id] = node;
     return node;
+  }
+
+  function classListFor(id) {
+    function tokens() { return JSON.parse(String(__jawn_dom_class_list(id))); }
+    function join(list) { __jawn_dom_set_attr(id, 'class', list.join(' ')); }
+    return {
+      get length() { return tokens().length; },
+      get value() {
+        var value = __jawn_dom_get_attr(id, 'class');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set value(value) { __jawn_dom_set_attr(id, 'class', String(value)); },
+      item: function (index) {
+        var list = tokens();
+        return index >= 0 && index < list.length ? list[index] : null;
+      },
+      contains: function (name) { return !!__jawn_dom_has_class(id, String(name)); },
+      add: function () {
+        var list = tokens();
+        for (var i = 0; i < arguments.length; i++) {
+          var name = String(arguments[i]).trim();
+          if (name && list.indexOf(name) < 0) list.push(name);
+        }
+        join(list);
+      },
+      remove: function () {
+        var drop = [];
+        for (var i = 0; i < arguments.length; i++) drop.push(String(arguments[i]).trim());
+        join(tokens().filter(function (token) { return drop.indexOf(token) < 0; }));
+      },
+      toggle: function (name, force) {
+        var key = String(name).trim();
+        if (!key) return false;
+        if (arguments.length > 1) return !!__jawn_dom_toggle_class(id, key, !!force);
+        return !!__jawn_dom_toggle_class(id, key);
+      },
+      replace: function (oldName, newName) {
+        var list = tokens();
+        var at = list.indexOf(String(oldName));
+        if (at < 0) return false;
+        list[at] = String(newName);
+        join(list);
+        return true;
+      },
+      toString: function () { return this.value; }
+    };
+  }
+
+  function dataAttrFromKey(key) {
+    return 'data-' + String(key).replace(/[A-Z]/g, function (ch) {
+      return '-' + ch.toLowerCase();
+    });
+  }
+
+  function keyFromDataAttr(attr) {
+    return String(attr).slice(5).replace(/-([a-z])/g, function (_, ch) {
+      return ch.toUpperCase();
+    });
+  }
+
+  function datasetFor(id) {
+    var target = {};
+    var attrs = JSON.parse(String(__jawn_dom_attr_names(id)));
+    for (var i = 0; i < attrs.length; i++) {
+      if (attrs[i].indexOf('data-') !== 0) continue;
+      (function (name) {
+        Object.defineProperty(target, keyFromDataAttr(name), {
+          get: function () {
+            var value = __jawn_dom_get_attr(id, name);
+            return value === null || value === undefined ? undefined : String(value);
+          },
+          set: function (value) { __jawn_dom_set_attr(id, name, String(value)); },
+          enumerable: true,
+          configurable: true
+        });
+      })(attrs[i]);
+    }
+    if (typeof Proxy !== 'function') return target;
+    return new Proxy(target, {
+      get: function (t, key) {
+        if (key in t || typeof key === 'symbol') return t[key];
+        var value = __jawn_dom_get_attr(id, dataAttrFromKey(key));
+        return value === null || value === undefined ? undefined : String(value);
+      },
+      set: function (t, key, value) {
+        if (key in t && !(dataAttrFromKey(key) && __jawn_dom_has_attr(id, dataAttrFromKey(key)))) {
+          t[key] = value;
+          return true;
+        }
+        __jawn_dom_set_attr(id, dataAttrFromKey(key), String(value));
+        return true;
+      },
+      has: function (t, key) {
+        return key in t || !!__jawn_dom_has_attr(id, dataAttrFromKey(key));
+      },
+      deleteProperty: function (t, key) {
+        if (key in t) delete t[key];
+        __jawn_dom_remove_attr(id, dataAttrFromKey(key));
+        return true;
+      },
+      ownKeys: function () {
+        return JSON.parse(String(__jawn_dom_attr_names(id)))
+          .filter(function (name) { return name.indexOf('data-') === 0; })
+          .map(keyFromDataAttr);
+      },
+      getOwnPropertyDescriptor: function (t, key) {
+        if (key in t) return Object.getOwnPropertyDescriptor(t, key);
+        var value = __jawn_dom_get_attr(id, dataAttrFromKey(key));
+        if (value === null || value === undefined) return undefined;
+        return { value: String(value), writable: true, enumerable: true, configurable: true };
+      }
+    });
+  }
+
+  function parseStyleText(text) {
+    var entries = [];
+    var parts = String(text || '').split(';');
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i].trim();
+      if (!part) continue;
+      var at = part.indexOf(':');
+      if (at < 0) continue;
+      var name = part.slice(0, at).trim();
+      var value = part.slice(at + 1).trim();
+      if (name && value) entries.push({ name: name, value: value });
+    }
+    return entries;
+  }
+
+  function serializeStyle(entries) {
+    return entries.map(function (entry) {
+      return entry.name + ': ' + entry.value;
+    }).join('; ');
+  }
+
+  function styleFor(id) {
+    function entries() {
+      var raw = __jawn_dom_get_attr(id, 'style');
+      return parseStyleText(raw === null || raw === undefined ? '' : String(raw));
+    }
+    function store(list) {
+      if (list.length) __jawn_dom_set_attr(id, 'style', serializeStyle(list));
+      else if (__jawn_dom_has_attr(id, 'style')) __jawn_dom_remove_attr(id, 'style');
+    }
+    function find(list, name) {
+      var lower = String(name).trim().toLowerCase();
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].name.toLowerCase() === lower) return i;
+      }
+      return -1;
+    }
+    var api = {
+      get cssText() {
+        var value = __jawn_dom_get_attr(id, 'style');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set cssText(value) { __jawn_dom_set_attr(id, 'style', String(value)); },
+      getPropertyValue: function (name) {
+        var list = entries();
+        var at = find(list, name);
+        return at < 0 ? '' : list[at].value;
+      },
+      setProperty: function (name, value, priority) {
+        var key = String(name).trim().toLowerCase();
+        if (!key) return;
+        var list = entries();
+        var at = find(list, key);
+        var text = value === null || value === undefined ? '' : String(value).trim();
+        if (!text) {
+          if (at >= 0) list.splice(at, 1);
+          store(list);
+          return;
+        }
+        if (priority && String(priority).toLowerCase() === 'important'
+            && text.toLowerCase().indexOf('!important') < 0) {
+          text += ' !important';
+        }
+        if (at >= 0) list[at] = { name: key, value: text };
+        else list.push({ name: key, value: text });
+        store(list);
+      },
+      removeProperty: function (name) {
+        var list = entries();
+        var at = find(list, name);
+        if (at < 0) return '';
+        var old = list[at].value;
+        list.splice(at, 1);
+        store(list);
+        return old;
+      },
+      toString: function () { return this.cssText; }
+    };
+    if (typeof Proxy !== 'function') return api;
+    return new Proxy(api, {
+      get: function (target, prop) {
+        if (prop in target || typeof prop === 'symbol') return target[prop];
+        return target.getPropertyValue(String(prop));
+      },
+      set: function (target, prop, value) {
+        if (prop in target || typeof prop === 'symbol') {
+          target[prop] = value;
+          return true;
+        }
+        target.setProperty(String(prop), value);
+        return true;
+      }
+    });
   }
 
   function Event(type, init) {
@@ -455,6 +668,40 @@ fn title_node(dom: &Dom) -> Option<NodeId> {
         .find(|&node| dom.tag(node) == Some("title"))
 }
 
+fn json_string_list(values: &[String]) -> String {
+    let mut out = String::from("[");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        push_json_string(&mut out, value);
+    }
+    out.push(']');
+    out
+}
+
+fn class_tokens(dom: &Dom, node: NodeId) -> Vec<String> {
+    dom.attr(node, "class")
+        .map(|value| value.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn set_class_tokens(dom: &mut Dom, node: NodeId, tokens: &[String]) -> Result<bool, JsError> {
+    let before = dom.attr(node, "class").unwrap_or("").to_string();
+    let after = tokens.join(" ");
+    if before == after {
+        return Ok(false);
+    }
+    if after.is_empty() {
+        dom.remove_attribute(node, "class")
+            .map_err(|error| JsError::new(error.to_string()))?;
+    } else {
+        dom.set_attribute(node, "class", &after)
+            .map_err(|error| JsError::new(error.to_string()))?;
+    }
+    Ok(true)
+}
+
 macro_rules! dom_host {
     ($runtime:expr, $slot:expr, $name:literal, |$dom:ident, $args:ident| $body:expr) => {{
         let slot = $slot.clone();
@@ -713,6 +960,80 @@ pub(crate) fn install_dom_host_functions(
         let found = class_nodes(dom, root, &classes);
         Ok(JsValue::String(ids_json(&found)))
     });
+    dom_host!(runtime, slot, "__jawn_dom_attr_names", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let names: Vec<String> = dom
+            .attrs(node)
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        Ok(JsValue::String(json_string_list(&names)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_class_list", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(json_string_list(&class_tokens(dom, node))))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_has_class", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let name = arg_str(args, 1, "class name")?;
+        Ok(JsValue::Bool(class_tokens(dom, node).iter().any(|token| *token == name)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_add_class", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let name = arg_str(args, 1, "class name")?.trim().to_string();
+        if name.is_empty() {
+            return Ok(JsValue::Bool(false));
+        }
+        let mut tokens = class_tokens(dom, node);
+        if tokens.iter().any(|token| *token == name) {
+            return Ok(JsValue::Bool(false));
+        }
+        tokens.push(name);
+        Ok(JsValue::Bool(set_class_tokens(dom, node, &tokens)?))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_remove_class", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let name = arg_str(args, 1, "class name")?;
+        let mut tokens = class_tokens(dom, node);
+        let before = tokens.len();
+        tokens.retain(|token| token != &name);
+        if tokens.len() == before {
+            return Ok(JsValue::Bool(false));
+        }
+        Ok(JsValue::Bool(set_class_tokens(dom, node, &tokens)?))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_toggle_class", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let name = arg_str(args, 1, "class name")?.trim().to_string();
+        if name.is_empty() {
+            return Ok(JsValue::Bool(false));
+        }
+        let mut tokens = class_tokens(dom, node);
+        let has = tokens.iter().any(|token| *token == name);
+        let want = if args.len() > 2 { arg_bool(args, 2) } else { !has };
+        if want == has {
+            return Ok(JsValue::Bool(has));
+        }
+        if want {
+            tokens.push(name);
+        } else {
+            tokens.retain(|token| *token != name);
+        }
+        set_class_tokens(dom, node, &tokens)?;
+        Ok(JsValue::Bool(want))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_closest", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let selector = arg_str(args, 1, "selector")?;
+        let mut current = Some(node);
+        while let Some(id) = current {
+            if dom.is_element(id) && dom.matches(id, &selector) {
+                return Ok(JsValue::Number(id as f64));
+            }
+            current = dom.parent(id);
+        }
+        Ok(JsValue::Number(-1.0))
+    });
     dom_host!(runtime, slot, "__jawn_dom_value", |dom, args| {
         let node = arg_id(args, 0, "node")?;
         Ok(JsValue::String(dom.value(node).unwrap_or_default()))
@@ -925,6 +1246,101 @@ mod tests {
             JsValue::Bool(true)
         );
         assert_eq!(dom.active_element(), None);
+        drop(guard);
+    }
+
+    #[test]
+    fn class_list_attr_names_and_closest_host_functions_drive_the_dom() {
+        let mut dom = Dom::parse(
+            "<div id=\"outer\" class=\"a b\" data-role=\"card\">\
+             <span id=\"inner\" class=\"a\">x</span></div>",
+        );
+        let mut runtime = RecordingRuntime::new();
+        let guard = install_dom_host_functions(&mut dom, "https://example.test/", &mut runtime)
+            .unwrap();
+        assert!(runtime.evals[0].contains("__jawn_dom_closest"));
+        assert!(runtime.evals[0].contains("classList"));
+        assert!(runtime.evals[0].contains("dataset"));
+        assert!(runtime.evals[0].contains("setProperty"));
+        let outer = dom.get_element_by_id("outer").unwrap();
+        let inner = dom.get_element_by_id("inner").unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_class_list", &[(outer as f64).into()])
+                .unwrap(),
+            JsValue::String("[\"a\",\"b\"]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_has_class", &[(outer as f64).into(), "b".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_remove_class", &[(outer as f64).into(), "a".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.attr(outer, "class"), Some("b"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_add_class", &[(outer as f64).into(), "c".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.attr(outer, "class"), Some("b c"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_toggle_class", &[(outer as f64).into(), "c".into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(dom.attr(outer, "class"), Some("b"));
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_toggle_class",
+                    &[(outer as f64).into(), "c".into(), true.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.attr(outer, "class"), Some("b c"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_remove_class", &[(inner as f64).into(), "a".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.attr(inner, "class"), None);
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_attr_names", &[(outer as f64).into()])
+                .unwrap(),
+            JsValue::String("[\"id\",\"class\",\"data-role\"]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_closest", &[(inner as f64).into(), ".c".into()])
+                .unwrap()
+                .as_f64(),
+            Some(outer as f64)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_closest", &[(inner as f64).into(), "span".into()])
+                .unwrap()
+                .as_f64(),
+            Some(inner as f64)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_closest", &[(inner as f64).into(), "table".into()])
+                .unwrap()
+                .as_f64(),
+            Some(-1.0)
+        );
         drop(guard);
     }
 

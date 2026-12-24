@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7016 - engine: jawn-web DOM classList, dataset, style and closest
 - v0.1.7015 - engine: jawn-web A2 input event inputType and data fields
 - v0.1.7014 - intelligence: live claim board chart in Agents
 - v0.1.7013 - compositor: app-time watcher ignores hidden, minimized and unmapped focused rows
