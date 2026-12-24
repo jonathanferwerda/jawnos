@@ -252,6 +252,11 @@ sub office_document_list {
 		push @where, "$key = ?";
 		push @args, $filter->{$key};
 	}
+	# Templates are office_document rows with status 'template'; the saved
+	# document picker and the Guide list do not show them unless asked.
+	unless (defined $filter->{'status'} && length $filter->{'status'}) {
+		push @where, "coalesce(status, '') != 'template'" unless $filter->{'include_templates'};
+	}
 	my $sql = 'select * from office_document';
 	$sql .= ' where ' . join(' and ', @where) if @where;
 	$sql .= ' order by modified desc, rowid desc';
@@ -363,6 +368,72 @@ sub office_document_search {
 		};
 	}
 	return { ok => 1, term => $q, count => scalar @matches, documents => \@matches };
+}
+
+# --- templates --------------------------------------------------------------
+# A template is an office_document row with status 'template'. It carries the
+# same kind and model as the document it was saved from; creating a document
+# from it copies the model into a fresh active row (the template stays put).
+sub office_template_list {
+	my ($filter) = @_;
+	$filter = {} unless ref $filter eq 'HASH';
+	my %wanted = %{ $filter };
+	$wanted{'status'} = 'template';
+	$wanted{'include_templates'} = 1;
+	return office_document_list(\%wanted);
+}
+
+sub _template_title {
+	my ($title, $fallback) = @_;
+	$title = '' if !defined $title || ref $title;
+	$title =~ s/^\s+|\s+$//g;
+	$title = $fallback if !length $title && defined $fallback && !ref $fallback;
+	$title = '' unless defined $title && !ref $title;
+	$title =~ s/[\x00-\x1f]+//g;
+	$title = substr($title, 0, 255);
+	return length $title ? $title : 'Untitled document';
+}
+
+sub office_document_save_template {
+	my ($uuid, $title) = @_;
+	_ensure_schema();
+	my $doc = (defined $uuid && !ref $uuid && length $uuid) ? office_document_get($uuid) : undef;
+	return { ok => 0, not_found => 1, error => 'no such document' } unless $doc;
+	return { ok => 0, error => 'a private document cannot be saved as a template' }
+		if ($doc->{'visibility'} // '') eq 'private';
+	my $clean = _template_title($title, $doc->{'title'});
+	my $created = office_document_create({
+		kind        => $doc->{'kind'},
+		title       => $clean,
+		status      => 'template',
+		source      => 'template',
+		source_uuid => $doc->{'uuid'},
+		model       => (eval { decode_json(encode_json($doc->{'model'} // {})) } || {}),
+		summary     => 'template from ' . ($doc->{'title'} // 'document'),
+	});
+	return { ok => 0, error => $created->{'error'} || 'the template could not be saved' } unless $created->{'ok'};
+	return { ok => 1, uuid => $created->{'uuid'}, kind => $doc->{'kind'}, title => $clean, version => 1 };
+}
+
+sub office_document_new_from_template {
+	my ($template_uuid, $title) = @_;
+	_ensure_schema();
+	my $template = (defined $template_uuid && !ref $template_uuid && length $template_uuid)
+		? office_document_get($template_uuid) : undef;
+	return { ok => 0, not_found => 1, error => 'no such template' } unless $template;
+	return { ok => 0, error => 'that document is not a template' }
+		unless ($template->{'status'} // '') eq 'template';
+	my $clean = _template_title($title, $template->{'title'});
+	my $created = office_document_create({
+		kind        => $template->{'kind'},
+		title       => $clean,
+		source      => 'template',
+		source_uuid => $template->{'uuid'},
+		model       => (eval { decode_json(encode_json($template->{'model'} // {})) } || {}),
+		summary     => 'from template ' . ($template->{'title'} // ''),
+	});
+	return { ok => 0, error => $created->{'error'} || 'the document could not be created from the template' } unless $created->{'ok'};
+	return { ok => 1, uuid => $created->{'uuid'}, kind => $template->{'kind'}, title => $clean, version => 1 };
 }
 
 sub office_document_save {

@@ -298,6 +298,12 @@
 	}
 	#office .office_folder { font-size: 12px; opacity: .72; padding: 2px 0 4px; }
 	#office .office_retention { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 0 0 4px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+	#office .office_templates { border-bottom: 1px solid var(--line); margin-bottom: 6px; padding-bottom: 6px; display: flex; flex-direction: column; gap: 4px; }
+	#office .office_templates_head { font-size: 12px; opacity: .72; }
+	#office #office_template_list { display: flex; flex-direction: column; gap: 3px; }
+	#office .office_template_row, #office #office_template_save { text-align: left; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 4px 8px; font: inherit; font-size: 12px; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_template_row:hover, #office #office_template_save:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_template_row span { display: block; font-size: 10px; opacity: .66; }
 	#office .office_retention input { width: 4.5em; box-sizing: border-box; font: inherit; color: var(--ink); background: var(--panel-2, var(--panel)); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
 	#office .office_retention span { opacity: .72; }
 	#office #office_files { display: flex; flex-direction: column; gap: 3px; }
@@ -364,6 +370,11 @@
 				<input id="office_retention" type="number" min="5" max="500" step="1" value="<%= $retention || 50 %>" aria-label="<%= &subs::ui('Revisions kept per document') %>">
 				<span><%= &subs::ui('per document') %></span>
 			</label>
+			<div class="office_templates">
+				<div class="office_templates_head"><%= &subs::ui('Templates') %></div>
+				<div id="office_template_list"></div>
+				<button id="office_template_save" type="button" class="hover" hint="<%= &subs::ui('Save this document as a template') %>"><%= &subs::ui('Save as template') %></button>
+			</div>
 			<div class="office_folder"><%= &subs::ui('Files in') %> <%= $folder_name %></div>
 			<div id="office_files">
 				<% for my $f ( @{ $files || [] } ) { %>

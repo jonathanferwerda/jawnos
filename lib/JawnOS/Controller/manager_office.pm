@@ -2298,6 +2298,68 @@ sub action_99976 {
 # the document that names it. The same private-document guard as the model
 # routes applies; a sealed name is never served, and the path must stay inside
 # the house roots. No listing, no guessing: only a row that exists.
+# GET /manager/office_app/templates — saved office templates, optional kind.
+sub action_99986 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $kind = $c->param('kind') // '';
+	$kind = '' if ref $kind || $kind !~ /^(?:writer|sheet|slides)$/;
+	my $templates = JawnOS::Office::Store::office_template_list(length $kind ? { kind => $kind } : {});
+	$c->render(json => { status => 'ok', templates => $templates });
+}
+
+# POST /manager/office_app/template — save an existing document as a template.
+sub action_99987 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	unless (!ref $uuid && length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid is required');
+		return;
+	}
+	my $result = JawnOS::Office::Store::office_document_save_template($uuid, $c->param('title'));
+	if ($result->{'not_found'}) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	unless ($result->{'ok'}) {
+		$office_fail->($c, 400, 'invalid', $result->{'error'} || 'the template could not be saved');
+		return;
+	}
+	$c->render(json => { status => 'ok', %{$result} });
+}
+
+# POST /manager/office_app/template_new — a fresh document from a template.
+sub action_99988 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	unless (!ref $uuid && length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'a template uuid is required');
+		return;
+	}
+	my $result = JawnOS::Office::Store::office_document_new_from_template($uuid, $c->param('title'));
+	if ($result->{'not_found'}) {
+		$office_fail->($c, 404, 'not_found', 'no such template');
+		return;
+	}
+	unless ($result->{'ok'}) {
+		$office_fail->($c, 400, 'invalid', $result->{'error'} || 'the document could not be created');
+		return;
+	}
+	$office_file_activity->($c, 'create', $result->{'uuid'});
+	$c->render(json => { status => 'ok', %{$result} });
+}
+
 # GET /manager/office_app/search?q=...
 #
 # Search house documents by title and their model text. A private document is

@@ -18,10 +18,128 @@ $(document).on('click', '.office_tab', function() {
 // The loose-files list lives in the ribbon now: hidden until Files is
 // pressed, then shown as a panel over the preview; choosing a file closes it.
 $(document).on('click', '#office_files_toggle', function() {
-	officeWindowBind(this);
+	var win = officeWindowBind(this);
 	var root = officeRoot();
 	var open = root.toggleClass('files_open').hasClass('files_open');
 	$(this).attr('aria-expanded', open ? 'true' : 'false');
+	if (open) { officeTemplatePopulate(win); }
+});
+
+// Templates are house documents with status 'template'. The Files panel lists
+// them and creates a fresh document from one; Save as template copies the open
+// document's model into a new template.
+function officeTemplateCurrentDoc() {
+	if (typeof officeSheetEdit !== 'undefined' && officeSheetEdit && officeSheetEdit.uuid) {
+		return { uuid: officeSheetEdit.uuid, kind: 'sheet', title: officeSheetEdit.title || '' };
+	}
+	if (typeof officeWriterEdit !== 'undefined' && officeWriterEdit && officeWriterEdit.uuid) {
+		return { uuid: officeWriterEdit.uuid, kind: 'writer', title: officeWriterEdit.title || '' };
+	}
+	if (typeof officeSlidesEdit !== 'undefined' && officeSlidesEdit && officeSlidesEdit.uuid) {
+		return { uuid: officeSlidesEdit.uuid, kind: 'slides', title: officeSlidesEdit.title || '' };
+	}
+	return null;
+}
+
+function officeTemplatePaint(response, win) {
+	var box = officePick('#office_template_list');
+	if (!box.length) { return; }
+	box.empty();
+	var templates = response && Array.isArray(response.templates) ? response.templates : [];
+	if (!templates.length) {
+		box.append($('<div>', { 'class': 'office_templates_head', text: jawnosT('No templates yet.') }));
+		officeWindowBind(win);
+		return;
+	}
+	templates.forEach(function(tpl) {
+		if (!tpl || !tpl.uuid) { return; }
+		var row = $('<button>', {
+			type: 'button',
+			'class': 'office_template_row hover',
+			'data-uuid': tpl.uuid,
+			'data-kind': tpl.kind || '',
+			'data-title': tpl.title || ''
+		});
+		row.append($('<strong>', { text: tpl.title || jawnosT('Untitled document') }));
+		row.append($('<span>', { text: tpl.kind || '' }));
+		box.append(row);
+	});
+	officeWindowBind(win);
+}
+
+function officeTemplatePopulate(win) {
+	var w = officeWindowBind(win);
+	$.ajax({
+		url: '/manager/office_app/templates',
+		type: 'GET',
+		dataType: 'json',
+		success: function(response) {
+			officeTemplatePaint(response, w);
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The templates could not be read.');
+			officeStatus(message, true, w);
+		}
+	});
+}
+
+$(document).on('click', '#office_template_save', function() {
+	var win = officeWindowBind(this);
+	var doc = officeTemplateCurrentDoc();
+	if (!doc) {
+		officeStatus(jawnosT('Open a house document first.'), true, win);
+		return;
+	}
+	jawnosPrompt(jawnosT('Template title'), doc.title || '', function(title) {
+		$.ajax({
+			url: '/manager/office_app/template',
+			type: 'POST',
+			dataType: 'json',
+			data: { uuid: doc.uuid, title: title || '' },
+			success: function(response) {
+				officeWindowBind(win);
+				if (response && response.status === 'ok') {
+					officeStatus(jawnosT('Saved as a template.'), false, win);
+					officeTemplatePopulate(win);
+				}
+				else {
+					officeStatus((response && response.error) || jawnosT('The template could not be saved.'), true, win);
+				}
+			},
+			error: function(xhr) {
+				officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The template could not be saved.'), true, win);
+			}
+		});
+	});
+});
+
+$(document).on('click', '.office_template_row', function() {
+	var win = officeWindowBind(this);
+	var uuid = String($(this).attr('data-uuid') || '');
+	var kind = String($(this).attr('data-kind') || '');
+	var suggested = String($(this).attr('data-title') || '');
+	if (!uuid) { return; }
+	jawnosPrompt(jawnosT('New document title'), suggested, function(title) {
+		$.ajax({
+			url: '/manager/office_app/template_new',
+			type: 'POST',
+			dataType: 'json',
+			data: { uuid: uuid, title: title || '' },
+			success: function(response) {
+				officeWindowBind(win);
+				if (response && response.status === 'ok' && response.uuid) {
+					if (typeof officeSavedPopulate == 'function') { officeSavedPopulate(win); }
+					officeOpenHouseDocument(response.uuid, response.kind || kind, win);
+				}
+				else {
+					officeStatus((response && response.error) || jawnosT('The document could not be created.'), true, win);
+				}
+			},
+			error: function(xhr) {
+				officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The document could not be created.'), true, win);
+			}
+		});
+	});
 });
 
 // How many revisions each document keeps. The store bounds it to 5-500; a bad

@@ -828,9 +828,10 @@ PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy wi
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
 asset-backed image uploads are in the tree; remaining named work lives in Phase 5
-(sync/conflict review, templates, asset GC and Guide actions' live behaviour). Document search and
-revision retention are in: the Office ribbon searches house documents by title and text, and the
-Office window keeps 5–500 revisions per document (default 50).
+(sync/conflict review, asset GC and Guide actions' live behaviour). Document search, templates and
+revision retention are in: the Office ribbon searches house documents by title and text, the Files
+panel lists templates and saves the open document as one, and the Office window keeps 5–500
+revisions per document (default 50).
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
@@ -844,7 +845,12 @@ close-out note above.)*
 - Search across documents and their text; templates. *(Search landed: `office_document_search` in
   `JawnOS::Office::Store` matches title and model text, `GET /manager/office_app/search`
   serves it, and the ribbon's **Search documents** field opens a result in the window; a private
-  document is omitted while the private grant is closed. Templates remain.)*
+  document is omitted while the private grant is closed. Templates landed too: a template is an
+  `office_document` row with status `template`; `GET /manager/office_app/templates` lists them,
+  `POST /manager/office_app/template` saves the open document as one, and
+  `POST /manager/office_app/template_new` creates a fresh active document from it. Templates stay
+  out of the saved-documents picker and the Guide list; a private document cannot become a
+  template.)*
 - Guide/Coding capabilities: create a document, fill a template, import a file, export a copy.
   Import remains sandboxed; the agent never bypasses the trust gate. *(Landed 2026-12-10:
   five `office_app` app actions — `documents`, `variables`, `create`, `import`, `export` — with
