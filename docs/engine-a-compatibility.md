@@ -359,6 +359,9 @@ is green; their builds are comparisons, not the base.
    **HTML optional end tags landed 2026-12-23:** `src/html.rs` auto-closes
    `p`, `li`, `dt`/`dd`, `option`/`optgroup` and table cells/rows when the
    next opening tag starts.
+   **HTML named entity breadth landed 2026-12-23:** `src/html.rs` decodes
+   common named references (typography, currency, math, accents, Greek) in
+   text, RCDATA and attribute values.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

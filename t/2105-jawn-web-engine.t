@@ -703,5 +703,12 @@ like($doc, qr/HTML optional end tags landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/HTML optional end tags landed 2026-12-23/,
 	'and the acceptance plan records it');
+like(read_file("$crate/src/html.rs"), qr/fn decodes_named_entities_breadth/,
+	'HTML decodes common named entities');
+like($doc, qr/HTML named entity breadth landed 2026-12-23/,
+	'and the design note records the entity slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/HTML named entity breadth landed 2026-12-23/,
+	'and the acceptance plan records entity breadth');
 
  done_testing();

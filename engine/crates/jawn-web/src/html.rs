@@ -214,7 +214,7 @@ pub fn decode_entities(input: &str) -> String {
                     _ if entity.starts_with('#') => {
                         entity[1..].parse::<u32>().ok().and_then(char::from_u32)
                     }
-                    _ => None,
+                    _ => named_entity(entity),
                 };
                 if let Some(ch) = decoded {
                     out.push(ch);
@@ -228,6 +228,138 @@ pub fn decode_entities(input: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Common named HTML character references beyond the five basic ones.
+fn named_entity(name: &str) -> Option<char> {
+    let ch = match name {
+        "copy" => '©',
+        "reg" => '®',
+        "trade" => '™',
+        "mdash" => '—',
+        "ndash" => '–',
+        "hellip" => '…',
+        "laquo" => '«',
+        "raquo" => '»',
+        "lsquo" => '‘',
+        "rsquo" => '’',
+        "ldquo" => '“',
+        "rdquo" => '”',
+        "sbquo" => '‚',
+        "bdquo" => '„',
+        "deg" => '°',
+        "times" => '×',
+        "divide" => '÷',
+        "plusmn" => '±',
+        "middot" => '·',
+        "bull" => '•',
+        "euro" => '€',
+        "pound" => '£',
+        "yen" => '¥',
+        "cent" => '¢',
+        "curren" => '¤',
+        "sect" => '§',
+        "para" => '¶',
+        "micro" => 'µ',
+        "larr" => '←',
+        "rarr" => '→',
+        "uarr" => '↑',
+        "darr" => '↓',
+        "harr" => '↔',
+        "le" => '≤',
+        "ge" => '≥',
+        "ne" => '≠',
+        "equiv" => '≡',
+        "asymp" => '≈',
+        "infin" => '∞',
+        "sum" => '∑',
+        "prod" => '∏',
+        "radic" => '√',
+        "minus" => '−',
+        "lowast" => '∗',
+        "sdot" => '⋅',
+        "permil" => '‰',
+        "prime" => '′',
+        "Prime" => '″',
+        "iexcl" => '¡',
+        "iquest" => '¿',
+        "ordf" => 'ª',
+        "ordm" => 'º',
+        "acute" => '´',
+        "cedil" => '¸',
+        "uml" => '¨',
+        "macr" => '¯',
+        "brvbar" => '¦',
+        "not" => '¬',
+        "sup1" => '¹',
+        "sup2" => '²',
+        "sup3" => '³',
+        "frac14" => '¼',
+        "frac12" => '½',
+        "frac34" => '¾',
+        "shy" => '\u{00AD}',
+        "ensp" => '\u{2002}',
+        "emsp" => '\u{2003}',
+        "thinsp" => '\u{2009}',
+        "zwnj" => '\u{200C}',
+        "zwj" => '\u{200D}',
+        "lrm" => '\u{200E}',
+        "rlm" => '\u{200F}',
+        "agrave" => 'à',
+        "aacute" => 'á',
+        "acirc" => 'â',
+        "atilde" => 'ã',
+        "auml" => 'ä',
+        "aring" => 'å',
+        "aelig" => 'æ',
+        "ccedil" => 'ç',
+        "egrave" => 'è',
+        "eacute" => 'é',
+        "ecirc" => 'ê',
+        "euml" => 'ë',
+        "igrave" => 'ì',
+        "iacute" => 'í',
+        "icirc" => 'î',
+        "iuml" => 'ï',
+        "ntilde" => 'ñ',
+        "ograve" => 'ò',
+        "oacute" => 'ó',
+        "ocirc" => 'ô',
+        "otilde" => 'õ',
+        "ouml" => 'ö',
+        "oslash" => 'ø',
+        "ugrave" => 'ù',
+        "uacute" => 'ú',
+        "ucirc" => 'û',
+        "uuml" => 'ü',
+        "yacute" => 'ý',
+        "yuml" => 'ÿ',
+        "szlig" => 'ß',
+        "Agrave" => 'À',
+        "Aacute" => 'Á',
+        "Acirc" => 'Â',
+        "Auml" => 'Ä',
+        "Aring" => 'Å',
+        "AElig" => 'Æ',
+        "Ccedil" => 'Ç',
+        "Egrave" => 'È',
+        "Eacute" => 'É',
+        "Ecirc" => 'Ê',
+        "Euml" => 'Ë',
+        "Ntilde" => 'Ñ',
+        "Ouml" => 'Ö',
+        "Uuml" => 'Ü',
+        "alpha" => 'α',
+        "beta" => 'β',
+        "gamma" => 'γ',
+        "delta" => 'δ',
+        "pi" => 'π',
+        "sigma" => 'σ',
+        "omega" => 'ω',
+        "mu" => 'μ',
+        _ => return None,
+    };
+    Some(ch)
 }
 
 fn push_text(stack: &mut Vec<Element>, text: &str) {
@@ -541,6 +673,18 @@ mod tests {
             element(&div.children[2]).text_content(),
             "if (a < b) x = \"&amp;\";"
         );
+    }
+
+    #[test]
+    fn decodes_named_entities_breadth() {
+        assert_eq!(
+            decode_entities("&copy; &mdash; &hellip; &euro; &eacute; &larr; &times; &frac12;"),
+            "© — … € é ← × ½"
+        );
+        assert_eq!(decode_entities("&Alpha;&bogus;&copy"), "&Alpha;&bogus;&copy");
+        let document = parse("<a title=\"&copy; 2026&mdash;R&amp;D\">x</a>");
+        let link = element(&document.children[0]);
+        assert_eq!(link.attr("title"), Some("© 2026—R&D"));
     }
 
     #[test]

@@ -1206,6 +1206,12 @@ channel) remain.
   the same group starts, so tolerant pages parse the intended tree. Tests: the
   crate's `optional_end_tags_close_automatically` and
   `t/2105-jawn-web-engine.t`.
+- **HTML named entity breadth landed 2026-12-23:** `src/html.rs` decodes common
+  named references beyond `amp`/`lt`/`gt`/`quot`/`apos` (`copy`, `reg`,
+  `trade`, dashes, quotes, currency, math/arrows, Latin-1 accents and a few
+  Greek letters) in text, RCDATA and attribute values; unknown names stay
+  literal. Tests: the crate's `decodes_named_entities_breadth` and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,

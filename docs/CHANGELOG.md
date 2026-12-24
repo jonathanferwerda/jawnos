@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7030 - engine: jawn-web named HTML entities
 - v0.1.7029 - engine: jawn-web text wrapping helper
 - v0.1.7028 - engine: jawn-web A2 FormData object and data builders
 - v0.1.7027 - compositor session: accept the fallback socket name in the dry-run check
