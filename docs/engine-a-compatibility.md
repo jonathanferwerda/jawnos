@@ -454,6 +454,8 @@ is green; their builds are comparisons, not the base.
    text run on one line.
    **A3 text-indent landed 2026-12-23:** `text-indent` shifts the first line
    of a block inline context.
+   **A3 vertical-align landed 2026-12-23:** `vertical-align`
+   `baseline`/`top`/`middle`/`bottom` positions inline blocks on the line.
    **A5 cache heuristic freshness landed 2026-12-23:** a response without
    explicit freshness gets 10% of its `Last-Modified` age (capped at one day)
    as a heuristic lifetime; explicit headers still override it.

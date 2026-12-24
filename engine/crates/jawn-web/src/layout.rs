@@ -22,7 +22,7 @@ use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
     FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, Overflow, Position,
-    TextDecoration, TextTransform, WhiteSpace,
+    TextDecoration, TextTransform, VerticalAlign, WhiteSpace,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -876,6 +876,7 @@ impl<'a> Layout<'a> {
         InlineAtomic {
             width: content_width + outer_horizontal(style, basis),
             height: outer_height,
+            vertical_align: style.vertical_align,
             nodes,
         }
     }
@@ -1831,6 +1832,7 @@ enum InlineItem {
 struct InlineAtomic {
     width: i32,
     height: i32,
+    vertical_align: VerticalAlign,
     nodes: Vec<Node>,
 }
 
@@ -1851,6 +1853,7 @@ struct Piece {
     width: i32,
     span: Option<usize>,
     decoration: TextDecoration,
+    vertical_align: VerticalAlign,
     /// The inline-block fragment's outer height (0 for a text piece).
     height: i32,
     /// Scene nodes for an atomic inline-block piece.
@@ -1895,6 +1898,7 @@ impl LineState {
                 width: space_width,
                 span: self.pending_span.or(span),
                 decoration: self.pending_decoration.unwrap_or(decoration),
+                vertical_align: VerticalAlign::Baseline,
                 height: 0,
                 nodes: None,
             });
@@ -1911,6 +1915,7 @@ impl LineState {
             width,
             span,
             decoration,
+            vertical_align: VerticalAlign::Baseline,
             height: 0,
             nodes: None,
         });
@@ -2002,10 +2007,19 @@ impl LineState {
         }
         for (start, mut piece) in placed {
             if let Some(nodes) = piece.nodes.take() {
+                let align_offset = match piece.vertical_align {
+                    VerticalAlign::Bottom => (line_height - piece.height).max(0),
+                    VerticalAlign::Middle => ((line_height - piece.height) / 2).max(0),
+                    VerticalAlign::Top | VerticalAlign::Baseline => 0,
+                };
                 for mut node in nodes {
                     let bounds = node.bounds;
-                    node.bounds =
-                        Rect::new(bounds.x + start, bounds.y + y, bounds.width, bounds.height);
+                    node.bounds = Rect::new(
+                        bounds.x + start,
+                        bounds.y + y + align_offset,
+                        bounds.width,
+                        bounds.height,
+                    );
                     out.push(node);
                 }
                 continue;
@@ -2248,6 +2262,7 @@ fn layout_inline(
                     InlineAtomic {
                         width: atomic.width,
                         height: atomic.height,
+                        vertical_align: atomic.vertical_align,
                         nodes: atomic.nodes.clone(),
                     },
                     line_width,
@@ -2313,6 +2328,7 @@ fn emit_atomic(
             width: space_width,
             span: current.pending_span,
             decoration: current.pending_decoration.unwrap_or_default(),
+            vertical_align: VerticalAlign::Baseline,
             height: 0,
             nodes: None,
         });
@@ -2329,6 +2345,7 @@ fn emit_atomic(
         width: atomic.width,
         span: None,
         decoration: TextDecoration::default(),
+        vertical_align: atomic.vertical_align,
         height: atomic.height,
         nodes: Some(atomic.nodes),
     });
@@ -3088,6 +3105,27 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn vertical_align_positions_inline_blocks_on_the_line() {
+        let document = parse(
+            "<div class=\"line\"><span class=\"tall\"></span><span class=\"short\"></span></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".tall { display: inline-block; width: 6px; height: 20px; background: #ff0000; } \
+             .short { display: inline-block; width: 6px; height: 8px; background: #00ff00; vertical-align: bottom; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(7, 12), Color::rgba(0, 255, 0, 255));
+        assert_ne!(frame.pixel(7, 11), Color::rgba(0, 255, 0, 255));
+        let sheet = StyleSheet::parse(
+            ".tall { display: inline-block; width: 6px; height: 20px; background: #ff0000; } \
+             .short { display: inline-block; width: 6px; height: 8px; background: #00ff00; vertical-align: middle; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(7, 6), Color::rgba(0, 255, 0, 255));
+        assert_ne!(frame.pixel(7, 5), Color::rgba(0, 255, 0, 255));
     }
 
     #[test]

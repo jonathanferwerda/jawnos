@@ -70,6 +70,15 @@ pub enum TextTransform {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VerticalAlign {
+    #[default]
+    Baseline,
+    Top,
+    Middle,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WhiteSpace {
     #[default]
     Normal,
@@ -286,6 +295,8 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     /// First-line indent in pixels (inherited).
     pub text_indent: i32,
+    /// Inline-level vertical alignment (inline-block boxes).
+    pub vertical_align: VerticalAlign,
     pub margin: Edges,
     /// Percentage halves of the `margin` sides, resolved against the containing
     /// block's content width; `0` means the side names no percentage.
@@ -371,6 +382,7 @@ impl ComputedStyle {
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
             text_indent: 0,
+            vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -422,6 +434,7 @@ impl ComputedStyle {
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
             text_indent: inherited.text_indent,
+            vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -805,6 +818,13 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
                 style.text_indent = px.max(0);
             }
         }
+        "vertical-align" => match value.to_ascii_lowercase().as_str() {
+            "baseline" => style.vertical_align = VerticalAlign::Baseline,
+            "top" | "text-top" => style.vertical_align = VerticalAlign::Top,
+            "middle" => style.vertical_align = VerticalAlign::Middle,
+            "bottom" | "text-bottom" => style.vertical_align = VerticalAlign::Bottom,
+            _ => {}
+        },
         "margin" => {
             if let Some((edges, percent, left_auto, right_auto)) = parse_margin(value) {
                 style.margin = edges;
@@ -1651,6 +1671,26 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn parses_vertical_align() {
+        let sheet = StyleSheet::parse(
+            ".t { vertical-align: top } .m { vertical-align: middle } .b { vertical-align: bottom } .d { vertical-align: baseline }",
+        );
+        let check = |class: &str, expected: VerticalAlign| {
+            let style = compute_style(
+                &el("span", &[("class", class)]),
+                &[],
+                &ComputedStyle::initial(),
+                &sheet,
+            );
+            assert_eq!(style.vertical_align, expected);
+        };
+        check("t", VerticalAlign::Top);
+        check("m", VerticalAlign::Middle);
+        check("b", VerticalAlign::Bottom);
+        check("d", VerticalAlign::Baseline);
     }
 
     #[test]

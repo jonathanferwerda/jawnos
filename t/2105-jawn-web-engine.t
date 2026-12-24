@@ -729,7 +729,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 120 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 121 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -796,6 +796,8 @@ SKIP: {
 		'the white-space nowrap test ran');
 	like($out, qr/text_indent_shifts_the_first_line_only/,
 		'the text-indent test ran');
+	like($out, qr/vertical_align_positions_inline_blocks_on_the_line/,
+		'the vertical-align test ran');
 	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
 		'the tab-order focus test ran');
 	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
@@ -1240,6 +1242,17 @@ like($doc, qr/A3 text-indent landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-indent landed 2026-12-23/,
 	'and the acceptance plan records text-indent');
+
+like(read_file("$crate/src/style.rs"), qr/pub enum VerticalAlign/,
+	'vertical-align is modelled');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn vertical_align_positions_inline_blocks_on_the_line/,
+	'and inline blocks align vertically');
+like($doc, qr/A3 vertical-align landed 2026-12-23/,
+	'and the design note records vertical-align');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 vertical-align landed 2026-12-23/,
+	'and the acceptance plan records vertical-align');
 
 like(read_file("$crate/src/cache.rs"),
 	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,

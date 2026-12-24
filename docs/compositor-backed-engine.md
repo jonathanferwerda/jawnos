@@ -1469,6 +1469,12 @@ channel) remain.
   (`parses_text_indent_and_inherits`,
   `text_indent_shifts_the_first_line_only`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 vertical-align landed 2026-12-23:** `src/style.rs` parses
+  `vertical-align` (`baseline`/`top`/`middle`/`bottom`); `src/layout.rs`
+  offsets an inline-block box on its line for middle and bottom alignment.
+  Tests: the crate's vertical-align tests (`parses_vertical_align`,
+  `vertical_align_positions_inline_blocks_on_the_line`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

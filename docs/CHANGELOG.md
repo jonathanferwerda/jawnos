@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7117 - engine: jawn-web CSS vertical-align
 - v0.1.7116 - docs: note the mail rail authz/CSRF hardening in the naming docs
 - docs: accept no-doc reasons for the security authz/CSRF guards
 - security: close guest/visitor authz gaps on top-level rails
