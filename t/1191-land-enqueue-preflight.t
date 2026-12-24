@@ -49,9 +49,12 @@ sub base_files {
 	write_file("$primary/real.txt", "base\n");
 	write_file("$primary/docs/CHANGELOG.md", "# Changelog\n\n- v1 - base\n");
 	write_file("$primary/docs/coding_agent_protocols.md", "protocols base\n");
+	write_file("$primary/docs/engine.md", "Feature code lives in lib/feature.pm.\n");
 	write_file("$primary/qa/coding_night/agent-index.md", "index base\n");
 	write_file("$primary/scripts/land_enqueue.pl", read_file("$real/scripts/land_enqueue.pl"));
 	write_file("$primary/scripts/land_lib.pl", read_file("$real/scripts/land_lib.pl"));
+	write_file("$primary/scripts/docs_gate.pl", read_file("$real/scripts/docs_gate.pl"));
+	write_file("$primary/scripts/docs_gate_accepted.json", read_file("$real/scripts/docs_gate_accepted.json"));
 	# land_lib reads its budget from its neighbour.
 	write_file("$primary/scripts/test_budget.pl", read_file("$real/scripts/test_budget.pl"));
 }
@@ -171,6 +174,27 @@ subtest 'a real-file conflict is refused before a ticket is written' => sub {
 	is($rc2, 0, '--no-preflight queues the branch anyway') or diag($out2);
 	unlike($out2, qr/behind origin\/working/, 'no behind warning with --no-preflight');
 	unlike($out2, qr/conflicts only in generated files/, 'no conflict note either');
+	my @t2 = tickets($f);
+	is(scalar @t2, 1, 'a ticket is written');
+};
+
+# --- a docs gate refusal blocks the branch before a ticket --------------------
+subtest 'a branch changing a documented path without a doc update is refused' => sub {
+	my $f = fixture();
+	commit_in($f->{'wt'}, 'lib/feature.pm', "package Feature; 1;\n", 'feature source');
+
+	my ($rc, $out) = enqueue($f);
+	is($rc, 1, 'the enqueue is refused') or diag($out);
+	like($out, qr/"reason_class":"docs"/, 'the reason class is docs');
+	like($out, qr/lib\/feature\.pm/, 'the message names the changed path');
+	like($out, qr/docs\/engine\.md/, 'and the doc that names it');
+	like($out, qr/docs_gate_accepted\.json/, 'and the accepted-reason escape');
+	my @t = tickets($f);
+	is(scalar @t, 0, 'no ticket was written');
+
+	commit_in($f->{'wt'}, 'docs/engine.md', "Feature code lives in lib/feature.pm (updated).\n", 'engine doc update');
+	my ($rc2, $out2) = enqueue($f);
+	is($rc2, 0, 'updating the naming doc lets the branch enqueue') or diag($out2);
 	my @t2 = tickets($f);
 	is(scalar @t2, 1, 'a ticket is written');
 };

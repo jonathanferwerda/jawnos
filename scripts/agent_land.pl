@@ -409,6 +409,16 @@ sub landing_paths {
 }
 
 my @landing_paths = landing_paths();
+# The docs gate: a changed source path that a tracked doc names needs one of
+# those docs updated in the same branch, or a one-line accepted reason in
+# scripts/docs_gate_accepted.json. The branch was just rebased, so judge the
+# paths actually landing against the docs at this tip.
+my $docs_gate = -f "$primary/scripts/docs_gate.pl" ? "$primary/scripts/docs_gate.pl" : "$root/scripts/docs_gate.pl";
+if (-f $docs_gate) {
+	my ($grc, $gout) = capture($^X, $docs_gate, '--root', $root,
+		'--range', "origin/$opt{'trunk'}..HEAD", '--rev', 'HEAD');
+	refuse("the docs gate refused the branch:\n$gout", 'docs') if $grc != 0;
+}
 # Asset-only landings do not restart the tree: JS/CSS/.ep are read per request,
 # so the lander fast-forwards the primary and touches the marker the running
 # workers stat. The bundle and template loader pick the files up without a

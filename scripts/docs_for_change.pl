@@ -8,9 +8,9 @@
 #   perl scripts/docs_for_change.pl --root /tmp/tree path/inside/it
 #
 # This is a discovery aid, not a gate: it matches literal paths, basenames and
-# CamelCase/underscore symbol stems in docs/*.md, AGENTS.md and README.md. A
-# feature described by words rather than a path still needs the skill's
-# word/symbol search.
+# CamelCase/underscore symbol stems in docs/*.md, AGENTS.md and README.md. The
+# enforcement gate is scripts/docs_gate.pl. A feature described by words rather
+# than a path still needs the skill's word/symbol search.
 use strict;
 use warnings;
 

@@ -135,6 +135,21 @@ sub preflight {
 	print STDERR "land_enqueue: branch is $behind commit(s) behind $trunk; the lander will rebase it\n"
 		if ($behind // '') =~ /^\d+$/ && $behind > 0;
 
+	# The docs gate: a changed source path that a tracked doc names needs one of
+	# those docs updated in the same branch, or a one-line accepted reason in
+	# scripts/docs_gate_accepted.json. Read docs from the branch tip so the
+	# authority judges the pushed branch, not the primary checkout.
+	my $docs_gate = "$root/scripts/docs_gate.pl";
+	if (-f $docs_gate) {
+		my ($gbrc, $gbase) = LandQueue::run_cmd('git', '-C', $root, 'merge-base',
+			"origin/$opt{'trunk'}", $sha);
+		if ($gbrc == 0 && defined $gbase && length $gbase) {
+			my ($grc, $gout) = LandQueue::run_cmd($^X, $docs_gate,
+				'--root', $root, '--range', "$gbase..$sha", '--rev', $sha);
+			finish(1, 'docs', "the docs gate refused the branch:\n$gout") if $grc != 0;
+		}
+	}
+
 	# --write-tree needs git >= 2.38. On an older box, or any error past a plain
 	# conflict (exit 1), say so and let the coordinator be the judge: a preflight
 	# must never block a landing it cannot evaluate.

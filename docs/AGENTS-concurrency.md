@@ -338,7 +338,11 @@ not the normal one.
 Queueing is the agent default, sole agent included; the lander is the owner's permission-gated
 emergency path, not a lone agent's shortcut.
 `perl scripts/land_enqueue.pl --trunk working --wait` from the worktree validates the branch, backs
-it up to origin and writes a ticket in `<git-common-dir>/land-queue/`. With `--authority <host>` the
+it up to origin and writes a ticket in `<git-common-dir>/land-queue/`. Its preflight (and the
+coordinator before integrating a ticket) runs `scripts/docs_gate.pl` over the branch's commit
+range: a changed source path that a tracked doc names needs one of those docs updated in the same
+branch, or a one-line accepted reason in `scripts/docs_gate_accepted.json`; a refusal names the
+changed path and the docs that mention it. `agent_land.pl` runs the same gate before its suite. With `--authority <host>` the
 ticket is written
 by the authority's copy over ssh instead, so a worker box never owns a second queue. The coordinator
 (`scripts/land_coordinator.pl`) drains the queue in **waves** on the box that owns the primary

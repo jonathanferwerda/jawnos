@@ -156,13 +156,14 @@ sub fixture {
 	write_file("$primary/README", "base\n");
 	write_file("$primary/docs/CHANGELOG.md",
 		"# Changelog\n\n## 2026-01-01\n\n- v0.1.1 - base\n");
+	write_file("$primary/docs/engine.md", "Feature code lives in lib/feature.rs.\n");
 	write_file("$primary/.gitignore", ".shots/\nconfig.json\ndatabase/\nrun/\n");
 	write_file("$primary/perl/language.pl", "# language\n");
 	write_file("$primary/lib/JawnOS/Manager/Index.pm", "# index\n");
 	write_file("$primary/scripts/run_tests.pl", $SUITE);
 	write_file("$primary/scripts/restart.pl", $RESTART);
 	write_file("$primary/scripts/version_bump.pl", read_file("$real/scripts/version_bump.pl"));
-	for my $name (qw(test_budget.pl land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl)) {
+	for my $name (qw(test_budget.pl land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl docs_gate.pl docs_gate_accepted.json)) {
 		write_file("$primary/scripts/$name", read_file("$real/scripts/$name"));
 	}
 	# The wave gate picks its tests through the real picker, so the fixture
@@ -449,6 +450,35 @@ subtest 'two branches land in one wave, with one suite and one restart' => sub {
 	my $wave = eval { JSON::PP->new->decode($wave_line // '') } || {};
 	is_deeply($wave->{'tickets'}, [$t1->{'id'}, $t2->{'id'}],
 		'the landed wave names the tickets it landed, not null');
+};
+
+subtest 'the coordinator refuses a branch that skipped the docs gate' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'lib/feature.rs', "pub fn feature() {}\n", 'feature: add code');
+	my ($c, $o) = enqueue($f, $f->{'wt1'}, '--no-preflight');
+	is($c, 0, 'the branch is queued with the preflight skipped') or diag($o);
+	my $t = ticket_json($o);
+
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	my (undef, $st) = status($f, '--id', $t->{'id'});
+	is($st->{'ticket'}{'state'}, 'refused', 'the ticket is refused');
+	is($st->{'ticket'}{'result'}{'reason_class'}, 'docs', 'with the docs class');
+	like($st->{'ticket'}{'result'}{'message'}, qr{lib/feature\.rs}, 'naming the changed path');
+	like($st->{'ticket'}{'result'}{'message'}, qr{docs/engine\.md}, 'and the doc that names it');
+	my (undef, $origin) = git($f->{'primary'}, 'rev-parse', 'origin/main');
+	my (undef, $base)   = git($f->{'primary'}, 'rev-parse', 'main');
+	is($origin, $base, 'the trunk did not move');
+
+	commit_file($f->{'wt1'}, 'docs/engine.md',
+		"Feature code lives in lib/feature.rs (updated).\n", 'engine: note the feature code');
+	my ($c2, $o2) = enqueue($f, $f->{'wt1'});
+	is($c2, 0, 'after the doc update the branch enqueues') or diag($o2);
+	my $t2 = ticket_json($o2);
+	my ($rc2, $out2) = coordinator($f, '--train-size', '1', '--jobs', '1');
+	is($rc2, 0, 'the second drain runs') or diag($out2);
+	my (undef, $st2) = status($f, '--id', $t2->{'id'});
+	is($st2->{'ticket'}{'state'}, 'landed', 'and the ticket lands');
 };
 
 subtest 'a landing refreshes the coding index from the landed tip' => sub {

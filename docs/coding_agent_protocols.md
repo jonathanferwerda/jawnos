@@ -118,7 +118,11 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 - **Docs stay current (skill `update-docs`).** Change the roadmap/audit/handoff/design doc (or ship behaviour it describes)
   in the same commit; fix drift beyond your change or name it in the commit. Before a commit run
   `perl scripts/docs_for_change.pl --staged` and update every doc it names plus any doc whose
-  behaviour you changed; a behaviour change with its owning doc left behind is not done.
+  behaviour you changed; a behaviour change with its owning doc left behind is not done. The docs
+  gate enforces it: `perl scripts/docs_gate.pl --staged` (also run by `land_enqueue.pl`,
+  `land_coordinator.pl` and `agent_land.pl` on the branch's commit range) fails when a changed source
+  path is named by a tracked doc and none of those docs changed in the same set, unless the path
+  carries a one-line accepted reason in `scripts/docs_gate_accepted.json`.
 - **Reply budget.** Let a reviewer understand the change without opening every file: what/why by
   area with `file:line`; verification (command → result); any behaviour, migration or follow-up; one
   risk; next step as a question. Quote only failing lines or a small decision hunk — never a whole

@@ -742,6 +742,20 @@ sub integrate_ticket {
 	return (0, 'stale', "cannot find the merge base of $sha with origin/$opt->{'trunk'}")
 		unless defined $base && length $base;
 
+	# The docs gate: a changed source path named by a tracked doc needs one of
+	# those docs updated in the same branch, or a one-line accepted reason in
+	# scripts/docs_gate_accepted.json. Enqueue's preflight checks first; this
+	# catches a bypassed preflight or a ticket enqueued by an older worker.
+	my $docs_gate = "$root/scripts/docs_gate.pl";
+	if (-f $docs_gate) {
+		my ($grc, $gout) = LandQueue::run_in($root, $^X, $docs_gate,
+			'--root', $root, '--range', "$base..$sha", '--rev', $sha);
+		if ($grc != 0) {
+			my $why = (defined $gout && length $gout) ? $gout : "docs_gate exited $grc";
+			return (0, 'docs', "the docs gate refused the branch:\n$why");
+		}
+	}
+
 	my ($mrc, $merges) = git_in($root, 'rev-list', '--merges', '--count', "$base..$sha");
 	return (0, 'rebase', 'the branch contains merge commits; rebase it linear before enqueueing')
 		if $mrc == 0 && ($merges // 0) > 0;

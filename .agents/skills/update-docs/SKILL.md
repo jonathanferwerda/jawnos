@@ -16,6 +16,12 @@ the code.
    - `perl scripts/docs_for_change.pl --staged` (or pass paths; `--worktree` for unstaged files)
      prints every `docs/*.md`, `AGENTS.md` and `README.md` line that names a changed path, its
      basename or a CamelCase/underscore symbol stem.
+   - **The gate:** `perl scripts/docs_gate.pl --staged` (or `--worktree`, `--range A..B`) enforces
+     it on tighter keys: a changed source path named by a tracked doc fails unless one of those
+     docs changed in the same change set. If a doc mention is a locator/inventory rather than a
+     behaviour contract, record a one-line reason in `scripts/docs_gate_accepted.json`
+     (`"path": "why"`). `land_enqueue.pl`, `land_coordinator.pl` and `agent_land.pl` run the same
+     gate on the branch's commit range; a refusal names the changed path and the docs that mention it.
    - Search the feature words/symbols too (`jawnos_grep` / `where.pl` / `rg` for literal phrases):
      a doc often describes a screen or route by name and never repeats the filename.
    - `docs/roadmap.md` §"Where the roadmaps meet" names the **single home** for each area; update

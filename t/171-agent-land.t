@@ -228,6 +228,11 @@ die "fixture repo is not isolated: $fixture_top\n" unless $trc == 0 && defined $
 	# The lander releases a removed worktree's claim through its neighbour.
 	write_file("$primary/scripts/agent_claim.pl",
 		read_file("$FindBin::Bin/../scripts/agent_claim.pl"));
+	write_file("$primary/scripts/docs_gate.pl",
+		read_file("$FindBin::Bin/../scripts/docs_gate.pl"));
+	write_file("$primary/scripts/docs_gate_accepted.json",
+		read_file("$FindBin::Bin/../scripts/docs_gate_accepted.json"));
+	write_file("$primary/docs/engine.md", "Feature code lives in lib/feature.pm.\n");
 	# The lander asks the picker which tests observe the change; only the test
 	# that skips the suite needs it, and an absent picker must still run everything.
 	if ($arg{'picker'}) {
@@ -395,6 +400,27 @@ subtest 'a failing suite refuses the landing' => sub {
 	my (undef, $origin) = git($f->{'primary'}, 'rev-parse', 'origin/main');
 	my (undef, $base)   = git($f->{'primary'}, 'rev-parse', 'main');
 	is($origin, $base, 'origin/main did not move');
+};
+
+subtest 'a docs gate refusal stops the landing before the suite' => sub {
+	my $f = fixture();
+	make_path("$f->{'wt'}/lib");
+	commit_in_worktree($f, 'lib/feature.pm', "package Feature; 1;\n", 'v0.1.1 - add feature');
+
+	my ($rc, $out) = land($f);
+	is($rc, 1, 'the lander refuses') or diag($out);
+	like($out, qr/docs gate refused/, 'and names the docs gate');
+	like($out, qr/lib\/feature\.pm/, 'naming the changed path');
+	like($out, qr/docs\/engine\.md/, 'and the doc that names it');
+	ok(!-e "$f->{'marker'}/suite", 'the suite did not run');
+	my (undef, $origin) = git($f->{'primary'}, 'rev-parse', 'origin/main');
+	my (undef, $base)   = git($f->{'primary'}, 'rev-parse', 'main');
+	is($origin, $base, 'origin/main did not move');
+
+	commit_in_worktree($f, 'docs/engine.md',
+		"Feature code lives in lib/feature.pm (updated).\n", 'v0.1.1 - note the feature');
+	my ($rc2, $out2) = land($f);
+	is($rc2, 0, 'after the doc update the landing succeeds') or diag($out2);
 };
 
 subtest 'a dirty primary checkout refuses before pushing' => sub {
