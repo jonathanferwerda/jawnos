@@ -1009,12 +1009,14 @@ sub tool_list {
 				. 'common dir so every worktree on this box sees it; a claim that overlaps another '
 				. 'agent\'s live claim on a non-hot, non-prose path is refused (exit 1, names the holder) '
 				. 'unless both claims pass shared (recognized co-editing); an overlap on only hot files or '
-				. 'doc/prose paths (docs/, *.md, AGENTS.md, .agents/, LICENSE) is reported and allowed. '
+				. 'doc/prose paths (docs/, *.md, AGENTS.md, .agents/, LICENSE) is reported and allowed, '
+				. 'unless either claim is exclusive (overlap refused even when both pass shared). '
 				. 'Arguments: action (claim, the default; release; message), goal (what you are doing; required '
 				. 'for a new claim), paths (array of repo paths, directories or * globs, relative to the '
 				. 'worktree; worktree-prefixed paths such as .worktrees/<task>/lib/Foo.pm are accepted '
 				. 'and stripped), task (slug; defaults to the branch with agent/ removed), next (the step '
-				. 'you are on), note, shared (mark these paths as shared co-editing; another shared claim '
+				. 'you are on), note, exclusive (keep these paths exclusive: overlap refused even where hot/doc '
+				. 'would be allowed), shared (mark these paths as shared co-editing; another shared claim '
 				. 'may overlap), agent (defaults to this MCP label and thread scope), id (update a '
 				. 'claim), force (claim over a conflict and record the override), ttl (seconds; default '
 				. '12h), worktree (.worktrees/<task> name) or cwd (repo folder or worktree root). For '
@@ -1041,6 +1043,7 @@ sub tool_list {
 					agent => { type => 'string' },
 					id => { type => 'string' },
 					force => { type => 'boolean' },
+					exclusive => { type => 'boolean', description => 'Keep the claimed paths exclusive: overlap is refused even where hot/doc paths would be allowed, and even when both sides pass shared' },
 					ttl => { type => 'integer' },
 					worktree => { type => 'string', description => 'Task name under .worktrees/ (for example camera-shutter)' },
 					cwd => { type => 'string', description => 'Repo folder or worktree root the claim belongs to' },
@@ -4514,13 +4517,14 @@ sub claim_piggyback_result {
 sub call_claim_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action goal paths task next note shared to text priority agent id worktree cwd ttl force scope));
+	my $e = check_keys($args, qw(action goal paths task next note shared exclusive to text priority agent id worktree cwd ttl force scope));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'claim';
 	return _bad_arg('action must be claim, release or message')
 		unless is_str($action) && ($action eq 'claim' || $action eq 'release' || $action eq 'message');
 	return _bad_arg('force must be a boolean') if exists $args->{'force'} && !is_bool($args->{'force'});
 	return _bad_arg('shared must be a boolean') if exists $args->{'shared'} && !is_bool($args->{'shared'});
+	return _bad_arg('exclusive must be a boolean') if exists $args->{'exclusive'} && !is_bool($args->{'exclusive'});
 	my ($ttl, $te) = _int_arg($args->{'ttl'}, 'ttl', 0, 7 * 86400);
 	return _bad_arg($te) if defined $te;
 
@@ -4573,6 +4577,9 @@ sub call_claim_tool {
 		push @argv, '--paths', join(',', @$paths) if @$paths;
 		if (exists $args->{'shared'} && is_bool($args->{'shared'})) {
 			push @argv, ($args->{'shared'} && "$args->{'shared'}" ne '0') ? '--shared' : '--no-shared';
+		}
+		if (exists $args->{'exclusive'} && is_bool($args->{'exclusive'})) {
+			push @argv, ($args->{'exclusive'} && "$args->{'exclusive'}" ne '0') ? '--exclusive' : '--no-exclusive';
 		}
 	}
 	else {

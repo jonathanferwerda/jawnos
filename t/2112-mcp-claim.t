@@ -277,6 +277,52 @@ is($m3->[0]{result}{isError}, 0, 'prune succeeds');
 like($pruned, qr/pruned 00000001/, 'prune removes the stale claim');
 ok(!-f "$claims/00000001.json", 'the stale claim file is gone');
 
+# Exclusive claims refuse even a doc/prose overlap; --no-exclusive lifts it.
+my ($rc9, $m9, $e9) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'claim', goal => 'exclusive doc', paths => [ 'docs/plan.md' ],
+		worktree => 'task', exclusive => JSON::PP::true, scope => 'exclscopeA',
+	}),
+	call(2, 'jawnos_claim', {
+		action => 'claim', goal => 'other doc', paths => [ 'docs/plan.md' ],
+		worktree => 'other', scope => 'exclscopeB',
+	}),
+	call(3, 'jawnos_claims', { action => 'check', paths => [ 'docs/plan.md' ], scope => 'exclscopeB' }),
+);
+is($rc9, 0, 'exclusive MCP session exits 0') or diag("stderr: $e9");
+my $excl_claim = $m9->[0]{result}{content}[0]{text} // '';
+is($m9->[0]{result}{isError}, 0, 'exclusive claim succeeds');
+like($excl_claim, qr/exclusive: yes/, 'claim reports exclusive');
+my ($excl_id) = $excl_claim =~ /claimed (\d+)/;
+my $excl_file = defined $excl_id ? claim_file($excl_id) : undef;
+ok($excl_file && $excl_file->{'exclusive'}, 'exclusive flag written');
+my $excl_refused = $m9->[1]{result}{content}[0]{text} // '';
+is($m9->[1]{result}{isError}, 1, 'overlap with an exclusive doc claim is an error result');
+like($excl_refused, qr/exclusive/, 'refusal reports exclusivity');
+my $excl_check = $m9->[2]{result}{content}[0]{text} // '';
+is($m9->[2]{result}{isError}, 1, 'check sees the exclusive holder');
+like($excl_check, qr/exclusive/, 'check names exclusivity');
+
+# A separate session for the refresh, so the file assertions above see the claim.
+my ($rc10, $m10, $e10) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'claim', goal => 'exclusive doc', worktree => 'task',
+		exclusive => JSON::PP::false, scope => 'exclscopeA',
+	}),
+);
+is($rc10, 0, 'no-exclusive MCP session exits 0') or diag("stderr: $e10");
+is($m10->[0]{result}{isError}, 0, '--no-exclusive refresh succeeds');
+my $off_file = defined $excl_id ? claim_file($excl_id) : undef;
+ok($off_file && !$off_file->{'exclusive'}, 'exclusive cleared through the tool');
+
+my ($rc11, $m11, $e11) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'release', worktree => 'task', scope => 'exclscopeA',
+	}),
+);
+is($rc11, 0, 'release after the exclusive check exits 0') or diag("stderr: $e11");
+is($m11->[0]{result}{isError}, 0, 'release after the exclusive check succeeds');
+
 # High-priority messages ride along on a tool result once; normal messages wait
 # for inbox, and reading the inbox marks a high one delivered without echoing it.
 my ($rc5, $m5, $e5) = run_mcp_steps($repo,

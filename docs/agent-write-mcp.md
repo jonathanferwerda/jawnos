@@ -159,7 +159,9 @@ Tools:
   `goal` (required for a new claim), `paths` (array of repo paths, directories
   or `*` globs, relative to the worktree; worktree-prefixed paths such as
   `.worktrees/<task>/lib/Foo.pm` are accepted and stripped), `task`, `next`,
-  `note`, `shared` (mark the paths for opt-in shared co-editing), `agent`
+  `note`, `shared` (mark the paths for opt-in shared co-editing), `exclusive`
+  (keep these paths exclusive: overlap refused even where hot/doc would be allowed,
+  and even when both sides pass `shared`), `agent`
   (default: this MCP label and the thread privacy scope, so two threads on the
   box do not read as one agent), `id`, `force`, `ttl` (seconds; default 12h),
   `worktree` (a `.worktrees/<task>` name) or `cwd` (a repo folder or worktree
@@ -172,8 +174,8 @@ Tools:
   it lands on the primary checkout. A non-hot, non-prose path overlap with another live
   claim is refused (error result) and names the holder unless both claims pass
   `shared` (recognized as a shared co-edit and allowed); a hot-file or doc/prose
-  overlap is reported and allowed. Re-running `claim` in the same worktree
-  refreshes it.
+  overlap is reported and allowed unless either claim is `exclusive`. Re-running
+  `claim` in the same worktree refreshes it.
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
   `inbox`), `paths` (array; for check, and worktree-prefixed paths pick the
   worktree), `task`, `shared` (for check, ask as a shared co-editor), `all`

@@ -36,7 +36,10 @@
 # many agents edit the same tracked doc in the same commit. A claim may mark
 # its paths shared (--shared):
 # when both claims opted in, an overlap is reported as a shared co-edit and
-# allowed; one-sided --shared does not admit an overlap. --force claims over a
+# allowed; one-sided --shared does not admit an overlap. A claim may also mark
+# its paths exclusive (--exclusive): an overlap with it is refused even where
+# hot or doc paths would be allowed, and even when both sides pass --shared.
+# --force claims over a
 # conflict and records the claim ids it overrode. Agents can leave each other a
 # message with `message --to <claim-id|task|agent> --text TEXT` and read their
 # inbox with `inbox [--all]`; messages live beside claims in messages/. A
@@ -113,6 +116,7 @@ my %opt = (
 	'ttl'   => undef,
 	'force' => 0,
 	'shared' => undef,
+	'exclusive' => undef,
 	'to'    => undef,
 	'text'  => undef,
 	'priority' => undef,
@@ -132,6 +136,7 @@ GetOptions(
 	'ttl=s'         => \$opt{'ttl'},
 	'force'         => \$opt{'force'},
 	'shared!'       => \$opt{'shared'},
+	'exclusive!'    => \$opt{'exclusive'},
 	'to=s'          => \$opt{'to'},
 	'text=s'        => \$opt{'text'},
 	'priority=s'    => \$opt{'priority'},
@@ -162,6 +167,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
   perl scripts/agent_claim.pl claim --goal "TEXT" [--paths a,b,c] [--task slug]
                                     [--next TEXT] [--note TEXT] [--agent ID]
                                     [--id N] [--shared | --no-shared]
+                                    [--exclusive | --no-exclusive]
                                     [--force] [--ttl SECONDS]
   perl scripts/agent_claim.pl list [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl check --paths a,b,c | --task slug
@@ -193,7 +199,9 @@ every message). warn is the read-only
 heads-up a write calls: it lists every other worktree's active claim that
 overlaps --paths, with the claim id, so jawnos_write and jawnos_patch can say
 who else is working on the file; it never refuses and ignores the claim of
---worktree (the writing worktree).
+--worktree (the writing worktree). A claim with --exclusive keeps its paths
+exclusive even where hot or doc paths would be reported and allowed: an
+overlap with it is refused unless forced.
 USAGE
 	exit $code;
 }
@@ -458,19 +466,27 @@ sub claim_is_shared {
 	return $c->{'shared'} ? 1 : 0;
 }
 
+sub claim_is_exclusive {
+	my ($c) = @_;
+	return $c->{'exclusive'} ? 1 : 0;
+}
+
 sub claim_overlaps {
 	my ($a, $b) = @_;
 	my (@hard, @hot, @shared, @task, @doc);
 	my @ap = @{ $a->{'paths'} || [] };
 	my @bp = @{ $b->{'paths'} || [] };
 	my $both_shared = claim_is_shared($a) && claim_is_shared($b);
+	my $any_exclusive = claim_is_exclusive($a) || claim_is_exclusive($b);
 	my %seen;
 	for my $p (@ap) {
 		for my $q (@bp) {
 			next unless path_hit($p, $q);
 			my $label = $p eq $q ? $p : "$p ~ $q";
 			next if $seen{$label}++;
-			if ($both_shared) {
+			if ($any_exclusive) {
+				push @hard, $label;
+			} elsif ($both_shared) {
 				push @shared, $label;
 			} elsif (is_prose($p) && is_prose($q)) {
 				push @doc, $label;
@@ -522,6 +538,7 @@ sub print_conflict {
 	print "    goal: $o->{'goal'}\n" if defined $o->{'goal'} && length $o->{'goal'};
 	print "    why:  " . join(', ', @why) . "\n" if @why;
 	print "    shared: yes (co-edit opt-in)\n" if $o->{'shared'};
+	print "    exclusive: yes (overlap refused)\n" if $o->{'exclusive'};
 	print "    worktree: $o->{'worktree'}\n" if defined $o->{'worktree'} && length $o->{'worktree'};
 }
 
@@ -556,7 +573,7 @@ sub cmd_claim {
 		}
 		my $any_field = defined $opt{'goal'} || $paths_given
 			|| defined $opt{'next'} || defined $opt{'note'} || defined $opt{'task'}
-			|| defined $opt{'shared'};
+			|| defined $opt{'shared'} || defined $opt{'exclusive'};
 		fail(2, 'claim wants --goal "what you are doing" (and usually --paths)') if !$mine && !$any_field && !length($opt{'goal'} // '');
 
 		my $by_id = defined $opt{'id'} && length $opt{'id'};
@@ -572,6 +589,9 @@ sub cmd_claim {
 		$c{'shared'}   = defined $opt{'shared'}
 			? ($opt{'shared'} ? 1 : 0)
 			: ($mine ? ($mine->{'shared'} ? 1 : 0) : 0);
+		$c{'exclusive'} = defined $opt{'exclusive'}
+			? ($opt{'exclusive'} ? 1 : 0)
+			: ($mine ? ($mine->{'exclusive'} ? 1 : 0) : 0);
 		$c{'branch'}   = $branch if length $branch && !$by_id;
 		$c{'worktree'} = $root unless $by_id && $mine;
 		$c{'pid'}      = $$;
@@ -619,6 +639,9 @@ sub cmd_claim {
 		print_conflict($_, 'shares doc path') for @$doc;
 		print_conflict($_, 'shares shared path') for @$shared;
 		print "  Coordinate with that claim's agent, narrow --paths, or pass --force to claim anyway.\n";
+		if (grep { $_->{'claim'}{'exclusive'} } @$hard) {
+			print "  A holder marked its paths --exclusive; overlap is refused until it releases (or pass --force).\n";
+		}
 		if (grep { $_->{'claim'}{'shared'} } @$hard) {
 			print "  A holder marks its paths shared; pass --shared to co-edit if you both agree.\n";
 		}
@@ -628,6 +651,7 @@ sub cmd_claim {
 	print "  goal: $claim->{'goal'}\n" if length($claim->{'goal'} // '');
 	print "  next: $claim->{'next'}\n" if length($claim->{'next'} // '');
 	print "  shared: yes (co-edit opt-in)\n" if $claim->{'shared'};
+	print "  exclusive: yes (no overlap until released)\n" if $claim->{'exclusive'};
 	print '  paths: ', join(', ', @{ $claim->{'paths'} || [] }), "\n" if @{ $claim->{'paths'} || [] };
 	print_conflict($_, 'shares hot path') for @$hot;
 	print_conflict($_, 'shares doc path') for @$doc;
@@ -722,6 +746,7 @@ sub cmd_list {
 		print "    next: $c->{'next'}\n" if length($c->{'next'} // '');
 		print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
 		print "    shared: yes (co-edit opt-in)\n" if $c->{'shared'};
+		print "    exclusive: yes (no overlap until released)\n" if $c->{'exclusive'};
 		print '    paths: ', join(', ', @{ $c->{'paths'} || [] }), "\n" if @{ $c->{'paths'} || [] };
 		if (defined $c->{'worktree'} && length $c->{'worktree'}) {
 			my $br = length($c->{'branch'} // '') ? " [$c->{'branch'}]" : '';
@@ -840,6 +865,7 @@ sub cmd_warn {
 			goal => $other->{'goal'} // '',
 			worktree => $other->{'worktree'} // '',
 			shared => $other->{'shared'} ? 1 : 0,
+			exclusive => $other->{'exclusive'} ? 1 : 0,
 			kind => $kind,
 			paths => \@paths_hit,
 			tasks => \@tasks_hit,
@@ -864,6 +890,7 @@ sub cmd_warn {
 		my @why = (@{ $w->{'paths'} || [] }, @{ $w->{'tasks'} || [] });
 		print '  why:  ' . join(', ', @why) . "\n" if @why;
 		print "  shared: yes (co-edit opt-in)\n" if $w->{'shared'};
+		print "  exclusive: yes (no overlap until released)\n" if $w->{'exclusive'};
 		print "  worktree: $w->{'worktree'}\n" if defined $w->{'worktree'} && length $w->{'worktree'};
 	}
 	return;

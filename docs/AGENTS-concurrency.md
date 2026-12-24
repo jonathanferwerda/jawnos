@@ -74,6 +74,10 @@ worktree and paths the way `jawnos_write` names them:
   `.agents/`, `LICENSE`) is reported as `shares doc path` and allowed, never refused: the docs
   gate makes many agents update the same tracked doc in one commit, and prose rebases cheaply.
   `list` shows it as `DOC`. A claim that also overlaps a code path still refuses on that path.
+- **Exclusive when a rewrite must not share.** `claim --exclusive` marks the claim's paths
+  exclusive: an overlap with them is refused like a code conflict even where hot or doc paths
+  would be allowed, and even when both sides pass `--shared`. `list` shows `exclusive: yes`,
+  `check`/`warn` name the holder, and `--no-exclusive` turns it off on a refresh.
 - **Shared co-editing is opt-in.** A claim with `--shared` marks its paths for concurrent work;
   another claim may overlap only when both sides carry `--shared` (the second claim passes it too).
   `list` reports that overlap as `SHARED`, `check --shared` exits 0 with `shares shared path`, and

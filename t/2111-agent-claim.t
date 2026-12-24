@@ -282,6 +282,59 @@ is($rc, 0, 'check --shared --json exits 0');
 my $shared_json = $JSON->decode($out);
 is(scalar(@{ $shared_json->{'shared'} }), 2, 'json shared overlaps listed');
 
+# 13b. --exclusive keeps a claim's paths exclusive even where prose/hot would allow.
+my $excl_a = "$repo/.worktrees/excl-a";
+my $excl_b = "$repo/.worktrees/excl-b";
+($rc) = git($repo, 'worktree', 'add', '-q', $excl_a, '-b', 'agent/excl-a');
+is($rc, 0, 'fixture worktree excl-a');
+($rc) = git($repo, 'worktree', 'add', '-q', $excl_b, '-b', 'agent/excl-b');
+is($rc, 0, 'fixture worktree excl-b');
+($rc, $out) = claim_cmd($excl_a, 'claim',
+	'--goal', 'exclusive doc rewrite', '--paths', 'docs/roadmap.md', '--agent', 'agent-a', '--exclusive');
+is($rc, 0, 'exclusive claim succeeds');
+like($out, qr/claimed 00000003/, 'exclusive claim id');
+like($out, qr/exclusive: yes/, 'claim prints exclusive');
+my $excl_json = json_file("$claims/00000003.json");
+is($excl_json->{'exclusive'}, 1, 'exclusive recorded on the claim');
+($rc, $out) = claim_cmd($excl_b, 'claim',
+	'--goal', 'doc rewrite', '--paths', 'docs/roadmap.md', '--agent', 'agent-b');
+is($rc, 1, 'overlap with an exclusive doc claim is refused');
+like($out, qr/refused:/, 'exclusive refusal is named');
+like($out, qr/exclusive: yes/, 'refusal shows the holder is exclusive');
+like($out, qr/--exclusive/, 'refusal hint points at --exclusive');
+ok(!-f "$claims/00000004.json", 'exclusive refusal writes nothing');
+($rc, $out) = claim_cmd($excl_b, 'claim',
+	'--goal', 'doc rewrite', '--paths', 'docs/roadmap.md', '--agent', 'agent-b', '--shared');
+is($rc, 1, 'shared does not admit an exclusive holder');
+($rc, $out) = claim_cmd($repo, 'check', '--paths', 'docs/roadmap.md', '--json');
+is($rc, 1, 'check refuses a path held exclusively');
+my $excl_chk = $JSON->decode($out);
+is($excl_chk->{'conflicts'}[0]{'claim'}{'exclusive'}, 1, 'check json carries the exclusive holder');
+($rc, $out) = claim_cmd($repo, 'list');
+like($out, qr/exclusive: yes \(no overlap until released\)/, 'list shows the exclusive flag');
+($rc, $out) = claim_cmd($excl_a, 'claim', '--goal', 'exclusive doc rewrite', '--agent', 'agent-a', '--no-exclusive');
+is($rc, 0, '--no-exclusive turns it off on a refresh');
+my $excl_off = json_file("$claims/00000003.json");
+is($excl_off->{'exclusive'}, 0, 'exclusive cleared');
+($rc, $out) = claim_cmd($excl_b, 'claim',
+	'--goal', 'doc rewrite', '--paths', 'docs/roadmap.md', '--agent', 'agent-b');
+is($rc, 0, 'doc overlap is allowed again once exclusive is off');
+like($out, qr/shares doc path/, 'the overlap returns to a doc share');
+($rc, $out) = claim_cmd($excl_b, 'claim',
+	'--goal', 'hot exclusive', '--paths', 'lib/JawnOS/Manager/Index.pm', '--agent', 'agent-b', '--exclusive');
+is($rc, 0, 'exclusive hot claim succeeds');
+($rc, $out) = claim_cmd($excl_a, 'claim',
+	'--goal', 'hot edit', '--paths', 'lib/JawnOS/Manager/Index.pm', '--agent', 'agent-a');
+is($rc, 1, 'exclusive also refuses a hot-path overlap');
+like($out, qr/exclusive: yes/, 'hot refusal names exclusivity');
+($rc, $out) = claim_cmd($excl_a, 'warn', '--paths', 'lib/JawnOS/Manager/Index.pm', '--json');
+my $excl_warn = $JSON->decode($out);
+is($excl_warn->{'warnings'}[0]{'exclusive'}, 1, 'warn carries the exclusive flag');
+($rc, $out) = claim_cmd($excl_a, 'release');
+($rc, $out) = claim_cmd($excl_b, 'release');
+git($repo, 'worktree', 'remove', '--force', $excl_a);
+git($repo, 'worktree', 'remove', '--force', $excl_b);
+
 # 14. Messages: a directed note is stored beside claims and read by inbox.
 ($rc, $out) = claim_cmd($two, 'message', '--to', '00000002', '--text', 'changing lib/Coop.pm next', '--agent', 'agent-a');
 is($rc, 0, 'message sends');
