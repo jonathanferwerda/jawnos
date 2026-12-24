@@ -50,7 +50,8 @@ The visible product, using today's run API.
 - `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
   the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
   pane (`ideClaimsPushed`). Its job board is a whiteboard with To do, Ongoing (planning,
-  building, testing) and Completed columns.
+  building, testing) and Completed columns. Agents post discovered work automatically: the Coding
+  agent's `job` verb and the `jawnos_jobs` MCP tool post, phase and complete jobs.
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

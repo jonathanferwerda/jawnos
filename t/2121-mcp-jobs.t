@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # tests-for: scripts/agent_write_mcp.pl scripts/agent_jobs.pl docs/agent-write-mcp.md
-# covers:    jawnos_jobs MCP tool - tools/list, post, list, take and complete through
-#            the shared claim-board job store in a temp git worktree
+# covers:    jawnos_jobs MCP tool - tools/list, post, list, take, status and complete
+#            through the shared claim-board job store in a temp git worktree
 
 use strict;
 use warnings;
@@ -158,6 +158,21 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	call(6, 'jawnos_jobs', {
 		action => 'list', status => 'done', worktree => 'task', scope => 'jobsscope01',
 	}),
+	call(7, 'jawnos_jobs', {
+		action => 'post', title => 'MCP phase job', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(8, 'jawnos_jobs', {
+		action => 'take', id => '2', status => 'planning', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(9, 'jawnos_jobs', {
+		action => 'status', id => '2', status => 'building', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(10, 'jawnos_jobs', {
+		action => 'list', status => 'building', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(11, 'jawnos_jobs', {
+		action => 'complete', id => '2', worktree => 'task', scope => 'jobsscope01',
+	}),
 );
 
 is($code, 0, 'jobs MCP session exits 0') or diag("stderr: $err");
@@ -190,5 +205,25 @@ like($done->{'completed_by'}, qr{/jobsscope01$}, 'agent carries thread scope');
 my $done_list = $msgs->[5]{result}{content}[0]{text} // '';
 is($msgs->[5]{result}{isError}, 0, 'done list succeeds');
 like($done_list, qr/MCP job board smoke test/, 'status=done shows completed job');
+
+my ($jobs_tool) = grep { ($_->{name} // '') eq 'jawnos_jobs' } @{ $msgs->[0]{result}{tools} || [] };
+my $action_enum = $jobs_tool->{inputSchema}{properties}{action}{enum} || [];
+ok((grep { $_ eq 'status' } @$action_enum), 'the schema offers the status action');
+my $status_enum = $jobs_tool->{inputSchema}{properties}{status}{enum} || [];
+ok((grep { $_ eq 'building' } @$status_enum), 'the schema offers the building phase');
+like($jobs_tool->{description} // '', qr/Post a job for any work/, 'the description tells agents to post discovered work');
+
+is($msgs->[7]{result}{isError}, 0, 'take with a phase succeeds');
+like($msgs->[7]{result}{content}[0]{text} // '', qr/took job 00000002/, 'take prints the phase job');
+
+is($msgs->[8]{result}{isError}, 0, 'status action succeeds');
+like($msgs->[8]{result}{content}[0]{text} // '', qr/status -> building/, 'status prints the new phase');
+
+my $building_list = $msgs->[9]{result}{content}[0]{text} // '';
+is($msgs->[9]{result}{isError}, 0, 'status=building list succeeds');
+like($building_list, qr/MCP phase job/, 'status=building shows the phase job');
+
+is($msgs->[10]{result}{isError}, 0, 'phase job completes');
+is(job_file('00000002')->{'status'}, 'done', 'phase job done');
 
 done_testing;

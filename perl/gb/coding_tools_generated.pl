@@ -143,6 +143,12 @@ our @coding_tools_generated = (
 		surfaces => [qw(coding)],
 	},
 	{
+		name => 'job',
+		desc => 'record and track work on the shared job board (scripts/agent_jobs.pl): "do":"post" creates a job (title required; optional body, labels, paths, task, parent job id and auto_close), "do":"list" reads jobs (optional status filter, all, labels or id), "do":"take" claims a job by id (optional status planning, building or testing), "do":"status" moves a job through its phases (id and status open, claimed, planning, building or testing; open reopens a done job), and "do":"complete" finishes it by id. Post any bug, gap, caveat, risk, follow-up or feature you find or defer that needs completing, even one outside this task',
+		example => '{"action":"job","do":"post","title":"fix the camera shutter timeout","body":"preview stays open on timeout","labels":["bug"],"paths":["public/js/manager/camera.js"]}',
+		surfaces => [qw(coding)],
+	},
+	{
 		name => 'say',
 		desc => 'answer or report in words, then stop',
 		example => '{"action":"say","text":"..."}',

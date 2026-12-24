@@ -5125,6 +5125,73 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		return $out;
 	}
+	if ($a eq 'job') {
+		my $repo = coding_repo();
+		my $script = "$repo/scripts/agent_jobs.pl";
+		return '(no job board here: scripts/agent_jobs.pl is only in the JawnOS checkout)'
+			unless -f $script;
+		my $do = $action->{'do'};
+		$do = 'list' unless defined $do && !ref $do && length "$do";
+		$do = lc "$do";
+		return 'refused: job do must be post, list, take, status or complete'
+			unless $do =~ /^(?:list|post|take|status|complete)$/;
+		my $agent = &subs::coding_claim_agent($claim_scope);
+		my @argv = ($do, '--json', '--agent', $agent);
+		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'labels'} eq 'ARRAY') ? $action->{'labels'} : [] };
+		my @paths = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'paths'} eq 'ARRAY') ? $action->{'paths'} : [] };
+		if ($do eq 'post') {
+			my $title = $action->{'title'};
+			return 'refused: job post wants a title'
+				unless defined $title && !ref $title && length "$title";
+			$title = "$title";
+			$title =~ s/^\s+|\s+$//g;
+			return 'refused: job title is too long' if length($title) > 400;
+			push @argv, '--title', $title;
+			my $body = $action->{'body'};
+			if (defined $body && !ref $body && length "$body") {
+				$body = "$body";
+				return 'refused: job body is too long' if length($body) > 8000;
+				push @argv, '--body', $body;
+			}
+			push @argv, '--label', join(',', @labels) if @labels;
+			push @argv, '--paths', join(',', @paths) if @paths;
+			my $task = $action->{'task'};
+			push @argv, '--task', "$task" if defined $task && !ref $task && length "$task";
+			my $parent = $action->{'parent'};
+			push @argv, '--parent', "$parent" if defined $parent && !ref $parent && length "$parent";
+			push @argv, '--auto-close' if $action->{'auto_close'} && "$action->{'auto_close'}" ne '0';
+		}
+		elsif ($do eq 'list') {
+			push @argv, '--all' if $action->{'all'} && "$action->{'all'}" ne '0';
+			my $status = $action->{'status'};
+			push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
+			push @argv, '--label', join(',', @labels) if @labels;
+			my $id = $action->{'id'};
+			push @argv, '--id', "$id" if defined $id && !ref $id && length "$id";
+		}
+		else {
+			my $id = $action->{'id'};
+			return "refused: job $do wants an id"
+				unless defined $id && !ref $id && length "$id";
+			push @argv, '--id', "$id";
+			my $status = $action->{'status'};
+			if ($do eq 'status') {
+				return 'refused: job status wants status (open, claimed, planning, building or testing)'
+					unless defined $status && !ref $status && length "$status";
+				push @argv, '--status', "$status";
+			}
+			elsif ($do eq 'take') {
+				my $claim = $action->{'claim'};
+				push @argv, '--claim', "$claim" if defined $claim && !ref $claim && length "$claim";
+				push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
+			}
+		}
+		local $ENV{'JAWNOS_AGENT'} = $agent;
+		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);
+		$out = defined $out ? &subs::coding_text_chars($out) : '';
+		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+		return $out =~ /\S/ ? $out : '(no output)';
+	}
 	if ($a eq 'run') {
 		my $cmd = $action->{'command'} // '';
 		$cmd =~ s/^\s+|\s+$//g;

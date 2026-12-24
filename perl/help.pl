@@ -9831,6 +9831,12 @@ TXT
   <path:line>` when it was the wrong place. If it missed, say what worked and
   report `miss --found <path:line>`. Before changing the locator, run
   `perl scripts/where_audit.pl --prompt` and fix what it names.
+- Record work that needs completing on the shared job board: when you find or
+  defer a bug, gap, caveat, risk, follow-up or feature, send the job verb alone
+  with do:"post" and a title (plus body, labels, paths, task, parent). A job
+  you work on: do:"take" with id, do:"status" to move it through planning,
+  building and testing, and do:"complete" when it lands. Never leave discovered
+  work only in your final message; the IDE Claims whiteboard shows the board.
 TXT
 	$rules .= &coding_sources_rule();
 	if ($access eq 'off' || $access eq 'guard') {
@@ -9849,7 +9855,7 @@ TXT
 	}
 	# The batch paragraph's "send these alone" list is built from the offer, so
 	# it names no tool this run cannot use.
-	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn);
+	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn job);
 	my @diag_batch = grep { $offer->{$_} } qw(screen webui sql web_search web_fetch);
 	$rules .= "- Batch by default: gather every independent read the next step needs into\n"
 		. "  one turn - reply {\"actions\":[{...},{...}]} with up to 6 read-only actions\n"

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7190 - claim board: roadmap seed, MCP phases and agents auto-post jobs
 - v0.1.7189 - engine: jawn-web A6 third five slices (content-process args/stdio, child IPC channel, process host, permission prompt pump)
 - v0.1.7188 - compositor-ctl: show scale and transform in outputs text
 - v0.1.7187 - engine: jawn-web A3 three more slices (text-overflow ellipsis, per-corner border-radius, separate overflow axes)

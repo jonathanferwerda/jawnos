@@ -78,6 +78,10 @@ is part of the change it describes: update the owning doc in the same commit (sk
 `perl scripts/docs_for_change.pl --staged`; the `scripts/docs_gate.pl` gate enforces a doc update
 or a one-line reason in `scripts/docs_gate_accepted.json`).
 
+Seed the shared job board from this file with `perl scripts/roadmap_jobs_seed.pl`: one job per
+open season step and per active or under-way doc in "Documents, by status". Re-run after changing
+this file; an existing task slug is skipped.
+
 | Subject | Single home | Other documents |
 |---|---|---|
 | Audio engine, patchbay, zones, mixer | `docs/studio-audio-roadmap.md` | Stage §9/§10.4 recalls the plan; the Music app supplies playback |

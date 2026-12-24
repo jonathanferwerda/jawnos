@@ -693,7 +693,7 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 
 	is_deeply([ sort keys %{ &subs::coding_tool_offers('sandbox', 'write') } ],
 		[ sort qw(list read grep git tests_for test locate help semantic write patch run
-			agent bump commit learn say done) ],
+			agent bump commit learn job say done) ],
 		'sandbox write offers the repo tools, never the terminal');
 	ok(!&subs::coding_tool_offers('sandbox', 'read')->{'write'}, 'read offers no write');
 	ok(&subs::coding_tool_offers('off', 'read')->{'terminal'}, 'off offers the terminal');
@@ -746,7 +746,7 @@ subtest 'the run record and the emitted registry' => sub {
 	like($coding, qr/command\s+=> &subs::coding_terminal_redact/, 'with the command masked');
 	like($coding, qr/confirmed => \$terminal_confirmed \? 1 : 0/, 'and whether a person said yes');
 
-	is(scalar @gb::coding_tools, 24, 'the coding-tool registry holds 24 rows');
+	is(scalar @gb::coding_tools, 25, 'the coding-tool registry holds 25 rows');
 
 	my $err = gensym;
 	my ($in, $out);

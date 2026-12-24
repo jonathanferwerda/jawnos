@@ -538,6 +538,8 @@ our @coding_tools_fallback = (
 		desc => 'stage every change and commit it as "v<version> - <message>"' },
 	{ name => 'learn', example => '{"action":"learn","name":"house_lights_off","desc":"turn the house lights off","primitive":"set_setting","params":{"app":"house","setting":"toggle","value":"off"}}',
 		desc => 'teach the Guide a new runtime command: a name, a description, and a primitive (say, open_app, set_setting, run_command, toggle, stage, find, play_music) with its params; saved to the shared setting so every machine learns it' },
+	{ name => 'job', example => '{"action":"job","do":"post","title":"fix the camera shutter timeout","body":"preview stays open on timeout","labels":["bug"],"paths":["public/js/manager/camera.js"]}',
+		desc => 'record and track work on the shared job board (scripts/agent_jobs.pl): "do":"post" creates a job (title required; optional body, labels, paths, task, parent job id and auto_close), "do":"list" reads jobs (optional status filter, all, labels or id), "do":"take" claims a job by id (optional status planning, building or testing), "do":"status" moves a job through its phases (id and status open, claimed, planning, building or testing; open reopens a done job), and "do":"complete" finishes it by id. Post any bug, gap, caveat, risk, follow-up or feature you find or defer that needs completing, even one outside this task' },
 	{ name => 'say', surfaces => [qw(coding watch)], example => '{"action":"say","text":"..."}',
 		desc => 'answer or report in words, then stop' },
 	{ name => 'done', surfaces => [qw(coding watch)], example => '{"action":"done","text":"..."}',

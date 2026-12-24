@@ -2047,8 +2047,8 @@ sub coding_task_phase {
 # The verbs a phase offers, in the order the prompt has always listed them.
 # Read runs keep every investigation and check tool; the write and ship set
 # appears only when the task asks for a change. `terminal` is off-access only.
-our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit learn say done);
-our @CODING_READ_VERBS = qw(list read grep git tests_for test locate help semantic run say done);
+our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit learn job say done);
+our @CODING_READ_VERBS = qw(list read grep git tests_for test locate help semantic run job say done);
 our @CODING_WRITE_VERBS = qw(write patch agent bump commit learn);
 
 sub coding_tool_offers {

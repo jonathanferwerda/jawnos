@@ -259,6 +259,45 @@ subtest 'test runs files under t/ through the scoped runner' => sub {
 		'test refuses an escaping path');
 };
 
+# --- job ---------------------------------------------------------------------
+subtest 'job records and tracks work on the shared board' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/scripts");
+	write_file("$repo/scripts/agent_jobs.pl",
+		'print "JOB: ", join(" ", @ARGV), " agent=", ($ENV{JAWNOS_AGENT} // q{}), "\n";');
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+
+	my $post = act({ action => 'job', do => 'post', title => 'fix the camera timeout',
+		body => 'preview stays open', labels => [ 'bug', 'critical' ], paths => [ 'public/js/manager/camera.js' ] });
+	like($post, qr/JOB: post --json --agent \S+ --title fix the camera timeout/s, 'post passes the title');
+	like($post, qr/--body preview stays open/, 'post passes the body');
+	like($post, qr/--label bug,critical/, 'post passes the labels');
+	like($post, qr/--paths public\/js\/manager\/camera\.js/, 'post passes the paths');
+	like($post, qr/agent=coding-agent/, 'the child carries the Coding agent id');
+
+	like(act({ action => 'job', do => 'take', id => '00000002', status => 'planning' }),
+		qr/JOB: take --json --agent \S+ --id 00000002 --status planning/, 'take passes the phase');
+	like(act({ action => 'job', do => 'status', id => '2', status => 'building' }),
+		qr/JOB: status --json --agent \S+ --id 2 --status building/, 'status passes the phase');
+	like(act({ action => 'job', do => 'complete', id => '2' }),
+		qr/JOB: complete --json --agent \S+ --id 2/, 'complete passes the id');
+	like(act({ action => 'job', do => 'list' }),
+		qr/JOB: list --json --agent \S+/, 'list defaults to the JSON job list');
+
+	like(act({ action => 'job', do => 'post' }), qr/^refused: job post wants a title/,
+		'post without a title is refused');
+	like(act({ action => 'job', do => 'take' }), qr/^refused: job take wants an id/,
+		'take without an id is refused');
+	like(act({ action => 'job', do => 'status', id => '2' }), qr/^refused: job status wants status/,
+		'status without a phase is refused');
+	like(act({ action => 'job', do => 'fly' }), qr/^refused: job do must be/,
+		'an unknown job action is refused');
+};
+
 # --- locate and help ---------------------------------------------------------
 subtest 'locate and help call the repo scripts' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
@@ -799,5 +838,7 @@ like($prompt, qr/"patches":\[\{"old":"\.\.\.","new":"\.\.\."\}\]/, 'the prompt t
 like($prompt, qr/read with "symbol"/, 'the prompt teaches read-by-symbol');
 like($prompt, qr/up to 6 independent read-only actions in ONE reply/, 'the tool list itself shows the batch shape');
 like($prompt, qr/delegate the reading/, 'the prompt tells the agent to delegate wide investigations');
+like($prompt, qr/job board/, 'the prompt tells the agent to record discovered work on the job board');
+like($prompt, qr/send the job verb alone/, 'and to send the job verb alone');
 
 done_testing();

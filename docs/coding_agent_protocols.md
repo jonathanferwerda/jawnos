@@ -64,6 +64,7 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   recipient's next tool result; `emergency` broadcasts it to every other agent) and `inbox` to tell
   another agent what you are changing; see `list` and `check`. Release when the work lands — the land coordinator, the lander and
   `worktree_gc` release a landed ticket's claim automatically. Doc: `docs/AGENTS-concurrency.md`, "The claim board".
+- **Job board:** post work needing completion with `jawnos_jobs` `post`.
 - Branch from `origin/working`; queue with `scripts/land_enqueue.pl --trunk working --wait`, sole
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless
