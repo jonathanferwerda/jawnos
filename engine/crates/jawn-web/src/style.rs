@@ -6,8 +6,8 @@
 //! percentage of the containing block), `min-width`/`max-width`, `height` and
 //! the flexbox subset (`flex-direction`, `flex-wrap`, `justify-content`,
 //! `align-items`, `gap`, `flex-grow`/`flex-shrink`/`flex-basis` and the `flex`
-//! shorthand). Inheritance covers `color`, `font-size` (as a text scale) and
-//! `text-align`.
+//! shorthand), plus `float` and `clear`. Inheritance covers `color`,
+//! `font-size` (as a text scale) and `text-align`.
 
 use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
 
@@ -56,6 +56,23 @@ pub enum AlignItems {
     FlexStart,
     FlexEnd,
     Center,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FloatSide {
+    #[default]
+    None,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clear {
+    #[default]
+    None,
+    Left,
+    Right,
+    Both,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -120,6 +137,10 @@ pub struct ComputedStyle {
     pub flex_shrink: i32,
     /// Preferred main size before free space is distributed; `None` is auto.
     pub flex_basis: Option<Length>,
+    /// Take the box out of flow and float it to the left or right edge.
+    pub float: FloatSide,
+    /// Move the box below floats on the named side(s).
+    pub clear: Clear,
 }
 
 impl Default for ComputedStyle {
@@ -157,6 +178,8 @@ impl ComputedStyle {
             flex_grow: 0,
             flex_shrink: 100,
             flex_basis: None,
+            float: FloatSide::None,
+            clear: Clear::None,
         }
     }
 
@@ -189,6 +212,8 @@ impl ComputedStyle {
             flex_grow: 0,
             flex_shrink: 100,
             flex_basis: None,
+            float: FloatSide::None,
+            clear: Clear::None,
         }
     }
 }
@@ -329,6 +354,19 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "inline-block" => style.display = Display::InlineBlock,
             "none" => style.display = Display::None,
             "flex" | "inline-flex" => style.display = Display::Flex,
+            _ => {}
+        },
+        "float" => match value.to_ascii_lowercase().as_str() {
+            "left" | "inline-start" => style.float = FloatSide::Left,
+            "right" | "inline-end" => style.float = FloatSide::Right,
+            "none" => style.float = FloatSide::None,
+            _ => {}
+        },
+        "clear" => match value.to_ascii_lowercase().as_str() {
+            "left" => style.clear = Clear::Left,
+            "right" => style.clear = Clear::Right,
+            "both" => style.clear = Clear::Both,
+            "none" => style.clear = Clear::None,
             _ => {}
         },
         "flex-direction" => match value.to_ascii_lowercase().as_str() {
@@ -1093,6 +1131,22 @@ mod tests {
         );
         assert_eq!(overridden.display, Display::Inline);
         assert_eq!(overridden.background, Some(Color::rgba(255, 0, 0, 255)));
+    }
+
+    #[test]
+    fn parses_float_and_clear() {
+        let sheet = StyleSheet::parse(
+            ".l { float: left; clear: both } .r { float: right; clear: right } .n { float: none; clear: none }",
+        );
+        let left = compute_style(&el("div", &[("class", "l")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(left.float, FloatSide::Left);
+        assert_eq!(left.clear, Clear::Both);
+        let right = compute_style(&el("div", &[("class", "r")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(right.float, FloatSide::Right);
+        assert_eq!(right.clear, Clear::Right);
+        let none = compute_style(&el("div", &[("class", "n")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(none.float, FloatSide::None);
+        assert_eq!(none.clear, Clear::None);
     }
 
     #[test]

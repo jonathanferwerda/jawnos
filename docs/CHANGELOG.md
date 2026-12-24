@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-24
+
+- v0.1.6991 - engine: jawn-web float and clear layout
+
 ## 2026-12-23
 
 - v0.1.6990 - land: coordinator releases a landed ticket's claim

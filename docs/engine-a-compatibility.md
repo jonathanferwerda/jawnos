@@ -233,6 +233,9 @@ is green; their builds are comparisons, not the base.
    and `run_scripts_with_dom` (trusted first-party, with the route bridge) run
    page scripts with the bindings, and `examples/route_page.rs` renders route
    data into the page.
+   **A3 floats and clear landed 2026-12-23:** `float`/`clear` resolve in
+   `src/style.rs`; `src/layout.rs` places shrink-to-fit floats at the container
+   edge, wraps inline lines beside them and clears boxes below them.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -243,7 +246,7 @@ is green; their builds are comparisons, not the base.
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
-   breadth (floats, grid);
+   breadth (grid);
    images/replaced elements; form control layout/focus/IME; WebSocket host transports/cookies;
    profiles/IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.

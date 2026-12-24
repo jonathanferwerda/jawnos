@@ -84,6 +84,11 @@ like(read_file("$crate/src/style.rs"), qr/pub enum FlexDirection/,
 	'flexbox style properties are modelled');
 like(read_file("$crate/src/layout.rs"), qr/fn layout_flex_row/,
 	'and row/column flex containers lay out');
+like(read_file("$crate/src/style.rs"), qr/pub enum FloatSide/,
+	'float and clear properties are modelled');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn float_left_pushes_following_text_to_the_right/,
+	'and floats wrap inline content and clear blocks');
 like(read_file("$crate/src/dom.rs"), qr/pub fn inner_html/,
 	'the DOM serializes inner HTML');
 like(read_file("$crate/src/dom.rs"), qr/pub fn take_mutations/,
@@ -193,6 +198,8 @@ like($doc, qr/A2 DOM \+ events started 2026-12-23/,
 	'the design note records the A2 DOM/events slice');
 like($doc, qr/A3 flexbox landed 2026-12-23/,
 	'and records the single-line flexbox slice');
+like($doc, qr/A3 floats and clear landed 2026-12-23/,
+	'and records the float/clear slice');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
 like($doc, qr/A2 selectors and observers started 2026-12-23/,
@@ -228,6 +235,9 @@ unlike(read_file("$root/docs/engine-a-compatibility.md"), qr/Servo spike plan/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/DOM\/events\/forms basics started 2026-12-23/,
 	'and the acceptance plan records the A2 slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 floats and clear landed 2026-12-23/,
+	'and records the float/clear slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Single-line flexbox landed 2026-12-23/,
 	'and records the flexbox slice');
@@ -292,6 +302,8 @@ SKIP: {
 		'the DOM mutation/invalidation test ran');
 	like($out, qr/flex_row_places_items_with_gap/,
 		'the flex layout tests ran');
+	like($out, qr/float_left_pushes_following_text_to_the_right/,
+		'the float layout tests ran');
 	like($out, qr/mutation_records_cover_child_attributes_and_character_data/,
 		'the mutation record test ran');
 	like($out, qr/focus_and_blur_track_the_active_element/,

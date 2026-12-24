@@ -885,9 +885,21 @@ channel) remain.
   one frame over a five-second idle run; Store's Refresh press emitted
   `store.refresh` and presented two more frames. Tests:
   `t/2111-engine-ui-apps.t`.
+- **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
+  (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
+  `FloatContext` that places shrink-to-fit floats at the container edge
+  (wrapping beside same-side floats and onto a new line when the row is full),
+  narrows following inline lines beside active floats (moving a line below the
+  float when no width remains) and moves `clear`ed boxes below the named
+  floats. Tests: the crate's float tests
+  (`float_left_pushes_following_text_to_the_right`,
+  `float_right_sits_at_the_right_edge_and_text_wraps_left`,
+  `two_left_floats_sit_side_by_side_and_wrap_onto_a_new_line`,
+  `clear_both_moves_the_next_block_below_the_float`, `parses_float_and_clear`)
+  and `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth (floats, grid),
+  breadth (grid),
   images/replaced elements, form control layout/focus/IME,
   WebSocket host transports/cookies, profiles/IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.

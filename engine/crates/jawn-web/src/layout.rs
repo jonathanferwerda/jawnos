@@ -12,14 +12,16 @@
 //! borders become scene fills and text becomes scene text nodes, so the same
 //! damage/idle/host machinery in `jawn-ui` presents `jawn-web` output.
 
+use std::cell::RefCell;
+
 use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_style, AlignItems, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
-    JustifyContent, Length,
+    compute_style, AlignItems, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
+    FloatSide, JustifyContent, Length,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -34,7 +36,10 @@ pub fn render_scene(
     let mut nodes = Vec::new();
     // The default browser canvas is white.
     nodes.push(Node::fill(Rect::new(0, 0, width, height), Color::WHITE));
-    let mut layout = Layout { sheet: stylesheet };
+    let mut layout = Layout {
+        sheet: stylesheet,
+        floats: RefCell::new(FloatContext::new()),
+    };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
         &document.children,
@@ -70,7 +75,10 @@ pub fn render_frame(
 /// The laid-out document height for a given viewport width.
 pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32) -> i32 {
     let mut nodes = Vec::new();
-    let mut layout = Layout { sheet: stylesheet };
+    let mut layout = Layout {
+        sheet: stylesheet,
+        floats: RefCell::new(FloatContext::new()),
+    };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
         &document.children,
@@ -156,6 +164,155 @@ fn control_label(element: &Element) -> Option<String> {
 
 struct Layout<'a> {
     sheet: &'a StyleSheet,
+    /// Floats active in normal flow, in absolute scene coordinates.
+    floats: RefCell<FloatContext>,
+}
+
+/// One floated box in absolute scene coordinates.
+#[derive(Clone, Copy, Debug)]
+struct FloatBox {
+    side: FloatSide,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+/// Floats active in normal flow. Blocks ignore them while inline lines and
+/// `clear`ed boxes avoid them.
+#[derive(Default)]
+struct FloatContext {
+    boxes: Vec<FloatBox>,
+}
+
+impl FloatContext {
+    fn new() -> FloatContext {
+        FloatContext::default()
+    }
+
+    /// Lowest y a box with `clear` must start at, given the current `y`.
+    fn clear_y(&self, clear: Clear, y: i32) -> i32 {
+        let mut out = y;
+        for f in &self.boxes {
+            let hits = matches!(clear, Clear::Both)
+                || (clear == Clear::Left && f.side == FloatSide::Left)
+                || (clear == Clear::Right && f.side == FloatSide::Right);
+            if hits {
+                out = out.max(f.y + f.height);
+            }
+        }
+        out
+    }
+
+    fn overlaps(f: &FloatBox, y: i32, height: i32) -> bool {
+        f.y < y + height && f.y + f.height > y
+    }
+
+    /// Left and right insets inside [x, x + width] for a line on [y, y + height].
+    fn insets_at(&self, x: i32, width: i32, y: i32, height: i32) -> (i32, i32) {
+        let mut left = 0;
+        let mut right = 0;
+        for f in &self.boxes {
+            if !Self::overlaps(f, y, height) {
+                continue;
+            }
+            if f.side == FloatSide::Left {
+                let inset = (f.x + f.width - x).clamp(0, width);
+                left = left.max(inset);
+            } else if f.side == FloatSide::Right {
+                let inset = (x + width - f.x).clamp(0, width);
+                right = right.max(inset);
+            }
+        }
+        (left, right)
+    }
+
+    /// The usable line region at or below `y`: left inset, remaining width and
+    /// the y the line must move to when no width is left beside the floats.
+    fn free_region(&self, x: i32, width: i32, mut y: i32, height: i32) -> (i32, i32, i32) {
+        for _ in 0..64 {
+            let (left, right) = self.insets_at(x, width, y, height);
+            if left + right < width || self.boxes.is_empty() {
+                return (left, (width - left - right).max(1), y);
+            }
+            let mut bottom = y;
+            for f in &self.boxes {
+                if Self::overlaps(f, y, height) {
+                    bottom = bottom.max(f.y + f.height);
+                }
+            }
+            if bottom <= y {
+                break;
+            }
+            y = bottom;
+        }
+        let (left, right) = self.insets_at(x, width, y, height);
+        (left, (width - left - right).max(1), y)
+    }
+
+    /// Place a float at or below `y` inside [cx, cx + cw] and return (x, y).
+    fn place(
+        &mut self,
+        side: FloatSide,
+        y: i32,
+        width: i32,
+        height: i32,
+        cx: i32,
+        cw: i32,
+    ) -> (i32, i32) {
+        let width = width.min(cw.max(1));
+        let height = height.max(1);
+        let mut y = y;
+        for _ in 0..64 {
+            let mut x = if side == FloatSide::Left {
+                cx
+            } else {
+                cx + cw - width
+            };
+            let mut below: Option<i32> = None;
+            for f in &self.boxes {
+                if !Self::overlaps(f, y, height) {
+                    continue;
+                }
+                if side == FloatSide::Left {
+                    if f.side == FloatSide::Left {
+                        x = x.max(f.x + f.width);
+                    } else if x + width > f.x {
+                        below = Some(below.map_or(f.y + f.height, |b| b.max(f.y + f.height)));
+                    }
+                } else if f.side == FloatSide::Right {
+                    x = x.min(f.x - width);
+                } else if x < f.x + f.width {
+                    below = Some(below.map_or(f.y + f.height, |b| b.max(f.y + f.height)));
+                }
+            }
+            if x < cx || x + width > cx + cw {
+                let mut bottom = y;
+                for f in &self.boxes {
+                    if Self::overlaps(f, y, height) {
+                        bottom = bottom.max(f.y + f.height);
+                    }
+                }
+                if bottom > y {
+                    y = bottom;
+                    continue;
+                }
+            }
+            if let Some(next) = below {
+                y = next;
+                continue;
+            }
+            self.boxes.push(FloatBox { side, x, y, width, height });
+            return (x, y);
+        }
+        let x = if side == FloatSide::Left {
+            cx
+        } else {
+            (cx + cw - width).max(cx)
+        };
+        self.boxes.push(FloatBox { side, x, y, width, height });
+        (x, y)
+    }
 }
 
 /// Resolve a declared length against the containing block's content width.
@@ -249,6 +406,25 @@ struct FlexItem {
 }
 
 impl<'a> Layout<'a> {
+    fn finish_inline(
+        &self,
+        items: &[InlineItem],
+        x: i32,
+        y: i32,
+        width: i32,
+        align: TextAlign,
+        spans: &[InlineSpan],
+        out: &mut Vec<Node>,
+    ) -> i32 {
+        let floats = self.floats.borrow();
+        let ctx = if floats.boxes.is_empty() {
+            None
+        } else {
+            Some(&*floats)
+        };
+        layout_inline(items, x, y, width, align, spans, ctx, out)
+    }
+
     fn layout_children(
         &mut self,
         children: &[HtmlNode],
@@ -277,9 +453,9 @@ impl<'a> Layout<'a> {
                     if style.display == Display::None {
                         continue;
                     }
-                    if matches!(style.display, Display::Block | Display::Flex) {
+                    if style.float != FloatSide::None {
                         if !inline.is_empty() {
-                            let height = layout_inline(
+                            cursor += self.finish_inline(
                                 &inline,
                                 x,
                                 y + cursor,
@@ -288,8 +464,49 @@ impl<'a> Layout<'a> {
                                 &spans,
                                 out,
                             );
-                            cursor += height;
                             inline.clear();
+                        }
+                        if style.clear != Clear::None {
+                            let cleared = self.floats.borrow().clear_y(style.clear, y + cursor);
+                            cursor = cursor.max(cleared - y);
+                        }
+                        let atomic = self.inline_block_atomic(element, ancestors, &style, width);
+                        let (fx, fy) = self.floats.borrow_mut().place(
+                            style.float,
+                            y + cursor,
+                            atomic.width,
+                            atomic.height,
+                            x,
+                            width,
+                        );
+                        for mut node in atomic.nodes {
+                            let bounds = node.bounds;
+                            node.bounds = Rect::new(
+                                bounds.x + fx,
+                                bounds.y + fy,
+                                bounds.width,
+                                bounds.height,
+                            );
+                            out.push(node);
+                        }
+                        continue;
+                    }
+                    if matches!(style.display, Display::Block | Display::Flex) {
+                        if !inline.is_empty() {
+                            cursor += self.finish_inline(
+                                &inline,
+                                x,
+                                y + cursor,
+                                width,
+                                parent_style.text_align,
+                                &spans,
+                                out,
+                            );
+                            inline.clear();
+                        }
+                        if style.clear != Clear::None {
+                            let cleared = self.floats.borrow().clear_y(style.clear, y + cursor);
+                            cursor = cursor.max(cleared - y);
                         }
                         let mut next = ancestors.to_vec();
                         next.push(element);
@@ -321,7 +538,7 @@ impl<'a> Layout<'a> {
             }
         }
         if !inline.is_empty() {
-            cursor += layout_inline(
+            cursor += self.finish_inline(
                 &inline,
                 x,
                 y + cursor,
@@ -479,7 +696,11 @@ impl<'a> Layout<'a> {
         let mut next = ancestors.to_vec();
         next.push(element);
         let mut nodes = Vec::new();
+        // An inline-block establishes its own formatting context: parent
+        // floats do not narrow its inner lines.
+        let saved = self.floats.replace(FloatContext::new());
         let outer_height = self.layout_block(element, &sized, &next, 0, 0, basis, &mut nodes);
+        self.floats.replace(saved);
         InlineAtomic {
             width: content_width + outer_horizontal(style, basis),
             height: outer_height,
@@ -820,6 +1041,7 @@ impl<'a> Layout<'a> {
                         content[i].max(1),
                         sized.text_align,
                         &[],
+                        None,
                         &mut scratch,
                     )
                 }
@@ -884,6 +1106,7 @@ impl<'a> Layout<'a> {
                             content[i].max(1),
                             item.style.text_align,
                             &[],
+                            None,
                             &mut scratch,
                         );
                         out.extend(scratch);
@@ -957,6 +1180,7 @@ impl<'a> Layout<'a> {
                         content_w[i].max(1),
                         item_style.text_align,
                         &[],
+                        None,
                         &mut scratch,
                     )
                 }
@@ -1083,6 +1307,7 @@ impl<'a> Layout<'a> {
                         content_w[i].max(1),
                         item.style.text_align,
                         &[],
+                        None,
                         &mut scratch,
                     );
                     out.extend(scratch);
@@ -1389,18 +1614,71 @@ fn layout_inline(
     width: i32,
     align: TextAlign,
     spans: &[InlineSpan],
+    floats: Option<&FloatContext>,
     out: &mut Vec<Node>,
 ) -> i32 {
-    let mut lines: Vec<LineState> = Vec::new();
+    let mut cursor = 0i32;
     let mut current = LineState::new();
+    let mut finished: Vec<LineState> = Vec::new();
+    let mut emitted = 0usize;
+    let mut line_x = x;
+    let mut line_width = width;
+    if let Some(ctx) = floats {
+        let (left, avail, new_y) = ctx.free_region(x, width, y, GLYPH_HEIGHT + 1);
+        if new_y > y {
+            cursor = new_y - y;
+        }
+        line_x = x + left;
+        line_width = avail;
+    }
     for item in items {
         match item {
             InlineItem::Break => {
-                lines.push(current);
-                current = LineState::new();
+                finished.push(std::mem::replace(&mut current, LineState::new()));
             }
             InlineItem::Text(text, color, scale, span) => {
-                feed_text(text, *color, *scale, *span, width, &mut current, &mut lines);
+                for piece in text::engine().pieces(text) {
+                    match piece {
+                        TextPiece::Space => {
+                            current.pending_space = true;
+                            current.pending_span = *span;
+                        }
+                        TextPiece::Word(word) => emit_word(
+                            &word,
+                            *color,
+                            *scale,
+                            *span,
+                            line_width,
+                            &mut current,
+                            &mut finished,
+                        ),
+                    }
+                    while !finished.is_empty() {
+                        let line = finished.remove(0);
+                        cursor += line.finish(
+                            line_x,
+                            y + cursor,
+                            line_width,
+                            align,
+                            spans,
+                            out,
+                        );
+                        emitted += 1;
+                        if let Some(ctx) = floats {
+                            let (left, avail, new_y) = ctx.free_region(
+                                x,
+                                width,
+                                y + cursor,
+                                GLYPH_HEIGHT + 1,
+                            );
+                            if new_y > y + cursor {
+                                cursor = new_y - y;
+                            }
+                            line_x = x + left;
+                            line_width = avail;
+                        }
+                    }
+                }
             }
             InlineItem::Atomic(atomic) => {
                 emit_atomic(
@@ -1409,19 +1687,40 @@ fn layout_inline(
                         height: atomic.height,
                         nodes: atomic.nodes.clone(),
                     },
-                    width,
+                    line_width,
                     &mut current,
-                    &mut lines,
+                    &mut finished,
                 );
+                while !finished.is_empty() {
+                    let line = finished.remove(0);
+                    cursor += line.finish(
+                        line_x,
+                        y + cursor,
+                        line_width,
+                        align,
+                        spans,
+                        out,
+                    );
+                    emitted += 1;
+                    if let Some(ctx) = floats {
+                        let (left, avail, new_y) = ctx.free_region(
+                            x,
+                            width,
+                            y + cursor,
+                            GLYPH_HEIGHT + 1,
+                        );
+                        if new_y > y + cursor {
+                            cursor = new_y - y;
+                        }
+                        line_x = x + left;
+                        line_width = avail;
+                    }
+                }
             }
         }
     }
-    if !current.pieces.is_empty() || lines.is_empty() {
-        lines.push(current);
-    }
-    let mut cursor = 0i32;
-    for line in lines {
-        cursor += line.finish(x, y + cursor, width, align, spans, out);
+    if !current.pieces.is_empty() || emitted == 0 {
+        cursor += current.finish(line_x, y + cursor, line_width, align, spans, out);
     }
     cursor
 }
@@ -1465,29 +1764,6 @@ fn emit_atomic(
         height: atomic.height,
         nodes: Some(atomic.nodes),
     });
-}
-
-fn feed_text(
-    text: &str,
-    color: Color,
-    scale: i32,
-    span: Option<usize>,
-    width: i32,
-    current: &mut LineState,
-    lines: &mut Vec<LineState>,
-) {
-    let engine = text::engine();
-    for piece in engine.pieces(text) {
-        match piece {
-            TextPiece::Space => {
-                current.pending_space = true;
-                current.pending_span = span;
-            }
-            TextPiece::Word(word) => {
-                emit_word(&word, color, scale, span, width, current, lines)
-            }
-        }
-    }
 }
 
 fn emit_word(
@@ -2066,6 +2342,70 @@ mod tests {
         let frame = render_frame(&document, &sheet, 40, 20);
         assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(20, 0), Color::WHITE);
+    }
+
+    #[test]
+    fn float_left_pushes_following_text_to_the_right() {
+        let document = parse("<div class=\"f\"></div>Hello");
+        let sheet = StyleSheet::parse(
+            ".f { float: left; width: 20px; height: 20px; background: #ff0000; }",
+        );
+        let scene = render_scene(&document, &sheet, 60, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Hello");
+        assert!(texts[0].0.x >= 20, "text sits beside the float: {:?}", texts[0].0);
+        let frame = render_frame(&document, &sheet, 60, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(19, 5), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 15), Color::WHITE);
+    }
+
+    #[test]
+    fn float_right_sits_at_the_right_edge_and_text_wraps_left() {
+        let document = parse("<div class=\"f\"></div>Hello");
+        let sheet = StyleSheet::parse(
+            ".f { float: right; width: 10px; height: 12px; background: #0000ff; }",
+        );
+        let scene = render_scene(&document, &sheet, 50, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].0.x < 10, "text stays on the left: {:?}", texts[0].0);
+        let frame = render_frame(&document, &sheet, 50, 30);
+        assert_eq!(frame.pixel(40, 0), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(49, 0), Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn two_left_floats_sit_side_by_side_and_wrap_onto_a_new_line() {
+        let document = parse("<div class=\"a\"></div><div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".a { float: left; width: 10px; height: 10px; background: #ff0000; } \
+             .b { float: left; width: 10px; height: 10px; background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 0), Color::rgba(0, 0, 255, 255));
+
+        let narrow = render_frame(&document, &sheet, 15, 30);
+        assert_eq!(narrow.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(narrow.pixel(0, 10), Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn clear_both_moves_the_next_block_below_the_float() {
+        let document = parse("<div class=\"f\"></div><div class=\"c\">Hi</div>");
+        let sheet = StyleSheet::parse(
+            ".f { float: left; width: 10px; height: 12px; background: #ff0000; } \
+             .c { clear: both; height: 6px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(0, 11), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 13), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(20, 11), Color::WHITE);
+        let scene = render_scene(&document, &sheet, 40, 40);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts[0].0.y >= 12, "text clears the float: {:?}", texts[0].0);
     }
 
     #[test]
