@@ -12,7 +12,7 @@ under a dated heading; older sections stay as history.
   fixed strip the WebUI's lifted search row uses: full width between 10dp side
   margins, its foot on the keyboard top edge and no tail, so it no longer
   flashes while the keyed container resizes. When the keyboard closes it
-  returns to its 300dp panel beside his face. Build 1547 / 0.118.549.
+  returns to its 300dp panel beside his face. Build 1548 / 0.118.550.
 - **The WebUI and page bubble anchor the same way.** The shared page code lifts
   `.thejawn_bubble` above the in-app dock's `--soft_kb_h` or a native keyboard
   that shrank the visual viewport, and restores its regular size when the keys
