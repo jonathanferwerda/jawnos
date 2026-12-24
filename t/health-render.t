@@ -97,6 +97,8 @@ my $body = {
 	coding_feel => 0,
 	guide_feel => 1,
 	voice_feel => 1,
+	voice_feel_confirm => 0,
+	coding_confidence => 50,
 	feel_coding => [],
 	guide_monitor => { turns => 2, surfaces => [ { surface => 'guide', turns => 2, ok => 1, latency_ms => 120, model => 'test-model' } ] },
 	voice_ready => 1,

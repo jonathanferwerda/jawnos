@@ -115,6 +115,8 @@ sub _health_feel_sources_normalise {
 sub _health_coding_feel_on { return &subs::health_coding_feel_on(); }
 sub _health_guide_feel_on { return &subs::health_guide_feel_on(); }
 sub _health_voice_feel_on { return &subs::health_voice_feel_on(); }
+sub _health_voice_feel_confirm_on { return &subs::health_voice_feel_confirm_on(); }
+sub _health_coding_model_confidence { return &subs::health_coding_model_confidence(); }
 
 # The coding lane on the Mood chart: the polarity of each source=coding feeling
 # in the window, oldest first, as [epoch_ms, polarity]. Read from the same feel
@@ -683,6 +685,8 @@ sub action_92311 {
 		coding_feel => ($permissive ? _health_coding_feel_on() : 0),
 		guide_feel => ($permissive ? _health_guide_feel_on() : 0),
 		voice_feel => ($permissive ? _health_voice_feel_on() : 1),
+		voice_feel_confirm => ($permissive ? _health_voice_feel_confirm_on() : 0),
+		coding_confidence => ($permissive ? _health_coding_model_confidence() : 50),
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
 		health_vocabulary => ($permissive ? &subs::health_emotions() : []),
 		health_zone_symptoms => ($permissive ? _health_zone_symptoms() : { zones => {}, parts => {} }),
@@ -1200,6 +1204,22 @@ sub action_92331 {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'voice_feel', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	if ($op eq 'voice_feel_confirm') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'voice_feel_confirm', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	if ($op eq 'coding_confidence') {
+		my $value = $c->param('value');
+		$value = 50 unless defined $value && !ref $value && "$value" =~ /^-?\d+(?:\.\d+)?$/;
+		my $n = int($value);
+		$n = 0 if $n < 0;
+		$n = 100 if $n > 100;
+		&subs::setting_setter({ app => 'health', setting => 'coding_model_confidence', value => $n, device => 'all' });
+		$c->render(json => { ok => 1, value => $n });
 		return;
 	}
 	# The learned budget: "More like this" raises the daily cap, "Less often"

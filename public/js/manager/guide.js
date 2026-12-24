@@ -317,6 +317,22 @@ $(document).on('change', '#health_thejawn_size', function() {
 	}, guideWindowFor(this));
 });
 
+// How strongly the Guide mirrors the person's recent mood and voice energy.
+// House-wide; the slider shows its value while it moves and saves on release.
+$(document).on('input', '#health_guide_mirror_strength', function() {
+	var v = $(this).val();
+	guideSelect(guideWindowFor(this), '#health_guide_mirror_strength_value').text(v + '%');
+});
+$(document).on('change', '#health_guide_mirror_strength', function() {
+	var win = guideWindowFor(this);
+	var value = $(this).val() || 50;
+	guidePost({ op: 'mirror_strength', value: value }, function(r) {
+		if (r && r.ok && r.value !== undefined) {
+			guideSelect(win, '#health_guide_mirror_strength_value').text(r.value + '%');
+		}
+	}, win);
+});
+
 // The Guide's clothes can follow the weather. House-wide; this tab updates
 // the shell's switch and asks persona_face.js for the new garment at once.
 $(document).on('change', '#health_guide_weather_clothes', function() {

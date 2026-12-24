@@ -3754,6 +3754,23 @@ $(document).on('change', '#health_guide_feel, #health_voice_feel, #health_coding
 	}, win);
 });
 
+// The confidence floor for the coding model's tone read, a house-wide slider.
+$(document).on('input', '#health_coding_confidence', function() {
+	healthSelect(healthWindowFor(this), '#health_coding_confidence_value').text(($(this).val() || 50) + '%');
+});
+$(document).on('change', '#health_coding_confidence', function() {
+	var win = healthWindowFor(this);
+	healthWellnessPost({ op: 'coding_confidence', value: $(this).val() || 50 }, function(r) {
+		if (r && r.ok) { healthSelect(win, '#health_coding_confidence_value').text(r.value + '%'); }
+	}, win);
+});
+
+// Whether a spoken feeling waits for a yes before it is recorded. Off is the
+// record-at-once default; the explicit health/feel command is unaffected.
+$(document).on('change', '#health_voice_feel_confirm', function() {
+	healthWellnessPost({ op: 'voice_feel_confirm', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
+});
+
 // The person's machine choice for the once-a-day hint. The server normalises the
 // person and the machine name, saves the house-wide map and returns it.
 $(document).on('change', '#health_initiative_machine', function() {

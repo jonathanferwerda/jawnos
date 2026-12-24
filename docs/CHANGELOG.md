@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7045 - affect: mirror voice energy behind a Guide slider; settings for confidence floor and spoken confirm
 - v0.1.7044 - engine: jawn-web cache heuristic freshness
 - v0.1.7043 - engine: jawn-web A2 submission request URL and body builder
 - v0.1.7042 - agents: write/patch claim-board and landed-worktree warnings

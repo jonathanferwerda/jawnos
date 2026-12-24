@@ -82,6 +82,7 @@ sub _intelligence_guide_data {
 		guide_env_pad        => _health_guide_env_pad_on(),
 		guide_camera_feedback => _health_guide_camera_feedback_on(),
 		guide_gestures_watch  => _health_guide_gestures_watch_on(),
+		guide_mirror_strength => _health_guide_mirror_strength(),
 		guide_gestures        => &subs::guide_gestures_read(),
 		thejawn_companion    => _health_thejawn_companion_on(),
 		thejawn_companion_size => _health_thejawn_companion_size(),
@@ -688,6 +689,18 @@ sub action_92407 {
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
+	if ($op eq 'mirror_strength') {
+		# How strongly the Guide mirrors the principal's recent mood and voice
+		# energy in its delivery: a house-wide slider, 0 (off) to 100.
+		my $value = $c->param('value');
+		$value = 50 unless defined $value && !ref $value && "$value" =~ /^-?\d+(?:\.\d+)?$/;
+		my $n = int($value);
+		$n = 0 if $n < 0;
+		$n = 100 if $n > 100;
+		&subs::setting_setter({ app => 'health', setting => 'mirror_strength', value => $n, device => 'all' });
+		$c->render(json => { ok => 1, value => $n });
+		return;
+	}
 	if ($op eq 'guide_character') {
 		my $value = &subs::guide_character_normalize($c->param('value'));
 		&subs::setting_setter({ app => 'health', setting => 'guide_character', value => $value, device => 'all' });
@@ -743,6 +756,14 @@ sub _health_guide_camera_feedback_on {
 sub _health_guide_gestures_watch_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_gestures_watch' }) };
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
+# The mirror's strength slider on the Guide panel (0-100, house-wide). The
+# domain reader owns the default and the clamping; this only exposes it to the
+# page.
+sub _health_guide_mirror_strength {
+	my $v = eval { &subs::_the_jawn_mirror_strength() };
+	return (defined $v) ? $v : 50;
 }
 
 # The house's owner person row for a face profile: the principal resolved to

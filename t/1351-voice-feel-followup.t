@@ -199,6 +199,54 @@ subtest 'the spoken read starts on and a malformed value falls back on' => sub {
 	is(subs::health_voice_feel_on(), 1, 'and on again');
 };
 
+subtest 'the confirmation setting asks once before a spoken feeling is recorded' => sub {
+	clear_reads();
+	subs::db_query('delete from settings where app = ? and setting = ?', 'health', 'voice_feel_confirm');
+	is(subs::health_voice_feel_confirm_on(), 0, 'a spoken feeling records at once by default');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel_confirm', device => 'all', value => 'sideways' });
+	is(subs::health_voice_feel_confirm_on(), 0, 'a malformed value still records at once');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel_confirm', device => 'all', value => 'on' });
+	is(subs::health_voice_feel_confirm_on(), 1, 'the switch asks first');
+
+	$PARSER = sub {
+		return {
+			feelings => [ { feeling => 'headache', subtype => 'physical', zone => 'head', kind => 'headache', intensity => 70, polarity => 20 } ],
+			ask => '',
+		};
+	};
+	my $prosody = { rms => 0.2, peak => 0.5, zcr => 0.1, seconds => 1.2, pitch_hz => 150, speaking_rate => 3.5, voiced => 0.8 };
+	my $meta = { chip_id => 'watch-confirm', conversation => 'v-confirm', prosody => $prosody, prosody_source => 'recording' };
+	my $r = subs::_voice_feel_turn('I have a headache', $meta);
+	ok($r && $r->{'handled'}, 'the spoken turn is handled');
+	is($r->{'said'}, 'Record Headache?', 'the house asks before recording');
+	is(scalar @writes, 0, 'nothing is written before the yes');
+	my $key = subs::_voice_feel_key($meta);
+	my $pending = subs::guide_memory_pending_feel_get($key);
+	is(ref $pending, 'HASH', 'the parsed feeling waits in the pending');
+	ok($pending->{'confirm'}, 'marked as a confirmation');
+	is($PARSER_CALLS, 1, 'the words were read once');
+
+	# A no spends the pending and writes nothing.
+	my $no = subs::_voice_feel_turn('no thanks', { chip_id => 'watch-confirm', conversation => 'v-confirm-2' });
+	is($no, undef, 'a no leaves the turn to the model');
+	is(scalar @writes, 0, 'and records nothing');
+	is(subs::guide_memory_pending_feel_get($key), undef, 'the confirmation is spent');
+
+	# Ask again, then yes writes with the original clip\'s prosody.
+	my $r2 = subs::_voice_feel_turn('I have a headache', { chip_id => 'watch-confirm', conversation => 'v-confirm', prosody => $prosody, prosody_source => 'recording' });
+	is($r2->{'said'}, 'Record Headache?', 'the house asks again on the next feeling');
+	my $yes = subs::_voice_feel_turn('yes', { chip_id => 'watch-confirm', conversation => 'v-confirm-3' });
+	ok($yes && $yes->{'handled'}, 'a yes records the held feeling');
+	like($yes->{'said'}, qr/^Recording Headache\.$/, 'the reply says what was recorded');
+	is(scalar @writes, 1, 'one row is written');
+	is($writes[0]{'source'}, 'voice', 'from the voice path');
+	is($writes[0]{'feeling'}, 'headache', 'under the parsed name');
+	ok(ref $writes[0]{'prosody'} eq 'HASH', 'with the clip prosody from before the yes');
+	is($writes[0]{'prosody_source'}, 'recording', 'and its source');
+	is($PARSER_CALLS, 2, 'the yes does not call the parser again');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel_confirm', device => 'all', value => 'off' });
+};
+
 subtest 'the switch off stops the automatic read without consuming a follow-up' => sub {
 	clear_reads();
 	$PARSER = sub { die 'the parser must not run when the spoken read is off' };
@@ -306,6 +354,11 @@ subtest 'the wiring is the same parser, the speaker-keyed follow-up and the help
 	my $topic = read_file(root() . '/perl/help/topics_apps.pl');
 	like($topic, qr/A feeling you say out loud to the watch or the deck is read by the same parser/, 'the help topic names the spoken read');
 	like($topic, qr/spoken record does not depend on this tick/, 'and says it is independent of the Guide switch');
+
+	unless (defined &subs::provides) { require JawnOS::Domain::Loader }
+	for my $sub (qw(health_voice_feel_confirm_on _feel_confirm_yes _feel_confirm_apply)) {
+		ok(subs::provides($sub), "$sub is registered in the domain loader");
+	}
 };
 
 subtest 'the switch is wired through the Mood panel' => sub {
@@ -325,6 +378,13 @@ subtest 'the switch is wired through the Mood panel' => sub {
 	my $topic = read_file(root() . '/perl/help/topics_apps.pl');
 	like($topic, qr/Spoken turns ticks whether a spoken turn is read/, 'the help topic names the switch');
 	like($topic, qr/still writes it/, 'and says the explicit command still writes');
+	like($topic, qr/Ask before recording a spoken feeling/, 'and names the confirmation setting');
+
+	like($controller, qr/\$op eq 'voice_feel_confirm'/, 'the controller saves the confirmation setting');
+	like($controller, qr/voice_feel_confirm =>/, 'and passes it to the page');
+	like($template, qr/id="health_voice_feel_confirm"/, 'the Mood panel draws the confirmation switch');
+	like($js, qr/#health_voice_feel_confirm/, 'the script posts the confirmation switch');
+	like($js, qr/op: 'voice_feel_confirm'/, 'as the voice_feel_confirm op');
 };
 
 done_testing();

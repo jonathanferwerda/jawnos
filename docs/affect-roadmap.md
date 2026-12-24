@@ -2,6 +2,9 @@
 
 **Status:** active. **Settled:** 2026-12-08 — the parser-versus-resolver decision; its first
 resolver slice (the Datalog evaluator, the Health derivation and their shared projection) is built.
+**Updated:** 2026-12-23 — the mirror strength is a slider (default 50) and mirrors voice arousal
+too; the coding model-tone confidence floor (default 50) and the spoken-feeling confirmation are
+settings; the 60% low threshold is settled.
 **Entry point:** `docs/roadmap.md`. Read this for the personable-machine track: what the
 Health/Self app records, how the voice's energy is read, and the Prolog/logic resolver.
 
@@ -118,7 +121,11 @@ Health's media padlock. `t/1247-feel-actions.t` pins the read, the tool and the 
   speaker key that survives the five-minute voice conversation, and the answer is merged and written
   with `source=voice`; the pending expires on Guide memory's ten-minute clock. The direct
   `health/feel` intercept stays as the fallback when the parser is missing or fails, and the Health
-  window's `health/guide_feel` switch is deliberately not applied to the voice path.
+  window's `health/guide_feel` switch is deliberately not applied to the voice path. A clear spoken
+  feeling records at once by default; `health/voice_feel_confirm` (Ask before recording a spoken
+  feeling) asks one short yes/no question first and holds the parsed feeling and its clip's prosody
+  in the pending (`lib/JawnOS/Domain/Memory.pm` keeps the held confirmation) until the answer;
+  `perl/help/topics_apps.pl` names the switch in the Health help.
 
 **Prosody (the acoustic half).**
 - `subs::voice_prosody` (`lib/JawnOS/Domain/Ai.pm`) parses a PCM (8/16/24/32-bit) or IMA ADPCM WAV
@@ -366,7 +373,8 @@ enough. The history is counts and outcomes only — never the code, never the ta
 
 **Model tone read (built).** When the words name no tone, the coding read asks the Help model once,
 over the person's follow-up messages only (never the code, never the agent's reply), for
-`{tone, polarity, intensity, confidence}`. A non-neutral tone at confidence 50 or more writes the
+`{tone, polarity, intensity, confidence}`. A non-neutral tone at or above the confidence floor
+(50 by default, `health/coding_model_confidence`, a slider in the Health Mood panel) writes the
 reading with `basis: model` and the confidence on the row; a failed, slow or unparseable call is no
 reading, so behaviour still covers the session. `health/coding_model_tone` turns it off. It costs one
 small model call per ambiguous session that has a follow-up. The persona's mirror is built in
@@ -375,17 +383,23 @@ small model call per ambiguous session that has a follow-up. The persona's mirro
 **Mirror, precisely.** People pick up the affect of the people around them — that is the model, not
 "the persona is a mirror." Its own mood (`__president/the_jawn_mood`) is still its own and does not
 become the person's valence, but its *delivery* reflects the person's week: gentler and briefer on a
-low week, a little warmer and lighter on a bright one. The reading is never a claim about the person,
-never changes what the persona may do, and reaches only the principal.
+low week, a little warmer and lighter on a bright one, and calmer and slower on a low-energy week or
+livelier and brisker on a high-energy one. The reading is never a claim about the person, never
+changes what the persona may do, and reaches only the principal.
 
 **Built (mirror).** `health_person_reading` reads the person's own week from the feel rows (their
-polarity, at least three rows) and the voice's `low` hint, memoized for a minute, and answers `low`,
-`high` or neither. Valence comes from the words; a low week also accepts the voice's flat hint,
-because a loud voice is not a happy one. `the_jawn_mirror({ relation })` turns that into one short
-delivery note — gentler and briefer on a low week, warmer and lighter on a bright one, never "you seem
-low" and never a comment on their mood — and returns it only for the principal. It rides after the
-persona block on the action and plain-answer prompts, so the block stays deterministic. The open
-question is now the strength of the mirror, not whether to have one.
+polarity, at least three rows), the voice's `low` hint and the voice's `energy` (the same RMS against
+the person's prior week: `high` above 125%, `low` below 75%), memoized for a minute, and answers
+`low`, `high`, an `energy` direction or neither. Valence comes from the words; a low week also
+accepts the voice's flat hint, because a loud voice is not a happy one. `the_jawn_mirror({ relation })`
+turns that into up to two short delivery notes — valence and energy, never "you seem low" and never a
+comment on their mood — and returns them only for the principal. How strongly it speaks is the
+house-wide `health/mirror_strength` slider (0-100, default 50): 0 turns it off, below 34 is light,
+34-66 the normal reading, and above 66 stronger. The slider sits in Intelligence → Guide (Mood
+mirroring), read and saved through `lib/JawnOS/Controller/manager_intelligence.pm` and drawn in
+`templates/apps/intelligence/guide.html.ep` with `public/js/manager/guide.js` posting the change. It
+rides after the persona block on the action and plain-answer prompts, so the block
+stays deterministic.
 
 ## What is still open (ordered)
 
@@ -492,21 +506,22 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
 
 ## Open questions
 
-- Is `low` (mean < 60% of the prior week) the right threshold? The Mood pill exists so it can be
-  judged by eye before it drives initiative.
-- Does the person want a spoken feeling to ask for confirmation, or record at once? Today it
-  records at once (speaking it is the act).
 - Which surface gets the next native pilot — the voice path or the Self window — and does
   anticipation speak first or wait to be asked?
-- **How strongly should the mirror go?** The first cut is one line each way: gentler and briefer on a
-  low week, warmer and lighter on a bright one, for the principal only. Is that enough, and should the
-  voice's energy mirror *arousal* too (livelier on an energetic week), or is valence the whole story?
-- **Which coding read?** Words first, then one model call when they name no tone, then behaviour.
-  Is a model call on every ambiguous session worth it, and is confidence 50 the right floor? The
-  model sees messages, never file contents.
 - **A coding lane or one valence line?** The first slice draws both: the words stay violet and the
   coding readings are a dashed amber Work line on the same lane. Does that read clearly enough, or
   should work get its own lane?
+
+**Settled (2026-12-23).**
+- The `low` threshold stays at mean < 60% of the prior week — the Mood pill is for judging the
+  threshold by eye, and 60% is right.
+- A spoken feeling records at once by default; `health/voice_feel_confirm` (Ask before recording a
+  spoken feeling) asks one short yes/no question before writing.
+- The mirror's strength is a slider (`health/mirror_strength`, 0-100, default 50) in
+  Intelligence → Guide, and the voice's energy mirrors arousal as well as valence.
+- The coding model tone read uses a confidence floor (`health/coding_model_confidence`, default 50,
+  a slider in the Health Mood panel), because a long illness or a reading we cannot measure should
+  not be pinned to one hard-coded floor.
 
 ## Related
 

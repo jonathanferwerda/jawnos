@@ -534,13 +534,50 @@ sub memory_normalize {
 		my $context = _memory_text($pf->{'context'}, 500);
 		my $ask = _memory_text($pf->{'ask'}, 160);
 		if (length $context && length $ask) {
-			$out->{'pending_feel'} = {
+			my %pending = (
 				context => $context,
 				ask => $ask,
 				asked_at => _memory_int($pf->{'asked_at'}),
 				conversation => _memory_text($pf->{'conversation'}, 120),
 				turn_uuid => _memory_text($pf->{'turn_uuid'}, 255),
-			};
+			);
+			# A spoken feeling held for a yes keeps the parsed fields and the
+			# clip's prosody beside the question, so the confirming turn writes
+			# the same row without re-parsing.
+			if ($pf->{'confirm'}) {
+				$pending{'confirm'} = 1;
+				my @feelings;
+				foreach my $f ( @{ ref $pf->{'feelings'} eq 'ARRAY' ? $pf->{'feelings'} : [] } ) {
+					next unless ref $f eq 'HASH';
+					my %one;
+					foreach my $key (qw(feeling subtype state kind zone symptom custom part surface extent quote
+						pattern onset trend evidence certainty care treatment treatment_response
+						severity_word zone_raw onset_text duration_text)) {
+						$one{$key} = _memory_text($f->{$key}, 80)
+							if defined $f->{$key} && !ref $f->{$key} && length "$f->{$key}";
+					}
+					foreach my $key (qw(intensity polarity started_at duration_ms)) {
+						$one{$key} = _memory_int($f->{$key})
+							if defined $f->{$key} && !ref $f->{$key} && "$f->{$key}" =~ /^\d+$/;
+					}
+					next unless length($one{'feeling'} // '');
+					push @feelings, \%one;
+					last if @feelings >= 4;
+				}
+				$pending{'feelings'} = \@feelings if @feelings;
+				if (ref $pf->{'prosody'} eq 'HASH') {
+					my %pros;
+					foreach my $key (qw(rms peak zcr seconds format pitch_hz speaking_rate voiced)) {
+						next unless defined $pf->{'prosody'}{$key} && !ref $pf->{'prosody'}{$key};
+						$pros{$key} = 0 + $pf->{'prosody'}{$key}
+							if "$pf->{'prosody'}{$key}" =~ /^-?\d+(?:\.\d+)?$/;
+					}
+					$pending{'prosody'} = \%pros if %pros;
+				}
+				my $source = _memory_text($pf->{'prosody_source'}, 20);
+				$pending{'prosody_source'} = $source if length $source;
+			}
+			$out->{'pending_feel'} = \%pending;
 		}
 	}
 	$out->{'_switch'} = $memory->{'_switch'} ? 1 : 0 if exists $memory->{'_switch'};

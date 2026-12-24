@@ -507,19 +507,64 @@ sub the_jawn_block {
 # enemy never hears the house's read of the owner.
 my $THE_JAWN_MIRROR_LOW = "The person's recent reading is low. Keep your delivery gentle and brief: fewer flourishes, no jokes, and do not bring up that they seem low unless they do. This changes how you speak, never what you may do.";
 my $THE_JAWN_MIRROR_HIGH = "The person's recent reading is bright. Let a little more warmth and energy into your delivery - a lighter turn of phrase - but stay on the task and never comment on their mood. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_LOW_LIGHT = "The person's recent reading is a little low. Keep your delivery gentle and brief, without making a point of it. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_LOW_STRONG = "The person's recent reading is low. Keep your delivery gentle and brief: fewer flourishes, no jokes, softer openings, and do not bring up that they seem low unless they do. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_HIGH_LIGHT = "The person's recent reading is a little bright. Let a little more warmth and energy into your delivery, without commenting on their mood. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_HIGH_STRONG = "The person's recent reading is bright. Let a little more warmth and energy into your delivery - a lighter turn of phrase and a brisker rhythm - but stay on the task and never comment on their mood. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_ENERGY_LOW = "The person's recent voice energy is low. Keep your delivery calm and unhurried, and never mention their energy. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_ENERGY_HIGH = "The person's recent voice energy is high. Match it with a livelier, brisker delivery, and never comment on it. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_ENERGY_LOW_LIGHT = "The person's recent voice energy is a little low. Keep your delivery calm and unhurried. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_ENERGY_LOW_STRONG = "The person's recent voice energy is low. Keep your delivery calm, unhurried and quieter, with no bright energy, and never mention their energy. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_ENERGY_HIGH_LIGHT = "The person's recent voice energy is a little high. Let a lighter pace into your delivery. This changes how you speak, never what you may do.";
+my $THE_JAWN_MIRROR_ENERGY_HIGH_STRONG = "The person's recent voice energy is high. Match it with a livelier, brisker delivery and a brighter turn of phrase, and never comment on it. This changes how you speak, never what you may do.";
+
+# How strongly the mirror speaks, 0-100, house-wide (the Intelligence -> Guide
+# slider). 0 turns it off; below 34 is light, 34-66 the normal reading, and
+# above 66 stronger. Unset or unreadable is 50, so the mirror keeps its earlier
+# voice.
+sub _the_jawn_mirror_strength {
+	my $v = eval { &subs::setting_grabber({ app => 'health', setting => 'mirror_strength', device => 'all' }) };
+	return 50 unless defined $v && !ref $v && "$v" =~ /^-?\d+(?:\.\d+)?$/;
+	my $n = int($v);
+	$n = 0 if $n < 0;
+	$n = 100 if $n > 100;
+	return $n;
+}
 
 sub the_jawn_mirror {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $relation = (defined $opts->{'relation'} && !ref $opts->{'relation'}) ? lc "$opts->{'relation'}" : '';
 	return '' unless $relation eq 'principal';
+	my $strength = &_the_jawn_mirror_strength();
+	return '' unless $strength > 0;
+	my $band = $strength < 34 ? 'light' : ($strength > 66 ? 'strong' : 'normal');
 	my $person = (defined $opts->{'person'} && !ref $opts->{'person'}) ? "$opts->{'person'}" : '';
 	$person = eval { &subs::health_subject() } unless length $person;
 	my $reading = eval { &subs::health_person_reading($person) };
 	return '' unless ref $reading eq 'HASH';
-	return $THE_JAWN_MIRROR_LOW if $reading->{'low'};
-	return $THE_JAWN_MIRROR_HIGH if $reading->{'high'};
-	return '';
+	my %line = (
+		low_light => $THE_JAWN_MIRROR_LOW_LIGHT,
+		low_normal => $THE_JAWN_MIRROR_LOW,
+		low_strong => $THE_JAWN_MIRROR_LOW_STRONG,
+		high_light => $THE_JAWN_MIRROR_HIGH_LIGHT,
+		high_normal => $THE_JAWN_MIRROR_HIGH,
+		high_strong => $THE_JAWN_MIRROR_HIGH_STRONG,
+		energy_low_light => $THE_JAWN_MIRROR_ENERGY_LOW_LIGHT,
+		energy_low_normal => $THE_JAWN_MIRROR_ENERGY_LOW,
+		energy_low_strong => $THE_JAWN_MIRROR_ENERGY_LOW_STRONG,
+		energy_high_light => $THE_JAWN_MIRROR_ENERGY_HIGH_LIGHT,
+		energy_high_normal => $THE_JAWN_MIRROR_ENERGY_HIGH,
+		energy_high_strong => $THE_JAWN_MIRROR_ENERGY_HIGH_STRONG,
+	);
+	my @notes;
+	if ($reading->{'low'}) { push @notes, $line{'low_' . $band}; }
+	elsif ($reading->{'high'}) { push @notes, $line{'high_' . $band}; }
+	my $energy = (defined $reading->{'energy'} && !ref $reading->{'energy'}) ? $reading->{'energy'} : '';
+	if ($energy eq 'low' || $energy eq 'high') {
+		push @notes, $line{'energy_' . $energy . '_' . $band};
+	}
+	return join(' ', @notes);
 }
 
 # Every stored version, newest first, with its JSON columns decoded. A row that

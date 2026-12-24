@@ -130,6 +130,10 @@
 <% } %>
 		</select>
 	</label>
+	<label class="health_persona_field"><span><%= &subs::ui('Mood mirroring') %> · <span id="health_guide_mirror_strength_value"><%= defined $g->{guide_mirror_strength} ? $g->{guide_mirror_strength} : 50 %>%</span></span>
+		<input type="range" min="0" max="100" step="5" id="health_guide_mirror_strength" value="<%= defined $g->{guide_mirror_strength} ? $g->{guide_mirror_strength} : 50 %>">
+	</label>
+	<div class="health_note"><%= &subs::ui('How strongly the Guide mirrors your recent mood and voice energy in its delivery. Off stops the mirror; higher moves its delivery more. It never changes what the Guide may do.') %></div>
 	<label class="health_source_toggle" for="health_guide_app_hosts">
 		<input type="checkbox" id="health_guide_app_hosts"<% if ($g->{guide_app_hosts_on}) { %> checked<% } %>>
 		<%= &subs::ui('Let each app choose the Guide') %>

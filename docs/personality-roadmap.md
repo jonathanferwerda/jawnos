@@ -283,9 +283,11 @@ separate — it *mirrors* their delivery (gentler on a low week, warmer on a bri
 valence.
 
 **Built (mirror).** `the_jawn_mirror` reads the person's own week (`health_person_reading`: their
-logged feel valence and the voice's low hint) and, only for the principal, appends a delivery note —
-softer and shorter on a low week, warmer and lighter on a bright one. It is a note, not a claim and
-not a capability change; the persona's own mood is unchanged.
+logged feel valence, the voice's low hint and its energy direction) and, only for the principal,
+appends a delivery note — softer and shorter on a low week, warmer and lighter on a bright one,
+calmer and slower on a low-energy week, livelier and brisker on a high-energy one. The strength is
+the house-wide `health/mirror_strength` slider (0-100, default 50) in Intelligence → Guide; 0 turns
+it off. It is a note, not a claim and not a capability change; the persona's own mood is unchanged.
 
 **Built (wording).** `the_jawn_mood_words_for($state)` is the pure map from the named mood to a
 short delivery instruction, and `the_jawn_mood_words()` is the clock-and-hour read the prose seams

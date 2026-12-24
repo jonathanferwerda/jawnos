@@ -706,11 +706,19 @@
 				<input type="checkbox" class="health_feel_source" value="voice" id="health_voice_feel"<% if ($voice_feel) { %> checked<% } %>>
 				<%= &subs::ui('Spoken turns') %>
 			</label>
+			<label class="health_source_toggle" for="health_voice_feel_confirm">
+				<input type="checkbox" id="health_voice_feel_confirm"<% if ($voice_feel_confirm) { %> checked<% } %>>
+				<%= &subs::ui('Ask before recording a spoken feeling') %>
+			</label>
 			<label class="health_source_toggle" for="health_coding_feel">
 				<input type="checkbox" class="health_feel_source" value="coding" id="health_coding_feel"<% if ($coding_feel) { %> checked<% } %>>
 				<%= &subs::ui('The coding agent') %>
 			</label>
 		</fieldset>
+		<div class="health_source_pick">
+			<label for="health_coding_confidence"><%= &subs::ui('Model tone confidence floor') %> · <span id="health_coding_confidence_value"><%= defined $coding_confidence ? $coding_confidence : 50 %>%</span></label>
+			<input type="range" id="health_coding_confidence" min="0" max="100" step="5" value="<%= defined $coding_confidence ? $coding_confidence : 50 %>">
+		</div>
 		<div class="health_source_pick">
 			<span class="health_note"><%= &subs::ui('Unprompted lines a day') %>: <span id="health_initiative_budget"><%= ref $initiative_budget eq 'HASH' ? $initiative_budget->{daily} : 1 %></span></span>
 			<button type="button" class="health_action" id="health_initiative_more"><%= &subs::ui('More like this') %></button>

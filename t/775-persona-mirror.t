@@ -56,6 +56,12 @@ my $both = subs::_health_person_reading_from({ n => 3, mean => 65 }, 1);
 is($both->{'low'}, 1, 'a flat voice wins over bright words');
 is($both->{'high'}, 0, 'and the week is not also bright');
 
+my $energy_low = subs::_health_person_reading_from({ n => 3, mean => 50 }, 0, 'low');
+is($energy_low->{'energy'}, 'low', 'a low-energy direction rides the reading');
+is($energy_low->{'low'}, 0, 'and does not by itself make the valence low');
+my $energy_bad = subs::_health_person_reading_from({ n => 3, mean => 50 }, 0, 'sideways');
+is($energy_bad->{'energy'}, '', 'an unknown energy direction is dropped');
+
 # ---------------------------------------------------------------- the wrapper
 
 my $now = 1_700_000_000_000;
@@ -105,6 +111,34 @@ my $high_rows = [
 	is($reading->{'high'}, 0, 'a missing database is never bright');
 }
 
+# ---------------------------------------------------------------- voice energy (arousal)
+{
+	my $since = 2_700_000_000_000;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub {
+		return JSON::PP::encode_json([
+			{ ts => $since + 10, rms => 0.30, person => 'jon' },
+			{ ts => $since - 1000, rms => 0.20, person => 'jon' },
+		]);
+	};
+	my $s = subs::health_prosody_summary($since, 'jon');
+	is($s->{'energy'}, 'high', 'a louder recent week than the person\'s own baseline reads high energy');
+	is($s->{'low'}, 0, 'a loud week is not the low-valence hint');
+}
+{
+	my $since = 2_700_000_000_000;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub {
+		return JSON::PP::encode_json([
+			{ ts => $since + 10, rms => 0.13, person => 'jon' },
+			{ ts => $since - 1000, rms => 0.20, person => 'jon' },
+		]);
+	};
+	my $s = subs::health_prosody_summary($since, 'jon');
+	is($s->{'energy'}, 'low', 'a quieter recent week than the person\'s own baseline reads low energy');
+	is($s->{'low'}, 0, 'a slightly quiet week is not yet the flat hint');
+}
+
 # ---------------------------------------------------------------- the mirror line
 
 {
@@ -141,6 +175,59 @@ my $high_rows = [
 	is(subs::the_jawn_mirror({ relation => 'enemy' }), '', 'an enemy gets no mirror');
 }
 
+# ---------------------------------------------------------------- the mirror energy and strength
+
+{
+	no warnings 'redefine';
+	local *subs::health_person_reading = sub { { low => 0, high => 0, energy => 'low' } };
+	local *subs::setting_grabber = sub { return undef };
+	my $line = subs::the_jawn_mirror({ relation => 'principal' });
+	like($line, qr/voice energy is low/, 'a low-energy week calms the delivery');
+	like($line, qr/never what you may do/, 'the energy line never changes what the persona may do');
+	unlike($line, qr/\byou (?:seem|are)\b/i, 'the energy line never claims the person\'s feeling');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::health_person_reading = sub { { low => 0, high => 0, energy => 'high' } };
+	local *subs::setting_grabber = sub { return undef };
+	my $line = subs::the_jawn_mirror({ relation => 'principal' });
+	like($line, qr/livelier, brisker/, 'a high-energy week lifts the delivery');
+	is(subs::the_jawn_mirror({ relation => 'guest' }), '', 'an energy reading still reaches only the principal');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::health_person_reading = sub { { low => 1, high => 0 } };
+	local *subs::setting_grabber = sub { return '0' };
+	is(subs::the_jawn_mirror({ relation => 'principal' }), '', 'a mirror strength of 0 turns it off');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::health_person_reading = sub { { low => 1, high => 0 } };
+	local *subs::setting_grabber = sub { return '20' };
+	my $line = subs::the_jawn_mirror({ relation => 'principal' });
+	like($line, qr/a little low/, 'a light strength softens the note');
+	unlike($line, qr/softer openings/, 'a light strength is not the stronger wording');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::health_person_reading = sub { { low => 1, high => 0 } };
+	local *subs::setting_grabber = sub { return '80' };
+	my $line = subs::the_jawn_mirror({ relation => 'principal' });
+	like($line, qr/softer openings/, 'a strong strength uses the stronger wording');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::health_person_reading = sub { { low => 1, high => 0 } };
+	local *subs::setting_grabber = sub { return 'sideways' };
+	my $line = subs::the_jawn_mirror({ relation => 'principal' });
+	like($line, qr/gentle and brief/, 'an unreadable strength keeps the normal reading');
+}
+
 # ---------------------------------------------------------------- the wiring
 
 my $help = read_file("$root/perl/help.pl");
@@ -159,10 +246,21 @@ my $topic = read_file("$root/perl/help/topics_apps.pl");
 like($topic, qr/gentler and briefer/, 'the Health topic explains the low direction');
 like($topic, qr/warmer/, 'the Health topic explains the bright direction');
 
+my $intel_controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
+like($intel_controller, qr/op eq 'mirror_strength'/, 'the Guide panel saves the mirror strength');
+like($intel_controller, qr/guide_mirror_strength =>/, 'and passes it to the page');
+my $intel_template = read_file("$root/templates/apps/intelligence/guide.html.ep");
+like($intel_template, qr/id="health_guide_mirror_strength"/, 'the Guide panel draws the slider');
+my $guide_js = read_file("$root/public/js/manager/guide.js");
+like($guide_js, qr/#health_guide_mirror_strength/, 'the script posts the slider');
+like($guide_js, qr/op: 'mirror_strength'/, 'as the mirror_strength op');
+like($topic, qr/Mood mirroring/, 'the Intelligence topic names the slider');
+like($topic, qr/livelier, brisker/, 'the topic says the voice\'s energy mirrors too');
+
 # ---------------------------------------------------------------- loader
 
 unless (defined &subs::provides) { require JawnOS::Domain::Loader }
-for my $sub (qw(the_jawn_mirror health_person_reading _feel_mean_polarity _health_person_reading_from)) {
+for my $sub (qw(the_jawn_mirror _the_jawn_mirror_strength health_person_reading _feel_mean_polarity _health_person_reading_from)) {
 	ok(subs::provides($sub), "$sub is registered in the domain loader");
 }
 

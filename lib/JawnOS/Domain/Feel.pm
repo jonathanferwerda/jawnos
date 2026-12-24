@@ -650,6 +650,14 @@ sub health_guide_feel_on { return health_feel_source_on('guide'); }
 # lands (see health_voice_feel_turn and _voice_feel_turn).
 sub health_voice_feel_on { return health_feel_source_on('voice'); }
 
+# A spoken feeling records at once by default: speaking it is the act. When
+# `health/voice_feel_confirm` is on, the voice asks one short yes/no question
+# before it writes and keeps the parsed feeling only until the answer.
+sub health_voice_feel_confirm_on {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'voice_feel_confirm', device => 'all' }) };
+	return (defined $raw && !ref $raw && "$raw" =~ /^(?:on|1|yes|true)$/i) ? 1 : 0;
+}
+
 # The pure read: the conversation's messages and the run's outcome in, a feeling
 # hash or {} out. Only follow-up turns count for tone; the first turn is the
 # task, and a task that says "fix the broken build" is not the person feeling
@@ -789,6 +797,19 @@ sub health_coding_model_on {
 	return 1;
 }
 
+# The minimum confidence a model tone read must report to stand in for the
+# person's words, 0-100, a house-wide slider. 50 when unset. It is a setting
+# because a long illness or a reading we cannot measure should not be pinned to
+# one hard-coded floor.
+sub health_coding_model_confidence {
+	my $v = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_model_confidence', device => 'all' }) };
+	return 50 unless defined $v && !ref $v && "$v" =~ /^-?\d+(?:\.\d+)?$/;
+	my $n = int($v);
+	$n = 0 if $n < 0;
+	$n = 100 if $n > 100;
+	return $n;
+}
+
 sub _coding_model_tone {
 	my ($messages) = @_;
 	$messages = [] unless ref $messages eq 'ARRAY';
@@ -924,7 +945,7 @@ sub health_coding_feel {
 	my $model;
 	if (!defined $read && $opts->{'model_read'} && &health_coding_model_on()) {
 		my $tone = &_coding_model_tone($opts->{'messages'});
-		if (ref $tone eq 'HASH' && $tone->{'tone'} ne 'neutral' && ($tone->{'confidence'} || 0) >= 50) {
+		if (ref $tone eq 'HASH' && $tone->{'tone'} ne 'neutral' && ($tone->{'confidence'} || 0) >= &health_coding_model_confidence()) {
 			$read = {
 				feeling => $tone->{'tone'} eq 'frustrated' ? 'frustrated' : 'relieved',
 				intensity => $tone->{'intensity'},
@@ -1211,6 +1232,63 @@ sub _guide_feel_claim_take {
 	return (time() - (0 + $at) <= $GUIDE_FEEL_CLAIM_TTL) ? 1 : 0;
 }
 
+# A spoken yes or no for a held feeling. A negative word wins ("no, don't
+# record it"), otherwise a plain yes or "record it" accepts. Anything else is a
+# decline: the house does not record a feeling the person did not clearly say
+# yes to.
+sub _feel_confirm_yes {
+	my ($text) = @_;
+	return 0 unless defined $text && !ref $text && length $text;
+	my $t = lc "$text";
+	return 0 if $t =~ /\b(?:no|nope|nah|don'?t|do\s+not|cancel|stop|never\s*mind|forget\s+it|not\s+now)\b/;
+	return 1 if $t =~ /\b(?:yes|yeah|yep|yup|sure|ok|okay|record|confirm|go\s+ahead|do\s+it|please)\b/;
+	return 0;
+}
+
+# A confirmation pending: the parsed feeling was held on the last turn and this
+# turn's words answer it. A yes writes the held feelings (with the clip's own
+# prosody); a no spends the pending and records nothing.
+sub _feel_confirm_apply {
+	my ($opts, $pending, $question) = @_;
+	my $conversation = _feel_text($opts->{'conversation'} // '', 120);
+	$conversation = 'guide' unless length $conversation;
+	my $surface = _feel_text($opts->{'surface'} // 'act', 25);
+	my $source = lc _feel_text($opts->{'source'} // 'guide', 20);
+	$source = 'guide' unless length $source;
+	my $notes_prefix = defined $opts->{'notes_prefix'} && !ref $opts->{'notes_prefix'}
+		? "$opts->{'notes_prefix'}" : 'said to the Guide: ';
+	unless (&_feel_confirm_yes($question)) {
+		return { ok => 0, consumed => 1, skipped => 'declined', feelings => [] };
+	}
+	my $notes = _feel_text($pending->{'context'} // '', 500);
+	my $stored = ref $pending->{'feelings'} eq 'ARRAY' ? $pending->{'feelings'} : [];
+	my $now = &subs::rightNow();
+	$now = time * 1000 unless defined $now && "$now" =~ /^\d+$/;
+	my $day = _guide_feel_day_key($now);
+	my $extra = {};
+	$extra->{'prosody'} = $pending->{'prosody'} if ref $pending->{'prosody'} eq 'HASH';
+	$extra->{'prosody_source'} = $pending->{'prosody_source'}
+		if defined $pending->{'prosody_source'} && !ref $pending->{'prosody_source'} && length "$pending->{'prosody_source'}";
+	my @written;
+	foreach my $f ( @{$stored} ) {
+		next unless ref $f eq 'HASH';
+		my $feeling = _feel_slug($f->{'feeling'} // $f->{'kind'} // '');
+		next unless length $feeling;
+		next if &_guide_feel_day_taken($conversation, $day, $feeling);
+		my %write = (%{$extra}, %{$f});
+		$write{'feeling'} = $feeling;
+		$write{'notes'} = $notes_prefix . $notes;
+		$write{'source'} = $source;
+		$write{'signals'} = { basis => 'words', surface => $surface, confirmed => 1 };
+		my $r = eval { &health_feel_write(&subs::controller_builder(), \%write) };
+		next unless ref $r eq 'HASH' && $r->{'ok'};
+		&_guide_feel_day_mark($conversation, $day, $feeling, $now);
+		push @written, $feeling;
+	}
+	return { ok => @written ? 1 : 0, feelings => \@written, consumed => 1,
+		skipped => @written ? '' : 'already' };
+}
+
 # The one reader behind a typed Guide turn and a spoken voice turn: the same
 # parser splits the words, the same merge puts a follow-up answer back beside the
 # description that raised it, and a vague description gets the same one short
@@ -1235,6 +1313,13 @@ sub _feel_turn_read {
 	my $notes_prefix = defined $opts->{'notes_prefix'} && !ref $opts->{'notes_prefix'}
 		? "$opts->{'notes_prefix'}" : 'said to the Guide: ';
 	my $pending = ref $opts->{'pending'} eq 'HASH' ? $opts->{'pending'} : undef;
+	# A confirmation waiting for a yes: the parsed feeling was held on the last
+	# turn and this turn's words answer it. It runs before the word gate, because
+	# "yes" names no feeling itself.
+	if ($pending && $pending->{'confirm'}) {
+		return _feel_confirm_apply($opts, $pending, $question);
+	}
+	my $confirm = $opts->{'confirm'} ? 1 : 0;
 	# A stored follow-up owns this turn's words: the answer only means something
 	# against the description that raised the question. Every other turn must
 	# pass the cheap word gate before any model is called.
@@ -1268,30 +1353,55 @@ sub _feel_turn_read {
 	my $now = &subs::rightNow();
 	$now = time * 1000 unless defined $now && "$now" =~ /^\d+$/;
 	my $day = _guide_feel_day_key($now);
-	my @written;
+	my @pending_writes;
 	foreach my $f ( @{$feelings} ) {
 		next unless ref $f eq 'HASH';
 		my $feeling = _feel_slug($f->{'feeling'} // $f->{'kind'} // '');
 		next unless length $feeling;
 		next if &_guide_feel_day_taken($conversation, $day, $feeling);
-		my %write = (%{$extra}, feeling => $feeling);
+		my %payload = ( feeling => $feeling );
 		foreach my $key (qw(subtype state kind zone symptom custom part surface extent quote
 			pattern onset trend evidence certainty care treatment treatment_response
 			severity_word zone_raw onset_text duration_text)) {
-			$write{$key} = $f->{$key}
+			$payload{$key} = $f->{$key}
 				if defined $f->{$key} && !ref $f->{$key} && length $f->{$key};
 		}
 		foreach my $key (qw(intensity polarity started_at duration_ms)) {
-			$write{$key} = 0 + $f->{$key}
+			$payload{$key} = 0 + $f->{$key}
 				if defined $f->{$key} && !ref $f->{$key} && "$f->{$key}" =~ /^\d+$/;
 		}
+		push @pending_writes, \%payload;
+	}
+	# When the person asked to confirm a spoken feeling, hold the parsed feeling
+	# and ask one short yes/no question instead of writing it now. The next turn
+	# answers it; the pending carries only the parsed fields and the clip's
+	# prosody, never more of the raw words than the notes already keep.
+	if ($confirm && @pending_writes) {
+		my @names = map { (defined &subs::format_name ? &subs::format_name($_->{'feeling'}) : $_->{'feeling'}) } @pending_writes;
+		my $confirm_ask = 'Record ' . join(' and ', @names) . '?';
+		my $confirm_pending = {
+			confirm => 1,
+			context => $notes,
+			ask => $confirm_ask,
+			asked_at => $now,
+			conversation => $conversation,
+			feelings => \@pending_writes,
+		};
+		$confirm_pending->{'prosody'} = $extra->{'prosody'} if ref $extra->{'prosody'} eq 'HASH';
+		$confirm_pending->{'prosody_source'} = $extra->{'prosody_source'}
+			if defined $extra->{'prosody_source'} && !ref $extra->{'prosody_source'};
+		return { ok => 0, feelings => [], ask => $confirm_ask, pending => $confirm_pending };
+	}
+	my @written;
+	foreach my $payload ( @pending_writes ) {
+		my %write = (%{$extra}, %{$payload});
 		$write{'notes'} = $notes_prefix . $notes;
 		$write{'source'} = $source;
 		$write{'signals'} = { basis => 'words', surface => $surface };
 		my $r = eval { &health_feel_write(&subs::controller_builder(), \%write) };
 		next unless ref $r eq 'HASH' && $r->{'ok'};
-		&_guide_feel_day_mark($conversation, $day, $feeling, $now);
-		push @written, $feeling;
+		&_guide_feel_day_mark($conversation, $day, $payload->{'feeling'}, $now);
+		push @written, $payload->{'feeling'};
 	}
 	my $out = { ok => @written ? 1 : 0, feelings => \@written,
 		skipped => @written ? '' : (@{$feelings} ? 'already' : 'none') };
@@ -1350,6 +1460,7 @@ sub health_voice_feel_turn {
 		notes_prefix => ($opts->{'notes_prefix'} // 'said out loud: '),
 		claim => 0,
 		fallback_rules => 0,
+		confirm => &health_voice_feel_confirm_on(),
 	});
 }
 
@@ -1605,7 +1716,7 @@ sub health_prosody_summary {
 	}
 	my $n = scalar @{$rows};
 	return { n => 0, mean_rms => 0, mean_zcr => 0, seconds => 0, mean_seconds => 0,
-		mean_pitch => 0, mean_speaking_rate => 0, low => 0 } unless $n;
+		mean_pitch => 0, mean_speaking_rate => 0, low => 0, energy => '' } unless $n;
 	my ($sum_rms, $sum_zcr, $sum_sec, $sum_pitch, $sum_rate, $n_pitch, $n_rate) = (0, 0, 0, 0, 0, 0, 0);
 	foreach my $r (@{$rows}) {
 		$sum_rms += 0 + ($r->{'rms'} || 0);
@@ -1641,6 +1752,10 @@ sub health_prosody_summary {
 		mean_pitch => $n_pitch ? 0 + sprintf('%.1f', $sum_pitch / $n_pitch) : 0,
 		mean_speaking_rate => $n_rate ? 0 + sprintf('%.2f', $sum_rate / $n_rate) : 0,
 		low => ($baseline > 0 && $mean_rms < $baseline * 0.6) ? 1 : 0,
+		# Arousal: the same energy against the person's own prior week. Kept
+		# apart from `low`, which is the valence hint the mirror already reads.
+		energy => ($baseline > 0 && $mean_rms > $baseline * 1.25) ? 'high'
+			: ($baseline > 0 && $mean_rms < $baseline * 0.75) ? 'low' : '',
 	};
 }
 
@@ -1675,13 +1790,14 @@ sub _feel_mean_polarity {
 # a bright week needs the words, because a loud voice is not a happy one. Fewer
 # than three rows is a moment, not a week.
 sub _health_person_reading_from {
-	my ($mean, $prosody_low) = @_;
+	my ($mean, $prosody_low, $energy) = @_;
 	$mean = {} unless ref $mean eq 'HASH';
 	my $n = $mean->{'n'} || 0;
 	my $avg = defined $mean->{'mean'} ? $mean->{'mean'} : 50;
 	my $low = ($prosody_low || ($n >= $PERSON_READING_MIN_ROWS && $avg < $PERSON_READING_LOW)) ? 1 : 0;
 	my $high = (!$low && $n >= $PERSON_READING_MIN_ROWS && $avg > $PERSON_READING_HIGH) ? 1 : 0;
-	return { low => $low, high => $high, mean => $avg, n => $n };
+	$energy = (defined $energy && !ref $energy && ($energy eq 'high' || $energy eq 'low')) ? $energy : '';
+	return { low => $low, high => $high, mean => $avg, n => $n, energy => $energy };
 }
 
 sub health_person_reading {
@@ -1710,11 +1826,15 @@ sub health_person_reading {
 	}
 	my $mean = _feel_mean_polarity(\@polarity);
 	my $prosody_low = 0;
+	my $energy = '';
 	if (length $who) {
 		my $summary = eval { health_prosody_summary($since, $who) };
-		$prosody_low = (ref $summary eq 'HASH' && $summary->{'low'}) ? 1 : 0;
+		if (ref $summary eq 'HASH') {
+			$prosody_low = $summary->{'low'} ? 1 : 0;
+			$energy = $summary->{'energy'} // '';
+		}
 	}
-	my $reading = _health_person_reading_from($mean, $prosody_low);
+	my $reading = _health_person_reading_from($mean, $prosody_low, $energy);
 	$PERSON_READING_MEMO{$key} = { at => $now, reading => $reading };
 	return $reading;
 }

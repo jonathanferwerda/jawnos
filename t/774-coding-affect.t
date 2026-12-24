@@ -293,6 +293,37 @@ sub setting_key { return join('|', $_[0] // '', $_[1] // ''); }
 	});
 	ok($other->{'ok'}, 'a second conversation is read on the same day');
 	is($other->{'feeling'}, 'relieved', 'the second conversation reads its own tone');
+
+	# The model confidence floor is a house-wide setting, 50 by default.
+	is(subs::health_coding_model_confidence(), 50, 'the confidence floor defaults to 50');
+	$SETTINGS{ setting_key('health', 'coding_model_confidence') } = '90';
+	is(subs::health_coding_model_confidence(), 90, 'a saved floor is read');
+	local *subs::_coding_model_tone = sub { return { tone => 'frustrated', polarity => 30, intensity => 70, confidence => 80 } };
+	my $below = subs::health_coding_feel({
+		conversation => 'ide_conf_below',
+		task => $task,
+		messages => [ { role => 'user', content => $task }, { role => 'assistant', content => 'I changed it.' }, { role => 'user', content => 'it is a bit off' } ],
+		ok => 1,
+		model_read => 1,
+		now => $f_now,
+	});
+	is($below->{'skipped'}, 'neutral', 'a model read below the raised floor is not a reading');
+	$SETTINGS{ setting_key('health', 'coding_model_confidence') } = '70';
+	my $at_floor = subs::health_coding_feel({
+		conversation => 'ide_conf_at',
+		task => $task,
+		messages => [ { role => 'user', content => $task }, { role => 'assistant', content => 'I changed it.' }, { role => 'user', content => 'it is a bit off' } ],
+		ok => 1,
+		model_read => 1,
+		now => $f_now,
+	});
+	ok($at_floor->{'ok'}, 'a model read at or above the floor writes');
+	is($at_floor->{'basis'}, 'model', 'and is marked model');
+	$SETTINGS{ setting_key('health', 'coding_model_confidence') } = '999';
+	is(subs::health_coding_model_confidence(), 100, 'the floor is clamped to 100');
+	$SETTINGS{ setting_key('health', 'coding_model_confidence') } = '-5';
+	is(subs::health_coding_model_confidence(), 0, 'the floor is clamped to 0');
+	delete $SETTINGS{ setting_key('health', 'coding_model_confidence') };
 }
 
 # ------------------------------------------------- the write seam: source + signals
@@ -329,7 +360,7 @@ sub setting_key { return join('|', $_[0] // '', $_[1] // ''); }
 # ---------------------------------------------------------------- loader
 
 unless (defined &subs::provides) { require JawnOS::Domain::Loader }
-for my $sub (qw(health_coding_feel health_coding_feel_on health_coding_model_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark _coding_friction_signature _coding_friction_derive _coding_friction_record _coding_model_tone)) {
+for my $sub (qw(health_coding_feel health_coding_feel_on health_coding_model_on health_coding_model_confidence _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark _coding_friction_signature _coding_friction_derive _coding_friction_record _coding_model_tone)) {
 	ok(subs::provides($sub), "$sub is registered in the domain loader");
 }
 
@@ -346,18 +377,25 @@ my $controller_src = read_file("$root/lib/JawnOS/Controller/manager_health_app.p
 like($controller_src, qr/\$op eq 'coding_feel'/, 'the controller saves the source switch');
 like($controller_src, qr/feel_coding =>/, 'the controller builds the coding chart lane');
 like($controller_src, qr/sub _health_feel_coding/, 'the controller reads source=coding rows');
+like($controller_src, qr/sub _health_coding_model_confidence/, 'the controller has the confidence floor reader');
+like($controller_src, qr/\$op eq 'coding_confidence'/, 'and saves the confidence floor');
+like($controller_src, qr/coding_confidence =>/, 'and passes it to the page');
 
 my $template_src = read_file("$root/templates/apps/health.html.ep");
 like($template_src, qr/id="health_coding_feel"/, 'the Mood panel draws the switch');
 like($template_src, qr/id="health_feel_coding"/, 'the page emits the coding series');
 like($template_src, qr/health_mood_coding_line/, 'the chart styles the coding line');
+like($template_src, qr/id="health_coding_confidence"/, 'the Mood panel draws the confidence slider');
 
 my $js_src = read_file("$root/public/js/manager/health.js");
 like($js_src, qr/function healthLoadFeelCoding/, 'the page loads the coding series');
 like($js_src, qr/health_mood_coding_line/, 'the chart draws the coding line');
 like($js_src, qr/#health_coding_feel/, 'the switch posts its value');
+like($js_src, qr/#health_coding_confidence/, 'the script posts the confidence slider');
+like($js_src, qr/op: 'coding_confidence'/, 'as the coding_confidence op');
 
 my $help_src = read_file("$root/perl/help/topics_apps.pl");
 like($help_src, qr/The coding agent starts unticked/, 'the help topic explains the switch');
+like($help_src, qr/Model tone confidence floor/, 'the help topic names the confidence floor');
 
 done_testing();

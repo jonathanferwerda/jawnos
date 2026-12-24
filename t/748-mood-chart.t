@@ -111,6 +111,8 @@ my $body = {
 	coding_feel => 0,
 	guide_feel => 0,
 	voice_feel => 1,
+	voice_feel_confirm => 0,
+	coding_confidence => 50,
 	feel_coding => [],
 	guide_monitor => { turns => 0, surfaces => [] },
 	voice_ready => 1,
