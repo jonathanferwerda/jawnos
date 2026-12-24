@@ -169,9 +169,11 @@
 		var win = internetWindowBind(el);
 		var input = internetSelect(win, '#internet_url');
 		var url = (input.val() || '').trim();
+		// Open browser with nothing typed goes to the house site, so the button
+		// always has somewhere to go; a bare word gets https:// below.
+		if (!url) { url = 'https://jawnos.ca'; }
 		var st = internetState(win);
 		if (st) { st.url = url; }
-		if (!url) { return; }
 		if (!/^[a-z]+:\/\//i.test(url)) { url = 'https://' + url; }
 		window.internetLaunch(url, 'browse', '', '');
 	};

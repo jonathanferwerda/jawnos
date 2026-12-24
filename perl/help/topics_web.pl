@@ -8,7 +8,7 @@ $topic{'internet'} = {
 		title => 'Internet', category => 'apps', app => 'internet',
 		templates => [ 'templates/internet/internet.html.ep', 'templates/web/web.html.ep', 'public/js/manager/internet.js', 'public/js/manager/page_agent.js' ],
 		controls => [ 'Pages the house fetched, ready to open or measure', 'A real browser that counts site time', 'Type an address and press Enter', 'Open the address in the JawnOS browser' ],
-		verified => '2026-12-21',
+		verified => '2026-12-24',
 		summary => 'Web and Browse: saved pages with measures, and a real browser that counts site time.',
 		body => [
 			'Internet has two components. Web holds the pages the house fetched; each can be opened, or measured with the Measures tool. Browse opens a real browser in its own window on a computer (or its own screen on a phone), because a live page cannot run inside the manager window. The tab you used last is the tab Internet opens, so Web and Browse do not keep switching places.',
@@ -22,7 +22,7 @@ $topic{'internet'} = {
 		steps => [
 			'Open Internet from the start menu.',
 			'Web lists the pages the house fetched; use the browser icon to open one, or the measures icon to point at a value in it.',
-			'Browse takes an address and opens the JawnOS browser; time on each site appears under Site time today.',
+			'Browse takes an address and opens the JawnOS browser; with the address box empty, Open browser opens jawnos.ca by default; time on each site appears under Site time today.',
 			'To make a domain count toward an app, type the app name in its row and pick it; type a dash to clear it. Press the domain to open it, or the app name to open that app.',
 			'A page opened in another browser is not counted; the count is per machine.',
 			'To remove something from a page, press the bug button at the right of the tab row, press the element, then press the bug button again. The list button beside it shows what is blocked on this site; the switch there turns ad blocking off.',

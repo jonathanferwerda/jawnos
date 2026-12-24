@@ -138,6 +138,7 @@ like($internet_js, qr/var internetWindows = \{\}/, 'the Browser keeps a slot per
 like($internet_js, qr/function internetWind\(/, 'it resolves the .wind a press came from');
 like($internet_js, qr/function internetSelect\(/, 'and scopes its lookups to that window');
 like($internet_js, qr/querySelectorAll\(selector\)/, 'so two windows may repeat the inner ids');
+like($internet_js, qr/if \(!url\) \{ url = 'https:\/\/jawnos\.ca'; \}/, 'an empty Browse address opens the house site by default');
 like(read_file("$root/public/js/manager/network/01_wifi_vpn_android.js"), qr/jawnosPasswordPrompt\(/,
 	'the Network app asks for a Wi-Fi passphrase in the password dialog');
 like(read_file("$root/public/js/manager/persona_voice.js"), qr/jawnosConfirm\(ask, forget\)/,
