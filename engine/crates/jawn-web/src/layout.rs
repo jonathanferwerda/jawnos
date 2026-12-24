@@ -21,7 +21,7 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
-    FloatSide, GridTrack, JustifyContent, Length,
+    FloatSide, GridTrack, JustifyContent, Length, Position,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -458,6 +458,39 @@ impl<'a> Layout<'a> {
                     if style.display == Display::None {
                         continue;
                     }
+                    if matches!(style.position, Position::Absolute | Position::Fixed) {
+                        let atomic = self.inline_block_atomic(element, ancestors, &style, width);
+                        let vertical_basis = parent_style.height.unwrap_or(width);
+                        let ax = if let Some(left) = style.left {
+                            x + resolve_length(left, width)
+                        } else if let Some(right) = style.right {
+                            x + width
+                                - resolve_length(right, width)
+                                - atomic.width
+                        } else {
+                            x
+                        };
+                        let ay = if let Some(top) = style.top {
+                            y + resolve_length(top, vertical_basis)
+                        } else if let Some(bottom) = style.bottom {
+                            y + parent_style.height.unwrap_or(0)
+                                - resolve_length(bottom, vertical_basis)
+                                - atomic.height
+                        } else {
+                            y + cursor
+                        };
+                        for mut node in atomic.nodes {
+                            let bounds = node.bounds;
+                            node.bounds = Rect::new(
+                                bounds.x + ax,
+                                bounds.y + ay,
+                                bounds.width,
+                                bounds.height,
+                            );
+                            out.push(node);
+                        }
+                        continue;
+                    }
                     if style.float != FloatSide::None {
                         if !inline.is_empty() {
                             cursor += self.finish_inline(
@@ -515,7 +548,8 @@ impl<'a> Layout<'a> {
                         }
                         let mut next = ancestors.to_vec();
                         next.push(element);
-                        cursor += self.layout_block(
+                        let start = out.len();
+                        let moved = self.layout_block(
                             element,
                             &style,
                             &next,
@@ -524,6 +558,21 @@ impl<'a> Layout<'a> {
                             width,
                             out,
                         );
+                        if style.position == Position::Relative {
+                            let (dx, dy) = relative_offset(&style, width);
+                            if dx != 0 || dy != 0 {
+                                for node in &mut out[start..] {
+                                    let bounds = node.bounds;
+                                    node.bounds = Rect::new(
+                                        bounds.x + dx,
+                                        bounds.y + dy,
+                                        bounds.width,
+                                        bounds.height,
+                                    );
+                                }
+                            }
+                        }
+                        cursor += moved;
                     } else if style.display == Display::InlineBlock {
                         let atomic =
                             self.inline_block_atomic(element, ancestors, &style, width);
@@ -716,6 +765,20 @@ impl<'a> Layout<'a> {
         let saved = self.floats.replace(FloatContext::new());
         let outer_height = self.layout_block(element, &sized, &next, 0, 0, basis, &mut nodes);
         self.floats.replace(saved);
+        if style.position == Position::Relative {
+            let (dx, dy) = relative_offset(style, basis);
+            if dx != 0 || dy != 0 {
+                for node in &mut nodes {
+                    let bounds = node.bounds;
+                    node.bounds = Rect::new(
+                        bounds.x + dx,
+                        bounds.y + dy,
+                        bounds.width,
+                        bounds.height,
+                    );
+                }
+            }
+        }
         InlineAtomic {
             width: content_width + outer_horizontal(style, basis),
             height: outer_height,
@@ -1864,6 +1927,20 @@ fn paint_border(
     }
 }
 
+fn relative_offset(style: &ComputedStyle, basis: i32) -> (i32, i32) {
+    let dx = match (style.left, style.right) {
+        (Some(left), _) => resolve_length(left, basis),
+        (None, Some(right)) => -resolve_length(right, basis),
+        _ => 0,
+    };
+    let dy = match (style.top, style.bottom) {
+        (Some(top), _) => resolve_length(top, basis),
+        (None, Some(bottom)) => -resolve_length(bottom, basis),
+        _ => 0,
+    };
+    (dx, dy)
+}
+
 fn layout_inline(
     items: &[InlineItem],
     x: i32,
@@ -2708,6 +2785,45 @@ mod tests {
         assert_eq!(frame.pixel(30, 0), Color::rgba(0, 0, 255, 255));
         assert_eq!(frame.pixel(49, 7), Color::rgba(0, 0, 255, 255));
         assert_eq!(frame.pixel(30, 8), Color::WHITE);
+    }
+
+    #[test]
+    fn relative_position_offsets_a_block_without_moving_following_content() {
+        let document = parse("<div class=\"a\"></div><div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".a { position: relative; top: 4px; left: 20px; width: 10px; height: 4px; background: #ff0000; } \
+             .b { margin-top: 6px; height: 4px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(20, 4), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(19, 4), Color::WHITE);
+        assert_eq!(frame.pixel(0, 4), Color::WHITE);
+        assert_eq!(frame.pixel(20, 8), Color::WHITE);
+        // Following content keeps its normal-flow position.
+        assert_eq!(frame.pixel(0, 10), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(20, 10), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn absolute_position_places_boxes_out_of_flow() {
+        let document = parse(
+            "<div class=\"host\"><div class=\"abs\"></div><div class=\"sib\"></div><div class=\"abs2\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".host { position: relative; width: 40px; height: 20px; } \
+             .sib { height: 4px; background: #00ff00; } \
+             .abs { position: absolute; top: 5px; left: 10px; width: 8px; height: 6px; background: #ff0000; } \
+             .abs2 { position: absolute; right: 5px; bottom: 2px; width: 6px; height: 4px; background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 60, 30);
+        assert_eq!(frame.pixel(10, 5), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(17, 10), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(9, 5), Color::WHITE);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(29, 14), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(34, 17), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(28, 14), Color::WHITE);
+        assert_eq!(frame.pixel(10, 20), Color::WHITE);
     }
 
     #[test]

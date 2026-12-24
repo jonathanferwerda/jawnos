@@ -61,6 +61,15 @@ pub enum AlignItems {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Position {
+    #[default]
+    Static,
+    Relative,
+    Absolute,
+    Fixed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FloatSide {
     #[default]
     None,
@@ -264,6 +273,13 @@ pub struct ComputedStyle {
     pub float: FloatSide,
     /// Move the box below floats on the named side(s).
     pub clear: Clear,
+    /// Positioning scheme (`static` by default).
+    pub position: Position,
+    /// Inset offsets for relative/absolute/fixed positioning (px or percent).
+    pub top: Option<Length>,
+    pub right: Option<Length>,
+    pub bottom: Option<Length>,
+    pub left: Option<Length>,
     /// Explicit grid column tracks (`grid-template-columns`); empty means one
     /// implicit auto column.
     pub grid_columns: GridTemplate,
@@ -310,6 +326,11 @@ impl ComputedStyle {
             clear: Clear::None,
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
+            position: Position::Static,
+            top: None,
+            right: None,
+            bottom: None,
+            left: None,
         }
     }
 
@@ -346,6 +367,11 @@ impl ComputedStyle {
             clear: Clear::None,
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
+            position: Position::Static,
+            top: None,
+            right: None,
+            bottom: None,
+            left: None,
         }
     }
 }
@@ -522,6 +548,33 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "grid" | "inline-grid" => style.display = Display::Grid,
             _ => {}
         },
+        "position" => match value.to_ascii_lowercase().as_str() {
+            "static" => style.position = Position::Static,
+            "relative" => style.position = Position::Relative,
+            "absolute" => style.position = Position::Absolute,
+            "fixed" => style.position = Position::Fixed,
+            _ => {}
+        },
+        "top" => {
+            if let Some(length) = parse_length_unit(value) {
+                style.top = Some(length);
+            }
+        }
+        "right" => {
+            if let Some(length) = parse_length_unit(value) {
+                style.right = Some(length);
+            }
+        }
+        "bottom" => {
+            if let Some(length) = parse_length_unit(value) {
+                style.bottom = Some(length);
+            }
+        }
+        "left" => {
+            if let Some(length) = parse_length_unit(value) {
+                style.left = Some(length);
+            }
+        }
         "float" => match value.to_ascii_lowercase().as_str() {
             "left" | "inline-start" => style.float = FloatSide::Left,
             "right" | "inline-end" => style.float = FloatSide::Right,
@@ -1339,6 +1392,45 @@ mod tests {
 
     fn style_sheet_empty() -> StyleSheet {
         StyleSheet::default()
+    }
+
+    #[test]
+    fn parses_position_and_offsets() {
+        let sheet = StyleSheet::parse(
+            ".r { position: relative; top: 4px; left: 50% } .a { position: absolute; right: 6px; bottom: 2px } .f { position: fixed } .s { position: static }",
+        );
+        let relative = compute_style(
+            &el("div", &[("class", "r")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(relative.position, Position::Relative);
+        assert_eq!(relative.top, Some(Length::Px(4)));
+        assert_eq!(relative.left, Some(Length::Percent(50)));
+        let absolute = compute_style(
+            &el("div", &[("class", "a")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(absolute.position, Position::Absolute);
+        assert_eq!(absolute.right, Some(Length::Px(6)));
+        assert_eq!(absolute.bottom, Some(Length::Px(2)));
+        let fixed = compute_style(
+            &el("div", &[("class", "f")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(fixed.position, Position::Fixed);
+        let file = compute_style(
+            &el("div", &[("class", "s")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(file.position, Position::Static);
     }
 
     #[test]

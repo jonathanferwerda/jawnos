@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7012 - engine: jawn-web relative and absolute positioning
 - v0.1.7011 - compositor: native window minimize and restore in the taskbar menu
 - v0.1.7010 - engine: jawn-web text Latin Extended-A glyph coverage
 - v0.1.7009 - engine: jawn-web A2 submission encoding and submitter data

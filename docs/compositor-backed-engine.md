@@ -1087,6 +1087,17 @@ channel) remain.
   `replaced_elements_paint_boxes_from_attributes_and_alt_text`,
   `replaced_default_sizes_and_canvas_iframe_boxes`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 positioning landed 2026-12-23:** `src/style.rs` parses `position`
+  (`static`/`relative`/`absolute`/`fixed`) and the `top`/`right`/`bottom`/`left`
+  insets (pixels or percentages); `src/layout.rs` offsets a `relative` block or
+  inline-block visually without moving following content, and takes
+  `absolute`/`fixed` boxes out of flow at their insets against the parent's
+  content box (a parent `height` resolves `bottom`; inline relative offsets and
+  nested positioned ancestors remain). Tests: the crate's position tests
+  (`parses_position_and_offsets`,
+  `relative_position_offsets_a_block_without_moving_following_content`,
+  `absolute_position_places_boxes_out_of_flow`) and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,

@@ -311,6 +311,9 @@ is green; their builds are comparisons, not the base.
    `iframe`/`embed`/`object`/`svg` get inline-block boxes from their
    `width`/`height` attributes (CSS overrides) with placeholder fills and
    `img` `alt` text.
+   **A3 positioning landed 2026-12-23:** `position: relative` offsets a block
+   visually and `absolute`/`fixed` boxes leave flow at top/left/right/bottom
+   insets against the parent content box.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

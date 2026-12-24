@@ -417,6 +417,8 @@ SKIP: {
 		'the flex layout tests ran');
 	like($out, qr/float_left_pushes_following_text_to_the_right/,
 		'the float layout tests ran');
+	like($out, qr/relative_position_offsets_a_block_without_moving_following_content/,
+		'the positioning layout tests ran');
 	like($out, qr/line_break_respects_punctuation_nbsp_and_zero_width_controls/,
 		'the text line-break tests ran');
 	like($out, qr/soft_hyphen_breaks_with_a_visible_hyphen/,
@@ -558,5 +560,16 @@ like(read_file("$root/docs/compositor-backed-engine.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 replaced elements landed 2026-12-23/,
 	'and the acceptance plan records it');
+like(read_file("$crate/src/style.rs"), qr/pub enum Position/,
+	'positioning and insets are modelled');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn absolute_position_places_boxes_out_of_flow/,
+	'and relative/absolute positioning lays out');
+like(read_file("$root/docs/compositor-backed-engine.md"),
+	qr/A3 positioning landed 2026-12-23/,
+	'and records the positioning slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 positioning landed 2026-12-23/,
+	'and the acceptance plan records positioning');
 
 done_testing();
