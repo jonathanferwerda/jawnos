@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7180 - engine: jawn-web A3 five slices (!important cascade, outline, aspect-ratio, grid justify-items/self, relative font-size)
 - v0.1.7179 - engine: jawn-web A6 next five slices (site keys, IPC channel, sandbox launch, restart backoff, permission bridge)
 - v0.1.7178 - AI: read Vercel AI Gateway credits in Cost panel
 - v0.1.7177 - compositor: jawnos-coordinator bar placement rule

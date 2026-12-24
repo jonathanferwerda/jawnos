@@ -22,9 +22,9 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
-    FlexDirection, FlexWrap, FloatSide, GridLine, GridTrack, JustifyContent, Length, LineHeight,
-    ListStyle, MAX_GRID_TRACKS, Overflow, Position, TextDecoration, TextTransform, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak,
+    FlexDirection, FlexWrap, FloatSide, GridLine, GridTrack, JustifyContent, JustifyItems, Length,
+    LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position, TextDecoration, TextTransform,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -1049,6 +1049,29 @@ impl<'a> Layout<'a> {
         }
         let border_width =
             content_width + padding.left + padding.right + border.left + border.right;
+        // `aspect-ratio` derives an auto height from the used width (the border
+        // box under `border-box`, the content box otherwise).
+        let aspect_height = match style.aspect_ratio {
+            Some((width_ratio, height_ratio))
+                if width_ratio > 0 && height_ratio > 0 && style.height.is_none() =>
+            {
+                let basis = if style.box_sizing == BoxSizing::BorderBox {
+                    border_width
+                } else {
+                    content_width
+                };
+                let derived =
+                    ((basis as i64 * height_ratio as i64) / width_ratio as i64) as i32;
+                let inset = if style.box_sizing == BoxSizing::BorderBox {
+                    border.top + padding.top + padding.bottom + border.bottom
+                } else {
+                    0
+                };
+                Some((derived - inset).max(0))
+            }
+            _ => None,
+        };
+        let declared_height = style.height.or(aspect_height);
         // Auto horizontal margins centre a block that declares a width.
         let margin_left = if style.width.is_some() && style.margin_left_auto {
             if style.margin_right_auto {
@@ -1124,9 +1147,9 @@ impl<'a> Layout<'a> {
         let natural_content_height = content_height;
         let scrolls = matches!(style.overflow, Overflow::Scroll | Overflow::Auto);
         let mut content_height = if scrolls {
-            style.height.unwrap_or(content_height)
+            declared_height.unwrap_or(content_height)
         } else {
-            content_height.max(style.height.unwrap_or(0))
+            content_height.max(declared_height.unwrap_or(0))
         };
         if let Some(min_height) = style.min_height {
             content_height = content_height.max(min_height);
@@ -1211,6 +1234,32 @@ impl<'a> Layout<'a> {
                 style.border_style,
                 out,
             );
+        }
+        if paints && style.outline_style != BorderStyle::None && style.outline_width > 0 {
+            // The outline wraps the border box at `outline-offset` outside it.
+            let extent = style.outline_width + style.outline_offset;
+            let outer_x = box_x - extent;
+            let outer_y = box_y - extent;
+            let outer_w = border_width + extent * 2;
+            let outer_h = box_height + extent * 2;
+            if outer_w > 0 && outer_h > 0 {
+                let edges = Edges {
+                    top: style.outline_width,
+                    right: style.outline_width,
+                    bottom: style.outline_width,
+                    left: style.outline_width,
+                };
+                paint_border(
+                    outer_x,
+                    outer_y,
+                    outer_w,
+                    outer_h,
+                    edges,
+                    style.outline_color.unwrap_or(style.color),
+                    style.outline_style,
+                    out,
+                );
+            }
         }
         if paints && is_checkable_control(element) && element.attr("checked").is_some() {
             let inset = if input_kind(element) == "radio" { 3 } else { 2 };
@@ -1494,8 +1543,18 @@ impl<'a> Layout<'a> {
                 + style.padding.left
                 + style.padding.right;
             let fit = (cell - outer_fixed).max(0);
+            let justify = style.justify_self.unwrap_or(container.justify_items);
             let mut content = match &children[item.index] {
+                HtmlNode::Text(text) if justify != JustifyItems::Stretch => {
+                    collapsed_text_width(text, style.font_scale).min(fit)
+                }
                 HtmlNode::Text(_) => fit,
+                HtmlNode::Element(element)
+                    if justify != JustifyItems::Stretch && style.width.is_none() =>
+                {
+                    self.intrinsic_content_width(element, style, ancestors, cell)
+                        .min(fit)
+                }
                 HtmlNode::Element(_) => match style.width {
                     Some(declared) => resolve_length(declared, cell).min(fit),
                     None => fit,
@@ -1606,6 +1665,13 @@ impl<'a> Layout<'a> {
                 && item.style.height.is_none();
             let mut sized = item.style;
             sized.width = Some(Length::Px(item_widths[i]));
+            let justify = item.style.justify_self.unwrap_or(container.justify_items);
+            let used_width = item_widths[i] + outer_horizontal(&item.style, cell_w);
+            let x_pos = match justify {
+                JustifyItems::Start | JustifyItems::Stretch => cell_x,
+                JustifyItems::Center => cell_x + (cell_w - used_width) / 2,
+                JustifyItems::End => cell_x + cell_w - used_width,
+            };
             let y_pos = match align {
                 AlignItems::Stretch if stretched => {
                     let target = (cell_h - outer_vertical(&item.style, cell_w)).max(0);
@@ -1631,7 +1697,7 @@ impl<'a> Layout<'a> {
                             item.style.word_break,
                             item.style.visibility == Visibility::Visible,
                         )],
-                        cell_x,
+                        x_pos,
                         y_pos,
                         item_widths[i].max(1),
                         item.style.text_align,
@@ -1646,7 +1712,7 @@ impl<'a> Layout<'a> {
                 HtmlNode::Element(element) => {
                     let mut next = ancestors.to_vec();
                     next.push(element);
-                    self.layout_block(element, &sized, &next, cell_x, y_pos, cell_w, out);
+                    self.layout_block(element, &sized, &next, x_pos, y_pos, cell_w, out);
                 }
             }
         }
@@ -3474,6 +3540,100 @@ mod tests {
         );
         let frame = render_frame(&document, &sheet, 40, 30);
         assert_eq!(frame.pixel(0, 0), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn outline_paints_outside_the_border_box_at_its_offset() {
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".b { width: 10px; height: 8px; margin: 4px; background: #ff0000; \
+                  outline: 2px solid #0000ff; outline-offset: 1px; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 30);
+        let blue = Color::rgba(0, 0, 255, 255);
+        let red = Color::rgba(255, 0, 0, 255);
+        assert_eq!(frame.pixel(1, 1), blue, "outline top-left corner");
+        assert_eq!(frame.pixel(14, 1), blue, "outline top strip");
+        assert_eq!(frame.pixel(1, 12), blue, "outline left strip");
+        assert_eq!(frame.pixel(5, 3), Color::WHITE, "outline-offset gap");
+        assert_eq!(frame.pixel(5, 4), red, "box fills inside the outline");
+        assert_eq!(frame.pixel(5, 0), Color::WHITE, "outside the outline");
+        assert_eq!(frame.pixel(17, 1), Color::WHITE, "outline stops at its width");
+
+        let sheet = StyleSheet::parse(
+            ".b { width: 10px; height: 8px; margin: 4px; background: #ff0000; \
+                  outline: 2px solid #0000ff; outline-style: none; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 30);
+        assert_eq!(frame.pixel(1, 1), Color::WHITE, "outline-style none paints nothing");
+    }
+
+    #[test]
+    fn grid_justify_items_and_justify_self_align_items_horizontally() {
+        let document = parse(
+            "<div class=\"grid\"><div class=\"c\"></div><div class=\"e\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 30px; justify-items: center; } \
+             .c { width: 10px; height: 4px; background: #ff0000; justify-self: end; } \
+             .e { width: 10px; height: 4px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        let red = Color::rgba(255, 0, 0, 255);
+        let green = Color::rgba(0, 255, 0, 255);
+        assert_eq!(frame.pixel(19, 0), Color::WHITE, "end leaves the left side empty");
+        assert_eq!(frame.pixel(20, 0), red, "justify-self end starts at 30 - 10");
+        assert_eq!(frame.pixel(29, 0), red);
+        assert_eq!(frame.pixel(9, 4), Color::WHITE);
+        assert_eq!(frame.pixel(10, 4), green, "justify-items center is (30 - 10) / 2");
+        assert_eq!(frame.pixel(19, 4), green);
+        assert_eq!(frame.pixel(20, 4), Color::WHITE);
+
+        // justify-self overrides the container default on both sides.
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 30px; justify-items: end; } \
+             .c { width: 10px; height: 4px; background: #ff0000; justify-self: start; } \
+             .e { width: 10px; height: 4px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(0, 0), red, "justify-self start overrides end");
+        assert_eq!(frame.pixel(10, 0), Color::WHITE);
+        assert_eq!(frame.pixel(20, 4), green, "container justify-items end applies");
+    }
+
+    #[test]
+    fn aspect_ratio_derives_height_from_width() {
+        let document = parse("<div class=\"a\"></div>");
+        let sheet = StyleSheet::parse(
+            ".a { width: 20px; background: #ff0000; aspect-ratio: 2 / 1; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(5, 9), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(5, 10), Color::WHITE, "20px wide at 2:1 is 10px tall");
+
+        // Auto width fills the containing block and the ratio derives height.
+        let sheet = StyleSheet::parse(
+            ".a { background: #0000ff; aspect-ratio: 4 / 1; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(35, 9), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(35, 10), Color::WHITE, "40px wide at 4:1 is 10px tall");
+
+        // `border-box` includes padding in the ratio box.
+        let sheet = StyleSheet::parse(
+            ".a { box-sizing: border-box; width: 20px; padding: 2px; \
+                   background: #ff0000; aspect-ratio: 2 / 1; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(5, 9), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(5, 10), Color::WHITE, "border box is 10px tall");
+
+        // An explicit height wins over the ratio.
+        let sheet = StyleSheet::parse(
+            ".a { width: 20px; height: 4px; background: #ff0000; aspect-ratio: 2 / 1; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(5, 4), Color::WHITE, "height: 4px overrides the ratio");
     }
 
     #[test]

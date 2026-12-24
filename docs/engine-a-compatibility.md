@@ -983,6 +983,46 @@ crate's `parses_visibility_and_inherits_with_override`,
 `visibility_hidden_child_can_override_to_visible` and
 `t/2105-jawn-web-engine.t`.
 
+**A3 `!important` cascade landed 2026-12-24:**
+`engine/crates/jawn-web/src/css.rs` keeps `Declaration.important` when a value
+ends with `!important`; `src/style.rs` applies author and inline normal
+declarations before every `!important` one, with inline `!important` last.
+Tests: the crate's `parses_inline_declarations_and_important`,
+`important_rule_beats_higher_specificity_and_inline_normal`,
+`inline_important_beats_author_important` and
+`t/2131-jawn-web-a3-five-slices.t`.
+
+**A3 outline landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs` parses
+`outline`, `outline-width`, `outline-style`, `outline-color` and
+`outline-offset` (medium 2px default); `src/layout.rs` paints the outline
+around the border box at its offset. Tests: the crate's
+`parses_outline_shorthand_and_longhands`,
+`outline_paints_outside_the_border_box_at_its_offset` and
+`t/2131-jawn-web-a3-five-slices.t`.
+
+**A3 aspect-ratio landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs`
+parses `aspect-ratio` (`auto`, a positive number or `w / h`); `src/layout.rs`
+derives an auto height from the used width (the border box under
+`border-box`). Tests: the crate's `parses_aspect_ratio_and_auto`,
+`aspect_ratio_derives_height_from_width` and
+`t/2131-jawn-web-a3-five-slices.t`.
+
+**A3 grid justify-items and justify-self landed 2026-12-24:**
+`engine/crates/jawn-web/src/style.rs` parses `justify-items`, `justify-self`
+and the `place-items`/`place-self` shorthands; `src/layout.rs` aligns grid
+items horizontally inside their cell (`stretch` fills, `start`/`center`/`end`
+offset, `justify-self` overrides the container). Tests: the crate's
+`parses_justify_items_self_and_place_shorthands`,
+`grid_justify_items_and_justify_self_align_items_horizontally` and
+`t/2131-jawn-web-a3-five-slices.t`.
+
+**A3 relative font-size landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs`
+resolves `font-size` `em`/`rem`, a percentage of the parent scale,
+`larger`/`smaller`, the named sizes and `inherit`; pixels still divide by the
+7px glyph height. Tests: the crate's
+`font_size_relative_units_keywords_and_inherit` and
+`t/2131-jawn-web-a3-five-slices.t`.
+
 ## 15. A4/A5/A6 next five slices landed 2026-12-24
 
 - **A4.3 DOM event fields cross the JS bridge landed 2026-12-24:** the DOM

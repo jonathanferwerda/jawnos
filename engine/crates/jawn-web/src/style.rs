@@ -60,6 +60,16 @@ pub enum AlignItems {
     Center,
 }
 
+/// Horizontal alignment of a grid item inside its cell (`justify-items`/
+/// `justify-self`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JustifyItems {
+    Start,
+    End,
+    Center,
+    Stretch,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextTransform {
     #[default]
@@ -444,6 +454,14 @@ pub struct ComputedStyle {
     pub border_radius: i32,
     /// Border line style (`solid` by default).
     pub border_style: BorderStyle,
+    /// `outline` thickness (medium 2px until the shorthand or width sets one).
+    pub outline_width: i32,
+    /// Outline colour; `None` uses `color`.
+    pub outline_color: Option<Color>,
+    /// Outline line style; `None` paints nothing.
+    pub outline_style: BorderStyle,
+    /// Gap between the border edge and the outline (may be negative).
+    pub outline_offset: i32,
     /// `margin-left: auto`: centre a block with a declared width.
     pub margin_left_auto: bool,
     /// `margin-right: auto`: centre a block with a declared width.
@@ -471,6 +489,10 @@ pub struct ComputedStyle {
     pub align_items: AlignItems,
     /// Per-item cross-axis alignment (`align-self`); `None` is `auto`.
     pub align_self: Option<AlignItems>,
+    /// Grid container default horizontal alignment of items in their cell.
+    pub justify_items: JustifyItems,
+    /// Per-item horizontal alignment (`justify-self`); `None` is `auto`.
+    pub justify_self: Option<JustifyItems>,
     /// Flex/grid item order (`order`), ascending.
     pub order: i32,
     /// Row gap between flex lines and column gap between items, in pixels.
@@ -500,6 +522,8 @@ pub struct ComputedStyle {
     pub grid_rows: GridTemplate,
     /// Explicit item placement (`grid-column`/`grid-row` and their longhands).
     pub grid_item: GridItemPlacement,
+    /// Preferred `aspect-ratio` as `(width, height)`; derives an auto height.
+    pub aspect_ratio: Option<(i32, i32)>,
 }
 
 impl Default for ComputedStyle {
@@ -534,6 +558,10 @@ impl ComputedStyle {
             border_color: None,
             border_radius: 0,
             border_style: BorderStyle::Solid,
+            outline_width: 2,
+            outline_color: None,
+            outline_style: BorderStyle::None,
+            outline_offset: 0,
             margin_left_auto: false,
             margin_right_auto: false,
             width: None,
@@ -560,6 +588,9 @@ impl ComputedStyle {
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
             grid_item: GridItemPlacement::default(),
+            aspect_ratio: None,
+            justify_items: JustifyItems::Stretch,
+            justify_self: None,
             position: Position::Static,
             top: None,
             right: None,
@@ -594,6 +625,10 @@ impl ComputedStyle {
             border_color: None,
             border_radius: 0,
             border_style: BorderStyle::Solid,
+            outline_width: 2,
+            outline_color: None,
+            outline_style: BorderStyle::None,
+            outline_offset: 0,
             margin_left_auto: false,
             margin_right_auto: false,
             width: None,
@@ -620,6 +655,9 @@ impl ComputedStyle {
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
             grid_item: GridItemPlacement::default(),
+            aspect_ratio: None,
+            justify_items: JustifyItems::Stretch,
+            justify_self: None,
             position: Position::Static,
             top: None,
             right: None,
@@ -702,13 +740,23 @@ pub fn compute_style(
         }
     }
     matched.sort_by_key(|(specificity, order, _)| (*specificity, *order));
-    for (_, _, declaration) in matched {
-        apply_declaration(&mut style, declaration);
+    // Author normal declarations first, then inline normal; `!important`
+    // declarations outrank every normal one, with inline `!important` last.
+    for (_, _, declaration) in matched.iter().filter(|(_, _, d)| !d.important) {
+        apply_declaration(&mut style, declaration, parent.font_scale);
     }
-    if let Some(inline) = element.attr("style") {
-        for declaration in parse_declarations(inline) {
-            apply_declaration(&mut style, &declaration);
-        }
+    let inline: Vec<Declaration> = element
+        .attr("style")
+        .map(parse_declarations)
+        .unwrap_or_default();
+    for declaration in inline.iter().filter(|d| !d.important) {
+        apply_declaration(&mut style, declaration, parent.font_scale);
+    }
+    for (_, _, declaration) in matched.iter().filter(|(_, _, d)| d.important) {
+        apply_declaration(&mut style, declaration, parent.font_scale);
+    }
+    for declaration in inline.iter().filter(|d| d.important) {
+        apply_declaration(&mut style, declaration, parent.font_scale);
     }
     // House user-origin rules apply after site rules and inline style so the
     // engine can cap or override a site's presentation.
@@ -722,7 +770,7 @@ pub fn compute_style(
             .any(|selector| selector.matches_tree(element, ancestors));
         if matches {
             for declaration in &rule.declarations {
-                apply_declaration(&mut style, declaration);
+                apply_declaration(&mut style, declaration, parent.font_scale);
             }
         }
     }
@@ -850,7 +898,7 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
     }
 }
 
-fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
+fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, parent_font_scale: i32) {
     let property = declaration.property.as_str();
     let value = declaration.value.trim();
     match property {
@@ -972,6 +1020,44 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "center" => style.align_self = Some(AlignItems::Center),
             _ => {}
         },
+        "justify-items" => {
+            if let Some(justify) = parse_justify_items(value) {
+                style.justify_items = justify;
+            }
+        }
+        "justify-self" => {
+            if let Some(justify) = parse_justify_self(value) {
+                style.justify_self = justify;
+            }
+        }
+        "place-items" => {
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            if let Some(align) = parts.first().and_then(|token| parse_align_items(token)) {
+                style.align_items = align;
+            }
+            if let Some(justify) = parts
+                .get(1)
+                .copied()
+                .or_else(|| parts.first().copied())
+                .and_then(parse_justify_items)
+            {
+                style.justify_items = justify;
+            }
+        }
+        "place-self" => {
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            if let Some(align) = parts.first().and_then(|token| parse_align_self(token)) {
+                style.align_self = align;
+            }
+            if let Some(justify) = parts
+                .get(1)
+                .copied()
+                .or_else(|| parts.first().copied())
+                .and_then(parse_justify_self)
+            {
+                style.justify_self = justify;
+            }
+        }
         "order" => {
             if let Ok(order) = value.trim().parse::<i32>() {
                 style.order = order.clamp(-1000, 1000);
@@ -1020,8 +1106,8 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             }
         }
         "font-size" => {
-            if let Some(px) = parse_length(value) {
-                style.font_scale = (px / GLYPH_HEIGHT).max(1);
+            if let Some(scale) = parse_font_scale(value, parent_font_scale) {
+                style.font_scale = scale;
             }
         }
         "text-align" => match value.to_ascii_lowercase().as_str() {
@@ -1264,6 +1350,42 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "border-radius" => {
             if let Some(px) = parse_length(value) {
                 style.border_radius = px.max(0);
+            }
+        }
+        "outline" => {
+            if let Some((width, color, outline_style)) = parse_outline(value) {
+                style.outline_width = width;
+                if color.is_some() {
+                    style.outline_color = color;
+                }
+                if let Some(outline_style) = outline_style {
+                    style.outline_style = outline_style;
+                }
+            }
+        }
+        "outline-width" => {
+            if let Some(px) = parse_length(value) {
+                style.outline_width = px.max(0);
+            }
+        }
+        "outline-style" => {
+            if let Some(outline_style) = parse_border_style(value) {
+                style.outline_style = outline_style;
+            }
+        }
+        "outline-color" => {
+            if let Some(color) = parse_color(value) {
+                style.outline_color = Some(color);
+            }
+        }
+        "outline-offset" => {
+            if let Some(px) = parse_length(value) {
+                style.outline_offset = px;
+            }
+        }
+        "aspect-ratio" => {
+            if let Some(ratio) = parse_aspect_ratio(value) {
+                style.aspect_ratio = ratio;
             }
         }
         _ => {}
@@ -1522,6 +1644,150 @@ fn parse_border(value: &str) -> Option<(i32, Option<Color>, Option<BorderStyle>)
     Some((width?, color, border_style))
 }
 
+/// Parse an `outline` shorthand. Unlike `border`, a bare style keeps the
+/// default medium width instead of failing.
+fn parse_outline(value: &str) -> Option<(i32, Option<Color>, Option<BorderStyle>)> {
+    let mut width: Option<i32> = None;
+    let mut color: Option<Color> = None;
+    let mut outline_style: Option<BorderStyle> = None;
+    for token in value.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        if lower == "none" || lower == "hidden" {
+            width = Some(0);
+            outline_style = Some(BorderStyle::None);
+        } else if let Some(px) = parse_length(token) {
+            width = Some(px.max(0));
+        } else if let Some(parsed) = parse_color(token) {
+            color = Some(parsed);
+        } else if let Some(parsed) = parse_border_style(token) {
+            outline_style = Some(parsed);
+        }
+    }
+    if width.is_none() && color.is_none() && outline_style.is_none() {
+        return None;
+    }
+    Some((width.unwrap_or(0), color, outline_style))
+}
+
+/// Parse `font-size` into the 7px text scale: pixels, `em`/`rem`, a
+/// percentage of the parent scale, `larger`/`smaller`, the named sizes and
+/// `inherit`/`initial`.
+fn parse_font_scale(value: &str, parent_scale: i32) -> Option<i32> {
+    let parent_scale = parent_scale.max(1);
+    let lower = value.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "inherit" => return Some(parent_scale),
+        "initial" | "medium" | "xx-small" | "x-small" | "small" => return Some(1),
+        "large" | "x-large" => return Some(2),
+        "xx-large" | "xxx-large" => return Some(3),
+        "larger" => return Some((parent_scale + 1).min(64)),
+        "smaller" => return Some((parent_scale - 1).max(1)),
+        _ => {}
+    }
+    if let Some(percent) = lower.strip_suffix('%') {
+        let pct = percent.trim().parse::<f32>().ok()?;
+        if !pct.is_finite() || pct <= 0.0 {
+            return None;
+        }
+        return Some(
+            ((parent_scale as f32) * pct / 100.0)
+                .round()
+                .clamp(1.0, 64.0) as i32,
+        );
+    }
+    if let Some(em) = lower.strip_suffix("rem") {
+        let factor = em.trim().parse::<f32>().ok()?;
+        if !factor.is_finite() || factor <= 0.0 {
+            return None;
+        }
+        // The root text scale is 1.
+        return Some(factor.round().clamp(1.0, 64.0) as i32);
+    }
+    if let Some(em) = lower.strip_suffix("em") {
+        let factor = em.trim().parse::<f32>().ok()?;
+        if !factor.is_finite() || factor <= 0.0 {
+            return None;
+        }
+        return Some(
+            ((parent_scale as f32) * factor)
+                .round()
+                .clamp(1.0, 64.0) as i32,
+        );
+    }
+    parse_length(value).map(|px| (px / GLYPH_HEIGHT).max(1))
+}
+
+/// Parse `align-items` / a `place-*` first component.
+fn parse_align_items(value: &str) -> Option<AlignItems> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "stretch" | "normal" => Some(AlignItems::Stretch),
+        "flex-start" | "start" | "left" | "top" => Some(AlignItems::FlexStart),
+        "flex-end" | "end" | "right" | "bottom" => Some(AlignItems::FlexEnd),
+        "center" => Some(AlignItems::Center),
+        _ => None,
+    }
+}
+
+/// Parse `align-self` / a `place-self` first component; `auto` is `Some(None)`.
+fn parse_align_self(value: &str) -> Option<Option<AlignItems>> {
+    if value.trim().eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    parse_align_items(value).map(Some)
+}
+
+/// Parse `justify-items` / a `place-*` second component.
+fn parse_justify_items(value: &str) -> Option<JustifyItems> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "start" | "flex-start" | "left" => Some(JustifyItems::Start),
+        "end" | "flex-end" | "right" => Some(JustifyItems::End),
+        "center" => Some(JustifyItems::Center),
+        "stretch" | "normal" => Some(JustifyItems::Stretch),
+        _ => None,
+    }
+}
+
+/// Parse `justify-self`; `auto` is `Some(None)`.
+fn parse_justify_self(value: &str) -> Option<Option<JustifyItems>> {
+    if value.trim().eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    parse_justify_items(value).map(Some)
+}
+
+/// Parse `aspect-ratio`: `auto`, a positive number (`1.5` or `2`) or
+/// `w / h` (optionally prefixed by `auto`). `Some(None)` is `auto`.
+fn parse_aspect_ratio(value: &str) -> Option<Option<(i32, i32)>> {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower == "auto" {
+        return Some(None);
+    }
+    let rest = lower.strip_prefix("auto").unwrap_or(&lower).trim();
+    if rest.is_empty() {
+        return Some(None);
+    }
+    let number = |text: &str| -> Option<i32> {
+        let parsed = text.trim().parse::<f32>().ok()?;
+        if !parsed.is_finite() || parsed <= 0.0 {
+            return None;
+        }
+        Some((parsed * 1000.0).round().clamp(1.0, 1_000_000_000.0) as i32)
+    };
+    if let Some((width, height)) = rest.split_once('/') {
+        let width = number(width)?;
+        let height = number(height)?;
+        return Some(Some((width, height)));
+    }
+    let factor = number(rest)?;
+    if factor % 1000 == 0 {
+        return Some(Some((factor / 1000, 1)));
+    }
+    Some(Some((factor, 1000)))
+}
+
 fn parse_text_decoration(value: &str) -> TextDecoration {
     let mut decoration = TextDecoration::default();
     for token in value.split_whitespace() {
@@ -1746,6 +2012,143 @@ mod tests {
         let no_inline = el("div", &[("class", "a"), ("id", "x")]);
         let style = compute_style(&no_inline, &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.background, Some(Color::rgba(0, 255, 0, 255)));
+    }
+
+    #[test]
+    fn important_rule_beats_higher_specificity_and_inline_normal() {
+        let sheet = StyleSheet::parse(
+            "div { color: red !important; background: #0000ff; } \
+             #x { background: #00ff00; } \
+             .a { background: #ff0000 !important; }",
+        );
+        let element = el(
+            "div",
+            &[
+                ("id", "x"),
+                ("class", "a"),
+                ("style", "color: #000000; background: #123456"),
+            ],
+        );
+        let style = compute_style(&element, &[], &ComputedStyle::initial(), &sheet);
+        // `!important` beats inline normal even with lower specificity.
+        assert_eq!(style.color, Color::rgba(255, 0, 0, 255));
+        // No normal declaration can beat an `!important` one.
+        assert_eq!(style.background, Some(Color::rgba(255, 0, 0, 255)));
+
+        let no_important = StyleSheet::parse(
+            "#x { background: #00ff00; } .a { background: #ff0000; }",
+        );
+        let style = compute_style(
+            &el("div", &[("id", "x"), ("class", "a")]),
+            &[],
+            &ComputedStyle::initial(),
+            &no_important,
+        );
+        assert_eq!(style.background, Some(Color::rgba(0, 255, 0, 255)));
+    }
+
+    #[test]
+    fn inline_important_beats_author_important() {
+        let sheet = StyleSheet::parse("div { color: red !important; }") ;
+        let element = el("div", &[("style", "color: #00ff00 !important")]);
+        let style = compute_style(&element, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.color, Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn font_size_relative_units_keywords_and_inherit() {
+        let sheet = StyleSheet::parse(
+            ".em { font-size: 1.5em } .pct { font-size: 150% } .large { font-size: larger } \
+             .smaller { font-size: smaller } .named { font-size: large } .inherit { font-size: inherit }",
+        );
+        let parent = ComputedStyle {
+            font_scale: 2,
+            ..ComputedStyle::initial()
+        };
+        let em = compute_style(&el("div", &[("class", "em")]), &[], &parent, &sheet);
+        assert_eq!(em.font_scale, 3);
+        let pct = compute_style(&el("div", &[("class", "pct")]), &[], &parent, &sheet);
+        assert_eq!(pct.font_scale, 3);
+        let large = compute_style(&el("div", &[("class", "large")]), &[], &parent, &sheet);
+        assert_eq!(large.font_scale, 3);
+        let smaller = compute_style(&el("div", &[("class", "smaller")]), &[], &parent, &sheet);
+        assert_eq!(smaller.font_scale, 1);
+        let named = compute_style(&el("div", &[("class", "named")]), &[], &parent, &sheet);
+        assert_eq!(named.font_scale, 2);
+        let inherit = compute_style(&el("div", &[("class", "inherit")]), &[][..], &parent, &sheet);
+        assert_eq!(inherit.font_scale, 2);
+        // An inline style with em also resolves against the parent scale.
+        let inline = compute_style(&el("div", &[("style", "font-size: 2em")]), &[], &parent, &sheet);
+        assert_eq!(inline.font_scale, 4);
+        let px = compute_style(&el("div", &[("style", "font-size: 21px")]), &[], &parent, &sheet);
+        assert_eq!(px.font_scale, 3);
+        let zero = compute_style(&el("div", &[("style", "font-size: 1em")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(zero.font_scale, 1);
+    }
+
+    #[test]
+    fn parses_justify_items_self_and_place_shorthands() {
+        let sheet = StyleSheet::parse(
+            ".g { justify-items: center; } \
+             .a { justify-items: end; justify-self: start; } \
+             .b { place-items: center end; place-self: end center; } \
+             .c { justify-self: center; justify-self: auto; }",
+        );
+        let g = compute_style(&el("div", &[("class", "g")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(g.justify_items, JustifyItems::Center);
+        assert_eq!(g.justify_self, None);
+        let a = compute_style(&el("div", &[("class", "a")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(a.justify_items, JustifyItems::End);
+        assert_eq!(a.justify_self, Some(JustifyItems::Start));
+        let b = compute_style(&el("div", &[("class", "b")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(b.align_items, AlignItems::Center);
+        assert_eq!(b.justify_items, JustifyItems::End);
+        assert_eq!(b.align_self, Some(AlignItems::FlexEnd));
+        assert_eq!(b.justify_self, Some(JustifyItems::Center));
+        let c = compute_style(&el("div", &[("class", "c")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(c.justify_self, None, "auto resets justify-self");
+        let stretched = compute_style(&el("div", &[("style", "place-items: stretch")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(stretched.align_items, AlignItems::Stretch);
+        assert_eq!(stretched.justify_items, JustifyItems::Stretch);
+    }
+
+    #[test]
+    fn parses_aspect_ratio_and_auto() {
+        let sheet = StyleSheet::parse(
+            ".a { aspect-ratio: 16 / 9 } .b { aspect-ratio: 1.5 } \
+             .c { aspect-ratio: 2 } .d { aspect-ratio: 4 / 3; aspect-ratio: auto }",
+        );
+        let a = compute_style(&el("div", &[("class", "a")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(a.aspect_ratio, Some((16000, 9000)));
+        let b = compute_style(&el("div", &[("class", "b")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(b.aspect_ratio, Some((1500, 1000)));
+        let c = compute_style(&el("div", &[("class", "c")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(c.aspect_ratio, Some((2, 1)));
+        let d = compute_style(&el("div", &[("class", "d")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(d.aspect_ratio, None);
+        let bad = compute_style(&el("div", &[("style", "aspect-ratio: 0 / 2")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(bad.aspect_ratio, None);
+    }
+
+    #[test]
+    fn parses_outline_shorthand_and_longhands() {
+        let sheet = StyleSheet::parse(
+            ".a { outline: 3px dashed #ff0000; outline-offset: 2px } \
+             .b { outline-style: solid; outline-color: #00ff00 } \
+             .c { outline: 2px solid red; outline: none }",
+        );
+        let a = compute_style(&el("div", &[("class", "a")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(a.outline_width, 3);
+        assert_eq!(a.outline_style, BorderStyle::Dashed);
+        assert_eq!(a.outline_color, Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(a.outline_offset, 2);
+        let b = compute_style(&el("div", &[("class", "b")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(b.outline_width, 2, "medium default");
+        assert_eq!(b.outline_style, BorderStyle::Solid);
+        assert_eq!(b.outline_color, Some(Color::rgba(0, 255, 0, 255)));
+        let c = compute_style(&el("div", &[("class", "c")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(c.outline_width, 0);
+        assert_eq!(c.outline_style, BorderStyle::None);
     }
 
     #[test]

@@ -22,6 +22,8 @@ use crate::html::{Element, Node as HtmlNode};
 pub struct Declaration {
     pub property: String,
     pub value: String,
+    /// Whether the source value ended with `!important`.
+    pub important: bool,
 }
 
 /// What a selector needs from an element: tag, id, classes, attributes and
@@ -1336,14 +1338,20 @@ pub fn parse_declarations(body: &str) -> Vec<Declaration> {
         };
         let property = part[..colon].trim().to_ascii_lowercase();
         let mut value = part[colon + 1..].trim().to_string();
+        let mut important = false;
         if value.to_ascii_lowercase().ends_with("!important") {
             let keep = value.len().saturating_sub("!important".len());
             value = value[..keep].trim().to_string();
+            important = true;
         }
         if property.is_empty() || value.is_empty() {
             continue;
         }
-        out.push(Declaration { property, value });
+        out.push(Declaration {
+            property,
+            value,
+            important,
+        });
     }
     out
 }
@@ -1878,7 +1886,18 @@ mod tests {
     fn parses_inline_declarations_and_important() {
         let declarations = parse_declarations("color: #fff; background: red !important; broken");
         assert_eq!(declarations.len(), 2);
+        assert_eq!(declarations[0].value, "#fff");
+        assert!(!declarations[0].important);
         assert_eq!(declarations[1].value, "red");
+        assert!(declarations[1].important);
+        assert_eq!(
+            parse_declarations("color: blue !IMPORTANT")[0],
+            Declaration {
+                property: "color".into(),
+                value: "blue".into(),
+                important: true,
+            }
+        );
     }
 
     #[test]
