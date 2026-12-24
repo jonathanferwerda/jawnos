@@ -47,7 +47,14 @@ for my $name (qw(attr text on find val append each closest css)) {
     ok($row && $row->{implemented}, "native core implements .$name")
         or diag(".$name is not in JQUERY_SUPPORTED_API");
 }
-for my $name (qw(ajax then fail done post stop)) {
+for my $name (qw(ajax then fail done post)) {
+    my $row = $api{$name};
+    ok($row && $row->{count} > 0, "inventory finds the Ajax/Deferred row .$name")
+        or diag("missing Ajax/Deferred row: $name");
+    ok($row && $row->{implemented}, ".$name is marked implemented")
+        or diag(".$name is not in JQUERY_SUPPORTED_API");
+}
+for my $name (qw(stop animate fadeIn fadeOut finish slideToggle load wrap unwrap queue)) {
     my $row = $api{$name};
     ok($row && $row->{count} > 0, "inventory finds the remaining row .$name")
         or diag("missing remaining row: $name");
@@ -62,7 +69,8 @@ for my $name (qw(ajax each post trim get isArray extend getJSON grep map contain
 }
 my %supported = map { $_ => 1 } @{ $data->{supported} || [] };
 ok($supported{attr} && $supported{text} && $supported{on}, 'supported list carries core rows');
-ok(!$supported{ajax} && !$supported{then}, 'supported list does not claim Ajax/Deferred yet');
+ok($supported{ajax} && $supported{then} && $supported{Deferred} && $supported{when},
+    'supported list claims Ajax/Deferred');
 
 my $text_out = `cd '$root' && $^X '$script' 2>&1`;
 is($? >> 8, 0, 'text mode exits 0');
@@ -81,6 +89,10 @@ for my $host (
 like($source, qr/g\.\$ = jQuery/, 'the shim exposes the \$ global');
 like($source, qr/g\.jQuery = jQuery/, 'the shim exposes the jQuery global');
 like($source, qr/jawnos-native-1/, 'the native core reports its version');
+for my $needle (qw(jQuery.Deferred jQuery.when jQuery.ajax jQuery.ajaxSetup jQuery.ajaxPrefilter jQuery.getJSON jQuery.post)) {
+    like($source, qr/\Q$needle\E/, "the native core defines $needle");
+}
+like($source, qr/function encodeParam/, 'the core has its own URL parameter encoder for jawnjs');
 unlike($source, qr/jQuery v3\.6\.1/, 'upstream jQuery source is not embedded');
 
 my $bindings = read_file($dom_bindings);
@@ -91,6 +103,7 @@ like($bindings, qr/globalThis\.__jawn_wrap = wrap;/, 'the DOM shim exposes the i
 my $test_src = read_file($rust_test);
 like($test_src, qr/page_dom_install_registers_the_native_jquery_core/, 'the installer is tested');
 like($test_src, qr/jawnjs_runs_the_native_jquery_core/, 'the native core runs on jawnjs');
+like($test_src, qr/jawnjs_runs_native_jquery_deferred_and_ajax/, 'the Ajax/Deferred layer is tested');
 
 my $harness_src = read_file($harness);
 like($harness_src, qr/jquery_native/, 'the compatibility harness names the jQuery row');
@@ -107,6 +120,8 @@ my $compat_src = read_file($compat);
 like($compat_src, qr/^## A4\.8 native jQuery-compatible core/m, 'the matrix has an A4.8 section');
 like($compat_src, qr/14,\d{3}/, 'the matrix records the measured selector call count');
 like($compat_src, qr/\| `\.attr` \|[^\n]*implemented/, 'the matrix marks .attr implemented');
-like($compat_src, qr/\| `\.ajax` \|[^\n]*needed/, 'the matrix marks .ajax needed');
+like($compat_src, qr/\| `\.ajax` \|[^\n]*implemented/, 'the matrix marks .ajax implemented');
+like($compat_src, qr/\| `\.stop` \|[^\n]*needed/, 'the matrix marks .stop needed');
+like($compat_src, qr/A4\.8\.3 Ajax\/Deferred landed/, 'the matrix records the A4.8.3 slice');
 
 done_testing();

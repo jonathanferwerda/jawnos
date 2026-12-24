@@ -121,7 +121,7 @@ time.
 templates; vendored libraries skipped) and found 14,485 `$()`/`jQuery()`
 selector calls in 308 files. Method rows below are the highest-count regex
 hits; `implemented` is read from `JQUERY_SUPPORTED_API` in
-`engine/crates/jawn-web/src/jquery.rs` (79 used rows implemented, 24 needed).
+`engine/crates/jawn-web/src/jquery.rs` (93 used rows implemented, 10 needed).
 
 | Row | Matches / files | Status |
 | --- | --- | --- |
@@ -134,34 +134,34 @@ hits; `implemented` is read from `JQUERY_SUPPORTED_API` in
 | `.each` | 1,684 / 211 | implemented |
 | `.closest` | 1,262 / 202 | implemented |
 | `.css` | 1,221 / 168 | implemented |
-| `.ajax` | 1,117 / 199 | needed |
-| `.prop` | 996 / 141 | implemented |
-| `.data` | 699 / 72 | implemented |
+| `.ajax` | 1,117 / 199 | implemented |
+| `.prop` | 1,000 / 141 | implemented |
+| `.data` | 702 / 72 | implemented |
 | `.addClass` | 678 / 139 | implemented |
 | `.slice` | 639 / 141 | implemented |
-| `.then` | 618 / 97 | needed (Deferred/Promise) |
+| `.then` | 618 / 97 | implemented (Deferred/Promise) |
 | `.isArray` | 604 / 67 | implemented (static) |
 | `.hide` | 603 / 143 | implemented (non-animated) |
 | `.is` | 586 / 166 | implemented |
 | `.first` | 585 / 116 | implemented |
-| `.html` | 545 / 120 | implemented |
+| `.html` | 549 / 120 | implemented |
 | `.show` | 486 / 140 | implemented (non-animated) |
 | `.appendTo` | 452 / 78 | implemented |
 | `.removeClass` | 420 / 117 | implemented |
-| `.empty` | 417 / 135 | implemented |
+| `.empty` | 418 / 135 | implemented |
 | `.trim` | 410 / 125 | implemented (static) |
 | `.remove` | 400 / 133 | implemented |
-| `.fail` | 316 / 73 | needed (Deferred/Ajax) |
-| `.post` | 294 / 71 | needed (Ajax) |
+| `.fail` | 316 / 73 | implemented (Deferred/Ajax) |
+| `.post` | 294 / 71 | implemented (Ajax) |
 | `.trigger` | 289 / 104 | implemented |
 | `.stop` | 99 / 33 | needed (animated effects) |
 
-Static `$.` rows: `$.ajax` 1,117 / 199 needed, `$.each` 939 / 125
-implemented, `$.post` 281 / 69 needed, `$.trim` 253 / 72 implemented,
-`$.get` 121 / 26 needed, `$.isArray` 96 / 24 implemented, `$.extend` 71 / 38
-implemented, `$.getJSON` 59 / 27 needed, `$.grep` 55 / 31 implemented,
+Static `$.` rows: `$.ajax` 1,117 / 199 implemented, `$.each` 939 / 125
+implemented, `$.post` 281 / 69 implemented, `$.trim` 253 / 72 implemented,
+`$.get` 121 / 26 implemented, `$.isArray` 96 / 24 implemented, `$.extend` 71 / 38
+implemented, `$.getJSON` 59 / 27 implemented, `$.grep` 55 / 31 implemented,
 `$.map` 26 / 16 implemented, `$.contains` 11 / 8 implemented, `$.Deferred` 4 / 4
-needed, `$.when` 2 / 1 needed, `$.parseHTML` 1 / 1 implemented.
+implemented, `$.when` 2 / 1 implemented, `$.parseHTML` 1 / 1 implemented.
 
 **First native slice landed 2026-12-24:** `engine/crates/jawn-web/src/jquery.rs`
 adds native `__jawn_jquery_select`, `filter`, `matches_any`, `closest`,
@@ -173,10 +173,17 @@ clone, CSS/width/height/offset/scrollTop, events (`on`/`off`/`one`/`delegate`/
 `dom_bindings` installs it after `DOM_SHIM_JS`. Tests:
 `engine/crates/jawn-web/tests/a48_native_jquery.rs`, harness row
 `jquery_native` in `scripts/jawn_web_harness.pl`, and
-`t/2146-jawn-web-a48-jquery.t`. Remaining: Ajax/Deferred rows (`.ajax`, `.then`,
-`.done`, `.fail`, `.post`, `$.ajax`, `$.post`, `$.getJSON`), animated effects
-(`.animate`, `.stop`, `.delay`, `.finish`) and origin-policy gating
-(A4.8.3/A4.8.4).
+`t/2146-jawn-web-a48-jquery.t`. **A4.8.3 Ajax/Deferred landed
+2026-12-24:** `$.Deferred` (resolve/reject/notify, With variants, then/pipe/
+catch/done/fail/always/progress/state/promise) and `$.when`; `$.ajax` over
+`XMLHttpRequest` (`$.ajaxSetup`, `$.ajaxPrefilter`, `$.param`, method/data/
+headers/contentType/dataType/beforeSend/dataFilter/success/error/complete/
+statusCode/timeout/withCredentials/context, jqXHR abort/headers/status fields)
+and `$.get`/`$.post`/`$.getJSON`/`$.getScript`. Tests:
+`jawnjs_runs_native_jquery_deferred_and_ajax` (fake XHR, no network).
+Remaining: animated effects (`.stop`, `.animate`, `.fadeIn`, `.fadeOut`,
+`.finish`, `.slideToggle`), `.load`, `.wrap`/`.unwrap`, `.queue` and
+origin-policy gating (A4.8.4).
 
 ## 3. A engine build and acceptance plan
 

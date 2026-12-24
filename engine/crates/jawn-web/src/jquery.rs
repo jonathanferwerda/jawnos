@@ -38,6 +38,24 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "noConflict",
     "parseHTML",
     "proxy",
+    // deferred / Ajax
+    "Deferred",
+    "when",
+    "then",
+    "done",
+    "fail",
+    "always",
+    "progress",
+    "state",
+    "promise",
+    "pipe",
+    "ajax",
+    "ajaxSetup",
+    "ajaxPrefilter",
+    "post",
+    "getJSON",
+    "getScript",
+    "param",
     // selection / traversal
     "find",
     "children",
@@ -1314,6 +1332,476 @@ pub const JQUERY_SHIM_JS: &str = r#"
       }
     }
     return this;
+  };
+
+  // ----- Deferred and Ajax (A4.8.3) ----------------------------------
+  var HEX = '0123456789ABCDEF';
+  function hex2(code) {
+    return HEX.charAt((code >> 4) & 15) + HEX.charAt(code & 15);
+  }
+  function encodeParam(value) {
+    var text = String(value === null || value === undefined ? '' : value);
+    var safe = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*\'()';
+    var out = '';
+    for (var i = 0; i < text.length; i++) {
+      var code = text.charCodeAt(i);
+      if (code >= 55296 && code <= 56319 && i + 1 < text.length) {
+        var low = text.charCodeAt(i + 1);
+        if (low >= 56320 && low <= 57343) {
+          code = 65536 + ((code - 55296) << 10) + (low - 56320);
+          i++;
+        }
+      }
+      if (code < 128) {
+        var ch = text.charAt(i);
+        if (safe.indexOf(ch) >= 0) out += ch;
+        else out += '%' + hex2(code);
+      } else if (code < 2048) {
+        out += '%' + hex2(192 | (code >> 6)) + '%' + hex2(128 | (code & 63));
+      } else if (code < 65536) {
+        out += '%' + hex2(224 | (code >> 12))
+          + '%' + hex2(128 | ((code >> 6) & 63))
+          + '%' + hex2(128 | (code & 63));
+      } else {
+        out += '%' + hex2(240 | (code >> 18))
+          + '%' + hex2(128 | ((code >> 12) & 63))
+          + '%' + hex2(128 | ((code >> 6) & 63))
+          + '%' + hex2(128 | (code & 63));
+      }
+    }
+    return out;
+  }
+  function paramValue(value) { return encodeParam(value); }
+  function serializeData(data) {
+    if (typeof data === 'string') return data;
+    if (!data || typeof data !== 'object') return '';
+    var parts = [];
+    var keys = Object.keys(data);
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      var value = data[key];
+      if (value === null || value === undefined || typeof value === 'function') continue;
+      if (jQuery.isArray(value)) {
+        for (var k = 0; k < value.length; k++) {
+          parts.push(encodeParam(key + '[]') + '=' + paramValue(value[k]));
+        }
+      } else if (typeof value === 'object' && typeof value.getTime !== 'function') {
+        var inner = Object.keys(value);
+        for (var j = 0; j < inner.length; j++) {
+          parts.push(encodeParam(key + '[' + inner[j] + ']') + '=' + paramValue(value[inner[j]]));
+        }
+      } else {
+        parts.push(encodeParam(key) + '=' + paramValue(value));
+      }
+    }
+    return parts.join('&');
+  }
+  jQuery.param = serializeData;
+
+  function argsOf(a, b, c, d) {
+    var out = [];
+    if (a !== undefined) out.push(a);
+    if (b !== undefined) out.push(b);
+    if (c !== undefined) out.push(c);
+    if (d !== undefined) out.push(d);
+    return out;
+  }
+
+  function createDeferred() {
+    var state = 'pending';
+    var context = null;
+    var values = [];
+    var doneList = [];
+    var failList = [];
+    var progressList = [];
+    var api = {};
+
+    function invoke(list, ctx, args) {
+      for (var i = 0; i < list.length; i++) list[i].apply(ctx, args);
+    }
+    function settle(nextState, ctx, args) {
+      if (state !== 'pending') return;
+      state = nextState;
+      context = ctx;
+      values = args || [];
+      var list = nextState === 'resolved' ? doneList : failList;
+      doneList = [];
+      failList = [];
+      progressList = [];
+      invoke(list, context, values);
+    }
+    function resolveWith(ctx, args) {
+      settle('resolved', ctx, args || []);
+      return api;
+    }
+    function rejectWith(ctx, args) {
+      settle('rejected', ctx, args || []);
+      return api;
+    }
+    function notifyWith(ctx, args) {
+      if (state !== 'pending') return api;
+      invoke(progressList.slice(), ctx, args || []);
+      return api;
+    }
+    function makeHandler(next, kind, handler) {
+      return function (a, b, c, d) {
+        var ctx = this;
+        var incoming = argsOf(a, b, c, d);
+        if (typeof handler !== 'function') {
+          if (kind === 'done') next.resolveWith(ctx, incoming);
+          else next.rejectWith(ctx, incoming);
+          return;
+        }
+        var result;
+        try {
+          result = handler.apply(ctx, incoming);
+        } catch (error) {
+          next.rejectWith(ctx, [error]);
+          return;
+        }
+        if (result && typeof result.then === 'function') {
+          result.then(
+            function (a1, b1, c1, d1) { next.resolveWith(this, argsOf(a1, b1, c1, d1)); },
+            function (a1, b1, c1, d1) { next.rejectWith(this, argsOf(a1, b1, c1, d1)); }
+          );
+        } else {
+          next.resolveWith(ctx, argsOf(result));
+        }
+      };
+    }
+    function then(onDone, onFail, onProgress) {
+      var next = createDeferred();
+      var doneH = makeHandler(next, 'done', onDone);
+      var failH = makeHandler(next, 'fail', onFail);
+      if (state === 'resolved') {
+        doneH.apply(context, values);
+      } else if (state === 'rejected') {
+        failH.apply(context, values);
+      } else {
+        doneList.push(doneH);
+        failList.push(failH);
+        progressList.push(function (a, b, c, d) {
+          var incoming = argsOf(a, b, c, d);
+          if (typeof onProgress === 'function') {
+            try { next.notifyWith(this, argsOf(onProgress.apply(this, incoming))); }
+            catch (error) { next.rejectWith(this, [error]); }
+          } else {
+            next.notifyWith(this, incoming);
+          }
+        });
+      }
+      return next;
+    }
+    function done(fn) {
+      if (typeof fn === 'function') {
+        if (state === 'resolved') fn.apply(context, values);
+        else if (state === 'pending') doneList.push(fn);
+      }
+      return api;
+    }
+    function fail(fn) {
+      if (typeof fn === 'function') {
+        if (state === 'rejected') fn.apply(context, values);
+        else if (state === 'pending') failList.push(fn);
+      }
+      return api;
+    }
+    function always(fn) {
+      done(fn);
+      fail(fn);
+      return api;
+    }
+    function progress(fn) {
+      if (typeof fn === 'function' && state === 'pending') progressList.push(fn);
+      return api;
+    }
+    api.resolve = function (a, b, c, d) { return resolveWith(api, argsOf(a, b, c, d)); };
+    api.reject = function (a, b, c, d) { return rejectWith(api, argsOf(a, b, c, d)); };
+    api.notify = function (a, b, c, d) { return notifyWith(api, argsOf(a, b, c, d)); };
+    api.resolveWith = resolveWith;
+    api.rejectWith = rejectWith;
+    api.notifyWith = notifyWith;
+    api.then = then;
+    api.pipe = then;
+    api.done = done;
+    api.fail = fail;
+    api.always = always;
+    api.progress = progress;
+    api.state = function () { return state; };
+    api.promise = function () { return api; };
+    api.catch = function (onFail) { return then(null, onFail); };
+    return api;
+  }
+
+  jQuery.Deferred = function (fn) {
+    var deferred = createDeferred();
+    if (typeof fn === 'function') fn.call(deferred, deferred);
+    return deferred;
+  };
+  jQuery.when = function (a, b, c, d) {
+    var items = argsOf(a, b, c, d);
+    if (items.length === 0) return jQuery.Deferred().resolve().promise();
+    if (items.length === 1) {
+      var only = items[0];
+      if (only && typeof only.then === 'function') return only.then();
+      var single = jQuery.Deferred();
+      single.resolve(only);
+      return single.promise();
+    }
+    var master = jQuery.Deferred();
+    var remaining = items.length;
+    var results = [];
+    for (var i = 0; i < items.length; i++) results.push(undefined);
+    function check() {
+      if (remaining === 0) master.resolveWith(master, results);
+    }
+    (function () {
+      for (var j = 0; j < items.length; j++) {
+        (function (index, item) {
+          if (item && typeof item.then === 'function') {
+            item.then(
+              function (v) { results[index] = v; remaining--; check(); },
+              function (e) { master.rejectWith(master, argsOf(e)); }
+            );
+          } else {
+            results[index] = item;
+            remaining--;
+          }
+        })(j, items[j]);
+      }
+    })();
+    check();
+    return master.promise();
+  };
+
+  var ajaxSettings = {};
+  var ajaxPrefilters = [];
+  function mergeOptions(base, extra) {
+    var out = {};
+    var keys = Object.keys(base || {});
+    for (var i = 0; i < keys.length; i++) out[keys[i]] = base[keys[i]];
+    if (extra && typeof extra === 'object') {
+      keys = Object.keys(extra);
+      for (var j = 0; j < keys.length; j++) out[keys[j]] = extra[keys[j]];
+    }
+    return out;
+  }
+  jQuery.ajaxSetup = function (options) {
+    if (options && typeof options === 'object') jQuery.extend(ajaxSettings, options);
+    return ajaxSettings;
+  };
+  jQuery.ajaxPrefilter = function (dataTypes, handler) {
+    if (typeof dataTypes === 'function') {
+      ajaxPrefilters.push({ types: null, fn: dataTypes });
+    } else if (typeof handler === 'function') {
+      ajaxPrefilters.push({ types: String(dataTypes || ''), fn: handler });
+    }
+  };
+  function parseAjaxData(text, dataType, xhr) {
+    var kind = String(dataType || '').toLowerCase();
+    var contentType = '';
+    try { contentType = String(xhr.getResponseHeader('Content-Type') || ''); }
+    catch (error) { contentType = ''; }
+    if (!kind) {
+      if (contentType.indexOf('json') >= 0) kind = 'json';
+      else if (contentType.indexOf('html') >= 0) kind = 'html';
+      else kind = 'text';
+    }
+    if (kind === 'json') {
+      if (!text) return null;
+      return JSON.parse(text);
+    }
+    return text;
+  }
+  jQuery.ajax = function (urlOrOptions, maybeOptions) {
+    var options;
+    if (typeof urlOrOptions === 'string') {
+      options = (maybeOptions && typeof maybeOptions === 'object')
+        ? mergeOptions(maybeOptions, { url: urlOrOptions })
+        : { url: urlOrOptions };
+    } else {
+      options = urlOrOptions && typeof urlOrOptions === 'object' ? urlOrOptions : {};
+    }
+    var settings = mergeOptions(ajaxSettings, options);
+    var method = String(settings.type || settings.method || 'GET').toUpperCase();
+    var async = settings.async !== false;
+    var dataType = settings.dataType ? String(settings.dataType) : '';
+    var body = null;
+    var query = '';
+    if (settings.data !== undefined && settings.data !== null) {
+      var serialized = settings.processData === false
+        ? (typeof settings.data === 'string' ? settings.data : serializeData(settings.data))
+        : serializeData(settings.data);
+      if (method === 'GET' || method === 'HEAD') query = serialized;
+      else body = serialized;
+    }
+    var url = String(settings.url || '');
+    if (query) url += (url.indexOf('?') >= 0 ? '&' : '?') + query;
+
+    var jqXHR = createDeferred();
+    var xhr = null;
+    var completed = false;
+    var headers = settings.headers && typeof settings.headers === 'object' ? settings.headers : {};
+    jqXHR.status = 0;
+    jqXHR.statusText = '';
+    jqXHR.readyState = 0;
+    jqXHR.responseText = '';
+    jqXHR.responseJSON = undefined;
+    jqXHR.setRequestHeader = function (name, value) {
+      headers[String(name)] = String(value);
+      return jqXHR;
+    };
+    jqXHR.getResponseHeader = function (name) {
+      if (xhr && typeof xhr.getResponseHeader === 'function') return xhr.getResponseHeader(String(name));
+      return null;
+    };
+    jqXHR.getAllResponseHeaders = function () {
+      if (xhr && typeof xhr.getAllResponseHeaders === 'function') return xhr.getAllResponseHeaders();
+      return '';
+    };
+    function finish(ok, status, statusText, textStatus, data) {
+      if (completed) return;
+      completed = true;
+      jqXHR.status = status;
+      jqXHR.statusText = statusText || '';
+      jqXHR.readyState = 4;
+      jqXHR.responseText = xhr ? String(xhr.responseText || '') : '';
+      var context = settings.context || settings;
+      if (ok) {
+        if (data && typeof data === 'object') jqXHR.responseJSON = data;
+        jqXHR.resolveWith(context, [data, textStatus || 'success', jqXHR]);
+        if (typeof settings.success === 'function') settings.success.call(context, data, textStatus || 'success', jqXHR);
+      } else {
+        jqXHR.rejectWith(context, [jqXHR, textStatus || 'error', statusText || '']);
+        if (typeof settings.error === 'function') settings.error.call(context, jqXHR, textStatus || 'error', statusText || '');
+      }
+      if (settings.statusCode && typeof settings.statusCode === 'object') {
+        var callback = settings.statusCode[String(status)];
+        if (typeof callback === 'function') callback.call(context, jqXHR, textStatus || '', statusText || '');
+      }
+      if (typeof settings.complete === 'function') {
+        settings.complete.call(context, jqXHR, textStatus || (ok ? 'success' : 'error'));
+      }
+    }
+    jqXHR.abort = function (statusText) {
+      if (xhr && typeof xhr.abort === 'function') xhr.abort();
+      if (!completed) finish(false, 0, statusText || 'abort', statusText || 'abort', null);
+      return jqXHR;
+    };
+
+    var original = mergeOptions({}, settings);
+    for (var p = 0; p < ajaxPrefilters.length; p++) {
+      var prefilter = ajaxPrefilters[p];
+      if (prefilter.types && prefilter.types !== '*' && dataType
+          && prefilter.types.indexOf(dataType) < 0) continue;
+      var changed = prefilter.fn.call(settings, settings, original, jqXHR);
+      if (changed === false) {
+        finish(false, 0, '', 'abort', null);
+        return jqXHR;
+      }
+      if (typeof changed === 'string') {
+        dataType = changed;
+        settings.dataType = changed;
+      }
+    }
+    if (typeof settings.beforeSend === 'function') {
+      if (settings.beforeSend.call(settings.context || settings, jqXHR, settings) === false) {
+        finish(false, 0, '', 'abort', null);
+        return jqXHR;
+      }
+    }
+    var XHR = g.XMLHttpRequest;
+    if (typeof XHR !== 'function') {
+      finish(false, 0, '', 'error', null);
+      return jqXHR;
+    }
+    try {
+      xhr = new XHR();
+      jqXHR.readyState = 1;
+      xhr.open(method, url, async);
+      xhr.timeout = Number(settings.timeout) || 0;
+      xhr.withCredentials = !!settings.withCredentials
+        || !!(settings.xhrFields && settings.xhrFields.withCredentials);
+      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+      if (body !== null && settings.contentType !== false) {
+        xhr.setRequestHeader('Content-Type', settings.contentType !== undefined
+          ? String(settings.contentType) : 'application/x-www-form-urlencoded; charset=UTF-8');
+      }
+      var headerNames = Object.keys(headers);
+      for (var h = 0; h < headerNames.length; h++) {
+        xhr.setRequestHeader(headerNames[h], headers[headerNames[h]]);
+      }
+    } catch (error) {
+      finish(false, 0, error && error.message ? String(error.message) : String(error), 'error', null);
+      return jqXHR;
+    }
+    xhr.onload = function () {
+      var status = Number(xhr.status) || 0;
+      var ok = (status >= 200 && status < 300) || status === 304;
+      if (!ok) {
+        finish(false, status, xhr.statusText || '', 'error', null);
+        return;
+      }
+      var text = String(xhr.responseText || '');
+      var data;
+      try { data = parseAjaxData(text, dataType, xhr); }
+      catch (error) {
+        finish(false, status, xhr.statusText || '', 'parsererror', null);
+        return;
+      }
+      if (typeof settings.dataFilter === 'function') {
+        try { data = settings.dataFilter.call(settings.context || settings, data, dataType); }
+        catch (error) {
+          finish(false, status, xhr.statusText || '', 'parsererror', null);
+          return;
+        }
+      }
+      finish(true, status, xhr.statusText || '', 'success', data);
+    };
+    xhr.onerror = function () {
+      finish(false, Number(xhr.status) || 0, xhr.statusText || '', 'error', null);
+    };
+    xhr.ontimeout = function () {
+      finish(false, 0, xhr.statusText || '', 'timeout', null);
+    };
+    xhr.onabort = function () {
+      finish(false, 0, xhr.statusText || '', 'abort', null);
+    };
+    try {
+      xhr.send(body === null ? null : body);
+    } catch (error) {
+      finish(false, 0, error && error.message ? String(error.message) : String(error), 'error', null);
+    }
+    return jqXHR;
+  };
+
+  function ajaxHelper(type, url, data, success, dataType) {
+    if (typeof data === 'function') {
+      dataType = success;
+      success = data;
+      data = undefined;
+    }
+    var options = { url: url, type: type };
+    if (data !== undefined) options.data = data;
+    if (typeof success === 'function') options.success = success;
+    if (dataType) options.dataType = dataType;
+    return jQuery.ajax(options);
+  }
+  jQuery.get = function (url, data, success, dataType) {
+    return ajaxHelper('GET', url, data, success, dataType);
+  };
+  jQuery.post = function (url, data, success, dataType) {
+    return ajaxHelper('POST', url, data, success, dataType);
+  };
+  jQuery.getJSON = function (url, data, success) {
+    if (typeof data === 'function') {
+      success = data;
+      data = undefined;
+    }
+    return ajaxHelper('GET', url, data, success, 'json');
+  };
+  jQuery.getScript = function (url, success) {
+    return ajaxHelper('GET', url, undefined, success, 'script');
   };
 
   g.$ = jQuery;

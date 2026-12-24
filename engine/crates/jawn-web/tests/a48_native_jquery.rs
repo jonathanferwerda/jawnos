@@ -120,4 +120,124 @@ mod jawnjs_core {
         );
         assert_eq!(runtime.eval("globalThis.__jq_ready").unwrap(), JsValue::Bool(true));
     }
+
+    #[test]
+    fn jawnjs_runs_native_jquery_deferred_and_ajax() {
+        let html = r#"<html><body>
+<div id="app"></div>
+<script>
+  var out = [];
+  var d = $.Deferred();
+  d.done(function (v) { out.push('done:' + v); });
+  d.resolve(5);
+  out.push(d.state());
+  var d2 = $.Deferred();
+  d2.then(function (v) { return v * 2; }).done(function (v) { out.push('then:' + v); });
+  d2.resolve(21);
+  var d3 = $.Deferred();
+  d3.then(function () { throw new Error('boom'); })
+    .fail(function (e) { out.push('err:' + (e && e.message ? e.message : String(e))); });
+  d3.resolve(1);
+  var prog = '';
+  var dp = $.Deferred();
+  dp.notify(1);
+  dp.progress(function (v) { prog += v; });
+  dp.notify(2);
+  dp.resolve();
+  out.push('prog:' + prog);
+  var whenResult = '';
+  $.when($.Deferred().resolve('a'), 'b').done(function (a, b) { whenResult = a + b; });
+  out.push('when:' + whenResult);
+
+  function FakeXHR() {
+    this.status = 0;
+    this.statusText = '';
+    this.readyState = 0;
+    this.responseText = '';
+    this._headers = {};
+  }
+  FakeXHR.prototype.open = function (method, url, async) {
+    this.method = method;
+    this.url = url;
+    this.async = async;
+    this.readyState = 1;
+  };
+  FakeXHR.prototype.setRequestHeader = function (name, value) {
+    this._headers[String(name).toLowerCase()] = String(value);
+  };
+  FakeXHR.prototype.getResponseHeader = function (name) {
+    var value = this._headers[String(name).toLowerCase()];
+    return value === undefined ? null : value;
+  };
+  FakeXHR.prototype.getAllResponseHeaders = function () { return ''; };
+  FakeXHR.prototype.abort = function () { this.aborted = true; };
+  FakeXHR.prototype.send = function (body) {
+    globalThis.__fake_xhr = this;
+    globalThis.__fake_body = body;
+    this.readyState = 4;
+    if (String(this.url).indexOf('/bad') >= 0) {
+      this.status = 500;
+      this.statusText = 'Server Error';
+      this.responseText = 'no';
+    } else {
+      this.status = 200;
+      this.statusText = 'OK';
+      this.responseText = '{"ok":true,"n":2}';
+    }
+    if (typeof this.onload === 'function') this.onload.call(this, { type: 'load', target: this });
+  };
+  globalThis.XMLHttpRequest = FakeXHR;
+
+  var ajaxStatus = '';
+  var ajaxDone = '';
+  $.ajax({
+    url: 'https://jawnos.test/api',
+    type: 'POST',
+    data: { a: 1, b: 'two three' },
+    dataType: 'json',
+    headers: { 'X-Test': 'yes' },
+    success: function (data, status, xhr) {
+      ajaxStatus = data.ok + ':' + data.n + ':' + status + ':' + xhr.status;
+    }
+  }).done(function (data) { ajaxDone = String(data.n); });
+  out.push('got:' + ajaxStatus);
+  out.push('ajax-done:' + ajaxDone);
+  out.push('method:' + globalThis.__fake_xhr.method);
+  out.push('url:' + globalThis.__fake_xhr.url);
+  out.push('body:' + globalThis.__fake_body);
+  out.push('ct:' + globalThis.__fake_xhr._headers['content-type']);
+  out.push('hdr:' + globalThis.__fake_xhr._headers['x-test']);
+
+  var failText = '';
+  $.ajax({ url: 'https://jawnos.test/bad' }).fail(function (xhr, status, err) {
+    failText = status + ':' + err + ':' + xhr.status;
+  });
+  out.push('fail:' + failText);
+
+  var jsonGot = '';
+  $.getJSON('https://jawnos.test/data.json', { q: 'x y' }, function (data) { jsonGot = String(data.n); });
+  out.push('json:' + jsonGot);
+  out.push('geturl:' + globalThis.__fake_xhr.url);
+
+  $.ajaxSetup({ headers: { 'X-Default': '1' } });
+  $.post('https://jawnos.test/post', { k: 'v' }, function () {}, 'text');
+  out.push('post:' + globalThis.__fake_body + ':' + globalThis.__fake_xhr._headers['x-default']);
+
+  globalThis.__jq_ajax_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_ajax_result").unwrap(),
+            JsValue::String(
+                "done:5|resolved|then:42|err:boom|prog:2|when:ab|got:true:2:success:200|ajax-done:2|method:POST|url:https://jawnos.test/api|body:a=1&b=two%20three|ct:application/x-www-form-urlencoded; charset=UTF-8|hdr:yes|fail:error:Server Error:500|json:2|geturl:https://jawnos.test/data.json?q=x%20y|post:k=v:1"
+                    .to_string()
+            )
+        );
+    }
 }

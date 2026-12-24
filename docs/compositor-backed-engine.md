@@ -2460,8 +2460,8 @@ content.
 Rust behind `JsRuntime` host functions; upstream jQuery 3.6.1
 (`public/js/jquery.js`, MIT, `docs/THIRD-PARTY.md` 2.9) stays the compatibility
 oracle rather than embedded source. No library download at build or run time.
-Status: building — A4.8.1 and the first native core surface landed 2026-12-24;
-not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
+Status: building — A4.8.1, the first native core surface and the Ajax/Deferred
+layer landed 2026-12-24; not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
 `dom_jquery` row (14,997 matches / 317 files).
 
 - **Rejected — pinned built-in source (Option A):** embedding the vendored
@@ -2514,7 +2514,7 @@ Slices:
 policy with the route bridge unchanged; a page with jQuery loaded produces no
 idle timers/frames; startup and footprint are measured per machine.
 
-**Landed 2026-12-24 — A4.8.1 target matrix and the first native core surface:**
+**Landed 2026-12-24 — A4.8.1 target matrix, first native core surface and Ajax/Deferred:**
 
 - `scripts/jquery_api_inventory.pl` (`--json`, `--top N`) scans `public/js` and
   `templates` (vendored libraries skipped): 713 files, 14,485 selector calls in
@@ -2537,10 +2537,24 @@ idle timers/frames; startup and footprint are measured per machine.
   registration and a real `jawnjs` page run through `Page::run_page`),
   harness row `jquery_native` in `scripts/jawn_web_harness.pl`, and
   `t/2146-jawn-web-a48-jquery.t`.
-- Still `needed` in the matrix: Ajax/XHR and Deferred (`.ajax`, `.then`,
-  `.done`, `.fail`, `.post`, `$.ajax`, `$.post`, `$.getJSON`), animated effects
-  (`.animate`, `.stop`, `.delay`, `.finish`), and origin-policy gating; those
-  are A4.8.3/A4.8.4.
+- A4.8.3 Ajax/Deferred landed 2026-12-24: `$.Deferred` with
+  `resolve`/`reject`/`notify`/`resolveWith`/`rejectWith`/`notifyWith`,
+  `then`/`pipe`/`catch`/`done`/`fail`/`always`/`progress`/`state`/`promise` and
+  `$.when`; `$.ajax` over `XMLHttpRequest` with method/type, query/body data
+  serialization (`$.param`, processData, contentType), headers, `dataType`
+  (`json`/`text`/`html`/`script` plus Content-Type inference), `beforeSend`,
+  `dataFilter`, `success`/`error`/`complete`, `statusCode`, `timeout`,
+  `withCredentials`, `context`, prefilters and `$.ajaxSetup`; helpers
+  `$.get`, `$.post`, `$.getJSON`, `$.getScript`; jqXHR carries
+  `abort`/`setRequestHeader`/`getResponseHeader`/`getAllResponseHeaders` and
+  `status`/`statusText`/`readyState`/`responseText`/`responseJSON`. Tests:
+  `jawnjs_runs_native_jquery_deferred_and_ajax` in
+  `engine/crates/jawn-web/tests/a48_native_jquery.rs` (fake XHR answers the
+  request synchronously, so no network is touched). Matrix: 93 used rows
+  implemented, 10 needed.
+- Still `needed` in the matrix: animated effects (`.stop`, `.animate`,
+  `.fadeIn`, `.fadeOut`, `.finish`, `.slideToggle`), `.load`, `.wrap`/`.unwrap`
+  and `.queue`; origin-policy gating remains A4.8.4.
 
 ## 5. Measurements and targets
 
