@@ -32,6 +32,17 @@ ACTIONS = {
     "floating": "floating",
 }
 
+OUTPUT_TRANSFORMS = (
+    "normal",
+    "90",
+    "180",
+    "270",
+    "flipped",
+    "flipped-90",
+    "flipped-180",
+    "flipped-270",
+)
+
 
 def socket_path():
     explicit = (os.environ.get("JAWNOS_COMPOSITOR_SOCKET") or "").strip()
@@ -468,6 +479,23 @@ def output_scale(name, scale, path=None, timeout=2.0):
                 "error": res.get("error") or "could not set the scale"}
     return {"ok": True, "name": ident,
             "scale": _float(res.get("scale"), value)}
+
+
+def output_transform(name, transform, path=None, timeout=2.0):
+    """Rotate or flip one output over the compositor IPC."""
+    ident = str(name or "").strip()
+    if not ident or any(ch.isspace() for ch in ident):
+        return {"ok": False, "error": "bad output"}
+    value = str(transform or "").strip().lower()
+    if value not in OUTPUT_TRANSFORMS:
+        return {"ok": False, "error": "bad transform"}
+    res = request("output %s transform %s" % (ident, value),
+                  timeout=timeout, path=path)
+    if not res.get("ok"):
+        return {"ok": False,
+                "error": res.get("error") or "could not set the transform"}
+    return {"ok": True, "name": ident,
+            "transform": str(res.get("transform") or value)}
 
 
 def dpms(on, path=None, timeout=2.0):

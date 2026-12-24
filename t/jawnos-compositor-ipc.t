@@ -220,6 +220,23 @@ like($main_c, qr/\.outputs = ipc_outputs_cb,/, 'the outputs callback is register
 like($main_c, qr/\.output_mode = ipc_output_mode_cb,/, 'and the output-mode callback');
 like($main_c, qr/\.output_enable = ipc_output_enable_cb,/, 'and the output-enable callback');
 like($main_c, qr/\.output_scale = ipc_output_scale_cb,/, 'and the output-scale callback');
+like($ipc_h, qr/bool \(\*output_transform\)\(void \*data, const char \*name,/,
+	'and a runtime output transform callback');
+like($ipc_c, qr/strcmp\(tokens\[2\], "transform"\) == 0/,
+	'output accepts a transform setting');
+like($ipc_c, qr/jw_output_transform_from_string\(tokens\[3\],/,
+	'validated against the known transform names');
+like($ipc_c, qr/jw_wm_page_settle_focus\(ipc->wm\);/, 'draining page actions settles page focus');
+like($main_c, qr/static bool ipc_output_transform_cb\(void \*data, const char \*name,/,
+	'main applies a runtime output transform');
+like($main_c, qr/\.output_transform = ipc_output_transform_cb,/,
+	'and registers the transform callback');
+like($client, qr/^OUTPUT_TRANSFORMS = \(/m, 'the client knows the transform names');
+like($client, qr/^def output_transform\(name, transform, path=None, timeout=2\.0\):/m,
+	'and sets an output transform');
+like($ctl_py, qr/def parse_transform\(text\):/, 'compositor-ctl parses a transform');
+like($ctl_py, qr/compositor_ipc\.output_transform\(/, 'and sends transform through the client');
+like($display, qr/^compositor_transform\(\) \{/m, 'jawnos-display can set a compositor transform');
 like($client, qr/"transform": str\(row\.get\("transform"\)/, 'and reads the output transform');
 like($client, qr/^def outputs\(path=None\):/m, 'the client lists outputs');
 like($client, qr/^def output_mode\(name, width, height, path=None, timeout=2\.0\):/m,

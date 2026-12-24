@@ -50,6 +50,18 @@ subtest 'window-manager model compiles and its unit tests pass' => sub {
 like($wm_h, qr/^#define JW_MAX_WINDOWS 128$/m, 'the model has a fixed window table');
 like($wm_h, qr/^void jw_wm_init\(jw_wm \*wm, int width, int height\);$/m,
 	'and a pure initialization');
+like($wm_h, qr/char focused_page_id\[JW_PAGE_ID_MAX\];/,
+	'the model remembers the focused page row id');
+like($wm_h, qr/^void jw_wm_page_settle_focus\(jw_wm \*wm\);$/m,
+	'and settles page focus after a report');
+like($wm_c, qr/^void jw_wm_page_settle_focus\(jw_wm \*wm\) \{$/m,
+	'implemented in the model');
+like($wm_c, qr/Keep focus on the row across a clear and re-report/,
+	'page focus survives a clear and re-report');
+like($wm_c, qr/A hidden focused row gives focus to the top visible row/,
+	'and a hidden focused row gives focus away');
+like($wm_c, qr/Follow a page window to its desk/,
+	'page-focus follows the row to its desk');
 like($wm_c, qr/^bool jw_is_page_app\(const char \*app_id\) \{$/m,
 	'the JawnOS page is recognised by app id');
 like($wm_c, qr/strcmp\(app_id, "jawnos"\) == 0/m, 'the page app id is jawnos');
@@ -138,6 +150,10 @@ like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name,
 	'and a runtime output-mode change');
 like($main_c, qr/static bool ipc_output_enable_cb\(void \*data, const char \*name,/,
 	'and a runtime output enable/disable');
+like($main_c, qr/static bool ipc_output_transform_cb\(void \*data, const char \*name,/,
+	'and a runtime output transform');
+like($main_c, qr/\.output_transform = ipc_output_transform_cb,/,
+	'the runtime output transform callback is registered');
 like($main_c, qr/output_attach_layout_scene\(server, output, &cfg,/,
 	'with a shared attach helper that honours the configured position');
 like($main_c, qr/output_detach_layout_scene\(server, output\)/,

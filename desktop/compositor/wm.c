@@ -175,6 +175,7 @@ static void focus_window(jw_wm *wm, jw_window *win) {
 	for (size_t i = 0; i < wm->page_count; i++) {
 		wm->page_windows[i].focused = false;
 	}
+	wm->focused_page_id[0] = '\0';
 	win->focused = true;
 	win->stack = wm->next_stack++;
 }
@@ -204,6 +205,7 @@ static jw_window *top_visible(jw_wm *wm, uint32_t desk, uint32_t skip_id) {
 }
 
 static void refocus(jw_wm *wm, uint32_t desk, uint32_t skip_id) {
+	wm->focused_page_id[0] = '\0';
 	jw_window *next = top_visible(wm, desk, skip_id);
 	jw_page_window *page = NULL;
 	for (size_t i = 0; i < wm->page_count; i++) {
@@ -223,6 +225,8 @@ static void refocus(jw_wm *wm, uint32_t desk, uint32_t skip_id) {
 			wm->page_windows[i].focused = false;
 		}
 		page->focused = true;
+		copy_string(wm->focused_page_id, sizeof(wm->focused_page_id),
+			page->id);
 		return;
 	}
 	if (next != NULL) {
@@ -489,10 +493,13 @@ bool jw_wm_cycle(jw_wm *wm, int direction) {
 	}
 	if (order[next].page) {
 		order[next].page_window->focused = true;
+		copy_string(wm->focused_page_id, sizeof(wm->focused_page_id),
+			order[next].page_window->id);
 	} else {
 		/* Cycling walks the stack order without raising the choice, so the
 		 * next cycle resumes from the same place. */
 		order[next].window->focused = true;
+		wm->focused_page_id[0] = '\0';
 	}
 	return true;
 }
@@ -703,6 +710,8 @@ bool jw_wm_page_set(jw_wm *wm, const jw_page_window *row) {
 	if (wm == NULL || row == NULL || row->id[0] == '\0') {
 		return false;
 	}
+	bool was_focused = wm->focused_page_id[0] != '\0'
+		&& strcmp(wm->focused_page_id, row->id) == 0;
 	jw_page_window *slot = jw_wm_page_find(wm, row->id);
 	if (slot == NULL) {
 		if (wm->page_count >= JW_MAX_PAGE_WINDOWS) {
@@ -711,6 +720,9 @@ bool jw_wm_page_set(jw_wm *wm, const jw_page_window *row) {
 		slot = &wm->page_windows[wm->page_count++];
 		memset(slot, 0, sizeof(*slot));
 	}
+	if (slot->focused) {
+		was_focused = true;
+	}
 	copy_string(slot->id, sizeof(slot->id), row->id);
 	copy_string(slot->app_id, sizeof(slot->app_id), row->app_id);
 	copy_string(slot->title, sizeof(slot->title), row->title);
@@ -718,6 +730,24 @@ bool jw_wm_page_set(jw_wm *wm, const jw_page_window *row) {
 	slot->desk = row->desk ? row->desk : wm->active_desk;
 	slot->stack = row->stack;
 	slot->visible = row->visible;
+	if (was_focused) {
+		if (jw_wm_page_is_visible(wm, slot)) {
+			/* Keep focus on the row across a clear and re-report. */
+			for (size_t i = 0; i < wm->page_count; i++) {
+				wm->page_windows[i].focused = false;
+			}
+			slot->focused = true;
+			copy_string(wm->focused_page_id,
+				sizeof(wm->focused_page_id), slot->id);
+		} else {
+			/* A hidden focused row gives focus to the top visible row. */
+			slot->focused = false;
+			wm->focused_page_id[0] = '\0';
+			refocus(wm, wm->active_desk, 0);
+		}
+	} else {
+		slot->focused = false;
+	}
 	return true;
 }
 
@@ -776,11 +806,25 @@ bool jw_wm_page_focus(jw_wm *wm, const char *id) {
 		for (size_t i = 0; i < wm->page_count; i++) {
 			wm->page_windows[i].focused = false;
 		}
+		wm->focused_page_id[0] = '\0';
 		return true;
 	}
 	jw_page_window *row = jw_wm_page_find(wm, id);
 	if (row == NULL) {
 		return false;
+	}
+	if (row->desk != 0 && row->desk != wm->active_desk) {
+		/* Follow a page window to its desk, as focusing a native window
+		 * does. */
+		wm->active_desk = row->desk;
+		for (size_t i = 0; i < wm->count; i++) {
+			jw_window *win = &wm->windows[i];
+			if (jw_is_page_app(win->app_id)
+					|| jw_is_coordinator_app(win->app_id)) {
+				win->desk = row->desk;
+			}
+		}
+		jw_wm_layout(wm);
 	}
 	for (size_t i = 0; i < wm->count; i++) {
 		wm->windows[i].focused = false;
@@ -789,7 +833,35 @@ bool jw_wm_page_focus(jw_wm *wm, const char *id) {
 		wm->page_windows[i].focused = false;
 	}
 	row->focused = true;
+	copy_string(wm->focused_page_id, sizeof(wm->focused_page_id), row->id);
 	return true;
+}
+
+void jw_wm_page_settle_focus(jw_wm *wm) {
+	if (wm == NULL || wm->focused_page_id[0] == '\0') {
+		return;
+	}
+	jw_page_window *row = jw_wm_page_find(wm, wm->focused_page_id);
+	if (row != NULL && row->focused) {
+		return;
+	}
+	if (row != NULL && jw_wm_page_is_visible(wm, row)) {
+		for (size_t i = 0; i < wm->page_count; i++) {
+			wm->page_windows[i].focused = false;
+		}
+		row->focused = true;
+		return;
+	}
+	wm->focused_page_id[0] = '\0';
+	bool held = jw_wm_focused(wm) != NULL;
+	for (size_t i = 0; i < wm->page_count; i++) {
+		if (wm->page_windows[i].focused) {
+			held = true;
+		}
+	}
+	if (!held) {
+		refocus(wm, wm->active_desk, 0);
+	}
 }
 
 static bool page_action_valid(const char *action) {

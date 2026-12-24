@@ -19,6 +19,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.par
 SCRIPT = os.path.join(ROOT, "desktop", "mkosi", "mkosi.extra", "usr", "local",
                       "bin", "jawnos-display")
 CTL = os.path.join(ROOT, "desktop", "jawnos-compositor-ctl")
+TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90",
+              "flipped-180", "flipped-270")
 
 
 class FakeCompositor:
@@ -75,6 +77,16 @@ class FakeCompositor:
                 if row["name"] == name:
                     row["scale"] = scale
                     return {"ok": True, "name": name, "scale": scale}
+            return {"ok": False, "error": "no such output"}
+        if tokens[0] == "output" and len(tokens) == 4 and tokens[2] == "transform":
+            name, transform = tokens[1], tokens[3]
+            if transform not in TRANSFORMS:
+                return {"ok": False, "error": "bad transform"}
+            for row in self.outputs:
+                if row["name"] == name:
+                    row["transform"] = transform
+                    return {"ok": True, "name": name,
+                            "transform": transform}
             return {"ok": False, "error": "no such output"}
         return {"ok": False, "error": "unknown command"}
 
@@ -224,6 +236,43 @@ class DisplayCompositorTests(unittest.TestCase):
             self.assertIn("was refused", self.read_log())
         finally:
             fake.close()
+
+    def test_transform_sets_the_focused_output(self):
+        fake = FakeCompositor([output_row(
+            "HDMI-1", "1920x1080", ["1920x1080"])])
+        try:
+            proc = self.run_display(fake, "--transform", "90")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "HDMI-1 90")
+            self.assertIn("output HDMI-1 transform 90", fake.requests)
+            self.assertEqual(fake.outputs[0]["transform"], "90")
+        finally:
+            fake.close()
+        fake = FakeCompositor([output_row(
+            "HDMI-1", "1920x1080", ["1920x1080"])])
+        try:
+            proc = self.run_display(fake, "--transform", "sideways")
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("was refused", self.read_log())
+        finally:
+            fake.close()
+
+    def test_transform_output_selector_and_missing_value(self):
+        fake = FakeCompositor([
+            output_row("eDP-1", "1366x768", ["1366x768"]),
+            output_row("HDMI-1", "1280x720", ["1280x720"]),
+        ])
+        try:
+            proc = self.run_display(fake, "--output=HDMI-1",
+                                    "--transform=flipped-90")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "HDMI-1 flipped-90")
+            self.assertEqual(fake.outputs[0]["transform"], "normal")
+            self.assertEqual(fake.outputs[1]["transform"], "flipped-90")
+        finally:
+            fake.close()
+        proc = self.run_display(None, "--transform")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
 
     def test_once_upgrades_a_small_mode(self):
         fake = FakeCompositor([output_row(

@@ -91,6 +91,9 @@ typedef struct jw_wm {
 	uint32_t next_id;
 	uint64_t next_stack;
 	uint32_t active_desk;
+	/* The page window id whose row held focus, so a page-windows clear
+	 * followed by the page's re-report keeps focus on the same row. */
+	char focused_page_id[JW_PAGE_ID_MAX];
 	struct jw_rect output;
 	struct jw_rect usable;
 } jw_wm;
@@ -158,6 +161,9 @@ bool jw_wm_page_is_visible(const jw_wm *wm, const jw_page_window *row);
 bool jw_wm_page_set_surface(jw_wm *wm, const char *id, bool bound);
 /* Focus one page window (clearing native focus); id NULL clears page focus. */
 bool jw_wm_page_focus(jw_wm *wm, const char *id);
+/* After a page report settles, refocus the top visible row if the focused
+ * page row vanished or stayed hidden across a clear and re-report. */
+void jw_wm_page_settle_focus(jw_wm *wm);
 
 /* Queue a close/minimize/fullscreen action from a page-surface title bar.
  * take copies the pending actions FIFO (up to max) and removes them. */

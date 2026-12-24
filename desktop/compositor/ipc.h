@@ -14,6 +14,7 @@
 
 #include <wayland-server-core.h>
 #include "wm.h"
+#include "config.h"
 
 struct jw_ipc;
 
@@ -66,6 +67,9 @@ struct jw_ipc_ops {
 		int *applied_width, int *applied_height, char *err, size_t errlen);
 	bool (*output_scale)(void *data, const char *name, double scale,
 		double *applied_scale, char *err, size_t errlen);
+	bool (*output_transform)(void *data, const char *name,
+		jw_output_transform transform, jw_output_transform *applied,
+		char *err, size_t errlen);
 	bool (*output_enable)(void *data, const char *name, bool enabled,
 		char *err, size_t errlen);
 };

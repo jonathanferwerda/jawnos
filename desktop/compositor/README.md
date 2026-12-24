@@ -99,7 +99,9 @@ This slice covers:
   (`page-focus`), captures it (`page-snapshot`), marks `occluded` rows,
   cycles focus across bound page surfaces and native windows by stack
   (Super+Tab) and refocuses the top merged row on close, minimize or desk
-  switch.
+  switch. A focused page row survives the page's `page-windows clear` plus
+  re-report, `page-focus` follows a row to its desk, and a focused row that
+  is reported hidden or missing gives focus back to the top visible row.
   `list`/`status` carry `page_surfaces:true`; rows carry `surface`, `focused`,
   effective `visible` and `occluded`. A page-surface title bar's window controls
   queue `close`/`minimize`/`fullscreen` for that row; the page drains them
@@ -146,7 +148,8 @@ and input resets idle.
   wallpaper, shell, usage, idle, polkit).
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
   `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
-  `screenshot`, `dpms`, `outputs`, `output <name> mode <WxH>`, `output <name> scale <S>`, `background`,
+  `screenshot`, `dpms`, `outputs`, `output <name> mode <WxH>`, `output <name> scale <S>`,
+  `output <name> transform <T>`, `background`,
   `page-windows clear`, `page-window`, `page-window-fullscreen`, `page-focus`,
   `page-snapshot`, `page-action` and `page-actions` as one-line JSON.
   `desktop/jawnos_desktop/compositor_ipc.py` is the shared client;
@@ -163,10 +166,13 @@ and input resets idle.
   area back). `outputs` lists the layout box, current mode, scale, transform
   and offered
   modes; `output <name> mode <WxH>` / `output <name> scale <S>` /
+  `output <name> transform <normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270>` /
   `output <name> enable|disable` change it at runtime and re-lay out layers,
   the usable area and the background. `jawnos-display` uses the mode/enable
-  pair on the compositor session
+  pair on the compositor session, plus `--scale S` and `--transform T` with
+  `--output NAME`
   (`jawnos-compositor-ctl outputs [--json]` / `output <name> mode <WxH>` /
+  `output <name> scale <S>` / `output <name> transform <T>` /
   `output <name> enable|disable`).
 - `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets
   the compositor's background layer; `jawnos-wallpaper` feeds it on the

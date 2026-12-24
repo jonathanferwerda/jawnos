@@ -2627,6 +2627,42 @@ static bool ipc_output_scale_cb(void *data, const char *name, double scale,
 	return true;
 }
 
+static bool ipc_output_transform_cb(void *data, const char *name,
+		jw_output_transform transform, jw_output_transform *applied,
+		char *err, size_t errlen) {
+	struct jw_server *server = data;
+	struct jw_output *output = name != NULL
+		? output_by_name(server, name) : NULL;
+	if (output == NULL) {
+		snprintf(err, errlen, "no such output");
+		return false;
+	}
+	if (transform == JW_TRANSFORM_UNSET) {
+		snprintf(err, errlen, "bad transform");
+		return false;
+	}
+	struct wlr_output *wlr_output = output->wlr_output;
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_transform(&state,
+		output_transform_from_config(transform));
+	if (!wlr_output_commit_state(wlr_output, &state)) {
+		wlr_output_state_finish(&state);
+		snprintf(err, errlen, "could not set transform %s",
+			jw_output_transform_name(transform));
+		return false;
+	}
+	wlr_output_state_finish(&state);
+	wlr_log(WLR_INFO, "output %s transform %s", wlr_output->name,
+		jw_output_transform_name(output_transform_from_wl(
+			wlr_output->transform)));
+	if (applied != NULL) {
+		*applied = output_transform_from_wl(wlr_output->transform);
+	}
+	output_relayout(server);
+	return true;
+}
+
 static bool ipc_output_enable_cb(void *data, const char *name,
 		bool enabled, char *err, size_t errlen) {
 	struct jw_server *server = data;
@@ -2959,6 +2995,7 @@ static void ipc_start(struct jw_server *server) {
 		.outputs = ipc_outputs_cb,
 		.output_mode = ipc_output_mode_cb,
 		.output_scale = ipc_output_scale_cb,
+		.output_transform = ipc_output_transform_cb,
 		.output_enable = ipc_output_enable_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,

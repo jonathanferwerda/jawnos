@@ -730,6 +730,51 @@ class OutputTests(unittest.TestCase):
         self.assertIsNone(compositor_ctl.parse_scale("bad"))
         self.assertIsNone(compositor_ctl.parse_scale("9"))
 
+    def test_output_transform_sends_name_and_transform(self):
+        fake = FakeCompositor([
+            {"ok": True, "name": "HDMI-1", "transform": "90"},
+            {"ok": True, "name": "HDMI-1", "transform": "flipped-90"},
+            {"ok": True, "name": "HDMI-1", "transform": "180"},
+        ])
+        out = io.StringIO()
+        try:
+            res = compositor_ipc.output_transform("HDMI-1", "90",
+                                                  path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["transform"], "90")
+            res = compositor_ipc.output_transform("HDMI-1", "FLIPPED-90",
+                                                  path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["transform"], "flipped-90")
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "output", "HDMI-1", "transform", "180",
+                    "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, [
+                "output HDMI-1 transform 90",
+                "output HDMI-1 transform flipped-90",
+                "output HDMI-1 transform 180",
+            ])
+            self.assertIn("HDMI-1 transform 180", out.getvalue())
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.output_transform("", "90")["error"],
+                         "bad output")
+        self.assertEqual(compositor_ipc.output_transform("HDMI 1", "90")["error"],
+                         "bad output")
+        self.assertEqual(compositor_ipc.output_transform("HDMI-1", "")["error"],
+                         "bad transform")
+        self.assertEqual(compositor_ipc.output_transform("HDMI-1", "sideways")["error"],
+                         "bad transform")
+        self.assertEqual(compositor_ctl.main([
+            "output", "HDMI-1", "transform", "bad", "--socket",
+            "/nonexistent/x.sock"]), 2)
+        self.assertEqual(compositor_ctl.parse_transform("90"), "90")
+        self.assertEqual(compositor_ctl.parse_transform("FLIPPED-90"),
+                         "flipped-90")
+        self.assertIsNone(compositor_ctl.parse_transform("sideways"))
+        self.assertIsNone(compositor_ctl.parse_transform(""))
+
     def test_compositor_ctl_outputs_json_and_output_main(self):
         fake = FakeCompositor([
             {"ok": True, "outputs": [

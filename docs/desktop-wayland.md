@@ -503,7 +503,9 @@ render/effect layer; it is not a Sway fork.
   focuses it (`page-focus`), captures it (`page-snapshot`), cycles focus across
   bound page surfaces and native windows by stack, refocuses the top merged row
   on close/minimize/desk switch and marks it
-  `occluded` when a higher visible row covers it. The Qt shell opens one solo
+  `occluded` when a higher visible row covers it. A focused page row survives a
+  page `page-windows clear`/re-report, `page-focus` follows the row to its desk,
+  and a focused row reported hidden or gone gives focus to the top visible row. The Qt shell opens one solo
   Manager view per page window (`/manager?solo=1&app=...&timestamp=...`), taking
   the timestamp from a `window_<ts>` id or the row's reported `stamp` field for
   a custom DOM id, binds it by that title, hides the coordinator `.wind`, and
@@ -529,12 +531,13 @@ render/effect layer; it is not a Sway fork.
   enabled or placed and appears in `outputs` with `enabled:false`. The IPC
   serves `outputs` (layout box, current mode, scale, transform, offered modes)
   and `output <name> mode <WxH>` / `output <name> scale <S>` /
+  `output <name> transform <T>` /
   `output <name> enable|disable` (runtime switches that re-lay out layers, the usable area and the background);
-  `compositor_ipc.outputs`/`output_mode`/`output_scale`/`output_enable` and
+  `compositor_ipc.outputs`/`output_mode`/`output_scale`/`output_transform`/`output_enable` and
   `jawnos-compositor-ctl outputs [--json]`/`output <name> mode <WxH>`/`output
-  <name> scale <S>`/`output <name> enable|disable` wrap them.
+  <name> scale <S>`/`output <name> transform <T>`/`output <name> enable|disable` wrap them.
   `jawnos-display` detects the compositor socket and uses `--once`/`--list`/
-  `--cycle`/`--watch`, `--scale S` and `--output NAME` at session start and
+  `--cycle`/`--watch`, `--scale S`, `--transform T` and `--output NAME` at session start and
   from the key binding (Sway keeps `swaymsg`, X11 keeps `xrandr`); `--list`
   prints scale and transform. `jawnos-compositor-ctl`
   also drives windows (`window <id> focus|close|fullscreen|floating|minimize|restore`),

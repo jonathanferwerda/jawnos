@@ -34,6 +34,11 @@ def output_scale(name, scale, path=None):
     return compositor_ipc.output_scale(name, scale, path=path)
 
 
+def output_transform(name, transform, path=None):
+    """Rotate or flip one output over the compositor socket."""
+    return compositor_ipc.output_transform(name, transform, path=path)
+
+
 def output_enable(name, enabled, path=None):
     """Enable or disable one output over the compositor socket."""
     return compositor_ipc.output_enable(name, enabled, path=path)
@@ -92,6 +97,14 @@ def parse_scale(text):
     return value
 
 
+def parse_transform(text):
+    """Parse an output transform name; returns the canonical name or None."""
+    value = str(text or "").strip().lower()
+    if value in compositor_ipc.OUTPUT_TRANSFORMS:
+        return value
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="jawnos-compositor-ctl",
@@ -116,10 +129,10 @@ def main(argv=None):
                       help="print the output rows as a JSON array")
     outs.add_argument("--socket", default=None,
                       help="compositor IPC socket path")
-    out = sub.add_parser("output", help="set one output's mode or enable state")
+    out = sub.add_parser("output", help="set one output's mode, scale, transform or enable state")
     out.add_argument("name", help="output name, e.g. HDMI-1")
-    out.add_argument("setting", choices=("mode", "scale", "enable", "disable"))
-    out.add_argument("value", nargs="?", help="mode as WxH or scale as a number, e.g. 1366x768 or 1.5")
+    out.add_argument("setting", choices=("mode", "scale", "transform", "enable", "disable"))
+    out.add_argument("value", nargs="?", help="mode as WxH, scale as a number or transform name, e.g. 1366x768, 1.5 or 90")
     out.add_argument("--socket", default=None,
                      help="compositor IPC socket path")
     win = sub.add_parser("window", help="run an action on one window")
@@ -232,6 +245,14 @@ def main(argv=None):
                                  % args.value)
                 return 2
             answer = output_scale(args.name, parsed, path=args.socket)
+        elif args.setting == "transform":
+            parsed = parse_transform(args.value)
+            if parsed is None:
+                sys.stderr.write("jawnos-compositor-ctl: bad transform: %s\n"
+                                 % args.value)
+                return 2
+            answer = output_transform(args.name, parsed,
+                                      path=args.socket)
         else:
             answer = output_enable(args.name, args.setting == "enable",
                                    path=args.socket)
@@ -265,6 +286,10 @@ def main(argv=None):
             sys.stdout.write("%s scale %g\n" % (
                 answer.get("name", args.name),
                 float(answer.get("scale", args.value))))
+        elif args.setting == "transform":
+            sys.stdout.write("%s transform %s\n" % (
+                answer.get("name", args.name),
+                answer.get("transform", args.value)))
         else:
             sys.stdout.write("%s %s\n" % (
                 answer.get("name", args.name),

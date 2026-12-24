@@ -14,6 +14,7 @@
 #   jawnos-display --list          # show outputs and the modes they offer
 #   jawnos-display --cycle         # move to the next safe mode and print it
 #   jawnos-display --scale 1.5     # set the focused output's scale factor
+#   jawnos-display --transform 90  # rotate the focused output
 #   jawnos-display --output HDMI-1 --scale 2
 #   jawnos-display --watch         # keep checking (run in a terminal)
 #
@@ -52,6 +53,7 @@ fi
 ACTION=once
 INTERVAL=${JAWNOS_DISPLAY_INTERVAL:-5}
 SCALE=
+TRANSFORM=
 OUTPUT=
 QUIET_NOOP=no
 
@@ -70,13 +72,15 @@ fi
 usage() {
     cat >&2 <<'EOF'
 usage: jawnos-display [--once|--list|--cycle|--watch [--interval SECONDS]]
-                      [--scale S] [--output NAME]
+                      [--scale S] [--transform T] [--output NAME]
 
   --once       bring up outputs with no working mode (default)
   --list       print outputs and the modes they offer
   --cycle      move to the next safe mode and print it
   --scale S    set the focused output's scale factor (0.5..4)
-  --output NAME  target one output for --scale or --cycle
+  --transform T  rotate or flip the focused output (normal, 90, 180, 270,
+                 flipped, flipped-90, flipped-180, flipped-270)
+  --output NAME  target one output for --scale, --transform or --cycle
   --watch      keep checking; run it in a terminal, not from the Sway config
   --interval   seconds between --watch checks (default 5)
 EOF
@@ -528,6 +532,41 @@ EOF
     return 0
 }
 
+compositor_transform() {
+    wanted=$1
+    info=$(compositor_outputs) || return 1
+    name=
+    while IFS="$SEP" read -r n status cur modes focused scale transform; do
+        [ -n "$n" ] || continue
+        if [ -n "$OUTPUT" ]; then
+            [ "$n" = "$OUTPUT" ] || continue
+            name=$n
+            break
+        fi
+        if [ -z "$name" ]; then
+            name=$n
+        fi
+        if [ "$focused" = 1 ]; then
+            name=$n
+            break
+        fi
+    done <<EOF
+$info
+EOF
+    if [ -z "$name" ]; then
+        log "no matching output reported by the compositor"
+        return 1
+    fi
+    ctl=$(compositor_ctl_path) || return 1
+    if ! "$ctl" output "$name" transform "$wanted" --socket "$COMPOSITOR_SOCKET" >/dev/null 2>&1; then
+        log "output $name: transform $wanted was refused"
+        return 1
+    fi
+    log "output $name: transform $wanted"
+    printf '%s %s\n' "$name" "$wanted"
+    return 0
+}
+
 wayland_scale() {
     wanted=$1
     info=$(wayland_outputs) || return 1
@@ -556,6 +595,38 @@ EOF
         return 1
     fi
     log "output $name: scale $wanted"
+    printf '%s %s\n' "$name" "$wanted"
+    return 0
+}
+
+wayland_transform() {
+    wanted=$1
+    info=$(wayland_outputs) || return 1
+    name=
+    while IFS="$SEP" read -r n status cur modes focused; do
+        [ -n "$n" ] || continue
+        if [ -n "$OUTPUT" ]; then
+            [ "$n" = "$OUTPUT" ] || continue
+            name=$n
+            break
+        fi
+        [ -z "$name" ] && name=$n
+        if [ "$focused" = 1 ]; then
+            name=$n
+            break
+        fi
+    done <<EOF
+$info
+EOF
+    if [ -z "$name" ]; then
+        log "no matching output reported by Sway"
+        return 1
+    fi
+    if ! swaymsg output "$name" transform "$wanted" >/dev/null 2>&1; then
+        log "output $name: transform $wanted was refused"
+        return 1
+    fi
+    log "output $name: transform $wanted"
     printf '%s %s\n' "$name" "$wanted"
     return 0
 }
@@ -631,6 +702,8 @@ while [ $# -gt 0 ]; do
         --watch)       ACTION=watch ;;
         --scale)       ACTION=scale; shift; SCALE=${1:-} ;;
         --scale=*)     ACTION=scale; SCALE=${1#--scale=} ;;
+        --transform)   ACTION=transform; shift; TRANSFORM=${1:-} ;;
+        --transform=*) ACTION=transform; TRANSFORM=${1#--transform=} ;;
         --output)      shift; OUTPUT=${1:-} ;;
         --output=*)    OUTPUT=${1#--output=} ;;
         --interval)    shift; INTERVAL=${1:-5} ;;
@@ -649,6 +722,9 @@ esac
 case $ACTION in
     scale)
         [ -n "$SCALE" ] || { log "--scale needs a factor"; usage; exit 2; }
+        ;;
+    transform)
+        [ -n "$TRANSFORM" ] || { log "--transform needs a value"; usage; exit 2; }
         ;;
 esac
 
@@ -683,6 +759,13 @@ case $ACTION in
             compositor) compositor_scale "$SCALE" ;;
             wayland) wayland_scale "$SCALE" ;;
             *) log "X11: output scale is not supported"; exit 1 ;;
+        esac
+        ;;
+    transform)
+        case $SESSION in
+            compositor) compositor_transform "$TRANSFORM" ;;
+            wayland) wayland_transform "$TRANSFORM" ;;
+            *) log "X11: output transform is not supported"; exit 1 ;;
         esac
         ;;
     watch)

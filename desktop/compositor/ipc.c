@@ -471,8 +471,33 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 			sbuf_appendf(sb, ",\"scale\":%.2f}\n", applied);
 			return;
 		}
+		if (ntok == 4 && strcmp(tokens[2], "transform") == 0) {
+			jw_output_transform transform = JW_TRANSFORM_UNSET;
+			if (!jw_output_transform_from_string(tokens[3],
+					&transform)) {
+				json_error(sb, "bad transform (want normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270)");
+				return;
+			}
+			jw_output_transform applied = JW_TRANSFORM_UNSET;
+			char err[256] = {0};
+			if (ipc->ops.output_transform == NULL
+					|| !ipc->ops.output_transform(ipc->ops.data,
+						tokens[1], transform, &applied,
+						err, sizeof(err))) {
+				json_error(sb, err[0] != '\0' ? err
+					: "could not set the output transform");
+				return;
+			}
+			sbuf_append(sb, "{\"ok\":true,\"name\":");
+			sbuf_json_string(sb, tokens[1]);
+			sbuf_append(sb, ",\"transform\":");
+			sbuf_json_string(sb,
+				jw_output_transform_name(applied));
+			sbuf_append(sb, "}\n");
+			return;
+		}
 		if (ntok != 4 || strcmp(tokens[2], "mode") != 0) {
-			json_error(sb, "usage: output <name> mode <WxH> | output <name> scale <S> | output <name> enable|disable");
+			json_error(sb, "usage: output <name> mode <WxH> | output <name> scale <S> | output <name> transform <T> | output <name> enable|disable");
 			return;
 		}
 		if (!parse_mode_wh(tokens[3], &w, &h)) {
@@ -577,6 +602,7 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 			json_error(sb, "usage: page-actions");
 			return;
 		}
+		jw_wm_page_settle_focus(ipc->wm);
 		jw_page_action actions[JW_MAX_PAGE_ACTIONS];
 		size_t count = jw_wm_page_action_take(ipc->wm, actions,
 			JW_MAX_PAGE_ACTIONS);

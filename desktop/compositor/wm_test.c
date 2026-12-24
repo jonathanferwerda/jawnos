@@ -1156,6 +1156,122 @@ static void test_coordinator_bar_placement(void) {
 	CHECK(late->desk == 2);
 }
 
+static void test_page_focus_survives_clear_and_re_report(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	jw_page_window a = {0};
+	snprintf(a.id, sizeof(a.id), "window_a");
+	snprintf(a.app_id, sizeof(a.app_id), "mail");
+	a.geometry = (struct jw_rect){10, 40, 320, 240};
+	a.desk = 1;
+	a.visible = true;
+	a.stack = 5;
+	CHECK(jw_wm_page_set(&wm, &a));
+	CHECK(jw_wm_page_set_surface(&wm, "window_a", true));
+	CHECK(jw_wm_page_focus(&wm, "window_a"));
+	jw_page_window b = a;
+	snprintf(b.id, sizeof(b.id), "window_b");
+	snprintf(b.app_id, sizeof(b.app_id), "notes");
+	b.stack = 3;
+	CHECK(jw_wm_page_set(&wm, &b));
+
+	/* The page reports every change as clear + rows; focus stays on a. */
+	CHECK(jw_wm_page_clear(&wm));
+	CHECK(jw_wm_page_set(&wm, &b));
+	CHECK(jw_wm_page_set(&wm, &a));
+	jw_page_window *found = jw_wm_page_find(&wm, "window_a");
+	CHECK(found != NULL && found->focused);
+	CHECK(jw_wm_focused(&wm) == NULL);
+
+	/* Native focus replaces it and a later re-report keeps the native. */
+	CHECK(jw_wm_focus(&wm, 2));
+	CHECK(jw_wm_page_clear(&wm));
+	CHECK(jw_wm_page_set(&wm, &a));
+	CHECK(jw_wm_focused(&wm) == term);
+	CHECK(jw_wm_page_find(&wm, "window_a") != NULL
+		&& !jw_wm_page_find(&wm, "window_a")->focused);
+
+	/* page-focus NULL clears the remembered id. */
+	CHECK(jw_wm_page_focus(&wm, "window_a"));
+	CHECK(jw_wm_page_focus(&wm, NULL));
+	CHECK(jw_wm_page_clear(&wm));
+	CHECK(jw_wm_page_set(&wm, &a));
+	CHECK(jw_wm_page_find(&wm, "window_a") != NULL
+		&& !jw_wm_page_find(&wm, "window_a")->focused);
+	(void)page;
+}
+
+static void test_page_focus_switches_to_the_row_desk(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *bar = jw_wm_add(&wm, 2, JW_COORDINATOR_APP, "Bar");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	jw_wm_set_usable(&wm, (struct jw_rect){0, 30, 1000, 670});
+	jw_page_window row = {0};
+	snprintf(row.id, sizeof(row.id), "window_far");
+	snprintf(row.app_id, sizeof(row.app_id), "mail");
+	row.geometry = (struct jw_rect){0, 30, 400, 300};
+	row.desk = 2;
+	row.visible = true;
+	row.stack = 7;
+	CHECK(jw_wm_page_set(&wm, &row));
+	CHECK(jw_wm_page_set_surface(&wm, "window_far", true));
+	CHECK(wm.active_desk == 1);
+	CHECK(!jw_wm_page_is_visible(&wm, jw_wm_page_find(&wm, "window_far")));
+
+	CHECK(jw_wm_page_focus(&wm, "window_far"));
+	CHECK(wm.active_desk == 2);
+	jw_page_window *found = jw_wm_page_find(&wm, "window_far");
+	CHECK(found != NULL && found->focused);
+	CHECK(jw_wm_page_is_visible(&wm, found));
+	CHECK(page->desk == 2);
+	CHECK(bar->desk == 2);
+	CHECK(rect_eq(bar->geometry, jw_wm_coordinator_bar_rect(wm.usable)));
+	(void)bar;
+}
+
+static void test_hidden_focused_page_row_refocuses(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	(void)jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+	jw_page_window a = {0};
+	snprintf(a.id, sizeof(a.id), "window_a");
+	snprintf(a.app_id, sizeof(a.app_id), "mail");
+	a.desk = 1;
+	a.visible = true;
+	a.stack = 9;
+	CHECK(jw_wm_page_set(&wm, &a));
+	CHECK(jw_wm_page_set_surface(&wm, "window_a", true));
+	CHECK(jw_wm_page_focus(&wm, "window_a"));
+	CHECK(jw_wm_page_find(&wm, "window_a")->focused);
+
+	/* The page reports the focused window hidden: focus goes to the top
+	 * visible row instead of staying on a hidden row. */
+	a.visible = false;
+	CHECK(jw_wm_page_set(&wm, &a));
+	jw_page_window *found = jw_wm_page_find(&wm, "window_a");
+	CHECK(found != NULL && !found->focused);
+	CHECK(jw_wm_focused(&wm) == term);
+
+	/* A focus that vanishes from the report is refocused when it settles. */
+	a.visible = true;
+	CHECK(jw_wm_page_set(&wm, &a));
+	CHECK(jw_wm_page_focus(&wm, "window_a"));
+	CHECK(jw_wm_page_clear(&wm));
+	jw_wm_page_settle_focus(&wm);
+	CHECK(jw_wm_focused(&wm) == term);
+	CHECK(wm.focused_page_id[0] == '\0');
+}
+
 int main(void) {
 	test_titlebar_helpers();
 	test_input_config_parse_and_match();
@@ -1183,6 +1299,9 @@ int main(void) {
 	test_page_surface_title_and_occlusion();
 	test_page_action_queue();
 	test_coordinator_bar_placement();
+	test_page_focus_survives_clear_and_re_report();
+	test_page_focus_switches_to_the_row_desk();
+	test_hidden_focused_page_row_refocuses();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);
 		return 1;
