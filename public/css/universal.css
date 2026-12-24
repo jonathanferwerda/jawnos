@@ -597,7 +597,8 @@ input[type="month"], input[type="week"] { cursor: var(--jawnos-cursor-text, text
 #store_register_results,
 #store_register_customer_results,
 #store_floor_customer_results,
-#health_search_results {
+#health_search_results,
+.transaction_autocomplete {
 	border-style: solid;
 	border-width: var(--window_border, 3px);
 	border-color: var(--window_border_colour, var(--line));
@@ -621,7 +622,8 @@ input[type="month"], input[type="week"] { cursor: var(--jawnos-cursor-text, text
 .cx_result,
 .store_register_result,
 .store_register_customer_result,
-.health_search_result {
+.health_search_result,
+.autocomplete_item {
 	display: flex;
 	align-items: center;
 	gap: 10px;
@@ -648,7 +650,8 @@ input[type="month"], input[type="week"] { cursor: var(--jawnos-cursor-text, text
 .store_register_result:hover,
 .store_register_customer_result:hover,
 .health_search_result:hover,
-.health_search_result.health_search_on {
+.health_search_result.health_search_on,
+.autocomplete_item:hover {
 	background-color: var(--accent-soft, #e6effb);
 	border-color: transparent;
 }

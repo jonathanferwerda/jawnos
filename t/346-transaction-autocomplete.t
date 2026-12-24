@@ -1,9 +1,12 @@
-# tests-for: public/js/manager/transaction.js
+# tests-for: public/js/manager/transaction.js lib/JawnOS/Controller/manager_transaction.pm templates/apps/app_details.html.ep public/css/universal.css public/css/manager.css perl/help/topics_functions.pl
 # covers:    The recent-inputs list under a transaction field is fixed to the
 #            viewport, so scrolling a window or opening the phone's keyboard left
 #            it frozen where the field used to be. It is now re-seated on its
 #            field after any scroll or resize, hides when the field leaves the
-#            screen, and puts itself away when there is nothing to suggest.
+#            screen, and puts itself away when there is nothing to suggest. It
+#            also wears the shared search-list face (opaque, themed, above its
+#            neighbours), and typing searches every non-private appointment in
+#            the house, with the app's own history listed first and ten at most.
 
 use strict;
 use warnings;
@@ -11,9 +14,16 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use RepoSource;
 
+my $root = repo_root();
 my $js = js_source('public/js/manager/transaction.js');
+my $ctl = read_file("$root/lib/JawnOS/Controller/manager_transaction.pm");
+my $tpl = template_source('apps/app_details');
+my $univ = read_file("$root/public/css/universal.css");
+my $mgr = read_file("$root/public/css/manager.css");
+my $help = help_source();
 
 like($js, qr/function transactionAutocompleteSeat\(input, ac\)/,
 	'the list has one place that seats it on a field');
@@ -39,5 +49,48 @@ like($js, qr/ac\.attr\('follow_uuid', random\);/,
 	'the list remembers which field it belongs to');
 like($js, qr/me\.attr\('temp_uuid', random\);/,
 	'and the field carries the same mark, so a pick still lands in it');
+like($js, qr/if \(shown >= 10\) \{ return false; \}/,
+	'and the script never renders more than ten suggestions');
+unlike($js, qr/ac\.height\(30 \* shown\)/,
+	'the list sizes to its rows instead of a hard-coded height');
+unlike($js, qr/style="height:30px;"/,
+	'and each row takes its padding from the shared row face');
+
+# --- the list wears the shared search face, above the window's contents ------
+like($univ, qr/#health_search_results,\s*\.transaction_autocomplete\s*\{/s,
+	'the shared search surface includes the transaction list');
+like($univ, qr/\.health_search_result,\s*\.autocomplete_item\s*\{/s,
+	'a suggestion row wears the shared flat row face');
+like($univ, qr/\.health_search_result\.health_search_on,\s*\.autocomplete_item:hover\s*\{/s,
+	'and its hover fill');
+like($mgr, qr/\.app_details \.transaction_autocomplete \{[^}]*position:\s*fixed/s,
+	'the list is fixed to the viewport');
+like($mgr, qr/\.app_details \.transaction_autocomplete \{[^}]*z-index:\s*40000/s,
+	'and sits above the rest of the window');
+like($mgr, qr/\.app_details \.transaction_autocomplete \{[^}]*display:\s*none/s,
+	'hidden until there is something to suggest');
+like($tpl, qr/<span class="transaction_autocomplete"><\/span>/,
+	'the template leaves the list face to the theme');
+unlike($tpl, qr/class="transaction_autocomplete"[^>]*style=|style="[^"]*"[^>]*class="transaction_autocomplete"/,
+	'with no inline background, border or size');
+
+# --- typing widens the search while private records stay hidden -------------
+like($ctl, qr/sub action_16801 \{/, 'the autocomplete action exists');
+like($ctl, qr/my \$term = &subs::unformat_name\(\$value\);/,
+	'the typed name is matched in the stored key shape');
+like($ctl, qr/my \$history = &subs::db_query\(.*?where app=\? and \(type=\? or type=\?\).*?limit 10/s,
+	"the app's own history is fetched first, ten at most");
+like($ctl, qr/my \$history = .*?my \$rows = &subs::db_query\(.*?select \* from appointments/s,
+	'history comes before the whole-house matches');
+like($ctl, qr/if \(length \$term && scalar \@list < 10\)/,
+	'typing widens the search to the rest of the house');
+like($ctl, qr/select \* from appointments where ' \. \$match_col \. ' like \?/,
+	'and searches every appointment that matches');
+like($ctl, qr/next if &subs::appointment_private_now\(\$row\);/,
+	'private appointments are left out');
+like($ctl, qr/last if scalar \@list >= 10;/,
+	'the combined list stops at ten');
+like($help, qr/typing searches every appointment in the house for a match/,
+	'the transactions topic explains the widened search');
 
 done_testing();

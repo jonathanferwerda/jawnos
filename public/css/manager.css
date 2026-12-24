@@ -5178,6 +5178,16 @@ details.cfg-acc > summary:focus-visible { outline: 2px solid var(--accent, curre
    primary fields stay on screen; the inventory paperwork (manufacturer, model,
    state, deposits) lives behind More details. */
 .app_details { text-align: left; }
+/* The suggestion list under a transaction field wears the shared search-list
+   face in universal.css; the form only places it above the rest of the window. */
+.app_details .transaction_autocomplete {
+	display: none;
+	position: fixed;
+	z-index: 40000;
+	box-sizing: border-box;
+	max-height: min(60vh, 360px);
+	font-size: var(--jawnos-font-size, 16px);
+}
 .app_details .tx_line_body { display: block; text-align: left; width: 100%; box-sizing: border-box; }
 .app_details .tx_row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; margin: 6px 0; text-align: left; }
 .app_details .tx_field { display: flex; flex-direction: column; gap: 2px; min-width: 80px; }

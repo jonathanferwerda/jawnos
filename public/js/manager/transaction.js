@@ -675,17 +675,17 @@ $(document).on('keyup click', '.purchase_input', function() {
 				var html = '';
 				var shown = 0;
 				$.each(response, function(i,v) {
+					if (shown >= 10) { return false; }
 					if (v.unformatted != '') {
 						shown++;
-						html += '<div class="autocomplete_item hover" style="height:30px;" uuid="' + random + '" formatted="' + v.formatted + '" value="' + v.unformatted + '">' + v.formatted + '</div>';
+						html += '<div class="autocomplete_item hover" uuid="' + random + '" formatted="' + v.formatted + '" value="' + v.unformatted + '">' + v.formatted + '</div>';
 					}
 				});
 				if (!shown) { ac.html('').hide(); return; }
-				ac.html(html).show();
+				ac.html(html).css('display', 'block');
 				ac.attr('attribute', attribute);
 				ac.attr('timestamp', now);
 				ac.attr('follow_uuid', random);
-				ac.height(30 * shown);
 				me.attr('temp_uuid', random);
 				transactionAutocompleteSeat(me, ac);
 			}

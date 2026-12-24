@@ -68,7 +68,7 @@ sub action_16801 {
 	my $attribute = $c->param('attribute');
 	my $value = $c->param('value');
 	my $app = $c->param('app');
-	my $list;
+	my @list;
 	if ($attribute) {
 		# Only a real column can offer suggestions. The transaction form also
 		# carries fields that are not columns (transfer_amount, transfer_aux);
@@ -78,20 +78,60 @@ sub action_16801 {
 			$c->render(json => []);
 			return;
 		}
-		my $query = 'select distinct(app),' . $attribute . ' from appointments where app=? and (type=? or type=?) and ' . $attribute . ' like ? and ' . $attribute . ' != \'\' order by server_time desc limit 5';
-		$list = &subs::db_query($query, $app, 'purchase','transaction', '%' . $value . '%')->hashes;
+		# Typed names are read as formatted words while the column keeps the
+		# unformatted key, so both sides are matched with underscores as spaces.
+		my $match_col = 'lower(replace(' . $attribute . ',\'_\',\' \'))';
+		my $term = &subs::unformat_name($value);
+		$term =~ s/_/ /g;
+		$term =~ s/\s+/ /g;
+		$term =~ s/^\s+|\s+$//g;
+		my $like = '%' . $term . '%';
+		# The names this app already used come first, newest first.
+		my $history = &subs::db_query(
+			'select app,max(' . $attribute . ') as ' . $attribute . ',max(cast(server_time as integer)) as latest from appointments where app=? and (type=? or type=?) and ' . $match_col . ' like ? and ' . $attribute . ' != \'\' group by ' . $match_col . ' order by latest desc limit 10',
+			$app, 'purchase','transaction', $like
+		)->hashes;
+		my %seen;
+		foreach my $row ( @{$history} ) {
+			my $raw = $row->{$attribute};
+			next unless defined $raw && length $raw;
+			my $key = &subs::unformat_name($raw);
+			next if $seen{$key}++;
+			push @list, { 'app' => $row->{'app'}, $attribute => $raw };
+		}
+		# Once a name is being typed the whole house is searched, not just this
+		# app's history. A private appointment is left out so a suggestion cannot
+		# reveal a locked record, and the list never grows past ten entries.
+		if (length $term && scalar @list < 10) {
+			my $rows = &subs::db_query(
+				'select * from appointments where ' . $match_col . ' like ? and ' . $attribute . ' != \'\' order by server_time desc limit 1000',
+				$like
+			)->hashes;
+			foreach my $row ( @{$rows} ) {
+				my $raw = $row->{$attribute};
+				next unless defined $raw && length $raw;
+				next if &subs::appointment_private_now($row);
+				next if &subs::app_hidden_now($row->{'app'});
+				my $key = &subs::unformat_name($raw);
+				next if $seen{$key}++;
+				push @list, { 'app' => $row->{'app'}, $attribute => $raw };
+				last if scalar @list >= 10;
+			}
+		}
 	}
 	else {
-		my $query = 'select distinct(app) from appointments where app like ? order by server_time desc limit 5';
-		$list = &subs::db_query($query, '%' . $value . '%')->hashes;
+		my $query = 'select distinct(app) from appointments where app like ? order by server_time desc limit 10';
+		@list = &subs::db_query($query, '%' . $value . '%')->hashes;
 	}
-	foreach my $l ( @{$list} ) {
-		$l->{'formatted'} = &subs::format_name($l->{$attribute});
-		$l->{'unformatted'} = &subs::unformat_name($l->{$attribute});
+	if (length $attribute) {
+		foreach my $l ( @list ) {
+			$l->{'formatted'} = &subs::format_name($l->{$attribute});
+			$l->{'unformatted'} = &subs::unformat_name($l->{$attribute});
+		}
 	}
 
 
-	$c->render('json' => $list);
+	$c->render('json' => \@list);
 
 }
 
