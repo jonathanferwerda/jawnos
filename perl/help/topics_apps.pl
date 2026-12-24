@@ -367,8 +367,8 @@ $topic{'editor'} = {
 $topic{'ide'} = {
 		title => 'IDE', category => 'apps', app => 'ide',
 		templates => [ 'templates/ide.html.ep', 'public/js/manager/ide.js', 'templates/apps/coding_chat.html.ep', 'public/js/manager/coding.js', 'templates/apps/ide_agent.html.ep', 'public/js/manager/ide_agent.js', 'templates/apps/intelligence/claim_board.html.ep' ],
-		controls => [ 'Coding agent', 'Menu', 'New file', 'Save', 'Files', 'Agent', 'Claims', 'Detach', 'History', 'Add a project folder', 'New conversation', 'The machine this agent runs on', 'Send to the coding agent', 'Steer the running agent', 'Stop after the step it is on', 'Configure', 'Forget this conversation', 'Model', 'Access', 'Auto approve', 'Think', 'Level', 'Trash', 'Select all', 'Archive', 'Restore', 'Delete', 'Clear' ],
-		summary => 'A colour-coded editor for Perl, JavaScript, HTML and templates, with Files, Agent and Claims modes.',
+		controls => [ 'Coding agent', 'Menu', 'New file', 'Save', 'Files', 'Agent', 'Claims', 'Roadmap', 'Audit', 'Thumbs up', 'Thumbs down', 'Double-click to remove this job', 'Detach', 'History', 'Add a project folder', 'New conversation', 'The machine this agent runs on', 'Send to the coding agent', 'Steer the running agent', 'Stop after the step it is on', 'Configure', 'Forget this conversation', 'Model', 'Access', 'Auto approve', 'Think', 'Level', 'Trash', 'Select all', 'Archive', 'Restore', 'Delete', 'Clear' ],
+		summary => 'A colour-coded editor for Perl, JavaScript, HTML and templates, with Files, Agent and Claims modes; the Claims mode has Claims, Roadmap and Audit panels.',
 		verified => '2026-12-13',
 		body => [
 			'IDE edits code with syntax colouring for Perl, JavaScript, HTML and templates. It is what the project is developed in from inside itself. Word, spreadsheet, slide and PDF files in the tree are not opened as text; they show a read-only notice with Download and Open with.',
@@ -380,7 +380,7 @@ $topic{'ide'} = {
 		],
 		steps => [
 			'Choose Files for the project tree and editor, Agent for the conversation rail and the inline chat, or Claims for the shared claim board.',
-			'Claims shows the work whiteboard and the live claim board: jobs as cards in To do, Ongoing (planning, building, testing) and Completed columns, plus active agents and their goals, worktrees and branches, and overlap or stale warnings; it refreshes itself while the tab is open.',
+			'Claims opens a row of pills: Claims shows the live agent claims with their goals, worktrees, branches and overlap or stale warnings; Roadmap shows the work whiteboard with jobs as cards in To do, Ongoing (planning, building, testing) and Completed columns; Audit lists every job for review — a thumb up or down prioritizes it, and a double-click on its trash can removes it. It refreshes itself while the tab is open.',
 			'Press Detach to stay on the build this window loaded while you review; a script change waits as the update note. Press it again to follow new builds.',
 			'Open the IDE and choose a file from the project tree; unfold a folder to see what is in it.',
 			'Edit with syntax colouring and the code helpers.',

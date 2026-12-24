@@ -1,8 +1,8 @@
-<%# The Agents pill's shared claim board: who is working on what across the
-   checkout's worktrees. One row per live claim with a bar showing how much of
-   the claim's TTL has gone, so a claim near expiry or one that overlaps
-   another is easy to spot. The page polls /manager/intelligence/claims and
-   swaps this partial only when the signature changes. %>
+<%# The IDE's Claims pane and the shared claim board: who is working on what
+   across the checkout's worktrees, the work whiteboard (Roadmap), and the audit
+   list (Audit) where each job can be thumbed up/down and a double-clicked trash
+   icon removes it. The pane polls /manager/intelligence/claims and swaps this
+   partial only when the signature changes; the JS re-applies the chosen pill. %>
 <% my $b = (ref $board eq 'HASH') ? $board : {}; %>
 <% my $active = (ref $b->{'active'} eq 'ARRAY') ? $b->{'active'} : []; %>
 <% my $stale = (ref $b->{'stale'} eq 'ARRAY') ? $b->{'stale'} : []; %>
@@ -27,6 +27,9 @@
 		$overlap_ids{$a} = 1 if length $a; $overlap_ids{$b_id} = 1 if length $b_id;
 		if (($o->{'kind'} // '') eq 'hard') { $hard_ids{$a} = 1 if length $a; $hard_ids{$b_id} = 1 if length $b_id; }
 	} %>
+<% my $thumb_up = q{<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>}; %>
+<% my $thumb_down = q{<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>}; %>
+<% my $trash_icon = '<img class="tiny_thumb" src="' . &subs::icon_for('/icons/trash.png') . '" alt="" aria-hidden="true">'; %>
 <div class="claim_board_inner">
 	<div class="claim_board_head">
 		<h4><%= &subs::ui('Claim board') %></h4>
@@ -35,48 +38,161 @@
 	<% if (!$b->{'ok'}) { %>
 		<p class="intelligence_empty"><%= $b->{'error'} || &subs::ui('The claim board could not be read.') %></p>
 	<% } else { %>
-	<div class="intelligence_metric_row claim_board_counts">
-		<div class="intelligence_metric"><b data-reading="intelligence.claims.active"><%= scalar @{$active} %></b><span><%= &subs::ui('active claims') %></span></div>
-		<div class="intelligence_metric"><b data-reading="intelligence.claims.overlaps"><%= scalar @{$overlaps} %></b><span><%= &subs::ui('overlaps') %></span></div>
-		<div class="intelligence_metric"><b data-reading="intelligence.claims.stale"><%= scalar @{$stale} %></b><span><%= &subs::ui('stale') %></span></div>
-		<div class="intelligence_metric"><b data-reading="intelligence.claims.worktrees"><%= scalar @{$worktrees} %></b><span><%= &subs::ui('worktrees') %><% if (($counts->{'unclaimed'} || 0) > 0) { %> · <%= $counts->{'unclaimed'} %> <%= &subs::ui('without a claim') %><% } %></span></div>
+	<div class="ide_claim_pills" role="tablist" aria-label="<%= &subs::ui('Claim board panels') %>">
+		<button type="button" class="ide_claim_pill is_active" data-claim-pill="claims" role="tab" aria-selected="true" hint="<%= &subs::ui('Claims') %>"><%= &subs::ui('Claims') %></button>
+		<button type="button" class="ide_claim_pill" data-claim-pill="roadmap" role="tab" aria-selected="false" hint="<%= &subs::ui('Roadmap') %>"><%= &subs::ui('Roadmap') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
+		<button type="button" class="ide_claim_pill" data-claim-pill="audit" role="tab" aria-selected="false" hint="<%= &subs::ui('Audit') %>"><%= &subs::ui('Audit') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
 	</div>
-	<% if (@{$overlaps}) { %>
-	<div class="claim_overlaps">
-		<% foreach my $o (@{$overlaps}) { %>
-		<% my $why = join(', ', @{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] }); %>
-		<div class="claim_overlap claim_overlap_<%= $o->{'kind'} %>">
-			<b><%= ($o->{'kind'} // '') eq 'hard' ? &subs::ui('Overlap') : &subs::ui('Shared hot path') %></b>
-			<span><%= $o->{'a_agent'} %> <%= $o->{'a_task'} %> ~ <%= $o->{'b_agent'} %> <%= $o->{'b_task'} %><% if (length $why) { %>: <%= $why %><% } %></span>
+
+	<div class="claim_panel is_active" data-claim-panel="claims" role="tabpanel">
+		<div class="intelligence_metric_row claim_board_counts">
+			<div class="intelligence_metric"><b data-reading="intelligence.claims.active"><%= scalar @{$active} %></b><span><%= &subs::ui('active claims') %></span></div>
+			<div class="intelligence_metric"><b data-reading="intelligence.claims.overlaps"><%= scalar @{$overlaps} %></b><span><%= &subs::ui('overlaps') %></span></div>
+			<div class="intelligence_metric"><b data-reading="intelligence.claims.stale"><%= scalar @{$stale} %></b><span><%= &subs::ui('stale') %></span></div>
+			<div class="intelligence_metric"><b data-reading="intelligence.claims.worktrees"><%= scalar @{$worktrees} %></b><span><%= &subs::ui('worktrees') %><% if (($counts->{'unclaimed'} || 0) > 0) { %> · <%= $counts->{'unclaimed'} %> <%= &subs::ui('without a claim') %><% } %></span></div>
+		</div>
+		<% if (@{$overlaps}) { %>
+		<div class="claim_overlaps">
+			<% foreach my $o (@{$overlaps}) { %>
+			<% my $why = join(', ', @{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] }); %>
+			<div class="claim_overlap claim_overlap_<%= $o->{'kind'} %>">
+				<b><%= ($o->{'kind'} // '') eq 'hard' ? &subs::ui('Overlap') : &subs::ui('Shared hot path') %></b>
+				<span><%= $o->{'a_agent'} %> <%= $o->{'a_task'} %> ~ <%= $o->{'b_agent'} %> <%= $o->{'b_task'} %><% if (length $why) { %>: <%= $why %><% } %></span>
+			</div>
+			<% } %>
+		</div>
+		<% } %>
+		<% if (!@{$active}) { %>
+			<p class="intelligence_empty"><%= &subs::ui('No agent is claiming work right now.') %></p>
+		<% } else { %>
+		<div class="claim_chart" role="img" aria-label="<%= &subs::ui('Claim age against the expiry window') %>">
+			<div class="claim_axis"><span><%= &subs::ui('refreshed') %></span><span><%= &subs::ui('expires') %></span></div>
+			<% foreach my $c (@{$active}) { %>
+			<% my $id = $c->{'id'} // ''; my $pct = $c->{'percent'} // '0'; %>
+			<% my $wt = $c->{'worktree'} // ''; my $wt_name = $wt; $wt_name =~ s{.*/}{}; %>
+			<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>">
+				<div class="claim_row_head">
+					<span class="claim_agent"><%= $c->{'agent'} || &subs::ui('Unknown') %></span>
+					<span class="claim_task"><%= $c->{'task'} || $id %></span>
+					<% if ($hard_ids{$id}) { %><span class="claim_badge claim_badge_hard"><%= &subs::ui('Overlap') %></span><% } elsif ($overlap_ids{$id}) { %><span class="claim_badge"><%= &subs::ui('Hot share') %></span><% } %>
+					<span class="claim_meta_right"><%= $dur->($c->{'age'} || 0) %> / <%= $dur->($ttl) %></span>
+				</div>
+				<div class="claim_bar" title="<%= $dur->($c->{'age'} || 0) %> <%= &subs::ui('since last refresh') %>"><span style="width:<%= $pct %>%"></span></div>
+				<% if (length($c->{'goal'} // '')) { %><div class="claim_goal"><%= $c->{'goal'} %></div><% } %>
+				<% if (length($c->{'next'} // '') || length($c->{'note'} // '')) { %>
+					<div class="claim_meta">
+						<% if (length($c->{'next'} // '')) { %><%= &subs::ui('Next') %>: <%= $c->{'next'} %><% } %>
+						<% if (length($c->{'next'} // '') && length($c->{'note'} // '')) { %> · <% } %>
+						<% if (length($c->{'note'} // '')) { %><%= &subs::ui('Note') %>: <%= $c->{'note'} %><% } %>
+					</div>
+				<% } %>
+				<% if (ref $c->{'paths'} eq 'ARRAY' && @{ $c->{'paths'} }) { %>
+					<div class="claim_paths">
+						<% foreach my $p ( @{ $c->{'paths'} } ) { %><span class="claim_path"><%= $p %></span><% } %>
+					</div>
+				<% } %>
+				<% if (length $wt || length($c->{'branch'} // '')) { %>
+					<div class="claim_meta">
+						<% if (length $wt) { %><%= &subs::ui('Worktree') %>: <%= $wt_name %><% } %>
+						<% if (length $wt && length($c->{'branch'} // '')) { %> · <% } %>
+						<% if (length($c->{'branch'} // '')) { %><%= &subs::ui('Branch') %>: <%= $c->{'branch'} %><% } %>
+					</div>
+				<% } %>
+			</div>
+			<% } %>
+		</div>
+		<% } %>
+		<% if (@{$stale}) { %>
+		<div class="claim_stale">
+			<div class="intelligence_sub"><%= &subs::ui('Stale claims (they do not block a new claim)') %></div>
+			<ul class="intelligence_list">
+				<% foreach my $c (@{$stale}) { %>
+				<li>
+					<span class="intelligence_name"><%= ($c->{'task'} || $c->{'id'} || '?') %> · <%= $c->{'agent'} || &subs::ui('Unknown') %></span>
+					<span><%= ($c->{'stale_kind'} // '') eq 'worktree_gone' ? &subs::ui('worktree gone') : &subs::ui('overdue') %></span>
+				</li>
+				<% } %>
+			</ul>
 		</div>
 		<% } %>
 	</div>
-	<% } %>
-	<% my @jobs_todo = grep { (($_->{'status'} // 'open') eq 'open') } @{$jobs};
-	my @jobs_ongoing = grep { my $s = $_->{'status'} // 'open'; $s ne 'open' && $s ne 'done' } @{$jobs};
-	my @jobs_done = grep { (($_->{'status'} // '') eq 'done') } @{$jobs};
-	my @cols = (
-		{ key => 'todo',    label => &subs::ui('To do'),     jobs => \@jobs_todo },
-		{ key => 'ongoing', label => &subs::ui('Ongoing'),   jobs => \@jobs_ongoing },
-		{ key => 'done',    label => &subs::ui('Completed'), jobs => \@jobs_done },
-	); %>
-	<div class="claim_whiteboard" role="group" aria-label="<%= &subs::ui('Whiteboard') %>">
-		<% foreach my $col (@cols) { %>
-		<div class="wb_col wb_col_<%= $col->{'key'} %>" data-wb-col="<%= $col->{'key'} %>">
-			<div class="wb_col_head"><span><%= $col->{'label'} %></span><span class="wb_count"><%= scalar @{$col->{'jobs'}} %></span></div>
-			<% if (!@{$col->{'jobs'}}) { %>
-			<div class="wb_empty"><%= &subs::ui('Nothing here') %></div>
+
+	<div class="claim_panel" data-claim-panel="roadmap" role="tabpanel">
+		<% my @jobs_todo = grep { (($_->{'status'} // 'open') eq 'open') } @{$jobs};
+		my @jobs_ongoing = grep { my $s = $_->{'status'} // 'open'; $s ne 'open' && $s ne 'done' } @{$jobs};
+		my @jobs_done = grep { (($_->{'status'} // '') eq 'done') } @{$jobs};
+		my @cols = (
+			{ key => 'todo',    label => &subs::ui('To do'),     jobs => \@jobs_todo },
+			{ key => 'ongoing', label => &subs::ui('Ongoing'),   jobs => \@jobs_ongoing },
+			{ key => 'done',    label => &subs::ui('Completed'), jobs => \@jobs_done },
+		); %>
+		<div class="claim_whiteboard" role="group" aria-label="<%= &subs::ui('Whiteboard') %>">
+			<% foreach my $col (@cols) { %>
+			<div class="wb_col wb_col_<%= $col->{'key'} %>" data-wb-col="<%= $col->{'key'} %>">
+				<div class="wb_col_head"><span><%= $col->{'label'} %></span><span class="wb_count"><%= scalar @{$col->{'jobs'}} %></span></div>
+				<% if (!@{$col->{'jobs'}}) { %>
+				<div class="wb_empty"><%= &subs::ui('Nothing here') %></div>
+				<% } %>
+				<% foreach my $j (@{$col->{'jobs'}}) { %>
+				<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
+				<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-status="<%= $st %>" data-vote="<%= $v %>">
+					<div class="wb_card_head">
+						<span class="wb_id"><%= $j->{'id'} %></span>
+						<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
+						<span class="ide_claim_actions">
+							<button type="button" class="ide_claim_vote<%= $v eq 'up' ? ' is_up' : '' %>" data-job-id="<%= $j->{'id'} %>" data-vote="up" data-current-vote="<%= $v %>" aria-pressed="<%= $v eq 'up' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs up') %>" aria-label="<%= &subs::ui('Thumbs up') %>"><%== $thumb_up %></button>
+							<button type="button" class="ide_claim_vote<%= $v eq 'down' ? ' is_down' : '' %>" data-job-id="<%= $j->{'id'} %>" data-vote="down" data-current-vote="<%= $v %>" aria-pressed="<%= $v eq 'down' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs down') %>" aria-label="<%= &subs::ui('Thumbs down') %>"><%== $thumb_down %></button>
+							<button type="button" class="ide_claim_trash" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Double-click to remove this job') %>" aria-label="<%= &subs::ui('Double-click to remove this job') %>"><%== $trash_icon %></button>
+						</span>
+					</div>
+					<div class="wb_title"><%= $j->{'title'} %></div>
+					<% if (ref $j->{'labels'} eq 'ARRAY' && @{ $j->{'labels'} }) { %>
+					<div class="claim_paths"><% foreach my $l (@{ $j->{'labels'} }) { %><span class="claim_path"><%= $l %></span><% } %></div>
+					<% } %>
+					<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
+					<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
+					<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
+				</div>
+				<% } %>
+			</div>
 			<% } %>
-			<% foreach my $j (@{$col->{'jobs'}}) { %>
-			<% my $st = $j->{'status'} // 'open'; %>
-			<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-status="<%= $st %>">
-				<div class="wb_card_head">
+		</div>
+	</div>
+
+	<div class="claim_panel" data-claim-panel="audit" role="tabpanel">
+		<% my @audit_up = grep { ($_->{'vote'} // '') eq 'up' } @{$jobs};
+		my @audit_down = grep { ($_->{'vote'} // '') eq 'down' } @{$jobs};
+		my @audit_mid = grep { my $v = $_->{'vote'} // ''; $v ne 'up' && $v ne 'down' } @{$jobs};
+		my @audit_rows = (@audit_up, @audit_mid, @audit_down); %>
+		<div class="claim_audit_summary">
+			<span><b><%= scalar @{$jobs} %></b> <%= &subs::ui('jobs') %></span>
+			<span class="claim_audit_up"><b><%= scalar @audit_up %></b> <%= &subs::ui('thumbs up') %></span>
+			<span class="claim_audit_mid"><b><%= scalar @audit_mid %></b> <%= &subs::ui('undecided') %></span>
+			<span class="claim_audit_down"><b><%= scalar @audit_down %></b> <%= &subs::ui('thumbs down') %></span>
+		</div>
+		<% if (!@audit_rows) { %>
+			<p class="intelligence_empty"><%= &subs::ui('No jobs to audit.') %></p>
+		<% } %>
+		<div class="claim_audit_list">
+			<% foreach my $j (@audit_rows) { %>
+			<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
+			<div class="claim_audit_row" data-job-id="<%= $j->{'id'} %>" data-vote="<%= $v %>">
+				<div class="claim_audit_head">
 					<span class="wb_id"><%= $j->{'id'} %></span>
 					<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
+					<span class="claim_audit_title"><%= $j->{'title'} %></span>
+					<span class="ide_claim_actions">
+						<button type="button" class="ide_claim_vote<%= $v eq 'up' ? ' is_up' : '' %>" data-job-id="<%= $j->{'id'} %>" data-vote="up" data-current-vote="<%= $v %>" aria-pressed="<%= $v eq 'up' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs up') %>" aria-label="<%= &subs::ui('Thumbs up') %>"><%== $thumb_up %></button>
+						<button type="button" class="ide_claim_vote<%= $v eq 'down' ? ' is_down' : '' %>" data-job-id="<%= $j->{'id'} %>" data-vote="down" data-current-vote="<%= $v %>" aria-pressed="<%= $v eq 'down' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs down') %>" aria-label="<%= &subs::ui('Thumbs down') %>"><%== $thumb_down %></button>
+						<button type="button" class="ide_claim_trash" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Double-click to remove this job') %>" aria-label="<%= &subs::ui('Double-click to remove this job') %>"><%== $trash_icon %></button>
+					</span>
 				</div>
-				<div class="wb_title"><%= $j->{'title'} %></div>
+				<% if (length($j->{'body'} // '')) { %><div class="claim_audit_body"><%= $j->{'body'} %></div><% } %>
 				<% if (ref $j->{'labels'} eq 'ARRAY' && @{ $j->{'labels'} }) { %>
 				<div class="claim_paths"><% foreach my $l (@{ $j->{'labels'} }) { %><span class="claim_path"><%= $l %></span><% } %></div>
+				<% } %>
+				<% if (ref $j->{'paths'} eq 'ARRAY' && @{ $j->{'paths'} }) { %>
+				<div class="claim_paths"><% foreach my $p (@{ $j->{'paths'} }) { %><span class="claim_path"><%= $p %></span><% } %></div>
 				<% } %>
 				<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
 				<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
@@ -84,60 +200,6 @@
 			</div>
 			<% } %>
 		</div>
-		<% } %>
 	</div>
-	<% if (!@{$active}) { %>
-		<p class="intelligence_empty"><%= &subs::ui('No agent is claiming work right now.') %></p>
-	<% } else { %>
-	<div class="claim_chart" role="img" aria-label="<%= &subs::ui('Claim age against the expiry window') %>">
-		<div class="claim_axis"><span><%= &subs::ui('refreshed') %></span><span><%= &subs::ui('expires') %></span></div>
-		<% foreach my $c (@{$active}) { %>
-		<% my $id = $c->{'id'} // ''; my $pct = $c->{'percent'} // '0'; %>
-		<% my $wt = $c->{'worktree'} // ''; my $wt_name = $wt; $wt_name =~ s{.*/}{}; %>
-		<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>">
-			<div class="claim_row_head">
-				<span class="claim_agent"><%= $c->{'agent'} || &subs::ui('Unknown') %></span>
-				<span class="claim_task"><%= $c->{'task'} || $id %></span>
-				<% if ($hard_ids{$id}) { %><span class="claim_badge claim_badge_hard"><%= &subs::ui('Overlap') %></span><% } elsif ($overlap_ids{$id}) { %><span class="claim_badge"><%= &subs::ui('Hot share') %></span><% } %>
-				<span class="claim_meta_right"><%= $dur->($c->{'age'} || 0) %> / <%= $dur->($ttl) %></span>
-			</div>
-			<div class="claim_bar" title="<%= $dur->($c->{'age'} || 0) %> <%= &subs::ui('since last refresh') %>"><span style="width:<%= $pct %>%"></span></div>
-			<% if (length($c->{'goal'} // '')) { %><div class="claim_goal"><%= $c->{'goal'} %></div><% } %>
-			<% if (length($c->{'next'} // '') || length($c->{'note'} // '')) { %>
-				<div class="claim_meta">
-					<% if (length($c->{'next'} // '')) { %><%= &subs::ui('Next') %>: <%= $c->{'next'} %><% } %>
-					<% if (length($c->{'next'} // '') && length($c->{'note'} // '')) { %> · <% } %>
-					<% if (length($c->{'note'} // '')) { %><%= &subs::ui('Note') %>: <%= $c->{'note'} %><% } %>
-				</div>
-			<% } %>
-			<% if (ref $c->{'paths'} eq 'ARRAY' && @{ $c->{'paths'} }) { %>
-				<div class="claim_paths">
-					<% foreach my $p ( @{ $c->{'paths'} } ) { %><span class="claim_path"><%= $p %></span><% } %>
-				</div>
-			<% } %>
-			<% if (length $wt || length($c->{'branch'} // '')) { %>
-				<div class="claim_meta">
-					<% if (length $wt) { %><%= &subs::ui('Worktree') %>: <%= $wt_name %><% } %>
-					<% if (length $wt && length($c->{'branch'} // '')) { %> · <% } %>
-					<% if (length($c->{'branch'} // '')) { %><%= &subs::ui('Branch') %>: <%= $c->{'branch'} %><% } %>
-				</div>
-			<% } %>
-		</div>
-		<% } %>
-	</div>
-	<% } %>
-	<% if (@{$stale}) { %>
-	<div class="claim_stale">
-		<div class="intelligence_sub"><%= &subs::ui('Stale claims (they do not block a new claim)') %></div>
-		<ul class="intelligence_list">
-			<% foreach my $c (@{$stale}) { %>
-			<li>
-				<span class="intelligence_name"><%= ($c->{'task'} || $c->{'id'} || '?') %> · <%= $c->{'agent'} || &subs::ui('Unknown') %></span>
-				<span><%= ($c->{'stale_kind'} // '') eq 'worktree_gone' ? &subs::ui('worktree gone') : &subs::ui('overdue') %></span>
-			</li>
-			<% } %>
-		</ul>
-	</div>
-	<% } %>
 	<% } %>
 </div>

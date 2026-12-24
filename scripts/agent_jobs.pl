@@ -53,6 +53,7 @@ my %opt = (
 	label  => [],
 	paths  => [],
 	status => undef,
+	vote   => undef,
 	id     => undef,
 	claim  => undef,
 	parent => undef,
@@ -70,6 +71,7 @@ GetOptions(
 	'label=s@'      => \$opt{'label'},
 	'paths|path=s@' => \$opt{'paths'},
 	'status=s'      => \$opt{'status'},
+	'vote=s'        => \$opt{'vote'},
 	'id=s'          => \$opt{'id'},
 	'claim=s'       => \$opt{'claim'},
 	'parent=s'      => \$opt{'parent'},
@@ -87,8 +89,10 @@ if    ($cmd eq 'post')               { cmd_post($root, $common) }
 elsif ($cmd eq 'list' || $cmd eq 'jobs') { cmd_list($root, $common) }
 elsif ($cmd eq 'take')               { cmd_take($root, $common) }
 elsif ($cmd eq 'status')             { cmd_status($root, $common) }
+elsif ($cmd eq 'vote')               { cmd_vote($root, $common) }
+elsif ($cmd eq 'delete' || $cmd eq 'remove') { cmd_delete($root, $common) }
 elsif ($cmd eq 'complete' || $cmd eq 'done') { cmd_complete($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status or complete)") }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete or complete)") }
 
 sub usage {
 	my ($code) = @_;
@@ -108,6 +112,8 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl complete --id N [--agent ID] [--json]
   perl scripts/agent_jobs.pl status --id N --status open|claimed|planning|building|testing
                                      [--agent ID] [--json]
+  perl scripts/agent_jobs.pl vote --id N --vote up|down|none [--agent ID] [--json]
+  perl scripts/agent_jobs.pl delete --id N [--json]
 
 Jobs are stored in <git-common-dir>/agent-claims/jobs/, beside the ephemeral
 claim files. Claims still answer who is editing which paths; jobs answer what
@@ -214,6 +220,7 @@ sub write_job {
 		unlink $tmp;
 		fail(2, "cannot rename $tmp: $!");
 	}
+	seq_bump($dir, $j->{'id'});
 	return $path;
 }
 
@@ -242,13 +249,35 @@ sub pad_id {
 }
 
 sub next_job_id {
-	my ($jobs) = @_;
+	my ($jobs, $dir) = @_;
 	my $max = 0;
 	for my $j (@$jobs) {
 		my $n = $j->{'id'};
 		$max = $n if defined $n && $n =~ /^\d+$/ && $n > $max;
 	}
+	if (defined $dir && open(my $fh, '<', "$dir/.seq")) {
+		my $s = <$fh>;
+		close $fh;
+		if (defined $s) { $s =~ s/\s+$//; $max = $s if $s =~ /^\d+$/ && $s > $max; }
+	}
 	return sprintf('%08d', $max + 1);
+}
+
+# Remember the highest id ever written or removed, so a deleted job's id is not
+# handed to the next posted job (a parent link or history could still name it).
+sub seq_bump {
+	my ($dir, $id) = @_;
+	return unless defined $id && $id =~ /^\d+$/;
+	my $cur = 0;
+	if (open(my $in, '<', "$dir/.seq")) {
+		my $s = <$in>;
+		close $in;
+		if (defined $s) { $s =~ s/\s+$//; $cur = $s if $s =~ /^\d+$/; }
+	}
+	return if $cur >= $id;
+	open(my $fh, '>', "$dir/.seq") or return;
+	print $fh $id;
+	close $fh;
 }
 
 sub default_agent {
@@ -412,6 +441,7 @@ sub print_job {
 	if (@{ $j->{'paths'} || [] }) {
 		print '    paths: ', join(', ', @{ $j->{'paths'} }), "\n";
 	}
+	if (defined $j->{'vote'} && length $j->{'vote'}) { print "    vote: $j->{'vote'}\n"; }
 	if (defined $j->{'parent_id'} && length $j->{'parent_id'}) {
 		print '    parent: ' . $j->{'parent_id'};
 		print ' (auto-close with parent)' if $j->{'auto_close_with_parent'};
@@ -462,7 +492,7 @@ sub cmd_post {
 		}
 		my $now  = time;
 		$job = {
-			id          => next_job_id(\@jobs),
+			id          => next_job_id(\@jobs, $jdir),
 			title       => $title,
 			body        => $body,
 			labels      => \@labels,
@@ -704,4 +734,65 @@ sub cmd_complete {
 	if (!$already && defined $job->{'claim_id'} && length $job->{'claim_id'}) {
 		print "  claim $job->{'claim_id'} can be released after the work lands\n";
 	}
+}
+
+sub cmd_vote {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'vote wants --id JOB_ID') unless defined $id;
+	fail(2, 'vote wants --vote up, down or none') unless defined $opt{'vote'} && length $opt{'vote'};
+	my $vote = lc $opt{'vote'};
+	$vote = 'none' if $vote eq 'clear';
+	fail(2, "vote must be up, down or none (got '$vote')")
+		unless $vote eq 'up' || $vote eq 'down' || $vote eq 'none';
+
+	my $job;
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		my $now = time;
+		if ($vote eq 'none') {
+			delete @{$job}{qw(vote voted_by voted_at)};
+		} else {
+			$job->{'vote'}     = $vote;
+			$job->{'voted_by'} = $agent;
+			$job->{'voted_at'} = $now;
+		}
+		$job->{'updated_at'} = $now;
+		write_job($jdir, $job);
+	});
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, vote => ($job->{'vote'} // 'none') }), "\n";
+		return;
+	}
+	print "job $id  vote -> ", ($job->{'vote'} // 'none'), '  ', ($job->{'title'} // ''), "\n";
+}
+
+sub cmd_delete {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'delete wants --id JOB_ID') unless defined $id;
+
+	my $job;
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		seq_bump($jdir, $id);
+		my $path = "$jdir/$id.json";
+		unlink($path) or fail(2, "cannot remove $path: $!");
+	});
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, deleted => $id, title => ($job->{'title'} // '') }), "\n";
+		return;
+	}
+	print "deleted job $id  ", ($job->{'title'} // ''), "\n";
 }

@@ -26,6 +26,8 @@ sub routes {
 	[30859, 'post', '/manager/ide/folder_selector', 'action_30859'],
 	[30875, 'post', '/manager/ide/folder_open', 'action_30875'],
 	[30891, 'post', '/manager/ide/mode', 'action_30891'],
+	[30892, 'post', '/manager/ide/claims/vote', 'action_30892'],
+	[30893, 'post', '/manager/ide/claims/delete', 'action_30893'],
 	[44001, 'get', '/manager/controller', 'action_44001'],
 	[44002, 'get', '/manager/controller/volume', 'action_44002'],
 	[44003, 'post', '/manager/controller/volume', 'action_44003'],

@@ -170,6 +170,13 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `complete --id N` marks it `done` and records the agent, time and originating claim. Repeating
   `complete` is idempotent; a done job is not silently re-taken. Release the file claim through the
   normal landing/release flow; job history persists.
+- **Vote and remove (the auditor).** The IDE Claims pane's pills split **Claims** (live claims),
+  **Roadmap** (the job whiteboard) and **Audit** (every job for review). In Roadmap and Audit each
+  job carries thumbs up/down (`agent_jobs.pl vote --id N --vote up|down|none`, kept on the job as
+  `vote`) and a trash can whose double-click removes the job (`agent_jobs.pl delete --id N`); a
+  removed id is not given to the next posted job (`jobs/.seq`). The person uses the votes to
+  prioritize and the trash to prune work the house does not need; agents keep to the post, take,
+  status and complete commands.
 - **Entanglement is explicit and safe.** Posting accepts `--parent JOB_ID` to link a caveat, risk,
   gap or sub-job to its owning feature job, and `--auto-close` to mark that child as resolved with
   the parent. Completing the parent automatically closes only auto-close children; linked caveats
@@ -179,6 +186,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `auto_closed`, `open_children` and `related_open` for future MCP/UI surfaces.
 - **Current surface:** agents can use the `jawnos_jobs` MCP tool (`list`, `post`, `take`, `status`,
   `complete`, including the `planning`/`building`/`testing` phases), the Coding agent's `job` verb,
+  the house person's Audit panel (thumbs up/down and a double-click trash can),
   `jawnos_run`, or a plain shell (`perl scripts/agent_jobs.pl ...`).
   `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox; the IDE's Claims pane renders the whiteboard (To do, Ongoing with planning/building/testing, Completed). Job files are ignored by claim list, prune and
   release.

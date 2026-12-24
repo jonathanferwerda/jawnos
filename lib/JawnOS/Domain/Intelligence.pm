@@ -353,6 +353,23 @@ my $_claim_token = sub {
 	return join('|', @parts);
 };
 
+# A digest of the job files by name, size and mtime: a post, vote, delete or
+# edit rewrites a job file, so a cached board must not outlive the change.
+my $_jobs_token = sub {
+	my ($dir) = @_;
+	my $jdir = "$dir/jobs";
+	opendir(my $dh, $jdir) or return 'none';
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my @parts;
+	for my $name (@names) {
+		my @st = stat("$jdir/$name");
+		next unless @st;
+		push @parts, $name . ':' . $st[7] . ':' . $st[9];
+	}
+	return join('|', @parts);
+};
+
 # Run the board script in the checkout it belongs to. The script is the single
 # owner of the TTL, stale and overlap rules; GIT_DIR/GIT_WORK_TREE keep it
 # pointed at the right checkout even if this process started elsewhere.
@@ -382,10 +399,10 @@ my $_claim_run = sub {
 	return (ref $raw eq 'HASH') ? $raw : undef;
 };
 
-my $_job_run = sub {
-	my ($repo) = @_;
+my $_job_exec = sub {
+	my ($repo, @argv) = @_;
 	my $script = "$repo->{'root'}/scripts/agent_jobs.pl";
-	return undef unless -f $script;
+	return (1, '', 'no job script') unless -f $script;
 	my $err = gensym;
 	my ($in, $out);
 	my $pid;
@@ -394,9 +411,9 @@ my $_job_run = sub {
 		delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
 		$ENV{'GIT_DIR'} = $repo->{'common'};
 		$ENV{'GIT_WORK_TREE'} = $repo->{'root'};
-		$pid = eval { open3($in, $out, $err, $^X, $script, 'list', '--all', '--json') };
+		$pid = eval { open3($in, $out, $err, $^X, $script, @argv) };
 	}
-	return undef unless $pid;
+	return (1, '', 'could not start agent_jobs.pl') unless $pid;
 	close $in;
 	local $/;
 	my $stdout = <$out> // '';
@@ -404,6 +421,13 @@ my $_job_run = sub {
 	close $out;
 	close $err;
 	waitpid($pid, 0);
+	return ($? >> 8, $stdout, $stderr);
+};
+
+my $_job_run = sub {
+	my ($repo) = @_;
+	my ($rc, $stdout) = $_job_exec->($repo, 'list', '--all', '--json');
+	return undef if $rc != 0 && !length $stdout;
 	my $raw = eval { decode_json($stdout) };
 	return (ref $raw eq 'HASH') ? $raw : undef;
 };
@@ -553,6 +577,9 @@ my $_claim_view = sub {
 			claim_id => $_claim_text->($j->{'claim_id'}),
 			claimed_by => $_claim_text->($j->{'claimed_by'}),
 			completed_by => $_claim_text->($j->{'completed_by'}),
+			vote => $_claim_text->($j->{'vote'}),
+			body => substr($_claim_text->($j->{'body'}), 0, 800),
+			paths => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $j->{'paths'} eq 'ARRAY') ? $j->{'paths'} : [] } ],
 		};
 	}
 	# The whiteboard shows every active job and the newest completed ones; an
@@ -683,6 +710,47 @@ my $_claim_live = sub {
 	return $local;
 };
 
+# A house-side thumb on a job: up or down (none clears it). The job board stays
+# the owner of the file and lock; this only runs its vote command.
+sub intelligence_claim_job_vote {
+	my ($id, $vote) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	$vote = lc(defined $vote && !ref $vote ? "$vote" : '');
+	$vote = 'none' if $vote eq '' || $vote eq 'clear';
+	return { ok => 0, error => 'vote must be up, down or none' }
+		unless $vote eq 'up' || $vote eq 'down' || $vote eq 'none';
+	my $repo = $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my ($rc, $out, $err) = $_job_exec->($repo, 'vote', '--id', $id, '--vote', $vote, '--json');
+	my $ans = eval { decode_json($out) };
+	if ($rc != 0 || ref $ans ne 'HASH' || !$ans->{'ok'}) {
+		$err =~ s/\s+$// if defined $err;
+		return { ok => 0, error => (length($err // '') ? $err : (length($out // '') ? $out : 'could not save the vote')) };
+	}
+	my $job = ref $ans->{'job'} eq 'HASH' ? $ans->{'job'} : {};
+	return { ok => 1, id => ($job->{'id'} // $id), vote => ($job->{'vote'} // 'none') };
+}
+
+# Remove a job from the shared board (the person's trash can). The board script
+# keeps the id from being reused for the next posted job.
+sub intelligence_claim_job_delete {
+	my ($id) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $repo = $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my ($rc, $out, $err) = $_job_exec->($repo, 'delete', '--id', $id, '--json');
+	my $ans = eval { decode_json($out) };
+	if ($rc != 0 || ref $ans ne 'HASH' || !$ans->{'ok'}) {
+		$err =~ s/\s+$// if defined $err;
+		return { ok => 0, error => (length($err // '') ? $err : (length($out // '') ? $out : 'could not remove the job')) };
+	}
+	return { ok => 1, id => ($ans->{'deleted'} // $id) };
+}
+
 # The Agents pill's claim board, read live. raw is a test seam; a normal call
 # reuses the last script answer while the claim files are unchanged and no
 # claim has crossed its TTL or lost its worktree. live => 1 also considers the
@@ -702,7 +770,10 @@ sub intelligence_claim_board {
 		}
 		else {
 			my $dir = (defined $opts{'dir'} && length $opts{'dir'}) ? $opts{'dir'} : $repo->{'dir'};
-			my $token = (defined $dir && -d $dir) ? $_claim_token->($dir) : 'no-dir';
+			my $token = 'no-dir';
+			if (defined $dir && -d $dir) {
+				$token = $_claim_token->($dir) . '|' . $_jobs_token->($dir);
+			}
 			my $entry = $_claim_cache{$dir};
 			my $use_cache = 0;
 			if (ref $entry eq 'HASH' && ($entry->{'token'} // '') eq $token && ($entry->{'ttl'} // -1) == $ttl) {

@@ -1528,6 +1528,46 @@ function ideAgentModeSet(mode) {
 var ideClaimsTimer = null;
 var ideClaimsBusy = false;
 var ideClaimsInterval = 3000;
+var ideClaimsPanel = '';
+var ideClaimsPanelNames = { claims: 1, roadmap: 1, audit: 1 };
+
+// The pill chosen in the Claims pane (Claims, Roadmap or Audit) is kept in this
+// browser so a reload or a poll swap comes back to the same panel.
+function ideClaimsPanelSaved() {
+	if (ideClaimsPanel && ideClaimsPanelNames[ideClaimsPanel]) { return ideClaimsPanel; }
+	var saved = '';
+	try { saved = localStorage.getItem('ide_claims_panel') || ''; } catch (e) {}
+	ideClaimsPanel = ideClaimsPanelNames[saved] ? saved : 'claims';
+	return ideClaimsPanel;
+}
+
+function ideClaimsPanelPaint(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	if (!w.length) { return; }
+	var pane = w.find('#ide_claims');
+	if (!pane.length) { return; }
+	var name = ideClaimsPanelSaved();
+	pane.find('.ide_claim_pill').each(function () {
+		var on = ($(this).attr('data-claim-pill') || '') === name;
+		$(this).toggleClass('is_active', on).attr('aria-selected', on ? 'true' : 'false');
+	});
+	pane.find('.claim_panel').each(function () {
+		$(this).toggleClass('is_active', ($(this).attr('data-claim-panel') || '') === name);
+	});
+}
+
+function ideClaimsPanelSet(name, win) {
+	if (!ideClaimsPanelNames[name]) { return; }
+	ideClaimsPanel = name;
+	try { localStorage.setItem('ide_claims_panel', name); } catch (e) {}
+	ideClaimsPanelPaint(win);
+}
+
+function ideClaimsNudge(win) {
+	if (ideClaimsBusy) { setTimeout(function () { ideClaimsRefresh(win); }, 400); return; }
+	ideClaimsRefresh(win);
+}
 
 function ideClaimsStop() {
 	if (ideClaimsTimer) { clearInterval(ideClaimsTimer); ideClaimsTimer = null; }
@@ -1553,6 +1593,7 @@ function ideClaimsRefresh(win) {
 			if (sig && sig === (target.attr('data-signature') || '')) { return; }
 			target.html(response.html);
 			target.attr('data-signature', sig);
+			ideClaimsPanelPaint(w);
 		},
 		complete: function () { ideClaimsBusy = false; }
 	});
@@ -1563,6 +1604,7 @@ function ideClaimsBoot(win) {
 	if (!w.length) { w = ideFrontWindow(); }
 	if (!w.length || !w.find('#ide_claims').length) { return; }
 	if (ideClaimsTimer) { return; }
+	ideClaimsPanelPaint(w);
 	ideClaimsRefresh(w);
 	ideClaimsTimer = setInterval(function () { ideClaimsRefresh(w); }, ideClaimsInterval);
 }
@@ -1576,6 +1618,60 @@ function ideClaimsPushed(signature) {
 	if (signature && (box.attr('data-signature') || '') === signature) { return; }
 	ideClaimsRefresh(w);
 }
+
+$(document).on('click', '.ide_claim_pill', function (e) {
+	e.preventDefault();
+	ideClaimsPanelSet($(this).attr('data-claim-pill') || 'claims', $(this).closest('.wind'));
+});
+$(document).on('click', '.ide_claim_vote', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	if (btn.data('ide_claim_busy')) { return; }
+	var id = btn.attr('data-job-id') || '';
+	var want = btn.attr('data-vote') || '';
+	if (!id || !want) { return; }
+	var cur = btn.attr('data-current-vote') || '';
+	var vote = cur === want ? 'none' : want;
+	btn.data('ide_claim_busy', 1).prop('disabled', true);
+	$.ajax({
+		url: '/manager/ide/claims/vote',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id, vote: vote },
+		success: function (r) {
+			if (r && r.ok) { ideClaimsNudge(btn.closest('.wind')); }
+		},
+		complete: function () {
+			btn.data('ide_claim_busy', 0).prop('disabled', false);
+		}
+	});
+});
+$(document).on('click', '.ide_claim_trash', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+});
+$(document).on('dblclick', '.ide_claim_trash', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	if (btn.data('ide_claim_busy')) { return; }
+	var id = btn.attr('data-job-id') || '';
+	if (!id) { return; }
+	btn.data('ide_claim_busy', 1).prop('disabled', true);
+	$.ajax({
+		url: '/manager/ide/claims/delete',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id },
+		success: function (r) {
+			if (r && r.ok) { ideClaimsNudge(btn.closest('.wind')); }
+		},
+		complete: function () {
+			btn.data('ide_claim_busy', 0).prop('disabled', false);
+		}
+	});
+});
 
 function ideAgentBoot() {
 	var root = $('#ide_agent');

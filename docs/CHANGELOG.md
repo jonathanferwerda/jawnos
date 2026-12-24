@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7195 - claim board: Claims/Roadmap/Audit pills, job votes and double-click trash
 - v0.1.7194 - engine: jawn-web A3 scroll offsets and overflow clip (scrollLeft/Top, scroll metrics, overflow: clip)
 - v0.1.7193 - engine: jawn-web A6 fourth five slices (sandbox limits/isolation, OS rlimits, guest audit, host launch/spawn)
 - v0.1.7192 - engine: jawn-web five slices (a11y focus nav, audio automation, custom root store, canvas gradients/clip, module live bindings)

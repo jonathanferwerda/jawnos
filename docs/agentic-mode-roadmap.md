@@ -51,7 +51,9 @@ The visible product, using today's run API.
   the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
   pane (`ideClaimsPushed`). Its job board is a whiteboard with To do, Ongoing (planning,
   building, testing) and Completed columns. Agents post discovered work automatically: the Coding
-  agent's `job` verb and the `jawnos_jobs` MCP tool post, phase and complete jobs.
+  agent's `job` verb and the `jawnos_jobs` MCP tool post, phase and complete jobs. The Claims
+  pane's pills split Claims, Roadmap and Audit; each job has thumbs up/down and a double-click
+  trash can (`vote`/`delete`).
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

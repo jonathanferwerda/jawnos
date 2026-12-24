@@ -51,6 +51,22 @@ is($mode_route->[1], 'post', 'the mode route is a POST');
 is($mode_route->[3], 'action_30891', 'the mode route names its action');
 is($mode_route->[0], 30891, 'the mode route keeps its unique id');
 
+my ($vote_route) = grep { ($_->[2] // '') eq '/manager/ide/claims/vote' } @$routes;
+ok($vote_route, 'the job vote route is registered');
+is($vote_route->[1], 'post', 'the vote route is a POST');
+is($vote_route->[3], 'action_30892', 'the vote route names its action');
+is($vote_route->[0], 30892, 'the vote route keeps its unique id');
+my ($del_route) = grep { ($_->[2] // '') eq '/manager/ide/claims/delete' } @$routes;
+ok($del_route, 'the job delete route is registered');
+is($del_route->[1], 'post', 'the delete route is a POST');
+is($del_route->[3], 'action_30893', 'the delete route names its action');
+is($del_route->[0], 30893, 'the delete route keeps its unique id');
+my $vote_action = sub_body($controller, 'action_30892');
+like($vote_action, qr/intelligence_claim_job_vote/, 'the vote action saves through the domain');
+like($vote_action, qr/vote eq 'up' \|\| \$vote eq 'down'/, 'the vote is a closed set');
+my $del_action = sub_body($controller, 'action_30893');
+like($del_action, qr/intelligence_claim_job_delete/, 'the delete action removes through the domain');
+
 # --- the IDE lazy chunk names the new script, after coding.js ----------------
 my $core = source('lib/JawnOS/Manager/Core1_tables_hooks.pm');
 my ($bundle_block) = $core =~ /our \@manager_bundle_files = qw\((.*?)\);/s;
@@ -74,6 +90,9 @@ like($ide, qr/data-signature=/, 'the pane carries the board signature for a no-f
 like($ide, qr/ideClaimsBoot/, 'the template boots the claims poll in claims mode');
 like($ide, qr/claim_whiteboard/, 'the claims pane styles the whiteboard');
 like($ide, qr/\.wb_col/, 'the whiteboard columns are styled');
+like($ide, qr/ide_claim_pills/, 'the claims pane styles the pill row');
+like($ide, qr/\.claim_audit_row/, 'the audit rows are styled');
+like($ide, qr/\.ide_claim_vote/, 'the vote buttons are styled');
 like($ide, qr/data-ide-mode=/, 'the window carries the current mode');
 like($ide, qr/data-ide-folder=/, 'the current folder rides the switch, so the tree is not reset');
 like($ide, qr/hint="Files"/, 'the Files control keeps its on-screen word');
@@ -127,6 +146,11 @@ like($js, qr/function ideClaimsBoot/, 'claims mode boots a board poller');
 like($js, qr/function ideClaimsPushed/, 'a relayed board nudge refreshes an open claims pane');
 like($js, qr{/manager/intelligence/claims}, 'the claims poller reads the shared board route');
 like($js, qr/mode === 'claims'/, 'the post-redraw boot wait handles claims mode');
+like($js, qr/function ideClaimsPanelPaint/, 'the claims pane paints the chosen pill');
+like($js, qr/ideClaimsPanelSet/, 'the pill switch remembers the panel');
+like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
+like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
+like($js, qr/dblclick[^\n]*ide_claim_trash/, 'the trash removes on a double click');
 like($js, qr/host: host/, 'send carries the host');
 like($js, qr/ideAgentHostsShow/, 'the rail fills the machine picker from the roster');
 like($js, qr/change\.ide_agent.*ide_agent_host_pick/, 'changing the picker keeps the chosen host');
@@ -323,6 +347,10 @@ like($help, qr/conversation rail/, 'the IDE topic names the rail');
 like($help, qr/'Files', 'Agent'/, 'the controls list the switch labels');
 like($help, qr/'Files', 'Agent', 'Claims'/, 'the controls list the Claims tab');
 like($help, qr/claim board/i, 'the IDE topic describes the Claims board');
+like($help, qr/'Roadmap', 'Audit'/, 'the controls list the Roadmap and Audit panels');
+like($help, qr/'Thumbs up', 'Thumbs down'/, 'the controls list the thumbs');
+like($help, qr/Double-click to remove this job/, 'the controls name the trash can');
+like($help, qr/Audit lists every job/, 'the help topic explains the Audit panel');
 like($help, qr/The machine this agent runs on/, 'the controls list the machine picker');
 
 done_testing();

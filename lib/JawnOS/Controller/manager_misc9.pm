@@ -1034,6 +1034,47 @@ sub action_30891 {
 	$c->render(json => { ok => 1, mode => $mode });
 }
 
+# POST /manager/ide/claims/vote
+# The house person's thumbs up or down on a job in the IDE's Claims pane, so it
+# can be prioritized in the Audit panel. A vote of none clears it.
+sub action_30892 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $vote = lc($c->param('vote') // '');
+	$vote = 'none' if $vote eq '' || $vote eq 'clear';
+	unless ($id =~ /^\d{1,12}$/ && ($vote eq 'up' || $vote eq 'down' || $vote eq 'none')) {
+		$c->render(json => { ok => 0, error => 'id and vote (up, down or none) are required' }, status => 400);
+		return;
+	}
+	my $r = eval { &subs::intelligence_claim_job_vote($id, $vote) };
+	$r = { ok => 0, error => 'could not save the vote' } unless ref $r eq 'HASH';
+	if ($r->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => { ok => 1, id => ($r->{'id'} // $id), vote => ($r->{'vote'} // $vote) });
+		return;
+	}
+	$c->render(json => { ok => 0, error => ($r->{'error'} // 'could not save the vote') }, status => 400);
+}
+
+# POST /manager/ide/claims/delete
+# Remove a job from the shared board (the Claims pane's trash can, double-click).
+sub action_30893 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	unless ($id =~ /^\d{1,12}$/) {
+		$c->render(json => { ok => 0, error => 'id is required' }, status => 400);
+		return;
+	}
+	my $r = eval { &subs::intelligence_claim_job_delete($id) };
+	$r = { ok => 0, error => 'could not remove the job' } unless ref $r eq 'HASH';
+	if ($r->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => { ok => 1, id => ($r->{'id'} // $id) });
+		return;
+	}
+	$c->render(json => { ok => 0, error => ($r->{'error'} // 'could not remove the job') }, status => 400);
+}
+
 # GET /manager/controller
 # The handheld's home: eight tiles for the apps it is allowed to reach, so the
 # controller opens on a launcher instead of a desk full of windows.

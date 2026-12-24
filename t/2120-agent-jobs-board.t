@@ -330,4 +330,51 @@ my $reopened = json_file("$jobs_dir/$phid.json");
 is($reopened->{status}, 'open', 'reopened job is open');
 ok(!defined $reopened->{completed_by}, 'reopening clears the completed fields');
 
+# 14. Thumbs up/down votes and delete (the audit panel's controls).
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'veto candidate', '--label', 'job', '--agent', 'agent-a');
+is($rc, 0, 'vote job posted');
+my $vid = $JSON->decode($out)->{job}{id};
+
+($rc, $out) = job_cmd($repo, 'vote', '--id', $vid, '--vote', 'up', '--agent', 'agent-a', '--json');
+is($rc, 0, 'vote up succeeds');
+is($JSON->decode($out)->{vote}, 'up', 'the JSON answer names the vote');
+my $voted = json_file("$jobs_dir/$vid.json");
+is($voted->{vote}, 'up', 'the job file carries the up vote');
+is($voted->{voted_by}, 'agent-a', 'the voter is recorded');
+
+($rc, $out) = job_cmd($repo, 'vote', '--id', $vid, '--vote', 'down', '--agent', 'agent-b');
+is($rc, 0, 'vote down succeeds');
+like($out, qr/vote -> down/, 'vote prints the new vote');
+is(json_file("$jobs_dir/$vid.json")->{vote}, 'down', 'the job file carries the down vote');
+
+($rc, $out) = job_cmd($repo, 'vote', '--id', $vid, '--vote', 'none', '--agent', 'agent-b', '--json');
+is($rc, 0, 'vote none clears the vote');
+is($JSON->decode($out)->{vote}, 'none', 'the answer says none');
+ok(!defined json_file("$jobs_dir/$vid.json")->{vote}, 'the cleared vote is gone from the job file');
+
+($rc, $out) = job_cmd($repo, 'vote', '--id', $vid, '--vote', 'sideways', '--agent', 'agent-a');
+is($rc, 2, 'an unknown vote is a usage error');
+($rc, $out) = job_cmd($repo, 'vote', '--id', $vid);
+is($rc, 2, 'vote without a value is a usage error');
+($rc, $out) = job_cmd($repo, 'vote', '--agent', 'agent-a', '--vote', 'up');
+is($rc, 2, 'vote without an id is a usage error');
+
+# 15. delete removes the job and does not hand its id to the next post.
+($rc, $out) = job_cmd($repo, 'list', '--all', '--json');
+my $before_delete = $JSON->decode($out)->{count};
+($rc, $out) = job_cmd($repo, 'delete', '--id', $vid, '--json');
+is($rc, 0, 'delete succeeds');
+is($JSON->decode($out)->{deleted}, $vid, 'delete names the removed id');
+ok(!-f "$jobs_dir/$vid.json", 'the job file is gone');
+($rc, $out) = job_cmd($repo, 'list', '--all', '--json');
+is($JSON->decode($out)->{count}, $before_delete - 1, 'the list loses the deleted job');
+($rc, $out) = job_cmd($repo, 'delete', '--id', $vid);
+is($rc, 1, 'deleting a missing job is refused');
+($rc, $out) = job_cmd($repo, 'delete');
+is($rc, 2, 'delete without an id is a usage error');
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'after delete', '--agent', 'agent-a');
+is($rc, 0, 'a post after a delete succeeds');
+my $after_id = $JSON->decode($out)->{job}{id};
+isnt($after_id, $vid, 'the deleted id is not reused');
+
 done_testing;

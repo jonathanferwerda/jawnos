@@ -79,7 +79,7 @@ subs::preload($_) for qw(
 			{ kind => 'hard', a => '00000001', b => '00000002', paths => [ 'a.js' ], tasks => [] },
 		],
 		jobs => [
-			{ id => '00000007', title => 'fix caveat', status => 'open', labels => [ 'bug', 'caveat' ], parent_id => '00000001', claim_id => undef, claimed_by => undef },
+			{ id => '00000007', title => 'fix caveat', status => 'open', labels => [ 'bug', 'caveat' ], parent_id => '00000001', claim_id => undef, claimed_by => undef, vote => 'up', body => 'preview stays open on timeout', paths => [ 'public/js/camera.js' ] },
 		],
 	};
 	my $board = &subs::intelligence_claim_board(raw => $raw, now => $now, ttl => 12 * 3600);
@@ -100,6 +100,9 @@ subs::preload($_) for qw(
 	is($board->{'jobs'}->[0]{'status'}, 'open', 'job status is carried');
 	is_deeply($board->{'jobs'}->[0]{'labels'}, [ 'bug', 'caveat' ], 'job labels are carried');
 	is($board->{'jobs'}->[0]{'parent_id'}, '00000001', 'job parent link is carried');
+	is($board->{'jobs'}->[0]{'vote'}, 'up', 'job vote is carried');
+	like($board->{'jobs'}->[0]{'body'}, qr/preview stays open/, 'job body is carried for the audit');
+	is_deeply($board->{'jobs'}->[0]{'paths'}, [ 'public/js/camera.js' ], 'job paths are carried for the audit');
 	is($board->{'overlaps'}->[0]->{'a_agent'}, 'zed', 'the overlap labels its first claim');
 	is($board->{'counts'}->{'active'}, 2, 'the active count is carried');
 	is($board->{'counts'}->{'unclaimed'}, 1, 'a worktree with no claim is counted');
@@ -634,6 +637,20 @@ subs::preload($_) for qw(
 	like $partial, qr/'To do'.*'Ongoing'.*'Completed'/s, 'the columns run To do, Ongoing and Completed';
 	like $partial, qr/wb_card/, 'jobs are cards on the whiteboard';
 	like $partial, qr/claim_job_status/, 'job rows carry status classes';
+	like $partial, qr/ide_claim_pill/, 'the claims pane has a pill row';
+	like $partial, qr/data-claim-pill="claims"/, 'the Claims pill exists';
+	like $partial, qr/data-claim-pill="roadmap"/, 'the Roadmap pill exists';
+	like $partial, qr/data-claim-pill="audit"/, 'the Audit pill exists';
+	like $partial, qr/data-claim-panel="claims"/, 'the Claims panel exists';
+	like $partial, qr/data-claim-panel="roadmap"/, 'the Roadmap panel exists';
+	like $partial, qr/data-claim-panel="audit"/, 'the Audit panel exists';
+	like $partial, qr/claim_audit_row/, 'the Audit panel lists jobs for review';
+	like $partial, qr/claim_audit_summary/, 'the audit totals the votes';
+	like $partial, qr/ide_claim_vote/, 'each job has thumbs up/down controls';
+	like $partial, qr/data-vote="up"/, 'the thumb-up control is named';
+	like $partial, qr/data-vote="down"/, 'the thumb-down control is named';
+	like $partial, qr/ide_claim_trash/, 'each job has a trash can control';
+	like $partial, qr/Double-click to remove this job/, 'the trash can explains the double click';
 	like $partial, qr/refreshed.*expires/s, 'the bars name their axis';
 	my $domain = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Intelligence.pm");
 	like $domain, qr/sub intelligence_claim_board/, 'the domain defines the claim board reader';
@@ -642,6 +659,11 @@ subs::preload($_) for qw(
 	like $domain, qr/\$_claim_token/, 'and digests the claim files as a cheap change signal';
 	my $loader = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Loader.pm");
 	like $loader, qr/\bintelligence_claim_board\b/, 'the loader maps the claim board reader';
+	like $domain, qr/sub intelligence_claim_job_vote/, 'the domain defines the job vote';
+	like $domain, qr/sub intelligence_claim_job_delete/, 'the domain defines the job delete';
+	like $domain, qr/\$_jobs_token/, 'the board cache also watches the job files';
+	like $loader, qr/\bintelligence_claim_job_vote\b/, 'the loader maps the job vote';
+	like $loader, qr/\bintelligence_claim_job_delete\b/, 'the loader maps the job delete';
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
 	unlike $tpl, qr/\.claim_board_head/, 'the claim board styles are gone from Intelligence';
 	unlike $tpl, qr/\.claim_bar > span/, 'the bar fill is gone from Intelligence (now the IDE)';
