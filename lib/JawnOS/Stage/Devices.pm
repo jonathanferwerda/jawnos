@@ -36,6 +36,8 @@ use warnings;
 
 use Mojo::JSON qw(decode_json encode_json);
 
+require JawnOS::Stage::Store;
+
 my $SETTING = 'stage_device';
 
 # The table this module owns. It is created lazily and idempotently so a script
@@ -350,24 +352,30 @@ sub stage_device_get {
 	my $key = _key($name);
 	return undef unless length $key;
 
-	my @named = grep { _key($_->{'name'} // '') eq $key } @{ stage_device_list() };
+	my @named = grep { _device_name_matches($_, $key) } @{ stage_device_list() };
 	return undef unless @named;
 
 	my $room_key = _key($room);
 	return $named[0] unless length $room_key;
 
-	my ($exact) = grep { _key($_->{'room'} // '') eq $room_key } @named;
-	return $exact if $exact;
-
-	my %query = map { $_ => 1 } _tokens($room_key);
 	for my $row (@named) {
-		my %have = map { $_ => 1 } _tokens(_key($row->{'room'} // ''));
-		next unless %have;
-		my $scene_subset = !grep { !$query{$_} } keys %have;
-		my $query_subset = !grep { !$have{$_} } keys %query;
-		return $row if $scene_subset || $query_subset;
+		return $row if JawnOS::Stage::Store::stage_room_match($row->{'room'} // '', $room_key);
 	}
 	return undef;
+}
+
+# A device answers to its stored name and to any alias it carries, the device
+# counterpart to the scene alias index.
+sub _device_name_matches {
+	my ($device, $key) = @_;
+	return 0 unless ref $device eq 'HASH' && length $key;
+	return 1 if _key($device->{'name'} // '') eq $key;
+	my $aliases = ref $device->{'aliases'} eq 'ARRAY' ? $device->{'aliases'} : [];
+	for my $alias ( @{ $aliases } ) {
+		next if ref $alias;
+		return 1 if _key($alias) eq $key;
+	}
+	return 0;
 }
 
 # Delete one device by name (optionally narrowed by room) or by uuid. The row
@@ -386,7 +394,7 @@ sub stage_device_delete {
 	_backfill_devices();
 
 	my $deleted = _stage_tombstones();
-	my $rows = eval { &subs::db_query('select uuid, name, room from stage_device order by position, rowid')->hashes } || [];
+	my $rows = eval { &subs::db_query('select uuid, name, room, payload from stage_device order by position, rowid')->hashes } || [];
 	my $row;
 	for my $candidate ( @{ $rows } ) {
 		next unless ref $candidate eq 'HASH';
@@ -394,8 +402,8 @@ sub stage_device_delete {
 			next unless _text($candidate->{'uuid'}) eq $uuid;
 		}
 		else {
-			next unless _key($candidate->{'name'} // '') eq $name;
-			next if length $room && _key($candidate->{'room'} // '') ne $room;
+			next unless _device_name_matches(_device_from_row($candidate), $name);
+			next if length $room && !JawnOS::Stage::Store::stage_room_match($candidate->{'room'} // '', $room);
 		}
 		$row = $candidate;
 		last;
@@ -610,6 +618,25 @@ sub stage_device_save {
 	}
 	elsif ($is_new) {
 		$merged{'capabilities'} = [];
+	}
+
+	# aliases: other names a person may call the device ("the TV"), the device
+	# counterpart to the scene aliases. Stored in the house spelling.
+	if (exists $device->{'aliases'}) {
+		return { ok => 0, error => 'aliases must be a list' }
+			unless ref $device->{'aliases'} eq 'ARRAY';
+		my (@aliases, %seen);
+		for my $raw ( @{ $device->{'aliases'} } ) {
+			next if ref $raw;
+			my $alias = _key($raw);
+			next unless length $alias;
+			next if $seen{$alias}++;
+			push @aliases, $alias;
+		}
+		$merged{'aliases'} = \@aliases;
+	}
+	elsif ($is_new) {
+		$merged{'aliases'} = [];
 	}
 
 	# live state: kept with the definition, but a scene syncs the definition and

@@ -110,6 +110,17 @@ my @SCHEMA = (
 	)',
 	'CREATE INDEX IF NOT EXISTS idx1_stage_device ON stage_device (name, room)',
 	'CREATE INDEX IF NOT EXISTS idx2_stage_device ON stage_device (name)',
+	'CREATE TABLE IF NOT EXISTS stage_room (
+		uuid VARCHAR(255) unique,
+		name VARCHAR(255),
+		payload LONGTEXT,
+		position INTEGER,
+		version INTEGER,
+		updated VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_stage_room ON stage_room (name)',
 );
 
 my $SCHEMA_READY = 0;
@@ -1109,6 +1120,260 @@ sub _run_count {
 	my ($machine) = @_;
 	my $row = eval { &subs::db_query('select count(*) as c from stage_run where machine = ?', $machine)->hash } || {};
 	return 0 + ($row->{'c'} // 0);
+}
+
+# ---------------------------------------------------------------- rooms
+# A room is a named place the house's scenes and devices belong to. It is a
+# definition like a scene or mode: kept for the whole house, keyed by its name,
+# with aliases a person may say ("lounge" -> living_room). `stage_room_match`
+# is the shared matcher the scene alias index and the device lookup both use,
+# so the same words reach the same place.
+
+sub _room_from_row {
+	my ($row) = @_;
+	my $room = _decode_hash($row->{'payload'});
+	$room->{'name'} = $row->{'name'} if defined $row->{'name'} && length $row->{'name'};
+	$room->{'version'} = 0 + $row->{'version'} if defined $row->{'version'} && !ref $row->{'version'};
+	$room->{'updated'} = $row->{'updated'} if defined $row->{'updated'} && length $row->{'updated'};
+	$room->{'aliases'} = [] unless ref $room->{'aliases'} eq 'ARRAY';
+	return $room;
+}
+
+sub _room_row {
+	my ($room, $position) = @_;
+	my %payload = %{ $room };
+	delete @payload{qw(name version updated position uuid server_time ost)};
+	my %row = (
+		name    => $room->{'name'},
+		payload => encode_json(\%payload),
+	);
+	$row{'position'} = $position if defined $position;
+	$row{'version'} = 0 + $room->{'version'} if defined $room->{'version'} && !ref $room->{'version'};
+	$row{'updated'} = $room->{'updated'} if defined $room->{'updated'} && !ref $room->{'updated'} && length $room->{'updated'};
+	return \%row;
+}
+
+sub _room_count {
+	my $row = eval { &subs::db_query('select count(*) as c from stage_room')->hashes->[0] };
+	return $row ? 0 + ($row->{'c'} || 0) : 0;
+}
+
+sub _room_insert {
+	my ($room, $position) = @_;
+	my $row = _room_row($room, $position);
+	$row->{'uuid'} = _uuid();
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_insert('stage_room', $row) ? 1 : 0 } ? 1 : 0;
+}
+
+sub _room_update {
+	my ($room, $name) = @_;
+	my $row = _room_row($room, undef);
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_update('stage_room', $row, { name => $name }) ? 1 : 0 } ? 1 : 0;
+}
+
+sub stage_room_list {
+	_ensure_schema();
+	my $deleted = _stage_tombstones('stage_room');
+	my $rows = eval { &subs::db_query('select * from stage_room order by position, rowid')->hashes } || [];
+	my @rooms;
+	for my $row ( @{ $rows } ) {
+		next if defined $row->{'uuid'} && $deleted->{'uuid'}{ _text($row->{'uuid'}) };
+		push @rooms, _room_from_row($row);
+	}
+	return \@rooms;
+}
+
+# Find a room by its stored name or by one of its aliases.
+sub stage_room_get {
+	my ($name) = @_;
+	my $key = _scene_key($name);
+	return undef unless length $key;
+	my $rooms = stage_room_list();
+	for my $room ( @{ $rooms } ) {
+		return $room if _scene_key($room->{'name'} // '') eq $key;
+	}
+	for my $room ( @{ $rooms } ) {
+		my $aliases = ref $room->{'aliases'} eq 'ARRAY' ? $room->{'aliases'} : [];
+		for my $alias ( @{ $aliases } ) {
+			next if ref $alias;
+			return $room if _scene_key($alias) eq $key;
+		}
+	}
+	return undef;
+}
+
+sub stage_room_save {
+	my ($room) = @_;
+	return { ok => 0, error => 'a room must be an object' } unless ref $room eq 'HASH';
+	my $name = _scene_key($room->{'name'} // '');
+	return { ok => 0, error => 'a room needs a name' } unless length $name;
+
+	_ensure_schema();
+	my $deleted = _stage_tombstones('stage_room');
+	my $rows = eval { &subs::db_query('select * from stage_room order by position, rowid')->hashes } || [];
+	my ($stored_row) = grep {
+		ref $_ eq 'HASH'
+			&& _scene_key($_->{'name'} // '') eq $name
+			&& !(defined $_->{'uuid'} && $deleted->{'uuid'}{ _text($_->{'uuid'}) })
+	} @{ $rows };
+	my $row = $stored_row ? _room_from_row($stored_row) : undef;
+
+	if ($row && defined $room->{'version'} && !ref $room->{'version'}
+		&& defined $row->{'version'} && !ref $row->{'version'}
+		&& 0 + $room->{'version'} != 0 + $row->{'version'}) {
+		return {
+			ok      => 0,
+			stale   => 1,
+			error   => "room '$name' is at version " . (0 + $row->{'version'}),
+			version => 0 + $row->{'version'},
+			room    => $row,
+		};
+	}
+
+	my %merged = $row ? (%{ $row }, %{ $room }) : %{ $room };
+	$merged{'name'} = $name;
+
+	if (exists $room->{'aliases'}) {
+		return { ok => 0, error => 'aliases must be a list' }
+			unless ref $room->{'aliases'} eq 'ARRAY';
+		my (@aliases, %seen);
+		for my $raw ( @{ $room->{'aliases'} } ) {
+			next if ref $raw;
+			my $alias = _scene_key($raw);
+			next unless length $alias;
+			next if $alias eq $name;
+			next if $seen{$alias}++;
+			push @aliases, $alias;
+		}
+		$merged{'aliases'} = \@aliases;
+	}
+	elsif (!$row) {
+		$merged{'aliases'} = [];
+	}
+
+	for my $field (qw(default_scene audio_zone)) {
+		next unless exists $room->{$field};
+		return { ok => 0, error => "the $field must be a name" } if ref $room->{$field};
+		my $value = _scene_key($room->{$field});
+		if (length $value) { $merged{$field} = $value }
+		else               { delete $merged{$field} }
+	}
+
+	$merged{'version'} = $row ? 0 + ($row->{'version'} // 0) + 1 : 1;
+	$merged{'updated'} = _now();
+
+	my $ok = $stored_row
+		? _room_update(\%merged, $name)
+		: _room_insert(\%merged, _room_count());
+	return { ok => 0, error => 'the room could not be saved' } unless $ok;
+	return { ok => 1, room => \%merged, count => _room_count() };
+}
+
+sub stage_room_delete {
+	my ($spec) = @_;
+	$spec = { name => $spec } unless ref $spec eq 'HASH';
+	my $name = _scene_key($spec->{'name'} // '');
+	my $uuid = _text($spec->{'uuid'});
+	return { ok => 0, error => 'a room delete needs a name or a uuid' }
+		unless length $name || length $uuid;
+
+	_ensure_schema();
+	my $deleted = _stage_tombstones('stage_room');
+	my $rows = eval { &subs::db_query('select uuid, name from stage_room order by position, rowid')->hashes } || [];
+	my $row;
+	for my $candidate ( @{ $rows } ) {
+		next unless ref $candidate eq 'HASH';
+		if (length $uuid) {
+			next unless _text($candidate->{'uuid'}) eq $uuid;
+		}
+		else {
+			next unless _scene_key($candidate->{'name'} // '') eq $name;
+		}
+		$row = $candidate;
+		last;
+	}
+
+	unless ($row) {
+		my $held = (length $uuid && $deleted->{'uuid'}{$uuid})
+			|| (length $name && $deleted->{'name'}{$name});
+		return {
+			ok => 1, deleted => 0, already => 1, table => 'stage_room',
+			name => $name, uuid => $uuid, count => _room_count(),
+		} if $held;
+		return { ok => 0, error => length $uuid
+			? 'no stored room has that uuid'
+			: "no room named '$name'" };
+	}
+
+	my $target_uuid = _text($row->{'uuid'});
+	my $target_name = _scene_key($row->{'name'} // '');
+	if (!length $target_uuid) {
+		$target_uuid = _uuid();
+		my $stamped = eval {
+			&subs::db_update('stage_room', { uuid => $target_uuid }, { name => $row->{'name'} });
+		};
+		return { ok => 0, error => 'the room has no uuid to tombstone' } unless $stamped;
+	}
+	return { ok => 0, error => 'the delete could not be recorded for sync' }
+		unless _stage_tombstone('stage_room', $target_uuid, $target_name);
+	my $removed = eval { &subs::db_delete('stage_room', { uuid => $target_uuid }) };
+	return { ok => 0, error => 'the room could not be deleted' } unless $removed;
+	return {
+		ok => 1, deleted => 1, table => 'stage_room',
+		uuid => $target_uuid, name => $target_name, count => _room_count(),
+	};
+}
+
+# Every key a room is known by: the stored name, its aliases, and any other
+# room's keys when this name is one of theirs. A name no room record names
+# answers just its own key.
+sub stage_room_keys {
+	my ($name) = @_;
+	my $key = _scene_key($name);
+	my %keys = length $key ? ($key => 1) : ();
+	return [] unless length $key;
+	my $rooms = stage_room_list();
+	for my $room ( @{ $rooms } ) {
+		next unless ref $room eq 'HASH';
+		my $canonical = _scene_key($room->{'name'} // '');
+		my @aliases = map { !ref $_ ? _scene_key($_) : '' }
+			@{ ref $room->{'aliases'} eq 'ARRAY' ? $room->{'aliases'} : [] };
+		my %all = map { $_ => 1 } grep { length } ($canonical, @aliases);
+		next unless $all{$key};
+		$keys{$_} = 1 for keys %all;
+	}
+	return [ sort keys %keys ];
+}
+
+# Do two room spellings name the same place? A stored room's aliases are the
+# same place as its canonical name; otherwise the house's earlier rule stands -
+# the exact key or one spelling's words contained in the other's. Empty means
+# no narrowing, so an empty second argument matches any room.
+sub stage_room_match {
+	my ($a, $b) = @_;
+	my $ka = _scene_key($a);
+	my $kb = _scene_key($b);
+	return 1 unless length $kb;
+	return 0 unless length $ka;
+	return 1 if $ka eq $kb;
+
+	my $keys_a = stage_room_keys($ka);
+	my $keys_b = stage_room_keys($kb);
+	my %seen_b = map { $_ => 1 } @{ $keys_b };
+	for my $key ( @{ $keys_a } ) {
+		return 1 if $seen_b{$key};
+	}
+
+	my %ta = map { $_ => 1 } grep { length } split /_+/, $ka;
+	my %tb = map { $_ => 1 } grep { length } split /_+/, $kb;
+	return 0 unless %ta && %tb;
+	my $a_subset = !grep { !$tb{$_} } keys %ta;
+	my $b_subset = !grep { !$ta{$_} } keys %tb;
+	return ($a_subset || $b_subset) ? 1 : 0;
 }
 
 1;

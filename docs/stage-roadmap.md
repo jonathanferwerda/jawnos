@@ -154,12 +154,20 @@ A room is a **place** with devices and a default audio zone. It is where a scene
 - A room owns: a display (TV/projector/screens), an audio path (house speakers, receiver, Music
   target), lights, and optional sources.
 
+**Landed 2026-12-24.** A room is a `stage_room` record: a name, its `aliases` (other things a
+person says, such as `lounge` for `living_room`), an optional `default_scene` and `audio_zone`,
+stored house-wide (`stage_room_list/get/save/delete`, `GET /manager/stage/rooms`,
+`POST /manager/stage/room`, delete kind `room`). `stage_room_match` is the one matcher the scene
+alias index and the device lookup both call, so a room alias reaches the stored scene and the
+device in that room; a device may carry its own `aliases` too (`stage_device_get` and
+`stage_device_delete`). The embedded place identity is still not reused; that stays open.
+
 ### 3.2 Device
 
 One controllable thing, with a **driver** and **capabilities**, not a protocol in a scene.
 
 ```
-{ uuid, name, room, kind, driver, host, address, credentials_ref, capabilities, state, position }
+{ uuid, name, room, kind, driver, host, address, credentials_ref, capabilities, aliases, state, position }
 ```
 
 `host` is the machine or board that executes the driver — the laptop with the IR blaster, the
@@ -632,7 +640,8 @@ while an omitted one keeps the older last-writer-wins behavior.
 
 In the tree today: `/manager/stage`, `/manager/stage/run`, `/manager/stage/scenes`,
 `/manager/stage/scene`, `/manager/stage/devices`, `/manager/stage/device`,
-`/manager/stage/device/command` and `/manager/stage/delete`. The state/show/light rows are planned.
+`/manager/stage/device/command`, `/manager/stage/rooms`, `/manager/stage/room` and
+`/manager/stage/delete`. The state/show/light rows are planned.
 
 The Guide gets a small capability set: `run_scene` (write, confirm for the loud ones),
 `scene_state` (read), `devices` (read), `show_go`/`show_back` (write, confirm). It should never
@@ -1073,7 +1082,9 @@ rather than a house remote.
    `stage_scene`/`stage_mode`/`stage_run`/`stage_device` tables, with the old settings rows as a
    backfill. A supplied stale `version` is refused, and scene/mode/device deletes write a durable
    tombstone. Run deletion and per-machine retention (`run_keep`, 1–200, default 20) landed on 2026-12-23; tombstone purge lifetime (when a delete is forgotten after every peer confirms) and the cross-machine run view remain open.
-2. **Rooms:** reuse the embedded proxy/home-plate place identity, or a new Stage room record?
+2. **Rooms:** settled for the first cut (2026-12-24): a new `stage_room` record (name, aliases,
+   default scene, audio zone) is the room model; reusing the embedded proxy/home-plate place
+   identity is still open.
 3. **Receivers:** a generic HTTP command map and the Yamaha YXC adapter have landed; which vendor
    gets the next adapter — Pioneer ISCP, Denon/Marantz, Sonos — or IR only until the second house?
    Deferred: the current inventory (§2.3) has no receiver, so the two TVs are the first network/IR
@@ -1235,8 +1246,10 @@ The remaining work, in order (check an item when it lands):
     send and no store write.
 - [ ] **2. Lighting.** Add the PWM/light cue layer and the lighting engine (DMX/Art-Net/sACN),
   and the next vendor network adapter (Pioneer, Denon/Marantz or Sonos).
-- [ ] **3. Room matcher.** The alias index is in; room and device aliases still need the
-  inventory from §2.3, so “the kitchen” and “watch TV” reach the stored scene.
+- [x] **3. Room matcher (2026-12-24).** The `stage_room` record carries a room's aliases; the
+  shared `stage_room_match` lets a room alias reach the stored scene and device, and a device's
+  own `aliases` names it (`GET /manager/stage/rooms`, `POST /manager/stage/room`, delete kind
+  `room`). The alias index still matches a scene's own words as before.
 - [ ] **4. Cross-machine call fact.** The local gateway status file is landed, but a gateway on
   another machine needs a peer or TCP read. The alarm comes from the clock ring file and the
   padlock from the security row.
@@ -1283,13 +1296,13 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Start-menu app catalogue | `lib/JawnOS/Controller/manager_misc7.pm` (`action_26091`, the built-in fallback), `lib/JawnOS/Controller/apps_misc.pm` (`/apps/start`), `public/js/manager/manager/04_search.js` (the opener), `t/773-start-menu-search.t` |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`) |
-| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |
-| Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network and Yamaha YXC with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md` |
+| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |
+| Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network and Yamaha YXC with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md` |
 | Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC and Sony SIRC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
 | Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js` (index; the page parts are `public/js/manager/stage/01_results.js`, `02_scene_editor.js`, `03_device_editor.js`, `04_wiring.js`), `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |
-| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-safety.t`, `t/stage-run-delete.t` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-rooms.t`, `t/stage-safety.t`, `t/stage-run-delete.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),

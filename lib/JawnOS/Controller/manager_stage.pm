@@ -221,10 +221,14 @@ sub action_53107 {
 		require JawnOS::Stage::Store;
 		$c->render(json => JawnOS::Stage::Store::stage_run_delete($spec));
 	}
+	elsif ($kind eq 'room') {
+		require JawnOS::Stage::Store;
+		$c->render(json => JawnOS::Stage::Store::stage_room_delete($spec));
+	}
 	else {
 		$c->render(json => {
 			ok    => 0,
-			error => "unknown kind '$kind' (scene, mode, device or run)",
+			error => "unknown kind '$kind' (scene, mode, device, run or room)",
 		});
 	}
 }
@@ -446,6 +450,38 @@ sub action_53119 {
 		pin          => &stage_param($c, 'pin'),
 		ms           => &stage_param($c, 'ms'),
 	}));
+}
+
+# GET /manager/stage/rooms
+#
+# The stored room records: a house-wide name, its aliases and the default scene
+# or audio zone it names. An empty room registry is a valid answer; the alias
+# matcher falls back to the scenes' own room words when no room is stored.
+sub action_53120 {
+	my $c = shift;
+	require JawnOS::Stage::Store;
+	my $rooms = JawnOS::Stage::Store::stage_room_list();
+	$c->render(json => {
+		ok    => 1,
+		rooms => $rooms,
+		count => scalar @{ $rooms },
+	});
+}
+
+# POST /manager/stage/room
+#
+# Save one room as a JSON object in the `room` field. The store validates the
+# name, aliases and version; a partial save keeps the fields it does not name.
+sub action_53121 {
+	my $c = shift;
+	my $raw = $c->param('room');
+	my $room = defined $raw && !ref $raw ? eval { decode_json($raw) } : undef;
+	if (ref $room ne 'HASH') {
+		$c->render(json => { ok => 0, error => 'the room must be a JSON object' });
+		return;
+	}
+	require JawnOS::Stage::Store;
+	$c->render(json => JawnOS::Stage::Store::stage_room_save($room));
 }
 
 # The page's one sentence about the last run. A run is the stored record the

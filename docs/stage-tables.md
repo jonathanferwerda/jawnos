@@ -1,6 +1,6 @@
 # Stage tables
 
-Stage's scenes, modes, runs and devices live in four real tables, and the
+Stage's scenes, modes, runs, devices and rooms live in five real tables, and the
 remote-code catalogue in two more. This replaced the first cut, which kept each
 collection as one JSON value on the `settings` table (`docs/stage-roadmap.md`
 §10.1 allowed that cut and named the migration). The public API is unchanged, so
@@ -14,9 +14,11 @@ no caller moved:
 | `stage_run_list` / `save` / `delete` | this machine's run history and its durable delete |
 | `stage_run_keep` / `stage_run_keep_set` | read/set the bounded per-machine retention (`run_keep`, 1–200, default 20) |
 | `stage_device_list` / `get` / `save` / `delete` | device registry, lookup, create/update, delete |
+| `stage_room_list` / `get` / `save` / `delete` | room records, lookup by name or alias, create/update, delete |
+| `stage_room_match` / `stage_room_keys` | the shared room matcher and the keys a room is known by |
 | `stage_store_machine` | the signatorial a run belongs to |
 
-Scene, mode and device functions live in `lib/JawnOS/Stage/Store.pm`, except the
+Scene, mode, run and room functions live in `lib/JawnOS/Stage/Store.pm`, except the
 device registry, which is `lib/JawnOS/Stage/Devices.pm`; that module owns the
 `stage_device` table and creates it lazily the same way.
 
@@ -38,6 +40,8 @@ stage_run  (uuid, scene, room, mode, requested, started, finished, ok,
             resolved, steps, result, machine, server_time, ost)
 stage_device(uuid, name, room, kind, driver, payload, position,
             version, updated, server_time, ost)
+stage_room  (uuid, name, payload, position, version, updated,
+            server_time, ost)
 stage_code_source(uuid, id, source, brand, kind, model, url, note,
                   updated, server_time, ost)
 stage_remote_code(uuid, source_uuid, source, brand, kind, model,
@@ -61,6 +65,8 @@ stage_remote_code(uuid, source_uuid, source, brand, kind, model,
   field this slice does not know, so `remotes`, `edt`, `chip_id`, `relay_host`,
   `sound_kind` and the network driver's `protocol`/`commands`/`headers` survive a
   save and a read untouched. The row's own uuid is storage identity.
+- `stage_room.payload` is the room hash minus the columns above: `aliases` (house-spelling
+  keys, the room name itself dropped), `default_scene`, `audio_zone` and any later field.
 - `stage_code_source` is one online catalogue row: a brand/kind/model and the
   public file's `url` (empty for a pasted set). `stage_remote_code` is its
   parsed NEC buttons, keyed by `source_uuid`; the `seq` is the frame the watch
@@ -69,7 +75,7 @@ stage_remote_code(uuid, source_uuid, source, brand, kind, model,
 
 Indexes: `idx1_stage_scene (name, room)`, `idx1_stage_mode (name)`,
 `idx1_stage_run (machine, started)`, `idx1_stage_device (name, room)`,
-`idx2_stage_device (name)`, `idx1_stage_code_source (brand, kind, model)`,
+`idx2_stage_device (name)`, `idx1_stage_room (name)`, `idx1_stage_code_source (brand, kind, model)`,
 `idx2_stage_code_source (id)`, `idx1_stage_remote_code (brand, kind, model)` and
 `idx2_stage_remote_code (source_uuid)`.
 
@@ -78,8 +84,8 @@ Indexes: `idx1_stage_scene (name, room)`, `idx1_stage_mode (name)`,
 Definitions are house-wide; a run is per machine. `stage_run_list` filters
 `machine = stage_store_machine()`, orders newest first
 (`coalesce(cast(started as integer), 0) desc, rowid desc`), and `stage_run_save`
-trims that machine's history to the newest 20, deleting older rows. Devices are
-house-wide and ordered by `position, rowid`.
+trims that machine's history to the newest 20, deleting older rows. Devices and
+rooms are house-wide and ordered by `position, rowid`.
 
 ## Sync
 
@@ -88,7 +94,7 @@ in `lib/JawnOS/Domain/Migrations.pm`. They carry `server_time`, which is the onl
 predicate `sync_table_list` uses, so the ordinary sync rail discovers them
 automatically. There is no separate sync list to edit, and no entry in
 `$gb::forbidden`. `t/748-stage-tables.t` pins the columns, the indexes and the
-sync discovery for all four tables.
+sync discovery for all five tables.
 
 `JawnOS::Stage::Store` and `JawnOS::Stage::Devices` also create their tables
 lazily (`CREATE TABLE IF NOT EXISTS`, same statements) so a script or a test that
@@ -106,17 +112,18 @@ runs before the boot migration still works.
 - A save that names a `version` the stored row has left is refused without
   writing: `{ ok => 0, stale => 1, error, version, scene|mode|device }`. A save
   that omits `version` keeps the old last-writer-wins behaviour. A new row starts
-  at version 1. This applies to scenes, modes and devices.
+  at version 1. This applies to scenes, modes, devices and rooms.
 
 ## Delete and tombstones
 
 Each delete sits behind the same table-backed API: `stage_scene_delete`,
-`stage_mode_delete` and `stage_run_delete` in `lib/JawnOS/Stage/Store.pm`, and `stage_device_delete` in
+`stage_mode_delete`, `stage_run_delete` and `stage_room_delete` in `lib/JawnOS/Stage/Store.pm`, and `stage_device_delete` in
 `lib/JawnOS/Stage/Devices.pm`, reached through
-`POST /manager/stage/delete` (`kind` = `scene`/`mode`/`device`/`run`, plus `name` or
+`POST /manager/stage/delete` (`kind` = `scene`/`mode`/`device`/`run`/`room`, plus `name` or
 `uuid`, and an optional `room`). A run is deleted by `uuid` on this machine only. The page itself is unchanged.
 
-- The target is found by `uuid`, or by name; a room narrows a scene or device.
+- The target is found by `uuid`, or by name; a room narrows a scene or device by the shared room
+  matcher, so a room alias matches; a device also answers to its own `aliases`.
 - The delete writes a durable `single` tombstone into `sync_log`
   (`tbl` = the Stage table, `app` = `stage`, `uuid`, `scope` = `single`, and the
   stored name in `additional`) **before** removing the row. The merge in

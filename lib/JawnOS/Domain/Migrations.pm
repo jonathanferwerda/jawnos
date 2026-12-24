@@ -1510,6 +1510,17 @@ FROM scored},
 		)',
 		'create index if not exists idx1_stage_device on stage_device (name, room)',
 		'create index if not exists idx2_stage_device on stage_device (name)',
+		'create table if not exists stage_room (
+			uuid VARCHAR(255) unique,
+			name VARCHAR(255),
+			payload LONGTEXT,
+			position INTEGER,
+			version INTEGER,
+			updated VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_stage_room on stage_room (name)',
 		# The online remote-code catalogue (a source file per brand/kind/model)
 		# and the parsed NEC buttons, kept so a brand or type can be searched
 		# and imported without a second network call.

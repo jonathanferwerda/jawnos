@@ -54,16 +54,8 @@ sub _tokens {
 # long as one spelling's words contain the other's. Empty means no narrowing.
 sub _room_matches {
 	my ($scene_room, $room_key) = @_;
-	return 1 unless length $room_key;
-	return 0 unless length $scene_room;
-	return 1 if $scene_room eq $room_key;
-
-	my %scene = map { $_ => 1 } _tokens($scene_room);
-	my %query = map { $_ => 1 } _tokens($room_key);
-	return 0 unless %scene && %query;
-	my $scene_subset = !grep { !$query{$_} } keys %scene;
-	my $query_subset = !grep { !$scene{$_} } keys %query;
-	return ($scene_subset || $query_subset) ? 1 : 0;
+	require JawnOS::Stage::Store;
+	return JawnOS::Stage::Store::stage_room_match($scene_room, $room_key);
 }
 
 sub _match {
@@ -104,9 +96,15 @@ sub stage_scene_alias_list {
 			push @aliases, $key;
 		}
 
+		my $room_aliases = [];
+		my $room_keys = eval { JawnOS::Stage::Store::stage_room_keys($scene->{'room'} // '') };
+		$room_aliases = [ grep { defined $_ && !ref $_ && length $_ } @{ $room_keys } ]
+			if ref $room_keys eq 'ARRAY';
+
 		push @entries, {
 			name    => $name,
 			room    => _key($scene->{'room'}),
+			room_aliases => $room_aliases,
 			aliases => \@aliases,
 			order   => $order++,
 			scene   => $scene,
@@ -147,6 +145,7 @@ sub stage_scene_resolve {
 		$in_name{$_}++ for _tokens($entry->{'name'});
 		$in_name{$_}++ for map { _tokens($_) } @{ $entry->{'aliases'} };
 		$in_room{$_}++ for _tokens($entry->{'room'});
+		$in_room{$_}++ for map { _tokens($_) } @{ $entry->{'room_aliases'} || [] };
 
 		my $name_hits = grep { $in_name{$_} } @meaningful;
 		my %matched;
@@ -185,7 +184,8 @@ sub stage_scene_resolve {
 	if (length($needle) >= 3 && !$STOP_WORD{$needle}) {
 		for my $entry (@candidate) {
 			for my $hay (_text($entry->{'name'}), _text($entry->{'room'}),
-				map { _text($_) } @{ $entry->{'aliases'} }) {
+				map { _text($_) } @{ $entry->{'aliases'} },
+				map { _text($_) } @{ $entry->{'room_aliases'} || [] }) {
 				next unless length $hay;
 				$hay =~ s/_/ /g;
 				return _match($entry, 'substring') if index($hay, $needle) >= 0;

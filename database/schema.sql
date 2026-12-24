@@ -1214,6 +1214,21 @@ CREATE TABLE IF NOT EXISTS stage_device (
 CREATE INDEX IF NOT EXISTS idx1_stage_device ON stage_device (name, room);
 CREATE INDEX IF NOT EXISTS idx2_stage_device ON stage_device (name);
 
+-- Stage's rooms: a named place, its aliases and its default scene or audio zone.
+-- Definitions are house-wide; the JSON payload carries the aliases and any later
+-- field, while the name and the version pair are the query keys.
+CREATE TABLE IF NOT EXISTS stage_room (
+	uuid VARCHAR(255) unique,
+	name VARCHAR(255),
+	payload LONGTEXT,
+	position INTEGER,
+	version INTEGER,
+	updated VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_stage_room ON stage_room (name);
+
 -- The online remote-code catalogue and its parsed buttons. A source row names a
 -- public code file (IRDB CSV or LIRC XML); the code rows are the parsed NEC
 -- buttons, stored once so a brand/type can be searched and imported without a
