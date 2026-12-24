@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7230 - engine: jawn-web A5 next five slices (content-encoding gzip/deflate, fetch binary bodies, fetch options + sendBeacon, Cache Storage persistence, windows-1252/UTF-16 TextDecoder)
 - v0.1.7229 - engine: jawn-web A4.8.3 native jQuery Ajax and Deferred
 - v0.1.7228 - guide: record a waiting reconcile line from the speech bubble with named app and vendor
 - v0.1.7227 - roadmap slices: prompt builder and coding thread start

@@ -1972,3 +1972,39 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   the staged manifest's digest and size before activating, refusing a
   mismatch with `UpdateError::ArtifactMismatch` and leaving the staged build
   in place. Tests: crate `update` tests and `t/2154-jawn-web-a6-slices-9.t`.
+
+### A5 next five slices landed 2026-12-24
+
+- **A5 HTTP content-encoding decoding landed 2026-12-24:**
+  `net/content_encoding.rs` inflates gzip (CRC-32 + ISIZE) and deflate (zlib
+  or raw, Adler-32) dependency-free; `Network::fetch` advertises
+  `Accept-Encoding: gzip, deflate`, decodes the body before the cache, page or
+  download manager see it, drops `Content-Encoding`/`Content-Length`, refuses
+  a decoded body over the response cap and treats `accept-encoding` as a
+  forbidden page request header. Tests: crate `net::content_encoding` tests,
+  `gzip_responses_are_decoded_and_headers_dropped_before_the_page`, and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 fetch binary response bodies landed 2026-12-24:** `FETCH_SHIM_JS` adds
+  `response.arrayBuffer()`/`response.blob()` over `__jawn_fetch_body_b64`.
+  Tests: `fetch_binary_body_and_send_beacon_cross_the_seam` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 fetch request options and AbortController landed 2026-12-24:**
+  `credentials`/`mode`/`redirect` map onto the `__jawn_fetch` arguments and
+  `AbortController`/`AbortSignal` are installed, refusing an aborted signal
+  before the request is sent. Tests:
+  `fetch_host_function_maps_credentials_mode_and_redirect_options` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 `navigator.sendBeacon` landed 2026-12-24:** `__jawn_send_beacon` posts
+  with credentials through the fetch policy and returns a boolean. Tests: the
+  integration binary/beacon test and `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 Cache Storage persistence landed 2026-12-24:** `CacheStorage::save_to_path`/
+  `load_from_path` round-trip origins, caches, status, headers and bodies
+  (`JWCS1`), refusing a corrupt file without touching live state. Tests:
+  `cache_storage_persists_to_disk_and_refuses_corrupt_files` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 windows-1252 and UTF-16 `TextDecoder` landed 2026-12-24:** the
+  `windows-1252` C1 range and `utf-16`/`utf-16le`/`utf-16be` (BOM sniff,
+  surrogate pairs, odd-length refusal) decode in `encoding.rs`. Tests:
+  `windows_1252_decodes_the_c1_range_and_utf16_both_orders` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+

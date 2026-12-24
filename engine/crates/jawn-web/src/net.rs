@@ -7,9 +7,13 @@
 //! `NativeTlsTransport` for `https://`, and platform sockets plug in behind the
 //! same trait. `HttpCache` supplies fresh entries and `304` revalidation.
 //! `HttpRequest::to_http1` and `HttpResponse::parse_http1` implement the
-//! HTTP/1.1 wire format (Content-Length and chunked bodies). Host functions
-//! `__jawn_fetch*` plus `FETCH_SHIM_JS` expose a basic `fetch` to page script
-//! through the `JsRuntime` seam.
+//! HTTP/1.1 wire format (Content-Length and chunked bodies). `gzip` and
+//! `deflate` response bodies are decoded by `net/content_encoding.rs` before
+//! the page, cache or download manager see them. Host functions `__jawn_fetch*`
+//! plus `FETCH_SHIM_JS` expose a basic `fetch` to page script through the
+//! `JsRuntime` seam.
+
+mod content_encoding;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -29,6 +33,10 @@ pub const MAX_REDIRECTS: usize = 20;
 
 /// Maximum response size the plain-HTTP transport buffers (headers + body).
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The `Accept-Encoding` value the engine advertises on every fetch; the
+/// encodings in this list are decoded before page script sees a body.
+pub const ACCEPT_ENCODING: &str = "gzip, deflate";
 
 /// JavaScript that installs a basic `fetch` returning an immediately resolved
 /// response object over the `__jawn_fetch*` host functions.
@@ -115,9 +123,31 @@ pub const FETCH_SHIM_JS: &str = r#"
     }
     return headers;
   }
-  function responseObject(status, text, url) {
+  function bytesFromBase64(text) {
+    var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var clean = String(text || "").replace(/[^A-Za-z0-9+/=]/g, "");
+    var out = [];
+    for (var i = 0; i + 3 < clean.length; i += 4) {
+      var c0 = B64.indexOf(clean.charAt(i));
+      var c1 = B64.indexOf(clean.charAt(i + 1));
+      var c2 = clean.charAt(i + 2) === "=" ? 0 : B64.indexOf(clean.charAt(i + 2));
+      var c3 = clean.charAt(i + 3) === "=" ? 0 : B64.indexOf(clean.charAt(i + 3));
+      if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) { return []; }
+      var combined = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+      out.push((combined >> 16) & 255);
+      if (clean.charAt(i + 2) !== "=") { out.push((combined >> 8) & 255); }
+      if (clean.charAt(i + 3) !== "=") { out.push(combined & 255); }
+    }
+    return out;
+  }
+  function responseObject(status, text, url, bodyBase64) {
     var headers = responseHeaders();
     var used = false;
+    var encoded = bodyBase64 === undefined || bodyBase64 === null ? "" : String(bodyBase64);
+    function bytes() {
+      used = true;
+      return bytesFromBase64(encoded);
+    }
     return {
       ok: status >= 200 && status < 300,
       status: status,
@@ -129,10 +159,97 @@ pub const FETCH_SHIM_JS: &str = r#"
       get bodyUsed() { return used; },
       text: function () { used = true; return Promise.resolve(text); },
       json: function () { used = true; return Promise.resolve(JSON.parse(text)); },
-      clone: function () { return responseObject(status, text, url); }
+      arrayBuffer: function () {
+        var raw = bytes();
+        if (typeof Uint8Array !== "undefined") {
+          var view = new Uint8Array(raw.length);
+          for (var i = 0; i < raw.length; i++) { view[i] = raw[i]; }
+          return Promise.resolve(view.buffer);
+        }
+        return Promise.resolve(raw);
+      },
+      blob: function () {
+        var raw = bytes();
+        var type = String(headers.get("content-type") || "");
+        if (typeof Blob !== "undefined") {
+          return Promise.resolve(new Blob([ raw ], { type: type }));
+        }
+        return Promise.resolve({
+          size: raw.length,
+          type: type,
+          arrayBuffer: function () {
+            var view = new Uint8Array(raw.length);
+            for (var i = 0; i < raw.length; i++) { view[i] = raw[i]; }
+            return Promise.resolve(view.buffer);
+          }
+        });
+      },
+      clone: function () { return responseObject(status, text, url, encoded); }
     };
   }
   globalThis.Headers = Headers;
+  function AbortSignal(controller) {
+    this.aborted = false;
+    this.reason = undefined;
+    this.onabort = null;
+    this._listeners = [];
+    this._controller = controller;
+  }
+  AbortSignal.prototype.addEventListener = function (type, fn) {
+    if (type === "abort" && typeof fn === "function") { this._listeners.push(fn); }
+  };
+  AbortSignal.prototype.removeEventListener = function (type, fn) {
+    if (type !== "abort") { return; }
+    var index = this._listeners.indexOf(fn);
+    if (index >= 0) { this._listeners.splice(index, 1); }
+  };
+  AbortSignal.prototype.throwIfAborted = function () {
+    if (this.aborted) { throw this.reason || abortError(); }
+  };
+  AbortSignal.prototype._abort = function (reason) {
+    if (this.aborted) { return; }
+    this.aborted = true;
+    this.reason = reason === undefined ? abortError() : reason;
+    var event = { type: "abort", target: this, currentTarget: this };
+    if (typeof this.onabort === "function") { this.onabort.call(this, event); }
+    for (var i = 0; i < this._listeners.length; i++) { this._listeners[i].call(this, event); }
+  };
+  function abortError() {
+    var error = new Error("The operation was aborted.");
+    error.name = "AbortError";
+    return error;
+  }
+  function AbortController() {
+    this.signal = new AbortSignal(this);
+  }
+  AbortController.prototype.abort = function (reason) {
+    this.signal._abort(reason);
+  };
+  globalThis.AbortController = AbortController;
+  globalThis.AbortSignal = AbortSignal;
+  function fetchOptions(options) {
+    var credentials = options.credentials === undefined ? "same-origin" : String(options.credentials);
+    if (credentials !== "omit" && credentials !== "same-origin" && credentials !== "include") {
+      throw new Error("invalid fetch credentials: " + credentials);
+    }
+    var mode = options.mode === undefined ? "cors" : String(options.mode);
+    if (mode !== "cors" && mode !== "no-cors" && mode !== "same-origin") {
+      throw new Error("invalid fetch mode: " + mode);
+    }
+    var redirect = options.redirect === undefined ? "follow" : String(options.redirect);
+    if (redirect !== "follow" && redirect !== "error" && redirect !== "manual") {
+      throw new Error("invalid fetch redirect: " + redirect);
+    }
+    if (options.signal !== undefined && options.signal !== null) {
+      if (typeof options.signal !== "object" || typeof options.signal.aborted !== "boolean") {
+        throw new Error("fetch signal must be an AbortSignal");
+      }
+      if (options.signal.aborted) {
+        throw options.signal.reason || abortError();
+      }
+    }
+    return [ credentials, mode, redirect ];
+  }
   globalThis.fetch = function (input, options) {
     options = options || {};
     var target = (input !== null && typeof input === "object" && input.url !== undefined)
@@ -143,6 +260,7 @@ pub const FETCH_SHIM_JS: &str = r#"
       ? ""
       : String(options.body);
     try {
+      var selected = fetchOptions(options);
       __jawn_fetch_clear_headers();
       var headers = normalizeHeaders(options.headers);
       for (var i = 0; i < headers.length; i++) {
@@ -150,13 +268,40 @@ pub const FETCH_SHIM_JS: &str = r#"
           throw new Error("refused request header " + headers[i][0]);
         }
       }
-      var status = __jawn_fetch(method, target, body);
-      return Promise.resolve(responseObject(status, String(__jawn_fetch_body()), String(__jawn_fetch_url())));
+      var status = __jawn_fetch(method, target, body, selected[0], selected[1], selected[2]);
+      return Promise.resolve(responseObject(status, String(__jawn_fetch_body()), String(__jawn_fetch_url()), String(__jawn_fetch_body_b64())));
     } catch (error) {
       __jawn_fetch_clear_headers();
       return Promise.reject(error);
     }
   };
+  if (typeof globalThis.navigator === "undefined" || globalThis.navigator === null) {
+    globalThis.navigator = {};
+  }
+  var sendBeaconFn = function (url, data) {
+    var payload = (data === undefined || data === null) ? "" : String(data);
+    try {
+      return !!__jawn_send_beacon(String(url), payload);
+    } catch (error) {
+      return false;
+    }
+  };
+  var nav = globalThis.navigator;
+  if (!nav.sendBeacon) { nav.sendBeacon = sendBeaconFn; }
+  // Keep sendBeacon when a later shim (the DOM shim) replaces navigator.
+  try {
+    Object.defineProperty(globalThis, "navigator", {
+      get: function () { return nav; },
+      set: function (value) {
+        nav = (value === undefined || value === null) ? {} : value;
+        if (!nav.sendBeacon) { nav.sendBeacon = sendBeaconFn; }
+      },
+      enumerable: true,
+      configurable: true
+    });
+  } catch (error) {
+    if (!nav.sendBeacon) { nav.sendBeacon = sendBeaconFn; }
+  }
 })();
 "#;
 
@@ -447,6 +592,7 @@ pub enum NetError {
     PreflightBlocked { origin: String, url: String, reason: String },
     Redirect(String),
     TooManyRedirects(String),
+    ContentEncoding(String),
     Transport(String),
     Http(String),
 }
@@ -478,6 +624,9 @@ impl fmt::Display for NetError {
             NetError::Redirect(url) => write!(f, "redirect refused for {url}"),
             NetError::TooManyRedirects(url) => {
                 write!(f, "more than {MAX_REDIRECTS} redirects fetching {url}")
+            }
+            NetError::ContentEncoding(message) => {
+                write!(f, "content encoding error: {message}")
             }
             NetError::Transport(message) => write!(f, "transport error: {message}"),
             NetError::Http(message) => write!(f, "HTTP error: {message}"),
@@ -903,6 +1052,28 @@ impl Network {
         *self.last.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(response.clone());
     }
 
+    /// Decode a `Content-Encoding: gzip`/`deflate` body in place, bounded by the
+    /// page's response-byte cap (or the transport's hard limit), then drop the
+    /// encoding and compressed-length headers so page script sees the decoded
+    /// bytes and the decoded size.
+    fn decode_content_encoding(&self, response: &mut HttpResponse) -> Result<(), NetError> {
+        let Some(encoding) = response.headers.get("content-encoding").map(str::to_string) else {
+            return Ok(());
+        };
+        if encoding.trim().is_empty() || encoding.eq_ignore_ascii_case("identity") {
+            return Ok(());
+        }
+        let cap = self.max_response_bytes();
+        let limit = if cap > 0 { cap } else { MAX_RESPONSE_BYTES };
+        let decoded = content_encoding::decode_body(&encoding, &response.body, limit)
+            .map_err(NetError::ContentEncoding)?;
+        response.body = decoded;
+        response.headers.remove("content-encoding");
+        response.headers.remove("content-length");
+        self.check_response_cap(response)?;
+        Ok(())
+    }
+
     pub fn last_response(&self) -> Option<HttpResponse> {
         self.last
             .lock()
@@ -954,6 +1125,9 @@ impl Network {
         }
         if !base_headers.contains("user-agent") {
             base_headers.insert("user-agent", "jawn-web/0.1");
+        }
+        if !base_headers.contains("accept-encoding") {
+            base_headers.insert("accept-encoding", ACCEPT_ENCODING);
         }
         if body.is_some() && !base_headers.contains("content-type") {
             base_headers.insert("content-type", "text/plain;charset=UTF-8");
@@ -1117,6 +1291,9 @@ impl Network {
                     self.check_response_cap(&response)?;
                 }
             }
+            if !response.is_redirect() && method != "HEAD" {
+                self.decode_content_encoding(&mut response)?;
+            }
             check_cors(init, same_origin, page_origin, &target_origin, &response)?;
             if method == "GET" && !response.is_redirect() && !response.from_cache {
                 self.cache.store(&request, &response, now);
@@ -1227,6 +1404,8 @@ impl Network {
         let network = self.clone();
         let page_url = page_url.to_string();
         let jar = cookies.clone();
+        let beacon_page = page_url.clone();
+        let beacon_jar = cookies.clone();
         runtime.define_host_function(
             "__jawn_fetch",
             Box::new(move |args| {
@@ -1241,6 +1420,21 @@ impl Network {
                 if !body.is_empty() {
                     init.body = Some(body.as_bytes().to_vec());
                 }
+                init.credentials = match args.get(3).and_then(JsValue::as_str) {
+                    Some("omit") => Credentials::Omit,
+                    Some("include") => Credentials::Include,
+                    _ => Credentials::SameOrigin,
+                };
+                init.mode = match args.get(4).and_then(JsValue::as_str) {
+                    Some("no-cors") => RequestMode::NoCors,
+                    Some("same-origin") => RequestMode::SameOrigin,
+                    _ => RequestMode::Cors,
+                };
+                init.redirect = match args.get(5).and_then(JsValue::as_str) {
+                    Some("error") => RedirectMode::Error,
+                    Some("manual") => RedirectMode::Manual,
+                    _ => RedirectMode::Follow,
+                };
                 let response = network
                     .fetch(&page_url, target, &init, &jar, now_seconds())
                     .map_err(|error| JsError::new(error.to_string()))?;
@@ -1337,6 +1531,39 @@ impl Network {
                     }
                 }
                 Ok(JsValue::String(out))
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_send_beacon",
+            Box::new(move |args| {
+                let target = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("sendBeacon URL must be a string"))?;
+                let payload = args.get(1).and_then(JsValue::as_str).unwrap_or("");
+                let mut init = RequestInit::default();
+                init.method = "POST".to_string();
+                init.credentials = Credentials::Include;
+                if !payload.is_empty() {
+                    init.body = Some(payload.as_bytes().to_vec());
+                }
+                match network.fetch(&beacon_page, target, &init, &beacon_jar, now_seconds()) {
+                    Ok(_) => Ok(JsValue::Bool(true)),
+                    Err(_) => Ok(JsValue::Bool(false)),
+                }
+            }),
+        )?;
+        let network = self.clone();
+        runtime.define_host_function(
+            "__jawn_fetch_body_b64",
+            Box::new(move |_args| {
+                Ok(JsValue::String(
+                    network
+                        .last_response()
+                        .map(|response| crate::encoding::base64_encode(&response.body))
+                        .unwrap_or_default(),
+                ))
             }),
         )?;
         let network = self.clone();
@@ -1560,6 +1787,7 @@ pub fn is_forbidden_request_header(name: &str) -> bool {
         "host"
             | "connection"
             | "content-length"
+            | "accept-encoding"
             | "transfer-encoding"
             | "upgrade"
             | "trailer"

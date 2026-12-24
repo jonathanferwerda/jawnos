@@ -10,13 +10,25 @@
 //! helper and the Promise-returning asynchronous `caches` API (`open`/`has`/
 //! `delete`/`keys`/`match` with async `Cache` `put`/`match`/`matchAll`/`keys`/
 //! `delete`/`clear`).
+//!
+//! `save_to_path`/`load_from_path` persist the whole store (per origin, cache
+//! name, request URL, status, headers and body) atomically in a versioned
+//! binary file, so a service-worker cache survives a restart; a malformed file
+//! is refused without touching the live caches.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::{HeaderMap, HttpResponse};
 use crate::runtime::{JsError, JsRuntime, JsValue};
+
+const CACHE_STORAGE_MAGIC: &[u8] = b"JWCS1";
+const MAX_CACHE_STORAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CacheStorageError {
@@ -108,6 +120,127 @@ impl CacheStorage {
 
     pub fn clear_origin(&self, origin: &str) -> bool {
         self.lock().remove(origin).is_some()
+    }
+
+    /// Total stored entries across every origin and cache.
+    pub fn len(&self) -> usize {
+        self.lock()
+            .values()
+            .flat_map(|caches| caches.values())
+            .map(|cache| cache.entries.len())
+            .sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Persist every origin, cache name, request URL, status, header and body
+    /// to `path` atomically (temp file + rename); returns the entry count.
+    pub fn save_to_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let (out, count) = {
+            let root = self.lock();
+            let mut out = Vec::new();
+            out.extend_from_slice(CACHE_STORAGE_MAGIC);
+            let origins: Vec<(&String, &BTreeMap<String, NamedCache>)> = root.iter().collect();
+            out.extend_from_slice(&(origins.len() as u32).to_le_bytes());
+            for (origin, caches) in origins {
+                put_str(&mut out, origin);
+                out.extend_from_slice(&(caches.len() as u32).to_le_bytes());
+                for (name, cache) in caches {
+                    put_str(&mut out, name);
+                    out.extend_from_slice(&(cache.entries.len() as u32).to_le_bytes());
+                    for (key, response) in &cache.entries {
+                        encode_response(&mut out, key, response);
+                    }
+                }
+            }
+            let count: usize = root
+                .values()
+                .flat_map(|caches| caches.values())
+                .map(|cache| cache.entries.len())
+                .sum();
+            (out, count)
+        };
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "cache_storage".to_string());
+        let temp = path.with_file_name(format!(
+            ".{file_name}.{}.{nanos}.tmp",
+            std::process::id()
+        ));
+        if let Err(error) = fs::write(&temp, &out) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&temp, path) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        Ok(count)
+    }
+
+    /// Replace the live store with the file at `path`; a malformed or truncated
+    /// file returns `InvalidData` without touching the current caches.
+    pub fn load_from_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let bytes = fs::read(path)?;
+        if bytes.len() > MAX_CACHE_STORAGE_FILE_BYTES {
+            return Err(invalid_data("cache storage file is too large"));
+        }
+        if !bytes.starts_with(CACHE_STORAGE_MAGIC) {
+            return Err(invalid_data("cache storage file has the wrong magic"));
+        }
+        let mut cursor = CsCursor {
+            bytes: &bytes[CACHE_STORAGE_MAGIC.len()..],
+            pos: 0,
+        };
+        let origin_count = cursor.u32()? as usize;
+        if origin_count > 10_000 {
+            return Err(invalid_data("cache storage origin count is implausible"));
+        }
+        let mut loaded: BTreeMap<String, BTreeMap<String, NamedCache>> = BTreeMap::new();
+        let mut count = 0usize;
+        for _ in 0..origin_count {
+            let origin = cursor.string()?;
+            let cache_count = cursor.u32()? as usize;
+            if cache_count > 10_000 {
+                return Err(invalid_data("cache storage cache count is implausible"));
+            }
+            let mut caches = BTreeMap::new();
+            for _ in 0..cache_count {
+                let name = cursor.string()?;
+                let entry_count = cursor.u32()? as usize;
+                if entry_count > 1_000_000 {
+                    return Err(invalid_data("cache storage entry count is implausible"));
+                }
+                let mut named = NamedCache::default();
+                for _ in 0..entry_count {
+                    let (key, response) = decode_response(&mut cursor)?;
+                    named.entries.insert(key, response);
+                    count += 1;
+                }
+                caches.insert(name, named);
+            }
+            if !caches.is_empty() {
+                loaded.insert(origin, caches);
+            }
+        }
+        if cursor.pos != cursor.bytes.len() {
+            return Err(invalid_data("cache storage file has trailing bytes"));
+        }
+        *self.lock() = loaded;
+        Ok(count)
     }
 
     /// Register the `__jawn_caches_*` host functions for `origin` and evaluate
@@ -560,6 +693,97 @@ fn cache_key(url: &str) -> Result<String, CacheStorageError> {
     Ok(trimmed.split('#').next().unwrap_or(trimmed).to_string())
 }
 
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn put_str(out: &mut Vec<u8>, value: &str) {
+    out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn encode_response(out: &mut Vec<u8>, key: &str, response: &HttpResponse) {
+    put_str(out, key);
+    out.extend_from_slice(&response.status.to_le_bytes());
+    put_str(out, &response.status_text);
+    put_str(out, &response.url);
+    let headers: Vec<(&str, &str)> = response.headers.iter().collect();
+    out.extend_from_slice(&(headers.len() as u32).to_le_bytes());
+    for (name, value) in headers {
+        put_str(out, name);
+        put_str(out, value);
+    }
+    out.extend_from_slice(&(response.body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&response.body);
+}
+
+struct CsCursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> CsCursor<'a> {
+    fn take(&mut self, length: usize) -> io::Result<&'a [u8]> {
+        let remaining = self.bytes.len().saturating_sub(self.pos);
+        if length > remaining {
+            return Err(invalid_data("cache storage file is truncated"));
+        }
+        let slice = &self.bytes[self.pos..self.pos + length];
+        self.pos += length;
+        Ok(slice)
+    }
+
+    fn u32(&mut self) -> io::Result<u32> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn string(&mut self) -> io::Result<String> {
+        let length = self.u32()? as usize;
+        if length > 16 * 1024 * 1024 {
+            return Err(invalid_data("cache storage string is too large"));
+        }
+        let bytes = self.take(length)?;
+        String::from_utf8(bytes.to_vec())
+            .map_err(|_| invalid_data("cache storage string is not UTF-8"))
+    }
+
+    fn bytes(&mut self) -> io::Result<Vec<u8>> {
+        let length = self.u32()? as usize;
+        Ok(self.take(length)?.to_vec())
+    }
+}
+
+fn decode_response(cursor: &mut CsCursor<'_>) -> io::Result<(String, HttpResponse)> {
+    let key = cursor.string()?;
+    let status_bytes = cursor.take(2)?;
+    let status = u16::from_le_bytes([status_bytes[0], status_bytes[1]]);
+    let status_text = cursor.string()?;
+    let url = cursor.string()?;
+    let header_count = cursor.u32()? as usize;
+    if header_count > 1024 {
+        return Err(invalid_data("too many cache storage headers"));
+    }
+    let mut headers = HeaderMap::new();
+    for _ in 0..header_count {
+        let name = cursor.string()?;
+        let value = cursor.string()?;
+        headers.append(&name, &value);
+    }
+    let body = cursor.bytes()?;
+    Ok((
+        key,
+        HttpResponse {
+            status,
+            status_text,
+            headers,
+            body,
+            url,
+            from_cache: false,
+        },
+    ))
+}
+
 fn without_query(url: &str) -> String {
     url.trim()
         .split('#')
@@ -844,5 +1068,62 @@ mod tests {
         assert!(page
             .install_cache_storage_host_functions("not a url", &mut runtime)
             .is_err());
+    }
+
+    #[test]
+    fn cache_storage_persists_to_disk_and_refuses_corrupt_files() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!(
+            "jawn-cache-storage-{}-{}.bin",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let storage = CacheStorage::new();
+        let cache = storage.open("https://example.com", "v1");
+        cache
+            .put(
+                "https://example.com/a.js",
+                &response(200, &[("content-type", "text/javascript")], "let a = 1;"),
+            )
+            .unwrap();
+        cache
+            .put(
+                "https://example.com/b.css",
+                &response(200, &[("content-type", "text/css")], "body{}"),
+            )
+            .unwrap();
+        storage.open("https://other.test", "v2");
+        assert_eq!(storage.len(), 2);
+        assert_eq!(storage.save_to_path(&path).unwrap(), 2);
+
+        let loaded = CacheStorage::new();
+        assert_eq!(loaded.load_from_path(&path).unwrap(), 2);
+        assert_eq!(loaded.keys("https://example.com"), vec!["v1".to_string()]);
+        assert_eq!(loaded.keys("https://other.test"), vec!["v2".to_string()]);
+        let restored = loaded
+            .open("https://example.com", "v1")
+            .match_response("https://example.com/a.js")
+            .unwrap();
+        assert_eq!(restored.status, 200);
+        assert_eq!(restored.text(), "let a = 1;");
+        assert_eq!(restored.headers.get("content-type"), Some("text/javascript"));
+
+        // A corrupt file leaves the live store alone; a wrong magic is refused.
+        let before = loaded.len();
+        let mut corrupt = fs::read(&path).unwrap();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 0x55;
+        let bad_path = dir.join(format!("jawn-cache-storage-bad-{}.bin", std::process::id()));
+        fs::write(&bad_path, &corrupt).unwrap();
+        assert!(loaded.load_from_path(&bad_path).is_err());
+        assert_eq!(loaded.len(), before);
+        fs::write(&bad_path, b"NOTMAGIC").unwrap();
+        assert!(loaded.load_from_path(&bad_path).is_err());
+        assert_eq!(loaded.len(), before);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(&bad_path);
     }
 }

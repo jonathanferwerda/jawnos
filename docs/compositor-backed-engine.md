@@ -3992,3 +3992,52 @@ compiled for Android.
   the staged manifest's digest and size before activating, refusing a
   mismatch with `UpdateError::ArtifactMismatch` and leaving the staged build
   in place. Tests: crate `update` tests and `t/2154-jawn-web-a6-slices-9.t`.
+
+### A5 next five slices landed 2026-12-24
+
+- **A5 HTTP content-encoding decoding landed 2026-12-24:**
+  `engine/crates/jawn-web/src/net/content_encoding.rs` is a dependency-free
+  gzip (RFC 1952, CRC-32 + ISIZE trailer) and deflate (zlib or raw, Adler-32)
+  inflater; `Network::fetch` advertises `Accept-Encoding: gzip, deflate`
+  (`ACCEPT_ENCODING`), decodes the body before the cache/page/download
+  manager see it, drops `Content-Encoding`/`Content-Length` and refuses a
+  decoded body over the page's response cap (`NetError::ContentEncoding`).
+  `accept-encoding` is a forbidden page request header. Tests:
+  `decodes_gzip_zlib_and_raw_deflate_bodies`,
+  `rejects_corrupt_bombs_and_unknown_encodings`, the integration test
+  `gzip_responses_are_decoded_and_headers_dropped_before_the_page` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 fetch binary response bodies landed 2026-12-24:** `FETCH_SHIM_JS`
+  gains `response.arrayBuffer()` and `response.blob()` over a `__jawn_fetch_body_b64`
+  host function (base64 of the decoded body), and `bodyUsed` is shared across
+  them; `clone()` keeps the binary body. Tests: the integration test
+  `fetch_binary_body_and_send_beacon_cross_the_seam` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 fetch request options and AbortController landed 2026-12-24:**
+  `FETCH_SHIM_JS` maps `credentials` (`omit`/`same-origin`/`include`), `mode`
+  (`cors`/`no-cors`/`same-origin`) and `redirect` (`follow`/`error`/`manual`)
+  onto `__jawn_fetch`'s trailing arguments, installs `AbortController`/
+  `AbortSignal` (`abort()`, `aborted`, `reason`, `throwIfAborted()`,
+  `addEventListener`) and rejects `signal.aborted` requests before sending.
+  Tests: `fetch_host_function_maps_credentials_mode_and_redirect_options` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 `navigator.sendBeacon` landed 2026-12-24:** `__jawn_send_beacon` sends a
+  `POST` with credentials (cookies) through the same fetch policy and returns a
+  boolean; the fetch shim installs `navigator.sendBeacon`. Tests: the
+  integration test `fetch_binary_body_and_send_beacon_cross_the_seam` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 Cache Storage persistence landed 2026-12-24:** `CacheStorage::save_to_path`/
+  `load_from_path` persist every origin, cache name, request URL, status,
+  headers and body atomically (`JWCS1`), with `len()`/`is_empty()`; a corrupt
+  or trailing file is refused without touching the live caches. Tests:
+  `cache_storage_persists_to_disk_and_refuses_corrupt_files`,
+  `cache_storage_survives_a_save_and_load_round_trip` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+- **A5 windows-1252 and UTF-16 `TextDecoder` landed 2026-12-24:**
+  `encoding.rs` decodes the `windows-1252` C1 range and `utf-16`/`utf-16le`/
+  `utf-16be` (BOM sniff, surrogate pairs, odd-length refusal as
+  `EncodingError::InvalidUtf16`) and drops a leading UTF-8 BOM. Tests:
+  `windows_1252_decodes_the_c1_range_and_utf16_both_orders`,
+  `text_decoder_covers_windows_1252_and_utf16` and
+  `t/2151-jawn-web-a5-five-slices.t`.
+
