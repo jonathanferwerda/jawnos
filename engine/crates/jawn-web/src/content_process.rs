@@ -297,6 +297,7 @@ pub struct SurfaceInfo {
 #[derive(Clone, Debug)]
 struct DocumentState {
     url: String,
+    html: String,
     text: String,
     width: u32,
     height: u32,
@@ -316,6 +317,7 @@ pub struct ContentProcessSession {
     inputs: u64,
     actions: u64,
     refused_navigations: u64,
+    redraws: u64,
 }
 
 impl ContentProcessSession {
@@ -331,6 +333,7 @@ impl ContentProcessSession {
             inputs: 0,
             actions: 0,
             refused_navigations: 0,
+            redraws: 0,
         }
     }
 
@@ -386,6 +389,11 @@ impl ContentProcessSession {
         self.refused_navigations
     }
 
+    /// Documents repainted because their window surface was resized.
+    pub fn redraws(&self) -> u64 {
+        self.redraws
+    }
+
     /// Metrics of the rendered document for a window:
     /// `(width, height, node_count, nonwhite_pixels)`.
     pub fn document_metrics(&self, window_id: u64) -> Option<(u32, u32, usize, usize)> {
@@ -428,6 +436,15 @@ impl ContentProcessSession {
                         format,
                     },
                 );
+                if width > 0 && height > 0 {
+                    if let Some(previous) = self.documents.remove(&window_id) {
+                        self.documents.insert(
+                            window_id,
+                            render_document(&previous.url, &previous.html, width, height),
+                        );
+                        self.redraws += 1;
+                    }
+                }
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
@@ -468,29 +485,8 @@ impl ContentProcessSession {
                     .map(|surface| (surface.width, surface.height))
                     .filter(|(width, height)| *width > 0 && *height > 0)
                     .unwrap_or((480, 320));
-                let page = Page::parse(html);
-                let frame = page.frame(width as i32, height as i32);
-                let mut nonwhite_pixels = 0usize;
-                for y in 0..height {
-                    for x in 0..width {
-                        let pixel = frame.pixel(x as i32, y as i32);
-                        if pixel.r != 255 || pixel.g != 255 || pixel.b != 255 {
-                            nonwhite_pixels += 1;
-                        }
-                    }
-                }
-                let text = document_text_from(&page.document().children);
-                self.documents.insert(
-                    window_id,
-                    DocumentState {
-                        url: url.clone(),
-                        text,
-                        width,
-                        height,
-                        node_count: page.dom.node_count(),
-                        nonwhite_pixels,
-                    },
-                );
+                self.documents
+                    .insert(window_id, render_document(url, html, width, height));
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
@@ -561,6 +557,29 @@ pub fn run_content_process_stdio(
     let mut channel = IpcChannel::new(StdioStream::new());
     let mut session = ContentProcessSession::new(config.site.clone());
     session.run(&mut channel)
+}
+
+fn render_document(url: &str, html: &str, width: u32, height: u32) -> DocumentState {
+    let page = Page::parse(html);
+    let frame = page.frame(width as i32, height as i32);
+    let mut nonwhite_pixels = 0usize;
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = frame.pixel(x as i32, y as i32);
+            if pixel.r != 255 || pixel.g != 255 || pixel.b != 255 {
+                nonwhite_pixels += 1;
+            }
+        }
+    }
+    DocumentState {
+        url: url.to_string(),
+        html: html.to_string(),
+        text: document_text_from(&page.document().children),
+        width,
+        height,
+        node_count: page.dom.node_count(),
+        nonwhite_pixels,
+    }
 }
 
 fn document_text_from(nodes: &[crate::html::Node]) -> String {
@@ -859,6 +878,71 @@ mod tests {
         );
         let metrics = session.document_metrics(8).unwrap();
         assert_eq!((metrics.0, metrics.1), (480, 320));
+    }
+
+    #[test]
+    fn resize_rerenders_the_loaded_document_at_the_new_surface_size() {
+        let mut session = ContentProcessSession::new(SiteKey::new(
+            "https://example.test",
+            "default",
+        ));
+        assert_eq!(session.redraws(), 0);
+        assert_eq!(
+            session.handle(IpcMessage::Surface {
+                window_id: 5,
+                width: 120,
+                height: 60,
+                format: "rgba8".to_string(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 5,
+                sequence: 1,
+                damage: None,
+            })
+        );
+        assert_eq!(
+            session.handle(IpcMessage::Navigate {
+                window_id: 5,
+                url: "https://example.test/".to_string(),
+                html: "<p>resize me</p>".to_string(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 5,
+                sequence: 2,
+                damage: None,
+            })
+        );
+        assert_eq!(session.document_metrics(5).unwrap().0, 120);
+        assert_eq!(session.redraws(), 0);
+
+        assert_eq!(
+            session.handle(IpcMessage::Surface {
+                window_id: 5,
+                width: 240,
+                height: 80,
+                format: "rgba8".to_string(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 5,
+                sequence: 3,
+                damage: None,
+            })
+        );
+        let (width, height, nodes, nonwhite) = session.document_metrics(5).unwrap();
+        assert_eq!((width, height), (240, 80));
+        assert!(nodes > 0 && nonwhite > 0);
+        assert_eq!(session.document_text(5), Some("resize me"));
+        assert_eq!(session.redraws(), 1);
+
+        // A zero-size surface does not repaint the document.
+        session.handle(IpcMessage::Surface {
+            window_id: 5,
+            width: 0,
+            height: 0,
+            format: "rgba8".to_string(),
+        });
+        assert_eq!(session.redraws(), 1);
+        assert_eq!(session.document_metrics(5).unwrap().0, 240);
     }
 
     #[test]

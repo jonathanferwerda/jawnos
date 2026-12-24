@@ -3725,3 +3725,32 @@ compiled for Android.
   `media_probe_and_video_frame_seam`,
   `media_probe_and_frame_host_functions_cross_the_seam` and
   `t/2151-jawn-web-a7-slices-2.t`.
+
+### A6 eighth five slices landed 2026-12-24
+
+- **A6 idle eviction at the process cap landed 2026-12-24:**
+  `ProcessHost::open_view` and `navigate_view` reap idle processes and retry
+  when the process table is at `max_processes`, so closing views does not
+  leave a full table unable to open a new site. Tests: crate `process` tests
+  and `t/2153-jawn-web-a6-slices-8.t`.
+- **A6 process policy validation landed 2026-12-24:**
+  `ProcessPolicy::validate` requires a positive process cap, a valid sandbox
+  and canonical isolation/trust origins (`ProcessError::InvalidPolicy`), and
+  `ProcessTable::acquire` enforces it; `isolate_origin`/`trust_origin`
+  canonicalize URL origins on entry. Tests: crate `process` tests and
+  `t/2153-jawn-web-a6-slices-8.t`.
+- **A6 content-process resize repaint landed 2026-12-24:**
+  `ContentProcessSession` keeps the navigated HTML and repaints the document
+  at a new `Surface` size (zero-size surfaces are ignored), updating the
+  metrics/text and counting `redraws`. Tests: crate `content_process` tests
+  and `t/2153-jawn-web-a6-slices-8.t`.
+- **A6 permission origin canonicalization landed 2026-12-24:**
+  `PermissionBroker` canonicalizes origins (parsed URL origin or trimmed
+  lower-case) for decisions, requests, checks, prompts, forget/clear and
+  imported decisions, so URL spelling variants share one decision. Tests:
+  crate `permissions` tests and `t/2153-jawn-web-a6-slices-8.t`.
+- **A6 due restart batch landed 2026-12-24:** `ProcessHost::relaunch_due`
+  relaunches every crashed process whose backoff has elapsed using a
+  `program(process)` mapping, returning the per-process outcome and leaving a
+  failed launch crashed for the next pass. Tests: crate `process` tests and
+  `t/2153-jawn-web-a6-slices-8.t`.

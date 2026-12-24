@@ -262,8 +262,9 @@ impl PermissionBroker {
         user_gesture: bool,
         now_ms: u64,
     ) -> PermissionDecision {
+        let origin = permission_origin(origin);
         let mut state = self.lock();
-        let decision = Self::decide_request(&mut state, origin, permission, policy, user_gesture);
+        let decision = Self::decide_request(&mut state, &origin, permission, policy, user_gesture);
         if decision != PermissionDecision::Prompt {
             return decision;
         }
@@ -271,7 +272,7 @@ impl PermissionBroker {
         if let Some(existing) = state
             .prompts
             .iter_mut()
-            .find(|prompt| prompt.origin == origin && prompt.permission == permission)
+            .find(|prompt| prompt.origin.as_str() == origin.as_str() && prompt.permission == permission)
         {
             if existing.expires_at_ms <= now_ms {
                 existing.expires_at_ms = now_ms.saturating_add(timeout_ms);
@@ -282,7 +283,7 @@ impl PermissionBroker {
         state.next_prompt_id = id.wrapping_add(1).max(1);
         state.prompts.push(PermissionPrompt {
             id,
-            origin: origin.to_string(),
+            origin: origin.clone(),
             permission,
             user_gesture,
             expires_at_ms: now_ms.saturating_add(timeout_ms),
@@ -295,10 +296,11 @@ impl PermissionBroker {
     }
 
     pub fn prompt_for(&self, origin: &str, permission: Permission) -> Option<PermissionPrompt> {
+        let origin = permission_origin(origin);
         self.lock()
             .prompts
             .iter()
-            .find(|prompt| prompt.origin == origin && prompt.permission == permission)
+            .find(|prompt| prompt.origin.as_str() == origin.as_str() && prompt.permission == permission)
             .cloned()
     }
 
@@ -372,11 +374,12 @@ impl PermissionBroker {
         policy: &PermissionPolicy,
         user_gesture: bool,
     ) -> PermissionDecision {
-        let key = (origin.to_string(), permission);
+        let origin = permission_origin(origin);
+        let key = (origin.clone(), permission);
         if let Some(decision) = state.decisions.get(&key) {
             let decision = *decision;
             state.requests.push(PermissionRequest {
-                origin: origin.to_string(),
+                origin,
                 permission,
                 decision,
                 user_gesture,
@@ -386,7 +389,7 @@ impl PermissionBroker {
         }
         let decision = policy.decide(permission, user_gesture);
         state.requests.push(PermissionRequest {
-            origin: origin.to_string(),
+            origin,
             permission,
             decision,
             user_gesture,
@@ -417,12 +420,9 @@ impl PermissionBroker {
         policy: &PermissionPolicy,
         user_gesture: bool,
     ) -> PermissionDecision {
+        let origin = permission_origin(origin);
         let state = self.lock();
-        if let Some(decision) = state
-            .decisions
-            .get(&(origin.to_string(), permission))
-            .copied()
-        {
+        if let Some(decision) = state.decisions.get(&(origin, permission)).copied() {
             return decision;
         }
         policy.decide(permission, user_gesture)
@@ -435,14 +435,15 @@ impl PermissionBroker {
         permission: Permission,
         decision: PermissionDecision,
     ) -> Result<(), PermissionError> {
-        if origin.trim().is_empty() {
-            return Err(PermissionError::InvalidOrigin(origin.to_string()));
+        let origin = permission_origin(origin);
+        if origin.is_empty() {
+            return Err(PermissionError::InvalidOrigin(origin));
         }
         match decision {
             PermissionDecision::Allow | PermissionDecision::Deny => {
                 self.lock()
                     .decisions
-                    .insert((origin.to_string(), permission), decision);
+                    .insert((origin, permission), decision);
                 Ok(())
             }
             PermissionDecision::Prompt => Err(PermissionError::InvalidDecision(decision)),
@@ -450,25 +451,25 @@ impl PermissionBroker {
     }
 
     pub fn decision(&self, origin: &str, permission: Permission) -> Option<PermissionDecision> {
+        let origin = permission_origin(origin);
         self.lock()
             .decisions
-            .get(&(origin.to_string(), permission))
+            .get(&(origin, permission))
             .copied()
     }
 
     pub fn forget(&self, origin: &str, permission: Permission) -> bool {
-        self.lock()
-            .decisions
-            .remove(&(origin.to_string(), permission))
-            .is_some()
+        let origin = permission_origin(origin);
+        self.lock().decisions.remove(&(origin, permission)).is_some()
     }
 
     pub fn clear_origin(&self, origin: &str) -> usize {
+        let origin = permission_origin(origin);
         let mut state = self.lock();
         let before = state.decisions.len();
         state
             .decisions
-            .retain(|(key_origin, _), _| key_origin != origin);
+            .retain(|(key_origin, _), _| key_origin != &origin);
         before - state.decisions.len()
     }
 
@@ -551,7 +552,14 @@ impl PermissionBroker {
                     )));
                 }
             }
-            parsed.push(((origin.to_string(), permission), decision));
+            let origin = permission_origin(origin);
+            if origin.is_empty() {
+                return Err(PermissionError::InvalidStoredDecision(format!(
+                    "line {}: empty origin",
+                    index + 1
+                )));
+            }
+            parsed.push(((origin, permission), decision));
         }
         let mut state = self.lock();
         for (key, decision) in &parsed {
@@ -608,6 +616,12 @@ impl PermissionBroker {
         runtime.eval(JAWNOS_PERMISSIONS_SHIM_JS)?;
         Ok(())
     }
+}
+
+/// Canonical origin key for permission decisions: the parsed URL origin when
+/// the input is a URL, otherwise the trimmed lower-case string.
+fn permission_origin(origin: &str) -> String {
+    crate::storage::origin_of(origin).unwrap_or_else(|| origin.trim().to_ascii_lowercase())
 }
 
 fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
@@ -926,6 +940,71 @@ mod tests {
             restored.decision("https://a.test", Permission::Camera),
             Some(PermissionDecision::Deny)
         );
+    }
+
+    #[test]
+    fn origins_are_canonicalized_for_permission_decisions_and_prompts() {
+        let broker = PermissionBroker::new();
+        broker
+            .decide(
+                "HTTPS://Example.TEST:443/Page",
+                Permission::Camera,
+                PermissionDecision::Allow,
+            )
+            .unwrap();
+        assert_eq!(
+            broker.decision("https://example.test", Permission::Camera),
+            Some(PermissionDecision::Allow)
+        );
+        assert_eq!(
+            broker.decision("HTTPS://EXAMPLE.TEST/", Permission::Camera),
+            Some(PermissionDecision::Allow)
+        );
+        assert!(broker.forget("HTTPS://example.test:443", Permission::Camera));
+
+        broker
+            .decide(
+                "https://User.TEST/path",
+                Permission::Microphone,
+                PermissionDecision::Deny,
+            )
+            .unwrap();
+        let policy = PermissionPolicy::house_untrusted();
+        assert_eq!(
+            broker.request(
+                "HTTPS://User.TEST/x",
+                Permission::Microphone,
+                &policy,
+                true
+            ),
+            PermissionDecision::Deny
+        );
+        assert_eq!(broker.requests()[0].origin, "https://user.test");
+        assert!(broker.requests()[0].stored);
+        assert_eq!(broker.clear_origin("HTTPS://USER.TEST:443/"), 1);
+        assert_eq!(
+            broker.decision("https://user.test", Permission::Microphone),
+            None
+        );
+
+        let prompt_policy = PermissionPolicy {
+            default: PermissionDecision::Prompt,
+            always_allow: Vec::new(),
+            always_deny: Vec::new(),
+            prompt_requires_gesture: false,
+        };
+        broker.request_with_prompt(
+            "HTTPS://Prompt.TEST:443/a",
+            Permission::Camera,
+            &prompt_policy,
+            true,
+            1_000,
+        );
+        let prompt = broker
+            .prompt_for("https://prompt.test", Permission::Camera)
+            .unwrap();
+        assert_eq!(prompt.origin, "https://prompt.test");
+        assert!(broker.decision("https://prompt.test", Permission::Camera).is_none());
     }
 
     #[test]

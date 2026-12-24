@@ -325,6 +325,7 @@ impl ProcessPolicy {
     /// Pin an origin to its own content process (case-insensitively deduped).
     pub fn isolate_origin(&mut self, origin: impl Into<String>) {
         let origin = origin.into();
+        let origin = crate::storage::origin_of(&origin).unwrap_or(origin);
         if !self
             .isolated_origins
             .iter()
@@ -343,6 +344,7 @@ impl ProcessPolicy {
     /// Trust an origin with the first-party sandbox (case-insensitively deduped).
     pub fn trust_origin(&mut self, origin: impl Into<String>) {
         let origin = origin.into();
+        let origin = crate::storage::origin_of(&origin).unwrap_or(origin);
         if !self
             .trusted_origins
             .iter()
@@ -366,6 +368,25 @@ impl ProcessPolicy {
         } else {
             self.sandbox.clone()
         }
+    }
+
+    /// Check the policy itself: at least one process, a valid sandbox and
+    /// canonical origins in the isolation and trust lists.
+    pub fn validate(&self) -> Result<(), ProcessError> {
+        if self.max_processes == 0 {
+            return Err(ProcessError::InvalidPolicy(
+                "max_processes must be at least 1".to_string(),
+            ));
+        }
+        self.sandbox.validate()?;
+        for origin in self.isolated_origins.iter().chain(self.trusted_origins.iter()) {
+            if crate::storage::origin_of(origin).as_deref() != Some(origin.as_str()) {
+                return Err(ProcessError::InvalidPolicy(format!(
+                    "origin {origin:?} is not a canonical origin"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -396,6 +417,7 @@ pub enum ProcessError {
     LaunchFailed(String),
     WaitFailed(String),
     CrashSenderMismatch { sender: ProcessId, claimed: u64 },
+    InvalidPolicy(String),
     UnroutedWindow { window_id: u64 },
     WindowOwnership {
         window_id: u64,
@@ -455,6 +477,9 @@ impl fmt::Display for ProcessError {
                 "process {} reported a crash for process {claimed}",
                 sender.0
             ),
+            ProcessError::InvalidPolicy(message) => {
+                write!(f, "invalid process policy: {message}")
+            }
             ProcessError::UnroutedWindow { window_id } => {
                 write!(f, "window {window_id} is not routed to a content process")
             }
@@ -511,6 +536,7 @@ impl ProcessTable {
         site: SiteKey,
         policy: &ProcessPolicy,
     ) -> Result<ProcessId, ProcessError> {
+        policy.validate()?;
         let key = Self::key_for(&site, policy);
         if let Some(id) = self.by_site.get(&key) {
             return Ok(*id);
@@ -1305,7 +1331,7 @@ impl ProcessHost {
     ) -> Result<ProcessId, ProcessError> {
         let site = SiteKey::from_url(url, profile)
             .ok_or_else(|| ProcessError::InvalidUrl(url.to_string()))?;
-        let id = self.table.bind_view(window_id, site, &self.policy)?;
+        let id = self.bind_view_with_reap(window_id, site)?;
         match self.supervisor.state(id) {
             None => {
                 self.supervisor.start(id);
@@ -1330,7 +1356,15 @@ impl ProcessHost {
     ) -> Result<ViewNavigation, ProcessError> {
         let site = SiteKey::from_url(url, profile)
             .ok_or_else(|| ProcessError::InvalidUrl(url.to_string()))?;
-        let navigation = self.table.navigate_view(window_id, site, &self.policy)?;
+        let navigation = match self.table.navigate_view(window_id, site.clone(), &self.policy) {
+            Err(ProcessError::LimitReached { limit }) => {
+                if self.reap_idle_processes().is_empty() {
+                    return Err(ProcessError::LimitReached { limit });
+                }
+                self.table.navigate_view(window_id, site, &self.policy)?
+            }
+            other => other?,
+        };
         if navigation.switched {
             match self.supervisor.state(navigation.process) {
                 None => {
@@ -1456,6 +1490,22 @@ impl ProcessHost {
         })
     }
 
+    fn bind_view_with_reap(
+        &mut self,
+        window_id: u64,
+        site: SiteKey,
+    ) -> Result<ProcessId, ProcessError> {
+        match self.table.bind_view(window_id, site.clone(), &self.policy) {
+            Err(ProcessError::LimitReached { limit }) => {
+                if self.reap_idle_processes().is_empty() {
+                    return Err(ProcessError::LimitReached { limit });
+                }
+                self.table.bind_view(window_id, site, &self.policy)
+            }
+            other => other,
+        }
+    }
+
     /// Record a content-process crash and return the next allowed restart
     /// time. Once the restart budget is spent the process is released from
     /// the view table.
@@ -1527,6 +1577,26 @@ impl ProcessHost {
         }
         let launch = self.launch_plan(id, program)?;
         self.spawn_launch(id, &launch, now_ms)
+    }
+
+    /// Relaunch every crashed process whose backoff has elapsed at `now_ms`,
+    /// asking `program` for each launch path. A failed launch leaves that
+    /// process crashed for the next pass.
+    pub fn relaunch_due(
+        &mut self,
+        program: impl Fn(ProcessId) -> String,
+        now_ms: u64,
+    ) -> Vec<(
+        ProcessId,
+        Result<crate::content_process::SpawnedContentProcess, ProcessError>,
+    )> {
+        let due = self.due_restarts(now_ms);
+        let mut results = Vec::with_capacity(due.len());
+        for id in due {
+            let result = self.relaunch_crashed(id, program(id), now_ms);
+            results.push((id, result));
+        }
+        results
     }
 
     /// Poll a spawned content process: a running child advances the stability
@@ -2526,6 +2596,140 @@ mod tests {
         assert_eq!(host.reap_idle_processes(), vec![b]);
         assert!(host.reap_idle_processes().is_empty());
         assert_eq!(host.close_view_if_idle(99), (None, None));
+    }
+
+    #[test]
+    fn policies_validate_and_refuse_bad_configuration() {
+        let mut policy = ProcessPolicy::default();
+        policy.validate().unwrap();
+        let mut zero = ProcessPolicy {
+            max_processes: 0,
+            ..ProcessPolicy::default()
+        };
+        assert!(matches!(
+            ProcessTable::new().acquire(SiteKey::new("https://a.test", "default"), &zero),
+            Err(ProcessError::InvalidPolicy(_))
+        ));
+        zero.max_processes = 1;
+        zero.isolated_origins.push("not-an-origin".to_string());
+        assert!(matches!(
+            ProcessTable::new().acquire(SiteKey::new("https://a.test", "default"), &zero),
+            Err(ProcessError::InvalidPolicy(_))
+        ));
+        let mut bad_sandbox = ProcessPolicy::default();
+        bad_sandbox.sandbox.name = " ".to_string();
+        assert!(matches!(
+            ProcessTable::new().acquire(SiteKey::new("https://a.test", "default"), &bad_sandbox),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+
+        let mut normalized = ProcessPolicy::default();
+        normalized.trust_origin("HTTPS://House.TEST:443/Path");
+        normalized.isolate_origin("HTTPS://Bank.TEST:443/Path");
+        assert_eq!(normalized.trusted_origins, vec!["https://house.test"]);
+        assert_eq!(normalized.isolated_origins, vec!["https://bank.test"]);
+        normalized.validate().unwrap();
+    }
+
+    #[test]
+    fn opening_views_and_navigating_reap_idle_processes_at_the_cap() {
+        let mut policy = ProcessPolicy::default();
+        policy.max_processes = 1;
+        let mut host = ProcessHost::new(policy, ProcessSupervisor::new(2));
+        let first = host
+            .open_view(1, "https://a.test/", "default", 100)
+            .unwrap();
+        assert_eq!(host.close_view(1), Some(first));
+        let second = host
+            .open_view(2, "https://b.test/", "default", 200)
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(host.supervisor.state(first), Some(ProcessState::Terminated));
+        assert_eq!(host.view_process(2), Some(second));
+
+        let mut policy = ProcessPolicy::default();
+        policy.max_processes = 2;
+        let mut host = ProcessHost::new(policy, ProcessSupervisor::new(2));
+        let a = host
+            .open_view(1, "https://a.test/one", "default", 100)
+            .unwrap();
+        let a2 = host
+            .open_view(2, "https://a.test/two", "default", 100)
+            .unwrap();
+        assert_eq!(a, a2);
+        let b = host
+            .open_view(3, "https://b.test/", "default", 100)
+            .unwrap();
+        assert_ne!(a, b);
+        assert_eq!(host.close_view(3), Some(b));
+        let nav = host
+            .navigate_view(1, "https://c.test/", "default", 200)
+            .unwrap();
+        assert!(nav.switched);
+        assert_eq!(nav.previous, Some(a));
+        assert_eq!(nav.released, None);
+        assert_ne!(nav.process, a);
+        assert_eq!(host.view_process(2), Some(a));
+        assert_eq!(host.view_process(1), Some(nav.process));
+        assert_eq!(host.supervisor.state(b), Some(ProcessState::Terminated));
+        assert!(host
+            .crash_reports()
+            .iter()
+            .all(|report| report.process != b));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relaunch_due_restarts_crashed_processes_after_backoff() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(2, 100, 500),
+        );
+        let id = host
+            .open_view(9, "https://a.test/page", "default", 100)
+            .unwrap();
+        assert_eq!(host.process_crashed(id, 500, "oom"), Some(600));
+        let path = std::env::temp_dir().join(format!(
+            "jawn-web-relaunch-due-{}-{}.sh",
+            std::process::id(),
+            now_nanos()
+        ));
+        let script = "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"hello\",\"version\":1,\"site\":\"https://a.test\",\"profile\":\"default\"}'; read ready; read shutdown\n";
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let program = path.to_string_lossy().to_string();
+        assert!(host.relaunch_due(|_| program.clone(), 599).is_empty());
+
+        let mut results = host.relaunch_due(
+            |process| {
+                assert_eq!(process, id);
+                program.clone()
+            },
+            600,
+        );
+        assert_eq!(results.len(), 1);
+        let (restarted, outcome) = results.pop().unwrap();
+        assert_eq!(restarted, id);
+        let mut spawned = outcome.unwrap();
+        assert_eq!(host.supervisor.state(id), Some(ProcessState::Running));
+        spawned.shutdown("done").unwrap();
+        let _ = spawned.wait();
+        let _ = std::fs::remove_file(&path);
+
+        let mut failing = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(2, 100, 500),
+        );
+        let bad = failing
+            .open_view(10, "https://b.test/", "default", 100)
+            .unwrap();
+        assert_eq!(failing.process_crashed(bad, 500, "oom"), Some(600));
+        let results = failing.relaunch_due(|_| "/nonexistent/jawn-web".to_string(), 600);
+        assert_eq!(results.len(), 1);
+        assert!(matches!(results[0].1, Err(ProcessError::LaunchFailed(_))));
+        assert_eq!(failing.supervisor.state(bad), Some(ProcessState::Crashed));
     }
 
     #[cfg(unix)]
