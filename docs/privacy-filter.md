@@ -73,7 +73,13 @@ embedding endpoint, so a local Ollama embedding call is untouched.
   shell for ad-hoc audits/commands.
   One filter state per MCP process lets `jawnos_write`/`jawnos_patch` restore
   placeholders before writing, so an agent can edit a filtered file without
-  ever seeing the hidden term. The Zed profile disables native `read_file`,
+  ever seeing the hidden term. Restored write paths are canonicalized to a
+  checkout-relative form before the subagent allowed-path and protected-root
+  guard runs, so an absolute checkout path matches the same deny and allow
+  rules as a relative one: protected roots such as `.git/`, `.secrets/`,
+  `VERSION`, `database/` and `desktop/mkosi/` stay refused in any path form,
+  including whole-checkout (`.`) write scope, while `.worktrees/<task>/`
+  source paths remain editable. The Zed profile disables native `read_file`,
   `grep` and `terminal` so the MCP path is the only source read.
 - **Locator and indexes:** `scripts/where.pl` buffers all output and filters it
   on exit. The local semantic indexes (help `Semantic`, `MemoryIndex`,

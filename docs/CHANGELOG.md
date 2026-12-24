@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7041 - docs: note write-path canonicalization in the privacy restore flow
+- agents: canonicalize absolute paths in the subagent write deny guard
 - v0.1.7040 - engine: jawn-web text-transform
 - v0.1.7039 - engine: jawn-web A2 form reset covers associated controls and full state
 - v0.1.7038 - engine: jawn-web text line-height support
