@@ -388,4 +388,6 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiMusic' for qw(_ui_protocol_music_time _u
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiWeather' for qw(_ui_protocol_weather_number _ui_protocol_weather_temp _ui_protocol_weather_place _ui_protocol_weather_source _ui_protocol_weather_screen _ui_protocol_weather_action);
 # UiStore: the Store register's protocol screen.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiStore' for qw(_ui_protocol_store_view _ui_protocol_store_totals _ui_protocol_store_source _ui_protocol_store_screen _ui_protocol_store_scroll _ui_protocol_store_action);
+# UiActivity: the Activity app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiActivity' for qw(_ui_protocol_activity_view _ui_protocol_activity_ago _ui_protocol_activity_source _ui_protocol_activity_screen _ui_protocol_activity_scroll _ui_protocol_activity_action);
 1;

@@ -679,6 +679,7 @@ ui_protocol_register(
 require JawnOS::Domain::UiMusic;
 require JawnOS::Domain::UiWeather;
 require JawnOS::Domain::UiStore;
+require JawnOS::Domain::UiActivity;
 
 ui_protocol_register(
 	app => 'clock',

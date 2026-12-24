@@ -1,7 +1,7 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the first real Manager app ports to protocol screens: Music,
-#            Weather and Store read their live state, build their screens and
-#            dispatch their actions.
+#            Weather, Store and Activity read their live state, build their
+#            screens and dispatch their actions.
 
 use strict;
 use warnings;
@@ -20,6 +20,7 @@ my $protocol = read_file("$root/lib/JawnOS/Domain/UiProtocol.pm");
 my $music = read_file("$root/lib/JawnOS/Domain/UiMusic.pm");
 my $weather = read_file("$root/lib/JawnOS/Domain/UiWeather.pm");
 my $store = read_file("$root/lib/JawnOS/Domain/UiStore.pm");
+my $activity = read_file("$root/lib/JawnOS/Domain/UiActivity.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $matrix = read_file("$root/docs/engine-a-compatibility.md");
@@ -28,19 +29,24 @@ like($protocol, qr/^sub ui_protocol_fit_text\b/m, 'shared text fitting exists');
 like($protocol, qr/require JawnOS::Domain::UiMusic/, 'UiProtocol loads the Music screen');
 like($protocol, qr/require JawnOS::Domain::UiWeather/, 'and the Weather screen');
 like($protocol, qr/require JawnOS::Domain::UiStore/, 'and the Store screen');
+like($protocol, qr/require JawnOS::Domain::UiActivity/, 'and the Activity screen');
 like($music, qr/app => 'music'/, 'Music registers its protocol screen');
 like($weather, qr/app => 'weather'/, 'Weather registers its protocol screen');
 like($store, qr/app => 'store'/, 'Store registers its protocol screen');
+like($activity, qr/app => 'activity'/, 'Activity registers its protocol screen');
 like($loader, qr/JawnOS::Domain::UiMusic/, 'the loader maps the Music helpers');
 like($loader, qr/JawnOS::Domain::UiWeather/, 'the loader maps the Weather helpers');
 like($loader, qr/JawnOS::Domain::UiStore/, 'the loader maps the Store helpers');
+like($loader, qr/JawnOS::Domain::UiActivity/, 'the loader maps the Activity helpers');
 
 ok(subs::ui_protocol_known('music'), 'Music is a known protocol screen');
 ok(subs::ui_protocol_known('weather'), 'Weather is a known protocol screen');
 ok(subs::ui_protocol_known('store'), 'Store is a known protocol screen');
+ok(subs::ui_protocol_known('activity'), 'Activity is a known protocol screen');
 ok(!subs::ui_protocol_local('music'), 'Music reads the live Manager state');
 ok(!subs::ui_protocol_local('weather'), 'Weather reads the live Manager state');
 ok(!subs::ui_protocol_local('store'), 'Store reads the live Manager state');
+ok(!subs::ui_protocol_local('activity'), 'Activity reads the live Manager state');
 
 my $music_state = {
 	playing => 1, title => 'Song', artist => 'Band', album => 'Disc',
@@ -159,12 +165,51 @@ my $empty_store = subs::ui_protocol_state('store', 480, 320, { orders => [] }, 3
 my %empty_store_item = map { ($_->{'id'} // '') => $_ } @{ $empty_store->{'items'} || [] };
 like($empty_store_item{'empty'}{'text'}, qr/No open orders/, 'an empty till says so');
 
+my $activity_state = {
+	now => 1000000000,
+	devices => [
+		{ device => 'laptop', at => 999820000 },
+		{ device => 'phone', at => 996400000 },
+	],
+};
+my $activity_ui = subs::ui_protocol_state('activity', 480, 320, $activity_state, 1);
+my %activity_item = map { ($_->{'id'} // '') => $_ } @{ $activity_ui->{'items'} || [] };
+is($activity_item{'title'}{'text'}, 'Activity', 'the Activity screen has its title');
+is($activity_item{'count'}{'text'}, '2 active devices', 'and the active device count');
+is($activity_item{'devices'}{'role'}, 'list', 'with a scrollable device list');
+like($activity_item{'device_0'}{'text'}, qr/^laptop - 3 min ago$/, 'and a row per device with its last-seen time');
+like($activity_item{'device_1'}{'text'}, qr/^phone - 1 hr ago$/, 'and a relative line for an older device');
+is($activity_item{'refresh'}{'action'}, 'activity.refresh', 'Refresh re-reads activity');
+my $activity_scroll = subs::ui_protocol_action('activity',
+	{ type => 'action', kind => 'scroll', target => 'devices', value => '24' });
+ok($activity_scroll->{'handled'}, 'scrolling the device list is handled');
+my $activity_refresh = subs::ui_protocol_action('activity',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'activity.refresh' });
+ok($activity_refresh->{'handled'} && $activity_refresh->{'force'}, 'activity refresh asks for a fresh state');
+my $empty_activity = subs::ui_protocol_state('activity', 480, 320, { devices => [] }, 2);
+my %empty_activity_item = map { ($_->{'id'} // '') => $_ } @{ $empty_activity->{'items'} || [] };
+is($empty_activity_item{'count'}{'text'}, 'No active devices', 'an empty activity log says so');
+like($empty_activity_item{'empty'}{'text'}, qr/No active devices/, 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::activity_recent = sub { return [
+		{ device => 'laptop', value => 1000000 },
+		{ device => 'tablet', value => 'not-a-time' },
+		{ device => '', value => 5 },
+	]; };
+	my $live = subs::ui_protocol_state('activity', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	like($live_item{'device_0'}{'text'}, qr/^laptop - /, 'the Activity source reads activity_recent');
+	is($live_item{'count'}{'text'}, '2 active devices', 'and keeps only named devices');
+}
+
 my $dir = tempdir(CLEANUP => 1);
 my $json = JSON::PP->new->canonical;
 my %fixtures = (
 	music => $music_state,
 	weather => $weather_state,
 	store => $store_state,
+	activity => $activity_state,
 );
 foreach my $app (sort keys %fixtures) {
 	my $file = "$dir/$app.json";
@@ -178,5 +223,7 @@ foreach my $app (sort keys %fixtures) {
 like($design, qr/A1 real app ports landed/, 'the design note records the app ports');
 like($design, qr/UiMusic\.pm[\s\S]*UiWeather\.pm[\s\S]*UiStore\.pm/, 'naming the three screens');
 like($matrix, qr/Music, Weather and Store are ported/, 'and the acceptance plan names them');
+like($design, qr/A1 Activity protocol screen landed/, 'the design note records the Activity screen');
+like($matrix, qr/Activity is ported to a protocol screen/, 'and the acceptance plan names Activity');
 
 done_testing();
