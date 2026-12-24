@@ -32,6 +32,11 @@ a tombstone row (`{id, removed: 1}`), which also syncs; the read returns those i
 drops the desk too. The legacy single `workspace_house` row is read as a fallback on each read; a
 per-desk row for the same id wins, and a tombstoned id is never re-added from it.
 
+The AI custom OpenAI-compatible endpoint list (`mail/ai_custom_endpoints`) and each endpoint's
+`custom_<name>_key` follow the same rule: `ai_house_setting` names them house-wide, so the peer
+merge keeps their `all` row on `all` instead of folding it onto the receiving machine's device
+class, where the reader would never ask it. A per-device legacy row is only a fallback read.
+
 Each machine's roster for a desk is a house row of its own as well: one row per desk and machine,
 written through `POST /manager/shell/workspace_roster`. The desk row carries the desk, its bars and
 its host; a roster row carries only the windows that one machine has open on that desk. The two

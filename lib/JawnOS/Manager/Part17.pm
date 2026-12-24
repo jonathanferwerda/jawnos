@@ -399,6 +399,11 @@ sub merge_table_rows {
 									# moving while the row never lands. Named local churn, a folder location
 									# and the junderground handle stay out (setting_house_row_shared).
 									my $protected_house_row = ($protected && &subs::setting_house_row_shared($r->{'app'}, $r->{'setting'}, $r->{'device'})) ? 1 : 0;
+									# A custom OpenAI-compatible endpoint list or its key is one answer for the
+									# house (`ai_house_setting`), read from the `all` row. Keep the row on
+									# `all` as it arrives instead of folding it onto this machine's device
+									# class, where the reader would never ask it.
+									my $ai_house_row = (&subs::ai_house_setting($r->{'app'}, $r->{'setting'}) && ($r->{'device'} // '') eq 'all') ? 1 : 0;
 									# `cards` is protected because its banks and file-browser state are
 									# per-device, but the tarot mode/variant and the draw lists are house
 									# facts the person expects on every device. Let only those named rows
@@ -428,7 +433,7 @@ sub merge_table_rows {
 									# machine. Preserve that row on arrival instead of flattening it
 									# onto this device's class.
 									my $notifications_shared = (($r->{'app'} // '') eq 'notifications' && ($r->{'setting'} // '') eq 'seen' && ($r->{'device'} // '') eq 'all') ? 1 : 0;
-									my $house_wide = ($notifications_shared || $clothesline_shared || $studio_shared || $protected_house_row || ($cards_shared && $cards_setting =~ /^(?:day|week|month|year|free|cycle|spread|all)$/
+									my $house_wide = ($notifications_shared || $clothesline_shared || $studio_shared || $ai_house_row || $protected_house_row || ($cards_shared && $cards_setting =~ /^(?:day|week|month|year|free|cycle|spread|all)$/
 										&& ($r->{'device'} // '') eq 'all')) ? 1 : 0;
 									#next if $protected == 1;
 									unless ($universal_settings->{$r->{'app'}}->{'unique'} eq 'checked' || ($protected == 1 && !$cards_shared && !$clothesline_shared && !$studio_shared && !$protected_house_row)) {

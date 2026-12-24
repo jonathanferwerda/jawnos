@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Accounting.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Domain/Loader.pm templates/configure/currency_amount.html.ep templates/apps/intelligence/cost.html.ep perl/help/topics_functions.pl perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Accounting.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part17.pm templates/configure/currency_amount.html.ep templates/apps/intelligence/cost.html.ep perl/help/topics_functions.pl perl/help/topics_apps.pl
 # covers:    The custom OpenAI-compatible endpoint list and its API key are
 #            house-wide (device = 'all'), legacy per-device rows keep working
 #            until the backfill/save moves them, and Command Code's Provider API
@@ -14,6 +14,8 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Mojo::UserAgent;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use Mojo::SQLite;
 use JawnOSTest;
 
 subs::preload($_) for qw(
@@ -286,6 +288,80 @@ my $unreadable = subs::ai_command_code_balance_row({}, 200);
 		'and the subscription endpoint for the plan');
 	is($ua->{'calls'}[1]{'headers'}{'Authorization'}, 'Bearer fixture-key',
 		'with the same key');
+}
+
+# ---- peer sync keeps the custom endpoint list and key on the all row --------
+{
+	no warnings 'redefine';
+	my ($fh, $dbfile) = tempfile('jawnos-ai-house-sync-XXXXXX', TMPDIR => 1, UNLINK => 1);
+	close $fh;
+	my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
+	my $db  = $sql->db;
+	$db->query('create table settings (setting text, value text, timestamp text, '
+		. 'id integer primary key autoincrement, app text, server_time text, device text, '
+		. 'browser_tab_id text, uuid text, ost text, subsetting text, seed text)');
+	$db->query('create table cache (app text, context text, subcontext text, data text, '
+		. 'device text, timestamp text, server_time text, uuid text, ost text)');
+	$db->query('create table remote_machines (uuid text, signatorial text, deletions text, server_time text, ost text)');
+	$db->query('create table sync_log (id integer primary key autoincrement, '
+		. 'server_time text, signatorial text, tbl text, app text, uuid text, '
+		. 'scope text, additional text, ost text)');
+	$db->query('create table notes (uuid text, app text, text text, timestamp text, '
+		. 'server_time text, ost text)');
+	$db->query('create table appointments (uuid text, app text, timestamp text, '
+		. 'server_time text, ost text)');
+	$db->query('create table continent (uuid text, app text, timestamp text, '
+		. 'server_time text, ost text)');
+	my @st = stat($dbfile);
+	$gb::database_holder = {
+		server_time => &subs::rightNow(),
+		database    => $dbfile,
+		db          => $db,
+		dbh         => $db->dbh,
+		sql         => $sql,
+		pid         => $$,
+		dev         => $st[0],
+		ino         => $st[1],
+	};
+	$subs::say_quiet = 1;
+	$subs::sync_table_cache = undef;
+	require JawnOS::Manager::Part17;
+	local *subs::signatorial_designer = sub { 'aaaabbbbccccddddeeeeffff00001111' };
+	local *subs::device_setter = sub { 'server' };
+
+	&subs::setting_setter({ app => 'mail', setting => 'ai_custom_endpoints',
+		value => '[{"name":"old"}]', device => 'all', server_time => '1000', source => 'panel' });
+	my $ctx = {
+		configuration      => {},
+		misc_settings      => {},
+		device             => 'server',
+		deletions          => [],
+		universal_settings => {},
+		updateables        => [],
+		sync_job           => undef,
+		auuid              => 'test-auuid',
+		colour             => '#000000',
+	};
+	my $rows = [
+		{ app => 'mail', setting => 'ai_custom_endpoints', value => '[{"name":"vercel"}]',
+		  device => 'all', server_time => '2000', timestamp => '2000', uuid => 'peer-endpoints', seed => 'no' },
+		{ app => 'mail', setting => 'custom_vercel_key', value => 'JS1:peer-key',
+		  device => 'all', server_time => '2000', timestamp => '2000', uuid => 'peer-key', seed => 'no' },
+	];
+	foreach my $peer ( @$rows ) {
+		my $served = 0;
+		Manager::merge_table_rows($ctx, 'settings', sub { return $served++ ? undef : $peer }, 1, 1, 1);
+	}
+	my $list = $db->query('select value from settings where app = ? and setting = ? and device = ?',
+		'mail', 'ai_custom_endpoints', 'all')->hashes;
+	is($list->[-1]{'value'}, '[{"name":"vercel"}]',
+		'a peer endpoint list lands on the house all row');
+	my $key = $db->query('select value from settings where app = ? and setting = ? and device = ?',
+		'mail', 'custom_vercel_key', 'all')->hashes;
+	is($key->[-1]{'value'}, 'JS1:peer-key', 'a peer custom endpoint key lands on the house all row');
+	my $flattened = $db->query('select 1 from settings where app = ? and setting in (?, ?) and device = ?',
+		'mail', 'ai_custom_endpoints', 'custom_vercel_key', 'server')->hashes;
+	is(scalar @$flattened, 0, 'the house rows are not flattened onto the local device class');
 }
 
 done_testing();
