@@ -565,7 +565,8 @@ as CSV/TSV text. The Office window now lists and previews CSV/TSV files on the S
 surface, with Import/Export buttons in the sheet bar; the loose original is never written.
 `t/office-phase2.t` drives create → save → restore → stale-save-conflict → CSV import/export
 through the real actions. Open in this slice: a revision read by version returns the newest
-row at that version (a conflict copy shares its base version), the editable virtualised grid,
+row at that version (a conflict copy shares its base version; `office_revision_get_by_uuid` and
+`office_document_restore_by_revision` now read and restore the exact row), the editable virtualised grid,
 the formula engine, `.xlsx` import/export, on-disk exports, and the import/export reports.
 
 **Grid slice in the tree (2026-12-09): the editable spreadsheet grid.** A house spreadsheet
@@ -854,8 +855,10 @@ close-out note above.)*
 - Sync and remote reads; conflict review in the window. *(Conflict review landed: History in the
   Office ribbon reads `GET /manager/office_app/document`, lists every stored revision, marks a
   conflict copy (`office_revision_list` carries `conflict => 1`), and Restore posts
-  `/manager/office_app/restore` to bring an older or conflict revision back as a new head while the
-  current version stays in history. Remote reads remain.)*
+  `/manager/office_app/restore` with the chosen revision's uuid
+  (`office_document_restore_by_revision`), so a conflict copy sharing its base version with an
+  ordinary revision restores the exact row picked; the current version stays in history. Remote
+  reads remain.)*
 - Search across documents and their text; templates. *(Search landed: `office_document_search` in
   `JawnOS::Office::Store` matches title and model text, `GET /manager/office_app/search`
   serves it, and the ribbon's **Search documents** field opens a result in the window; a private

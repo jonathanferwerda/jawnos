@@ -540,12 +540,31 @@ sub office_document_restore {
 	_ensure_schema();
 	my $rev = office_revision_get($uuid, $version);
 	return { ok => 0, not_found => 1, error => 'no such revision' } unless $rev;
+	return _restore_revision_row($uuid, $rev, $expected_version);
+}
+
+# Restore one exact revision by its uuid. A conflict copy shares its base
+# version with the ordinary revision, so a version lookup picks the newer row;
+# the History panel names the row it means.
+sub office_document_restore_by_revision {
+	my ($uuid, $revision_uuid, $expected_version) = @_;
+	_ensure_schema();
+	my $rev = (defined $revision_uuid && !ref $revision_uuid && length $revision_uuid)
+		? office_revision_get_by_uuid($revision_uuid) : undef;
+	return { ok => 0, not_found => 1, error => 'no such revision' } unless $rev;
+	return { ok => 0, not_found => 1, error => 'no such revision for that document' }
+		unless (($rev->{'document_uuid'} // '') eq ($uuid // ''));
+	return _restore_revision_row($uuid, $rev, $expected_version);
+}
+
+sub _restore_revision_row {
+	my ($uuid, $rev, $expected_version) = @_;
 	my $doc = _document_row($uuid);
 	return { ok => 0, not_found => 1, error => 'no such document' } unless $doc;
 	return office_document_save(
 		{ uuid => $uuid, kind => $doc->{'kind'}, title => $doc->{'title'}, model => $rev->{'model'} },
 		$expected_version,
-		{ summary => 'restore v' . (0 + $version) }
+		{ summary => 'restore v' . (0 + $rev->{'version'}) }
 	);
 }
 

@@ -184,6 +184,7 @@ function officeHistoryPaint(response, doc, win) {
 			'class': 'office_history_restore hover',
 			'data-uuid': uuid,
 			'data-kind': kind,
+			'data-revision': String(rev.uuid || ''),
 			'data-version': String(version),
 			'data-head': String(head),
 			text: jawnosT('Restore')
@@ -235,15 +236,18 @@ $(document).on('click', '.office_history_restore', function() {
 	var win = officeWindowBind(this);
 	var uuid = String($(this).attr('data-uuid') || '');
 	var kind = String($(this).attr('data-kind') || '');
+	var revision = String($(this).attr('data-revision') || '');
 	var version = String($(this).attr('data-version') || '');
 	var head = String($(this).attr('data-head') || '');
-	if (!uuid || !version || !head) { return; }
+	if (!uuid || (!revision && !version) || !head) { return; }
 	jawnosConfirm(jawnosT('Restore this revision as the current version? The current version stays in history.'), function() {
+		var payload = { uuid: uuid, expected_version: head };
+		if (revision) { payload.revision = revision; } else { payload.version = version; }
 		$.ajax({
 			url: '/manager/office_app/restore',
 			type: 'POST',
 			dataType: 'json',
-			data: { uuid: uuid, version: version, expected_version: head },
+			data: payload,
 			success: function(response) {
 				officeWindowBind(win);
 				if (response && response.status === 'ok') {

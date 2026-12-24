@@ -1406,12 +1406,17 @@ sub action_99966 {
 	}
 	my $uuid = $c->param('uuid') // '';
 	my $version = $c->param('version') // '';
+	my $revision = $c->param('revision') // '';
 	my $expected = $c->param('expected_version') // '';
-	unless (!ref $uuid && length $uuid && !ref $version && $version =~ /^\d+$/ && !ref $expected && $expected =~ /^\d+$/ && 0 + $expected > 0) {
-		$office_fail->($c, 400, 'invalid', 'a document uuid, a version and the expected head version are required');
+	my $by_revision = (!ref $revision && length $revision) ? 1 : 0;
+	unless (!ref $uuid && length $uuid && !ref $expected && $expected =~ /^\d+$/ && 0 + $expected > 0
+		&& (($by_revision) || (!ref $version && $version =~ /^\d+$/))) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid, a revision or version, and the expected head version are required');
 		return;
 	}
-	my $result = JawnOS::Office::Store::office_document_restore($uuid, 0 + $version, 0 + $expected);
+	my $result = $by_revision
+		? JawnOS::Office::Store::office_document_restore_by_revision($uuid, $revision, 0 + $expected)
+		: JawnOS::Office::Store::office_document_restore($uuid, 0 + $version, 0 + $expected);
 	if ($result->{'not_found'}) {
 		$office_fail->($c, 404, 'not_found', 'no such document or revision');
 		return;

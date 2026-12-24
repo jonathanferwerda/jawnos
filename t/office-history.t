@@ -45,6 +45,24 @@ ok($marked, 'the conflict copy is in the list');
 is($marked ? $marked->{'conflict'} : undef, 1, 'and carries the conflict flag');
 ok((grep { !$_->{'conflict'} } @{$revs}), 'an ordinary revision is not a conflict');
 
+# --- a revision is read and restored by its uuid ---------------------------
+my ($ordinary_v1) = grep { ($_->{'version'} // 0) == 1 && !$_->{'conflict'} } @{$revs};
+ok($ordinary_v1, 'the ordinary version 1 revision is listed');
+ok(length($ordinary_v1->{'uuid'} // ''), 'it has its own revision uuid');
+ok($ordinary_v1->{'uuid'} ne $conflict->{'uuid'}, 'the ordinary and conflict revisions have different uuids');
+my $ordinary_row = JawnOS::Office::Store::office_revision_get_by_uuid($ordinary_v1->{'uuid'});
+is($ordinary_row->{'model'}->{'blocks'}->[0]->{'runs'}->[0]->{'t'}, 'v1',
+	'a revision read by uuid returns the exact ordinary row');
+my $conflict_row = JawnOS::Office::Store::office_revision_get_by_uuid($conflict->{'uuid'});
+is($conflict_row->{'model'}->{'blocks'}->[0]->{'runs'}->[0]->{'t'}, 'conflict copy',
+	'and the conflict row by uuid');
+my $restored = JawnOS::Office::Store::office_document_restore_by_revision($uuid, $ordinary_v1->{'uuid'}, 2);
+ok($restored->{'ok'}, 'the ordinary revision restores by its uuid');
+my $head = JawnOS::Office::Store::office_document_get($uuid);
+is($head->{'model'}->{'blocks'}->[0]->{'runs'}->[0]->{'t'}, 'v1',
+	'so a conflict copy sharing version 1 does not shadow the chosen ordinary revision');
+is($head->{'version'}, 3, 'the restore appends a new head version');
+
 # --- the ribbon History panel and restore route ------------------------------
 my $template = slurp('templates/apps/office_app.html.ep');
 like($template, qr/id="office_document_history"/, 'the ribbon carries a History control');
@@ -53,8 +71,11 @@ my $js = slurp('public/js/manager/office/05_events.js');
 like($js, qr/function officeHistoryOpen/, 'History loads the document revisions');
 like($js, qr/url: '\/manager\/office_app\/document'/, 'from the document route');
 like($js, qr/url: '\/manager\/office_app\/restore'/, 'and Restore posts the restore route');
-like($js, qr/data: \{ uuid: uuid, version: version, expected_version: head \}/,
-	'with the uuid, chosen version and head version');
+like($js, qr/'data-revision': String\(rev\.uuid/, 'each history row carries its revision uuid');
+like($js, qr/if \(revision\) \{ payload\.revision = revision; \} else \{ payload\.version = version; \}/,
+	'Restore posts the revision uuid when present');
+like($js, qr/var payload = \{ uuid: uuid, expected_version: head \}/,
+	'with the uuid and expected head version');
 like($js, qr/officeHistoryCurrentDoc\(\)/, 'the panel names the open document');
 like($js, qr/jawnosT\('Conflict copy'\)/, 'a conflict copy is labelled');
 my $help = slurp('perl/help/topics_apps.pl');
