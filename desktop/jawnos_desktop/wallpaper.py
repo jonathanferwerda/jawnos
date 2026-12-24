@@ -56,17 +56,30 @@ def pick_url(pick):
 
 def pick_key(pick, background=DEFAULT_BACKGROUND):
     """A stable identity for one resolved pick, so an unchanged poll is a no-op."""
+    colour = str(background or DEFAULT_BACKGROUND)
     if not isinstance(pick, dict):
-        return "plain:" + str(background or DEFAULT_BACKGROUND)
+        return "plain:" + colour
     kind = pick.get("kind") or "plain"
     if kind == "landscape":
-        return "landscape:" + str(pick.get("url") or "")
+        return "landscape:%s:%d:%s" % (
+            pick.get("url") or "", opacity_percent(pick), colour)
     if kind == "house":
         house = pick.get("house") or {}
         if not isinstance(house, dict):
             house = {}
-        return "house:" + str(house.get("uuid") or house.get("url") or "")
-    return "plain:" + str(background or DEFAULT_BACKGROUND)
+        return "house:%s:%d:%s" % (
+            house.get("uuid") or house.get("url") or "",
+            opacity_percent(pick), colour)
+    return "plain:" + colour
+
+
+def answer_key(answer):
+    """The pick key for one /manager/display/pick answer, or None."""
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        return None
+    pick = answer.get("wallpaper")
+    background = str(answer.get("background_colour") or DEFAULT_BACKGROUND)
+    return pick_key(pick, background)
 
 
 def picture_suffix(url):
@@ -227,13 +240,20 @@ class WallpaperSync:
         LOG.debug("compositor background set: %s", key)
         return True
 
+    def is_current(self, answer):
+        """True when the answer names the pick already applied here."""
+        key = answer_key(answer)
+        return key is not None and key == self._key
+
     def apply(self, answer):
         """Apply one /manager/display/pick answer. True when the wallpaper changed."""
         if not isinstance(answer, dict) or not answer.get("ok"):
             return False
+        key = answer_key(answer)
+        if key is None:
+            return False
         pick = answer.get("wallpaper")
         background = str(answer.get("background_colour") or DEFAULT_BACKGROUND)
-        key = pick_key(pick, background)
         if key == self._key:
             return False
         picture = None
@@ -308,7 +328,8 @@ def main(argv=None):
         if not answer:
             LOG.error("the manager did not answer /manager/display/pick")
             return 1
-        return 0 if sync.apply(answer) else 1
+        changed = sync.apply(answer)
+        return 0 if changed or sync.is_current(answer) else 1
     stop = threading.Event()
 
     def _stop(_signum=None, _frame=None):

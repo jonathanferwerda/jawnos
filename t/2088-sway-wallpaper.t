@@ -46,6 +46,10 @@ like($install, qr/for tool in .*\bjawnos-wallpaper\b/, 'the installer links jawn
 like($wall, qr/def swaybg_argv/, 'the helper plans the swaybg command');
 like($wall, qr{/manager/display/pick}, 'the helper polls the display pick route');
 like($wall, qr/def pick_key/, 'an unchanged pick is a no-op');
+like($wall, qr/def answer_key/, 'one answer maps to its pick key');
+like($wall, qr/def is_current\(self, answer\)/, 'and an unchanged pick counts as current');
+like($wall, qr/return 0 if changed or sync\.is_current\(answer\) else 1/,
+	'so --once exits 0 when the pick is already applied');
 like($wall, qr/def ppm_argv/, 'the helper can convert a picture to the PPM the compositor reads');
 like($wall, qr/compositor_client\.available\(\)/, 'it detects the JawnOS compositor');
 like($wall, qr/background_image\(\{0,1\)|background_image\(/, 'and feeds the compositor background');

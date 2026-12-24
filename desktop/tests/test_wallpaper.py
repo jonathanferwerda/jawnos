@@ -50,13 +50,25 @@ class PickTests(unittest.TestCase):
     def test_landscape_url_and_key(self):
         pick = {"kind": "landscape", "url": "/images/w/one.jpg", "file": "one.jpg"}
         self.assertEqual(wallpaper.pick_url(pick), "/images/w/one.jpg")
-        self.assertEqual(wallpaper.pick_key(pick), "landscape:/images/w/one.jpg")
+        self.assertEqual(wallpaper.pick_key(pick),
+                         "landscape:/images/w/one.jpg:0:#2e3440")
+        faded = dict(pick, opacity=0.5)
+        self.assertNotEqual(wallpaper.pick_key(faded), wallpaper.pick_key(pick))
+        self.assertNotEqual(wallpaper.pick_key(pick, "#000000"),
+                            wallpaper.pick_key(pick, "#101010"))
 
     def test_house_uses_its_file_open_url(self):
         pick = {"kind": "house",
                 "house": {"uuid": "h1", "url": "/file_open?file=x.png&app=m"}}
         self.assertEqual(wallpaper.pick_url(pick), "/file_open?file=x.png&app=m")
-        self.assertEqual(wallpaper.pick_key(pick), "house:h1")
+        self.assertEqual(wallpaper.pick_key(pick), "house:h1:0:#2e3440")
+
+    def test_answer_key_and_current_pick(self):
+        self.assertIsNone(wallpaper.answer_key(None))
+        self.assertIsNone(wallpaper.answer_key({"ok": False}))
+        answer = {"ok": 1, "background_colour": "#000000",
+                  "wallpaper": {"kind": "plain", "value": "theme"}}
+        self.assertEqual(wallpaper.answer_key(answer), "plain:#000000")
 
     def test_plain_has_no_picture_and_keys_by_colour(self):
         pick = {"kind": "plain", "value": "theme"}
@@ -103,6 +115,17 @@ class SyncTests(unittest.TestCase):
         sync = wallpaper.WallpaperSync(
             client, cache_dir=self.tmp.name, runner=self.runner, converter="")
         return sync, client
+
+    def test_unchanged_pick_is_current_success(self):
+        answer = {"ok": 1, "background_colour": "#123456",
+                  "wallpaper": {"kind": "plain", "value": "theme"}}
+        sync, _client = self.sync(answer)
+        self.assertFalse(sync.is_current(answer))
+        self.assertTrue(sync.apply(answer))
+        self.assertTrue(sync.is_current(answer))
+        other = dict(answer, background_colour="#654321")
+        self.assertFalse(sync.is_current(other))
+        self.assertFalse(sync.is_current({"ok": False}))
 
     def test_landscape_downloads_and_starts_once(self):
         answer = {"ok": 1, "background_colour": "#000000",
