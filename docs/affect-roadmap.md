@@ -400,7 +400,9 @@ house-wide `health/mirror_strength` slider (0-100, default 50): 0 turns it off, 
 mirroring), read and saved through `lib/JawnOS/Controller/manager_intelligence.pm` and drawn in
 `templates/apps/intelligence/guide.html.ep` with `public/js/manager/guide.js` posting the change. It
 rides after the persona block on the action and plain-answer prompts, so the block
-stays deterministic.
+stays deterministic. The persona editor fields in the same `guide.html.ep` carry
+starting-point placeholder examples (2026-12-23), so a blank agenda or charter
+shows the shape to fill.
 
 ## What is still open (ordered)
 

@@ -518,12 +518,11 @@ The editor, grants and preview are built and the house still runs the factory ch
    wants templates; personality wants one voice. The fix is not to free-write those lines — it is
    to let the *wording* of the canned line be tinted by the same mood words and axes, behind the
    same honesty floor, or to accept the split openly per surface.
-2. **The first thing a person reads is not the persona.** The associate's greeting is a hard-coded
-   string in `assistantOpenPanel` (`public/js/manager/manager.js:722`) — "I'm the Guide's
-   associate" — not the persona's name, temperament or mood. Same for the spawn label and
-   "Alright — I will be here." The composer governs model replies; the chrome around them speaks
-   in an older voice. Cheapest real-personality win available: name and greeting from
-   `the_jawn_persona` (the shell already reads persona fields elsewhere), canned lines left canned.
+2. **The first thing a person reads is not the persona. — fixed (2026-12-23).** The associate's
+   greeting, spawn label and closing line now come from the persona the shell ships with the
+   panel (`thejawnGreetingLine` and `assistantChatWho`), not a hard-coded "I'm the Guide's
+   associate" or "Alright — I will be here." The composer governs model replies; the chrome
+   around them speaks in the persona's name, and canned lines stay canned.
 3. **Only one example pair ever reached a prompt.** The editor's *Add example* worked, the merge
    kept every pair, and `$the_jawn_core` read `examples->[0]` only. Fixed with slice 6: up to two
    pairs ride in the block, truncated from the end under the same cap (`t/777`). A one-pair voice
@@ -537,12 +536,14 @@ The editor, grants and preview are built and the house still runs the factory ch
 5. **The feedback loop is built but not watched.** Health's monitor shows turns/landed/latency/
    model by surface; the thumbs live in the associate and Help window; `persona_audit.pl` joins
    them (rated/liked per surface, drift) — but the join is a script nobody opens, and 772 of 821
-   turns are unrated. "Sounds like them?" exists as a button; nothing invites its use per surface,
-   and the Guide pill does not show the rated fraction next to the monitor it already draws.
+   turns are unrated. "Sounds like them?" exists as a button; nothing invites its use per surface.
+   The Guide pill's monitor now shows liked of rated per surface from the same `guide_turn` rows
+   (landed 2026-12-23); the Health monitor still lists turns, landed, latency and model.
 6. **Its own life is empty by default.** `agenda => []` in the built-in persona: the initiative
    machinery, the learned budget and the "what I'm doing" line all work, and the character has
-   nothing to say until the owner writes lines. That is the honest default, but the editor gives
-   no starting-point examples, so most houses will never fill it.
+   nothing to say until the owner writes lines. That is the honest default, and the editor now
+   offers starting-point placeholder examples in its fields (2026-12-23), so a house can see the
+   shape to fill instead of a blank box.
 7. **Voice is the least-tested surface carrying the most personality weight.** Persona voice
    delivery is opt-in (unset = Off) and cloud voices carry mood unevenly (OpenAI speed/
    instructions; Aura-2 wording only). With 2 voice turns a week in the ledger, tuning the
@@ -555,11 +556,14 @@ window, a wake word, proactive popups, or a second greeting: initiation stays op
 and silent-mode-safe (slice 4), and a companion that interrupts would break the "never needy"
 rule the persona record already states.
 
-**Next, in order.** (a) Persona-name the associate chrome (leak 2). (b) Show rated/liked by
-surface in the Guide pill monitor from the same `guide_turn` rows (leak 5). (c) One server mood
-projection for face/scene/prompt (leak 4). (d) Editor placeholders for agenda lines (leak 6).
-(e) Decide the canned-speech tint (leak 1) — a policy call, not a code call. (f) Exercise the
-voice surface deliberately before tuning its register (leak 7).
+**Next, in order.** (a) Persona-name the associate chrome (leak 2) — **done 2026-12-23**: the
+spawn label and the closing line name the persona. (b) Show rated/liked by surface in the Guide
+pill monitor from the same `guide_turn` rows (leak 5) — **landed**: the monitor's Liked column
+reads liked/rated per surface. (c) One server mood projection for face/scene/prompt (leak 4) —
+open. (d) Editor placeholders for agenda lines (leak 6) — **done 2026-12-23**: the persona editor
+fields carry starting-point placeholders. (e) Decide the canned-speech tint (leak 1) — a policy
+call, not a code call. (f) Exercise the voice surface deliberately before tuning its register
+(leak 7).
 
 ### Slice 7 built on the audit (2026-12-10)
 

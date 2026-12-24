@@ -303,6 +303,40 @@ my $budget_detail = Manager::market_item_due_detail('walk_budget', $now);
 is($budget_detail->{'due'}, 1, 'a shelf below its keep level is due');
 is($budget_detail->{'reason'}, 'budget', 'and the reason is the keep level');
 
+# the sweep adds a shelf-short item the list does not hold yet, and upgrades the
+# existing due row, without duplicating either
+{
+	my @initial = (
+		{ uuid => 'u1', text => 'walk_low',  kind => 'want' },
+		{ uuid => 'u2', text => 'walk_fine', kind => 'want' },
+	);
+	my @saved;
+	local *Manager::market_list = sub { return [ map { { %{$_} } } @initial ] };
+	local *Manager::market_save_list = sub { my ($l) = @_; @saved = map { { %{$_} } } @{$l}; };
+	local *Manager::market_item_due = sub { my ($t) = @_; return (($t || '') eq 'walk_low') ? 1 : 0 };
+	local *subs::warehouse_low_stock = sub {
+		return { count => 3, items => [
+			{ item => 'walk_low',  days_left => 4, state => 'low' },
+			{ item => 'walk_new',  days_left => 5, state => 'low' },
+			{ item => 'walk_new',  days_left => 5, state => 'low' },
+		] };
+	};
+	local *subs::unformat_name = sub { my ($s) = @_; $s = lc($s // ''); $s =~ s/\s+/_/g; return $s };
+	local *subs::random_string_creator = sub { return 'newuuid' };
+	local *subs::rightNow = sub { return 2000 };
+	my $sweep_upgraded = Manager::market_sweep_needs();
+	is($sweep_upgraded, 2, 'the sweep upgrades one due row and adds one missing shelf-short item');
+	is(scalar @saved, 3, 'the new need is saved with the list');
+	my ($added) = grep { ($_->{'text'} || '') eq 'walk_new' } @saved;
+	ok($added, 'the missing item is added by its warehouse name');
+	is($added->{'kind'}, 'need', 'and it arrives as a need');
+	is($added->{'uuid'}, 'newuuid', 'with its own uuid');
+	is(scalar(grep { ($_->{'text'} || '') eq 'walk_low' && ($_->{'kind'} || '') eq 'need' } @saved), 1,
+		'the existing due row is upgraded once, not duplicated');
+	is(scalar(grep { ($_->{'text'} || '') eq 'walk_new' } @saved), 1,
+		'a repeated warehouse reading adds the item only once');
+}
+
 my $empty = &subs::appointment_statistics_for('nothing_here', $now);
 is($empty->{'periods'}->[0]->{'count'}, 0, 'an app with no rows reads zero');
 is($empty->{'periods'}->[0]->{'projected'}->{'count'}, 0, 'and paces at zero');

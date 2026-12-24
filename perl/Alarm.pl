@@ -806,6 +806,12 @@ if ($ENV{PURPOSE} eq "alarm") {
 		eval { &market_cart_watcher(); };
 		$log->error('market cart watcher: ' . $@) if $@;
 	});
+	# the warehouse check runs on a timer too: a due shelf becomes a need (or joins
+	# the list) without the Market window being opened
+	Mojo::IOLoop->recurring(600 => sub {
+		eval { &Manager::market_sweep_needs(); };
+		$log->error('market sweep: ' . $@) if $@;
+	});
 	# The phone's notification shade is the bank's own record of a payment, and a
 	# notice the person swipes away is gone. Read it while it is still there; the
 	# watcher books a matching payment through the same path Payables uses.

@@ -1073,13 +1073,43 @@ sub market_item_due {
 }
 
 # Every due row becomes a need: the list keeps its own books in step with the
-# shelf without the warehouse reaching in.
+# shelf without the warehouse reaching in. A shelf the warehouse reports short
+# is added as a need even when nobody has typed it on the list yet, so a due
+# item surfaces on open (and on the timer) instead of waiting to be added.
 sub market_sweep_needs {
 	my $list = &market_list();
+	my %have;
+	foreach my $it ( @{$list} ) {
+		my $text = $it->{'text'} || '';
+		next unless length $text;
+		$have{lc $text} = 1;
+		my $want = &subs::unformat_name($text);
+		$have{$want} = 1 if defined $want && length $want;
+	}
 	my $upgraded = 0;
 	foreach my $it ( @{$list} ) {
 		next unless &market_item_due($it->{'text'});
 		if (($it->{'kind'} || '') ne 'need') { $it->{'kind'} = 'need'; $upgraded++; }
+	}
+	my $low = eval { &subs::warehouse_low_stock() };
+	if (ref $low eq 'HASH' && ref $low->{'items'} eq 'ARRAY') {
+		foreach my $row ( @{$low->{'items'}} ) {
+			my $item = ref $row eq 'HASH' ? ($row->{'item'} // '') : '';
+			next unless defined $item && length $item;
+			my $want = &subs::unformat_name($item);
+			next if $have{lc $item} || (defined $want && length $want && $have{$want});
+			$have{lc $item} = 1;
+			$have{$want} = 1 if defined $want && length $want;
+			unshift @{$list}, {
+				uuid => &subs::random_string_creator(21),
+				text => $item,
+				kind => 'need',
+				vendor => '',
+				list => '',
+				timestamp => &subs::rightNow(),
+			};
+			$upgraded++;
+		}
 	}
 	&market_save_list($list) if $upgraded;
 	return $upgraded;

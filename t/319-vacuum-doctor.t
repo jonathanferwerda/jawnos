@@ -17,6 +17,7 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
 use Mojo::SQLite;
 use Mojo::JSON qw(encode_json decode_json);
@@ -24,6 +25,11 @@ use JawnOSTest;
 
 my $root = root();
 my $dir  = tempdir(CLEANUP => 1);
+
+my $recs_js = read_file("$root/public/js/manager/configure/05_database_records.js");
+like($recs_js, qr/id="name_conflict_nondefault"/, 'the merge panel offers a Select non-defaults button');
+like($recs_js, qr/data-name-conflict-pick/, 'each merge row carries the side it pre-selected');
+like($recs_js, qr/\.prop\('checked', true\)/, 'one press restores every row to that non-default side');
 
 # A throw-away database built from the shipped schema. No test in this file
 # touches the live house database.

@@ -193,7 +193,8 @@ exist, so a reply stays in its thread even if its subject changes. The reading
 pane's **Move** is a folder menu (Inbox, Archive, Drafts, Trash), **attachments
 open** as links, and the split mail windows now **restore on a page refresh**
 (`appWindowOpener` grew email/chat/pen branches instead of falling to the
-  appointment path).
+  appointment path). The rename-merge panel carries a **Select non-defaults**
+  button that restores every setting row to the non-default side it pre-selected.
 
 Still to do:
 - **Pen** — its own window and help topic landed (`templates/apps/pen.html.ep`,
@@ -207,8 +208,6 @@ Still to do:
   not, because LoRa is a section of Chat rather than an app, and an entry would put
   a dead app in Folders and the taskbar. `phone`, `email` and `chat` were already
   there.
-- **Merge panel shortcut** — a "select all non-defaults" button (the panel already
-  pre-selects the non-default side per row).
 
 ## Contacts & identity
 
@@ -736,7 +735,10 @@ amex, interac, crypto, ...), and a receipt's printed tender is matched to it —
 an exact word first, then its family when that family has a single account
 (credit -> the only mastercard/visa, debit or interac -> the only debit card);
 Checkout writes the purchases, then opens the list's category with an expense
-transaction prefilled from the cart for a person to check and save.
+transaction prefilled from the cart for a person to check and save. The
+warehouse sweep also adds a shelf-short item the list does not hold yet (as a
+need) and runs on a ten-minute Alarm timer, so a due item surfaces without the
+Market window being opened.
 
 Still to do:
 - **A real receipt through the ADF** — the paths are built, the live view and the
@@ -749,12 +751,6 @@ Still to do:
   so it is the one a person checks.
 - **Vendor ↔ list "shops at"** — currently learned only by adding an item with
   both set; make it an explicit, editable section.
-- **Add a due item that is not on the list** — a warehouse-short item is only
-  upgraded to a need when it is already there (`market_upgrade_need`); add it on
-  open instead of waiting for a person to type it.
-- **Cadence** — the warehouse check runs on Market open (`/manager/market/refresh`);
-  make it a timer too, so a due item surfaces without the app being opened (the
-  "always keep 6 beers" notify/shopping-list side).
 - **`market_cart_watcher`** — the forgot-to-check-out reminder (`Alarm.pl`) is
   written but never time-tested.
 - **Native receipt capture** — the JawnScan bridge sends a barcode today; give it

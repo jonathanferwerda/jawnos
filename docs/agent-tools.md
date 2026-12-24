@@ -20,7 +20,7 @@ scoped picker green over 285 tests.
 | Definition kind | `AgentTools.pm`, `Part29.pm`, the panel | present: classification, storage, validation, approve/merge; execution is the named follow-up |
 | Gesture kind | `AgentTools.pm`, `page_agent.js`, the panel | present: validation, approve/merge into `__president/agent_gestures`, the browser executor and the `pageAgentRun` voice bridge |
 | Plan kind | `AgentTools.pm`, `DataPlanRegistry.pm`, the panel | present: validated create, approve/merge into `__president/data_plan_rules`, disable, and the active list |
-| Help paragraph | `perl/help/topics_configure.pl` | present |
+| Help paragraph | `perl/help/topics_configure.pl` | present; the same file's rename-merge paragraph names the Select non-defaults button |
 
 Validated: `t/604`-`t/608`, `t/58`, `t/91`, `t/11`, `t/96`, `t/99`, `t/235`
 and `t/309`; the scoped picker selected 285 tests.

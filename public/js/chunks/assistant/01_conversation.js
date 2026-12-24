@@ -40,7 +40,8 @@ function assistantConversationEnd(panel) {
 		if (oem) { jawnSpeechOemStop(oem); panel.removeData('oem_owner'); }
 	}
 	assistantButtonLabel(panel);
-	assistantChatAdd(panel, 'guide', 'Alright — I will be here.');
+	var who = (typeof assistantChatWho === 'function') ? assistantChatWho(panel, 'guide') : '';
+	assistantChatAdd(panel, 'guide', who ? ('Alright — ' + who + ' will be here.') : 'Alright — I will be here.');
 }
 
 // A fresh thread for this associate: "new topic" (or "start over") clears the
@@ -482,11 +483,13 @@ function assistantSpawn(source, reopened, conversation) {
 	clone.find('.assistant_staged_panel').hide();
 	clone.find('.assistant_chat_log, .assistant_input_row').show();
 	clone.find('.assistant_config_menu').hide();
-	var label = 'Guide\'s associate';
+	var label = (typeof assistantChatWho === 'function') ? assistantChatWho(clone, 'guide') : '';
+	if (!label) { label = $.trim(clone.find('.thejawn_persona_name').first().text() || clone.attr('data-character-name') || ''); }
+	label = label || 'Guide\'s associate';
 	if (generated) { label += ' ' + jawnos_assistant_extra; }
 	else {
 		// a restored assistant_N keeps its number; a named app thread just says
-		// Guide's associate until its own title arrives
+		// the persona's name until its own title arrives
 		var numbered = /^assistant_(\d+)$/.exec(conversation);
 		if (numbered) { label += ' ' + numbered[1]; }
 	}

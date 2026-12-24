@@ -333,6 +333,7 @@ function nameConflictPanel(response) {
 	$.each(pairs, function (i, p) {
 		var prefer = p.prefer || (p.natural ? 'merge' : 'new');
 		var row = $('<div style="border-top:1px solid var(--line);padding:8px 0;">');
+		row.attr('data-name-conflict-pick', prefer);
 		row.append('<b>' + settingLabel(p.setting) + '</b><br>');
 		if (p.only === 'old') {
 			// only the app being renamed holds it: keep it, or drop it
@@ -398,7 +399,19 @@ function nameConflictPanel(response) {
 		}
 	}
 
-	panel.append('<br><button id="name_conflict_go" style="margin-right:8px;">Rename &amp; merge</button><button id="name_conflict_cancel">Cancel</button>');
+	var nondefault = $('<button id="name_conflict_nondefault" style="margin-right:8px;">' + ((typeof jawnosT === 'function') ? jawnosT('Select non-defaults') : 'Select non-defaults') + '</button>');
+	var mergeGo = $('<button id="name_conflict_go" style="margin-right:8px;">Rename &amp; merge</button>');
+	var mergeCancel = $('<button id="name_conflict_cancel">Cancel</button>');
+	panel.append('<br>').append(nondefault).append(mergeGo).append(mergeCancel);
+	// One press restores every row to the non-default side the panel pre-selected:
+	// the value somebody chose, never a value that is still only the born default.
+	nondefault.on('click', function () {
+		panel.find('[data-name-conflict-pick]').each(function () {
+			var row = $(this), pick = row.attr('data-name-conflict-pick') || '';
+			if (!pick) { return; }
+			row.find('input[type=radio]').filter(function () { return $(this).val() === pick; }).prop('checked', true);
+		});
+	});
 	// on the body, not inside the Configure panel: mounted in the app list it could
 	// land inside a scrolled or hidden ancestor and never be seen - which is what
 	// "nothing happened" looked like when a rename met a name the house knows

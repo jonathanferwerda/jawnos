@@ -36,6 +36,14 @@ like( $mgr, qr/if \(!assistantTopicFor\(assistantConversation\(panel\)\)\) \{ pa
 	'a plain associate drops a dropped-in topic; an app associate keeps its own' );
 unlike( $mgr, qr/^\s*panel\.data\('topic', ''\);\s*$/m, 'assistantAsk no longer clears every topic' );
 
+# --------------------------------------- the associate chrome is the persona
+like( $part, qr/assistantChatWho\(clone, 'guide'\)/,
+	'a spawned associate names the persona in its window label' );
+like( $part, qr/assistantChatWho\(panel, 'guide'\)[\s\S]*?will be here\./,
+	'the closing line names the persona too' );
+unlike( $part, qr/var label = 'Guide\\'s associate';/,
+	'the spawn label is not the hard-coded Guide associate' );
+
 # ------------------------------------------------------- per-panel act scope
 like( $mgr, qr/conversation: assistantConversation\(panel\)/,
 	'the turn names the panel conversation for the ledger' );

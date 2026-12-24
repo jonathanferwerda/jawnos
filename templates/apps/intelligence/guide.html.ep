@@ -233,10 +233,10 @@
 			<input type="text" id="persona_name" maxlength="120" value="<%= $gname %>">
 		</label>
 		<label class="health_persona_field"><span><%= &subs::ui('Who it is') %></span>
-			<textarea id="persona_self_description"><%= $gp->{self_description} || '' %></textarea>
+			<textarea id="persona_self_description" placeholder="<%= &subs::ui('I am the house\'s character - curious, dry, and glad you are here.') %>"><%= $gp->{self_description} || '' %></textarea>
 		</label>
 		<label class="health_persona_field"><span><%= &subs::ui('Temperament') %></span>
-			<textarea id="persona_temperament"><%= $gp->{temperament} || '' %></textarea>
+			<textarea id="persona_temperament" placeholder="<%= &subs::ui('Warm and direct; short answers, playful when the mood is light.') %>"><%= $gp->{temperament} || '' %></textarea>
 		</label>
 		<div class="health_note"><%= &subs::ui('Axes') %></div>
 <% foreach my $gaxis (qw(warmth directness humor formality verbosity initiative)) { my $gv = (defined $gaxes->{$gaxis} && $gaxes->{$gaxis} =~ /^-?\d+(?:\.\d+)?$/) ? $gaxes->{$gaxis} : 0.5; %>
@@ -257,10 +257,10 @@
 			<button type="button" class="health_action" id="persona_example_add"><%= &subs::ui('Add example') %></button>
 		</div>
 		<label class="health_persona_field"><span><%= &subs::ui('Charter, one line each') %></span>
-			<textarea id="persona_charter"><%= join("\n", @{$gcharter}) %></textarea>
+			<textarea id="persona_charter" placeholder="<%= &subs::ui('Never pretend to feel. Ask before acting on a private record.') %>"><%= join("\n", @{$gcharter}) %></textarea>
 		</label>
 		<label class="health_persona_field"><span><%= &subs::ui('Its own agenda, one line each') %></span>
-			<textarea id="persona_agenda"><%= join("\n", @{$gagenda}) %></textarea>
+			<textarea id="persona_agenda" placeholder="<%= &subs::ui('Look after the house\'s backups. Keep the weather ready for the morning.') %>"><%= join("\n", @{$gagenda}) %></textarea>
 		</label>
 		<label class="health_persona_field"><span><%= &subs::ui('Version') %></span>
 			<select id="persona_versions" class="health_input">

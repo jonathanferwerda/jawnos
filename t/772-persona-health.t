@@ -77,6 +77,8 @@ like($template, qr/id="persona_axis_<%=\s*\$gaxis/, 'the axes are sliders');
 like($template, qr/id="persona_examples"/, 'the example pairs are drawn');
 like($template, qr/id="persona_charter"/, 'the charter is drawn');
 like($template, qr/id="persona_agenda"/, 'the agenda is drawn');
+like($template, qr/id="persona_charter" placeholder="[^"]+"/, 'the charter editor offers a starting-point example');
+like($template, qr/id="persona_agenda" placeholder="[^"]+"/, 'the agenda editor offers a starting-point example');
 like($template, qr/id="persona_save"/, 'Save draft is drawn');
 like($template, qr/id="persona_preview"/, 'Preview is drawn');
 like($template, qr/id="persona_promote"/, 'Promote is drawn');

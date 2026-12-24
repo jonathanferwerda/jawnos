@@ -94,4 +94,9 @@ ok($alarm_at > $mode_at, 'and before the Alarm listener starts');
 	isnt($missing->res->code, 500, 'never a 500');
 }
 
+# --- the warehouse sweep rides an Alarm timer --------------------------------
+my $alarm_src = read_file(root() . '/perl/Alarm.pl');
+like($alarm_src, qr/Mojo::IOLoop->recurring\(600 => sub \{[\s\S]*?&Manager::market_sweep_needs\(\);/,
+	'the warehouse sweep runs on a ten-minute Alarm timer');
+
 done_testing();

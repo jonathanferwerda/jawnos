@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7079 - roadmap: market due-item sweep on open and timer, merge select-non-defaults, persona associate chrome and editor placeholders
 - v0.1.7078 - office: asset GC route and window control
 - v0.1.7077 - engine: jawn-web CSS overflow hidden clipping
 - v0.1.7076 - stage: close device-records/peer-host naming tail with read-only audit

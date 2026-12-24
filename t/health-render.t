@@ -217,6 +217,8 @@ like($guide_html // '', qr/id="persona_axis_initiative"/, 'every axis has a slid
 like($guide_html // '', qr/id="persona_examples"/, 'the example pairs are editable');
 like($guide_html // '', qr/id="persona_charter"/, 'the charter is editable');
 like($guide_html // '', qr/id="persona_agenda"/, 'the agenda is editable');
+like($guide_html // '', qr/id="persona_charter"[^>]*placeholder="[^"]+"/, 'the charter carries a starting-point placeholder');
+like($guide_html // '', qr/id="persona_agenda"[^>]*placeholder="[^"]+"/, 'the agenda carries a starting-point placeholder');
 like($guide_html // '', qr/id="persona_save"/, 'a draft can be saved');
 like($guide_html // '', qr/id="persona_preview"/, 'the draft can be previewed');
 like($guide_html // '', qr/id="persona_promote"/, 'a version can be promoted');
