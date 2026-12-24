@@ -287,6 +287,10 @@ is green; their builds are comparisons, not the base.
    **A2 SubmitEvent submitter and image coordinates started 2026-12-23:**
    `Event.submitter` carries the submit button, `submit_form_at` adds image
    `name.x`/`name.y` entries and `click_at` on an image uses the click point.
+   **A2 mouse move and dblclick dispatch started 2026-12-23:**
+   `mouse_over`/`mouse_out`/`mouse_enter`/`mouse_leave` dispatch pointer
+   events with `related_target` and coordinates, and `double_click`
+   dispatches `dblclick`.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

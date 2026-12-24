@@ -409,6 +409,94 @@ impl Dom {
         event
     }
 
+    /// Dispatch a bubbling, cancelable `mouseover` at `(client_x, client_y)`
+    /// with `related` as `related_target`.
+    pub fn mouse_over(
+        &mut self,
+        node: NodeId,
+        related: Option<NodeId>,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.mouse_move_event(node, "mouseover", true, true, related, client_x, client_y)
+    }
+
+    /// Dispatch a bubbling, cancelable `mouseout`.
+    pub fn mouse_out(
+        &mut self,
+        node: NodeId,
+        related: Option<NodeId>,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.mouse_move_event(node, "mouseout", true, true, related, client_x, client_y)
+    }
+
+    /// Dispatch a non-bubbling, non-cancelable `mouseenter`.
+    pub fn mouse_enter(
+        &mut self,
+        node: NodeId,
+        related: Option<NodeId>,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.mouse_move_event(node, "mouseenter", false, false, related, client_x, client_y)
+    }
+
+    /// Dispatch a non-bubbling, non-cancelable `mouseleave`.
+    pub fn mouse_leave(
+        &mut self,
+        node: NodeId,
+        related: Option<NodeId>,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.mouse_move_event(node, "mouseleave", false, false, related, client_x, client_y)
+    }
+
+    /// Dispatch a bubbling, cancelable `dblclick` at `(client_x, client_y)`
+    /// with `button` and its buttons bitmask.
+    pub fn double_click(
+        &mut self,
+        node: NodeId,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+    ) -> Event {
+        let buttons = if button >= 0 {
+            1u16 << button.min(15)
+        } else {
+            0
+        };
+        let event = Event::new("dblclick")
+            .with_bubbles(true)
+            .with_cancelable(true)
+            .with_client(client_x, client_y)
+            .with_button(button)
+            .with_buttons(buttons);
+        self.dispatch_event(node, event)
+    }
+
+    fn mouse_move_event(
+        &mut self,
+        node: NodeId,
+        kind: &str,
+        bubbles: bool,
+        cancelable: bool,
+        related: Option<NodeId>,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        let mut event = Event::new(kind)
+            .with_bubbles(bubbles)
+            .with_cancelable(cancelable)
+            .with_client(client_x, client_y);
+        if let Some(related) = related {
+            event = event.with_related_target(related);
+        }
+        self.dispatch_event(node, event)
+    }
+
     fn invoke_listeners(
         &mut self,
         snapshot: &[SnapshotEntry],
@@ -772,5 +860,59 @@ mod tests {
         let event = dom.dispatch_event(form, Event::new("submit").with_submitter(go));
         assert_eq!(event.submitter, Some(go));
         assert_eq!(*seen.borrow(), vec![format!("submit:Some({go})")]);
+    }
+
+    #[test]
+    fn mouse_over_out_enter_leave_and_dblclick_dispatch() {
+        let mut dom = Dom::parse("<div id=\"outer\"><button id=\"go\">Go</button></div>");
+        let outer = dom.get_element_by_id("outer").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        for kind in ["mouseover", "mouseout", "mouseenter", "mouseleave", "dblclick"] {
+            let sink = seen.clone();
+            dom.add_event_listener(outer, kind, false, move |event, _| {
+                sink.borrow_mut().push(format!(
+                    "{}:{:?}:{:?}:{},{},{}:{}",
+                    event.kind,
+                    event.target,
+                    event.related_target,
+                    event.client_x,
+                    event.client_y,
+                    event.button,
+                    event.buttons
+                ));
+            });
+        }
+
+        let over = dom.mouse_over(go, Some(outer), 10, 20);
+        assert!(over.bubbles && over.cancelable);
+        assert_eq!(over.related_target, Some(outer));
+        assert_eq!((over.client_x, over.client_y), (10, 20));
+        assert_eq!(over.button, -1);
+
+        let enter = dom.mouse_enter(go, Some(outer), 10, 20);
+        assert!(!enter.bubbles && !enter.cancelable);
+        assert_eq!(enter.related_target, Some(outer));
+
+        let out = dom.mouse_out(go, None, 11, 21);
+        assert!(out.bubbles && out.cancelable);
+        assert_eq!(out.related_target, None);
+
+        let leave = dom.mouse_leave(go, Some(outer), 11, 21);
+        assert!(!leave.bubbles && !leave.cancelable);
+
+        let dbl = dom.double_click(go, 5, 6, 2);
+        assert_eq!((dbl.button, dbl.buttons), (2, 4));
+        assert_eq!((dbl.client_x, dbl.client_y), (5, 6));
+
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                format!("mouseover:Some({go}):Some({outer}):10,20,-1:0"),
+                format!("mouseout:Some({go}):None:11,21,-1:0"),
+                format!("dblclick:Some({go}):None:5,6,2:4"),
+            ],
+            "mouseenter/mouseleave do not bubble; the others do"
+        );
     }
 }

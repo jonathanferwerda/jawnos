@@ -1070,6 +1070,14 @@ channel) remain.
   events/forms tests (`submitter_rides_the_submit_event`,
   `submit_event_carries_submitter_and_image_coordinates`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 mouse move and dblclick dispatch started 2026-12-23:**
+  `Dom::mouse_over`/`mouse_out` dispatch bubbling, cancelable events with
+  `related_target` and `client_x`/`client_y`; `mouse_enter`/`mouse_leave`
+  dispatch non-bubbling, non-cancelable ones; `double_click` dispatches a
+  bubbling, cancelable `dblclick` with coordinates, `button` and its buttons
+  bitmask. Tests: the crate's events test
+  (`mouse_over_out_enter_leave_and_dblclick_dispatch`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
