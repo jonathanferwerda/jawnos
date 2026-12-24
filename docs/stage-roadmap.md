@@ -2,7 +2,7 @@
 
 > **Entry point:** `docs/roadmap.md`. **Status:** under way, 2026-12-10. The Stage page,
 > `run_scene` capability, table-backed scene/mode/run and device stores with delete/tombstone,
-> IR, Sound, HTTP network and Yamaha YXC drivers, the receiver preset adapter, the pin/relay/light
+> IR, Sound, HTTP network, Yamaha YXC and Denon/Marantz drivers, the receiver preset adapter, the pin/relay/light
 > digital driver, the opt-in engine DSP mapping with per-machine next-transport arming and live
 > patch recall, the native patchbay master rack, scene alias index and step runner are in the tree;
 > PWM/light cues, the lighting engine, other vendor adapters, console decks and show cues are still
@@ -416,7 +416,8 @@ The first real drivers are in the tree: `JawnOS::Stage::Driver::stage_apply_step
 row (a declared capability mapped to a learned remote), the `sound` row (device volume/mute through
 Sound, plus the opt-in `dsp => 'engine'` mode mapping, live patch recall and next-transport arming
 through `JawnOS::Stage::Dsp`), the `network` row (a per-device HTTP command map, plus the Yamaha YXC
-adapter with a `Basic_Status` readback and a receiver's own `dsp => 'receiver'` preset map), and the
+adapter and the Denon/Marantz IP control adapter (`docs/stage-denon.md`), each with a status
+readback and a receiver's own `dsp => 'receiver'` preset map), and the
 `pin`/`relay`/`light` rows (a digital output through `subs::embedded_toggle`). The PWM layer, music,
 video, DMX and CEC rows remain drivers to add behind the same contract, and other vendor adapters
 remain open.
@@ -852,8 +853,8 @@ resolved `{volume}`/`{mode}` applied — and the run record carries the resolved
 trace and step list. A `device`, `ir` or `pin` step is handed to
 `JawnOS::Stage::Driver::stage_apply_step`; the IR driver applies a declared capability through a
 learned remote, the Sound driver applies a resolved `volume`/`mute` to a named Sound output, and
-the network driver sends a configured HTTP command or drives the Yamaha YXC adapter with a
-`Basic_Status` readback. Scene, mode and device deletes write a durable `single` tombstone before
+the network driver sends a configured HTTP command or drives the Yamaha YXC or Denon/Marantz adapter
+with a status readback. Scene, mode and device deletes write a durable `single` tombstone before
 removing the row. A Sound device with `dsp => 'engine'` maps the mode to the engine's master rack
 through `JawnOS::Stage::Dsp`; a recall applies it live on a take, listen or running patch and
 stores a per-machine plan that the next Music/Studio transport arms. A network device with
@@ -1085,10 +1086,10 @@ rather than a house remote.
 2. **Rooms:** settled for the first cut (2026-12-24): a new `stage_room` record (name, aliases,
    default scene, audio zone) is the room model; reusing the embedded proxy/home-plate place
    identity is still open.
-3. **Receivers:** a generic HTTP command map and the Yamaha YXC adapter have landed; which vendor
-   gets the next adapter — Pioneer ISCP, Denon/Marantz, Sonos — or IR only until the second house?
-   Deferred: the current inventory (§2.3) has no receiver, so the two TVs are the first network/IR
-   targets.
+3. **Receivers:** the generic HTTP command map, the Yamaha YXC adapter and the Denon/Marantz IP control
+   adapter (2026-12-24) have landed; Pioneer ISCP and Sonos remain open, or IR only until the second
+   house? Deferred: the current inventory (§2.3) has no receiver, so the two TVs are the first
+   network/IR targets.
 4. **Lighting:** native `jawn-light` first, an ESP32 Art-Net node first, or both behind one seam?
 5. **Video:** one programme for v1, or aux buses earlier for “multiple screens playing different
    things”? The Polaroid and Toshiba TVs are the first two screens.
@@ -1244,8 +1245,9 @@ The remaining work, in order (check an item when it lands):
     `remote_machines` peers, and the general `devices` registry holds only the dev server,
     so no manager-local device stands in for peer hardware. This audit performed no live
     send and no store write.
-- [ ] **2. Lighting.** Add the PWM/light cue layer and the lighting engine (DMX/Art-Net/sACN),
-  and the next vendor network adapter (Pioneer, Denon/Marantz or Sonos).
+- [ ] **2. Lighting and vendor adapters.** Add the PWM/light cue layer and the lighting engine
+  (DMX/Art-Net/sACN). The next vendor network adapter landed (2026-12-24): Denon/Marantz IP control
+  (`docs/stage-denon.md`); Pioneer ISCP and Sonos remain.
 - [x] **3. Room matcher (2026-12-24).** The `stage_room` record carries a room's aliases; the
   shared `stage_room_match` lets a room alias reach the stored scene and device, and a device's
   own `aliases` names it (`GET /manager/stage/rooms`, `POST /manager/stage/room`, delete kind
@@ -1297,12 +1299,12 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |
-| Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network and Yamaha YXC with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md` |
+| Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network, Yamaha YXC and Denon/Marantz IP control with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md`, `docs/stage-denon.md` |
 | Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC and Sony SIRC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
 | Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js` (index; the page parts are `public/js/manager/stage/01_results.js`, `02_scene_editor.js`, `03_device_editor.js`, `04_wiring.js`), `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |
-| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-rooms.t`, `t/stage-safety.t`, `t/stage-run-delete.t` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-denon.t`, `t/stage-rooms.t`, `t/stage-safety.t`, `t/stage-run-delete.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),
@@ -1312,5 +1314,6 @@ kitchen music scene plays on its named peer — real device state, not placehold
 **Adjacent slices:** `docs/stage-tables.md` (the scene/mode/run/device tables, delete/tombstone and
 backfill), `docs/stage-devices.md` (the device registry and IR/Sound drivers), `docs/stage-dsp.md`
 (the opt-in engine DSP mapping), `docs/stage-network-driver.md` (the HTTP network driver),
-`docs/stage-yamaha.md` (the YXC adapter), and `docs/reception.md` (the screened-call status file
+`docs/stage-yamaha.md` (the YXC adapter), `docs/stage-denon.md` (the Denon/Marantz IP control
+adapter), and `docs/reception.md` (the screened-call status file
 Stage reads for `call_active`).

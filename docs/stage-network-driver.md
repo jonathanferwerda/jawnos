@@ -12,10 +12,13 @@ this file adds only what the network path changes.
   base-URL builder, command lookup, header filter and the one outbound
   `Mojo::UserAgent` request helper (connect timeout 1 s, inactivity timeout
   3 s). A device with `protocol => 'yamaha'` dispatches to the YXC vendor
-  adapter instead; see `docs/stage-yamaha.md`.
+  adapter (`docs/stage-yamaha.md`), and `protocol => 'denon'` or `'marantz'`
+  to the Denon/Marantz IP control adapter (`docs/stage-denon.md`).
 - `t/749-stage-network-driver.t` — the driver's own tests with the request
   helper localized, so no test touches a real network.
 - `t/750-stage-yamaha.t` — the Yamaha adapter's tests, also with the request
+  helper localized.
+- `t/stage-denon.t` — the Denon/Marantz adapter's tests, also with the request
   helper localized.
 
 `network` was already a declared driver name in `JawnOS::Stage::Devices`
@@ -36,7 +39,7 @@ the known ones:
   kind         => 'receiver',
   driver       => 'network',
   host         => 'server',
-  protocol     => 'http',                 # the only protocol in this slice
+  protocol     => 'http',                 # yamaha/denon/marantz go to their adapters
   address      => '127.0.0.1',            # or 'http://host'
   port         => 8080,                  # optional
   capabilities => [ 'power', 'input', 'volume' ],

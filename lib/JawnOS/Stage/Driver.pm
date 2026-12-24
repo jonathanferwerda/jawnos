@@ -20,7 +20,9 @@ package JawnOS::Stage::Driver;
 #   network  a data-only HTTP command map (`commands`) on the device record: a
 #            short-timeout Mojo::UserAgent request against `address` (:port).
 #            When the device's `protocol` is `yamaha`, the vendor adapter talks
-#            YXC to the receiver and reads Basic_Status back after a write.
+#            YXC to the receiver and reads Basic_Status back after a write; a
+#            `denon` or `marantz` protocol uses Denon's HTTP IP control API with
+#            the same readback-after-write contract.
 #   video    the JawnOS picture on a screen: the `screen` capability arms the
 #            named host's on/off (and, when declared, its quality cap) in
 #            Music's own `mvo` map. Physical power and input stay IR.
@@ -117,6 +119,36 @@ my %YAMAHA_INPUT = (
 # YXC's Val is a dB level from -80.0 to +16.0 in 0.5 dB steps.
 my $YAMAHA_DB_FLOOR = -80;
 my $YAMAHA_DB_CEIL  = 16;
+
+# Denon/Marantz IP control: volume is dB from -80.0 to +18.0 in 0.5 dB steps.
+my $DENON_DB_FLOOR = -80;
+my $DENON_DB_CEIL  = 18;
+
+# The Denon/Marantz input names the adapter knows without guessing. Keys are the
+# house spelling (after _key()); anything else must be named in the device's
+# `input_map`, or the step is refused as unsupported rather than guessed.
+my %DENON_INPUT = (
+	'hdmi1' => 'HDMI1', 'hdmi_1' => 'HDMI1',
+	'hdmi2' => 'HDMI2', 'hdmi_2' => 'HDMI2',
+	'hdmi3' => 'HDMI3', 'hdmi_3' => 'HDMI3',
+	'hdmi4' => 'HDMI4', 'hdmi_4' => 'HDMI4',
+	'hdmi5' => 'HDMI5', 'hdmi_5' => 'HDMI5',
+	'hdmi6' => 'HDMI6', 'hdmi_6' => 'HDMI6',
+	'hdmi7' => 'HDMI7', 'hdmi_7' => 'HDMI7',
+	'hdmi8' => 'HDMI8', 'hdmi_8' => 'HDMI8',
+	'optical' => 'OPT1', 'optical1' => 'OPT1', 'optical_1' => 'OPT1', 'opt' => 'OPT1', 'opt1' => 'OPT1',
+	'optical2' => 'OPT2', 'optical_2' => 'OPT2', 'opt2' => 'OPT2',
+	'coaxial' => 'COAX1', 'coaxial1' => 'COAX1', 'coaxial_1' => 'COAX1', 'coax' => 'COAX1', 'coax1' => 'COAX1',
+	'coaxial2' => 'COAX2', 'coaxial_2' => 'COAX2', 'coax2' => 'COAX2',
+	'stream' => 'NET', 'streaming' => 'NET', 'net' => 'NET', 'network' => 'NET',
+	'bluetooth' => 'BT',
+	'aux' => 'AUX1', 'aux1' => 'AUX1', 'aux2' => 'AUX2',
+	'tv' => 'TV', 'tv_audio' => 'TV',
+	'cd' => 'CD', 'tuner' => 'TUNER', 'phono' => 'PHONO',
+	'usb' => 'USB', 'dvd' => 'DVD', 'game' => 'GAME',
+	'bluray' => 'BD', 'blu_ray' => 'BD', 'bd' => 'BD',
+	'media_player' => 'MEDIA PLAYER', 'heos' => 'HEOS',
+);
 
 # A value put into a URL path is percent-encoded; a value put into a body is
 # left as the person wrote it, because the command body is a template for the
@@ -1801,6 +1833,472 @@ sub _yamaha_step {
 	return \%result;
 }
 
+# ------------------------------------------------------- Denon / Marantz IP
+#
+# A network device whose `protocol` is `denon` or `marantz` speaks Denon's HTTP
+# IP control API: GET /goform/form<Zone>_<Zone>Xml.xml reads the zone status and
+# GET /<Zone>/index.put.asp?cmd0=... writes one value, then the adapter reads the
+# status back to confirm it. It keeps the driver contract: capabilities only, a
+# validated zone, a closed set of cmd0 shapes, and an honest assumed result when
+# the device does not confirm.
+
+sub _denon_base {
+	my ($device) = @_;
+	my %copy = %{ $device };
+	$copy{'protocol'} = 'http';
+	return _network_base(\%copy);
+}
+
+sub _denon_range {
+	my ($device) = @_;
+	my $min = _text($device->{'volume_db_min'});
+	my $max = _text($device->{'volume_db_max'});
+	$min = $DENON_DB_FLOOR unless length $min;
+	$max = 0 unless length $max;
+	for my $pair ( [ 'volume_db_min', $min ], [ 'volume_db_max', $max ] ) {
+		my ($name, $value) = @{ $pair };
+		return { error => "names an invalid $name '$value'" }
+			unless $value =~ /^-?\d+(?:\.\d+)?$/;
+	}
+	$min += 0;
+	$max += 0;
+	return { error => "names an unsafe volume mapping ($min dB to $max dB)" }
+		unless $max > $min;
+	return { error => "names an unsafe volume mapping ($min dB to $max dB): "
+			. "Denon volume is $DENON_DB_FLOOR.0 to +$DENON_DB_CEIL.0 dB" }
+		unless $min >= $DENON_DB_FLOOR && $max <= $DENON_DB_CEIL;
+	return { min => $min, max => $max };
+}
+
+sub _denon_input {
+	my ($device, $value) = @_;
+	my $key = _key($value);
+	return '' unless length $key;
+	my $map = $device->{'input_map'};
+	if (ref $map eq 'HASH') {
+		for my $raw ( sort keys %{ $map } ) {
+			next if ref $raw;
+			next unless _key($raw) eq $key;
+			my $mapped = $map->{$raw};
+			next if ref $mapped;
+			my $name = _text($mapped);
+			return $name if length $name;
+		}
+	}
+	return $DENON_INPUT{$key} // '';
+}
+
+sub _denon_status_path {
+	my ($zone) = @_;
+	return "/goform/form${zone}_${zone}Xml.xml";
+}
+
+sub _denon_write_path {
+	my ($zone) = @_;
+	return "/$zone/index.put.asp";
+}
+
+sub _denon_parse_status {
+	my ($xml, $min, $max) = @_;
+	$xml = '' if !defined $xml || ref $xml;
+	return { error => 'the Denon device answered no status body' }
+		unless length $xml;
+
+	my $read = sub {
+		my ($tag) = @_;
+		my ($raw) = $xml =~ m{<$tag\b[^>]*>\s*<value\b[^>]*>\s*([^<]*?)\s*</value>}si;
+		if (!defined $raw) {
+			($raw) = $xml =~ m{<$tag\b[^>]*>\s*([^<]*?)\s*</$tag>}si;
+		}
+		return defined $raw ? _text($raw) : undef;
+	};
+
+	my $power_raw = $read->('Power');
+	return { error => 'the Denon status carries no Power value' }
+		unless defined $power_raw && length $power_raw;
+	my $power = _yamaha_switch($power_raw);
+	return { error => "the Denon status carries an unknown Power value '$power_raw'" }
+		unless length $power;
+	my %state = ( power => $power );
+
+	my $input = $read->('InputFuncSelect');
+	$state{'input'} = $input if defined $input && length $input;
+	my $sound_mode = $read->('SoundMode');
+	$state{'sound_mode'} = $sound_mode if defined $sound_mode && length $sound_mode;
+	my $mute_raw = $read->('Mute');
+	if (defined $mute_raw && length $mute_raw) {
+		my $mute = _yamaha_switch($mute_raw);
+		return { error => "the Denon status carries an unknown Mute value '$mute_raw'" }
+			unless length $mute;
+		$state{'mute'} = $mute;
+	}
+
+	my $vol_raw = $read->('MasterVolume');
+	if (defined $vol_raw && length $vol_raw) {
+		my $text = $vol_raw;
+		$text =~ s/\s*dB\s*\z//i;
+		$text =~ s/^\s+|\s+\z//g;
+		if ($text =~ /^-?\d+(?:\.\d+)?$/) {
+			$state{'volume_db'} = $text + 0;
+			my $pct = _yamaha_volume_pct($state{'volume_db'}, $min, $max);
+			$state{'volume'} = $pct if defined $pct;
+		}
+	}
+	return { state => \%state };
+}
+
+sub _denon_read {
+	my ($base, $zone, $min, $max) = @_;
+	my $path = _denon_status_path($zone);
+	my $url = $base . $path;
+	my $reply = _http_request('GET', $url);
+	my %answer = ( method => 'GET', path => $path, url => $url );
+	unless (ref $reply eq 'HASH') {
+		$answer{'error'} = 'the Denon status request did not answer';
+		return \%answer;
+	}
+	my $code = $reply->{'status'};
+	$code = $reply->{'code'} unless defined $code;
+	$answer{'code'} = $code if defined $code;
+	$answer{'status'} = $code if defined $code;
+	unless ($reply->{'ok'}) {
+		$answer{'error'} = _text($reply->{'error'}) || 'the Denon status request failed';
+		return \%answer;
+	}
+	my $parsed = _denon_parse_status($reply->{'body'}, $min, $max);
+	if (my $error = $parsed->{'error'}) {
+		$answer{'error'} = $error;
+		return \%answer;
+	}
+	$answer{'ok'} = 1;
+	$answer{'state'} = $parsed->{'state'};
+	return \%answer;
+}
+
+sub _denon_state_speech {
+	my ($state) = @_;
+	return 'no readable state' unless ref $state eq 'HASH';
+	my @parts;
+	push @parts, "power $state->{'power'}" if defined $state->{'power'};
+	push @parts, "input $state->{'input'}" if defined $state->{'input'};
+	push @parts, "mode $state->{'sound_mode'}" if defined $state->{'sound_mode'};
+	push @parts, "mute $state->{'mute'}" if defined $state->{'mute'};
+	push @parts, "volume $state->{'volume'}" if defined $state->{'volume'};
+	return @parts ? join(', ', @parts) : 'no readable state';
+}
+
+sub _denon_confirm {
+	my ($readback, $applied) = @_;
+	unless (ref $readback eq 'HASH' && $readback->{'ok'}) {
+		my $error = ref $readback eq 'HASH' ? _text($readback->{'error'}) : '';
+		$error = 'no answer' unless length $error;
+		return (1, "state not confirmed: the status read failed ($error)");
+	}
+	my $state = $readback->{'state'};
+	my @wrong;
+	for my $write ( @{ $applied } ) {
+		my $capability = $write->{'capability'};
+		my $expected = $write->{'denon'};
+		if ($capability eq 'power') {
+			my $seen = defined $state->{'power'} ? $state->{'power'} : 'unknown';
+			push @wrong, "power is '$seen', not '$expected'"
+				unless defined $state->{'power'} && $state->{'power'} eq $expected;
+		}
+		elsif ($capability eq 'input') {
+			my $seen = defined $state->{'input'} ? $state->{'input'} : 'unknown';
+			push @wrong, "input is '$seen', not '$expected'"
+				unless defined $state->{'input'} && lc $state->{'input'} eq lc $expected;
+		}
+		elsif ($capability eq 'mute') {
+			my $seen = defined $state->{'mute'} ? $state->{'mute'} : 'unknown';
+			push @wrong, "mute is '$seen', not '$expected'"
+				unless defined $state->{'mute'} && $state->{'mute'} eq $expected;
+		}
+		elsif ($capability eq 'volume') {
+			my $seen = defined $state->{'volume'} ? $state->{'volume'} : 'unknown';
+			push @wrong, "volume is '$seen', not '$expected'"
+				unless defined $state->{'volume'} && abs($state->{'volume'} - $expected) <= 1;
+		}
+		elsif ($capability eq 'mode') {
+			my $seen = defined $state->{'sound_mode'} ? $state->{'sound_mode'} : '';
+			if (!length $seen) {
+				push @wrong, 'the status did not report a sound mode';
+			}
+			elsif (lc $seen ne lc $expected) {
+				push @wrong, "the sound mode is '$seen', not '$expected'";
+			}
+		}
+	}
+	return (0, '') unless @wrong;
+	return (1, 'state not confirmed: ' . join('; ', @wrong));
+}
+
+sub _denon_fail {
+	my ($type, $stored_name, $capability, $value, $applied_count, $error, $protocol) = @_;
+	$protocol = 'denon' unless defined $protocol && length $protocol;
+	my $result = _fail($type, $stored_name, $capability, $value, '',
+		$applied_count, $error, 'network');
+	$result->{'protocol'} = $protocol;
+	$result->{'vendor'} = $protocol;
+	return $result;
+}
+
+# One Denon/Marantz IP step. `address` is the receiver's host (or URL); `port`
+# defaults to 80 through the http scheme; `zone` defaults to MainZone. A write is
+# one GET to /<Zone>/index.put.asp?cmd0=...; after the writes the adapter GETs
+# the zone status and compares it. An explicit `status` capability reads only.
+sub _denon_step {
+	my ($type, $device, $step) = @_;
+	my $stored_name = _text($device->{'name'});
+	my $protocol = lc _text($device->{'protocol'});
+	$protocol = 'marantz' if $protocol eq 'marantz';
+	$protocol = 'denon' unless $protocol eq 'marantz';
+
+	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
+	my @keys = sort keys %{ $set };
+	return _denon_fail($type, $stored_name, '', '', undef,
+		'the step names no capability', $protocol)
+		unless @keys;
+
+	my %declared = map { _key($_) => 1 }
+		grep { !ref $_ }
+		@{ ref $device->{'capabilities'} eq 'ARRAY' ? $device->{'capabilities'} : [] };
+
+	my $needs_volume = 0;
+	for my $raw_cap (@keys) {
+		my $capability = _key($raw_cap);
+		$needs_volume = 1 if $capability eq 'volume' || $capability eq 'status';
+	}
+	my $range = $needs_volume
+		? _denon_range($device)
+		: { min => $DENON_DB_FLOOR, max => 0 };
+	if (my $error = $range->{'error'}) {
+		my %result = %{ _denon_fail($type, $stored_name, '', '', undef,
+			"device '$stored_name' $error", $protocol) };
+		$result{'unsupported'} = 1;
+		return \%result;
+	}
+	my ($min, $max) = ( $range->{'min'}, $range->{'max'} );
+
+	my $zone = _text($device->{'zone'});
+	$zone = 'MainZone' unless length $zone;
+	unless ($zone =~ /^[A-Za-z][A-Za-z0-9_]*$/) {
+		return _denon_fail($type, $stored_name, '', '', undef,
+			"device '$stored_name' names an invalid zone '$zone'", $protocol);
+	}
+
+	my $built = _denon_base($device);
+	if (my $error = $built->{'error'}) {
+		return _denon_fail($type, $stored_name, '', '', undef,
+			"device '$stored_name' $error", $protocol);
+	}
+	my $base = $built->{'base'};
+	$base =~ s{/+\z}{};
+	my $write_path = _denon_write_path($zone);
+
+	my @applied;
+	my $want_status = 0;
+
+	for my $raw_cap (@keys) {
+		my $capability = _key($raw_cap);
+		next unless length $capability;
+		my $value = _text($set->{$raw_cap});
+		unless ($declared{$capability}) {
+			return _denon_fail($type, $stored_name, $capability, $value,
+				scalar @applied,
+				"device '$stored_name' does not declare capability '$capability'", $protocol);
+		}
+		if ($capability eq 'status') {
+			$want_status = 1;
+			next;
+		}
+
+		my ($cmd0, $denon_value);
+		if ($capability eq 'power') {
+			my $switch = _yamaha_switch($value);
+			unless (length $switch) {
+				return _denon_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Denon driver does not understand power '$value' on '$stored_name'", $protocol);
+			}
+			$denon_value = $switch;
+			$cmd0 = 'PutZone_OnOff%2F' . ($switch eq 'on' ? 'ON' : 'OFF');
+		}
+		elsif ($capability eq 'input') {
+			my $source = _denon_input($device, $value);
+			unless (length $source) {
+				my %result = %{ _denon_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Denon driver has no safe mapping for input '$value' on '$stored_name'; "
+						. 'name it in the device input_map', $protocol) };
+				$result{'unsupported'} = 1;
+				return \%result;
+			}
+			$denon_value = $source;
+			$cmd0 = 'PutZone_InputFunction%2F' . _url_value($source);
+		}
+		elsif ($capability eq 'mute') {
+			my $switch = _yamaha_switch($value);
+			unless (length $switch) {
+				return _denon_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Denon driver does not understand mute '$value' on '$stored_name'", $protocol);
+			}
+			$denon_value = $switch;
+			$cmd0 = 'PutVolumeMute%2F' . ($switch eq 'on' ? 'ON' : 'OFF');
+		}
+		elsif ($capability eq 'volume') {
+			my $mapped = _yamaha_volume($value, $min, $max);
+			if (my $error = $mapped->{'error'}) {
+				return _denon_fail($type, $stored_name, $capability, $value,
+					scalar @applied, $error, $protocol);
+			}
+			$denon_value = $mapped->{'pct'};
+			$cmd0 = 'PutMasterVolumeSet%2F' . _url_value($mapped->{'text'});
+		}
+		elsif ($capability eq 'mode') {
+			my $mode = _text($value);
+			unless (length $mode) {
+				return _denon_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Denon driver needs a sound mode for mode on '$stored_name'", $protocol);
+			}
+			$denon_value = $mode;
+			$cmd0 = 'PutSoundMode%2F' . _url_value($mode);
+		}
+		else {
+			my %result = %{ _denon_fail($type, $stored_name, $capability, $value,
+				scalar @applied,
+				"the Denon driver does not implement capability '$capability' on '$stored_name'", $protocol) };
+			$result{'unsupported'} = 1;
+			return \%result;
+		}
+
+		my $url = $base . $write_path . '?cmd0=' . $cmd0;
+		my $reply = _http_request('GET', $url);
+		unless (ref $reply eq 'HASH') {
+			return _denon_fail($type, $stored_name, $capability, $value,
+				scalar @applied, 'the Denon request did not answer', $protocol);
+		}
+		my $code = $reply->{'status'};
+		$code = $reply->{'code'} unless defined $code;
+		unless ($reply->{'ok'}) {
+			my %result = %{ _denon_fail($type, $stored_name, $capability, $value,
+				scalar @applied,
+				_text($reply->{'error'}) || "the Denon device '$stored_name' refused to set $capability", $protocol) };
+			$result{'method'} = 'GET';
+			$result{'path'} = $write_path;
+			$result{'url'} = $url;
+			$result{'code'} = $code if defined $code;
+			$result{'status'} = $code if defined $code;
+			return \%result;
+		}
+
+		push @applied, {
+			capability => $capability,
+			value      => $value,
+			denon      => $denon_value,
+			method     => 'GET',
+			path       => $write_path,
+			url        => $url,
+			code       => defined $code ? $code : 0,
+			status     => defined $code ? $code : 0,
+		};
+	}
+
+	unless (@applied || $want_status) {
+		return _denon_fail($type, $stored_name, '', '', undef,
+			'the step names no capability', $protocol);
+	}
+
+	my $readback = _denon_read($base, $zone, $min, $max);
+
+	unless (@applied) {
+		unless ($readback->{'ok'}) {
+			my %result = %{ _denon_fail($type, $stored_name, 'status', '', undef,
+				$readback->{'error'}, $protocol) };
+			for my $field (qw(method path url code status)) {
+				$result{$field} = $readback->{$field} if defined $readback->{$field};
+			}
+			return \%result;
+		}
+		my $speech = "read '$stored_name' through Denon IP control: "
+			. _denon_state_speech($readback->{'state'});
+		my %result = (
+			type       => 'device',
+			step_type  => $type,
+			ok         => 1,
+			applied    => 0,
+			assumed    => 0,
+			skipped    => 0,
+			device     => $stored_name,
+			capability => 'status',
+			value      => '',
+			driver     => 'network',
+			protocol   => $protocol,
+			vendor     => $protocol,
+			zone       => $zone,
+			read       => 1,
+			state      => $readback->{'state'},
+			readback   => { ok => 1 },
+			speech     => $speech,
+		);
+		$result{'readback'}{'code'} = $readback->{'code'} if defined $readback->{'code'};
+		$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
+		return \%result;
+	}
+
+	my ($assumed, $why) = _denon_confirm($readback, \@applied);
+
+	my @phrase = map {
+		$_->{'capability'} eq 'input'  ? "input $_->{'value'}"
+			: $_->{'capability'} eq 'volume' ? "volume to $_->{'value'}"
+			: $_->{'capability'} eq 'mute'   ? "mute $_->{'value'}"
+			: $_->{'capability'} eq 'mode'   ? "sound mode $_->{'value'}"
+			: "power $_->{'value'}"
+	} @applied;
+	my $speech = "set '$stored_name' " . join(', ', @phrase) . ' through Denon IP control';
+	if ($assumed) {
+		my $reason = $why;
+		$reason =~ s/^state not confirmed:\s*//;
+		$speech .= " (state not confirmed: $reason)";
+	}
+	else {
+		$speech .= ' (state read back)';
+	}
+
+	my $first = $applied[0];
+	my %result = (
+		type         => 'device',
+		step_type    => $type,
+		ok           => 1,
+		applied      => scalar @applied,
+		assumed      => $assumed,
+		skipped      => 0,
+		device       => $stored_name,
+		capability   => $first->{'capability'},
+		value        => $first->{'value'},
+		method       => 'GET',
+		path         => $first->{'path'},
+		url          => $first->{'url'},
+		code         => $first->{'code'},
+		status       => $first->{'status'},
+		driver       => 'network',
+		protocol     => $protocol,
+		vendor       => $protocol,
+		zone         => $zone,
+		capabilities => [ map { { %{ $_ } } } @applied ],
+		readback     => $readback->{'ok'}
+			? { ok => 1 }
+			: { ok => 0, error => $readback->{'error'} },
+		speech       => $speech,
+	);
+	$result{'readback'}{'code'} = $readback->{'code'} if defined $readback->{'code'};
+	$result{'state'} = $readback->{'state'} if $readback->{'ok'};
+	$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
+	return \%result;
+}
+
 # Apply one step. The signature is fixed for the resolver:
 #   stage_apply_step($c, $step, $opts)
 # `$opts` may carry `room` to narrow the device lookup. The return shape is the
@@ -1845,8 +2343,11 @@ sub stage_apply_step {
 		}
 		my $effective = (ref $receiver eq 'HASH' && $receiver->{'step'})
 			? $receiver->{'step'} : $step;
-		my $result = lc _text($device->{'protocol'}) eq 'yamaha'
+		my $protocol = lc _text($device->{'protocol'});
+		my $result = $protocol eq 'yamaha'
 			? _yamaha_step($type, $device, $effective)
+			: ($protocol eq 'denon' || $protocol eq 'marantz')
+				? _denon_step($type, $device, $effective)
 			: _network_step($type, $device, $effective);
 		if (ref $receiver eq 'HASH' && $receiver->{'step'}) {
 			$result->{'value'} = $receiver->{'mode'};
