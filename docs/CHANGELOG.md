@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7047 - engine: jawn-web A4 runtime, scripts, timers, bindings and house policy
 - v0.1.7046 - engine: jawn-web text arrows and math glyphs
 - v0.1.7045 - affect: mirror voice energy behind a Guide slider; settings for confidence floor and spoken confirm
 - v0.1.7044 - engine: jawn-web cache heuristic freshness

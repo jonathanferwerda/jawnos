@@ -11,7 +11,9 @@ use std::os::raw::{c_char, c_int, c_void};
 use std::ptr;
 
 use crate::route_bridge::{LineRouteTransport, RouteBridge, RouteTransport};
-use crate::runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue};
+use crate::runtime::{
+    HostFunction, JsError, JsObject, JsRuntime, JsValue, RuntimeCapabilities,
+};
 
 #[repr(C)]
 struct JwJsEngine {
@@ -143,6 +145,14 @@ impl Drop for SpiderMonkeyRuntime {
 impl JsRuntime for SpiderMonkeyRuntime {
     fn name(&self) -> &str {
         "spidermonkey"
+    }
+
+    fn capabilities(&self) -> RuntimeCapabilities {
+        RuntimeCapabilities::new("spidermonkey", "128")
+            .with_feature("classic-scripts")
+            .with_feature("host-functions")
+            .with_feature("promises")
+            .with_feature("objects")
     }
 
     fn eval(&mut self, source: &str) -> Result<JsValue, JsError> {
@@ -475,5 +485,16 @@ mod tests {
         let mut runtime = runtime();
         page.run_scripts(&mut runtime).unwrap();
         assert_eq!(runtime.eval("total").unwrap(), JsValue::Number(42.0));
+    }
+
+    #[test]
+    fn capabilities_and_conformance_corpus_run_on_spidermonkey() {
+        let mut runtime = runtime();
+        let capabilities = runtime.capabilities();
+        assert_eq!(capabilities.name, "spidermonkey");
+        assert!(capabilities.has("promises"));
+        let values = crate::runtime::run_conformance_scripts(&mut runtime).unwrap();
+        assert_eq!(values.len(), crate::runtime::CONFORMANCE_SCRIPTS.len());
+        assert_eq!(values[0], JsValue::Number(2.0));
     }
 }

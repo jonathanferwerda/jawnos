@@ -14,7 +14,11 @@
 use std::sync::{Arc, Mutex};
 
 use crate::dom::{Dom, NodeId, NodeKind};
+use crate::events::Event;
 use crate::runtime::{JsError, JsRuntime, JsValue};
+
+/// Largest string a single DOM host call accepts (A4.5).
+const MAX_BINDING_STRING_BYTES: usize = 8 * 1024 * 1024;
 
 /// JavaScript that installs `document`, node/element wrappers, `window` and
 /// `Event`/`CustomEvent` over the `__jawn_dom_*` host functions.
@@ -173,7 +177,80 @@ pub const DOM_SHIM_JS: &str = r#"
       },
       blur: function () {
         if (__jawn_dom_blur(id)) this.dispatchEvent(new Event('blur'));
-      }
+      },
+      get options() {
+        if (this.tagName !== 'SELECT') return [];
+        return this.children.filter(function (child) { return child.tagName === 'OPTION'; });
+      },
+      get multiple() { return !!__jawn_dom_has_attr(id, 'multiple'); },
+      get selectedIndex() {
+        if (this.tagName !== 'SELECT') return -1;
+        var values = JSON.parse(String(__jawn_dom_selected_values(id)));
+        if (!values.length) return -1;
+        var opts = this.options;
+        for (var i = 0; i < opts.length; i++) {
+          if (opts[i].value === values[0]) return i;
+        }
+        return -1;
+      },
+      set selectedIndex(index) {
+        var opts = this.options;
+        var i = Number(index);
+        if (isFinite(i) && i >= 0 && i < opts.length) {
+          __jawn_dom_set_selected_values(id, opts[i].value);
+        } else {
+          __jawn_dom_set_selected_values(id);
+        }
+      },
+      get selectedValues() {
+        return JSON.parse(String(__jawn_dom_selected_values(id)));
+      },
+      set selectedValues(values) {
+        var list = values || [];
+        var callArgs = [id];
+        for (var i = 0; i < list.length; i++) callArgs.push(String(list[i]));
+        Function.prototype.apply.call(__jawn_dom_set_selected_values, null, callArgs);
+      },
+      get files() { return JSON.parse(String(__jawn_dom_files(id))); },
+      set files(names) {
+        var list = names || [];
+        var callArgs = [id];
+        for (var i = 0; i < list.length; i++) callArgs.push(String(list[i]));
+        Function.prototype.apply.call(__jawn_dom_set_files, null, callArgs);
+      },
+      get validity() { return { valid: !!__jawn_dom_validity(id) }; },
+      checkValidity: function () { return !!__jawn_dom_validity(id); },
+      get selectionStart() {
+        var raw = __jawn_dom_selection(id);
+        return raw === null || raw === undefined ? null : JSON.parse(String(raw)).start;
+      },
+      get selectionEnd() {
+        var raw = __jawn_dom_selection(id);
+        return raw === null || raw === undefined ? null : JSON.parse(String(raw)).end;
+      },
+      set selectionStart(value) {
+        var end = this.selectionEnd;
+        __jawn_dom_set_selection(id, Number(value), end === null ? Number(value) : end);
+      },
+      set selectionEnd(value) {
+        var start = this.selectionStart;
+        __jawn_dom_set_selection(id, start === null ? 0 : start, Number(value));
+      },
+      setSelectionRange: function (start, end) {
+        return !!__jawn_dom_set_selection(id, Number(start), Number(end));
+      },
+      select: function () { return !!__jawn_dom_select_all(id); },
+      get compositionText() {
+        var text = __jawn_dom_composition_text(id);
+        return text === null || text === undefined ? '' : String(text);
+      },
+      insertText: function (text) { return !!__jawn_dom_insert_text(id, String(text)); },
+      deleteBackward: function () { return !!__jawn_dom_delete_backward(id); },
+      deleteForward: function () { return !!__jawn_dom_delete_forward(id); },
+      startComposition: function () { return !!__jawn_dom_composition_start(id); },
+      updateComposition: function (text) { return !!__jawn_dom_composition_update(id, String(text)); },
+      commitComposition: function (text) { return !!__jawn_dom_composition_commit(id, String(text)); },
+      cancelComposition: function () { return !!__jawn_dom_composition_cancel(id); }
     };
     wrappers[id] = node;
     return node;
@@ -434,7 +511,7 @@ pub const DOM_SHIM_JS: &str = r#"
     }
   }
 
-  function dispatch(targetId, event) {
+  function dispatch(targetId, event, fromNative) {
     if (!event || typeof event !== 'object') event = new Event(String(event));
     if (typeof event.type !== 'string') event.type = String(event.type || '');
     event.target = wrap(targetId);
@@ -465,8 +542,32 @@ pub const DOM_SHIM_JS: &str = r#"
         if (event._stopped) break;
       }
     }
+    if (!fromNative) {
+      var nativeAllowed = __jawn_dom_dispatch_native(
+        targetId,
+        event.type,
+        event.bubbles === true,
+        event.cancelable === true,
+        event.detail === undefined || event.detail === null ? null : String(event.detail)
+      );
+      if (!nativeAllowed) event.defaultPrevented = true;
+    }
     return !event.defaultPrevented;
   }
+
+  globalThis.__jawn_dom_dispatch_js = function (nodeId, type, bubbles, cancelable, detail) {
+    var init = { bubbles: !!bubbles, cancelable: !!cancelable };
+    if (detail !== undefined && detail !== null) init.detail = detail;
+    return dispatch(Number(nodeId), new Event(String(type), init), true);
+  };
+  globalThis.navigator = JSON.parse(String(__jawn_dom_environment()));
+  globalThis.console = {
+    log: function () { __jawn_console('log', Array.prototype.join.call(arguments, ' ')); },
+    info: function () { __jawn_console('info', Array.prototype.join.call(arguments, ' ')); },
+    warn: function () { __jawn_console('warn', Array.prototype.join.call(arguments, ' ')); },
+    error: function () { __jawn_console('error', Array.prototype.join.call(arguments, ' ')); },
+    debug: function () { __jawn_console('debug', Array.prototype.join.call(arguments, ' ')); }
+  };
 
   var document = wrap(DOCUMENT);
   document.createElement = function (tag) { return wrap(__jawn_dom_create_element(String(tag))); };
@@ -557,10 +658,19 @@ impl Drop for DomBindingGuard {
 }
 
 fn arg_str(args: &[JsValue], index: usize, what: &str) -> Result<String, JsError> {
-    args.get(index)
+    let value = args
+        .get(index)
         .and_then(JsValue::as_str)
-        .map(|value| value.to_string())
-        .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+        .ok_or_else(|| JsError::new(format!("{what} must be a string")))?;
+    if value.len() > MAX_BINDING_STRING_BYTES {
+        return Err(JsError::new(format!(
+            "{what} exceeds {MAX_BINDING_STRING_BYTES} bytes"
+        )));
+    }
+    if value.as_bytes().contains(&0) {
+        return Err(JsError::new(format!("{what} contains a NUL byte")));
+    }
+    Ok(value.to_string())
 }
 
 fn arg_id(args: &[JsValue], index: usize, what: &str) -> Result<NodeId, JsError> {
@@ -624,6 +734,26 @@ fn push_json_string(out: &mut String, value: &str) {
         }
     }
     out.push('"');
+}
+
+fn strings_json(values: &[String]) -> String {
+    let mut out = String::from("[");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        push_json_string(&mut out, value);
+    }
+    out.push(']');
+    out
+}
+
+fn string_args(args: &[JsValue], what: &str) -> Result<Vec<String>, JsError> {
+    let mut values = Vec::new();
+    for index in 1..args.len() {
+        values.push(arg_str(args, index, what)?);
+    }
+    Ok(values)
 }
 
 fn scoped_nodes(dom: &Dom, root: NodeId) -> Vec<NodeId> {
@@ -1084,6 +1214,129 @@ pub(crate) fn install_dom_host_functions(
         let form = arg_id(args, 0, "form")?;
         Ok(JsValue::String(ids_json(&dom.form_elements(form))))
     });
+    dom_host!(runtime, slot, "__jawn_dom_selection", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(match dom.selection(node) {
+            Some(selection) => JsValue::String(format!(
+                "{{\"start\":{},\"end\":{}}}",
+                selection.start, selection.end
+            )),
+            None => JsValue::Null,
+        })
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_selection", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let start = arg_id(args, 1, "selection start")?;
+        let end = arg_id(args, 2, "selection end")?;
+        Ok(JsValue::Bool(dom.set_selection(node, start, end)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_select_all", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.select_all(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_insert_text", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let text = arg_str(args, 1, "inserted text")?;
+        Ok(JsValue::Bool(dom.insert_text(node, &text)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_delete_backward", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.delete_backward(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_delete_forward", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.delete_forward(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_selected_values", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(strings_json(&dom.selected_values(node))))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_selected_values", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let values = string_args(args, "selected value")?;
+        let borrowed: Vec<&str> = values.iter().map(String::as_str).collect();
+        Ok(JsValue::Bool(dom.set_selected_values(node, &borrowed)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_files", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(strings_json(&dom.files(node))))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_files", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let names = string_args(args, "file name")?;
+        let borrowed: Vec<&str> = names.iter().map(String::as_str).collect();
+        Ok(JsValue::Bool(dom.set_files(node, &borrowed)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_validity", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.control_validity(node).unwrap_or(true)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_edit_value", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let value = arg_str(args, 1, "value")?;
+        Ok(JsValue::Bool(dom.edit_value(node, value)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_commit_value", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.commit_value(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_composition_start", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.composition_start(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_composition_update", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let text = arg_str(args, 1, "composition text")?;
+        Ok(JsValue::Bool(dom.composition_update(node, &text)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_composition_commit", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let text = arg_str(args, 1, "composition text")?;
+        Ok(JsValue::Bool(dom.composition_commit(node, &text)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_composition_cancel", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.composition_cancel(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_composition_text", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(match dom.composition_text(node) {
+            Some(text) => JsValue::String(text),
+            None => JsValue::Null,
+        })
+    });
+    dom_host!(runtime, slot, "__jawn_dom_dispatch_native", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let kind = arg_str(args, 1, "event type")?;
+        let mut event = Event::new(&kind)
+            .with_bubbles(arg_bool(args, 2))
+            .with_cancelable(arg_bool(args, 3));
+        if let Some(detail) = args.get(4).and_then(JsValue::as_str) {
+            event = event.with_detail(detail.to_string());
+        }
+        let event = dom.dispatch_event(node, event);
+        Ok(JsValue::Bool(!event.default_prevented))
+    });
+    runtime.define_host_function(
+        "__jawn_dom_environment",
+        Box::new(|_args| {
+            Ok(JsValue::String(
+                "{\"userAgent\":\"jawn-web/0.1\",\"language\":\"en\",\"platform\":\"JawnOS\"}"
+                    .to_string(),
+            ))
+        }),
+    )?;
+    runtime.define_host_function(
+        "__jawn_console",
+        Box::new(|args| {
+            let level = arg_str(args, 0, "console level")?;
+            if !matches!(level.as_str(), "log" | "info" | "warn" | "error" | "debug") {
+                return Err(JsError::new(format!("unknown console level: {level}")));
+            }
+            let _message = arg_str(args, 1, "console message")?;
+            Ok(JsValue::Undefined)
+        }),
+    )?;
 
     runtime.eval(DOM_SHIM_JS)?;
     runtime.drain_jobs()?;
@@ -1401,5 +1654,217 @@ mod tests {
             runtime.eval("window.location.pathname").unwrap(),
             JsValue::String("/manager".into())
         );
+    }
+
+    #[test]
+    fn form_selection_ime_files_and_validity_host_functions_roundtrip() {
+        let mut dom = Dom::parse(
+            "<form><input id=\"a\" name=\"q\" value=\"start\">\
+             <input id=\"r\" required>\
+             <textarea id=\"t\">hi</textarea>\
+             <select id=\"s\" multiple><option value=\"a\">A</option>\
+             <option value=\"b\">B</option><option value=\"c\">C</option></select>\
+             <input id=\"f\" type=\"file\"></form>",
+        );
+        let a = dom.get_element_by_id("a").unwrap();
+        let r = dom.get_element_by_id("r").unwrap();
+        let t = dom.get_element_by_id("t").unwrap();
+        let s = dom.get_element_by_id("s").unwrap();
+        let f = dom.get_element_by_id("f").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/form", &mut runtime).unwrap();
+        let shim = &runtime.evals[0];
+        assert!(shim.contains("selectedValues"));
+        assert!(shim.contains("setSelectionRange"));
+        assert!(shim.contains("globalThis.navigator"));
+        assert!(shim.contains("globalThis.console"));
+        assert!(shim.contains("__jawn_dom_dispatch_js"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_environment", &[])
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .contains("jawn-web"),
+            true
+        );
+
+        assert_eq!(
+            runtime.call_global("__jawn_dom_selection", &[(a as f64).into()]).unwrap(),
+            JsValue::String("{\"start\":5,\"end\":5}".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_set_selection",
+                    &[(a as f64).into(), 0.0.into(), 0.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_insert_text", &[(a as f64).into(), "Hi ".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.value(a).as_deref(), Some("Hi start"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_delete_backward", &[(a as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.value(a).as_deref(), Some("Histart"));
+
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_composition_start", &[(t as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_composition_update",
+                    &[(t as f64).into(), "に".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_dom_composition_text", &[(t as f64).into()]).unwrap(),
+            JsValue::String("に".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_composition_commit",
+                    &[(t as f64).into(), "に".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.value(t).as_deref(), Some("hiに"));
+
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_set_selected_values",
+                    &[(s as f64).into(), "a".into(), "c".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_dom_selected_values", &[(s as f64).into()]).unwrap(),
+            JsValue::String("[\"a\",\"c\"]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_set_files",
+                    &[(f as f64).into(), "a.txt".into(), "b.txt".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_dom_files", &[(f as f64).into()]).unwrap(),
+            JsValue::String("[\"a.txt\",\"b.txt\"]".into())
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_dom_validity", &[(r as f64).into()]).unwrap(),
+            JsValue::Bool(false)
+        );
+        runtime
+            .call_global("__jawn_dom_set_value", &[(r as f64).into(), "ok".into()])
+            .unwrap();
+        assert_eq!(
+            runtime.call_global("__jawn_dom_validity", &[(r as f64).into()]).unwrap(),
+            JsValue::Bool(true)
+        );
+        drop(guard);
+    }
+
+    #[test]
+    fn native_event_dispatch_reaches_rust_listeners_and_js_bridge_is_installed() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let mut dom = Dom::parse("<button id=\"b\">Go</button>");
+        let b = dom.get_element_by_id("b").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_listener = Rc::clone(&seen);
+        dom.add_event_listener(b, "ping", false, move |event, _dom| {
+            seen_listener
+                .borrow_mut()
+                .push(event.detail.clone().unwrap_or_default());
+        });
+        dom.add_event_listener(b, "cancel", false, |event, _dom| {
+            event.prevent_default();
+        });
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/page", &mut runtime).unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_dispatch_native",
+                    &[(b as f64).into(), "ping".into(), true.into(), true.into(), "hello".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(seen.borrow().as_slice(), ["hello"]);
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_dispatch_native",
+                    &[(b as f64).into(), "cancel".into(), true.into(), true.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        drop(guard);
+    }
+
+    #[test]
+    fn host_boundary_rejects_oversized_and_nul_strings_and_logs_console() {
+        let mut dom = Dom::parse("<div id=\"x\"></div>");
+        let x = dom.get_element_by_id("x").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/page", &mut runtime).unwrap();
+        let huge = "x".repeat(MAX_BINDING_STRING_BYTES + 1);
+        let error = runtime
+            .call_global(
+                "__jawn_dom_set_attr",
+                &[
+                    (x as f64).into(),
+                    "title".into(),
+                    JsValue::String(huge),
+                ],
+            )
+            .unwrap_err();
+        assert!(error.message.contains("exceeds"), "{}", error.message);
+        let error = runtime
+            .call_global(
+                "__jawn_dom_set_attr",
+                &[(x as f64).into(), "title".into(), "bad\0name".into()],
+            )
+            .unwrap_err();
+        assert!(error.message.contains("NUL"), "{}", error.message);
+        assert_eq!(
+            runtime
+                .call_global("__jawn_console", &["log".into(), "hello".into()])
+                .unwrap(),
+            JsValue::Undefined
+        );
+        assert!(runtime
+            .call_global("__jawn_console", &["bogus".into(), "hello".into()])
+            .is_err());
+        drop(guard);
     }
 }

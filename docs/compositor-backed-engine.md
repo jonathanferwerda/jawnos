@@ -1289,12 +1289,52 @@ channel) remain.
   (`heuristic_freshness_uses_ten_percent_of_last_modified_age`,
   `explicit_freshness_overrides_heuristic_and_future_last_modified_is_not_fresh`)
   and `t/2105-jawn-web-engine.t`.
-- Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
-  backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
-  breadth,
-  form control layout/focus/IME,
-  the async IndexedDB API shim,
-  media/canvas/WebAudio, RTC/capture, WebAuthn and the Android host/bridges.
+- **A4 slices 0–4 landed 2026-12-23:** `src/runtime.rs` adds
+  `RuntimeCapabilities`/`capabilities()` (SpiderMonkey reports 128 + features)
+  and the shared `CONFORMANCE_SCRIPTS` corpus; `src/scripts.rs` collects
+  inline/external/module/defer/async specs, fetches external scripts through
+  `Network` under `ScriptPolicy`, defers modules, contains per-script failures
+  in `ScriptReport` and dispatches guarded `DOMContentLoaded`/`load`;
+  `src/timers.rs` owns the clamped/capped timer and animation-frame queue with
+  hidden-view suspension, `Page::pump_async_at` turns and `next_wakeup_ms`;
+  `src/policy.rs`/`src/storage.rs` add `PagePolicy`, `ScriptPolicy`,
+  `CookiePolicy` and `StoragePolicy` (first-party/untrusted presets, cookie and
+  storage refusals, route-bridge default-deny, quota/origin allowlists) and
+  the house user stylesheet (`HOUSE_STYLESHEET`, `StyleSheet::user_rules`
+  applied after inline style); `src/dom_bindings.rs` adds selection/caret/edit,
+  IME composition, `selectedValues`/`files`/`validity`, `options`/
+  `selectedIndex`, the native↔JS event bridge (`__jawn_dom_dispatch_native`/
+  `__jawn_dom_dispatch_js`, `Page::dispatch_event_to_js`), curated
+  `navigator`/`console` and the 8 MiB/NUL host-string boundary; `Page::run_page`
+  applies policy, installs storage/fetch/XHR/WebSocket/timers/DOM and runs
+  scripts. Tests: the crate's policy, script, timer, DOM-binding and storage
+  tests (`script_policy_checks_origin_allowlists_and_caps`,
+  `external_scripts_fetch_under_policy_and_run_before_deferred_scripts`,
+  `script_failures_are_contained_and_reported_per_script`,
+  `clamps_short_and_long_delays_order_and_reschedule_intervals`,
+  `hidden_pages_suspend_timers_and_animation_frames`,
+  `pump_async_fires_due_timers_and_animation_frames_when_visible`,
+  `form_selection_ime_files_and_validity_host_functions_roundtrip`,
+  `native_event_dispatch_reaches_rust_listeners_and_js_bridge_is_installed`,
+  `host_boundary_rejects_oversized_and_nul_strings_and_logs_console`,
+  `cookie_policy_refuses_script_cookies_blocked_hosts_and_large_jars`,
+  `storage_policy_enforces_origins_ephemeral_profiles_and_quota`,
+  `house_user_stylesheet_overrides_site_and_inline_css`,
+  `policy_bounds_route_bridge_cookies_storage_and_house_stylesheet`,
+  `run_page_applies_policy_and_contains_script_failures`,
+  `dispatch_event_to_js_reaches_rust_and_shim_listeners`,
+  `runtime_capabilities_report_the_backend_and_features`,
+  `conformance_corpus_runs_every_script_through_the_seam`) and
+  `t/2105-jawn-web-engine.t`.
+- Next slices: finishing the protocol screen platform (remaining app ports),
+  the remaining A4 items (real ES module loader, inline-handler execution,
+  script watchdog/instruction budget, unhandled-rejection console, layout-visible
+  `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
+  measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
+  the long-term own runtime), CSS breadth, images/replaced elements, form control
+  layout/focus/IME, WebSocket host transports/cookies, the async IndexedDB API
+  shim, media/canvas/WebAudio, RTC/capture, WebAuthn, downloads, accessibility
+  and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.
@@ -1402,6 +1442,10 @@ with no API change when the backend swaps.
   `call_global`, `drain_jobs`), `JsValue`/`JsError`/`HostFunction`,
   dependency-free `NullRuntime`, the SpiderMonkey feature backend and promise
   job draining via `js::RunJobs`.
+- Landed 2026-12-23: `RuntimeCapabilities` with the trait-default and
+  SpiderMonkey `capabilities()` report, plus `CONFORMANCE_SCRIPTS` and
+  `run_conformance_scripts` for every backend; the SpiderMonkey feature test
+  `capabilities_and_conformance_corpus_run_on_spidermonkey` covers it.
 - Extend the seam additively for what the bindings need (arrays/objects as
   values, `define_global`/`get_property`/`set_property`, calls with a receiver,
   exceptions with name/stack), keeping the default build dependency-free.
@@ -1420,6 +1464,14 @@ with no API change when the backend swaps.
 - Inline and external `<script>` handling in document order (inline landed;
   external fetch pending), `defer`/`async` scheduling, `type` handling (classic,
   module, non-executable data blocks) and `noscript`.
+- Landed 2026-12-23: `src/scripts.rs` (`ScriptSpec`/`ScriptKind`,
+  `classify_script_type`, `collect_script_specs`, `collect_inline_scripts`)
+  handles inline/external/module/defer/async specs; external scripts fetch
+  through `Network` under `ScriptPolicy` (origin allowlist/same-origin cap,
+  byte/count limits, no `file:`/other schemes), modules defer and are policy-gated,
+  evaluation errors are captured per script in `ScriptReport`, and guarded
+  `DOMContentLoaded`/`load` dispatch runs via `LIFECYCLE_JS`. Inline handlers,
+  a real ES module loader (`import`/`export`) and an instruction watchdog remain.
 - External scripts through `Network` with house policy: allowed origins/types,
   response caps, no credentials to foreign origins, optional SRI, refusal of
   blocked/mixed content, and no library download into the engine tree.
@@ -1444,6 +1496,13 @@ with no API change when the backend swaps.
 - One host-loop turn owned by `Page::pump_async`: due timers, async XHR chunks,
   WebSocket events and promise/microtask jobs in a defined order; the loop
   sleeps on a deadline with zero frames when nothing is due.
+- Landed 2026-12-23: `src/timers.rs` (`TimerQueue`, `TIMER_SHIM_JS`,
+  `__jawn_timer_*`/`__jawn_raf_*` host functions) clamps delays to 4 ms–1 day,
+  caps live timers/rAFs, reschedules intervals, orders due callbacks and
+  suspends everything while hidden; `Page::install_timer_host_functions`,
+  `pump_async_at`, `next_wakeup_ms`, `set_visible` and `has_animation_frames`
+  expose the idle contract. Unhandled-rejection console reporting and a
+  heap-level frame pacer remain.
 - `setTimeout`/`setInterval`/`clear*` on a monotonic clock behind host
   functions and a thin shim; no busy ticking, coalesced deadlines, a minimum
   resolution, and a cap on nested/short timers.
@@ -1465,6 +1524,14 @@ with no API change when the backend swaps.
 - Landed: live `document`/node/element wrappers, query/mutation/attributes,
   `innerHTML`/`textContent`, `window.location`, `Event`/`CustomEvent`,
   capture/target/bubble listeners and the `MutationObserver` host registry.
+- Landed 2026-12-23: `src/dom_bindings.rs` adds `options`/`selectedIndex`/
+  `selectedValues`/`multiple`/`files`/`validity`/`checkValidity`, caret and
+  selection (`selectionStart`/`selectionEnd`/`setSelectionRange`/`select`),
+  `insertText`/`deleteBackward`/`deleteForward`, composition start/update/
+  commit/cancel, `__jawn_dom_dispatch_native` (JS events reach Rust listeners)
+  and `__jawn_dom_dispatch_js`/`Page::dispatch_event_to_js` (engine events reach
+  JS listeners), plus curated `navigator` and `console`. `getBoundingClientRect`/
+  `getComputedStyle` and full focus/keyboard event bridging remain.
 - Finish the bindings: control state (`value`/`checked`/`selected`/`files`/
   validity/selection/caret/IME preedit) and `input`/`change`/`beforeinput`/
   composition events reach JS; focus/blur and `activeElement` mirror the
@@ -1491,6 +1558,16 @@ with no API change when the backend swaps.
 This slice makes A4 JawnOS's runtime rather than a browser-spec tax. Policies
 are engine-side, per-origin and per-profile, and are visible to JS only as the
 answer (not as a standards-shaped promise).
+
+- Landed 2026-12-23: `src/policy.rs` (`PagePolicy`, `ScriptPolicy`,
+  `PageTrust`, first-party/untrusted presets), `CookiePolicy` in `storage.rs`
+  (script-cookie refusal, domain allow/block, jar/value caps, script exposure
+  switch), `StoragePolicy` (area/origin allowlists, quotas, ephemeral/strict),
+  `CookieJar::with_policy`/`set_policy`, `Storage::with_policy`,
+  `Page::apply_policy`, `HOUSE_STYLESHEET`/`StyleSheet::user_rules` applied
+  after inline style, and `Page::install_route_bridge_with_policy` refusing the
+  bridge for untrusted content. Per-policy network body caps, the privacy-filter
+  log path and broader CSS caps remain.
 
 - Cookie policy: page script sees only house-accepted cookies; third-party,
   tracker and over-quota cookies are refused; `document.cookie` reads/writes go
@@ -1523,6 +1600,10 @@ answer (not as a standards-shaped promise).
 - Host-function boundary: validate every `__jawn_*` argument (types, sizes,
   control characters, null bytes), cap recursion/reentrancy, and keep the shims
   thin so policy lives in Rust.
+- Landed 2026-12-23: `dom_bindings.rs` rejects host strings over 8 MiB and NUL
+  bytes, the route bridge refuses untrusted policy, and the shared conformance
+  corpus gives backends one comparison set; global freezing, re-entrancy
+  coverage, crash containment and per-machine measurements remain.
 - Global/house-object integrity: install house globals non-configurable/frozen
   where possible; prevent page script from rewriting host shims, prototypes or
   hooks to regain refused authority.

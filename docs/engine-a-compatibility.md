@@ -391,6 +391,17 @@ is green; their builds are comparisons, not the base.
    **A5 cache heuristic freshness landed 2026-12-23:** a response without
    explicit freshness gets 10% of its `Last-Modified` age (capped at one day)
    as a heuristic lifetime; explicit headers still override it.
+   **A4 slices 0–4 landed 2026-12-23:** `src/runtime.rs` adds runtime
+   capabilities and the shared conformance corpus; `src/scripts.rs` loads
+   inline/external/module scripts under `ScriptPolicy` with defer/async order
+   and contained failures; `src/timers.rs` owns clamped, capped timers and
+   animation frames that suspend while hidden and expose `Page::next_wakeup_ms`;
+   `src/policy.rs` + `src/storage.rs` add `PagePolicy`/`ScriptPolicy`/
+   `CookiePolicy`/`StoragePolicy` presets and the house user stylesheet;
+   `src/dom_bindings.rs` adds selection/IME/composition/files/validity and the
+   native↔JS event bridge. `Page::run_page` runs a page under policy. Remaining:
+   module loader, script watchdog, unhandled rejections, layout-visible APIs,
+   hardening measurements.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -400,7 +411,9 @@ is green; their builds are comparisons, not the base.
    Music, Weather and Store are ported to protocol screens; see
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
-   `jawnjs` long-term, locked 2026-12-23); CSS
+   `jawnjs` long-term, locked 2026-12-23); the remaining A4 items (module
+   loader, script watchdog, unhandled rejections, layout-visible APIs, hardening
+   and measurements); CSS
    breadth,
    form control layout/focus/IME;
    the async IndexedDB API shim; media/canvas/WebAudio; RTC/capture; WebAuthn;

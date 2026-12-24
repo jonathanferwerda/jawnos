@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -241,6 +241,24 @@ like(read_file("$crate/src/indexeddb.rs"), qr/pub const INDEXEDDB_SHIM_JS/,
 	'with host functions and a JS shim');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_indexeddb_host_functions/,
 	'and page IndexedDB wiring');
+like(read_file("$crate/src/policy.rs"), qr/pub struct PagePolicy/,
+	'the house page policy is present');
+like(read_file("$crate/src/policy.rs"), qr/pub struct ScriptPolicy/,
+	'with a script policy');
+like(read_file("$crate/src/scripts.rs"), qr/pub fn collect_script_specs/,
+	'the script lifecycle module collects specs');
+like(read_file("$crate/src/scripts.rs"), qr/pub struct ScriptReport/,
+	'and returns a per-script report');
+like(read_file("$crate/src/timers.rs"), qr/pub struct TimerQueue/,
+	'the timer and idle queue is present');
+like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_dispatch_native/,
+	'DOM bindings expose the event bridge');
+like(read_file("$crate/src/storage.rs"), qr/pub struct CookiePolicy/,
+	'cookie policy is present');
+like(read_file("$crate/src/storage.rs"), qr/pub struct StoragePolicy/,
+	'and storage policy');
+like(read_file("$crate/src/css.rs"), qr/HOUSE_STYLESHEET/,
+	'the house user stylesheet is present');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -502,7 +520,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 73 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 87 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -669,6 +687,34 @@ SKIP: {
 		'the page IndexedDB test ran');
 	like($out, qr/handshake_negotiates_a_requested_subprotocol/,
 		'the WebSocket subprotocol tests ran');
+	like($out, qr/runtime_capabilities_report_the_backend_and_features/,
+		'the runtime capability test ran');
+	like($out, qr/conformance_corpus_runs_every_script_through_the_seam/,
+		'the conformance corpus test ran');
+	like($out, qr/external_scripts_fetch_under_policy_and_run_before_deferred_scripts/,
+		'the script lifecycle test ran');
+	like($out, qr/script_failures_are_contained_and_reported_per_script/,
+		'the script containment test ran');
+	like($out, qr/clamps_short_and_long_delays_order_and_reschedule_intervals/,
+		'the timer clamp/order test ran');
+	like($out, qr/hidden_pages_suspend_timers_and_animation_frames/,
+		'the hidden-view timer suspension test ran');
+	like($out, qr/pump_async_fires_due_timers_and_animation_frames_when_visible/,
+		'the host-loop timer/idle test ran');
+	like($out, qr/form_selection_ime_files_and_validity_host_functions_roundtrip/,
+		'the form/IME/selection binding test ran');
+	like($out, qr/native_event_dispatch_reaches_rust_listeners_and_js_bridge_is_installed/,
+		'the event-bridge test ran');
+	like($out, qr/host_boundary_rejects_oversized_and_nul_strings_and_logs_console/,
+		'the host-boundary validation test ran');
+	like($out, qr/cookie_policy_refuses_script_cookies_blocked_hosts_and_large_jars/,
+		'the cookie policy test ran');
+	like($out, qr/storage_policy_enforces_origins_ephemeral_profiles_and_quota/,
+		'the storage policy test ran');
+	like($out, qr/house_user_stylesheet_overrides_site_and_inline_css/,
+		'the house stylesheet test ran');
+	like($out, qr/run_page_applies_policy_and_contains_script_failures/,
+		'the policy page-run test ran');
 }
 
 SKIP: {
@@ -702,6 +748,11 @@ SKIP: {
 # Grid layout slice: style tracks and the grid layout path.
 like($doc, qr/A3 grid layout landed 2026-12-23/,
 	'and records the grid layout slice');
+like($doc, qr/A4 slices 0–4 landed 2026-12-23/,
+	'and records the A4 slices landed');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4 slices 0–4 landed 2026-12-23/,
+	'and records the A4 slices in the acceptance plan');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Grid layout landed 2026-12-23/,
 	'and records the grid slice');

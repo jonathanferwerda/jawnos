@@ -31,14 +31,17 @@ mod html;
 mod indexeddb;
 mod layout;
 mod net;
+mod policy;
 mod route_bridge;
 mod routes;
 mod runtime;
+mod scripts;
 #[cfg(feature = "spidermonkey")]
 mod spidermonkey;
 mod storage;
 mod style;
 mod text;
+mod timers;
 mod websocket;
 mod xhr;
 
@@ -50,7 +53,7 @@ pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use dom_bindings::DOM_SHIM_JS;
 pub use css::{
     AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, PseudoClass, Rule,
-    Selector, SelectorTarget, StyleSheet,
+    Selector, SelectorTarget, StyleSheet, HOUSE_STYLESHEET,
 };
 pub use dom::{
     Dom, DomElement, DomError, Invalidation, MutationKind, MutationObserverId, MutationObserverInit,
@@ -80,16 +83,29 @@ pub use routes::{
     find as find_route, find_by_path as find_route_by_path, len as route_count, RouteKind,
     RouteSpec, ROUTES,
 };
-pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime};
+pub use policy::{PagePolicy, PageTrust, ScriptPolicy};
+pub use runtime::{
+    run_conformance_scripts, HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime,
+    RuntimeCapabilities, CONFORMANCE_SCRIPTS,
+};
+pub use scripts::{
+    classify_script_type, collect_inline_scripts, collect_script_specs, run_document_scripts,
+    ScriptFailure, ScriptKind, ScriptReport, ScriptSpec, LIFECYCLE_JS,
+};
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;
 pub use storage::{
     load_profile, origin_of, parse_origin, save_profile, url_path, Cookie, CookieError, CookieJar,
-    Origin, Profile, SameSite, Storage, StorageArea, StorageError, DEFAULT_STORAGE_QUOTA_BYTES,
+    CookiePolicy, Origin, Profile, SameSite, Storage, StorageArea, StorageError, StoragePolicy,
+    DEFAULT_STORAGE_QUOTA_BYTES,
     STORAGE_SHIM_JS,
 };
 pub use style::{
     AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
+};
+pub use timers::{
+    clamp_delay_ms, install_host_functions as install_timer_host_functions, TimerError, TimerId,
+    TimerQueue, DEFAULT_MAX_TIMERS, MAX_TIMER_DELAY_MS, MIN_TIMER_DELAY_MS, TIMER_SHIM_JS,
 };
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
@@ -112,6 +128,8 @@ pub struct Page {
     pub websockets: WebSocketHub,
     pub downloads: DownloadManager,
     pub indexeddb: IndexedDb,
+    pub timers: TimerQueue,
+    house_stylesheet: bool,
 }
 
 impl Default for Page {
@@ -126,6 +144,8 @@ impl Default for Page {
             websockets: WebSocketHub::new(),
             downloads: DownloadManager::new(),
             indexeddb: IndexedDb::new(),
+            timers: TimerQueue::new(),
+            house_stylesheet: false,
         }
     }
 }
@@ -145,6 +165,8 @@ impl Page {
             websockets: WebSocketHub::new(),
             downloads: DownloadManager::new(),
             indexeddb: IndexedDb::new(),
+            timers: TimerQueue::new(),
+            house_stylesheet: false,
         }
     }
 
@@ -168,9 +190,29 @@ impl Page {
         document_height(&self.document(), &self.stylesheet, width)
     }
 
-    /// Re-read `<style>` elements after DOM mutation (drops the old sheet).
+    /// Re-read `<style>` elements after DOM mutation (drops the old sheet),
+    /// reapplying the house user stylesheet when the page policy enabled it.
     pub fn refresh_styles(&mut self) {
-        self.stylesheet = StyleSheet::parse(&self.dom.style_text());
+        let mut sheet = StyleSheet::parse(&self.dom.style_text());
+        if self.house_stylesheet {
+            sheet.apply_house_sheet();
+        }
+        self.stylesheet = sheet;
+    }
+
+    /// Apply the house policy to the page: cookie/storage rules, timer budget
+    /// and the house user stylesheet. Install host functions afterwards.
+    pub fn apply_policy(&mut self, policy: &PagePolicy) {
+        self.cookies.set_policy(policy.cookies.clone());
+        self.storage.set_policy(policy.storage.clone());
+        self.timers.set_max_timers(policy.max_timers);
+        self.house_stylesheet = policy.house_stylesheet;
+        self.refresh_styles();
+    }
+
+    /// Whether the house user stylesheet is applied to this page.
+    pub fn house_stylesheet_enabled(&self) -> bool {
+        self.house_stylesheet
     }
 
     /// Consume the DOM's style/layout invalidation flags.
@@ -186,12 +228,10 @@ impl Page {
         self.dom.revision()
     }
 
-    /// The contents of executable `<script>` elements in document order.
+    /// The contents of executable classic inline `<script>` elements in
+    /// document order.
     pub fn scripts(&self) -> Vec<String> {
-        let document = self.document();
-        let mut scripts = Vec::new();
-        collect_scripts(&document.children, &mut scripts);
-        scripts
+        crate::scripts::collect_inline_scripts(&self.document())
     }
 
     /// Evaluate the page's `<script>` elements in document order through the
@@ -291,16 +331,72 @@ impl Page {
     }
 
     /// Drive the page's async work for one host-loop turn: stream queued XHR
-    /// chunks, poll WebSocket events, then drain promise jobs.
+    /// chunks, poll WebSocket events, fire due timers and animation frames,
+    /// then drain promise jobs.
     pub fn pump_async(
         &self,
         runtime: &mut dyn JsRuntime,
         chunk_bytes: usize,
     ) -> Result<usize, JsError> {
+        let now_ms = self.timers.now();
+        self.pump_async_at(runtime, chunk_bytes, now_ms)
+    }
+
+    /// Drive one host-loop turn at an explicit monotonic time so a test or
+    /// host loop can sleep to `next_wakeup_ms()` with zero frames when idle.
+    pub fn pump_async_at(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        chunk_bytes: usize,
+        now_ms: u64,
+    ) -> Result<usize, JsError> {
         let xhr_events = self.xhr.pump(runtime, chunk_bytes)?;
         let websocket_events = self.websockets.pump(runtime, 64)?;
+        self.timers.set_now(now_ms);
+        let mut timer_events = 0usize;
+        for id in self.timers.take_due(now_ms) {
+            runtime.call_global("__jawn_timer_due", &[JsValue::Number(id as f64)])?;
+            timer_events += 1;
+        }
+        for id in self.timers.take_animation_frames() {
+            runtime.call_global(
+                "__jawn_raf_due",
+                &[JsValue::Number(id as f64), JsValue::Number(now_ms as f64)],
+            )?;
+            timer_events += 1;
+        }
         runtime.drain_jobs()?;
-        Ok(xhr_events + websocket_events)
+        Ok(xhr_events + websocket_events + timer_events)
+    }
+
+    /// Install the timer and animation-frame host functions/shim for `now_ms`.
+    pub fn install_timer_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        now_ms: u64,
+    ) -> Result<(), JsError> {
+        self.timers.set_now(now_ms);
+        crate::timers::install_host_functions(&self.timers, runtime)
+    }
+
+    /// Suspend/resume timers and animation frames for a hidden or occluded
+    /// view (from the compositor's real scene stack).
+    pub fn set_visible(&self, visible: bool) {
+        self.timers.set_visible(visible);
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.timers.is_visible()
+    }
+
+    /// The next monotonic deadline the host loop must wake for, or `None` when
+    /// the page is idle/hidden and can sleep with zero frames.
+    pub fn next_wakeup_ms(&self) -> Option<u64> {
+        self.timers.next_deadline()
+    }
+
+    pub fn has_animation_frames(&self) -> bool {
+        self.timers.has_animation_frames()
     }
 
     /// Install storage/cookie/fetch/XHR/WebSocket host functions for `url`,
@@ -326,6 +422,85 @@ impl Page {
         transport: T,
     ) -> Result<(), JsError> {
         RouteBridge::new(transport).install(runtime)
+    }
+
+    /// Install the route bridge only when the policy allows the house
+    /// capability; untrusted page script gets a refusal at the host boundary.
+    pub fn install_route_bridge_with_policy<T: RouteTransport + Send + 'static>(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        policy: &PagePolicy,
+        transport: T,
+    ) -> Result<(), JsError> {
+        if !policy.allows_route_bridge() {
+            return Err(JsError::new(
+                "route bridge is refused for untrusted page content",
+            ));
+        }
+        RouteBridge::new(transport).install(runtime)
+    }
+
+    /// Load and run the page's scripts under the house script policy and
+    /// return a per-script report. Failures are contained, never fatal.
+    pub fn run_page_scripts(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+        policy: &ScriptPolicy,
+        now: u64,
+    ) -> ScriptReport {
+        crate::scripts::run_document_scripts(self, url, runtime, policy, now)
+    }
+
+    /// The full house page run: apply `PagePolicy`, install storage/cookies,
+    /// fetch/XHR/WebSocket, timers and DOM bindings, load and run scripts
+    /// under policy, and return the script report. The route bridge is not
+    /// installed here; call `install_route_bridge_with_policy` for first-party
+    /// pages that need it.
+    pub fn run_page(
+        &mut self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+        policy: &PagePolicy,
+        now: u64,
+    ) -> Result<ScriptReport, JsError> {
+        self.apply_policy(policy);
+        self.install_storage_host_functions(url, runtime)?;
+        self.install_network_host_functions(url, runtime)?;
+        self.install_xhr_host_functions(url, runtime)?;
+        self.install_websocket_host_functions(url, runtime)?;
+        self.install_timer_host_functions(runtime, now)?;
+        let report = {
+            let _dom = dom_bindings::install_dom_host_functions(&mut self.dom, url, runtime)?;
+            crate::scripts::run_document_scripts(self, url, runtime, &policy.scripts, now)
+        };
+        Ok(report)
+    }
+
+    /// Dispatch an engine/host-originated event through the DOM's Rust
+    /// listeners and then the JS shim listeners when the bindings are
+    /// installed. The JS side runs via `__jawn_dom_dispatch_js`.
+    pub fn dispatch_event_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        target: crate::dom::NodeId,
+        event: crate::events::Event,
+    ) -> crate::events::Event {
+        let event = self.dom.dispatch_event(target, event.clone());
+        let args = [
+            JsValue::Number(target as f64),
+            JsValue::String(event.kind.clone()),
+            JsValue::Bool(event.bubbles),
+            JsValue::Bool(event.cancelable),
+            event
+                .detail
+                .clone()
+                .map(JsValue::String)
+                .unwrap_or(JsValue::Undefined),
+        ];
+        let _ = runtime.call_global("__jawn_dom_dispatch_js", &args);
+        let _ = runtime.drain_jobs();
+        event
     }
 
     /// Install storage/cookies/fetch/XHR/WebSocket host functions for `url`
@@ -446,41 +621,6 @@ impl SceneCache {
             page.take_invalidation();
         }
         &self.cached.as_ref().unwrap().3
-    }
-}
-
-fn is_javascript_script(element: &Element) -> bool {
-    let Some(kind) = element.attr("type") else {
-        return true;
-    };
-    let mime = kind
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    mime.is_empty()
-        || mime == "text/javascript"
-        || mime == "application/javascript"
-        || mime == "text/ecmascript"
-        || mime == "application/ecmascript"
-}
-
-fn collect_scripts(nodes: &[Node], out: &mut Vec<String>) {
-    for node in nodes {
-        let Node::Element(element) = node else {
-            continue;
-        };
-        if element.tag == "script" {
-            if is_javascript_script(element) {
-                let text = element.text_content();
-                if !text.trim().is_empty() {
-                    out.push(text);
-                }
-            }
-        } else {
-            collect_scripts(&element.children, out);
-        }
     }
 }
 
@@ -834,5 +974,187 @@ mod tests {
             Some("v")
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pump_async_fires_due_timers_and_animation_frames_when_visible() {
+        use crate::runtime::test_support::RecordingRuntime;
+        use std::sync::{Arc, Mutex};
+
+        let page = Page::parse("<div></div>");
+        let fired = Arc::new(Mutex::new(Vec::new()));
+        let rafs = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = RecordingRuntime::new();
+        let timers = Arc::clone(&fired);
+        runtime
+            .define_host_function(
+                "__jawn_timer_due",
+                Box::new(move |args| {
+                    timers
+                        .lock()
+                        .unwrap()
+                        .push(args[0].as_f64().unwrap() as u64);
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        let frames = Arc::clone(&rafs);
+        runtime
+            .define_host_function(
+                "__jawn_raf_due",
+                Box::new(move |args| {
+                    frames
+                        .lock()
+                        .unwrap()
+                        .push(args[0].as_f64().unwrap() as u64);
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+
+        page.timers.set_now(0);
+        page.timers.set_timer(1, 10, false).unwrap();
+        page.timers.set_timer(2, 20, true).unwrap();
+        assert!(page.timers.request_animation_frame(7));
+        assert_eq!(page.next_wakeup_ms(), Some(10));
+        assert_eq!(
+            page.pump_async_at(&mut runtime, 1024, 9).unwrap(),
+            1,
+            "a presented frame drains the animation frame, not the timer"
+        );
+        assert!(fired.lock().unwrap().is_empty());
+        assert_eq!(*rafs.lock().unwrap(), vec![7]);
+        assert_eq!(page.pump_async_at(&mut runtime, 1024, 10).unwrap(), 1);
+        assert_eq!(*fired.lock().unwrap(), vec![1]);
+        assert_eq!(page.next_wakeup_ms(), Some(20));
+
+        page.set_visible(false);
+        assert_eq!(page.next_wakeup_ms(), None);
+        assert_eq!(page.pump_async_at(&mut runtime, 1024, 50).unwrap(), 0);
+        page.set_visible(true);
+        assert_eq!(page.pump_async_at(&mut runtime, 1024, 50).unwrap(), 1);
+        assert_eq!(*fired.lock().unwrap(), vec![1, 2]);
+        assert!(page.timers.has_timer(2), "the interval stays queued");
+    }
+
+    #[test]
+    fn policy_bounds_route_bridge_cookies_storage_and_house_stylesheet() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        struct Echo;
+        impl RouteTransport for Echo {
+            fn call(&mut self, _call: &RouteCall) -> Result<String, JsError> {
+                Ok("{}".to_string())
+            }
+        }
+
+        let mut page = Page::parse(
+            "<style>body { color: #ff0000; }</style><body><p>Hello</p></body>",
+        );
+        let mut policy = PagePolicy::untrusted();
+        policy.storage = StoragePolicy::house().allow_origin("https://allowed.test");
+        page.apply_policy(&policy);
+        assert!(page.house_stylesheet_enabled());
+        assert!(!page.stylesheet.user_rules.is_empty());
+        assert!(page
+            .storage
+            .set_item("https://allowed.test", StorageArea::Local, "k", "v")
+            .is_ok());
+        assert!(page
+            .storage
+            .set_item("https://other.test", StorageArea::Local, "k", "v")
+            .is_err());
+        assert!(page
+            .cookies
+            .store_cookie_from_script("https://allowed.test/", "a=1", 0)
+            .is_err());
+        assert!(page
+            .cookies
+            .store_set_cookie("https://allowed.test/", "a=1", 0)
+            .is_ok());
+
+        let mut runtime = RecordingRuntime::new();
+        let error = page
+            .install_route_bridge_with_policy(&mut runtime, &policy, Echo)
+            .unwrap_err();
+        assert!(error.message.contains("refused"), "{}", error.message);
+        assert!(runtime.evals.is_empty());
+        let first_party = PagePolicy::first_party();
+        page.install_route_bridge_with_policy(&mut runtime, &first_party, Echo)
+            .unwrap();
+        assert_eq!(runtime.evals.last().unwrap().trim(), ROUTE_SHIM_JS.trim());
+        page.apply_policy(&first_party);
+        assert!(!page.house_stylesheet_enabled());
+        assert!(page.stylesheet.user_rules.is_empty());
+    }
+
+    #[test]
+    fn run_page_applies_policy_and_contains_script_failures() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let mut page = Page::parse("<script>ok()</script><script>bad()</script>");
+        let mut runtime = RecordingRuntime::new();
+        runtime
+            .define_host_function(
+                "bad",
+                Box::new(|_| Err(JsError::new("boom"))),
+            )
+            .unwrap();
+        let policy = PagePolicy::untrusted();
+        let report = page
+            .run_page("https://example.test/page", &mut runtime, &policy, 100)
+            .unwrap();
+        assert_eq!(report.executed, 1, "{report:?}");
+        assert_eq!(report.failures.len(), 1, "{report:?}");
+        assert!(report.failures[0].message.contains("boom"));
+        assert!(!page.cookies.policy().accept_script_cookies);
+        assert_eq!(page.timers.max_timers(), policy.max_timers);
+        assert!(page.house_stylesheet_enabled());
+        assert!(runtime.evals.iter().any(|script| script.contains("globalThis.setTimeout")));
+        assert!(runtime.evals.iter().any(|script| script.contains("globalThis.document")));
+    }
+
+    #[test]
+    fn dispatch_event_to_js_reaches_rust_and_shim_listeners() {
+        use crate::events::Event;
+        use crate::runtime::test_support::RecordingRuntime;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use std::sync::{Arc, Mutex};
+
+        let mut page = Page::parse("<button id=\"b\">Go</button>");
+        let b = page.dom.get_element_by_id("b").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let listener_seen = Rc::clone(&seen);
+        page.dom.add_event_listener(b, "ping", false, move |event, _dom| {
+            listener_seen
+                .borrow_mut()
+                .push(event.detail.clone().unwrap_or_default());
+        });
+        let js_seen = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = RecordingRuntime::new();
+        let captured = Arc::clone(&js_seen);
+        runtime
+            .define_host_function(
+                "__jawn_dom_dispatch_js",
+                Box::new(move |args| {
+                    let kind = args[1].as_str().unwrap_or("").to_string();
+                    let detail = args[4].as_str().unwrap_or("").to_string();
+                    captured.lock().unwrap().push((kind, detail));
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        let event = page.dispatch_event_to_js(
+            &mut runtime,
+            b,
+            Event::new("ping").with_detail("hey"),
+        );
+        assert_eq!(event.kind, "ping");
+        assert_eq!(seen.borrow().as_slice(), ["hey"]);
+        assert_eq!(
+            js_seen.lock().unwrap().as_slice(),
+            [("ping".to_string(), "hey".to_string())]
+        );
     }
 }

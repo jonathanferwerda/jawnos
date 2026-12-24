@@ -125,6 +125,34 @@ impl std::error::Error for JsError {}
 /// A Rust host function exposed as a global JavaScript function.
 pub type HostFunction = Box<dyn FnMut(&[JsValue]) -> Result<JsValue, JsError> + Send + 'static>;
 
+/// What a runtime backend reports about itself for diagnostics and the
+/// `engine.py` capability seam.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeCapabilities {
+    pub name: String,
+    pub version: String,
+    pub features: Vec<String>,
+}
+
+impl RuntimeCapabilities {
+    pub fn new(name: impl Into<String>, version: impl Into<String>) -> RuntimeCapabilities {
+        RuntimeCapabilities {
+            name: name.into(),
+            version: version.into(),
+            features: Vec::new(),
+        }
+    }
+
+    pub fn with_feature(mut self, feature: &str) -> RuntimeCapabilities {
+        self.features.push(feature.to_string());
+        self
+    }
+
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.iter().any(|name| name == feature)
+    }
+}
+
 /// The neutral seam every JavaScript backend implements.
 ///
 /// Backends own their isolate/context; the host calls `eval` for page script,
@@ -134,6 +162,11 @@ pub type HostFunction = Box<dyn FnMut(&[JsValue]) -> Result<JsValue, JsError> + 
 pub trait JsRuntime {
     /// Backend name for diagnostics (`spidermonkey`, `v8`, `jawnjs`, `none`).
     fn name(&self) -> &str;
+
+    /// Backend identity, version and the seam features it implements.
+    fn capabilities(&self) -> RuntimeCapabilities {
+        RuntimeCapabilities::new(self.name(), "0")
+    }
 
     /// Evaluate a classic script and return its completion value.
     fn eval(&mut self, source: &str) -> Result<JsValue, JsError>;
@@ -148,6 +181,34 @@ pub trait JsRuntime {
     fn drain_jobs(&mut self) -> Result<(), JsError> {
         Ok(())
     }
+}
+
+/// The conformance corpus every backend runs (A4.0). Scripts are
+/// self-contained and return the value a backend should be able to represent
+/// across the seam; the list is compared across SpiderMonkey, V8 and `jawnjs`.
+pub const CONFORMANCE_SCRIPTS: &[&str] = &[
+    "1 + 1",
+    "'a' + 'b'",
+    "[1, 2, 3].join('-')",
+    "({ answer: 42 }).answer",
+    "(function (x) { return x * 2; })(21)",
+    "(function () { try { throw new Error('x'); } catch (e) { return e.message; } })()",
+    "Promise.resolve(7).then(function (value) { globalThis.__jawn_c = value; }); globalThis.__jawn_c",
+    "typeof document === 'undefined' ? 'no-document' : 'document'",
+];
+
+/// Run the conformance corpus on a backend, draining promise jobs after each
+/// script, and return each completion value in corpus order.
+pub fn run_conformance_scripts(
+    runtime: &mut dyn JsRuntime,
+) -> Result<Vec<JsValue>, JsError> {
+    let mut values = Vec::with_capacity(CONFORMANCE_SCRIPTS.len());
+    for script in CONFORMANCE_SCRIPTS {
+        let value = runtime.eval(script)?;
+        runtime.drain_jobs()?;
+        values.push(value);
+    }
+    Ok(values)
 }
 
 /// The default runtime for builds with no JavaScript backend compiled in.
@@ -312,5 +373,30 @@ mod tests {
     fn js_error_displays_its_message() {
         let error = JsError::unavailable("test");
         assert!(format!("{error}").contains("test"));
+    }
+
+    #[test]
+    fn runtime_capabilities_report_the_backend_and_features() {
+        let none = NullRuntime.capabilities();
+        assert_eq!(none.name, "none");
+        assert!(!none.has("promises"));
+        let recording = RecordingRuntime::new().capabilities();
+        assert_eq!(recording.name, "recording");
+        assert_eq!(recording.version, "0");
+        let declared = super::RuntimeCapabilities::new("v8", "12")
+            .with_feature("promises")
+            .with_feature("host-functions");
+        assert!(declared.has("promises"));
+        assert!(!declared.has("modules"));
+    }
+
+    #[test]
+    fn conformance_corpus_runs_every_script_through_the_seam() {
+        let mut runtime = RecordingRuntime::new();
+        let values = super::run_conformance_scripts(&mut runtime).unwrap();
+        assert_eq!(values.len(), super::CONFORMANCE_SCRIPTS.len());
+        assert_eq!(runtime.evals.len(), super::CONFORMANCE_SCRIPTS.len());
+        assert_eq!(runtime.drains, super::CONFORMANCE_SCRIPTS.len());
+        assert_eq!(values[0], JsValue::Undefined);
     }
 }

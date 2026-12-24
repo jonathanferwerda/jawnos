@@ -443,6 +443,19 @@ pub fn compute_style(
             apply_declaration(&mut style, &declaration);
         }
     }
+    // House user-origin rules apply after site rules and inline style so the
+    // engine can cap or override a site's presentation.
+    for rule in &sheet.user_rules {
+        let matches = rule
+            .selectors
+            .iter()
+            .any(|selector| selector.matches_tree(element, ancestors));
+        if matches {
+            for declaration in &rule.declarations {
+                apply_declaration(&mut style, declaration);
+            }
+        }
+    }
     style
 }
 
@@ -1675,5 +1688,22 @@ mod tests {
             parse_grid_template("repeat(2, 50px)").unwrap().tracks(),
             &[GridTrack::Px(50), GridTrack::Px(50)]
         );
+    }
+
+    #[test]
+    fn house_user_stylesheet_overrides_site_and_inline_css() {
+        let mut sheet = StyleSheet::parse(
+            "body { color: #ff0000; } p { max-width: 100px; }",
+        );
+        sheet.apply_house_sheet();
+        assert!(!sheet.user_rules.is_empty());
+        let body = el("body", &[("style", "color: #ff0000")]);
+        let style = compute_style(&body, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.color, parse_color("#111111").unwrap());
+        let p = el("p", &[("style", "max-width: 100px")]);
+        let style = compute_style(&p, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.max_width, Some(Length::Px(720)));
+        sheet.clear_user_rules();
+        assert!(sheet.user_rules.is_empty());
     }
 }

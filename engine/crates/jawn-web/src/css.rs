@@ -830,7 +830,13 @@ pub struct Rule {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StyleSheet {
     pub rules: Vec<Rule>,
+    /// House user-origin rules that override site CSS and inline styles.
+    pub user_rules: Vec<Rule>,
 }
+
+/// The house user stylesheet: JawnOS's own readable defaults applied after
+/// site CSS (`PagePolicy::house_stylesheet`).
+pub const HOUSE_STYLESHEET: &str = "body { color: #111111; } p { max-width: 720px; }";
 
 impl StyleSheet {
     pub fn parse(css: &str) -> StyleSheet {
@@ -924,7 +930,21 @@ impl StyleSheet {
                 declarations,
             });
         }
-        StyleSheet { rules }
+        StyleSheet {
+            rules,
+            user_rules: Vec::new(),
+        }
+    }
+
+    /// Parse the house user stylesheet into `user_rules`, which the cascade
+    /// applies after site rules and inline styles.
+    pub fn apply_house_sheet(&mut self) {
+        self.user_rules = StyleSheet::parse(HOUSE_STYLESHEET).rules;
+    }
+
+    /// Drop every user rule (used when the page's styles are reparsed).
+    pub fn clear_user_rules(&mut self) {
+        self.user_rules.clear();
     }
 }
 

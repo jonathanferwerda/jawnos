@@ -1,0 +1,223 @@
+//! House policy for `jawn-web` (A4.4).
+//!
+//! JawnOS is not building a standardized web experience. The engine decides
+//! which cookies, storage, scripts and house capabilities a page gets, per
+//! origin and per trust level, and enforces them at the host-function boundary
+//! rather than in page-visible shim code. `PagePolicy` is the one place the
+//! host shell sets those decisions.
+
+use crate::storage::{parse_origin, CookiePolicy, StoragePolicy};
+
+/// Whether a page is one of the house's own screens or arbitrary web content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageTrust {
+    /// Arbitrary web content: DOM, network and policy-bound storage only.
+    Untrusted,
+    /// A first-party Manager page: may install the typed route bridge and
+    /// `jawnos.*` capabilities.
+    FirstParty,
+}
+
+/// Script loading and execution policy (A4.1/A4.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptPolicy {
+    pub allow_inline: bool,
+    pub allow_external: bool,
+    pub allow_modules: bool,
+    /// Inline `on*` attributes are a separate, default-deny capability.
+    pub allow_inline_handlers: bool,
+    /// When true only URLs on the page's own origin may load.
+    pub same_origin_only: bool,
+    /// An explicit origin allowlist; empty means any `http(s)` origin when
+    /// `same_origin_only` is false. `"*"` allows every `http(s)` origin.
+    pub allowed_origins: Vec<String>,
+    pub max_script_bytes: usize,
+    pub max_scripts: usize,
+}
+
+impl Default for ScriptPolicy {
+    fn default() -> ScriptPolicy {
+        ScriptPolicy::house()
+    }
+}
+
+impl ScriptPolicy {
+    /// The house default for arbitrary web content: inline and external
+    /// scripts run under size/count caps; inline handlers stay off.
+    pub fn house() -> ScriptPolicy {
+        ScriptPolicy {
+            allow_inline: true,
+            allow_external: true,
+            allow_modules: true,
+            allow_inline_handlers: false,
+            same_origin_only: false,
+            allowed_origins: Vec::new(),
+            max_script_bytes: 2 * 1024 * 1024,
+            max_scripts: 64,
+        }
+    }
+
+    /// The first-party Manager default: same-origin scripts only, including
+    /// inline handlers.
+    pub fn first_party() -> ScriptPolicy {
+        ScriptPolicy {
+            allow_inline: true,
+            allow_external: true,
+            allow_modules: true,
+            allow_inline_handlers: true,
+            same_origin_only: true,
+            allowed_origins: Vec::new(),
+            max_script_bytes: 8 * 1024 * 1024,
+            max_scripts: 256,
+        }
+    }
+
+    /// No page script may run.
+    pub fn strict() -> ScriptPolicy {
+        ScriptPolicy {
+            allow_inline: false,
+            allow_external: false,
+            allow_modules: false,
+            allow_inline_handlers: false,
+            same_origin_only: true,
+            allowed_origins: Vec::new(),
+            max_script_bytes: 0,
+            max_scripts: 0,
+        }
+    }
+
+    pub fn allow_origin(mut self, origin: &str) -> ScriptPolicy {
+        self.allowed_origins.push(origin.to_string());
+        self
+    }
+
+    /// Whether a script URL may be fetched for `page_url`.
+    pub fn allows_origin(&self, page_url: &str, target_url: &str) -> bool {
+        let resolved = crate::net::resolve_url(page_url, target_url)
+            .unwrap_or_else(|| target_url.to_string());
+        let Some(target) = parse_origin(&resolved) else {
+            return false;
+        };
+        if target.scheme != "http" && target.scheme != "https" {
+            return false;
+        }
+        let origin = target.as_string();
+        if self
+            .allowed_origins
+            .iter()
+            .any(|allowed| allowed == "*" || allowed == &origin)
+        {
+            return true;
+        }
+        if self.same_origin_only {
+            return parse_origin(page_url).map(|page| page == target).unwrap_or(false);
+        }
+        // An explicit allowlist that did not match refuses the script.
+        self.allowed_origins.is_empty()
+    }
+}
+
+/// The complete house policy for one page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagePolicy {
+    pub trust: PageTrust,
+    pub cookies: CookiePolicy,
+    pub storage: StoragePolicy,
+    pub scripts: ScriptPolicy,
+    /// Separate from `trust` so a first-party page can decline the bridge.
+    pub allow_route_bridge: bool,
+    /// Apply the house user stylesheet after site CSS.
+    pub house_stylesheet: bool,
+    /// Maximum live timers/rAF callbacks the page may hold.
+    pub max_timers: usize,
+}
+
+impl PagePolicy {
+    /// A first-party Manager page: own scripts, own storage/cookies and the
+    /// trusted bridge unless the caller turns it off.
+    pub fn first_party() -> PagePolicy {
+        PagePolicy {
+            trust: PageTrust::FirstParty,
+            cookies: CookiePolicy::permissive(),
+            storage: StoragePolicy::permissive(),
+            scripts: ScriptPolicy::first_party(),
+            allow_route_bridge: true,
+            house_stylesheet: false,
+            max_timers: 512,
+        }
+    }
+
+    /// Arbitrary web content: small cookie/storage budgets, script caps, house
+    /// CSS overrides and no route bridge.
+    pub fn untrusted() -> PagePolicy {
+        PagePolicy {
+            trust: PageTrust::Untrusted,
+            cookies: CookiePolicy::house(),
+            storage: StoragePolicy::house(),
+            scripts: ScriptPolicy::house(),
+            allow_route_bridge: false,
+            house_stylesheet: true,
+            max_timers: 64,
+        }
+    }
+
+    /// The house default is the untrusted page policy.
+    pub fn house() -> PagePolicy {
+        PagePolicy::untrusted()
+    }
+
+    /// The route bridge is a first-party capability only.
+    pub fn allows_route_bridge(&self) -> bool {
+        self.trust == PageTrust::FirstParty && self.allow_route_bridge
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_policy_checks_origin_allowlists_and_caps() {
+        let house = ScriptPolicy::house();
+        assert!(house.allows_origin(
+            "https://example.com/index.html",
+            "https://cdn.example.test/app.js"
+        ));
+        assert!(!house.allows_origin("https://example.com/", "file:///app.js"));
+        assert!(!house.allows_origin("https://example.com/", "ftp://example.com/app.js"));
+        let same = ScriptPolicy::first_party();
+        assert!(same.allows_origin("https://example.com/a", "/script.js"));
+        assert!(!same.allows_origin(
+            "https://example.com/",
+            "https://cdn.example.test/app.js"
+        ));
+        let listed = ScriptPolicy::house().allow_origin("https://cdn.example.test");
+        assert!(listed.allows_origin(
+            "https://example.com/",
+            "https://cdn.example.test/app.js"
+        ));
+        assert!(!listed.allows_origin(
+            "https://example.com/",
+            "https://other.example.test/app.js"
+        ));
+        let wildcard = ScriptPolicy::house().allow_origin("*");
+        assert!(wildcard.allows_origin(
+            "https://example.com/",
+            "https://other.example.test/app.js"
+        ));
+    }
+
+    #[test]
+    fn page_policy_separates_first_party_and_untrusted_capabilities() {
+        let first = PagePolicy::first_party();
+        let untrusted = PagePolicy::untrusted();
+        assert!(first.allows_route_bridge());
+        assert!(!untrusted.allows_route_bridge());
+        assert!(!untrusted.cookies.accept_script_cookies);
+        assert!(untrusted.house_stylesheet);
+        assert!(untrusted.max_timers < first.max_timers);
+        let mut lowered = first.clone();
+        lowered.allow_route_bridge = false;
+        assert!(!lowered.allows_route_bridge());
+    }
+}

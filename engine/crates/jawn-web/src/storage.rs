@@ -207,6 +207,7 @@ pub struct Cookie {
 pub enum CookieError {
     InvalidUrl(String),
     InvalidCookie(String),
+    Blocked(String),
 }
 
 impl fmt::Display for CookieError {
@@ -214,22 +215,142 @@ impl fmt::Display for CookieError {
         match self {
             CookieError::InvalidUrl(url) => write!(f, "invalid cookie URL: {url}"),
             CookieError::InvalidCookie(reason) => write!(f, "invalid cookie: {reason}"),
+            CookieError::Blocked(reason) => write!(f, "cookie blocked by policy: {reason}"),
         }
     }
 }
 
 impl std::error::Error for CookieError {}
 
+/// The house cookie policy (A4.4): which cookies the engine agrees to keep.
+///
+/// The default is permissive for old profiles and tests; `house()` refuses
+/// page-written cookies, caps the jar and cookie value size, and can allow or
+/// block hosts. The engine is not a standard browser cookie jar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CookiePolicy {
+    pub accept_http_cookies: bool,
+    pub accept_script_cookies: bool,
+    pub expose_cookies_to_script: bool,
+    pub allowed_domains: Vec<String>,
+    pub blocked_domains: Vec<String>,
+    pub max_cookies: usize,
+    pub max_cookie_value_bytes: usize,
+}
+
+impl Default for CookiePolicy {
+    fn default() -> CookiePolicy {
+        CookiePolicy::permissive()
+    }
+}
+
+impl CookiePolicy {
+    pub fn permissive() -> CookiePolicy {
+        CookiePolicy {
+            accept_http_cookies: true,
+            accept_script_cookies: true,
+            expose_cookies_to_script: true,
+            allowed_domains: Vec::new(),
+            blocked_domains: Vec::new(),
+            max_cookies: 3000,
+            max_cookie_value_bytes: 4096,
+        }
+    }
+
+    /// The house default: server cookies are accepted up to a small budget,
+    /// page-script cookies are refused, and non-HttpOnly cookies are readable.
+    pub fn house() -> CookiePolicy {
+        CookiePolicy {
+            accept_http_cookies: true,
+            accept_script_cookies: false,
+            expose_cookies_to_script: true,
+            allowed_domains: Vec::new(),
+            blocked_domains: Vec::new(),
+            max_cookies: 50,
+            max_cookie_value_bytes: 512,
+        }
+    }
+
+    /// Refuse every cookie and hide the jar from page script.
+    pub fn strict() -> CookiePolicy {
+        CookiePolicy {
+            accept_http_cookies: false,
+            accept_script_cookies: false,
+            expose_cookies_to_script: false,
+            allowed_domains: Vec::new(),
+            blocked_domains: Vec::new(),
+            max_cookies: 0,
+            max_cookie_value_bytes: 0,
+        }
+    }
+
+    pub fn allow_domain(mut self, domain: &str) -> CookiePolicy {
+        self.allowed_domains.push(domain.to_ascii_lowercase());
+        self
+    }
+
+    pub fn block_domain(mut self, domain: &str) -> CookiePolicy {
+        self.blocked_domains.push(domain.to_ascii_lowercase());
+        self
+    }
+
+    pub fn allows_host(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        if self
+            .blocked_domains
+            .iter()
+            .any(|domain| domain_matches(&host, domain))
+        {
+            return false;
+        }
+        if self.allowed_domains.is_empty() {
+            return true;
+        }
+        self.allowed_domains
+            .iter()
+            .any(|domain| domain_matches(&host, domain))
+    }
+}
+
 /// A shareable cookie jar: one instance is cloned into host functions and
 /// shared with the network layer and page script.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct CookieJar {
     cookies: Arc<Mutex<Vec<Cookie>>>,
+    policy: Arc<Mutex<CookiePolicy>>,
+}
+
+impl Default for CookieJar {
+    fn default() -> CookieJar {
+        CookieJar::with_policy(CookiePolicy::permissive())
+    }
 }
 
 impl CookieJar {
     pub fn new() -> CookieJar {
         CookieJar::default()
+    }
+
+    /// A jar governed by a house cookie policy.
+    pub fn with_policy(policy: CookiePolicy) -> CookieJar {
+        CookieJar {
+            cookies: Arc::new(Mutex::new(Vec::new())),
+            policy: Arc::new(Mutex::new(policy)),
+        }
+    }
+
+    pub fn policy(&self) -> CookiePolicy {
+        self.policy
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    pub fn set_policy(&self, policy: CookiePolicy) {
+        *self
+            .policy
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = policy;
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Cookie>> {
@@ -291,6 +412,20 @@ impl CookieJar {
         from_http: bool,
     ) -> Result<Option<Cookie>, CookieError> {
         let origin = parse_origin(url).ok_or_else(|| CookieError::InvalidUrl(url.to_string()))?;
+        let policy = self.policy();
+        if from_http {
+            if !policy.accept_http_cookies {
+                return Err(CookieError::Blocked("HTTP cookies are refused".to_string()));
+            }
+        } else if !policy.accept_script_cookies {
+            return Err(CookieError::Blocked("script cookies are refused".to_string()));
+        }
+        if !policy.allows_host(&origin.host) {
+            return Err(CookieError::Blocked(format!(
+                "cookie host {} is not allowed",
+                origin.host
+            )));
+        }
         let mut parts = header.split(';');
         let pair = parts.next().unwrap_or("").trim();
         let (name, value) = pair
@@ -301,6 +436,12 @@ impl CookieJar {
             return Err(CookieError::InvalidCookie("empty cookie name".to_string()));
         }
         let value = value.trim().to_string();
+        if value.len() > policy.max_cookie_value_bytes {
+            return Err(CookieError::Blocked(format!(
+                "cookie value exceeds {} bytes",
+                policy.max_cookie_value_bytes
+            )));
+        }
         let request_path = url_path(url);
         let mut path: Option<String> = None;
         let mut domain_attr: Option<String> = None;
@@ -390,6 +531,12 @@ impl CookieJar {
         if matches!(max_age, Some(seconds) if seconds <= 0) {
             return Ok(None);
         }
+        if cookies.len() >= policy.max_cookies {
+            return Err(CookieError::Blocked(format!(
+                "cookie jar limit {} reached",
+                policy.max_cookies
+            )));
+        }
         let cookie = Cookie {
             name: name.to_string(),
             value,
@@ -454,6 +601,9 @@ impl CookieJar {
     /// even though they are still attached to network requests by
     /// [`CookieJar::header_for`].
     pub fn header_for_script(&self, url: &str, now: u64) -> String {
+        if !self.policy().expose_cookies_to_script {
+            return String::new();
+        }
         self.cookies_for(url, now)
             .into_iter()
             .filter(|cookie| !cookie.http_only)
@@ -515,6 +665,7 @@ pub enum StorageError {
         requested: usize,
         quota: usize,
     },
+    NotAllowed(String),
 }
 
 impl fmt::Display for StorageError {
@@ -528,6 +679,7 @@ impl fmt::Display for StorageError {
                 f,
                 "storage quota exceeded: {used} + {requested} > {quota} bytes"
             ),
+            StorageError::NotAllowed(reason) => write!(f, "storage refused: {reason}"),
         }
     }
 }
@@ -556,9 +708,87 @@ impl OriginBuckets {
     }
 }
 
+/// The house storage policy (A4.4): per-origin quota, area allowlist and
+/// ephemeral profiles. Empty `allowed_origins` means every origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoragePolicy {
+    pub allow_local: bool,
+    pub allow_session: bool,
+    pub quota_bytes: usize,
+    pub allowed_origins: Vec<String>,
+}
+
+impl Default for StoragePolicy {
+    fn default() -> StoragePolicy {
+        StoragePolicy::permissive()
+    }
+}
+
+impl StoragePolicy {
+    pub fn permissive() -> StoragePolicy {
+        StoragePolicy {
+            allow_local: true,
+            allow_session: true,
+            quota_bytes: DEFAULT_STORAGE_QUOTA_BYTES,
+            allowed_origins: Vec::new(),
+        }
+    }
+
+    /// The house default: both areas, a 1 MiB quota, every origin allowed
+    /// until a profile narrows it.
+    pub fn house() -> StoragePolicy {
+        StoragePolicy {
+            allow_local: true,
+            allow_session: true,
+            quota_bytes: 1024 * 1024,
+            allowed_origins: Vec::new(),
+        }
+    }
+
+    /// Session-only storage: localStorage is refused.
+    pub fn ephemeral() -> StoragePolicy {
+        StoragePolicy {
+            allow_local: false,
+            allow_session: true,
+            quota_bytes: 256 * 1024,
+            allowed_origins: Vec::new(),
+        }
+    }
+
+    pub fn strict() -> StoragePolicy {
+        StoragePolicy {
+            allow_local: false,
+            allow_session: false,
+            quota_bytes: 0,
+            allowed_origins: Vec::new(),
+        }
+    }
+
+    pub fn allow_origin(mut self, origin: &str) -> StoragePolicy {
+        self.allowed_origins.push(origin.to_string());
+        self
+    }
+
+    pub fn allows_origin(&self, origin: &str) -> bool {
+        self.allowed_origins.is_empty()
+            || self.allowed_origins.iter().any(|allowed| allowed == origin)
+    }
+
+    pub fn allows_area(&self, origin: &str, area: StorageArea) -> bool {
+        if !self.allows_origin(origin) {
+            return false;
+        }
+        match area {
+            StorageArea::Local => self.allow_local,
+            StorageArea::Session => self.allow_session,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct StorageState {
     quota_bytes: usize,
+    policy: StoragePolicy,
     origins: BTreeMap<String, OriginBuckets>,
 }
 
@@ -566,6 +796,7 @@ impl Default for StorageState {
     fn default() -> StorageState {
         StorageState {
             quota_bytes: DEFAULT_STORAGE_QUOTA_BYTES,
+            policy: StoragePolicy::permissive(),
             origins: BTreeMap::new(),
         }
     }
@@ -585,12 +816,37 @@ impl Storage {
 
     /// A storage with a custom per-origin, per-area byte quota.
     pub fn with_quota(quota_bytes: usize) -> Storage {
+        let mut policy = StoragePolicy::permissive();
+        policy.quota_bytes = quota_bytes;
         Storage {
             inner: Arc::new(Mutex::new(StorageState {
                 quota_bytes,
+                policy,
                 origins: BTreeMap::new(),
             })),
         }
+    }
+
+    /// A storage governed by a house storage policy.
+    pub fn with_policy(policy: StoragePolicy) -> Storage {
+        let quota_bytes = policy.quota_bytes;
+        Storage {
+            inner: Arc::new(Mutex::new(StorageState {
+                quota_bytes,
+                policy,
+                origins: BTreeMap::new(),
+            })),
+        }
+    }
+
+    pub fn policy(&self) -> StoragePolicy {
+        self.lock().policy.clone()
+    }
+
+    pub fn set_policy(&self, policy: StoragePolicy) {
+        let mut state = self.lock();
+        state.quota_bytes = policy.quota_bytes;
+        state.policy = policy;
     }
 
     fn lock(&self) -> MutexGuard<'_, StorageState> {
@@ -614,6 +870,9 @@ impl Storage {
 
     pub fn get_item(&self, origin: &str, area: StorageArea, key: &str) -> Option<String> {
         let state = self.lock();
+        if !state.policy.allows_area(origin, area) {
+            return None;
+        }
         state
             .origins
             .get(origin)
@@ -629,6 +888,11 @@ impl Storage {
         value: &str,
     ) -> Result<(), StorageError> {
         let mut state = self.lock();
+        if !state.policy.allows_area(origin, area) {
+            return Err(StorageError::NotAllowed(format!(
+                "{origin} {area:?} storage is refused"
+            )));
+        }
         let used = Storage::used_bytes(&state, origin, area);
         let existing = state
             .origins
@@ -715,6 +979,9 @@ impl Storage {
 
     pub fn length(&self, origin: &str, area: StorageArea) -> usize {
         let state = self.lock();
+        if !state.policy.allows_area(origin, area) {
+            return 0;
+        }
         state
             .origins
             .get(origin)
@@ -723,6 +990,9 @@ impl Storage {
 
     pub fn key(&self, origin: &str, area: StorageArea, index: usize) -> Option<String> {
         let state = self.lock();
+        if !state.policy.allows_area(origin, area) {
+            return None;
+        }
         state
             .origins
             .get(origin)
@@ -732,6 +1002,9 @@ impl Storage {
 
     pub fn all(&self, origin: &str, area: StorageArea) -> Vec<(String, String)> {
         let state = self.lock();
+        if !state.policy.allows_area(origin, area) {
+            return Vec::new();
+        }
         state.origins.get(origin).map_or_else(Vec::new, |buckets| {
             buckets
                 .area(area)
@@ -742,7 +1015,9 @@ impl Storage {
     }
 
     pub fn set_quota(&self, quota_bytes: usize) {
-        self.lock().quota_bytes = quota_bytes;
+        let mut state = self.lock();
+        state.quota_bytes = quota_bytes;
+        state.policy.quota_bytes = quota_bytes;
     }
 
     pub fn quota(&self) -> usize {
@@ -1548,5 +1823,90 @@ mod tests {
         assert!(load_profile(&path, &jar, &storage, 100).is_err());
         assert_eq!(jar.len(), 1);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn cookie_policy_refuses_script_cookies_blocked_hosts_and_large_jars() {
+        let jar = CookieJar::with_policy(CookiePolicy::house());
+        assert!(jar
+            .store_cookie_from_script("https://example.com/", "a=1", 10)
+            .is_err());
+        jar.store_set_cookie("https://example.com/", "sid=abc; Path=/", 10)
+            .unwrap();
+        assert_eq!(jar.len(), 1);
+        assert_eq!(jar.header_for_script("https://example.com/x", 10), "sid=abc");
+
+        let blocked = CookiePolicy::house().block_domain("tracker.test");
+        let jar = CookieJar::with_policy(blocked);
+        assert!(jar
+            .store_set_cookie("https://tracker.test/", "t=1", 10)
+            .is_err());
+        assert!(jar
+            .store_set_cookie("https://example.com/", "ok=1", 10)
+            .is_ok());
+
+        let mut capped = CookiePolicy::house();
+        capped.max_cookies = 1;
+        let jar = CookieJar::with_policy(capped);
+        jar.store_set_cookie("https://example.com/", "one=1", 10).unwrap();
+        assert!(jar
+            .store_set_cookie("https://example.com/", "two=2", 10)
+            .is_err());
+
+        let mut tiny = CookiePolicy::house();
+        tiny.max_cookie_value_bytes = 3;
+        let jar = CookieJar::with_policy(tiny);
+        assert!(jar
+            .store_set_cookie("https://example.com/", "v=abcd", 10)
+            .is_err());
+        assert!(jar.store_set_cookie("https://example.com/", "v=abc", 10).is_ok());
+
+        let jar = CookieJar::new();
+        jar.store_set_cookie("https://example.com/", "sid=1", 10).unwrap();
+        jar.set_policy(CookiePolicy::strict());
+        assert_eq!(jar.header_for_script("https://example.com/", 10), "");
+        assert!(jar
+            .store_set_cookie("https://example.com/", "sid=2", 10)
+            .is_err());
+    }
+
+    #[test]
+    fn storage_policy_enforces_origins_ephemeral_profiles_and_quota() {
+        let storage = Storage::with_policy(StoragePolicy::ephemeral());
+        assert!(storage
+            .set_item("https://example.com", StorageArea::Local, "k", "v")
+            .is_err());
+        assert!(storage
+            .set_item("https://example.com", StorageArea::Session, "k", "v")
+            .is_ok());
+        assert_eq!(
+            storage.get_item("https://example.com", StorageArea::Local, "k"),
+            None
+        );
+
+        let storage = Storage::with_policy(
+            StoragePolicy::house().allow_origin("https://example.com"),
+        );
+        assert!(storage
+            .set_item("https://example.com", StorageArea::Local, "k", "v")
+            .is_ok());
+        assert!(storage
+            .set_item("https://other.example", StorageArea::Local, "k", "v")
+            .is_err());
+        assert_eq!(
+            storage.length("https://other.example", StorageArea::Local),
+            0
+        );
+
+        let mut policy = StoragePolicy::house();
+        policy.quota_bytes = 4;
+        let storage = Storage::with_policy(policy);
+        assert!(storage
+            .set_item("https://example.com", StorageArea::Local, "ab", "cd")
+            .is_ok());
+        assert!(matches!(
+            storage.set_item("https://example.com", StorageArea::Local, "x", "y"),
+            Err(StorageError::QuotaExceeded { .. })
+        ));
     }
 }
