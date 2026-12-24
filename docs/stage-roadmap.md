@@ -907,6 +907,14 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.5072** | Stage codes: one-press setup backend (canonical probable set, climate aliases for mode/fan/temp/humidity/swing/timer/turbo/eco/sleep, skin inference) and `POST /manager/stage/ir/codes/setup`. |
 | **v0.1.5075** | Stage setup remotes are namespaced by brand (`Toshiba Power`), so two brands coexist on one emitter. |
 | **v0.1.5085** | Stage codes: Sony SIRC (12/15/20) parses from the IRDB/LIRC trees and the watch sends it as a raw frame, so a Sony TV source is usable through the one-press setup. |
+| **v0.1.5093** | Live mixer: the engine reports per-source/route/bus/sink/output peaks in `status` (`levels`), the Mixer pill and Sound patchbay graph light from them, scenes gain a `mixer` step that patches and levels through Sound's own routes (engine refusals named as skips) with a Run-from-Mixer picker, and the Remote handset gains hold-to-repeat and a climate LCD. |
+| **v0.1.5098** | Mixer toolbar Capture: snapshot the standing mix (patch source gains and reported mutes, unmuted route gains/pans, house channel volumes/mutes, non-passive app levels) into the picker-selected scene as `mixer` steps, replacing that scene's earlier mixer steps and keeping its other steps. |
+| **v0.1.5447** | Remote send road: a watch send tries the direct address then the BLE `relay_host` bridge and reports `via => relay`; the response carries a read-only `preflight` of the address, last BLE sighting, bridge availability and named homebase so a failure names the stale road. |
+| **v0.1.5460** | Blaster Learn search: the Remote pill steps common Power codes (matching library Power rows first, then built-in NEC addresses) through the emitter so the device's answer identifies the code to save; nothing is stored during the search. |
+| **v0.1.5472** | Pico emitter verify: `/manager/stage/ir/verify` starts a receiver learn window, sends the stored remote through the blaster, compares the captured sequence to the sent one, and deletes the capture on finish — the "LED flashes but the set does not answer" check. |
+| **v0.1.5475** | Stage keeps each window on its last pill (Mixer, Scenes, Devices or Remote), with its scroll place and open editor, in the per-`.wind` view state. |
+| **v0.1.5476** | The Remote face keeps its chosen emitter, device and code search in the same per-window state, so the handset and blaster selection stay with the Stage window. |
+| **v0.1.7036** | Run delete and retention (checklist 5): a finished run offers Delete run (`kind => 'run'`, uuid-only, this machine); `stage_run_delete` writes a durable `stage_run` tombstone, is idempotent and refuses another machine's run; `run_keep` bounds history (1–200, default 20), and a tombstoned run is not resurrected by the legacy settings backfill. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
