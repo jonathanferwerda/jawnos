@@ -99,7 +99,7 @@ END {
 }
 
 my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $json, $quiet, $help, $expect_sha256);
-my (@j_files, @j_tests, @j_help, @j_hints, @j_diff);
+my (@j_files, @j_tests, @j_help, @j_hints, @j_warnings, @j_diff);
 my %j_tests_seen;
 my $HINT_TEST_CAP = 20;
 my $j_test;
@@ -165,6 +165,7 @@ sub fail {
 			tests => \@j_tests,
 			help => \@j_help,
 			hints => \@j_hints,
+			warnings => \@j_warnings,
 			test => $j_test,
 			diff => (@j_diff ? join("\n", @j_diff) : undef),
 		}), "\n";
@@ -918,6 +919,138 @@ sub prose_rel {
 	return $rel =~ m{^(?:docs/|.*\.md$|LICENSE$|\.agents/|\.shots/)};
 }
 
+sub git_capture {
+	my ($root, $timeout, @args) = @_;
+	return ('', 1, 0) unless defined $root && length $root && -d $root;
+	my ($out, $code, $timed) = run_in($root, $timeout, 'git', @args);
+	$out = '' unless defined $out;
+	$out =~ s/\s+$//;
+	return ($out, $code, $timed);
+}
+
+sub trunk_ref_for {
+	my ($root) = @_;
+	for my $ref (qw(origin/working origin/main origin/testing working main testing)) {
+		my ($out, $code) = git_capture($root, 5, 'rev-parse', '--verify', '--quiet', $ref);
+		return $ref if $code == 0 && length $out;
+	}
+	return '';
+}
+
+sub worktree_warnings {
+	my ($root, $rel) = @_;
+	return () unless defined $root && length $root && defined $rel && length $rel;
+	my $trunk = trunk_ref_for($root);
+	return () unless length $trunk;
+	my ($head, $hcode) = git_capture($root, 5, 'rev-parse', '--verify', '--quiet', 'HEAD');
+	return () unless $hcode == 0 && length $head;
+	my ($branch) = git_capture($root, 5, 'rev-parse', '--abbrev-ref', 'HEAD');
+	$branch = '' if !defined $branch || $branch eq 'HEAD';
+	my ($subject) = git_capture($root, 5, 'log', '-1', '--format=%s', 'HEAD');
+	my $strip_version = sub {
+		my ($s) = @_;
+		$s = '' unless defined $s;
+		$s =~ s/^\s*v\d+\.\d+\.\d+\s+-\s+//;
+		$s =~ s/\s+$//;
+		return $s;
+	};
+	my @out;
+	my $landed = 0;
+	my (undef, $anc) = git_capture($root, 5, 'merge-base', '--is-ancestor', $head, $trunk);
+	if ($anc != 0) {
+		my $want = $strip_version->($subject);
+		if (length $want) {
+			my ($subjects) = git_capture($root, 10, 'log', $trunk, '--format=%s');
+			for my $line (split /\n/, ($subjects // '')) {
+				if ($strip_version->($line) eq $want) { $landed = 1; last; }
+			}
+		}
+	}
+	if ($landed) {
+		my $b = length $branch ? " [$branch]" : '';
+		my $what = length $subject ? " (\"$subject\")" : '';
+		push @out, "worktree$b is already landed on $trunk$what; its commit is on the trunk - writing here may duplicate landed work (perl scripts/worktree_gc.pl shows the sweep)";
+	}
+	my ($log, $lcode) = git_capture($root, 10, 'log', '--format=%h%x09%s', "HEAD..$trunk", '--', $rel);
+	if ($lcode == 0 && defined $log && length $log) {
+		my @rows = grep { length } split /\n/, $log;
+		my $count = scalar @rows;
+		my ($mb) = git_capture($root, 5, 'merge-base', 'HEAD', $trunk);
+		my $base = defined $mb && length $mb ? substr($mb, 0, 8) : '';
+		my $shown_n = $count > 5 ? 5 : $count;
+		my @shown = map { my $s = $_; $s =~ s/\t/ /; $s } @rows[0 .. $shown_n - 1];
+		my $list = join('; ', @shown);
+		$list .= '; ... (+' . ($count - $shown_n) . ' more)' if $count > $shown_n;
+		my $base_txt = length $base ? " (base $base)" : '';
+		my $w = "$rel changed on $trunk in $count commit" . ($count == 1 ? '' : 's') . " since your worktree base$base_txt: $list";
+		$w .= " - inspect with: git diff HEAD..$trunk -- $rel (git fetch origin first, then git rebase $trunk)";
+		push @out, $w;
+	}
+	return @out;
+}
+
+sub claim_script_for {
+	my ($root) = @_;
+	for my $p (
+		(defined $primary_real && length $primary_real ? "$primary_real/scripts/agent_claim.pl" : ()),
+		(defined $root && length $root ? "$root/scripts/agent_claim.pl" : ()),
+		"$Bin/agent_claim.pl",
+	) {
+		return $p if defined $p && length $p && -f $p;
+	}
+	return '';
+}
+
+sub claim_warnings {
+	my ($root, $rel) = @_;
+	return () unless defined $root && length $root && defined $rel && length $rel;
+	my $claims_dir = defined $git_common && length $git_common ? "$git_common/agent-claims" : '';
+	return () unless length $claims_dir && -d $claims_dir;
+	my $script = claim_script_for($root);
+	return () unless length $script;
+	my ($raw, $code) = run_in($root, 15, $^X, $script, 'warn', '--paths', $rel, '--worktree', $root, '--json');
+	return () if $code != 0 || !defined $raw || !length $raw;
+	my $data = eval { JSON::PP->new->utf8->decode($raw) };
+	return () unless ref $data eq 'HASH' && ref $data->{'warnings'} eq 'ARRAY';
+	my @msgs;
+	for my $w (@{ $data->{'warnings'} }) {
+		next unless ref $w eq 'HASH';
+		my $id = defined $w->{'id'} && length $w->{'id'} ? $w->{'id'} : '?';
+		my $who = defined $w->{'agent'} && length $w->{'agent'} ? $w->{'agent'} : '?';
+		my $task = defined $w->{'task'} ? $w->{'task'} : '';
+		my $goal = defined $w->{'goal'} ? $w->{'goal'} : '';
+		$goal =~ s/\s+/ /g;
+		$goal = substr($goal, 0, 120) . '...' if length $goal > 123;
+		my $msg = "claim board: $rel is being worked on by $who in claim $id";
+		$msg .= " [task $task]" if length $task;
+		$msg .= " - goal: \"$goal\"" if length $goal;
+		$msg .= ' (shared co-edit opt-in)' if $w->{'shared'};
+		$msg .= "; coordinate: jawnos_claim message --to $id --text \"...\" (or perl scripts/agent_claim.pl message --to $id --text \"...\")";
+		push @msgs, $msg;
+	}
+	return @msgs;
+}
+
+sub emit_warnings {
+	my ($records) = @_;
+	my (%seen, @warnings);
+	for my $rec (@$records) {
+		my $root = $rec->{'root'};
+		my $rel = $rec->{'rel'};
+		next unless defined $root && length $root && defined $rel && length $rel;
+		for my $w (claim_warnings($root, $rel), worktree_warnings($root, $rel)) {
+			next unless defined $w && length $w;
+			push @warnings, $w unless $seen{$w}++;
+		}
+	}
+	push @j_warnings, @warnings;
+	return if $json;
+	for my $w (@warnings) {
+		print "warning: $w\n";
+	}
+	return;
+}
+
 sub note_test {
 	my ($t) = @_;
 	push @j_tests, $t unless $j_tests_seen{$t}++;
@@ -967,6 +1100,7 @@ sub emit_json_success {
 		tests => \@j_tests,
 		help => \@j_help,
 		hints => \@j_hints,
+		warnings => \@j_warnings,
 		test => $j_test,
 		diff => (@j_diff ? join("\n", @j_diff) : undef),
 	}), "\n";
@@ -1304,6 +1438,9 @@ if ($batch) {
 			my $dt = print_dry_run_diff($plan->{'rel'}, $plan->{'previous'}, $plan->{'new_text'}, $plan->{'existed'});
 			push @j_diff, $dt if $json;
 		}
+		my @wrecs = map { { root => $_->{'root'}, rel => $_->{'rel'} } }
+			grep { $_->{'changed'} } @plans;
+		emit_warnings(\@wrecs) if @wrecs;
 		if ($json) {
 			@j_files = map { json_file_entry($_) } @plans;
 			emit_json_success();
@@ -1377,6 +1514,7 @@ if ($batch) {
 			new_text => $_->{'new_text'},
 		}
 	} grep { $_->{'changed'} } @plans;
+	emit_warnings(\@records) if @records;
 	if (@records) {
 		emit_hints(\@records) unless $no_hints;
 		if ($run_test) {
@@ -1455,6 +1593,7 @@ if (!$changed) {
 if ($dry_run) {
 	my $dt = print_dry_run_diff($rel, $previous, $new_text, $existed);
 	push @j_diff, $dt if $json;
+	emit_warnings([{ root => $root, rel => $rel }]);
 	if ($json) {
 		push @j_files, json_file_entry({
 			path_given => $path_given, display => $display, rel => $rel,
@@ -1510,6 +1649,7 @@ my $record = {
 	previous => $previous,
 	new_text => $new_text,
 };
+emit_warnings([$record]);
 emit_hints([$record]) unless $no_hints;
 if ($run_test) {
 	my $failed = run_scoped_tests([$record]);

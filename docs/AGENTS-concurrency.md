@@ -43,6 +43,14 @@ worktree and paths the way `jawnos_write` names them:
 - **Every agent calls the board.** Zed agents call `jawnos_claims` (list, or check --paths a,b) and
   claim through `jawnos_claim` with `worktree` or `cwd`; the Coding agent and a plain shell run
   `perl scripts/agent_claim.pl`. A claim that is never made is a collision the board cannot see.
+- **Writes warn automatically.** `jawnos_write`, `jawnos_patch` and `agent_write.pl` ask the board
+  (`agent_claim.pl warn --paths <file> --worktree <root>`) before reporting a write and print a
+  `warning:` line (and a `warnings` entry in `--json`) naming the claim id, agent, task and goal of
+  every other worktree's active claim on that file, with the `jawnos_claim message --to <id>` /
+  `agent_claim.pl message --to <id>` command. The writing worktree's own claim is ignored, stale
+  claims are ignored, and the warning never refuses the write; an unclaimed overlap is caught as
+  soon as the edit starts. `agent_claim.pl warn --paths a,b [--worktree PATH] [--json]` is the
+  same read-only check on its own.
 - **Claim before you edit.** After `git worktree add`, run
   `perl scripts/agent_claim.pl claim --goal "camera shutter" --paths public/js/manager/camera.js,lib/Foo.pm`
   (or `jawnos_claim` with the same goal and paths). Add `--next "the step you are on"` and `--note`
@@ -539,6 +547,15 @@ rebase immediately before running the gate:
 - A worktree is a **checkout, not a clone**: it shares the one object store (`.git` stays one copy)
   and adds a full checkout of the tracked files — about 170 MB here, with the firmware fonts and
   images. History is never duplicated.
+- **An old worktree is told what landed.** A write through `agent_write.pl`, `jawnos_write` or
+  `jawnos_patch` compares the worktree with `origin/working` (falling back to `origin/main`,
+  `origin/testing`, `working`, `main`, `testing`). When the branch tip's subject is already on the
+  trunk (a landing preserves the subject past its rebase and `v<version> - ` prefix), it prints
+  `warning: worktree [branch] is already landed on origin/working`; when the written file changed
+  on the trunk since the worktree base, it lists those commits (`<sha> <subject>`, capped at five)
+  with the base and `git diff HEAD..origin/working -- <file>`. A warning is advisory; `git fetch
+  origin` then `git rebase origin/working` brings the worktree current, and `worktree_gc.pl` sweeps
+  a landed one.
 - **A landed worktree is deleted by the lander.** Removal is the default: the branch's work is on the
   trunk and on origin, and nothing else ever deletes the directory. `--keep` spares it and prints
   the command that would drop it. **An open `.shots/AGENT-CHECKPOINT.md` spares it too** — that file

@@ -67,11 +67,15 @@ Tools:
 
 - `jawnos_write` — arguments `path` (required), `content` (required), `test`,
   `dry_run`, `expect_sha256`. Writes a whole file exactly like
-  `agent_write.pl PATH` with content on stdin.
+  `agent_write.pl PATH` with content on stdin. The result carries `warnings`
+  when the claim board shows another worktree on the file (naming its claim id)
+  or when the worktree is already landed or the file changed on the trunk since
+  its base.
 - `jawnos_patch` — arguments `path` (required), plus exactly one of `edits`
   (non-empty array of `{old, new, all?}`) or `diff` (non-empty unified diff
   string), plus optional `test`, `dry_run`, `expect_sha256`. Patches an existing
-  file like `--patch` / `--diff`.
+  file like `--patch` / `--diff`; it carries the same `warnings` as
+  `jawnos_write`.
 - `jawnos_read` — arguments `path` or `symbol` (at least one), optional
   `offset` (1-based line), `limit` (line count), `max_bytes`, `scope`. Reads the
   file or range through `PrivacyFilter`; secret/personal/anatomy/profanity/sensitive
@@ -301,7 +305,17 @@ raw term. The same restore runs on a `jawnos_run` command before it executes.
 
 Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `files` (with `path`, `display`, `rel`, `sha256`, `hunks`), `tests`,
-`help`, `hints`, `test`, `diff`; the read-side tools return plain filtered text.
+`help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text.
+`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
+claim board's `warn` answer for every other worktree's active claim on the
+written file (its claim id, agent, task and goal, with the `jawnos_claim
+message --to <id>` command), ignoring the writing worktree's own claim; and
+an old-worktree notice when the branch tip's subject is already on
+`origin/working` (it warns the worktree is landed) or when the file changed on
+the trunk since the worktree base (listing the commits and the
+`git diff HEAD..origin/working -- <file>` command). Warnings never refuse the
+write; `scripts/agent_claim.pl warn --paths a,b [--worktree PATH] [--json]` is
+the same read-only check on its own.
 The `test` option and the returned `tests` use the gate-tier picker
 (`scripts/tests_for.pl --json --gate --files`), the same selection as
 `jawnos_tests`.

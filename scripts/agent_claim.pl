@@ -7,6 +7,7 @@
 #   perl scripts/agent_claim.pl list
 #   perl scripts/agent_claim.pl list --json
 #   perl scripts/agent_claim.pl check --paths public/js/manager/camera.js
+#   perl scripts/agent_claim.pl warn --paths public/js/manager/camera.js
 #   perl scripts/agent_claim.pl claim --goal "..." --paths lib/Coop.pm --shared
 #   perl scripts/agent_claim.pl message --to 00000001 --text "changing Coop.pm"
 #   perl scripts/agent_claim.pl inbox [--all] [--json]
@@ -132,9 +133,10 @@ elsif ($cmd eq 'list')    { cmd_list($root, $common) }
 elsif ($cmd eq 'check')   { cmd_check($root, $common) }
 elsif ($cmd eq 'release') { cmd_release($root, $common) }
 elsif ($cmd eq 'prune')   { cmd_prune($root, $common) }
+elsif ($cmd eq 'warn')    { cmd_warn($root, $common) }
 elsif ($cmd eq 'message') { cmd_message($root, $common) }
 elsif ($cmd eq 'inbox')   { cmd_inbox($root, $common) }
-else { fail(2, "unknown command '$cmd' (want claim, list, check, release, prune, message or inbox)") }
+else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message or inbox)") }
 
 sub usage {
 	my ($code) = @_;
@@ -149,6 +151,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
   perl scripts/agent_claim.pl list [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl check --paths a,b,c | --task slug
                                     [--shared] [--json]
+  perl scripts/agent_claim.pl warn --paths a,b,c [--worktree PATH]
+                                    [--ttl SECONDS] [--json]
   perl scripts/agent_claim.pl release [--id N | --task slug | --worktree PATH]
                                     [--agent ID] [--force]
   perl scripts/agent_claim.pl prune [--json] [--ttl SECONDS]
@@ -166,7 +170,11 @@ does not admit overlap. release with no selector removes this worktree's
 claim; --worktree PATH removes the claim of that worktree (the path the lander
 and worktree_gc use); prune removes stale ones. message leaves a note for a
 claim id, task or agent; inbox prints messages addressed to this agent or
-this worktree's claims (--all shows every message).
+this worktree's claims (--all shows every message). warn is the read-only
+heads-up a write calls: it lists every other worktree's active claim that
+overlaps --paths, with the claim id, so jawnos_write and jawnos_patch can say
+who else is working on the file; it never refuses and ignores the claim of
+--worktree (the writing worktree).
 USAGE
 	exit $code;
 }
@@ -759,6 +767,63 @@ sub cmd_check {
 		print 'clear: no active claim on ' . join(', ', @paths) . "\n";
 	}
 	exit 0;
+}
+
+sub cmd_warn {
+	my ($root, $common) = @_;
+	my $dir = claims_dir($common);
+	my $ttl = ttl($opt{'ttl'});
+	my @paths = split_paths(@{ $opt{'paths'} || [] });
+	fail(2, 'warn wants --paths a,b') unless @paths;
+	my $wt = norm_path(defined $opt{'worktree'} && length $opt{'worktree'} ? $opt{'worktree'} : $root);
+	my %self = (
+		id => '', task => '', paths => \@paths, worktree => $wt,
+		shared => $opt{'shared'} ? 1 : 0,
+	);
+	my @warnings;
+	for my $other (read_claims($dir)) {
+		next if stale_reason($other, $ttl);
+		next if norm_path($other->{'worktree'} // '') eq $wt;
+		my ($h, $w, $s, $t) = claim_overlaps(\%self, $other);
+		my @why = (@$h, @$w, @$s, @$t);
+		next unless @why;
+		my $kind = (@$h || @$t) ? 'hard' : @$s ? 'shared' : 'hot';
+		my @paths_hit = (@$h, @$w, @$s);
+		my @tasks_hit = @$t;
+		push @warnings, {
+			id => $other->{'id'} // '',
+			agent => $other->{'agent'} // '',
+			task => $other->{'task'} // '',
+			goal => $other->{'goal'} // '',
+			worktree => $other->{'worktree'} // '',
+			shared => $other->{'shared'} ? 1 : 0,
+			kind => $kind,
+			paths => \@paths_hit,
+			tasks => \@tasks_hit,
+		};
+	}
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({
+			ok => JSON::PP::true,
+			worktree => $wt,
+			paths => \@paths,
+			warnings => \@warnings,
+		}), "\n";
+		return;
+	}
+	if (!@warnings) {
+		print 'clear: no other active claim on ' . join(', ', @paths) . "\n";
+		return;
+	}
+	for my $w (@warnings) {
+		print 'claim ', $w->{'id'}, '  ', ($w->{'agent'} || '?'), '  ', ($w->{'task'} || '?'), "\n";
+		print "  goal: $w->{'goal'}\n" if defined $w->{'goal'} && length $w->{'goal'};
+		my @why = (@{ $w->{'paths'} || [] }, @{ $w->{'tasks'} || [] });
+		print '  why:  ' . join(', ', @why) . "\n" if @why;
+		print "  shared: yes (co-edit opt-in)\n" if $w->{'shared'};
+		print "  worktree: $w->{'worktree'}\n" if defined $w->{'worktree'} && length $w->{'worktree'};
+	}
+	return;
 }
 
 sub cmd_release {

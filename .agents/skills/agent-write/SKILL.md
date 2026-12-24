@@ -128,8 +128,17 @@ with a non-zero exit; `diff` carries the dry-run diff text and is `null`
 otherwise:
 
 ```json
-{"ok":true,"files":[{"path":"lib/Thing.pm","display":"jawnos/.worktrees/task/lib/Thing.pm","rel":"lib/Thing.pm","new":false,"changed":true,"bytes":120,"sha256":"...","hunks":[{"start":10,"end":12}]}],"tests":["t/thing.t"],"help":["help::..."],"hints":[],"test":null,"diff":null}
+{"ok":true,"files":[{"path":"lib/Thing.pm","display":"jawnos/.worktrees/task/lib/Thing.pm","rel":"lib/Thing.pm","new":false,"changed":true,"bytes":120,"sha256":"...","hunks":[{"start":10,"end":12}]}],"tests":["t/thing.t"],"help":["help::..."],"hints":[],"warnings":[],"test":null,"diff":null}
 ```
+
+Every write, patch and dry run also reports `warning:` lines (and `warnings` in
+JSON) before the write completes: another worktree's active claim board entry
+on the file, with its claim id (`agent_claim.pl warn --paths <file>`), and an
+old-worktree notice when the branch is already landed on `origin/working` or
+the file changed on the trunk since the worktree base (listing the commits and
+`git diff HEAD..origin/working -- <file>`). Warnings are advisory and do not
+refuse the write; the writing worktree's own claim is ignored, as are stale
+claims.
 
 A heredoc is one terminal command. If the content is large, write it in parts:
 create the file with the first part, then append with `--patch` hunks or a small
@@ -169,6 +178,15 @@ command.
   `scripts/where.pl <path>`, and path-specific `hint:` lines (name maps, help
   topic, jawncode, language, icons, firmware, new-file test claim,
   unmapped/deferred selection notes).
+- Prints `warning:` lines (also `warnings` in `--json`) from the claim board
+  (`scripts/agent_claim.pl warn --paths <file> --worktree <root>`): another
+  worktree's active claim on the file, naming its claim id and the message
+  command; the writing worktree's own claim and stale claims are ignored. It
+  also warns when the worktree is already landed on `origin/working` or the
+  file changed on the trunk since the worktree base, naming the commits and
+  `git diff HEAD..origin/working -- <file>`. Warnings are advisory and the
+  write still completes; `--no-hints` skips the post-write lookups, not these
+  warnings.
 
 ## Delegating to a subagent
 
