@@ -362,7 +362,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::ClaimMessages' for qw(claim_message_priori
 # The MCP server's survey budget: read turns and minutes per thread scope
 # before a write is required, required directly by scripts/agent_write_mcp.pl
 # like Domain/PrivacyFilter.pm.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::McpSurvey' for qw(mcp_survey_num mcp_survey_limits mcp_survey_tool_kind mcp_survey_intent mcp_survey_step mcp_survey_turns_used mcp_survey_minutes_used mcp_survey_verdict mcp_survey_note mcp_survey_refusal);
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::McpSurvey' for qw(mcp_survey_num mcp_survey_limits mcp_survey_tool_kind mcp_survey_intent mcp_survey_step mcp_survey_turns_used mcp_survey_minutes_used mcp_survey_verdict mcp_survey_note mcp_survey_refusal mcp_survey_repeat_key mcp_survey_repeat_count mcp_survey_repeat_record mcp_survey_repeat_refusal);
 
 our $AUTOLOAD;
 sub AUTOLOAD {

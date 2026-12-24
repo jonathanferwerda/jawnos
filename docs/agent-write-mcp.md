@@ -345,7 +345,22 @@ raw term. The same restore runs on a `jawnos_run` command before it executes.
 
 Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `files` (with `path`, `display`, `rel`, `sha256`, `hunks`), `tests`,
-`help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text.
+`help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text.`warnings` is the same list`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
+claim board's `warn` answer for every other worktree's active claim on the
+written file (its claim id, agent, task and goal, with the `jawnos_claim
+message --to <id>` command), ignoring the writing worktree's own claim; and
+an old-worktree notice when the branch tip's subject is already on
+`origin/working` (it warns the worktree is landed) or when the file changed on
+the trunk since the worktree base (listing the commits and the
+`git diff HEAD..origin/working -- <file>` command). Warnings never refuse the
+write; `scripts/agent_claim.pl warn --paths a,b [--worktree PATH] [--json]` is
+the same read-only check on its own. `scripts/worktree_delta.pl [PATH ...]
+[--worktree DIR] [--diff] [--json]` is the trunk delta that produces the
+old-worktree warnings, without editing: worktree, branch, HEAD, base and trunk,
+landed state, the commits that changed each path (or every changed file and
+trunk commit with no path) and an optional unified diff. `--no-warn` on
+`agent_write.pl` or `no_warn: true` on `jawnos_write` / `jawnos_patch` skips
+the claim-board and trunk-delta warnings.
 
 ## Survey budget
 
@@ -374,30 +389,31 @@ stops paying. A thread declared `intent: "research"` on `jawnos_privacy_scope`
 is told `Survey (research): N turns and M min surveyed; no write is required`
 and is never refused, so a question-only thread keeps its budget from blocking
 it; the refusal names that declaration. `jawnos_privacy_scope` and `jawnos_time`
-are neutral (neither counted nor resetting). Limits are
-`JAWNOS_MCP_SURVEY_TURNS_SOFT` (12), `JAWNOS_MCP_SURVEY_TURNS_HARD` (30),
-`JAWNOS_MCP_SURVEY_MINUTES_SOFT` (10), `JAWNOS_MCP_SURVEY_MINUTES_HARD` (25);
-a bad value falls back to the default and the ends are clamped (soft turns
-1–60, hard turns 2–300, soft minutes 1–60, hard minutes 2–180; hard is always
-above soft). The state is per scope in the server process and clears when the
-server restarts; subagents inherit the parent thread's scope, so their reads
-count against it too.
-`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
-claim board's `warn` answer for every other worktree's active claim on the
-written file (its claim id, agent, task and goal, with the `jawnos_claim
-message --to <id>` command), ignoring the writing worktree's own claim; and
-an old-worktree notice when the branch tip's subject is already on
-`origin/working` (it warns the worktree is landed) or when the file changed on
-the trunk since the worktree base (listing the commits and the
-`git diff HEAD..origin/working -- <file>` command). Warnings never refuse the
-write; `scripts/agent_claim.pl warn --paths a,b [--worktree PATH] [--json]` is
-the same read-only check on its own. `scripts/worktree_delta.pl [PATH ...]
-[--worktree DIR] [--diff] [--json]` is the trunk delta that produces the
-old-worktree warnings, without editing: worktree, branch, HEAD, base and trunk,
-landed state, the commits that changed each path (or every changed file and
-trunk commit with no path) and an optional unified diff. `--no-warn` on
-`agent_write.pl` or `no_warn: true` on `jawnos_write` / `jawnos_patch` skips
-the claim-board and trunk-delta warnings.
+are neutral (neither counted nor resetting).
+
+A read the scope already answered twice is refused too, whatever the budget:
+`refused: this is the same request this thread already answered N times (tool);
+the answer will not change - write with what you have, change the request, or
+stop and say what is still missing.` The fingerprint is the tool name and its
+arguments without `scope` (canonical JSON), kept per scope for the last 60
+distinct requests and cleared by a write, patch or claim; a first repeat is
+still answered (the file may have changed outside), the third is refused. A
+`jawnos_run` job wait (`{"job":"..."}`) is not tracked - it repeats by
+design. A research thread's repeat refusal drops the write instruction.
+
+Limits are read from Configure → Plat → Coding: **MCP survey turns (soft)**,
+**(hard)**, **MCP survey minutes (soft)** and **(hard)** (`mail` app settings
+`mcp_survey_turns_soft`, `mcp_survey_turns_hard`, `mcp_survey_minutes_soft`,
+`mcp_survey_minutes_hard`; defaults 12, 30, 10 and 25). The server reads the
+saved rows from the live database through DBI (this machine's row, then `all`,
+then any row), cached for 15 seconds, so a save applies without a restart;
+`JAWNOS_MCP_SURVEY_TURNS_SOFT`, `_TURNS_HARD`, `_MINUTES_SOFT` and
+`_MINUTES_HARD` override the saved rows for tests or a machine. A bad value
+falls back to the default and the ends are clamped (soft turns 1–60, hard turns
+2–300, soft minutes 1–60, hard minutes 2–180; hard is always above soft). The
+state is per scope in the server process and clears when the server restarts;
+subagents inherit the parent thread's scope, so their reads count against it
+too.
 The `test` option and the returned `tests` use the gate-tier picker
 (`scripts/tests_for.pl --json --gate --files`), the same selection as
 `jawnos_tests`.

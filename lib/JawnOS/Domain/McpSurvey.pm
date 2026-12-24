@@ -19,6 +19,8 @@ use strict;
 use warnings;
 use utf8;
 
+use JSON::PP ();
+
 our $mcp_survey_turns_soft = 12;
 our $mcp_survey_turns_hard = 30;
 our $mcp_survey_minutes_soft = 10;
@@ -179,6 +181,70 @@ sub mcp_survey_refusal {
 		. ' or claim; write with what you have, or say what is still missing. If this thread'
 		. ' is research only (no build was asked for), call jawnos_privacy_scope with'
 		. ' intent "research" to keep reading.';
+}
+
+# What a write, patch or claim says back is covered by the reset; a repeat of a
+# read the thread already answered twice is refused by request fingerprint.
+# The key is the tool name and its arguments (without scope), canonically
+# encoded; an empty string means the call is not repeat-tracked (writes, the
+# scope and clock tools, and a job wait, which repeats by design). Pure.
+sub mcp_survey_repeat_key {
+	my ($tool, $args) = @_;
+	return '' unless &mcp_survey_tool_kind($tool, $args) eq 'read';
+	my %a = ref $args eq 'HASH' ? %{$args} : ();
+	delete $a{'scope'};
+	return '' if defined $tool && $tool eq 'jawnos_run' && defined $a{'job'};
+	my $key = eval { JSON::PP->new->canonical->encode(\%a) };
+	return '' unless defined $key && length $key;
+	return $tool . "\0" . $key;
+}
+
+# The records are a list of [count, key] pairs, oldest first. A repeat is
+# refused once the key has been answered twice already (count >= 2), so a read
+# after an outside change still gets a second look while a loop is cut short.
+sub mcp_survey_repeat_count {
+	my ($seen, $key) = @_;
+	return 0 unless ref $seen eq 'ARRAY' && defined $key && !ref $key && length $key;
+	for my $row (@{$seen}) {
+		next unless ref $row eq 'ARRAY' && defined $row->[1] && $row->[1] eq $key;
+		return &mcp_survey_num($row->[0], 0, 0, undef);
+	}
+	return 0;
+}
+
+sub mcp_survey_repeat_record {
+	my ($seen, $key, $cap) = @_;
+	my @rows = ref $seen eq 'ARRAY'
+		? map { [ &mcp_survey_num($_->[0], 0, 0, undef), "$_->[1]" ] }
+			grep { ref $_ eq 'ARRAY' && defined $_->[1] } @{$seen}
+		: ();
+	$cap = &mcp_survey_num($cap, 60, 1, 500);
+	return [] unless defined $key && !ref $key && length $key;
+	my @next;
+	my $hit = 0;
+	for my $row (@rows) {
+		if ($row->[1] eq $key) {
+			push @next, [ $row->[0] + 1, $key ];
+			$hit = 1;
+			next;
+		}
+		push @next, $row;
+	}
+	push @next, [ 1, $key ] unless $hit;
+	@next = @next[ scalar(@next) - $cap .. $#next ] if scalar(@next) > $cap;
+	return \@next;
+}
+
+sub mcp_survey_repeat_refusal {
+	my ($count, $tool, $intent) = @_;
+	$count = &mcp_survey_num($count, 0, 0, undef);
+	return '' if $count < 2;
+	my $what = defined $tool && !ref $tool && length $tool ? " ($tool)" : '';
+	my $ask = (defined $intent && !ref $intent && $intent eq 'research')
+		? 'change the request or stop and answer with what you have.'
+		: 'write with what you have, change the request, or stop and say what is still missing.';
+	return "refused: this is the same request this thread already answered $count times$what;"
+		. " the answer will not change - $ask";
 }
 
 1;

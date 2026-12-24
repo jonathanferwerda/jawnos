@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7234 - mcp: survey rows in Configure -> Plat -> Coding and a repeat-answer breaker
 - v0.1.7233 - engine: jawn-web five slices (jawnjs default/rest/destructuring params, canvas drawImage/createImageData, jawn-ui word spacing)
 - v0.1.7232 - oracle: cross-engine parity fixture (jawn-web, Chromium, Qt WebEngine)
 - v0.1.7231 - office: five slices — hidden rows/columns, cell hyperlinks, XLSX chart/pivot report, Writer float wrap, worker-side parsing

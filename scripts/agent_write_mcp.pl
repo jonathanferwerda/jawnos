@@ -81,6 +81,15 @@ my $LOOKUP_LOCK :shared;
 # thread's privacy scope; an empty key is a call without a scope.
 my %MCP_SURVEY :shared;
 my $MCP_SURVEY_LOCK :shared;
+# Request fingerprints of read calls each scope already answered, so a loop of
+# identical requests is refused after the second answer.
+my %MCP_SURVEY_SEEN :shared;
+my $MCP_SURVEY_SEEN_LOCK :shared;
+# Cache of the saved Plat survey settings (mail app), refreshed every
+# $MCP_SETTING_TTL seconds so a save shows up without a query per tool call.
+my %MCP_SETTING_CACHE :shared;
+my $MCP_SETTING_LOCK :shared;
+my $MCP_SETTING_TTL = 15;
 # Tool rows are built on the worker thread and handed to one writer thread, so
 # a busy live database never lengthens a tool response and one SQLite
 # connection serves every row. The queue holds encoded row strings.
@@ -4960,19 +4969,83 @@ sub mcp_survey_module_loaded {
 	return eval { require $MCP_SURVEY_MODULE; 1 } ? 1 : 0;
 }
 
-# The clamped limits, each tunable by environment for tests or a machine:
+# The clamped limits. A saved Configure -> Plat -> Coding survey row
+# (mcp_survey_turns_soft/_hard, mcp_survey_minutes_soft/_hard, mail app) is the
+# first source; an environment variable overrides it for tests or a machine:
 # JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD and JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD.
 sub mcp_survey_limits {
 	return undef unless mcp_survey_module_loaded();
+	my $set = mcp_survey_settings();
+	my $pick = sub {
+		my ($env, $name) = @_;
+		return $ENV{$env} if defined $env && exists $ENV{$env} && defined $ENV{$env} && length $ENV{$env};
+		return $set->{$name};
+	};
 	my $l = eval {
 		subs::mcp_survey_limits({
-			turns_soft => $ENV{'JAWNOS_MCP_SURVEY_TURNS_SOFT'},
-			turns_hard => $ENV{'JAWNOS_MCP_SURVEY_TURNS_HARD'},
-			minutes_soft => $ENV{'JAWNOS_MCP_SURVEY_MINUTES_SOFT'},
-			minutes_hard => $ENV{'JAWNOS_MCP_SURVEY_MINUTES_HARD'},
+			turns_soft => $pick->('JAWNOS_MCP_SURVEY_TURNS_SOFT', 'mcp_survey_turns_soft'),
+			turns_hard => $pick->('JAWNOS_MCP_SURVEY_TURNS_HARD', 'mcp_survey_turns_hard'),
+			minutes_soft => $pick->('JAWNOS_MCP_SURVEY_MINUTES_SOFT', 'mcp_survey_minutes_soft'),
+			minutes_hard => $pick->('JAWNOS_MCP_SURVEY_MINUTES_HARD', 'mcp_survey_minutes_hard'),
 		})
 	};
 	return ref $l eq 'HASH' ? $l : undef;
+}
+
+# The saved survey rows, read through DBI from the live database: this
+# machine's row, then 'all', then any row for the setting. Cached for
+# $MCP_SETTING_TTL seconds; no database or no DBI is an empty answer (the code
+# defaults apply). Never dies: a settings problem must not take tools down.
+sub mcp_survey_settings {
+	my $now = time();
+	{
+		lock($MCP_SETTING_LOCK);
+		my $raw = $MCP_SETTING_CACHE{'survey'};
+		if (defined $raw && $raw =~ /^(\d+)\|(.*)$/s && $now - $1 <= $MCP_SETTING_TTL) {
+			my $v = eval { JSON::PP->new->decode($2) };
+			return ref $v eq 'HASH' ? $v : {};
+		}
+	}
+	my %v;
+	my $db = mcp_time_db();
+	if (length $db) {
+		my $have_dbi = eval { require DBI; 1 };
+		if ($have_dbi) {
+			my $dbh = eval {
+				DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+					RaiseError => 0, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 2000,
+				})
+			};
+			if ($dbh) {
+				my @devices = (mcp_time_device(), 'all', '');
+				for my $name (qw(mcp_survey_turns_soft mcp_survey_turns_hard mcp_survey_minutes_soft mcp_survey_minutes_hard)) {
+					for my $device (@devices) {
+						my ($sth, $ok, $value);
+						if (length $device) {
+							$sth = eval { $dbh->prepare("select value from settings where app = 'mail' and setting = ? and device = ? order by id desc limit 1") };
+							next unless $sth;
+							$ok = eval { $sth->execute($name, $device); 1 };
+						}
+						else {
+							$sth = eval { $dbh->prepare("select value from settings where app = 'mail' and setting = ? order by id desc limit 1") };
+							next unless $sth;
+							$ok = eval { $sth->execute($name); 1 };
+						}
+						next unless $ok;
+						($value) = $sth->fetchrow_array;
+						eval { $sth->finish };
+						if (defined $value && length $value) { $v{$name} = "$value"; last; }
+					}
+				}
+				eval { $dbh->disconnect };
+			}
+		}
+	}
+	{
+		lock($MCP_SETTING_LOCK);
+		$MCP_SETTING_CACHE{'survey'} = $now . '|' . JSON::PP->new->canonical->encode(\%v);
+	}
+	return \%v;
 }
 
 sub mcp_survey_key {
@@ -5042,8 +5115,9 @@ sub mcp_survey_scope_line {
 }
 
 # Advance the budget for one tool call. Returns a hashref: kind, and either
-# refused (the read-side budget is spent: the caller shows this instead of the
-# tool answer) or note (the line appended to a read/run answer).
+# refused (the read-side budget is spent or the same request was already
+# answered twice: the caller shows this instead of the tool answer) or note
+# (the line appended to a read/run answer).
 sub mcp_survey_begin {
 	my ($name, $args) = @_;
 	return { kind => 'none' } unless mcp_survey_module_loaded();
@@ -5057,17 +5131,66 @@ sub mcp_survey_begin {
 	if ($kind eq 'progress') {
 		my $new = eval { subs::mcp_survey_step($st, 'progress', $now) };
 		mcp_survey_state_put($key, $new) if ref $new eq 'HASH';
+		mcp_survey_seen_reset($key);
 		return { kind => 'progress' };
 	}
 	my $refusal = eval { subs::mcp_survey_refusal($st, $limits, $now) };
 	if (defined $refusal && length $refusal) {
 		return { kind => 'read', refused => $refusal };
 	}
+	my $rkey = eval { subs::mcp_survey_repeat_key($name, $args) };
+	$rkey = '' unless defined $rkey && !ref $rkey;
+	if (length $rkey) {
+		my $seen = mcp_survey_seen_get($key);
+		my $count = eval { subs::mcp_survey_repeat_count($seen, $rkey) };
+		$count = 0 unless defined $count && !ref $count;
+		my $intent = eval { subs::mcp_survey_intent($st) } // 'build';
+		my $repeat = eval { subs::mcp_survey_repeat_refusal($count, $name, $intent) };
+		if (defined $repeat && length $repeat) {
+			return { kind => 'read', refused => $repeat, repeat => 1 };
+		}
+		my $list = eval { subs::mcp_survey_repeat_record($seen, $rkey, 60) };
+		mcp_survey_seen_put($key, $list) if ref $list eq 'ARRAY';
+	}
 	my $new = eval { subs::mcp_survey_step($st, 'read', $now, $ENV{'JAWNOS_MCP_SURVEY_TURN_GAP'}) };
 	$new = $st unless ref $new eq 'HASH';
 	mcp_survey_state_put($key, $new);
 	my $note = eval { subs::mcp_survey_note($new, $limits, $now) };
 	return { kind => 'read', note => (defined $note ? $note : '') };
+}
+
+# The request fingerprints one scope has answered, as a list of [count, key]
+# pairs kept in a shared string (count \x1f key, entries \x1e-joined; a
+# canonical JSON key never holds a raw control byte).
+sub mcp_survey_seen_get {
+	my ($key) = @_;
+	lock($MCP_SURVEY_SEEN_LOCK);
+	my $raw = $MCP_SURVEY_SEEN{$key};
+	return [] unless defined $raw && length $raw;
+	my @out;
+	for my $part (split /\x1e/, $raw) {
+		my ($n, $k) = split /\x1f/, $part, 2;
+		next unless defined $k && length $k;
+		push @out, [ (defined $n && $n =~ /^\d+$/) ? $n + 0 : 0, $k ];
+	}
+	return \@out;
+}
+
+sub mcp_survey_seen_put {
+	my ($key, $list) = @_;
+	my @rows = ref $list eq 'ARRAY' ? @{$list} : ();
+	my $raw = join "\x1e", map { (0 + ($_->[0] || 0)) . "\x1f" . $_->[1] } @rows;
+	lock($MCP_SURVEY_SEEN_LOCK);
+	if (length $raw) { $MCP_SURVEY_SEEN{$key} = $raw }
+	else { delete $MCP_SURVEY_SEEN{$key} }
+	return;
+}
+
+sub mcp_survey_seen_reset {
+	my ($key) = @_;
+	lock($MCP_SURVEY_SEEN_LOCK);
+	delete $MCP_SURVEY_SEEN{$key};
+	return;
 }
 
 # Append the survey line to a read/run answer. The scope tool builds its own

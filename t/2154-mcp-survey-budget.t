@@ -1,10 +1,11 @@
 #!/usr/bin/perl
-# tests-for: scripts/agent_write_mcp.pl lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm docs/agent-write-mcp.md
+# tests-for: scripts/agent_write_mcp.pl lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm templates/configure/plat_setting_list.html.ep perl/help/topics_configure.pl docs/agent-write-mcp.md
 # covers:    the MCP survey budget - every read/run answer names the turns and
 #            minutes left before a write is required, the soft line asks for a
 #            write, the hard limit refuses read-side tools until a write, patch
-#            or claim resets it, and intent "research" keeps a question-only
-#            thread counted but never refused
+#            or claim resets it, intent "research" keeps a question-only thread
+#            counted but never refused, a third identical request is refused,
+#            and the limits come from the Configure -> Plat -> Coding rows
 
 use strict;
 use warnings;
@@ -88,6 +89,62 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent => 'build' }, $lim, 160),
 	qr/intent "research"/, 'the refusal names the research declaration');
 
+# --- the repeat-answer breaker ----------------------------------------------
+my $rk1 = subs::mcp_survey_repeat_key('jawnos_read', { path => 'a.txt', offset => 1, scope => 's' });
+my $rk2 = subs::mcp_survey_repeat_key('jawnos_read', { scope => 's', offset => 1, path => 'a.txt' });
+is($rk1, $rk2, 'the request key ignores key order and the scope');
+isnt($rk1, subs::mcp_survey_repeat_key('jawnos_read', { path => 'b.txt', offset => 1 }), 'a different path is a different key');
+is(subs::mcp_survey_repeat_key('jawnos_run', { command => 'x', job => 'abc' }), '', 'a job wait is not repeat-tracked');
+is(subs::mcp_survey_repeat_key('jawnos_write', {}), '', 'a write is not repeat-tracked');
+is(subs::mcp_survey_repeat_key('jawnos_time', {}), '', 'the clock tool is not repeat-tracked');
+is(subs::mcp_survey_repeat_key('jawnos_read', { path => 'a.txt' }), subs::mcp_survey_repeat_key('jawnos_read', { path => 'a.txt', scope => 't' }),
+	'another thread repeats the same request shape');
+
+my $seen = subs::mcp_survey_repeat_record([], 'k1', 3);
+is(subs::mcp_survey_repeat_count($seen, 'k1'), 1, 'the first request is recorded once');
+$seen = subs::mcp_survey_repeat_record($seen, 'k1', 3);
+is(subs::mcp_survey_repeat_count($seen, 'k1'), 2, 'the second record counts twice');
+$seen = subs::mcp_survey_repeat_record($seen, 'k2', 3);
+$seen = subs::mcp_survey_repeat_record($seen, 'k3', 3);
+$seen = subs::mcp_survey_repeat_record($seen, 'k4', 3);
+is(subs::mcp_survey_repeat_count($seen, 'k1'), 0, 'the oldest fingerprint is evicted past the cap');
+is(subs::mcp_survey_repeat_count($seen, 'k4'), 1, 'the newest fingerprint is kept');
+is(subs::mcp_survey_repeat_refusal(1, 'jawnos_read', 'build'), '', 'the second look is still answered');
+like(subs::mcp_survey_repeat_refusal(2, 'jawnos_read', 'build'),
+	qr/^refused: this is the same request this thread already answered 2 times \(jawnos_read\)/,
+	'the third identical request is refused with its numbers');
+like(subs::mcp_survey_repeat_refusal(2, 'jawnos_read', 'build'), qr/write with what you have/,
+	'the build refusal asks for a write');
+unlike(subs::mcp_survey_repeat_refusal(2, 'jawnos_read', 'research'), qr/write with what you have/,
+	'a research thread is not told to write');
+like(subs::mcp_survey_repeat_refusal(2, 'jawnos_read', 'research'), qr/stop and answer with what you have/,
+	'it is told to change the request or answer');
+
+# --- the Configure -> Plat rows and the help topic --------------------------
+my $plat = '';
+{
+	open(my $fh, '<', "$root/templates/configure/plat_setting_list.html.ep") or die $!;
+	local $/;
+	$plat = <$fh> // '';
+	close $fh;
+}
+like($plat, qr/MCP survey turns \(soft\)/, 'Plat offers the soft MCP survey turn row');
+like($plat, qr/'mcp_survey_turns_soft'/, 'and saves it as mcp_survey_turns_soft');
+like($plat, qr/'mcp_survey_turns_hard'/, 'Plat saves the hard turn row too');
+like($plat, qr/'mcp_survey_minutes_soft'/, 'Plat saves the soft minute row');
+like($plat, qr/'mcp_survey_minutes_hard'/, 'and the hard minute row');
+like($plat, qr/setting="<%= \$name %>"/, 'each row saves under its own setting name');
+like($plat, qr/Read\/run turns before a Zed MCP agent is told to write/, 'the soft row hint names the effect');
+my $help = '';
+{
+	open(my $fh, '<', "$root/perl/help/topics_configure.pl") or die $!;
+	local $/;
+	$help = <$fh> // '';
+	close $fh;
+}
+like($help, qr/MCP survey turns \(soft\) and \(hard\)/, 'the Configure help topic names the survey rows');
+like($help, qr/MCP survey minutes \(soft\) and \(hard\)/, 'and the minute rows');
+
 # --- the server end to end ---------------------------------------------------
 my $git = '';
 for my $dir (split /:/, ($ENV{'PATH'} // '')) {
@@ -133,19 +190,33 @@ git_in($repo, 'checkout', '-q', '-b', 'working');
 git_in($repo, 'add', '.');
 is(git_in($repo, 'commit', '-q', '-m', 'seed'), 0, 'seed commit');
 is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/task", '-b', 'agent/task'), 0, 'fixture worktree task');
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/task2", '-b', 'agent/task2'), 0, 'fixture worktree task2');
 
 sub mcp_line {
 	return JSON::PP->new->utf8->encode($_[0]) . "\n";
 }
 
+# $env overrides the base survey env for one server process; a key mapped to
+# undef is removed (the settings test turns the survey env off).
 sub run_mcp_steps {
-	my ($cwd, @requests) = @_;
-	local $ENV{'JAWNOS_MCP_SURVEY_TURNS_SOFT'} = '3';
-	local $ENV{'JAWNOS_MCP_SURVEY_TURNS_HARD'} = '5';
-	local $ENV{'JAWNOS_MCP_SURVEY_MINUTES_SOFT'} = '10';
-	local $ENV{'JAWNOS_MCP_SURVEY_MINUTES_HARD'} = '25';
-	local $ENV{'JAWNOS_MCP_SURVEY_TURN_GAP'} = '0';
-	local $ENV{'JAWNOS_MCP_LOG_OFF'} = '1';
+	my ($cwd, $env, @requests) = @_;
+	$env = {} unless ref $env eq 'HASH';
+	my %want = (
+		JAWNOS_MCP_SURVEY_TURNS_SOFT => '3',
+		JAWNOS_MCP_SURVEY_TURNS_HARD => '5',
+		JAWNOS_MCP_SURVEY_MINUTES_SOFT => '10',
+		JAWNOS_MCP_SURVEY_MINUTES_HARD => '25',
+		JAWNOS_MCP_SURVEY_TURN_GAP => '0',
+		JAWNOS_MCP_LOG_OFF => '1',
+		JAWNOS_WHERE_DB => undef,
+	);
+	$want{$_} = $env->{$_} for keys %{$env};
+	my @saved;
+	for my $k (keys %want) {
+		push @saved, [ $k, defined $ENV{$k} ? $ENV{$k} : undef ];
+		if (defined $want{$k}) { $ENV{$k} = $want{$k} }
+		else { delete $ENV{$k} }
+	}
 	my $old = getcwd();
 	chdir($cwd) or die "chdir $cwd: $!";
 	my $in;
@@ -191,6 +262,10 @@ sub run_mcp_steps {
 		}
 	}
 	waitpid($pid, 0);
+	for my $s (@saved) {
+		if (defined $s->[1]) { $ENV{$s->[0]} = $s->[1] }
+		else { delete $ENV{$s->[0]} }
+	}
 	return ($? >> 8, \@msgs, $se);
 }
 
@@ -202,40 +277,44 @@ sub call {
 	};
 }
 
+sub text { my ($m) = @_; return $m && $m->{result}{content}[0]{text} // '' }
+
 my $S = 'surveyscope0001';
 my $R = 'researchscope001';
+my $P = 'repeatscope0001';
+my $Q = 'researchrep001';
+# Each read carries a distinct limit so the repeat breaker sees a new request.
 my $read = sub {
-	my ($id, $scope) = @_;
-	return call($id, 'jawnos_read', { path => 'lib/Thing.txt', offset => 1, limit => 1, scope => $scope });
+	my ($id, $scope, $n) = @_;
+	return call($id, 'jawnos_read', { path => 'lib/Thing.txt', offset => 1, limit => 1 + ($n // 0), scope => $scope });
 };
 
-my ($code, $msgs, $err) = run_mcp_steps($repo,
+# --- budget progression, reset and research intent ---------------------------
+my ($code, $msgs, $err) = run_mcp_steps($repo, {},
 	{ jsonrpc => '2.0', id => 1, method => 'initialize',
 	  params => { protocolVersion => '2024-11-05', clientInfo => { name => 'zed-test' } } },
 	call(2, 'jawnos_privacy_scope', { id => $S }),
-	$read->(3, $S),
-	$read->(4, $S),
-	$read->(5, $S),
-	$read->(6, $S),
-	$read->(7, $S),
-	$read->(8, $S),
+	$read->(3, $S, 1),
+	$read->(4, $S, 2),
+	$read->(5, $S, 3),
+	$read->(6, $S, 4),
+	$read->(7, $S, 5),
+	$read->(8, $S, 6),
 	call(9, 'jawnos_run', { command => 'printf hi', scope => $S }),
 	call(10, 'jawnos_claim', { action => 'claim', goal => 'x', paths => [ 'lib/Camera.pm' ], worktree => 'task', scope => $S }),
-	$read->(11, $S),
+	$read->(11, $S, 7),
 	call(12, 'jawnos_privacy_scope', { id => $R, intent => 'research' }),
-	$read->(13, $R),
-	$read->(14, $R),
-	$read->(15, $R),
-	$read->(16, $R),
-	$read->(17, $R),
-	$read->(18, $R),
-	$read->(19, $R),
+	$read->(13, $R, 1),
+	$read->(14, $R, 2),
+	$read->(15, $R, 3),
+	$read->(16, $R, 4),
+	$read->(17, $R, 5),
+	$read->(18, $R, 6),
+	$read->(19, $R, 7),
 	call(20, 'jawnos_privacy_scope', { id => $R, intent => 'bogus' }),
 );
 
 is($code, 0, 'survey MCP session exits 0') or diag("stderr: $err");
-
-sub text { my ($m) = @_; return $m && $m->{result}{content}[0]{text} // '' }
 
 my $scope_text = text($msgs->[1]);
 like($scope_text, qr/survey: 5 turns and 25 min of read\/run time before a write is required/,
@@ -273,13 +352,78 @@ like(text($msgs->[18]), qr/Survey \(research\): 7 turns/, 'the research thread k
 ok($msgs->[19]{error}, 'an unknown intent is a protocol error');
 like($msgs->[19]{error}{message} // '', qr/intent must be "build" or "research"/, 'and names the two intents');
 
-# The claim board is a read: its answer carries the survey line and it does not
-# reset the budget.
-my ($c2, $m2, $e2) = run_mcp_steps($repo,
+# --- the same request is answered twice, then refused ------------------------
+my ($c2, $m2, $e2) = run_mcp_steps($repo, {},
+	$read->(1, $P, 1),
+	$read->(2, $P, 1),
+	$read->(3, $P, 1),
+	$read->(4, $P, 2),
+	call(5, 'jawnos_claim', { action => 'claim', goal => 'y', paths => [ 'lib/Repeat.pm' ], worktree => 'task2', scope => $P }),
+	$read->(6, $P, 1),
+);
+is($c2, 0, 'repeat MCP session exits 0') or diag("stderr: $e2");
+like(text($m2->[0]), qr/Survey: 4 turns and \d+ min left/, 'the first request is answered');
+like(text($m2->[1]), qr/Survey: 3 turns and \d+ min left/, 'its repeat is still answered once');
+is($m2->[2]{result}{isError}, 0, 'the repeat refusal is a plain result, not a protocol error');
+like(text($m2->[2]), qr/^refused: this is the same request this thread already answered 2 times \(jawnos_read\); the answer will not change/,
+	'the third identical request is refused');
+like(text($m2->[2]), qr/write with what you have, change the request, or stop and say what is still missing/,
+	'and says what to do instead');
+like(text($m2->[3]), qr/Survey low: 2 turns and \d+ min left/, 'the refusal does not spend a turn and a new request still reads');
+like(text($m2->[4]), qr/claimed 00000002/, 'a claim succeeds');
+like(text($m2->[5]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+	'a claim resets the repeat fingerprints too, so the request answers again');
+
+# --- a research thread's repeat is refused without a write instruction ------
+my ($c3, $m3, $e3) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_privacy_scope', { id => $Q, intent => 'research' }),
+	$read->(2, $Q, 1),
+	$read->(3, $Q, 1),
+	$read->(4, $Q, 1),
+);
+is($c3, 0, 'research repeat session exits 0') or diag("stderr: $e3");
+like(text($m3->[3]), qr/^refused: this is the same request this thread already answered 2 times \(jawnos_read\)/,
+	'a research thread is still cut out of an identical loop');
+like(text($m3->[3]), qr/change the request or stop and answer with what you have/,
+	'and is told to change the request or answer, not to write');
+unlike(text($m3->[3]), qr/write with what you have/, 'no write instruction on a research thread');
+
+# --- saved Configure -> Plat rows set the budget -----------------------------
+my $have_sqlite = eval { require DBI; require DBD::SQLite; 1 };
+SKIP: {
+	skip 'DBI/DBD::SQLite not available', 3 unless $have_sqlite;
+	my $sdb = "$tmp/settings.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$sdb", '', '', { RaiseError => 1, PrintError => 0 });
+	$dbh->do('create table settings (setting text, value text, app text, device text, id integer)');
+	my @rows = (
+		[ 'mcp_survey_turns_soft', '2', 'mail', 'all', 1 ],
+		[ 'mcp_survey_turns_hard', '7', 'mail', 'all', 2 ],
+		[ 'mcp_survey_minutes_soft', '10', 'mail', 'all', 3 ],
+		[ 'mcp_survey_minutes_hard', '40', 'mail', 'zz-other', 4 ],
+	);
+	for my $r (@rows) {
+		$dbh->do('insert into settings (setting, value, app, device, id) values (?, ?, ?, ?, ?)', undef, @$r);
+	}
+	$dbh->disconnect;
+	my ($c4, $m4, $e4) = run_mcp_steps($repo, {
+		JAWNOS_WHERE_DB => $sdb,
+		JAWNOS_MCP_SURVEY_TURNS_SOFT => undef,
+		JAWNOS_MCP_SURVEY_TURNS_HARD => undef,
+		JAWNOS_MCP_SURVEY_MINUTES_SOFT => undef,
+		JAWNOS_MCP_SURVEY_MINUTES_HARD => undef,
+	}, call(1, 'jawnos_privacy_scope', { id => 'settingprobe001' }));
+	is($c4, 0, 'settings session exits 0') or diag("stderr: $e4");
+	like(text($m4->[0]), qr/survey: 7 turns and 40 min of read\/run time before a write is required/,
+		'the saved Plat rows set the hard limits (the all row and the any-row fallback)');
+	like(text($m4->[0]), qr/intent: build/, 'and the scope answer still names the intent');
+}
+
+# The claim board is a read: its answer carries the survey line.
+my ($c5, $m5, $e5) = run_mcp_steps($repo, {},
 	call(1, 'jawnos_claims', { action => 'list', scope => $S }),
 );
-is($c2, 0, 'claims session exits 0') or diag("stderr: $e2");
-like(text($m2->[0]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+is($c5, 0, 'claims session exits 0') or diag("stderr: $e5");
+like(text($m5->[0]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'the claim board answer carries the survey line');
 
 done_testing();
