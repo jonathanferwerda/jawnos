@@ -19,9 +19,90 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 
 const MAX_KEY_BYTES: usize = 1024;
-const IDB_MAGIC: &[u8] = b"JWIDB1";
+const IDB_MAGIC: &[u8] = b"JWIDB2";
+const IDB_MAGIC_V1: &[u8] = b"JWIDB1";
 const MAX_IDB_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IDB_COUNT: usize = 1_000_000;
+
+/// A secondary index on one object store: a JSON key path and whether
+/// duplicate index keys are refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexSpec {
+    pub name: String,
+    pub key_path: String,
+    pub unique: bool,
+}
+
+/// An inclusive/exclusive range of secondary-index keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyRange {
+    pub lower: Option<String>,
+    pub upper: Option<String>,
+    pub lower_inclusive: bool,
+    pub upper_inclusive: bool,
+}
+
+impl KeyRange {
+    /// A range matching exactly `key`.
+    pub fn only(key: &str) -> KeyRange {
+        KeyRange {
+            lower: Some(key.to_string()),
+            upper: Some(key.to_string()),
+            lower_inclusive: true,
+            upper_inclusive: true,
+        }
+    }
+
+    /// A range from `key` upward.
+    pub fn lower_bound(key: &str, inclusive: bool) -> KeyRange {
+        KeyRange {
+            lower: Some(key.to_string()),
+            upper: None,
+            lower_inclusive: inclusive,
+            upper_inclusive: false,
+        }
+    }
+
+    /// A range up to `key`.
+    pub fn upper_bound(key: &str, inclusive: bool) -> KeyRange {
+        KeyRange {
+            lower: None,
+            upper: Some(key.to_string()),
+            lower_inclusive: false,
+            upper_inclusive: inclusive,
+        }
+    }
+
+    /// A bounded range between `lower` and `upper`.
+    pub fn bound(
+        lower: &str,
+        upper: &str,
+        lower_inclusive: bool,
+        upper_inclusive: bool,
+    ) -> KeyRange {
+        KeyRange {
+            lower: Some(lower.to_string()),
+            upper: Some(upper.to_string()),
+            lower_inclusive,
+            upper_inclusive,
+        }
+    }
+
+    /// Whether `key` falls inside the range.
+    pub fn contains(&self, key: &str) -> bool {
+        if let Some(lower) = &self.lower {
+            if key < lower.as_str() || (!self.lower_inclusive && key == lower.as_str()) {
+                return false;
+            }
+        }
+        if let Some(upper) = &self.upper {
+            if key > upper.as_str() || (!self.upper_inclusive && key == upper.as_str()) {
+                return false;
+            }
+        }
+        true
+    }
+}
 
 /// Options for one object store when a database is opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,6 +134,9 @@ pub enum IndexedDbError {
     KeyRequired,
     InvalidKey(String),
     KeyExists(String),
+    IndexExists(String),
+    IndexNotFound(String),
+    Constraint(String),
 }
 
 impl fmt::Display for IndexedDbError {
@@ -71,6 +155,15 @@ impl fmt::Display for IndexedDbError {
             IndexedDbError::KeyExists(key) => {
                 write!(f, "indexeddb key already exists: {key}")
             }
+            IndexedDbError::IndexExists(name) => {
+                write!(f, "indexeddb index already exists: {name}")
+            }
+            IndexedDbError::IndexNotFound(name) => {
+                write!(f, "indexeddb index not found: {name}")
+            }
+            IndexedDbError::Constraint(message) => {
+                write!(f, "indexeddb constraint failed: {message}")
+            }
         }
     }
 }
@@ -83,6 +176,7 @@ struct ObjectStore {
     auto_increment: bool,
     next_key: u64,
     records: BTreeMap<String, String>,
+    indexes: BTreeMap<String, IndexSpec>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -174,6 +268,7 @@ impl IndexedDb {
                     auto_increment: options.auto_increment,
                     next_key: 1,
                     records: BTreeMap::new(),
+                    indexes: BTreeMap::new(),
                 });
         }
         Ok(())
@@ -272,6 +367,23 @@ impl IndexedDb {
         if reject_existing && store.records.contains_key(&resolved) {
             return Err(IndexedDbError::KeyExists(resolved));
         }
+        for (index_name, spec) in &store.indexes {
+            if !spec.unique {
+                continue;
+            }
+            if let Some(index_key) = index_key_for(value, &spec.key_path) {
+                let conflict = store.records.iter().any(|(existing_key, existing_value)| {
+                    existing_key != &resolved
+                        && index_key_for(existing_value, &spec.key_path).as_deref()
+                            == Some(index_key.as_str())
+                });
+                if conflict {
+                    return Err(IndexedDbError::Constraint(format!(
+                        "duplicate key {index_key:?} for unique index {index_name}"
+                    )));
+                }
+            }
+        }
         store.records.insert(resolved.clone(), value.to_string());
         Ok(resolved)
     }
@@ -342,6 +454,145 @@ impl IndexedDb {
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref.records.len())
+    }
+
+    /// Add a secondary index on `store`. Refuses a duplicate index name and a
+    /// unique index whose key path already repeats among existing records.
+    pub fn create_index(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        name: &str,
+        key_path: &str,
+        unique: bool,
+    ) -> Result<IndexSpec, IndexedDbError> {
+        if name.is_empty() || name.len() > MAX_KEY_BYTES {
+            return Err(IndexedDbError::InvalidKey(name.to_string()));
+        }
+        if key_path.is_empty() || key_path.len() > MAX_KEY_BYTES {
+            return Err(IndexedDbError::InvalidKey(key_path.to_string()));
+        }
+        let mut root = self.lock();
+        let store_ref = lookup_mut(&mut root, origin, db, store)?;
+        if store_ref.indexes.contains_key(name) {
+            return Err(IndexedDbError::IndexExists(name.to_string()));
+        }
+        let spec = IndexSpec {
+            name: name.to_string(),
+            key_path: key_path.to_string(),
+            unique,
+        };
+        if unique {
+            let mut seen: BTreeMap<String, String> = BTreeMap::new();
+            for (primary, value) in &store_ref.records {
+                if let Some(index_key) = index_key_for(value, key_path) {
+                    if let Some(other) = seen.get(&index_key) {
+                        return Err(IndexedDbError::Constraint(format!(
+                            "duplicate key {index_key:?} for unique index {name} (records {other} and {primary})"
+                        )));
+                    }
+                    seen.insert(index_key, primary.clone());
+                }
+            }
+        }
+        store_ref.indexes.insert(name.to_string(), spec.clone());
+        Ok(spec)
+    }
+
+    /// Remove a secondary index; returns whether it existed.
+    pub fn delete_index(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        name: &str,
+    ) -> Result<bool, IndexedDbError> {
+        let mut root = self.lock();
+        let store_ref = lookup_mut(&mut root, origin, db, store)?;
+        Ok(store_ref.indexes.remove(name).is_some())
+    }
+
+    /// The secondary indexes on a store, sorted by name.
+    pub fn index_specs(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+    ) -> Result<Vec<IndexSpec>, IndexedDbError> {
+        let root = self.lock();
+        let store_ref = lookup(&root, origin, db, store)?;
+        Ok(store_ref.indexes.values().cloned().collect())
+    }
+
+    /// `(index_key, primary_key, value)` entries for `index` within `range`,
+    /// ordered by index key then primary key. Records whose value lacks the
+    /// index's key path are not indexed.
+    pub fn index_entries(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        index: &str,
+        range: &KeyRange,
+    ) -> Result<Vec<(String, String, String)>, IndexedDbError> {
+        let root = self.lock();
+        let store_ref = lookup(&root, origin, db, store)?;
+        let spec = index_spec(store_ref, index)?;
+        let mut hits: Vec<(String, String, String)> = Vec::new();
+        for (primary, value) in &store_ref.records {
+            if let Some(index_key) = index_key_for(value, &spec.key_path) {
+                if range.contains(&index_key) {
+                    hits.push((index_key, primary.clone(), value.clone()));
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        Ok(hits)
+    }
+
+    /// The index keys of entries in `range`, in index-key order.
+    pub fn index_keys(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        index: &str,
+        range: &KeyRange,
+    ) -> Result<Vec<String>, IndexedDbError> {
+        Ok(self
+            .index_entries(origin, db, store, index, range)?
+            .into_iter()
+            .map(|(index_key, _, _)| index_key)
+            .collect())
+    }
+
+    /// The first `(primary_key, value)` whose index key equals `key`.
+    pub fn index_get(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        index: &str,
+        key: &str,
+    ) -> Result<Option<(String, String)>, IndexedDbError> {
+        Ok(self
+            .index_entries(origin, db, store, index, &KeyRange::only(key))?
+            .into_iter()
+            .next()
+            .map(|(_, primary, value)| (primary, value)))
+    }
+
+    /// How many indexed records fall in `range`.
+    pub fn index_count(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        index: &str,
+        range: &KeyRange,
+    ) -> Result<usize, IndexedDbError> {
+        Ok(self.index_entries(origin, db, store, index, range)?.len())
     }
 
     /// Register the `__jawn_idb_*` host functions for `origin` and evaluate
@@ -524,6 +775,108 @@ impl IndexedDb {
                 Ok(JsValue::String(json_array(&stores)))
             }),
         )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_create_index",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let index = string_arg(args.get(2), "indexeddb index name")?;
+                let key_path = string_arg(args.get(3), "indexeddb index key path")?;
+                let unique = match args.get(4) {
+                    Some(JsValue::Bool(flag)) => *flag,
+                    Some(JsValue::Number(number)) => *number != 0.0,
+                    _ => false,
+                };
+                db.create_index(&scope, &name, &store, &index, &key_path, unique)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_index_specs",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let specs = db
+                    .index_specs(&scope, &name, &store)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let items: Vec<String> = specs
+                    .iter()
+                    .map(|spec| {
+                        format!(
+                            "{{\"name\":{},\"keyPath\":{},\"unique\":{}}}",
+                            json_quote(&spec.name),
+                            json_quote(&spec.key_path),
+                            spec.unique
+                        )
+                    })
+                    .collect();
+                Ok(JsValue::String(format!("[{}]", items.join(","))))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_index_entries",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let index = string_arg(args.get(2), "indexeddb index name")?;
+                let range = index_range_args(args, 3)?;
+                let hits = db
+                    .index_entries(&scope, &name, &store, &index, &range)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let rows: Vec<String> = hits
+                    .iter()
+                    .map(|(index_key, primary, value)| {
+                        format!(
+                            "[{},{},{}]",
+                            json_quote(index_key),
+                            json_quote(primary),
+                            json_quote(value)
+                        )
+                    })
+                    .collect();
+                Ok(JsValue::String(format!("[{}]", rows.join(","))))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_index_get",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let index = string_arg(args.get(2), "indexeddb index name")?;
+                let key = string_arg(args.get(3), "indexeddb index key")?;
+                match db
+                    .index_get(&scope, &name, &store, &index, &key)
+                    .map_err(|error| JsError::new(error.to_string()))?
+                {
+                    Some((_, value)) => Ok(JsValue::String(value)),
+                    None => Ok(JsValue::Null),
+                }
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_index_count",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let index = string_arg(args.get(2), "indexeddb index name")?;
+                let range = index_range_args(args, 3)?;
+                let count = db
+                    .index_count(&scope, &name, &store, &index, &range)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(count as f64))
+            }),
+        )?;
         runtime.eval(INDEXEDDB_SHIM_JS)?;
         Ok(())
     }
@@ -563,8 +916,34 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
     },
     entries: function (db, store) {
       return JSON.parse(__jawn_idb_entries(String(db), String(store)));
+    },
+    createIndex: function (db, store, index, keyPath, unique) {
+      return __jawn_idb_create_index(
+        String(db), String(store), String(index), String(keyPath), !!unique);
+    },
+    indexSpecs: function (db, store) {
+      return JSON.parse(String(__jawn_idb_index_specs(String(db), String(store))));
+    },
+    indexEntries: function (db, store, index, range) {
+      var bounds = indexRangeArgs(range);
+      return JSON.parse(String(__jawn_idb_index_entries(
+        String(db), String(store), String(index),
+        bounds[0], bounds[1], bounds[2], bounds[3])));
+    },
+    indexGet: function (db, store, index, key) {
+      return __jawn_idb_index_get(String(db), String(store), String(index), String(key));
     }
   };
+
+  function indexRangeArgs(range) {
+    if (!range) return [null, null, true, true];
+    return [
+      range.lower === undefined || range.lower === null ? null : String(range.lower),
+      range.upper === undefined || range.upper === null ? null : String(range.upper),
+      range.lowerOpen ? false : true,
+      range.upperOpen ? false : true
+    ];
+  }
 
   function asyncRequest(tx, work) {
     var req = {
@@ -634,7 +1013,21 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       this.name, String(store), !!options.autoIncrement,
       keyPath === undefined || keyPath === null ? '' : String(keyPath)
     );
-    return { name: String(store), keyPath: keyPath === undefined ? null : keyPath };
+    var db = this;
+    return {
+      name: String(store),
+      keyPath: keyPath === undefined ? null : keyPath,
+      createIndex: function (name, indexKeyPath, indexOptions) {
+        indexOptions = indexOptions || {};
+        __jawn_idb_create_index(
+          db.name, String(store), String(name), String(indexKeyPath), !!indexOptions.unique);
+        return {
+          name: String(name),
+          keyPath: indexKeyPath,
+          unique: !!indexOptions.unique
+        };
+      }
+    };
   };
   Database.prototype.deleteObjectStore = function () { return undefined; };
   Database.prototype.close = function () { return undefined; };
@@ -715,6 +1108,79 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       return entries.map(function (pair) { return parseStored(pair[1]); });
     });
   };
+  TransactionStore.prototype.createIndex = function (name, keyPath, options) {
+    options = options || {};
+    __jawn_idb_create_index(
+      this._db.name, this._store, String(name), String(keyPath), !!options.unique);
+    return {
+      name: String(name),
+      keyPath: keyPath,
+      unique: !!options.unique
+    };
+  };
+  TransactionStore.prototype.index = function (name) {
+    return new IndexRef(this._db, this._store, String(name), this._tx);
+  };
+
+  function IndexRef(db, store, index, tx) {
+    this._db = db;
+    this._store = store;
+    this._index = index;
+    this._tx = tx;
+    this.name = index;
+  }
+  IndexRef.prototype._run = function (work) {
+    this._tx._pending += 1;
+    return asyncRequest(this._tx, work);
+  };
+  IndexRef.prototype.get = function (key) {
+    var db = this._db.name, store = this._store, index = this._index;
+    return this._run(function () {
+      return parseStored(__jawn_idb_index_get(db, store, index, String(key)));
+    });
+  };
+  IndexRef.prototype.getAll = function (range) {
+    var db = this._db.name, store = this._store, index = this._index;
+    return this._run(function () {
+      var bounds = indexRangeArgs(range);
+      var hits = JSON.parse(String(__jawn_idb_index_entries(
+        db, store, index, bounds[0], bounds[1], bounds[2], bounds[3])));
+      return hits.map(function (hit) { return parseStored(hit[2]); });
+    });
+  };
+  IndexRef.prototype.getAllKeys = function (range) {
+    var db = this._db.name, store = this._store, index = this._index;
+    return this._run(function () {
+      var bounds = indexRangeArgs(range);
+      var hits = JSON.parse(String(__jawn_idb_index_entries(
+        db, store, index, bounds[0], bounds[1], bounds[2], bounds[3])));
+      return hits.map(function (hit) { return hit[1]; });
+    });
+  };
+  IndexRef.prototype.count = function (range) {
+    var db = this._db.name, store = this._store, index = this._index;
+    return this._run(function () {
+      var bounds = indexRangeArgs(range);
+      var hits = JSON.parse(String(__jawn_idb_index_entries(
+        db, store, index, bounds[0], bounds[1], bounds[2], bounds[3])));
+      return hits.length;
+    });
+  };
+
+  globalThis.IDBKeyRange = {
+    only: function (value) {
+      return { lower: value, upper: value, lowerOpen: false, upperOpen: false };
+    },
+    lowerBound: function (value, open) {
+      return { lower: value, upper: undefined, lowerOpen: !!open, upperOpen: true };
+    },
+    upperBound: function (value, open) {
+      return { lower: undefined, upper: value, lowerOpen: true, upperOpen: !!open };
+    },
+    bound: function (lower, upper, lowerOpen, upperOpen) {
+      return { lower: lower, upper: upper, lowerOpen: !!lowerOpen, upperOpen: !!upperOpen };
+    }
+  };
 
   globalThis.indexedDB = {
     open: function (name, version) {
@@ -780,6 +1246,252 @@ fn lookup_mut<'a>(
         .ok_or_else(|| IndexedDbError::StoreNotFound(store.to_string()))
 }
 
+fn index_spec<'a>(store: &'a ObjectStore, name: &str) -> Result<&'a IndexSpec, IndexedDbError> {
+    store
+        .indexes
+        .get(name)
+        .ok_or_else(|| IndexedDbError::IndexNotFound(name.to_string()))
+}
+
+#[derive(Debug)]
+enum JsonScalar {
+    Null,
+    Bool(bool),
+    Number(String),
+    String(String),
+    Array(Vec<JsonScalar>),
+    Object(BTreeMap<String, JsonScalar>),
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(text: &'a str) -> JsonParser<'a> {
+        JsonParser {
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\n' | b'\r')
+        {
+            self.pos += 1;
+        }
+    }
+
+    fn parse(&mut self) -> Option<JsonScalar> {
+        let value = self.parse_depth(0)?;
+        self.skip_ws();
+        if self.pos != self.bytes.len() {
+            return None;
+        }
+        Some(value)
+    }
+
+    fn parse_depth(&mut self, depth: usize) -> Option<JsonScalar> {
+        if depth > 32 {
+            return None;
+        }
+        self.skip_ws();
+        let byte = *self.bytes.get(self.pos)?;
+        match byte {
+            b'{' => self.parse_object(depth),
+            b'[' => self.parse_array(depth),
+            b'"' => self.parse_string().map(JsonScalar::String),
+            b't' => {
+                self.expect(b"true")?;
+                Some(JsonScalar::Bool(true))
+            }
+            b'f' => {
+                self.expect(b"false")?;
+                Some(JsonScalar::Bool(false))
+            }
+            b'n' => {
+                self.expect(b"null")?;
+                Some(JsonScalar::Null)
+            }
+            b'-' | b'0'..=b'9' => self.parse_number(),
+            _ => None,
+        }
+    }
+
+    fn expect(&mut self, literal: &[u8]) -> Option<()> {
+        if self.bytes.get(self.pos..self.pos + literal.len())? == literal {
+            self.pos += literal.len();
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    fn parse_object(&mut self, depth: usize) -> Option<JsonScalar> {
+        self.pos += 1;
+        let mut map = BTreeMap::new();
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&b'}') {
+            self.pos += 1;
+            return Some(JsonScalar::Object(map));
+        }
+        loop {
+            self.skip_ws();
+            let key = self.parse_string()?;
+            self.skip_ws();
+            if self.bytes.get(self.pos) != Some(&b':') {
+                return None;
+            }
+            self.pos += 1;
+            let value = self.parse_depth(depth + 1)?;
+            map.insert(key, value);
+            self.skip_ws();
+            match self.bytes.get(self.pos) {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Some(JsonScalar::Object(map));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_array(&mut self, depth: usize) -> Option<JsonScalar> {
+        self.pos += 1;
+        let mut items = Vec::new();
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&b']') {
+            self.pos += 1;
+            return Some(JsonScalar::Array(items));
+        }
+        loop {
+            let value = self.parse_depth(depth + 1)?;
+            items.push(value);
+            self.skip_ws();
+            match self.bytes.get(self.pos) {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Some(JsonScalar::Array(items));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_string(&mut self) -> Option<String> {
+        if self.bytes.get(self.pos) != Some(&b'"') {
+            return None;
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            match byte {
+                b'"' => {
+                    self.pos += 1;
+                    return Some(out);
+                }
+                b'\\' => {
+                    self.pos += 1;
+                    let esc = *self.bytes.get(self.pos)?;
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let code = self.hex4()?;
+                            if (0xD800..=0xDBFF).contains(&code) {
+                                if self.bytes.get(self.pos) == Some(&b'\\')
+                                    && self.bytes.get(self.pos + 1) == Some(&b'u')
+                                {
+                                    self.pos += 2;
+                                    let low = self.hex4()?;
+                                    if !(0xDC00..=0xDFFF).contains(&low) {
+                                        return None;
+                                    }
+                                    let scalar = 0x10000
+                                        + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                                    out.push(char::from_u32(scalar)?);
+                                } else {
+                                    return None;
+                                }
+                            } else {
+                                out.push(char::from_u32(code as u32)?);
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+                0..=0x1f => return None,
+                _ => {
+                    let rest = std::str::from_utf8(&self.bytes[self.pos..]).ok()?;
+                    let ch = rest.chars().next()?;
+                    out.push(ch);
+                    self.pos += ch.len_utf8();
+                }
+            }
+        }
+        None
+    }
+
+    fn hex4(&mut self) -> Option<u16> {
+        let slice = self.bytes.get(self.pos..self.pos + 4)?;
+        let text = std::str::from_utf8(slice).ok()?;
+        let value = u16::from_str_radix(text, 16).ok()?;
+        self.pos += 4;
+        Some(value)
+    }
+
+    fn parse_number(&mut self) -> Option<JsonScalar> {
+        let start = self.pos;
+        if self.bytes.get(self.pos) == Some(&b'-') {
+            self.pos += 1;
+        }
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            if byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        let text = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+        if text.is_empty() || text == "-" {
+            return None;
+        }
+        Some(JsonScalar::Number(text.to_string()))
+    }
+}
+
+/// Derive the secondary-index key from a stored JSON value at `key_path`
+/// (a dot-separated property path). Strings, numbers and booleans index;
+/// missing paths, nulls, arrays and objects do not.
+fn index_key_for(value: &str, key_path: &str) -> Option<String> {
+    let mut parser = JsonParser::new(value.trim());
+    let root = parser.parse()?;
+    let mut current = &root;
+    for segment in key_path.split('.') {
+        match current {
+            JsonScalar::Object(map) => current = map.get(segment)?,
+            _ => return None,
+        }
+    }
+    match current {
+        JsonScalar::String(text) => Some(text.clone()),
+        JsonScalar::Number(text) => Some(text.clone()),
+        JsonScalar::Bool(flag) => Some(if *flag { "true" } else { "false" }.to_string()),
+        _ => None,
+    }
+}
+
 fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
     match value {
         Some(JsValue::String(text)) => Ok(text.clone()),
@@ -823,6 +1535,32 @@ fn get_args(args: &[JsValue]) -> Result<(String, String, String), JsError> {
     let store = string_arg(args.get(1), "indexeddb store name")?;
     let key = string_arg(args.get(2), "indexeddb key")?;
     Ok((name, store, key))
+}
+
+fn index_range_args(args: &[JsValue], offset: usize) -> Result<KeyRange, JsError> {
+    let bound = |value: Option<&JsValue>, what: &str| -> Result<Option<String>, JsError> {
+        match value {
+            None | Some(JsValue::Null) | Some(JsValue::Undefined) => Ok(None),
+            Some(JsValue::String(text)) => Ok(Some(text.clone())),
+            Some(JsValue::Number(number)) => Ok(Some(number.to_string())),
+            _ => Err(JsError::new(format!(
+                "indexeddb {what} must be a string, number or null"
+            ))),
+        }
+    };
+    let lower = bound(args.get(offset), "range lower bound")?;
+    let upper = bound(args.get(offset + 1), "range upper bound")?;
+    let flag = |value: Option<&JsValue>, default: bool| match value {
+        Some(JsValue::Bool(flag)) => *flag,
+        Some(JsValue::Number(number)) => *number != 0.0,
+        _ => default,
+    };
+    Ok(KeyRange {
+        lower,
+        upper,
+        lower_inclusive: flag(args.get(offset + 2), true),
+        upper_inclusive: flag(args.get(offset + 3), true),
+    })
 }
 
 fn json_quote(text: &str) -> String {
@@ -893,6 +1631,12 @@ fn encode_indexeddb(root: &BTreeMap<String, BTreeMap<String, Database>>) -> (Vec
                     write_str(&mut out, value);
                     records += 1;
                 }
+                write_u32(&mut out, store.indexes.len() as u32);
+                for spec in store.indexes.values() {
+                    write_str(&mut out, &spec.name);
+                    write_str(&mut out, &spec.key_path);
+                    out.push(if spec.unique { 1 } else { 0 });
+                }
             }
         }
     }
@@ -948,11 +1692,15 @@ impl<'a> Reader<'a> {
 fn decode_indexeddb(
     bytes: &[u8],
 ) -> io::Result<(BTreeMap<String, BTreeMap<String, Database>>, usize)> {
-    if !bytes.starts_with(IDB_MAGIC) {
+    let (magic_len, has_indexes) = if bytes.starts_with(IDB_MAGIC) {
+        (IDB_MAGIC.len(), true)
+    } else if bytes.starts_with(IDB_MAGIC_V1) {
+        (IDB_MAGIC_V1.len(), false)
+    } else {
         return Err(invalid_data("indexeddb file has the wrong magic"));
-    }
+    };
     let mut reader = Reader {
-        bytes: &bytes[IDB_MAGIC.len()..],
+        bytes: &bytes[magic_len..],
         pos: 0,
     };
     let origin_count = reader.count()?;
@@ -987,6 +1735,27 @@ fn decode_indexeddb(
                     store_records.insert(key, value);
                     records += 1;
                 }
+                let mut indexes = BTreeMap::new();
+                if has_indexes {
+                    let index_count = reader.count()?;
+                    for _ in 0..index_count {
+                        let index_name = reader.string()?;
+                        let key_path = reader.string()?;
+                        let unique = match reader.u8()? {
+                            0 => false,
+                            1 => true,
+                            _ => return Err(invalid_data("indexeddb index unique flag is invalid")),
+                        };
+                        indexes.insert(
+                            index_name.clone(),
+                            IndexSpec {
+                                name: index_name,
+                                key_path,
+                                unique,
+                            },
+                        );
+                    }
+                }
                 stores.insert(
                     store_name,
                     ObjectStore {
@@ -994,6 +1763,7 @@ fn decode_indexeddb(
                         auto_increment,
                         next_key,
                         records: store_records,
+                        indexes,
                     },
                 );
             }
@@ -1318,5 +2088,291 @@ mod tests {
         );
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&valid);
+    }
+
+    #[test]
+    fn indexeddb_secondary_indexes_query_and_enforce_uniqueness() {
+        let db = IndexedDb::new();
+        db.open(
+            ORIGIN,
+            "app",
+            &[("people", StoreOptions::new().key_path("id"))],
+        )
+        .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p1"),
+            r#"{"id":"p1","role":"admin","team":{"name":"core"}}"#,
+        )
+        .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p2"),
+            r#"{"id":"p2","role":"user","team":{"name":"ops"}}"#,
+        )
+        .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p3"),
+            r#"{"id":"p3","role":"admin","team":{"name":"ops"}}"#,
+        )
+        .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p4"),
+            r#"{"id":"p4"}"#,
+        )
+        .unwrap();
+
+        let role = db
+            .create_index(ORIGIN, "app", "people", "by_role", "role", false)
+            .unwrap();
+        assert_eq!(role.key_path, "role");
+        assert_eq!(
+            db.create_index(ORIGIN, "app", "people", "by_role", "role", false),
+            Err(IndexedDbError::IndexExists("by_role".to_string()))
+        );
+        db.create_index(ORIGIN, "app", "people", "by_team", "team.name", false)
+            .unwrap();
+        let names: Vec<String> = db
+            .index_specs(ORIGIN, "app", "people")
+            .unwrap()
+            .iter()
+            .map(|spec| spec.name.clone())
+            .collect();
+        assert_eq!(names, vec!["by_role".to_string(), "by_team".to_string()]);
+
+        let admins: Vec<String> = db
+            .index_entries(
+                ORIGIN,
+                "app",
+                "people",
+                "by_role",
+                &KeyRange::only("admin"),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|(_, primary, _)| primary)
+            .collect();
+        assert_eq!(admins, vec!["p1".to_string(), "p3".to_string()]);
+        assert_eq!(
+            db.index_keys(
+                ORIGIN,
+                "app",
+                "people",
+                "by_team",
+                &KeyRange::lower_bound("ops", true)
+            )
+            .unwrap(),
+            vec!["ops".to_string(), "ops".to_string()]
+        );
+        assert_eq!(
+            db.index_count(
+                ORIGIN,
+                "app",
+                "people",
+                "by_team",
+                &KeyRange::bound("ops", "ops", true, true)
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.index_get(ORIGIN, "app", "people", "by_role", "user")
+                .unwrap()
+                .map(|(primary, _)| primary),
+            Some("p2".to_string())
+        );
+        assert!(db
+            .index_get(ORIGIN, "app", "people", "by_role", "ghost")
+            .unwrap()
+            .is_none());
+        let range = KeyRange::bound("core", "ops", false, true);
+        assert!(!range.contains("core"));
+        assert!(range.contains("ops"));
+        assert_eq!(
+            db.index_entries(
+                ORIGIN,
+                "app",
+                "people",
+                "by_team",
+                &KeyRange::upper_bound("core", false)
+            )
+            .unwrap()
+            .len(),
+            0
+        );
+
+        db.create_index(ORIGIN, "app", "people", "by_id", "id", true)
+            .unwrap();
+        assert!(matches!(
+            db.put(ORIGIN, "app", "people", Some("p5"), r#"{"id":"p1"}"#),
+            Err(IndexedDbError::Constraint(_))
+        ));
+        assert!(matches!(
+            db.create_index(ORIGIN, "app", "people", "by_role_unique", "role", true),
+            Err(IndexedDbError::Constraint(_))
+        ));
+        assert!(db
+            .delete_index(ORIGIN, "app", "people", "by_team")
+            .unwrap());
+        assert!(!db
+            .delete_index(ORIGIN, "app", "people", "by_team")
+            .unwrap());
+        assert_eq!(
+            db.index_entries(
+                ORIGIN,
+                "app",
+                "people",
+                "missing",
+                &KeyRange::default()
+            ),
+            Err(IndexedDbError::IndexNotFound("missing".to_string()))
+        );
+    }
+
+    #[test]
+    fn indexeddb_indexes_persist_and_host_functions_cross_the_seam() {
+        let db = IndexedDb::new();
+        db.open(ORIGIN, "app", &[("people", StoreOptions::new())])
+            .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p1"),
+            r#"{"role":"admin"}"#,
+        )
+        .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p2"),
+            r#"{"role":"user"}"#,
+        )
+        .unwrap();
+        db.create_index(ORIGIN, "app", "people", "by_role", "role", false)
+            .unwrap();
+
+        let path = temp_indexeddb_path("indexes");
+        db.save_to_path(&path).unwrap();
+        let loaded = IndexedDb::new();
+        loaded.load_from_path(&path).unwrap();
+        assert_eq!(
+            loaded.index_specs(ORIGIN, "app", "people").unwrap()[0].name,
+            "by_role"
+        );
+        assert_eq!(
+            loaded
+                .index_keys(
+                    ORIGIN,
+                    "app",
+                    "people",
+                    "by_role",
+                    &KeyRange::default()
+                )
+                .unwrap(),
+            vec!["admin".to_string(), "user".to_string()]
+        );
+        let _ = std::fs::remove_file(&path);
+
+        let mut runtime = RecordingRuntime::new();
+        db.install_host_functions(ORIGIN, &mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("IDBKeyRange")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("createIndex")));
+        assert!(runtime
+            .call_global(
+                "__jawn_idb_create_index",
+                &[
+                    "app".into(),
+                    "people".into(),
+                    "by_role".into(),
+                    "role".into(),
+                    false.into()
+                ]
+            )
+            .is_err());
+        runtime
+            .call_global(
+                "__jawn_idb_create_index",
+                &[
+                    "app".into(),
+                    "people".into(),
+                    "by_id".into(),
+                    "id".into(),
+                    false.into()
+                ],
+            )
+            .unwrap();
+        let specs = runtime
+            .call_global(
+                "__jawn_idb_index_specs",
+                &["app".into(), "people".into()],
+            )
+            .unwrap();
+        assert!(matches!(specs, JsValue::String(ref text) if text.contains("\"by_id\"")));
+        let entries = runtime
+            .call_global(
+                "__jawn_idb_index_entries",
+                &[
+                    "app".into(),
+                    "people".into(),
+                    "by_role".into(),
+                    JsValue::Null,
+                    JsValue::Null,
+                    true.into(),
+                    true.into()
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            entries,
+            JsValue::String(
+                r#"[["admin","p1","{\"role\":\"admin\"}"],["user","p2","{\"role\":\"user\"}"]]"#
+                    .into()
+            )
+        );
+        let count = runtime
+            .call_global(
+                "__jawn_idb_index_count",
+                &[
+                    "app".into(),
+                    "people".into(),
+                    "by_role".into(),
+                    "admin".into(),
+                    "admin".into(),
+                    true.into(),
+                    true.into()
+                ],
+            )
+            .unwrap();
+        assert_eq!(count, JsValue::Number(1.0));
+        let value = runtime
+            .call_global(
+                "__jawn_idb_index_get",
+                &[
+                    "app".into(),
+                    "people".into(),
+                    "by_role".into(),
+                    "user".into()
+                ],
+            )
+            .unwrap();
+        assert_eq!(value, JsValue::String(r#"{"role":"user"}"#.into()));
     }
 }

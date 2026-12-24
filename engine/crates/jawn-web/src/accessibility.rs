@@ -792,6 +792,294 @@ fn option_selected(dom: &Dom, id: NodeId) -> bool {
         .unwrap_or_else(|| dom.has_attr(id, "selected"))
 }
 
+const ATSPI_COMPONENT: &[&str] = &["component"];
+const ATSPI_TEXT: &[&str] = &["component", "text"];
+const ATSPI_ACTION: &[&str] = &["component", "action"];
+const ATSPI_ACTION_TEXT: &[&str] = &["component", "action", "text"];
+const ATSPI_EDITABLE: &[&str] = &["component", "text", "editabletext"];
+const ATSPI_EDITABLE_SELECTION: &[&str] =
+    &["component", "text", "editabletext", "selection"];
+const ATSPI_LINK: &[&str] = &["component", "action", "text", "hyperlink"];
+const ATSPI_SELECTION: &[&str] = &["component", "text", "selection"];
+const ATSPI_VALUE: &[&str] = &["component", "value"];
+const ATSPI_SWITCH: &[&str] = &["component", "action", "value"];
+const ATSPI_IMAGE: &[&str] = &["component", "image"];
+const ATSPI_TABLE: &[&str] = &["component", "table"];
+const ATSPI_DOCUMENT: &[&str] = &["component", "document"];
+
+impl Role {
+    /// The AT-SPI role name the Linux accessibility bus reports for this role.
+    pub fn atspi_role_name(self) -> &'static str {
+        match self {
+            Role::Document => "document web",
+            Role::Banner
+            | Role::Navigation
+            | Role::Main
+            | Role::ContentInfo
+            | Role::Region
+            | Role::Complementary
+            | Role::Search => "landmark",
+            Role::Form => "form",
+            Role::Heading => "heading",
+            Role::Link => "link",
+            Role::Button => "push button",
+            Role::TextBox | Role::SearchBox => "entry",
+            Role::CheckBox => "check box",
+            Role::RadioButton => "radio button",
+            Role::ComboBox => "combo box",
+            Role::ListBox => "list box",
+            Role::List => "list",
+            Role::ListItem | Role::Option => "list item",
+            Role::Image => "image",
+            Role::Paragraph => "paragraph",
+            Role::Table => "table",
+            Role::Row => "table row",
+            Role::Cell => "table cell",
+            Role::ColumnHeader => "column header",
+            Role::RowHeader => "row header",
+            Role::Group | Role::RowGroup => "grouping",
+            Role::Separator => "separator",
+            Role::Dialog => "dialog",
+            Role::Slider => "slider",
+            Role::ProgressBar => "progress bar",
+            Role::Switch => "toggle button",
+            Role::Tab => "page tab",
+            Role::TabPanel => "panel",
+            Role::Toolbar => "tool bar",
+            Role::MenuItem => "menu item",
+            Role::Alert => "alert",
+            Role::Status => "status bar",
+            Role::Note => "comment",
+            Role::Article => "article",
+            Role::TabList => "page tab list",
+            Role::Menu => "menu",
+            Role::MenuBar => "menu bar",
+            Role::Tooltip => "tool tip",
+            Role::Tree => "tree",
+            Role::TreeItem => "tree item",
+            Role::Generic => "filler",
+            Role::Text => "text",
+        }
+    }
+
+    /// The AT-SPI interfaces this role exposes to the Linux accessibility bus.
+    pub fn atspi_interfaces(self) -> &'static [&'static str] {
+        match self {
+            Role::Document => ATSPI_DOCUMENT,
+            Role::Link => ATSPI_LINK,
+            Role::Button | Role::CheckBox | Role::RadioButton | Role::MenuItem
+            | Role::TreeItem | Role::Tab | Role::Option => ATSPI_ACTION_TEXT,
+            Role::TextBox | Role::SearchBox => ATSPI_EDITABLE,
+            Role::ComboBox => ATSPI_EDITABLE_SELECTION,
+            Role::ListBox => ATSPI_SELECTION,
+            Role::Slider | Role::ProgressBar => ATSPI_VALUE,
+            Role::Switch => ATSPI_SWITCH,
+            Role::Image => ATSPI_IMAGE,
+            Role::Table => ATSPI_TABLE,
+            Role::Heading
+            | Role::Paragraph
+            | Role::Cell
+            | Role::ColumnHeader
+            | Role::RowHeader
+            | Role::ListItem
+            | Role::Tooltip
+            | Role::Status
+            | Role::Alert
+            | Role::Note
+            | Role::Text => ATSPI_TEXT,
+            Role::Row => ATSPI_ACTION,
+            _ => ATSPI_COMPONENT,
+        }
+    }
+
+    /// The Android widget class an `AccessibilityNodeInfo` reports for this role.
+    pub fn android_class_name(self) -> &'static str {
+        match self {
+            Role::Document => "android.webkit.WebView",
+            Role::Button | Role::MenuItem | Role::Tab | Role::TreeItem => {
+                "android.widget.Button"
+            }
+            Role::TextBox | Role::SearchBox => "android.widget.EditText",
+            Role::CheckBox => "android.widget.CheckBox",
+            Role::RadioButton => "android.widget.RadioButton",
+            Role::Switch => "android.widget.Switch",
+            Role::ComboBox => "android.widget.Spinner",
+            Role::List | Role::ListBox => "android.widget.ListView",
+            Role::ListItem | Role::Option => "android.widget.TextView",
+            Role::Image => "android.widget.ImageView",
+            Role::Slider => "android.widget.SeekBar",
+            Role::ProgressBar => "android.widget.ProgressBar",
+            Role::TabList => "android.widget.TabWidget",
+            Role::Table => "android.widget.TableLayout",
+            Role::Row => "android.widget.TableRow",
+            Role::Heading
+            | Role::Paragraph
+            | Role::Link
+            | Role::Cell
+            | Role::ColumnHeader
+            | Role::RowHeader
+            | Role::Tooltip
+            | Role::Status
+            | Role::Alert
+            | Role::Note
+            | Role::Separator
+            | Role::Text => "android.widget.TextView",
+            Role::Banner
+            | Role::Navigation
+            | Role::Main
+            | Role::ContentInfo
+            | Role::Region
+            | Role::Form
+            | Role::Complementary
+            | Role::Search
+            | Role::Article
+            | Role::Group
+            | Role::RowGroup
+            | Role::TabPanel
+            | Role::Menu
+            | Role::MenuBar
+            | Role::Toolbar
+            | Role::Tree => "android.view.ViewGroup",
+            Role::Generic | Role::Dialog => "android.view.View",
+        }
+    }
+}
+
+fn snapshot_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+impl AccessibilityNode {
+    /// Serialize this node and its subtree as an AT-SPI-style snapshot for the
+    /// Linux accessibility host shell: stable handles, role names, interfaces,
+    /// names/descriptions, state names and children.
+    pub fn atspi_snapshot_json(&self) -> String {
+        let mut next_id = 1usize;
+        self.atspi_node_json(&mut next_id)
+    }
+
+    fn atspi_node_json(&self, next_id: &mut usize) -> String {
+        let id = *next_id;
+        *next_id += 1;
+        let mut states: Vec<&'static str> = Vec::new();
+        if !self.disabled {
+            states.push("enabled");
+        }
+        if self.focusable {
+            states.push("focusable");
+        }
+        if self.focused {
+            states.push("focused");
+        }
+        if self.checked.is_some() {
+            states.push("checkable");
+        }
+        if self.checked == Some(true) {
+            states.push("checked");
+        }
+        if self.selected == Some(true) {
+            states.push("selected");
+        }
+        if self.expanded == Some(true) {
+            states.push("expanded");
+        }
+        if self.pressed == Some(true) {
+            states.push("pressed");
+        }
+        if self.invalid == Some(true) {
+            states.push("invalid");
+        }
+        if self.required {
+            states.push("required");
+        }
+        if self.readonly {
+            states.push("read-only");
+        }
+        states.push("showing");
+        let interfaces = self
+            .role
+            .atspi_interfaces()
+            .iter()
+            .map(|name| snapshot_quote(name))
+            .collect::<Vec<_>>()
+            .join(",");
+        let state_json = states
+            .iter()
+            .map(|name| snapshot_quote(name))
+            .collect::<Vec<_>>()
+            .join(",");
+        let children = self
+            .children
+            .iter()
+            .map(|child| child.atspi_node_json(next_id))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"id\":{id},\"role\":{},\"interfaces\":[{interfaces}],\"name\":{},\"description\":{},\"states\":[{state_json}],\"children\":[{children}]}}",
+            snapshot_quote(self.role.atspi_role_name()),
+            snapshot_quote(&self.name),
+            snapshot_quote(&self.description),
+        )
+    }
+
+    /// Serialize this node and its subtree as an Android `AccessibilityNodeInfo`
+    /// snapshot (`className`, visible text, content description, clickable,
+    /// editable, checkable/checked, enabled, focusable/focused, selected,
+    /// scrollable and children).
+    pub fn android_snapshot_json(&self) -> String {
+        self.android_node_json()
+    }
+
+    fn android_node_json(&self) -> String {
+        let clickable = self.role.atspi_interfaces().contains(&"action");
+        let editable = matches!(self.role, Role::TextBox | Role::SearchBox | Role::ComboBox);
+        let text = if editable {
+            self.value.clone().unwrap_or_else(|| self.name.clone())
+        } else {
+            self.name.clone()
+        };
+        let scrollable = matches!(
+            self.role,
+            Role::List | Role::ListBox | Role::Table | Role::Tree | Role::TabList
+        );
+        let children = self
+            .children
+            .iter()
+            .map(|child| child.android_node_json())
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"className\":{},\"text\":{},\"contentDescription\":{},\"clickable\":{},\"editable\":{},\"checkable\":{},\"checked\":{},\"enabled\":{},\"focusable\":{},\"focused\":{},\"selected\":{},\"scrollable\":{},\"children\":[{children}]}}",
+            snapshot_quote(self.role.android_class_name()),
+            snapshot_quote(&text),
+            snapshot_quote(&self.description),
+            clickable,
+            editable,
+            self.checked.is_some(),
+            self.checked.unwrap_or(false),
+            !self.disabled,
+            self.focusable,
+            self.focused,
+            self.selected.unwrap_or(false),
+            scrollable,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1098,5 +1386,94 @@ mod tests {
         assert!(activate_accessibility_node(&mut dom, button));
         let disabled = dom.get_element_by_id("off").unwrap();
         assert!(!activate_accessibility_node(&mut dom, disabled));
+    }
+
+    #[test]
+    fn atspi_roles_and_interfaces_cover_the_tree() {
+        assert_eq!(Role::Button.atspi_role_name(), "push button");
+        assert_eq!(Role::TextBox.atspi_role_name(), "entry");
+        assert_eq!(Role::Heading.atspi_role_name(), "heading");
+        assert_eq!(Role::Link.atspi_role_name(), "link");
+        assert_eq!(Role::Document.atspi_role_name(), "document web");
+        assert_eq!(Role::Banner.atspi_role_name(), "landmark");
+        assert_eq!(Role::Slider.atspi_role_name(), "slider");
+        assert_eq!(Role::Switch.atspi_role_name(), "toggle button");
+        assert!(Role::Button.atspi_interfaces().contains(&"action"));
+        assert!(Role::Button.atspi_interfaces().contains(&"text"));
+        assert!(Role::Button.atspi_interfaces().contains(&"component"));
+        assert!(Role::TextBox.atspi_interfaces().contains(&"editabletext"));
+        assert!(Role::Link.atspi_interfaces().contains(&"hyperlink"));
+        assert!(Role::Slider.atspi_interfaces().contains(&"value"));
+        assert!(Role::Image.atspi_interfaces().contains(&"image"));
+        assert!(Role::Table.atspi_interfaces().contains(&"table"));
+        assert!(Role::Document.atspi_interfaces().contains(&"document"));
+        assert_eq!(Role::TextBox.android_class_name(), "android.widget.EditText");
+        assert_eq!(Role::Button.android_class_name(), "android.widget.Button");
+        assert_eq!(Role::Slider.android_class_name(), "android.widget.SeekBar");
+    }
+
+    #[test]
+    fn atspi_snapshot_serializes_roles_states_and_children() {
+        let dom = Dom::parse(
+            "<html><body><button id=\"go\">Go</button>\
+             <button id=\"off\" disabled>Off</button>\
+             <a id=\"link\" href=\"/x\">Docs</a>\
+             <input id=\"name\" value=\"Ada\" aria-label=\"Name\">\
+             <input id=\"agree\" type=\"checkbox\" checked aria-label=\"Agree\"></body></html>",
+        );
+        let snapshot = build_accessibility_tree(&dom).atspi_snapshot_json();
+        assert!(snapshot.contains("\"id\":1"), "root gets handle 1: {snapshot}");
+        assert!(snapshot.contains("\"role\":\"document web\""), "{snapshot}");
+        assert!(snapshot.contains("\"role\":\"push button\""), "{snapshot}");
+        assert!(snapshot.contains("\"name\":\"Go\""), "{snapshot}");
+        assert!(
+            snapshot.contains("\"interfaces\":[\"component\",\"action\",\"text\"]"),
+            "{snapshot}"
+        );
+        assert!(snapshot.contains("\"role\":\"link\""), "{snapshot}");
+        assert!(snapshot.contains("\"hyperlink\""), "{snapshot}");
+        assert!(snapshot.contains("\"role\":\"entry\""), "{snapshot}");
+        assert!(snapshot.contains("\"editabletext\""), "{snapshot}");
+        assert!(snapshot.contains("\"role\":\"check box\""), "{snapshot}");
+        assert!(snapshot.contains("\"checkable\""), "{snapshot}");
+        assert!(snapshot.contains("\"checked\""), "{snapshot}");
+        assert!(snapshot.contains("\"showing\""), "{snapshot}");
+        let off = Dom::parse("<html><body><button disabled>Off</button></body></html>");
+        let off_json = build_accessibility_tree(&off).atspi_snapshot_json();
+        assert!(
+            off_json.contains("\"name\":\"Off\",\"description\":\"\",\"states\":[\"showing\"]"),
+            "disabled button has no enabled state: {off_json}"
+        );
+        let escaped = Dom::parse("<html><body><button aria-label='a \"b\" c'>x</button></body></html>");
+        let escaped_json = build_accessibility_tree(&escaped).atspi_snapshot_json();
+        assert!(escaped_json.contains("a \\\"b\\\" c"), "{escaped_json}");
+    }
+
+    #[test]
+    fn android_snapshot_maps_widgets_and_properties() {
+        let dom = Dom::parse(
+            "<html><body><input id=\"name\" value=\"Ada\" aria-label=\"Name\">\
+             <button id=\"go\">Go</button>\
+             <input id=\"agree\" type=\"checkbox\" checked aria-label=\"Agree\">\
+             <ul role=\"list\" aria-label=\"Items\"><li>One</li></ul>\
+             <div title=\"Tip\" id=\"tip\">Body</div></body></html>",
+        );
+        let snapshot = build_accessibility_tree(&dom).android_snapshot_json();
+        assert!(snapshot.contains("\"className\":\"android.webkit.WebView\""), "{snapshot}");
+        assert!(snapshot.contains("\"className\":\"android.widget.EditText\""), "{snapshot}");
+        assert!(snapshot.contains("\"className\":\"android.widget.Button\""), "{snapshot}");
+        assert!(snapshot.contains("\"className\":\"android.widget.CheckBox\""), "{snapshot}");
+        assert!(snapshot.contains("\"className\":\"android.widget.ListView\""), "{snapshot}");
+        assert!(snapshot.contains("\"className\":\"android.widget.TextView\""), "{snapshot}");
+        assert!(snapshot.contains("\"text\":\"Ada\""), "{snapshot}");
+        assert!(snapshot.contains("\"editable\":true"), "{snapshot}");
+        assert!(snapshot.contains("\"clickable\":true"), "{snapshot}");
+        assert!(snapshot.contains("\"checkable\":true"), "{snapshot}");
+        assert!(snapshot.contains("\"checked\":true"), "{snapshot}");
+        assert!(snapshot.contains("\"scrollable\":true"), "{snapshot}");
+        assert!(snapshot.contains("\"contentDescription\":\"Tip\""), "{snapshot}");
+        let off = Dom::parse("<html><body><button disabled>Off</button></body></html>");
+        let off_json = build_accessibility_tree(&off).android_snapshot_json();
+        assert!(off_json.contains("\"enabled\":false"), "{off_json}");
     }
 }

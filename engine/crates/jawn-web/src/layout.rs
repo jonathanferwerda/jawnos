@@ -44,6 +44,7 @@ pub fn render_scene(
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
+        positioned: None,
         recorder: BoxRecorder::disabled(),
     };
     let root_style = ComputedStyle::initial();
@@ -88,6 +89,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
+        positioned: None,
         recorder: BoxRecorder::disabled(),
     };
     let root_style = ComputedStyle::initial();
@@ -345,6 +347,7 @@ pub fn layout_element_boxes(
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
+        positioned: None,
         recorder,
     };
     let mut nodes = Vec::new();
@@ -389,7 +392,19 @@ struct Layout<'a> {
     floats: RefCell<FloatContext>,
     /// Marker text for the next list item laid out.
     pending_marker: Option<String>,
+    /// Nearest positioned ancestor's content box for absolute descendants.
+    positioned: Option<PositionedBlock>,
     recorder: BoxRecorder,
+}
+
+/// The content box of the nearest positioned ancestor (`position: relative` or
+/// `absolute`), which is the containing block for absolute descendants.
+#[derive(Clone, Copy, Debug)]
+struct PositionedBlock {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: Option<i32>,
 }
 
 /// One floated box in absolute scene coordinates.
@@ -884,21 +899,25 @@ impl<'a> Layout<'a> {
                         continue;
                     }
                     if matches!(style.position, Position::Absolute | Position::Fixed) {
-                        let atomic = self.inline_block_atomic(element, ancestors, &style, width);
-                        let vertical_basis = parent_style.height.unwrap_or(width);
+                        let (cx, cy, cw, ch) = match (style.position, self.positioned) {
+                            (Position::Absolute, Some(block)) => {
+                                (block.x, block.y, block.width, block.height)
+                            }
+                            _ => (x, y, width, parent_style.height),
+                        };
+                        let atomic = self.inline_block_atomic(element, ancestors, &style, cw);
+                        let vertical_basis = ch.unwrap_or(cw);
                         let ax = if let Some(left) = style.left {
-                            x + resolve_length(left, width)
+                            cx + resolve_length(left, cw)
                         } else if let Some(right) = style.right {
-                            x + width
-                                - resolve_length(right, width)
-                                - atomic.width
+                            cx + cw - resolve_length(right, cw) - atomic.width
                         } else {
                             x
                         };
                         let ay = if let Some(top) = style.top {
-                            y + resolve_length(top, vertical_basis)
+                            cy + resolve_length(top, vertical_basis)
                         } else if let Some(bottom) = style.bottom {
-                            y + parent_style.height.unwrap_or(0)
+                            cy + ch.unwrap_or(0)
                                 - resolve_length(bottom, vertical_basis)
                                 - atomic.height
                         } else {
@@ -1149,6 +1168,15 @@ impl<'a> Layout<'a> {
         let box_x = x + margin_left;
         let content_x = box_x + border.left + padding.left;
         let content_y = box_y + border.top + padding.top;
+        let saved_positioned = self.positioned;
+        if matches!(style.position, Position::Relative | Position::Absolute) {
+            self.positioned = Some(PositionedBlock {
+                x: content_x,
+                y: content_y,
+                width: content_width,
+                height: declared_height,
+            });
+        }
         let mut children = Vec::new();
         let content_height = if let Some(label) = control_label(element) {
             let mut height = 0;
@@ -1488,6 +1516,7 @@ impl<'a> Layout<'a> {
                 node.color.a = ((node.color.a as i32 * opacity) / 100) as u8;
             }
         }
+        self.positioned = saved_positioned;
         margin.top + box_height + margin.bottom
     }
 
@@ -1522,7 +1551,10 @@ impl<'a> Layout<'a> {
         // floats do not narrow its inner lines.
         self.recorder.begin_scope();
         let saved = self.floats.replace(FloatContext::new());
+        let saved_positioned = self.positioned;
+        self.positioned = None;
         let outer_height = self.layout_block(element, &sized, &next, 0, 0, basis, &mut nodes);
+        self.positioned = saved_positioned;
         self.floats.replace(saved);
         let mut boxes = self.recorder.end_scope();
         if style.position == Position::Relative {
@@ -1556,6 +1588,7 @@ impl<'a> Layout<'a> {
             vertical_align: style.vertical_align,
             nodes,
             boxes,
+            span: None,
         }
     }
 
@@ -2543,6 +2576,11 @@ impl<'a> Layout<'a> {
             return;
         }
         let span = spans.len();
+        let (offset_x, offset_y) = if style.position == Position::Relative {
+            relative_offset(style, basis)
+        } else {
+            (0, 0)
+        };
         spans.push(InlineSpan {
             background: style.background,
             border: style.border,
@@ -2552,6 +2590,8 @@ impl<'a> Layout<'a> {
             color: style.color,
             visible: style.visibility == Visibility::Visible,
             parent,
+            offset_x,
+            offset_y,
         });
         let mut next = ancestors.to_vec();
         next.push(element);
@@ -2575,12 +2615,13 @@ impl<'a> Layout<'a> {
                         continue;
                     }
                     if child_style.display == Display::InlineBlock {
-                        let atomic = self.inline_block_atomic(
+                        let mut atomic = self.inline_block_atomic(
                             child_element,
                             &next,
                             &child_style,
                             basis,
                         );
+                        atomic.span = Some(span);
                         out.push(InlineItem::Atomic(atomic));
                         continue;
                     }
@@ -2622,6 +2663,7 @@ struct InlineAtomic {
     vertical_align: VerticalAlign,
     nodes: Vec<Node>,
     boxes: Vec<(usize, Rect)>,
+    span: Option<usize>,
 }
 
 struct InlineSpan {
@@ -2633,6 +2675,8 @@ struct InlineSpan {
     color: Color,
     visible: bool,
     parent: Option<usize>,
+    offset_x: i32,
+    offset_y: i32,
 }
 
 struct Piece {
@@ -2826,10 +2870,11 @@ impl LineState {
             }
             let padding = inline.padding;
             let border = inline.border;
-            let box_x = min_x - padding.left - border.left;
+            let (offset_x, offset_y) = span_offset(spans, span);
+            let box_x = min_x - padding.left - border.left + offset_x;
             let box_width =
                 (max_x - min_x) + padding.left + padding.right + border.left + border.right;
-            let box_y = y - padding.top - border.top;
+            let box_y = y - padding.top - border.top + offset_y;
             let box_height =
                 line_height + padding.top + padding.bottom + border.top + border.bottom;
             if let Some(background) = inline.background {
@@ -2859,15 +2904,19 @@ impl LineState {
                     VerticalAlign::Middle => ((line_height - piece.height) / 2).max(0),
                     VerticalAlign::Top | VerticalAlign::Baseline => 0,
                 };
+                let (offset_x, offset_y) = piece
+                    .span
+                    .map(|span| span_offset(spans, span))
+                    .unwrap_or((0, 0));
                 if let Some(boxes) = piece.boxes.take() {
-                    recorder.merge_shifted(boxes, start, y + align_offset);
+                    recorder.merge_shifted(boxes, start + offset_x, y + align_offset + offset_y);
                 }
                 if let Some(nodes) = piece.nodes.take() {
                     for mut node in nodes {
                         let bounds = node.bounds;
                         node.bounds = Rect::new(
-                            bounds.x + start,
-                            bounds.y + y + align_offset,
+                            bounds.x + start + offset_x,
+                            bounds.y + y + align_offset + offset_y,
                             bounds.width,
                             bounds.height,
                         );
@@ -2882,28 +2931,59 @@ impl LineState {
             if !piece.visible {
                 continue;
             }
-            let bounds = Rect::new(start, y, piece.width.max(1), piece.scale * GLYPH_HEIGHT);
+            let (offset_x, offset_y) = piece
+                .span
+                .map(|span| span_offset(spans, span))
+                .unwrap_or((0, 0));
+            let text_x = start + offset_x;
+            let text_y = y + offset_y;
+            let bounds = Rect::new(
+                text_x,
+                text_y,
+                piece.width.max(1),
+                piece.scale * GLYPH_HEIGHT,
+            );
             out.push(Node::text(bounds, &piece.text, piece.color, piece.scale));
             let scale = piece.scale.max(1);
             let width = piece.width.max(1);
             if piece.decoration.underline {
                 out.push(Node::fill(
-                    Rect::new(start, y + GLYPH_HEIGHT * scale, width, scale),
+                    Rect::new(text_x, text_y + GLYPH_HEIGHT * scale, width, scale),
                     piece.color,
                 ));
             }
             if piece.decoration.line_through {
                 out.push(Node::fill(
-                    Rect::new(start, y + (GLYPH_HEIGHT / 2) * scale, width, scale),
+                    Rect::new(
+                        text_x,
+                        text_y + (GLYPH_HEIGHT / 2) * scale,
+                        width,
+                        scale,
+                    ),
                     piece.color,
                 ));
             }
             if piece.decoration.overline {
-                out.push(Node::fill(Rect::new(start, y, width, scale), piece.color));
+                out.push(Node::fill(
+                    Rect::new(text_x, text_y, width, scale),
+                    piece.color,
+                ));
             }
         }
         line_height
     }
+}
+
+fn span_offset(spans: &[InlineSpan], index: usize) -> (i32, i32) {
+    let mut dx = 0;
+    let mut dy = 0;
+    let mut current = Some(index);
+    while let Some(span) = current {
+        dx += spans[span].offset_x;
+        dy += spans[span].offset_y;
+        current = spans[span].parent;
+    }
+    (dx, dy)
 }
 
 fn span_depth(spans: &[InlineSpan], index: usize) -> usize {
@@ -3285,6 +3365,7 @@ fn layout_inline_flow(
                         vertical_align: atomic.vertical_align,
                         nodes: atomic.nodes.clone(),
                         boxes: atomic.boxes.clone(),
+                        span: atomic.span,
                     },
                     line_width,
                     &mut current,
@@ -3483,7 +3564,7 @@ fn emit_atomic(
         color: Color::BLACK,
         scale: 1,
         width: atomic.width,
-        span: None,
+        span: atomic.span,
         decoration: TextDecoration::default(),
         vertical_align: atomic.vertical_align,
         height: atomic.height,
@@ -5356,5 +5437,57 @@ mod tests {
         );
         let frame = render_frame(&document, &sheet, 10, 8);
         assert_eq!(frame.pixel(1, 1), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn nested_positioned_ancestor_is_the_absolute_containing_block() {
+        let document = parse(
+            "<div class=\"outer\"><div class=\"middle\"><div class=\"abs\"></div></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".outer { position: relative; width: 200px; height: 100px; padding: 10px; } \
+             .middle { margin-left: 30px; margin-top: 15px; padding: 5px; height: 50px; } \
+             .abs { position: absolute; left: 5px; top: 7px; width: 30px; height: 20px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 240, 160);
+        // The containing block is .outer's content box at (10, 10), not the
+        // static .middle, so the box lands at (15, 17).
+        assert_eq!(frame.pixel(15, 17), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(44, 36), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(14, 17), Color::WHITE);
+        assert_eq!(frame.pixel(45, 37), Color::WHITE);
+        assert_eq!(frame.pixel(50, 37), Color::WHITE);
+    }
+
+    #[test]
+    fn inline_relative_offset_shifts_text_without_moving_the_line() {
+        let control_doc = parse("<p><span>Shift</span> tail</p>");
+        let shifted_doc = parse("<p><span class=\"shift\">Shift</span> tail</p>");
+        let control = StyleSheet::parse("span { }");
+        let sheet = StyleSheet::parse(
+            ".shift { position: relative; left: 10px; top: 4px; background: #ff0000; }",
+        );
+        let control_texts = scene_text_nodes(&render_scene(&control_doc, &control, 200, 30));
+        let shifted_texts = scene_text_nodes(&render_scene(&shifted_doc, &sheet, 200, 30));
+        let find = |texts: &[(Rect, String, Color, i32)], name: &str| {
+            texts.iter().find(|node| node.1 == name).unwrap().0
+        };
+        let control_shift = find(&control_texts, "Shift");
+        let control_tail = find(&control_texts, "tail");
+        let shifted_shift = find(&shifted_texts, "Shift");
+        let shifted_tail = find(&shifted_texts, "tail");
+        assert_eq!(shifted_shift.x, control_shift.x + 10);
+        assert_eq!(shifted_shift.y, control_shift.y + 4);
+        assert_eq!(
+            shifted_tail.x, control_tail.x,
+            "following text keeps its line position"
+        );
+        assert_eq!(shifted_tail.y, control_tail.y);
+        let frame = render_frame(&shifted_doc, &sheet, 200, 30);
+        // The span's background box moved with its run (below the glyphs).
+        assert_eq!(
+            frame.pixel(shifted_shift.x, shifted_shift.y + 7),
+            Color::rgba(255, 0, 0, 255)
+        );
     }
 }

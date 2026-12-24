@@ -1558,3 +1558,42 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   startup crash count across restarts; `UpdateError::InvalidState` names bad
   records and mismatched staged manifests. Tests: crate `update` tests and
   `t/2139-jawn-web-a6-slices-6.t`.
+## 23. A3/A9/A5/A2 next five slices landed 2026-12-24
+
+- **A9 AT-SPI and Android accessibility bridge landed 2026-12-24:**
+  `src/accessibility.rs` adds `Role::atspi_role_name`/`atspi_interfaces`/
+  `android_class_name` and `AccessibilityNode::atspi_snapshot_json`/
+  `android_snapshot_json` for the Linux AT-SPI and Android accessibility host
+  shells. Tests: `atspi_roles_and_interfaces_cover_the_tree`,
+  `atspi_snapshot_serializes_roles_states_and_children`,
+  `android_snapshot_maps_widgets_and_properties` and
+  `t/2145-jawn-web-next-five.t`.
+- **A5 IndexedDB secondary indexes and key ranges landed 2026-12-24:**
+  `src/indexeddb.rs` adds `IndexSpec`/`KeyRange`, index creation/query/delete,
+  unique-index enforcement, JSON key-path extraction, JWIDB2 persistence and
+  `IDBKeyRange`/`createIndex`/`index(name)` shim support. Tests:
+  `indexeddb_secondary_indexes_query_and_enforce_uniqueness`,
+  `indexeddb_indexes_persist_and_host_functions_cross_the_seam` and
+  `t/2145-jawn-web-next-five.t`.
+- **A5 WebAuthn attestation object and packed self-attestation landed
+  2026-12-24:** `src/webauthn.rs` adds CBOR attestation-object and
+  authenticator-data parsing, `verify_none`/`verify_packed_self`, DER/COSE
+  parsing and a dependency-free ES256 verifier validated against the RFC 6979
+  vector. Tests: `es256_verifies_the_rfc6979_vector_and_rejects_tampering`,
+  `attestation_object_parses_auth_data_and_packed_statement`,
+  `packed_self_attestation_verifies_the_signature_over_auth_data` and
+  `t/2145-jawn-web-next-five.t`.
+- **A3 nested positioned ancestors and inline relative offsets landed
+  2026-12-24:** `src/layout.rs` resolves absolute descendants against the
+  nearest positioned ancestor's content box and applies relative offsets to
+  inline spans, their text/decorations, span boxes and inline atoms. Tests:
+  `nested_positioned_ancestor_is_the_absolute_containing_block`,
+  `inline_relative_offset_shifts_text_without_moving_the_line` and
+  `t/2145-jawn-web-next-five.t`.
+- **A2/A3 CSS :has(), :focus-within, :focus-visible and :placeholder-shown
+  landed 2026-12-24:** `src/css.rs` parses the pseudo-classes (`:has()` with
+  descendant and direct-child forms, specificity like `:is`) and matches them
+  against the parsed tree and the live DOM (`src/dom.rs`). Tests:
+  `parses_and_matches_has_focus_within_and_placeholder_shown`,
+  `focus_within_and_has_follow_the_live_dom` and
+  `t/2145-jawn-web-next-five.t`.

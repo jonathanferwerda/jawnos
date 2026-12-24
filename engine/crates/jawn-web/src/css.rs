@@ -64,6 +64,26 @@ pub trait SelectorTarget {
         false
     }
 
+    /// `:focus-within`: this element or one of its descendants has focus.
+    fn is_focus_within(&self) -> bool {
+        self.is_focused()
+    }
+
+    /// `:focus-visible`: focus that should show an indicator.
+    fn is_focus_visible(&self) -> bool {
+        self.is_focused()
+    }
+
+    /// `:placeholder-shown`: an empty text field showing its placeholder.
+    fn is_placeholder_shown(&self) -> bool {
+        false
+    }
+
+    /// `:has(<compound>)`: a descendant (or direct child) matches `compound`.
+    fn has_descendant_matching(&self, _compound: &CompoundSelector, _direct_child: bool) -> bool {
+        false
+    }
+
     /// `:valid` / `:invalid`: `Some(true)`/`Some(false)` for a validated
     /// control or form, `None` when constraint validation does not apply.
     fn validity(&self) -> Option<bool> {
@@ -189,6 +209,19 @@ impl SelectorTarget for Element {
         crate::forms::control_range_status(&self.tag, &kind, &value, checked, |name| {
             self.attr(name).map(|value| value.to_string())
         })
+    }
+
+    fn is_placeholder_shown(&self) -> bool {
+        match self.tag.as_str() {
+            "input" => {
+                self.attr("placeholder").is_some()
+                    && self.attr("value").map_or(true, |value| value.is_empty())
+            }
+            "textarea" => {
+                self.attr("placeholder").is_some() && self.text_content().is_empty()
+            }
+            _ => false,
+        }
     }
 }
 
@@ -323,11 +356,18 @@ pub enum PseudoClass {
     NthLastOfType(AnPlusB),
     Empty,
     Focus,
+    FocusWithin,
+    FocusVisible,
+    PlaceholderShown,
     Valid,
     Invalid,
     Not(Box<CompoundSelector>),
     Is(Vec<CompoundSelector>),
     Where(Vec<CompoundSelector>),
+    Has {
+        direct: bool,
+        selectors: Vec<CompoundSelector>,
+    },
     Lang(Vec<String>),
 }
 
@@ -365,6 +405,9 @@ impl PseudoClass {
                 .map_or(false, |(index, count)| nth.matches(count - index + 1)),
             PseudoClass::Empty => element.is_empty(),
             PseudoClass::Focus => element.is_focused(),
+            PseudoClass::FocusWithin => element.is_focus_within(),
+            PseudoClass::FocusVisible => element.is_focus_visible(),
+            PseudoClass::PlaceholderShown => element.is_placeholder_shown(),
             PseudoClass::Valid => element.validity() == Some(true),
             PseudoClass::Invalid => element.validity() == Some(false),
             PseudoClass::Required => element.is_required(),
@@ -378,6 +421,9 @@ impl PseudoClass {
             PseudoClass::Is(list) | PseudoClass::Where(list) => {
                 list.iter().any(|compound| compound.matches(element))
             }
+            PseudoClass::Has { direct, selectors } => selectors
+                .iter()
+                .any(|compound| element.has_descendant_matching(compound, *direct)),
             PseudoClass::Lang(languages) => element.language().map_or(false, |tag| {
                 let lower = tag.trim().to_ascii_lowercase();
                 languages
@@ -391,6 +437,11 @@ impl PseudoClass {
         match self {
             PseudoClass::Not(inner) => inner.specificity(),
             PseudoClass::Is(list) => list
+                .iter()
+                .map(CompoundSelector::specificity)
+                .max()
+                .unwrap_or(0),
+            PseudoClass::Has { selectors, .. } => selectors
                 .iter()
                 .map(CompoundSelector::specificity)
                 .max()
@@ -768,6 +819,60 @@ impl SelectorTarget for ElementTreeTarget<'_> {
         }
         tree_control_validity(self.element, self.ancestors)
     }
+
+    fn is_placeholder_shown(&self) -> bool {
+        match self.element.tag.as_str() {
+            "input" => {
+                self.element.attr("placeholder").is_some()
+                    && self
+                        .element
+                        .attr("value")
+                        .map_or(true, |value| value.is_empty())
+            }
+            "textarea" => {
+                self.element.attr("placeholder").is_some()
+                    && self.element.text_content().is_empty()
+            }
+            _ => false,
+        }
+    }
+
+    fn has_descendant_matching(&self, compound: &CompoundSelector, direct_child: bool) -> bool {
+        if direct_child {
+            let mut child_ancestors: Vec<&Element> = self.ancestors.to_vec();
+            child_ancestors.push(self.element);
+            return element_children(self.element).iter().any(|child| {
+                let target = ElementTreeTarget {
+                    element: child,
+                    ancestors: &child_ancestors,
+                };
+                compound.matches(&target)
+            });
+        }
+        tree_has_descendant(self.element, self.ancestors, compound)
+    }
+}
+
+fn tree_has_descendant(
+    element: &Element,
+    ancestors: &[&Element],
+    compound: &CompoundSelector,
+) -> bool {
+    let mut child_ancestors: Vec<&Element> = ancestors.to_vec();
+    child_ancestors.push(element);
+    for child in element_children(element) {
+        let target = ElementTreeTarget {
+            element: child,
+            ancestors: &child_ancestors,
+        };
+        if compound.matches(&target) {
+            return true;
+        }
+        if tree_has_descendant(child, &child_ancestors, compound) {
+            return true;
+        }
+    }
+    false
 }
 
 fn tree_control_validity(element: &Element, ancestors: &[&Element]) -> Option<bool> {
@@ -1461,6 +1566,24 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
                     PseudoClass::Where(list)
                 });
                 index = close + 1;
+            } else if name == "has" {
+                if index >= bytes.len() || bytes[index] != b'(' {
+                    return None;
+                }
+                let close = find_matching_paren(word, index)?;
+                let argument = word[index + 1..close].trim();
+                let (direct, rest) = match argument.strip_prefix('>') {
+                    Some(rest) => (true, rest.trim()),
+                    None => {
+                        if argument.starts_with('+') || argument.starts_with('~') {
+                            return None;
+                        }
+                        (false, argument)
+                    }
+                };
+                let selectors = parse_compound_list(rest)?;
+                selector.pseudos.push(PseudoClass::Has { direct, selectors });
+                index = close + 1;
             } else if name == "lang" {
                 if index >= bytes.len() || bytes[index] != b'(' {
                     return None;
@@ -1505,6 +1628,9 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
                     "only-of-type" => PseudoClass::OnlyOfType,
                     "empty" => PseudoClass::Empty,
                     "focus" => PseudoClass::Focus,
+                    "focus-within" => PseudoClass::FocusWithin,
+                    "focus-visible" => PseudoClass::FocusVisible,
+                    "placeholder-shown" => PseudoClass::PlaceholderShown,
                     "valid" => PseudoClass::Valid,
                     "invalid" => PseudoClass::Invalid,
                     "required" => PseudoClass::Required,
@@ -2163,5 +2289,108 @@ mod tests {
         assert!(!Selector::parse("p:lang(fr)")
             .unwrap()
             .matches_tree(inherited, &ancestors));
+    }
+
+    #[test]
+    fn parses_and_matches_has_focus_within_and_placeholder_shown() {
+        assert!(matches!(
+            Selector::parse("div:has(span.mark)").unwrap().parts[0].pseudos[0],
+            PseudoClass::Has { direct: false, .. }
+        ));
+        assert!(matches!(
+            Selector::parse("ul:has(> li.active)")
+                .unwrap()
+                .parts[0]
+                .pseudos[0],
+            PseudoClass::Has { direct: true, .. }
+        ));
+        assert_eq!(
+            Selector::parse("div:focus-within").unwrap().parts[0].pseudos[0],
+            PseudoClass::FocusWithin
+        );
+        assert_eq!(
+            Selector::parse("button:focus-visible")
+                .unwrap()
+                .parts[0]
+                .pseudos[0],
+            PseudoClass::FocusVisible
+        );
+        assert_eq!(
+            Selector::parse("input:placeholder-shown")
+                .unwrap()
+                .parts[0]
+                .pseudos[0],
+            PseudoClass::PlaceholderShown
+        );
+        assert!(Selector::parse("div:has(+ p)").is_none());
+        assert!(Selector::parse("div:has()").is_none());
+
+        let leaf = el("span", &[("class", "mark")]);
+        let mut middle = el("section", &[]);
+        middle.children.push(HtmlNode::Element(leaf));
+        let mut outer = el("div", &[]);
+        outer.children.push(HtmlNode::Element(middle));
+        let has = Selector::parse("div:has(.mark)").unwrap();
+        assert!(has.matches_tree(&outer, &[]));
+        assert!(!has.matches_tree(&el("div", &[]), &[]));
+        let direct = Selector::parse("div:has(> .mark)").unwrap();
+        assert!(
+            !direct.matches_tree(&outer, &[]),
+            "the .mark is a grandchild, not a direct child"
+        );
+        let middle_ref = match &outer.children[0] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        assert!(Selector::parse("section:has(> .mark)")
+            .unwrap()
+            .matches_tree(middle_ref, &[&outer]));
+        assert!(Selector::parse("div:has(.missing, .mark)")
+            .unwrap()
+            .matches_tree(&outer, &[]));
+
+        let empty_input = el("input", &[("placeholder", "Name")]);
+        assert!(Selector::parse("input:placeholder-shown")
+            .unwrap()
+            .matches(&empty_input, &[]));
+        let filled_input = el(
+            "input",
+            &[("placeholder", "Email"), ("value", "a@b")],
+        );
+        assert!(!Selector::parse("input:placeholder-shown")
+            .unwrap()
+            .matches(&filled_input, &[]));
+        let no_placeholder = el("input", &[]);
+        assert!(!Selector::parse("input:placeholder-shown")
+            .unwrap()
+            .matches(&no_placeholder, &[]));
+        let empty_textarea = el("textarea", &[("placeholder", "Note")]);
+        assert!(Selector::parse("textarea:placeholder-shown")
+            .unwrap()
+            .matches(&empty_textarea, &[]));
+    }
+
+    #[test]
+    fn focus_within_and_has_follow_the_live_dom() {
+        use crate::dom::Dom;
+        let mut dom = Dom::parse(
+            "<div id=\"box\"><input id=\"field\" placeholder=\"Name\"></div>\
+             <div id=\"other\"><input id=\"filled\" placeholder=\"Email\" value=\"a@b\"></div>",
+        );
+        let box_id = dom.get_element_by_id("box").unwrap();
+        let other_id = dom.get_element_by_id("other").unwrap();
+        let field = dom.get_element_by_id("field").unwrap();
+        let filled = dom.get_element_by_id("filled").unwrap();
+        assert!(!dom.matches(box_id, ":focus-within"));
+        assert!(dom.focus(field));
+        assert!(dom.matches(box_id, ":focus-within"));
+        assert!(dom.matches(field, ":focus-within"));
+        assert!(!dom.matches(other_id, ":focus-within"));
+        assert!(dom.matches(field, ":focus-visible"));
+        assert!(dom.matches(field, ":placeholder-shown"));
+        assert!(!dom.matches(filled, ":placeholder-shown"));
+        assert!(dom.matches(box_id, "div:has(input)"));
+        assert!(!dom.matches(box_id, "div:has(> span)"));
+        assert!(dom.matches(other_id, "div:has(> input:not(:placeholder-shown))"));
     }
 }

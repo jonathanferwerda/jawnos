@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::css::{Selector, SelectorTarget};
+use crate::css::{CompoundSelector, Selector, SelectorTarget};
 use crate::events::{Listener, ListenerId};
 use crate::forms::ElementState;
 use crate::html::{self, Document, Element, Node as HtmlNode};
@@ -1711,6 +1711,50 @@ impl SelectorTarget for DomTarget<'_> {
 
     fn range_status(&self) -> Option<bool> {
         self.dom.range_status(self.node)
+    }
+
+    fn is_focus_within(&self) -> bool {
+        let Some(focused) = self.dom.active_element() else {
+            return false;
+        };
+        std::iter::once(focused)
+            .chain(self.dom.ancestors(focused))
+            .any(|id| id == self.node)
+    }
+
+    fn is_placeholder_shown(&self) -> bool {
+        if !matches!(self.dom.tag(self.node), Some("input" | "textarea")) {
+            return false;
+        }
+        self.dom.has_attr(self.node, "placeholder")
+            && self
+                .dom
+                .value(self.node)
+                .map_or(true, |value| value.is_empty())
+    }
+
+    fn has_descendant_matching(&self, compound: &CompoundSelector, direct_child: bool) -> bool {
+        if direct_child {
+            return self.dom.element_children(self.node).into_iter().any(|child| {
+                compound.matches(&DomTarget {
+                    dom: self.dom,
+                    node: child,
+                })
+            });
+        }
+        let mut stack: Vec<NodeId> = self.dom.children(self.node).to_vec();
+        while let Some(node) = stack.pop() {
+            if self.dom.is_element(node)
+                && compound.matches(&DomTarget {
+                    dom: self.dom,
+                    node,
+                })
+            {
+                return true;
+            }
+            stack.extend_from_slice(self.dom.children(node));
+        }
+        false
     }
 }
 

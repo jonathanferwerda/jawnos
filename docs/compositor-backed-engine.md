@@ -1396,8 +1396,8 @@ channel) remain.
   insets (pixels or percentages); `src/layout.rs` offsets a `relative` block or
   inline-block visually without moving following content, and takes
   `absolute`/`fixed` boxes out of flow at their insets against the parent's
-  content box (a parent `height` resolves `bottom`; inline relative offsets and
-  nested positioned ancestors remain). Tests: the crate's position tests
+  content box (a parent `height` resolves `bottom`; nested positioned ancestors
+  and inline relative offsets landed 2026-12-24 below). Tests: the crate's position tests
   (`parses_position_and_offsets`,
   `relative_position_offsets_a_block_without_moving_following_content`,
   `absolute_position_places_boxes_out_of_flow`) and
@@ -1835,7 +1835,8 @@ channel) remain.
   `webauthn_authenticate_increments_the_signature_counter`,
   `webauthn_host_functions_cross_the_runtime_seam`,
   `page_webauthn_wiring_uses_the_page_url`) and `t/2105-jawn-web-engine.t`.
-  Attestation crypto remains.
+  Attestation object decoding and ES256 packed self-attestation landed
+  2026-12-24 below.
 - **A5 WebAuthn navigator.credentials shim landed 2026-12-23:**
   `NAVIGATOR_CREDENTIALS_SHIM_JS` installs `navigator.credentials.create/get`
   and `PublicKeyCredential` over `jawnosWebAuthn` (base64url option encoding,
@@ -3417,3 +3418,56 @@ compiled for Android.
   startup crash count across restarts; `UpdateError::InvalidState` names bad
   records and mismatched staged manifests. Tests: crate `update` tests and
   `t/2139-jawn-web-a6-slices-6.t`.
+### A3/A9/A5/A2 next five slices landed 2026-12-24
+
+- **A9 AT-SPI and Android accessibility bridge landed 2026-12-24:**
+  `src/accessibility.rs` adds `Role::atspi_role_name`/`atspi_interfaces`/
+  `android_class_name` and `AccessibilityNode::atspi_snapshot_json`/
+  `android_snapshot_json` (stable handles, role names, interfaces, state
+  names, widget classes and Android `AccessibilityNodeInfo` properties) for
+  the Linux AT-SPI and Android accessibility host shells. Tests:
+  `atspi_roles_and_interfaces_cover_the_tree`,
+  `atspi_snapshot_serializes_roles_states_and_children`,
+  `android_snapshot_maps_widgets_and_properties` and
+  `t/2145-jawn-web-next-five.t`.
+- **A5 IndexedDB secondary indexes and key ranges landed 2026-12-24:**
+  `src/indexeddb.rs` adds `IndexSpec`/`KeyRange`, `create_index`/
+  `delete_index`/`index_specs`/`index_entries`/`index_keys`/`index_get`/
+  `index_count`, unique-index enforcement on `add`/`put`, JSON key-path
+  extraction (dot paths), index persistence (JWIDB2 file format, reading
+  JWIDB1 files), `__jawn_idb_create_index`/`index_specs`/`index_entries`/
+  `index_get`/`index_count` host functions and `IDBKeyRange`, `createIndex`
+  and `index(name).get/getAll/getAllKeys/count` shim support. Tests:
+  `indexeddb_secondary_indexes_query_and_enforce_uniqueness`,
+  `indexeddb_indexes_persist_and_host_functions_cross_the_seam` and
+  `t/2145-jawn-web-next-five.t`.
+- **A5 WebAuthn attestation object and packed self-attestation landed
+  2026-12-24:** `src/webauthn.rs` adds a bounded CBOR decoder,
+  `parse_attestation_object`/`parse_authenticator_data` (`AuthenticatorData`
+  rpIdHash/flags/signCount/AAGUID/credential id/COSE key/extensions),
+  `AttestationObject` (`verify_none`, `verify_packed_self`), DER signature and
+  COSE EC2 P-256 key parsing, and a dependency-free ES256 (ECDSA P-256 +
+  SHA-256) verifier validated against the RFC 6979 vector. Tests:
+  `es256_verifies_the_rfc6979_vector_and_rejects_tampering`,
+  `attestation_object_parses_auth_data_and_packed_statement`,
+  `packed_self_attestation_verifies_the_signature_over_auth_data` and
+  `t/2145-jawn-web-next-five.t`.
+- **A3 nested positioned ancestors and inline relative offsets landed
+  2026-12-24:** `src/layout.rs` threads the nearest positioned ancestor's
+  content box (`PositionedBlock`) so absolute descendants resolve against it
+  (not a static intermediate block), keeps the static-position fallback for
+  un-inset boxes, isolates local inline-block layout, and applies relative
+  `top`/`left`/`right`/`bottom` offsets to inline spans, their text and
+  decorations, span boxes and inline atoms. Tests:
+  `nested_positioned_ancestor_is_the_absolute_containing_block`,
+  `inline_relative_offset_shifts_text_without_moving_the_line` and
+  `t/2145-jawn-web-next-five.t`.
+- **A2/A3 CSS :has(), :focus-within, :focus-visible and :placeholder-shown
+  landed 2026-12-24:** `src/css.rs` adds the pseudo-classes
+  (`:has(<compound>[, ...])` and `:has(> <compound>)` direct-child form,
+  specificity like `:is`), matching against the parsed tree and the live DOM
+  (descendant walks, active element/ancestor walk, placeholder-shown state);
+  `src/dom.rs` implements the live-DOM target checks. Tests:
+  `parses_and_matches_has_focus_within_and_placeholder_shown`,
+  `focus_within_and_has_follow_the_live_dom` and
+  `t/2145-jawn-web-next-five.t`.
