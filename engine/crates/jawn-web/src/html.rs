@@ -2,7 +2,8 @@
 //!
 //! The parser covers the subset the house pages use first: elements and
 //! attributes, comments and doctype, void and self-closing tags, raw `<style>`
-//! and `<script>` text, RCDATA `<textarea>`/`<title>` text (entities decoded,
+//! and `<script>` text (and `<noscript>` as raw text while scripting is on),
+//! RCDATA `<textarea>`/`<title>` text (entities decoded,
 //! tags kept literal), basic character references, and tolerant nesting. It
 //! does not implement the full HTML5 tree-construction algorithm or scripting;
 //! those are later `jawn-web` slices.
@@ -190,7 +191,7 @@ fn parse_unbounded(html: &str) -> Document {
         }
         let raw_text_tag = matches!(
             name.as_str(),
-            "style" | "script" | "xmp" | "iframe" | "noembed" | "noframes"
+            "style" | "script" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript"
         );
         let rcdata_tag = name == "textarea" || name == "title";
         if name == "plaintext" && !self_closing {
@@ -828,6 +829,29 @@ mod tests {
         let document = parse("<xmp>a</xmpx>b</xmp><p>after</p>");
         assert_eq!(element(&document.children[0]).text_content(), "a</xmpx>b");
         assert_eq!(element(&document.children[1]).tag, "p");
+    }
+
+    #[test]
+    fn noscript_is_raw_text_when_scripting_is_enabled() {
+        let document = parse(
+            "<body><noscript><img src=x onerror=go()><script>bad()</script></noscript><p>ok</p></body>",
+        );
+        let body = element(&document.children[0]);
+        let noscript = element(&body.children[0]);
+        assert_eq!(noscript.tag, "noscript");
+        assert_eq!(noscript.children.len(), 1, "noscript content stays one text node");
+        match &noscript.children[0] {
+            Node::Text(text) => assert_eq!(
+                text,
+                "<img src=x onerror=go()><script>bad()</script>"
+            ),
+            other => panic!("expected text, got {other:?}"),
+        }
+        let p = element(&body.children[1]);
+        assert_eq!(p.tag, "p");
+        assert_eq!(p.text_content(), "ok");
+        let empty = parse("<noscript><b>x</b></noscript>");
+        assert_eq!(element(&empty.children[0]).text_content(), "<b>x</b>");
     }
 
     #[test]

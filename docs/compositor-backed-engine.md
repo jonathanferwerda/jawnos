@@ -3218,3 +3218,49 @@ compiled for Android.
   non-quarantined manifest and exposes it through `staged_manifest`/
   `take_staged_manifest`, clearing it on `activate`, rollback and bare stages.
   Tests: crate `update` tests and `t/2138-jawn-web-a6-slices-5.t`.
+
+### A4 next five slices landed 2026-12-24
+
+- **A4.1 module namespace re-export landed 2026-12-24:** `src/modules.rs`
+  lowers `export * as ns from "m"` to a live
+  `Object.defineProperty(__exports, "ns", { get: ... })` namespace getter
+  while bare `export * from` still forwards non-default exports; a malformed
+  namespace name is refused. Tests:
+  `namespace_re_export_keeps_the_namespace_object_live`,
+  `namespace_re_export_parses_and_collects_its_dependency` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.1 `<noscript>` raw text landed 2026-12-24:** `src/html.rs` parses
+  `<noscript>` as raw text while scripting is enabled (the engine always runs
+  scripts), so markup and `<script>` inside it stay inert text instead of
+  becoming live elements or collected scripts. Tests:
+  `noscript_is_raw_text_when_scripting_is_enabled`,
+  `noscript_markup_is_inert_raw_text` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.3 pointer, touch, wheel and IME event bridge landed 2026-12-24:**
+  `src/events.rs` adds `pointer_event`/`pointer_down`/`pointer_move`/
+  `pointer_up`/`pointer_cancel`, `touch_start`/`move`/`end`/`cancel` and
+  `wheel`; `src/dom_bindings.rs` adds the matching `Page` `*_to_js` entry
+  points plus `composition_start/update/commit/cancel_to_js`,
+  `insert_text_to_js`, `delete_backward_to_js` and `delete_forward_to_js`, all
+  forwarding through `forward_dom_events_to_js` so JS listeners see the engine
+  events once. Tests:
+  `engine_pointer_touch_wheel_and_ime_events_reach_js_listeners` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.4 storage eviction landed 2026-12-24:** `StoragePolicy` gains
+  `evict_on_quota` (`house()`/`ephemeral()` on, `permissive()`/`strict()` off,
+  `with_eviction(bool)`); `Storage` tracks last use per `(origin, area, key)`
+  and evicts least-recently-used entries in the same origin/area to admit a
+  write, refusing an item larger than the whole quota without wiping the area.
+  Tests:
+  `storage_evicts_the_least_recently_used_entry_under_the_house_policy`,
+  `house_storage_evicts_least_recently_used_and_can_refuse` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.5 DOM host re-entrancy guard landed 2026-12-24:** `dom_host!` and the
+  direct `__jawn_dom_location`/`__jawn_dom_inline_handlers_allowed`/
+  `__jawn_dom_environment`/`__jawn_console` registrations now enter
+  `hardening::with_host_boundary`, so every DOM host callback is capped at
+  `MAX_HOST_REENTRANCY_DEPTH` nested calls and refuses with a boundary error
+  instead of re-entering the engine unbounded. Tests:
+  `dom_host_functions_refuse_reentrant_calls_past_the_depth_cap`,
+  `host_boundary_refuses_deep_reentrancy_and_recovers` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.

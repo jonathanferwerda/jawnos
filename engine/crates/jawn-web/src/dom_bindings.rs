@@ -1192,8 +1192,12 @@ macro_rules! dom_host {
         $runtime.define_host_function(
             $name,
             Box::new(move |args| {
-                let $args = args;
-                slot.with_dom(|$dom| $body)
+                // Every DOM host callback enters the shared re-entrancy guard
+                // (A4.5) before it can touch the live DOM.
+                crate::hardening::with_host_boundary(args, 0, usize::MAX, |arguments| {
+                    let $args = arguments.values();
+                    slot.with_dom(|$dom| $body)
+                })
             }),
         )?;
     }};
@@ -1288,7 +1292,11 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
         let location_text = location.clone();
         runtime.define_host_function(
             "__jawn_dom_location",
-            Box::new(move |_args| Ok(JsValue::String(location_text.clone()))),
+            Box::new(move |args| {
+                crate::hardening::with_host_boundary(args, 0, 0, |_| {
+                    Ok(JsValue::String(location_text.clone()))
+                })
+            }),
         )?;
     }
     dom_host!(runtime, slot, "__jawn_dom_kind", |dom, args| {
@@ -1773,7 +1781,11 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     });
     runtime.define_host_function(
         "__jawn_dom_inline_handlers_allowed",
-        Box::new(move |_args| Ok(JsValue::Bool(allow_inline_handlers))),
+        Box::new(move |args| {
+            crate::hardening::with_host_boundary(args, 0, 0, |_| {
+                Ok(JsValue::Bool(allow_inline_handlers))
+            })
+        }),
     )?;
     dom_host!(runtime, slot, "__jawn_dom_inline_handler", |dom, args| {
         let node = arg_id(args, 0, "node")?;
@@ -1786,25 +1798,29 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     });
     runtime.define_host_function(
         "__jawn_dom_environment",
-        Box::new(|_args| {
-            Ok(JsValue::String(
-                "{\"userAgent\":\"jawn-web/0.1\",\"language\":\"en\",\"platform\":\"JawnOS\"}"
-                    .to_string(),
-            ))
+        Box::new(|args| {
+            crate::hardening::with_host_boundary(args, 0, 0, |_| {
+                Ok(JsValue::String(
+                    "{\"userAgent\":\"jawn-web/0.1\",\"language\":\"en\",\"platform\":\"JawnOS\"}"
+                        .to_string(),
+                ))
+            })
         }),
     )?;
     let console_log = console.clone();
     runtime.define_host_function(
         "__jawn_console",
         Box::new(move |args| {
-            let level_text = arg_str(args, 0, "console level")?;
-            let level = ConsoleLevel::parse(&level_text)
-                .ok_or_else(|| JsError::new(format!("unknown console level: {level_text}")))?;
-            let message = arg_str(args, 1, "console message")?;
-            if let Some(log) = &console_log {
-                log.record(level, &message);
-            }
-            Ok(JsValue::Undefined)
+            crate::hardening::with_host_boundary(args, 1, 2, |_| {
+                let level_text = arg_str(args, 0, "console level")?;
+                let level = ConsoleLevel::parse(&level_text)
+                    .ok_or_else(|| JsError::new(format!("unknown console level: {level_text}")))?;
+                let message = arg_str(args, 1, "console message")?;
+                if let Some(log) = &console_log {
+                    log.record(level, &message);
+                }
+                Ok(JsValue::Undefined)
+            })
         }),
     )?;
     {
@@ -2016,6 +2032,243 @@ impl Page {
     /// and forward its events to JS listeners.
     pub fn click_to_js(&mut self, runtime: &mut dyn JsRuntime, node: NodeId) -> Event {
         self.forward_dom_events_to_js(runtime, |dom| dom.click(node))
+    }
+
+    /// Dispatch a `pointerdown` from the engine (compositor/Android) and
+    /// forward it to JS listeners.
+    pub fn pointer_down_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.pointer_down(
+                node,
+                pointer_id,
+                pointer_type,
+                primary,
+                client_x,
+                client_y,
+                button,
+            )
+        })
+    }
+
+    /// Dispatch a `pointermove` from the engine and forward it to JS listeners.
+    pub fn pointer_move_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+        buttons: u16,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.pointer_move(
+                node,
+                pointer_id,
+                pointer_type,
+                primary,
+                client_x,
+                client_y,
+                buttons,
+            )
+        })
+    }
+
+    /// Dispatch a `pointerup` from the engine and forward it to JS listeners.
+    pub fn pointer_up_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.pointer_up(
+                node,
+                pointer_id,
+                pointer_type,
+                primary,
+                client_x,
+                client_y,
+                button,
+            )
+        })
+    }
+
+    /// Dispatch a `pointercancel` from the engine and forward it to JS.
+    pub fn pointer_cancel_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.pointer_cancel(
+                node,
+                pointer_id,
+                pointer_type,
+                primary,
+                client_x,
+                client_y,
+            )
+        })
+    }
+
+    /// Dispatch a `touchstart` from the engine and forward it to JS listeners.
+    pub fn touch_start_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.touch_start(node, pointer_id, client_x, client_y)
+        })
+    }
+
+    /// Dispatch a `touchmove` from the engine and forward it to JS listeners.
+    pub fn touch_move_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.touch_move(node, pointer_id, client_x, client_y)
+        })
+    }
+
+    /// Dispatch a `touchend` from the engine and forward it to JS listeners.
+    pub fn touch_end_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.touch_end(node, pointer_id, client_x, client_y)
+        })
+    }
+
+    /// Dispatch a `touchcancel` from the engine and forward it to JS listeners.
+    pub fn touch_cancel_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.touch_cancel(node, pointer_id, client_x, client_y)
+        })
+    }
+
+    /// Dispatch a `wheel` event from the engine and forward it to JS.
+    pub fn wheel_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        delta_x: i32,
+        delta_y: i32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| {
+            dom.wheel(node, delta_x, delta_y, client_x, client_y)
+        })
+    }
+
+    /// Begin an IME composition from the engine and forward its events to JS.
+    pub fn composition_start_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+    ) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.composition_start(node))
+    }
+
+    /// Update the IME preedit text and forward its events to JS.
+    pub fn composition_update_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        text: &str,
+    ) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.composition_update(node, text))
+    }
+
+    /// Commit the IME composition and forward `compositionend`/`input` to JS.
+    pub fn composition_commit_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        text: &str,
+    ) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.composition_commit(node, text))
+    }
+
+    /// Cancel the IME composition and forward `compositionend` to JS.
+    pub fn composition_cancel_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+    ) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.composition_cancel(node))
+    }
+
+    /// Insert engine IME/key text and forward the `beforeinput`/`input`
+    /// events to JS listeners.
+    pub fn insert_text_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        text: &str,
+    ) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.insert_text(node, text))
+    }
+
+    /// Delete backward from the engine IME/key and forward its input events.
+    pub fn delete_backward_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+    ) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.delete_backward(node))
+    }
+
+    /// Delete forward from the engine IME/key and forward its input events.
+    pub fn delete_forward_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+    ) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.delete_forward(node))
     }
 }
 
@@ -2670,6 +2923,45 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_console", &["bogus".into(), "hello".into()])
             .is_err());
+        drop(guard);
+    }
+
+    #[test]
+    fn dom_host_functions_refuse_reentrant_calls_past_the_depth_cap() {
+        let mut dom = Dom::parse("<div id=\"x\"></div>");
+        let x = dom.get_element_by_id("x").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/page", &mut runtime).unwrap();
+        let mut held = Vec::new();
+        for _ in 0..crate::hardening::MAX_HOST_REENTRANCY_DEPTH {
+            held.push(crate::hardening::ReentrancyGuard::enter().unwrap());
+        }
+        let error = runtime
+            .call_global(
+                "__jawn_dom_set_attr",
+                &[(x as f64).into(), "title".into(), "ok".into()],
+            )
+            .unwrap_err();
+        assert!(
+            error.message.contains("re-entrancy"),
+            "{}",
+            error.message
+        );
+        assert!(runtime
+            .call_global(
+                "__jawn_dom_set_attr",
+                &[(x as f64).into(), "title".into(), "still-refused".into()],
+            )
+            .is_err());
+        drop(held);
+        runtime
+            .call_global(
+                "__jawn_dom_set_attr",
+                &[(x as f64).into(), "title".into(), "ok".into()],
+            )
+            .unwrap();
+        assert_eq!(dom.attr(x, "title"), Some("ok"));
         drop(guard);
     }
 

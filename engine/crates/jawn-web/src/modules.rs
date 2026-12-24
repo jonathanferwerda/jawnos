@@ -498,15 +498,45 @@ fn lower_export(stmt: &str, bindings: &[(String, String)]) -> Result<Lowered, St
 
     if let Some(after) = rest.strip_prefix('*') {
         let after = after.trim();
-        let dep_spec = after
+        // `export * as ns from "m"` re-exports the whole namespace object;
+        // bare `export * from "m"` forwards every non-default export as a
+        // live getter.
+        let (namespace, tail) = match after.strip_prefix("as") {
+            Some(after_as)
+                if after_as
+                    .chars()
+                    .next()
+                    .map_or(false, char::is_whitespace) =>
+            {
+                let rest_after_as = after_as.trim_start();
+                let name = rest_after_as.split_whitespace().next().unwrap_or("");
+                if !is_ident(name) {
+                    return Err(format!(
+                        "unsupported namespace re-export namespace: {trimmed}"
+                    ));
+                }
+                (
+                    Some(name.to_string()),
+                    rest_after_as[name.len()..].trim_start(),
+                )
+            }
+            _ => (None, after),
+        };
+        let dep_spec = tail
             .strip_prefix("from")
             .map(str::trim)
-            .and_then(|tail| quoted_after(tail, 0))
+            .and_then(|after_from| quoted_after(after_from, 0))
             .ok_or_else(|| format!("unsupported star re-export: {trimmed}"))?;
-        lines.push(format!(
-            "(function (src) {{ var keys = Object.keys(src); for (var i = 0; i < keys.length; i++) {{ var key = keys[i]; if (key === \"default\") {{ continue; }} Object.defineProperty(__exports, key, {{ enumerable: true, configurable: true, get: (function (name) {{ return function () {{ return src[name]; }}; }})(key) }}); }} }})(__jawn_module({}));",
-            js_string(&dep_spec)
-        ));
+        match namespace {
+            Some(name) => lines.push(getter_line(
+                &name,
+                &format!("__jawn_module({})", js_string(&dep_spec)),
+            )),
+            None => lines.push(format!(
+                "(function (src) {{ var keys = Object.keys(src); for (var i = 0; i < keys.length; i++) {{ var key = keys[i]; if (key === \"default\") {{ continue; }} Object.defineProperty(__exports, key, {{ enumerable: true, configurable: true, get: (function (name) {{ return function () {{ return src[name]; }}; }})(key) }}); }} }})(__jawn_module({}));",
+                js_string(&dep_spec)
+            )),
+        }
         return Ok(Lowered {
             dep: Some(dep_spec),
             lines,
@@ -1157,5 +1187,34 @@ mod tests {
             &mut runtime,
         );
         assert!(report.failures.iter().any(|failure| failure.message.contains("not allowed")));
+    }
+
+    #[test]
+    fn namespace_re_export_keeps_the_namespace_object_live() {
+        let transformed = transform_module(
+            "export * as nested from \"./nested.js\";\n\
+             export { default as thing } from \"./thing.js\";\n",
+        )
+        .unwrap();
+        assert_eq!(
+            transformed.deps,
+            vec!["./nested.js".to_string(), "./thing.js".to_string()]
+        );
+        assert!(transformed
+            .body
+            .contains("Object.defineProperty(__exports, \"nested\""));
+        assert!(transformed
+            .body
+            .contains("__jawn_module(\"./nested.js\")"));
+        assert!(transformed
+            .body
+            .contains("Object.defineProperty(__exports, \"thing\""));
+        assert!(transformed.body.contains("__jawn_module(\"./thing.js\").default"));
+        assert!(transform_module("export * as from \"./x.js\";").is_err());
+        assert!(transform_module("export * from \"./x.js\";").is_ok());
+        assert_eq!(
+            static_imports("export * as ns from \"./a.js\";").unwrap(),
+            vec!["./a.js".to_string()]
+        );
     }
 }

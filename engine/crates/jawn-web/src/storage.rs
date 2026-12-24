@@ -953,7 +953,7 @@ impl CookieJar {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StorageArea {
     Local,
     Session,
@@ -1009,14 +1009,18 @@ impl OriginBuckets {
     }
 }
 
-/// The house storage policy (A4.4): per-origin quota, area allowlist and
-/// ephemeral profiles. Empty `allowed_origins` means every origin.
+/// The house storage policy (A4.4): per-origin quota, area allowlist,
+/// LRU eviction under the quota and ephemeral profiles. Empty
+/// `allowed_origins` means every origin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoragePolicy {
     pub allow_local: bool,
     pub allow_session: bool,
     pub quota_bytes: usize,
     pub allowed_origins: Vec<String>,
+    /// Evict least-recently-used entries in the same origin/area to admit a
+    /// new write instead of refusing it (A4.4 storage eviction).
+    pub evict_on_quota: bool,
 }
 
 impl Default for StoragePolicy {
@@ -1032,6 +1036,7 @@ impl StoragePolicy {
             allow_session: true,
             quota_bytes: DEFAULT_STORAGE_QUOTA_BYTES,
             allowed_origins: Vec::new(),
+            evict_on_quota: false,
         }
     }
 
@@ -1043,6 +1048,7 @@ impl StoragePolicy {
             allow_session: true,
             quota_bytes: 1024 * 1024,
             allowed_origins: Vec::new(),
+            evict_on_quota: true,
         }
     }
 
@@ -1053,6 +1059,7 @@ impl StoragePolicy {
             allow_session: true,
             quota_bytes: 256 * 1024,
             allowed_origins: Vec::new(),
+            evict_on_quota: true,
         }
     }
 
@@ -1062,7 +1069,14 @@ impl StoragePolicy {
             allow_session: false,
             quota_bytes: 0,
             allowed_origins: Vec::new(),
+            evict_on_quota: false,
         }
+    }
+
+    /// Turn LRU quota eviction on or off for this policy.
+    pub fn with_eviction(mut self, evict_on_quota: bool) -> StoragePolicy {
+        self.evict_on_quota = evict_on_quota;
+        self
     }
 
     pub fn allow_origin(mut self, origin: &str) -> StoragePolicy {
@@ -1091,6 +1105,9 @@ struct StorageState {
     quota_bytes: usize,
     policy: StoragePolicy,
     origins: BTreeMap<String, OriginBuckets>,
+    /// Last-use sequence per `(origin, area, key)` for LRU quota eviction.
+    recency: BTreeMap<(String, StorageArea, String), u64>,
+    clock: u64,
 }
 
 impl Default for StorageState {
@@ -1099,6 +1116,8 @@ impl Default for StorageState {
             quota_bytes: DEFAULT_STORAGE_QUOTA_BYTES,
             policy: StoragePolicy::permissive(),
             origins: BTreeMap::new(),
+            recency: BTreeMap::new(),
+            clock: 0,
         }
     }
 }
@@ -1124,6 +1143,8 @@ impl Storage {
                 quota_bytes,
                 policy,
                 origins: BTreeMap::new(),
+                recency: BTreeMap::new(),
+                clock: 0,
             })),
         }
     }
@@ -1136,6 +1157,8 @@ impl Storage {
                 quota_bytes,
                 policy,
                 origins: BTreeMap::new(),
+                recency: BTreeMap::new(),
+                clock: 0,
             })),
         }
     }
@@ -1170,15 +1193,23 @@ impl Storage {
     }
 
     pub fn get_item(&self, origin: &str, area: StorageArea, key: &str) -> Option<String> {
-        let state = self.lock();
+        let mut state = self.lock();
         if !state.policy.allows_area(origin, area) {
             return None;
         }
-        state
+        let value = state
             .origins
             .get(origin)
             .and_then(|buckets| buckets.area(area).get(key))
-            .cloned()
+            .cloned();
+        if value.is_some() {
+            state.clock += 1;
+            let clock = state.clock;
+            state
+                .recency
+                .insert((origin.to_string(), area, key.to_string()), clock);
+        }
+        value
     }
 
     pub fn set_item(
@@ -1201,25 +1232,76 @@ impl Storage {
             .and_then(|buckets| buckets.area(area).get(key))
             .map_or(0, |old| key.len() + old.len());
         let requested = key.len() + value.len();
-        let projected = used - existing + requested;
+        let mut projected = used - existing + requested;
         if projected > state.quota_bytes {
-            return Err(StorageError::QuotaExceeded {
-                used,
-                requested,
-                quota: state.quota_bytes,
-            });
+            if !state.policy.evict_on_quota || requested > state.quota_bytes {
+                return Err(StorageError::QuotaExceeded {
+                    used,
+                    requested,
+                    quota: state.quota_bytes,
+                });
+            }
+            while projected > state.quota_bytes {
+                let candidate = {
+                    let recency = &state.recency;
+                    match state.origins.get(origin) {
+                        Some(buckets) => buckets
+                            .area(area)
+                            .keys()
+                            .filter(|candidate| candidate.as_str() != key)
+                            .min_by_key(|candidate| {
+                                recency
+                                    .get(&(origin.to_string(), area, (*candidate).clone()))
+                                    .copied()
+                                    .unwrap_or(0)
+                            })
+                            .cloned(),
+                        None => None,
+                    }
+                };
+                let Some(old_key) = candidate else {
+                    break;
+                };
+                let old_size = state
+                    .origins
+                    .get(origin)
+                    .and_then(|buckets| buckets.area(area).get(&old_key))
+                    .map_or(0, |old| old_key.len() + old.len());
+                if let Some(buckets) = state.origins.get_mut(origin) {
+                    buckets.area_mut(area).remove(&old_key);
+                }
+                state
+                    .recency
+                    .remove(&(origin.to_string(), area, old_key));
+                projected = projected.saturating_sub(old_size);
+            }
+            if projected > state.quota_bytes {
+                return Err(StorageError::QuotaExceeded {
+                    used,
+                    requested,
+                    quota: state.quota_bytes,
+                });
+            }
         }
+        state.clock += 1;
+        let clock = state.clock;
         state
             .origins
             .entry(origin.to_string())
             .or_default()
             .area_mut(area)
             .insert(key.to_string(), value.to_string());
+        state
+            .recency
+            .insert((origin.to_string(), area, key.to_string()), clock);
         Ok(())
     }
 
     pub fn remove_item(&self, origin: &str, area: StorageArea, key: &str) {
         let mut state = self.lock();
+        state
+            .recency
+            .remove(&(origin.to_string(), area, key.to_string()));
         if let Some(buckets) = state.origins.get_mut(origin) {
             buckets.area_mut(area).remove(key);
             if buckets.local.is_empty() && buckets.session.is_empty() {
@@ -1230,6 +1312,11 @@ impl Storage {
 
     pub fn clear(&self, origin: &str, area: StorageArea) {
         let mut state = self.lock();
+        state
+            .recency
+            .retain(|(recency_origin, recency_area, _), _| {
+                !(recency_origin == origin && *recency_area == area)
+            });
         if let Some(buckets) = state.origins.get_mut(origin) {
             buckets.area_mut(area).clear();
             if buckets.local.is_empty() && buckets.session.is_empty() {
@@ -1241,6 +1328,9 @@ impl Storage {
     /// Clear every origin's `sessionStorage` (navigation/close).
     pub fn clear_session(&self) {
         let mut state = self.lock();
+        state
+            .recency
+            .retain(|(_, area, _), _| *area != StorageArea::Session);
         state.origins.retain(|_, buckets| {
             buckets.session.clear();
             !buckets.local.is_empty()
@@ -2228,6 +2318,7 @@ mod tests {
 
         let mut policy = StoragePolicy::house();
         policy.quota_bytes = 4;
+        policy.evict_on_quota = false;
         let storage = Storage::with_policy(policy);
         assert!(storage
             .set_item("https://example.com", StorageArea::Local, "ab", "cd")
@@ -2236,6 +2327,76 @@ mod tests {
             storage.set_item("https://example.com", StorageArea::Local, "x", "y"),
             Err(StorageError::QuotaExceeded { .. })
         ));
+    }
+
+    #[test]
+    fn storage_evicts_the_least_recently_used_entry_under_the_house_policy() {
+        let mut policy = StoragePolicy::house();
+        policy.quota_bytes = 8;
+        let storage = Storage::with_policy(policy);
+        storage
+            .set_item("https://example.com", StorageArea::Local, "a", "111")
+            .unwrap();
+        storage
+            .set_item("https://example.com", StorageArea::Local, "b", "222")
+            .unwrap();
+        assert_eq!(
+            storage
+                .get_item("https://example.com", StorageArea::Local, "a")
+                .as_deref(),
+            Some("111")
+        );
+        storage
+            .set_item("https://example.com", StorageArea::Local, "c", "333")
+            .unwrap();
+        assert_eq!(
+            storage
+                .get_item("https://example.com", StorageArea::Local, "b"),
+            None,
+            "the least recently used entry is evicted"
+        );
+        assert_eq!(
+            storage
+                .get_item("https://example.com", StorageArea::Local, "a")
+                .as_deref(),
+            Some("111")
+        );
+        assert_eq!(
+            storage
+                .get_item("https://example.com", StorageArea::Local, "c")
+                .as_deref(),
+            Some("333")
+        );
+        assert!(matches!(
+            storage.set_item(
+                "https://example.com",
+                StorageArea::Local,
+                "huge",
+                "0123456789"
+            ),
+            Err(StorageError::QuotaExceeded { .. })
+        ));
+        assert_eq!(
+            storage.length("https://example.com", StorageArea::Local),
+            2,
+            "an item larger than the quota is refused without wiping the area"
+        );
+        let refusing = StoragePolicy::house()
+            .with_eviction(false);
+        let mut refusing = refusing;
+        refusing.quota_bytes = 8;
+        let storage = Storage::with_policy(refusing);
+        storage
+            .set_item("https://example.com", StorageArea::Local, "a", "111")
+            .unwrap();
+        storage
+            .set_item("https://example.com", StorageArea::Local, "b", "222")
+            .unwrap();
+        assert!(matches!(
+            storage.set_item("https://example.com", StorageArea::Local, "c", "333"),
+            Err(StorageError::QuotaExceeded { .. })
+        ));
+        assert_eq!(storage.length("https://example.com", StorageArea::Local), 2);
     }
 
     #[test]

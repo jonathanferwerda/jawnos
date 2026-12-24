@@ -1409,3 +1409,39 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   non-quarantined manifest and exposes it through `staged_manifest`/
   `take_staged_manifest`, clearing it on `activate`, rollback and bare stages.
   Tests: crate `update` tests and `t/2138-jawn-web-a6-slices-5.t`.
+
+## 24. A4 next five slices landed 2026-12-24
+
+- **A4.1 module namespace re-export landed 2026-12-24:** `src/modules.rs`
+  lowers `export * as ns from "m"` to a live namespace getter while bare
+  `export * from` still forwards non-default exports. Tests:
+  `namespace_re_export_keeps_the_namespace_object_live` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.1 `<noscript>` raw text landed 2026-12-24:** `src/html.rs` parses
+  `<noscript>` as raw text while scripting is enabled so markup and scripts
+  inside it stay inert. Tests:
+  `noscript_is_raw_text_when_scripting_is_enabled`,
+  `noscript_markup_is_inert_raw_text` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.3 pointer, touch, wheel and IME event bridge landed 2026-12-24:**
+  `src/events.rs` adds `pointer_event`/`pointer_down`/`pointer_move`/
+  `pointer_up`/`pointer_cancel`, `touch_start`/`move`/`end`/`cancel` and
+  `wheel`; `src/dom_bindings.rs` adds the matching `Page` `*_to_js` entry
+  points plus composition/insert/delete IME entry points, all forwarding
+  through `forward_dom_events_to_js`. Tests:
+  `engine_pointer_touch_wheel_and_ime_events_reach_js_listeners` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.4 storage eviction landed 2026-12-24:** `StoragePolicy` gains
+  `evict_on_quota` and `Storage` evicts least-recently-used entries in the
+  same origin/area to admit a write, refusing an item larger than the whole
+  quota. Tests:
+  `storage_evicts_the_least_recently_used_entry_under_the_house_policy`,
+  `house_storage_evicts_least_recently_used_and_can_refuse` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.
+- **A4.5 DOM host re-entrancy guard landed 2026-12-24:** every `dom_host!`
+  registration and the direct DOM/console host functions now enter
+  `hardening::with_host_boundary`, capping nested host callbacks at
+  `MAX_HOST_REENTRANCY_DEPTH`. Tests:
+  `dom_host_functions_refuse_reentrant_calls_past_the_depth_cap`,
+  `host_boundary_refuses_deep_reentrancy_and_recovers` and
+  `t/2144-jawn-web-a4-five-slices-2.t`.

@@ -480,6 +480,204 @@ impl Dom {
         self.dispatch_event(node, event)
     }
 
+    /// Dispatch a bubbling, cancelable pointer event with pointer identity/type,
+    /// the changed `button`, pressed `buttons` and viewport coordinates.
+    pub fn pointer_event(
+        &mut self,
+        kind: &str,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+        buttons: u16,
+    ) -> Event {
+        let event = Event::new(kind)
+            .with_bubbles(true)
+            .with_cancelable(true)
+            .with_client(client_x, client_y)
+            .with_button(button)
+            .with_buttons(buttons)
+            .with_pointer(pointer_id, pointer_type, primary);
+        self.dispatch_event(node, event)
+    }
+
+    /// Dispatch `pointerdown` for a pointer pressed at viewport coordinates.
+    pub fn pointer_down(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+    ) -> Event {
+        self.pointer_event(
+            "pointerdown",
+            node,
+            pointer_id,
+            pointer_type,
+            primary,
+            client_x,
+            client_y,
+            button,
+            button_mask(button),
+        )
+    }
+
+    /// Dispatch `pointermove` with the currently pressed `buttons`.
+    pub fn pointer_move(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+        buttons: u16,
+    ) -> Event {
+        self.pointer_event(
+            "pointermove",
+            node,
+            pointer_id,
+            pointer_type,
+            primary,
+            client_x,
+            client_y,
+            -1,
+            buttons,
+        )
+    }
+
+    /// Dispatch `pointerup` for a released pointer (no buttons remain down).
+    pub fn pointer_up(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+    ) -> Event {
+        self.pointer_event(
+            "pointerup",
+            node,
+            pointer_id,
+            pointer_type,
+            primary,
+            client_x,
+            client_y,
+            button,
+            0,
+        )
+    }
+
+    /// Dispatch `pointercancel` for a pointer the host cancelled.
+    pub fn pointer_cancel(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.pointer_event(
+            "pointercancel",
+            node,
+            pointer_id,
+            pointer_type,
+            primary,
+            client_x,
+            client_y,
+            -1,
+            0,
+        )
+    }
+
+    /// Dispatch a touch event (`touchstart`/`touchmove`/`touchend`/
+    /// `touchcancel`) carrying its touch pointer identity and coordinates.
+    pub fn touch_event(
+        &mut self,
+        kind: &str,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+        buttons: u16,
+    ) -> Event {
+        let event = Event::new(kind)
+            .with_bubbles(true)
+            .with_cancelable(true)
+            .with_client(client_x, client_y)
+            .with_button(-1)
+            .with_buttons(buttons)
+            .with_pointer(pointer_id, "touch", true);
+        self.dispatch_event(node, event)
+    }
+
+    pub fn touch_start(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.touch_event("touchstart", node, pointer_id, client_x, client_y, 1)
+    }
+
+    pub fn touch_move(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.touch_event("touchmove", node, pointer_id, client_x, client_y, 1)
+    }
+
+    pub fn touch_end(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.touch_event("touchend", node, pointer_id, client_x, client_y, 0)
+    }
+
+    pub fn touch_cancel(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        self.touch_event("touchcancel", node, pointer_id, client_x, client_y, 0)
+    }
+
+    /// Dispatch a bubbling, cancelable `wheel` at viewport coordinates with
+    /// its scroll deltas.
+    pub fn wheel(
+        &mut self,
+        node: NodeId,
+        delta_x: i32,
+        delta_y: i32,
+        client_x: i32,
+        client_y: i32,
+    ) -> Event {
+        let event = Event::new("wheel")
+            .with_bubbles(true)
+            .with_cancelable(true)
+            .with_client(client_x, client_y)
+            .with_delta(delta_x, delta_y);
+        self.dispatch_event(node, event)
+    }
+
     fn mouse_move_event(
         &mut self,
         node: NodeId,
@@ -527,6 +725,14 @@ impl Dom {
                 (callback)(event, self);
             }
         }
+    }
+}
+
+fn button_mask(button: i16) -> u16 {
+    if button >= 0 {
+        1u16 << button.min(15)
+    } else {
+        0
     }
 }
 
