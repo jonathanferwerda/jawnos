@@ -1125,12 +1125,67 @@ channel) remain.
   `relative_position_offsets_a_block_without_moving_following_content`,
   `absolute_position_places_boxes_out_of_flow`) and
   `t/2105-jawn-web-engine.t`.
+- **A5 profile page wiring landed 2026-12-23:** `lib.rs` exports `Profile`,
+  `save_profile` and `load_profile` from `storage`, and `Page::save_profile`/
+  `load_profile` capture/apply the page's persistent cookies and local storage
+  at the current time (session state dropped; a corrupt file leaves the page
+  unchanged). Tests: the crate's
+  `page_profile_helpers_persist_and_restore_state` and
+  `page_profile_load_rejects_corrupt_files_without_changing_state` plus
+  `t/2105-jawn-web-engine.t`.
+- **A2 selector breadth landed 2026-12-23:** `src/css.rs` adds the `an+b`
+  microsyntax (`AnPlusB`), `:nth-child`/`:nth-last-child`/`:nth-of-type`/
+  `:nth-last-of-type`, `:first-of-type`/`:last-of-type`/`:only-of-type`,
+  `:only-child`, `:root` and `:is()`/`:where()` compound selector lists with
+  specificity (`:is` takes its most specific argument, `:where` is zero);
+  `SelectorTarget` exposes root and child/type positions, resolved by the
+  parsed-tree target and the live `DomTarget`. Tests: the crate's css/dom
+  tests (`parses_an_plus_b_formulas`,
+  `parses_selector_lists_and_nth_pseudo_classes`,
+  `matches_tree_resolves_nth_child_and_of_type`,
+  `selector_nth_and_type_pseudo_classes_follow_live_dom`) and
+  `t/2105-jawn-web-engine.t`.
+- **A9 accessibility tree landed 2026-12-23:** `src/accessibility.rs` builds an
+  `AccessibilityNode` tree (`Role`, `name`, `description`, `level`, `value`,
+  `checked`, `selected`, `expanded`, `disabled`/`required`/`readonly`,
+  `focused`) from the live DOM (`build_accessibility_tree`,
+  `Page::accessibility_tree`): `role` attribute or tag roles, ARIA name order
+  (`aria-labelledby`, `aria-label`, labels, `alt`/`value`, contents,
+  `placeholder`, `title`), hidden-subtree omission and
+  `presentation`/`none` unwrapping. Tests: the crate's accessibility tests
+  (`builds_roles_names_and_states_from_a_form`,
+  `hides_hidden_subtrees_and_unwraps_presentation_roles`,
+  `focus_disabled_and_aria_states_follow_the_dom`,
+  `names_use_labelledby_aria_label_placeholder_and_roles`) and
+  `t/2105-jawn-web-engine.t`.
+- **A5 downloads landed 2026-12-23:** `src/download.rs` adds `DownloadManager`
+  and `Download` with `is_attachment_response`/`record_if_attachment`,
+  `Content-Disposition` `filename`/`filename*` parsing,
+  `suggested_filename`/`sanitize_filename` (drops directory components and
+  illegal characters so `../../etc/passwd` cannot escape the target directory)
+  and `save_to_dir`; `Page` owns `downloads` with `record_download` and
+  `download_url`. Tests: the crate's download tests
+  (`parses_content_disposition_filenames`,
+  `suggested_filenames_sanitize_and_fall_back`,
+  `download_manager_records_attachments_and_saves_files`,
+  `page_downloads_through_the_page_api`) and `t/2105-jawn-web-engine.t`.
+- **A5 IndexedDB core landed 2026-12-23:** `src/indexeddb.rs` adds an
+  origin-scoped `IndexedDb` (`open` with `StoreOptions` key path/auto-increment,
+  `put`/`add`/`get`/`delete`/`clear`/`keys`/`entries`/`count`, database and
+  store listing/deletion, validated keys and generated keys); host functions
+  `__jawn_idb_*` and `INDEXEDDB_SHIM_JS` (`jawnosIDB`) expose it to page
+  script, and `Page` owns `indexeddb` with `install_indexeddb_host_functions`
+  wired into `run_scripts_for_url`. Tests: the crate's indexeddb tests
+  (`indexeddb_stores_records_per_origin_and_database`,
+  `indexeddb_host_functions_cross_the_runtime_seam`,
+  `page_indexeddb_round_trips_through_the_page_api`) and
+  `t/2105-jawn-web-engine.t`. The asynchronous `indexedDB` API shim remains.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,
   form control layout/focus/IME,
-  WebSocket host transports/cookies, IndexedDB, media/canvas/WebAudio,
-  RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
+  WebSocket host transports/cookies, the async IndexedDB API shim,
+  media/canvas/WebAudio, RTC/capture, WebAuthn and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.

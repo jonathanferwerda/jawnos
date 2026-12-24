@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7022 - engine: jawn-web selectors, profile page API, accessibility, downloads and IndexedDB
 - v0.1.7021 - office: configurable revision retention setting
 - v0.1.7020 - engine: jawn-web create profile cookie file owner-only (0600)
 - v0.1.7019 - agents: shared claim co-editing and board messages

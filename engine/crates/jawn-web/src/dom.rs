@@ -1400,6 +1400,30 @@ impl SelectorTarget for DomTarget<'_> {
         })
     }
 
+    fn is_root(&self) -> bool {
+        self.dom.document_element() == Some(self.node)
+    }
+
+    fn child_position(&self) -> Option<(usize, usize)> {
+        let parent = self.dom.parent(self.node)?;
+        let siblings = self.dom.element_children(parent);
+        let index = siblings.iter().position(|&id| id == self.node)?;
+        Some((index + 1, siblings.len()))
+    }
+
+    fn type_position(&self) -> Option<(usize, usize)> {
+        let parent = self.dom.parent(self.node)?;
+        let tag = self.dom.tag(self.node)?;
+        let siblings: Vec<NodeId> = self
+            .dom
+            .element_children(parent)
+            .into_iter()
+            .filter(|&id| self.dom.tag(id) == Some(tag))
+            .collect();
+        let index = siblings.iter().position(|&id| id == self.node)?;
+        Some((index + 1, siblings.len()))
+    }
+
     fn is_empty(&self) -> bool {
         self.dom.children(self.node).iter().all(|&child| {
             matches!(self.dom.kind(child), Some(NodeKind::Comment(_)))
@@ -1852,5 +1876,38 @@ mod tests {
         dom.set_value(c, "y");
         assert!(dom.matches(form, "form:valid"));
         assert_eq!(dom.query_selector("input:valid"), Some(a));
+    }
+
+    #[test]
+    fn selector_nth_and_type_pseudo_classes_follow_live_dom() {
+        let dom = Dom::parse(
+            "<div id=\"wrap\"><ul><li>one</li><li class=\"mid\">two</li><li>three</li></ul><p>a</p><p>b</p></div>",
+        );
+        let first = dom.query_selector("li:nth-child(1)").unwrap();
+        let second = dom.query_selector("li:nth-child(2)").unwrap();
+        let third = dom.query_selector("li:nth-child(3)").unwrap();
+        assert_eq!(dom.query_selector("li:nth-child(even)"), Some(second));
+        assert_eq!(dom.query_selector("li:nth-child(odd)"), Some(first));
+        assert_eq!(dom.query_selector("li:nth-last-child(1)"), Some(third));
+        assert_eq!(dom.query_selector("li:nth-last-child(2)"), Some(second));
+        assert_eq!(dom.query_selector("li:nth-child(2n+1)"), Some(first));
+        assert_eq!(dom.query_selector("li:first-of-type"), Some(first));
+        assert_eq!(dom.query_selector("li:last-of-type"), Some(third));
+        assert_eq!(dom.query_selector("li:only-of-type"), None);
+        assert_eq!(dom.query_selector("li:only-child"), None);
+        assert_eq!(
+            dom.query_selector("p:nth-of-type(2)"),
+            dom.query_selector("p + p")
+        );
+        assert_eq!(
+            dom.query_selector("p:nth-last-of-type(1)"),
+            dom.query_selector("p + p")
+        );
+        // :root is the document element, not any top-level fragment node.
+        assert_eq!(dom.query_selector(":root"), dom.query_selector("div"));
+        assert_eq!(dom.query_selector("li:is(.mid)"), Some(second));
+        assert_eq!(dom.query_selector("li:where(.mid, .none)"), Some(second));
+        assert_eq!(dom.query_selector("li:is(.none, .mid)"), Some(second));
+        assert_eq!(dom.query_selector("li:is(.none)"), None);
     }
 }

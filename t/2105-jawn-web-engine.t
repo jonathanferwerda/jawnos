@@ -215,6 +215,32 @@ like(read_file("$crate/src/forms.rs"), qr/pub fn insert_text/,
 	'editable controls insert text at the selection');
 like(read_file("$crate/src/forms.rs"), qr/pub fn composition_start/,
 	'and keep an IME composition preedit buffer');
+like(read_file("$crate/src/lib.rs"), qr/pub fn save_profile/,
+	'pages expose profile save and load helpers');
+like(read_file("$crate/src/css.rs"), qr/pub struct AnPlusB/,
+	'the an+b selector microsyntax is present');
+like(read_file("$crate/src/css.rs"), qr/Is\(Vec<CompoundSelector>\)/,
+	'and :is()/:where() selector lists');
+like(read_file("$crate/src/dom.rs"), qr/fn type_position/,
+	'live DOM targets resolve of-type positions');
+like(read_file("$crate/src/accessibility.rs"), qr/pub fn build_accessibility_tree/,
+	'the accessibility tree is built from the live DOM');
+like(read_file("$crate/src/accessibility.rs"), qr/pub enum Role/,
+	'with roles and accessible names');
+like(read_file("$crate/src/lib.rs"), qr/pub fn accessibility_tree/,
+	'and a page accessibility helper');
+like(read_file("$crate/src/download.rs"), qr/pub struct DownloadManager/,
+	'the download manager is present');
+like(read_file("$crate/src/download.rs"), qr/pub fn sanitize_filename/,
+	'with safe filename handling');
+like(read_file("$crate/src/lib.rs"), qr/pub fn download_url/,
+	'and a page download helper');
+like(read_file("$crate/src/indexeddb.rs"), qr/pub struct IndexedDb/,
+	'the IndexedDB core store is present');
+like(read_file("$crate/src/indexeddb.rs"), qr/pub const INDEXEDDB_SHIM_JS/,
+	'with host functions and a JS shim');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_indexeddb_host_functions/,
+	'and page IndexedDB wiring');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -244,6 +270,16 @@ like($doc, qr/A5 durable profile store landed 2026-12-23/,
 	'and records the durable profile slice');
 like($doc, qr/A5 XHR timeout and withCredentials landed 2026-12-23/,
 	'and records the XHR timeout slice');
+like($doc, qr/A5 profile page wiring landed 2026-12-23/,
+	'and records the profile page wiring');
+like($doc, qr/A2 selector breadth landed 2026-12-23/,
+	'and records the selector breadth slice');
+like($doc, qr/A9 accessibility tree landed 2026-12-23/,
+	'and records the accessibility tree slice');
+like($doc, qr/A5 downloads landed 2026-12-23/,
+	'and records the download manager slice');
+like($doc, qr/A5 IndexedDB core landed 2026-12-23/,
+	'and records the IndexedDB core slice');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
 like($doc, qr/A2 selectors and observers started 2026-12-23/,
@@ -310,6 +346,21 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 XHR timeout and withCredentials landed 2026-12-23/,
 	'and records the XHR timeout slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 profile page wiring landed 2026-12-23/,
+	'and records the profile page wiring');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 selector breadth landed 2026-12-23/,
+	'and its selector breadth slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A9 accessibility tree landed 2026-12-23/,
+	'and its accessibility tree slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 downloads landed 2026-12-23/,
+	'and its downloads slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 IndexedDB core landed 2026-12-23/,
+	'and its IndexedDB core slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Single-line flexbox landed 2026-12-23/,
 	'and records the flexbox slice');
@@ -406,7 +457,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 51 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 68 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -529,6 +580,40 @@ SKIP: {
 		'the grid layout tests ran');
 	like($out, qr/class_list_attr_names_and_closest_host_functions_drive_the_dom/,
 		'the DOM classList/dataset/closest tests ran');
+	like($out, qr/page_profile_helpers_persist_and_restore_state/,
+		'the page profile test ran');
+	like($out, qr/page_profile_load_rejects_corrupt_files_without_changing_state/,
+		'the corrupt page profile test ran');
+	like($out, qr/parses_an_plus_b_formulas/,
+		'the an+b selector test ran');
+	like($out, qr/parses_selector_lists_and_nth_pseudo_classes/,
+		'the selector list test ran');
+	like($out, qr/matches_tree_resolves_nth_child_and_of_type/,
+		'the tree nth-child test ran');
+	like($out, qr/selector_nth_and_type_pseudo_classes_follow_live_dom/,
+		'the live nth-child selector test ran');
+	like($out, qr/builds_roles_names_and_states_from_a_form/,
+		'the accessibility tree test ran');
+	like($out, qr/hides_hidden_subtrees_and_unwraps_presentation_roles/,
+		'the hidden subtree test ran');
+	like($out, qr/focus_disabled_and_aria_states_follow_the_dom/,
+		'the accessibility state test ran');
+	like($out, qr/names_use_labelledby_aria_label_placeholder_and_roles/,
+		'the accessible name test ran');
+	like($out, qr/parses_content_disposition_filenames/,
+		'the content-disposition test ran');
+	like($out, qr/suggested_filenames_sanitize_and_fall_back/,
+		'the safe filename test ran');
+	like($out, qr/download_manager_records_attachments_and_saves_files/,
+		'the download manager test ran');
+	like($out, qr/page_downloads_through_the_page_api/,
+		'the page download test ran');
+	like($out, qr/indexeddb_stores_records_per_origin_and_database/,
+		'the IndexedDB store test ran');
+	like($out, qr/indexeddb_host_functions_cross_the_runtime_seam/,
+		'the IndexedDB host function test ran');
+	like($out, qr/page_indexeddb_round_trips_through_the_page_api/,
+		'the page IndexedDB test ran');
 }
 
 SKIP: {

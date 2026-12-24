@@ -8,20 +8,27 @@
 //! `SceneCache`; page `<script>` elements run through the neutral `JsRuntime`
 //! seam; the default build compiles in no JavaScript backend yet. A page owns
 //! its origin-scoped storage (`storage.rs`: cookies, localStorage and
-//! sessionStorage), fetch policy/transport with an HTTP cache (`net.rs`,
+//! sessionStorage) with a durable profile file (`storage.rs` `Profile`), fetch
+//! policy/transport with an HTTP cache (`net.rs`,
 //! `cache.rs`), `XMLHttpRequest` with queued async streaming (`xhr.rs`) and the
 //! WebSocket client (`websocket.rs`; the optional `native-tls` feature adds
-//! HTTPS and `wss://`). Images, media and full form-control layout are later
+//! HTTPS and `wss://`), an accessibility tree (`accessibility.rs`), a
+//! download manager (`download.rs`) and an origin-scoped IndexedDB core
+//! (`indexeddb.rs`). Images,
+//! media and full form-control layout are later
 //! slices while the legacy engines stay the fallback.
 
+mod accessibility;
 mod bidi;
 mod cache;
 mod css;
 mod dom;
 mod dom_bindings;
+mod download;
 mod events;
 mod forms;
 mod html;
+mod indexeddb;
 mod layout;
 mod net;
 mod route_bridge;
@@ -39,18 +46,24 @@ use jawn_ui::{FrameBuffer, Scene};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
+pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use dom_bindings::DOM_SHIM_JS;
 pub use css::{
-    AttributeOperator, AttributeSelector, Combinator, Declaration, PseudoClass, Rule, Selector,
-    SelectorTarget, StyleSheet,
+    AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, PseudoClass, Rule,
+    Selector, SelectorTarget, StyleSheet,
 };
 pub use dom::{
     Dom, DomElement, DomError, Invalidation, MutationKind, MutationObserverId, MutationObserverInit,
     MutationRecord, NodeKind, NodeId, ObserverCallback, DOCUMENT,
 };
+pub use download::{
+    content_disposition_filename, is_attachment_response, sanitize_filename, suggested_filename,
+    Download, DownloadId, DownloadManager,
+};
 pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
 pub use forms::{ElementState, FormSubmission};
 pub use html::{Document, Element, Node};
+pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use layout::{document_height, render_frame, render_scene};
 pub use net::{
     resolve_url, Credentials, HeaderMap, HttpRequest, HttpResponse, NetError, Network,
@@ -71,8 +84,9 @@ pub use runtime::{HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRunti
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;
 pub use storage::{
-    origin_of, parse_origin, url_path, Cookie, CookieError, CookieJar, Origin, SameSite, Storage,
-    StorageArea, StorageError, DEFAULT_STORAGE_QUOTA_BYTES, STORAGE_SHIM_JS,
+    load_profile, origin_of, parse_origin, save_profile, url_path, Cookie, CookieError, CookieJar,
+    Origin, Profile, SameSite, Storage, StorageArea, StorageError, DEFAULT_STORAGE_QUOTA_BYTES,
+    STORAGE_SHIM_JS,
 };
 pub use style::{
     AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
@@ -96,6 +110,8 @@ pub struct Page {
     pub network: Network,
     pub xhr: XhrHub,
     pub websockets: WebSocketHub,
+    pub downloads: DownloadManager,
+    pub indexeddb: IndexedDb,
 }
 
 impl Default for Page {
@@ -108,6 +124,8 @@ impl Default for Page {
             network: Network::offline(),
             xhr: XhrHub::new(),
             websockets: WebSocketHub::new(),
+            downloads: DownloadManager::new(),
+            indexeddb: IndexedDb::new(),
         }
     }
 }
@@ -125,6 +143,8 @@ impl Page {
             network: Network::offline(),
             xhr: XhrHub::new(),
             websockets: WebSocketHub::new(),
+            downloads: DownloadManager::new(),
+            indexeddb: IndexedDb::new(),
         }
     }
 
@@ -196,6 +216,38 @@ impl Page {
         self.cookies.install_host_functions(url, runtime)
     }
 
+    /// Persist this page's persistent cookies and local storage to a profile
+    /// file (session cookies and session storage stay per-session).
+    pub fn save_profile(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+        save_profile(path, &self.cookies, &self.storage, current_unix_seconds())
+    }
+
+    /// Load a profile file into this page; a corrupt file leaves the live
+    /// cookies and local storage unchanged.
+    pub fn load_profile(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+        load_profile(path, &self.cookies, &self.storage, current_unix_seconds())
+    }
+
+    /// The page's accessibility tree (roles, names, states and children).
+    pub fn accessibility_tree(&self) -> AccessibilityNode {
+        build_accessibility_tree(&self.dom)
+    }
+
+    /// Record a fetched response in the page's download manager.
+    pub fn record_download(&self, url: &str, response: &HttpResponse) -> DownloadId {
+        self.downloads.record(url, response)
+    }
+
+    /// Fetch `url` and record the response as a download.
+    pub fn download_url(&self, url: &str, init: &RequestInit) -> Result<DownloadId, NetError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or(0);
+        let response = self.network.fetch(url, url, init, &self.cookies, now)?;
+        Ok(self.downloads.record(url, &response))
+    }
+
     /// Register the page's fetch host functions for `url`.
     pub fn install_network_host_functions(
         &self,
@@ -227,6 +279,17 @@ impl Page {
         self.websockets.install_host_functions(runtime)
     }
 
+    /// Register the page's IndexedDB host functions for `url`'s origin.
+    pub fn install_indexeddb_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let origin = origin_of(url)
+            .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
+        self.indexeddb.install_host_functions(&origin, runtime)
+    }
+
     /// Drive the page's async work for one host-loop turn: stream queued XHR
     /// chunks, poll WebSocket events, then drain promise jobs.
     pub fn pump_async(
@@ -251,6 +314,7 @@ impl Page {
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
+        self.install_indexeddb_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -276,6 +340,7 @@ impl Page {
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
+        self.install_indexeddb_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -292,6 +357,7 @@ impl Page {
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
+        self.install_indexeddb_host_functions(url, runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -307,6 +373,7 @@ impl Page {
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
+        self.install_indexeddb_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -422,6 +489,13 @@ pub fn render_html(html_text: &str, width: i32, height: i32) -> FrameBuffer {
     Page::parse(html_text).frame(width, height)
 }
 
+fn current_unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,7 +557,8 @@ mod tests {
         assert!(runtime.evals[1].contains("globalThis.fetch"));
         assert!(runtime.evals[2].contains("globalThis.XMLHttpRequest"));
         assert!(runtime.evals[3].contains("globalThis.WebSocket"));
-        assert_eq!(runtime.evals[4], "first()");
+        assert!(runtime.evals[4].contains("globalThis.jawnosIDB"));
+        assert_eq!(runtime.evals[5], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -537,8 +612,9 @@ mod tests {
         assert!(runtime.evals[1].contains("globalThis.fetch"));
         assert!(runtime.evals[2].contains("globalThis.XMLHttpRequest"));
         assert!(runtime.evals[3].contains("globalThis.WebSocket"));
-        assert_eq!(runtime.evals[4], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[5], "first()");
+        assert!(runtime.evals[4].contains("globalThis.jawnosIDB"));
+        assert_eq!(runtime.evals[5], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[6], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",
@@ -694,5 +770,69 @@ mod tests {
         let scene = page.scene(240, 30);
         assert!(scene_text_contains(&scene, "a.txt"));
         assert!(!scene_text_contains(&scene, "Choose File"));
+    }
+
+    #[test]
+    fn page_profile_helpers_persist_and_restore_state() {
+        let page = Page::parse("<p>hi</p>");
+        let now = current_unix_seconds();
+        page.storage
+            .set_item("https://example.com", StorageArea::Local, "k", "v")
+            .unwrap();
+        page.storage
+            .set_item("https://example.com", StorageArea::Session, "s", "x")
+            .unwrap();
+        page.cookies
+            .store_set_cookie("https://example.com/", "a=1; Path=/; Max-Age=3600", now)
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "jawn-web-page-profile-{}-{}.bin",
+            std::process::id(),
+            now
+        ));
+        page.save_profile(&path).unwrap();
+
+        let loaded = Page::parse("<p>hi</p>");
+        loaded.load_profile(&path).unwrap();
+        assert_eq!(
+            loaded
+                .storage
+                .get_item("https://example.com", StorageArea::Local, "k")
+                .as_deref(),
+            Some("v")
+        );
+        assert_eq!(
+            loaded
+                .storage
+                .length("https://example.com", StorageArea::Session),
+            0
+        );
+        assert_eq!(loaded.cookies.len(), 1);
+        let wire = loaded.cookies.header_for("https://example.com/x", now + 1);
+        assert!(wire.contains("a=1"), "{wire}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn page_profile_load_rejects_corrupt_files_without_changing_state() {
+        let page = Page::parse("<p>hi</p>");
+        page.storage
+            .set_item("https://example.com", StorageArea::Local, "k", "v")
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "jawn-web-page-profile-bad-{}-{}.bin",
+            std::process::id(),
+            current_unix_seconds()
+        ));
+        std::fs::write(&path, b"not a profile").unwrap();
+        let error = page.load_profile(&path).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(
+            page.storage
+                .get_item("https://example.com", StorageArea::Local, "k")
+                .as_deref(),
+            Some("v")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }

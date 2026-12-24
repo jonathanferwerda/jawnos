@@ -324,6 +324,29 @@ is green; their builds are comparisons, not the base.
    **A3 positioning landed 2026-12-23:** `position: relative` offsets a block
    visually and `absolute`/`fixed` boxes leave flow at top/left/right/bottom
    insets against the parent content box.
+   **A5 profile page wiring landed 2026-12-23:** `lib.rs` exports `Profile`,
+   `save_profile` and `load_profile`, and `Page::save_profile`/`load_profile`
+   capture/apply persistent cookies and local storage at the current time.
+   **A2 selector breadth landed 2026-12-23:** `src/css.rs` adds `AnPlusB` and
+   the `:nth-child`/`:nth-last-child`/`:nth-of-type`/`:nth-last-of-type`,
+   `:first-of-type`/`:last-of-type`/`:only-of-type`, `:only-child`, `:root`
+   and `:is()`/`:where()` pseudo-classes with specificity; parsed-tree and live
+   DOM targets resolve child/type positions.
+   **A9 accessibility tree landed 2026-12-23:** `src/accessibility.rs` derives
+   roles, accessible names, states and focus from the live DOM
+   (`build_accessibility_tree`, `Page::accessibility_tree`), omitting hidden
+   subtrees and unwrapping presentation roles; the AT-SPI and Android
+   accessibility bridges consume it.
+   **A5 downloads landed 2026-12-23:** `src/download.rs` records completed
+   responses in a `DownloadManager` (`Content-Disposition` attachment
+   detection, `filename`/`filename*` parsing, sanitized filenames and safe
+   `save_to_dir`); `Page` owns `downloads` with
+   `record_download`/`download_url`.
+   **A5 IndexedDB core landed 2026-12-23:** `src/indexeddb.rs` adds an
+   origin-scoped `IndexedDb` (databases, object stores,
+   `put`/`add`/`get`/`delete`/`clear`/`keys`/`entries`/`count`, auto-increment
+   keys), the `__jawn_idb_*` host functions with `INDEXEDDB_SHIM_JS`
+   (`jawnosIDB`) and `Page::indexeddb`/`install_indexeddb_host_functions`.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -336,8 +359,8 @@ is green; their builds are comparisons, not the base.
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth,
    form control layout/focus/IME; WebSocket host transports/cookies;
-   IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
-   accessibility; Android host and bridges.
+   the async IndexedDB API shim; media/canvas/WebAudio; RTC/capture; WebAuthn;
+   Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
    time, OS packages and binary size.

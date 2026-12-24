@@ -3,7 +3,10 @@
 //! Supported: rule sets with comma-separated selectors, compounds (`tag`,
 //! `*`, `.class`, `#id`, `[attr]` / `[attr=value]` / `~=`, `^=`, `$=`, `*=`, and
 //! the pseudo-classes `:checked`, `:disabled`, `:first-child`, `:last-child`,
-//! `:empty`, `:focus` and `:not(<compound>)`), descendant, child (`>`),
+//! `:only-child`, `:root`, `:*-of-type`, `:nth-child`/`:nth-last-child`/
+//! `:nth-of-type`/`:nth-last-of-type` (`an+b`), `:empty`, `:focus`,
+//! `:valid`/`:invalid`, `:not(<compound>)` and `:is()`/`:where()` selector
+//! lists), descendant, child (`>`),
 //! adjacent-sibling (`+`) and general-sibling (`~`) combinators, declarations
 //! and comments. At-rules are ignored in this slice. `Selector::matches`
 //! handles descendant, child and attribute/state pseudo-classes with the
@@ -61,6 +64,23 @@ pub trait SelectorTarget {
     /// `:valid` / `:invalid`: `Some(true)`/`Some(false)` for a validated
     /// control or form, `None` when constraint validation does not apply.
     fn validity(&self) -> Option<bool> {
+        None
+    }
+
+    /// `:root`: the document or tree root element.
+    fn is_root(&self) -> bool {
+        false
+    }
+
+    /// `:nth-child` / `:nth-last-child`: the 1-based position among element
+    /// siblings and the element-sibling count.
+    fn child_position(&self) -> Option<(usize, usize)> {
+        None
+    }
+
+    /// `:*-of-type`: the 1-based position among same-tag element siblings and
+    /// the same-tag sibling count.
+    fn type_position(&self) -> Option<(usize, usize)> {
         None
     }
 }
@@ -139,6 +159,61 @@ impl AttributeSelector {
     }
 }
 
+/// One `an+b` microsyntax term, e.g. `odd`, `even`, `2n+1` or `-n+3`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnPlusB {
+    pub a: i32,
+    pub b: i32,
+}
+
+impl AnPlusB {
+    /// Parse the `an+b` microsyntax (whitespace ignored, case-insensitive).
+    pub fn parse(text: &str) -> Option<AnPlusB> {
+        let raw: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
+        let normalized = raw.to_ascii_lowercase();
+        if normalized.is_empty() {
+            return None;
+        }
+        if normalized == "odd" {
+            return Some(AnPlusB { a: 2, b: 1 });
+        }
+        if normalized == "even" {
+            return Some(AnPlusB { a: 2, b: 0 });
+        }
+        if let Some(index) = normalized.find('n') {
+            let a_part = &normalized[..index];
+            let b_part = &normalized[index + 1..];
+            let a = match a_part {
+                "" | "+" => 1,
+                "-" => -1,
+                other => other.parse::<i32>().ok()?,
+            };
+            let b = if b_part.is_empty() {
+                0
+            } else {
+                if !b_part.starts_with('+') && !b_part.starts_with('-') {
+                    return None;
+                }
+                b_part.parse::<i32>().ok()?
+            };
+            Some(AnPlusB { a, b })
+        } else {
+            let b = normalized.parse::<i32>().ok()?;
+            Some(AnPlusB { a: 0, b })
+        }
+    }
+
+    /// True when a 1-based index matches `a*n + b` for some integer n >= 0.
+    pub fn matches(&self, index: usize) -> bool {
+        let index = index as i32;
+        if self.a == 0 {
+            return index == self.b;
+        }
+        let diff = index - self.b;
+        diff % self.a == 0 && diff / self.a >= 0
+    }
+}
+
 /// One pseudo-class selector such as `:checked` or `:not(.hidden)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PseudoClass {
@@ -146,11 +221,22 @@ pub enum PseudoClass {
     Disabled,
     FirstChild,
     LastChild,
+    Root,
+    OnlyChild,
+    FirstOfType,
+    LastOfType,
+    OnlyOfType,
+    NthChild(AnPlusB),
+    NthLastChild(AnPlusB),
+    NthOfType(AnPlusB),
+    NthLastOfType(AnPlusB),
     Empty,
     Focus,
     Valid,
     Invalid,
     Not(Box<CompoundSelector>),
+    Is(Vec<CompoundSelector>),
+    Where(Vec<CompoundSelector>),
 }
 
 impl PseudoClass {
@@ -160,17 +246,51 @@ impl PseudoClass {
             PseudoClass::Disabled => element.is_disabled(),
             PseudoClass::FirstChild => element.is_first_child(),
             PseudoClass::LastChild => element.is_last_child(),
+            PseudoClass::Root => element.is_root(),
+            PseudoClass::OnlyChild => element
+                .child_position()
+                .map_or(false, |(index, count)| index == 1 && count == 1),
+            PseudoClass::FirstOfType => element
+                .type_position()
+                .map_or(false, |(index, _)| index == 1),
+            PseudoClass::LastOfType => element
+                .type_position()
+                .map_or(false, |(index, count)| index == count),
+            PseudoClass::OnlyOfType => element
+                .type_position()
+                .map_or(false, |(index, count)| index == 1 && count == 1),
+            PseudoClass::NthChild(nth) => element
+                .child_position()
+                .map_or(false, |(index, _)| nth.matches(index)),
+            PseudoClass::NthLastChild(nth) => element
+                .child_position()
+                .map_or(false, |(index, count)| nth.matches(count - index + 1)),
+            PseudoClass::NthOfType(nth) => element
+                .type_position()
+                .map_or(false, |(index, _)| nth.matches(index)),
+            PseudoClass::NthLastOfType(nth) => element
+                .type_position()
+                .map_or(false, |(index, count)| nth.matches(count - index + 1)),
             PseudoClass::Empty => element.is_empty(),
             PseudoClass::Focus => element.is_focused(),
             PseudoClass::Valid => element.validity() == Some(true),
             PseudoClass::Invalid => element.validity() == Some(false),
             PseudoClass::Not(inner) => !inner.matches(element),
+            PseudoClass::Is(list) | PseudoClass::Where(list) => {
+                list.iter().any(|compound| compound.matches(element))
+            }
         }
     }
 
     fn specificity(&self) -> u32 {
         match self {
             PseudoClass::Not(inner) => inner.specificity(),
+            PseudoClass::Is(list) => list
+                .iter()
+                .map(CompoundSelector::specificity)
+                .max()
+                .unwrap_or(0),
+            PseudoClass::Where(_) => 0,
             _ => 1 << 10,
         }
     }
@@ -444,6 +564,31 @@ impl SelectorTarget for ElementTreeTarget<'_> {
         element_children(parent)
             .last()
             .map_or(false, |last| std::ptr::eq(*last, self.element))
+    }
+
+    fn is_root(&self) -> bool {
+        self.ancestors.is_empty()
+    }
+
+    fn child_position(&self) -> Option<(usize, usize)> {
+        let parent = self.ancestors.last()?;
+        let siblings = element_children(parent);
+        let index = siblings
+            .iter()
+            .position(|child| std::ptr::eq(*child, self.element))?;
+        Some((index + 1, siblings.len()))
+    }
+
+    fn type_position(&self) -> Option<(usize, usize)> {
+        let parent = self.ancestors.last()?;
+        let siblings: Vec<&Element> = element_children(parent)
+            .into_iter()
+            .filter(|child| child.tag == self.element.tag)
+            .collect();
+        let index = siblings
+            .iter()
+            .position(|child| std::ptr::eq(*child, self.element))?;
+        Some((index + 1, siblings.len()))
     }
 
     fn is_empty(&self) -> bool {
@@ -897,12 +1042,45 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
                 let inner = parse_compound(word[index + 1..close].trim())?;
                 selector.pseudos.push(PseudoClass::Not(Box::new(inner)));
                 index = close + 1;
+            } else if name == "is" || name == "where" {
+                if index >= bytes.len() || bytes[index] != b'(' {
+                    return None;
+                }
+                let close = find_matching_paren(word, index)?;
+                let list = parse_compound_list(word[index + 1..close].trim())?;
+                selector.pseudos.push(if name == "is" {
+                    PseudoClass::Is(list)
+                } else {
+                    PseudoClass::Where(list)
+                });
+                index = close + 1;
+            } else if matches!(
+                name.as_str(),
+                "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type"
+            ) {
+                if index >= bytes.len() || bytes[index] != b'(' {
+                    return None;
+                }
+                let close = find_matching_paren(word, index)?;
+                let nth = AnPlusB::parse(word[index + 1..close].trim())?;
+                selector.pseudos.push(match name.as_str() {
+                    "nth-child" => PseudoClass::NthChild(nth),
+                    "nth-last-child" => PseudoClass::NthLastChild(nth),
+                    "nth-of-type" => PseudoClass::NthOfType(nth),
+                    _ => PseudoClass::NthLastOfType(nth),
+                });
+                index = close + 1;
             } else {
                 let pseudo = match name.as_str() {
                     "checked" => PseudoClass::Checked,
                     "disabled" => PseudoClass::Disabled,
                     "first-child" => PseudoClass::FirstChild,
                     "last-child" => PseudoClass::LastChild,
+                    "root" => PseudoClass::Root,
+                    "only-child" => PseudoClass::OnlyChild,
+                    "first-of-type" => PseudoClass::FirstOfType,
+                    "last-of-type" => PseudoClass::LastOfType,
+                    "only-of-type" => PseudoClass::OnlyOfType,
                     "empty" => PseudoClass::Empty,
                     "focus" => PseudoClass::Focus,
                     "valid" => PseudoClass::Valid,
@@ -964,6 +1142,43 @@ fn find_matching_paren(word: &str, open: usize) -> Option<usize> {
         index += 1;
     }
     None
+}
+
+fn parse_compound_list(text: &str) -> Option<Vec<CompoundSelector>> {
+    let bytes = text.as_bytes();
+    let mut list = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut start = 0usize;
+    for index in 0..bytes.len() {
+        let byte = bytes[index];
+        if let Some(q) = quote {
+            if byte == q {
+                quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' => quote = Some(byte),
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b',' if depth == 0 => {
+                let part = text[start..index].trim();
+                if part.is_empty() {
+                    return None;
+                }
+                list.push(parse_compound(part)?);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    let part = text[start..].trim();
+    if part.is_empty() {
+        return None;
+    }
+    list.push(parse_compound(part)?);
+    Some(list)
 }
 
 fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
@@ -1240,5 +1455,106 @@ mod tests {
         let sheet = StyleSheet::parse("@media screen { .x { color: red } } .y { color: blue }");
         assert_eq!(sheet.rules.len(), 1);
         assert!(sheet.rules[0].selectors[0].matches(&el("div", &[("class", "y")]), &[]));
+    }
+
+    #[test]
+    fn parses_an_plus_b_formulas() {
+        let odd = AnPlusB::parse("odd").unwrap();
+        assert_eq!((odd.a, odd.b), (2, 1));
+        assert!(odd.matches(1) && odd.matches(3) && !odd.matches(2));
+        assert_eq!(AnPlusB::parse("2n + 1"), Some(AnPlusB { a: 2, b: 1 }));
+        assert_eq!(AnPlusB::parse("even"), Some(AnPlusB { a: 2, b: 0 }));
+        assert_eq!(AnPlusB::parse("n"), Some(AnPlusB { a: 1, b: 0 }));
+        assert_eq!(AnPlusB::parse("-n+3"), Some(AnPlusB { a: -1, b: 3 }));
+        assert_eq!(AnPlusB::parse("3"), Some(AnPlusB { a: 0, b: 3 }));
+        assert!(AnPlusB::parse("bogus").is_none());
+        assert!(AnPlusB::parse("").is_none());
+        assert!(AnPlusB::parse("2n+").is_none());
+        let first_three = AnPlusB { a: -1, b: 3 };
+        assert!(first_three.matches(1) && first_three.matches(3));
+        assert!(!first_three.matches(4));
+    }
+
+    #[test]
+    fn parses_selector_lists_and_nth_pseudo_classes() {
+        let is = Selector::parse("div:is(.a, .b)").unwrap();
+        assert_eq!(is.parts[0].pseudos.len(), 1);
+        assert!(matches!(is.parts[0].pseudos[0], PseudoClass::Is(_)));
+        assert!(is.matches(&el("div", &[("class", "a")]), &[]));
+        assert!(is.matches(&el("div", &[("class", "b")]), &[]));
+        assert!(!is.matches(&el("div", &[("class", "c")]), &[]));
+        let where_sel = Selector::parse("div:where(.a, [data-x])").unwrap();
+        assert!(where_sel.matches(&el("div", &[("data-x", "")]), &[]));
+        assert!(matches!(
+            where_sel.parts[0].pseudos[0],
+            PseudoClass::Where(_)
+        ));
+
+        let class_spec = Selector::parse(".a").unwrap().specificity();
+        assert_eq!(
+            Selector::parse(":is(.a, .b)").unwrap().specificity(),
+            class_spec
+        );
+        assert_eq!(Selector::parse(":where(.a, .b)").unwrap().specificity(), 0);
+        assert_eq!(
+            Selector::parse(":is(div, .a)").unwrap().specificity(),
+            class_spec,
+            ":is takes its most specific argument"
+        );
+
+        let nth = Selector::parse("li:nth-child(2n+1)").unwrap();
+        assert_eq!(
+            nth.parts[0].pseudos[0],
+            PseudoClass::NthChild(AnPlusB { a: 2, b: 1 })
+        );
+        for bad in [":is()", ":where()", ":is(.a,)", ":nth-child()", ":nth-child(2x)"] {
+            assert!(Selector::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn matches_tree_resolves_nth_child_and_of_type() {
+        let mut div = el("div", &[]);
+        div.children.push(HtmlNode::Element(el("p", &[])));
+        div.children.push(HtmlNode::Element(el("span", &[])));
+        div.children.push(HtmlNode::Element(el("p", &[])));
+        div.children.push(HtmlNode::Element(el("p", &[])));
+        let children: Vec<&Element> = div
+            .children
+            .iter()
+            .filter_map(|child| match child {
+                HtmlNode::Element(element) => Some(element),
+                _ => None,
+            })
+            .collect();
+        let first_p = children[0];
+        let span = children[1];
+        let second_p = children[2];
+        let third_p = children[3];
+
+        let root_sel = Selector::parse("div:root").unwrap();
+        assert!(root_sel.matches_tree(&div, &[]));
+        assert!(!root_sel.matches_tree(first_p, &[&div]));
+
+        let nth = Selector::parse("p:nth-of-type(2)").unwrap();
+        assert!(nth.matches_tree(second_p, &[&div]));
+        assert!(!nth.matches_tree(first_p, &[&div]));
+        assert!(!nth.matches_tree(third_p, &[&div]));
+
+        let nth_child = Selector::parse("p:nth-child(3)").unwrap();
+        assert!(nth_child.matches_tree(second_p, &[&div]));
+        assert!(!nth_child.matches_tree(first_p, &[&div]));
+
+        let only = Selector::parse("span:only-of-type").unwrap();
+        assert!(only.matches_tree(span, &[&div]));
+        assert!(!Selector::parse("p:only-of-type")
+            .unwrap()
+            .matches_tree(third_p, &[&div]));
+        let last = Selector::parse("p:last-of-type").unwrap();
+        assert!(last.matches_tree(third_p, &[&div]));
+        assert!(!last.matches_tree(second_p, &[&div]));
+        let last_child = Selector::parse("p:last-child").unwrap();
+        assert!(last_child.matches_tree(third_p, &[&div]));
+        assert!(!last_child.matches_tree(second_p, &[&div]));
     }
 }

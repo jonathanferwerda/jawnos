@@ -1,0 +1,683 @@
+//! Accessibility tree for `jawn-web` (A9): roles, accessible names, states and
+//! children derived from the live DOM.
+//!
+//! The tree is a plain Rust structure the host shells (AT-SPI on Linux, the
+//! Android accessibility bridge) can walk. Roles come from an explicit `role`
+//! attribute or the element's tag; names follow the ARIA order
+//! (`aria-labelledby`, `aria-label`, `<label>`, `alt`/`value`, contents,
+//! `placeholder`, `title`); states mirror live form/focus state. Hidden
+//! subtrees (`hidden`, `aria-hidden="true"`, inline `display:none`/
+//! `visibility:hidden`, non-rendered tags) are omitted, and
+//! `role="presentation"`/`"none"` nodes are unwrapped into their children.
+
+use crate::dom::{Dom, NodeId, NodeKind, DOCUMENT};
+
+/// One accessibility role (a pragmatic subset of ARIA).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Document,
+    Banner,
+    Navigation,
+    Main,
+    ContentInfo,
+    Region,
+    Form,
+    Heading,
+    Link,
+    Button,
+    TextBox,
+    SearchBox,
+    CheckBox,
+    RadioButton,
+    ComboBox,
+    ListBox,
+    List,
+    ListItem,
+    Option,
+    Image,
+    Paragraph,
+    Table,
+    Row,
+    Cell,
+    ColumnHeader,
+    Group,
+    Separator,
+    Dialog,
+    Generic,
+    Text,
+}
+
+/// One node of the accessibility tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessibilityNode {
+    /// The DOM node this came from (`None` only for a synthetic root).
+    pub node: Option<NodeId>,
+    pub role: Role,
+    pub name: String,
+    pub description: String,
+    /// Heading level (1–6) for `Heading`, else `None`.
+    pub level: Option<u8>,
+    /// Current control value for text boxes, selects and options.
+    pub value: Option<String>,
+    /// Checked state for checkboxes and radio buttons.
+    pub checked: Option<bool>,
+    /// Selected state for options.
+    pub selected: Option<bool>,
+    /// `aria-expanded` state.
+    pub expanded: Option<bool>,
+    pub disabled: bool,
+    pub required: bool,
+    pub readonly: bool,
+    pub focused: bool,
+    pub children: Vec<AccessibilityNode>,
+}
+
+impl AccessibilityNode {
+    /// Every node in tree order, including `self`.
+    pub fn flatten(&self) -> Vec<&AccessibilityNode> {
+        let mut out = Vec::new();
+        self.collect(&mut out);
+        out
+    }
+
+    fn collect<'a>(&'a self, out: &mut Vec<&'a AccessibilityNode>) {
+        out.push(self);
+        for child in &self.children {
+            child.collect(out);
+        }
+    }
+
+    /// The first node (in tree order) with `role`.
+    pub fn find_role(&self, role: Role) -> Option<&AccessibilityNode> {
+        if self.role == role {
+            return Some(self);
+        }
+        for child in &self.children {
+            if let Some(found) = child.find_role(role) {
+                return Some(found);
+            }
+        }
+        None
+    }
+}
+
+/// Build the accessibility tree for `dom`.
+pub fn build_accessibility_tree(dom: &Dom) -> AccessibilityNode {
+    let focused = dom.active_element();
+    let mut children = Vec::new();
+    for child in dom.element_children(DOCUMENT) {
+        push_node(dom, child, focused, &mut children);
+    }
+    AccessibilityNode {
+        node: Some(DOCUMENT),
+        role: Role::Document,
+        name: document_title(dom).unwrap_or_default(),
+        description: String::new(),
+        level: None,
+        value: None,
+        checked: None,
+        selected: None,
+        expanded: None,
+        disabled: false,
+        required: false,
+        readonly: false,
+        focused: false,
+        children,
+    }
+}
+
+fn push_node(
+    dom: &Dom,
+    id: NodeId,
+    focused: Option<NodeId>,
+    out: &mut Vec<AccessibilityNode>,
+) {
+    match dom.kind(id) {
+        Some(NodeKind::Text(text)) => {
+            let name = collapse_whitespace(text);
+            if !name.is_empty() {
+                out.push(AccessibilityNode {
+                    node: Some(id),
+                    role: Role::Text,
+                    name,
+                    description: String::new(),
+                    level: None,
+                    value: None,
+                    checked: None,
+                    selected: None,
+                    expanded: None,
+                    disabled: false,
+                    required: false,
+                    readonly: false,
+                    focused: false,
+                    children: Vec::new(),
+                });
+            }
+            return;
+        }
+        Some(NodeKind::Element(_)) => {}
+        _ => return,
+    }
+    if is_hidden(dom, id) {
+        return;
+    }
+    let role_attr = dom
+        .attr(id, "role")
+        .map(|role| role.trim().to_ascii_lowercase());
+    if matches!(role_attr.as_deref(), Some("presentation") | Some("none")) {
+        for &child in dom.children(id) {
+            push_node(dom, child, focused, out);
+        }
+        return;
+    }
+    let role = element_role(dom, id);
+    let name = accessible_name(dom, id, role);
+    let description = dom
+        .attr(id, "aria-description")
+        .or_else(|| dom.attr(id, "title"))
+        .map(collapse_whitespace)
+        .unwrap_or_default();
+    let mut children = Vec::new();
+    for &child in dom.children(id) {
+        push_node(dom, child, focused, &mut children);
+    }
+    // Named content roles carry their text as the name, not as extra text
+    // children.
+    if matches!(
+        role,
+        Role::Heading
+            | Role::Link
+            | Role::Button
+            | Role::ListItem
+            | Role::Option
+            | Role::Cell
+            | Role::ColumnHeader
+    ) {
+        children.retain(|child| child.role != Role::Text);
+    }
+    let value = if matches!(
+        role,
+        Role::TextBox | Role::SearchBox | Role::ComboBox | Role::ListBox | Role::Option
+    ) {
+        dom.value(id)
+    } else {
+        None
+    };
+    let checked = if matches!(role, Role::CheckBox | Role::RadioButton) {
+        Some(dom.checked(id))
+    } else {
+        None
+    };
+    let selected = if role == Role::Option {
+        Some(option_selected(dom, id))
+    } else {
+        None
+    };
+    let expanded = dom.attr(id, "aria-expanded").and_then(parse_bool_attr);
+    let disabled = dom.is_disabled(id) || bool_attr(dom, id, "aria-disabled");
+    let required = dom.has_attr(id, "required") || bool_attr(dom, id, "aria-required");
+    let readonly = dom.has_attr(id, "readonly") || bool_attr(dom, id, "aria-readonly");
+    let level = if role == Role::Heading {
+        heading_level(dom, id)
+    } else {
+        None
+    };
+    out.push(AccessibilityNode {
+        node: Some(id),
+        role,
+        name,
+        description,
+        level,
+        value,
+        checked,
+        selected,
+        expanded,
+        disabled,
+        required,
+        readonly,
+        focused: focused == Some(id),
+        children,
+    });
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parse_bool_attr(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn bool_attr(dom: &Dom, id: NodeId, name: &str) -> bool {
+    dom.attr(id, name)
+        .and_then(parse_bool_attr)
+        .unwrap_or(false)
+}
+
+fn is_hidden(dom: &Dom, id: NodeId) -> bool {
+    let tag = dom.tag(id).unwrap_or("");
+    if matches!(
+        tag,
+        "script" | "style" | "head" | "template" | "noscript" | "meta" | "link" | "title" | "br"
+    ) {
+        return true;
+    }
+    if tag == "input" && dom.input_type(id) == "hidden" {
+        return true;
+    }
+    if dom.has_attr(id, "hidden") {
+        return true;
+    }
+    if dom
+        .attr(id, "aria-hidden")
+        .and_then(parse_bool_attr)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Some(style) = dom.attr(id, "style") {
+        let compact: String = style
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if compact.contains("display:none") || compact.contains("visibility:hidden") {
+            return true;
+        }
+    }
+    false
+}
+
+fn element_role(dom: &Dom, id: NodeId) -> Role {
+    if let Some(role) = dom.attr(id, "role") {
+        if let Some(mapped) = aria_role(role.trim().to_ascii_lowercase().as_str()) {
+            return mapped;
+        }
+    }
+    let tag = dom.tag(id).unwrap_or("");
+    match tag {
+        "html" => Role::Document,
+        "header" => Role::Banner,
+        "nav" => Role::Navigation,
+        "main" => Role::Main,
+        "footer" => Role::ContentInfo,
+        "aside" => Role::Region,
+        "section" => {
+            if dom.has_attr(id, "aria-label") || dom.has_attr(id, "aria-labelledby") {
+                Role::Region
+            } else {
+                Role::Generic
+            }
+        }
+        "form" => Role::Form,
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => Role::Heading,
+        "a" => {
+            if dom.has_attr(id, "href") {
+                Role::Link
+            } else {
+                Role::Generic
+            }
+        }
+        "button" => Role::Button,
+        "input" => match dom.input_type(id).as_str() {
+            "checkbox" => Role::CheckBox,
+            "radio" => Role::RadioButton,
+            "submit" | "reset" | "button" | "image" => Role::Button,
+            "search" => Role::SearchBox,
+            _ => Role::TextBox,
+        },
+        "textarea" => Role::TextBox,
+        "select" => {
+            let size = dom
+                .attr(id, "size")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if dom.has_attr(id, "multiple") || size > 1 {
+                Role::ListBox
+            } else {
+                Role::ComboBox
+            }
+        }
+        "ul" | "ol" | "menu" => Role::List,
+        "li" => Role::ListItem,
+        "option" => Role::Option,
+        "img" | "svg" => Role::Image,
+        "p" => Role::Paragraph,
+        "table" => Role::Table,
+        "tr" => Role::Row,
+        "td" => Role::Cell,
+        "th" => Role::ColumnHeader,
+        "fieldset" => Role::Group,
+        "dialog" => Role::Dialog,
+        "hr" => Role::Separator,
+        _ => Role::Generic,
+    }
+}
+
+fn aria_role(role: &str) -> Option<Role> {
+    Some(match role {
+        "document" => Role::Document,
+        "banner" => Role::Banner,
+        "navigation" => Role::Navigation,
+        "main" => Role::Main,
+        "contentinfo" => Role::ContentInfo,
+        "region" => Role::Region,
+        "form" => Role::Form,
+        "heading" => Role::Heading,
+        "link" => Role::Link,
+        "button" => Role::Button,
+        "textbox" => Role::TextBox,
+        "searchbox" => Role::SearchBox,
+        "checkbox" | "switch" => Role::CheckBox,
+        "radio" => Role::RadioButton,
+        "combobox" => Role::ComboBox,
+        "listbox" => Role::ListBox,
+        "list" => Role::List,
+        "listitem" => Role::ListItem,
+        "option" => Role::Option,
+        "img" => Role::Image,
+        "paragraph" => Role::Paragraph,
+        "table" | "grid" => Role::Table,
+        "row" => Role::Row,
+        "cell" | "gridcell" => Role::Cell,
+        "columnheader" => Role::ColumnHeader,
+        "group" => Role::Group,
+        "separator" => Role::Separator,
+        "dialog" | "alertdialog" => Role::Dialog,
+        "none" | "presentation" => Role::Generic,
+        "generic" => Role::Generic,
+        _ => return None,
+    })
+}
+
+fn heading_level(dom: &Dom, id: NodeId) -> Option<u8> {
+    if let Some(level) = dom
+        .attr(id, "aria-level")
+        .and_then(|value| value.trim().parse::<u8>().ok())
+    {
+        if (1..=6).contains(&level) {
+            return Some(level);
+        }
+    }
+    match dom.tag(id)? {
+        "h1" => Some(1),
+        "h2" => Some(2),
+        "h3" => Some(3),
+        "h4" => Some(4),
+        "h5" => Some(5),
+        "h6" => Some(6),
+        _ => None,
+    }
+}
+
+fn labelledby_text(dom: &Dom, id: NodeId) -> Option<String> {
+    let ids = dom.attr(id, "aria-labelledby")?;
+    let mut parts = Vec::new();
+    for token in ids.split_whitespace() {
+        if let Some(target) = dom.get_element_by_id(token) {
+            let text = collapse_whitespace(&dom.text_content(target));
+            if !text.is_empty() {
+                parts.push(text);
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" "))
+    }
+}
+
+fn label_text(dom: &Dom, id: NodeId) -> Option<String> {
+    if let Some(control_id) = dom.attr(id, "id") {
+        for label in dom.elements_by_tag_name("label") {
+            if dom.attr(label, "for") == Some(control_id) {
+                let text = collapse_whitespace(&dom.text_content(label));
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    for ancestor in dom.ancestors(id).into_iter().rev() {
+        if dom.tag(ancestor) == Some("label") {
+            let text = collapse_whitespace(&dom.text_content(ancestor));
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn document_title(dom: &Dom) -> Option<String> {
+    let title = dom.elements_by_tag_name("title").into_iter().next()?;
+    let text = collapse_whitespace(&dom.text_content(title));
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn accessible_name(dom: &Dom, id: NodeId, role: Role) -> String {
+    if let Some(text) = labelledby_text(dom, id) {
+        return text;
+    }
+    if let Some(label) = dom.attr(id, "aria-label") {
+        let label = collapse_whitespace(label);
+        if !label.is_empty() {
+            return label;
+        }
+    }
+    if let Some(label) = label_text(dom, id) {
+        return label;
+    }
+    let tag = dom.tag(id).unwrap_or("");
+    if tag == "img" || tag == "area" {
+        if let Some(alt) = dom.attr(id, "alt") {
+            return collapse_whitespace(alt);
+        }
+    }
+    if tag == "input" {
+        let kind = dom.input_type(id);
+        if matches!(kind.as_str(), "submit" | "reset" | "button" | "image") {
+            if let Some(value) = dom.attr(id, "value") {
+                let value = collapse_whitespace(value);
+                if !value.is_empty() {
+                    return value;
+                }
+            }
+            if kind == "image" {
+                if let Some(alt) = dom.attr(id, "alt") {
+                    let alt = collapse_whitespace(alt);
+                    if !alt.is_empty() {
+                        return alt;
+                    }
+                }
+            }
+            return match kind.as_str() {
+                "submit" | "image" => "Submit".to_string(),
+                "reset" => "Reset".to_string(),
+                _ => String::new(),
+            };
+        }
+    }
+    if matches!(
+        role,
+        Role::Heading
+            | Role::Link
+            | Role::Button
+            | Role::ListItem
+            | Role::Option
+            | Role::Cell
+            | Role::ColumnHeader
+    ) {
+        let text = collapse_whitespace(&dom.text_content(id));
+        if !text.is_empty() {
+            return text;
+        }
+    }
+    if let Some(placeholder) = dom.attr(id, "placeholder") {
+        let placeholder = collapse_whitespace(placeholder);
+        if !placeholder.is_empty() {
+            return placeholder;
+        }
+    }
+    if let Some(title) = dom.attr(id, "title") {
+        let title = collapse_whitespace(title);
+        if !title.is_empty() {
+            return title;
+        }
+    }
+    if role == Role::Document {
+        if let Some(title) = document_title(dom) {
+            return title;
+        }
+    }
+    String::new()
+}
+
+fn option_selected(dom: &Dom, id: NodeId) -> bool {
+    if let Some(parent) = dom.parent(id) {
+        if dom.tag(parent) == Some("select") {
+            let selected = dom.selected_values(parent);
+            if let Some(value) = dom.value(id) {
+                return selected.iter().any(|chosen| chosen == &value);
+            }
+        }
+    }
+    dom.has_attr(id, "selected")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_roles_names_and_states_from_a_form() {
+        let dom = Dom::parse(
+            "<html><head><title>Shop</title></head><body>\
+             <header><h1>Welcome</h1></header>\
+             <nav><a href=\"/home\">Home</a></nav>\
+             <main><form>\
+               <label for=\"q\">Search</label>\
+               <input id=\"q\" type=\"search\" placeholder=\"Find\" required value=\"cats\">\
+               <label><input id=\"agree\" type=\"checkbox\" checked> Agree</label>\
+               <select aria-label=\"Size\"><option value=\"s\">Small</option>\
+                 <option value=\"m\" selected>Medium</option></select>\
+               <button type=\"submit\">Go</button>\
+             </form></main>\
+             <img src=\"x\" alt=\"A cat\">\
+             </body></html>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        assert_eq!(tree.role, Role::Document);
+        assert_eq!(tree.name, "Shop");
+
+        let heading = tree.find_role(Role::Heading).unwrap();
+        assert_eq!(heading.name, "Welcome");
+        assert_eq!(heading.level, Some(1));
+        assert_eq!(tree.find_role(Role::Link).unwrap().name, "Home");
+        assert_eq!(tree.find_role(Role::Navigation).unwrap().name, "");
+
+        let search = tree.find_role(Role::SearchBox).unwrap();
+        assert_eq!(search.name, "Search");
+        assert_eq!(search.value.as_deref(), Some("cats"));
+        assert!(search.required);
+
+        let checkbox = tree.find_role(Role::CheckBox).unwrap();
+        assert_eq!(checkbox.name, "Agree");
+        assert_eq!(checkbox.checked, Some(true));
+
+        let combo = tree.find_role(Role::ComboBox).unwrap();
+        assert_eq!(combo.name, "Size");
+        assert_eq!(combo.value.as_deref(), Some("m"));
+        let options: Vec<&AccessibilityNode> = tree
+            .flatten()
+            .into_iter()
+            .filter(|node| node.role == Role::Option)
+            .collect();
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[0].name, "Small");
+        assert_eq!(options[0].selected, Some(false));
+        assert_eq!(options[1].name, "Medium");
+        assert_eq!(options[1].selected, Some(true));
+
+        assert_eq!(tree.find_role(Role::Button).unwrap().name, "Go");
+        assert_eq!(tree.find_role(Role::Image).unwrap().name, "A cat");
+    }
+
+    #[test]
+    fn hides_hidden_subtrees_and_unwraps_presentation_roles() {
+        let dom = Dom::parse(
+            "<div aria-hidden=\"true\"><button>Hidden</button></div>\
+             <div role=\"presentation\"><button>Shown</button></div>\
+             <div style=\"display: none\"><button>Gone</button></div>\
+             <input type=\"hidden\" value=\"x\">\
+             <button hidden>Nope</button>\
+             <button>Yes</button>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let names: Vec<&str> = tree
+            .flatten()
+            .into_iter()
+            .filter(|node| node.role == Role::Button)
+            .map(|node| node.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Shown", "Yes"]);
+    }
+
+    #[test]
+    fn focus_disabled_and_aria_states_follow_the_dom() {
+        let mut dom = Dom::parse(
+            "<form><fieldset disabled><button id=\"b\">Send</button></fieldset>\
+             <input id=\"t\" type=\"text\">\
+             <button id=\"m\" aria-expanded=\"true\">Menu</button></form>",
+        );
+        let text = dom.get_element_by_id("t").unwrap();
+        assert!(dom.focus(text));
+        let tree = build_accessibility_tree(&dom);
+        let textbox = tree.find_role(Role::TextBox).unwrap();
+        assert!(textbox.focused);
+        let button = tree.find_role(Role::Button).unwrap();
+        assert_eq!(button.name, "Send");
+        assert!(button.disabled);
+        let menu = tree
+            .flatten()
+            .into_iter()
+            .find(|node| node.name == "Menu")
+            .unwrap();
+        assert_eq!(menu.expanded, Some(true));
+    }
+
+    #[test]
+    fn names_use_labelledby_aria_label_placeholder_and_roles() {
+        let dom = Dom::parse(
+            "<span id=\"lbl\">Email</span>\
+             <input aria-labelledby=\"lbl\">\
+             <input aria-label=\"Nick\">\
+             <input placeholder=\"Search...\">\
+             <div role=\"button\" aria-description=\"opens menu\">Open</div>\
+             <img src=\"x\" alt=\"\">\
+             <section aria-label=\"News\"></section>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let names: Vec<&str> = tree
+            .flatten()
+            .into_iter()
+            .filter(|node| node.role == Role::TextBox)
+            .map(|node| node.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Email", "Nick", "Search..."]);
+        let button = tree.find_role(Role::Button).unwrap();
+        assert_eq!(button.name, "Open");
+        assert_eq!(button.description, "opens menu");
+        assert_eq!(tree.find_role(Role::Image).unwrap().name, "");
+        assert_eq!(tree.find_role(Role::Region).unwrap().name, "News");
+    }
+}
