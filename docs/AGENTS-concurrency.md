@@ -49,8 +49,9 @@ worktree and paths the way `jawnos_write` names them:
   every other worktree's active claim on that file, with the `jawnos_claim message --to <id>` /
   `agent_claim.pl message --to <id>` command. The writing worktree's own claim is ignored, stale
   claims are ignored, and the warning never refuses the write; an unclaimed overlap is caught as
-  soon as the edit starts. `agent_claim.pl warn --paths a,b [--worktree PATH] [--json]` is the
-  same read-only check on its own.
+  soon as the edit starts. `--no-warn` (MCP: `no_warn: true`) skips the claim-board and trunk-delta
+  warnings. `agent_claim.pl warn --paths a,b [--worktree PATH] [--json]` is the same read-only
+  check on its own.
 - **Claim before you edit.** After `git worktree add`, run
   `perl scripts/agent_claim.pl claim --goal "camera shutter" --paths public/js/manager/camera.js,lib/Foo.pm`
   (or `jawnos_claim` with the same goal and paths). Add `--next "the step you are on"` and `--note`
@@ -555,7 +556,11 @@ rebase immediately before running the gate:
   on the trunk since the worktree base, it lists those commits (`<sha> <subject>`, capped at five)
   with the base and `git diff HEAD..origin/working -- <file>`. A warning is advisory; `git fetch
   origin` then `git rebase origin/working` brings the worktree current, and `worktree_gc.pl` sweeps
-  a landed one.
+  a landed one. `perl scripts/worktree_delta.pl [PATH ...] [--worktree DIR] [--diff] [--json]` is
+  the same trunk delta on its own, without editing: it reports the worktree, branch, HEAD, base and
+  trunk, whether the tip is already landed, the commits that changed each path (or every changed
+  file and trunk commit when no path is given), and with `--diff` the unified diff. `--no-warn` on
+  `agent_write.pl` / `no_warn` on `jawnos_write` and `jawnos_patch` skips both warning kinds.
 - **A landed worktree is deleted by the lander.** Removal is the default: the branch's work is on the
   trunk and on origin, and nothing else ever deletes the directory. `--keep` spares it and prints
   the command that would drop it. **An open `.shots/AGENT-CHECKPOINT.md` spares it too** — that file

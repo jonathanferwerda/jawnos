@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: scripts/agent_write.pl scripts/agent_claim.pl docs/agent-write-mcp.md docs/AGENTS-concurrency.md .agents/skills/agent-write/SKILL.md
+# tests-for: scripts/agent_write.pl scripts/agent_claim.pl scripts/worktree_delta.pl docs/agent-write-mcp.md docs/AGENTS-concurrency.md .agents/skills/agent-write/SKILL.md
 # covers:    jawnos_write/jawnos_patch and agent_write.pl warn with the claim
 #            board id when another worktree holds the file, ignore the writing
 #            worktree's own claim, and warn when the worktree is already landed
@@ -164,7 +164,7 @@ put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
 put_file("$repo/lib/Shared.pm", "package Shared;\nsub value { return 1; }\n1;\n");
 put_file("$repo/lib/Feature.pm", "package Feature;\nsub one { return 1; }\n1;\n");
 put_file("$repo/lib/Own.pm", "package Own;\n1;\n");
-for my $name (qw(agent_write.pl agent_write_mcp.pl agent_claim.pl)) {
+for my $name (qw(agent_write.pl agent_write_mcp.pl agent_claim.pl worktree_delta.pl)) {
 	copy("$root/scripts/$name", "$repo/scripts/$name") or die "copy $name: $!";
 	chmod(0755, "$repo/scripts/$name");
 }

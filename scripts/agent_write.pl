@@ -98,7 +98,7 @@ END {
 	$flush->($AW_ERR_BUF, $AW_ORIG_ERR);
 }
 
-my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $run_test, $json, $quiet, $help, $expect_sha256);
+my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $no_warn, $run_test, $json, $quiet, $help, $expect_sha256);
 my (@j_files, @j_tests, @j_help, @j_hints, @j_warnings, @j_diff);
 my %j_tests_seen;
 my $HINT_TEST_CAP = 20;
@@ -110,6 +110,7 @@ GetOptions(
 	'dry-run'  => \$dry_run,
 	'no-check' => \$no_check,
 	'no-hints' => \$no_hints,
+	'no-warn'  => \$no_warn,
 	'expect-sha256=s' => \$expect_sha256,
 	'test'     => \$run_test,
 	'json'     => \$json,
@@ -134,8 +135,8 @@ else {
 sub usage {
 	my ($code) = @_;
 	print <<'TXT';
-usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--test] [--expect-sha256 HEX] PATH
-       perl scripts/agent_write.pl --batch [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--test]
+usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--no-warn] [--test] [--expect-sha256 HEX] PATH
+       perl scripts/agent_write.pl --batch [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--no-warn] [--test]
   Reads the whole file from stdin, or with --patch a JSON list of {old,new}
   hunks, with --diff a unified diff for PATH, or with --batch a JSON array or
   {"files":[...]} of entries each with path plus content (whole file) or
@@ -144,7 +145,7 @@ usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-ru
   tests/help/follow-up hints, and with --test the scoped test result. --patch,
   --diff and --batch are mutually exclusive. --dry-run validates and prints a
   bounded unified diff per changed file without writing, checking syntax or
-  running tests. --json prints one JSON object and no human lines (refusals
+  running tests. --no-warn skips the claim-board and trunk-delta warnings. --json prints one JSON object and no human lines (refusals
   become {"ok":false,"error":...} on stdout; a --test failure is ok:false with
   error "scoped tests failed"); --quiet drops hunks and tests/help/hint lines
   but keeps result and dry-run diff lines. --expect-sha256 HEX refuses a stale
@@ -919,20 +920,14 @@ sub prose_rel {
 	return $rel =~ m{^(?:docs/|.*\.md$|LICENSE$|\.agents/|\.shots/)};
 }
 
-sub git_capture {
-	my ($root, $timeout, @args) = @_;
-	return ('', 1, 0) unless defined $root && length $root && -d $root;
-	my ($out, $code, $timed) = run_in($root, $timeout, 'git', @args);
-	$out = '' unless defined $out;
-	$out =~ s/\s+$//;
-	return ($out, $code, $timed);
-}
-
-sub trunk_ref_for {
+sub delta_script_for {
 	my ($root) = @_;
-	for my $ref (qw(origin/working origin/main origin/testing working main testing)) {
-		my ($out, $code) = git_capture($root, 5, 'rev-parse', '--verify', '--quiet', $ref);
-		return $ref if $code == 0 && length $out;
+	for my $p (
+		(defined $primary_real && length $primary_real ? "$primary_real/scripts/worktree_delta.pl" : ()),
+		(defined $root && length $root ? "$root/scripts/worktree_delta.pl" : ()),
+		"$Bin/worktree_delta.pl",
+	) {
+		return $p if defined $p && length $p && -f $p;
 	}
 	return '';
 }
@@ -940,53 +935,13 @@ sub trunk_ref_for {
 sub worktree_warnings {
 	my ($root, $rel) = @_;
 	return () unless defined $root && length $root && defined $rel && length $rel;
-	my $trunk = trunk_ref_for($root);
-	return () unless length $trunk;
-	my ($head, $hcode) = git_capture($root, 5, 'rev-parse', '--verify', '--quiet', 'HEAD');
-	return () unless $hcode == 0 && length $head;
-	my ($branch) = git_capture($root, 5, 'rev-parse', '--abbrev-ref', 'HEAD');
-	$branch = '' if !defined $branch || $branch eq 'HEAD';
-	my ($subject) = git_capture($root, 5, 'log', '-1', '--format=%s', 'HEAD');
-	my $strip_version = sub {
-		my ($s) = @_;
-		$s = '' unless defined $s;
-		$s =~ s/^\s*v\d+\.\d+\.\d+\s+-\s+//;
-		$s =~ s/\s+$//;
-		return $s;
-	};
-	my @out;
-	my $landed = 0;
-	my (undef, $anc) = git_capture($root, 5, 'merge-base', '--is-ancestor', $head, $trunk);
-	if ($anc != 0) {
-		my $want = $strip_version->($subject);
-		if (length $want) {
-			my ($subjects) = git_capture($root, 10, 'log', $trunk, '--format=%s');
-			for my $line (split /\n/, ($subjects // '')) {
-				if ($strip_version->($line) eq $want) { $landed = 1; last; }
-			}
-		}
-	}
-	if ($landed) {
-		my $b = length $branch ? " [$branch]" : '';
-		my $what = length $subject ? " (\"$subject\")" : '';
-		push @out, "worktree$b is already landed on $trunk$what; its commit is on the trunk - writing here may duplicate landed work (perl scripts/worktree_gc.pl shows the sweep)";
-	}
-	my ($log, $lcode) = git_capture($root, 10, 'log', '--format=%h%x09%s', "HEAD..$trunk", '--', $rel);
-	if ($lcode == 0 && defined $log && length $log) {
-		my @rows = grep { length } split /\n/, $log;
-		my $count = scalar @rows;
-		my ($mb) = git_capture($root, 5, 'merge-base', 'HEAD', $trunk);
-		my $base = defined $mb && length $mb ? substr($mb, 0, 8) : '';
-		my $shown_n = $count > 5 ? 5 : $count;
-		my @shown = map { my $s = $_; $s =~ s/\t/ /; $s } @rows[0 .. $shown_n - 1];
-		my $list = join('; ', @shown);
-		$list .= '; ... (+' . ($count - $shown_n) . ' more)' if $count > $shown_n;
-		my $base_txt = length $base ? " (base $base)" : '';
-		my $w = "$rel changed on $trunk in $count commit" . ($count == 1 ? '' : 's') . " since your worktree base$base_txt: $list";
-		$w .= " - inspect with: git diff HEAD..$trunk -- $rel (git fetch origin first, then git rebase $trunk)";
-		push @out, $w;
-	}
-	return @out;
+	my $script = delta_script_for($root);
+	return () unless length $script;
+	my ($raw, $code) = run_in($root, 15, $^X, $script, '--json', '--worktree', $root, '--file', $rel);
+	return () if $code != 0 || !defined $raw || !length $raw;
+	my $data = eval { JSON::PP->new->utf8->decode($raw) };
+	return () unless ref $data eq 'HASH' && ref $data->{'warnings'} eq 'ARRAY';
+	return grep { defined $_ && length $_ } @{ $data->{'warnings'} };
 }
 
 sub claim_script_for {
@@ -1033,6 +988,7 @@ sub claim_warnings {
 
 sub emit_warnings {
 	my ($records) = @_;
+	return if $no_warn;
 	my (%seen, @warnings);
 	for my $rec (@$records) {
 		my $root = $rec->{'root'};

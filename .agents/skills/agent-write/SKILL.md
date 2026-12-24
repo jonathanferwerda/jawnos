@@ -116,7 +116,7 @@ audits are deferred to promotion), printing `test: PASS (N file(s))`,
 failing lines, `test: none claimed (skipped)`, or `test: skipped (...)` when the
 scripts are absent. A test failure exits non-zero but does **not** roll back the
 file. `--no-check` skips the syntax check; `--no-hints` skips the post-write
-lookups. `--patch` and `--batch` are mutually exclusive.
+lookups; `--no-warn` skips the claim-board and trunk-delta warnings. `--patch` and `--batch` are mutually exclusive.
 
 `--json` prints exactly one JSON object to stdout and no human lines (stderr
 stays quiet where practical, including refusals); `--quiet` drops hunk context
@@ -186,7 +186,12 @@ command.
   file changed on the trunk since the worktree base, naming the commits and
   `git diff HEAD..origin/working -- <file>`. Warnings are advisory and the
   write still completes; `--no-hints` skips the post-write lookups, not these
-  warnings.
+  warnings. `--no-warn` (MCP: `no_warn: true`) skips both the claim warning and
+  the trunk-delta warning. For the trunk delta without editing, run
+  `perl scripts/worktree_delta.pl [PATH ...] [--worktree DIR] [--diff] [--json]`:
+  it reports the worktree, branch, HEAD, base, trunk and landed state, the
+  commits that changed each path (or every changed file and trunk commit with
+  no path), and with `--diff` the unified diff.
 
 ## Delegating to a subagent
 

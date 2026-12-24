@@ -734,7 +734,8 @@ sub tool_list {
 			name => 'jawnos_write',
 			description => 'Write a whole file through the JawnOS worktree-aware agent_write tool '
 				. '(path guard, primary-checkout refusal, atomic write, syntax check, preflight checks) '
-				. 'and return its JSON result.',
+				. 'and return its JSON result. The result carries warnings for another worktree claim on the '
+				. 'file and for a landed or behind worktree; set no_warn to skip them.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -743,6 +744,7 @@ sub tool_list {
 					test => { type => 'boolean' },
 					dry_run => { type => 'boolean' },
 					expect_sha256 => { type => 'string' },
+					no_warn => { type => 'boolean', description => 'Skip the claim-board and trunk-delta warnings' },
 					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['path', 'content'],
@@ -752,7 +754,9 @@ sub tool_list {
 		{
 			name => 'jawnos_patch',
 			description => 'Apply JSON edits or a unified diff through the JawnOS '
-				. 'worktree-aware agent_write tool and return its JSON result.',
+				. 'worktree-aware agent_write tool and return its JSON result. The result carries '
+				. 'warnings for another worktree claim on the file and for a landed or behind worktree; '
+				. 'set no_warn to skip them.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -774,6 +778,7 @@ sub tool_list {
 					test => { type => 'boolean' },
 					dry_run => { type => 'boolean' },
 					expect_sha256 => { type => 'string' },
+					no_warn => { type => 'boolean', description => 'Skip the claim-board and trunk-delta warnings' },
 					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
 				required => ['path'],
@@ -3531,8 +3536,8 @@ sub spawn_action_call {
 		return (undef, undef, "refused: that path is not one of this subagent's allowed paths")
 			unless spawn_write_ok($path, $paths);
 		my @keys = $verb eq 'write'
-			? qw(path content test dry_run expect_sha256)
-			: qw(path edits diff test dry_run expect_sha256);
+			? qw(path content test dry_run expect_sha256 no_warn)
+			: qw(path edits diff test dry_run expect_sha256 no_warn);
 		my %a;
 		for my $k (@keys) {
 			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
@@ -4443,7 +4448,7 @@ sub call_tool {
 		unless $name eq 'jawnos_write' || $name eq 'jawnos_patch';
 
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(path content test dry_run expect_sha256 edits diff scope));
+	my $e = check_keys($args, qw(path content test dry_run expect_sha256 no_warn edits diff scope));
 	return (undef, { code => -32602, message => $e }) if defined $e;
 
 	my $path = $args->{path};
@@ -4461,14 +4466,18 @@ sub call_tool {
 		&& (!is_str($args->{expect_sha256}) || !length $args->{expect_sha256})) {
 		return (undef, { code => -32602, message => 'expect_sha256 must be a non-empty string' });
 	}
+	if (exists $args->{no_warn} && !is_bool($args->{no_warn})) {
+		return (undef, { code => -32602, message => 'no_warn must be a boolean' });
+	}
 
 	my @cmd = ('--json');
 	push @cmd, '--test' if exists $args->{test} && ($args->{test} ? 1 : 0);
 	push @cmd, '--dry-run' if exists $args->{dry_run} && ($args->{dry_run} ? 1 : 0);
 	push @cmd, '--expect-sha256', $args->{expect_sha256} if exists $args->{expect_sha256};
+	push @cmd, '--no-warn' if exists $args->{no_warn} && ($args->{no_warn} ? 1 : 0);
 
 	if ($name eq 'jawnos_write') {
-		my $ce = check_keys($args, qw(path content test dry_run expect_sha256 scope));
+		my $ce = check_keys($args, qw(path content test dry_run expect_sha256 no_warn scope));
 		return (undef, { code => -32602, message => $ce }) if defined $ce;
 		my $content = $args->{content};
 		return (undef, { code => -32602, message => 'content must be a string' })
@@ -4478,7 +4487,7 @@ sub call_tool {
 		return (run_child(\@cmd, Encode::encode('UTF-8', $content), $scope), undef);
 	}
 
-	my $pe = check_keys($args, qw(path edits diff test dry_run expect_sha256 scope));
+	my $pe = check_keys($args, qw(path edits diff test dry_run expect_sha256 no_warn scope));
 	return (undef, { code => -32602, message => $pe }) if defined $pe;
 	my $has_edits = exists $args->{edits} && defined $args->{edits};
 	my $has_diff = exists $args->{diff} && defined $args->{diff};

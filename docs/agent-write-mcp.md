@@ -66,15 +66,15 @@ the wrapper sets it.
 Tools:
 
 - `jawnos_write` — arguments `path` (required), `content` (required), `test`,
-  `dry_run`, `expect_sha256`. Writes a whole file exactly like
+  `dry_run`, `expect_sha256`, `no_warn`. Writes a whole file exactly like
   `agent_write.pl PATH` with content on stdin. The result carries `warnings`
   when the claim board shows another worktree on the file (naming its claim id)
   or when the worktree is already landed or the file changed on the trunk since
-  its base.
+  its base; `no_warn: true` skips them.
 - `jawnos_patch` — arguments `path` (required), plus exactly one of `edits`
   (non-empty array of `{old, new, all?}`) or `diff` (non-empty unified diff
-  string), plus optional `test`, `dry_run`, `expect_sha256`. Patches an existing
-  file like `--patch` / `--diff`; it carries the same `warnings` as
+  string), plus optional `test`, `dry_run`, `expect_sha256`, `no_warn`. Patches
+  an existing file like `--patch` / `--diff`; it carries the same `warnings` as
   `jawnos_write`.
 - `jawnos_read` — arguments `path` or `symbol` (at least one), optional
   `offset` (1-based line), `limit` (line count), `max_bytes`, `scope`. Reads the
@@ -315,7 +315,13 @@ an old-worktree notice when the branch tip's subject is already on
 the trunk since the worktree base (listing the commits and the
 `git diff HEAD..origin/working -- <file>` command). Warnings never refuse the
 write; `scripts/agent_claim.pl warn --paths a,b [--worktree PATH] [--json]` is
-the same read-only check on its own.
+the same read-only check on its own. `scripts/worktree_delta.pl [PATH ...]
+[--worktree DIR] [--diff] [--json]` is the trunk delta that produces the
+old-worktree warnings, without editing: worktree, branch, HEAD, base and trunk,
+landed state, the commits that changed each path (or every changed file and
+trunk commit with no path) and an optional unified diff. `--no-warn` on
+`agent_write.pl` or `no_warn: true` on `jawnos_write` / `jawnos_patch` skips
+the claim-board and trunk-delta warnings.
 The `test` option and the returned `tests` use the gate-tier picker
 (`scripts/tests_for.pl --json --gate --files`), the same selection as
 `jawnos_tests`.
