@@ -1140,6 +1140,8 @@ SKIP: {
 		'the selector :lang/attribute-flag test ran');
 	like($out, qr/performance_now_and_time_origin_cross_the_timer_shim/,
 		'the performance.now/timeOrigin test ran');
+	like($out, qr/xhr_binary_response_types_expose_base64_bytes/,
+		'the XHR binary response test ran');
 }
 
 SKIP: {
@@ -1562,5 +1564,11 @@ like($doc, qr/performance\.now and timeOrigin landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/performance\.now and timeOrigin landed 2026-12-23/,
 	'and records the performance.now slice');
+# XHR binary response types slice.
+like($doc, qr/XHR binary response types landed 2026-12-23/,
+	'and records the XHR binary response slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/XHR binary response types landed 2026-12-23/,
+	'and records the XHR binary response slice');
 
  done_testing();

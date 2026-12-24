@@ -20,6 +20,23 @@ use crate::storage::CookieJar;
 /// (`open(method, url, async)`) over the `__jawn_xhr_*` host functions.
 pub const XHR_SHIM_JS: &str = r#"
 (function () {
+  var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function decodeBase64(text) {
+    var clean = String(text).replace(/[^A-Za-z0-9+/=]/g, "");
+    var out = [];
+    for (var i = 0; i + 3 < clean.length; i += 4) {
+      var c0 = B64.indexOf(clean.charAt(i));
+      var c1 = B64.indexOf(clean.charAt(i + 1));
+      var c2 = clean.charAt(i + 2) === "=" ? 0 : B64.indexOf(clean.charAt(i + 2));
+      var c3 = clean.charAt(i + 3) === "=" ? 0 : B64.indexOf(clean.charAt(i + 3));
+      if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return [];
+      var combined = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+      out.push((combined >> 16) & 255);
+      if (clean.charAt(i + 2) !== "=") out.push((combined >> 8) & 255);
+      if (clean.charAt(i + 3) !== "=") out.push(combined & 255);
+    }
+    return out;
+  }
   function XMLHttpRequestUpload(owner) {
     this._owner = owner;
     this._listeners = {};
@@ -95,6 +112,21 @@ pub const XHR_SHIM_JS: &str = r#"
       try { return JSON.parse(this.responseText); } catch (error) { return null; }
     }
     if (kind === "" || kind === "text") { return this.responseText; }
+    if (kind === "arraybuffer" || kind === "blob") {
+      var bytes = decodeBase64(String(__jawn_xhr_response_b64(this._id)));
+      if (kind === "arraybuffer") {
+        if (typeof Uint8Array !== "undefined") {
+          var view = new Uint8Array(bytes.length);
+          for (var i = 0; i < bytes.length; i++) view[i] = bytes[i];
+          return view.buffer;
+        }
+        return bytes;
+      }
+      if (typeof Blob !== "undefined" && typeof Uint8Array !== "undefined") {
+        return new Blob([ new Uint8Array(bytes) ]);
+      }
+      return bytes;
+    }
     return null;
   };
   XMLHttpRequest.prototype._sync = function () {
@@ -656,6 +688,13 @@ impl XhrHub {
         request.set_request_header(name, value)
     }
 
+    /// The response body bytes exposed so far (arraybuffer/blob responses).
+    pub fn response_bytes(&self, id: u32) -> Result<Vec<u8>, NetError> {
+        self.request(id)
+            .map(|request| request.response_bytes().to_vec())
+            .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))
+    }
+
     pub fn response_type(&self, id: u32) -> String {
         self.request(id)
             .map(|request| request.response_type().to_string())
@@ -1132,6 +1171,17 @@ impl XhrHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_xhr_response_b64",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let bytes = hub
+                    .response_bytes(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(base64_encode(&bytes)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_xhr_set_response_type",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1223,6 +1273,31 @@ fn emit_event(
     if let Some(handler) = handler {
         events.push((handler.clone(), event));
     }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let combined = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ALPHABET[((combined >> 18) & 63) as usize] as char);
+        out.push(ALPHABET[((combined >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[((combined >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(combined & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 fn id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
@@ -1712,5 +1787,54 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_xhr_override_mime_type", &[id.into(), "".into()])
             .is_err());
+    }
+
+    #[test]
+    fn xhr_binary_response_types_expose_base64_bytes() {
+        let (hub, _requests, _cookies) = configured_hub(vec![response(
+            200,
+            &[("content-type", "application/octet-stream")],
+            "hi!",
+        )]);
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime.evals[0].clone();
+        assert!(shim.contains("arraybuffer"));
+        assert!(shim.contains("__jawn_xhr_response_b64"));
+        let id = runtime.call_global("__jawn_xhr_create", &[]).unwrap();
+        let id = id.as_f64().unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_open",
+                &[id.into(), "GET".into(), "/bin".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_set_response_type",
+                &[id.into(), "arraybuffer".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global("__jawn_xhr_send", &[id.into(), "".into()])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_xhr_response_b64", &[id.into()])
+                .unwrap(),
+            JsValue::String("aGkh".into())
+        );
+        assert_eq!(
+            hub.response_bytes(id as u32).unwrap(),
+            b"hi!".to_vec()
+        );
+        let error = runtime
+            .call_global("__jawn_xhr_response_b64", &[999.0.into()])
+            .unwrap_err();
+        assert!(
+            error.message.contains("unknown XMLHttpRequest"),
+            "{}",
+            error.message
+        );
     }
 }

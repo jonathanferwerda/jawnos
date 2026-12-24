@@ -825,6 +825,13 @@ channel) remain.
   sync, async and `open()` updates. Tests: the crate's
   `xhr_response_type_validates_and_exposes_host_functions` and
   `t/2105-jawn-web-engine.t`.
+- **A5 XHR binary response types landed 2026-12-23:** `XhrHub::response_bytes`
+  and the `__jawn_xhr_response_b64` host function expose the body bytes as
+  base64; `XHR_SHIM_JS` turns `responseType = "arraybuffer"` into an
+  `ArrayBuffer` and `"blob"` into a `Blob` (bytes array when those types are
+  absent). Tests: the crate's
+  `xhr_binary_response_types_expose_base64_bytes` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 WebSocket Origin and cookies landed 2026-12-23:** `WebSocketHub`
   configures the page origin and shares the page `CookieJar`, so every
   handshake sends the page `Origin` and the matching `Cookie` header (HttpOnly

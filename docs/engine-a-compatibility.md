@@ -340,6 +340,8 @@ is green; their builds are comparisons, not the base.
    **A5 XHR responseType landed 2026-12-23:** `responseType` is validated and
    stored on `XmlHttpRequest`/`XhrHub`, the host functions expose it, and the
    shim computes `response` as text or parsed JSON.
+   **A5 XHR binary response types landed 2026-12-23:** `arraybuffer` and
+   `blob` responses are built from the base64 body bytes host function.
    **A5 WebSocket Origin and cookies landed 2026-12-23:** `WebSocketHub`
    shares the page `CookieJar` and configured page origin, sending the page
    `Origin` and matching `Cookie` header (HttpOnly included; `wss://` matches
