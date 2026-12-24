@@ -21,7 +21,7 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BoxSizing, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
-    FloatSide, GridTrack, JustifyContent, Length, Position, TextTransform,
+    FloatSide, GridTrack, JustifyContent, Length, Overflow, Position, TextTransform,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -569,6 +569,14 @@ impl<'a> Layout<'a> {
                                         bounds.width,
                                         bounds.height,
                                     );
+                                    if let Some(clip) = node.clip {
+                                        node.clip = Some(Rect::new(
+                                            clip.x + dx,
+                                            clip.y + dy,
+                                            clip.width,
+                                            clip.height,
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -708,6 +716,20 @@ impl<'a> Layout<'a> {
             content_height = content_height.min(max_height);
         }
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
+        if style.overflow == Overflow::Hidden {
+            let clip = Rect::new(
+                box_x + border.left,
+                box_y + border.top,
+                (border_width - border.left - border.right).max(0),
+                (box_height - border.top - border.bottom).max(0),
+            );
+            for node in &mut children {
+                node.clip = Some(match node.clip {
+                    Some(existing) => existing.intersect(clip),
+                    None => clip,
+                });
+            }
+        }
         if let Some(background) = style.background {
             if border_width > 0 && box_height > 0 {
                 out.push(Node::fill(
@@ -789,6 +811,14 @@ impl<'a> Layout<'a> {
                         bounds.width,
                         bounds.height,
                     );
+                    if let Some(clip) = node.clip {
+                        node.clip = Some(Rect::new(
+                            clip.x + dx,
+                            clip.y + dy,
+                            clip.width,
+                            clip.height,
+                        ));
+                    }
                 }
             }
         }
@@ -2887,6 +2917,24 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn overflow_hidden_clips_children_to_the_box() {
+        let document = parse("<div class=\"frame\"><div class=\"big\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".frame { width: 10px; height: 8px; overflow: hidden; background: #ffffff; } \
+             .big { width: 30px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 20), Color::WHITE);
+        let sheet = StyleSheet::parse(
+            ".frame { width: 10px; height: 8px; overflow: visible; } \
+             .big { width: 30px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(20, 20), Color::rgba(255, 0, 0, 255));
     }
 
     #[test]

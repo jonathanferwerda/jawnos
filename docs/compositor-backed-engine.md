@@ -1353,6 +1353,13 @@ channel) remain.
   (`parses_text_transform_and_inherits_it`,
   `text_transform_changes_painted_text_and_inherits`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 overflow hidden clipping landed 2026-12-23:** `src/style.rs` parses
+  `overflow` (and `overflow-x`/`overflow-y`) as visible or hidden (scroll/auto
+  clip too); `src/layout.rs` clips an overflow-hidden block's child nodes to
+  its padding box, intersecting existing clips and shifting clips with
+  relative offsets. Tests: the crate's overflow tests (`parses_overflow`,
+  `overflow_hidden_clips_children_to_the_box`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

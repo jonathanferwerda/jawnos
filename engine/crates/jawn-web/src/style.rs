@@ -86,6 +86,13 @@ pub enum Position {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Overflow {
+    #[default]
+    Visible,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FloatSide {
     #[default]
     None,
@@ -279,6 +286,8 @@ pub struct ComputedStyle {
     /// Minimum and maximum content heights in pixels.
     pub min_height: Option<i32>,
     pub max_height: Option<i32>,
+    /// `overflow: hidden` (and scroll/auto) clips child content to the box.
+    pub overflow: Overflow,
     pub flex_direction: FlexDirection,
     /// Whether a row flex container breaks its items onto multiple lines.
     pub flex_wrap: FlexWrap,
@@ -341,6 +350,7 @@ impl ComputedStyle {
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
+            overflow: Overflow::Visible,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -386,6 +396,7 @@ impl ComputedStyle {
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
+            overflow: Overflow::Visible,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -815,6 +826,13 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "max-height" => {
             if let Some(px) = parse_length(value) {
                 style.max_height = Some(px.max(0));
+            }
+        }
+        "overflow" | "overflow-x" | "overflow-y" => {
+            match value.to_ascii_lowercase().as_str() {
+                "visible" => style.overflow = Overflow::Visible,
+                "hidden" | "scroll" | "auto" | "clip" => style.overflow = Overflow::Hidden,
+                _ => {}
             }
         }
         "border" => {
@@ -1520,6 +1538,41 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn parses_overflow() {
+        let sheet = StyleSheet::parse(
+            ".h { overflow: hidden } .s { overflow: scroll } .v { overflow: visible } .x { overflow-x: auto }",
+        );
+        let hidden = compute_style(
+            &el("div", &[("class", "h")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(hidden.overflow, Overflow::Hidden);
+        let scroll = compute_style(
+            &el("div", &[("class", "s")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(scroll.overflow, Overflow::Hidden);
+        let visible = compute_style(
+            &el("div", &[("class", "v")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(visible.overflow, Overflow::Visible);
+        let auto = compute_style(
+            &el("div", &[("class", "x")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(auto.overflow, Overflow::Hidden);
     }
 
     #[test]

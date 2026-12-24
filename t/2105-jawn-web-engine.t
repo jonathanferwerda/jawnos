@@ -609,7 +609,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 96 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 97 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -664,6 +664,8 @@ SKIP: {
 		'the radio/multiple-select painting test ran');
 	like($out, qr/control_and_form_validity_state/,
 		'the control/form validity test ran');
+	like($out, qr/overflow_hidden_clips_children_to_the_box/,
+		'the overflow clipping test ran');
 	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
 		'the tab-order focus test ran');
 	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
@@ -968,6 +970,17 @@ like($doc, qr/A3 text-transform landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-transform landed 2026-12-23/,
 	'and the acceptance plan records text-transform');
+
+like(read_file("$crate/src/style.rs"), qr/pub enum Overflow/,
+	'overflow is modelled');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn overflow_hidden_clips_children_to_the_box/,
+	'and overflow hidden clips children');
+like($doc, qr/A3 overflow hidden clipping landed 2026-12-23/,
+	'and the design note records overflow clipping');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 overflow hidden clipping landed 2026-12-23/,
+	'and the acceptance plan records overflow clipping');
 
 like(read_file("$crate/src/cache.rs"),
 	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,
