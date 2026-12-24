@@ -29,6 +29,7 @@ mod cache;
 mod cache_storage;
 mod canvas;
 mod console_log;
+mod containment;
 mod csp;
 mod css;
 mod dom;
@@ -42,6 +43,7 @@ mod html;
 mod indexeddb;
 mod layout;
 mod media;
+mod measure;
 mod modules;
 mod net;
 mod policy;
@@ -180,6 +182,8 @@ pub use timers::{
     clamp_delay_ms, install_host_functions as install_timer_host_functions, TimerError, TimerId,
     TimerQueue, DEFAULT_MAX_TIMERS, MAX_TIMER_DELAY_MS, MIN_TIMER_DELAY_MS, TIMER_SHIM_JS,
 };
+pub use containment::{contain, CrashLog, CrashReport, MAX_CRASH_REPORTS};
+pub use measure::{measure_page, sample_process, Measurement, ProcessSample};
 pub use webauthn::{
     Assertion, Credential, WebAuthn, WebAuthnError, JAWNOS_WEBAUTHN_SHIM_JS,
     NAVIGATOR_CREDENTIALS_SHIM_JS,
@@ -217,6 +221,7 @@ pub struct Page {
     pub rejections: RejectionLog,
     pub console: ConsoleLog,
     style_policy: StylePolicy,
+    pub crashes: CrashLog,
     pub webauthn: WebAuthn,
     pub media: MediaHub,
     pub audio: AudioContext,
@@ -246,6 +251,7 @@ impl Default for Page {
             rejections: RejectionLog::new(),
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
+            crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
@@ -283,6 +289,7 @@ impl Page {
             rejections: RejectionLog::new(),
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
+            crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
@@ -402,8 +409,10 @@ impl Page {
             return Ok(());
         }
         for script in self.scripts() {
-            runtime.eval(&script)?;
-            runtime.drain_jobs()?;
+            let outcome = crate::containment::contain_js(&self.crashes, "script", || {
+                runtime.eval(&script).and_then(|_| runtime.drain_jobs())
+            })?;
+            outcome?;
         }
         Ok(())
     }
@@ -606,22 +615,61 @@ impl Page {
         chunk_bytes: usize,
         now_ms: u64,
     ) -> Result<usize, JsError> {
-        let xhr_events = self.xhr.pump(runtime, chunk_bytes)?;
-        let websocket_events = self.websockets.pump(runtime, 64)?;
+        let xhr_events = match crate::containment::contain("xhr", || {
+            self.xhr.pump(runtime, chunk_bytes)
+        }) {
+            Ok(result) => result?,
+            Err(message) => {
+                self.crashes.record("xhr", message);
+                0
+            }
+        };
+        let websocket_events = match crate::containment::contain("websocket", || {
+            self.websockets.pump(runtime, 64)
+        }) {
+            Ok(result) => result?,
+            Err(message) => {
+                self.crashes.record("websocket", message);
+                0
+            }
+        };
         self.timers.set_now(now_ms);
         let mut timer_events = 0usize;
         for id in self.timers.take_due(now_ms) {
-            runtime.call_global("__jawn_timer_due", &[JsValue::Number(id as f64)])?;
-            timer_events += 1;
+            match crate::containment::contain("timer", || {
+                runtime.call_global("__jawn_timer_due", &[JsValue::Number(id as f64)])
+            }) {
+                Ok(result) => {
+                    result?;
+                    timer_events += 1;
+                }
+                Err(message) => {
+                    self.crashes.record("timer", message);
+                }
+            }
         }
         for id in self.timers.take_animation_frames() {
-            runtime.call_global(
-                "__jawn_raf_due",
-                &[JsValue::Number(id as f64), JsValue::Number(now_ms as f64)],
-            )?;
-            timer_events += 1;
+            match crate::containment::contain("raf", || {
+                runtime.call_global(
+                    "__jawn_raf_due",
+                    &[JsValue::Number(id as f64), JsValue::Number(now_ms as f64)],
+                )
+            }) {
+                Ok(result) => {
+                    result?;
+                    timer_events += 1;
+                }
+                Err(message) => {
+                    self.crashes.record("raf", message);
+                }
+            }
         }
-        runtime.drain_jobs()?;
+        match crate::containment::contain("jobs", || runtime.drain_jobs()) {
+            Ok(result) => result?,
+            Err(message) => {
+                self.crashes.record("jobs", message);
+            }
+        }
         Ok(xhr_events + websocket_events + timer_events)
     }
 
@@ -645,6 +693,24 @@ impl Page {
 
     pub fn take_rejections(&self) -> Vec<Rejection> {
         self.rejections.take()
+    }
+
+    /// Drain the contained crash reports for the host log (A4.5).
+    pub fn take_crashes(&self) -> Vec<CrashReport> {
+        self.crashes.take()
+    }
+
+    pub fn crash_count(&self) -> usize {
+        self.crashes.len()
+    }
+
+    /// Whether a script/event/timer panic was contained since the last clear.
+    pub fn needs_reload(&self) -> bool {
+        self.crashes.needs_reload()
+    }
+
+    pub fn clear_crashes(&self) {
+        self.crashes.clear();
     }
 
     pub fn rejection_count(&self) -> usize {
@@ -810,8 +876,13 @@ impl Page {
                 .map(JsValue::String)
                 .unwrap_or(JsValue::Undefined),
         ];
-        let _ = runtime.call_global("__jawn_dom_dispatch_js", &args);
-        let _ = runtime.drain_jobs();
+        let outcome = crate::containment::contain("dispatch", || {
+            let _ = runtime.call_global("__jawn_dom_dispatch_js", &args);
+            let _ = runtime.drain_jobs();
+        });
+        if let Err(message) = outcome {
+            self.crashes.record("dispatch", message);
+        }
         event
     }
 
@@ -904,8 +975,10 @@ impl Page {
             Some(console),
         )?;
         for script in scripts {
-            runtime.eval(&script)?;
-            runtime.drain_jobs()?;
+            let outcome = crate::containment::contain_js(&self.crashes, "script", || {
+                runtime.eval(&script).and_then(|_| runtime.drain_jobs())
+            })?;
+            outcome?;
         }
         Ok(())
     }

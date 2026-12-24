@@ -1528,5 +1528,20 @@ like($doc, qr/selector :lang and attribute flags landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/selector :lang and attribute flags landed 2026-12-23/,
 	'and records the selector :lang/flags slice');
+# A4.5 crash containment and measurement slice.
+like(read_file("$crate/src/containment.rs"), qr/pub struct CrashLog/,
+	'the crash containment log exists');
+like(read_file("$crate/src/containment.rs"), qr/pub fn contain\b/,
+	'and contains panics at the host boundary');
+like(read_file("$crate/src/measure.rs"), qr/pub fn measure_page/,
+	'the per-machine measurement helper exists');
+like(read_file("$crate/src/measure.rs"), qr/pub struct Measurement/,
+	'with the shared measurement shape');
+ok(-f "$crate/tests/a4_containment.rs", 'the containment integration test exists');
+like($doc, qr/A4\.5 crash containment and measurement helpers landed 2026-12-24/,
+	'and the design note records crash containment');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.5 crash containment and measurement helpers landed 2026-12-24/,
+	'and the acceptance plan records crash containment');
 
  done_testing();

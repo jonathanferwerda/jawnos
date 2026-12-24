@@ -154,6 +154,14 @@ impl ScriptReport {
             .count()
     }
 
+    /// Number of scripts stopped by contained panics (A4.5).
+    pub fn crashes(&self) -> usize {
+        self.failures
+            .iter()
+            .filter(|failure| failure.phase == "crash")
+            .count()
+    }
+
     /// Merge another script run's counts and failures (for example scripts
     /// loaded dynamically during the turn).
     pub fn absorb(&mut self, other: ScriptReport) {
@@ -394,19 +402,34 @@ pub(crate) fn evaluate_script(
     }
     watchdog.begin_script();
     if loaded.module {
-        let module_report = modules::run_entry_module(
-            page,
-            page_url,
-            &loaded.module_id,
-            &loaded.base_url,
-            &loaded.code,
-            policy,
-            now,
-            runtime,
-        );
-        let _ = runtime.drain_jobs();
+        let outcome = crate::containment::contain("script", || {
+            let module_report = modules::run_entry_module(
+                page,
+                page_url,
+                &loaded.module_id,
+                &loaded.base_url,
+                &loaded.code,
+                policy,
+                now,
+                runtime,
+            );
+            let _ = runtime.drain_jobs();
+            module_report
+        });
         watchdog.end_script();
         let _ = runtime.set_watchdog(WatchdogBudget::UNLIMITED);
+        let module_report = match outcome {
+            Ok(report) => report,
+            Err(message) => {
+                page.crashes.record("script", message.clone());
+                report.fail(
+                    loaded.source.clone(),
+                    "crash",
+                    format!("module script crashed: {message}"),
+                );
+                return;
+            }
+        };
         let mut killed = false;
         for failure in module_report.failures {
             if let Some(stop) = watchdog.classify_message(&failure.message) {
@@ -430,13 +453,23 @@ pub(crate) fn evaluate_script(
         }
         return;
     }
-    let result = runtime
-        .eval(&loaded.code)
-        .and_then(|_| runtime.drain_jobs());
+    let result = crate::containment::contain("script", || {
+        runtime
+            .eval(&loaded.code)
+            .and_then(|_| runtime.drain_jobs())
+    });
     watchdog.end_script();
     let _ = runtime.set_watchdog(WatchdogBudget::UNLIMITED);
     match result {
-        Ok(()) => {
+        Err(panic_message) => {
+            page.crashes.record("script", panic_message.clone());
+            report.fail(
+                loaded.source.clone(),
+                "crash",
+                format!("script crashed: {panic_message}"),
+            );
+        }
+        Ok(Ok(())) => {
             if watchdog.script_exceeded() {
                 report.fail(
                     loaded.source.clone(),
@@ -447,7 +480,7 @@ pub(crate) fn evaluate_script(
                 report.executed += 1;
             }
         }
-        Err(error) => match watchdog.classify_error(&error) {
+        Ok(Err(error)) => match watchdog.classify_error(&error) {
             Some(stop) => report.fail(loaded.source.clone(), stop.phase(), stop.message()),
             None => report.fail(loaded.source.clone(), "eval", error.message),
         },

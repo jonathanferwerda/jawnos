@@ -769,3 +769,20 @@ tracking images and sets a 12px body floor. `Page` owns `console`
 (`take_console`, `set_console_privacy_filter`, policy limits applied in
 `apply_policy`). Tests: the crate's `console_log`/`policy`/`css` tests,
 `tests/a4_policy_caps.rs` and `t/2105-jawn-web-engine.t`.
+
+## 9. A4.5 crash containment and measurement helpers landed 2026-12-24
+
+`engine/crates/jawn-web/src/containment.rs` adds `CrashLog`, `CrashReport`,
+`contain` and `contain_js`: script eval, module evaluation, timer/rAF, XHR,
+WebSocket and job-drain pumps and DOM event dispatch are wrapped in
+`catch_unwind`; a panic is recorded with its phase (`script`, `timer`, `raf`,
+`xhr`, `websocket`, `jobs`, `dispatch`) and reported as a `crash` script
+failure without unwinding through the host. `Page` owns `crashes` with
+`take_crashes`/`clear_crashes` and `needs_reload()` so a host can reload the
+crashed view while keeping the session alive. `src/measure.rs` adds
+`sample_process()` (Linux `/proc` RSS and CPU milliseconds) and
+`measure_page(page, width, height, frames)` returning `Measurement` with
+`startup_ms`, `frame_ms`, `active_ms`, `frames`, `cpu_ms`, `rss_kb` and a JSON
+record for the box/laptop/phone runs. Tests: the crate's `containment`/
+`measure` unit tests, `tests/a4_containment.rs` and
+`t/2105-jawn-web-engine.t`.

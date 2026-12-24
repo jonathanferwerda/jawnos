@@ -1889,6 +1889,18 @@ channel) remain.
   declarations, and `HOUSE_STYLESHEET` hides 1px tracking images and sets a
   12px body floor. Tests: `console_log`/`policy`/`css` unit tests,
   `tests/a4_policy_caps.rs` and `t/2105-jawn-web-engine.t`.
+- **A4.5 crash containment and measurement helpers landed 2026-12-24:**
+  `src/containment.rs` adds `CrashLog`/`CrashReport`, `contain` and
+  `contain_js` (`catch_unwind` around script eval, module run, timer/rAF/xhr/
+  websocket pumps, job draining and DOM event dispatch); `scripts.rs` reports
+  a contained panic as a `crash` failure, `Page::crashes` records the phase/
+  message, `Page::needs_reload()` tells the host which view to reload, and
+  `take_crashes`/`clear_crashes` drain/acknowledge it. `src/measure.rs` adds
+  `sample_process` (Linux `/proc` RSS + CPU) and `measure_page`
+  (`Measurement` + `to_json`: startup, frame/active ms, frames, CPU delta,
+  RSS) for the box/laptop/phone runs. Tests: the crate's `containment`/
+  `measure` unit tests, `tests/a4_containment.rs` and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (layout-visible `getBoundingClientRect`/
   `getComputedStyle`, per-machine measurements), hardening the SpiderMonkey
@@ -2364,8 +2376,10 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `with_host_boundary_maps_refusals_to_js_errors`. The external integration
   test `tests/a4_hardening.rs` runs a malformed-HTML/script fuzz/soak corpus
   through `Page::parse`/`scene`/`frame`/`run_scripts` with `NullRuntime` and
-  exercises the public boundary API. Process-level crash containment and the
-  per-machine startup/idle/RSS measurements remain A4.5/A6 work.
+  exercises the public boundary API. In-process crash containment
+  (`src/containment.rs`) and the per-machine measurement helpers
+  (`src/measure.rs`) landed 2026-12-24; the process-level A6 split and
+  recording the box/laptop/phone numbers remain A4.5/A6 work.
 - **A4.6 jawnjs parser/interpreter first slices landed 2026-12-24:** new
   dependency-free crate `engine/crates/jawnjs`, a workspace member in
   `engine/Cargo.toml` (its path-only package is recorded in `engine/Cargo.lock`),

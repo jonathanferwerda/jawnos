@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7142 - engine: jawn-web A4.5 crash containment and measurement helpers
 - v0.1.7141 - claim board: MCP actions for persistent job board
 - v0.1.7140 - engine: jawn-web CSS :lang and attribute selector flags
 - v0.1.7139 - office: on-disk CSV/TSV export for unsealed documents
