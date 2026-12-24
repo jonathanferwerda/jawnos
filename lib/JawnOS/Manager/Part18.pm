@@ -2519,10 +2519,68 @@ sub accessibility_transcript_ingest {
 	return \%out;
 }
 
+# File a captured messaging conversation into Chat: one mailbox row per message,
+# keyed to the person's app (the contact), incoming or sent. Rows already stored
+# for the same person with the same text are skipped so saving the same screen
+# twice does not duplicate the conversation.
+sub accessibility_transcript_to_chat {
+	my ($text, $package, $source_app) = @_;
+	my $messages = eval { &subs::accessibility_transcript_chat_messages($text) } || [];
+	return { ok => 0, count => 0, contacts => [] } unless ref $messages eq 'ARRAY' && scalar @{$messages};
+	my $now = eval { &subs::rightNow() } || 0;
+	my $suds = eval { &subs::suds_grabber() } || '';
+	return { ok => 0, count => 0, contacts => [] } unless defined $suds && length $suds;
+	my (%have, %contacts, %existing_by_contact);
+	my $added = 0;
+	foreach my $m ( @{$messages} ) {
+		my $contact = $m->{'contact'} || '';
+		next unless length $contact;
+		unless (exists $existing_by_contact{$contact}) {
+			my $rows = eval { &subs::db_query('select body, ost from mailbox where contact = ? order by rowid desc limit 500', $contact)->hashes } || [];
+			my %seen_text;
+			foreach my $r ( @{$rows} ) {
+				my $plain = eval { &subs::note_decrypter($suds, $r->{'body'}, $r->{'ost'}) } || '';
+				$seen_text{lc $plain} = 1 if length $plain;
+			}
+			$existing_by_contact{$contact} = \%seen_text;
+		}
+		my $plain = $m->{'text'} || '';
+		next unless length $plain;
+		my $key = $contact . "\x1f" . lc($plain);
+		next if $have{$key}++;
+		next if $existing_by_contact{$contact}->{lc $plain};
+		my $body = eval { &subs::note_encrypter($suds, $plain) };
+		next unless defined $body && length $body;
+		my $incoming = $m->{'incoming'} ? 1 : 0;
+		my $ok = eval {
+			&subs::db_insert('mailbox', {
+				uuid         => &subs::random_string_creator(44),
+				timestamp    => (($m->{'timestamp'} || $now) + 0),
+				server_time  => $now,
+				body         => $body,
+				app          => ($source_app || ''),
+				contact      => $contact,
+				status       => ($incoming ? 'inbox' : 'sent'),
+				sender       => ($incoming ? $contact : ''),
+				manager_file => ($incoming ? ($m->{'conversation'} || $contact) : ''),
+				seen         => ($incoming ? 'no' : 'yes'),
+				ost          => $now,
+			});
+			1;
+		};
+		next unless $ok;
+		$added++;
+		$contacts{$contact} = $m->{'conversation'} || $contact;
+	}
+	return { ok => 1, count => $added, contacts => [ keys %contacts ] };
+}
+
 # Save the captured transcript (or supplied text) as a note, or as a note plus a
-# note-type appointment in a chosen app, through the Notes route actions. Clear
-# the transcript buffer but keep the last snapshot so the next screen change
-# only adds lines that are genuinely new.
+# note-type appointment in a chosen app, through the Notes route actions. A
+# captured conversation (messaging lines under a thread header) is filed into
+# Chat instead: one message per row under the person's app. Clear the
+# transcript buffer but keep the last snapshot so the next screen change only
+# adds lines that are genuinely new.
 sub accessibility_transcript_save {
 	my ($arg) = @_;
 	$arg = {} unless ref $arg eq 'HASH';
@@ -2538,10 +2596,18 @@ sub accessibility_transcript_save {
 		}
 	}
 	return { ok => 0, error => 'No transcript has been captured yet.' } unless length $text;
-	my $app = $arg->{'app'};
-	$app = 'notes' unless defined $app && !ref $app && length $app;
-	my $res = &accessibility_save_text($text, $app);
-	return $res unless $res->{'ok'};
+	my $raw_app = (defined $arg->{'app'} && !ref $arg->{'app'}) ? $arg->{'app'} : '';
+	my $chat = eval { &accessibility_transcript_to_chat($text, $package, $raw_app) } || {};
+	my $res;
+	if (ref $chat eq 'HASH' && ($chat->{'count'} || 0) > 0) {
+		$res = { ok => 1, app => 'chat', chat_messages => $chat->{'count'}, contacts => ($chat->{'contacts'} || []) };
+	}
+	else {
+		my $app = $raw_app;
+		$app = 'notes' unless length $app;
+		$res = &accessibility_save_text($text, $app);
+		return $res unless $res->{'ok'};
+	}
 	if (length $state_key) {
 		my $raw = eval { &subs::setting_grabber({ app => 'accessibility', setting => $state_key }) };
 		my $state = {};

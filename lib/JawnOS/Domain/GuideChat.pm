@@ -253,6 +253,16 @@ sub _guide_chat_conversations {
 				$name = _guide_chat_format_name($app);
 			}
 		}
+		elsif (length $contact && !length($r->{'email'} || '')) {
+			# messages imported from a messaging app carry the person's app
+			# as their contact, with no phone or ticket
+			$key = 'c:' . $contact;
+			$uuid = $contact;
+			$kind = 'chat';
+			$section = 'tickets';
+			$name = _guide_chat_format_name($contact);
+			$app = $contact;
+		}
 		next unless length $key;
 		my $ts = _guide_chat_ts($r);
 		$r->{'ts'} = $ts;

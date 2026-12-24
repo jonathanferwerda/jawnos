@@ -302,6 +302,16 @@ sub mail_checker($c) {
 					$name = &subs::format_name($app);
 				}
 			}
+			elsif (length $contact && !length($r->{'email'} || '')) {
+				# a person-keyed conversation (messages imported from a messaging
+				# app) carries the person's app as its contact, with no phone
+				$key = 'c:' . $contact;
+				$uuid = $contact;
+				$kind = 'chat';
+				$section = 'tickets';
+				$name = &subs::format_name($contact);
+				$app = $contact;
+			}
 			next unless length $key;
 			# an incoming text the person has not opened yet is unread news
 			if (($r->{'status'} || '') eq 'inbox' && ($r->{'seen'} || '') eq 'no') {
@@ -422,12 +432,14 @@ sub mail_checker($c) {
 	}
 	elsif ($contact) {
 		my @cont = grep { $_->{'uuid'} eq $contact } @{$contacts};
-		$main_title = &subs::format_name($cont[0]->{'name'});
+		# A ticket names the thread; a person app that holds imported messages
+		# (no ticket) names it by the app key itself.
+		my $c_app = scalar @cont ? ($cont[0]->{'app'} || $cont[0]->{'contact_name'} || '') : $contact;
+		$main_title = scalar @cont ? &subs::format_name($cont[0]->{'name'}) : &subs::format_name($contact);
 		# history that was once filed under any of the person's lines joins their
 		# one thread, so a conversation started over sms - on the plain number or an
 		# extra one - continues in chat and back without splitting (rows the live
 		# path files already carry both)
-		my $c_app = $cont[0]->{'app'} || $cont[0]->{'contact_name'} || '';
 		my $clines = &subs::contact_lines('phone', $c_app);
 		foreach my $l ( @{ $clines->{$c_app} || [] } ) {
 			my $pn = $l->{'value'};

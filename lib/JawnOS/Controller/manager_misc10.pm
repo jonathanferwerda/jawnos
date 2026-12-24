@@ -461,6 +461,31 @@ sub action_31046 {
 		$person_seen{lc($name)} = 1;
 	}
 
+	# People the house keeps as person apps (pos=person) are people even when
+	# they hold no phone line or ticket yet - a conversation saved from another
+	# messaging app is filed under their app. Offer them so a search by name
+	# finds them and opens their thread.
+	my $pindex = eval { &subs::people_index() } || { person_apps => [] };
+	foreach my $app ( sort @{ ref $pindex->{'person_apps'} eq 'ARRAY' ? $pindex->{'person_apps'} : [] } ) {
+		last if scalar @people >= 40;
+		next unless defined $app && length $app;
+		next if $person_seen{lc($app)};
+		next if eval { &subs::app_private_now($app) };
+		my $name = &subs::format_name($app);
+		next unless length $name;
+		next unless &$matches_text($name) || &$matches_text($app);
+		push @people, {
+			name    => $name,
+			phone   => '',
+			uuid    => $app,
+			thread  => '',
+			section => 'tickets',
+			numbers => [],
+		};
+		$person_seen{lc($name)} = 1;
+		$person_seen{lc($app)} = 1;
+	}
+
 	my $group_name = sub {
 		my ($row) = @_;
 		my (@names, %seen);
@@ -532,6 +557,13 @@ sub action_31046 {
 				$section = 'sms';
 				$name = &subs::format_name($app);
 			}
+		}
+		elsif (length $contact && !length($m->{'phone'} || '') && !length($m->{'email'} || '')) {
+			$key = 'c:' . $contact;
+			$uuid = $contact;
+			$section = 'tickets';
+			$name = &subs::format_name($contact);
+			$app = $contact;
 		}
 		else { next; }
 		my $meta_hay = join ' ', $phone, $name, $app, ($m->{'cc'} || ''), ($m->{'manager_file'} || '');

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_misc10.pm lib/JawnOS/Routes/manager_misc10.pm templates/apps/chat.html.ep public/js/manager/chat.js public/js/manager/chat/02_search.js public/css/chat.css perl/help/topics_mail.pl
+# tests-for: lib/JawnOS/Controller/manager_misc10.pm lib/JawnOS/Routes/manager_misc10.pm templates/apps/chat.html.ep public/js/manager/chat.js public/js/manager/chat/02_search.js public/css/chat.css perl/help/topics_mail.pl lib/JawnOS/Manager/Part25.pm lib/JawnOS/Domain/GuideChat.pm
 # covers:    Chat's header search: the button expands an input that looks through
 #           phones/people and the house's chat messages through /manager/chat/search,
 #           and a result opens that conversation.
@@ -36,6 +36,8 @@ my @mailbox = (
 	  phone => '5555550101', contact => 't1', status => 'inbox', manager_file => 'Alice' },
 	{ uuid => 'm2', timestamp => 1700000002000, server_time => 1700000002001, body => 'SEALED:other words', ost => 'x',
 	  phone => '5555550102', status => 'sent', manager_file => 'Me' },
+	{ uuid => 'm3', timestamp => 1700000004000, server_time => 1700000004001, body => 'SEALED:imported note', ost => 'x',
+	  contact => 'alex_doe', status => 'inbox', manager_file => 'Alex Doe' },
 );
 
 sub search_results {
@@ -59,6 +61,8 @@ sub search_results {
 		return ();
 	};
 	local *subs::contact_line_label = sub { return $_[0]->{'value'} // '' };
+	local *subs::people_index = sub { return { person_apps => [ 'alex_doe' ] } };
+	local *subs::app_private_now = sub { return 0 };
 	local *subs::format_name = sub { my ($n) = @_; return ucfirst(lc($n // '')); };
 	local *subs::lang = sub { return $_[0]; };
 	local *subs::suds_grabber = sub { return 'suds'; };
@@ -97,6 +101,16 @@ is((grep { ($_->{'section'} // '') eq 'tickets' } @{ $r->{'people'} || [] }) ? 1
 $r = search_results('hello 0');
 is(scalar @{ $r->{'messages'} || [] }, 0, 'a query is one phrase, not loose terms that match any phone digit');
 is(scalar @{ $r->{'people'} || [] }, 0, 'and people matches the phrase too');
+
+$r = search_results('Alex');
+my ($alex) = grep { ($_->{'uuid'} // '') eq 'alex_doe' } @{ $r->{'people'} || [] };
+ok($alex, 'a person app with no phone or ticket is found by name');
+is($alex->{'name'}, 'Alex_doe', 'the person result carries the formatted name');
+is($alex->{'section'}, 'tickets', 'and opens its person-keyed thread');
+my ($imported) = grep { ($_->{'uuid'} // '') eq 'm3' } @{ $r->{'messages'} || [] };
+ok($imported, 'messages filed under a person app are found by body');
+is($imported->{'contact'}, 'alex_doe', 'and carry the person app as their contact');
+is($imported->{'section'}, 'tickets', 'on the same person-keyed thread');
 
 $r = search_results('zzzz-nothing');
 is(scalar @{ $r->{'messages'} || [] }, 0, 'no message match returns none');

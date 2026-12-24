@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Accessibility.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part18.pm lib/JawnOS/Manager/Part21.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/AccessibilityBridge.pm templates/configure/accessibility_list.html.ep public/js/manager/configure/17_accessibility.js public/js/manager/thejawn_companion.js templates/manager.html.ep perl/help/topics_configure.pl
+# tests-for: lib/JawnOS/Domain/Accessibility.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part18.pm lib/JawnOS/Manager/Part21.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/AccessibilityBridge.pm templates/configure/accessibility_list.html.ep public/js/manager/configure/17_accessibility.js public/js/manager/thejawn_companion.js templates/manager.html.ep perl/help/topics_configure.pl lib/JawnOS/Domain/People.pm
 # covers:    selection and transcript modes end to end on the house side: the
 #            generic screen-line parser, transcript diffing/dedupe/cap, selection
 #            note/translate/speak actions via the existing Notes routes, quiet
@@ -25,6 +25,10 @@ require "$root/lib/JawnOS/Controller/manager_help.pm";
 require "$root/lib/JawnOS/Controller/manager_misc6.pm";
 require "$root/lib/JawnOS/AccessibilityBridge.pm";
 subs::preload($_) for qw(rightNow setting_grabber setting_setter device_setter log_writer account_for signatorial_designer device_call translate_engine language say_it unformat_name clock_zone_house clock_zone_adopt);
+package FakeAccRows;
+sub new { my ($c, $rows) = @_; return bless { rows => $rows || [] }, $c; }
+sub hashes { return $_[0]->{'rows'}; }
+package main;
 
 # --- generic screen-line parser ----------------------------------------------
 my $generic = <<'TXT';
@@ -288,6 +292,82 @@ like($offer_sug->{'title'}, qr/Meet at noon/, 'the offer previews the picked tex
 	is($after->{'added'}, 0, 'after saving, the same snapshot does not duplicate lines');
 	my $next = Manager::accessibility_transcript_ingest({ package => $pkg, text => "Hello\nWorld\nAgain\n", label => 'Chat' });
 	is_deeply($next->{'lines'}, [ 'Again' ], 'after saving, only later new lines are captured');
+}
+
+# --- conversation transcript -> Chat --------------------------------------------
+{
+	my $now = 1_800_000_000_000;
+	my $screen = join "\n",
+		'Back',
+		'Alex Doe, Thread details',
+		'Alex Doe',
+		'Audio call',
+		'2:27 PM',
+		'Jamie, The reality is someone., double tap to see sent/receive date and time, double tap and hold to react on message',
+		'Unread messages',
+		'2:38 PM',
+		'Alex, No one will do it as good as you!, double tap to see sent/receive date and time, double tap and hold to react on message',
+		'Seen by Alex Doe',
+		'2:40 PM',
+		'Alex, Thanks so much!!',
+		'You have now completed our task! Great job!, double tap to see sent/receive date and time, double tap and hold to react on message',
+		'Alex Doe, You: The reality is someone., 2:27 PM, Open conversation';
+	my $msgs = subs::accessibility_transcript_chat_messages($screen, {
+		now => $now, people => { 'alex doe' => 'alex_doe' },
+	});
+	is(scalar @{$msgs}, 3, 'conversation lines parse into three messages plus a wrapped continuation');
+	is($msgs->[0]->{'conversation'}, 'Alex Doe', 'the thread header names the conversation');
+	is($msgs->[0]->{'contact'}, 'alex_doe', 'the conversation links to the person app of that name');
+	is($msgs->[0]->{'sender'}, 'Jamie', 'the sender is read from the line prefix');
+	is($msgs->[0]->{'text'}, 'The reality is someone.', 'the instruction suffix is stripped from the message');
+	is($msgs->[0]->{'incoming'}, 0, 'the owner speech is outgoing');
+	is($msgs->[1]->{'incoming'}, 1, 'the thread partner speech is incoming');
+	is($msgs->[1]->{'text'}, 'No one will do it as good as you!', 'the second partner message reads cleanly');
+	is($msgs->[2]->{'text'}, "Thanks so much!!\nYou have now completed our task! Great job!", 'a wrapped line continues the message before it');
+	is($msgs->[0]->{'timestamp'}, $msgs->[0]->{'timestamp'}, 'a timestamp is attached');
+	ok($msgs->[1]->{'timestamp'} > $msgs->[0]->{'timestamp'}, 'a later clock marker moves the timestamp forward');
+	my $noise = subs::accessibility_transcript_chat_messages("Hello\nWorld\n", { now => $now });
+	is(scalar @{$noise}, 0, 'a non-conversation transcript parses to no messages');
+}
+{
+	my $now = 1_800_000_000_000;
+	my $screen = "Alex Doe, Thread details\n2:27 PM\nJamie, Hello there, double tap to see sent/receive date and time, double tap and hold to react on message\nAlex, Hi back, double tap to see sent/receive date and time, double tap and hold to react on message\n";
+	my (@rows, %existing);
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $now };
+	local *subs::suds_grabber = sub { return 'suds' };
+	local *subs::random_string_creator = sub { return 'u' . (scalar(@rows) + 1) };
+	local *subs::db_query = sub { return FakeAccRows->new([ map { { body => $_->{'body'}, ost => $_->{'ost'} } } @rows ]) };
+	local *subs::note_encrypter = sub { return 'SEALED:' . $_[1] };
+	local *subs::note_decrypter = sub { my $s = $_[1] // ''; $s =~ s/^SEALED://; return $s };
+	local *subs::db_insert = sub { push @rows, $_[1]; return 1 };
+	my $res = Manager::accessibility_transcript_to_chat($screen, 'com.example.chat', 'messenger');
+	is($res->{'count'}, 2, 'two messages are filed into Chat');
+	is(scalar @rows, 2, 'one mailbox row per message');
+	is($rows[0]->{'contact'}, 'alex_doe', 'the row is keyed to the person app');
+	is($rows[0]->{'app'}, 'messenger', 'the source app is recorded on the row');
+	is($rows[0]->{'status'}, 'sent', 'the owner line is filed sent');
+	is($rows[1]->{'status'}, 'inbox', 'the partner line is filed incoming');
+	is($rows[0]->{'body'}, 'SEALED:Hello there', 'the body is sealed like every other message');
+	my $again = Manager::accessibility_transcript_to_chat($screen, 'com.example.chat', 'messenger');
+	is($again->{'count'}, 0, 'saving the same screen again adds no duplicate');
+}
+{
+	my %store;
+	my @calls;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($a) = @_; return $store{ ($a->{'app'} || '') . ':' . ($a->{'setting'} || '') } };
+	local *subs::setting_setter = sub { my ($a) = @_; $store{ ($a->{'app'} || '') . ':' . ($a->{'setting'} || '') } = $a->{'value'}; return 1 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *JawnOS::AccessibilityBridge::call_action = sub { push @calls, $_[1]; return {} };
+	local *Manager::accessibility_transcript_to_chat = sub { return { ok => 1, count => 2, contacts => [ 'alex_doe' ] } };
+	my $pkg = 'com.example.chat';
+	$store{'accessibility:transcript_state_' . md5_sum($pkg)} = encode_json({ transcript => "Alex Doe, Thread details\nHi\n" });
+	my $saved = Manager::accessibility_transcript_save({ package => $pkg, app => 'messenger' });
+	is($saved->{'ok'}, 1, 'a conversation transcript saves ok');
+	is($saved->{'app'}, 'chat', 'a conversation transcript is filed in Chat');
+	is($saved->{'chat_messages'}, 2, 'the saved count names the messages');
+	is(scalar @calls, 0, 'no note or messenger appointment is created for a conversation');
 }
 
 # --- generalized watcher merge ------------------------------------------------

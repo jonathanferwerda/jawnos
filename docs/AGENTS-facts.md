@@ -134,3 +134,11 @@ scale bar; `travel.js` is the picker; coordinates live in `continent`, no `maps`
 **Chat is a set of roads** — `templates/apps/chat.html.ep` sections `sms, dial, list, tickets, rooms,
 lora`; SMS/MMS via the Android app, LoRa via the T-Watch/T-Deck. **WebRTC is not a transport yet** (the
 only code is `public/js/manager/jp/01_watcher_webrtc.js`); the destination is per-thread (`chat.js`).
+A conversation saved from a messaging app by Accessibility's Save transcript is filed into Chat as
+mailbox rows keyed by the person's app (`contact` holds the app, no phone or ticket):
+`accessibility_transcript_chat_messages` (`Domain/Accessibility.pm`) parses the captured lines and
+`accessibility_transcript_to_chat` (`Manager/Part18.pm`) writes them; Chat's recent list, thread load
+(`Manager/Part25.pm`), Guide chat (`Domain/GuideChat.pm`) and search (`Controller/manager_misc10.pm`)
+all treat that contact as a person-keyed thread, and search also offers every `people_index`
+`person_apps` entry as a person result (`Domain/People.pm` `mail_message_incoming` trusts the status
+of a row tagged with an `app`).

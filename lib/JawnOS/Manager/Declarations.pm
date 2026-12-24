@@ -395,6 +395,7 @@ sub accessibility_selection_snapshot;
 sub accessibility_selection_act;
 sub accessibility_selection_offer;
 sub accessibility_transcript_ingest;
+sub accessibility_transcript_to_chat;
 sub accessibility_transcript_save;
 sub thejawn_capture_save;
 sub thejawn_context_for;

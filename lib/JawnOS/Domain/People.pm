@@ -792,7 +792,10 @@ sub mail_message_incoming {
 	return 0 unless ref $m eq 'HASH';
 	my $author = defined $m->{'manager_file'} ? $m->{'manager_file'} : '';
 	my $mine = defined $me ? $me : '';
-	if (defined $m->{'phone'} && length $m->{'phone'}) {
+	# a written direction is the authority on a phone row and on a message
+	# imported from another messaging app (it carries that app in `app`)
+	if ((defined $m->{'phone'} && length $m->{'phone'})
+		|| (defined $m->{'app'} && length $m->{'app'})) {
 		my $status = lc($m->{'status'} || '');
 		return 0 if $status eq 'sent' || $status eq 'draft';
 		return 1 if $status eq 'inbox' || $status eq 'received' || $status eq 'recieved';

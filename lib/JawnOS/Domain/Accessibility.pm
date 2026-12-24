@@ -1347,4 +1347,193 @@ sub accessibility_transcript_diff($previous, $current, $arg = undef) {
 	};
 }
 
+# --- Conversation capture -> Chat -------------------------------------------
+# A messaging app's accessibility view draws one message per line as
+# "<Sender>, <text>, double tap to see sent/receive date and time, double tap
+# and hold to react on message", under a "<Name>, Thread details" header and
+# between date/time stamps ("2:27 PM", "WED AT 8:35 AM", "DEC 12 AT 12:27 PM").
+# Turn those lines into per-conversation messages so Save this conversation can
+# file them in the Chat app instead of one monolithic note. List previews, menu
+# words and other chrome carry no instruction suffix and are ignored.
+sub _accessibility_chat_sender($name) {
+	return 0 unless defined $name && length $name;
+	$name =~ s/^\s+|\s+$//g;
+	return 0 unless length $name && length($name) <= 40;
+	return 0 if $name =~ /[.!?;:]\s*$/;
+	my @words = grep { length } split /\s+/, $name;
+	return 0 unless scalar @words >= 1 && scalar @words <= 5;
+	foreach my $w ( @words ) {
+		return 0 unless $w =~ /^[\p{L}\p{N}][\p{L}\p{N}'\x{2019}.-]*$/;
+		return 0 unless $w =~ /^[\p{Lu}\p{N}]/ || $w eq 'You' || $w eq 'I';
+	}
+	return 1;
+}
+
+sub _accessibility_chat_mark_time($word, $hour, $minute, $ap, $now) {
+	require Time::Local;
+	my $h = $hour + 0;
+	my $m = $minute + 0;
+	$h = 0 if $ap && uc($ap) eq 'A' && $h == 12;
+	$h += 12 if $ap && uc($ap) eq 'P' && $h < 12;
+	return undef unless $h >= 0 && $h <= 23 && $m >= 0 && $m <= 59;
+	my ($Y, $M, $D) = (localtime($now / 1000))[5, 4, 3];
+	$Y += 1900;
+	$M += 1;
+	my $u = uc(defined $word ? $word : '');
+	$u =~ s/^\s+|\s+$//g;
+	my %month = (
+		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
+		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
+	);
+	my %weekday = (sun => 0, mon => 1, tue => 2, wed => 3, thu => 4, fri => 5, sat => 6);
+	if ($u =~ /^([A-Z]{3,9})\.?\s+(\d{1,2})$/) {
+		my $mon = $month{lc(substr($1, 0, 3))};
+		my $day = $2 + 0;
+		return undef unless $mon;
+		my $year = $Y;
+		my $ts = eval { Time::Local::timelocal(0, $m, $h, $day, $mon - 1, $year) };
+		return undef unless defined $ts;
+		if ($ts * 1000 > $now) {
+			$year--;
+			$ts = eval { Time::Local::timelocal(0, $m, $h, $day, $mon - 1, $year) };
+		}
+		return defined $ts ? $ts * 1000 : undef;
+	}
+	if ($u =~ /^([A-Z]{3,9})$/ && exists $weekday{lc(substr($u, 0, 3))}) {
+		my $want = $weekday{lc(substr($u, 0, 3))};
+		my $base = eval { Time::Local::timelocal(0, $m, $h, $D, $M - 1, $Y) };
+		return undef unless defined $base;
+		my $got = (localtime($base))[6];
+		my $back = ($got - $want) % 7;
+		$back += 7 if $back < 0;
+		my $ts = $base - $back * 86400;
+		$ts -= 7 * 86400 if $ts * 1000 > $now;
+		return $ts * 1000;
+	}
+	my $ts = eval { Time::Local::timelocal(0, $m, $h, $D, $M - 1, $Y) };
+	return undef unless defined $ts;
+	$ts -= 86400 if $ts * 1000 > $now;
+	$ts -= 86400 if $u eq 'YESTERDAY';
+	return $ts * 1000;
+}
+
+# Returns an arrayref of { conversation, contact, sender, text, incoming,
+# timestamp }. The conversation is the thread's display name ("Elise Dekker"),
+# the contact is the house person app of that name when one exists (else the
+# unformatted name) and incoming is false for the account owner's own lines.
+# The account owner is whichever speaker is not the thread's partner, unless
+# the caller names one.
+sub accessibility_transcript_chat_messages($text, $arg = undef) {
+	$arg = {} unless ref $arg eq 'HASH';
+	my $now = (defined $arg->{'now'} && $arg->{'now'} =~ /^\d+$/) ? $arg->{'now'} + 0 : (eval { &subs::rightNow() } || 0);
+	my $owner = '';
+	if (defined $arg->{'owner'} && !ref $arg->{'owner'}) {
+		$owner = lc($arg->{'owner'});
+		$owner =~ s/^\s+|\s+$//g;
+		$owner =~ s/^([^ ]+).*/$1/;
+	}
+	my %person_app;
+	if (ref $arg->{'people'} eq 'HASH') {
+		%person_app = %{ $arg->{'people'} };
+	}
+	else {
+		my $index = eval { &subs::people_index() } || {};
+		foreach my $app ( @{ ref $index->{'person_apps'} eq 'ARRAY' ? $index->{'person_apps'} : [] } ) {
+			next unless defined $app && length $app;
+			my $display = &subs::format_name($app);
+			$person_app{lc($display)} = $app if length $display;
+		}
+	}
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my @out;
+	my %seen;
+	my $partner = '';
+	my $at;
+	my $pending;
+	foreach my $raw ( split /\n/, (defined $text ? "$text" : '') ) {
+		my $line = $raw;
+		$line =~ s/\r$//;
+		$line =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+		$line =~ s/^\s+|\s+$//g;
+		$line =~ s/[ \t]+/ /g;
+		next unless length $line;
+		my $prev_pending = $pending;
+		$pending = undef;
+		if ($line =~ /^(.+?),\s*Thread details$/i) {
+			$partner = $1;
+			$partner =~ s/^\s+|\s+$//g;
+			$at = undef;
+			next;
+		}
+		if ($line =~ /^(.+?)\s+AT\s+(\d{1,2}):(\d{2})\s*([AP])\.?M\.?$/i) {
+			my $ts = &_accessibility_chat_mark_time($1, $2, $3, $4, $now);
+			$at = $ts if defined $ts;
+			next;
+		}
+		if ($line =~ /^(\d{1,2}):(\d{2})\s*([AP])\.?M\.?$/i) {
+			my $ts = &_accessibility_chat_mark_time('', $1, $2, $3, $now);
+			$at = $ts if defined $ts;
+			next;
+		}
+		unless ($line =~ /^(.*?)(?:,\s*)?double tap to see sent\/receive date and time,\s*double tap and hold to react on message$/i) {
+			# a message whose text wrapped peeks out as "<Sender>, <text>" one
+			# line above its instruction-suffixed tail
+			if ($line =~ /^(.+?),\s*(.+)$/ && &_accessibility_chat_sender($1)) {
+				my ($w, $t) = ($1, $2);
+				$w =~ s/^\s+|\s+$//g;
+				$t =~ s/^\s+|\s+$//g;
+				$pending = [ $w, $t ] if length $t;
+			}
+			next;
+		}
+		my $head = $1;
+		$head =~ s/^\s+|\s+$//g;
+		next unless length $head;
+		my ($who, $msg) = ('', '');
+		if ($head =~ /^([^,]{1,60}),\s*(.+)$/ && &_accessibility_chat_sender($1)) {
+			($who, $msg) = ($1, $2);
+			$who =~ s/^\s+|\s+$//g;
+			$msg =~ s/^\s+|\s+$//g;
+		}
+		else {
+			$msg = $head;
+			if ($prev_pending) {
+				$who = $prev_pending->[0];
+				$msg = $prev_pending->[1] . "\n" . $msg;
+			}
+			elsif (@out) {
+				# a wrapped continuation with no captured first line continues
+				# the message before it
+				$out[-1]->{'text'} .= "\n" . $msg;
+				next;
+			}
+			else { next; }
+		}
+		next unless length $msg && length $who;
+		next unless length $partner;
+		my $sf = lc($who);
+		$sf =~ s/^([^ ]+).*/$1/;
+		my $pf = lc($partner);
+		$pf =~ s/^([^ ]+).*/$1/;
+		my $incoming = ($sf eq $pf) ? 1 : 0;
+		if (length $owner) {
+			$incoming = ($sf eq $owner) ? 0 : 1;
+		}
+		my $contact = $person_app{lc($partner)} || &subs::unformat_name($partner);
+		next unless length $contact;
+		my $key = join "\x1f", $contact, $who, $msg;
+		next if $seen{$key}++;
+		push @out, {
+			conversation => $partner,
+			contact      => $contact,
+			sender       => $who,
+			text         => $msg,
+			incoming     => $incoming,
+			timestamp    => (defined $at ? $at : $now),
+		};
+	}
+	$restore_zone->() if ref $restore_zone eq 'CODE';
+	return \@out;
+}
+
 1;

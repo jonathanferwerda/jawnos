@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7224 - accessibility: file saved conversations as Chat messages per person
 - v0.1.7223 - engine: jawn-web A6 ninth five slices (window state, launch failure crashes, http site keys, permission files, verified activation)
 - v0.1.7222 - engine: jawn-web A4.8 native jQuery core (matrix + first surface)
 - v0.1.7221 - engine: jawn-web A4 next five slices (seam global/property/receiver calls, jawnjs heap/time budgets, built-in breadth, storage/cookie/WebSocket host boundary, console privacy URL/query filtering)

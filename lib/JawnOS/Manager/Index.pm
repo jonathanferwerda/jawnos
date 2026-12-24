@@ -533,6 +533,7 @@ our %SUB = (
 	'accessibility_selection_act'            => 'JawnOS/Manager/Part18.pm',
 	'accessibility_selection_offer'          => 'JawnOS/Manager/Part18.pm',
 	'accessibility_transcript_ingest'        => 'JawnOS/Manager/Part18.pm',
+	'accessibility_transcript_to_chat'       => 'JawnOS/Manager/Part18.pm',
 	'accessibility_transcript_save'          => 'JawnOS/Manager/Part18.pm',
 	'thejawn_capture_save'                   => 'JawnOS/Manager/Part18.pm',
 	'thejawn_context_for'                    => 'JawnOS/Manager/Part18.pm',
