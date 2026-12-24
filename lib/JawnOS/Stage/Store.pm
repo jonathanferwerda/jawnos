@@ -121,6 +121,17 @@ my @SCHEMA = (
 		ost VARCHAR(25)
 	)',
 	'CREATE INDEX IF NOT EXISTS idx1_stage_room ON stage_room (name)',
+	'CREATE TABLE IF NOT EXISTS stage_show (
+		uuid VARCHAR(255) unique,
+		name VARCHAR(255),
+		payload LONGTEXT,
+		position INTEGER,
+		version INTEGER,
+		updated VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_stage_show ON stage_show (name)',
 );
 
 my $SCHEMA_READY = 0;
@@ -1374,6 +1385,227 @@ sub stage_room_match {
 	my $a_subset = !grep { !$tb{$_} } keys %ta;
 	my $b_subset = !grep { !$ta{$_} } keys %tb;
 	return ($a_subset || $b_subset) ? 1 : 0;
+}
+
+# ---------------------------------------------------------------- shows
+# A show is a named cue list; each cue names a scene and its runtime options.
+# The definition is house-wide and versioned like a scene. The cue position and
+# the held flag are per-machine state, kept by JawnOS::Stage::Show.
+
+my %SHOW_CUE_BOOL = map { $_ => 1 } qw(critical late_night force);
+
+sub _show_flag {
+	my ($value, $default) = @_;
+	return $default unless defined $value && !ref $value;
+	my $text = lc _text($value);
+	return 1 if $text =~ /^(?:1|yes|on|true)$/;
+	return 0 if $text =~ /^(?:0|no|off|false)$/;
+	return $default;
+}
+
+sub _show_from_row {
+	my ($row) = @_;
+	my $show = _decode_hash($row->{'payload'});
+	$show->{'name'} = $row->{'name'} if defined $row->{'name'} && length $row->{'name'};
+	$show->{'version'} = 0 + $row->{'version'} if defined $row->{'version'} && !ref $row->{'version'};
+	$show->{'updated'} = $row->{'updated'} if defined $row->{'updated'} && length $row->{'updated'};
+	$show->{'room'} = '' unless defined $show->{'room'} && !ref $show->{'room'};
+	$show->{'cues'} = [] unless ref $show->{'cues'} eq 'ARRAY';
+	return $show;
+}
+
+sub _show_row {
+	my ($show, $position) = @_;
+	my %payload = %{ $show };
+	delete @payload{qw(name version updated position uuid server_time ost)};
+	my %row = (
+		name    => $show->{'name'},
+		payload => encode_json(\%payload),
+	);
+	$row{'position'} = $position if defined $position;
+	$row{'version'} = 0 + $show->{'version'} if defined $show->{'version'} && !ref $show->{'version'};
+	$row{'updated'} = $show->{'updated'} if defined $show->{'updated'} && !ref $show->{'updated'} && length $show->{'updated'};
+	return \%row;
+}
+
+sub _show_count {
+	my $row = eval { &subs::db_query('select count(*) as c from stage_show')->hashes->[0] };
+	return $row ? 0 + ($row->{'c'} || 0) : 0;
+}
+
+sub _show_insert {
+	my ($show, $position) = @_;
+	my $row = _show_row($show, $position);
+	$row->{'uuid'} = _uuid();
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_insert('stage_show', $row) ? 1 : 0 } ? 1 : 0;
+}
+
+sub _show_update {
+	my ($show, $name) = @_;
+	my $row = _show_row($show, undef);
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_update('stage_show', $row, { name => $name }) ? 1 : 0 } ? 1 : 0;
+}
+
+sub stage_show_list {
+	_ensure_schema();
+	my $deleted = _stage_tombstones('stage_show');
+	my $rows = eval { &subs::db_query('select * from stage_show order by position, rowid')->hashes } || [];
+	my @shows;
+	for my $row ( @{ $rows } ) {
+		next if defined $row->{'uuid'} && $deleted->{'uuid'}{ _text($row->{'uuid'}) };
+		push @shows, _show_from_row($row);
+	}
+	return \@shows;
+}
+
+sub stage_show_get {
+	my ($name) = @_;
+	my $key = _scene_key($name);
+	return undef unless length $key;
+	my $shows = stage_show_list();
+	for my $show ( @{ $shows } ) {
+		return $show if _scene_key($show->{'name'} // '') eq $key;
+	}
+	return undef;
+}
+
+sub stage_show_save {
+	my ($show) = @_;
+	return { ok => 0, error => 'a show must be an object' } unless ref $show eq 'HASH';
+	my $name = _scene_key($show->{'name'} // '');
+	return { ok => 0, error => 'a show needs a name' } unless length $name;
+
+	_ensure_schema();
+	my $deleted = _stage_tombstones('stage_show');
+	my $rows = eval { &subs::db_query('select * from stage_show order by position, rowid')->hashes } || [];
+	my ($stored_row) = grep {
+		ref $_ eq 'HASH'
+			&& _scene_key($_->{'name'} // '') eq $name
+			&& !(defined $_->{'uuid'} && $deleted->{'uuid'}{ _text($_->{'uuid'}) })
+	} @{ $rows };
+	my $row = $stored_row ? _show_from_row($stored_row) : undef;
+
+	if ($row && defined $show->{'version'} && !ref $show->{'version'}
+		&& defined $row->{'version'} && !ref $row->{'version'}
+		&& 0 + $show->{'version'} != 0 + $row->{'version'}) {
+		return {
+			ok      => 0,
+			stale   => 1,
+			error   => "show '$name' is at version " . (0 + $row->{'version'}),
+			version => 0 + $row->{'version'},
+			show    => $row,
+		};
+	}
+
+	my %merged = $row ? (%{ $row }, %{ $show }) : %{ $show };
+	$merged{'name'} = $name;
+	if (exists $show->{'room'}) {
+		return { ok => 0, error => 'the room must be a name' } if ref $show->{'room'};
+		$merged{'room'} = _scene_key($show->{'room'});
+	}
+	elsif (!$row) {
+		$merged{'room'} = '';
+	}
+
+	my @cues;
+	if (exists $show->{'cues'}) {
+		return { ok => 0, error => 'cues must be a list' }
+			unless ref $show->{'cues'} eq 'ARRAY';
+		my $number = 0;
+		for my $raw ( @{ $show->{'cues'} } ) {
+			$number++;
+			return { ok => 0, error => "cue $number must be an object" }
+				unless ref $raw eq 'HASH';
+			my $scene = _scene_key($raw->{'scene'} // '');
+			return { ok => 0, error => "cue $number needs a scene" }
+				unless length $scene;
+			my %cue = %{ $raw };
+			$cue{'scene'} = $scene;
+			for my $field (qw(name room mode requested)) {
+				next unless exists $cue{$field};
+				$cue{$field} = _scene_key($cue{$field});
+			}
+			for my $field (qw(music_query machine)) {
+				$cue{$field} = _text($cue{$field}) if exists $cue{$field};
+			}
+			for my $field ( keys %SHOW_CUE_BOOL ) {
+				next unless exists $cue{$field};
+				my $default = $field eq 'critical' ? 1 : 0;
+				$cue{$field} = _show_flag($cue{$field}, $default);
+			}
+			push @cues, \%cue;
+		}
+		$merged{'cues'} = \@cues;
+	}
+	elsif (!$row) {
+		$merged{'cues'} = [];
+	}
+
+	$merged{'version'} = $row ? 0 + ($row->{'version'} // 0) + 1 : 1;
+	$merged{'updated'} = _now();
+
+	my $ok = $stored_row
+		? _show_update(\%merged, $name)
+		: _show_insert(\%merged, _show_count());
+	return { ok => 0, error => 'the show could not be saved' } unless $ok;
+	return { ok => 1, show => \%merged, count => _show_count() };
+}
+
+sub stage_show_delete {
+	my ($spec) = @_;
+	$spec = { name => $spec } unless ref $spec eq 'HASH';
+	my $name = _scene_key($spec->{'name'} // '');
+	my $uuid = _text($spec->{'uuid'});
+	return { ok => 0, error => 'a show delete needs a name or a uuid' }
+		unless length $name || length $uuid;
+
+	_ensure_schema();
+	my $deleted = _stage_tombstones('stage_show');
+	my $rows = eval { &subs::db_query('select uuid, name from stage_show order by position, rowid')->hashes } || [];
+	my $row;
+	for my $candidate ( @{ $rows } ) {
+		next unless ref $candidate eq 'HASH';
+		if (length $uuid) {
+			next unless _text($candidate->{'uuid'}) eq $uuid;
+		}
+		else {
+			next unless _scene_key($candidate->{'name'} // '') eq $name;
+		}
+		$row = $candidate;
+		last;
+	}
+	unless ($row) {
+		my $held = (length $uuid && $deleted->{'uuid'}{$uuid})
+			|| (length $name && $deleted->{'name'}{$name});
+		return {
+			ok => 1, deleted => 0, already => 1, table => 'stage_show',
+			name => $name, uuid => $uuid, count => _show_count(),
+		} if $held;
+		return { ok => 0, error => length $uuid
+			? 'no stored show has that uuid'
+			: "no show named '$name'" };
+	}
+	my $target_uuid = _text($row->{'uuid'});
+	my $target_name = _scene_key($row->{'name'} // '');
+	if (!length $target_uuid) {
+		$target_uuid = _uuid();
+		my $stamped = eval {
+			&subs::db_update('stage_show', { uuid => $target_uuid }, { name => $row->{'name'} });
+		};
+		return { ok => 0, error => 'the show has no uuid to tombstone' } unless $stamped;
+	}
+	return { ok => 0, error => 'the delete could not be recorded for sync' }
+		unless _stage_tombstone('stage_show', $target_uuid, $target_name);
+	my $removed = eval { &subs::db_delete('stage_show', { uuid => $target_uuid }) };
+	return { ok => 0, error => 'the show could not be deleted' } unless $removed;
+	return {
+		ok => 1, deleted => 1, table => 'stage_show',
+		uuid => $target_uuid, name => $target_name, count => _show_count(),
+	};
 }
 
 1;

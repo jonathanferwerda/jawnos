@@ -265,6 +265,15 @@ and are referenced, not copied into every scene; §3.6 resolves them.
 A show is an ordered cue list, each cue a scene plus timing. A cue can be recalled manually
 (GO/Back/Jump), follow the audio transport at a bar/beat, or run on a wall-clock/timecode later.
 
+**Landed 2026-12-24.** The show cue list backend is in the tree: `stage_show` holds a named cue
+list (each cue a scene plus its runner options and `critical`, default true);
+`JawnOS::Stage::Show::stage_show_go` runs GO/Back/Jump/Hold through the scene runner with a
+per-machine cue position in the `stage` setting `show_position`, so a reload or restart resumes at
+the same cue; `GET /manager/stage/shows`, `POST /manager/stage/show` and
+`POST /manager/stage/show/go` are live (`docs/stage-shows.md`). A failed critical cue stops the
+show where it stands; a non-critical failure is reported and the show moves on. The cue UI,
+follow-the-transport cues and show files remain open.
+
 - A **look** is the lighting half of a cue: fixture/group values with a fade time.
 - A **show file** is the whole bundle: cue list, scenes, fixtures, audio plan reference, video
   plan reference, room/venue. It is versioned and can be exported.
@@ -641,8 +650,9 @@ while an omitted one keeps the older last-writer-wins behavior.
 
 In the tree today: `/manager/stage`, `/manager/stage/run`, `/manager/stage/scenes`,
 `/manager/stage/scene`, `/manager/stage/devices`, `/manager/stage/device`,
-`/manager/stage/device/command`, `/manager/stage/rooms`, `/manager/stage/room` and
-`/manager/stage/delete`. The state/show/light rows are planned.
+`/manager/stage/device/command`, `/manager/stage/rooms`, `/manager/stage/room`,
+`/manager/stage/shows`, `/manager/stage/show`, `/manager/stage/show/go` and
+`/manager/stage/delete`. The state and light rows are planned.
 
 The Guide gets a small capability set: `run_scene` (write, confirm for the loud ones),
 `scene_state` (read), `devices` (read), `show_go`/`show_back` (write, confirm). It should never
@@ -1261,7 +1271,12 @@ The remaining work, in order (check an item when it lands):
   second delete idempotent and refuses a run belonging to another machine. Retention is
   the `stage` setting `run_keep` (1–200, default 20; `stage_run_keep`/`stage_run_keep_set`),
   and a tombstoned run is not resurrected by the legacy settings backfill.
-- [ ] **6. Audio/Video console decks and the show cue list.**
+- [ ] **6. Audio/Video console decks and the show cue list.** The show cue list backend
+  landed (2026-12-24): `stage_show` holds a named cue list, `JawnOS::Stage::Show` runs
+  GO/Back/Jump/Hold through the scene runner with a per-machine position, and
+  `/manager/stage/shows`, `/manager/stage/show` and `/manager/stage/show/go` are live
+  (`docs/stage-shows.md`). The console decks, the Guide `show_go`/`show_back`
+  capabilities, follow-the-transport cues and the UI remain open.
 - [ ] **7. Retire the legacy Stage settings rows** once no peer carries the pre-table build; the
   cross-version window is in `docs/stage-tables.md`.
 - [x] **8. Scene safety levels (2026-12-24).** A scene stores `safety` (`guest`, `home`, `trusted`;
@@ -1298,13 +1313,13 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Start-menu app catalogue | `lib/JawnOS/Controller/manager_misc7.pm` (`action_26091`, the built-in fallback), `lib/JawnOS/Controller/apps_misc.pm` (`/apps/start`), `public/js/manager/manager/04_search.js` (the opener), `t/773-start-menu-search.t` |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`) |
-| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |
+| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_show_list/get/save/delete`, `stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `lib/JawnOS/Stage/Show.pm` (`stage_show_go`, GO/Back/Jump/Hold and per-machine cue state), `database/schema.sql`, `docs/stage-tables.md`, `docs/stage-shows.md` |
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network, Yamaha YXC and Denon/Marantz IP control with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md`, `docs/stage-denon.md` |
 | Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC and Sony SIRC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
 | Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js` (index; the page parts are `public/js/manager/stage/01_results.js`, `02_scene_editor.js`, `03_device_editor.js`, `04_wiring.js`), `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |
-| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-denon.t`, `t/stage-rooms.t`, `t/stage-safety.t`, `t/stage-run-delete.t` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/763-stage-mixer.t`, `t/764-stage-remote.t`, `t/765-stage-ir.t`, `t/774-stage-codes.t`, `t/775-stage-relay.t`, `t/776-stage-video-driver.t`, `t/stage-denon.t`, `t/stage-rooms.t`, `t/stage-safety.t`, `t/stage-show.t`, `t/stage-run-delete.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),
@@ -1315,5 +1330,5 @@ kitchen music scene plays on its named peer — real device state, not placehold
 backfill), `docs/stage-devices.md` (the device registry and IR/Sound drivers), `docs/stage-dsp.md`
 (the opt-in engine DSP mapping), `docs/stage-network-driver.md` (the HTTP network driver),
 `docs/stage-yamaha.md` (the YXC adapter), `docs/stage-denon.md` (the Denon/Marantz IP control
-adapter), and `docs/reception.md` (the screened-call status file
+adapter), `docs/stage-shows.md` (the show cue list backend), and `docs/reception.md` (the screened-call status file
 Stage reads for `call_active`).

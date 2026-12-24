@@ -225,10 +225,14 @@ sub action_53107 {
 		require JawnOS::Stage::Store;
 		$c->render(json => JawnOS::Stage::Store::stage_room_delete($spec));
 	}
+	elsif ($kind eq 'show') {
+		require JawnOS::Stage::Store;
+		$c->render(json => JawnOS::Stage::Store::stage_show_delete($spec));
+	}
 	else {
 		$c->render(json => {
 			ok    => 0,
-			error => "unknown kind '$kind' (scene, mode, device, run or room)",
+			error => "unknown kind '$kind' (scene, mode, device, run, room or show)",
 		});
 	}
 }
@@ -482,6 +486,55 @@ sub action_53121 {
 	}
 	require JawnOS::Stage::Store;
 	$c->render(json => JawnOS::Stage::Store::stage_room_save($room));
+}
+
+# GET /manager/stage/shows
+#
+# The stored show records and their cue lists, house-wide. A show with no cues
+# is a valid answer; the page and a test read the same list.
+sub action_53122 {
+	my $c = shift;
+	require JawnOS::Stage::Store;
+	my $shows = JawnOS::Stage::Store::stage_show_list();
+	$c->render(json => {
+		ok    => 1,
+		shows => $shows,
+		count => scalar @{ $shows },
+	});
+}
+
+# POST /manager/stage/show
+#
+# Save one show and its cue list as a JSON object in the `show` field. Cues are
+# validated by the store: every cue names a scene, and the known runtime fields
+# are normalized; an unknown field is kept.
+sub action_53123 {
+	my $c = shift;
+	my $raw = $c->param('show');
+	my $show = defined $raw && !ref $raw ? eval { decode_json($raw) } : undef;
+	if (ref $show ne 'HASH') {
+		$c->render(json => { ok => 0, error => 'the show must be a JSON object' });
+		return;
+	}
+	require JawnOS::Stage::Store;
+	$c->render(json => JawnOS::Stage::Store::stage_show_save($show));
+}
+
+# POST /manager/stage/show/go
+#
+# GO, Back, Jump or Hold one show's cue list. Each cue runs its scene through the
+# runner; the cue position is this machine's own setting and survives a reload
+# or a restart. A failed critical cue stops the show.
+sub action_53124 {
+	my $c = shift;
+	require JawnOS::Stage::Show;
+	$c->render(json => JawnOS::Stage::Show::stage_show_go($c, {
+		show    => &stage_param($c, 'show'),
+		action  => &stage_param($c, 'action'),
+		index   => &stage_param($c, 'index'),
+		cue     => &stage_param($c, 'cue'),
+		release => $c->param('release'),
+	}));
 }
 
 # The page's one sentence about the last run. A run is the stored record the

@@ -1229,6 +1229,20 @@ CREATE TABLE IF NOT EXISTS stage_room (
 );
 CREATE INDEX IF NOT EXISTS idx1_stage_room ON stage_room (name);
 
+-- Stage's shows: a named cue list. Each cue names a scene and its runtime
+-- options; the cue position is per-machine state, not stored on this row.
+CREATE TABLE IF NOT EXISTS stage_show (
+	uuid VARCHAR(255) unique,
+	name VARCHAR(255),
+	payload LONGTEXT,
+	position INTEGER,
+	version INTEGER,
+	updated VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_stage_show ON stage_show (name);
+
 -- The online remote-code catalogue and its parsed buttons. A source row names a
 -- public code file (IRDB CSV or LIRC XML); the code rows are the parsed NEC
 -- buttons, stored once so a brand/type can be searched and imported without a
