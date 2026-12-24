@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7217 - engine: jawn-web A8 Android parity five slices (notifications, permissions, chooser/downloads, accessibility, Back/display)
 - v0.1.7216 - roadmap slices: model decomposition with preview and accept
 - v0.1.7215 - engine: jawn-web A6 eighth five slices (cap eviction, policy validation, resize repaint, permission origins, relaunch_due)
 - v0.1.7214 - engine: jawn-web A7 next five slices (WebGL textures, GIF decode, WebAudio buffer source, RTC ICE pairing/stats, media decode frame seam)

@@ -396,3 +396,294 @@ pub extern "C" fn jawn_web_android_set_bridge(
 pub extern "C" fn jawn_web_android_error() -> *const c_char {
     LAST_ERROR.with(|cell| cell.borrow().as_ptr())
 }
+
+// --- A8 parity surface ----------------------------------------------------
+
+type NotifyCallback = extern "C" fn(
+    user: *mut c_void,
+    title: *const c_char,
+    body: *const c_char,
+    app: *const c_char,
+    tag: *const c_char,
+    flags: i32,
+    url: *const c_char,
+) -> i32;
+
+struct CallbackNotifyTransport {
+    callback: usize,
+    user: usize,
+}
+
+unsafe impl Send for CallbackNotifyTransport {}
+
+impl crate::NotificationTransport for CallbackNotifyTransport {
+    fn post(&mut self, notification: &crate::AndroidNotification) -> Result<(), String> {
+        if self.callback == 0 {
+            return Err("notification callback is not set".to_string());
+        }
+        let callback: NotifyCallback = unsafe { std::mem::transmute(self.callback) };
+        let title = CString::new(notification.title.clone()).map_err(|e| e.to_string())?;
+        let body = CString::new(notification.body.clone()).map_err(|e| e.to_string())?;
+        let app = CString::new(notification.app.clone()).map_err(|e| e.to_string())?;
+        let tag = CString::new(notification.tag.clone()).map_err(|e| e.to_string())?;
+        let url = CString::new(notification.url.clone()).map_err(|e| e.to_string())?;
+        let mut flags = 0;
+        if notification.silent {
+            flags |= 1;
+        }
+        if notification.ongoing {
+            flags |= 2;
+        }
+        let rc = callback(
+            self.user as *mut c_void,
+            title.as_ptr(),
+            body.as_ptr(),
+            app.as_ptr(),
+            tag.as_ptr(),
+            flags,
+            url.as_ptr(),
+        );
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err("the app notification callback failed".to_string())
+        }
+    }
+
+    fn cancel(&mut self, _tag: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Install the app's notification callback (the Java shim posts through
+/// `DeviceService.notification.post`/`JawnNotifyReceiver`). Returns 1 when
+/// installed.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_set_notify(
+    callback: Option<NotifyCallback>,
+    user: *mut c_void,
+) -> i32 {
+    let Some(callback) = callback else {
+        set_error("set_notify wants a callback");
+        return 0;
+    };
+    with_host(|host| {
+        host.set_notification_transport(CallbackNotifyTransport {
+            callback: callback as usize,
+            user: user as usize,
+        });
+        1
+    })
+    .unwrap_or_else(|| {
+        set_error("no Android page host attached");
+        0
+    })
+}
+
+/// Ask the engine permission broker for `permission` (`camera`, `microphone`,
+/// `notifications`, `location`, ...). Returns 0 allow, 1 deny, 2 prompt (the
+/// shell then reads `jawn_web_android_permission_ask` for the request code).
+#[no_mangle]
+pub extern "C" fn jawn_web_android_permission_request(
+    permission: *const c_char,
+    user_gesture: i32,
+) -> i32 {
+    let Some(parsed) = jawn_web::Permission::parse(&c_text(permission)) else {
+        set_error("unknown permission name");
+        return 1;
+    };
+    with_host(|host| {
+        let (decision, _ask) = host.request_permission(parsed, user_gesture != 0);
+        match decision {
+            jawn_web::PermissionDecision::Allow => 0,
+            jawn_web::PermissionDecision::Deny => 1,
+            jawn_web::PermissionDecision::Prompt => 2,
+        }
+    })
+    .unwrap_or(1)
+}
+
+/// The platform request code for the newest pending ask on `permission`, or 0
+/// when no platform grant is needed. The shell calls
+/// `requestPermissions` with the ask's manifest permissions under this code.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_permission_ask(permission: *const c_char) -> i32 {
+    let Some(parsed) = jawn_web::Permission::parse(&c_text(permission)) else {
+        return 0;
+    };
+    with_host(|host| {
+        host.permission_prompts()
+            .into_iter()
+            .find(|ask| ask.permission == parsed)
+            .map(|ask| if ask.needs_platform_ask() {
+                ask.request_code.unwrap_or(0)
+            } else {
+                0
+            })
+            .unwrap_or(0)
+    })
+    .unwrap_or(0)
+}
+
+/// Apply `onRequestPermissionsResult`: `granted` is 1 when every manifest
+/// permission in the group came back granted. Returns 1 when an engine prompt
+/// was answered.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_permission_result(
+    request_code: i32,
+    granted: i32,
+) -> i32 {
+    with_host(|host| {
+        match host.on_permission_result(request_code, &[granted != 0]) {
+            Ok(Some(_)) => 1,
+            Ok(None) => 0,
+            Err(_) => 0,
+        }
+    })
+    .unwrap_or(0)
+}
+
+/// Open the file chooser for the DOM node with id `element_id` (the id the
+/// DOM shim exposes). Returns 1 with `jawn_web_android_file_chooser_open()`
+/// true, 0 on refusal.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_file_chooser_open(element_id: i32) -> i32 {
+    with_host(|host| {
+        if host.open_file_chooser(element_id as jawn_web::NodeId).is_ok() {
+            1
+        } else {
+            0
+        }
+    })
+    .unwrap_or(0)
+}
+
+/// Feed the file picker's result: `names` joined with the unit separator.
+/// Returns 1 when the control changed.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_file_chooser_result(names: *const c_char) -> i32 {
+    let joined = c_text(names);
+    let picks: Vec<&str> = if joined.is_empty() {
+        Vec::new()
+    } else {
+        joined.split('\u{1f}').collect()
+    };
+    with_host(|host| match host.file_chooser_result(&picks) {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(_) => -1,
+    })
+    .unwrap_or(-1)
+}
+
+/// The accessibility snapshot as JSON, in a thread-local buffer that stays
+/// valid until the next snapshot call on this thread.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_accessibility_json() -> *const c_char {
+    thread_local! {
+        static A11Y: RefCell<CString> = RefCell::new(CString::new("").expect("empty"));
+    }
+    let json = with_host(|host| {
+        let nodes = host.accessibility_snapshot();
+        let mut out = String::from("[");
+        for (index, node) in nodes.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"id\":{},\"parent\":{},\"role\":\"{}\",\"name\":\"{}\",\"left\":{},\"top\":{},\"right\":{},\"bottom\":{},\"focusable\":{},\"focused\":{},\"disabled\":{},\"clickable\":{},\"editable\":{},\"visible\":{},\"checkable\":{},\"checked\":{}}}",
+                node.id,
+                node.parent,
+                node.role.replace('"', ""),
+                node.name.replace('"', "\\\""),
+                node.bounds.left,
+                node.bounds.top,
+                node.bounds.right,
+                node.bounds.bottom,
+                node.focusable,
+                node.focused,
+                node.disabled,
+                node.clickable,
+                node.editable,
+                node.visible,
+                node.checkable,
+                node.checked
+            ));
+        }
+        out.push(']');
+        out
+    })
+    .unwrap_or_else(|| "[]".to_string());
+    A11Y.with(|cell| {
+        *cell.borrow_mut() = CString::new(json).unwrap_or_else(|_| CString::new("[]").expect("empty"));
+        cell.borrow().as_ptr()
+    })
+}
+
+/// Perform one Android accessibility action (`AccessibilityNodeInfo.ACTION_*`).
+/// Returns 1 when handled, 0 when refused.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_accessibility_action(
+    accessibility_id: i32,
+    action: i32,
+    text: *const c_char,
+) -> i32 {
+    let wanted = c_text(text);
+    let text = if wanted.is_empty() {
+        None
+    } else {
+        Some(wanted.as_str())
+    };
+    with_host(|host| match host.accessibility_action(accessibility_id, action, text, None) {
+        Ok(outcome) if outcome.handled => 1,
+        _ => 0,
+    })
+    .unwrap_or(0)
+}
+
+/// Apply one hardware Back press: 0 exit, 1 hid the keyboard, 2 the page
+/// consumed it, 3 history went back.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_back(keyboard_shown: i32) -> i32 {
+    with_host(|host| match host.back(keyboard_shown != 0) {
+        crate::BackOutcome::Exit => 0,
+        crate::BackOutcome::HiddenKeyboard => 1,
+        crate::BackOutcome::PageConsumed => 2,
+        crate::BackOutcome::HistoryBack { .. } => 3,
+    })
+    .unwrap_or(0)
+}
+
+/// Adopt the Android display facts (`DisplayMetrics` + window insets); the
+/// page viewport follows density and the host repaints.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_set_display(
+    width_px: i32,
+    height_px: i32,
+    density_e4: i32,
+    rotation: i32,
+    inset_top: i32,
+    inset_right: i32,
+    inset_bottom: i32,
+    inset_left: i32,
+) -> i32 {
+    if width_px <= 0 || height_px <= 0 || density_e4 <= 0 {
+        set_error("set_display wants a positive width, height and density");
+        return 0;
+    }
+    let metrics = crate::DisplayMetrics::new(
+        width_px,
+        height_px,
+        density_e4 as f32 / 10000.0,
+    )
+    .with_rotation(crate::Rotation::from_surface_rotation(rotation))
+    .with_insets(inset_top, inset_right, inset_bottom, inset_left);
+    with_host(|host| {
+        host.set_display_metrics(metrics);
+        1
+    })
+    .unwrap_or_else(|| {
+        set_error("no Android page host attached");
+        0
+    })
+}

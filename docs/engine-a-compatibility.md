@@ -1758,3 +1758,40 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `program(process)` mapping, returning the per-process outcome and leaving a
   failed launch crashed for the next pass. Tests: crate `process` tests and
   `t/2153-jawn-web-a6-slices-8.t`.
+
+## 32. A8 Android parity five slices landed 2026-12-24
+
+- **A8 notifications landed 2026-12-24:** `engine/crates/jawn-web-android/src/notify.rs`
+  posts first-party `Notification`/`jawnosNotifications` notices through a
+  transport using the `JawnNotify` channel/group/icon naming, keeps only
+  `/manager` destinations and refuses untrusted content; the ABI adds
+  `jawn_web_android_set_notify`. Tests:
+  `notifications_follow_the_jawn_notify_contract_and_refuse_untrusted` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 runtime permissions landed 2026-12-24:** `src/permissions.rs`
+  `AndroidPermissionBridge` maps an engine permission prompt to Android request
+  codes 7301-7305 and manifest permissions, and answers the prompt from
+  `onRequestPermissionsResult`; the ABI exports
+  `jawn_web_android_permission_request`/`_ask`/`_result`. Tests:
+  `permission_prompts_bridge_to_android_request_codes_and_results` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 file chooser and downloads landed 2026-12-24:** `src/chooser.rs`
+  `FileChooserBridge` (request code 7310) applies the picker result through
+  `Dom::set_files`; `DownloadBridge` records attachments, caps size and delivers
+  a sanitized filename over a `DownloadTransport`; the ABI adds
+  `jawn_web_android_file_chooser_open`/`_result`. Tests:
+  `file_chooser_and_downloads_cross_the_activity_boundary` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 accessibility bridge landed 2026-12-24:** `src/accessibility.rs`
+  flattens the engine tree into `AndroidAccessibilityNode`s with laid-out
+  bounds and maps Android actions onto the DOM; the ABI exports
+  `jawn_web_android_accessibility_json`/`_action`. Tests:
+  `accessibility_snapshot_maps_roles_states_bounds_and_actions` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 Back, key codes and display metrics landed 2026-12-24:** `src/system.rs`
+  `BackController` hides the keyboard, honours `windowFullViewportBack()`, pops
+  session history with `popstate` and then exits; `DisplayMetrics` maps physical
+  pixels to CSS with density, rotation and insets; the ABI exports
+  `jawn_web_android_back` and `jawn_web_android_set_display`. Tests:
+  `back_hides_keyboard_pops_history_and_measures_the_display` and
+  `t/2145-jawn-web-a8-parity.t`.

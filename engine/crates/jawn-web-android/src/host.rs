@@ -17,10 +17,14 @@ use jawn_web::{
 };
 
 use crate::{
-    AndroidBridge, AndroidImeEvent, BridgeError, BridgeTransport, ImeBridge, ImeOutcome,
-    LifecycleController, LifecycleEffects, LifecycleEvent, LifecycleState, TouchAdapter, TouchEvent,
-    TouchOutcome,
+    accessibility, AndroidBridge, AndroidImeEvent, BackController, BackOutcome, BridgeError,
+    BridgeTransport, DisplayMetrics, DownloadBridge, DownloadReceipt, DownloadTransport,
+    FileChooserBridge, FileChooserRequest, HostIoError, ImeBridge, ImeOutcome, LifecycleController,
+    LifecycleEffects, LifecycleEvent, LifecycleState, NotificationBridge, NotificationTransport,
+    TouchAdapter, TouchEvent, TouchOutcome, AndroidAccessibilityNode, AndroidPermissionAsk,
+    AndroidPermissionBridge, AndroidPermissionResult,
 };
+use jawn_web::{PermissionDecision, PermissionError, PermissionPolicy};
 
 /// Where a rendered page frame is presented (`ANativeWindow` on Android).
 pub trait FrameTarget: Send {
@@ -88,6 +92,12 @@ pub struct AndroidPageHost {
     ime: ImeBridge,
     lifecycle: LifecycleController,
     bridge: AndroidBridge,
+    notifications: NotificationBridge,
+    chooser: FileChooserBridge,
+    downloads: DownloadBridge,
+    permissions: AndroidPermissionBridge,
+    back: BackController,
+    display: DisplayMetrics,
     last_error: Option<String>,
 }
 
@@ -127,12 +137,36 @@ impl AndroidPageHost {
         if let Err(error) = page.run_page(origin, &mut *runtime, &policy, crate::now_ms()) {
             last_error = Some(error.to_string());
         }
+        // `run_page` installs the script/session host functions; the page
+        // history and clipboard shims are added here so the Android Back
+        // button and copy/paste see the page's own entries.
+        if let Err(error) = page.install_history_host_functions(origin, &mut *runtime) {
+            last_error = Some(error.to_string());
+        }
+        if let Err(error) = page.install_clipboard_host_functions(&mut *runtime) {
+            last_error = Some(error.to_string());
+        }
         let bridge = AndroidBridge::new(first_party);
         if first_party {
             if let Err(error) = bridge.install(&mut *runtime) {
                 last_error = Some(error.to_string());
             }
         }
+        let notifications = NotificationBridge::new(first_party);
+        if let Err(error) = notifications.install(&mut *runtime) {
+            last_error = Some(error.to_string());
+        }
+        let permission_policy = if first_party {
+            PermissionPolicy::first_party()
+        } else {
+            PermissionPolicy::house_untrusted()
+        };
+        let permissions = AndroidPermissionBridge::new(
+            origin,
+            permission_policy,
+            page.permissions.clone(),
+        );
+        let display = DisplayMetrics::new(width as i32, height as i32, 1.0);
         let mut lifecycle = LifecycleController::new(false);
         lifecycle.handle(LifecycleEvent::Resume);
         let host = AndroidPageHost {
@@ -154,6 +188,12 @@ impl AndroidPageHost {
             ime: ImeBridge::new(),
             lifecycle,
             bridge,
+            notifications,
+            chooser: FileChooserBridge::new(),
+            downloads: DownloadBridge::new(),
+            permissions,
+            back: BackController::new(),
+            display,
             last_error,
         };
         host.page.set_visible(true);
@@ -306,13 +346,29 @@ impl AndroidPageHost {
         self.origin = origin.to_string();
         self.first_party = first_party;
         self.bridge.set_first_party(first_party);
+        self.notifications.set_first_party(first_party);
+        self.permissions.set_origin(origin);
+        self.permissions.set_policy(if first_party {
+            PermissionPolicy::first_party()
+        } else {
+            PermissionPolicy::house_untrusted()
+        });
         if let Err(error) = page.run_page(origin, &mut *runtime, &policy, crate::now_ms()) {
+            self.last_error = Some(error.to_string());
+        }
+        if let Err(error) = page.install_history_host_functions(origin, &mut *runtime) {
+            self.last_error = Some(error.to_string());
+        }
+        if let Err(error) = page.install_clipboard_host_functions(&mut *runtime) {
             self.last_error = Some(error.to_string());
         }
         if first_party {
             if let Err(error) = self.bridge.install(&mut *runtime) {
                 self.last_error = Some(error.to_string());
             }
+        }
+        if let Err(error) = self.notifications.install(&mut *runtime) {
+            self.last_error = Some(error.to_string());
         }
         self.page = page;
         self.runtime = runtime;
@@ -394,7 +450,164 @@ impl AndroidPageHost {
         if !self.lifecycle.effects().visible {
             return ImeOutcome::default();
         }
-        self.ime.handle(&mut self.page, &mut *self.runtime, event)
+        let outcome = self.ime.handle(&mut self.page, &mut *self.runtime, event);
+        if outcome.editable {
+            self.back.set_keyboard_visible(true);
+        }
+        outcome
+    }
+
+    /// The notification bridge (`Notification`/`jawnosNotifications`).
+    pub fn notifications(&self) -> NotificationBridge {
+        self.notifications.clone()
+    }
+
+    /// Install the transport a posted notice crosses.
+    pub fn set_notification_transport<T: NotificationTransport + 'static>(&self, transport: T) {
+        self.notifications.set_transport(transport);
+    }
+
+    /// Install the transport a delivered download crosses.
+    pub fn set_download_transport<T: DownloadTransport + 'static>(&mut self, transport: T) {
+        self.downloads.set_transport(transport);
+    }
+
+    /// Ask the engine's permission broker for `permission`, returning the
+    /// engine decision and (when it queued a prompt) the Android ask.
+    pub fn request_permission(
+        &self,
+        permission: jawn_web::Permission,
+        user_gesture: bool,
+    ) -> (PermissionDecision, Option<AndroidPermissionAsk>) {
+        self.permissions
+            .request(permission, user_gesture, crate::now_ms())
+    }
+
+    /// Apply the Java shell's `onRequestPermissionsResult`.
+    pub fn on_permission_result(
+        &self,
+        request_code: i32,
+        results: &[bool],
+    ) -> Result<Option<AndroidPermissionResult>, PermissionError> {
+        self.permissions
+            .on_permission_result(request_code, results, crate::now_ms())
+    }
+
+    pub fn permission_prompts(&self) -> Vec<AndroidPermissionAsk> {
+        self.permissions.pending_asks()
+    }
+
+    pub fn answer_permission(
+        &self,
+        prompt_id: u64,
+        decision: PermissionDecision,
+    ) -> Result<(String, jawn_web::Permission), PermissionError> {
+        self.permissions.answer(prompt_id, decision, crate::now_ms())
+    }
+
+    /// Open the file chooser for a `<input type=file>` tap.
+    pub fn open_file_chooser(
+        &mut self,
+        node: jawn_web::NodeId,
+    ) -> Result<FileChooserRequest, HostIoError> {
+        if !self.lifecycle.effects().visible {
+            return Err(HostIoError::NotFileInput);
+        }
+        self.chooser.request(&self.page, node)
+    }
+
+    /// Apply the file chooser's activity result.
+    pub fn file_chooser_result(&mut self, names: &[&str]) -> Result<bool, HostIoError> {
+        let chooser = std::mem::take(&mut self.chooser);
+        let mut chooser = chooser;
+        let outcome = chooser.apply(&mut self.page, &mut *self.runtime, names);
+        self.chooser = chooser;
+        if outcome == Ok(true) {
+            self.needs_frame = true;
+        }
+        outcome
+    }
+
+    /// The person cancelled the file picker.
+    pub fn cancel_file_chooser(&mut self) -> Result<(), HostIoError> {
+        self.chooser.cancel()
+    }
+
+    pub fn file_chooser_open(&self) -> bool {
+        self.chooser.is_open()
+    }
+
+    /// Offer a response to the download bridge (an attachment delivery).
+    pub fn offer_download(
+        &mut self,
+        url: &str,
+        response: &jawn_web::HttpResponse,
+    ) -> Result<DownloadReceipt, HostIoError> {
+        self.downloads.offer(&self.page, url, response)
+    }
+
+    /// Apply the Android `onConfigurationChanged`/`onApplyWindowInsets` display
+    /// facts: the viewport follows density and the page repaints.
+    pub fn set_display_metrics(&mut self, metrics: DisplayMetrics) {
+        self.display = metrics;
+        let (width, height) = self.display.viewport_css();
+        let _ = self.resize(width as u32, height as u32);
+        self.needs_frame = true;
+    }
+
+    pub fn display_metrics(&self) -> DisplayMetrics {
+        self.display
+    }
+
+    /// Apply one Android hardware Back press.
+    pub fn back(&mut self, keyboard_shown: bool) -> BackOutcome {
+        if !self.lifecycle.effects().visible {
+            return BackOutcome::Exit;
+        }
+        let outcome = self
+            .back
+            .back(&mut self.page, &mut *self.runtime, keyboard_shown);
+        match outcome {
+            BackOutcome::PageConsumed | BackOutcome::HistoryBack { .. } => {
+                self.needs_frame = true;
+            }
+            BackOutcome::HiddenKeyboard => {}
+            BackOutcome::Exit => {}
+        }
+        outcome
+    }
+
+    /// The soft keyboard visibility the host last recorded.
+    pub fn keyboard_visible(&self) -> bool {
+        self.back.keyboard_visible()
+    }
+
+    /// The Android accessibility tree for the current page.
+    pub fn accessibility_snapshot(&self) -> Vec<AndroidAccessibilityNode> {
+        accessibility::snapshot(&self.page)
+    }
+
+    /// Perform one Android accessibility action by bridge node id.
+    pub fn accessibility_action(
+        &mut self,
+        accessibility_id: i32,
+        action: i32,
+        text: Option<&str>,
+        scroll_delta: Option<i32>,
+    ) -> Result<accessibility::AccessibilityActionOutcome, accessibility::AccessibilityActionError>
+    {
+        let outcome = accessibility::perform_action(
+            &mut self.page,
+            &mut *self.runtime,
+            accessibility_id,
+            action,
+            text,
+            scroll_delta,
+        )?;
+        if outcome.handled {
+            self.needs_frame = true;
+        }
+        Ok(outcome)
     }
 }
 

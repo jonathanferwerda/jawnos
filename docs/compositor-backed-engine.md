@@ -3754,3 +3754,53 @@ compiled for Android.
   `program(process)` mapping, returning the per-process outcome and leaving a
   failed launch crashed for the next pass. Tests: crate `process` tests and
   `t/2153-jawn-web-a6-slices-8.t`.
+
+### A8 Android parity five slices landed 2026-12-24
+
+- **A8 notifications landed 2026-12-24:** `engine/crates/jawn-web-android/src/notify.rs`
+  adds `NotificationBridge` over a `NotificationTransport`: the engine's
+  `Notification` API and `jawnosNotifications` helper post a validated,
+  length-capped notice for first-party content only, naming the channel, group
+  and small icon the app's `JawnNotify` uses (`jawn_notifications__<app>`,
+  `com.jawnos.app:<app>`, `ic_notify_*`), keeping a tap destination only when it
+  stays under `/manager`, and refusing untrusted content. The ABI adds
+  `jawn_web_android_set_notify` for the Java shim's callback. Tests:
+  `notifications_follow_the_jawn_notify_contract_and_refuse_untrusted` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 runtime permissions landed 2026-12-24:** `src/permissions.rs`
+  `AndroidPermissionBridge` turns the engine broker's pending `Prompt` into one
+  `AndroidPermissionAsk` with the manifest permissions and a distinct request
+  code (`REQUEST_CAMERA` 7301, `REQUEST_MICROPHONE` 7302, `REQUEST_LOCATION`
+  7303, `REQUEST_NOTIFICATIONS` 7304, `REQUEST_CLIPBOARD` 7305), and
+  `on_permission_result` answers the engine prompt from
+  `onRequestPermissionsResult` (a stored decision then skips the dialog). The ABI
+  exports `jawn_web_android_permission_request`/`_ask`/`_result`. Tests:
+  `permission_prompts_bridge_to_android_request_codes_and_results` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 file chooser and downloads landed 2026-12-24:** `src/chooser.rs`
+  `FileChooserBridge` opens one pending `<input type=file>` picker (request code
+  7310, `multiple`/`accept`), applies the activity result through
+  `Dom::set_files` (single-select keeps the first name) forwarding `input`/`change`
+  to JS, and supports cancel; `DownloadBridge` records `Content-Disposition:
+  attachment` responses in the page's `DownloadManager`, size-caps them and
+  delivers a sanitized filename over a `DownloadTransport`. The ABI adds
+  `jawn_web_android_file_chooser_open`/`_result`. Tests:
+  `file_chooser_and_downloads_cross_the_activity_boundary` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 accessibility bridge landed 2026-12-24:** `src/accessibility.rs`
+  `snapshot` flattens the engine accessibility tree into parent/child
+  `AndroidAccessibilityNode`s with each node's laid-out viewport bounds, and
+  `perform_action` maps `ACTION_CLICK`/`SET_TEXT`/`FOCUS`/`CLEAR_FOCUS`/
+  `SCROLL_FORWARD`/`SCROLL_BACKWARD` onto the DOM through the page's forwarded
+  events. The ABI exports `jawn_web_android_accessibility_json`/`_action`.
+  Tests: `accessibility_snapshot_maps_roles_states_bounds_and_actions` and
+  `t/2145-jawn-web-a8-parity.t`.
+- **A8 Back, key codes and display metrics landed 2026-12-24:** `src/system.rs`
+  `BackController` follows the app's Back order (hide the soft keyboard, then a
+  page-defined `windowFullViewportBack()`, then session history back firing
+  `popstate`, then Activity exit), `key_name` maps Android hardware key codes
+  to engine keys, and `DisplayMetrics` maps physical pixels to CSS with
+  `devicePixelRatio`, rotation and safe-area insets applied to the viewport.
+  The ABI exports `jawn_web_android_back` and `jawn_web_android_set_display`.
+  Tests: `back_hides_keyboard_pops_history_and_measures_the_display` and
+  `t/2145-jawn-web-a8-parity.t`.

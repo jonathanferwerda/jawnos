@@ -12,19 +12,33 @@
 //! Android cross-build is `scripts/build_engine.pl --android` with the NDK
 //! r30 the app pins.
 
+mod accessibility;
 mod bridge;
+mod chooser;
 mod host;
 mod ime;
 mod input;
 mod lifecycle;
+mod notify;
+mod permissions;
+mod system;
 
 #[cfg(target_os = "android")]
 mod abi;
 
+pub use accessibility::{
+    element_path, perform_action, role_name, snapshot, AccessibilityActionError,
+    AccessibilityActionOutcome, AccessibilityBounds, AndroidAccessibilityAction,
+    AndroidAccessibilityNode, DOCUMENT_ACCESSIBILITY_ID, SCROLL_STEP_PX,
+};
 pub use bridge::{
     find_class, find_method, AndroidBridge, BridgeCall, BridgeError, BridgeTransport,
     JniClassContract, JniMethod, JniReturn, RecordingBridgeTransport,
     ANDROID_BRIDGE_HOST_FUNCTION, ANDROID_BRIDGE_SHIM_JS, BRIDGE_CLASSES,
+};
+pub use chooser::{
+    DownloadBridge, DownloadReceipt, DownloadTransport, FileChooserBridge, FileChooserRequest,
+    HostIoError, RecordingDownloadTransport, MAX_DELIVERY_BYTES, REQUEST_FILE_CHOOSER,
 };
 pub use host::{AndroidPageHost, FrameTarget, RecordingFrameTarget};
 pub use ime::{AndroidImeEvent, ImeBridge, ImeOutcome};
@@ -33,6 +47,24 @@ pub use input::{
     TAP_SLOP_PX,
 };
 pub use lifecycle::{LifecycleController, LifecycleEffects, LifecycleEvent, LifecycleState};
+pub use notify::{
+    app_key, app_label, channel_id, group_for, house_notice_url, small_icon, AndroidNotification,
+    NotificationBridge, NotificationTransport, NotifyError, RecordingNotificationTransport,
+    DEFAULT_CHANNEL, GROUP_PREFIX, MAX_BODY_CHARS, MAX_TAG_CHARS, MAX_TITLE_CHARS,
+    NOTIFICATION_SHIM_JS, NOTIFY_CANCEL_HOST_FUNCTION, NOTIFY_GRANTED_HOST_FUNCTION,
+    NOTIFY_HOST_FUNCTION, SILENT_CHANNEL,
+};
+pub use permissions::{
+    manifest_permissions, permission_label, request_code, AndroidPermissionAsk,
+    AndroidPermissionBridge, AndroidPermissionResult, REQUEST_CAMERA, REQUEST_CLIPBOARD,
+    REQUEST_LOCATION, REQUEST_MICROPHONE, REQUEST_NOTIFICATIONS,
+};
+pub use system::{
+    key_name, BackController, BackOutcome, DisplayMetrics, Orientation, Rotation, KEYCODE_BACK,
+    KEYCODE_DEL, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_UP,
+    KEYCODE_ENTER, KEYCODE_ESCAPE, KEYCODE_FORWARD_DEL, KEYCODE_MOVE_END, KEYCODE_MOVE_HOME,
+    KEYCODE_TAB,
+};
 
 use jawn_web::{Event, JsRuntime, JsValue, NodeId};
 
