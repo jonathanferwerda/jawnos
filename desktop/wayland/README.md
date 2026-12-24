@@ -85,7 +85,7 @@ sudo pacman -S zed
 | `../jawnos-idle` | run from `sway.conf`'s `exec` (and the compositor services) | keeps swayidle in step with Power's idle policy: on Sway with swaylock and swaymsg, on the JawnOS compositor with jawnos-lock and jawnos-compositor-ctl |
 | `../jawnos-lock` | run by `jawnos-idle` / before-sleep | the padlock session lock screen for the JawnOS compositor; locks this screen by default (`--scope all` locks the whole house) and unlocks when a paired phone or laptop confirms its fingerprint |
 | `../jawnos-compositor-ctl` | run by `jawnos-idle` | turns the compositor outputs off/on (`dpms off|on`) for the idle policy |
-| `../mkosi/mkosi.extra/usr/local/bin/jawnos-display` | `/usr/local/bin/jawnos-display` | brings up monitors with no working mode per session (`--once`/`--list`/`--cycle`/`--watch`) and sets the focused compositor output's scale with `--scale S` |
+| `../mkosi/mkosi.extra/usr/local/bin/jawnos-display` | `/usr/local/bin/jawnos-display` | brings up monitors with no working mode per session (`--once`/`--list`/`--cycle`/`--watch`) and sets the focused compositor output's scale with `--scale S`; `--output NAME` targets a named output for `--scale` or `--cycle` |
 | `jawnos-portals.conf` | `/usr/share/xdg-desktop-portal/jawnos-portals.conf` | routes xdg-desktop-portal ScreenCast and Screenshot to `xdg-desktop-portal-wlr` on the JawnOS compositor (the compositor exposes wlr-screencopy and export-dmabuf) |
 
 Adjust the `~/jawnos` paths in `sway.conf` to wherever the tree lives on the box.

@@ -14,6 +14,7 @@
 #   jawnos-display --list          # show outputs and the modes they offer
 #   jawnos-display --cycle         # move to the next safe mode and print it
 #   jawnos-display --scale 1.5     # set the focused output's scale factor
+#   jawnos-display --output HDMI-1 --scale 2
 #   jawnos-display --watch         # keep checking (run in a terminal)
 #
 # Safe modes are tried in this order:
@@ -51,6 +52,7 @@ fi
 ACTION=once
 INTERVAL=${JAWNOS_DISPLAY_INTERVAL:-5}
 SCALE=
+OUTPUT=
 QUIET_NOOP=no
 
 LOG=/var/log/jawnos-display.log
@@ -68,12 +70,13 @@ fi
 usage() {
     cat >&2 <<'EOF'
 usage: jawnos-display [--once|--list|--cycle|--watch [--interval SECONDS]]
-                      [--scale S]
+                      [--scale S] [--output NAME]
 
   --once       bring up outputs with no working mode (default)
   --list       print outputs and the modes they offer
   --cycle      move to the next safe mode and print it
   --scale S    set the focused output's scale factor (0.5..4)
+  --output NAME  target one output for --scale or --cycle
   --watch      keep checking; run it in a terminal, not from the Sway config
   --interval   seconds between --watch checks (default 5)
 EOF
@@ -304,6 +307,12 @@ wayland_cycle() {
     # Prefer the focused output, then the first one Sway reports.
     while IFS="$SEP" read -r n status c modes focused; do
         [ -n "$n" ] || continue
+        if [ -n "$OUTPUT" ]; then
+            [ "$n" = "$OUTPUT" ] || continue
+            name=$n
+            cur=$c
+            break
+        fi
         if [ -z "$name" ]; then
             name=$n
             cur=$c
@@ -317,7 +326,7 @@ wayland_cycle() {
 $info
 EOF
     if [ -z "$name" ]; then
-        log "no outputs reported by Sway"
+        log "no matching output reported by Sway"
         return 1
     fi
     mode=$(next_mode "$cur")
@@ -454,6 +463,12 @@ compositor_cycle() {
     cur=-
     while IFS="$SEP" read -r n status c modes focused scale transform; do
         [ -n "$n" ] || continue
+        if [ -n "$OUTPUT" ]; then
+            [ "$n" = "$OUTPUT" ] || continue
+            name=$n
+            cur=$c
+            break
+        fi
         if [ -z "$name" ]; then
             name=$n
             cur=$c
@@ -467,7 +482,7 @@ compositor_cycle() {
 $info
 EOF
     if [ -z "$name" ]; then
-        log "no outputs reported by the compositor"
+        log "no matching output reported by the compositor"
         return 1
     fi
     mode=$(next_mode "$cur")
@@ -484,6 +499,11 @@ compositor_scale() {
     name=
     while IFS="$SEP" read -r n status cur modes focused scale transform; do
         [ -n "$n" ] || continue
+        if [ -n "$OUTPUT" ]; then
+            [ "$n" = "$OUTPUT" ] || continue
+            name=$n
+            break
+        fi
         if [ -z "$name" ]; then
             name=$n
         fi
@@ -495,7 +515,7 @@ compositor_scale() {
 $info
 EOF
     if [ -z "$name" ]; then
-        log "no outputs reported by the compositor"
+        log "no matching output reported by the compositor"
         return 1
     fi
     ctl=$(compositor_ctl_path) || return 1
@@ -514,6 +534,11 @@ wayland_scale() {
     name=
     while IFS="$SEP" read -r n status cur modes focused; do
         [ -n "$n" ] || continue
+        if [ -n "$OUTPUT" ]; then
+            [ "$n" = "$OUTPUT" ] || continue
+            name=$n
+            break
+        fi
         [ -z "$name" ] && name=$n
         if [ "$focused" = 1 ]; then
             name=$n
@@ -523,7 +548,7 @@ wayland_scale() {
 $info
 EOF
     if [ -z "$name" ]; then
-        log "no outputs reported by Sway"
+        log "no matching output reported by Sway"
         return 1
     fi
     if ! swaymsg output "$name" scale "$wanted" >/dev/null 2>&1; then
@@ -606,6 +631,8 @@ while [ $# -gt 0 ]; do
         --watch)       ACTION=watch ;;
         --scale)       ACTION=scale; shift; SCALE=${1:-} ;;
         --scale=*)     ACTION=scale; SCALE=${1#--scale=} ;;
+        --output)      shift; OUTPUT=${1:-} ;;
+        --output=*)    OUTPUT=${1#--output=} ;;
         --interval)    shift; INTERVAL=${1:-5} ;;
         --interval=*)  INTERVAL=${1#--interval=} ;;
         -h|--help)     usage; exit 0 ;;

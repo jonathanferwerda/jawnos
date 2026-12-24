@@ -177,6 +177,34 @@ class DisplayCompositorTests(unittest.TestCase):
         finally:
             fake.close()
 
+    def test_output_selector_targets_a_named_output(self):
+        fake = FakeCompositor([
+            output_row("eDP-1", "1366x768", ["1366x768"]),
+            output_row("HDMI-1", "1280x720", ["1280x720"]),
+        ])
+        try:
+            proc = self.run_display(fake, "--output", "HDMI-1",
+                                    "--scale", "1.5")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "HDMI-1 1.5")
+            self.assertEqual(fake.requests,
+                             ["outputs", "output HDMI-1 scale 1.5"])
+            self.assertAlmostEqual(fake.outputs[1]["scale"], 1.5)
+            self.assertAlmostEqual(fake.outputs[0]["scale"], 1.0)
+        finally:
+            fake.close()
+        fake = FakeCompositor([
+            output_row("eDP-1", "1366x768", ["1366x768"]),
+            output_row("HDMI-1", "1280x720", ["1280x720"]),
+        ])
+        try:
+            proc = self.run_display(fake, "--output=HDMI-1", "--cycle")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "1024x768")
+            self.assertIn("output HDMI-1 mode 1024x768", fake.requests)
+        finally:
+            fake.close()
+
     def test_scale_sets_the_focused_output(self):
         fake = FakeCompositor([output_row(
             "HDMI-1", "1920x1080", ["1920x1080"])])
