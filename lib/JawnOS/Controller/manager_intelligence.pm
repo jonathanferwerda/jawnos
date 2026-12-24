@@ -230,6 +230,28 @@ sub action_92013 {
 	});
 }
 
+# GET /manager/intelligence/claims_source
+#
+# A gateway whose coding agent runs on this machine (the dev box) reads the live
+# claim board here over the signed host rail. It is the read half the laptop's
+# live board asks when its own checkout has no claims.
+sub action_92014 {
+	my $c = shift;
+	my $peer_sig = $c->param('signatorial') || $c->param('source_signatorial') || '';
+	my $peer_rm = $peer_sig ? &subs::db_select('remote_machines', undef, { signatorial => $peer_sig })->hash : undef;
+	unless ($peer_rm && $peer_rm->{'pubkey'} && &subs::peer_verify($c, $peer_rm) && &subs::peer_allows($c, $peer_rm, 'trusted')) {
+		$c->render(json => { ok => 0, error => 'trusted peer signature required' }, status => 403);
+		return;
+	}
+	my $board = eval { &subs::intelligence_claim_board() }
+		|| { ok => 0, error => 'The claim board could not be read.' };
+	$c->render(json => {
+		ok => ($board->{'ok'} ? 1 : 0),
+		board => $board,
+		source => $peer_sig,
+	});
+}
+
 # GET /manager/intelligence/section
 #
 # One pill, drawn on demand when its tab is pressed. The window only carries the

@@ -49,6 +49,11 @@ subs::preload($_) for qw(
 	sub param  { my ($self, $name) = @_; return $self->{'params'}->{$name} }
 	sub render { my ($self, %args) = @_; $self->{'json'} = $args{'json'}; return 1 }
 }
+{
+	package FakeHashRow;
+	sub new  { my ($class, $row) = @_; return bless { row => $row || {} }, $class }
+	sub hash { return $_[0]->{'row'} }
+}
 
 # -------------------------------------------------------------- the claim board
 # The board is the script's own JSON, shaped for the chart: ages and bars are
@@ -377,6 +382,9 @@ subs::preload($_) for qw(
 	like($routes, qr/\[\s*92013\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims_peer'\s*,\s*'action_92013'\s*\]/,
 		'the remote claim board push is 92013 POST /manager/intelligence/claims_peer');
 	like($controller, qr/sub\s+action_92013\b/, 'the controller defines the claim board peer push action');
+	like($routes, qr/\[\s*92014\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/claims_source'\s*,\s*'action_92014'\s*\]/,
+		'the claim board source read is 92014 GET /manager/intelligence/claims_source');
+	like($controller, qr/sub\s+action_92014\b/, 'the controller defines the claim board source action');
 	like($controller, qr/apps\/intelligence\/claim_board/, 'the refresh action renders the claim board partial');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
 	like($controller, qr/evaluation_cadence_apply\(\$app, \$cadence\)/, 'the cadence action uses the schedule arranger');
@@ -645,15 +653,40 @@ subs::preload($_) for qw(
 	is($acc->{'signature'}, $remote_board->{'signature'}, 'with its signature');
 	my $bad = &subs::intelligence_claim_board_accept({ nope => 1 }, 'sig-server', $remote_path);
 	is($bad->{'ok'}, 0, 'a payload that is not a board is refused');
-	my $live = &subs::intelligence_claim_board(live => 1, remote_path => $remote_path, raw => { ttl => 3600 }, now => $now, ttl => 3600);
+	my $live = &subs::intelligence_claim_board(live => 1, host => '', remote_path => $remote_path, raw => { ttl => 3600 }, now => $now, ttl => 3600);
 	is($live->{'active'}->[0]->{'id'}, '00000010', 'an empty checkout shows the relayed board');
 	is($live->{'remote'}, 1, 'and marks it as remote');
 	is($live->{'source'}, 'sig-server', 'with the source machine');
 	my $local_board = &subs::intelligence_claim_board(
-		live => 1, remote_path => $remote_path,
+		live => 1, host => '', remote_path => $remote_path,
 		raw => { ttl => 3600, claims => [ { id => '00000011', agent => 'local', task => 'mine', worktree => $local, updated => $now - 60 } ] },
 		now => $now, ttl => 3600);
 	is($local_board->{'active'}->[0]->{'id'}, '00000011', 'a checkout with its own claims keeps showing its own board');
+
+	# The coding agent is set to the dev box: an empty checkout automatically
+	# asks that host for the board rather than waiting for a relay.
+	my $fetched = { ok => 1, active => [ { id => '00000030' } ], stale => [], signature => 'sig-fetched' };
+	my @asked;
+	{
+		local *subs::signatorial_designer = sub { 'sig-laptop' };
+		local *subs::agent_host_default = sub { 'sig-devbox' };
+		local *subs::agent_host_for = sub { 'local' };
+		my $auto = &subs::intelligence_claim_board(
+			live => 1, remote_path => "$dir/auto.json",
+			raw => { ttl => 3600 }, now => $now, ttl => 3600,
+			fetch => sub { push @asked, $_[0]; return $fetched });
+		is_deeply(\@asked, ['sig-devbox'], 'an empty checkout asks the coding agent host for the board');
+		is($auto->{'active'}->[0]->{'id'}, '00000030', 'and shows the board that host returned');
+		is($auto->{'source'}, 'sig-devbox', 'naming the coding host');
+		@asked = ();
+		my $mine = &subs::intelligence_claim_board(
+			live => 1, remote_path => "$dir/auto.json",
+			raw => { ttl => 3600, claims => [ { id => '00000031', agent => 'local', task => 'here', worktree => $local, updated => $now - 60 } ] },
+			now => $now, ttl => 3600,
+			fetch => sub { push @asked, $_[0]; return $fetched });
+		is(scalar @asked, 0, 'a checkout with its own claims does not ask the coding host');
+		is($mine->{'active'}->[0]->{'id'}, '00000031', 'and keeps its own board');
+	}
 
 	my $state_path = "$dir/watch.json";
 	my (@sent, @notes);
@@ -713,6 +746,18 @@ subs::preload($_) for qw(
 	is($accepted[0]->[0]->{'signature'}, 'sig-peer', 'the relayed board is stored');
 	ok((grep { ($_->{'agent_claims'} // '') eq 'changed' } @ws_pushed), 'and open pages are nudged to refresh');
 
+	my $source_board = { ok => 1, active => [ { id => '00000040' } ], stale => [], signature => 'sig-source' };
+	{
+		local *subs::db_select = sub { FakeHashRow->new({ signatorial => 'sig-laptop', pubkey => 'pk' }) };
+		local *subs::peer_verify = sub { 1 };
+		local *subs::peer_allows = sub { 1 };
+		local *subs::intelligence_claim_board = sub { $source_board };
+		my $c_source = FakeSourceController->new({ signatorial => 'sig-laptop' });
+		Manager::action_92014($c_source);
+		is($c_source->{'json'}{'ok'}, 1, 'the source route answers a trusted peer with the board');
+		is($c_source->{'json'}{'board'}{'signature'}, 'sig-source', 'with the current board');
+	}
+
 	my $js = read_file("$FindBin::Bin/../public/js/manager/intelligence.js");
 	like $js, qr/data-workspace-section/, 'the Intelligence window reports its sub-screen';
 	like $js, qr/jawnosWorkspaceRosterSync\(/, 'switching pills refreshes the roster';
@@ -731,6 +776,7 @@ subs::preload($_) for qw(
 	like $domain, qr/sub intelligence_claim_board_accept/, 'the domain stores a relayed board';
 	like $domain, qr/sub intelligence_claim_watch_tick/, 'the domain watches and relays changes';
 	like $domain, qr/peer_hop_call\(\$rm/, 'with a hop fallback when the peer has no direct route';
+	like $domain, qr/sub _claim_coding_host|my \$_claim_coding_host = sub/, 'the live board resolves the coding agent host';
 	my $gb = read_file("$FindBin::Bin/../perl/gb/01_state_and_defaults.pl");
 	like $gb, qr/'intelligence_claim_watch' =>/, 'the claim board watcher is a utility job';
 	my $util = read_file("$FindBin::Bin/../perl/utility_jobs.pl");

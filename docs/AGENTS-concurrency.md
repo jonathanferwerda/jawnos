@@ -103,7 +103,9 @@ worktree and paths the way `jawnos_write` names them:
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. A screen on another machine (a laptop or phone) is kept live too:
   the machine with the claim files relays each change to machines whose workspace roster shows Intelligence → Agents
-  open, and that machine stores the board and nudges its own open pages. The board reader and relay are in
+  open, and that machine stores the board and nudges its own open pages. A machine with no local claims also asks the
+  coding agent's host (its `agent_host_default` or saved conversation host, the dev box) directly over the signed host
+  rail at `GET /manager/intelligence/claims_source`, so the chart finds the board even before a relay arrives. The board reader and relay are in
    `lib/JawnOS/Domain/Intelligence.pm`; the routes are `lib/JawnOS/Controller/manager_intelligence.pm` and
    `lib/JawnOS/Routes/manager_intelligence.pm`; the watcher is the `intelligence_claim_watch` slot in
    `perl/gb/01_state_and_defaults.pl` attached by `perl/utility_jobs.pl`; the browser poll and push handling

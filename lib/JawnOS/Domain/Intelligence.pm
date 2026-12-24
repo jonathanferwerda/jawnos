@@ -547,16 +547,80 @@ my $_claim_view = sub {
 	};
 };
 
-# Prefer the local checkout when it has claims; otherwise show the board the
-# machine with the checkout relayed here. That keeps a laptop or phone current
-# without asking it to carry the repo.
+# The machine the coding agent is pointed at, when it is a peer rather than
+# this machine. The laptop's coding picker defaults to the nightly coding box
+# (agent_host_default), or a saved conversation host; either way the claim
+# board lives where the coding work runs.
+my $_claim_coding_host = sub {
+	my $me = eval { &subs::signatorial_designer() } || '';
+	my @cands;
+	my $default = eval { &subs::agent_host_default() };
+	push @cands, $default if defined $default && !ref $default && length $default;
+	for my $conv (qw(coding ide_agent)) {
+		my $h = eval { &subs::agent_host_for($conv) };
+		push @cands, $h if defined $h && !ref $h && length $h;
+	}
+	my %seen;
+	for my $host ( @cands ) {
+		$host = $_claim_text->($host);
+		next unless length $host;
+		next if lc($host) eq 'local';
+		next if length $me && $host eq $me;
+		next if $seen{$host}++;
+		return $host;
+	}
+	return '';
+};
+
+# Fetch the board from the coding host over the signed host rail. A short memo
+# keeps a 2s page poll from dialling the peer every two seconds while still
+# following a change promptly; a failed call is remembered a little longer so
+# a sleeping host cannot stall the page.
+my $_claim_source_cache;
+my $_claim_source_fetch = sub {
+	my ($host, $path) = @_;
+	return undef unless defined $host && length $host;
+	my $now = time;
+	my $cache = $_claim_source_cache;
+	if ($cache && ($cache->{'host'} // '') eq $host) {
+		my $ttl = ref $cache->{'board'} eq 'HASH' ? 2 : 5;
+		return $cache->{'board'} if $now - ($cache->{'at'} // 0) < $ttl;
+	}
+	my $reply = eval {
+		&subs::agent_host_forward($host, 'get', '/manager/intelligence/claims_source', {}, {
+			connect_timeout => 2, inactivity_timeout => 3, request_timeout => 4,
+		})
+	};
+	my $board = (ref $reply eq 'HASH' && !($reply->{'error'} // '') && ref $reply->{'board'} eq 'HASH')
+		? $reply->{'board'} : undef;
+	$_claim_source_cache = { host => $host, at => $now, board => $board };
+	if (ref $board eq 'HASH') {
+		my $exist = $_claim_remote_read->($path);
+		my $old_sig = ($exist && ref $exist->{'board'} eq 'HASH') ? ($exist->{'board'}->{'signature'} // '') : '';
+		$_claim_remote_write->($board, $host, $path) if ($board->{'signature'} // '') ne $old_sig;
+	}
+	return $board;
+};
+
+# Prefer the local checkout when it has claims; otherwise look to the coding
+# agent's host, then the last board relayed here. That keeps a laptop or phone
+# current without asking it to carry the repo.
 my $_claim_live = sub {
-	my ($local, $path) = @_;
+	my ($local, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $path = $opts->{'remote_path'};
 	return $local unless ref $local eq 'HASH';
 	my $local_has = ($local->{'ok'}
 		&& ((ref $local->{'active'} eq 'ARRAY' && @{ $local->{'active'} })
 			|| (ref $local->{'stale'} eq 'ARRAY' && @{ $local->{'stale'} }))) ? 1 : 0;
 	return $local if $local_has;
+	my $host = defined $opts->{'host'} ? $_claim_text->($opts->{'host'}) : $_claim_coding_host->();
+	if (length $host) {
+		my $fetched = ref $opts->{'fetch'} eq 'CODE'
+			? $opts->{'fetch'}->($host)
+			: $_claim_source_fetch->($host, $path);
+		return { %{$fetched}, remote => 1, source => $host } if ref $fetched eq 'HASH';
+	}
 	my $remote = $_claim_remote_read->($path);
 	my $board = $remote ? $remote->{'board'} : undef;
 	return $local unless ref $board eq 'HASH';
@@ -622,7 +686,7 @@ sub intelligence_claim_board {
 			$board = $_claim_view->($raw, $now, $ttl);
 		}
 	}
-	return $_claim_live->($board, $opts{'remote_path'}) if $opts{'live'};
+	return $_claim_live->($board, \%opts) if $opts{'live'};
 	return $board;
 }
 
