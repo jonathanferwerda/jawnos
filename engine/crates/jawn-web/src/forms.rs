@@ -13,7 +13,7 @@
 //! `compositionend` like a host text field.
 
 use crate::dom::{Dom, NodeId};
-use crate::events::Event;
+use crate::events::{Event, Modifiers};
 
 /// The controls a form owns.
 pub const FORM_CONTROL_TAGS: &[&str] = &["input", "textarea", "select", "button"];
@@ -562,6 +562,126 @@ impl Dom {
         self.form_state
             .get(&node)
             .and_then(|state| state.composition.clone())
+    }
+
+    /// Map a key name or printable character to an edit against the caret.
+    fn caret_to(&mut self, node: NodeId, position: usize) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let len = self.value(node).unwrap_or_default().chars().count();
+        let position = position.min(len);
+        self.set_selection(node, position, position)
+    }
+
+    fn step_caret(&mut self, node: NodeId, delta: isize) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let len = self.value(node).unwrap_or_default().chars().count();
+        let selection = self.clamp_selection(node, len);
+        let position = if delta < 0 {
+            selection.start.saturating_sub(1)
+        } else {
+            (selection.end + 1).min(len)
+        };
+        self.set_selection(node, position, position)
+    }
+
+    /// Dispatch a bubbling, cancelable `keydown` for `key` and run the default
+    /// action unless a listener prevented it: caret movement and text editing
+    /// in an editable control, `Ctrl+A` select-all, `Tab`/`Shift+Tab` focus
+    /// navigation, `Enter` committing the value and printable-character
+    /// insertion (`input`/`beforeinput`). `composition_text` suppresses
+    /// printable insertion while an IME owns the keys.
+    pub fn key_down(&mut self, node: NodeId, key: &str, modifiers: Modifiers) -> Event {
+        let event = self.dispatch_event(
+            node,
+            Event::new("keydown")
+                .with_bubbles(true)
+                .with_cancelable(true)
+                .with_detail(key.to_string())
+                .with_key(key.to_string())
+                .with_modifiers(modifiers),
+        );
+        if event.default_prevented || node >= self.len() {
+            return event;
+        }
+        if modifiers.ctrl && key.eq_ignore_ascii_case("a") {
+            if self.is_text_editable(node) {
+                self.select_all(node);
+            }
+            return event;
+        }
+        if modifiers.ctrl || modifiers.alt || modifiers.meta {
+            return event;
+        }
+        match key {
+            "Tab" => {
+                if modifiers.shift {
+                    self.focus_previous();
+                } else {
+                    self.focus_next();
+                }
+                return event;
+            }
+            "Enter" => {
+                if self.is_text_editable(node) {
+                    self.commit_value(node);
+                }
+                return event;
+            }
+            "Backspace" => {
+                self.delete_backward(node);
+                return event;
+            }
+            "Delete" => {
+                self.delete_forward(node);
+                return event;
+            }
+            "ArrowLeft" => {
+                self.step_caret(node, -1);
+                return event;
+            }
+            "ArrowRight" => {
+                self.step_caret(node, 1);
+                return event;
+            }
+            "Home" => {
+                self.caret_to(node, 0);
+                return event;
+            }
+            "End" => {
+                self.caret_to(node, usize::MAX);
+                return event;
+            }
+            _ => {}
+        }
+        let mut chars = key.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
+            if !ch.is_control()
+                && self.is_text_editable(node)
+                && self.composition_text(node).is_none()
+            {
+                let mut text = String::new();
+                text.push(ch);
+                self.insert_text(node, &text);
+            }
+        }
+        event
+    }
+
+    /// Dispatch a bubbling, non-cancelable `keyup` carrying `key`/`modifiers`.
+    pub fn key_up(&mut self, node: NodeId, key: &str, modifiers: Modifiers) -> Event {
+        self.dispatch_event(
+            node,
+            Event::new("keyup")
+                .with_bubbles(true)
+                .with_cancelable(false)
+                .with_detail(key.to_string())
+                .with_key(key.to_string())
+                .with_modifiers(modifiers),
+        )
     }
 
     /// Whether a checkbox or radio is checked (edited state, else `checked`).
@@ -1943,5 +2063,101 @@ mod tests {
             ],
             "focus/blur stay non-bubbling; focusin/focusout bubble with relatedTarget"
         );
+    }
+
+    #[test]
+    fn key_down_edits_caret_commits_and_moves_focus() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"t\" name=\"t\" value=\"ab\"><input id=\"u\" name=\"u\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let input = dom.get_element_by_id("t").unwrap();
+        let other = dom.get_element_by_id("u").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let input_sink = events.clone();
+        dom.add_event_listener(form, "input", false, move |event, _| {
+            input_sink.borrow_mut().push(format!(
+                "input:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+        let change_sink = events.clone();
+        dom.add_event_listener(form, "change", false, move |event, _| {
+            change_sink.borrow_mut().push(format!(
+                "change:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+
+        assert!(dom.focus(input));
+        assert_eq!(dom.selection(input), Some(Selection::caret(2)));
+        dom.key_down(input, "Home", Modifiers::default());
+        assert_eq!(dom.selection(input), Some(Selection::caret(0)));
+        dom.key_down(input, "z", Modifiers::default());
+        assert_eq!(dom.value(input), Some("zab".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(1)));
+        dom.key_down(input, "ArrowRight", Modifiers::default());
+        assert_eq!(dom.selection(input), Some(Selection::caret(2)));
+        dom.key_down(input, "Backspace", Modifiers::default());
+        assert_eq!(dom.value(input), Some("zb".to_string()));
+        dom.key_down(input, "Delete", Modifiers::default());
+        assert_eq!(dom.value(input), Some("z".to_string()));
+        dom.key_down(input, "End", Modifiers::default());
+        dom.key_down(input, "x", Modifiers::default());
+        assert_eq!(dom.value(input), Some("zx".to_string()));
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                "input:zab".to_string(),
+                "input:zb".to_string(),
+                "input:z".to_string(),
+                "input:zx".to_string(),
+            ]
+        );
+
+        dom.key_down(input, "a", Modifiers::default().ctrl());
+        assert_eq!(dom.selection(input), Some(Selection::range(0, 2)));
+        dom.key_down(input, "Backspace", Modifiers::default());
+        assert_eq!(dom.value(input), Some(String::new()));
+        dom.key_down(input, "q", Modifiers::default());
+        dom.key_down(input, "r", Modifiers::default());
+        dom.key_down(input, "z", Modifiers::default().ctrl());
+        assert_eq!(dom.value(input), Some("qr".to_string()), "ctrl chords do not type");
+        dom.key_down(input, "Enter", Modifiers::default());
+        assert_eq!(events.borrow().last().map(String::as_str), Some("change:qr"));
+
+        assert!(dom.composition_start(input));
+        dom.key_down(input, "w", Modifiers::default());
+        assert_eq!(dom.value(input), Some("qr".to_string()), "IME owns key input");
+        assert!(dom.composition_cancel(input));
+
+        dom.key_down(input, "Tab", Modifiers::default());
+        assert_eq!(dom.active_element(), Some(other));
+        dom.key_down(other, "Tab", Modifiers::default().shift());
+        assert_eq!(dom.active_element(), Some(input));
+
+        let block = Rc::new(RefCell::new(false));
+        let block_flag = block.clone();
+        dom.add_event_listener(form, "keydown", false, move |event, _| {
+            if *block_flag.borrow() && event.key.as_deref() == Some("Backspace") {
+                event.prevent_default();
+            }
+        });
+        *block.borrow_mut() = true;
+        dom.key_down(input, "Backspace", Modifiers::default());
+        assert_eq!(dom.value(input), Some("qr".to_string()), "preventDefault cancels the edit");
+
+        let up_seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let up_sink = up_seen.clone();
+        dom.add_event_listener(form, "keyup", false, move |event, _| {
+            up_sink.borrow_mut().push(format!(
+                "{}:{}{}",
+                event.key.clone().unwrap_or_default(),
+                if event.modifiers.shift { "S" } else { "-" },
+                if event.modifiers.ctrl { "C" } else { "-" }
+            ));
+        });
+        dom.key_up(input, "Enter", Modifiers::default().shift());
+        assert_eq!(*up_seen.borrow(), vec!["Enter:S-".to_string()]);
     }
 }

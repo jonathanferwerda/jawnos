@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.6999 - engine: jawn-web A2 keyboard events and editing defaults
 - v0.1.6998 - engine: jawn-web cache honours request Cache-Control directives
 - engine: jawn-web XHR responseType and JSON response
 - engine: jawn-web HTML RCDATA textarea and title parsing

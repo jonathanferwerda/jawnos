@@ -27,6 +27,41 @@ pub enum EventPhase {
     Bubbling,
 }
 
+/// Keyboard modifier state for a key event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
+impl Modifiers {
+    pub fn new() -> Modifiers {
+        Modifiers::default()
+    }
+
+    pub fn shift(mut self) -> Modifiers {
+        self.shift = true;
+        self
+    }
+
+    pub fn ctrl(mut self) -> Modifiers {
+        self.ctrl = true;
+        self
+    }
+
+    pub fn alt(mut self) -> Modifiers {
+        self.alt = true;
+        self
+    }
+
+    pub fn meta(mut self) -> Modifiers {
+        self.meta = true;
+        self
+    }
+}
+
 /// One event crossing the DOM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -47,6 +82,10 @@ pub struct Event {
     pub path: Vec<NodeId>,
     /// Free-form payload for host events (`input` value, key name, ...).
     pub detail: Option<String>,
+    /// Keyboard key name for `keydown`/`keyup` events.
+    pub key: Option<String>,
+    /// Keyboard modifiers for key events.
+    pub modifiers: Modifiers,
 }
 
 impl Event {
@@ -65,6 +104,8 @@ impl Event {
             related_target: None,
             path: Vec::new(),
             detail: None,
+            key: None,
+            modifiers: Modifiers::default(),
         }
     }
 
@@ -85,6 +126,16 @@ impl Event {
 
     pub fn with_related_target(mut self, node: NodeId) -> Event {
         self.related_target = Some(node);
+        self
+    }
+
+    pub fn with_key(mut self, key: impl Into<String>) -> Event {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn with_modifiers(mut self, modifiers: Modifiers) -> Event {
+        self.modifiers = modifiers;
         self
     }
 
@@ -515,5 +566,31 @@ mod tests {
         let mut stopped = Event::new("click");
         stopped.stop_propagation();
         assert!(stopped.cancel_bubble && stopped.propagation_stopped);
+    }
+
+    #[test]
+    fn key_and_modifiers_ride_the_event() {
+        let mut dom = Dom::parse("<input id=\"field\">");
+        let field = dom.get_element_by_id("field").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = seen.clone();
+        dom.add_event_listener(field, "keydown", false, move |event, _| {
+            sink.borrow_mut().push(format!(
+                "{}:{}:{}{}",
+                event.kind,
+                event.key.clone().unwrap_or_default(),
+                if event.modifiers.ctrl { "C" } else { "-" },
+                if event.modifiers.shift { "S" } else { "-" }
+            ));
+        });
+        let modifiers = Modifiers::default().ctrl().shift();
+        let event = dom.dispatch_event(
+            field,
+            Event::new("keydown").with_key("a").with_modifiers(modifiers),
+        );
+        assert_eq!(event.key.as_deref(), Some("a"));
+        assert_eq!(event.modifiers, modifiers);
+        assert_eq!(*seen.borrow(), vec!["keydown:a:CS".to_string()]);
+        assert_eq!(Modifiers::new(), Modifiers::default());
     }
 }

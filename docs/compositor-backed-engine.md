@@ -855,6 +855,18 @@ channel) remain.
   (`cancel_bubble_stops_propagation_and_related_target_is_kept`,
   `focusin_and_focusout_bubble_with_related_target`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 keyboard events and editing defaults started 2026-12-23:** `Event`
+  gains `key` and `modifiers` (`Modifiers` shift/ctrl/alt/meta flags,
+  `with_key`/`with_modifiers`); `Dom::key_down` dispatches a bubbling,
+  cancelable `keydown` and then applies the default action unless prevented:
+  Backspace/Delete and printable characters edit the text control through
+  `beforeinput`/`input`, Arrow/Home/End move the caret, `Ctrl+A` selects all,
+  Enter commits `change`, Tab/Shift+Tab move focus and an active IME
+  composition suppresses printable insertion; `Dom::key_up` dispatches a
+  bubbling, non-cancelable `keyup`. Tests: the crate's events/forms tests
+  (`key_and_modifiers_ride_the_event`,
+  `key_down_edits_caret_commits_and_moves_focus`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
